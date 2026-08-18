@@ -129,17 +129,35 @@ job `completed`，vault commit `c108e5a7`（`cel-shading.md` +35 −9）。核�
 - 事件流中**没有** `Verifier triage failed … falling back to self-check` —— 走的是 triage 正路，
   不是降级兜底。（这正是评审 Critical 指出的误报检测手段：只看 job `completed` 无法区分两者。）
 
-### 完整 ingest 全链路：受第三方代理限流阻塞，与本次改动无关
+### ⑤ 完整 ingest 全链路：原始故障 job 12 天来首次跑完
 
-重试原始故障 job `4ffcd813`（attempt 12）在 **planner 阶段** 20 秒内失败：
+重试原始故障 job `4ffcd813`。**第一次（attempt 12）撞第三方代理限流**，在 planner 阶段 20 秒内失败
+（`您已达到请求频率限制` —— 紧接 re-enrich 之后跑，把 `code.taluna.ai` 的额度打满了）；等 10 分钟
+后重试（attempt 13）**全链路跑通**：
 
 ```
-2026-08-18T08:53:48.243Z agent:error | Ingest Planner generation failed
-2026-08-18T08:53:48.244Z job:failed | Failed after 3 attempts. Last error: 您已达到请求频率限制，请降低请求频率
+2026-08-18T09:04:45.386Z ingest:start        | Ingest started for subject game-development
+2026-08-18T09:06:06.709Z agent:run-completed | Ingest Planner completed
+2026-08-18T09:08:48.811Z agent:run-completed | Ingest Writer completed: tessellation-shaders-terrain
+2026-08-18T09:11:30.089Z agent:run-completed | Ingest Enricher completed: tessellation-shaders-terrain
+2026-08-18T09:11:30.139Z agent:run-started   | Ingest Verifier Triage started: tessellation-shaders-terrain
+2026-08-18T09:12:45.818Z agent:run-completed | Ingest Verifier Triage completed
+2026-08-18T09:12:45.818Z agent:step          | Ingest Verifier Triage produced final output {in:20964, out:10177}
+2026-08-18T09:12:46.091Z ingest:committing   | Committed 3 pages
+2026-08-18T09:12:46.092Z job:completed       | Job completed successfully
 ```
 
-紧接 re-enrich 之后跑，把 `code.taluna.ai` 的额度打满了。这条链路的上游阶段（planner
-`claude-opus-4-8`、writer/enricher `claude-sonnet-5`）都经该代理，本次改动一个字都没碰。
+`{"status":"completed","attempt":13}`，vault commit `69cf216f`，
+`pagesCreated:["tessellation-shaders-terrain"]`、`pagesUpdated:["index","log"]`。
+
+**判据同上且再次成立**：`out:10177` **> 旧上限 8192**（旧配置下这一步必挂，此前 7 次就是这么挂的），
+事件流中**没有**降级 warn。triage 完成后直接 `committing`、没有 apply/`ingest:verify` 事件，是
+「triage 判定无存疑断言 → 直接 passthrough」这条**既有正常路径**（该分支刻意不发事件），不是降级。
+
+至此两条真实链路都跑通：re-enrich 覆盖「triage 有产出 → 搜索 → apply → 改对内容」，
+完整 ingest 覆盖「planner → writer → enricher → triage → commit」。上游阶段（planner
+`claude-opus-4-8`、writer/enricher `claude-sonnet-5`）经 `code.taluna.ai` 的 502 / TLS 断连 / 限流
+是这套环境的既有噪声，与本次改动无关——重试即可。
 
 **旁证（该 job 的完整重试史，11 次）**：**7 次精确挂在 `Ingest Verifier Triage`**
 （08-12 ×3、08-13 ×2、08-17 ×2、08-18 ×1），全部是 `No object generated`；其余 4 次挂在
