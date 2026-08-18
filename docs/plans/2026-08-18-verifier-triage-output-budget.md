@@ -83,8 +83,65 @@ try { triage } catch (err) {
 
 ## T3 合并后真实验收
 
-在合并结果上：
+### 结论：verifier 阶段已在真实 worker 下跑通
 
-1. 全量 `npx vitest run`；
-2. 真实采集一次（worker + 一个真实 URL 源），确认 verifier 阶段跑通、job `completed`；
-3. 把真实命令 / 输出 / 退出码回填到 spec 或本 plan 末尾。
+**① 全量测试（合并结果 `f12ee5e2` 上）**
+
+```
+$ npx vitest run
+ Test Files  337 passed (337)
+      Tests  3056 passed (3056)
+```
+
+**② 实跑配置**：`llm-config.json`（未跟踪）的 `ingest:verifier-triage.maxTokens` 已同步改为 32768。
+
+**③ 环境坑（先踩后填）**：第一次验收连挂两次，事件流里 triage 照旧报
+`No object generated`，且**没有**新加的降级 warn。原因是 `ps` 查出**两个 worker 在抢任务**——
+13:06 由 `npm run dev:all` 起的旧进程（PID 8139）持有改动前的代码与缓存的 8192 配置，我 15:39
+起的新 worker（PID 48964）只是第二个消费者。**worker 是长驻进程，改配置或改 runtime 代码后必须重启
+`dev:all`，否则验收跑的是旧代码**——而这次「降级 warn 缺席」正是判定「跑的不是新代码」的指纹。
+重启后（PID 33239，16:25:07）只剩一个 worker，验收才有意义。
+
+**④ 真实验收（re-enrich `cel-shading`，job `e955651e`）**
+
+选 re-enrich 而不是 ingest：它走的是**同一个** `kind:'verify'` step → 同一个
+`runPageVerification`，但跳过 planner/writer，第三方代理的暴露面小一半。选 `cel-shading` 是因为
+它正是此前 triage 稳定挂掉的页面之一。
+
+```
+2026-08-18T08:46:58.527Z agent:run-started    | Ingest Verifier Triage started: cel-shading
+2026-08-18T08:48:54.798Z agent:run-completed  | Ingest Verifier Triage completed  {tokensUsed:24744}
+2026-08-18T08:48:54.798Z agent:step           | Ingest Verifier Triage produced final output {in:10112, out:14632}
+2026-08-18T08:48:57.280Z agent:run-started    | Ingest Verifier Apply started: cel-shading
+2026-08-18T08:52:32.964Z agent:run-completed  | Ingest Verifier Apply completed   {tokensUsed:15027}
+2026-08-18T08:52:32.971Z ingest:verify        | Verified cel-shading {flagged:2, searched:2, corrected:2}
+2026-08-18T08:52:33.164Z ingest:committing    | Committed 1 pages
+2026-08-18T08:52:33.169Z job:completed        | Job completed successfully
+```
+
+job `completed`，vault commit `c108e5a7`（`cel-shading.md` +35 −9）。核查实际改对了东西：把
+「《小美人鱼》是最后一部**主要依赖**手绘赛璐珞的长片」修正为「最后一部**使用**传统手绘赛璐珞片
+制作的长片」，并补上该片已有少数镜头用三维线框建模再转描上赛璐珞的过渡事实。
+
+**满足成功标准 7 的两条判据**：
+
+- `out:14632` **> 旧上限 8192** —— 正是被卡死的量级，32768 下正常完成；
+- 事件流中**没有** `Verifier triage failed … falling back to self-check` —— 走的是 triage 正路，
+  不是降级兜底。（这正是评审 Critical 指出的误报检测手段：只看 job `completed` 无法区分两者。）
+
+### 完整 ingest 全链路：受第三方代理限流阻塞，与本次改动无关
+
+重试原始故障 job `4ffcd813`（attempt 12）在 **planner 阶段** 20 秒内失败：
+
+```
+2026-08-18T08:53:48.243Z agent:error | Ingest Planner generation failed
+2026-08-18T08:53:48.244Z job:failed | Failed after 3 attempts. Last error: 您已达到请求频率限制，请降低请求频率
+```
+
+紧接 re-enrich 之后跑，把 `code.taluna.ai` 的额度打满了。这条链路的上游阶段（planner
+`claude-opus-4-8`、writer/enricher `claude-sonnet-5`）都经该代理，本次改动一个字都没碰。
+
+**旁证（该 job 的完整重试史，11 次）**：**7 次精确挂在 `Ingest Verifier Triage`**
+（08-12 ×3、08-13 ×2、08-17 ×2、08-18 ×1），全部是 `No object generated`；其余 4 次挂在
+planner/writer 的 502 / TLS 断连 / 限流。「稳定挂在 triage」与「上游偶发网络故障」是两类互不相干的
+失败，本次只修前者。
