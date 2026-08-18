@@ -47,7 +47,10 @@ ingest-service.ts
         │         ① triage skill 'ingest-verifier-triage' → { doubtfulClaims:[{excerpt,query,reason}] }
         │         ② 编排层 Tavily 搜索（query 去重+上限3+Promise.allSettled）
         │         ③ apply skill 'ingest-verifier-apply' → 证据驱动改 callout + citedSources
-        │       降级：未配置/triage 空/零证据 → 既有 'ingest-verifier'(v2) 自检 或 passthrough
+        │       降级：未配置/零证据/**triage 抛错** → 既有 'ingest-verifier'(v2) 自检；
+        │         自检**也抛错** → 原样通过 + emit `ingest:warn`（三处经同一个
+        │         `selfCheckOrPassthrough` 收口）；triage 空 → 直接 passthrough。
+        │         `AgentCancelled` / `BudgetExceededError` 穿透全部降级（控制流异常）
         │       provenance：citedSources 累积进 ctx.citedSources；URL 追加进页 frontmatter sources
         │       ctx.pending 按 path upsert（last-write-wins，覆盖 enricher 产出）
         │       checkpointAs: 'verifier-page'
@@ -116,7 +119,7 @@ Worker 启动时（`worker-entry.ts`）由 `buildSkillRegistry()` 将 `examples/
 | `budget.ts` | `createBudgetTracker`（job 级 token）+ `createRunStepTracker`（单实例 step）；超限抛 `BudgetExceededError`；T1.5 起 tracker 额外提供 `reserve(estimated)`/`settle(handle, actual)` 预扣 API，维持不变式 `tokensUsed + reserved <= maxTokensPerJob`（`assertWithin` 判定时一并计入 reserved）；额度不足时 `reserve()` 排队等待其他预留 `settle` 释放，若排队后即便所有在飞预留都结算完仍不够则拒绝并抛 `BudgetExceededError`；`settle` 只释放预留、不重复记账（真实消费仍由 `chargeTokens` 单一入口计入，避免双计） |
 | `overlay-vault.ts` | 读写隔离层：agent 读操作走 vault 快照，写操作累积为内存 diff，commit 时才一次性落地 |
 | `checkpoint.ts` | `loadCheckpoint(jobId)` → `IngestCheckpoint`；内存索引 + 落盘双写（checkpoints-repo）；挂于 `AgentContext.checkpoint?`，缺省时 orchestrator 行为不变。kinds：chunk-summary/plan/writer-page/enricher-page/verifier-page/`supplement-page`（re-enrich 专用，`getSupplementPage/putSupplementPage`）+ `cited-sources`（⑨ 续传补源：整张 `CitedSource[]` 单 blob，`getCitedSources/putCitedSources`，`verify-page` record 后 persist、`ingest-service` pipeline 前 rehydrate） |
-| `verify-page.ts` | `runPageVerification({ resolveSkill, ctx, input }): Promise<AgentRunResult>`（⑨）——逐页两段式联网核查：triage→编排层 `webSearch`→apply / 降级到 `ingest-verifier`(v2) 自检 / triage 空时 passthrough；apply 的 citedSources URL 经 `parseFrontmatter/serializeFrontmatter` 确定性追加进页 frontmatter `sources`，并累积进 `ctx.citedSources`（按 url 去重、合并 citedBy、fallbackContent 取匹配 snippet）。全程无 tools |
+| `verify-page.ts` | `runPageVerification({ resolveSkill, ctx, input }): Promise<AgentRunResult>`（⑨）——逐页两段式联网核查：triage→编排层 `webSearch`→apply / 降级到 `ingest-verifier`(v2) 自检 / triage 空时 passthrough。**降级链（2026-08-18）**：未配 web 搜索 / 零证据 / **triage 自身抛错** 三处都经 `selfCheckOrPassthrough` 转自检，自检也抛错则原样通过（`runId: 'passthrough-unverified'`、token 计 0）+ emit `ingest:warn`——核查是可降级步骤，而 orchestrator 的 fanout 是 fail-fast，让它裸奔会让一次核查失败废掉已产出的整本写页成果（真实事故：triage 的 `maxTokens` 8192 被 reasoning 吃光 → `NoObjectGeneratedError`，见 `docs/specs/2026-08-18-verifier-triage-output-budget.md`）。两个例外：**`AgentCancelled` / `BudgetExceededError` 穿透所有降级**（控制流异常，否则被中止或预算击穿的 job 会带着未核查页报 completed）；**`page.content` 缺失时抛原异常不 passthrough**（`ctx.pending` 按 path last-write-wins，空 content 会静默覆盖 enricher 整页）。**apply 阶段刻意不在降级范围内**——它已拿到证据，静默 passthrough 会丢掉已付费的核查结果；apply 的 citedSources URL 经 `parseFrontmatter/serializeFrontmatter` 确定性追加进页 frontmatter `sources`，并累积进 `ctx.citedSources`（按 url 去重、合并 citedBy、fallbackContent 取匹配 snippet）。全程无 tools |
 | `quiz-separator-guard.ts` 🆕 | `reconcileQuizSeparator({ first, rerun, emit, slug })`——enricher 产物的 quiz 答案分隔符护栏，与 `merge-update-fidelity.ts` 同构的「重写一次 → 回落」：违规（判定见 `wiki/quiz-separator.ts`）→ 把 `quizSeparatorViolations` 拼回输入重写一次 → 仍违规 → **确定性修复**（`repairQuizSeparator`，零 token）+ emit `ingest:warn`。**合规产物原样返回**（连 `AgentRunResult` 对象本体都不换），护栏不得改动守约产物的任何字节。回落选确定性修复而非保留原样：修复固化进 vault 后可 git diff 审阅、可回滚，比让答案继续剧透强 |
 | `supplement-page.ts` | `runPageSupplement({ skill, ctx, input }): Promise<AgentRunResult>`——re-enrich 专用，画像探针驱动正文缺口补全：调 skill（`reenrich-supplement`）产候选 → `supplement-guard.ts::checkSupplementFidelity` 4 项确定性护栏校验 → 不过则把 `violations[]` 拼回输入重写一次 → 仍不过则回落原文 passthrough（emit `reenrich:supplement-fallback`，不阻断后续阶段）。共用 fanout 骨架（`orchestrator.ts` 的 `kind:'supplement'` 分支），仅「每项计算」不同 |
 

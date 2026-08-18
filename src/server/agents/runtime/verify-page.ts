@@ -1,4 +1,6 @@
 import { runAgentLoop, type AgentRunResult } from './agent-loop';
+import { AgentCancelled } from './errors';
+import { BudgetExceededError } from './budget';
 import { isWebSearchConfigured, webSearch, type WebSearchResult } from '../../search/web-search';
 import { parseFrontmatter, serializeFrontmatter } from '../../wiki/frontmatter';
 import type { AgentContext, SkillTemplate, CitedSource } from '../types';
@@ -34,11 +36,23 @@ export async function runPageVerification(opts: {
 
   // 全局降级：未配置 web 搜索 → 既有自检 skill。
   if (!isWebSearchConfigured()) {
-    return runAgentLoop({ skill: resolveSkill(SELF_CHECK_SKILL), ctx, input });
+    return selfCheckOrPassthrough({ resolveSkill, ctx, input, page });
   }
 
-  // ① triage
-  const triage = await runAgentLoop({ skill: resolveSkill(TRIAGE_SKILL), ctx, input });
+  // ① triage。核查是可降级步骤：triage 自身抛错（典型是 reasoning 吃光输出预算、
+  // generateObject 拿到空响应）不该让已经产出的写页成果整个 job 失败——orchestrator 的
+  // fanout 是刻意的 fail-fast，异常一路冒上去就是 job failed。
+  let triage: AgentRunResult;
+  try {
+    triage = await runAgentLoop({ skill: resolveSkill(TRIAGE_SKILL), ctx, input });
+  } catch (err) {
+    if (isControlFlowError(err)) throw err;
+    ctx.emit('ingest:warn', `Verifier triage failed for ${page.slug ?? '?'} — falling back to self-check`, {
+      slug: page.slug ?? null,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return selfCheckOrPassthrough({ resolveSkill, ctx, input, page });
+  }
   const claims = extractClaims(triage.output);
 
   // triage 无存疑断言 → passthrough（不搜索、不 apply，比 P2 更省）。
@@ -80,7 +94,7 @@ export async function runPageVerification(opts: {
       flagged: claims.length,
       searched: queries.length,
     });
-    return runAgentLoop({ skill: resolveSkill(SELF_CHECK_SKILL), ctx, input });
+    return selfCheckOrPassthrough({ resolveSkill, ctx, input, page });
   }
 
   // ③ apply：把 evidence（仅 snippet）喂给无 tools 结构化输出。
@@ -121,6 +135,46 @@ export async function runPageVerification(opts: {
     content,
   };
   return { ...applyRun, output: entry };
+}
+
+/**
+ * 控制流异常（取消 / job 级预算击穿）不是「这一步失败了」，必须穿透所有降级——兜成
+ * passthrough 会让被中止或已击穿预算的 job 带着一堆未核查页报 completed。
+ * 与 orchestrator 的 chunk-summarizer 降级同一判据（见 orchestrator.ts 的 BudgetExceeded 注释）。
+ */
+function isControlFlowError(err: unknown): boolean {
+  return err instanceof AgentCancelled || err instanceof BudgetExceededError;
+}
+
+/**
+ * 「转自检」的唯一收口：跑自检 skill，它自己也挂就原样通过 + warn。
+ *
+ * 三处降级（未配 web 搜索 / triage 抛错 / 零证据）都走这里——自检 skill 与 triage 同样会撞
+ * 输出预算天花板，任一处让它裸奔，一次可降级的核查就会废掉整个采集。warn 让「这页没被核查」
+ * 在 job 事件与 UI 时间线里可见（ingest-live-view 收全部 `ingest:` 事件），而不是静默通过。
+ */
+async function selfCheckOrPassthrough(opts: {
+  resolveSkill: (id: string) => SkillTemplate;
+  ctx: AgentContext;
+  input: unknown;
+  page: PageInput;
+}): Promise<AgentRunResult> {
+  const { resolveSkill, ctx, input, page } = opts;
+  try {
+    return await runAgentLoop({ skill: resolveSkill(SELF_CHECK_SKILL), ctx, input });
+  } catch (err) {
+    if (isControlFlowError(err)) throw err;
+    // 没有上一阶段正文可原样通过时，宁可抛原异常也不要提交空页：pending 按 path
+    // last-write-wins，空 content 会静默覆盖 enricher 已产出的整页。
+    if (!page.content) throw err;
+    ctx.emit('ingest:warn', `Verifier self-check failed for ${page.slug ?? '?'} — page passes through unverified`, {
+      slug: page.slug ?? null,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    // 合成 result：抛错路径拿不到 usage，token 计 0（漏账是既有行为，见 spec）。runId 用
+    // 字面量而非 UUID——无消费方，可 grep 的固定串比随机 id 有用（同 orchestrator 的 'cached-page'）。
+    return { runId: 'passthrough-unverified', output: passthroughEntry(page), tokensUsed: 0, stepCount: 0, cacheHitTokens: 0 };
+  }
 }
 
 function extractClaims(output: unknown): DoubtfulClaim[] {
