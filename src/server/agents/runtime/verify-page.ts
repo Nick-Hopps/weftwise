@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { runAgentLoop, type AgentRunResult } from './agent-loop';
+import { AgentCancelled } from './errors';
 import { isWebSearchConfigured, webSearch, type WebSearchResult } from '../../search/web-search';
 import { parseFrontmatter, serializeFrontmatter } from '../../wiki/frontmatter';
 import type { AgentContext, SkillTemplate, CitedSource } from '../types';
@@ -37,8 +39,35 @@ export async function runPageVerification(opts: {
     return runAgentLoop({ skill: resolveSkill(SELF_CHECK_SKILL), ctx, input });
   }
 
-  // ① triage
-  const triage = await runAgentLoop({ skill: resolveSkill(TRIAGE_SKILL), ctx, input });
+  // ① triage。核查是可降级步骤：triage 自身抛错（典型是 reasoning 吃光输出预算、
+  // generateObject 拿到空响应）不该让已经产出的写页成果整个 job 失败——orchestrator 的
+  // fanout 是刻意的 fail-fast，异常一路冒上去就是 job failed。降级链与既有「零证据 → 自检」
+  // 收口一致：triage 挂 → 自检 skill → 仍挂则原样通过。两级都 emit ingest:warn，让
+  //「这页没被核查」在 job 事件与 UI 里可见，而不是静默通过。
+  // AgentCancelled 必须穿透两层：取消不是失败，兜成 passthrough 会把用户的主动中止
+  // 变成一次静默的无核查入库。
+  let triage: AgentRunResult;
+  try {
+    triage = await runAgentLoop({ skill: resolveSkill(TRIAGE_SKILL), ctx, input });
+  } catch (err) {
+    if (err instanceof AgentCancelled) throw err;
+    ctx.emit('ingest:warn', `Verifier triage failed for ${page.slug ?? '?'} — falling back to self-check`, {
+      slug: page.slug ?? null,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    try {
+      return await runAgentLoop({ skill: resolveSkill(SELF_CHECK_SKILL), ctx, input });
+    } catch (selfCheckErr) {
+      if (selfCheckErr instanceof AgentCancelled) throw selfCheckErr;
+      ctx.emit('ingest:warn', `Verifier self-check also failed for ${page.slug ?? '?'} — page passes through unverified`, {
+        slug: page.slug ?? null,
+        error: selfCheckErr instanceof Error ? selfCheckErr.message : String(selfCheckErr),
+      });
+      // 合成 result：triage 抛错时拿不到 usage，token 计 0（漏账是既有行为，见 spec）。
+      // runId 用真 UUID 而非假 id，保持事件可追踪。
+      return { runId: randomUUID(), output: passthroughEntry(page), tokensUsed: 0, stepCount: 0, cacheHitTokens: 0 };
+    }
+  }
   const claims = extractClaims(triage.output);
 
   // triage 无存疑断言 → passthrough（不搜索、不 apply，比 P2 更省）。
