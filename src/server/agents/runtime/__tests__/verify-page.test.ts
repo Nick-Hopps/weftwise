@@ -13,6 +13,7 @@ vi.mock('../../../search/web-search', () => ({
 import { runPageVerification } from '../verify-page';
 import type { AgentContext, CitedSource } from '../../types';
 import { AgentCancelled } from '../errors';
+import { BudgetExceededError } from '../budget';
 
 const PAGE_MD = `---\ntitle: Quicksort\ncreated: '2026-01-01'\nupdated: '2026-01-01'\ntags: []\nsources: []\n---\n\nBody prose.\n\n> [!example] 例题\n> Quicksort was invented in 1959.\n`;
 
@@ -201,5 +202,66 @@ describe('runPageVerification', () => {
     const ctx = makeCtx();
     await expect(runPageVerification({ resolveSkill, ctx, input: baseInput() })).rejects.toBeInstanceOf(AgentCancelled);
     expect(runAgentLoop).toHaveBeenCalledTimes(2);
+  });
+
+  it('apply 抛错 → 原样上抛（降级只包 triage/自检，不得包住 apply）', async () => {
+    isWebSearchConfigured.mockReturnValue(true);
+    runAgentLoop
+      .mockResolvedValueOnce({ runId: 'r1', output: { doubtfulClaims: [{ excerpt: 'e', query: 'q', reason: 'r' }] }, tokensUsed: 1, stepCount: 1, cacheHitTokens: 0 })
+      .mockRejectedValueOnce(new Error('apply boom'));
+    webSearch.mockResolvedValue([{ title: 't', url: 'https://x.com', snippet: 's' }]);
+    const ctx = makeCtx();
+    // apply 已经拿到证据，是真正的核查产出环节；静默 passthrough 会丢掉已付费的核查结果。
+    await expect(runPageVerification({ resolveSkill, ctx, input: baseInput() })).rejects.toThrow('apply boom');
+  });
+
+  it('triage 抛 BudgetExceededError → 原样上抛（预算击穿是控制流，不降级）', async () => {
+    isWebSearchConfigured.mockReturnValue(true);
+    runAgentLoop.mockRejectedValueOnce(new BudgetExceededError('maxTokensPerJob', 10, 5));
+    const ctx = makeCtx();
+    await expect(runPageVerification({ resolveSkill, ctx, input: baseInput() })).rejects.toBeInstanceOf(BudgetExceededError);
+    expect(runAgentLoop).toHaveBeenCalledTimes(1);
+  });
+
+  it('自检抛 BudgetExceededError → 原样上抛（不兜成 passthrough）', async () => {
+    isWebSearchConfigured.mockReturnValue(true);
+    runAgentLoop
+      .mockRejectedValueOnce(new Error('triage boom'))
+      .mockRejectedValueOnce(new BudgetExceededError('maxTokensPerJob', 10, 5));
+    const ctx = makeCtx();
+    await expect(runPageVerification({ resolveSkill, ctx, input: baseInput() })).rejects.toBeInstanceOf(BudgetExceededError);
+    expect(runAgentLoop).toHaveBeenCalledTimes(2);
+  });
+
+  it('零证据 → 自检抛错 → 原样通过（三处「转自检」统一收口）', async () => {
+    isWebSearchConfigured.mockReturnValue(true);
+    runAgentLoop
+      .mockResolvedValueOnce({ runId: 'r1', output: { doubtfulClaims: [{ excerpt: 'x', query: 'q', reason: 'r' }] }, tokensUsed: 1, stepCount: 1, cacheHitTokens: 0 })
+      .mockRejectedValueOnce(new Error('self-check boom'));
+    webSearch.mockResolvedValue([]); // 零证据 → 转自检
+    const ctx = makeCtx();
+    const r = await runPageVerification({ resolveSkill, ctx, input: baseInput() });
+    expect(runAgentLoop).toHaveBeenCalledTimes(2);
+    expect((r.output as { content: string }).content).toBe(PAGE_MD);
+    expect(warnMessages(ctx)).toHaveLength(1);
+  });
+
+  it('未配置 web 搜索 → 自检抛错 → 原样通过（同一处收口）', async () => {
+    isWebSearchConfigured.mockReturnValue(false);
+    runAgentLoop.mockRejectedValueOnce(new Error('self-check boom'));
+    const ctx = makeCtx();
+    const r = await runPageVerification({ resolveSkill, ctx, input: baseInput() });
+    expect(runAgentLoop).toHaveBeenCalledTimes(1);
+    expect((r.output as { content: string }).content).toBe(PAGE_MD);
+    expect(warnMessages(ctx)).toHaveLength(1);
+  });
+
+  it('content 缺失时不 passthrough，抛原异常（宁可失败也不提交空页覆盖上一阶段产物）', async () => {
+    isWebSearchConfigured.mockReturnValue(false);
+    runAgentLoop.mockRejectedValueOnce(new Error('self-check boom'));
+    const ctx = makeCtx();
+    await expect(
+      runPageVerification({ resolveSkill, ctx, input: baseInput({ content: undefined }) }),
+    ).rejects.toThrow('self-check boom');
   });
 });
