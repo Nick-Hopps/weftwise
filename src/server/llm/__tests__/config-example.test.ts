@@ -62,4 +62,14 @@ describe('llm-config.example.json', () => {
     expect(jsonSchemaText).not.toContain('"reshape:section"');
     expect(jsonSchemaText).toContain('"ingest:image"');
   });
+
+  it('ingest:verifier-triage 的输出预算能容纳 reasoning 模型的思考量', () => {
+    // maxOutputTokens 对 reasoning 模型是「reasoning + 可见内容」的合计上限。实测
+    // deepseek-v4-flash 在该 skill 上思考量 2.2k~13.5k（cel-shading 一页就要 13469），
+    // 8192 会被思考吃光、可见内容 0 token → generateObject 抛 NoObjectGeneratedError，
+    // 整个采集卡死在核查这一步（见 docs/specs/2026-08-18-verifier-triage-output-budget.md）。
+    // 刻意只锁 triage 这一条、不遍历全 task：哪个 task 跑 reasoning 模型由用户配置决定，
+    // 测试无从判断，写成通用规则只会变成误报源。
+    expect(example.tasks['ingest:verifier-triage'].maxTokens).toBeGreaterThanOrEqual(32768);
+  });
 });
