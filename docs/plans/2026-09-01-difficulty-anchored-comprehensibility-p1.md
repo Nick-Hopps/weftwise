@@ -106,6 +106,12 @@ T1 → T2 → T3 → T4 → T5 → T6（依赖全部）
          （T3 依赖 T1 的派生读接口；T2/T3 可部分并行但 skill 输入契约以 T2 的 plan 字段为准）
 ```
 
+## 执行偏差记录（实现时确认）
+
+- D-1（T3）：agent-loop **无需新增分支**——「tools + 无 outputSchema → generateText 文本路径」已存在（`generateTextResult`），writer 去 schema 即自动命中；实际新增的是 orchestrator 的 `assemblePageFromText` step flag 与组装纯函数。
+- D-2（T3）：plan 中「per-page 估算对 deep 页乘系数」简化不做——`estimatePerPageTokens` 本就是 job 级粗均分，输出上限由 `maxTokens: 65536` 与预算预检 fail-fast 兜底，deep 页数量少时偏差可忽略；若实测预扣排队成为瓶颈再补。
+- D-3（T6）：e2e 验收期间 packyapi 的 anthropic 分组（claude-sale）整组 503（opus-4-8 / sonnet-5 均无可用渠道，probe 复现 `model_not_found`），与代码无关。机械验收（S4）改用 deepseek-v4-pro 直连跑通；S1 同模型质量对比待渠道恢复后补跑（基线页由 sonnet 系产出，跨模型对比会混淆模型差异与链路差异）。
+
 ## 风险与回退
 
 - R1 文本路径在 packyapi/openai-compatible 上的行为：无 finish 强制，理论上无死循环结构；T3 验收必须包含 deepseek/anthropic 经 packyapi 的真实调用。回退：skill 版本门可退回 v6（generateObject 路径保留未删，本期不删旧分支——删旧归 P1 合并后的清理 commit 或后续期）。
