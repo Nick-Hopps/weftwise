@@ -40,7 +40,7 @@ describe('llm-config.example.json', () => {
       'research:queries', 'research:triage',
       'ingest:planner', 'ingest:chunk-summarizer', 'ingest:writer', 'ingest:enricher', 'ingest:image',
       'ingest:verifier', 'ingest:verifier-triage', 'ingest:verifier-apply',
-      'reenrich:supplement', 'reshape:page',
+      'reenrich:supplement', 'reshape:page', 'explain:card',
     ];
 
     expect(new Set(Object.keys(example.tasks))).toEqual(new Set(expected));

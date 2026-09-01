@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   FileCode2,
   FileText,
@@ -18,6 +19,8 @@ import { UrlSourcePreview } from './url-source-preview';
 import { LensFeedback } from './lens-feedback';
 import { PageActions, ReshapeStatus, type ReshapeState } from './page-actions';
 import { SelectionAskButton } from './selection-ask-button';
+import { ExplainCardsLayer } from './explain-cards-layer';
+import { useExplainCards } from '@/hooks/use-explain-cards';
 import { ReadingProgress } from './reading-progress';
 import { usePageReadBeacon } from './use-page-read-beacon';
 import { ArticleToc } from './article-toc';
@@ -125,6 +128,26 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   }, [showSplit, docs, slug]);
 
   const lens = useLens(props.subjectSlug, slug);
+  // 深入解释卡片（P2）：锚点绑定 canonical 正文，仅原文视图展示与触发。
+  const explainCards = useExplainCards(slug);
+  const router = useRouter();
+  const mergeCardAndRefresh = useCallback(
+    async (id: string) => {
+      await explainCards.mergeCard(id); // 失败由卡片组件的 run() 捕获展示
+      router.refresh(); // 正文已在服务端变更，刷新 RSC 拿到并入后的内容
+    },
+    [explainCards.mergeCard, router], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  // 生成入口的 promise 不能裸挂（评审 I-2）：prepare 400/网络失败要么有 failed 卡片
+  // 兜底（invalidate 已在 hook finally 里），要么至少不产生 unhandled rejection。
+  const explainSelectionSafe = useCallback(
+    (selection: Parameters<typeof explainCards.explainSelection>[0]) => {
+      void explainCards.explainSelection(selection).catch((err) => {
+        console.error('[explain-card] generation failed:', err);
+      });
+    },
+    [explainCards.explainSelection], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const reshaped = lens.data?.renderedMd;
   const reshapeUsable = reshaped != null && lens.data?.source !== 'canonical';
   const showOriginal = viewPreference === 'canonical';
@@ -224,7 +247,19 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
             <SelectionAskButton
               containerRef={articleRef}
               sourceKind={usingReshaped ? 'reshape' : 'canonical'}
+              onExplain={usingReshaped ? undefined : explainSelectionSafe}
             />
+            {!usingReshaped && (
+              <ExplainCardsLayer
+                containerRef={articleRef}
+                body={props.content}
+                cards={explainCards.cards}
+                streaming={explainCards.streaming}
+                onPatch={explainCards.patchCard}
+                onRemove={explainCards.removeCard}
+                onMerge={mergeCardAndRefresh}
+              />
+            )}
           </div>
           <div className="min-w-0 border-t border-border bg-canvas lg:border-l lg:border-t-0 lg:min-h-0 lg:overflow-hidden">
             <SourcesPane docs={docs} loading={loading} error={error} />
@@ -241,7 +276,19 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
       <SelectionAskButton
         containerRef={articleRef}
         sourceKind={usingReshaped ? 'reshape' : 'canonical'}
+        onExplain={usingReshaped ? undefined : explainSelectionSafe}
       />
+      {!usingReshaped && (
+        <ExplainCardsLayer
+          containerRef={articleRef}
+          body={props.content}
+          cards={explainCards.cards}
+          streaming={explainCards.streaming}
+          onPatch={explainCards.patchCard}
+          onRemove={explainCards.removeCard}
+          onMerge={mergeCardAndRefresh}
+        />
+      )}
     </div>
   );
 }

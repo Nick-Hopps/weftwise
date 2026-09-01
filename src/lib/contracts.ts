@@ -264,7 +264,7 @@ export interface PageListResult {
 
 export interface Job {
   id: string;
-  type: 'ingest' | 'lint' | 'save-to-wiki' | 'embed-index' | 'curate' | 're-enrich' | 'fix' | 'research' | 'research-import' | 'image-insert';
+  type: 'ingest' | 'lint' | 'save-to-wiki' | 'embed-index' | 'curate' | 're-enrich' | 'fix' | 'research' | 'research-import' | 'image-insert' | 'card-image';
   status: 'pending' | 'running' | 'completed' | 'failed';
   paramsJson: string;
   resultJson: string | null;
@@ -1185,6 +1185,7 @@ export type EvidenceKind =
   | 'self-report-hard'  // 原 too_hard：整页讲法太难
   | 'self-report-easy'  // 原 too_easy：整页讲法太浅
   | 'citation-hit'      // Ask AI 回答引用命中
+  | 'deep-explain-request' // 选区「深入解释」点击（P2 卡片；难点表后验信号）
   | 'reshape-request'   // 重塑请求
   | 'page-read'         // 滚动到底 + 停留 ≥30s
   | 'concept-unknown';  // 重塑版里的「这个我其实不懂」（由地图纠错入口写入）
@@ -1208,6 +1209,7 @@ export const EVIDENCE_KIND_META: Record<EvidenceKind, EvidenceKindMeta> = {
   'self-report-hard': { polarity: 'negative', strength: 'strong' },
   'self-report-easy': { polarity: 'positive', strength: 'weak' },
   'citation-hit': { polarity: 'negative', strength: 'weak' },
+  'deep-explain-request': { polarity: 'negative', strength: 'strong' },
   'reshape-request': { polarity: 'negative', strength: 'weak' },
   'page-read': { polarity: 'exposure', strength: 'weak' },
   'concept-unknown': { polarity: 'negative', strength: 'strong' },
@@ -1226,6 +1228,23 @@ export const STYLE_BEARING_EVIDENCE_KINDS: readonly EvidenceKind[] = [
   'self-report-hard',
   'self-report-easy',
 ];
+
+// ── 深入解释卡片（P2：选区定向深挖的暂存区，可编辑、可并入正文）────────────
+export type ExplainCardStatus = 'generating' | 'ready' | 'failed' | 'merged';
+
+export interface ExplainCard {
+  id: string;
+  subjectId: string;
+  pageSlug: string;
+  anchor: PersistedMarkdownBlockAnchor;
+  quote: string;
+  section: string | null;
+  contentMd: string;
+  status: ExplainCardStatus;
+  collapsed: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export type MasteryState = 'unknown' | 'exposed' | 'mastered' | 'struggling';
 export type MasteryConfidence = 'none' | 'low' | 'high';

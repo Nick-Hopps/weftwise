@@ -40,6 +40,7 @@ export function jobTypeVerb(type: string): MessageKey {
     case 'research': return 'jobs.activity.research';
     case 'research-import': return 'jobs.activity.researchImport';
     case 'image-insert': return 'jobs.activity.imageInsert';
+    case 'card-image': return 'jobs.activity.cardImage';
     default: return 'jobs.activity.processing';
   }
 }

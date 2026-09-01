@@ -26,6 +26,7 @@ import {
   type ResetConfirmationState,
 } from './reset-confirmation-state';
 import { apiFetch, useApiFetch } from '@/lib/api-fetch';
+import { createSSEParser } from '@/lib/sse-parser';
 import { useUIStore } from '@/stores/ui-store';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
 import { cn } from '@/lib/cn';
@@ -87,47 +88,7 @@ function parsePassages(content: string, title: string): Passage[] {
   return out.slice(0, 40);
 }
 
-interface SSEEvent {
-  event: string;
-  data: unknown;
-}
-
-/**
- * Incremental SSE parser. Browsers may deliver a frame split across multiple
- * `reader.read()` chunks; callers keep a rolling buffer and call `parse()` —
- * only complete `\n\n`-terminated frames are consumed, the remainder stays in
- * the buffer for the next read.
- */
-function createSSEParser() {
-  let buffer = '';
-  return {
-    push(chunk: string, onEvent: (ev: SSEEvent) => void) {
-      buffer += chunk;
-      let boundary: number;
-      // Events are separated by a blank line (\n\n).
-      while ((boundary = buffer.indexOf('\n\n')) !== -1) {
-        const frame = buffer.slice(0, boundary);
-        buffer = buffer.slice(boundary + 2);
-        let eventName = '';
-        let dataLine = '';
-        for (const line of frame.split('\n')) {
-          if (line.startsWith('event: ')) eventName = line.slice(7).trim();
-          else if (line.startsWith('data: ')) dataLine = line.slice(6);
-        }
-        if (!dataLine) continue;
-        try {
-          const data = JSON.parse(dataLine);
-          onEvent({ event: eventName, data });
-        } catch {
-          /* malformed JSON — drop this frame */
-        }
-      }
-    },
-    reset() {
-      buffer = '';
-    },
-  };
-}
+// SSE 解析抽到 lib/sse-parser.ts（/api/query 与 /api/explain-cards 共用单一实现）。
 
 interface ChatInterfaceProps {
   variant?: 'standalone' | 'embedded';

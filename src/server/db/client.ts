@@ -643,6 +643,37 @@ function migrateConceptDifficulties(): void {
   `);
 }
 
+// 深入解释卡片（P2）：卡片 + 例图两表。
+function migrateExplainCards(): void {
+  const sqlite = rawSqlite!;
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS explain_cards (
+      id TEXT PRIMARY KEY,
+      subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+      page_slug TEXT NOT NULL,
+      anchor_json TEXT NOT NULL,
+      quote TEXT NOT NULL,
+      section TEXT,
+      content_md TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'generating',
+      collapsed INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS explain_cards_page_idx
+      ON explain_cards(subject_id, page_slug);
+    CREATE TABLE IF NOT EXISTS explain_card_assets (
+      id TEXT PRIMARY KEY,
+      card_id TEXT NOT NULL REFERENCES explain_cards(id) ON DELETE CASCADE,
+      media_type TEXT NOT NULL,
+      data_base64 TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS explain_card_assets_card_idx
+      ON explain_card_assets(card_id);
+  `);
+}
+
 // T3.2：待研究问题队列（Ask AI 未命中信号 + 手动添加）。
 function migrateResearchBacklog(): void {
   const sqlite = rawSqlite!;
@@ -1007,6 +1038,7 @@ function ensureTables() {
       dropProfileSignals();
       migratePageEvidence();
       migrateConceptDifficulties();
+      migrateExplainCards();
       migrateResearchBacklog();
       migrateResearchProvenance();
       dedupeSourcesForUniqueIdentity();

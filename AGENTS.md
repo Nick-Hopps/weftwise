@@ -192,7 +192,7 @@ LLM 配置存放于 `llm-config.json`（参考 `llm-config.example.json`），�
 - **路径风格**：TS 路径别名 `@/*` → `src/*`。
 - **检索改动纪律**：改动 `src/server/search/**`（hybrid-retrieval / semantic-search / vector-math）或调整其参数（如 `RRF_K`/`VEC_K`）时，须附带 `npm run eval:retrieval` 前后对比数字（recall@5/10 + MRR），指标计算纯函数见 `src/server/search/eval-metrics.ts`。
 - **可理解性改动纪律**：改动 writer / enricher 的 prompt 或 exposition/augmentation 指令时，须附带 `npm run eval:comprehensibility` 同源样本前后对比分（五维 rubric，指标纯函数见 `src/server/eval/comprehensibility-metrics.ts`；基线留底在 `docs/eval-baselines/`）。
-- **难点表**：概念难度先验存 `concept_difficulties`（planner v4 产出，`db/repos/difficulty-repo.ts`）；ingest 流水线内难点经 plan 条目透传（先验-only），writer 按**条目粒度**（难度 + explainForms）分配讲解预算，verifier 搜索预算用页级 `derivePageDepthTier(difficulties)` 聚合判定——档位规则不得在别处复刻。后验从 `page_evidence` 读时派生（`profile/difficulty.ts::deriveConceptDifficulty`，只升不降，**不写回表**），P1 阶段为 P2 就绪接口（深入解释卡片落地后才有生产证据流），P2 接线消费。
+- **难点表**：概念难度先验存 `concept_difficulties`（planner v4 产出，`db/repos/difficulty-repo.ts`）；ingest 流水线内难点经 plan 条目透传（先验-only），writer 按**条目粒度**（难度 + explainForms）分配讲解预算，verifier 搜索预算用页级 `derivePageDepthTier(difficulties)` 聚合判定——档位规则不得在别处复刻。后验从 `page_evidence` 读时派生（`profile/difficulty.ts::deriveConceptDifficulty`，只升不降，**不写回表**），生产消费者为 `profile/difficulty-io.ts::buildPageDifficulties`（P2 深入解释卡片的 prompt 输入；`deep-explain-request` / `selection-ask` / `quiz-wrong` 证据按页聚合抬档）。
 
 ---
 

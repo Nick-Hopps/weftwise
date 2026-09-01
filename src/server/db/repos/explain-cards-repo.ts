@@ -1,0 +1,144 @@
+import { randomUUID } from 'node:crypto';
+import { and, asc, eq } from 'drizzle-orm';
+import { getDb } from '../client';
+import { explainCards, explainCardAssets } from '../schema';
+import {
+  PersistedMarkdownBlockAnchorSchema,
+  type ExplainCard,
+  type ExplainCardStatus,
+  type PersistedMarkdownBlockAnchor,
+} from '@/lib/contracts';
+
+/**
+ * 深入解释卡片 repo（P2）。卡片是「即时深挖的暂存区」（spec D2/O3）：
+ * DB 主存、编辑不过 Saga；并入正文（merged）后内容才进 vault 真源。
+ * 生命周期：删页/move 挂 indexer 与 page-identity-migration，删 subject 走
+ * FK CASCADE + deleteWithContents 显式清单双保险。
+ */
+export interface CreateCardInput {
+  subjectId: string;
+  pageSlug: string;
+  anchor: PersistedMarkdownBlockAnchor;
+  quote: string;
+  section: string | null;
+}
+
+function toCard(r: typeof explainCards.$inferSelect): ExplainCard {
+  return {
+    id: r.id,
+    subjectId: r.subjectId,
+    pageSlug: r.pageSlug,
+    anchor: PersistedMarkdownBlockAnchorSchema.parse(JSON.parse(r.anchorJson)),
+    quote: r.quote,
+    section: r.section,
+    contentMd: r.contentMd,
+    status: r.status as ExplainCardStatus,
+    collapsed: r.collapsed !== 0,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+  };
+}
+
+export function createCard(input: CreateCardInput): ExplainCard {
+  const db = getDb();
+  const now = new Date().toISOString();
+  const row = {
+    id: randomUUID(),
+    subjectId: input.subjectId,
+    pageSlug: input.pageSlug,
+    anchorJson: JSON.stringify(PersistedMarkdownBlockAnchorSchema.parse(input.anchor)),
+    quote: input.quote,
+    section: input.section,
+    contentMd: '',
+    status: 'generating',
+    collapsed: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+  db.insert(explainCards).values(row).run();
+  return toCard(row as typeof explainCards.$inferSelect);
+}
+
+export function getCard(id: string): ExplainCard | null {
+  const db = getDb();
+  const row = db.select().from(explainCards).where(eq(explainCards.id, id)).get();
+  return row ? toCard(row) : null;
+}
+
+export function listForPage(subjectId: string, pageSlug: string): ExplainCard[] {
+  const db = getDb();
+  return db
+    .select()
+    .from(explainCards)
+    .where(and(eq(explainCards.subjectId, subjectId), eq(explainCards.pageSlug, pageSlug)))
+    .orderBy(asc(explainCards.createdAt))
+    .all()
+    .map(toCard);
+}
+
+export function updateContent(id: string, contentMd: string, status?: ExplainCardStatus): void {
+  const db = getDb();
+  db.update(explainCards)
+    .set({ contentMd, ...(status ? { status } : {}), updatedAt: new Date().toISOString() })
+    .where(eq(explainCards.id, id))
+    .run();
+}
+
+export function setStatus(id: string, status: ExplainCardStatus): void {
+  const db = getDb();
+  db.update(explainCards)
+    .set({ status, updatedAt: new Date().toISOString() })
+    .where(eq(explainCards.id, id))
+    .run();
+}
+
+export function setCollapsed(id: string, collapsed: boolean): void {
+  const db = getDb();
+  db.update(explainCards)
+    .set({ collapsed: collapsed ? 1 : 0, updatedAt: new Date().toISOString() })
+    .where(eq(explainCards.id, id))
+    .run();
+}
+
+export function appendImage(cardId: string, asset: { mediaType: string; dataBase64: string }): string {
+  const db = getDb();
+  const id = randomUUID();
+  db.insert(explainCardAssets)
+    .values({ id, cardId, mediaType: asset.mediaType, dataBase64: asset.dataBase64, createdAt: new Date().toISOString() })
+    .run();
+  return id;
+}
+
+export function getAsset(id: string): { id: string; cardId: string; mediaType: string; dataBase64: string } | null {
+  const db = getDb();
+  const row = db.select().from(explainCardAssets).where(eq(explainCardAssets.id, id)).get();
+  return row ?? null;
+}
+
+export function deleteCard(id: string): void {
+  const db = getDb();
+  // FK CASCADE 已删 asset；显式先删一遍作双保险（与 deleteWithContents 同风格）。
+  db.delete(explainCardAssets).where(eq(explainCardAssets.cardId, id)).run();
+  db.delete(explainCards).where(eq(explainCards.id, id)).run();
+}
+
+/** 删页生命周期（indexer 删除分支 / merge / split / rebuild 共用）。 */
+export function deleteByPage(subjectId: string, pageSlug: string): void {
+  const db = getDb();
+  for (const row of db
+    .select({ id: explainCards.id })
+    .from(explainCards)
+    .where(and(eq(explainCards.subjectId, subjectId), eq(explainCards.pageSlug, pageSlug)))
+    .all()) {
+    deleteCard(row.id);
+  }
+}
+
+/** move 生命周期（page-identity-migration，须在 indexTouchedPages 之前跑）。 */
+export function movePage(subjectId: string, fromSlug: string, toSlug: string): void {
+  const db = getDb();
+  db.update(explainCards)
+    .set({ pageSlug: toSlug, updatedAt: new Date().toISOString() })
+    .where(and(eq(explainCards.subjectId, subjectId), eq(explainCards.pageSlug, fromSlug)))
+    .run();
+}

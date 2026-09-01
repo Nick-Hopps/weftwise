@@ -359,6 +359,43 @@ export const conceptDifficulties = sqliteTable(
   }),
 );
 
+// 深入解释卡片（P2）：选区定向深挖的暂存区。DB 主存（O3 拍板）——编辑不过 Saga，
+// 并入正文后内容才进 vault 真源；未并入卡片不随归档/rebuild（定位即暂存区）。
+export const explainCards = sqliteTable(
+  'explain_cards',
+  {
+    id: text('id').primaryKey(),
+    subjectId: text('subject_id')
+      .notNull()
+      .references(() => subjects.id, { onDelete: 'cascade' }),
+    pageSlug: text('page_slug').notNull(),
+    anchorJson: text('anchor_json').notNull(), // PersistedMarkdownBlockAnchor
+    quote: text('quote').notNull(),
+    section: text('section'),
+    contentMd: text('content_md').notNull().default(''),
+    status: text('status').notNull().default('generating'), // generating|ready|failed|merged
+    collapsed: integer('collapsed').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => ({ pageIdx: index('explain_cards_page_idx').on(t.subjectId, t.pageSlug) }),
+);
+
+// 卡片例图：base64 主存（仿 page_rendition_assets），经 /api/card-assets/[id] 以 URL 供正文引用。
+export const explainCardAssets = sqliteTable(
+  'explain_card_assets',
+  {
+    id: text('id').primaryKey(),
+    cardId: text('card_id')
+      .notNull()
+      .references(() => explainCards.id, { onDelete: 'cascade' }),
+    mediaType: text('media_type').notNull(),
+    dataBase64: text('data_base64').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => ({ cardIdx: index('explain_card_assets_card_idx').on(t.cardId) }),
+);
+
 // T3.2：待研究问题队列（Ask AI 未命中信号 + 手动添加），subject-scoped。
 export const researchBacklog = sqliteTable('research_backlog', {
   id: text('id').primaryKey(),
