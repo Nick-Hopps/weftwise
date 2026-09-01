@@ -202,7 +202,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   // planner v4 起：每页标注概念难点 difficulties；writer v7 起：文本产出 + 难点定向（P1）。
   const MIN_SKILL_VERSIONS: Record<string, number> = {
     'ingest-planner': 4, 'ingest-writer': 7,
-    'ingest-enricher': 8, 'ingest-verifier': 2,
+    'ingest-enricher': 9, 'ingest-verifier': 2,
     'ingest-verifier-triage': 2, 'ingest-verifier-apply': 3,
   };
   for (const [skillId, minVersion] of Object.entries(MIN_SKILL_VERSIONS)) {

@@ -27,6 +27,8 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '80b59ca6cac1379537030d577a4802f25cbed8b050ff48bb6e1f3e60550c9a2d',
     // v7 原版（v8 起明确要求 `---` 前后留空 `>` 行、禁止自造 问：/答： 标签）
     '43c234261331d6d64b267e54cc19522e392f0723a599daa6d775a9f4e5fae7e7',
+    // v8 原版（v9 起 callout/配图锚定 difficulties 标注难点，P1）
+    '581e2fbbdf933dfc1e4c347ce89c768f88e6df45ca7a6d763c28e2e081679dee',
   ],
 };
 

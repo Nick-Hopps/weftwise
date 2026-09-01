@@ -42,10 +42,17 @@ describe('ingest-writer skill 契约（v7 难点定向 + 文本产出）', () =>
   });
 });
 
-describe('ingest-enricher skill 契约（v8 quiz 分隔符写法收紧 + 可信图片工具）', () => {
+describe('ingest-enricher skill 契约（v9 难点锚定落点）', () => {
   const src = readSkill('ingest-enricher');
-  it('版本抬到 8', () => {
-    expect(versionOf(src)).toBe(8);
+  it('版本抬到 9', () => {
+    expect(versionOf(src)).toBe(9);
+  });
+  it('消费 difficulties 输入并把 callout/配图优先锚定标注难点', () => {
+    expect(src).toContain('difficulties');
+    expect(src).toMatch(/flagged (hard )?concept/i);
+  });
+  it('explainForms 含 diagram 的难点若正文无图必须补图', () => {
+    expect(src).toMatch(/explainForms.*diagram|diagram.*explainForms/i);
   });
   it('明确要求 `---` 前后各留一个空 `>` 行（缺空行会被解析成 setext 标题）', () => {
     expect(src).toMatch(/blank `>` line is REQUIRED both before and after/i);
