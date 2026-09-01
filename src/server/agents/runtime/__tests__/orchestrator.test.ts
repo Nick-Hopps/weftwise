@@ -1004,3 +1004,75 @@ describe('orchestrator.runPipeline: supplement', () => {
     expect(ctx.pending.entries.find((e) => e.path === 'wiki/general/qs.md')?.content).toBe('# supplemented');
   });
 });
+
+describe('assemblePageFromText（writer v7 文本产出组装 wiring，P1）', () => {
+  it('fanout 开 flag 时文本产出被组装为 changeset entry 并入 pending/writerOutputs', async () => {
+    mockRun.mockReset();
+    mockRun
+      .mockResolvedValueOnce({
+        runId: 'p',
+        output: { plan: { pages: [{ slug: 'a', title: '页 A', summary: '摘要', tags: ['t'] }] } },
+        tokensUsed: 0, stepCount: 1,
+      })
+      .mockResolvedValueOnce({ runId: 'w1', output: '# 正文\n\n讲解内容。', tokensUsed: 0, stepCount: 1 });
+    const ctx = ctxStub();
+    const carry = await runPipeline({
+      steps: [
+        { kind: 'sequence', skillId: 'planner', carryThrough: ['subjectSlug', 'existingPages'] },
+        { kind: 'fanout', skillId: 'writer', fromOutput: 'plan.pages', assemblePageFromText: true },
+      ],
+      resolveSkill: stubSkill,
+      ctx,
+      initialInput: { subjectSlug: 'general', existingPages: [] },
+    }) as { writerOutputs: Array<{ action: string; path: string; content: string }> };
+
+    const entry = ctx.pending.entries.find((e) => e.path === 'wiki/general/a.md');
+    expect(entry).toBeDefined();
+    expect(entry!.action).toBe('create');
+    expect(entry!.content).toContain('title: 页 A');
+    expect(entry!.content).toContain('讲解内容');
+    // 下一阶段（enricher injectPriorPageAs）消费的 writerOutputs 同为组装后 entry
+    expect(carry.writerOutputs[0].path).toBe('wiki/general/a.md');
+    expect(carry.writerOutputs[0].content).toContain('title: 页 A');
+  });
+
+  it('update 语义下 fidelity 护栏的 rerun/回落产物同样是组装后 entry（含 I-4：回落不泄第二段 frontmatter）', async () => {
+    mockRun.mockReset();
+    const existingContent = [
+      '---', 'title: 旧标题', 'tags: []', 'sources: []', '---', '',
+      '# 章节一', '', '既有正文带 [[must-keep]] 链接，长度要足够让缩水判定有意义。'.repeat(4),
+    ].join('\n');
+    // 首稿与重写稿都刻意违规（丢链接 + 严重缩水）→ 触发 rerun → 仍违规 → 保守回落拼接
+    mockRun
+      .mockResolvedValueOnce({
+        runId: 'p',
+        output: { plan: { pages: [{ slug: 'a', title: '新标题', summary: 's', tags: [] }] } },
+        tokensUsed: 0, stepCount: 1,
+      })
+      .mockResolvedValueOnce({ runId: 'w1', output: '短稿。', tokensUsed: 0, stepCount: 1 })
+      .mockResolvedValueOnce({ runId: 'w2', output: '短稿二。', tokensUsed: 0, stepCount: 1 });
+    const ctx = ctxStub();
+    // buildFanoutInput 经父 ctx.overlay.readPage 注入 existingPageContent（update 语义）
+    (ctx.overlay.readPage as ReturnType<typeof vi.fn>).mockResolvedValue({ markdown: existingContent });
+    await runPipeline({
+      steps: [
+        { kind: 'sequence', skillId: 'planner', carryThrough: ['subjectSlug', 'existingPages'] },
+        { kind: 'fanout', skillId: 'writer', fromOutput: 'plan.pages', assemblePageFromText: true, injectExistingPageForUpdate: true },
+      ],
+      resolveSkill: stubSkill,
+      ctx,
+      initialInput: { subjectSlug: 'general', existingPages: [{ slug: 'a', title: '旧标题', summary: '' }] },
+    });
+
+    expect(mockRun).toHaveBeenCalledTimes(3); // planner + 首稿 + fidelity rerun
+    // rerun 输入携带 fidelityViolations（护栏重写反馈进 writer 输入）
+    const rerunInput = mockRun.mock.calls[2][0].input as Record<string, unknown>;
+    expect(rerunInput.fidelityViolations).toBeDefined();
+    const entry = ctx.pending.entries.find((e) => e.path === 'wiki/general/a.md')!;
+    expect(entry.action).toBe('update');
+    // 保守回落：既有正文在前、重写稿剥 frontmatter 后追加，全文只允许一个 frontmatter 块
+    expect(entry.content).toContain('[[must-keep]]');
+    expect(entry.content).toContain('短稿二');
+    expect((entry.content!.match(/^title:/gm) ?? []).length).toBe(1);
+  });
+});

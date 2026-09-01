@@ -1,4 +1,5 @@
 import { checkRewriteFidelity, FIDELITY_PROFILES } from '@/server/wiki/rewrite-fidelity';
+import { parseFrontmatter } from '@/server/wiki/frontmatter';
 import type { AgentRunResult } from './agent-loop';
 
 /**
@@ -30,8 +31,12 @@ export async function reconcileMergeUpdateFidelity(opts: {
   if (secondCheck.ok) return second;
 
   // 保守回落：保留现有正文逐字不动，在文末追加整段重写后草稿（宁可格式糙也不丢事实；
-  // 语义级合并质量交给了上面那一次重写机会）。
-  const fallbackContent = `${existingContent.trimEnd()}\n\n---\n\n${secondContent.trim()}`;
+  // 语义级合并质量交给了上面那一次重写机会）。writer v7 起产物是组装后的完整文件
+  //（含 frontmatter），拼接前剥掉草稿的 frontmatter，否则第二段 YAML 文本泄入正文。
+  const secondBody = secondContent.startsWith('---')
+    ? parseFrontmatter(secondContent).body
+    : secondContent;
+  const fallbackContent = `${existingContent.trimEnd()}\n\n---\n\n${secondBody.trim()}`;
   emit('ingest:warn', `Merge-update fidelity check failed for "${slug ?? '?'}" after retry — appending new draft instead of overwriting`, {
     slug: slug ?? null,
     violations: secondCheck.violations,

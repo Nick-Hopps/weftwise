@@ -54,4 +54,14 @@ describe('extractDifficultyPriors', () => {
     expect(rows[0].pageSlug).toBe('a');
     expect(rows[0].prior).toBe('high');
   });
+
+  it('去重键与 repo 归一化同口径：大小写/空白变体视为同一 concept（评审 Minor-3）', () => {
+    const rows = extractDifficultyPriors([
+      { slug: 'a', difficulties: [{ concept: 'Jump Flood', difficulty: 'high', explainForms: [] }] },
+      { slug: 'b', difficulties: [{ concept: 'jump-flood', difficulty: 'low', explainForms: [] }] },
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].pageSlug).toBe('a');
+    expect(rows[0].prior).toBe('high');
+  });
 });

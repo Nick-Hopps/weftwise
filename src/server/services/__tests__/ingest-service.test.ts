@@ -65,6 +65,12 @@ vi.mock('../../db/repos/settings-repo', () => ({
   getAgentAutoCurate: () => false,
 }));
 
+const mockUpsertPriors = vi.hoisted(() => vi.fn());
+vi.mock('../../db/repos/difficulty-repo', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  upsertPriors: (...args: unknown[]) => mockUpsertPriors(...args),
+}));
+
 vi.mock('../../jobs/queue', () => ({
   enqueue: vi.fn(),
 }));
@@ -176,6 +182,49 @@ describe('ingest-service', () => {
     }));
     mockReadSourceAuthGrant.mockReset().mockReturnValue(null);
     mockDeleteSourceAuthGrant.mockReset();
+  });
+
+  it('plan 携带 difficulties 时 commit 后落难点先验并 emit ingest:difficulties（P1 T2 wiring）', async () => {
+    mockCleanText = '这是一段短内容。';
+    mockMaxTokens = 100_000;
+    mockUpsertPriors.mockClear();
+    mockRunPipeline.mockResolvedValueOnce({
+      plan: {
+        pages: [{
+          slug: 'a', title: 'A', summary: 'sum a',
+          difficulties: [{ concept: 'TBN 基', difficulty: 'high', explainForms: ['derivation'] }],
+        }],
+      },
+      subjectSlug: 'general',
+      languageDirective: 'x',
+      sources: [{ sourceId: 'src1', filename: 'doc.txt' }],
+      writerOutputs: [],
+    } as never);
+    const emit = vi.fn();
+    await handlers.get('ingest')!(makeJob(), emit);
+
+    expect(mockUpsertPriors).toHaveBeenCalledTimes(1);
+    const [subjectId, rows] = mockUpsertPriors.mock.calls[0] as [string, Array<Record<string, unknown>>];
+    expect(subjectId).toBe('s1');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ conceptKey: 'TBN 基', pageSlug: 'a', prior: 'high', explainForms: ['derivation'] });
+    expect(emit).toHaveBeenCalledWith('ingest:difficulties', expect.stringContaining('1 concept'), { count: 1 });
+  });
+
+  it('难点先验落库失败是 best-effort：不影响已提交的 ingest 成功返回', async () => {
+    mockCleanText = '这是一段短内容。';
+    mockMaxTokens = 100_000;
+    mockUpsertPriors.mockClear().mockImplementation(() => { throw new Error('db boom'); });
+    mockRunPipeline.mockResolvedValueOnce({
+      plan: { pages: [{ slug: 'a', title: 'A', summary: 'sum a', difficulties: [{ concept: 'x', difficulty: 'low', explainForms: [] }] }] },
+      subjectSlug: 'general',
+      languageDirective: 'x',
+      sources: [{ sourceId: 'src1', filename: 'doc.txt' }],
+      writerOutputs: [],
+    } as never);
+    const result = await handlers.get('ingest')!(makeJob(), vi.fn()) as IngestResult;
+    expect(result.commitSha).toBe('sha-1');
+    mockUpsertPriors.mockReset();
   });
 
   it('runs orchestrator pipeline and returns IngestResult', async () => {

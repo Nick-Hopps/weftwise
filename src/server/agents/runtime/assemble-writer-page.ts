@@ -39,9 +39,11 @@ export function assembleWriterPage(opts: {
 
   let frontmatter: Record<string, unknown>;
   if (existingPageContent !== undefined) {
-    const existing = parseFrontmatter(existingPageContent).data as Record<string, unknown>;
+    // 取 gray-matter 原始 data 而非 parseFrontmatter 的收窄契约对象——后者会静默丢弃
+    // 非契约键、把缺失键物化成 ''/[] 写回，违背「以既有 frontmatter 为基」。
+    // 既有页出自系统序列化，YAML 合法是常态；解析失败回落收窄版（宁可收窄不可炸页）。
     frontmatter = {
-      ...existing,
+      ...rawFrontmatterData(existingPageContent),
       ...(item.summary !== undefined ? { summary: item.summary } : {}),
       ...(item.tags !== undefined ? { tags: item.tags } : {}),
     };
@@ -68,8 +70,26 @@ export function assembleWriterPage(opts: {
   };
 }
 
-/** 剥离把整个产出包起来的 ```markdown / ``` 围栏（只剥最外层整体包裹，不动正文内码块）。 */
+/** 既有页 frontmatter 的原始键值（不收窄、不物化缺省）；非法 YAML 回落契约收窄版。 */
+function rawFrontmatterData(content: string): Record<string, unknown> {
+  try {
+    const data = matter(content, {}).data;
+    return data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
+  } catch {
+    return { ...parseFrontmatter(content).data };
+  }
+}
+
+/**
+ * 剥离把整个产出包起来的 ```markdown / ```md 围栏。防误伤两层：
+ * ① 只剥带 markdown/md 语言标注的包裹——模型误包裹几乎总写 ```markdown，而裸 ``` 开头
+ *   更可能是正文第一个真实码块（奇偶计数无法区分「整体包裹」与「首尾各一个完整码块」，
+ *   两者内部围栏行都是偶数，故不用它做主判定）；
+ * ② 剥离后内部围栏行必须成对，奇数说明首尾围栏本是码块边界，放弃剥离。
+ */
 function stripOuterCodeFence(text: string): string {
-  const m = text.match(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```\s*$/);
-  return m ? m[1] : text;
+  const m = text.match(/^```(?:markdown|md)\s*\n([\s\S]*?)\n```\s*$/);
+  if (!m) return text;
+  const innerFences = (m[1].match(/^```/gm) ?? []).length;
+  return innerFences % 2 === 0 ? m[1] : text;
 }

@@ -14,7 +14,7 @@ describe('assembleWriterPage', () => {
     });
     expect(entry.action).toBe('create');
     expect(entry.path).toBe('wiki/linear-algebra/eigenvalues.md');
-    const { data, body } = parseFrontmatter(entry.content);
+    const { data, body } = parseFrontmatter(entry.content!);
     expect(data.title).toBe('特征值');
     expect(data.summary).toBe('特征值与特征向量');
     expect(data.tags).toEqual(['linear-algebra']);
@@ -28,7 +28,7 @@ describe('assembleWriterPage', () => {
       subjectSlug: 's',
       existingPageContent: undefined,
     });
-    const { body } = parseFrontmatter(entry.content);
+    const { body } = parseFrontmatter(entry.content!);
     expect(body.trim().startsWith('# 特征值')).toBe(true);
     expect(body).not.toContain('```markdown');
   });
@@ -40,9 +40,9 @@ describe('assembleWriterPage', () => {
       subjectSlug: 's',
       existingPageContent: undefined,
     });
-    const { data, body } = parseFrontmatter(entry.content);
+    const { data, body } = parseFrontmatter(entry.content!);
     expect(data.title).toBe('特征值');
-    expect((data as Record<string, unknown>).bogus).toBeUndefined();
+    expect((data as unknown as Record<string, unknown>).bogus).toBeUndefined();
     expect(body).toContain('# 正文标题');
   });
 
@@ -68,7 +68,7 @@ describe('assembleWriterPage', () => {
       existingPageContent: existing,
     });
     expect(entry.action).toBe('update');
-    const { data, body } = parseFrontmatter(entry.content);
+    const { data, body } = parseFrontmatter(entry.content!);
     expect(data.title).toBe('旧标题'); // 标题是页面身份，不因 re-ingest 改动
     expect(data.summary).toBe('特征值与特征向量');
     expect(data.aliases).toEqual(['eig']);
@@ -82,6 +82,38 @@ describe('assembleWriterPage', () => {
     ).toThrow(/empty/i);
   });
 
+  it('update 语义保留非契约键、不物化缺省键（评审 I-1：取 gray-matter 原始 data）', () => {
+    const existing = '---\ntitle: 旧标题\ncustomKey: keep-me\n---\n\n旧正文。';
+    const entry = assembleWriterPage({
+      item: { slug: 'x', title: 'X' },
+      bodyText: '新正文。',
+      subjectSlug: 's',
+      existingPageContent: existing,
+    });
+    expect(entry.content).toContain('customKey: keep-me');
+    // 既有页无 summary/tags 且 plan 未给 → 不得被物化成 ''/[] 写回
+    const raw = entry.content!;
+    expect(raw).not.toMatch(/\nsummary: ''\n/);
+    expect(raw).not.toMatch(/\ntags: \[\]\n/);
+  });
+
+  it('首尾围栏属于两个真实码块时不误剥（带语言标注 / 裸围栏两种形态）', () => {
+    for (const body of [
+      '```glsl\nvec3 n;\n```\n\n中间散文。\n\n```glsl\nvec3 t;\n```',
+      '```\nplain code\n```\n\n中间散文。\n\n```\ncode2\n```',
+    ]) {
+      const entry = assembleWriterPage({
+        item,
+        bodyText: body,
+        subjectSlug: 's',
+        existingPageContent: undefined,
+      });
+      const parsed = parseFrontmatter(entry.content!).body;
+      expect(parsed).toContain('中间散文');
+      expect((parsed.match(/^```/gm) ?? []).length).toBe(4); // 四条围栏行原样保留
+    }
+  });
+
   it('组装产物可 round-trip（parse 后 title/body 一致）', () => {
     const entry = assembleWriterPage({
       item,
@@ -89,7 +121,7 @@ describe('assembleWriterPage', () => {
       subjectSlug: 's',
       existingPageContent: undefined,
     });
-    const { data, body } = parseFrontmatter(entry.content);
+    const { data, body } = parseFrontmatter(entry.content!);
     expect(data.title).toBe('特征值');
     expect(body).toContain('🎯');
   });

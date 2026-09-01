@@ -4,6 +4,7 @@ import {
   type ConceptDifficultyPrior,
   type ExplainForm,
 } from '@/server/db/repos/difficulty-repo';
+import { normalizeSlug } from '@/lib/slug';
 
 /**
  * 从 planner v4 的 plan 条目提取概念难点先验（难点锚定重构 P1 T2，纯函数）。
@@ -31,13 +32,16 @@ export function extractDifficultyPriors(pages: PlanPageWithDifficulties[]): Conc
   for (const page of pages) {
     for (const d of page.difficulties ?? []) {
       const concept = (d.concept ?? '').trim();
-      if (!concept || seen.has(concept)) continue;
+      // 去重键必须与 repo 的归一化同口径，否则「Jump Flood」与「jump-flood」双双通过提取、
+      // 归一化后同键、后到者覆盖先到，违背「同 concept 保留首个声明」。
+      const dedupeKey = concept ? normalizeSlug(concept) : '';
+      if (!dedupeKey || seen.has(dedupeKey)) continue;
       const prior = DifficultyTierSchema.safeParse(d.difficulty);
       if (!prior.success) continue;
       const explainForms = (d.explainForms ?? []).filter(
         (f): f is ExplainForm => ExplainFormSchema.safeParse(f).success,
       );
-      seen.add(concept);
+      seen.add(dedupeKey);
       out.push({
         conceptKey: concept,
         label: concept,
