@@ -54,6 +54,12 @@ AGENTS.md（Cognitive Lens / 已知概念地图段落修订，掌握度保留）
 
 T1 → T2 → T3 → T4 → T5 → T6 → T7（每步一提交，最后 `git reset --soft` 折叠为最小逻辑边界视情况）。
 
+## 评审处置（独立评审：可合并，无 Critical / Important 代码项）
+
+- 已修（Minor）：evidence-repo 未用导入（`gt`/`inArray`）；`deleteByPage` docstring 被连带误删已恢复；`use-evidence.ts` / `contracts.ts` 两处引用已删组件的陈旧注释改写。
+- 记录不修：Minor-1 `/api/profile` PATCH 仍接受 `stylePrefs`（列保留历史数据的对应写通道，无消费者，留待后续收口）；Minor-5 `/api/evidence` 的 zod 仍接受退役 kind 写入（UI 入口全删，API 层封口属枚举收缩议题，见 spec O4）。
+- 评审确认的唯一合并硬门槛：DROP TABLE 数据销毁按 spec D7 须 Nick 确认（见「已定决策」末条）。
+
 ## 风险
 
 - R1 漏删死引用：以 `MessageKey` 编译期检查 + tsc + 全仓 grep 三重兜底。

@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { getDb } from '../client';
 import { pageEvidence } from '../schema';
 import {
@@ -133,6 +133,10 @@ export function listForSubject(userId: string, subjectId: string): Map<string, E
   return grouped;
 }
 
+/**
+ * 删页：清掉该页全部用户的证据。不按 userId 过滤——页面身份没了，谁的证据都失去归属；
+ * 留着会在同 slug 重建时复活旧掌握度。
+ */
 export function deleteByPage(subjectId: string, slug: string): void {
   getDb()
     .delete(pageEvidence)

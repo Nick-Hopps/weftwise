@@ -1147,7 +1147,7 @@ export interface PageMaturity {
   updatedAt: string;
 }
 
-// ── Cognitive Lens（读时内容重塑）─────────────────────────────────
+// ── 读者画像（StylePrefs 为历史列类型，学习/消费已随 reshape 退役）─────────────────────────────────
 // 读者表达偏好（client 侧纯类型；server 侧 zod 真源在 server/profile/style.ts，
 // 两处枚举字面量必须一致，由 style.ts 的编译期断言守卫防漂移）。
 export type LensReadingLevel = 'beginner' | 'intermediate' | 'advanced';
