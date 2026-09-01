@@ -550,45 +550,12 @@ function migrateUserProfiles(): void {
   }
 }
 
-// 故意不挂 subjects FK：可丢弃重建的读侧缓存，由 deleteBySubject + 命中校验自洽。
-function migratePageRenditions(): void {
-  const sqlite = rawSqlite!;
-  if (!tableExists('page_renditions')) {
-    sqlite.exec(`
-      CREATE TABLE page_renditions (
-        subject_id TEXT NOT NULL,
-        slug TEXT NOT NULL,
-        canonical_hash TEXT NOT NULL,
-        profile_version INTEGER NOT NULL,
-        rendered_md TEXT NOT NULL,
-        model TEXT,
-        updated_at TEXT NOT NULL,
-        known_concepts_json TEXT,
-        PRIMARY KEY (subject_id, slug)
-      );
-    `);
-    return;
-  }
-  // 存量库补列：`CREATE TABLE IF NOT EXISTS` 对已存在的表什么都不做，
-  // 只写它等于既有安装升级后这一列根本不存在，读写当场 SQL 报错。
-  if (!tableColumns('page_renditions').includes('known_concepts_json')) {
-    sqlite.exec(`ALTER TABLE page_renditions ADD COLUMN known_concepts_json TEXT`);
-  }
-}
-
-function migratePageRenditionAssets(): void {
-  const sqlite = rawSqlite!;
-  sqlite.exec(`
-    CREATE TABLE IF NOT EXISTS page_rendition_assets (
-      id TEXT PRIMARY KEY,
-      subject_id TEXT NOT NULL,
-      slug TEXT NOT NULL,
-      media_type TEXT NOT NULL,
-      data_base64 TEXT NOT NULL,
-      created_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS page_rendition_assets_page_idx
-      ON page_rendition_assets(subject_id, slug);
+// reshape/认知透镜已退役（P3，2026-09-01）：重塑产物是可丢弃的读侧缓存，
+// 替代能力（深入解释卡片）不依赖它，存量两表直接丢。
+function dropPageRenditions(): void {
+  rawSqlite!.exec(`
+    DROP TABLE IF EXISTS page_rendition_assets;
+    DROP TABLE IF EXISTS page_renditions;
   `);
 }
 
@@ -1033,8 +1000,7 @@ function ensureTables() {
       migratePageEmbeddings();
       migratePageMaturity();
       migrateUserProfiles();
-      migratePageRenditions();
-      migratePageRenditionAssets();
+      dropPageRenditions();
       dropProfileSignals();
       migratePageEvidence();
       migrateConceptDifficulties();

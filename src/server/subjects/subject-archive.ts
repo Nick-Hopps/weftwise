@@ -4,7 +4,7 @@
  * 归档布局（subject 相对，便于导入换 slug）：
  *   manifest.json + wiki/** + raw/** + assets/** + sources/**（source 侧车）
  *
- * DB 中可再生数据（embeddings/对话/research/renditions 等）不进归档，
+ * DB 中可再生数据（embeddings/对话/research 等）不进归档，
  * 与 rebuildDatabaseFromVault 的恢复口径一致。
  */
 

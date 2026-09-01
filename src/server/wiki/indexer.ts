@@ -8,7 +8,6 @@ import { readPageInSubject, scanWikiPages } from './wiki-store';
 import { buildWikiPath, META_PAGE_SLUGS } from './page-identity';
 import { parseFrontmatter } from './frontmatter';
 import * as pagesRepo from '../db/repos/pages-repo';
-import * as renditionsRepo from '../db/repos/renditions-repo';
 import * as evidenceRepo from '../db/repos/evidence-repo';
 import * as explainCardsRepo from '../db/repos/explain-cards-repo';
 import * as subjectsRepo from '../db/repos/subjects-repo';
@@ -139,7 +138,6 @@ export function indexTouchedPages(subjectId: SubjectId, slugs: string[]): void {
     });
 
     if (doc === null) {
-      renditionsRepo.deleteByPage(subjectId, slug);
       // 页面没了，掌握度证据也失去归属；留着会在同 slug 重建时复活旧判定。
       evidenceRepo.deleteByPage(subjectId, slug);
       // 深入解释卡片锚定该页正文，页面删除后失去归属（同 slug 重建时锚点也必然失配）。
