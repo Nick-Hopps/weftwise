@@ -90,6 +90,10 @@ export function loadCheckpoint(jobId: string): IngestCheckpoint {
       checkpointsRepo.putCheckpoint(jobId, 'writer-outline', slug, outline);
       writerOutlines.set(slug, outline);
     },
+    deleteWriterOutline: (slug) => {
+      checkpointsRepo.deleteCheckpoint(jobId, 'writer-outline', slug);
+      writerOutlines.delete(slug);
+    },
     getWriterSection: (slug, idx) => writerSections.get(sectionKey(slug, idx)),
     putWriterSection: (slug, idx, body) => {
       checkpointsRepo.putCheckpoint(jobId, 'writer-section', sectionKey(slug, idx), { body });

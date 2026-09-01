@@ -23,7 +23,7 @@ const OutlineSchema = z.object({
     heading: z.string().trim().min(1),
     brief: z.string().trim().min(1),
   })).min(3).max(8),
-  runningExample: z.string().nullable(),
+  runningExample: z.string().nullable().transform((v) => (v !== null && v.trim() === '' ? null : v)),
   terminology: z.array(z.object({ term: z.string(), usage: z.string() })),
 }).refine(
   (o) => new Set(o.sections.map((s) => s.heading)).size === o.sections.length,
@@ -53,6 +53,8 @@ export function isSectionedDeepDiveItem(item: unknown, existingPageContent: stri
 export interface SectionedCheckpoint {
   getWriterOutline(slug: string): unknown | undefined;
   putWriterOutline(slug: string, outline: unknown): void;
+  /** 缓存中的非法大纲需可撤销，否则 resume 命中缓存跳过 LLM → parse 必再失败 → 零 LLM 死循环（评审 I-1）。 */
+  deleteWriterOutline?(slug: string): void;
   getWriterSection(slug: string, idx: number): string | undefined;
   putWriterSection(slug: string, idx: number, body: string): void;
 }
@@ -90,19 +92,30 @@ export async function runSectionedWriterPage(opts: {
     cacheHitTokens += r.cacheHitTokens;
   };
 
-  // ── 大纲（结构化）：checkpoint 命中跳过 LLM ───────────────────────────
-  let outlineRaw = checkpoint?.getWriterOutline(slug);
-  if (outlineRaw === undefined) {
+  // ── 大纲（结构化）：checkpoint 命中跳过 LLM；**parse 通过才落盘**（评审 I-1：
+  // zod 比 provider 侧 JSON schema 严格，先落盘的非法大纲会让 resume 零 LLM 死循环）。
+  let outline: SectionedOutline | undefined;
+  const cachedOutline = checkpoint?.getWriterOutline(slug);
+  if (cachedOutline !== undefined) {
+    const cachedParsed = OutlineSchema.safeParse(cachedOutline);
+    if (cachedParsed.success) {
+      outline = cachedParsed.data;
+    } else {
+      // 历史残留的非法缓存：删条目重新生成，而非原样复现失败。
+      emit('ingest:warn', `Cached outline for "${slug}" is invalid — discarding and regenerating`, { slug });
+      checkpoint?.deleteWriterOutline?.(slug);
+    }
+  }
+  if (outline === undefined) {
     const r = await runSkill(OUTLINE_SKILL_ID, base);
     absorb(r);
-    outlineRaw = r.output;
-    checkpoint?.putWriterOutline(slug, outlineRaw);
+    const parsed = OutlineSchema.safeParse(r.output);
+    if (!parsed.success) {
+      throw new Error(`Sectioned writer for "${slug}": invalid outline — ${parsed.error.issues[0]?.message ?? 'schema mismatch'}`);
+    }
+    outline = parsed.data;
+    checkpoint?.putWriterOutline(slug, outline);
   }
-  const parsed = OutlineSchema.safeParse(outlineRaw);
-  if (!parsed.success) {
-    throw new Error(`Sectioned writer for "${slug}": invalid outline — ${parsed.error.issues[0]?.message ?? 'schema mismatch'}`);
-  }
-  const outline = parsed.data;
   emit('ingest:outline', `Outlined "${slug}": ${outline.sections.length} section(s)${outline.runningExample ? ' with a running example' : ''}`, {
     slug, sections: outline.sections.length, runningExample: outline.runningExample !== null,
   });

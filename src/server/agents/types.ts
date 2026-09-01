@@ -84,6 +84,7 @@ export interface IngestCheckpoint {
   /** P4 逐节深挖档：大纲与节级检查点；页级 writer-page 落盘后由 deleteWriterStage 清理。 */
   getWriterOutline(slug: string): unknown | undefined;
   putWriterOutline(slug: string, outline: unknown): void;
+  deleteWriterOutline(slug: string): void;
   getWriterSection(slug: string, idx: number): string | undefined;
   putWriterSection(slug: string, idx: number, body: string): void;
   deleteWriterStage(slug: string): void;

@@ -97,6 +97,41 @@ describe('runSectionedWriterPage', () => {
     expect(r.output).toContain('正文乙');
   });
 
+  it('checkpoint 中残留非法大纲 → 删条目重新生成，不死循环（评审 I-1）', async () => {
+    const badCached = { ...OUTLINE, sections: [OUTLINE.sections[0], OUTLINE.sections[0], OUTLINE.sections[1]] }; // 重复 heading
+    const outlineStore = new Map<string, unknown>([['eigen', badCached]]);
+    const checkpoint = {
+      getWriterOutline: (slug: string) => outlineStore.get(slug),
+      putWriterOutline: vi.fn((slug: string, o: unknown) => { outlineStore.set(slug, o); }),
+      deleteWriterOutline: vi.fn((slug: string) => { outlineStore.delete(slug); }),
+      getWriterSection: () => undefined,
+      putWriterSection: vi.fn(),
+    };
+    const { runSkill, calls } = makeRunSkill(OUTLINE, ['a', 'b', 'c']);
+    const r = await runSectionedWriterPage({
+      runSkill, slug: 'eigen', baseInput: BASE, checkpoint, emit: vi.fn(),
+    });
+    expect(checkpoint.deleteWriterOutline).toHaveBeenCalledWith('eigen');
+    expect(calls[0].skillId).toBe('ingest-writer-outline'); // 重新生成而非直接失败
+    expect(r.output).toContain('## 基础');
+  });
+
+  it('新生成大纲 parse 失败 → 不落 checkpoint 且抛错', async () => {
+    const bad = { ...OUTLINE, sections: OUTLINE.sections.slice(0, 2) };
+    const checkpoint = {
+      getWriterOutline: () => undefined,
+      putWriterOutline: vi.fn(),
+      deleteWriterOutline: vi.fn(),
+      getWriterSection: () => undefined,
+      putWriterSection: vi.fn(),
+    };
+    const { runSkill } = makeRunSkill(bad, []);
+    await expect(runSectionedWriterPage({
+      runSkill, slug: 'eigen', baseInput: BASE, checkpoint, emit: vi.fn(),
+    })).rejects.toThrow(/outline/i);
+    expect(checkpoint.putWriterOutline).not.toHaveBeenCalled();
+  });
+
   it('大纲不合法（节数 <3）→ 抛错', async () => {
     const bad = { ...OUTLINE, sections: OUTLINE.sections.slice(0, 2) };
     const { runSkill } = makeRunSkill(bad, ['a', 'b']);

@@ -162,6 +162,8 @@ export async function runPipeline(opts: {
             } else {
               if (cachedPath) claimedPaths.set(cachedPath, slug);
               restoreCheckpointAttachments(opts.ctx.pending, cached);
+              // P4 M-1：写盘与节级清理非原子，崩溃窗口可能残留大纲/节条目——缓存命中时补清。
+              if (step.checkpointAs === 'writer-page') opts.ctx.checkpoint?.deleteWriterStage(slug);
               return { runId: 'cached-page', output: cached, tokensUsed: 0, stepCount: 0, cacheHitTokens: 0 } as AgentRunResult;
             }
           }

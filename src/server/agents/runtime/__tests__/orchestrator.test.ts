@@ -80,6 +80,7 @@ function fakeCheckpoint(seed?: {
     putWriterPage: putPage,
     getWriterOutline: () => undefined,
     putWriterOutline: () => {},
+    deleteWriterOutline: () => {},
     getWriterSection: () => undefined,
     putWriterSection: () => {},
     deleteWriterStage: () => {},

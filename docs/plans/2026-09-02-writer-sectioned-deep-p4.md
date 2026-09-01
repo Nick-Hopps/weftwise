@@ -73,9 +73,10 @@
 - **e2e 真实验收（deepseek 直连，隔离环境）**：planner 判 `normal-mapping` deep（4 条难点先验落库）→ `ingest:outline`（5 节 + 贯穿例）→ 逐节顺序生成 → **崩溃续传验收**：2 节完成后 kill worker，重启后 `ingest:resuming`、大纲与前 2 节瞬时缓存命中（零 LLM）、从第 3 节续写 → 全 5 节完成 → enricher/verify → `Committed 3 pages`，job completed。成页 368 行、5 节结构完整、贯穿例（brick wall）多节延续、节间衔接自然（第 2 节首句直接承接前节结尾）。一条 `ingest:warn` 为 verifier 自检降级（e2e 环境未配 web 搜索，P3 前既有降级链，非本期路径）。
 - **悬挂**：`eval:comprehensibility` 深挖页 rubric 留底未跑成——deepseek API 在验收后整体不可达（TLS 层，`curl` exit 35 复现），外部渠道故障；渠道恢复后补跑留底 `docs/eval-baselines/`。
 
-## 评审处置
+## 评审处置（独立评审：修复后可合并，无 Critical）
 
-（待评审后回填）
+- 已修：**I-1** 大纲 checkpoint 先落盘后校验会让非法大纲毒化续传（zod 严于 provider JSON schema）——改为 parse 通过才落盘（存 `parsed.data`），且缓存命中 parse 失败时删条目重新生成 + `ingest:warn`（测试先行 2 例）；**M-1** writer-page 缓存命中路径补 `deleteWriterStage`（写盘与清理非原子的崩溃窗口残留）；**M-2** `runningExample` 空串归一化为 null。
+- 记录不修：**M-3** 无 slug 的 deep item 会以 ×3 预留走单发（plan 页恒有 slug，实际不可达）；**M-4** cancelled job 上 checkpoint 内存索引仍 set（与既有全部 kinds 同款语义，非本期回归）。
 
 ## 顺序
 
