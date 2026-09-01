@@ -6,6 +6,8 @@ export const BUILTIN_SKILLS = {
   'ingest-verifier-triage': 'ingest-verifier-triage.md',
   'ingest-verifier': 'ingest-verifier.md',
   'ingest-writer': 'ingest-writer.md',
+  'ingest-writer-outline': 'ingest-writer-outline.md',
+  'ingest-writer-section': 'ingest-writer-section.md',
   'reenrich-supplement': 'reenrich-supplement.md',
 } as const;
 

@@ -40,6 +40,8 @@
         "ingest:planner": { "$ref": "#/$defs/taskRoute", "description": "Ingest: plan page structure." },
         "ingest:chunk-summarizer": { "$ref": "#/$defs/taskRoute", "description": "Ingest: summarize large source chunks." },
         "ingest:writer": { "$ref": "#/$defs/taskRoute", "description": "Ingest: write or merge page bodies." },
+        "ingest:writer-outline": { "$ref": "#/$defs/taskRoute", "description": "Ingest: design the narrative skeleton of a deep-dive page." },
+        "ingest:writer-section": { "$ref": "#/$defs/taskRoute", "description": "Ingest: write one section of a deep-dive page." },
         "ingest:enricher": { "$ref": "#/$defs/taskRoute", "description": "Ingest: add the augmentation layer." },
         "ingest:image": { "$ref": "#/$defs/taskRoute", "description": "Ingest enrich: generate a raster illustration with the configured image-capable model." },
         "ingest:verifier": { "$ref": "#/$defs/taskRoute", "description": "Ingest: verify generated pages." },

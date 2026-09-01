@@ -12,6 +12,10 @@ export function loadCheckpoint(jobId: string): IngestCheckpoint {
   const enricherPages = new Map<string, ChangesetEntry>();
   const verifierPages = new Map<string, ChangesetEntry>();
   const supplementPages = new Map<string, ChangesetEntry>();
+  // P4 逐节深挖档：大纲按 slug 存；节按 `${idx}::${slug}` 存（idx 在前，slug 含 "::" 也无歧义）。
+  const writerOutlines = new Map<string, unknown>();
+  const writerSections = new Map<string, string>();
+  const sectionKey = (slug: string, idx: number) => `${idx}::${slug}`;
   let plan: unknown | undefined;
   let citedSources: CitedSource[] = [];
 
@@ -29,6 +33,11 @@ export function loadCheckpoint(jobId: string): IngestCheckpoint {
       verifierPages.set(row.key, row.data as ChangesetEntry);
     } else if (row.kind === 'supplement-page') {
       supplementPages.set(row.key, row.data as ChangesetEntry);
+    } else if (row.kind === 'writer-outline') {
+      writerOutlines.set(row.key, row.data);
+    } else if (row.kind === 'writer-section') {
+      const body = (row.data as { body?: string }).body;
+      if (typeof body === 'string') writerSections.set(row.key, body);
     } else if (row.kind === 'cited-sources') {
       citedSources = (row.data as { list?: CitedSource[] }).list ?? [];
     }
@@ -76,6 +85,33 @@ export function loadCheckpoint(jobId: string): IngestCheckpoint {
       checkpointsRepo.putCheckpoint(jobId, 'verifier-page', slug, entry);
       verifierPages.set(slug, entry);
     },
+    getWriterOutline: (slug) => writerOutlines.get(slug),
+    putWriterOutline: (slug, outline) => {
+      checkpointsRepo.putCheckpoint(jobId, 'writer-outline', slug, outline);
+      writerOutlines.set(slug, outline);
+    },
+    deleteWriterOutline: (slug) => {
+      checkpointsRepo.deleteCheckpoint(jobId, 'writer-outline', slug);
+      writerOutlines.delete(slug);
+    },
+    getWriterSection: (slug, idx) => writerSections.get(sectionKey(slug, idx)),
+    putWriterSection: (slug, idx, body) => {
+      checkpointsRepo.putCheckpoint(jobId, 'writer-section', sectionKey(slug, idx), { body });
+      writerSections.set(sectionKey(slug, idx), body);
+    },
+    // 页级 writer-page 落盘后清理该页大纲/节条目，避免双份存储（P4 R4）。
+    deleteWriterStage: (slug) => {
+      if (writerOutlines.has(slug)) {
+        checkpointsRepo.deleteCheckpoint(jobId, 'writer-outline', slug);
+        writerOutlines.delete(slug);
+      }
+      for (const key of [...writerSections.keys()]) {
+        if (key.slice(key.indexOf('::') + 2) === slug) {
+          checkpointsRepo.deleteCheckpoint(jobId, 'writer-section', key);
+          writerSections.delete(key);
+        }
+      }
+    },
     getSupplementPage: (slug) => supplementPages.get(slug),
     putSupplementPage: (slug, entry) => {
       checkpointsRepo.putCheckpoint(jobId, 'supplement-page', slug, entry);
@@ -96,9 +132,11 @@ export function loadCheckpoint(jobId: string): IngestCheckpoint {
       checkpointsRepo.putCheckpoint(jobId, 'cited-sources', '', { list });
       citedSources = list;
     },
-    hasAny: () => summaries.size > 0 || plan !== undefined || pages.size > 0 || enricherPages.size > 0 || verifierPages.size > 0 || supplementPages.size > 0 || citedSources.length > 0,
+    hasAny: () => summaries.size > 0 || plan !== undefined || pages.size > 0 || enricherPages.size > 0 || verifierPages.size > 0 || supplementPages.size > 0 || writerOutlines.size > 0 || writerSections.size > 0 || citedSources.length > 0,
     progress,
     clear: () => {
+      writerOutlines.clear();
+      writerSections.clear();
       summaries.clear();
       pages.clear();
       enricherPages.clear();

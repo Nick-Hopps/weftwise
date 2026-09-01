@@ -151,3 +151,61 @@ describe('IngestCheckpoint — supplement page', () => {
     expect(loadCheckpoint(jobId).getSupplementPage('a')).toBeUndefined();
   });
 });
+
+describe('writer-outline / writer-section 检查点（P4 逐节深挖档）', () => {
+  it('大纲与节 put 后内存即时可读，重新 load 从 DB 读回', async () => {
+    const { loadCheckpoint } = await import('../checkpoint');
+    const ckpt = loadCheckpoint('j-sect');
+    const outline = { lead: '导语', sections: [{ heading: '甲', brief: 'b1' }], runningExample: null, terminology: [] };
+    ckpt.putWriterOutline('deep-page', outline);
+    ckpt.putWriterSection('deep-page', 0, '第零节正文');
+    ckpt.putWriterSection('deep-page', 1, '第一节正文');
+
+    expect(ckpt.getWriterOutline('deep-page')).toEqual(outline);
+    expect(ckpt.getWriterSection('deep-page', 0)).toBe('第零节正文');
+    expect(ckpt.getWriterSection('deep-page', 1)).toBe('第一节正文');
+    expect(ckpt.hasAny()).toBe(true);
+
+    const reloaded = loadCheckpoint('j-sect');
+    expect(reloaded.getWriterOutline('deep-page')).toEqual(outline);
+    expect(reloaded.getWriterSection('deep-page', 1)).toBe('第一节正文');
+  });
+
+  it('deleteWriterStage 清掉该页大纲与全部节（内存 + DB），不影响其他页', async () => {
+    const { loadCheckpoint } = await import('../checkpoint');
+    const ckpt = loadCheckpoint('j-sect');
+    ckpt.putWriterOutline('a', { lead: 'l', sections: [], runningExample: null, terminology: [] });
+    ckpt.putWriterSection('a', 0, 'sa');
+    ckpt.putWriterOutline('b', { lead: 'l', sections: [], runningExample: null, terminology: [] });
+    ckpt.putWriterSection('b', 0, 'sb');
+
+    ckpt.deleteWriterStage('a');
+
+    expect(ckpt.getWriterOutline('a')).toBeUndefined();
+    expect(ckpt.getWriterSection('a', 0)).toBeUndefined();
+    expect(ckpt.getWriterOutline('b')).toBeDefined();
+    const reloaded = loadCheckpoint('j-sect');
+    expect(reloaded.getWriterOutline('a')).toBeUndefined();
+    expect(reloaded.getWriterSection('b', 0)).toBe('sb');
+  });
+
+  it('slug 含 "::" 时节 key 不与他页串位', async () => {
+    const { loadCheckpoint } = await import('../checkpoint');
+    const ckpt = loadCheckpoint('j-sect');
+    ckpt.putWriterSection('a::b', 0, 'x');
+    expect(ckpt.getWriterSection('a', 0)).toBeUndefined();
+    const reloaded = loadCheckpoint('j-sect');
+    expect(reloaded.getWriterSection('a::b', 0)).toBe('x');
+    expect(reloaded.getWriterSection('a', 0)).toBeUndefined();
+  });
+
+  it('clear 连同大纲/节一起清空', async () => {
+    const { loadCheckpoint } = await import('../checkpoint');
+    const ckpt = loadCheckpoint('j-sect');
+    ckpt.putWriterOutline('a', { lead: 'l', sections: [], runningExample: null, terminology: [] });
+    ckpt.putWriterSection('a', 0, 's');
+    ckpt.clear();
+    expect(ckpt.hasAny()).toBe(false);
+    expect(loadCheckpoint('j-sect').getWriterSection('a', 0)).toBeUndefined();
+  });
+});

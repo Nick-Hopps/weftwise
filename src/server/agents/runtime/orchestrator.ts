@@ -5,6 +5,10 @@ import { runPageSupplement } from './supplement-page';
 import { reconcileMergeUpdateFidelity } from './merge-update-fidelity';
 import { reconcileQuizSeparator } from './quiz-separator-guard';
 import { assembleWriterPage, type WriterPlanItem } from './assemble-writer-page';
+import { runSectionedWriterPage, isSectionedDeepDiveItem } from './sectioned-writer';
+
+/** P4：sectioned 深挖页（大纲 + 多节调用）的 fanout 预留放大系数（C6）。 */
+const SECTIONED_RESERVE_FACTOR = 3;
 import { BudgetExceededError } from './budget';
 import { extractWikiLinks } from '@/server/wiki/wikilinks';
 import type { ChangesetAssetEntry, ChangesetEntry } from '@/lib/contracts';
@@ -14,7 +18,7 @@ export const EXISTING_PAGES_FANOUT_TOP_K = 20;
 
 export type PipelineStep =
   | { kind: 'sequence'; skillId: string; carryThrough?: string[]; omitFromInput?: string[]; checkpointAs?: 'plan' }
-  | { kind: 'fanout'; skillId: string; fromOutput: string; checkpointAs?: 'writer-page' | 'enricher-page' | 'verifier-page'; injectPriorPageAs?: string; injectExistingPageForUpdate?: boolean; quizSeparatorGuard?: boolean; assemblePageFromText?: boolean }
+  | { kind: 'fanout'; skillId: string; fromOutput: string; checkpointAs?: 'writer-page' | 'enricher-page' | 'verifier-page'; injectPriorPageAs?: string; injectExistingPageForUpdate?: boolean; quizSeparatorGuard?: boolean; assemblePageFromText?: boolean; sectionedDeepDive?: boolean }
   | { kind: 'supplement'; skillId: string; fromOutput: string; checkpointAs?: 'supplement-page'; injectPriorPageAs?: string }
   | { kind: 'verify'; fromOutput: string; checkpointAs?: 'verifier-page'; injectPriorPageAs?: string }
   | { kind: 'map'; skillId: string; fromOutput: string; intoOutput: string; checkpointAs?: 'chunk-summary' };
@@ -158,11 +162,26 @@ export async function runPipeline(opts: {
             } else {
               if (cachedPath) claimedPaths.set(cachedPath, slug);
               restoreCheckpointAttachments(opts.ctx.pending, cached);
+              // P4 M-1：写盘与节级清理非原子，崩溃窗口可能残留大纲/节条目——缓存命中时补清。
+              if (step.checkpointAs === 'writer-page') opts.ctx.checkpoint?.deleteWriterStage(slug);
               return { runId: 'cached-page', output: cached, tokensUsed: 0, stepCount: 0, cacheHitTokens: 0 } as AgentRunResult;
             }
           }
         }
-        const reservation = await opts.ctx.budget.reserve(perItemReserve);
+        // P4：深挖档判定要在预留前完成（sectioned 页 = 大纲 + 多节调用，预留同比例放大，C6）。
+        const inputEarly = await buildFanoutInput(carry, item, opts.ctx, step);
+        const existingForSectioned =
+          isPlainObject(inputEarly) && typeof inputEarly.existingPageContent === 'string'
+            ? inputEarly.existingPageContent
+            : undefined;
+        const sectioned = step.kind === 'fanout' && step.sectionedDeepDive === true
+          && isSectionedDeepDiveItem(item, existingForSectioned);
+        // 放大只作用于注入的成本估算；未注入时的均分回退本就是把整份预算摊给各项的
+        // 保守上限，再乘系数必然击穿 maxTokensPerJob。
+        const amplified = sectioned && opts.ctx.estimateFanoutReserve
+          ? perItemReserve * SECTIONED_RESERVE_FACTOR
+          : perItemReserve;
+        const reservation = await opts.ctx.budget.reserve(amplified);
         let r: AgentRunResult;
         try {
           const childCtx: AgentContext = {
@@ -170,7 +189,7 @@ export async function runPipeline(opts: {
             overlay: baseOverlay.snapshot(),
             parentRunId: opts.ctx.rootRunId,
           };
-          const input = await buildFanoutInput(carry, item, opts.ctx, step);
+          const input = inputEarly;
           if (step.kind === 'verify') {
             r = await runPageVerification({ resolveSkill: opts.resolveSkill, ctx: childCtx, input });
           } else if (step.kind === 'supplement') {
@@ -198,6 +217,28 @@ export async function runPipeline(opts: {
               });
               return { ...rr, output: entry };
             };
+            if (sectioned && slug) {
+              // P4 逐节深挖档（create-only）：大纲→逐节→拼装，产物过同一 assembleWriterPage。
+              // fidelity/quiz 护栏不适用（前者是 update 语义专属，后者是 enricher step 专属）。
+              const sectionedResult = await runSectionedWriterPage({
+                runSkill: (skillId, sectionInput) => runAgentLoop({
+                  skill: opts.resolveSkill(skillId),
+                  ctx: childCtx,
+                  input: sectionInput,
+                }),
+                slug,
+                baseInput: input,
+                checkpoint: opts.ctx.checkpoint,
+                emit: opts.ctx.emit,
+              });
+              const entry = assembleWriterPage({
+                item: item as WriterPlanItem,
+                bodyText: sectionedResult.output,
+                subjectSlug: isPlainObject(carry) ? String(carry.subjectSlug) : '',
+                existingPageContent: undefined,
+              });
+              r = { ...sectionedResult, output: entry };
+            } else {
             r = await runOnce();
             // 增量合并保真护栏：仅本页命中 existingPages（update 语义，buildFanoutInput 已注入
             // existingPageContent）时校验——create 语义的新页没有"现有正文"可比较，不适用。
@@ -220,6 +261,7 @@ export async function runPipeline(opts: {
                 emit: opts.ctx.emit,
                 slug,
               });
+            }
             }
           }
         } finally {
@@ -256,6 +298,8 @@ export async function runPipeline(opts: {
                 slug,
                 attachments.length > 0 ? { ...entry, attachments } : entry,
               );
+              // P4：页级 writer-page 落盘后清理该页大纲/节级检查点，避免双份存储（R4）。
+              if (step.checkpointAs === 'writer-page') opts.ctx.checkpoint?.deleteWriterStage(slug);
             }
           }
         }

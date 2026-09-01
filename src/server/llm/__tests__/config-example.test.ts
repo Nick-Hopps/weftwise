@@ -38,7 +38,8 @@ describe('llm-config.example.json', () => {
     const expected = [
       'query', 'lint', 'merge', 'split', 'curate', 'fix', 'embedding',
       'research:queries', 'research:triage',
-      'ingest:planner', 'ingest:chunk-summarizer', 'ingest:writer', 'ingest:enricher', 'ingest:image',
+      'ingest:planner', 'ingest:chunk-summarizer', 'ingest:writer', 'ingest:writer-outline',
+      'ingest:writer-section', 'ingest:enricher', 'ingest:image',
       'ingest:verifier', 'ingest:verifier-triage', 'ingest:verifier-apply',
       'reenrich:supplement', 'explain:card',
     ];

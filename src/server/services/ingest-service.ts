@@ -92,7 +92,7 @@ export function buildIngestSteps(opts: {
       : [{ kind: 'map', skillId: 'ingest-chunk-summarizer', fromOutput: 'chunkRefs', intoOutput: 'chunkRefs', checkpointAs: 'chunk-summary' } as PipelineStep]),
     { kind: 'sequence', skillId: 'ingest-planner', carryThrough: carryKeys, checkpointAs: 'plan' },
     // writer v7 起为文本产出（无 outputSchema），entry 由 orchestrator 确定性组装。
-    { kind: 'fanout', skillId: 'ingest-writer', fromOutput: 'plan.pages', checkpointAs: 'writer-page', injectExistingPageForUpdate: true, assemblePageFromText: true },
+    { kind: 'fanout', skillId: 'ingest-writer', fromOutput: 'plan.pages', checkpointAs: 'writer-page', injectExistingPageForUpdate: true, assemblePageFromText: true, sectionedDeepDive: true },
     ...augmentSteps,
   ];
 }
@@ -202,6 +202,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   // planner v4 起：每页标注概念难点 difficulties；writer v7 起：文本产出 + 难点定向（P1）。
   const MIN_SKILL_VERSIONS: Record<string, number> = {
     'ingest-planner': 4, 'ingest-writer': 7,
+    'ingest-writer-outline': 1, 'ingest-writer-section': 1,
     'ingest-enricher': 9, 'ingest-verifier': 2,
     'ingest-verifier-triage': 2, 'ingest-verifier-apply': 3,
   };

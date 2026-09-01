@@ -81,6 +81,13 @@ export interface IngestCheckpoint {
   putVerifierPage(slug: string, entry: ChangesetEntry): void;
   getSupplementPage(slug: string): ChangesetEntry | undefined;
   putSupplementPage(slug: string, entry: ChangesetEntry): void;
+  /** P4 逐节深挖档：大纲与节级检查点；页级 writer-page 落盘后由 deleteWriterStage 清理。 */
+  getWriterOutline(slug: string): unknown | undefined;
+  putWriterOutline(slug: string, outline: unknown): void;
+  deleteWriterOutline(slug: string): void;
+  getWriterSection(slug: string, idx: number): string | undefined;
+  putWriterSection(slug: string, idx: number, body: string): void;
+  deleteWriterStage(slug: string): void;
   /** T1.6：撤销某阶段某页已落盘的检查点条目（WriterConflict 场景：冲突页不得残留可续传的坏检查点）。 */
   deleteStagePage(kind: 'writer-page' | 'enricher-page' | 'verifier-page' | 'supplement-page', slug: string): void;
   /** ⑨ 核查累积的网页引用源（整张去重后列表，单 blob 持久化）；续传时 rehydrate 进 ctx.citedSources。 */
