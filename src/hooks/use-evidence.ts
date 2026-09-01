@@ -13,9 +13,8 @@ export interface AppendEvidencePayload {
   detail?: unknown;
 }
 
-/** 服务端在写入 style-bearing 证据后顺带跑一遍风格 reducer 的结果。 */
 export interface AppendEvidenceResult {
-  style?: { changed?: boolean; version?: number };
+  ok?: boolean;
 }
 
 /**

@@ -30,9 +30,6 @@ export function prepareExplainCard(
   pageSlug: string,
   selection: SelectionAnchorInput,
 ): PreparedExplainCard {
-  if (selection.sourceKind !== 'canonical') {
-    throw new Error('Switch to Original before requesting a deep explanation.');
-  }
   const normalizedSlug = pageSlug.trim();
   if (!isCanonicalPageSlug(normalizedSlug)) {
     throw new Error('page slug must be a non-empty canonical page slug');

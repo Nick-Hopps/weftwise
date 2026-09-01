@@ -290,7 +290,6 @@ describe('createPendingActionPreview', () => {
 
   it('选区配图预览持久化服务端锚点与图片请求，批准前零 job', async () => {
     const selection = {
-      sourceKind: 'canonical' as const,
       quote: 'Selected paragraph.',
       section: 'Context',
       blockStart: 10,

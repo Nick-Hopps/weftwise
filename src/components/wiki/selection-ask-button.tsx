@@ -4,7 +4,7 @@ import { type RefObject } from 'react';
 import { Sparkles, Lightbulb } from 'lucide-react';
 import { useTextSelection } from '@/hooks/use-text-selection';
 import { useUIStore } from '@/stores/ui-store';
-import type { SelectionAnchorInput, SelectionSourceKind } from '@/lib/contracts';
+import type { SelectionAnchorInput } from '@/lib/contracts';
 import { useI18n } from '@/components/i18n-provider';
 
 /** 选区上方按钮与选区之间的间距（px）。 */
@@ -14,12 +14,10 @@ const FLIP_THRESHOLD = 48;
 
 export function SelectionAskButton({
   containerRef,
-  sourceKind,
   onExplain,
 }: {
   containerRef: RefObject<HTMLElement | null>;
-  sourceKind: SelectionSourceKind;
-  /** 「深入解释」动作（P2 卡片）；仅 canonical 阅读视图传入，reshape 不给。 */
+  /** 「深入解释」动作（P2 卡片）。 */
   onExplain?: (selection: SelectionAnchorInput) => void;
 }) {
   const { t } = useI18n();
@@ -34,7 +32,6 @@ export function SelectionAskButton({
   const left = anchor.left + anchor.width / 2;
 
   const structuredSelection: SelectionAnchorInput = {
-    sourceKind,
     quote: selection.text,
     section: selection.section,
     blockStart: selection.blockStart,

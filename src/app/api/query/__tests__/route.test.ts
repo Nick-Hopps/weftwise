@@ -440,7 +440,6 @@ describe('POST /api/query 流式持久化', () => {
 
   it('canonical 选区的 LLM 配图意图开启专用 propose 工具', async () => {
     const selection = {
-      sourceKind: 'canonical',
       quote: '选中的概念',
       section: '原理',
       blockStart: 10,
@@ -478,7 +477,6 @@ describe('POST /api/query 流式持久化', () => {
       pageSlug: 'page-a',
       subjectId: 's1',
       selection: {
-        sourceKind: 'canonical',
         quote: '坐标系说明',
         section: null,
         blockStart: 0,
@@ -497,35 +495,6 @@ describe('POST /api/query 流式持久化', () => {
     }));
   });
 
-  it('Reshape 选区配图命令确定性提示切回 Original，不调用 Query LLM', async () => {
-    mockClassifyQueryIntent.mockResolvedValue({
-      intent: 'image-insert',
-      targetPage: { reference: 'none', slug: null },
-    });
-    const res = await call({
-      question: 'Use this excerpt as context:\n> 重塑内容\n\nQuestion: 给这里画个图',
-      userQuestion: '给这里画个图',
-      pageSlug: 'page-a',
-      subjectId: 's1',
-      selection: {
-        sourceKind: 'reshape',
-        quote: '重塑后的概念',
-        section: null,
-        blockStart: 0,
-        blockEnd: 20,
-      },
-    });
-    const sse = await readSSE(res);
-
-    expect(mockClassifyQueryIntent).toHaveBeenCalledWith(
-      '给这里画个图',
-      { phase: 'request', hasSelection: true, hasCurrentPage: true },
-    );
-    expect(mockAgentic).not.toHaveBeenCalled();
-    expect(sse).toContain('Original');
-    expect(sse).toContain('event: done');
-    expect(mockAppend).toHaveBeenCalledTimes(2);
-  });
 
   it('明确 re-enrich 命令直接生成审批预览，不等待 Query LLM', async () => {
     const action = {

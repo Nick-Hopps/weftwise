@@ -24,7 +24,6 @@ import {
   type MaintenanceScope,
   type MaintenanceStatus,
   type MaintenanceDuePagesResult,
-  type StylePrefs,
   type SubjectListEntry,
   type UsageWindow,
   type UsageSummaryRow,
@@ -133,12 +132,12 @@ export function SettingsContent(props: SettingsContentProps) {
             </SettingsSection>
           )}
 
-          {sections.includes('cognitive-lens') && (
+          {sections.includes('reader-profile') && (
             <SettingsSection
-              title={t('settings.section.cognitiveLens')}
-              description={t('settings.lens.description')}
+              title={t('settings.section.readerProfile')}
+              description={t('settings.profile.description')}
             >
-              <CognitiveLensPanel />
+              <ReaderProfilePanel />
             </SettingsSection>
           )}
 
@@ -231,40 +230,9 @@ function InterfaceLanguageRow() {
   );
 }
 
-const LENS_LABEL_KEYS: Record<keyof StylePrefs, MessageKey> = {
-  readingLevel: 'settings.lens.readingLevel',
-  verbosity: 'settings.lens.verbosity',
-  exampleDensity: 'settings.lens.examples',
-  formality: 'settings.lens.tone',
-};
-
-const LENS_OPTIONS = {
-  readingLevel: [
-    ['beginner', 'settings.lens.beginner'],
-    ['intermediate', 'settings.lens.intermediate'],
-    ['advanced', 'settings.lens.advanced'],
-  ],
-  verbosity: [
-    ['terse', 'settings.lens.terse'],
-    ['balanced', 'settings.lens.balanced'],
-    ['thorough', 'settings.lens.thorough'],
-  ],
-  exampleDensity: [
-    ['few', 'settings.lens.few'],
-    ['some', 'settings.lens.some'],
-    ['many', 'settings.lens.many'],
-  ],
-  formality: [
-    ['casual', 'settings.lens.casual'],
-    ['neutral', 'settings.lens.neutral'],
-    ['formal', 'settings.lens.formal'],
-  ],
-} satisfies Record<keyof StylePrefs, [string, MessageKey][]>;
-
-const LENS_KEYS: (keyof StylePrefs)[] = ['readingLevel', 'verbosity', 'exampleDensity', 'formality'];
-
-// 认知画像设置：走 /api/profile（独立 user_profiles 表，非 app_settings），不写 Zustand。
-function CognitiveLensPanel() {
+// 读者画像：走 /api/profile（独立 user_profiles 表，非 app_settings），不写 Zustand。
+// stylePrefs 旋钮随 reshape 退役（P3）移除；backgroundSummary 仍是 reenrich 补写探针的输入。
+function ReaderProfilePanel() {
   const { t } = useI18n();
   const { data, isLoading } = useProfile();
   const update = useUpdateProfile();
@@ -273,39 +241,16 @@ function CognitiveLensPanel() {
     return <p className="px-4 py-3 text-xs text-foreground-tertiary">{t('common.loading')}</p>;
   }
   const profile = data.profile;
-  const save = toSave(update);
-
-  // 只提交本次变更的字段，避免并发编辑用本地 stale profile 覆盖另一路已提交的修改。
-  const savePrefs = (patch: Partial<StylePrefs>) =>
-    update.mutate({
-      stylePrefs: { ...profile.stylePrefs, ...patch },
-    });
 
   return (
-    <>
-      {LENS_KEYS.map((key) => (
-        <SegmentedRow
-          key={key}
-          label={t(LENS_LABEL_KEYS[key])}
-          value={profile.stylePrefs[key]}
-          options={LENS_OPTIONS[key].map(([value, labelKey]) => ({
-            value: value as StylePrefs[typeof key],
-            label: t(labelKey),
-          }))}
-          onSave={(v) => savePrefs({ [key]: v } as Partial<StylePrefs>)}
-          save={save}
-        />
-      ))}
-
-      <TextareaRow
-        label={t('settings.lens.background.label')}
-        description={t('settings.lens.background.description')}
-        value={profile.backgroundSummary}
-        placeholder={t('settings.lens.background.placeholder')}
-        onSave={(v) => update.mutate({ backgroundSummary: v })}
-        save={save}
-      />
-    </>
+    <TextareaRow
+      label={t('settings.profile.background.label')}
+      description={t('settings.profile.background.description')}
+      value={profile.backgroundSummary}
+      placeholder={t('settings.profile.background.placeholder')}
+      onSave={(v) => update.mutate({ backgroundSummary: v })}
+      save={toSave(update)}
+    />
   );
 }
 

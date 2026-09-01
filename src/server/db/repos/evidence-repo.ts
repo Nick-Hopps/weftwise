@@ -3,7 +3,6 @@ import { getDb } from '../client';
 import { pageEvidence } from '../schema';
 import {
   EVIDENCE_KIND_META,
-  STYLE_BEARING_EVIDENCE_KINDS,
   isEvidenceKind,
   type EvidenceKind,
   type EvidenceRow,
@@ -134,32 +133,6 @@ export function listForSubject(userId: string, subjectId: string): Map<string, E
   return grouped;
 }
 
-/**
- * 风格 reducer 的输入：跨 subject 取该用户的 style-bearing 证据。
- *
- * 跨 subject 是刻意的——`user_profiles` 今天挂在账户层（B 组 subject 化已后置），
- * 风格偏好本就不分主题。
- */
-export function listStyleEvidence(userId: string, since: string | null): EvidenceRow[] {
-  const conditions = [
-    eq(pageEvidence.userId, userId),
-    inArray(pageEvidence.kind, [...STYLE_BEARING_EVIDENCE_KINDS]),
-  ];
-  if (since !== null) conditions.push(gt(pageEvidence.createdAt, since));
-
-  return getDb()
-    .select(ROW_COLUMNS)
-    .from(pageEvidence)
-    .where(and(...conditions))
-    .orderBy(asc(pageEvidence.createdAt), asc(pageEvidence.id))
-    .all()
-    .map(toRow);
-}
-
-/**
- * 删页：清掉该页全部用户的证据。不按 userId 过滤——页面身份没了，谁的证据都失去归属；
- * 留着会在同 slug 重建时复活旧掌握度。
- */
 export function deleteByPage(subjectId: string, slug: string): void {
   getDb()
     .delete(pageEvidence)

@@ -40,7 +40,7 @@ describe('设置分类信息架构', () => {
   it('将原有设置完整收纳到四个入口中', () => {
     expect(SETTINGS_SECTIONS).toEqual({
       general: ['language', 'reading'],
-      personalization: ['cognitive-lens'],
+      personalization: ['reader-profile'],
       automation: ['agents', 'web-search', 'maintenance'],
       usage: ['usage'],
     });
