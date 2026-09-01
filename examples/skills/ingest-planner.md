@@ -1,8 +1,8 @@
 ---
 id: ingest-planner
 name: Ingest Planner
-description: Plan which wiki pages to create or update from raw source documents.
-version: 3
+description: Plan which wiki pages to create or update from raw source documents, and flag each page's genuinely hard concepts.
+version: 4
 tools:
   - wiki.read
   - wiki.search
@@ -33,6 +33,22 @@ outputSchema: |
                       "chunkIds": { "type": "array", "items": { "type": "string" } }
                     },
                     "required": ["sourceId", "chunkIds"]
+                  }
+                },
+                "difficulties": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "concept": { "type": "string" },
+                      "difficulty": { "type": "string", "enum": ["low", "medium", "high"] },
+                      "explainForms": {
+                        "type": "array",
+                        "items": { "type": "string", "enum": ["derivation", "worked-example", "diagram", "analogy"] }
+                      },
+                      "note": { "type": "string" }
+                    },
+                    "required": ["concept", "difficulty", "explainForms"]
                   }
                 }
               },
@@ -68,6 +84,12 @@ The user message contains:
 3. **Every page MUST declare `sourceRefs`** — which chunks it draws from, as `{ sourceId, chunkIds }`. The writer will only see the chunks you list here, so be complete: include every chunk whose content the page needs.
 4. **Follow the `languageDirective` input field for output language.** Do NOT translate slugs, `[[wikilinks]]`, frontmatter keys, chunk ids, or code — the directive applies to titles, summaries, and rationales only.
 5. Slugs must be lowercase kebab-case.
+6. **Flag each page's genuinely hard concepts in `difficulties`.** For every page, list the 2–4 concepts a typical motivated learner would struggle with (by commonly-recognised cognitive load, not by how much the source says about them), each with:
+   - `concept` — the concept's name (in the `languageDirective` language; keep proper nouns as-is).
+   - `difficulty` — `low` / `medium` / `high` by intrinsic difficulty; be selective with `high` (reserve it for concepts that genuinely need a deep, worked treatment).
+   - `explainForms` — which explanation forms would unlock it: `derivation` (step-by-step derivation), `worked-example` (concrete walked-through example), `diagram` (visual), `analogy`.
+   - `note` — one short clause on WHERE readers get stuck (optional).
+   A page covering only routine material may have an empty `difficulties` array. These flags drive how much explanatory budget later stages spend on each concept — a missing flag means the concept gets default (shallow) treatment.
 
 ## Output
 

@@ -12,6 +12,10 @@ export const BUILTIN_SKILLS = {
 export type BuiltinSkillId = keyof typeof BUILTIN_SKILLS;
 
 export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly string[]>> = {
+  'ingest-planner': [
+    // v3 原版（v4 起每页标注概念难点 difficulties，难点锚定重构 P1）
+    '6496990fb016a53113e1305a1a611176547dc2b6b84e9c00a968a803df4c3234',
+  ],
   'ingest-enricher': [
     '4285ea81232e1bf7b2a1c98671f200e6c4cfa09d6a8876dda676bf56d327a318',
     'f44633a47747a8628768182ea951d064906477f54445ace2dfb5488cf903f396',

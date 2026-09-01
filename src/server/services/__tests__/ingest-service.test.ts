@@ -285,7 +285,7 @@ describe('ingest-service', () => {
     mockMaxTokens = 100_000;
     mockRunPipeline.mockClear();
     const handler = handlers.get('ingest')!;
-    await expect(handler(makeJob(), vi.fn())).rejects.toThrow(/requires v2/);
+    await expect(handler(makeJob(), vi.fn())).rejects.toThrow(/requires v4/);
     expect(mockRunPipeline).not.toHaveBeenCalled();
     mockSkillVersion = 8; // 恢复
   });

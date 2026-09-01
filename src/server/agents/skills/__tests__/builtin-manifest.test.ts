@@ -21,6 +21,11 @@ describe('BUILTIN_UPGRADE_HASHES', () => {
     expect(BUILTIN_UPGRADE_HASHES['ingest-enricher']).toContain(V7_HASH);
   });
 
+  it('ingest-planner 白名单含 v3 原版哈希（v4 起产 difficulties，旧 vault 副本须能自动升级）', () => {
+    const V3_HASH = '6496990fb016a53113e1305a1a611176547dc2b6b84e9c00a968a803df4c3234';
+    expect(BUILTIN_UPGRADE_HASHES['ingest-planner']).toContain(V3_HASH);
+  });
+
   it('当前模板自身的哈希不得出现在升级白名单里（否则每次启动都自我替换）', () => {
     for (const [skillId, filename] of Object.entries(BUILTIN_SKILLS)) {
       const current = fileSha256(join(EXAMPLES_DIR, filename));
