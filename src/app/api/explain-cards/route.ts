@@ -96,7 +96,7 @@ export async function POST(request: NextRequest) {
         let fullText = '';
         for await (const delta of result.textStream) {
           fullText += delta;
-          emit('delta', { text: delta });
+          emit('delta', { delta });
         }
         if (!fullText.trim()) throw new Error('empty explanation');
         const { imageQueued } = finalizeExplainCard({

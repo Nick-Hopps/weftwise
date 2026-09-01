@@ -18,6 +18,8 @@ import { UrlSourcePreview } from './url-source-preview';
 import { LensFeedback } from './lens-feedback';
 import { PageActions, ReshapeStatus, type ReshapeState } from './page-actions';
 import { SelectionAskButton } from './selection-ask-button';
+import { ExplainCardsLayer } from './explain-cards-layer';
+import { useExplainCards } from '@/hooks/use-explain-cards';
 import { ReadingProgress } from './reading-progress';
 import { usePageReadBeacon } from './use-page-read-beacon';
 import { ArticleToc } from './article-toc';
@@ -125,6 +127,8 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   }, [showSplit, docs, slug]);
 
   const lens = useLens(props.subjectSlug, slug);
+  // 深入解释卡片（P2）：锚点绑定 canonical 正文，仅原文视图展示与触发。
+  const explainCards = useExplainCards(slug);
   const reshaped = lens.data?.renderedMd;
   const reshapeUsable = reshaped != null && lens.data?.source !== 'canonical';
   const showOriginal = viewPreference === 'canonical';
@@ -224,7 +228,18 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
             <SelectionAskButton
               containerRef={articleRef}
               sourceKind={usingReshaped ? 'reshape' : 'canonical'}
+              onExplain={usingReshaped ? undefined : explainCards.explainSelection}
             />
+            {!usingReshaped && (
+              <ExplainCardsLayer
+                containerRef={articleRef}
+                body={props.content}
+                cards={explainCards.cards}
+                streaming={explainCards.streaming}
+                onPatch={explainCards.patchCard}
+                onRemove={explainCards.removeCard}
+              />
+            )}
           </div>
           <div className="min-w-0 border-t border-border bg-canvas lg:border-l lg:border-t-0 lg:min-h-0 lg:overflow-hidden">
             <SourcesPane docs={docs} loading={loading} error={error} />
@@ -241,7 +256,18 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
       <SelectionAskButton
         containerRef={articleRef}
         sourceKind={usingReshaped ? 'reshape' : 'canonical'}
+        onExplain={usingReshaped ? undefined : explainCards.explainSelection}
       />
+      {!usingReshaped && (
+        <ExplainCardsLayer
+          containerRef={articleRef}
+          body={props.content}
+          cards={explainCards.cards}
+          streaming={explainCards.streaming}
+          onPatch={explainCards.patchCard}
+          onRemove={explainCards.removeCard}
+        />
+      )}
     </div>
   );
 }
