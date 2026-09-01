@@ -109,3 +109,22 @@ describe('ingest-verifier triage/apply 契约（核查正文 + apply mermaid 兜
     expect(apply).toContain('B["极小多项式 p(z)"]');
   });
 });
+
+describe('ingest-writer-outline outputSchema 的 provider 兼容性（S1 补跑发现）', () => {
+  it('schema 中不得出现数组式 type（anthropic strict schema 拒绝 type union）', () => {
+    const raw = readSkill('ingest-writer-outline');
+    const m = raw.match(/outputSchema: \|\n([\s\S]*?)\n---/);
+    expect(m).toBeTruthy();
+    const schema = JSON.parse(m![1]);
+    const offenders: string[] = [];
+    const walk = (node: unknown, path: string) => {
+      if (Array.isArray(node)) { node.forEach((v, i) => walk(v, `${path}[${i}]`)); return; }
+      if (typeof node !== 'object' || node === null) return;
+      const rec = node as Record<string, unknown>;
+      if (Array.isArray(rec.type)) offenders.push(path);
+      for (const [k, v] of Object.entries(rec)) walk(v, `${path}.${k}`);
+    };
+    walk(schema, '$');
+    expect(offenders).toEqual([]);
+  });
+});

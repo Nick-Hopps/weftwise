@@ -22,6 +22,10 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     // v6 原版（v7 起文本产出 + 难点定向讲解，entry 由 orchestrator 组装，P1）
     '61b83f548a11bc7460f9822bf9835fc0c1084829a380550a4c354d68cbb2fc94',
   ],
+  'ingest-writer-outline': [
+    // v1 原版（v2 起 runningExample 由 type union 改为 string+空串语义——anthropic strict schema 拒绝数组式 type，P4 S1 补跑发现）
+    'ac2205643df5c99c9f143ac5656574cfc2a59b96c140259bcf52edcf27d888d4',
+  ],
   'ingest-enricher': [
     '4285ea81232e1bf7b2a1c98671f200e6c4cfa09d6a8876dda676bf56d327a318',
     'f44633a47747a8628768182ea951d064906477f54445ace2dfb5488cf903f396',

@@ -23,6 +23,8 @@ const OutlineSchema = z.object({
     heading: z.string().trim().min(1),
     brief: z.string().trim().min(1),
   })).min(3).max(8),
+  // provider 契约输出 string（空串=无贯穿例，anthropic strict schema 不接受 type union）；
+  // zod 宽进 null 兼容旧 checkpoint，统一归一化为 null。
   runningExample: z.string().nullable().transform((v) => (v !== null && v.trim() === '' ? null : v)),
   terminology: z.array(z.object({ term: z.string(), usage: z.string() })),
 }).refine(
