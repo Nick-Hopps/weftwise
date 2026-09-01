@@ -621,6 +621,28 @@ function migratePageEvidence(): void {
   `);
 }
 
+// 概念难点表（难点锚定重构 P1）：planner 先验快照；后验由 page_evidence 读时派生，不写回本表。
+function migrateConceptDifficulties(): void {
+  const sqlite = rawSqlite!;
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS concept_difficulties (
+      subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+      concept_key TEXT NOT NULL,
+      label TEXT NOT NULL,
+      page_slug TEXT,
+      prior TEXT NOT NULL,
+      explain_forms TEXT NOT NULL,
+      note TEXT,
+      source TEXT NOT NULL DEFAULT 'planner',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (subject_id, concept_key)
+    );
+    CREATE INDEX IF NOT EXISTS concept_difficulties_page_idx
+      ON concept_difficulties(subject_id, page_slug);
+  `);
+}
+
 // T3.2：待研究问题队列（Ask AI 未命中信号 + 手动添加）。
 function migrateResearchBacklog(): void {
   const sqlite = rawSqlite!;
@@ -984,6 +1006,7 @@ function ensureTables() {
       migratePageRenditionAssets();
       dropProfileSignals();
       migratePageEvidence();
+      migrateConceptDifficulties();
       migrateResearchBacklog();
       migrateResearchProvenance();
       dedupeSourcesForUniqueIdentity();

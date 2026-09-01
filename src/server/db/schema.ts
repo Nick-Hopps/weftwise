@@ -334,6 +334,31 @@ export const pageEvidence = sqliteTable(
   }),
 );
 
+// 概念难点表（难点锚定重构 P1）：planner 生成的先验难度快照，行 = 一个概念。
+// 后验（selection-ask / quiz-wrong 等证据）由 profile/difficulty.ts 读时派生叠加，
+// 永不写回本表——先验是快照，后验永远可回溯到 page_evidence 原始行。
+export const conceptDifficulties = sqliteTable(
+  'concept_difficulties',
+  {
+    subjectId: text('subject_id')
+      .notNull()
+      .references(() => subjects.id, { onDelete: 'cascade' }),
+    conceptKey: text('concept_key').notNull(), // normalizeSlug 归一化
+    label: text('label').notNull(),
+    pageSlug: text('page_slug'), // 绑定页（后验证据按它聚合）；自由术语行为 null
+    prior: text('prior').notNull(), // 'low' | 'medium' | 'high'
+    explainForms: text('explain_forms').notNull(), // JSON: ('derivation'|'worked-example'|'diagram'|'analogy')[]
+    note: text('note'),
+    source: text('source').notNull().default('planner'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.subjectId, t.conceptKey] }),
+    pageIdx: index('concept_difficulties_page_idx').on(t.subjectId, t.pageSlug),
+  }),
+);
+
 // T3.2：待研究问题队列（Ask AI 未命中信号 + 手动添加），subject-scoped。
 export const researchBacklog = sqliteTable('research_backlog', {
   id: text('id').primaryKey(),
