@@ -1,6 +1,6 @@
 {
   "name": "weftwise",
-  "version": "0.64.4",
+  "version": "0.65.0",
   "private": true,
   "scripts": {
     "prepare": "git config core.hooksPath .githooks || true",
@@ -19,6 +19,7 @@
     "db:seed-mastery-evidence": "tsx scripts/seed-mastery-evidence.ts",
     "mastery:report": "tsx scripts/mastery-report.ts",
     "eval:retrieval": "tsx scripts/eval-retrieval.ts",
+    "eval:comprehensibility": "tsx scripts/eval-comprehensibility.ts",
     "test:report": "tsx scripts/test-report.ts",
     "test": "vitest run",
     "test:watch": "vitest"
