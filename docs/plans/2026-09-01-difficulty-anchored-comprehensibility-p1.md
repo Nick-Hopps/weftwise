@@ -111,7 +111,7 @@ T1 → T2 → T3 → T4 → T5 → T6（依赖全部）
 - D-1（T3）：agent-loop **无需新增分支**——「tools + 无 outputSchema → generateText 文本路径」已存在（`generateTextResult`），writer 去 schema 即自动命中；实际新增的是 orchestrator 的 `assemblePageFromText` step flag 与组装纯函数。
 - D-2（T3）：plan 中「per-page 估算对 deep 页乘系数」简化不做——`estimatePerPageTokens` 本就是 job 级粗均分，输出上限由 `maxTokens: 65536` 与预算预检 fail-fast 兜底，deep 页数量少时偏差可忽略；若实测预扣排队成为瓶颈再补。
 - D-4（T3/T5，评审 I-2 处置）：难点在 ingest 流水线内经 **plan 条目 `...item` 透传（先验-only）**，未按 plan 原文接 `difficultyRepo.listByPageSlugs` + 证据派生——P1 阶段后验证据（深入解释点击）尚无生产来源，接线只会读到空集；`deriveConceptDifficulty` / `listByPageSlugs` / `buildPageDifficulty`（未建）作为 P2 卡片与 re-ingest 场景的就绪接口保留，P2 接线时 writer/verify 输入改从「先验 ⊕ 派生」取难点。另：writer 不消费页级 `depthTier`——它按**条目粒度**（每条难度/explainForms）分配篇幅，页级 tier 只作 verifier 搜索预算的聚合判定；plan 原文「writer 篇幅分配共用页级判定」属过度设计，AGENTS.md 条款已同步修正。
-- D-3（T6）：e2e 验收期间 packyapi 的 anthropic 分组（claude-sale）整组 503（opus-4-8 / sonnet-5 均无可用渠道，probe 复现 `model_not_found`），与代码无关。机械验收（S4）改用 deepseek-v4-pro 直连跑通；S1 同模型质量对比待渠道恢复后补跑（基线页由 sonnet 系产出，跨模型对比会混淆模型差异与链路差异）。
+- D-3（T6）：e2e 验收期间 packyapi 的 anthropic 分组（claude-sale）整组 503（opus-4-8 / sonnet-5 均无可用渠道，probe 复现 `model_not_found`），与代码无关。机械验收（S4）改用 deepseek-v4-pro 直连跑通；S1 同模型质量对比待渠道恢复后补跑（基线页由 sonnet 系产出，跨模型对比会混淆模型差异与链路差异）。**Nick 于 2026-09-01 拍板接受 S1 延后补跑、先行合并**；deepseek 参考对比（4.50 vs 3.92）不作为 S1 达成证据。
 
 ## 风险与回退
 
