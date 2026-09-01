@@ -129,6 +129,7 @@ src/server/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-01 | P2 深入解释卡片：`explain_cards`/`explain_card_assets` 两表 + repo、`profile/difficulty-io.ts::buildPageDifficulties`（难点后验派生的首个生产消费者，D-4 接线兑现）、`explain:card` 流式生成 API、`card-image` job、卡片并入正文直接 Saga。spec/plan 见 `docs/{specs,plans}/2026-09-01-*.md` |
 | 2026-09-01 | 难点锚定重构 P1：新增 `concept_difficulties` 表 + `difficulty-repo` + `profile/difficulty.ts`（`deriveConceptDifficulty` 只升不降读时派生 + `derivePageDepthTier` 档位单一判定源）；writer v7 文本产出经 `agents/runtime/assemble-writer-page.ts` 组装；verifier 搜索预算随档位缩放；新增 `src/server/eval/comprehensibility-metrics.ts` + `npm run eval:comprehensibility`。spec/plan 见 `docs/{specs,plans}/2026-09-01-difficulty-anchored-comprehensibility*.md` |
 | 2026-08-03 | `general` project 可删除：不变量从「general 必存」改为「**至少有一个 project**」。`middleware/subject.ts` 的 `resolveGeneralOrFail` 改名 `resolveFallbackOrFail` 并改走 `subjectsRepo.getFallbackSubject()`（**读路径不补建** project——能走到零 project 只可能是数据库被外部清空，删除路径与启动期已各自兜住）；500 文案由误导性的「Run database migration」改为「No project exists yet」。spec/plan 见 `docs/{specs,plans}/2026-08-03-deletable-general-project.md` |
 | 2026-07-27 | 掌握度模型调优：`profile/mastery.ts` 连击折叠由 UTC 日改为**滚动 `STREAK_MIN_GAP_HOURS`(16h) 间隔**（日历日需要时区，而服务端不知道读者在哪个时区，UTC+8 的早 7:30/8:30 同一坐被算成两次复习）；判定主体改名 `explainMastery` 并返回归因（`rule`/连击/strength 计数/`blockedByStrengthGate`/`expiredPositives`），`deriveMastery` 降为其薄封装；verdict 新增 `dueAt`（此前算了即丢，无消费者）与 `isDueForReview`；新增 `profile/mastery-report.ts` 聚合纯函数供 `npm run mastery:report`。spec/plan 见 `docs/{specs,plans}/2026-07-27-mastery-model-tuning.md` |
