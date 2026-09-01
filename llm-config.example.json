@@ -68,6 +68,16 @@
       "model": "claude-sonnet-5",
       "maxTokens": 65536
     },
+    "ingest:writer-outline": {
+      "profile": "anthropic-default",
+      "model": "claude-sonnet-5",
+      "maxTokens": 16384
+    },
+    "ingest:writer-section": {
+      "profile": "anthropic-default",
+      "model": "claude-sonnet-5",
+      "maxTokens": 65536
+    },
     "ingest:enricher": {
       "profile": "anthropic-default",
       "model": "claude-sonnet-5",
