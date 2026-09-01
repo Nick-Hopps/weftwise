@@ -10,13 +10,22 @@ function versionOf(src: string): number {
   return m ? Number(m[1]) : -1;
 }
 
-describe('ingest-writer skill 契约（v6 讲解者）', () => {
+describe('ingest-writer skill 契约（v7 难点定向 + 文本产出）', () => {
   const src = readSkill('ingest-writer');
-  it('版本抬到 6', () => {
-    expect(versionOf(src)).toBe(6);
+  it('版本抬到 7', () => {
+    expect(versionOf(src)).toBe(7);
   });
   it('消费 expositionDirective 输入', () => {
     expect(src).toContain('expositionDirective');
+  });
+  it('消费 difficulties 输入并按其分配讲解预算', () => {
+    expect(src).toContain('difficulties');
+    expect(src).toMatch(/explanatory budget/i);
+  });
+  it('文本产出契约：无 outputSchema、正文即输出、frontmatter 归系统', () => {
+    expect(src).not.toContain('outputSchema');
+    expect(src).toMatch(/body only|BODY only/i);
+    expect(src).toMatch(/No YAML frontmatter/i);
   });
   it('转为讲解者（含 teaching/explain 字样）', () => {
     expect(src).toMatch(/teach|explain|exposit/i);

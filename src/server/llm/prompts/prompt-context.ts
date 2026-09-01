@@ -80,13 +80,16 @@ export function renderExpositionDirective(level: AugmentationLevel): string {
       '=== END EXPOSITION DEPTH ===',
     ].join('\n');
   }
+  // 难点定向（P1）：深度是分配问题不是音量问题——预算砸在 difficulties 标注的难点上，
+  // 档位只调节「非难点部分的基线深度」与「难点展开的上限」，不再给成分 checklist
+  //（checklist 会让模型每样来一点、哪样都不深，见 docs/specs/2026-09-01-*.md 根因 1）。
   const guidance: Record<'light' | 'standard' | 'deep', string> = {
     light:
-      'Explain for understanding but stay concise: a clear definition, the core "why", and one intuition where a reader would otherwise be lost. Add outside knowledge sparingly and only when it removes a real obstacle.',
+      'Explain for understanding but stay concise. Flagged hard concepts (the `difficulties` input) still get a real explanation in their requested forms; everything else stays brief. Add outside knowledge only when it removes a real obstacle.',
     standard:
-      'Write a self-contained teaching article. Beyond faithfully covering the source, weave into the prose: motivation (why this exists / why it is defined this way), needed prerequisites, the underlying mechanism, an analogy or intuition, at least one worked example built from simple to harder, contrasts with adjacent concepts, and common pitfalls. Draw on your own knowledge to fill gaps the source leaves, staying correct and on-topic.',
+      'Write a self-contained teaching article. Allocate depth by the `difficulties` input: flagged concepts get the full treatment their explainForms ask for (step-by-step derivations, walked-through concrete examples, load-bearing analogies); unflagged material gets competent, economical coverage. Draw on your own knowledge to fill gaps the source leaves, staying correct and on-topic. Depth goes to the hard parts — do not pad easy material to look thorough.',
     deep:
-      'Write an exhaustive, deeply explanatory article a motivated learner could internalise the topic from alone: definition, motivation, history/context, prerequisites, mechanism, multiple analogies, several worked examples of increasing difficulty, edge cases, contrasts with related ideas, common misconceptions, and applications — all woven into the prose, generously drawing on your own knowledge while staying correct.',
+      'Write a deeply explanatory article a motivated learner could internalise the topic from alone. Every concept flagged in `difficulties` gets an exhaustive treatment (multiple worked examples of increasing difficulty, full derivations, misconceptions addressed in prose); unflagged material is still covered well but never at the expense of the hard parts. Generously draw on your own knowledge while staying correct.',
   };
   return [
     '=== EXPOSITION DEPTH ===',

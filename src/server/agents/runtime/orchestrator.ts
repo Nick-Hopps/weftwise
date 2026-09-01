@@ -4,6 +4,7 @@ import { runPageVerification } from './verify-page';
 import { runPageSupplement } from './supplement-page';
 import { reconcileMergeUpdateFidelity } from './merge-update-fidelity';
 import { reconcileQuizSeparator } from './quiz-separator-guard';
+import { assembleWriterPage, type WriterPlanItem } from './assemble-writer-page';
 import { BudgetExceededError } from './budget';
 import { extractWikiLinks } from '@/server/wiki/wikilinks';
 import type { ChangesetAssetEntry, ChangesetEntry } from '@/lib/contracts';
@@ -13,7 +14,7 @@ export const EXISTING_PAGES_FANOUT_TOP_K = 20;
 
 export type PipelineStep =
   | { kind: 'sequence'; skillId: string; carryThrough?: string[]; omitFromInput?: string[]; checkpointAs?: 'plan' }
-  | { kind: 'fanout'; skillId: string; fromOutput: string; checkpointAs?: 'writer-page' | 'enricher-page' | 'verifier-page'; injectPriorPageAs?: string; injectExistingPageForUpdate?: boolean; quizSeparatorGuard?: boolean }
+  | { kind: 'fanout'; skillId: string; fromOutput: string; checkpointAs?: 'writer-page' | 'enricher-page' | 'verifier-page'; injectPriorPageAs?: string; injectExistingPageForUpdate?: boolean; quizSeparatorGuard?: boolean; assemblePageFromText?: boolean }
   | { kind: 'supplement'; skillId: string; fromOutput: string; checkpointAs?: 'supplement-page'; injectPriorPageAs?: string }
   | { kind: 'verify'; fromOutput: string; checkpointAs?: 'verifier-page'; injectPriorPageAs?: string }
   | { kind: 'map'; skillId: string; fromOutput: string; intoOutput: string; checkpointAs?: 'chunk-summary' };
@@ -175,18 +176,36 @@ export async function runPipeline(opts: {
           } else if (step.kind === 'supplement') {
             r = await runPageSupplement({ skill: skill!, ctx: childCtx, input });
           } else {
-            r = await runAgentLoop({ skill: skill!, ctx: childCtx, input });
+            const existingContent =
+              isPlainObject(input) && typeof input.existingPageContent === 'string'
+                ? input.existingPageContent
+                : undefined;
+            // writer v7 文本产出：skill 无 outputSchema、agent-loop 走 generateText 文本路径，
+            // 产物在此确定性组装为 changeset entry（模型不负责文件格式）。rerun（护栏重写）
+            // 的产物也必须过同一组装，否则 fidelity 护栏读不到 entry.content。
+            const runOnce = async (extra?: Record<string, unknown>): Promise<AgentRunResult> => {
+              const rr = await runAgentLoop({
+                skill: skill!,
+                ctx: childCtx,
+                input: extra ? { ...(isPlainObject(input) ? input : {}), ...extra } : input,
+              });
+              if (!step.assemblePageFromText) return rr;
+              const entry = assembleWriterPage({
+                item: item as WriterPlanItem,
+                bodyText: typeof rr.output === 'string' ? rr.output : String(rr.output ?? ''),
+                subjectSlug: isPlainObject(carry) ? String(carry.subjectSlug) : '',
+                existingPageContent: existingContent,
+              });
+              return { ...rr, output: entry };
+            };
+            r = await runOnce();
             // 增量合并保真护栏：仅本页命中 existingPages（update 语义，buildFanoutInput 已注入
             // existingPageContent）时校验——create 语义的新页没有"现有正文"可比较，不适用。
-            if (
-              step.injectExistingPageForUpdate &&
-              isPlainObject(input) &&
-              typeof input.existingPageContent === 'string'
-            ) {
+            if (step.injectExistingPageForUpdate && existingContent !== undefined) {
               r = await reconcileMergeUpdateFidelity({
-                existingContent: input.existingPageContent,
+                existingContent,
                 first: r,
-                rerun: (extra) => runAgentLoop({ skill: skill!, ctx: childCtx, input: { ...input, ...extra } }),
+                rerun: (extra) => runOnce(extra),
                 emit: opts.ctx.emit,
                 slug,
               });
@@ -197,7 +216,7 @@ export async function runPipeline(opts: {
             if (step.quizSeparatorGuard) {
               r = await reconcileQuizSeparator({
                 first: r,
-                rerun: (extra) => runAgentLoop({ skill: skill!, ctx: childCtx, input: { ...(isPlainObject(input) ? input : {}), ...extra } }),
+                rerun: (extra) => runOnce(extra),
                 emit: opts.ctx.emit,
                 slug,
               });

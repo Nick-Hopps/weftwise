@@ -26,6 +26,11 @@ describe('BUILTIN_UPGRADE_HASHES', () => {
     expect(BUILTIN_UPGRADE_HASHES['ingest-planner']).toContain(V3_HASH);
   });
 
+  it('ingest-writer 白名单含 v6 原版哈希（v7 起文本产出 + 难点定向）', () => {
+    const V6_HASH = '61b83f548a11bc7460f9822bf9835fc0c1084829a380550a4c354d68cbb2fc94';
+    expect(BUILTIN_UPGRADE_HASHES['ingest-writer']).toContain(V6_HASH);
+  });
+
   it('当前模板自身的哈希不得出现在升级白名单里（否则每次启动都自我替换）', () => {
     for (const [skillId, filename] of Object.entries(BUILTIN_SKILLS)) {
       const current = fileSha256(join(EXAMPLES_DIR, filename));
