@@ -230,6 +230,7 @@ src/server/llm/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-01 | P1：`renderExpositionDirective` 从八项成分 checklist 改为**难点定向**——档位只调节非难点基线深度与难点展开上限，讲解预算按 writer 输入的 `difficulties`（planner v4 先验）分配（checklist 会让模型均匀薄涂，见 spec 根因 1）；`off` 纯忠实档不变。新增开放路由 key `eval:rubric`（可理解性评估脚本用，缺省继承 defaults）。spec 见 `docs/specs/2026-09-01-difficulty-anchored-comprehensibility.md` |
 | 2026-07-30 | `buildFixAgenticUserPrompt` 第四参新增可选 `writableSlugs: string[]`：非空时在 Page roster 之后追加 **Writable pages** 一节（`edits to any other page WILL be refused`），事前告知 scoped Fix 的写白名单；空/缺省时输出逐字节不变（无 remediation context 的全量 Fix 不收窄写侧）。此前 system prompt 对 contradiction 写着 *"You MAY update BOTH pages"*、白名单却只给一页，模型只能靠连撞两次墙才发现边界。注入量由 worklist 决定（逐条 1–3 个 slug），不随 vault 规模增长 |
 | 2026-07-29 | `CURATE_AGENTIC_SYSTEM_PROMPT` 增加 `wiki_patch` 说明（只在页面确实需要说一句它现在没说的话时用，禁止借它重构/精简/改写既有散文）；`renderOrphanAssignment` 从「无锚点就不要写」改为**两条有优先级的路**：① 有现成锚点走 `wiki_link_ensure`；② 无锚点才 `wiki_patch` 在最相关页补**一句**含 `[[target]]` 的话，并列出补句纪律（一句、一条新链接、不建 Related/不加标题、不改写周边、宁可换候选也不牵强）。同时说明 scope 内已含语义检索出的候选源页、须先 `wiki_read` 再定落点 |
 | 2026-07-28 | `buildCurateAgenticUserPrompt` 第三参新增可选 `orphans: CurateOrphanAssignment[]`：非空时在 `## Pages` 之前插入 assignment 段（逐条列出孤页 + description + suggestedFix，**不注入 finding ID**）并给出「无自然锚点则不写、只报告原因」的出路；空/缺省时输出逐字节不变。`CURATE_AGENTIC_SYSTEM_PROMPT` 一字未改 —— 保守纪律是宪法，任务语境走 user prompt |

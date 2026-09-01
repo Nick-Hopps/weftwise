@@ -168,6 +168,7 @@ LLM 配置存放于 `llm-config.json`（参考 `llm-config.example.json`），�
 | `npm run db:rebuild` | 灾难恢复：从 vault 全量重建 SQLite 缓存（`scripts/rebuild-cache.ts`，运行前自动抢 vault 写锁，抢不到会报错提示先停 worker）|
 | `npm run db:backfill-source-presentation` | 存量回填：为 Ingest 联网核查导入的 `web-*.md` 网页快照补写标题/描述（`scripts/backfill-source-presentation.ts`，支持 `--dry-run` / `--force`，只写展示字段、可重复执行）|
 | `npm run eval:retrieval` | 检索评估基线：临时 DB/vault 上跑 FTS / 向量 / 混合 RRF 三路 recall@5/10 + MRR（`scripts/eval-retrieval.ts` + `scripts/fixtures/retrieval-golden.json`，未配置 embedding 时向量路跳过、混合路退化为纯 FTS）|
+| `npm run eval:comprehensibility` | 可理解性评估：对指定页面 md 文件按五维 rubric（难点展开/案例走通/推理连贯/术语先定义/结构）LLM 逐页打分，支持 `--out`/`--label`/`--compare`（`scripts/eval-comprehensibility.ts`，指标纯函数在 `src/server/eval/comprehensibility-metrics.ts`，基线留底 `docs/eval-baselines/`）|
 
 ---
 
@@ -185,11 +186,13 @@ LLM 配置存放于 `llm-config.json`（参考 `llm-config.example.json`），�
 - **Wikilink / slug 规则**：唯一真实源为 `src/server/wiki/wikilinks.ts` 与 `src/server/wiki/page-identity.ts`，不得在其他模块复刻；跨主题用 `[[other-subject:Page]]`，无前缀=本 subject。
 - **Subject 解析规则**：所有 API 必须经 `resolveSubjectFromRequest()` 解析；写接口在缺失 subject 时按需 `required:true` 直接 400；客户端只读 `useUIStore::currentSubject*` 与 `useApiFetch()`，不要手写 cookie/query 拼装。
 - **全局设置规则**：`wikiLanguage` 等"全 app 单实例"配置存放在 `app_settings` 表，统一通过 `db/repos/settings-repo.ts` 读写；服务层（ingest / query / lint）每次调用时实时读取，UI 修改无需重启 worker；server 是唯一真实源，**不要**镜像到 Zustand。
-- **LLM 输出**：必须用 `generateObject()` + zod schema，禁止让模型直出 markdown 文件。
+- **LLM 输出**：**模型不负责文件格式**——结构化任务用 `generateObject()` + zod schema；长文任务（ingest writer v7 起）允许 `generateText` 文本产出，但必须经服务端确定性组装 frontmatter/path（`agents/runtime/assemble-writer-page.ts`）与 parse 往返校验后才进 changeset，禁止让模型直出完整 markdown 文件落盘。
 - **Saga 顺序**：`createChangeset(jobId, subject, entries)` → `validateChangeset` → （获取 vault 锁）→ 写 fs → 写 SQLite 事务 → git commit（message 含 `[subject:<slug>]`）→ 释放锁；失败分支必调 `rollbackChangeset`。
 - **工具治理规则**：Query 永远只持有 read/propose 工具，写入必须先生成 PendingAction 并由独立批准 API 消费；Fix/Curate 真实写工具必须同时经过精确 ToolProfile、job capability、allowedSet/Guard。metadata/link 小改优先使用 `wiki.metadata.patch` / `wiki.link.ensure`，不得用通用正文重写扩大权限面。
 - **路径风格**：TS 路径别名 `@/*` → `src/*`。
 - **检索改动纪律**：改动 `src/server/search/**`（hybrid-retrieval / semantic-search / vector-math）或调整其参数（如 `RRF_K`/`VEC_K`）时，须附带 `npm run eval:retrieval` 前后对比数字（recall@5/10 + MRR），指标计算纯函数见 `src/server/search/eval-metrics.ts`。
+- **可理解性改动纪律**：改动 writer / enricher 的 prompt 或 exposition/augmentation 指令时，须附带 `npm run eval:comprehensibility` 同源样本前后对比分（五维 rubric，指标纯函数见 `src/server/eval/comprehensibility-metrics.ts`；基线留底在 `docs/eval-baselines/`）。
+- **难点表**：概念难度先验存 `concept_difficulties`（planner v4 产出，`db/repos/difficulty-repo.ts`）；后验从 `page_evidence` 读时派生（`profile/difficulty.ts::deriveConceptDifficulty`，只升不降），**不写回表**。writer 篇幅分配与 verifier 搜索预算共用 `derivePageDepthTier` 判定，不得各自复刻档位规则。
 
 ---
 
