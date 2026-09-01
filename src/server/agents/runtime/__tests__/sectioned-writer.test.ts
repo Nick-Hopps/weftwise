@@ -105,8 +105,21 @@ describe('runSectionedWriterPage', () => {
     })).rejects.toThrow(/outline/i);
   });
 
-  it('节正文为空 → 抛错（不产出残页）', async () => {
-    const { runSkill } = makeRunSkill(OUTLINE, ['正文', '   ', '正文']);
+  it('节正文为空 → 带提示重试一次，重试产出非空则页成功', async () => {
+    const { runSkill, calls } = makeRunSkill(OUTLINE, ['正文甲', '   ', '重试后的正文', '正文丙']);
+    const r = await runSectionedWriterPage({
+      runSkill, slug: 'eigen', baseInput: BASE, checkpoint: undefined, emit: vi.fn(),
+    });
+    // outline + 4 次节调用（第 1 节空 → 重试一次）
+    expect(calls).toHaveLength(5);
+    const retry = calls[3].input;
+    expect(retry.sectionIndex).toBe(1);
+    expect(typeof retry.emptyRetryNotice).toBe('string');
+    expect(r.output).toContain('重试后的正文');
+  });
+
+  it('节正文重试后仍空 → 抛错（不产出残页）', async () => {
+    const { runSkill } = makeRunSkill(OUTLINE, ['正文', '   ', '', '正文']);
     await expect(runSectionedWriterPage({
       runSkill, slug: 'eigen', baseInput: BASE, checkpoint: undefined, emit: vi.fn(),
     })).rejects.toThrow(/empty/i);

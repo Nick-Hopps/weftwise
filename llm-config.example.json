@@ -71,7 +71,7 @@
     "ingest:writer-outline": {
       "profile": "anthropic-default",
       "model": "claude-sonnet-5",
-      "maxTokens": 16384
+      "maxTokens": 32768
     },
     "ingest:writer-section": {
       "profile": "anthropic-default",

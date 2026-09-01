@@ -67,6 +67,16 @@
 - 文档：AGENTS.md D4 条款更新为二期已落地；services/agents 模块 CLAUDE.md changelog；`docs/eval-baselines/` 留底。
 - 干净上下文子代理评审（spec+plan+diff）→ Critical/Important 修复 → 向 Nick 汇报等合并授权（含 worktree/分支清理确认）→ `--no-ff` 合并 + 合并后全量验证。
 
+## 执行偏差与 e2e 验收记录
+
+- **D-P4-1（e2e 发现，两处 reasoning 输出预算坑）**：deepseek-v4-pro 的 reasoning 会吃满 `maxTokens` 导致可见输出为 0——outline 首跑 `NoObjectGeneratedError`（`reasoningTokens: 8192` = 全部预算）、第 6 节文本产出为空（16384 全耗在思考）。与 2026-08-18 verifier-triage 同款结构性问题。处置：① example 的 `ingest:writer-outline` 预算 16384→32768；② section 生成加**空产出重试一次**护栏（`emptyRetryNotice` 拼回输入，同 merge-update/quiz「重写一次再收口」范式），仍空才 fail。测试先行（9 例）。
+- **e2e 真实验收（deepseek 直连，隔离环境）**：planner 判 `normal-mapping` deep（4 条难点先验落库）→ `ingest:outline`（5 节 + 贯穿例）→ 逐节顺序生成 → **崩溃续传验收**：2 节完成后 kill worker，重启后 `ingest:resuming`、大纲与前 2 节瞬时缓存命中（零 LLM）、从第 3 节续写 → 全 5 节完成 → enricher/verify → `Committed 3 pages`，job completed。成页 368 行、5 节结构完整、贯穿例（brick wall）多节延续、节间衔接自然（第 2 节首句直接承接前节结尾）。一条 `ingest:warn` 为 verifier 自检降级（e2e 环境未配 web 搜索，P3 前既有降级链，非本期路径）。
+- **悬挂**：`eval:comprehensibility` 深挖页 rubric 留底未跑成——deepseek API 在验收后整体不可达（TLS 层，`curl` exit 35 复现），外部渠道故障；渠道恢复后补跑留底 `docs/eval-baselines/`。
+
+## 评审处置
+
+（待评审后回填）
+
 ## 顺序
 
 T1 → T2 → T3 → T4 → T5。

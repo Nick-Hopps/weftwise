@@ -114,16 +114,28 @@ export async function runSectionedWriterPage(opts: {
     let body = checkpoint?.getWriterSection(slug, i);
     if (body === undefined) {
       const previousSectionTail = i > 0 ? bodies[i - 1].slice(-SECTION_TAIL_CHARS) : undefined;
-      const r = await runSkill(SECTION_SKILL_ID, {
+      const sectionInput: Record<string, unknown> = {
         ...base,
         outline,
         sectionIndex: i,
         sectionHeading: section.heading,
         sectionBrief: section.brief,
         ...(previousSectionTail !== undefined ? { previousSectionTail } : {}),
-      });
-      absorb(r);
-      body = normalizeSectionBody(typeof r.output === 'string' ? r.output : String(r.output ?? ''), section.heading);
+      };
+      const generateOnce = async (extra?: Record<string, unknown>): Promise<string> => {
+        const r = await runSkill(SECTION_SKILL_ID, extra ? { ...sectionInput, ...extra } : sectionInput);
+        absorb(r);
+        return normalizeSectionBody(typeof r.output === 'string' ? r.output : String(r.output ?? ''), section.heading);
+      };
+      body = await generateOnce();
+      if (!body) {
+        // 空产出重试一次（同 merge-update/quiz 护栏「重写一次再收口」范式）：
+        // reasoning 模型偶发把输出预算全耗在思考上，直接 fail 会废掉整页已完成节。
+        emit('ingest:warn', `Section ${i} of "${slug}" came back empty — retrying once`, { slug, index: i });
+        body = await generateOnce({
+          emptyRetryNotice: 'Your previous attempt returned an EMPTY body. Output the section body text directly and completely this time.',
+        });
+      }
       if (!body) {
         throw new Error(`Sectioned writer for "${slug}": section ${i} ("${section.heading}") produced an empty body`);
       }
