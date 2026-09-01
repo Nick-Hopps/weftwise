@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 describe('migratePageIdentityCaches', () => {
-  it('幂等迁移来源、向量、成熟度、rendition 与掌握度证据，并可反向迁移', async () => {
+  it('幂等迁移来源、向量、成熟度与掌握度证据，并可反向迁移', async () => {
     const { getRawDb } = await import('../../db/client');
     const { migratePageIdentityCaches } = await import('../page-identity-migration');
     const db = getRawDb();
@@ -35,12 +35,6 @@ describe('migratePageIdentityCaches', () => {
       INSERT INTO page_maturity VALUES ('s1','old-page',3,'then',7,'next','active',2,'now')
     `).run();
     db.prepare(`
-      INSERT INTO page_renditions VALUES ('s1','old-page','h',2,'rendered','m','now','{"mastered":[]}')
-    `).run();
-    db.prepare(`
-      INSERT INTO page_rendition_assets VALUES ('asset-1','s1','old-page','image/png','YQ==','now')
-    `).run();
-    db.prepare(`
       INSERT INTO page_evidence
         (user_id,subject_id,slug,kind,polarity,strength,anchor,detail_json,created_at)
       VALUES ('local','s1','old-page','quiz-correct','positive','strong','q1',NULL,'now')
@@ -53,25 +47,16 @@ describe('migratePageIdentityCaches', () => {
       ['page_sources', 'page_slug'],
       ['page_embeddings', 'slug'],
       ['page_maturity', 'slug'],
-      ['page_renditions', 'slug'],
-      ['page_rendition_assets', 'slug'],
       ['page_evidence', 'slug'],
     ]) {
       expect(db.prepare(`SELECT ${column} AS slug FROM ${table}`).all())
         .toEqual([{ slug: 'new-page' }]);
     }
 
-    // 显式列清单漏掉 known_concepts_json 的话，改名一次就把地图快照静默抹成 NULL——
-    // 纠错入口全消失、stale 退回旧两项，且不报任何错。
-    expect(db.prepare(`SELECT known_concepts_json AS j FROM page_renditions`).all())
-      .toEqual([{ j: '{"mastered":[]}' }]);
-
     migratePageIdentityCaches('s1', { fromSlug: 'new-page', toSlug: 'old-page' });
     expect(db.prepare(`SELECT page_slug AS slug FROM page_sources`).all())
       .toEqual([{ slug: 'old-page' }]);
     expect(db.prepare(`SELECT slug FROM page_maturity`).all())
-      .toEqual([{ slug: 'old-page' }]);
-    expect(db.prepare(`SELECT slug FROM page_rendition_assets`).all())
       .toEqual([{ slug: 'old-page' }]);
   });
 });

@@ -34,7 +34,6 @@ describe('ui-store pendingChatReference mailbox', () => {
         section: 'Intro',
         text: 'hello world',
         selection: {
-          sourceKind: 'canonical',
           quote: 'hello world',
           section: 'Intro',
           blockStart: 12,
@@ -49,7 +48,6 @@ describe('ui-store pendingChatReference mailbox', () => {
       section: 'Intro',
       text: 'hello world',
       selection: {
-        sourceKind: 'canonical',
         quote: 'hello world',
         section: 'Intro',
         blockStart: 12,

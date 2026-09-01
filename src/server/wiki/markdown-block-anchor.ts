@@ -34,9 +34,6 @@ export function createMarkdownBlockAnchor(
   body: string,
   input: SelectionAnchorInput,
 ): PersistedMarkdownBlockAnchor {
-  if (input.sourceKind !== 'canonical') {
-    throw new Error('Switch to Original before inserting an illustration.');
-  }
   const quote = input.quote.trim();
   if (!quote) throw new Error('Selection quote is required.');
   if (

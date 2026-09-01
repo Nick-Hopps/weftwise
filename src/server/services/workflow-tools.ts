@@ -88,9 +88,6 @@ export async function prepareWorkflowImageInsert(
   input: Extract<WorkflowPreviewInput, { operation: 'workflow-image-insert-start' }>;
   preview: PendingActionPreview;
 }> {
-  if (selection.sourceKind !== 'canonical') {
-    throw new Error('Switch to Original before inserting an illustration.');
-  }
   const normalizedRequest = ImageGenerateInputSchema.parse(request);
   const page = loadIllustratablePage(subject, slug);
   const anchor = createMarkdownBlockAnchor(page.body, selection);

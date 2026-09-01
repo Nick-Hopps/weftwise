@@ -4,7 +4,7 @@ import * as cardsRepo from '@/server/db/repos/explain-cards-repo';
 
 export const runtime = 'nodejs';
 
-/** 卡片例图读取：base64 → 二进制响应（仿 /api/rendition-assets/[id]）。 */
+/** 卡片例图读取：base64 → 二进制响应（base64 存 DB，不入 vault）。 */
 export async function GET(request: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const authError = requireAuth(request);
   if (authError) return authError;

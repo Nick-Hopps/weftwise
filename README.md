@@ -35,7 +35,6 @@
 | **Research** | 从健康检查发现知识缺口，联网检索候选资料，人工批准后再进入 Ingest 流水线 |
 | **Health & Fix** | 发现断链、孤立来源、内容矛盾等问题；按精确工具权限修复并再次验证 |
 | **Curate** | 整理标签与链接，辅助合并、拆分、移动和重命名页面，保持知识结构清晰 |
-| **Reshape** | 用指定视角重塑整页或局部内容，保留原始页面并持久化不同 rendition |
 | **History** | 查看每次变更的页面级 diff，通过审批流程回滚历史操作 |
 
 ## 从一份资料到一张知识网
@@ -250,7 +249,7 @@ WORKER_POLL_INTERVAL_MS=2000
 src/
 ├── app/             # Next.js 页面与 API Route Handlers
 ├── components/      # 布局、阅读器、Ask AI、Health、Graph 与设计系统
-├── hooks/           # SSE、搜索、Subject、Lens 等客户端 hooks
+├── hooks/           # SSE、搜索、Subject、画像等客户端 hooks
 ├── lib/             # 领域 contracts 与前后端共享纯函数
 ├── server/
 │   ├── agents/      # Multi-agent runtime、skills、tools 与权限策略

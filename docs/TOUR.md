@@ -198,16 +198,17 @@
 
 ---
 
-### 第 13 步 · 读侧个性化：Cognitive Lens + 维护节律
+### 第 13 步 · 重新增益与维护节律
+
+> 读侧个性化（Cognitive Lens / reshape）已于 2026-09-01 整体退役（见 `docs/plans/2026-09-01-reshape-retirement-p3.md`），本步只剩写侧维护链路。
 
 **看什么**（可略读，理解边界即可）
-- `services/reshape-service.ts` + `apply-signal.ts` + `api/lens/[...slug]/route.ts` — 读时按读者画像重塑讲法，**纯读侧：不写 vault、不经 Saga**，产物落 `page_renditions`
-- `services/reenrich-service.ts` — 手动重新增益（写侧）：三阶段 `supplement → enricher → verify`；`buildProfileHint()` 把画像**只当探针**用来定位读者可能不懂的概念，补充内容本身必须中性
+- `services/reenrich-service.ts` — 手动重新增益（写侧）：三阶段 `supplement → enricher → verify`；`buildProfileHint(backgroundSummary, difficulties)` 把读者背景自述 + 难点表（`buildPageDifficulties`：planner 先验 ⊕ 证据派生）**只当探针**用来定位读者可能不懂的概念，补充内容本身必须中性
 - `services/maintenance-policy.ts`（`SPACING_LADDER` / `nextMaturity` 递减回报节律）+ `maintenance-scheduler.ts::runMaintenanceSweep()`
 
-**为什么**：这里有一条容易被违反的宪法边界——**canonical 正文永远中性，读者专属讲法只在读时发生**。写侧（re-enrich）用画像只是为了选题，不是为了改语气。
+**为什么**：这里有一条容易被违反的宪法边界——**canonical 正文永远中性、对任何读者普遍适用**。re-enrich 用读者背景与难点表只是为了选题，不是为了改语气。
 
-**读完应理解**：Lens 与 re-enrich 的分工；`page_maturity` 如何决定一个页面下次何时被自动重新增益。
+**读完应理解**：探针与正文中性的边界；`page_maturity` 如何决定一个页面下次何时被自动重新增益。
 
 ---
 
@@ -232,7 +233,7 @@
 - `src/stores/ui-store.ts`（329 行）：`UIState`（L28 起，注意 `currentSubjectId/Slug`、Ask AI 悬浮面板状态、`pendingChatReference` 选区信箱）、`setCurrentSubject()`（L298–305，**同步写 cookie** 让服务端可读）、persist 配置（L307–328，`version: 6` + `partialize`）、`migratePersisted()`（L139–200，v1→v6 逐档迁移）
 - `src/lib/api-fetch.ts`：`apiFetch()`（L14，自动带 cookie / API key）、`useApiFetch()`（L80–96，**GET 自动注入 `?subjectId=`**；POST 仍由调用方在 body 里显式带）
 - `src/hooks/use-job-stream.ts::useJobStream()`（L34 起）— SSE 订阅 `/api/jobs/{id}/events`，`Last-Event-Id` 续播 + 终态门闩（`terminalRef`，防止已结束的 job 被重新订阅）
-- 顺带浏览 `src/hooks/` 其余文件名：`use-current-subject` / `use-switch-subject` / `use-lens` / `use-profile` / `use-text-selection` / `use-lint-summary`
+- 顺带浏览 `src/hooks/` 其余文件名：`use-current-subject` / `use-switch-subject` / `use-profile` / `use-text-selection` / `use-lint-summary`
 
 **为什么**：前端与后端 subject 体系的对接点就在前两个文件；长任务进度如何实时到达 UI 在第三个文件闭环。
 
@@ -305,7 +306,7 @@ Ask AI 提问 → /api/query（auth/csrf/subject）
 | 10 | Agents & 工具治理 | `agents/`（先读其 `CLAUDE.md`） | orchestrator L35–263 / profiles L4–135 / compile |
 | 11 | 对话写入审批 | `services/{query-service,query-tools,pending-action-service}.ts` | L57–339 / L276–824 |
 | 12 | Health 闭环 | `services/{lint,remediation-*,fix,curate,research-*}` | routeFinding L24 / remediate L45 / buildHealthSnapshot L38 |
-| 13 | 读侧个性化 | `services/{reshape,reenrich,maintenance-*}-service.ts` | 边界为主 |
+| 13 | 重新增益与维护 | `services/{reenrich,maintenance-*}-service.ts` | 边界为主 |
 | 14 | API 模式 | `api/ingest/route.ts`, `middleware/subject.ts` | L15–162 / L49–93 |
 | 15 | 前端数据 | `stores/ui-store.ts`, `lib/api-fetch.ts`, `hooks/use-job-stream.ts` | L139–328 / L80–96 / L34+ |
 | 16 | 布局 UI | `components/layout/shell.tsx` 等 | L16–137 |

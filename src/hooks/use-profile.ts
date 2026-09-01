@@ -40,7 +40,6 @@ export function useUpdateProfile() {
           prev ? { ...prev, profile: data.profile } : prev
       );
       qc.invalidateQueries({ queryKey: ['profile'] });
-      qc.invalidateQueries({ queryKey: ['lens'] }); // 画像变 → 重塑缓存键变 → 重取
     },
   });
 }

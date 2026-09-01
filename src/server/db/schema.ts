@@ -262,8 +262,10 @@ export const pageMaturity = sqliteTable(
   (t) => ({ pk: primaryKey({ columns: [t.subjectId, t.slug] }) })
 );
 
-// ── Cognitive Lens（读时内容重塑）─────────────────────────────────
+// ── 读者画像 ─────────────────────────────────────────────────────
 // 画像挂账户层（今天单例 userId='local'，未来多租户已 user-keyed）。
+// backgroundSummary 是 reenrich profileHint 的输入；stylePrefs 列随 reshape 退役（P3）
+// 停止学习与消费，仅保留历史数据。
 export const userProfiles = sqliteTable('user_profiles', {
   userId: text('user_id').primaryKey(),
   backgroundSummary: text('background_summary').notNull().default(''),
@@ -276,41 +278,9 @@ export const userProfiles = sqliteTable('user_profiles', {
   stylePrefsUpdatedAt: text('style_prefs_updated_at'),
 });
 
-// 重塑版本：每页保存最新一次成功产物；不挂 subjects FK，由 repo 显式级联清理。
-export const pageRenditions = sqliteTable(
-  'page_renditions',
-  {
-    subjectId: text('subject_id').notNull(),
-    slug: text('slug').notNull(),
-    canonicalHash: text('canonical_hash').notNull(),
-    profileVersion: integer('profile_version').notNull(),
-    renderedMd: text('rendered_md').notNull(),
-    model: text('model'),
-    updatedAt: text('updated_at').notNull(),
-    // 生成该 rendition 时实际注入模型的 KnownConcepts 快照（可空 = 旧行/无地图）。
-    // `assumedKnown` 从它派生而非重算——必须是当初告诉模型的那一份。
-    knownConceptsJson: text('known_concepts_json'),
-  },
-  (t) => ({ pk: primaryKey({ columns: [t.subjectId, t.slug] }) })
-);
-
-// 重塑专属图片不进入 vault；与正文在同一 SQLite 事务内替换。
-export const pageRenditionAssets = sqliteTable(
-  'page_rendition_assets',
-  {
-    id: text('id').primaryKey(),
-    subjectId: text('subject_id').notNull(),
-    slug: text('slug').notNull(),
-    mediaType: text('media_type').notNull(),
-    dataBase64: text('data_base64').notNull(),
-    createdAt: text('created_at').notNull(),
-  },
-  (t) => ({ pageIdx: index('page_rendition_assets_page_idx').on(t.subjectId, t.slug) }),
-);
-
 // 逐页掌握度的唯一真实源：append-only 证据流，掌握度读时由 deriveMastery 纯函数派生。
 // polarity / strength 由 kind 确定性派生后冗余落列——新增 kind 不必回填历史行。
-// 挂 subjects FK CASCADE（与 page_renditions 故意不挂相反）：证据是 user-owned 事实
+// 挂 subjects FK CASCADE（与已退役的 page_renditions 相反）：证据是 user-owned 事实
 // 而非可丢弃缓存，用数据库约束保证比靠 repo 记得清更可靠。
 export const pageEvidence = sqliteTable(
   'page_evidence',
@@ -381,7 +351,7 @@ export const explainCards = sqliteTable(
   (t) => ({ pageIdx: index('explain_cards_page_idx').on(t.subjectId, t.pageSlug) }),
 );
 
-// 卡片例图：base64 主存（仿 page_rendition_assets），经 /api/card-assets/[id] 以 URL 供正文引用。
+// 卡片例图：base64 主存（不入 vault），经 /api/card-assets/[id] 以 URL 供正文引用。
 export const explainCardAssets = sqliteTable(
   'explain_card_assets',
   {

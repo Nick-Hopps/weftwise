@@ -22,7 +22,6 @@ const BodySchema = z.object({
   subjectId: z.string().optional(),
   subjectSlug: z.string().optional(),
   selection: z.object({
-    sourceKind: z.enum(['canonical', 'reshape']),
     quote: z.string().trim().min(1).max(4_001),
     section: z.string().trim().max(500).nullable(),
     blockStart: z.number().int().nonnegative(),

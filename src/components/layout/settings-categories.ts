@@ -13,7 +13,7 @@ export type CategoryId = 'general' | 'personalization' | 'automation' | 'usage';
 export type SettingsSectionId =
   | 'language'
   | 'reading'
-  | 'cognitive-lens'
+  | 'reader-profile'
   | 'agents'
   | 'web-search'
   | 'maintenance'
@@ -72,7 +72,7 @@ export function getSettingsCategories(t: TranslationFunction): SettingsCategory[
 
 export const SETTINGS_SECTIONS = {
   general: ['language', 'reading'],
-  personalization: ['cognitive-lens'],
+  personalization: ['reader-profile'],
   automation: ['agents', 'web-search', 'maintenance'],
   usage: ['usage'],
 } satisfies Record<CategoryId, SettingsSectionId[]>;

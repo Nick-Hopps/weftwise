@@ -40,7 +40,7 @@ describe('llm-config.example.json', () => {
       'research:queries', 'research:triage',
       'ingest:planner', 'ingest:chunk-summarizer', 'ingest:writer', 'ingest:enricher', 'ingest:image',
       'ingest:verifier', 'ingest:verifier-triage', 'ingest:verifier-apply',
-      'reenrich:supplement', 'reshape:page', 'explain:card',
+      'reenrich:supplement', 'explain:card',
     ];
 
     expect(new Set(Object.keys(example.tasks))).toEqual(new Set(expected));
@@ -49,9 +49,9 @@ describe('llm-config.example.json', () => {
     expect(example.tasks).not.toHaveProperty('curate:auto');
   });
 
-  it('不预留未实现的段级重塑路由', () => {
-    expect(example.tasks).not.toHaveProperty('reshape:section');
-    expect(jsonSchemaText).not.toContain('"reshape:section"');
+  it('reshape 路由已随功能退役', () => {
+    expect(example.tasks).not.toHaveProperty('reshape:page');
+    expect(jsonSchemaText).not.toContain('"reshape:page"');
   });
 
   it('编辑器 JSON Schema 接受 adaptive/effort 且不再包含 indexer', () => {
@@ -59,7 +59,6 @@ describe('llm-config.example.json', () => {
     expect(jsonSchemaText).toContain('"adaptive"');
     expect(jsonSchemaText).toContain('"effort"');
     expect(jsonSchemaText).toContain('"research:queries"');
-    expect(jsonSchemaText).not.toContain('"reshape:section"');
     expect(jsonSchemaText).toContain('"ingest:image"');
   });
 

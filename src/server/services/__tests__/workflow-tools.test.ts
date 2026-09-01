@@ -156,7 +156,6 @@ describe('workflow plan', () => {
       subject,
       ' page-a ',
       {
-        sourceKind: 'canonical',
         quote: 'Selected paragraph.',
         section: 'Context',
         blockStart: start,
@@ -186,19 +185,12 @@ describe('workflow plan', () => {
     });
   });
 
-  it('选区配图拒绝 Reshape、meta 页与批准时失效的锚点', async () => {
-    await expect(prepareWorkflowImageInsert(
-      subject,
-      'page-a',
-      { sourceKind: 'reshape', quote: 'x', section: null, blockStart: 0, blockEnd: 1 },
-      { prompt: 'Explain', alt: 'Diagram' },
-    )).rejects.toThrow(/Original/i);
-
+  it('选区配图拒绝 meta 页与批准时失效的锚点', async () => {
     mocks.getPage.mockReturnValueOnce({ slug: 'page-a', tags: ['meta'] });
     await expect(prepareWorkflowImageInsert(
       subject,
       'page-a',
-      { sourceKind: 'canonical', quote: 'x', section: null, blockStart: 0, blockEnd: 1 },
+      { quote: 'x', section: null, blockStart: 0, blockEnd: 1 },
       { prompt: 'Explain', alt: 'Diagram' },
     )).rejects.toThrow(/system page/i);
 

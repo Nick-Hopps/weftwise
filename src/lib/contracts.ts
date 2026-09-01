@@ -847,11 +847,8 @@ export interface ConversationMessage {
   createdAt: string;
 }
 
-export type SelectionSourceKind = 'canonical' | 'reshape';
-
 /** 阅读页选区绑定的顶层 Markdown 块范围；page/subject 由当前请求上下文注入。 */
 export interface SelectionAnchorInput {
-  sourceKind: SelectionSourceKind;
   quote: string;
   section: string | null;
   blockStart: number;
@@ -1150,7 +1147,7 @@ export interface PageMaturity {
   updatedAt: string;
 }
 
-// ── Cognitive Lens（读时内容重塑）─────────────────────────────────
+// ── 读者画像（StylePrefs 为历史列类型，学习/消费已随 reshape 退役）─────────────────────────────────
 // 读者表达偏好（client 侧纯类型；server 侧 zod 真源在 server/profile/style.ts，
 // 两处枚举字面量必须一致，由 style.ts 的编译期断言守卫防漂移）。
 export type LensReadingLevel = 'beginner' | 'intermediate' | 'advanced';
@@ -1186,9 +1183,9 @@ export type EvidenceKind =
   | 'self-report-easy'  // 原 too_easy：整页讲法太浅
   | 'citation-hit'      // Ask AI 回答引用命中
   | 'deep-explain-request' // 选区「深入解释」点击（P2 卡片；难点表后验信号）
-  | 'reshape-request'   // 重塑请求
+  | 'reshape-request'   // 重塑请求（已退役 kind：写入口随 reshape 移除，历史行保留，读侧仍需识别）
   | 'page-read'         // 滚动到底 + 停留 ≥30s
-  | 'concept-unknown';  // 重塑版里的「这个我其实不懂」（由地图纠错入口写入）
+  | 'concept-unknown';  // 「这个我其实不懂」（已退役 kind：入口随 reshape 移除，历史行保留）
 
 interface EvidenceKindMeta {
   polarity: EvidencePolarity;
@@ -1206,6 +1203,7 @@ export const EVIDENCE_KIND_META: Record<EvidenceKind, EvidenceKindMeta> = {
   'quiz-correct': { polarity: 'positive', strength: 'weak', strengthOverridable: true },
   'quiz-wrong': { polarity: 'negative', strength: 'strong' },
   'selection-ask': { polarity: 'negative', strength: 'strong' },
+  // self-report-* 的写入口（LensFeedback）已随 reshape 退役，历史行保留。
   'self-report-hard': { polarity: 'negative', strength: 'strong' },
   'self-report-easy': { polarity: 'positive', strength: 'weak' },
   'citation-hit': { polarity: 'negative', strength: 'weak' },
@@ -1218,16 +1216,6 @@ export const EVIDENCE_KIND_META: Record<EvidenceKind, EvidenceKindMeta> = {
 export function isEvidenceKind(value: string): value is EvidenceKind {
   return Object.prototype.hasOwnProperty.call(EVIDENCE_KIND_META, value);
 }
-
-/**
- * 只有这两种证据说的是「讲法」，其余说的是「掌握度」。
- * 风格 reducer 必须按显式白名单筛选——若 `quiz-wrong` / `selection-ask` 混进来，
- * 读者每答错一道题就把全库 readingLevel 往下推一格。
- */
-export const STYLE_BEARING_EVIDENCE_KINDS: readonly EvidenceKind[] = [
-  'self-report-hard',
-  'self-report-easy',
-];
 
 // ── 深入解释卡片（P2：选区定向深挖的暂存区，可编辑、可并入正文）────────────
 export type ExplainCardStatus = 'generating' | 'ready' | 'failed' | 'merged';

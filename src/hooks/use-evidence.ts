@@ -13,9 +13,8 @@ export interface AppendEvidencePayload {
   detail?: unknown;
 }
 
-/** 服务端在写入 style-bearing 证据后顺带跑一遍风格 reducer 的结果。 */
 export interface AppendEvidenceResult {
-  style?: { changed?: boolean; version?: number };
+  ok?: boolean;
 }
 
 /**
@@ -26,7 +25,7 @@ export interface AppendEvidenceResult {
  *
  * **刻意不在这里碰 react-query**：本 hook 被 `<QuizBlock>` 使用，而 QuizBlock 出现在
  * `renderMarkdown` 的全部六个消费方里——在这里 `useQueryClient()` 会让正文渲染硬依赖
- * QueryClientProvider。需要失效缓存的调用方（`LensFeedback`）自己传 `onRecorded`。
+ * QueryClientProvider。需要失效缓存的调用方自己传 `onRecorded`。
  */
 export function useAppendEvidence(
   onRecorded?: (result: AppendEvidenceResult) => void,

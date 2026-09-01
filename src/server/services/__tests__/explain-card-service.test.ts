@@ -49,7 +49,6 @@ import { prepareExplainCard, finalizeExplainCard, mergeExplainCardIntoPage } fro
 
 const subject = { id: 's1', slug: 'general', name: 'G' } as Subject;
 const selection = {
-  sourceKind: 'canonical' as const,
   quote: 'TBN 基',
   section: '章节一',
   blockStart: PAGE_BODY.indexOf('切线空间'),
@@ -78,12 +77,6 @@ describe('prepareExplainCard', () => {
     expect(anchor.markdown).toContain('锚点段落');
     expect(r.difficulties[0].concept).toBe('TBN 基');
     expect(r.anchorMarkdown).toContain('锚点段落');
-  });
-
-  it('reshape 选区拒绝', () => {
-    expect(() => prepareExplainCard(subject, 'tangent-space', { ...selection, sourceKind: 'reshape' })).toThrow(
-      /Original|canonical/i,
-    );
   });
 
   it('meta 页拒绝、缺页拒绝', () => {

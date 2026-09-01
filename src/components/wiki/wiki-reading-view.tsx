@@ -16,8 +16,7 @@ import {
 import PageRenderer from './page-renderer';
 import { HtmlSourceFrame } from './html-source-frame';
 import { UrlSourcePreview } from './url-source-preview';
-import { LensFeedback } from './lens-feedback';
-import { PageActions, ReshapeStatus, type ReshapeState } from './page-actions';
+import { PageActions } from './page-actions';
 import { SelectionAskButton } from './selection-ask-button';
 import { ExplainCardsLayer } from './explain-cards-layer';
 import { useExplainCards } from '@/hooks/use-explain-cards';
@@ -26,15 +25,9 @@ import { usePageReadBeacon } from './use-page-read-beacon';
 import { ArticleToc } from './article-toc';
 import { SectionLabel } from '@/components/ui/panel';
 import { useApiFetch } from '@/lib/api-fetch';
-import { useLens } from '@/hooks/use-lens';
 import { renderMarkdown } from '@/lib/markdown-client';
 import { cn } from '@/lib/cn';
 import { extractArticleToc } from '@/lib/article-toc';
-import {
-  readPageViewPreference,
-  writePageViewPreference,
-  type PageViewPreference,
-} from '@/lib/page-view-preference';
 import type { PageSourceDoc, PageSourceFormat } from '@/lib/contracts';
 import { useI18n } from '@/components/i18n-provider';
 
@@ -73,7 +66,6 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const [docs, setDocs] = useState<PageSourceDoc[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [viewPreference, setViewPreference] = useState<PageViewPreference>('reshape');
 
   const canSplit = sourceCount > 0;
   const showSplit = split && canSplit;
@@ -94,11 +86,10 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     if (!canSplit) setSplit(false);
   }, [canSplit]);
 
-  // Drop cached sources and restore this page's canonical/reshape preference.
+  // Drop cached sources when navigating between pages.
   useEffect(() => {
     setDocs(null);
     setError(null);
-    setViewPreference(readPageViewPreference(window.localStorage, props.subjectSlug, slug));
   }, [props.subjectSlug, slug]);
 
   // Fetch source documents lazily, the first time the panel is opened.
@@ -127,8 +118,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showSplit, docs, slug]);
 
-  const lens = useLens(props.subjectSlug, slug);
-  // 深入解释卡片（P2）：锚点绑定 canonical 正文，仅原文视图展示与触发。
+  // 深入解释卡片（P2）：锚点绑定 canonical 正文。
   const explainCards = useExplainCards(slug);
   const router = useRouter();
   const mergeCardAndRefresh = useCallback(
@@ -148,20 +138,11 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     },
     [explainCards.explainSelection], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const reshaped = lens.data?.renderedMd;
-  const reshapeUsable = reshaped != null && lens.data?.source !== 'canonical';
-  const showOriginal = viewPreference === 'canonical';
-  const usingReshaped = reshapeUsable && viewPreference === 'reshape';
-  const displayContent = usingReshaped ? reshaped : props.content;
-  const tocHeadings = useMemo(() => extractArticleToc(displayContent), [displayContent]);
+  const tocHeadings = useMemo(() => extractArticleToc(props.content), [props.content]);
   // memo 化：renderMarkdown 的 useMemo 依赖它，每次渲染新建对象会让整篇正文重渲。
-  //
-  // `assumedKnown` **只在展示重塑版时带**——canonical 没有「跳过解释」这回事，
-  // 在原文上挂纠错入口就是误导（那些概念本来就展开讲了）。
-  const assumedKnown = usingReshaped ? lens.data?.assumedKnown : undefined;
   const interactive = useMemo(
-    () => ({ pageSlug: slug, subjectSlug: props.subjectSlug, assumedKnown }),
-    [slug, props.subjectSlug, assumedKnown],
+    () => ({ pageSlug: slug, subjectSlug: props.subjectSlug }),
+    [slug, props.subjectSlug],
   );
 
   // D5 读完埋点。挂一次即可——下面 split / 普通两个 return 分支互斥，
@@ -173,43 +154,14 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     subjectSlug: props.subjectSlug,
   });
 
-  const reshapeState: ReshapeState = lens.state === 'ready'
-    ? 'reshaped'
-    : lens.state;
-
   const actions = (
     <PageActions
       editHref={editHref}
       sourceCount={sourceCount}
       splitOn={showSplit}
       onToggleSplit={() => setSplit((s) => !s)}
-      reshapeState={reshapeState}
-      onRequestReshape={() => {
-        setViewPreference('reshape');
-        writePageViewPreference(window.localStorage, props.subjectSlug, slug, 'reshape');
-        void lens.request();
-      }}
     />
   );
-
-  const headerExtra =
-    reshapeState === 'idle' ? null : (
-      <ReshapeStatus
-        state={reshapeState}
-        showOriginal={showOriginal}
-        stale={lens.data?.stale ?? false}
-        onToggle={() => {
-          const next = showOriginal ? 'reshape' : 'canonical';
-          setViewPreference(next);
-          writePageViewPreference(window.localStorage, props.subjectSlug, slug, next);
-          // A7 的归因需求已由 `viewedSource`（随 self-report 证据落 detail_json）覆盖。
-          // 不再单独记 `view_original`——证据枚举里没有它，也没有任何消费者，
-          // 那正是本设计开篇要修的「声明了信号却没有第二个消费者」。
-        }}
-        onRefresh={() => void lens.refresh()}
-        onCancel={lens.cancel}
-      />
-    );
 
   const article = (
     <div className="wiki-reading-layout">
@@ -224,15 +176,10 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
           // 全应用**唯一**构造 interactive 的地方：只有这里知道「当前语境是阅读」。
           // 换成 PageRenderer 自己拼，编辑器预览会立刻长出判分按钮（决策 9）。
           interactive={interactive}
-          content={displayContent}
+          content={props.content}
           actions={actions}
-          headerExtra={headerExtra}
         />
         <Backlinks backlinks={backlinks} />
-        {/* A1：只在**确实在看重塑版**时才征询反馈。此前无条件渲染——
-            读者看的可能是 canonical 原文，点「太难」评价的是原文，
-            却被写进重塑画像。 */}
-        {usingReshaped && <LensFeedback slug={slug} viewedSource="reshape" />}
       </div>
     </div>
   );
@@ -244,22 +191,16 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
           <div ref={articleRef} className="wiki-reading-container min-w-0 lg:overflow-y-auto">
             <ReadingProgress containerRef={articleRef} useContainerScroll />
             {article}
-            <SelectionAskButton
+            <SelectionAskButton containerRef={articleRef} onExplain={explainSelectionSafe} />
+            <ExplainCardsLayer
               containerRef={articleRef}
-              sourceKind={usingReshaped ? 'reshape' : 'canonical'}
-              onExplain={usingReshaped ? undefined : explainSelectionSafe}
+              body={props.content}
+              cards={explainCards.cards}
+              streaming={explainCards.streaming}
+              onPatch={explainCards.patchCard}
+              onRemove={explainCards.removeCard}
+              onMerge={mergeCardAndRefresh}
             />
-            {!usingReshaped && (
-              <ExplainCardsLayer
-                containerRef={articleRef}
-                body={props.content}
-                cards={explainCards.cards}
-                streaming={explainCards.streaming}
-                onPatch={explainCards.patchCard}
-                onRemove={explainCards.removeCard}
-                onMerge={mergeCardAndRefresh}
-              />
-            )}
           </div>
           <div className="min-w-0 border-t border-border bg-canvas lg:border-l lg:border-t-0 lg:min-h-0 lg:overflow-hidden">
             <SourcesPane docs={docs} loading={loading} error={error} />
@@ -273,22 +214,16 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     <div ref={articleRef} className="wiki-reading-container flex min-h-full flex-col">
       <ReadingProgress containerRef={articleRef} />
       {article}
-      <SelectionAskButton
+      <SelectionAskButton containerRef={articleRef} onExplain={explainSelectionSafe} />
+      <ExplainCardsLayer
         containerRef={articleRef}
-        sourceKind={usingReshaped ? 'reshape' : 'canonical'}
-        onExplain={usingReshaped ? undefined : explainSelectionSafe}
+        body={props.content}
+        cards={explainCards.cards}
+        streaming={explainCards.streaming}
+        onPatch={explainCards.patchCard}
+        onRemove={explainCards.removeCard}
+        onMerge={mergeCardAndRefresh}
       />
-      {!usingReshaped && (
-        <ExplainCardsLayer
-          containerRef={articleRef}
-          body={props.content}
-          cards={explainCards.cards}
-          streaming={explainCards.streaming}
-          onPatch={explainCards.patchCard}
-          onRemove={explainCards.removeCard}
-          onMerge={mergeCardAndRefresh}
-        />
-      )}
     </div>
   );
 }

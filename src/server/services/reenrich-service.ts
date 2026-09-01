@@ -18,6 +18,7 @@ import * as subjectsRepo from '../db/repos/subjects-repo';
 import * as pagesRepo from '../db/repos/pages-repo';
 import * as maturityRepo from '../db/repos/maturity-repo';
 import { getProfileOrDefault } from '../db/repos/profiles-repo';
+import { buildPageDifficulties, type PageDifficultyEntry } from '../profile/difficulty-io';
 import { LOCAL_USER_ID } from '../middleware/user';
 import { createBudgetTracker } from '../agents/runtime/budget';
 import { createOverlayVault } from '../agents/runtime/overlay-vault';
@@ -77,24 +78,34 @@ export function buildReenrichInitialInput(opts: {
 }
 
 /**
- * 把认知画像拼成 supplement 阶段的「探针提示」：
- * 画像只用来定位「读者大概率不懂的概念」，但补充内容本身必须写成中性、对任何读者都普遍适用的讲解
- * （读者专属讲法归读时 Cognitive Lens，不在 canonical 里做）。无背景时回落中性中级读者假设。
+ * supplement 阶段的「探针提示」（P3 改为难点表驱动）：
+ * 背景自述 + 该页概念难点条目（先验 ⊕ 证据派生）只用来定位「读者大概率不懂的概念」，
+ * 但补充内容本身必须写成中性、对任何读者都普遍适用的讲解。
+ * 无背景且无难点时回落中性中级读者假设。
  */
-export function buildProfileHint(profile: {
-  backgroundSummary: string;
-  stylePrefs: { readingLevel: string; verbosity: string; exampleDensity: string };
-}): string {
-  const { readingLevel, verbosity, exampleDensity } = profile.stylePrefs;
-  const bg = profile.backgroundSummary.trim();
+export function buildProfileHint(
+  backgroundSummary: string,
+  difficulties: PageDifficultyEntry[],
+): string {
+  const bg = backgroundSummary.trim();
   const reader = bg
-    ? `The reader's background: ${bg}. Reading level: ${readingLevel}.`
-    : `Assume a general intermediate reader (reading level: ${readingLevel}).`;
+    ? `The reader's background: ${bg}.`
+    : 'Assume a general intermediate reader.';
+  const difficultyBlock = difficulties.length > 0
+    ? ' Known difficulty spots on this page (prior ⊕ observed reader evidence): ' +
+      difficulties
+        .map((d) => {
+          const forms = d.explainForms.length > 0 ? `; preferred forms: ${d.explainForms.join(', ')}` : '';
+          const note = d.note ? `; note: ${d.note}` : '';
+          return `"${d.concept}" (difficulty: ${d.difficulty}${forms}${note})`;
+        })
+        .join('; ') + '.'
+    : '';
   return (
-    `${reader} Verbosity preference: ${verbosity}; example density: ${exampleDensity}. ` +
+    `${reader}${difficultyBlock} ` +
     `Use this ONLY as a probe to spot which concepts most readers would likely find unexplained or confusing, ` +
-    `then fill those gaps. The supplement you write MUST be neutral, universally-useful canonical exposition — ` +
-    `never phrase it as if it only applies to this one reader.`
+    `then fill those gaps — prioritize the listed difficulty spots. The supplement you write MUST be neutral, ` +
+    `universally-useful canonical exposition — never phrase it as if it only applies to this one reader.`
   );
 }
 
@@ -212,7 +223,10 @@ registerHandler('re-enrich', async (job: Job, emit): Promise<Record<string, unkn
   const level = subject.augmentationLevel === 'off' ? 'standard' : subject.augmentationLevel;
   const languageDirective = renderLanguageDirective(getWikiLanguage());
   const augmentationDirective = renderAugmentationDirective(level);
-  const profileHint = buildProfileHint(getProfileOrDefault(LOCAL_USER_ID));
+  const profileHint = buildProfileHint(
+    getProfileOrDefault(LOCAL_USER_ID).backgroundSummary,
+    buildPageDifficulties(subject.id, slug),
+  );
 
   await runPipeline({
     steps: reenrichSteps(),

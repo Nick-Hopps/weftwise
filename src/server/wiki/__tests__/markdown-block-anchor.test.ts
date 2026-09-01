@@ -9,7 +9,6 @@ describe('Markdown 块锚点', () => {
     const body = 'Alpha **bold** text.\n\nSecond paragraph.';
     const end = body.indexOf('\n\n');
     const anchor = createMarkdownBlockAnchor(body, {
-      sourceKind: 'canonical',
       quote: 'bold',
       section: 'Intro',
       blockStart: 0,
@@ -37,7 +36,6 @@ describe('Markdown 块锚点', () => {
     const end = body.indexOf(blocks[3]) + blocks[3].length;
 
     const anchor = createMarkdownBlockAnchor(body, {
-      sourceKind: 'canonical',
       quote: 'one Existing diagram',
       section: null,
       blockStart: start,
@@ -52,7 +50,6 @@ describe('Markdown 块锚点', () => {
     const body = 'Target paragraph.\n\nTail.';
     const targetEnd = body.indexOf('\n\n');
     const anchor = createMarkdownBlockAnchor(body, {
-      sourceKind: 'canonical',
       quote: 'Target',
       section: null,
       blockStart: 0,
@@ -68,7 +65,6 @@ describe('Markdown 块锚点', () => {
 
   it('客户端范围不是完整顶层块时拒绝', () => {
     expect(() => createMarkdownBlockAnchor('Whole paragraph.', {
-      sourceKind: 'canonical',
       quote: 'paragraph',
       section: null,
       blockStart: 6,
@@ -76,20 +72,10 @@ describe('Markdown 块锚点', () => {
     })).toThrow(/block boundary/i);
   });
 
-  it('Reshape 选区不能生成 canonical 写入锚点', () => {
-    expect(() => createMarkdownBlockAnchor('Whole paragraph.', {
-      sourceKind: 'reshape',
-      quote: 'paragraph',
-      section: null,
-      blockStart: 0,
-      blockEnd: 16,
-    })).toThrow(/original/i);
-  });
 
   it('原位置失效且出现多个相同块时 fail closed', () => {
     const body = 'Same paragraph.';
     const anchor = createMarkdownBlockAnchor(body, {
-      sourceKind: 'canonical',
       quote: 'Same',
       section: null,
       blockStart: 0,

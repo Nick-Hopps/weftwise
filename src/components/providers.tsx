@@ -15,7 +15,6 @@ import { CommandPalette } from '@/components/search/command-palette';
 import { ContextPanelSheet } from '@/components/layout/context-panel-sheet';
 import { SettingsDialog } from '@/components/layout/settings-dialog';
 import { SubjectDialog } from '@/components/subjects/subject-dialog';
-import { CognitiveLensOnboarding } from '@/components/layout/cognitive-lens-onboarding';
 import { I18nProvider } from '@/components/i18n-provider';
 import type { Locale } from '@/lib/i18n/config';
 
@@ -146,7 +145,6 @@ export function Providers({ children, initialLocale }: { children: React.ReactNo
         <ContextPanelSheet />
         <SettingsDialog />
         <SubjectDialog />
-        <CognitiveLensOnboarding />
         <GlobalJobTracker />
       </QueryClientProvider>
     </I18nProvider>

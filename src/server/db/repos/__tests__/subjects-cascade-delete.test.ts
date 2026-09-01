@@ -36,10 +36,6 @@ function seedSubjectData(sqlite: BetterSqlite3.Database, subjectId: string) {
     .run(subjectId, 'page-a', 'm', 'h', 1, Buffer.from([0]), now);
   sqlite.prepare(`INSERT INTO page_maturity (subject_id, slug, passes, last_enriched_at, interval_days, next_due_at, state, priority, updated_at) VALUES (?,?,?,?,?,?,?,?,?)`)
     .run(subjectId, 'page-a', 0, null, 1, now, 'active', 0, now);
-  sqlite.prepare(`INSERT INTO page_renditions (subject_id, slug, canonical_hash, profile_version, rendered_md, model, updated_at) VALUES (?,?,?,?,?,?,?)`)
-    .run(subjectId, 'page-a', 'ch', 1, 'md', null, now);
-  sqlite.prepare(`INSERT INTO page_rendition_assets (id, subject_id, slug, media_type, data_base64, created_at) VALUES (?,?,?,?,?,?)`)
-    .run(`rendition-asset-${subjectId}`, subjectId, 'page-a', 'image/png', 'AQ==', now);
   sqlite.prepare(`INSERT INTO page_evidence (user_id, subject_id, slug, kind, polarity, strength, anchor, detail_json, created_at) VALUES (?,?,?,?,?,?,?,?,?)`)
     .run('local', subjectId, 'page-a', 'quiz-wrong', 'negative', 'strong', 'q1', null, now);
   sqlite.prepare(`INSERT INTO conversations (id, subject_id, title, created_at, updated_at) VALUES (?,?,?,?,?)`)
@@ -60,8 +56,7 @@ function seedSubjectData(sqlite: BetterSqlite3.Database, subjectId: string) {
 
 const SUBJECT_TABLES = [
   'pages', 'sources', 'page_sources', 'page_aliases', 'wiki_links',
-  'page_embeddings', 'page_maturity', 'page_renditions', 'page_rendition_assets',
-  'page_evidence',
+  'page_embeddings', 'page_maturity', 'page_evidence',
   'conversations', 'operations', 'jobs', 'pages_fts', 'research_backlog',
 ];
 

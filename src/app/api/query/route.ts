@@ -55,7 +55,6 @@ const QueryBodySchema = z.object({
   subjectId: z.string().optional(),
   subjectSlug: z.string().optional(),
   selection: z.object({
-    sourceKind: z.enum(['canonical', 'reshape']),
     quote: z.string().trim().min(1).max(4_001),
     section: z.string().trim().max(500).nullable(),
     blockStart: z.number().int().nonnegative(),
@@ -318,14 +317,6 @@ export async function POST(request: NextRequest) {
           return;
         }
 
-        if (selection?.sourceKind === 'reshape' && intent.intent === 'image-insert') {
-          const answer = '当前选区来自 Reshape 内容。请切换至 Original 后重新选择正文，再发起配图插入。';
-          emit('answer-delta', { delta: answer });
-          emit('citations', { citations: [], webCitations: [] });
-          persistTurn(answer, []);
-          emit('done', { subjectId: subject.id, conversationId: activeConversationId });
-          return;
-        }
         const directReenrichSlug = resolveDirectReenrichTarget(intent, pageSlug);
         // 明确的 re-enrich 是控制面命令，不需要让 Query LLM 再做一次工具选择。
         // 直接生成审批预览可避免模型首个 tool-call 最长等待 route timeout。

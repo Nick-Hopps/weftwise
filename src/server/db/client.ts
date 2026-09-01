@@ -550,45 +550,13 @@ function migrateUserProfiles(): void {
   }
 }
 
-// 故意不挂 subjects FK：可丢弃重建的读侧缓存，由 deleteBySubject + 命中校验自洽。
-function migratePageRenditions(): void {
-  const sqlite = rawSqlite!;
-  if (!tableExists('page_renditions')) {
-    sqlite.exec(`
-      CREATE TABLE page_renditions (
-        subject_id TEXT NOT NULL,
-        slug TEXT NOT NULL,
-        canonical_hash TEXT NOT NULL,
-        profile_version INTEGER NOT NULL,
-        rendered_md TEXT NOT NULL,
-        model TEXT,
-        updated_at TEXT NOT NULL,
-        known_concepts_json TEXT,
-        PRIMARY KEY (subject_id, slug)
-      );
-    `);
-    return;
-  }
-  // 存量库补列：`CREATE TABLE IF NOT EXISTS` 对已存在的表什么都不做，
-  // 只写它等于既有安装升级后这一列根本不存在，读写当场 SQL 报错。
-  if (!tableColumns('page_renditions').includes('known_concepts_json')) {
-    sqlite.exec(`ALTER TABLE page_renditions ADD COLUMN known_concepts_json TEXT`);
-  }
-}
-
-function migratePageRenditionAssets(): void {
-  const sqlite = rawSqlite!;
-  sqlite.exec(`
-    CREATE TABLE IF NOT EXISTS page_rendition_assets (
-      id TEXT PRIMARY KEY,
-      subject_id TEXT NOT NULL,
-      slug TEXT NOT NULL,
-      media_type TEXT NOT NULL,
-      data_base64 TEXT NOT NULL,
-      created_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS page_rendition_assets_page_idx
-      ON page_rendition_assets(subject_id, slug);
+// reshape/认知透镜已退役（P3，2026-09-01）：重塑产物是可丢弃的读侧缓存，
+// 替代能力（深入解释卡片）不依赖它，存量两表直接丢。
+function dropPageRenditions(): void {
+  rawSqlite!.exec(`
+    DROP TABLE IF EXISTS page_rendition_assets;
+    DROP TABLE IF EXISTS page_renditions;
+    DROP INDEX IF EXISTS page_evidence_style_idx;
   `);
 }
 
@@ -935,11 +903,6 @@ function ensureIndexes(): void {
       ON page_aliases(subject_id, old_slug);
     CREATE INDEX IF NOT EXISTS wiki_links_target_idx
       ON wiki_links(target_subject_id, target_slug);
-    -- 风格 reducer 的输入（evidence-repo::listStyleEvidence）：它**跨 subject**取
-    -- style-bearing 证据，而 page_evidence 另两个索引都以 subject_id 作第二列，
-    -- 只能吃到 user_id 前缀。该查询挂在 POST /api/evidence 的同步路径上。
-    CREATE INDEX IF NOT EXISTS page_evidence_style_idx
-      ON page_evidence(user_id, kind, created_at);
     CREATE INDEX IF NOT EXISTS wiki_links_source_idx
       ON wiki_links(subject_id, source_slug);
     CREATE INDEX IF NOT EXISTS job_events_job_idx
@@ -1033,8 +996,7 @@ function ensureTables() {
       migratePageEmbeddings();
       migratePageMaturity();
       migrateUserProfiles();
-      migratePageRenditions();
-      migratePageRenditionAssets();
+      dropPageRenditions();
       dropProfileSignals();
       migratePageEvidence();
       migrateConceptDifficulties();

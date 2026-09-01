@@ -108,28 +108,26 @@
 
 - `appendEvidence(input): void` —— 未知 kind 抛错；`detail` 序列化进 `detail_json`，
   **超过 `MAX_DETAIL_BYTES`（4096）时替换为 `{truncated,bytes}` 但证据照常落库**
-  （闸门必须在 repo 层：`/api/query` 与 `/api/lens` 的三个生产方经 `recordEvidence`
+  （闸门必须在 repo 层：`/api/query` 与 explain-card 等服务端生产方经 `recordEvidence`
   直接调这里、绕过路由；而为一条只用于事后审计的字段丢掉整条证据与 best-effort 语义矛盾）
 - `listForPage(userId, subjectId, slug): EvidenceRow[]` —— 按时间正序
 - `listForSubject(userId, subjectId): Map<slug, EvidenceRow[]>` —— 图层全量，一次索引扫描 + 内存分组
-- `listStyleEvidence(userId, since): EvidenceRow[]` —— 跨 subject 取 style-bearing 证据，供风格 reducer
 - `deleteByPage(subjectId, slug)` / `movePage(subjectId, from, to)` —— **跨全部用户**，因为它们是页面身份操作
 
-> **索引**：除 `page_evidence_page_idx` / `page_evidence_scope_idx` 外，
-> `ensureIndexes` 还建 `page_evidence_style_idx (user_id, kind, created_at)` 供
-> `listStyleEvidence`——它**跨 subject**，而前两个索引都以 `subject_id` 作第二列，
-> 只能吃到 `user_id` 前缀（单用户下等于全表扫），且该查询挂在
-> `POST /api/evidence` 的同步路径上。EQP 断言见 `__tests__/indexes.test.ts`。
+> **索引**：`page_evidence_page_idx` / `page_evidence_scope_idx` 两个热路径索引。
+> 曾为跨 subject 的风格 reducer 建过 `page_evidence_style_idx`，随 style 学习链
+> 于 2026-09-01 退役（启动期 `DROP INDEX IF EXISTS`），`listStyleEvidence` 一并删除。
+> EQP 断言见 `__tests__/indexes.test.ts`。
 
 > **保留策略（已决策，暂不实现）**：`page_evidence` append-only 无 GC。当前单用户一年的
 > 量级远小于 `job_events`，按 YAGNI 不做。**将来真要做时的正确形状**：只折叠 12 个月以上的
-> **exposure 与 weak negative** 行（`page-read` / `citation-hit` / `reshape-request`），
+> **exposure 与 weak negative** 行（`page-read` / `citation-hit`，及 `reshape-request` 等已停写的历史 kind），
 > **正证据与 strong negative 永久保留**——连击派生要扫完整的正证据历史，删正证据会让老页面的
 > `consecutivePositives` 凭空缩水、有效期集体跳水；exposure 行只影响规则 4/5 的落点，
 > 折叠成一条计数即可。（对比先例：`llm_usage` 90 天、`operations` 每 subject 500 条。）
 
-> **生命周期闭合**：删页挂在 `wiki/indexer.ts::indexTouchedPages` 的删除分支（与
-> `renditionsRepo.deleteByPage` 同处，覆盖 Saga 删除 / merge / split / rebuild 全部路径）；
+> **生命周期闭合**：删页挂在 `wiki/indexer.ts::indexTouchedPages` 的删除分支
+> （覆盖 Saga 删除 / merge / split / rebuild 全部路径）；
 > move 挂在 `wiki/page-identity-migration.ts`（**必须在 `indexTouchedPages` 之前跑**，
 > 否则旧 slug 文件已消失、索引器会先把证据当删页清掉）；删 subject 与 reset 走 FK CASCADE
 > + 显式清单双保险。
@@ -251,7 +249,7 @@ src/server/db/
     ├── conversations-repo.ts  # 多轮对话 CRUD（⑦）
     ├── embeddings-repo.ts     # 向量语义检索（upsertEmbedding / listForSubject / deleteBySlug / pruneOrphans，⑧）
     ├── maturity-repo.ts       # 页面成熟度 CRUD（listDue/countDue/listDueDetailed 支持可选 Subject 集合过滤，detailed 版 JOIN pages/subjects 供到期预览；其余 get / ensureRow / applyAfterEnrich / bumpNeighbor / pruneOrphans，P5）
-    ├── evidence-repo.ts        # 🆕 逐页掌握度证据流（append/按页/按 subject 分组/style 子集/删页/move）
+    ├── evidence-repo.ts        # 🆕 逐页掌握度证据流（append/按页/按 subject 分组/删页/move）
     ├── research-provenance-repo.ts # Research 五表 run/批准/delivery/验证原子状态机
     └── usage-repo.ts          # LLM 用量明细：recordUsage（best-effort 项目归因）/ summarizeUsage（按项目可选过滤、task+model 聚合）/ pruneOldUsage（90 天 GC）
 ```
@@ -260,6 +258,7 @@ src/server/db/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-01 | P3 reshape 退役：`page_renditions` / `page_rendition_assets` 两表启动期 DROP，`renditions-repo` 删除；`page_evidence_style_idx` DROP、`listStyleEvidence` 删除；`user_profiles` 表与 profiles-repo 保留（`backgroundSummary` 仍是 reenrich 探针活依赖，`style_prefs` 列保留历史数据但不再学习/消费）。见 `docs/plans/2026-09-01-reshape-retirement-p3.md` |
 | 2026-09-01 | P2：新增 `explain_cards`（选区深挖卡片：块锚点 JSON + 状态机 generating/ready/failed/merged + collapsed，FK CASCADE）与 `explain_card_assets`（例图 base64）两表 + `repos/explain-cards-repo.ts`；生命周期四挂点（indexer 删页 / page-identity-migration move【先于 indexTouchedPages】/ deleteWithContents / reset）。`EvidenceKind` 增 `deep-explain-request`（strong negative）。DB 主存为 O3 拍板：卡片是暂存区，未并入不进归档/rebuild |
 | 2026-09-01 | P1：新增 `concept_difficulties` 表（PK `(subject_id, concept_key)`，planner 先验快照：label/page_slug/prior/explain_forms/note，FK CASCADE + `deleteWithContents` 显式清单双保险）+ `repos/difficulty-repo.ts`（`upsertPriors` 归一化 conceptKey 幂等覆盖先验 / `listBySubject` / `listByPageSlugs`，zod 白名单校验）；后验读时派生在 `profile/difficulty.ts`，不写回表。spec/plan 见 `docs/{specs,plans}/2026-09-01-difficulty-anchored-comprehensibility*.md` |
 | 2026-08-03 | `general` 可删除：`subjects-repo` 删掉 `beginDeleteMaintenance`/`deleteWithContents` 两处 `slug === 'general'` → `protected` 守卫，新增 `getFallbackSubject()`（只读兜底单一真实源）/ `ensureDefaultSubject()`（零 project 补空 general）/ `ensureGeneralSubject()`（reset 专用，即使有其他 project 也补 general）；`client.ts::ensureSubjectsAndGeneral` 判据由「没有 general 就建」改为「**零 project 才建**」——前者会让用户删掉的 general 在下次启动原地复活。表不变，无迁移。spec/plan 见 `docs/{specs,plans}/2026-08-03-deletable-general-project.md` |

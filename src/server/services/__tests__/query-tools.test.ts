@@ -436,7 +436,6 @@ describe('buildQueryToolContext - 审批预览能力面', () => {
   it('选区配图提案由运行时绑定当前页与 canonical selection', async () => {
     const action = { actionId: 'image-action-1' };
     const selection = {
-      sourceKind: 'canonical' as const,
       quote: 'Selected paragraph.',
       section: 'Context',
       blockStart: 10,

@@ -66,7 +66,7 @@ describe('证据随页面生命周期闭合', () => {
     indexTouchedPages(subject.id, ['topic']);
     expect(evidenceRepo.listForPage('local', subject.id, 'topic')).toHaveLength(0);
 
-    // 重建同名 slug —— 这是 page_rendition_assets 踩过的那个坑：
+    // 重建同名 slug —— 这是（已退役的）rendition assets 踩过的那个坑：
     // 旧派生数据若残留，新页一上来就顶着上一任读者的掌握度。
     writeVaultFiles([{ path, content: page('Topic', 'Rewritten body.') }]);
     indexTouchedPages(subject.id, ['topic']);
