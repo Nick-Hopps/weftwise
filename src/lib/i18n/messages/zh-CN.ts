@@ -274,6 +274,7 @@ export const zhCN = {
   'evidence.kind.self-report-hard': '反馈太难',
   'evidence.kind.self-report-easy': '反馈太浅',
   'evidence.kind.citation-hit': '回答引用了这一页',
+  'evidence.kind.deep-explain-request': '请求深入解释',
   'evidence.kind.reshape-request': '要求重塑',
   'evidence.kind.page-read': '读完整页',
   'evidence.kind.concept-unknown': '标记「其实不懂」',

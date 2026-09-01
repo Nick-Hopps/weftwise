@@ -286,6 +286,7 @@ export const en = {
   'evidence.kind.self-report-hard': 'Marked too hard',
   'evidence.kind.self-report-easy': 'Marked too easy',
   'evidence.kind.citation-hit': 'Cited in an answer',
+  'evidence.kind.deep-explain-request': 'Requested a deep explanation',
   'evidence.kind.reshape-request': 'Asked for a reshape',
   'evidence.kind.page-read': 'Read to the end',
   'evidence.kind.concept-unknown': 'Said “I don’t know this”',

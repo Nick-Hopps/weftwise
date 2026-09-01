@@ -90,4 +90,11 @@ export function migratePageIdentityCaches(
     UPDATE page_evidence SET slug = ?
     WHERE subject_id = ? AND slug = ?
   `).run(toSlug, subjectId, fromSlug);
+
+  // 深入解释卡片（P2）：同 page_evidence——slug 非主键，直接改列；同样必须先于
+  // indexTouchedPages，否则索引器会把卡片当删页清掉。
+  sqlite.prepare(`
+    UPDATE explain_cards SET page_slug = ?
+    WHERE subject_id = ? AND page_slug = ?
+  `).run(toSlug, subjectId, fromSlug);
 }
