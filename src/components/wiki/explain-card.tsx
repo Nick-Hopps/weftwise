@@ -30,6 +30,8 @@ export function ExplainCardView({
   const [busy, setBusy] = useState(false);
   // 并入是覆盖式正文写入：armed 两步确认（先例：orphan-source 删除）。
   const [mergeArmed, setMergeArmed] = useState(false);
+  // 动作失败必须可见（评审 I-2）：尤其 merge 的锚点陈旧 422 若静默，用户以为已并入。
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const isStreaming = streamingText !== undefined;
   const content = isStreaming ? streamingText : card.contentMd;
@@ -42,7 +44,14 @@ export function ExplainCardView({
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
-    try { await fn(); } finally { setBusy(false); }
+    setActionError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -111,6 +120,9 @@ export function ExplainCardView({
         )}
       </div>
 
+      {actionError && (
+        <p className="border-t border-border px-4 py-2 text-xs text-danger">{actionError}</p>
+      )}
       {!collapsed && (
         <div className="border-t border-border px-4 py-3">
           {editing ? (

@@ -181,6 +181,56 @@ describe('mergeExplainCardIntoPage', () => {
     expect(mockUpdatePage).not.toHaveBeenCalled();
   });
 
+  it('并入不改写正文其他位置：code block 内连续空行原样保留（评审 I-1）', async () => {
+    const { readPageInSubject } = await import('../../wiki/wiki-store');
+    const codeBlockBody = [
+      '第一段。',
+      '',
+      anchorBlock,
+      '',
+      '```python',
+      'def f():',
+      '',
+      '',
+      '    return 1',
+      '```',
+    ].join('\n');
+    (readPageInSubject as ReturnType<typeof vi.fn>).mockReturnValueOnce({ body: codeBlockBody, frontmatter: { title: 'T' } });
+    const start = codeBlockBody.indexOf(anchorBlock);
+    mockGetCard.mockReturnValue({
+      ...readyCard,
+      contentMd: '插入的解释。',
+      anchor: { ...readyCard.anchor, start, end: start + anchorBlock.length },
+    });
+    await mergeExplainCardIntoPage(subject, 'card-1');
+    const input = mockUpdatePage.mock.calls[0][1] as { body: string };
+    expect(input.body).toContain('def f():\n\n\n    return 1'); // 代码块双空行不被折叠
+    expect(input.body).toContain(`${anchorBlock}\n\n插入的解释。\n\n\`\`\`python`);
+  });
+
+  it('剥例图引用覆盖行内形态且不折叠卡片内代码块空行（评审 Minor-1/2）', async () => {
+    mockGetCard.mockReturnValue({
+      ...readyCard,
+      contentMd: [
+        '解释开头 ![inline](/api/card-assets/a1) 后文。',
+        '',
+        '```js',
+        'a();',
+        '',
+        '',
+        'b();',
+        '```',
+        '',
+        '![block](/api/card-assets/a2)',
+      ].join('\n'),
+    });
+    await mergeExplainCardIntoPage(subject, 'card-1');
+    const input = mockUpdatePage.mock.calls[0][1] as { body: string };
+    expect(input.body).not.toContain('/api/card-assets/');
+    expect(input.body).toContain('解释开头  后文。'); // 行内引用剥除、周边文本保留
+    expect(input.body).toContain('a();\n\n\nb();'); // 卡片代码块空行保留
+  });
+
   it('锚点已失配（段落被删）→ 上抛，不写页面', async () => {
     mockGetCard.mockReturnValue({
       ...readyCard,

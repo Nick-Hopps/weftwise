@@ -133,10 +133,20 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const router = useRouter();
   const mergeCardAndRefresh = useCallback(
     async (id: string) => {
-      await explainCards.mergeCard(id);
+      await explainCards.mergeCard(id); // 失败由卡片组件的 run() 捕获展示
       router.refresh(); // 正文已在服务端变更，刷新 RSC 拿到并入后的内容
     },
     [explainCards.mergeCard, router], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  // 生成入口的 promise 不能裸挂（评审 I-2）：prepare 400/网络失败要么有 failed 卡片
+  // 兜底（invalidate 已在 hook finally 里），要么至少不产生 unhandled rejection。
+  const explainSelectionSafe = useCallback(
+    (selection: Parameters<typeof explainCards.explainSelection>[0]) => {
+      void explainCards.explainSelection(selection).catch((err) => {
+        console.error('[explain-card] generation failed:', err);
+      });
+    },
+    [explainCards.explainSelection], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const reshaped = lens.data?.renderedMd;
   const reshapeUsable = reshaped != null && lens.data?.source !== 'canonical';
@@ -237,7 +247,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
             <SelectionAskButton
               containerRef={articleRef}
               sourceKind={usingReshaped ? 'reshape' : 'canonical'}
-              onExplain={usingReshaped ? undefined : explainCards.explainSelection}
+              onExplain={usingReshaped ? undefined : explainSelectionSafe}
             />
             {!usingReshaped && (
               <ExplainCardsLayer
@@ -266,7 +276,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
       <SelectionAskButton
         containerRef={articleRef}
         sourceKind={usingReshaped ? 'reshape' : 'canonical'}
-        onExplain={usingReshaped ? undefined : explainCards.explainSelection}
+        onExplain={usingReshaped ? undefined : explainSelectionSafe}
       />
       {!usingReshaped && (
         <ExplainCardsLayer

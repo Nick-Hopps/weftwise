@@ -54,13 +54,21 @@ export function buildExplainCardUserPrompt(input: ExplainCardPromptInput): strin
   return parts.join('\n');
 }
 
-const IMAGE_DIRECTIVE_RE = /^[ \t]*<!--image:([\s\S]*?)-->[ \t]*$/m;
+const IMAGE_DIRECTIVE_RE = /^[ \t]*<!--image:([\s\S]*?)-->[ \t]*(\n|$)/gm;
 
-/** 确定性剥离例图标记行；无标记 = 无图（模型破坏协议时容错，不阻塞卡片本体）。 */
+/**
+ * 确定性剥离例图标记行：多条全剥、imagePrompt 取第一条非空；无标记 = 无图
+ * （模型破坏协议时容错，不阻塞卡片本体）。整行连尾换行一起删，不做全局空行
+ * 折叠——卡片内代码块的连续空行是合法内容（评审 Minor-2）。
+ */
 export function parseImageDirective(text: string): { content: string; imagePrompt: string | null } {
-  const m = text.match(IMAGE_DIRECTIVE_RE);
-  if (!m) return { content: text.trim(), imagePrompt: null };
-  const imagePrompt = m[1].trim();
-  const content = text.replace(IMAGE_DIRECTIVE_RE, '').replace(/\n{3,}/g, '\n\n').trim();
-  return { content, imagePrompt: imagePrompt || null };
+  let imagePrompt: string | null = null;
+  const content = text
+    .replace(IMAGE_DIRECTIVE_RE, (_, captured: string) => {
+      const trimmed = captured.trim();
+      if (!imagePrompt && trimmed) imagePrompt = trimmed;
+      return '';
+    })
+    .trim();
+  return { content, imagePrompt };
 }

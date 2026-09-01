@@ -86,6 +86,12 @@ T1 → T2 → {T3, T4 并行} → T5 → T6。
 - D-P2-3（T2）：例图判定不用独立结构化调用，改为文末标记行协议 `<!--image: ...-->`（`parseImageDirective` 确定性剥离、容错），零额外 LLM 调用。
 - D-P2-4（T4）：SSE parser 从 chat-interface 抽出为 `lib/sse-parser.ts` 单一实现（两个流式 route 共用）。
 
+## 评审处置（独立评审：修复后可合并，无 Critical）
+
+- 已修：I-1 并入的空行规整改为接缝局部（全局折叠会静默改写页面 code block 空行且忠实度护栏检不出）；I-2 卡片动作失败可见（`run()` catch → 卡片内错误行；生成入口 promise 不再裸挂）；Minor-1/2 剥例图覆盖行内形态、`parseImageDirective` 多标记全剥且不折叠卡片代码块；Minor-4 jobs-panel 补 `card-image` 文案。
+- 记录不修：Minor-3 `PATCH/DELETE /api/explain-cards/[id]` 与 `/api/card-assets/[id]` 无 subject 归属校验（单用户本地应用 + rendition-assets 同口径先例；merge 因写 vault 而校验）；Minor-6 merge route 按错误消息映射状态码（文案改动会漂移，待错误类型化时一并收）；Minor-7 SSE route 未接 `request.signal`（断开后多消费一次 LLM 流属成本问题，卡片仍正确落库）。
+- 偏差补记 D-P2-5：plan T4 的 failed 卡片「重试」动作未实现（当前删卡重选），留待后续。
+
 ## 风险
 
 - R1 锚点漂移：页面被 ingest/fix 重写后卡片锚点失配——`resolveMarkdownBlockAnchor` 的三级消歧 + T4 未锚定降级兜底，不做自动迁移（并入是终态出路）。

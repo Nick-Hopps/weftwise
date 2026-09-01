@@ -460,6 +460,7 @@ export const en = {
   'jobs.activity.research': 'Researching',
   'jobs.activity.researchImport': 'Importing research',
   'jobs.activity.imageInsert': 'Illustrating',
+  'jobs.activity.cardImage': 'Illustrating card',
   'jobs.activity.processing': 'Processing',
   'errorBoundary.title': 'Something went wrong',
   'errorBoundary.retry': 'Try again',

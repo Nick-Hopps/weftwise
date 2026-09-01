@@ -52,7 +52,7 @@ describe('parseImageDirective', () => {
 
   it('标记行出现在中间也被剥离（模型不守位次的容错）', () => {
     const r = parseImageDirective('前段。\n<!--image: a diagram-->\n后段。');
-    expect(r.content).toBe('前段。\n\n后段。'); // 标记行位置留下的空行折叠为段落分隔
+    expect(r.content).toBe('前段。\n后段。'); // 精确删标记行本身（连尾换行），不动其余字节
 
     expect(r.imagePrompt).toBe('a diagram');
   });
@@ -61,5 +61,18 @@ describe('parseImageDirective', () => {
     const r = parseImageDirective('正文。\n<!--image:   -->');
     expect(r.content).toBe('正文。');
     expect(r.imagePrompt).toBeNull();
+  });
+
+  it('多条标记行全部剥离，imagePrompt 取第一条（评审 Minor-2）', () => {
+    const r = parseImageDirective('正文。\n<!--image: first-->\n中段。\n<!--image: second-->');
+    expect(r.content).not.toContain('<!--image');
+    expect(r.content).toContain('中段。');
+    expect(r.imagePrompt).toBe('first');
+  });
+
+  it('剥离不折叠卡片内代码块的连续空行', () => {
+    const r = parseImageDirective('```js\na();\n\n\nb();\n```\n\n<!--image: x-->');
+    expect(r.content).toContain('a();\n\n\nb();');
+    expect(r.imagePrompt).toBe('x');
   });
 });

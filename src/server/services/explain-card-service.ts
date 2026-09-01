@@ -98,11 +98,15 @@ export function finalizeExplainCard(opts: {
   }
 }
 
-/** 剥离卡片内容里的 DB 资产例图引用——/api/card-assets/ 是 DB 存储，引用不进 vault 真源。 */
+/**
+ * 剥离卡片内容里的 DB 资产例图引用——/api/card-assets/ 是 DB 存储，引用不进 vault 真源。
+ * 整行引用连同该行一起删；行内引用（用户编辑可产生）只删引用本体。
+ * **不做全局空行折叠**：卡片内代码块的连续空行是合法内容（评审 Minor-1/2）。
+ */
 export function stripCardAssetImages(content: string): string {
   return content
-    .replace(/^[ \t]*!\[[^\]]*\]\(\/api\/card-assets\/[^)]+\)[ \t]*$/gm, '')
-    .replace(/\n{3,}/g, '\n\n')
+    .replace(/^[ \t]*!\[[^\]]*\]\(\/api\/card-assets\/[^)]+\)[ \t]*(\n|$)/gm, '')
+    .replace(/!\[[^\]]*\]\(\/api\/card-assets\/[^)]+\)/g, '')
     .trim();
 }
 
@@ -127,9 +131,12 @@ export async function mergeExplainCardIntoPage(subject: Subject, cardId: string)
   const insertion = stripCardAssetImages(card.contentMd);
   if (!insertion) throw new Error('Card has no mergeable text content.');
 
-  const body =
-    `${document.body.slice(0, range.end)}\n\n${insertion}\n${document.body.slice(range.end)}`
-      .replace(/\n{3,}/g, '\n\n');
+  // 空行规整只做插入接缝，绝不 touch 全文——页面其他位置的连续空行（典型是
+  // fenced code block 内）是合法内容，全局折叠会静默改写未触及的正文，而忠实度
+  // 护栏只查缩水比例检不出这种改写（评审 I-1）。
+  const before = document.body.slice(0, range.end);
+  const after = document.body.slice(range.end).replace(/^\n+/, '');
+  const body = `${before}\n\n${insertion}${after ? `\n\n${after}` : '\n'}`;
 
   await updatePageInSubject(subject, { slug: card.pageSlug, body });
   cardsRepo.setStatus(cardId, 'merged');
