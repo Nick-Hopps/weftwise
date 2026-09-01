@@ -105,11 +105,6 @@
       "model": "claude-sonnet-5",
       "maxTokens": 65536
     },
-    "reshape:page": {
-      "profile": "anthropic-default",
-      "model": "claude-sonnet-5",
-      "maxTokens": 65536
-    },
     "explain:card": {
       "profile": "anthropic-default",
       "model": "claude-sonnet-5",
