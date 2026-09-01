@@ -90,7 +90,7 @@ job retry，完整提交成功后删除。凭证本身不进入事件、job resu
 
 ### `pending-action-service.ts` — 持久化写入审批状态机
 
-创建预览时以 strict schema 规范化并哈希服务端 payload，页面/move/History/workflow/TagBatch 均只生成 plan；批准前不创建或取消 job、不写 Vault。Chat action 绑定 conversation，Tags 工作台 action 以 NULL conversation 按 Subject 恢复；TagBatch 使用独立 schema，不扩张 Query 的 `wiki.preview_change` 工具面。选区配图走专用入口：服务端读取 canonical 非 meta 页，把客户端完整块 offset 规范化为原文/prefix/suffix 锚点；Reshape 拒绝。批准时原子 claim、复算 hash 与同一 plan，HEAD 变化会刷新 preview 并要求重新批准；配图会重新定位锚点并原子创建 `image-insert` job。页面、move、TagBatch 与 History 仍走 Saga；workflow start 的 job insert + action applied、workflow cancel 的 job 终止 + action applied 分别在同一 SQLite IMMEDIATE transaction 中提交，失败整体回滚。取消提交后再发送 `job:cancelled` 并 best-effort 对账 Research provenance。`pending_actions.operation` CHECK 同步提供 Drizzle 迁移与启动期原子兼容重建，保留历史行并拒绝未知 operation。该能力复用现有 `query` LLM task，图片生成复用 `ingest:image`，因此 `llm-config.example.json` 无需更新。
+创建预览时以 strict schema 规范化并哈希服务端 payload，页面/move/History/workflow/TagBatch 均只生成 plan；批准前不创建或取消 job、不写 Vault。Chat action 绑定 conversation，Tags 工作台 action 以 NULL conversation 按 Subject 恢复；TagBatch 使用独立 schema，不扩张 Query 的 `wiki.preview_change` 工具面。选区配图走专用入口：服务端读取 canonical 非 meta 页，把客户端完整块 offset 规范化为原文/prefix/suffix 锚点。批准时原子 claim、复算 hash 与同一 plan，HEAD 变化会刷新 preview 并要求重新批准；配图会重新定位锚点并原子创建 `image-insert` job。页面、move、TagBatch 与 History 仍走 Saga；workflow start 的 job insert + action applied、workflow cancel 的 job 终止 + action applied 分别在同一 SQLite IMMEDIATE transaction 中提交，失败整体回滚。取消提交后再发送 `job:cancelled` 并 best-effort 对账 Research provenance。`pending_actions.operation` CHECK 同步提供 Drizzle 迁移与启动期原子兼容重建，保留历史行并拒绝未知 operation。该能力复用现有 `query` LLM task，图片生成复用 `ingest:image`，因此 `llm-config.example.json` 无需更新。
 
 ### `image-insert-service.ts` — 任务类型 `'image-insert'`
 
@@ -199,15 +199,15 @@ Health 前端刷新时按 subject 读取 active jobs，并可从 queued 或 awai
 
 手动重新增益：现有页正文即忠实层，直接当 draft，跑**三阶段流水线** `reenrichSteps()`：
 
-1. **`supplement`**（`skillId:'reenrich-supplement'`，新 step kind）——画像驱动正文缺口补全。`runtime/supplement-page.ts::runPageSupplement` 逐页调 skill 产候选 → `supplement-guard.ts::checkSupplementFidelity` 确定性护栏校验 → 不过则把违规项拼回输入重写一次 → 仍不过则**回落原文**（退化为「只叠 callout」，与改造前等价，不阻断后续阶段）。
+1. **`supplement`**（`skillId:'reenrich-supplement'`，新 step kind）——难点探针驱动正文缺口补全。`runtime/supplement-page.ts::runPageSupplement` 逐页调 skill 产候选 → `supplement-guard.ts::checkSupplementFidelity` 确定性护栏校验 → 不过则把违规项拼回输入重写一次 → 仍不过则**回落原文**（退化为「只叠 callout」，与改造前等价，不阻断后续阶段）。
 2. **`ingest-enricher`**（fanout，复用 ingest 增益层）——叠 `[!type]` callout。
 3. **`verify`**（复用 P3 联网核查/自检降级）。
 
-`buildReenrichInitialInput` 把现有正文 seed 进 `writerOutputs`（enricher 的 `injectPriorPageAs:'draftContent'` 据此取用）；同时把 `buildProfileHint(getProfileOrDefault(LOCAL_USER_ID))` 的输出作 `profileHint` 传给 supplement 阶段。
+`buildReenrichInitialInput` 把现有正文 seed 进 `writerOutputs`（enricher 的 `injectPriorPageAs:'draftContent'` 据此取用）；同时逐页把 `buildProfileHint(backgroundSummary, buildPageDifficulties(subjectId, slug))` 的输出作 `profileHint` 传给 supplement 阶段。
 
 **预算**：读取现有正文后用 `countTokens` + `estimateIngestCost(..., inline=true)` 复用三轮内容流水线成本模型；估算总成本超过 `agentMaxTokensPerJob` 时在任何 LLM 调用前 fail-fast，否则通过 `estimatePerPageTokens` 注入每阶段预扣。禁止回退到单页 `maxTokensPerJob / 1`，否则第一阶段产生任意实际消费后，第二阶段都会因“实际消费 + 整份预算预扣”伪超限。
 
-**画像仅作探针**（`buildProfileHint`）：读取单租户画像（`LOCAL_USER_ID`）的 `backgroundSummary` + `stylePrefs`（readingLevel/verbosity/exampleDensity），拼成一句话提示——**只用来定位读者大概率不懂的概念，补充内容本身必须写成中性、对任何读者都普遍适用的讲解**；这是与 Cognitive Lens（读时按读者重塑讲法）的宪法边界：canonical 正文永远中性，读者专属讲法只在读时发生。无背景资料时回落「中级读者」中性假设。
+**探针提示改为难点表驱动**（`buildProfileHint(backgroundSummary, difficulties)`）：读取单租户画像（`LOCAL_USER_ID`）的 `backgroundSummary` 作读者背景，叠加该页难点表（`profile/difficulty-io.ts::buildPageDifficulties`：planner 先验 ⊕ 证据派生后验），拼成一段提示——**只用来定位读者大概率不懂的概念（优先列出的难点），补充内容本身必须写成中性、对任何读者都普遍适用的讲解**；canonical 正文永远中性是宪法边界（原「读时 Lens」一侧已随 reshape 退役删除）。无背景资料时回落「中级读者」中性假设。
 
 **忠实度护栏**（`supplement-guard.ts::checkSupplementFidelity`，薄转发到统一模块 `wiki/rewrite-fidelity.ts::checkRewriteFidelity(…, FIDELITY_PROFILES.supplement)`，T1.4）——因允许「插入 + 局部改写」无法逐字比对，用组合式软护栏，floor=0.95：
 - 不缩水：正文字数不得跌破原文 95%；
@@ -314,6 +314,7 @@ src/server/services/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-01 | P3 reshape 退役：删除 `reshape-service.ts` / `style-learning.ts`；reenrich `buildProfileHint` 改签名 `(backgroundSummary, difficulties)`，探针从画像 stylePrefs 改为难点表驱动（`buildPageDifficulties` 先验 ⊕ 证据派生）。见 `docs/plans/2026-09-01-reshape-retirement-p3.md` |
 | 2026-09-01 | P2 深入解释卡片：新增 `explain-card-service.ts`（prepare 锚点规范化建卡 / finalize 剥例图标记+落卡+`deep-explain-request` 证据+best-effort 入队 / merge 锚点重定位+剥 DB 资产引用+`updatePageInSubject` 直接 Saga+两步确认，不借道 PendingAction——NULL-conversation 通道为 tag-batch 专用，见 plan D-P2-1）与 `card-image-service.ts`（任务类型 `card-image`：复用 `ingest:image` 生图 → asset 落 `explain_card_assets` → 卡片正文追加 `/api/card-assets/<id>`；卡片已删/已并入安全跳过）。spec/plan 见 `docs/{specs,plans}/2026-09-01-*.md` |
 | 2026-09-01 | 难点锚定重构 P1：`ingest-service` 版本门 planner 2→4 / writer 6→7 / enricher 8→9（`reenrich-service` enricher 同步 9），writer step 加 `assemblePageFromText`；commit 成功后 best-effort `difficultyRepo.upsertPriors(extractDifficultyPriors(plan.pages))` 落难点先验并 emit `ingest:difficulties`（新纯函数 `ingest-difficulty.ts`，宽容过滤非法条目、同 concept 首个声明优先）。spec/plan 见 `docs/{specs,plans}/2026-09-01-difficulty-anchored-comprehensibility*.md` |
 | 2026-08-03 | Ask AI 回答的来源里可以出现**联网网页**了（此前 `web.search` 结果三处断层、结构上进不了引用链路：`AccessedPages` 不留痕、`extractCitationsFromAnswer` 只认 `[[slug]]`、prompt 还明令禁止给 web 结果任何引用格式）：`query-tools` 的 `webSearch` 包装把本轮结果记进新的 `webResults`；`citation-extract` 新增 `extractWebCitationsFromAnswer` 做「答案 URL ∩ 本轮搜索结果」的确定性求交（零额外 LLM，与 wiki 引用完全同构）；`query-prompt` 的 Web search 一节改为要求 `[title](url)` 内联标注且 URL 必须逐字原样；`saveQueryAsPage` 抽出 `buildReferencesSection` 让保存页同时含 `[[slug]]` 与 markdown 链接。**真实验收发现并修掉一处误杀**：Tavily 返回的 URL 带跟踪参数（`?uid[0]=…`）、模型抄的是干净版本，纯精确匹配把真实来源判成幻觉丢弃 —— 补 `origin+pathname` 回退（仅答案侧无 query 且路径唯一候选时生效）。真实验收：world-history 问 2026-07 萨卡拉发掘 → 2 次 `web_search` → `citations` 事件 2 条网页来源、UI「来源 2」渲染 Globe+标题+域名并新标签页打开、刷新恢复正常；`saveQueryAsPage` 真实落页（vault commit `6ee2e2d`，验收后已删除 `4454edd`）References 两类行齐备且 frontmatter `sources` 保持 `[]`。spec/plan 见 `docs/{specs,plans}/2026-08-03-ask-ai-web-sources-and-tooltip.md` |

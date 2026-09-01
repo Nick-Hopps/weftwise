@@ -34,7 +34,6 @@
 | 阶段 | `ingest:verifier-triage` | ingest：联网核查 triage（挑存疑断言+query） |
 | 阶段 | `ingest:verifier-apply` | ingest：联网核查 apply（证据驱动改 callout） |
 | 阶段 | `reenrich:supplement` | Re-enrich：补充现有页面正文缺口 |
-| 阶段 | `reshape:page` | Cognitive Lens：整页读侧重塑 |
 
 > **没有 `ingest` 这个整体 task**——multi-agent 重构后流水线按 `ingest:<stage>` 逐阶段路由（由 `agent-loop::skillTaskKey(skill.id)` 把 skill id `ingest-<stage>` 的首个连字符换冒号派生；id/文件名仍用连字符，冒号只在路由 key）。`<pipeline>:<stage>` 是**开放命名空间**（schema 正则 `^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$`），上表 8 个 ingest 阶段是 `examples/skills/` 与 enrich 生图工具使用的路由。每个阶段的 task 配置**可选**：缺省则继承 `defaults`，skill frontmatter 可再覆盖（合并序 `defaults < tasks['<pipeline>:<stage>'] < frontmatter`）。`llm-config.example.json` 把 8 个阶段全列出作参考，并演示按阶段分层路由（机械阶段如 summarizer / triage 走便宜模型，重推理阶段走强模型）。
 
@@ -230,6 +229,7 @@ src/server/llm/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-01 | P3 reshape 退役：删除 `prompts/reshape-prompt.ts` 与 `reshape:page` 路由、`provider-registry` 的 `isReshapeConfigured()`。见 `docs/plans/2026-09-01-reshape-retirement-p3.md` |
 | 2026-09-01 | P2：新增 `prompts/explain-card-prompt.ts`（选区定向深挖 system/user builder + `parseImageDirective` 例图标记行确定性剥离）；开放路由 key `explain:card`（`llm-config.example.json` 已示例）；`streamTextResponse` 获得首个生产消费者（`POST /api/explain-cards` 纯流式无工具） |
 | 2026-09-01 | P1：`renderExpositionDirective` 从八项成分 checklist 改为**难点定向**——档位只调节非难点基线深度与难点展开上限，讲解预算按 writer 输入的 `difficulties`（planner v4 先验）分配（checklist 会让模型均匀薄涂，见 spec 根因 1）；`off` 纯忠实档不变。新增开放路由 key `eval:rubric`（可理解性评估脚本用，缺省继承 defaults）。spec 见 `docs/specs/2026-09-01-difficulty-anchored-comprehensibility.md` |
 | 2026-07-30 | `buildFixAgenticUserPrompt` 第四参新增可选 `writableSlugs: string[]`：非空时在 Page roster 之后追加 **Writable pages** 一节（`edits to any other page WILL be refused`），事前告知 scoped Fix 的写白名单；空/缺省时输出逐字节不变（无 remediation context 的全量 Fix 不收窄写侧）。此前 system prompt 对 contradiction 写着 *"You MAY update BOTH pages"*、白名单却只给一页，模型只能靠连撞两次墙才发现边界。注入量由 worklist 决定（逐条 1–3 个 slug），不随 vault 规模增长 |

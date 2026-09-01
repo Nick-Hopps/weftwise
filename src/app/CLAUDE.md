@@ -34,7 +34,7 @@
 | `/api/sources` | GET | 无 `slug` 时返回左侧 Sources 轻量列表：任何 Source 优先使用已持久化的展示元数据（`readSourcePresentation`）——URL Source 由 worker 抓取写回，Ingest 联网核查导入的网页快照在 finalize 写入；缺失时 URL Source 回退 hostname，普通文件回退 filename；带 `slug` 时返回页面 Sources 分栏文档 DTO，URL Source 同时携带有界本地阅读正文与截断状态 |
 | `/api/usage` | GET | app 级 LLM 用量统计；`window=7d\|30d\|all` 控制时间范围，可选 `subjectId` 精确筛选项目；未知项目返回 400，缺省项目包含历史/全局未归因记录 |
 | `/api/ingest` | POST | 接受 multipart/form-data（`subjectId` + `text` + `filename`），存原始源到 `vault/raw/<subject>/` + 入队 `ingest` 任务；返回 `{ jobId, sourceId }`；或 JSON `{ urls: string[], subjectId }` 批量 URL（≤20），只持久化规范化网页链接与 source sidecar，不下载 raw HTML；每 URL 独立 ingest job，worker 执行时临时抓取并解析；202 部分成功 `{ results: [{url, jobId?, sourceId?, error?}], subjectId, subjectSlug }` 或 422 全失败 `{ error, results }` |
-| `/api/query` | POST | Chat 流式问答：每轮先由统一结构化 LLM 分类 `read/propose/direct-reenrich/image-insert/reset-*` 与可选页面目标，服务端再按可信 page/selection/context 收窄能力；可选 `messageReferences` 只接收章节/摘录，必须同时提供 `pageSlug`，服务端用当前 Subject/page 补全身份并从页面仓库读取标题快照后随用户消息持久化。明确单页 re-enrich 直接创建 PendingAction，canonical 选区配图才进入独立 `image-insert` mode，工具面仅为只读工具加 `wiki.image.insert`，Reshape 确定性拒绝。重置请求以 `reset-confirmation` SSE 进入二次确认，后续 body 用 `intentContext:'reset-confirmation'` 复用同一分类入口；确认后前端仍调用受鉴权/CSRF/Subject 守卫的 `/api/reset`。分类失败时普通请求回退 read、重置确认回退 unclear。三种 Query mode 均可跨 Subject 只读、读取 active Subject History 与脱敏 workflow status；也支持两种 subject-scoped `save-to-wiki` 入队模式，Route 不直接写 vault |
+| `/api/query` | POST | Chat 流式问答：每轮先由统一结构化 LLM 分类 `read/propose/direct-reenrich/image-insert/reset-*` 与可选页面目标，服务端再按可信 page/selection/context 收窄能力；可选 `messageReferences` 只接收章节/摘录，必须同时提供 `pageSlug`，服务端用当前 Subject/page 补全身份并从页面仓库读取标题快照后随用户消息持久化。明确单页 re-enrich 直接创建 PendingAction，canonical 选区配图才进入独立 `image-insert` mode，工具面仅为只读工具加 `wiki.image.insert`。重置请求以 `reset-confirmation` SSE 进入二次确认，后续 body 用 `intentContext:'reset-confirmation'` 复用同一分类入口；确认后前端仍调用受鉴权/CSRF/Subject 守卫的 `/api/reset`。分类失败时普通请求回退 read、重置确认回退 unclear。三种 Query mode 均可跨 Subject 只读、读取 active Subject History 与脱敏 workflow status；也支持两种 subject-scoped `save-to-wiki` 入队模式，Route 不直接写 vault |
 | `/api/pending-actions` | GET | 按 `conversationId` 列出当前 subject 审批操作，供聊天刷新恢复；会话不存在/跨 subject 统一 404 |
 | `/api/pending-actions/[id]/approve` | POST | 批准服务端持久化的预览；忽略客户端 operation/payload，重新规划后执行页面/move/History Saga，或原子 start/cancel workflow job；选区配图批准时重新验证 canonical 块锚点并启动 `image-insert`，批准前零生图；陈旧预览 409 返回刷新 action |
 | `/api/pending-actions/[id]/reject` | POST | 拒绝仍为 pending 的审批操作；幂等边界与 subject 隔离由 service/repo 状态机保证 |
@@ -73,7 +73,7 @@
 | `/api/query` | POST | 默认流式分支扩展：body 加 `conversationId?`（无/跨 subject 静默当新会话防泄漏）与 `messageReferences?`（最多 40 条，非空时要求 `pageSlug`）→ 载末 8 条历史注入 prompt → 流末 best-effort 落库 role-aware 消息证据 → done 回传 `{subjectId, conversationId}`；save-as-page/save-to-wiki 模式不持久化 |
 | `/api/maintenance/status` | GET | 只读维护层运行态：开关 / 上次 sweep / 节律 / 范围内到期页数（`dueCount`）；维护是全局调度不绑 subject，仅 `requireAuth` |
 | `/api/maintenance/due-pages` | GET | 🆕 到期页面明细预览：scope 与 status 同源、`total` 与 `dueCount` 同口径；entries 含 subject slug/name、标题（maturity 孤儿行为 null）、`nextDueAt`/priority/state，按 `priority DESC, next_due_at ASC` 最多 100 条 |
-| `/api/evidence` | POST | 追加一条逐页掌握度证据；`requireAuth` + `requireCsrf` + `resolveSubjectFromRequest(required)`；body `{ slug, kind, anchor?, strength?, detail? }`。**写前用 `getPageBySlug` 校验 slug 在该 subject 内存在，不存在 404 不落行**（否则陈旧客户端会持续累积指向幽灵页的证据，生命周期闭合兜不住从未存在过的 slug）。写入 style-bearing 证据（`self-report-hard/easy`）后顺带跑一遍风格 reducer，响应带 `style: { changed, version }` 供客户端决定是否失效 lens 缓存 |
+| `/api/evidence` | POST | 追加一条逐页掌握度证据；`requireAuth` + `requireCsrf` + `resolveSubjectFromRequest(required)`；body `{ slug, kind, anchor?, strength?, detail? }`。**写前用 `getPageBySlug` 校验 slug 在该 subject 内存在，不存在 404 不落行**（否则陈旧客户端会持续累积指向幽灵页的证据，生命周期闭合兜不住从未存在过的 slug） |
 | `/api/mastery` | GET | **无参**：全量 `slug → MasteryVerdictLite`（**不含 `recent`**，否则响应体随使用量线性膨胀）；**带 `slug`**：单页完整 `MasteryVerdict` 含 `recent`，供审计面；**带 `due=1`**：复习清单 `{ entries, total, limit }`——`mastered` 且已过 `dueAt` 的页按 `dueAt` 升序、上限 20（已失效回落 `exposed` 的**不含**，否则清单会单调膨胀成清不完的待办）。三条分支共用同一份 meta 页排除口径（同 `/api/graph`）与同一个 `deriveMastery`；空库返回空，下游按全 `unknown` 处理（冷启动零回归） |
 | `/api/session` | POST | 使用 `WIKI_API_KEY` 换取 HttpOnly `wiki_session` cookie |
 | `/api/reset` | POST | **危险**操作：默认全量重置（保留 general 不删；general 已被用户删掉时先经 `ensureGeneralSubject()` 补回，否则 vault staging marker 会空指针）；带 `subjectId` 时仅删该 subject 的 SQLite 行 + vault 子目录；两种模式都按外键顺序清理 Research provenance 五表（需 auth + CSRF） |
@@ -156,7 +156,7 @@ src/app/
     ├── pages/[...slug]/route.ts
     ├── search/route.ts
     ├── graph/route.ts
-    ├── evidence/route.ts                 # 🆕 POST 追加掌握度证据（写前存在性校验 + 风格 reducer）
+    ├── evidence/route.ts                 # 🆕 POST 追加掌握度证据（写前存在性校验）
     ├── mastery/route.ts                  # 🆕 GET 全量 lite / 单页完整 verdict
     ├── session/route.ts
     └── reset/route.ts
@@ -173,6 +173,7 @@ src/app/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-01 | P3 reshape 退役：删除 `GET/POST /api/lens/[...slug]` 与 `GET /api/rendition-assets/[id]`；`/api/evidence` 不再跑风格 reducer（`self-report-*` 只剩历史行读侧识别）；`/api/profile` 保留（`backgroundSummary` 是 reenrich 探针活依赖）。见 `docs/plans/2026-09-01-reshape-retirement-p3.md` |
 | 2026-08-03 | `POST /api/query`：流式 `citations` SSE 事件新增 `webCitations`（**所有分支恒有该字段**，包括 reset 确认、Reshape 选区拒绝、direct-reenrich 等短路分支都发空数组，客户端不必判 undefined）；落库把 wiki 与 web 条目写进**同一个** `citations_json` 数组（判别字段 `pageSlug` / `url`，不加列不写迁移）；掌握度证据仍只由 wiki 引用产生（web 条目没有 slug 可归属）。body 新增可选 `webCitations`，两处 `save-to-wiki` enqueue 透传（缺省显式落 `[]`）。`globals.css` 新增 `tip-br` tooltip 变体。spec/plan 见 `docs/{specs,plans}/2026-08-03-ask-ai-web-sources-and-tooltip.md` |
 | 2026-08-03 | `general` 可删除：`DELETE /api/subjects/[id]` 去掉 409 `protected`，成功路径在 vault 锁内补齐「至少一个 project」并把新建的 general 放进响应 `replacement`；全局 `/api/reset` 先 `ensureGeneralSubject()`（否则 `generalMarker.id` 空指针 500）；`(app)/page.tsx` 与 `(app)/wiki/[...slug]/page.tsx` 的 `getBySlugOrThrow(general)` 兜底改为 `getFallbackSubject()`，general 缺失时不再 SSR 抛错。spec/plan 见 `docs/{specs,plans}/2026-08-03-deletable-general-project.md` |
 | 2026-07-27 | `POST /api/health/remediations` 响应从 `{ jobId, deduplicated }` 改为 `{ jobIds, deduplicated }`，并新增 400 `invalid-research-batch`（research 单次最多 10 个 finding）；`GET /api/lint/latest` 的 research plan 在有持久化 run 时附带 `runId`。spec/plan 见 `docs/{specs,plans}/2026-07-27-research-batch-per-topic-jobs.md` |
