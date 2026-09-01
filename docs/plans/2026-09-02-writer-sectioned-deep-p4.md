@@ -71,7 +71,7 @@
 
 - **D-P4-1（e2e 发现，两处 reasoning 输出预算坑）**：deepseek-v4-pro 的 reasoning 会吃满 `maxTokens` 导致可见输出为 0——outline 首跑 `NoObjectGeneratedError`（`reasoningTokens: 8192` = 全部预算）、第 6 节文本产出为空（16384 全耗在思考）。与 2026-08-18 verifier-triage 同款结构性问题。处置：① example 的 `ingest:writer-outline` 预算 16384→32768；② section 生成加**空产出重试一次**护栏（`emptyRetryNotice` 拼回输入，同 merge-update/quiz「重写一次再收口」范式），仍空才 fail。测试先行（9 例）。
 - **e2e 真实验收（deepseek 直连，隔离环境）**：planner 判 `normal-mapping` deep（4 条难点先验落库）→ `ingest:outline`（5 节 + 贯穿例）→ 逐节顺序生成 → **崩溃续传验收**：2 节完成后 kill worker，重启后 `ingest:resuming`、大纲与前 2 节瞬时缓存命中（零 LLM）、从第 3 节续写 → 全 5 节完成 → enricher/verify → `Committed 3 pages`，job completed。成页 368 行、5 节结构完整、贯穿例（brick wall）多节延续、节间衔接自然（第 2 节首句直接承接前节结尾）。一条 `ingest:warn` 为 verifier 自检降级（e2e 环境未配 web 搜索，P3 前既有降级链，非本期路径）。
-- **悬挂**：`eval:comprehensibility` 深挖页 rubric 留底未跑成——deepseek API 在验收后整体不可达（TLS 层，`curl` exit 35 复现），外部渠道故障；渠道恢复后补跑留底 `docs/eval-baselines/`。
+- **eval 留底（2026-09-02 渠道恢复后补跑）**：`docs/eval-baselines/2026-09-02-comprehensibility-p4-sectioned.json`（deepseek 评委，单页小样本）——overall 4.40（两次跑分 4.60/4.40 有抖动；P1 前基线 3.92）；difficultyExposition/workedExamples 双 5，stepContinuity 4–5（O5 顺序生成机制得到印证）。评委观察：① termDefinition 仍是最弱维（BRDF/G-buffer 等后段术语未定义，与 S1 跟踪项一致）；② 节首句承接前文过紧时 `## 标题` 略显切在句流中间——O5 机制的已知小副作用，S1 正式对比时一并观察，暂不调 prompt。
 
 ## 评审处置（独立评审：修复后可合并，无 Critical）
 

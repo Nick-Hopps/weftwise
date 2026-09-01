@@ -1,0 +1,31 @@
+{
+  "label": "p4-sectioned-deep",
+  "generatedAt": "2026-09-01T19:00:40.413Z",
+  "files": [
+    "/private/tmp/claude-501/-Users-nickhopps-Documents-playground-weftwise/6dd58e37-b672-472f-a353-db9dd1ebb0a2/scratchpad/p4-e2e/vault/wiki/general/normal-mapping.md"
+  ],
+  "pages": [
+    {
+      "slug": "normal-mapping",
+      "scores": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 4,
+        "termDefinition": 4,
+        "structure": 4
+      },
+      "comments": "Strong derivations and concrete examples; the weakest dimension is termDefinition, as later jargon like BRDF and G-buffer is not defined, and the mid-sentence section heading slightly disrupts structure."
+    }
+  ],
+  "summary": {
+    "pageCount": 1,
+    "byDimension": {
+      "difficultyExposition": 5,
+      "workedExamples": 5,
+      "stepContinuity": 4,
+      "termDefinition": 4,
+      "structure": 4
+    },
+    "overall": 4.4
+  }
+}
