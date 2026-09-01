@@ -39,6 +39,7 @@ import './services/fix-service';
 import './services/research-service';
 import './services/research-import-service';
 import './services/image-insert-service';
+import './services/card-image-service';
 
 const log = createLogger('worker');
 
