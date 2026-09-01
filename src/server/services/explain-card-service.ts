@@ -4,7 +4,8 @@ import * as cardsRepo from '../db/repos/explain-cards-repo';
 import * as queue from '../jobs/queue';
 import { readPageInSubject } from '../wiki/wiki-store';
 import { isCanonicalPageSlug } from '../wiki/page-identity';
-import { createMarkdownBlockAnchor } from '../wiki/markdown-block-anchor';
+import { createMarkdownBlockAnchor, resolveMarkdownBlockAnchor } from '../wiki/markdown-block-anchor';
+import { updatePageInSubject } from './page-write';
 import { buildPageDifficulties, type PageDifficultyEntry } from '../profile/difficulty-io';
 import { parseImageDirective } from '../llm/prompts/explain-card-prompt';
 import { recordEvidenceBatch } from './record-evidence';
@@ -95,6 +96,44 @@ export function finalizeExplainCard(opts: {
     console.error('[explain-card] card-image enqueue failed (ignored):', err);
     return { imageQueued: false };
   }
+}
+
+/** 剥离卡片内容里的 DB 资产例图引用——/api/card-assets/ 是 DB 存储，引用不进 vault 真源。 */
+export function stripCardAssetImages(content: string): string {
+  return content
+    .replace(/^[ \t]*!\[[^\]]*\]\(\/api\/card-assets\/[^)]+\)[ \t]*$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * 把卡片内容并入 canonical 正文（D2 的「一键并入」）：锚点重定位 → 剥例图引用 →
+ * 在锚点块之后插入 → 走既有 updatePageInSubject（Saga + 忠实度护栏 + embed 回填）。
+ * 内容是读者已阅读/编辑过的文本，非 LLM 即兴提案，故走直接写 + 前端二次确认，
+ * 不借道 PendingAction（其 NULL-conversation 通道是 tag-batch 专用，见 plan 偏差记录）。
+ * 成功后卡片标记 merged 并收起（C1：解释不双活，vault 为唯一真源）。
+ */
+export async function mergeExplainCardIntoPage(subject: Subject, cardId: string): Promise<void> {
+  const card = cardsRepo.getCard(cardId);
+  if (!card) throw new Error('Card not found.');
+  if (card.subjectId !== subject.id) throw new Error('Card not found.');
+  if (card.status !== 'ready') {
+    throw new Error(card.status === 'merged' ? 'Card already merged.' : 'Card is not ready to merge.');
+  }
+  const document = readPageInSubject(subject.slug, card.pageSlug);
+  if (!document) throw new Error(`Page "${card.pageSlug}" not found in this subject.`);
+
+  const range = resolveMarkdownBlockAnchor(document.body, card.anchor);
+  const insertion = stripCardAssetImages(card.contentMd);
+  if (!insertion) throw new Error('Card has no mergeable text content.');
+
+  const body =
+    `${document.body.slice(0, range.end)}\n\n${insertion}\n${document.body.slice(range.end)}`
+      .replace(/\n{3,}/g, '\n\n');
+
+  await updatePageInSubject(subject, { slug: card.pageSlug, body });
+  cardsRepo.setStatus(cardId, 'merged');
+  cardsRepo.setCollapsed(cardId, true);
 }
 
 export function failExplainCard(cardId: string): void {

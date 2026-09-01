@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   FileCode2,
   FileText,
@@ -129,6 +130,14 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const lens = useLens(props.subjectSlug, slug);
   // 深入解释卡片（P2）：锚点绑定 canonical 正文，仅原文视图展示与触发。
   const explainCards = useExplainCards(slug);
+  const router = useRouter();
+  const mergeCardAndRefresh = useCallback(
+    async (id: string) => {
+      await explainCards.mergeCard(id);
+      router.refresh(); // 正文已在服务端变更，刷新 RSC 拿到并入后的内容
+    },
+    [explainCards.mergeCard, router], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const reshaped = lens.data?.renderedMd;
   const reshapeUsable = reshaped != null && lens.data?.source !== 'canonical';
   const showOriginal = viewPreference === 'canonical';
@@ -238,6 +247,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
                 streaming={explainCards.streaming}
                 onPatch={explainCards.patchCard}
                 onRemove={explainCards.removeCard}
+                onMerge={mergeCardAndRefresh}
               />
             )}
           </div>
@@ -266,6 +276,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
           streaming={explainCards.streaming}
           onPatch={explainCards.patchCard}
           onRemove={explainCards.removeCard}
+          onMerge={mergeCardAndRefresh}
         />
       )}
     </div>

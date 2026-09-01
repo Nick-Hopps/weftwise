@@ -19,6 +19,7 @@ export function ExplainCardsLayer({
   streaming,
   onPatch,
   onRemove,
+  onMerge,
 }: {
   containerRef: RefObject<HTMLElement | null>;
   body: string;
@@ -26,6 +27,7 @@ export function ExplainCardsLayer({
   streaming: { card: ExplainCard; text: string } | null;
   onPatch: (id: string, patch: { contentMd?: string; collapsed?: boolean }) => Promise<void>;
   onRemove: (id: string) => Promise<void>;
+  onMerge?: (id: string) => Promise<void>;
 }) {
   const { t } = useI18n();
   const [slots, setSlots] = useState<Map<string, HTMLElement>>(new Map());
@@ -98,6 +100,7 @@ export function ExplainCardsLayer({
             streamingText={streaming?.card.id === card.id ? streaming.text : undefined}
             onPatch={onPatch}
             onRemove={onRemove}
+            onMerge={onMerge}
           />,
           slot,
           card.id,
@@ -114,6 +117,7 @@ export function ExplainCardsLayer({
                 streamingText={streaming?.card.id === card.id ? streaming.text : undefined}
                 onPatch={onPatch}
                 onRemove={onRemove}
+                onMerge={onMerge}
               />
             ))}
           </div>,

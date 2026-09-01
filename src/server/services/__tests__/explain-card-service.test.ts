@@ -15,10 +15,13 @@ vi.mock('../../wiki/wiki-store', () => ({
 const mockCreateCard = vi.hoisted(() => vi.fn());
 const mockUpdateContent = vi.hoisted(() => vi.fn());
 const mockSetStatus = vi.hoisted(() => vi.fn());
+const mockGetCard = vi.hoisted(() => vi.fn());
 vi.mock('../../db/repos/explain-cards-repo', () => ({
   createCard: (...a: unknown[]) => mockCreateCard(...a),
   updateContent: (...a: unknown[]) => mockUpdateContent(...a),
   setStatus: (...a: unknown[]) => mockSetStatus(...a),
+  setCollapsed: (...a: unknown[]) => mockSetCollapsed(...a),
+  getCard: (...a: unknown[]) => mockGetCard(...a),
 }));
 
 const mockEnqueue = vi.hoisted(() => vi.fn((..._a: unknown[]) => ({ id: 'job-1' })));
@@ -35,7 +38,14 @@ vi.mock('../../profile/difficulty-io', () => ({
   ]),
 }));
 
-import { prepareExplainCard, finalizeExplainCard } from '../explain-card-service';
+const mockUpdatePage = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ({ updatedSlug: 'tangent-space', referencesUpdated: 0 })));
+vi.mock('../page-write', () => ({
+  updatePageInSubject: (...a: unknown[]) => mockUpdatePage(...a),
+}));
+
+const mockSetCollapsed = vi.hoisted(() => vi.fn());
+
+import { prepareExplainCard, finalizeExplainCard, mergeExplainCardIntoPage } from '../explain-card-service';
 
 const subject = { id: 's1', slug: 'general', name: 'G' } as Subject;
 const selection = {
@@ -52,6 +62,9 @@ beforeEach(() => {
   mockSetStatus.mockReset();
   mockEnqueue.mockClear();
   mockRecordEvidence.mockReset();
+  mockGetCard.mockReset();
+  mockUpdatePage.mockClear();
+  mockSetCollapsed.mockReset();
 });
 
 describe('prepareExplainCard', () => {
@@ -120,5 +133,60 @@ describe('finalizeExplainCard', () => {
     });
     expect(mockUpdateContent).toHaveBeenLastCalledWith('c2', 'x', 'ready');
     expect(r2.imageQueued).toBe(false);
+  });
+});
+
+describe('mergeExplainCardIntoPage', () => {
+  const anchorBlock = '切线空间由 TBN 基定义，这段是锚点段落。';
+  const anchorStart = PAGE_BODY.indexOf(anchorBlock);
+  const readyCard = {
+    id: 'card-1',
+    subjectId: 's1',
+    pageSlug: 'tangent-space',
+    status: 'ready',
+    contentMd: '深挖解释。\n\n![图](/api/card-assets/asset-9)\n\n第二段解释。',
+    anchor: {
+      start: anchorStart,
+      end: anchorStart + anchorBlock.length,
+      markdown: anchorBlock,
+      prefix: '',
+      suffix: '',
+      quote: 'TBN 基',
+      section: '章节一',
+    },
+  };
+
+  it('ready 卡片：锚点重定位 → 剥例图引用后插入块尾 → merged + 收起', async () => {
+    mockGetCard.mockReturnValue(readyCard);
+    await mergeExplainCardIntoPage(subject, 'card-1');
+
+    expect(mockUpdatePage).toHaveBeenCalledTimes(1);
+    const input = mockUpdatePage.mock.calls[0][1] as { slug: string; body: string };
+    expect(input.slug).toBe('tangent-space');
+    expect(input.body).toContain(`${anchorBlock}\n\n深挖解释。`);
+    expect(input.body).toContain('第二段解释。');
+    expect(input.body).not.toContain('/api/card-assets/'); // DB 资产引用不进 vault 真源
+    expect(input.body).toContain('其他段落。'); // 锚点块之后的原文保留
+    expect(mockSetStatus).toHaveBeenCalledWith('card-1', 'merged');
+    expect(mockSetCollapsed).toHaveBeenCalledWith('card-1', true);
+  });
+
+  it('非 ready 态拒绝（generating/merged/failed 或卡片不存在）', async () => {
+    for (const status of ['generating', 'merged', 'failed']) {
+      mockGetCard.mockReturnValue({ ...readyCard, status });
+      await expect(mergeExplainCardIntoPage(subject, 'card-1')).rejects.toThrow(/not ready|already/i);
+    }
+    mockGetCard.mockReturnValue(null);
+    await expect(mergeExplainCardIntoPage(subject, 'gone')).rejects.toThrow(/not found/i);
+    expect(mockUpdatePage).not.toHaveBeenCalled();
+  });
+
+  it('锚点已失配（段落被删）→ 上抛，不写页面', async () => {
+    mockGetCard.mockReturnValue({
+      ...readyCard,
+      anchor: { ...readyCard.anchor, start: 0, end: 10, markdown: '已不存在的段落。' },
+    });
+    await expect(mergeExplainCardIntoPage(subject, 'card-1')).rejects.toThrow();
+    expect(mockUpdatePage).not.toHaveBeenCalled();
   });
 });

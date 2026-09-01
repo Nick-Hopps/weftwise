@@ -114,11 +114,31 @@ export function useExplainCards(pageSlug: string | null) {
     [queryClient, subjectId, pageSlug],
   );
 
+  const mergeCard = useCallback(
+    async (id: string) => {
+      const res = await apiFetch(`/api/explain-cards/${id}/merge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subjectId }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      // 正文已变：刷新卡片列表 + 页面缓存（页面组件由 router.refresh 承担，调用方负责）。
+      queryClient.invalidateQueries({ queryKey });
+      queryClient.invalidateQueries({ queryKey: ['pages'] });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [queryClient, subjectId, pageSlug],
+  );
+
   return {
     cards: data?.cards ?? [],
     streaming,
     explainSelection,
     patchCard,
     removeCard,
+    mergeCard,
   };
 }

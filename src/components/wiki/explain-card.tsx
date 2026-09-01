@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Loader2, Pencil, Sparkles, Trash2, X, Check } from 'lucide-react';
+import { ChevronDown, ChevronRight, FileInput, Loader2, Pencil, Sparkles, Trash2, X, Check } from 'lucide-react';
 import { renderMarkdown } from '@/lib/markdown-client';
 import { cn } from '@/lib/cn';
 import { useI18n } from '@/components/i18n-provider';
@@ -16,16 +16,20 @@ export function ExplainCardView({
   streamingText,
   onPatch,
   onRemove,
+  onMerge,
 }: {
   card: ExplainCardData;
   streamingText?: string;
   onPatch: (id: string, patch: { contentMd?: string; collapsed?: boolean }) => Promise<void>;
   onRemove: (id: string) => Promise<void>;
+  onMerge?: (id: string) => Promise<void>;
 }) {
   const { t } = useI18n();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+  // 并入是覆盖式正文写入：armed 两步确认（先例：orphan-source 删除）。
+  const [mergeArmed, setMergeArmed] = useState(false);
 
   const isStreaming = streamingText !== undefined;
   const content = isStreaming ? streamingText : card.contentMd;
@@ -65,6 +69,25 @@ export function ExplainCardView({
         {card.status === 'merged' && <span className="rounded bg-subtle px-1.5 py-0.5">{t('explainCard.merged')}</span>}
         {card.status === 'failed' && <span className="text-danger">{t('explainCard.failed')}</span>}
         <span className="flex-1" />
+        {!isStreaming && card.status === 'ready' && !editing && onMerge && (
+          <button
+            type="button"
+            className={cn(
+              'focus-ring inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs',
+              mergeArmed ? 'bg-accent text-white' : 'hover:bg-subtle',
+            )}
+            disabled={busy}
+            onBlur={() => setMergeArmed(false)}
+            onClick={() => {
+              if (!mergeArmed) { setMergeArmed(true); return; }
+              setMergeArmed(false);
+              run(() => onMerge(card.id));
+            }}
+          >
+            <FileInput className="h-3.5 w-3.5" />
+            {mergeArmed ? t('explainCard.mergeConfirm') : t('explainCard.merge')}
+          </button>
+        )}
         {!isStreaming && card.status !== 'merged' && !editing && (
           <>
             <button
