@@ -135,22 +135,29 @@ export async function runSectionedWriterPage(opts: {
         sectionBrief: section.brief,
         ...(previousSectionTail !== undefined ? { previousSectionTail } : {}),
       };
+      let lastRawPreview = '';
       const generateOnce = async (extra?: Record<string, unknown>): Promise<string> => {
         const r = await runSkill(SECTION_SKILL_ID, extra ? { ...sectionInput, ...extra } : sectionInput);
         absorb(r);
-        return normalizeSectionBody(typeof r.output === 'string' ? r.output : String(r.output ?? ''), section.heading);
+        const raw = typeof r.output === 'string' ? r.output : String(r.output ?? '');
+        lastRawPreview = raw.slice(0, 200);
+        return normalizeSectionBody(raw, section.heading);
       };
       body = await generateOnce();
       if (!body) {
         // 空产出重试一次（同 merge-update/quiz 护栏「重写一次再收口」范式）：
         // reasoning 模型偶发把输出预算全耗在思考上，直接 fail 会废掉整页已完成节。
-        emit('ingest:warn', `Section ${i} of "${slug}" came back empty — retrying once`, { slug, index: i });
+        // rawPreview 供定位「模型到底吐了什么」（空串 / 只有标题行 / 非 string 输出）。
+        emit('ingest:warn', `Section ${i} of "${slug}" came back empty — retrying once`, { slug, index: i, rawPreview: lastRawPreview });
         body = await generateOnce({
           emptyRetryNotice: 'Your previous attempt returned an EMPTY body. Output the section body text directly and completely this time.',
         });
       }
       if (!body) {
-        throw new Error(`Sectioned writer for "${slug}": section ${i} ("${section.heading}") produced an empty body`);
+        throw new Error(
+          `Sectioned writer for "${slug}": section ${i} ("${section.heading}") produced an empty body`
+          + (lastRawPreview ? ` (raw output began: ${JSON.stringify(lastRawPreview.slice(0, 120))})` : ' (raw output was empty)'),
+        );
       }
       checkpoint?.putWriterSection(slug, i, body);
     }
