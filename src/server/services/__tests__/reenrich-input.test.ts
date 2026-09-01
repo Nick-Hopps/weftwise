@@ -32,22 +32,28 @@ describe('reenrich input', () => {
   });
 });
 
-describe('buildProfileHint', () => {
-  it('有画像 → 探针提示含背景与阅读水平，且声明补充须中性', () => {
-    const hint = buildProfileHint({
-      backgroundSummary: '有本科数学基础，不熟计算机',
-      stylePrefs: { readingLevel: 'beginner', verbosity: 'thorough', exampleDensity: 'many' },
-    });
+describe('buildProfileHint（难点表驱动，P3）', () => {
+  it('有背景 + 难点条目 → 提示含背景、难点概念与档位，且声明补充须中性', () => {
+    const hint = buildProfileHint('有本科数学基础，不熟计算机', [
+      { concept: 'TBN 基', difficulty: 'high', explainForms: ['worked-example'], note: null },
+      { concept: '切线空间', difficulty: 'medium', explainForms: ['analogy'], note: '常与法线贴图混淆' },
+    ]);
     expect(hint).toContain('有本科数学基础');
-    expect(hint).toContain('beginner');
+    expect(hint).toContain('TBN 基');
+    expect(hint).toContain('high');
+    expect(hint).toContain('常与法线贴图混淆');
     expect(hint.toLowerCase()).toContain('neutral'); // 强调补充写成中性、普遍适用
   });
-  it('无背景（空画像）→ 回落中性中级读者假设', () => {
-    const hint = buildProfileHint({
-      backgroundSummary: '',
-      stylePrefs: { readingLevel: 'intermediate', verbosity: 'balanced', exampleDensity: 'some' },
-    });
+  it('无背景、无难点 → 回落中性中级读者假设', () => {
+    const hint = buildProfileHint('', []);
     expect(hint.toLowerCase()).toContain('general');
+    expect(hint.toLowerCase()).toContain('intermediate');
+  });
+  it('无背景但有难点 → 难点条目仍注入', () => {
+    const hint = buildProfileHint('', [
+      { concept: '特征值', difficulty: 'low', explainForms: [], note: null },
+    ]);
+    expect(hint).toContain('特征值');
   });
 });
 
