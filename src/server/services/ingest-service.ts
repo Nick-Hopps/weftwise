@@ -92,7 +92,7 @@ export function buildIngestSteps(opts: {
       : [{ kind: 'map', skillId: 'ingest-chunk-summarizer', fromOutput: 'chunkRefs', intoOutput: 'chunkRefs', checkpointAs: 'chunk-summary' } as PipelineStep]),
     { kind: 'sequence', skillId: 'ingest-planner', carryThrough: carryKeys, checkpointAs: 'plan' },
     // writer v7 起为文本产出（无 outputSchema），entry 由 orchestrator 确定性组装。
-    { kind: 'fanout', skillId: 'ingest-writer', fromOutput: 'plan.pages', checkpointAs: 'writer-page', injectExistingPageForUpdate: true, assemblePageFromText: true },
+    { kind: 'fanout', skillId: 'ingest-writer', fromOutput: 'plan.pages', checkpointAs: 'writer-page', injectExistingPageForUpdate: true, assemblePageFromText: true, sectionedDeepDive: true },
     ...augmentSteps,
   ];
 }

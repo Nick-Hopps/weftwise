@@ -1081,3 +1081,98 @@ describe('assemblePageFromText（writer v7 文本产出组装 wiring，P1）', (
     expect((entry.content!.match(/^title:/gm) ?? []).length).toBe(1);
   });
 });
+
+describe('sectionedDeepDive（P4 逐节深挖档 wiring）', () => {
+  const OUTLINE_OUT = {
+    lead: '导语。',
+    sections: [
+      { heading: '一', brief: 'b1' }, { heading: '二', brief: 'b2' }, { heading: '三', brief: 'b3' },
+    ],
+    runningExample: null,
+    terminology: [],
+  };
+  const DEEP_PAGE = {
+    slug: 'a', title: '深页', summary: 's', tags: [],
+    difficulties: [{ concept: 'x', difficulty: 'high', explainForms: [], note: null }],
+  };
+
+  function dispatchBySkill() {
+    mockRun.mockReset();
+    let section = 0;
+    mockRun.mockImplementation(async (opts: { skill: { id: string } }) => {
+      if (opts.skill.id === 'planner') {
+        return { runId: 'p', output: { plan: { pages: [DEEP_PAGE] } }, tokensUsed: 5, stepCount: 1, cacheHitTokens: 0 };
+      }
+      if (opts.skill.id === 'ingest-writer-outline') {
+        return { runId: 'o', output: OUTLINE_OUT, tokensUsed: 5, stepCount: 1, cacheHitTokens: 0 };
+      }
+      if (opts.skill.id === 'ingest-writer-section') {
+        section += 1;
+        return { runId: `s${section}`, output: `第${section}节正文。`, tokensUsed: 5, stepCount: 1, cacheHitTokens: 0 };
+      }
+      return { runId: 'w', output: '# 单发正文\n\n内容。', tokensUsed: 5, stepCount: 1, cacheHitTokens: 0 };
+    });
+  }
+
+  const STEPS = [
+    { kind: 'sequence', skillId: 'planner', carryThrough: ['subjectSlug', 'existingPages'] },
+    { kind: 'fanout', skillId: 'writer', fromOutput: 'plan.pages', assemblePageFromText: true, injectExistingPageForUpdate: true, sectionedDeepDive: true },
+  ] as Parameters<typeof runPipeline>[0]['steps'];
+
+  it('deep create 页走大纲→逐节→拼装，entry 含全部节标题', async () => {
+    dispatchBySkill();
+    const ctx = ctxStub();
+    await runPipeline({ steps: STEPS, resolveSkill: stubSkill, ctx, initialInput: { subjectSlug: 'general', existingPages: [] } });
+
+    const skillIds = mockRun.mock.calls.map((c) => (c[0] as { skill: { id: string } }).skill.id);
+    expect(skillIds).toEqual(['planner', 'ingest-writer-outline', 'ingest-writer-section', 'ingest-writer-section', 'ingest-writer-section']);
+    const entry = ctx.pending.entries.find((e) => e.path === 'wiki/general/a.md')!;
+    expect(entry.action).toBe('create');
+    expect(entry.content).toContain('title: 深页');
+    expect(entry.content).toContain('## 一');
+    expect(entry.content).toContain('## 三');
+    expect(entry.content).toContain('导语。');
+  });
+
+  it('非 deep 页照走单发（flag 开也不升级）', async () => {
+    dispatchBySkill();
+    const ctx = ctxStub();
+    mockRun.mockImplementationOnce(async () => ({
+      runId: 'p',
+      output: { plan: { pages: [{ slug: 'a', title: '浅页', summary: 's', tags: [], difficulties: [{ concept: 'x', difficulty: 'medium' }] }] } },
+      tokensUsed: 5, stepCount: 1, cacheHitTokens: 0,
+    }));
+    await runPipeline({ steps: STEPS, resolveSkill: stubSkill, ctx, initialInput: { subjectSlug: 'general', existingPages: [] } });
+    const skillIds = mockRun.mock.calls.map((c) => (c[0] as { skill: { id: string } }).skill.id);
+    expect(skillIds).toEqual(['planner', 'writer']);
+  });
+
+  it('deep 但 update 语义（命中 existingPages）走单发增量并入', async () => {
+    dispatchBySkill();
+    const ctx = ctxStub();
+    const existing = ['---', 'title: 深页', 'tags: []', '---', '', '既有正文。'.repeat(50)].join('\n');
+    (ctx.overlay.readPage as ReturnType<typeof vi.fn>).mockResolvedValue({ markdown: existing });
+    mockRun.mockImplementationOnce(async () => ({
+      runId: 'p', output: { plan: { pages: [DEEP_PAGE] } }, tokensUsed: 5, stepCount: 1, cacheHitTokens: 0,
+    }));
+    // 单发 writer 产出足量正文避免 fidelity 回落干扰断言
+    mockRun.mockImplementation(async (opts: { skill: { id: string } }) => {
+      if ((opts.skill.id) === 'writer') {
+        return { runId: 'w', output: '既有正文。'.repeat(50) + '\n\n新增讲解。', tokensUsed: 5, stepCount: 1, cacheHitTokens: 0 };
+      }
+      return { runId: 'p', output: { plan: { pages: [DEEP_PAGE] } }, tokensUsed: 5, stepCount: 1, cacheHitTokens: 0 };
+    });
+    await runPipeline({ steps: STEPS, resolveSkill: stubSkill, ctx, initialInput: { subjectSlug: 'general', existingPages: [{ slug: 'a', title: '深页', summary: '' }] } });
+    const skillIds = mockRun.mock.calls.map((c) => (c[0] as { skill: { id: string } }).skill.id);
+    expect(skillIds).toEqual(['planner', 'writer']);
+  });
+
+  it('sectioned 项 fanout 预留按 SECTIONED_RESERVE_FACTOR 放大', async () => {
+    dispatchBySkill();
+    const ctx = ctxStub();
+    const reserveSpy = vi.spyOn(ctx.budget, 'reserve');
+    ctx.estimateFanoutReserve = () => 1000;
+    await runPipeline({ steps: STEPS, resolveSkill: stubSkill, ctx, initialInput: { subjectSlug: 'general', existingPages: [] } });
+    expect(reserveSpy).toHaveBeenCalledWith(3000);
+  });
+});
