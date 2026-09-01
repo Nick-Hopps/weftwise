@@ -1,0 +1,115 @@
+{
+  "label": "pre-p1-baseline",
+  "generatedAt": "2026-09-01T09:51:54.101Z",
+  "files": [
+    "../../../data/vault/wiki/linear-algebra/linear-algebra.md",
+    "../../../data/vault/wiki/sugiyama-style-graph-drawing/sugiyama-style-graph-drawing.md",
+    "../../../data/vault/wiki/game-development/normal-mapping.md",
+    "../../../data/vault/wiki/game-development/outline-width-jump-flood.md",
+    "../../../data/vault/wiki/social-related/bourdieu-theories.md",
+    "../../../data/vault/wiki/social-related/levinas-ethics-first-philosophy.md",
+    "../../../data/vault/wiki/world-history/black-death.md",
+    "../../../data/vault/wiki/world-history/mongol-empire.md"
+  ],
+  "pages": [
+    {
+      "slug": "linear-algebra",
+      "scores": {
+        "difficultyExposition": 2,
+        "workedExamples": 3,
+        "stepContinuity": 3,
+        "termDefinition": 3,
+        "structure": 5
+      },
+      "comments": "Well-structured and definition-rich, but the hardest results (rank-nullity, determinant singularity equivalence, diagonalization) are asserted with intuition rather than derived or unpacked; worked examples are mostly limited to simple linear systems, and some terms like rank and determinant are used before being defined."
+    },
+    {
+      "slug": "sugiyama-style-graph-drawing",
+      "scores": {
+        "difficultyExposition": 3,
+        "workedExamples": 4,
+        "stepContinuity": 4,
+        "termDefinition": 3,
+        "structure": 5
+      },
+      "comments": "The article is well organized and flows clearly, but its weakest dimension is termDefinition: several prerequisites like digraph, DAG, source node, and in/out-degree are assumed rather than defined or linked before use, and key heuristics such as network simplex and Brandes–Köpf are named but not unpacked."
+    },
+    {
+      "slug": "normal-mapping",
+      "scores": {
+        "difficultyExposition": 4,
+        "workedExamples": 4,
+        "stepContinuity": 4,
+        "termDefinition": 5,
+        "structure": 5
+      },
+      "comments": "The article is unusually thorough and well-structured, with strong term definitions and concrete code/quiz examples. Its weakest dimension is stepContinuity: the object-space normal map section contradicts itself on whether rotation invalidates the map, and some TBN/shader-input steps are asserted rather than walked through."
+    },
+    {
+      "slug": "outline-width-jump-flood",
+      "scores": {
+        "difficultyExposition": 4,
+        "workedExamples": 2,
+        "stepContinuity": 4,
+        "termDefinition": 5,
+        "structure": 5
+      },
+      "comments": "最弱的是 workedExamples：文中虽有 8 像素和坐标比较示例，但未给出具体像素网格、中间状态或距离计算步骤，读者难以自行复现验证；其余维度解释较清晰、术语定义充分。"
+    },
+    {
+      "slug": "bourdieu-theories",
+      "scores": {
+        "difficultyExposition": 5,
+        "workedExamples": 3,
+        "stepContinuity": 5,
+        "termDefinition": 5,
+        "structure": 5
+      },
+      "comments": "The article thoroughly unpacks hard concepts like habitus, capital, and field with analogies and definitions, and its logical flow is coherent. The weakest dimension is workedExamples: concrete examples are mostly quiz-style illustrations with answers but lack detailed step-by-step walked-through reasoning."
+    },
+    {
+      "slug": "levinas-ethics-first-philosophy",
+      "scores": {
+        "difficultyExposition": 2,
+        "workedExamples": 1,
+        "stepContinuity": 3,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "comments": "The article is well organized but remains shallow on its hardest concepts, often asserting Levinas's claims through quotations rather than unpacking them. Its weakest dimension is workedExamples, as it contains no concrete step-by-step examples a reader could follow."
+    },
+    {
+      "slug": "black-death",
+      "scores": {
+        "difficultyExposition": 4,
+        "workedExamples": 3,
+        "stepContinuity": 4,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "comments": "Hard concepts like flea transmission and plague forms are unpacked, and the page is well structured; however, worked examples are concrete historical events rather than step-by-step demonstrations, making that the weakest dimension."
+    },
+    {
+      "slug": "mongol-empire",
+      "scores": {
+        "difficultyExposition": 5,
+        "workedExamples": 2,
+        "stepContinuity": 5,
+        "termDefinition": 5,
+        "structure": 5
+      },
+      "comments": "The article excels at unpacking hard concepts, defining terms, and maintaining coherent flow, but its worked examples are mostly brief historical mentions without step-by-step followable processes; the nerge flowchart and quiz answers are exceptions, while many battles are name-dropped rather than walked through with concrete inputs, steps, and results."
+    }
+  ],
+  "summary": {
+    "pageCount": 8,
+    "byDimension": {
+      "difficultyExposition": 3.625,
+      "workedExamples": 2.75,
+      "stepContinuity": 4,
+      "termDefinition": 4.25,
+      "structure": 5
+    },
+    "overall": 3.925
+  }
+}

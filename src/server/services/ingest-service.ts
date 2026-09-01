@@ -28,6 +28,8 @@ import {
   getAgentAutoCurate,
 } from '../db/repos/settings-repo';
 import * as queue from '../jobs/queue';
+import * as difficultyRepo from '../db/repos/difficulty-repo';
+import { extractDifficultyPriors, type PlanPageDifficultyEntry } from './ingest-difficulty';
 import { renderLanguageDirective, renderAugmentationDirective, renderExpositionDirective } from '../llm/prompts/prompt-context';
 import { runPipeline, type PipelineStep } from '../agents/runtime/orchestrator';
 import { hybridRankSlugs } from '../search/hybrid-retrieval';
@@ -89,7 +91,8 @@ export function buildIngestSteps(opts: {
       ? []
       : [{ kind: 'map', skillId: 'ingest-chunk-summarizer', fromOutput: 'chunkRefs', intoOutput: 'chunkRefs', checkpointAs: 'chunk-summary' } as PipelineStep]),
     { kind: 'sequence', skillId: 'ingest-planner', carryThrough: carryKeys, checkpointAs: 'plan' },
-    { kind: 'fanout', skillId: 'ingest-writer', fromOutput: 'plan.pages', checkpointAs: 'writer-page', injectExistingPageForUpdate: true },
+    // writer v7 起为文本产出（无 outputSchema），entry 由 orchestrator 确定性组装。
+    { kind: 'fanout', skillId: 'ingest-writer', fromOutput: 'plan.pages', checkpointAs: 'writer-page', injectExistingPageForUpdate: true, assemblePageFromText: true },
     ...augmentSteps,
   ];
 }
@@ -196,9 +199,10 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   // 结构化输出失败），与 orchestrator 扁平消费强绑定。
   // writer v6 起：复述者→讲解者契约 + 新增 expositionDirective 输入。
   // 播种不覆盖已存在文件，存量 vault 的旧 skill 会静默产零素材/丢页，必须拦截。
+  // planner v4 起：每页标注概念难点 difficulties；writer v7 起：文本产出 + 难点定向（P1）。
   const MIN_SKILL_VERSIONS: Record<string, number> = {
-    'ingest-planner': 2, 'ingest-writer': 6,
-    'ingest-enricher': 8, 'ingest-verifier': 2,
+    'ingest-planner': 4, 'ingest-writer': 7,
+    'ingest-enricher': 9, 'ingest-verifier': 2,
     'ingest-verifier-triage': 2, 'ingest-verifier-apply': 3,
   };
   for (const [skillId, minVersion] of Object.entries(MIN_SKILL_VERSIONS)) {
@@ -281,7 +285,14 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
       expositionDirective,
     },
   }) as {
-    plan?: { pages?: Array<{ slug: string; title: string; summary?: string }> };
+    plan?: {
+      pages?: Array<{
+        slug: string;
+        title: string;
+        summary?: string;
+        difficulties?: PlanPageDifficultyEntry[];
+      }>;
+    };
     sources?: Array<{ sourceId: string; filename: string }>;
   };
 
@@ -297,6 +308,20 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     subjectName: subject.name,
     wikiLanguage: getWikiLanguage(),
   });
+
+  // 难点先验落库（P1）：commit 成功后按 plan 条目 upsert 概念难点表。
+  // best-effort——难点表是增强层，落库失败不应废掉已提交的 ingest 成果。
+  try {
+    const priors = extractDifficultyPriors(carry.plan?.pages ?? []);
+    if (priors.length > 0) {
+      difficultyRepo.upsertPriors(subject.id, priors);
+      emit('ingest:difficulties', `Recorded ${priors.length} concept difficulty prior(s).`, {
+        count: priors.length,
+      });
+    }
+  } catch (err) {
+    console.error('[ingest] failed to record difficulty priors:', err);
+  }
 
   // 成功（已 commit）→ 清除检查点；失败时不清，留给下次重试
   checkpoint.clear();

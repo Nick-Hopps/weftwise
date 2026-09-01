@@ -1,0 +1,43 @@
+{
+  "label": "post-p1-e2e-deepseek",
+  "generatedAt": "2026-09-01T10:39:42.616Z",
+  "files": [
+    "/private/tmp/claude-501/-Users-nickhopps-Documents-playground-weftwise/6dd58e37-b672-472f-a353-db9dd1ebb0a2/scratchpad/e2e/vault/wiki/e2e-nm/normal-mapping.md",
+    "/private/tmp/claude-501/-Users-nickhopps-Documents-playground-weftwise/6dd58e37-b672-472f-a353-db9dd1ebb0a2/scratchpad/e2e/vault/wiki/e2e-nm/calculating-tangent-space.md"
+  ],
+  "pages": [
+    {
+      "slug": "normal-mapping",
+      "scores": {
+        "difficultyExposition": 4,
+        "workedExamples": 5,
+        "stepContinuity": 4,
+        "termDefinition": 3,
+        "structure": 5
+      },
+      "comments": "Strong worked examples and clear structure; weakest dimension is termDefinition because several terms (e.g., texel, unit vector, half-vector) appear without definition or link before first substantive use."
+    },
+    {
+      "slug": "calculating-tangent-space",
+      "scores": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "comments": "The article unpacks the core derivations (reflection, TBN solve, inverse transpose) well and includes a concrete worked example for the inverse-transpose; the weakest dimension is termDefinition because some graphics terms such as fragment, model/view matrix, affine, and barycentric are used without being defined or linked."
+    }
+  ],
+  "summary": {
+    "pageCount": 2,
+    "byDimension": {
+      "difficultyExposition": 4.5,
+      "workedExamples": 5,
+      "stepContinuity": 4.5,
+      "termDefinition": 3.5,
+      "structure": 5
+    },
+    "overall": 4.5
+  }
+}

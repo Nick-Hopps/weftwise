@@ -264,4 +264,39 @@ describe('runPageVerification', () => {
       runPageVerification({ resolveSkill, ctx, input: baseInput({ content: undefined }) }),
     ).rejects.toThrow('self-check boom');
   });
+
+  describe('搜索预算随难点档位缩放（P1 T5）', () => {
+    const manyClaims = Array.from({ length: 8 }, (_, i) => ({
+      excerpt: `claim ${i}`,
+      query: `query ${i}`,
+      reason: 'check',
+    }));
+
+    function runWithDifficulties(difficulties: unknown) {
+      isWebSearchConfigured.mockReturnValue(true);
+      runAgentLoop
+        .mockResolvedValueOnce({ runId: 't', output: { doubtfulClaims: manyClaims }, tokensUsed: 1, stepCount: 1, cacheHitTokens: 0 })
+        .mockResolvedValueOnce({ runId: 'a', output: { action: 'update', path: 'p', content: PAGE_MD, citedSources: [] }, tokensUsed: 1, stepCount: 1, cacheHitTokens: 0 });
+      webSearch.mockResolvedValue([{ url: 'https://e.com', title: 't', snippet: 's' }]);
+      return runPageVerification({ resolveSkill, ctx: makeCtx(), input: baseInput({ difficulties }) });
+    }
+
+    it('无难点/无 high → normal 档：搜索上限 3', async () => {
+      await runWithDifficulties([{ concept: 'x', difficulty: 'medium' }]);
+      expect(webSearch).toHaveBeenCalledTimes(3);
+    });
+
+    it('含 high 难点 → deep 档：搜索上限 6', async () => {
+      await runWithDifficulties([
+        { concept: 'x', difficulty: 'high' },
+        { concept: 'y', difficulty: 'low' },
+      ]);
+      expect(webSearch).toHaveBeenCalledTimes(6);
+    });
+
+    it('difficulties 缺失时维持 normal 档', async () => {
+      await runWithDifficulties(undefined);
+      expect(webSearch).toHaveBeenCalledTimes(3);
+    });
+  });
 });

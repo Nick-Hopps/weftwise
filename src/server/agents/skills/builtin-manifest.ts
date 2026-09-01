@@ -12,6 +12,14 @@ export const BUILTIN_SKILLS = {
 export type BuiltinSkillId = keyof typeof BUILTIN_SKILLS;
 
 export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly string[]>> = {
+  'ingest-planner': [
+    // v3 原版（v4 起每页标注概念难点 difficulties，难点锚定重构 P1）
+    '6496990fb016a53113e1305a1a611176547dc2b6b84e9c00a968a803df4c3234',
+  ],
+  'ingest-writer': [
+    // v6 原版（v7 起文本产出 + 难点定向讲解，entry 由 orchestrator 组装，P1）
+    '61b83f548a11bc7460f9822bf9835fc0c1084829a380550a4c354d68cbb2fc94',
+  ],
   'ingest-enricher': [
     '4285ea81232e1bf7b2a1c98671f200e6c4cfa09d6a8876dda676bf56d327a318',
     'f44633a47747a8628768182ea951d064906477f54445ace2dfb5488cf903f396',
@@ -19,6 +27,8 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '80b59ca6cac1379537030d577a4802f25cbed8b050ff48bb6e1f3e60550c9a2d',
     // v7 原版（v8 起明确要求 `---` 前后留空 `>` 行、禁止自造 问：/答： 标签）
     '43c234261331d6d64b267e54cc19522e392f0723a599daa6d775a9f4e5fae7e7',
+    // v8 原版（v9 起 callout/配图锚定 difficulties 标注难点，P1）
+    '581e2fbbdf933dfc1e4c347ce89c768f88e6df45ca7a6d763c28e2e081679dee',
   ],
 };
 
