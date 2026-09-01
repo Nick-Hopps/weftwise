@@ -28,6 +28,8 @@
 | 阶段 | `ingest:planner` | ingest：规划页面切分 |
 | 阶段 | `ingest:chunk-summarizer` | ingest：大文件分片摘要（map 阶段） |
 | 阶段 | `ingest:writer` | ingest：写/并入页面正文（fanout 阶段） |
+| 阶段 | `ingest:writer-outline` | Ingest：深挖页大纲（结构化，P4）|
+| 阶段 | `ingest:writer-section` | Ingest：深挖页单节正文（文本，P4）|
 | 阶段 | `ingest:enricher` | ingest：叠加 callout 增益层 |
 | 阶段 | `ingest:image` | ingest enrich 与已批准选区配图：使用 image-capable 模型生成 PNG/JPEG/WebP |
 | 阶段 | `ingest:verifier` | ingest：参数化自检（联网核查降级回落） |
