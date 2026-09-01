@@ -5,11 +5,17 @@ import { isWebSearchConfigured, webSearch, type WebSearchResult } from '../../se
 import { parseFrontmatter, serializeFrontmatter } from '../../wiki/frontmatter';
 import type { AgentContext, SkillTemplate, CitedSource } from '../types';
 import type { ChangesetEntry } from '@/lib/contracts';
+import { derivePageDepthTier } from '@/server/profile/difficulty';
+import type { DifficultyTier } from '@/server/db/repos/difficulty-repo';
 
 const TRIAGE_SKILL = 'ingest-verifier-triage';
 const APPLY_SKILL = 'ingest-verifier-apply';
 const SELF_CHECK_SKILL = 'ingest-verifier';
-const MAX_SEARCHES_PER_PAGE = 3;
+// P1 T5：搜索预算随难点档位缩放——深挖页（含 high 难点）正文更长、模型自有知识断言更多，
+// 未核查断言的暴露面随之变大，核查预算与篇幅分配同源同比例。判定共用 derivePageDepthTier，
+// 防 writer 篇幅与 verifier 预算两处档位判定漂移。
+const MAX_SEARCHES_NORMAL = 3;
+const MAX_SEARCHES_DEEP = 6;
 
 interface DoubtfulClaim { excerpt: string; query: string; reason: string }
 interface EvidenceItem { query: string; reason: string; excerpt: string; results: WebSearchResult[] }
@@ -19,6 +25,15 @@ interface PageInput {
   subjectSlug?: string;
   content?: string;
   existingPages?: Array<{ slug?: string }>;
+  /** planner v4 的难点标注（经 fanout item 透传）；缺失时按 normal 档。 */
+  difficulties?: Array<{ difficulty?: string }>;
+}
+
+function searchCapForPage(page: PageInput): number {
+  const tiers = (page.difficulties ?? [])
+    .map((d) => d.difficulty)
+    .filter((t): t is DifficultyTier => t === 'low' || t === 'medium' || t === 'high');
+  return derivePageDepthTier(tiers) === 'deep' ? MAX_SEARCHES_DEEP : MAX_SEARCHES_NORMAL;
 }
 
 /**
@@ -60,8 +75,8 @@ export async function runPageVerification(opts: {
     return { ...triage, output: passthroughEntry(page) };
   }
 
-  // ② 编排层搜索：query 去重 + 上限 3 + 并发。
-  const queries = dedupe(claims.map((c) => c.query)).slice(0, MAX_SEARCHES_PER_PAGE);
+  // ② 编排层搜索：query 去重 + 按档位上限（normal 3 / deep 6）+ 并发。
+  const queries = dedupe(claims.map((c) => c.query)).slice(0, searchCapForPage(page));
   const settled = await Promise.allSettled(queries.map((q) => webSearch(q)));
   const resultsByQuery = new Map<string, WebSearchResult[]>();
   queries.forEach((q, i) => {
