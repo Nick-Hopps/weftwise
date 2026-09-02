@@ -231,6 +231,7 @@ src/server/llm/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-02 | 非流式调用点全部改流式：新增 `stream-aggregate.ts`（`collectStreamText`/`collectStreamObject`，消费 fullStream、error part 必 rethrow、abort part 派生 AbortError、`NoObjectGeneratedError` 携 text 原样上抛）；`generateStructuredOutput`→`streamObject`、`generateTextWithTools`→`streamText`，对外契约与错误语义不变。根因：taluna 等中转网关对非流式长响应 ~100s 切断返回 524（enrich 确定性失败），流式下持续收字节不触发。实测 taluna anthropic 路由 286.9s 长生成通过。spec/plan 见 `docs/{specs,plans}/2026-09-02-streaming-llm-calls.md` |
 | 2026-09-01 | P3 reshape 退役：删除 `prompts/reshape-prompt.ts` 与 `reshape:page` 路由、`provider-registry` 的 `isReshapeConfigured()`。见 `docs/plans/2026-09-01-reshape-retirement-p3.md` |
 | 2026-09-01 | P2：新增 `prompts/explain-card-prompt.ts`（选区定向深挖 system/user builder + `parseImageDirective` 例图标记行确定性剥离）；开放路由 key `explain:card`（`llm-config.example.json` 已示例）；`streamTextResponse` 获得首个生产消费者（`POST /api/explain-cards` 纯流式无工具） |
 | 2026-09-01 | P1：`renderExpositionDirective` 从八项成分 checklist 改为**难点定向**——档位只调节非难点基线深度与难点展开上限，讲解预算按 writer 输入的 `difficulties`（planner v4 先验）分配（checklist 会让模型均匀薄涂，见 spec 根因 1）；`off` 纯忠实档不变。新增开放路由 key `eval:rubric`（可理解性评估脚本用，缺省继承 defaults）。spec 见 `docs/specs/2026-09-01-difficulty-anchored-comprehensibility.md` |

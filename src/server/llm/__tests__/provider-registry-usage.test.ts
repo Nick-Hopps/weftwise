@@ -1,8 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  generateObject: vi.fn(),
-  generateText: vi.fn(),
+  streamObject: vi.fn(),
   streamText: vi.fn(),
   embedMany: vi.fn(),
   recordUsage: vi.fn(),
@@ -28,8 +27,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('ai', () => ({
   embedMany: mocks.embedMany,
-  generateObject: mocks.generateObject,
-  generateText: mocks.generateText,
+  streamObject: mocks.streamObject,
   streamText: mocks.streamText,
   stepCountIs: (n: number) => ({ stepCount: n }),
   NoObjectGeneratedError: class NoObjectGeneratedError extends Error {
@@ -80,10 +78,10 @@ import {
 } from '../provider-registry';
 import { NoObjectGeneratedError } from 'ai';
 import { z } from 'zod';
+import { streamTextResultStub, streamObjectResultStub } from './stream-stubs.helper';
 
 beforeEach(() => {
-  mocks.generateObject.mockReset();
-  mocks.generateText.mockReset();
+  mocks.streamObject.mockReset();
   mocks.streamText.mockReset();
   mocks.embedMany.mockReset();
   mocks.recordUsage.mockReset();
@@ -91,10 +89,10 @@ beforeEach(() => {
 
 describe('provider-registry usage 记账', () => {
   it('generateStructuredOutput 成功后按 route.task/model 记账', async () => {
-    mocks.generateObject.mockResolvedValue({
+    mocks.streamObject.mockReturnValue(streamObjectResultStub({
       object: { ok: true },
       usage: { inputTokens: 120, outputTokens: 30 },
-    });
+    }));
     await generateStructuredOutput('query', z.object({ ok: z.boolean() }), 'sys', 'user');
     expect(mocks.recordUsage).toHaveBeenCalledWith({
       task: 'query',
@@ -105,10 +103,10 @@ describe('provider-registry usage 记账', () => {
   });
 
   it('把调用方提供的 subjectId 写入用量归因', async () => {
-    mocks.generateObject.mockResolvedValue({
+    mocks.streamObject.mockReturnValue(streamObjectResultStub({
       object: { ok: true },
       usage: { inputTokens: 12, outputTokens: 4 },
-    });
+    }));
     await generateStructuredOutput(
       'query',
       z.object({ ok: z.boolean() }),
@@ -127,7 +125,7 @@ describe('provider-registry usage 记账', () => {
   });
 
   it('usage 缺失时仍调用 recordUsage（缺失守卫在 repo 层）且不抛错', async () => {
-    mocks.generateObject.mockResolvedValue({ object: { ok: true }, usage: undefined });
+    mocks.streamObject.mockReturnValue(streamObjectResultStub({ object: { ok: true }, usage: undefined }));
     await expect(
       generateStructuredOutput('query', z.object({ ok: z.boolean() }), 'sys', 'user'),
     ).resolves.toEqual({ ok: true });
@@ -140,10 +138,10 @@ describe('provider-registry usage 记账', () => {
   });
 
   it('recordUsage 抛错不影响返回值', async () => {
-    mocks.generateObject.mockResolvedValue({
+    mocks.streamObject.mockReturnValue(streamObjectResultStub({
       object: { ok: true },
       usage: { inputTokens: 1, outputTokens: 1 },
-    });
+    }));
     mocks.recordUsage.mockImplementation(() => {
       throw new Error('db down');
     });
@@ -153,11 +151,11 @@ describe('provider-registry usage 记账', () => {
   });
 
   it('generateTextWithTools 优先 totalUsage（多步累计）', async () => {
-    mocks.generateText.mockResolvedValue({
+    mocks.streamText.mockReturnValue(streamTextResultStub({
       text: 'done',
       usage: { inputTokens: 10, outputTokens: 5 },
       totalUsage: { inputTokens: 100, outputTokens: 50 },
-    });
+    }));
     await generateTextWithTools('query', { system: 's', messages: [], tools: {}, maxSteps: 3 });
     expect(mocks.recordUsage).toHaveBeenCalledWith({
       task: 'query',
@@ -168,7 +166,7 @@ describe('provider-registry usage 记账', () => {
   });
 
   it('LLM 调用失败不记账', async () => {
-    mocks.generateObject.mockRejectedValue(new Error('boom'));
+    mocks.streamObject.mockReturnValue(streamObjectResultStub({ error: new Error('boom') }));
     await expect(
       generateStructuredOutput('query', z.object({ ok: z.boolean() }), 'sys', 'user'),
     ).rejects.toThrow('boom');
@@ -188,12 +186,12 @@ describe('provider-registry usage 记账', () => {
       usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
       finishReason: 'stop',
     });
-    mocks.generateObject
-      .mockRejectedValueOnce(schemaError)
-      .mockResolvedValueOnce({
+    mocks.streamObject
+      .mockReturnValueOnce(streamObjectResultStub({ rejectWith: schemaError }))
+      .mockReturnValueOnce(streamObjectResultStub({
         object: { ok: true },
         usage: { inputTokens: 20, outputTokens: 8 },
-      });
+      }));
 
     await expect(
       generateStructuredOutput(
@@ -206,15 +204,15 @@ describe('provider-registry usage 记账', () => {
       ),
     ).resolves.toEqual({ ok: true });
 
-    expect(mocks.generateObject).toHaveBeenCalledTimes(2);
-    expect(mocks.generateObject.mock.calls[1][0].system).toContain(
+    expect(mocks.streamObject).toHaveBeenCalledTimes(2);
+    expect(mocks.streamObject.mock.calls[1][0].system).toContain(
       'findings.0.evidence: Required',
     );
-    expect(mocks.generateObject.mock.calls[1][0].prompt).toBe('user');
+    expect(mocks.streamObject.mock.calls[1][0].prompt).toBe('user');
   });
 
   it('非结构化输出错误不重试', async () => {
-    mocks.generateObject.mockRejectedValue(new Error('network down'));
+    mocks.streamObject.mockReturnValue(streamObjectResultStub({ error: new Error('network down') }));
 
     await expect(
       generateStructuredOutput(
@@ -227,7 +225,7 @@ describe('provider-registry usage 记账', () => {
       ),
     ).rejects.toThrow('network down');
 
-    expect(mocks.generateObject).toHaveBeenCalledOnce();
+    expect(mocks.streamObject).toHaveBeenCalledOnce();
   });
 
   it('generateEmbeddings 把 usage.tokens 记为 inputTokens', async () => {

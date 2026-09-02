@@ -1,11 +1,14 @@
+// 一次性生成也走流式后聚合（streamObject/streamText + collectStream*）：
+// 非流式长响应会被中转网关（taluna 等）在 ~100s 处切断返回 524。
+// 聚合层契约见 stream-aggregate.ts；对外返回值与错误语义不变。
 import {
   embedMany,
-  generateObject,
-  generateText,
   NoObjectGeneratedError,
   stepCountIs,
+  streamObject,
   streamText,
 } from 'ai';
+import { collectStreamText, collectStreamObject } from './stream-aggregate';
 import type { ModelMessage, Tool, LanguageModel } from 'ai';
 import type { ZodType } from 'zod';
 import type { LLMRouteOverride, LLMTask, ResolvedTaskRoute } from './config-schema';
@@ -129,7 +132,7 @@ export async function generateStructuredOutput<T>(
   }, route.timeoutMs);
 
   const t0 = Date.now();
-  console.log(`${prefix} generateObject started`);
+  console.log(`${prefix} streamObject started`);
 
   try {
     const schemaRetries = Math.min(2, Math.max(0, Math.trunc(options.schemaRetries ?? 0)));
@@ -137,7 +140,7 @@ export async function generateStructuredOutput<T>(
 
     for (let attempt = 0; attempt <= schemaRetries; attempt += 1) {
       try {
-        const result = await generateObject({
+        const result = await collectStreamObject(streamObject({
           model: getLanguageModel(route),
           schema,
           system: currentSystemPrompt,
@@ -153,7 +156,7 @@ export async function generateStructuredOutput<T>(
           headers: route.headers,
           providerOptions: withAnthropicStructuredOutputDefault(route),
           abortSignal: controller.signal,
-        });
+        }));
 
         const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
         console.log(
@@ -336,7 +339,7 @@ export async function generateTextWithTools(
   const { cleanup: stopCancelPolling, cancelledRef } = startCancelPolling(opts.shouldCancel, controller);
 
   try {
-    const result = await generateText({
+    const result = await collectStreamText(streamText({
       model: getLanguageModel(route),
       system: opts.system,
       messages: opts.messages,
@@ -365,7 +368,7 @@ export async function generateTextWithTools(
           }
         : undefined,
       abortSignal: controller.signal,
-    });
+    }));
     if (cancelledRef.current) throw new AgentCancelled();
     recordCallUsage(route, result.totalUsage ?? result.usage, opts.usageSubjectId);
     return { text: result.text };

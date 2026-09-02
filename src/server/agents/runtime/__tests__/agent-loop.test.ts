@@ -3,8 +3,8 @@ import { z } from 'zod';
 import type { AgentContext, SkillTemplate } from '../../types';
 
 const mocks = vi.hoisted(() => ({
-  generateObject: vi.fn(),
-  generateText: vi.fn(),
+  streamObject: vi.fn(),
+  streamText: vi.fn(),
   tool: vi.fn((definition) => definition),
   // 可实例化的 InvalidToolInputError 替身：isInstance 走 instanceof，
   // 让组合路径的「finish 入参校验失败」分支在测试里能被识别（带 toolName）。
@@ -35,8 +35,8 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('ai', () => ({
-  generateObject: mocks.generateObject,
-  generateText: mocks.generateText,
+  streamObject: mocks.streamObject,
+  streamText: mocks.streamText,
   tool: mocks.tool,
   InvalidToolInputError: mocks.InvalidToolInputError,
   stepCountIs: (n: number) => ({ stepCount: n }),
@@ -57,6 +57,7 @@ vi.mock('../../../db/repos/settings-repo', () => ({
 
 import { runAgentLoop, readCacheHitTokens, inputLabel, currentPageSlugForSkill, summarizeGenerationError, repairToolCallArgs, skillTaskKey } from '../agent-loop';
 import { BudgetExceededError } from '../budget';
+import { streamTextResultStub, streamObjectResultStub } from '../../../llm/__tests__/stream-stubs.helper';
 
 describe('repairToolCallArgs', () => {
   it('剥离合法 JSON 后的尾随字符（DeepSeek 典型多吐一个 }）', () => {
@@ -206,20 +207,22 @@ describe('runAgentLoop structured output recovery', () => {
   // AI SDK 4 `NoObjectGeneratedError` exposes the raw model text on `err.text`
   // (NOT `responseText`). Tests must mock the real property name.
   it('recovers when a generated object field is returned as a JSON string', async () => {
-    mocks.generateObject.mockReset();
-    mocks.generateObject.mockRejectedValueOnce(Object.assign(
-      new Error('No object generated: response did not match schema.'),
-      {
-        text: JSON.stringify({
-          entry: JSON.stringify({
-            action: 'create',
-            path: 'wiki/general/javascript-fundamentals.md',
-            content: '---\ntitle: JavaScript\n---\n',
+    mocks.streamObject.mockReset();
+    mocks.streamObject.mockReturnValueOnce(streamObjectResultStub({
+      rejectWith: Object.assign(
+        new Error('No object generated: response did not match schema.'),
+        {
+          text: JSON.stringify({
+            entry: JSON.stringify({
+              action: 'create',
+              path: 'wiki/general/javascript-fundamentals.md',
+              content: '---\ntitle: JavaScript\n---\n',
+            }),
           }),
-        }),
-        usage: { inputTokens: 10, outputTokens: 20 },
-      },
-    ));
+          usage: { inputTokens: 10, outputTokens: 20 },
+        },
+      ),
+    }));
 
     const ctx = ctxStub();
     const result = await runAgentLoop({
@@ -246,7 +249,7 @@ describe('runAgentLoop structured output recovery', () => {
   // The reported symptom: model wraps valid JSON in a ```json fence, so the AI SDK
   // raises "could not parse the response." The recovery must extract the embedded JSON.
   it('recovers when the model wraps JSON in a markdown code fence', async () => {
-    mocks.generateObject.mockReset();
+    mocks.streamObject.mockReset();
     const innerObject = {
       entry: {
         action: 'create',
@@ -254,13 +257,15 @@ describe('runAgentLoop structured output recovery', () => {
         content: '---\ntitle: TypeScript\n---\n',
       },
     };
-    mocks.generateObject.mockRejectedValueOnce(Object.assign(
-      new Error('No object generated: could not parse the response.'),
-      {
-        text: 'Here is the entry:\n```json\n' + JSON.stringify(innerObject) + '\n```',
-        usage: { inputTokens: 5, outputTokens: 15 },
-      },
-    ));
+    mocks.streamObject.mockReturnValueOnce(streamObjectResultStub({
+      rejectWith: Object.assign(
+        new Error('No object generated: could not parse the response.'),
+        {
+          text: 'Here is the entry:\n```json\n' + JSON.stringify(innerObject) + '\n```',
+          usage: { inputTokens: 5, outputTokens: 15 },
+        },
+      ),
+    }));
 
     const ctx = ctxStub();
     const result = await runAgentLoop({
@@ -284,12 +289,12 @@ describe('runAgentLoop provider tool-name sanitization', () => {
   // ^[a-zA-Z0-9_-]{1,64}$. Internal tool names use dots for namespacing
   // (`vault.read`), which the provider rejects with
   // "Invalid 'tools[0].function.name': string does not match pattern."
-  it('sanitizes dotted tool names before passing them to generateText', async () => {
-    mocks.generateText.mockReset();
-    mocks.generateText.mockResolvedValueOnce({
+  it('sanitizes dotted tool names before passing them to streamText', async () => {
+    mocks.streamText.mockReset();
+    mocks.streamText.mockReturnValueOnce(streamTextResultStub({
       text: 'done',
       usage: { inputTokens: 1, outputTokens: 2 },
-    });
+    }));
 
     const ctx = ctxStub();
     (ctx.toolRegistry.resolve as ReturnType<typeof vi.fn>).mockReturnValue([
@@ -299,8 +304,8 @@ describe('runAgentLoop provider tool-name sanitization', () => {
 
     await runAgentLoop({ skill: reviewerSkill(), ctx, input: {} });
 
-    expect(mocks.generateText).toHaveBeenCalledTimes(1);
-    const arg = mocks.generateText.mock.calls[0][0] as { tools: Record<string, unknown> };
+    expect(mocks.streamText).toHaveBeenCalledTimes(1);
+    const arg = mocks.streamText.mock.calls[0][0] as { tools: Record<string, unknown> };
     const names = Object.keys(arg.tools);
     expect(names).toEqual(['wiki_read', 'wiki_search']);
     for (const n of names) {
@@ -309,13 +314,27 @@ describe('runAgentLoop provider tool-name sanitization', () => {
   });
 });
 
+describe('runAgentLoop 流式错误透传', () => {
+  it('流内网关错误（524 error part）原样上抛，供 worker isRetryableError 判定', async () => {
+    mocks.streamText.mockReset();
+    const boom = Object.assign(new Error('bad response status code 524'), { statusCode: 524 });
+    mocks.streamText.mockReturnValueOnce(streamTextResultStub({ error: boom }));
+
+    const ctx = ctxStub();
+    (ctx.toolRegistry.resolve as ReturnType<typeof vi.fn>).mockReturnValue([toolDefStub('wiki.read')]);
+    await expect(runAgentLoop({ skill: reviewerSkill(), ctx, input: {} })).rejects.toBe(boom);
+  });
+});
+
 describe('runAgentLoop 失败诊断日志', () => {
   it('结构化输出失败时 emit agent:error（skillId/label/finishReason/原始文本）并仍上抛', async () => {
-    mocks.generateObject.mockReset();
-    mocks.generateObject.mockRejectedValueOnce(Object.assign(
-      new Error('No object generated: response did not match schema.'),
-      { finishReason: 'stop', text: '{"action":"create"}', usage: { inputTokens: 1, outputTokens: 2 } },
-    ));
+    mocks.streamObject.mockReset();
+    mocks.streamObject.mockReturnValueOnce(streamObjectResultStub({
+      rejectWith: Object.assign(
+        new Error('No object generated: response did not match schema.'),
+        { finishReason: 'stop', text: '{"action":"create"}', usage: { inputTokens: 1, outputTokens: 2 } },
+      ),
+    }));
     const ctx = ctxStub();
     await expect(runAgentLoop({ skill: writerSkill(), ctx, input: { slug: 'linear-maps' } })).rejects.toThrow();
     expect(ctx.emit).toHaveBeenCalledWith(
@@ -333,12 +352,12 @@ describe('runAgentLoop 失败诊断日志', () => {
 
 describe('runAgentLoop cache-hit telemetry', () => {
   it('把 providerMetadata 的缓存命中透出到 agent:step(final) 与返回值', async () => {
-    mocks.generateObject.mockReset();
-    mocks.generateObject.mockResolvedValueOnce({
+    mocks.streamObject.mockReset();
+    mocks.streamObject.mockReturnValueOnce(streamObjectResultStub({
       object: { entry: { action: 'create', path: 'wiki/general/x.md', content: '' } },
       usage: { inputTokens: 1861, outputTokens: 40 },
       providerMetadata: { deepseek: { promptCacheHitTokens: 1856, promptCacheMissTokens: 5 } },
-    });
+    }));
     const ctx = ctxStub();
     const result = await runAgentLoop({ skill: writerSkill(), ctx, input: { slug: 'x', subjectSlug: 'general' } });
     expect(result.cacheHitTokens).toBe(1856);
@@ -369,13 +388,17 @@ describe('runAgentLoop budget propagation', () => {
 
 describe('runAgentLoop 组合路径（tools + outputSchema）', () => {
   it('模型调 finish 即返回其入参为结构化输出', async () => {
-    mocks.generateText.mockReset();
-    mocks.generateObject.mockReset();
-    // 模拟 AI SDK：调用注入的 finish.execute 后返回文本/usage
-    mocks.generateText.mockImplementationOnce(async (opts: Record<string, unknown>) => {
+    mocks.streamText.mockReset();
+    mocks.streamObject.mockReset();
+    // 模拟 AI SDK：流被消费时驱动注入的 finish.execute，随后正常收尾
+    mocks.streamText.mockImplementationOnce((opts: Record<string, unknown>) => {
       const tools = opts.tools as Record<string, { execute: (args: unknown) => Promise<unknown> }>;
-      await tools.finish.execute({ title: 'Page', body: 'B' });
-      return { text: '', usage: { inputTokens: 5, outputTokens: 7 }, providerMetadata: {} };
+      return streamTextResultStub({
+        drive: async () => { await tools.finish.execute({ title: 'Page', body: 'B' }); },
+        text: '',
+        usage: { inputTokens: 5, outputTokens: 7 },
+        providerMetadata: {},
+      });
     });
     const skill: SkillTemplate = {
       id: 'writer', name: 'Writer', description: '', version: 1,
@@ -386,7 +409,7 @@ describe('runAgentLoop 组合路径（tools + outputSchema）', () => {
     (ctx.toolRegistry.resolve as ReturnType<typeof vi.fn>).mockReturnValue([toolDefStub('wiki.read')]);
     const res = await runAgentLoop({ skill, ctx, input: { slug: 'page' } });
     expect(res.output).toEqual({ title: 'Page', body: 'B' });
-    expect(mocks.generateObject).not.toHaveBeenCalled();
+    expect(mocks.streamObject).not.toHaveBeenCalled();
   });
 });
 
@@ -401,16 +424,21 @@ describe('runAgentLoop 组合路径 finish 入参校验失败重试', () => {
   });
 
   it('finish 入参校验失败时有界重试，下一次成功产出结构化结果', async () => {
-    mocks.generateText.mockReset();
-    mocks.generateObject.mockReset();
-    mocks.generateText
-      .mockImplementationOnce(async () => {
-        throw new mocks.InvalidToolInputError({ toolName: 'finish', toolArgs: '' });
-      })
-      .mockImplementationOnce(async (opts: Record<string, unknown>) => {
+    mocks.streamText.mockReset();
+    mocks.streamObject.mockReset();
+    mocks.streamText
+      // 流式下工具入参校验失败以 error part 形式出现在 fullStream（SDK 语义）
+      .mockImplementationOnce(() => streamTextResultStub({
+        error: new mocks.InvalidToolInputError({ toolName: 'finish', toolArgs: '' }),
+      }))
+      .mockImplementationOnce((opts: Record<string, unknown>) => {
         const tools = opts.tools as Record<string, { execute: (a: unknown) => Promise<unknown> }>;
-        await tools.finish.execute({ title: 'Page', body: 'B' });
-        return { text: '', usage: { inputTokens: 5, outputTokens: 7 }, providerMetadata: {} };
+        return streamTextResultStub({
+          drive: async () => { await tools.finish.execute({ title: 'Page', body: 'B' }); },
+          text: '',
+          usage: { inputTokens: 5, outputTokens: 7 },
+          providerMetadata: {},
+        });
       });
 
     const ctx = ctxStub();
@@ -418,7 +446,7 @@ describe('runAgentLoop 组合路径 finish 入参校验失败重试', () => {
 
     const res = await runAgentLoop({ skill: combinedWriter(), ctx, input: { slug: 'page' } });
     expect(res.output).toEqual({ title: 'Page', body: 'B' });
-    expect(mocks.generateText).toHaveBeenCalledTimes(2);
+    expect(mocks.streamText).toHaveBeenCalledTimes(2);
     expect(ctx.emit).toHaveBeenCalledWith(
       'agent:step',
       expect.stringContaining('retrying'),
@@ -427,16 +455,16 @@ describe('runAgentLoop 组合路径 finish 入参校验失败重试', () => {
   });
 
   it('finish 入参持续校验失败时，重试耗尽（3 次）后上抛', async () => {
-    mocks.generateText.mockReset();
-    mocks.generateObject.mockReset();
-    mocks.generateText.mockImplementation(async () => {
-      throw new mocks.InvalidToolInputError({ toolName: 'finish', toolArgs: '' });
-    });
+    mocks.streamText.mockReset();
+    mocks.streamObject.mockReset();
+    mocks.streamText.mockImplementation(() => streamTextResultStub({
+      error: new mocks.InvalidToolInputError({ toolName: 'finish', toolArgs: '' }),
+    }));
 
     const ctx = ctxStub();
     (ctx.toolRegistry.resolve as ReturnType<typeof vi.fn>).mockReturnValue([toolDefStub('wiki.read')]);
 
     await expect(runAgentLoop({ skill: combinedWriter(), ctx, input: { slug: 'page' } })).rejects.toThrow();
-    expect(mocks.generateText).toHaveBeenCalledTimes(3);
+    expect(mocks.streamText).toHaveBeenCalledTimes(3);
   });
 });

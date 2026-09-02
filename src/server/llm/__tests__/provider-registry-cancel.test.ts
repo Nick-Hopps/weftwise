@@ -7,8 +7,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
  */
 
 const mocks = vi.hoisted(() => ({
-  generateObject: vi.fn(),
-  generateText: vi.fn(),
+  streamObject: vi.fn(),
+  streamText: vi.fn(),
   resolveTask: vi.fn(() => ({
     task: 'curate',
     logLabel: 'test-model',
@@ -30,10 +30,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('ai', () => ({
   embedMany: vi.fn(),
-  generateObject: mocks.generateObject,
-  generateText: mocks.generateText,
+  streamObject: mocks.streamObject,
+  streamText: mocks.streamText,
   NoObjectGeneratedError: { isInstance: () => false },
-  streamText: vi.fn(),
   stepCountIs: (n: number) => ({ stepCount: n }),
 }));
 
@@ -48,12 +47,32 @@ vi.mock('../provider-factory', () => ({
 
 import { generateStructuredOutput, generateTextWithTools } from '../provider-registry';
 import { AgentCancelled } from '../../agents/runtime/agent-loop';
+import { streamTextResultStub } from './stream-stubs.helper';
+
+/**
+ * abort 时的流式结果替身，对齐真实 SDK 语义：streamText 在 abort 时不抛错，
+ * 而是 emit `{type:'abort'}` part 后正常 close（错误由聚合层从 abort part 派生）。
+ */
+function abortableStreamStub(signal: AbortSignal) {
+  return {
+    fullStream: (async function* () {
+      await new Promise<void>((resolve) => {
+        signal.addEventListener('abort', () => resolve());
+      });
+      yield { type: 'abort' };
+    })(),
+    text: new Promise(() => {}),
+    usage: new Promise(() => {}),
+    totalUsage: new Promise(() => {}),
+    providerMetadata: new Promise(() => {}),
+  };
+}
 
 describe('generateTextWithTools — shouldCancel 轮询', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    mocks.generateObject.mockReset();
-    mocks.generateText.mockReset();
+    mocks.streamObject.mockReset();
+    mocks.streamText.mockReset();
     mocks.resolveTask.mockClear();
     mocks.getLanguageModel.mockClear();
   });
@@ -66,15 +85,9 @@ describe('generateTextWithTools — shouldCancel 轮询', () => {
     let cancelNow = false;
     let capturedSignal: AbortSignal | undefined;
 
-    mocks.generateText.mockImplementation((opts: { abortSignal: AbortSignal }) => {
+    mocks.streamText.mockImplementation((opts: { abortSignal: AbortSignal }) => {
       capturedSignal = opts.abortSignal;
-      return new Promise((_resolve, reject) => {
-        opts.abortSignal.addEventListener('abort', () => {
-          const err = new Error('aborted');
-          err.name = 'AbortError';
-          reject(err);
-        });
-      });
+      return abortableStreamStub(opts.abortSignal);
     });
 
     const promise = generateTextWithTools('curate', {
@@ -101,7 +114,7 @@ describe('generateTextWithTools — shouldCancel 轮询', () => {
   });
 
   it('正常完成路径：轮询定时器被清理，不会误 abort 已完成的结果', async () => {
-    mocks.generateText.mockResolvedValue({ text: 'ok result' });
+    mocks.streamText.mockReturnValue(streamTextResultStub({ text: 'ok result' }));
 
     const clearIntervalSpy = vi.spyOn(global, 'clearInterval');
 
@@ -124,7 +137,7 @@ describe('generateTextWithTools — shouldCancel 轮询', () => {
   it('shouldCancel 恒为 false 时，普通 AbortError（如超时）不会被误判为 AgentCancelled', async () => {
     const timeoutErr = new Error('The operation was aborted due to timeout');
     timeoutErr.name = 'AbortError';
-    mocks.generateText.mockRejectedValue(timeoutErr);
+    mocks.streamText.mockReturnValue(streamTextResultStub({ error: timeoutErr }));
 
     const promise = generateTextWithTools('curate', {
       system: 'sys',
@@ -139,7 +152,7 @@ describe('generateTextWithTools — shouldCancel 轮询', () => {
   });
 
   it('未传 shouldCancel 时不创建轮询定时器', async () => {
-    mocks.generateText.mockResolvedValue({ text: 'ok' });
+    mocks.streamText.mockReturnValue(streamTextResultStub({ text: 'ok' }));
     const setIntervalSpy = vi.spyOn(global, 'setInterval');
 
     const result = await generateTextWithTools('curate', {
@@ -157,11 +170,18 @@ describe('generateTextWithTools — shouldCancel 轮询', () => {
   it('generateStructuredOutput 响应调用方 abortSignal', async () => {
     let capturedSignal: AbortSignal | undefined;
     let rejectGeneration: ((error: Error) => void) | undefined;
-    mocks.generateObject.mockImplementation((opts: { abortSignal: AbortSignal }) => {
+    mocks.streamObject.mockImplementation((opts: { abortSignal: AbortSignal }) => {
       capturedSignal = opts.abortSignal;
-      return new Promise((_resolve, reject) => {
-        rejectGeneration = reject;
-      });
+      return {
+        fullStream: (async function* () {
+          await new Promise((_resolve, reject) => {
+            rejectGeneration = reject;
+          });
+        })(),
+        object: new Promise(() => {}),
+        usage: new Promise(() => {}),
+        providerMetadata: new Promise(() => {}),
+      };
     });
 
     const controller = new AbortController();

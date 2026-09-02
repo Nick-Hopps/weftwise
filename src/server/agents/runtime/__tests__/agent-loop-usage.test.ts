@@ -3,8 +3,8 @@ import { z } from 'zod';
 import type { AgentContext, SkillTemplate } from '../../types';
 
 const mocks = vi.hoisted(() => ({
-  generateObject: vi.fn(),
-  generateText: vi.fn(),
+  streamObject: vi.fn(),
+  streamText: vi.fn(),
   tool: vi.fn((definition) => definition),
   resolveTask: vi.fn(() => ({
     task: 'skill:writer',
@@ -22,8 +22,8 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('ai', () => ({
-  generateObject: mocks.generateObject,
-  generateText: mocks.generateText,
+  streamObject: mocks.streamObject,
+  streamText: mocks.streamText,
   tool: mocks.tool,
   InvalidToolInputError: class extends Error {
     static isInstance(): boolean {
@@ -51,6 +51,7 @@ vi.mock('../../../db/repos/usage-repo', () => ({
 }));
 
 import { runAgentLoop } from '../agent-loop';
+import { streamObjectResultStub } from '../../../llm/__tests__/stream-stubs.helper';
 
 function ctxStub(): AgentContext {
   return {
@@ -90,14 +91,14 @@ const writerSkill = (): SkillTemplate => ({
 
 describe('runAgentLoop 用量记账', () => {
   it('成功生成后以 task/model/inputTokens/outputTokens 调用 recordUsage', async () => {
-    mocks.generateObject.mockReset();
+    mocks.streamObject.mockReset();
     mocks.recordUsage.mockReset();
-    mocks.generateObject.mockResolvedValueOnce({
+    mocks.streamObject.mockReturnValueOnce(streamObjectResultStub({
       object: {
         entry: { action: 'create', path: 'wiki/general/x.md', content: '---\ntitle: X\n---\n' },
       },
       usage: { inputTokens: 100, outputTokens: 40 },
-    });
+    }));
 
     const ctx = ctxStub();
     await runAgentLoop({ skill: writerSkill(), ctx, input: { slug: 'x', subjectSlug: 'general' } });
@@ -112,17 +113,17 @@ describe('runAgentLoop 用量记账', () => {
   });
 
   it('recordUsage 抛错时 runAgentLoop 仍正常返回 output', async () => {
-    mocks.generateObject.mockReset();
+    mocks.streamObject.mockReset();
     mocks.recordUsage.mockReset();
     mocks.recordUsage.mockImplementationOnce(() => {
       throw new Error('db locked');
     });
-    mocks.generateObject.mockResolvedValueOnce({
+    mocks.streamObject.mockReturnValueOnce(streamObjectResultStub({
       object: {
         entry: { action: 'create', path: 'wiki/general/y.md', content: '---\ntitle: Y\n---\n' },
       },
       usage: { inputTokens: 5, outputTokens: 3 },
-    });
+    }));
 
     const ctx = ctxStub();
     const result = await runAgentLoop({ skill: writerSkill(), ctx, input: { slug: 'y', subjectSlug: 'general' } });
