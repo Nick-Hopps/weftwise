@@ -1062,25 +1062,6 @@ export const AppSettingsSchema = z.object({
   webSearchMaxResults: WebSearchMaxResultsSchema,
 });
 
-// ── P5 维护层：页面成熟度 ──────────────────────────────────────────────────
-
-// 注：'dormant' 当前为保留/未使用状态。nextMaturity 仅发出 'active'/'graduated'，
-// bumpNeighbor 也始终复活为 'active'。为未来冬眠模式预留，暂不从联合类型中移除。
-export type MaturityState = 'active' | 'dormant' | 'graduated';
-
-/** 每页成熟度（维护层 P5）。spacing 阶梯由 maintenance-policy 推进。 */
-export interface PageMaturity {
-  subjectId: SubjectId;
-  slug: string;
-  passes: number;
-  lastEnrichedAt: string | null;
-  intervalDays: number;
-  nextDueAt: string;
-  state: MaturityState;
-  priority: number;
-  updatedAt: string;
-}
-
 // ── 读者画像（StylePrefs 为历史列类型，学习/消费已随 reshape 退役）─────────────────────────────────
 // 读者表达偏好（client 侧纯类型；server 侧 zod 真源在 server/profile/style.ts，
 // 两处枚举字面量必须一致，由 style.ts 的编译期断言守卫防漂移）。

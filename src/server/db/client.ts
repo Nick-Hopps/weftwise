@@ -507,25 +507,6 @@ function migratePageEmbeddings(): void {
   `);
 }
 
-function migratePageMaturity(): void {
-  const sqlite = rawSqlite!;
-  if (tableExists('page_maturity')) return;
-  sqlite.exec(`
-    CREATE TABLE page_maturity (
-      subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
-      slug TEXT NOT NULL,
-      passes INTEGER NOT NULL DEFAULT 0,
-      last_enriched_at TEXT,
-      interval_days INTEGER NOT NULL DEFAULT 1,
-      next_due_at TEXT NOT NULL,
-      state TEXT NOT NULL DEFAULT 'active',
-      priority INTEGER NOT NULL DEFAULT 0,
-      updated_at TEXT NOT NULL,
-      PRIMARY KEY (subject_id, slug)
-    );
-  `);
-}
-
 // ── Cognitive Lens（读时内容重塑）三表 ───────────────────────────
 function migrateUserProfiles(): void {
   const sqlite = rawSqlite!;
@@ -564,6 +545,22 @@ function dropPageRenditions(): void {
 // 其中的 style-bearing 历史信号在并存期已双写进证据表。
 function dropProfileSignals(): void {
   rawSqlite!.exec(`DROP TABLE IF EXISTS profile_signals`);
+}
+
+// 定期维护（成熟度阶梯 + sweep）已整体退役（2026-09-02）：page_maturity 只是
+// 调度状态（passes/间隔/到期时间），不含内容性数据，存量直接丢；settings 里的
+// maintenance key 一并清理。见 docs/specs/2026-09-02-maintenance-retirement.md。
+function dropPageMaturity(): void {
+  rawSqlite!.exec(`DROP TABLE IF EXISTS page_maturity`);
+  rawSqlite!
+    .prepare(`DELETE FROM app_settings WHERE key IN (?, ?, ?, ?, ?)`)
+    .run(
+      'maintenanceEnabled',
+      'maintenanceScope',
+      'maintenanceSweepIntervalHours',
+      'maintenanceMaxPagesPerSweep',
+      'maintenanceLastSweepAt',
+    );
 }
 
 // 逐页掌握度证据流（append-only，掌握度读时派生）。
@@ -994,10 +991,10 @@ function ensureTables() {
       migrateMessages();
       migratePendingActions();
       migratePageEmbeddings();
-      migratePageMaturity();
       migrateUserProfiles();
       dropPageRenditions();
       dropProfileSignals();
+      dropPageMaturity();
       migratePageEvidence();
       migrateConceptDifficulties();
       migrateExplainCards();
