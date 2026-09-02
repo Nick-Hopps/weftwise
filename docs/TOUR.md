@@ -47,7 +47,7 @@
 - `operations`（L143–153）— Saga 变更集的持久化落点，worker 重启后据此回滚未完成事务
 - `ingest_checkpoints`（L155–167）— ingest 断点续传（逐块摘要 / plan / 逐页产物）
 - `pending_actions`（L190–229）— 对话写入审批状态机（注意 `operation` 的 CHECK 约束）
-- `page_embeddings`（L231–245）+ `page_maturity`（L247–263）— 向量索引与"递减回报"维护节律
+- `page_embeddings`（L231–245）— 向量语义检索的向量索引
 - Research provenance 五表（L329–501）— `research_runs / run_findings / approvals / candidates / candidate_ingests`，看一眼复合外键与唯一索引即可，细节留到第 13 步
 - `llm_usage`（L503–518）— 每次 LLM 调用一行，`subject_id` 可空以保留历史未归因用量
 - 顺带浏览 `db/repos/` 的文件名（17 个 repo）——**所有 SQL 都在这一层**，service/route 不写裸 SQL
@@ -198,17 +198,16 @@
 
 ---
 
-### 第 13 步 · 重新增益与维护节律
+### 第 13 步 · 重新增益
 
-> 读侧个性化（Cognitive Lens / reshape）已于 2026-09-01 整体退役（见 `docs/plans/2026-09-01-reshape-retirement-p3.md`），本步只剩写侧维护链路。
+> 读侧个性化（Cognitive Lens / reshape）已于 2026-09-01 整体退役（见 `docs/plans/2026-09-01-reshape-retirement-p3.md`）；定期维护（成熟度阶梯 + sweep）已于 2026-09-02 整体退役（见 `docs/specs/2026-09-02-maintenance-retirement.md`），re-enrich 只剩手动/对话触发。
 
 **看什么**（可略读，理解边界即可）
 - `services/reenrich-service.ts` — 手动重新增益（写侧）：三阶段 `supplement → enricher → verify`；`buildProfileHint(backgroundSummary, difficulties)` 把读者背景自述 + 难点表（`buildPageDifficulties`：planner 先验 ⊕ 证据派生）**只当探针**用来定位读者可能不懂的概念，补充内容本身必须中性
-- `services/maintenance-policy.ts`（`SPACING_LADDER` / `nextMaturity` 递减回报节律）+ `maintenance-scheduler.ts::runMaintenanceSweep()`
 
 **为什么**：这里有一条容易被违反的宪法边界——**canonical 正文永远中性、对任何读者普遍适用**。re-enrich 用读者背景与难点表只是为了选题，不是为了改语气。
 
-**读完应理解**：探针与正文中性的边界；`page_maturity` 如何决定一个页面下次何时被自动重新增益。
+**读完应理解**：探针与正文中性的边界。
 
 ---
 
@@ -306,7 +305,7 @@ Ask AI 提问 → /api/query（auth/csrf/subject）
 | 10 | Agents & 工具治理 | `agents/`（先读其 `CLAUDE.md`） | orchestrator L35–263 / profiles L4–135 / compile |
 | 11 | 对话写入审批 | `services/{query-service,query-tools,pending-action-service}.ts` | L57–339 / L276–824 |
 | 12 | Health 闭环 | `services/{lint,remediation-*,fix,curate,research-*}` | routeFinding L24 / remediate L45 / buildHealthSnapshot L38 |
-| 13 | 重新增益与维护 | `services/{reenrich,maintenance-*}-service.ts` | 边界为主 |
+| 13 | 重新增益 | `services/reenrich-service.ts` | 边界为主 |
 | 14 | API 模式 | `api/ingest/route.ts`, `middleware/subject.ts` | L15–162 / L49–93 |
 | 15 | 前端数据 | `stores/ui-store.ts`, `lib/api-fetch.ts`, `hooks/use-job-stream.ts` | L139–328 / L80–96 / L34+ |
 | 16 | 布局 UI | `components/layout/shell.tsx` 等 | L16–137 |

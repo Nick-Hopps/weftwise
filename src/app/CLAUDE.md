@@ -71,8 +71,6 @@
 | `/api/conversations` | GET | 🆕 列出当前 subject 会话（`updated_at DESC, rowid DESC`）|
 | `/api/conversations/[id]` | GET / PATCH / DELETE | 🆕 读单个会话含 messages / 重命名（仅 title）/ 删除（跨 subject→404，PATCH 空 title→400）|
 | `/api/query` | POST | 默认流式分支扩展：body 加 `conversationId?`（无/跨 subject 静默当新会话防泄漏）与 `messageReferences?`（最多 40 条，非空时要求 `pageSlug`）→ 载末 8 条历史注入 prompt → 流末 best-effort 落库 role-aware 消息证据 → done 回传 `{subjectId, conversationId}`；save-as-page/save-to-wiki 模式不持久化 |
-| `/api/maintenance/status` | GET | 只读维护层运行态：开关 / 上次 sweep / 节律 / 范围内到期页数（`dueCount`）；维护是全局调度不绑 subject，仅 `requireAuth` |
-| `/api/maintenance/due-pages` | GET | 🆕 到期页面明细预览：scope 与 status 同源、`total` 与 `dueCount` 同口径；entries 含 subject slug/name、标题（maturity 孤儿行为 null）、`nextDueAt`/priority/state，按 `priority DESC, next_due_at ASC` 最多 100 条 |
 | `/api/evidence` | POST | 追加一条逐页掌握度证据；`requireAuth` + `requireCsrf` + `resolveSubjectFromRequest(required)`；body `{ slug, kind, anchor?, strength?, detail? }`。**写前用 `getPageBySlug` 校验 slug 在该 subject 内存在，不存在 404 不落行**（否则陈旧客户端会持续累积指向幽灵页的证据，生命周期闭合兜不住从未存在过的 slug） |
 | `/api/mastery` | GET | **无参**：全量 `slug → MasteryVerdictLite`（**不含 `recent`**，否则响应体随使用量线性膨胀）；**带 `slug`**：单页完整 `MasteryVerdict` 含 `recent`，供审计面；**带 `due=1`**：复习清单 `{ entries, total, limit }`——`mastered` 且已过 `dueAt` 的页按 `dueAt` 升序、上限 20（已失效回落 `exposed` 的**不含**，否则清单会单调膨胀成清不完的待办）。三条分支共用同一份 meta 页排除口径（同 `/api/graph`）与同一个 `deriveMastery`；空库返回空，下游按全 `unknown` 处理（冷启动零回归） |
 | `/api/session` | POST | 使用 `WIKI_API_KEY` 换取 HttpOnly `wiki_session` cookie |
@@ -173,6 +171,7 @@ src/app/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-02 | 定期维护（成熟度阶梯 + sweep）整体退役：`page_maturity` 启动期 DROP、maintenance settings key 清理、sweep/成熟度回写/邻居唤醒全链删除；re-enrich 手动/对话触发保留。spec/plan 见 `docs/{specs,plans}/2026-09-02-maintenance-retirement.md` |
 | 2026-09-01 | P3 reshape 退役：删除 `GET/POST /api/lens/[...slug]` 与 `GET /api/rendition-assets/[id]`；`/api/evidence` 不再跑风格 reducer（`self-report-*` 只剩历史行读侧识别）；`/api/profile` 保留（`backgroundSummary` 是 reenrich 探针活依赖）。见 `docs/plans/2026-09-01-reshape-retirement-p3.md` |
 | 2026-08-03 | `POST /api/query`：流式 `citations` SSE 事件新增 `webCitations`（**所有分支恒有该字段**，包括 reset 确认、Reshape 选区拒绝、direct-reenrich 等短路分支都发空数组，客户端不必判 undefined）；落库把 wiki 与 web 条目写进**同一个** `citations_json` 数组（判别字段 `pageSlug` / `url`，不加列不写迁移）；掌握度证据仍只由 wiki 引用产生（web 条目没有 slug 可归属）。body 新增可选 `webCitations`，两处 `save-to-wiki` enqueue 透传（缺省显式落 `[]`）。`globals.css` 新增 `tip-br` tooltip 变体。spec/plan 见 `docs/{specs,plans}/2026-08-03-ask-ai-web-sources-and-tooltip.md` |
 | 2026-08-03 | `general` 可删除：`DELETE /api/subjects/[id]` 去掉 409 `protected`，成功路径在 vault 锁内补齐「至少一个 project」并把新建的 general 放进响应 `replacement`；全局 `/api/reset` 先 `ensureGeneralSubject()`（否则 `generalMarker.id` 空指针 500）；`(app)/page.tsx` 与 `(app)/wiki/[...slug]/page.tsx` 的 `getBySlugOrThrow(general)` 兜底改为 `getFallbackSubject()`，general 缺失时不再 SSR 抛错。spec/plan 见 `docs/{specs,plans}/2026-08-03-deletable-general-project.md` |

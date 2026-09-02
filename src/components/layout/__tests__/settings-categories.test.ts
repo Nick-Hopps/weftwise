@@ -41,7 +41,7 @@ describe('设置分类信息架构', () => {
     expect(SETTINGS_SECTIONS).toEqual({
       general: ['language', 'reading'],
       personalization: ['reader-profile'],
-      automation: ['agents', 'web-search', 'maintenance'],
+      automation: ['agents', 'web-search'],
       usage: ['usage'],
     });
   });

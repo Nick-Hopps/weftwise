@@ -195,7 +195,6 @@
 | `messages` | `id` | `conversation_id` FK→conversations ON DELETE CASCADE；`role` ('user'\|'assistant') + `content` + `citations_json` (nullable，role=user 时保存用户正文引用，role=assistant 时保存回答 citations) |
 | `pending_actions` | `id` | `conversation_id` 可空（Chat 有值，Tags 工作台为空）/`subject_id` FK CASCADE；状态 `pending/approved/executing/applied/rejected/expired/failed`；30 分钟 TTL；`operation_id` 指向页面或 History inverse Saga，`job_id` 指向已批准的 workflow；operation CHECK 含 `tag-batch/move/history-revert/workflow-*` |
 | `page_embeddings` | `(subject_id, slug)` 复合 PK | model + content_hash + dim + vector BLOB + updated_at；FK subject_id CASCADE |
-| `page_maturity` | `(subject_id, slug)` 复合 PK | passes + last_enriched + interval_hours + next_due_at + state (active/graduated) + priority；FK subject_id CASCADE |
 | `research_backlog` | `id` | `subject_id` FK CASCADE；`question` + `source`('ask-ai'\|'manual') + `status`('open'\|'researched'\|'dismissed') + `research_job_id`（nullable）；同 subject 内 open 项按归一化 question 去重（`research-backlog-repo.create`） |
 | `research_runs` | `id` | `research_job_id` UNIQUE；subject/origin/status/version/candidate_set_hash；finding run 关联来源 lint；`verification_lint_job_id` 仅兼容升级前在途验证 |
 | `research_run_findings` | `(run_id, finding_id)` | 原始 finding snapshot + `pending/fixed/residual/unverifiable` 验证终态；随 run 级联删除 |
@@ -218,7 +217,7 @@
 
 已覆盖（`__tests__/` + `repos/__tests__/`，vitest）：
 
-- repos CRUD/查询：subjects / pages（复合 PK、path unique、跨 Subject 同 slug、精确 upsert/delete、`getBacklinks` JOIN）/ sources / jobs（双进程 claim、到期租约、attempt fencing/requeue、取消幂等、事件清扫、同毫秒插入顺序与 cursor）/ operations / conversations / embeddings / maturity / checkpoints / settings；Research provenance 另覆盖 run 原子创建/批准/忽略、候选约束、delivery token/lease CAS、source+child job 同事务唯一入队、目标化 finding postcondition 终态物化、旧 verification lint 兼容与 subject/reset 级联。
+- repos CRUD/查询：subjects / pages（复合 PK、path unique、跨 Subject 同 slug、精确 upsert/delete、`getBacklinks` JOIN）/ sources / jobs（双进程 claim、到期租约、attempt fencing/requeue、取消幂等、事件清扫、同毫秒插入顺序与 cursor）/ operations / conversations / embeddings / checkpoints / settings；Research provenance 另覆盖 run 原子创建/批准/忽略、候选约束、delivery token/lease CAS、source+child job 同事务唯一入队、目标化 finding postcondition 终态物化、旧 verification lint 兼容与 subject/reset 级联。
 - Research run 仓储还以真实 SQLite 覆盖 v2 finding immutable snapshot（`targetSlug/evidence`）写入及 ID 重算一致性；旧 v1 snapshot 的兼容解析由 service 纯函数测试锁定，无表结构迁移。
 - `indexes.test.ts`：用 `EXPLAIN QUERY PLAN` 断言 wiki_links / job_events / jobs 热路径走索引（非全表扫描），包含 remediation CAS 候选与同源 ingest JSON 表达式查询；后者同时覆盖损坏历史参数安全性。
 - `pages-repo-invariants.test.ts`：真实 SQLite 覆盖复合身份约束，以及无 trigger 前提下 `updateFtsEntry/deleteFtsEntry/deletePage` 的替换、搜索和 Subject 隔离。
@@ -248,7 +247,6 @@ src/server/db/
     ├── operations-repo.ts     # 版本历史（listForSubject / getById / markReverted，⑥）
     ├── conversations-repo.ts  # 多轮对话 CRUD（⑦）
     ├── embeddings-repo.ts     # 向量语义检索（upsertEmbedding / listForSubject / deleteBySlug / pruneOrphans，⑧）
-    ├── maturity-repo.ts       # 页面成熟度 CRUD（listDue/countDue/listDueDetailed 支持可选 Subject 集合过滤，detailed 版 JOIN pages/subjects 供到期预览；其余 get / ensureRow / applyAfterEnrich / bumpNeighbor / pruneOrphans，P5）
     ├── evidence-repo.ts        # 🆕 逐页掌握度证据流（append/按页/按 subject 分组/删页/move）
     ├── research-provenance-repo.ts # Research 五表 run/批准/delivery/验证原子状态机
     └── usage-repo.ts          # LLM 用量明细：recordUsage（best-effort 项目归因）/ summarizeUsage（按项目可选过滤、task+model 聚合）/ pruneOldUsage（90 天 GC）
@@ -258,6 +256,7 @@ src/server/db/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-02 | 定期维护（成熟度阶梯 + sweep）整体退役：`page_maturity` 启动期 DROP、maintenance settings key 清理、sweep/成熟度回写/邻居唤醒全链删除；re-enrich 手动/对话触发保留。spec/plan 见 `docs/{specs,plans}/2026-09-02-maintenance-retirement.md` |
 | 2026-09-01 | P3 reshape 退役：`page_renditions` / `page_rendition_assets` 两表启动期 DROP，`renditions-repo` 删除；`page_evidence_style_idx` DROP、`listStyleEvidence` 删除；`user_profiles` 表与 profiles-repo 保留（`backgroundSummary` 仍是 reenrich 探针活依赖，`style_prefs` 列保留历史数据但不再学习/消费）。见 `docs/plans/2026-09-01-reshape-retirement-p3.md` |
 | 2026-09-01 | P2：新增 `explain_cards`（选区深挖卡片：块锚点 JSON + 状态机 generating/ready/failed/merged + collapsed，FK CASCADE）与 `explain_card_assets`（例图 base64）两表 + `repos/explain-cards-repo.ts`；生命周期四挂点（indexer 删页 / page-identity-migration move【先于 indexTouchedPages】/ deleteWithContents / reset）。`EvidenceKind` 增 `deep-explain-request`（strong negative）。DB 主存为 O3 拍板：卡片是暂存区，未并入不进归档/rebuild |
 | 2026-09-01 | P1：新增 `concept_difficulties` 表（PK `(subject_id, concept_key)`，planner 先验快照：label/page_slug/prior/explain_forms/note，FK CASCADE + `deleteWithContents` 显式清单双保险）+ `repos/difficulty-repo.ts`（`upsertPriors` 归一化 conceptKey 幂等覆盖先验 / `listBySubject` / `listByPageSlugs`，zod 白名单校验）；后验读时派生在 `profile/difficulty.ts`，不写回表。spec/plan 见 `docs/{specs,plans}/2026-09-01-difficulty-anchored-comprehensibility*.md` |

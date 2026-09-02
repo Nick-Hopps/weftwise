@@ -26,7 +26,7 @@
 | `context-panel-chat-tab.tsx` | Ask AI 工作面 memo 边界：尺寸拖动时保持聊天子树稳定，内部复用 `chat-interface`，发问 body 含 subjectId |
 | `settings-dialog.tsx` | 响应式 Settings 弹窗容器（桌面两栏、移动端上下布局）：持有 `GET/PUT /api/settings` query/mutation + `active` 分类 state（开窗重置 `general`）+ Esc/遮罩关闭；正文字号保存成功后即时同步根 CSS 变量 |
 | `settings-nav.tsx` | 四个任务导向入口（General / Personalization / Automation / Usage）；桌面左侧导航，移动端横向导航，About 版本信息收进导航底部 |
-| `settings-content.tsx` | 按一级入口组合设置 section：小标签 + 组描述 + `divide-y` 边框卡片；General 收纳语言与阅读（正文字号）两卡，Personalization 收纳「读者画像」卡（section id `reader-profile`，仅 `backgroundSummary`，走 `/api/profile`），Automation 同页收纳 Agents / Web search / Maintenance 三卡，Usage 为工具栏（时间 segmented + 项目 select）+ 表格卡片 |
+| `settings-content.tsx` | 按一级入口组合设置 section：小标签 + 组描述 + `divide-y` 边框卡片；General 收纳语言与阅读（正文字号）两卡，Personalization 收纳「读者画像」卡（section id `reader-profile`，仅 `backgroundSummary`，走 `/api/profile`），Automation 同页收纳 Agents / Web search 两卡，Usage 为工具栏（时间 segmented + 项目 select）+ 表格卡片 |
 | `settings-categories.ts` | 一级入口与 section 映射单一来源：`SETTINGS_CATEGORIES` + `SETTINGS_SECTIONS` + `DEFAULT_CATEGORY`，避免导航和内容漂移 |
 | `settings-rows.tsx` | 即时保存行原语：SettingRow/SwitchRow/SegmentedRow/SelectRow/MultiSelectRow/NumberRow/TextRow/TextareaRow；行自持 `px-4 py-3` 供卡片 `divide-y` 分组，保存指示内联在行标签旁，textarea 行上下布局全宽；窄屏自动切换为上下布局 |
 
@@ -202,6 +202,7 @@ src/components/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-02 | 定期维护（成熟度阶梯 + sweep）整体退役：`page_maturity` 启动期 DROP、maintenance settings key 清理、sweep/成熟度回写/邻居唤醒全链删除；re-enrich 手动/对话触发保留。spec/plan 见 `docs/{specs,plans}/2026-09-02-maintenance-retirement.md` |
 | 2026-09-01 | P3 reshape 退役：删除 `lens-feedback.tsx` / `layout/cognitive-lens-onboarding.tsx`；`page-actions` 只剩 Edit/Sources；`selection-ask-button` 选区信箱收窄 canonical-only；Settings「认知透镜」面板改为「读者画像」（`reader-profile`，仅 backgroundSummary）。见 `docs/plans/2026-09-01-reshape-retirement-p3.md` |
 | 2026-09-01 | P2 深入解释卡片前端：`selection-ask-button` 扩为 Ask AI/深入解释双动作（reshape 视图不给后者）；新增 `wiki/explain-card.tsx`（流式/编辑/收起/删除/armed 两步并入）与 `wiki/explain-cards-layer.tsx`（按 `data-md-block-*` 三级锚点匹配 portal 到块下方，失配降级页尾未锚定区）；`hooks/use-explain-cards.ts`（列表 + SSE 生成 + 例图有界轮询）；SSE parser 抽 `lib/sse-parser.ts` 单一实现（chat 同步改引） |
 | 2026-08-03 | Ask AI 两处优化：① **右缘 tooltip 不再被面板裁掉** —— `globals.css` 新增 `tip-br`（下方 + 按钮右缘对齐），保存按钮两个分支换用它。裁剪来自面板 `<section>` 的 `overflow:hidden`，**与 `z-index` 无关**（`overflow` 裁剪对后代无条件生效，提高层级不会有任何变化）；`tip-l` 虽已存在但垂直居中向左弹出会盖住旁边的删除/新建按钮，这条只有 3 个按钮的工具条横向本就局促。新增变体**必须同时覆盖 `:hover` 的 `transform`**——共享 hover 规则会把它改回 `translateX(-50%)`，漏掉这条气泡横向偏出半个宽度（`tip-l` 一直是这么处理的）。真实验收（Chrome，面板宽 440）：气泡右缘 849 vs 面板右缘 860 → 在内 11px；同一按钮若仍用居中 `tip-b` 则右缘 882.3 → **越界 22.3px**，正是原截图被切掉的那一截；「新建对话」(−37px)、「清除」(−22px) 居中仍在面板内故保持 `tip-b`。② **回答的来源区展示联网网页**：`MessageCitations` 同区渲染两类来源、`chat-message` 拆分混存数组、`save-to-wiki-button` 透传 `webCitations`。spec/plan 见 `docs/{specs,plans}/2026-08-03-ask-ai-web-sources-and-tooltip.md` |
