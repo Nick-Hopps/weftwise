@@ -1,4 +1,8 @@
-import { generateObject, generateText, InvalidToolInputError, stepCountIs, type ToolSet, type ModelMessage } from 'ai';
+// 流式调用（streamText/streamObject + collectStream*）而非一次性 generate*：
+// 非流式长响应会被中转网关（taluna 等）在 ~100s 处切断返回 524；流式下持续收到字节不触发该超时。
+// 聚合后对外契约与 generate* 等价，见 llm/stream-aggregate.ts。
+import { streamObject, streamText, InvalidToolInputError, stepCountIs, type ToolSet, type ModelMessage } from 'ai';
+import { collectStreamText, collectStreamObject } from '../../llm/stream-aggregate';
 import { randomUUID } from 'node:crypto';
 import type { ZodSchema } from 'zod';
 import type { AgentContext, SkillTemplate } from '../types';
@@ -199,14 +203,14 @@ async function generateStructuredResult(
 ): Promise<GenerationResult> {
   const schema = skill.outputSchema!;
   try {
-    const result = await generateObject({
+    const result = await collectStreamObject(streamObject({
       model,
       schema,
       messages,
       maxOutputTokens: skill.model?.maxTokens ?? route.maxTokens,
       temperature: skill.model?.temperature ?? route.temperature,
       providerOptions: withAnthropicStructuredOutputDefault(route),
-    });
+    }));
     return {
       output: result.object,
       inputTokens: result.usage?.inputTokens ?? 0,
@@ -244,7 +248,7 @@ async function generateTextResult(
   messages: ModelMessage[],
   toolSet: ToolSet,
 ): Promise<GenerationResult> {
-  const result = await generateText({
+  const result = await collectStreamText(streamText({
     model,
     tools: toolSet,
     messages,
@@ -270,7 +274,7 @@ async function generateTextResult(
       });
       return { ...toolCall, input: repaired };
     },
-  });
+  }));
   return {
     output: result.text,
     inputTokens: result.usage?.inputTokens ?? 0,
@@ -348,7 +352,7 @@ async function runCombinedAttempt(
   let captured: unknown;
   const finishSet = synthesizeFinishTool(schema, (v) => { captured = v; });
   const tools = { ...toolSet, ...finishSet };
-  const result = await generateText({
+  const result = await collectStreamText(streamText({
     model,
     tools,
     messages,
@@ -367,7 +371,7 @@ async function runCombinedAttempt(
       const repaired = repairToolCallArgs(toolCall.input);
       return repaired ? { ...toolCall, input: repaired } : null;
     },
-  });
+  }));
   if (captured === undefined) {
     // 兜底：模型把结构化结果写进了文本而非 finish 调用——尝试从 result.text 恢复。
     const recovered = recoverStructuredOutput({ text: result.text }, schema);
