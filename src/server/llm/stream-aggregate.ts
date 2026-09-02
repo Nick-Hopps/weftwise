@@ -13,17 +13,24 @@
  *   （NoObjectGeneratedError 携带 text/usage）——这条路径必须原样上抛，
  *   recoverStructuredOutput / schemaRetries 依赖 err.text。
  */
-import type { streamObject, streamText, ToolSet } from 'ai';
+import type { LanguageModelUsage, ProviderMetadata } from 'ai';
 
-type StreamTextResultLike<TOOLS extends ToolSet> = Pick<
-  ReturnType<typeof streamText<TOOLS>>,
-  'fullStream' | 'text' | 'usage' | 'totalUsage' | 'providerMetadata'
->;
+// 结构化最小类型（而非 Pick<ReturnType<typeof streamText>>）：
+// 只声明聚合层真正消费的字段，避免与 SDK 泛型签名耦合。
+interface StreamTextResultLike {
+  fullStream: AsyncIterable<{ type: string; error?: unknown }>;
+  text: Promise<string>;
+  usage: Promise<LanguageModelUsage>;
+  totalUsage: Promise<LanguageModelUsage>;
+  providerMetadata: Promise<ProviderMetadata | undefined>;
+}
 
-type StreamObjectResultLike<T> = Pick<
-  ReturnType<typeof streamObject<{ output: 'object'; schema: import('zod').ZodType<T> }>>,
-  'fullStream' | 'object' | 'usage' | 'providerMetadata'
->;
+interface StreamObjectResultLike<T> {
+  fullStream: AsyncIterable<{ type: string; error?: unknown }>;
+  object: Promise<T>;
+  usage: Promise<LanguageModelUsage>;
+  providerMetadata: Promise<ProviderMetadata | undefined>;
+}
 
 /**
  * 消费 fullStream 并返回第一个 error part（无错误返回 undefined）。
@@ -44,13 +51,13 @@ async function drainFullStream(
 }
 
 /** streamText → generateText 等价聚合结果。 */
-export async function collectStreamText<TOOLS extends ToolSet>(
-  result: StreamTextResultLike<TOOLS>,
+export async function collectStreamText(
+  result: StreamTextResultLike,
 ): Promise<{
   text: string;
-  usage: Awaited<StreamTextResultLike<TOOLS>['usage']>;
-  totalUsage: Awaited<StreamTextResultLike<TOOLS>['totalUsage']>;
-  providerMetadata: Awaited<StreamTextResultLike<TOOLS>['providerMetadata']>;
+  usage: LanguageModelUsage;
+  totalUsage: LanguageModelUsage;
+  providerMetadata: ProviderMetadata | undefined;
 }> {
   const error = await drainFullStream(result.fullStream);
   if (error !== undefined) throw error;
@@ -67,9 +74,9 @@ export async function collectStreamText<TOOLS extends ToolSet>(
 export async function collectStreamObject<T>(
   result: StreamObjectResultLike<T>,
 ): Promise<{
-  object: Awaited<StreamObjectResultLike<T>['object']>;
-  usage: Awaited<StreamObjectResultLike<T>['usage']>;
-  providerMetadata: Awaited<StreamObjectResultLike<T>['providerMetadata']>;
+  object: T;
+  usage: LanguageModelUsage;
+  providerMetadata: ProviderMetadata | undefined;
 }> {
   const error = await drainFullStream(result.fullStream);
   if (error !== undefined) throw error;
