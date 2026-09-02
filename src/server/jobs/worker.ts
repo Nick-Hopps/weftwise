@@ -2,7 +2,6 @@ import * as queue from './queue';
 import * as events from './events';
 import type { Job } from '@/lib/contracts';
 import { describeErrorMessage } from '@/lib/error-format';
-import { runMaintenanceSweep } from '../services/maintenance-scheduler';
 import { pruneOldOperations } from '../db/repos/operations-repo';
 import { pruneOldUsage, USAGE_RETENTION_MS } from '../db/repos/usage-repo';
 import { maintainPendingActions } from '../services/pending-action-maintenance';
@@ -10,15 +9,7 @@ import {
   reconcileResearchProvenance,
   reconcileResearchProvenanceForJob,
 } from '../services/research-provenance-reconciler';
-import {
-  getMaintenanceEnabled,
-  getMaintenanceScope,
-  getMaintenanceSweepIntervalHours,
-  getMaintenanceMaxPagesPerSweep,
-  getMaintenanceLastSweepAt,
-  setMaintenanceLastSweepAt,
-  getIngestConcurrency,
-} from '../db/repos/settings-repo';
+import { getIngestConcurrency } from '../db/repos/settings-repo';
 
 type JobHandler = (
   job: Job,
@@ -34,13 +25,13 @@ const handlers = new Map<string, JobHandler>();
 const MAX_RETRIES = 2;
 const RETRY_DELAY_MS = 5_000;
 const HEARTBEAT_INTERVAL_MS = 30_000; // 30 seconds
-const MAINTENANCE_TICK_MS = 60_000; // 每分钟检查一次节律闸门（实际扫描受 intervalHours 控制）
+const MAINTENANCE_TICK_MS = 60_000; // 基础卫生操作低频 tick 间隔
 const JOB_EVENT_RETENTION_MS = 7 * 24 * 60 * 60_000; // job_events 保留 7 天
 const OPERATIONS_KEEP_PER_SUBJECT = 500; // operations 每 subject 保留最近 N 条终态行
 
 /**
  * job_events 保留清扫：删除超出保留窗口的事件，止住该表无界增长。
- * 独立于成熟度维护开关（getMaintenanceEnabled，默认关）——基础卫生操作必须始终执行。
+ * 基础卫生操作，每个维护 tick 始终执行。
  */
 function pruneOldJobEvents(): void {
   const cutoff = new Date(Date.now() - JOB_EVENT_RETENTION_MS).toISOString();
@@ -50,7 +41,7 @@ function pruneOldJobEvents(): void {
 
 /**
  * operations 表保留清扫：每 subject 只保留最近 500 条终态（非 pending）行，止住
- * Saga 变更集持久化表随写入无限增长。独立于成熟度维护开关——基础卫生操作必须始终执行。
+ * Saga 变更集持久化表随写入无限增长。基础卫生操作，每个维护 tick 始终执行。
  * 被清理的 operation 对应的 /history 条目会随之消失（vault git 提交本身不受影响）。
  */
 function pruneOldOperationsTick(): void {
@@ -60,7 +51,7 @@ function pruneOldOperationsTick(): void {
 
 /**
  * llm_usage 保留清扫：删除 90 天前的用量明细，止住该表无界增长。
- * 独立于成熟度维护开关——基础卫生操作必须始终执行。
+ * 基础卫生操作，每个维护 tick 始终执行。
  */
 function pruneOldUsageTick(): void {
   const removed = pruneOldUsage(Date.now() - USAGE_RETENTION_MS);
@@ -92,33 +83,6 @@ function reconcileResearchTick(): void {
   } catch (error) {
     console.error('[research-provenance] maintenance reconcile failed', error);
   }
-}
-
-/** 维护节律闸门：从未扫描或距上次 ≥ intervalHours 则应扫。 */
-export function shouldSweep(lastSweepAt: string | null, intervalHours: number, now: Date): boolean {
-  if (!lastSweepAt) return true;
-  return now.getTime() - new Date(lastSweepAt).getTime() >= intervalHours * 3600_000;
-}
-
-function maintenanceTick(): void {
-  if (!getMaintenanceEnabled()) return;
-  const now = new Date();
-  if (!shouldSweep(getMaintenanceLastSweepAt(), getMaintenanceSweepIntervalHours(), now)) return;
-  // 先占位 lastSweepAt 防重入（tick 间隔远小于节律）
-  setMaintenanceLastSweepAt(now.toISOString());
-  const scope = getMaintenanceScope();
-  const enqueued = runMaintenanceSweep({
-    now,
-    maxPages: getMaintenanceMaxPagesPerSweep(),
-    subjectIds: scope.mode === 'subjects' ? scope.subjectIds : undefined,
-    enqueue: (slug, subjectId) => {
-      queue.enqueue('re-enrich', { slug, subjectId }, subjectId);
-    },
-    log: (msg) => {
-      console.log(`[maintenance] ${msg}`);
-    },
-  });
-  if (enqueued > 0) console.log(`[maintenance] swept: enqueued ${enqueued} re-enrich job(s)`);
 }
 
 export function registerHandler(type: string, handler: JobHandler): void {
@@ -339,7 +303,7 @@ export function startWorker(pollIntervalMs = 2000): () => void {
     });
   }, pollIntervalMs);
 
-  // 维护层低频 tick：清扫过期 job_events（始终执行）+ 到节律选页入队 re-enrich（受开关控制）。
+  // 基础卫生低频 tick：清扫过期 job_events/operations/llm_usage + 审批操作维护 + Research 对账。
   const maintenanceId = setInterval(() => {
     try {
       pruneOldJobEvents();
@@ -361,11 +325,6 @@ export function startWorker(pollIntervalMs = 2000): () => void {
       maintainPendingActionsTick();
     } catch (err) {
       console.error('[maintenance] pending_actions maintenance failed', err);
-    }
-    try {
-      maintenanceTick();
-    } catch (err) {
-      console.error('[maintenance] sweep tick failed', err);
     }
   }, MAINTENANCE_TICK_MS);
 

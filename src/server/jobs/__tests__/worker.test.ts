@@ -18,9 +18,6 @@ vi.mock('../queue', () => ({
   updateHeartbeat: vi.fn(() => true),
 }));
 vi.mock('../events', () => ({ emit: vi.fn() }));
-vi.mock('@/server/services/maintenance-scheduler', () => ({
-  runMaintenanceSweep: vi.fn(() => 0),
-}));
 vi.mock('@/server/db/repos/operations-repo', () => ({
   pruneOldOperations: (...args: Parameters<typeof mockPruneOldOperations>) =>
     mockPruneOldOperations(...args),
@@ -36,12 +33,6 @@ vi.mock('@/server/db/repos/usage-repo', () => ({
   USAGE_RETENTION_MS: 90 * 24 * 60 * 60_000,
 }));
 vi.mock('@/server/db/repos/settings-repo', () => ({
-  getMaintenanceEnabled: vi.fn(() => false),
-  getMaintenanceScope: vi.fn(() => ({ mode: 'all' })),
-  getMaintenanceSweepIntervalHours: vi.fn(() => 24),
-  getMaintenanceMaxPagesPerSweep: vi.fn(() => 10),
-  getMaintenanceLastSweepAt: vi.fn(() => null),
-  setMaintenanceLastSweepAt: vi.fn(),
   getIngestConcurrency: vi.fn(() => 1),
 }));
 
