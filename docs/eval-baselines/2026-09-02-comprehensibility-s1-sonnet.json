@@ -1,0 +1,55 @@
+{
+  "label": "s1-sonnet-rerun",
+  "generatedAt": "2026-09-02T05:05:28.891Z",
+  "files": [
+    "/private/tmp/claude-501/-Users-nickhopps-Documents-playground-weftwise/6dd58e37-b672-472f-a353-db9dd1ebb0a2/scratchpad/s1-e2e/vault/wiki/general/normal-mapping.md",
+    "/private/tmp/claude-501/-Users-nickhopps-Documents-playground-weftwise/6dd58e37-b672-472f-a353-db9dd1ebb0a2/scratchpad/s1-e2e/vault/wiki/general/tbn-matrix-and-tangent-space-normal-mapping.md",
+    "/private/tmp/claude-501/-Users-nickhopps-Documents-playground-weftwise/6dd58e37-b672-472f-a353-db9dd1ebb0a2/scratchpad/s1-e2e/vault/wiki/general/normal-map-baking.md"
+  ],
+  "pages": [
+    {
+      "slug": "normal-mapping",
+      "scores": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 5,
+        "structure": 5
+      },
+      "comments": "The article excels across all dimensions, with thorough derivations, concrete worked examples, and clear organization. The weakest dimension is termDefinition, as some terms like 'texel' are used before a formal definition, though context and links make them clear."
+    },
+    {
+      "slug": "tbn-matrix-and-tangent-space-normal-mapping",
+      "scores": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 4
+      },
+      "comments": "The article derives the hard math thoroughly and carries a concrete quad example through the steps. Weakest dimensions are structure and term definition: an unedited editorial note remains in the body, and several graphics pipeline terms are used without definitions or links."
+    },
+    {
+      "slug": "normal-map-baking",
+      "scores": {
+        "difficultyExposition": 5,
+        "workedExamples": 4,
+        "stepContinuity": 5,
+        "termDefinition": 5,
+        "structure": 5
+      },
+      "comments": "The article thoroughly unpacks hard concepts like tangent-space necessity and bake/render consistency, with clear analogies and smooth reasoning. Weakest dimension is workedExamples: the running wall-panel example is concrete and step-by-step but lacks numeric inputs and reproducible calculations."
+    }
+  ],
+  "summary": {
+    "pageCount": 3,
+    "byDimension": {
+      "difficultyExposition": 5,
+      "workedExamples": 4.666666666666667,
+      "stepContinuity": 5,
+      "termDefinition": 4.666666666666667,
+      "structure": 4.666666666666667
+    },
+    "overall": 4.800000000000001
+  }
+}
