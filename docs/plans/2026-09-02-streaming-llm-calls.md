@@ -8,7 +8,7 @@ AI SDK 版本：`ai@^5.0.210`。开发在 worktree `chore/streaming-llm-calls` �
 
 两个纯 helper，集中封装「流式后聚合」的 SDK 版本差异，5 个调用点共用：
 
-- `collectStreamText(result: StreamTextResult): Promise<{ text, usage, totalUsage, providerMetadata, steps, toolCalls }>`——消费 `fullStream`，遇 error part **显式 rethrow**，结束后从 result 的 promise 字段取聚合值。
+- `collectStreamText(result: StreamTextResult): Promise<{ text, usage, totalUsage, providerMetadata }>`——消费 `fullStream`，遇 error part **显式 rethrow**、遇 abort part 派生 AbortError 抛出，结束后从 result 的 promise 字段取聚合值。
 - `collectStreamObject(result: StreamObjectResult): Promise<{ object, usage, providerMetadata }>`——await `result.object`；确认其 reject 时抛出的 `NoObjectGeneratedError` 携带 `text`/`usage`（`recoverStructuredOutput` 依赖）。
 
 **铁律 1**：先写失败测试——mock 流（含错误流、abort 流、正常流），断言 rethrow / 聚合值 / NoObjectGeneratedError.text 存在性，再实现。此任务锁定 SDK 流式错误语义，是后续所有任务的地基。

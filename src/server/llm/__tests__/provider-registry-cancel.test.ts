@@ -49,17 +49,17 @@ import { generateStructuredOutput, generateTextWithTools } from '../provider-reg
 import { AgentCancelled } from '../../agents/runtime/agent-loop';
 import { streamTextResultStub } from './stream-stubs.helper';
 
-/** abort 时 fullStream 迭代抛错的流式结果替身（其余 promise 永不 settle，对齐 SDK 语义）。 */
+/**
+ * abort 时的流式结果替身，对齐真实 SDK 语义：streamText 在 abort 时不抛错，
+ * 而是 emit `{type:'abort'}` part 后正常 close（错误由聚合层从 abort part 派生）。
+ */
 function abortableStreamStub(signal: AbortSignal) {
   return {
     fullStream: (async function* () {
-      await new Promise((_resolve, reject) => {
-        signal.addEventListener('abort', () => {
-          const err = new Error('aborted');
-          err.name = 'AbortError';
-          reject(err);
-        });
+      await new Promise<void>((resolve) => {
+        signal.addEventListener('abort', () => resolve());
       });
+      yield { type: 'abort' };
     })(),
     text: new Promise(() => {}),
     usage: new Promise(() => {}),

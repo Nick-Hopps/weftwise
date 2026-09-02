@@ -46,6 +46,14 @@ async function drainFullStream(
     if (part.type === 'error' && firstError === undefined) {
       firstError = part.error ?? new Error('stream error part without error payload');
     }
+    // streamText 的 abort（timeout/取消）不抛错也不产生 error part——SDK 在 pull 处把
+    // AbortError 转成 `{type:'abort'}` part 后正常 close，已完成 step 的 text/usage
+    // promise 甚至会正常 resolve 半截结果。必须显式抛错，否则 timeout 被吞成截断的"成功"。
+    if (part.type === 'abort' && firstError === undefined) {
+      const err = new Error('The stream was aborted (timeout or caller abort)');
+      err.name = 'AbortError';
+      firstError = err;
+    }
   }
   return firstError;
 }

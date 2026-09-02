@@ -41,6 +41,23 @@ enrich 阶段报 `Failed after 3 attempts. Last error: bad response status code 
 2. 每个改造点有等价性单测：mock 流式 SDK，断言输出聚合、usage、错误 rethrow 与改造前契约一致；错误路径断言 `NoObjectGeneratedError.text` 可被恢复逻辑消费。
 3. 真实验证：对 taluna anthropic 路由跑一次会超 100s 的长生成（或完整 enrich），不再出现 524。
 
+## 验证留底（成功标准 3）
+
+```
+npx tsx --env-file=.env.local scripts/.tmp-verify-524.ts   # 一次性脚本，验证后已删
+# generateTextWithTools('ingest:enricher', ...) → taluna claude-sonnet-5，要求 ≥8000 词长文
+OK in 286.9s, output chars=66141    # exit 0；改造前 ~100s 必撞 524
+```
+
+## 评审处置（2026-09-02，干净上下文子代理，commit 范围 main..HEAD）
+
+- **Critical #1（已修复）**：streamText 的 abort（timeout/取消）不产生 error part，而是 emit `{type:'abort'}` part 后正常 close，已完成 step 时 text/usage promise 会 resolve 半截结果——原 `drainFullStream` 会把 timeout 吞成截断的"成功"。修复：对 abort part 显式派生 AbortError 抛出（`stream-aggregate.ts`），并把 cancel 测试替身改为真实的 abort-part 语义 + 新增聚合层 abort 用例。
+- **Important #2（已修复）**：随 #1 修正测试替身。
+- **Important #3（已处置）**：真实验证输出留底至上方小节。
+- **Minor #4（已修复）**：stream-stubs.helper 注释按真实 SDK promise 语义改写。
+- **Minor #5（记录不改）**：各流式调用点未传 `onError`，SDK 默认对每次流错误额外 console.error 一遍，与既有日志重复；纯噪音无吞错风险，留待后续。
+- **Minor #6（已修复）**：plan 中 collectStreamText 返回字段描述与实现对齐（不含 steps/toolCalls）。
+
 ## Minor / 已知风险
 
 - `streamText` 各 promise 字段的 reject 行为随 SDK 版本有差异，聚合 helper 以消费 `fullStream` 并显式 rethrow error part 为准（plan 中先写失败测试锁定）。

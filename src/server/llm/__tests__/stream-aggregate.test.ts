@@ -65,6 +65,24 @@ describe('collectStreamText', () => {
     await expect(collectStreamText(result as never)).rejects.toBe(aborted);
   });
 
+  it('abort part（timeout/取消，SDK 不抛错而是 emit abort part 后正常 close）：抛 AbortError，不返回部分成功', async () => {
+    // 真实 SDK 语义：abort 时若已完成 ≥1 step，text/usage promise 会正常 resolve 半截结果——
+    // 聚合层必须以 abort part 为准抛错，否则 timeout 被吞成截断的"成功"。
+    const result = {
+      fullStream: fullStreamOf([
+        { type: 'text-delta', text: 'partial' },
+        { type: 'abort' },
+      ]),
+      text: Promise.resolve('partial'),
+      usage: Promise.resolve(USAGE),
+      totalUsage: Promise.resolve(TOTAL_USAGE),
+      providerMetadata: Promise.resolve(META),
+    };
+    const thrown = await collectStreamText(result as never).catch((e) => e);
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as Error).name).toBe('AbortError');
+  });
+
   it('步内已产出部分内容后出错：仍以错误为准（不静默返回半截文本）', async () => {
     const boom = new Error('terminated');
     const result = {
