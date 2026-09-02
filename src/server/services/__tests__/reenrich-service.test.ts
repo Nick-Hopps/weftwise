@@ -22,12 +22,6 @@ vi.mock('../../db/repos/pages-repo', () => ({
   getPageBySlug: () => ({ slug: 'small-page', title: 'Small page', summary: 'Summary' }),
 }));
 
-const mockApplyAfterEnrich = vi.fn();
-vi.mock('../../db/repos/maturity-repo', () => ({
-  get: () => null,
-  applyAfterEnrich: (...args: unknown[]) => mockApplyAfterEnrich(...args),
-}));
-
 vi.mock('../../db/repos/profiles-repo', () => ({
   getProfileOrDefault: () => ({
     backgroundSummary: '',
@@ -53,9 +47,9 @@ vi.mock('../../jobs/worker', () => ({
   },
 }));
 
-const mockRunPipeline = vi.fn(async () => undefined);
+const mockRunPipeline = vi.fn(async (_opts: { ctx: AgentContext }) => undefined);
 vi.mock('../../agents/runtime/orchestrator', () => ({
-  runPipeline: (...args: unknown[]) => mockRunPipeline(...args as []),
+  runPipeline: (opts: { ctx: AgentContext }) => mockRunPipeline(opts),
 }));
 
 vi.mock('../../agents/runtime/overlay-vault', () => ({
@@ -99,11 +93,6 @@ vi.mock('../embedding-service', () => ({
   enqueueEmbedIndex: vi.fn(),
 }));
 
-vi.mock('../page-quality-signal', () => ({
-  countPageDeterministicFindings: () => 0,
-  pageHasStaleSources: () => false,
-}));
-
 function makeJob() {
   return {
     id: 'job-1',
@@ -130,7 +119,6 @@ describe('re-enrich service 预算', () => {
     mockMaxTokens = 3_000_000;
     mockMarkdown = '# Small page\n\nBody.';
     mockRunPipeline.mockClear();
-    mockApplyAfterEnrich.mockClear();
     mockCheckpointClear.mockClear();
   });
 

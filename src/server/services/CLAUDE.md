@@ -218,7 +218,7 @@ Health 前端刷新时按 subject 读取 active jobs，并可从 queued 或 awai
 
 即便 subject `augmentationLevel` 为 `off` 也强制按 `standard` 跑（用户显式触发语义）。
 
-emit `reenrich:start` 后进入 pipeline（supplement 阶段失败回落时额外 emit `reenrich:supplement-fallback`）；流水线完成后经 `commitPending` 收口提交（不重写 index/log）。**成熟度信号并入正文增长**：`deriveMaturityUpdate` 除原有 callout 增量外，新增 `proseGrowthIncrement(draftContent, finalContent)`（正文增长折算）一并计入 `newIncrement`，防止「多补正文少加 callout」被误判无进展。
+emit `reenrich:start` 后进入 pipeline（supplement 阶段失败回落时额外 emit `reenrich:supplement-fallback`）；流水线完成后经 `commitPending` 收口提交（不重写 index/log）。（原成熟度信号回写已随定期维护退役删除。）
 
 需要 `reenrich-supplement v1` / `ingest-enricher v6` / `ingest-verifier v2` / `ingest-verifier-triage v2` / `ingest-verifier-apply v3`（不满足则 fail-fast；未修改的内置 `ingest-enricher` v4/v5 会在 worker 启动时安全升级，用户改版继续保留）。
 
@@ -227,7 +227,7 @@ emit `reenrich:start` 后进入 pipeline（supplement 阶段失败回落时额�
 向量嵌入索引脱离 Saga（⑧）。`params { subjectId }`；若未配置 embedding 则 no-op。
 
 - **回填缺/过期页**：按 `content_hash + model` 判定（hash 变 / model 更新 / 首次生成），调 `generateEmbeddings` 逐页嵌入（按 content 前 8000 token 截断），写 `page_embeddings` upsert。
-- **清理孤儿**：对比 live page slugs，删除孤儿向量（如 page 被删）；同时调 `maturityRepo.pruneOrphans` 清理 `page_maturity` 孤儿行（删页/merge 不维护该表，残留会虚高维护 dueCount 并让 sweep 给已删页入队必失败的 re-enrich）。maturity 清理在 embedding 配置守卫**之前**执行，未配置 embedding 也生效。
+- **清理孤儿**：对比 live page slugs，删除孤儿向量（如 page 被删）。
 - 入队接口：`enqueueEmbedIndex(subjectId): Job`（返回 job）。
 - 触发时机：
   - 写操作后 enqueue（ingest finalize / merge / split / 页面编辑 PUT/DELETE）。
@@ -304,16 +304,14 @@ src/server/services/
 ├── page-write.ts        # 共享 plan/direct 包装：系统页保护 + create（可贯通 worker jobId）/update/patch/delete/metadata/link + direct embed 回填
 ├── reenrich-service.ts  # 🆕 手动重新增益（re-enrich 任务：复用增益流水线、跳过 writer）
 ├── embedding-enqueue.ts # 无 handler 副作用的 embed-index 持久化 helper（可嵌套事务）
-├── embedding-service.ts # 向量嵌入索引（embed-index 任务，Saga 外独立）（⑧）
-├── maintenance-policy.ts # 🆕 纯函数：递减回报间隔策略（SPACING_LADDER / countCallouts / nextMaturity，P5；T1.8 起 nextMaturity 质量优先——qualityDelta<=0 时体量信号清零 + staleSource 前置阻断毕业）
-├── page-quality-signal.ts # 🆕 T1.8：re-enrich 单页质量信号取数（IO 层，确定性零 LLM）——countPageDeterministicFindings（单页 broken-link+frontmatter）/ pageHasStaleSources（复用 lint-deterministic 单页判定，不跑全库）
-└── maintenance-scheduler.ts # sweep 页面选取（runMaintenanceSweep，P5；可按 Subject ID 集合过滤，缺省全量）
+└── embedding-service.ts # 向量嵌入索引（embed-index 任务，Saga 外独立）（⑧）
 ```
 
 ## 变更记录 (Changelog)
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-02 | 定期维护（成熟度阶梯 + sweep）整体退役：`page_maturity` 启动期 DROP、maintenance settings key 清理、sweep/成熟度回写/邻居唤醒全链删除；re-enrich 手动/对话触发保留。spec/plan 见 `docs/{specs,plans}/2026-09-02-maintenance-retirement.md` |
 | 2026-09-01 | P3 reshape 退役：删除 `reshape-service.ts` / `style-learning.ts`；reenrich `buildProfileHint` 改签名 `(backgroundSummary, difficulties)`，探针从画像 stylePrefs 改为难点表驱动（`buildPageDifficulties` 先验 ⊕ 证据派生）。见 `docs/plans/2026-09-01-reshape-retirement-p3.md` |
 | 2026-09-02 | P4：ingest writer step 打开 `sectionedDeepDive` flag（deep create 页走大纲→逐节档，re-enrich 不开）；`MIN_SKILL_VERSIONS` 加 `ingest-writer-outline`/`ingest-writer-section` v1。plan 见 `docs/plans/2026-09-02-writer-sectioned-deep-p4.md` |
 | 2026-09-01 | P2 深入解释卡片：新增 `explain-card-service.ts`（prepare 锚点规范化建卡 / finalize 剥例图标记+落卡+`deep-explain-request` 证据+best-effort 入队 / merge 锚点重定位+剥 DB 资产引用+`updatePageInSubject` 直接 Saga+两步确认，不借道 PendingAction——NULL-conversation 通道为 tag-batch 专用，见 plan D-P2-1）与 `card-image-service.ts`（任务类型 `card-image`：复用 `ingest:image` 生图 → asset 落 `explain_card_assets` → 卡片正文追加 `/api/card-assets/<id>`；卡片已删/已并入安全跳过）。spec/plan 见 `docs/{specs,plans}/2026-09-01-*.md` |

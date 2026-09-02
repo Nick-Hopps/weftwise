@@ -1034,64 +1034,6 @@ export const WebSearchMaxResultsSchema = z.number().int().min(1).max(10);
 
 export type WebSearchProvider = z.infer<typeof WebSearchProviderSchema>;
 
-// ── P5 维护层：维护设置 ────────────────────────────────────────────────────
-// maintenanceEnabled 默认 false：维护层默认关闭，避免静默烧 token。
-// maintenanceLastSweepAt 是运行态内部时间戳，不进 AppSettings（仅 settings-repo 内部读写）。
-
-export const DEFAULT_MAINTENANCE_ENABLED = false;
-export const DEFAULT_MAINTENANCE_SWEEP_INTERVAL_HOURS = 24;
-export const DEFAULT_MAINTENANCE_MAX_PAGES_PER_SWEEP = 5;
-
-export const MaintenanceEnabledSchema = z.boolean();
-export const MaintenanceSweepIntervalHoursSchema = z.number().int().min(1).max(168);
-export const MaintenanceMaxPagesPerSweepSchema = z.number().int().min(1).max(50);
-export const MaintenanceScopeSchema = z.discriminatedUnion('mode', [
-  z.object({ mode: z.literal('all') }),
-  z.object({
-    mode: z.literal('subjects'),
-    subjectIds: z.array(z.string().trim().min(1)).min(1).superRefine((ids, ctx) => {
-      if (new Set(ids).size !== ids.length) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Subject IDs must be unique' });
-      }
-    }),
-  }),
-]);
-
-export type MaintenanceScope = z.infer<typeof MaintenanceScopeSchema>;
-export const DEFAULT_MAINTENANCE_SCOPE: MaintenanceScope = { mode: 'all' };
-
-/** 到期页面明细条目（`GET /api/maintenance/due-pages`）；口径与 countDue/sweep 一致。 */
-export interface MaintenanceDuePage {
-  subjectId: string;
-  subjectSlug: string;
-  subjectName: string;
-  slug: string;
-  /** pages 表标题；maturity 孤儿行（页已删未 prune）为 null，UI 回退显示 slug。 */
-  title: string | null;
-  nextDueAt: string;
-  priority: number;
-  state: MaturityState;
-}
-
-export interface MaintenanceDuePagesResult {
-  /** 与 status 的 dueCount 同口径的全量数（可能大于 entries 长度）。 */
-  total: number;
-  /** 按 priority DESC, next_due_at ASC 排序，最多 limit 条。 */
-  entries: MaintenanceDuePage[];
-  /** 服务端单次返回上限，供 UI 判断截断。 */
-  limit: number;
-}
-
-/** 维护层只读运行态（`GET /api/maintenance/status`）；非设置，故不进 AppSettings。 */
-export interface MaintenanceStatus {
-  enabled: boolean;
-  /** 上次 sweep 时间（ISO）；从未扫描为 null。 */
-  lastSweepAt: string | null;
-  sweepIntervalHours: number;
-  /** 当前维护范围内到期且未毕业的页数（与 sweep 同口径）。 */
-  dueCount: number;
-}
-
 export interface AppSettings {
   wikiLanguage: string;
   bodyFontSize: number;
@@ -1104,10 +1046,6 @@ export interface AppSettings {
   webSearchProvider: WebSearchProvider;
   webSearchApiKey: string;
   webSearchMaxResults: number;
-  maintenanceEnabled: boolean;
-  maintenanceScope: MaintenanceScope;
-  maintenanceSweepIntervalHours: number;
-  maintenanceMaxPagesPerSweep: number;
 }
 
 export const AppSettingsSchema = z.object({
@@ -1122,30 +1060,7 @@ export const AppSettingsSchema = z.object({
   webSearchProvider: WebSearchProviderSchema,
   webSearchApiKey: WebSearchApiKeySchema,
   webSearchMaxResults: WebSearchMaxResultsSchema,
-  maintenanceEnabled: MaintenanceEnabledSchema,
-  maintenanceScope: MaintenanceScopeSchema,
-  maintenanceSweepIntervalHours: MaintenanceSweepIntervalHoursSchema,
-  maintenanceMaxPagesPerSweep: MaintenanceMaxPagesPerSweepSchema,
 });
-
-// ── P5 维护层：页面成熟度 ──────────────────────────────────────────────────
-
-// 注：'dormant' 当前为保留/未使用状态。nextMaturity 仅发出 'active'/'graduated'，
-// bumpNeighbor 也始终复活为 'active'。为未来冬眠模式预留，暂不从联合类型中移除。
-export type MaturityState = 'active' | 'dormant' | 'graduated';
-
-/** 每页成熟度（维护层 P5）。spacing 阶梯由 maintenance-policy 推进。 */
-export interface PageMaturity {
-  subjectId: SubjectId;
-  slug: string;
-  passes: number;
-  lastEnrichedAt: string | null;
-  intervalDays: number;
-  nextDueAt: string;
-  state: MaturityState;
-  priority: number;
-  updatedAt: string;
-}
 
 // ── 读者画像（StylePrefs 为历史列类型，学习/消费已随 reshape 退役）─────────────────────────────────
 // 读者表达偏好（client 侧纯类型；server 侧 zod 真源在 server/profile/style.ts，

@@ -86,9 +86,6 @@ describe('wiki.move Saga integration', () => {
       INSERT INTO page_embeddings VALUES (?, 'old-page', 'm', 'h', 1, ?, 'now')
     `).run(subject.id, Buffer.from([1]));
     db.prepare(`
-      INSERT INTO page_maturity VALUES (?, 'old-page', 2, 'then', 7, 'next', 'active', 3, 'now')
-    `).run(subject.id);
-    db.prepare(`
       INSERT INTO page_evidence
         (user_id, subject_id, slug, kind, polarity, strength, anchor, detail_json, created_at)
       VALUES ('local', ?, 'old-page', 'quiz-correct', 'positive', 'strong', 'q1', NULL, 'now')
@@ -124,7 +121,7 @@ describe('wiki.move Saga integration', () => {
     expect(sourcesRepo.getSourcesForPage(subject.id, 'new-page').map((source) => source.id))
       .toEqual(['source-1']);
     expect(sourcesRepo.getSourcesForPage(subject.id, 'old-page')).toEqual([]);
-    for (const table of ['page_embeddings', 'page_maturity', 'page_evidence']) {
+    for (const table of ['page_embeddings', 'page_evidence']) {
       expect(db.prepare(
         `SELECT COUNT(*) AS n FROM ${table} WHERE subject_id = ? AND slug = 'old-page'`,
       ).get(subject.id)).toEqual({ n: 0 });

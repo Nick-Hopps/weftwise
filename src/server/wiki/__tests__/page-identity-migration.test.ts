@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 describe('migratePageIdentityCaches', () => {
-  it('幂等迁移来源、向量、成熟度与掌握度证据，并可反向迁移', async () => {
+  it('幂等迁移来源、向量与掌握度证据，并可反向迁移', async () => {
     const { getRawDb } = await import('../../db/client');
     const { migratePageIdentityCaches } = await import('../page-identity-migration');
     const db = getRawDb();
@@ -32,9 +32,6 @@ describe('migratePageIdentityCaches', () => {
       INSERT INTO page_embeddings VALUES ('s1','old-page','m','h',1,?, 'now')
     `).run(Buffer.from([1]));
     db.prepare(`
-      INSERT INTO page_maturity VALUES ('s1','old-page',3,'then',7,'next','active',2,'now')
-    `).run();
-    db.prepare(`
       INSERT INTO page_evidence
         (user_id,subject_id,slug,kind,polarity,strength,anchor,detail_json,created_at)
       VALUES ('local','s1','old-page','quiz-correct','positive','strong','q1',NULL,'now')
@@ -46,7 +43,6 @@ describe('migratePageIdentityCaches', () => {
     for (const [table, column] of [
       ['page_sources', 'page_slug'],
       ['page_embeddings', 'slug'],
-      ['page_maturity', 'slug'],
       ['page_evidence', 'slug'],
     ]) {
       expect(db.prepare(`SELECT ${column} AS slug FROM ${table}`).all())
@@ -55,8 +51,6 @@ describe('migratePageIdentityCaches', () => {
 
     migratePageIdentityCaches('s1', { fromSlug: 'new-page', toSlug: 'old-page' });
     expect(db.prepare(`SELECT page_slug AS slug FROM page_sources`).all())
-      .toEqual([{ slug: 'old-page' }]);
-    expect(db.prepare(`SELECT slug FROM page_maturity`).all())
       .toEqual([{ slug: 'old-page' }]);
   });
 });

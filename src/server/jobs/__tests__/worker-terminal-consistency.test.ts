@@ -6,9 +6,6 @@ import { join } from 'node:path';
 vi.mock('@/server/services/pending-action-maintenance', () => ({
   maintainPendingActions: vi.fn(() => ({ expired: 0, recovered: 0, pruned: 0 })),
 }));
-vi.mock('@/server/services/maintenance-scheduler', () => ({
-  runMaintenanceSweep: vi.fn(() => 0),
-}));
 vi.mock('@/server/db/repos/operations-repo', () => ({
   pruneOldOperations: vi.fn(() => 0),
 }));
@@ -21,11 +18,6 @@ vi.mock('@/server/db/repos/usage-repo', () => ({
   USAGE_RETENTION_MS: 90 * 24 * 60 * 60_000,
 }));
 vi.mock('@/server/db/repos/settings-repo', () => ({
-  getMaintenanceEnabled: vi.fn(() => false),
-  getMaintenanceSweepIntervalHours: vi.fn(() => 24),
-  getMaintenanceMaxPagesPerSweep: vi.fn(() => 10),
-  getMaintenanceLastSweepAt: vi.fn(() => null),
-  setMaintenanceLastSweepAt: vi.fn(),
   getIngestConcurrency: vi.fn(() => 1),
 }));
 

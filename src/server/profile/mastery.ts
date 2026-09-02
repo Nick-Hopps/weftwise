@@ -23,9 +23,8 @@ export type { EvidenceRow, MasteryConfidence, MasteryState, MasteryVerdict, Mast
 const DAY_MS = 86_400_000;
 
 /**
- * 间隔重复节律。与 `maintenance-policy.ts` 共用同一组常量但**不共用函数**——
- * 那边给「内容」排增益计划，这边给 `(user, page)` 排记忆有效期，语义已经分化，
- * 耦合会让任一侧的调整误伤另一侧。
+ * 间隔重复节律：给 `(user, page)` 排记忆有效期。（曾与已退役的内容维护层
+ * `maintenance-policy.ts` 共用同一组常量但刻意不共用函数，那侧已随定期维护删除。）
  */
 export const SPACING_LADDER = [1, 3, 7, 21, 60] as const;
 

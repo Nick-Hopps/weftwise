@@ -129,6 +129,7 @@ src/server/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-02 | 定期维护（成熟度阶梯 + sweep）整体退役：`page_maturity` 启动期 DROP、maintenance settings key 清理、sweep/成熟度回写/邻居唤醒全链删除；re-enrich 手动/对话触发保留。spec/plan 见 `docs/{specs,plans}/2026-09-02-maintenance-retirement.md` |
 | 2026-09-01 | P3 reshape/个性化退役：删除 `profile/{concept-map,concept-map-io,signal-reducer,rendition-hash}.ts`、`services/{reshape,style-learning}` 与 renditions 数据层；`profile/` 只剩 mastery / difficulty / style(类型) / profiles 消费面，reenrich 探针改难点表驱动。见 `docs/plans/2026-09-01-reshape-retirement-p3.md` |
 | 2026-09-01 | P2 深入解释卡片：`explain_cards`/`explain_card_assets` 两表 + repo、`profile/difficulty-io.ts::buildPageDifficulties`（难点后验派生的首个生产消费者，D-4 接线兑现）、`explain:card` 流式生成 API、`card-image` job、卡片并入正文直接 Saga。spec/plan 见 `docs/{specs,plans}/2026-09-01-*.md` |
 | 2026-09-01 | 难点锚定重构 P1：新增 `concept_difficulties` 表 + `difficulty-repo` + `profile/difficulty.ts`（`deriveConceptDifficulty` 只升不降读时派生 + `derivePageDepthTier` 档位单一判定源）；writer v7 文本产出经 `agents/runtime/assemble-writer-page.ts` 组装；verifier 搜索预算随档位缩放；新增 `src/server/eval/comprehensibility-metrics.ts` + `npm run eval:comprehensibility`。spec/plan 见 `docs/{specs,plans}/2026-09-01-difficulty-anchored-comprehensibility*.md` |

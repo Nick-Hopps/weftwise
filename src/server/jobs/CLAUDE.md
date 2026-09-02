@@ -91,7 +91,6 @@ Phase 3C 的 Ask AI 工作流命令不直接暴露 queue：`workflow.status` 通
 
 已覆盖：
 
-- `__tests__/maintenance-tick.test.ts`：`shouldSweep` 节律闸门边界。
 - `job_events` 保留清扫、同毫秒 INSERT 顺序与 `afterId` 续播，以及 jobs 表 CRUD/查询见 `db/repos/__tests__/jobs-repo.test.ts`（queue/worker 是对 jobs-repo 的薄封装）。
 - `__tests__/worker.test.ts`：`isRetryableError` 分类，以及 30 秒首跳/连续续租、成功/失败/retry 定时器释放、心跳异常隔离、状态迁移 fencing 与终态事件闸门。
 - `__tests__/worker-terminal-consistency.test.ts`：真实 SQLite + trigger 锁定 Saga 业务事件 → failed 状态 → `job:failed` 的顺序，并验证失败结果与租约清理。
@@ -122,6 +121,7 @@ src/server/jobs/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-02 | 定期维护（成熟度阶梯 + sweep）整体退役：`page_maturity` 启动期 DROP、maintenance settings key 清理、sweep/成熟度回写/邻居唤醒全链删除；re-enrich 手动/对话触发保留。spec/plan 见 `docs/{specs,plans}/2026-09-02-maintenance-retirement.md` |
 | 2026-07-20 | 全局任务恢复查询会额外读取 failed Ingest，并只依据 `result.error.code=url-auth-required` 纳入 SSE 回放；具体 origin/source/challenge 身份继续取持久化 job event，凭证不进入 jobs/job_events |
 | 2026-07-20 | `failJob` 对 `url-auth-required` 只持久化安全的 code/status/authOrigin，供无 checkpoint 的认证失败 Ingest 在刷新后恢复；Cookie/Authorization 不复制到 result/event/job params |
 | 2026-07-17 | 新增独占型 `image-insert` job：PendingAction 批准事务原子入队，worker 轮询取消并注册专用 handler；前端按真实类型追踪而非伪装成 ingest |

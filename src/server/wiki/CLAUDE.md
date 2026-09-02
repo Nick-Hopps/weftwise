@@ -58,7 +58,7 @@ operations.status = 'applied'                   ← 释放 lock
 | `narrow-write.ts` | `normalizeMetadataPatch / prepareMetadataPatch / buildLinkEnsureEdit` | metadata/link 窄写纯内核：字段规范化、alias 身份冲突、唯一自然锚点、Markdown token 边界、link/unlink/retarget 与跨主题 target 形态校验；零 I/O、零 LLM |
 | `page-ops.ts` | `executePageMerge/Split/Delete/Create/Update/Patch/MetadataPatch/LinkEnsure` + `applyPatchEdits` | 所有页面写入的 direct 执行内核（Saga）；无 emit / 无 embed enqueue，由调用方持有调度。metadata patch 逐字复用正文并把 title relink 放入同一 changeset；link ensure 只把确定性单 edit 委托 patch plan，唯一写对象是 source page |
 | `page-operation-plan.ts` / `unified-diff.ts` | `planPageCreate/Update/Patch/Delete/MetadataPatch/LinkEnsure/Move/TagBatch` + `applyPlannedPageOperation` | direct 与审批共享的 plan/apply 层；TagBatch 从 Vault frontmatter 读取标签事实，保护 meta 页并把全部页面更新纳入一个 changeset；move 规划 old delete + new create + backlink/source sidecar 更新；`expectedPreHead` 在 vault mutex 内、任何 fs/DB 写入前核对，避免批准陈旧预览覆盖并发提交 |
-| `page-identity-migration.ts` | `collectPageIdentityMoves / migratePageIdentityCaches` | 按 changeset move marker 幂等迁移 page_sources、embedding、maturity、page_evidence、explain-card slug，供 apply/rollback/recovery/History revert 共用 |
+| `page-identity-migration.ts` | `collectPageIdentityMoves / migratePageIdentityCaches` | 按 changeset move marker 幂等迁移 page_sources、embedding、page_evidence、explain-card slug，供 apply/rollback/recovery/History revert 共用 |
 | `curate-plan.ts` | `expandScopeWithNeighbors(seedSlugs, links, subjectId, metaSlugs)` / `createCurateGuard(opts: { seedSet, allowedSet, caps })` | 纯函数：scope 扩展（含邻居）；Guard 强制 allowedSet/seed/meta 边界，并分别限制 merge/split/delete/create/update；metadata/link 窄写共用 `canEditPage` 与独立 update cap |
 | `revert.ts` | `buildRevertEntries(entries, fileAtPreHead, currentExists)` | 纯函数：给定原 Changeset entries + git preHead 文件快照 + 当前页面存在状态，构造 inverse changeset 条目（preHead 无→delete / 有+当前存在→update 旧内容 / 有+当前不存在→create 旧内容），供 History API 与 `services/history-tools.ts` 共用（⑥ / Phase 3B） |
 | `history.ts` | `buildHistoryEntries(rows, commitBySha)` | 纯函数：合成 HistoryEntry[]（类型推断：jobType 优先否则全 delete→delete/否则 edit、受影响页列表、git 时间戳），供 History API 与 `history.list` 共用（⑥ / Phase 3B） |
@@ -144,6 +144,7 @@ src/server/wiki/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-02 | 定期维护（成熟度阶梯 + sweep）整体退役：`page_maturity` 启动期 DROP、maintenance settings key 清理、sweep/成熟度回写/邻居唤醒全链删除；re-enrich 手动/对话触发保留。spec/plan 见 `docs/{specs,plans}/2026-09-02-maintenance-retirement.md` |
 | 2026-09-01 | P3 reshape 退役：`FIDELITY_PROFILES` 删 `reshape` 档（余三档）；`page-identity-migration` 不再迁移 rendition 正文/图片（两表已 DROP）。见 `docs/plans/2026-09-01-reshape-retirement-p3.md` |
 | 2026-07-28 | 新增 `quiz-separator.ts`（`findQuizSeparatorViolations` / `repairQuizSeparator`）。动机：阅读页 quiz 折叠只认 `thematicBreak`，enricher 漏写 `---` 时答案直接剧透——实测全库 308 个 quiz 里 74 个如此。**判定必须与渲染同一套解析**，故镜像 `markdown-client.ts` 的插件集（parse+frontmatter+gfm+math）；口径刻意保守，不把「子节点数 > 2」当信号（问题+提示是合法形态）。第二种失效同样被覆盖：`> ---` 前若无空 `>` 行，CommonMark 把它解析成 **setext H2** 而非分隔符（实测 mdast 为 `[heading, paragraph]`），修复走「补空行」这条零猜测路径。修复只在原始文本行上插入，故正文逐字节保留且幂等。spec/plan 见 `docs/{specs,plans}/2026-07-28-quiz-answer-separator-guard.md` |
 | 2026-07-17 | 新增顶层 Markdown 块持久化锚点；`applyChangeset` 支持持锁后的 `assertCanApply` 多点复核，选区配图取消可在写入/commit 前触发 Saga rollback；页面与图片 asset 同一 changeset |

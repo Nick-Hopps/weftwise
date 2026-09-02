@@ -385,7 +385,6 @@ export function deleteWithContents(
     sqlite.prepare(`DELETE FROM research_runs WHERE subject_id = ?`).run(id);
     sqlite.prepare(`DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE subject_id = ?)`).run(id);
     sqlite.prepare(`DELETE FROM conversations WHERE subject_id = ?`).run(id);
-    sqlite.prepare(`DELETE FROM page_maturity WHERE subject_id = ?`).run(id);
     sqlite.prepare(`DELETE FROM page_embeddings WHERE subject_id = ?`).run(id);
     sqlite.prepare(`DELETE FROM page_sources WHERE subject_id = ?`).run(id);
     sqlite.prepare(`DELETE FROM pages_fts WHERE subject_id = ?`).run(id);
