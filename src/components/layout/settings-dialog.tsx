@@ -72,13 +72,6 @@ export function SettingsDialog() {
       if (patch.bodyFontSize !== undefined) {
         applyBodyFontSize(document.documentElement, data.bodyFontSize);
       }
-      if (
-        patch.maintenanceScope !== undefined ||
-        patch.maintenanceEnabled !== undefined ||
-        patch.maintenanceSweepIntervalHours !== undefined
-      ) {
-        void queryClient.invalidateQueries({ queryKey: ['maintenance-status'] });
-      }
     },
   });
 

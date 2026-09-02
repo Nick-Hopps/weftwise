@@ -24,14 +24,6 @@ import {
   setWebSearchApiKey,
   getWebSearchMaxResults,
   setWebSearchMaxResults,
-  getMaintenanceEnabled,
-  setMaintenanceEnabled,
-  getMaintenanceScope,
-  setMaintenanceScope,
-  getMaintenanceSweepIntervalHours,
-  setMaintenanceSweepIntervalHours,
-  getMaintenanceMaxPagesPerSweep,
-  setMaintenanceMaxPagesPerSweep,
 } from '@/server/db/repos/settings-repo';
 import {
   WikiLanguageSchema,
@@ -45,10 +37,6 @@ import {
   WebSearchProviderSchema,
   WebSearchApiKeySchema,
   WebSearchMaxResultsSchema,
-  MaintenanceEnabledSchema,
-  MaintenanceScopeSchema,
-  MaintenanceSweepIntervalHoursSchema,
-  MaintenanceMaxPagesPerSweepSchema,
   type AppSettings,
 } from '@/lib/contracts';
 
@@ -67,10 +55,6 @@ function readSettings(): AppSettings {
     webSearchProvider: getWebSearchProvider(),
     webSearchApiKey: getWebSearchApiKey(),
     webSearchMaxResults: getWebSearchMaxResults(),
-    maintenanceEnabled: getMaintenanceEnabled(),
-    maintenanceScope: getMaintenanceScope(),
-    maintenanceSweepIntervalHours: getMaintenanceSweepIntervalHours(),
-    maintenanceMaxPagesPerSweep: getMaintenanceMaxPagesPerSweep(),
   };
 }
 
@@ -92,10 +76,6 @@ const PutBodySchema = z.object({
   webSearchProvider: WebSearchProviderSchema.optional(),
   webSearchApiKey: WebSearchApiKeySchema.optional(),
   webSearchMaxResults: WebSearchMaxResultsSchema.optional(),
-  maintenanceEnabled: MaintenanceEnabledSchema.optional(),
-  maintenanceScope: MaintenanceScopeSchema.optional(),
-  maintenanceSweepIntervalHours: MaintenanceSweepIntervalHoursSchema.optional(),
-  maintenanceMaxPagesPerSweep: MaintenanceMaxPagesPerSweepSchema.optional(),
 });
 
 export async function PUT(request: NextRequest) {
@@ -131,10 +111,6 @@ export async function PUT(request: NextRequest) {
   if (d.webSearchProvider !== undefined) setWebSearchProvider(d.webSearchProvider);
   if (d.webSearchApiKey !== undefined) setWebSearchApiKey(d.webSearchApiKey);
   if (d.webSearchMaxResults !== undefined) setWebSearchMaxResults(d.webSearchMaxResults);
-  if (d.maintenanceEnabled !== undefined) setMaintenanceEnabled(d.maintenanceEnabled);
-  if (d.maintenanceScope !== undefined) setMaintenanceScope(d.maintenanceScope);
-  if (d.maintenanceSweepIntervalHours !== undefined) setMaintenanceSweepIntervalHours(d.maintenanceSweepIntervalHours);
-  if (d.maintenanceMaxPagesPerSweep !== undefined) setMaintenanceMaxPagesPerSweep(d.maintenanceMaxPagesPerSweep);
 
   return NextResponse.json(readSettings());
 }

@@ -16,7 +16,6 @@ export type SettingsSectionId =
   | 'reader-profile'
   | 'agents'
   | 'web-search'
-  | 'maintenance'
   | 'usage';
 
 export interface SettingsCategory {
@@ -73,7 +72,7 @@ export function getSettingsCategories(t: TranslationFunction): SettingsCategory[
 export const SETTINGS_SECTIONS = {
   general: ['language', 'reading'],
   personalization: ['reader-profile'],
-  automation: ['agents', 'web-search', 'maintenance'],
+  automation: ['agents', 'web-search'],
   usage: ['usage'],
 } satisfies Record<CategoryId, SettingsSectionId[]>;
 

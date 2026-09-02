@@ -9,7 +9,6 @@
  */
 
 import { useState } from 'react';
-import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { Segmented } from '@/components/ui/segmented';
 import { Select } from '@/components/ui/select';
@@ -17,13 +16,9 @@ import { SectionLabel } from '@/components/ui/panel';
 import { apiFetch } from '@/lib/api-fetch';
 import { cn } from '@/lib/cn';
 import { formatTokenCount } from '@/lib/format';
-import { useUIStore } from '@/stores/ui-store';
 import {
   DEFAULT_BODY_FONT_SIZE,
   type AppSettings,
-  type MaintenanceScope,
-  type MaintenanceStatus,
-  type MaintenanceDuePagesResult,
   type SubjectListEntry,
   type UsageWindow,
   type UsageSummaryRow,
@@ -39,7 +34,6 @@ import {
   SwitchRow,
   SegmentedRow,
   SelectRow,
-  MultiSelectRow,
   NumberRow,
   TextRow,
   TextareaRow,
@@ -153,12 +147,6 @@ export function SettingsContent(props: SettingsContentProps) {
               description={t('settings.web.description')}
             >
               <WebSearchPanel settings={props.settings} savePartial={props.savePartial} />
-            </SettingsSection>
-          )}
-
-          {sections.includes('maintenance') && (
-            <SettingsSection title={t('settings.section.maintenance')}>
-              <MaintenancePanel settings={props.settings} savePartial={props.savePartial} />
             </SettingsSection>
           )}
 
@@ -375,181 +363,6 @@ function WebSearchPanel({
         save={save}
       />
     </>
-  );
-}
-
-function formatSweepTime(iso: string | null, i18n: Pick<I18n, 't' | 'formatDate'>): string {
-  if (!iso) return i18n.t('common.never');
-  const then = new Date(iso).getTime();
-  const mins = Math.max(0, Math.round((Date.now() - then) / 60_000));
-  if (mins < 1) return i18n.t('settings.relative.justNow');
-  if (mins < 60) return i18n.t('settings.relative.minutesAgo', { count: mins });
-  const hrs = Math.round(mins / 60);
-  if (hrs < 24) return i18n.t('settings.relative.hoursAgo', { count: hrs });
-  return i18n.formatDate(iso, { dateStyle: 'medium', timeStyle: 'short' });
-}
-
-function MaintenancePanel({
-  settings,
-  savePartial,
-}: Pick<SettingsContentProps, 'settings' | 'savePartial'>) {
-  const i18n = useI18n();
-  const { t } = i18n;
-  // 只读运行态：上次 sweep + 当前到期页数（与设置分离，走 /api/maintenance/status）。
-  const statusQuery = useQuery<MaintenanceStatus>({
-    queryKey: ['maintenance-status'],
-    queryFn: async () => {
-      const res = await apiFetch('/api/maintenance/status');
-      if (!res.ok) throw new Error(`GET /api/maintenance/status → ${res.status}`);
-      return (await res.json()) as MaintenanceStatus;
-    },
-    staleTime: 10_000,
-  });
-  const status = statusQuery.data;
-  const subjectsQuery = useQuery<SubjectListEntry[]>({
-    queryKey: ['subjects'],
-    queryFn: fetchSubjects,
-    staleTime: 30_000,
-  });
-  const save = toSave(savePartial);
-  const scope = settings?.maintenanceScope ?? { mode: 'all' };
-  const [duePagesOpen, setDuePagesOpen] = useState(false);
-
-  return (
-    <>
-      <SwitchRow
-        label={t('settings.maintenance.enabled')}
-        description={t('settings.maintenance.enabledDescription')}
-        checked={settings?.maintenanceEnabled ?? false}
-        onSave={(v) => savePartial.mutate({ maintenanceEnabled: v })}
-        save={save}
-      />
-
-      <MultiSelectRow
-        label={t('settings.maintenance.scope')}
-        description={t('settings.maintenance.scopeDescription')}
-        allLabel={t('settings.maintenance.allProjects')}
-        value={scope.mode === 'all' ? 'all' : scope.subjectIds}
-        options={(subjectsQuery.data ?? []).map((subject) => ({
-          value: subject.id,
-          label: subject.name,
-          description: subject.slug,
-        }))}
-        loading={subjectsQuery.isLoading}
-        onSave={(value) => {
-          const maintenanceScope: MaintenanceScope = value === 'all'
-            ? { mode: 'all' }
-            : { mode: 'subjects', subjectIds: value };
-          savePartial.mutate({ maintenanceScope });
-        }}
-        save={save}
-      />
-
-      <SettingRow
-        label={t('settings.maintenance.status')}
-        description={t('settings.maintenance.statusDescription')}
-        footer={duePagesOpen ? <MaintenanceDuePagesList /> : null}
-      >
-        <div className="text-xs text-foreground-secondary tabular-nums space-y-0.5 sm:text-right">
-          {statusQuery.isError ? (
-            <span className="text-danger">{t('common.unavailable')}</span>
-          ) : (
-            <>
-              <div>{t('settings.maintenance.lastSweep', { time: status ? formatSweepTime(status.lastSweepAt, i18n) : '…' })}</div>
-              <div>
-                {t('settings.maintenance.pagesDue', { count: status ? status.dueCount : '…' })}
-                {status && status.dueCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setDuePagesOpen((v) => !v)}
-                    className="ml-2 text-link hover:text-link-hover hover:underline"
-                  >
-                    {t(duePagesOpen ? 'settings.maintenance.hideDuePages' : 'settings.maintenance.viewDuePages')}
-                  </button>
-                )}
-              </div>
-            </>
-          )}
-        </div>
-      </SettingRow>
-      <NumberRow
-        label={t('settings.maintenance.interval')}
-        value={settings?.maintenanceSweepIntervalHours ?? 24}
-        min={1}
-        max={168}
-        onSave={(v) => savePartial.mutate({ maintenanceSweepIntervalHours: v })}
-        save={save}
-      />
-      <NumberRow
-        label={t('settings.maintenance.maxPages')}
-        description={t('settings.maintenance.maxPagesDescription')}
-        value={settings?.maintenanceMaxPagesPerSweep ?? 5}
-        min={1}
-        max={50}
-        onSave={(v) => savePartial.mutate({ maintenanceMaxPagesPerSweep: v })}
-        save={save}
-      />
-    </>
-  );
-}
-
-/**
- * 到期页面明细：展开时才请求（与 status 分离，走 /api/maintenance/due-pages），
- * 条目链接到对应 wiki 页并关闭设置弹窗；超出服务端上限时提示剩余条数。
- */
-function MaintenanceDuePagesList() {
-  const i18n = useI18n();
-  const { t } = i18n;
-  const closeSettings = useUIStore((s) => s.closeSettingsDialog);
-  const query = useQuery<MaintenanceDuePagesResult>({
-    queryKey: ['maintenance-due-pages'],
-    queryFn: async () => {
-      const res = await apiFetch('/api/maintenance/due-pages');
-      if (!res.ok) throw new Error(`GET /api/maintenance/due-pages → ${res.status}`);
-      return (await res.json()) as MaintenanceDuePagesResult;
-    },
-    staleTime: 10_000,
-  });
-
-  if (query.isError) {
-    return <div className="mt-2 text-xs text-danger">{t('common.unavailable')}</div>;
-  }
-  const data = query.data;
-  if (!data) {
-    return <div className="mt-2 text-xs text-foreground-tertiary">{t('common.loading')}</div>;
-  }
-  if (data.entries.length === 0) {
-    return (
-      <div className="mt-2 text-xs text-foreground-tertiary">
-        {t('settings.maintenance.duePagesEmpty')}
-      </div>
-    );
-  }
-  return (
-    <ul className="mt-2 max-h-56 overflow-y-auto rounded-md border border-border divide-y divide-border">
-      {data.entries.map((entry) => (
-        <li key={`${entry.subjectId}:${entry.slug}`}>
-          <Link
-            href={`/wiki/${encodeURIComponent(entry.slug)}?s=${encodeURIComponent(entry.subjectSlug)}`}
-            onClick={closeSettings}
-            className="flex items-baseline justify-between gap-3 px-3 py-1.5 text-xs hover:bg-subtle"
-          >
-            <span className="min-w-0 truncate">
-              <span className="font-medium text-foreground">{entry.title ?? entry.slug}</span>
-              <span className="ml-2 text-foreground-tertiary">{entry.subjectName}</span>
-            </span>
-            <span className="shrink-0 text-foreground-tertiary tabular-nums">
-              {t('settings.maintenance.dueSince', { time: formatSweepTime(entry.nextDueAt, i18n) })}
-            </span>
-          </Link>
-        </li>
-      ))}
-      {data.total > data.entries.length && (
-        <li className="px-3 py-1.5 text-xs text-foreground-tertiary">
-          {t('settings.maintenance.duePagesMore', { count: data.total - data.entries.length })}
-        </li>
-      )}
-    </ul>
   );
 }
 
