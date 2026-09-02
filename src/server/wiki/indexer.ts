@@ -83,32 +83,6 @@ function resolveLinkTargetSubject(
   };
 }
 
-/** 收集与 slug 相邻的页（本 subject 内 backlink 源 ∪ 出链目标），去重、排除自身。 */
-export function collectNeighborSlugs(
-  subjectId: SubjectId,
-  slug: string,
-): { subjectId: SubjectId; slug: string }[] {
-  const db = getRawDb();
-  const backlinkSources = db
-    .prepare(
-      `SELECT DISTINCT source_slug AS s FROM wiki_links WHERE subject_id = ? AND target_subject_id = ? AND target_slug = ?`,
-    )
-    .all(subjectId, subjectId, slug) as Array<{ s: string }>;
-  const outgoing = db
-    .prepare(
-      `SELECT DISTINCT target_slug AS s FROM wiki_links WHERE subject_id = ? AND source_slug = ? AND target_subject_id = ?`,
-    )
-    .all(subjectId, slug, subjectId) as Array<{ s: string }>;
-  const seen = new Set<string>();
-  const out: { subjectId: SubjectId; slug: string }[] = [];
-  for (const r of [...backlinkSources, ...outgoing]) {
-    if (r.s === slug || seen.has(r.s)) continue;
-    seen.add(r.s);
-    out.push({ subjectId, slug: r.s });
-  }
-  return out;
-}
-
 /**
  * Update the SQLite index for a set of slugs within a single subject.
  *

@@ -44,8 +44,15 @@ Spec：`docs/specs/2026-09-02-maintenance-retirement.md`
 
 ## 评审处置
 
-（待填）
+干净上下文子代理评审（只给 spec + diff）：0 Critical / 1 Important / 4 Minor，全部采纳修复：
+
+- **I-1**：`indexer.ts::collectNeighborSlugs` 死代码 + `indexer-wakeup.test.ts` 残留（spec 清单「若无他用随删」的执行遗漏）——已删。
+- **M-1**：reenrich handler 内悬空的「维护层」注释——已删。
+- **M-2**：reenrich 测试残留指向已删 `page-quality-signal` 的 factory mock——已删。
+- **M-3**：`settings.rows.projectsSelected/loadingProjects/noProjects/selectAnotherProject` 四个孤儿 i18n key（唯一消费者 MultiSelectRow 已删）——两语言均删。
+- **M-4**：`src/components/CLAUDE.md` 现状行仍列 MultiSelectRow——已同步。
 
 ## 偏差记录
 
-（待填）
+- **D-1**：spec 移除清单遗漏 `/api/reset` 两处 `DELETE FROM page_maturity` 与 `subjects-cascade-delete.test.ts` 断言，由 T4 的全仓 grep 兜出并一并删除。
+- **D-2**：顺手修复 main 上预存在的 `reenrich-service.test.ts` runPipeline mock 签名 tsc 错误（与本退役无关，但成功标准要求 tsc 全绿）。

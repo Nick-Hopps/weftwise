@@ -93,11 +93,6 @@ vi.mock('../embedding-service', () => ({
   enqueueEmbedIndex: vi.fn(),
 }));
 
-vi.mock('../page-quality-signal', () => ({
-  countPageDeterministicFindings: () => 0,
-  pageHasStaleSources: () => false,
-}));
-
 function makeJob() {
   return {
     id: 'job-1',

@@ -218,7 +218,6 @@ registerHandler('re-enrich', async (job: Job, emit): Promise<Record<string, unkn
   // 流水线把核查后页 upsert 进 ctx.pending；commitPending 提交（无 index/log meta）。
   const result = await commitPending(ctx, []);
 
-  // 维护层：用本遍 callout 增量（体量）+ 质量信号推进成熟度（draft = 旧正文，final = 提交版正文）。
   checkpoint.clear();
   enqueueEmbedIndex(subject.id);
   return result as unknown as Record<string, unknown>;
