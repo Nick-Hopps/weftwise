@@ -2,31 +2,8 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// 见 components/__tests__/subjects-bootstrap.test.tsx：Node ≥22 的实验性 localStorage
-// 遮住 jsdom 的实现，zustand persist 需要一个真正可用的 Storage。
-vi.hoisted(() => {
-  const data = new Map<string, string>();
-  const memoryStorage: Storage = {
-    get length() {
-      return data.size;
-    },
-    clear: () => data.clear(),
-    getItem: (k) => data.get(k) ?? null,
-    key: (i) => [...data.keys()][i] ?? null,
-    removeItem: (k) => {
-      data.delete(k);
-    },
-    setItem: (k, v) => {
-      data.set(k, String(v));
-    },
-  };
-  Object.defineProperty(globalThis, 'localStorage', {
-    value: memoryStorage,
-    configurable: true,
-    writable: true,
-  });
-});
-
+// 必须先于 store 模块求值（ESM import 按顺序执行）；原因见该模块注释。
+import '@/test/local-storage-shim';
 import { useUIStore } from '@/stores/ui-store';
 import { PageSubjectSync } from '@/components/subjects/page-subject-sync';
 
@@ -66,6 +43,16 @@ describe('PageSubjectSync', () => {
     window.history.replaceState(null, '', '/wiki/edit/3d-game-development');
     render(<PageSubjectSync subject={A} />);
     expect(state().last).toEqual({});
+  });
+
+  it('切换 subject 导航在途：旧页仍挂载时 store 先变，不得被旧页自报值拉回', () => {
+    // 复现评审 C1：useSwitchSubject 先 setCurrentSubject(B) 再 router.push，旧 A 页的
+    // PageSubjectSync 若因 store 变化重跑，会把 store/cookie 改回 A；B 无记忆页时
+    // 落到 dashboard（不挂同步组件）后再无人纠正，用户点了 B 却什么也没发生。
+    render(<PageSubjectSync subject={A} />);
+    act(() => useUIStore.getState().setCurrentSubject(B));
+    expect(state().id).toBe(B.id);
+    expect(document.cookie).toContain('wiki_subject=b');
   });
 
   it('页面 subject 变化（同一挂载点换页）：跟随新值', () => {

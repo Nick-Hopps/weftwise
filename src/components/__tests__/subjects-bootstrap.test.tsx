@@ -2,33 +2,9 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+// 必须先于 store 模块求值（ESM import 按顺序执行）；原因见该模块注释。
+import '@/test/local-storage-shim';
 import { useUIStore } from '@/stores/ui-store';
-
-// Node ≥22 自带实验性 globalThis.localStorage（未给 --localstorage-file 时值为 undefined），
-// vitest 的 jsdom 环境不覆盖已存在的全局键，于是 jsdom 的 localStorage 没被复制进来，
-// zustand persist 拿到 undefined 的 storage。store 模块加载前先装一个内存实现。
-vi.hoisted(() => {
-  const data = new Map<string, string>();
-  const memoryStorage: Storage = {
-    get length() {
-      return data.size;
-    },
-    clear: () => data.clear(),
-    getItem: (k) => data.get(k) ?? null,
-    key: (i) => [...data.keys()][i] ?? null,
-    removeItem: (k) => {
-      data.delete(k);
-    },
-    setItem: (k, v) => {
-      data.set(k, String(v));
-    },
-  };
-  Object.defineProperty(globalThis, 'localStorage', {
-    value: memoryStorage,
-    configurable: true,
-    writable: true,
-  });
-});
 
 // 受控的「已提交 URL」：测试逐步推进 ?s=，模拟导航先后落地。
 let searchParams = new URLSearchParams();

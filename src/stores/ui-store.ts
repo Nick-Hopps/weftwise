@@ -157,8 +157,9 @@ export function migratePersisted(persisted: unknown, version: number) {
       currentSubjectId: prev.currentSubjectId ?? null,
       currentSubjectSlug: prev.currentSubjectSlug ?? GENERAL_SUBJECT_SLUG,
       currentConversationId: prev.currentConversationId ?? null,
-      // v7 之前的记忆页可能被污染，一次性丢弃；v7 起原样保留。
-      lastPageBySubject: version >= 7 ? prev.lastPageBySubject ?? {} : {},
+      // migrate 只在存储版本 < 当前版本时被调用，走到这里的都是 v7 之前的数据：
+      // 记忆页可能被污染（按 store 推断记账时期），一次性丢弃。v8 若再加字段需重新决定。
+      lastPageBySubject: {},
     };
   }
 

@@ -20,24 +20,26 @@ interface PageSubjectSyncProps {
  * 见 docs/specs/2026-09-03-page-declared-subject.md。
  */
 export function PageSubjectSync({ subject }: PageSubjectSyncProps) {
-  const currentId = useUIStore((s) => s.currentSubjectId);
-  const currentSlug = useUIStore((s) => s.currentSubjectSlug);
-  const setCurrentSubject = useUIStore((s) => s.setCurrentSubject);
-  const rememberPage = useUIStore((s) => s.rememberPage);
-
   const pageId = subject.id;
   const pageSlug = subject.slug;
 
+  // 只在「页面到达」时跑一次：依赖里刻意不放 store 的 currentSubject*。
+  // useSwitchSubject 先写 store 再 router.push，旧页在 RSC 往返期间仍挂载；若本 effect
+  // 因 store 变化重跑，就会用旧页的自报值把刚切过去的 store / cookie 改回来——目标
+  // subject 无记忆页时落到不挂本组件的 dashboard，再无人纠正，切换等于没发生。
+  // 因此 store 当前值在 effect 内用 getState() 即时读取，而不是订阅。
   useEffect(() => {
+    const { currentSubjectId, currentSubjectSlug, setCurrentSubject, rememberPage } =
+      useUIStore.getState();
     const target = decidePageSubjectSync({
       page: { id: pageId, slug: pageSlug },
-      current: { id: currentId, slug: currentSlug },
+      current: { id: currentSubjectId, slug: currentSubjectSlug },
     });
     if (target) setCurrentSubject(target);
 
     const pathname = window.location.pathname;
     if (isRememberablePagePath(pathname)) rememberPage(pageId, pathname);
-  }, [pageId, pageSlug, currentId, currentSlug, setCurrentSubject, rememberPage]);
+  }, [pageId, pageSlug]);
 
   return null;
 }

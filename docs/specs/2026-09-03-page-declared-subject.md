@@ -35,6 +35,7 @@
 - 回退到唯一其他 subject 的判定只在 `?s=` **缺失或无效**时发生；`?s=` 显式指定的 subject 里找不到页 → 维持现状（alias 重定向 / 提示页 / 404），不越权猜。
 - `permanentRedirect`（alias）分支顺序不变：先在 cookie subject 内查 alias，再考虑跨 subject 唯一命中。
 - 不新增 API；不改 DB。
+- **同步组件只在页面到达时跑一次**（effect 依赖仅页面自报的 id/slug，store 当前值 `getState()` 即时读，不订阅）。`useSwitchSubject` 先写 store 再 `router.push`，旧页在 RSC 往返期间仍挂载；若它因 store 变化重跑，会用旧页自报值把刚切的 store/cookie 改回来，目标 subject 无记忆页时落到不挂组件的 dashboard 后再无人纠正。与 `SubjectsBootstrap` 的 `lastAppliedUrlSlug` 是同一类窗口（评审 C1 补入）。
 
 ## 成功标准
 
@@ -48,4 +49,18 @@
 ## 非目标
 
 - 给全站站内链接统一补 `?s=`（决策 1 已使其不再必要）。
-- Back 回到**多 subject 同名**页且 cookie 已变的情形（仍显示提示页，属可接受的歧义）。
+- Back 回到**多 subject 同名**页且 cookie 已变的情形（仍显示提示页，属可接受的歧义）；`?s=` 无效 + 多 subject 同名（如 `/wiki/index?s=typo`）同理，既不回退也不同步。
+- `/sources/<id>` 的 source 被删后，该条记忆页仍会恢复到「来源不存在」页（不挂同步组件，store 不更新）；既有边缘，非本次回归。
+
+## 评审处置
+
+独立评审（commit 范围 main..HEAD）结论「需修复后合并」，处置：
+
+- **C1（Critical，已修）**：`PageSubjectSync` 订阅 store 导致切换在途被旧页拉回，B 无记忆页时切换失效。改为只在到达时跑一次；`page-subject-sync.test.tsx` 补回归用例（修前必红）。
+- **I1（已处理）**：分支落后 main 两个提交，已 rebase。
+- **I2（已修）**：`locatePage` 组合逻辑抽到 `server/wiki/locate-page.ts` 注入 repo，补 7 个用例（唯一命中回退 / 显式 `?s=` 不越权 / 多命中提示 / alias 优先 / 404 / 拥有者已删）。
+- **M1（已修）**：`migratePersisted` 删除永不执行的 `version >= 7` 分支及对应用例。
+- **M5（已修）**：三份 jsdom 测试共用 `src/test/local-storage-shim.ts`。
+- **M7（已修）**：`server/wiki/CLAUDE.md` 登记新文件；components 文档补守卫说明。
+- **M2 / M3**：记入上方非目标。
+- **M4（记录）**：alias 分支的 `generateMetadata` 现返回 notFound 标题，但该分支同时 `permanentRedirect`，无用户可见影响。

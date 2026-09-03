@@ -38,9 +38,4 @@ describe('ui-store 持久化迁移', () => {
     expect(out.currentConversationId).toBe('c1');
     expect(out.darkMode).toBe(true);
   });
-
-  it('v7 及以后：lastPageBySubject 原样保留', () => {
-    const out = migratePersisted(v6, 7) as typeof v6;
-    expect(out.lastPageBySubject).toEqual(v6.lastPageBySubject);
-  });
 });

@@ -4,30 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// 见 components/__tests__/subjects-bootstrap.test.tsx：Node ≥22 的实验性 localStorage
-// 遮住 jsdom 的实现，zustand persist 需要一个真正可用的 Storage。
-vi.hoisted(() => {
-  const data = new Map<string, string>();
-  const memoryStorage: Storage = {
-    get length() {
-      return data.size;
-    },
-    clear: () => data.clear(),
-    getItem: (k) => data.get(k) ?? null,
-    key: (i) => [...data.keys()][i] ?? null,
-    removeItem: (k) => {
-      data.delete(k);
-    },
-    setItem: (k, v) => {
-      data.set(k, String(v));
-    },
-  };
-  Object.defineProperty(globalThis, 'localStorage', {
-    value: memoryStorage,
-    configurable: true,
-    writable: true,
-  });
-});
+// 必须先于 store 模块求值（ESM import 按顺序执行）；原因见该模块注释。
+import '@/test/local-storage-shim';
 
 const push = vi.fn();
 const refresh = vi.fn();
