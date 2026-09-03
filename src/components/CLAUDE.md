@@ -204,6 +204,7 @@ src/components/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-03 | `wiki/explain-card.tsx` 删除补 armed 两步确认：原实现一点垃圾桶即 `DELETE`（物理删卡片 + 图片资产，无撤销），与 plan「确认后 DELETE」不符。改为与同卡「并入正文」同款内联 armed（点一次变 danger 底显示「确认删除？」、`onBlur` 复位、再点才删），不引入模态。测试 `wiki/__tests__/explain-card-delete.test.tsx`；偏差记录 D-P2-6 |
 | 2026-09-03 | `wiki/explain-card.tsx` 展开/收起加过渡：正文包一层 `grid` 容器做 `grid-template-rows: 0fr ↔ 1fr`（正文高度由内容决定，`height:auto` 无法 transition，也不想为此测 DOM），箭头统一用 ChevronDown + `-rotate-90`。代价是收起后正文**留在 DOM**（卸载了就没有可收缩的内容），故收起时 `aria-hidden` + `inert` 同时摘出读屏与 Tab 序列；初始即收起的卡片仍懒渲染，展开过一次后常驻。`prefers-reduced-motion` 由 `globals.css` 的全局规则兜住，组件不重复处理。测试见 `wiki/__tests__/explain-card.test.tsx` |
 | 2026-09-02 | 定期维护（成熟度阶梯 + sweep）整体退役：`page_maturity` 启动期 DROP、maintenance settings key 清理、sweep/成熟度回写/邻居唤醒全链删除；re-enrich 手动/对话触发保留。spec/plan 见 `docs/{specs,plans}/2026-09-02-maintenance-retirement.md` |
 | 2026-09-01 | P3 reshape 退役：删除 `lens-feedback.tsx` / `layout/cognitive-lens-onboarding.tsx`；`page-actions` 只剩 Edit/Sources；`selection-ask-button` 选区信箱收窄 canonical-only；Settings「认知透镜」面板改为「读者画像」（`reader-profile`，仅 backgroundSummary）。见 `docs/plans/2026-09-01-reshape-retirement-p3.md` |

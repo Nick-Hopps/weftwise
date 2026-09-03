@@ -291,6 +291,7 @@ export const en = {
   'explainCard.merged': 'Merged into page',
   'explainCard.merge': 'Merge into page',
   'explainCard.mergeConfirm': 'Confirm merge?',
+  'explainCard.deleteConfirm': 'Confirm delete?',
   'explainCard.failed': 'Generation failed',
   'explainCard.unanchored': 'Detached notes (the anchored paragraph was rewritten)',
   'chat.currentContext': 'Current subject and page context',
