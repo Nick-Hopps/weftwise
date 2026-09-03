@@ -172,6 +172,7 @@ src/lib/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-03 | `markdown-client.ts` 新增 `normalizeMathDelimiters`：`math:true` **且未开 `selectionBlocks`** 时在源码字符串层把 LLM 常吐的 `\[…\]` / `\(…\)` 归一成 remark-math 唯一认得的 `$$…$$` / `$…$`（覆盖解释卡片、Chat；阅读页正文因 `selectionBlocks` 依赖原文 offset 而**刻意不归一**，归一会改变字符串长度让选区错位）。单趟扫描：替换产物不二次扫描、无正则回溯；`\[…\]` 独占成行才出块级 `$$`，行内保持行内以免撕裂列表/引用/表格；围栏/行内代码、已有 `$` 公式、`\\` 转义对原样拷贝；未闭合定界符起原样保留（流式）。评审处置与取舍见 `docs/specs/2026-09-03-math-delimiter-normalization.md` |
 | 2026-09-03 | 新增 `subject-follow.ts`：页面自报 subject 的纯决策。第二个根因：无 `?s=` 的 URL 服务端按 cookie 判 subject，cookie 只反映最后一次切换，Back / 刷新回到历史 URL 就落到「位于另一个主题」提示页；而 `useSwitchSubject` 离开时按 **store** 记忆页会在 store 与页面不一致时把 A 的页记到 B 名下，恢复时再撞同一提示页。修法：阅读页/来源页渲染 `PageSubjectSync` 自报 subject → store/cookie/记忆页跟随；服务端 `page-subject-fallback.ts` 在 cookie subject 缺页且唯一命中时直接渲染；store 迁移 v7 清空旧记忆。spec/plan 见 `docs/{specs,plans}/2026-09-03-page-declared-subject.md` |
 | 2026-09-03 | 新增 `subject-bootstrap.ts::decideBootstrapSubject`：把 `providers.tsx::SubjectsBootstrap` 的对齐决策抽成可单测纯函数，并加「`?s=` 仅在变化时覆盖」守卫。根因：切换 subject 时 `setCurrentSubject` 同步先行、`router.push` 异步后到，effect 因 store 变化重跑却读到旧页 URL 的 `?s=<旧 subject>`，把 store（连同 cookie）改回旧 subject——侧栏目录与正文因此各显示一个 subject，直到 `subjects` 查询重拉才对齐 |
 | 2026-09-01 | P3 reshape 退役：删除 `page-view-preference.ts`；`SelectionAnchorInput` 收窄 canonical-only（`sourceKind` 字段删除）；`RenderOptions.interactive` 去掉 `assumedKnown`（wikilink 纠错入口全链删除）；`StylePrefs`/`UserProfileDTO` 类型保留（/api/profile 仍返回历史 stylePrefs）。见 `docs/plans/2026-09-01-reshape-retirement-p3.md` |
