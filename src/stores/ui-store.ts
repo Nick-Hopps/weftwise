@@ -121,6 +121,11 @@ function syncSubjectCookie(slug: string): void {
 // v4: adds currentSubjectId/currentSubjectSlug for first-class subjects.
 // v5: adds currentConversationId (reset on subject change).
 // v6: adds lastPageBySubject (per-subject 上次打开的页面，跨刷新恢复)。
+// v7: 清空 lastPageBySubject——此前按 store 推断记账会把 A 的页记到 B 名下（store 与页面
+//     不一致时），污染条目会让恢复记忆页落到「位于另一个主题」提示页；记账改由页面自报
+//     subject 的 PageSubjectSync 负责（docs/specs/2026-09-03-page-declared-subject.md）。
+export const UI_STORE_VERSION = 7;
+
 interface LegacyPersistedState {
   darkMode?: boolean;
   rightPanelOpen?: boolean;
@@ -136,7 +141,7 @@ interface LegacyPersistedState {
   lastPageBySubject?: Record<string, string>;
 }
 
-function migratePersisted(persisted: unknown, version: number) {
+export function migratePersisted(persisted: unknown, version: number) {
   const prev = (persisted ?? {}) as LegacyPersistedState;
 
   const baseV3 = {
@@ -152,7 +157,8 @@ function migratePersisted(persisted: unknown, version: number) {
       currentSubjectId: prev.currentSubjectId ?? null,
       currentSubjectSlug: prev.currentSubjectSlug ?? GENERAL_SUBJECT_SLUG,
       currentConversationId: prev.currentConversationId ?? null,
-      lastPageBySubject: prev.lastPageBySubject ?? {},
+      // v7 之前的记忆页可能被污染，一次性丢弃；v7 起原样保留。
+      lastPageBySubject: version >= 7 ? prev.lastPageBySubject ?? {} : {},
     };
   }
 
@@ -306,7 +312,7 @@ export const useUIStore = create<UIState>()(
     }),
     {
       name: 'ui-store',
-      version: 6,
+      version: UI_STORE_VERSION,
       migrate: migratePersisted,
       partialize: (s) => ({
         darkMode: s.darkMode,
