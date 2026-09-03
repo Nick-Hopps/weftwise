@@ -7,9 +7,15 @@ import * as subjectsRepo from '@/server/db/repos/subjects-repo';
 import * as sourcesRepo from '@/server/db/repos/sources-repo';
 import { GENERAL_SUBJECT_SLUG } from '@/server/wiki/page-identity';
 import { readPageInSubject } from '@/server/wiki/wiki-store';
+import {
+  locatePage as locatePageWithDeps,
+  type ElsewhereHint,
+  type PageLocation,
+} from '@/server/wiki/locate-page';
 import { serializeWikiDocument } from '@/server/wiki/markdown';
 import WikiReadingView from '@/components/wiki/wiki-reading-view';
 import { RetitleNotice } from '@/components/wiki/retitle-notice';
+import { PageSubjectSync } from '@/components/subjects/page-subject-sync';
 import { decodeRouteSegments } from '@/lib/route-params';
 import type { Subject } from '@/lib/contracts';
 import { getServerI18n } from '@/lib/i18n/server';
@@ -21,10 +27,12 @@ interface WikiPageProps {
   searchParams?: Promise<{ s?: string }>;
 }
 
-async function resolveActiveSubject(searchSubjectSlug?: string): Promise<Subject> {
+async function resolveActiveSubject(
+  searchSubjectSlug?: string,
+): Promise<{ subject: Subject; explicit: boolean }> {
   if (searchSubjectSlug) {
     const fromQuery = subjectsRepo.getBySlug(searchSubjectSlug);
-    if (fromQuery) return fromQuery;
+    if (fromQuery) return { subject: fromQuery, explicit: true };
   }
   const store = await cookies();
   const slug = store.get(SUBJECT_COOKIE)?.value ?? GENERAL_SUBJECT_SLUG;
@@ -32,25 +40,37 @@ async function resolveActiveSubject(searchSubjectSlug?: string): Promise<Subject
   if (!resolved) {
     throw new Error('No project exists yet');
   }
-  return resolved;
+  return { subject: resolved, explicit: false };
+}
+
+/** 组合逻辑与测试在 `server/wiki/locate-page.ts`；这里只注入真实 repo。*/
+async function locatePage(slug: string, searchSubjectSlug?: string): Promise<PageLocation> {
+  const { subject, explicit } = await resolveActiveSubject(searchSubjectSlug);
+  return locatePageWithDeps(
+    { slug, activeSubject: subject, explicitSubject: explicit },
+    {
+      getPageBySlug: pagesRepo.getPageBySlug,
+      resolvePageAlias: pagesRepo.resolvePageAlias,
+      findPageBySlugAcrossSubjects: pagesRepo.findPageBySlugAcrossSubjects,
+      getSubjectById: subjectsRepo.getById,
+    },
+  );
 }
 
 export async function generateMetadata({ params, searchParams }: WikiPageProps): Promise<Metadata> {
   const { slug: slugParts } = await params;
   const slug = decodeRouteSegments(slugParts);
   const sp = (await searchParams) ?? {};
-  const subject = await resolveActiveSubject(sp.s);
-  const canonicalSlug = pagesRepo.resolvePageAlias(subject.id, slug) ?? slug;
-  const page = pagesRepo.getPageBySlug(subject.id, canonicalSlug);
+  const located = await locatePage(slug, sp.s);
 
-  if (!page) {
+  if (located.kind !== 'page') {
     const { t } = await getServerI18n();
     return { title: t('page.notFound') };
   }
 
   return {
-    title: `${page.title} — ${subject.name}`,
-    description: page.summary || undefined,
+    title: `${located.page.title} — ${located.subject.name}`,
+    description: located.page.summary || undefined,
   };
 }
 
@@ -58,33 +78,25 @@ export default async function WikiPage({ params, searchParams }: WikiPageProps) 
   const { slug: slugParts } = await params;
   const slug = decodeRouteSegments(slugParts);
   const sp = (await searchParams) ?? {};
-  const subject = await resolveActiveSubject(sp.s);
+  const located = await locatePage(slug, sp.s);
 
-  const page = pagesRepo.getPageBySlug(subject.id, slug);
-  if (!page) {
-    const canonicalSlug = pagesRepo.resolvePageAlias(subject.id, slug);
-    if (canonicalSlug) {
-      permanentRedirect(
-        `/wiki/${canonicalSlug}${sp.s ? `?s=${encodeURIComponent(sp.s)}` : ''}`,
-      );
-    }
-    const elsewhere = pagesRepo
-      .findPageBySlugAcrossSubjects(slug)
-      .filter((p) => p.subjectId !== subject.id);
-    if (elsewhere.length > 0) {
-      const hints = elsewhere
-        .map((p) => {
-          const owning = subjectsRepo.getById(p.subjectId);
-          return owning
-            ? { subject: owning, page: p }
-            : null;
-        })
-        .filter((h): h is { subject: Subject; page: typeof elsewhere[number] } => h !== null);
-
-      return <WikiPageElsewhere slug={slug} hints={hints} activeSubjectName={subject.name} />;
-    }
-    notFound();
+  if (located.kind === 'alias') {
+    permanentRedirect(
+      `/wiki/${located.canonicalSlug}${sp.s ? `?s=${encodeURIComponent(sp.s)}` : ''}`,
+    );
   }
+  if (located.kind === 'elsewhere') {
+    return (
+      <WikiPageElsewhere
+        slug={slug}
+        hints={located.hints}
+        activeSubjectName={located.subject.name}
+      />
+    );
+  }
+  if (located.kind === 'missing') notFound();
+
+  const { subject, page } = located;
 
   const doc = readPageInSubject(subject.slug, slug);
   if (!doc) notFound();
@@ -105,6 +117,8 @@ export default async function WikiPage({ params, searchParams }: WikiPageProps) 
 
   return (
     <>
+      {/* 页面自报 subject：客户端 store / cookie / 记忆页跟随服务端实际渲染的页面。*/}
+      <PageSubjectSync subject={{ id: subject.id, slug: subject.slug }} />
       <RetitleNotice />
       <WikiReadingView
         content={doc.body}
@@ -123,11 +137,6 @@ export default async function WikiPage({ params, searchParams }: WikiPageProps) 
       />
     </>
   );
-}
-
-interface ElsewhereHint {
-  subject: Subject;
-  page: { slug: string; title: string; subjectId: string };
 }
 
 async function WikiPageElsewhere({
