@@ -91,6 +91,7 @@ T1 → T2 → {T3, T4 并行} → T5 → T6。
 - 已修：I-1 并入的空行规整改为接缝局部（全局折叠会静默改写页面 code block 空行且忠实度护栏检不出）；I-2 卡片动作失败可见（`run()` catch → 卡片内错误行；生成入口 promise 不再裸挂）；Minor-1/2 剥例图覆盖行内形态、`parseImageDirective` 多标记全剥且不折叠卡片代码块；Minor-4 jobs-panel 补 `card-image` 文案。
 - 记录不修：Minor-3 `PATCH/DELETE /api/explain-cards/[id]` 与 `/api/card-assets/[id]` 无 subject 归属校验（单用户本地应用 + rendition-assets 同口径先例；merge 因写 vault 而校验）；Minor-6 merge route 按错误消息映射状态码（文案改动会漂移，待错误类型化时一并收）；Minor-7 SSE route 未接 `request.signal`（断开后多消费一次 LLM 流属成本问题，卡片仍正确落库）。
 - 偏差补记 D-P2-5：plan T4 的 failed 卡片「重试」动作未实现（当前删卡重选），留待后续。
+- 偏差补记 D-P2-6（2026-09-03 已修）：T4 写的「删除（确认后 `DELETE`）」实现时漏掉了确认，垃圾桶一点即物理删卡片 + 图片资产且无撤销。补为与同卡「并入正文」一致的 armed 两步内联确认（点一次变红显示「确认删除？」、失焦复位、再点才删），Nick 在模态弹窗与内联 armed 之间选了后者。测试 `wiki/__tests__/explain-card-delete.test.tsx`。独立评审无 Critical/Important；已修 Minor：armed 时 `title` 同步为「确认删除？」。记录不修：① 触屏（iOS Safari 点按不聚焦 button）armed 后无 blur 复位，与并入按钮同款遗留、非本次回归，若要收口应仿 `finding-row` 的 `nextDeleteArmed` 在其他动作开始时一并复位；② 未测「armed 删除后点并入/编辑不触发删除」与「busy 时不可 arm」，回归概率低。
 
 ## 风险
 

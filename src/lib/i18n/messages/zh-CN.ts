@@ -281,6 +281,7 @@ export const zhCN = {
   'explainCard.merged': '已并入正文',
   'explainCard.merge': '并入正文',
   'explainCard.mergeConfirm': '确认并入？',
+  'explainCard.deleteConfirm': '确认删除？',
   'explainCard.failed': '生成失败',
   'explainCard.unanchored': '未锚定笔记（原锚点段落已被改写）',
   'chat.currentContext': '当前主题与页面上下文',

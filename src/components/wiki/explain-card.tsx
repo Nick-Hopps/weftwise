@@ -9,7 +9,7 @@ import type { ExplainCard as ExplainCardData } from '@/lib/contracts';
 
 /**
  * 单张深入解释卡片（P2）：段落下方的浅色 aside。流式态只读增量文本；
- * ready 态可收起/编辑/删除；merged 态只读收起标注（并入后正文归 vault 真源）。
+ * ready 态可收起/编辑/删除（armed 两步确认）；merged 态只读收起标注（并入后正文归 vault 真源）。
  *
  * 展开/收起走 `grid-template-rows: 0fr ↔ 1fr` 过渡：正文高度由内容决定，
  * 无法对 `height: auto` 做 transition，也不想为此测量 DOM。代价是正文在收起后
@@ -36,6 +36,8 @@ export function ExplainCardView({
   const [busy, setBusy] = useState(false);
   // 并入是覆盖式正文写入：armed 两步确认（先例：orphan-source 删除）。
   const [mergeArmed, setMergeArmed] = useState(false);
+  // 删除是物理删除（卡片 + 图片资产）且无撤销：同样 armed 两步确认。
+  const [deleteArmed, setDeleteArmed] = useState(false);
   // 动作失败必须可见（评审 I-2）：尤其 merge 的锚点陈旧 422 若静默，用户以为已并入。
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -130,12 +132,22 @@ export function ExplainCardView({
             </button>
             <button
               type="button"
-              className="focus-ring rounded p-1 hover:bg-subtle text-danger"
-              title={t('common.delete')}
+              data-testid="explain-card-delete"
+              className={cn(
+                'focus-ring inline-flex items-center gap-1 rounded p-1 text-xs',
+                deleteArmed ? 'bg-danger text-white px-1.5' : 'hover:bg-subtle text-danger',
+              )}
+              title={deleteArmed ? t('explainCard.deleteConfirm') : t('common.delete')}
               disabled={busy}
-              onClick={() => run(() => onRemove(card.id))}
+              onBlur={() => setDeleteArmed(false)}
+              onClick={() => {
+                if (!deleteArmed) { setDeleteArmed(true); return; }
+                setDeleteArmed(false);
+                run(() => onRemove(card.id));
+              }}
             >
               <Trash2 className="h-3.5 w-3.5" />
+              {deleteArmed && t('explainCard.deleteConfirm')}
             </button>
           </>
         )}
