@@ -7,6 +7,7 @@ import * as subjectsRepo from '@/server/db/repos/subjects-repo';
 import * as sourcesRepo from '@/server/db/repos/sources-repo';
 import { GENERAL_SUBJECT_SLUG } from '@/server/wiki/page-identity';
 import { readPageInSubject } from '@/server/wiki/wiki-store';
+import { resolvePageSubjectFallback } from '@/server/wiki/page-subject-fallback';
 import { serializeWikiDocument } from '@/server/wiki/markdown';
 import WikiReadingView from '@/components/wiki/wiki-reading-view';
 import { RetitleNotice } from '@/components/wiki/retitle-notice';
@@ -22,10 +23,12 @@ interface WikiPageProps {
   searchParams?: Promise<{ s?: string }>;
 }
 
-async function resolveActiveSubject(searchSubjectSlug?: string): Promise<Subject> {
+async function resolveActiveSubject(
+  searchSubjectSlug?: string,
+): Promise<{ subject: Subject; explicit: boolean }> {
   if (searchSubjectSlug) {
     const fromQuery = subjectsRepo.getBySlug(searchSubjectSlug);
-    if (fromQuery) return fromQuery;
+    if (fromQuery) return { subject: fromQuery, explicit: true };
   }
   const store = await cookies();
   const slug = store.get(SUBJECT_COOKIE)?.value ?? GENERAL_SUBJECT_SLUG;
@@ -33,25 +36,67 @@ async function resolveActiveSubject(searchSubjectSlug?: string): Promise<Subject
   if (!resolved) {
     throw new Error('No project exists yet');
   }
-  return resolved;
+  return { subject: resolved, explicit: false };
+}
+
+type PageLocation =
+  | { kind: 'page'; subject: Subject; page: NonNullable<ReturnType<typeof pagesRepo.getPageBySlug>> }
+  | { kind: 'alias'; canonicalSlug: string }
+  | { kind: 'elsewhere'; subject: Subject; hints: ElsewhereHint[] }
+  | { kind: 'missing' };
+
+/**
+ * 定位要渲染的页：当前 subject 优先；找不到时依次考虑 alias 重定向、
+ * 「唯一拥有该 slug 的其他 subject」（仅当 `?s=` 未显式生效，见 `resolvePageSubjectFallback`）、
+ * 多 subject 同名的提示页、404。`generateMetadata` 与页面共用，保证两处结论一致。
+ */
+async function locatePage(slug: string, searchSubjectSlug?: string): Promise<PageLocation> {
+  const { subject, explicit } = await resolveActiveSubject(searchSubjectSlug);
+
+  const page = pagesRepo.getPageBySlug(subject.id, slug);
+  if (page) return { kind: 'page', subject, page };
+
+  const canonicalSlug = pagesRepo.resolvePageAlias(subject.id, slug);
+  if (canonicalSlug) return { kind: 'alias', canonicalSlug };
+
+  const elsewhere = pagesRepo
+    .findPageBySlugAcrossSubjects(slug)
+    .filter((p) => p.subjectId !== subject.id);
+  if (elsewhere.length === 0) return { kind: 'missing' };
+
+  const fallbackSubjectId = resolvePageSubjectFallback({
+    explicitSubject: explicit,
+    candidateSubjectIds: elsewhere.map((p) => p.subjectId),
+  });
+  if (fallbackSubjectId) {
+    const owning = subjectsRepo.getById(fallbackSubjectId);
+    const owned = owning ? pagesRepo.getPageBySlug(owning.id, slug) : null;
+    if (owning && owned) return { kind: 'page', subject: owning, page: owned };
+  }
+
+  const hints = elsewhere
+    .map((p): ElsewhereHint | null => {
+      const owning = subjectsRepo.getById(p.subjectId);
+      return owning ? { subject: owning, page: p } : null;
+    })
+    .filter((h): h is ElsewhereHint => h !== null);
+  return { kind: 'elsewhere', subject, hints };
 }
 
 export async function generateMetadata({ params, searchParams }: WikiPageProps): Promise<Metadata> {
   const { slug: slugParts } = await params;
   const slug = decodeRouteSegments(slugParts);
   const sp = (await searchParams) ?? {};
-  const subject = await resolveActiveSubject(sp.s);
-  const canonicalSlug = pagesRepo.resolvePageAlias(subject.id, slug) ?? slug;
-  const page = pagesRepo.getPageBySlug(subject.id, canonicalSlug);
+  const located = await locatePage(slug, sp.s);
 
-  if (!page) {
+  if (located.kind !== 'page') {
     const { t } = await getServerI18n();
     return { title: t('page.notFound') };
   }
 
   return {
-    title: `${page.title} — ${subject.name}`,
-    description: page.summary || undefined,
+    title: `${located.page.title} — ${located.subject.name}`,
+    description: located.page.summary || undefined,
   };
 }
 
@@ -59,33 +104,25 @@ export default async function WikiPage({ params, searchParams }: WikiPageProps) 
   const { slug: slugParts } = await params;
   const slug = decodeRouteSegments(slugParts);
   const sp = (await searchParams) ?? {};
-  const subject = await resolveActiveSubject(sp.s);
+  const located = await locatePage(slug, sp.s);
 
-  const page = pagesRepo.getPageBySlug(subject.id, slug);
-  if (!page) {
-    const canonicalSlug = pagesRepo.resolvePageAlias(subject.id, slug);
-    if (canonicalSlug) {
-      permanentRedirect(
-        `/wiki/${canonicalSlug}${sp.s ? `?s=${encodeURIComponent(sp.s)}` : ''}`,
-      );
-    }
-    const elsewhere = pagesRepo
-      .findPageBySlugAcrossSubjects(slug)
-      .filter((p) => p.subjectId !== subject.id);
-    if (elsewhere.length > 0) {
-      const hints = elsewhere
-        .map((p) => {
-          const owning = subjectsRepo.getById(p.subjectId);
-          return owning
-            ? { subject: owning, page: p }
-            : null;
-        })
-        .filter((h): h is { subject: Subject; page: typeof elsewhere[number] } => h !== null);
-
-      return <WikiPageElsewhere slug={slug} hints={hints} activeSubjectName={subject.name} />;
-    }
-    notFound();
+  if (located.kind === 'alias') {
+    permanentRedirect(
+      `/wiki/${located.canonicalSlug}${sp.s ? `?s=${encodeURIComponent(sp.s)}` : ''}`,
+    );
   }
+  if (located.kind === 'elsewhere') {
+    return (
+      <WikiPageElsewhere
+        slug={slug}
+        hints={located.hints}
+        activeSubjectName={located.subject.name}
+      />
+    );
+  }
+  if (located.kind === 'missing') notFound();
+
+  const { subject, page } = located;
 
   const doc = readPageInSubject(subject.slug, slug);
   if (!doc) notFound();
