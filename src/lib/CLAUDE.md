@@ -24,6 +24,7 @@
 | `search-snippet.ts` | 搜索片段纯函数：只解析 FTS 生成的受控 `<mark>` 对，返回普通/高亮文本段供 React 安全渲染；其他 HTML 与损坏标记保持普通文本 |
 | `ask-ai-floating-panel.ts` | Ask AI 悬浮工作面纯逻辑：锚点定位、受控尺寸最小/最大约束、窗口变化时矩形回收、移动 Sheet 下滑关闭阈值 |
 | `subject-nav.ts` | 🆕 subject 切换的可记忆路径判定与 query 拼接：`isRememberablePath`（`/wiki/*` / `/sources/*` 判定）/ `withSubjectParam`（`?s=<subject-slug>` 拼接） + 单测 |
+| `subject-bootstrap.ts` | 🆕 `decideBootstrapSubject`：`SubjectsBootstrap` 的纯决策——`?s=` 深链接（**仅当参数相对上次处理值变化**）> 持久化选择 > general > 首个；返回 null 表示 no-op。守卫的是「切换 subject 时 store 先变、URL 仍是旧页 `?s=`」这个窗口。`consumedUrlSlug` 决定下一轮的「上次值」：`?s=` 未命中列表时**不记账**，否则新建 subject 后缓存过期窗口内深链接进入会永远追不上 |
 | `job-started-event.ts` | 客户端后台任务启动事件契约：必须携带 `jobId/type/label/queueStatus`；PendingAction workflow 映射真实 job 类型，ingest 专属 UI 用 `isIngestJobStarted` 过滤 |
 | `error-format.ts` | 🆕 `describeErrorMessage(error)`：AI SDK `RetryError` 最后一次尝试自身 message 为空时，补上 `.lastError` 的 message/cause，避免真实原因丢失；`server/jobs/worker.ts` 与 `server/db/repos/jobs-repo.ts::failJob` 共用 |
 | `theme/read-theme-vars.ts` | 从 `document.documentElement` 读 CSS 变量（主题同步） |
@@ -170,6 +171,7 @@ src/lib/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-03 | 新增 `subject-bootstrap.ts::decideBootstrapSubject`：把 `providers.tsx::SubjectsBootstrap` 的对齐决策抽成可单测纯函数，并加「`?s=` 仅在变化时覆盖」守卫。根因：切换 subject 时 `setCurrentSubject` 同步先行、`router.push` 异步后到，effect 因 store 变化重跑却读到旧页 URL 的 `?s=<旧 subject>`，把 store（连同 cookie）改回旧 subject——侧栏目录与正文因此各显示一个 subject，直到 `subjects` 查询重拉才对齐 |
 | 2026-09-01 | P3 reshape 退役：删除 `page-view-preference.ts`；`SelectionAnchorInput` 收窄 canonical-only（`sourceKind` 字段删除）；`RenderOptions.interactive` 去掉 `assumedKnown`（wikilink 纠错入口全链删除）；`StylePrefs`/`UserProfileDTO` 类型保留（/api/profile 仍返回历史 stylePrefs）。见 `docs/plans/2026-09-01-reshape-retirement-p3.md` |
 | 2026-08-03 | Ask AI 联网来源：`contracts.ts` 新增 `WebCitation` 与 `AnswerCitation`（**判别字段 `pageSlug` / `url`，两类条目混存同一个 `messages.citations_json` 数组**——该列本就是 role-aware 证据 blob、repo 只校验 `Array.isArray`，故不加列不写迁移，存量行解析逐字节不变）；`QueryResult` 增 `webCitations`；`wiki-citation.ts` 新增 `normalizeCitationUrl` / `isWebCitation` / `splitAnswerCitations`。`normalizeCitationUrl` 放 lib 而非服务端是因为**记录侧（`query-tools` 存搜索结果）与解析侧（`citation-extract` 读答案）必须共用同一把尺子**，两边漂移会让真实来源因末尾斜杠/host 大小写/句末标点这类无意义差异对不上。spec/plan 见 `docs/{specs,plans}/2026-08-03-ask-ai-web-sources-and-tooltip.md` |
 | 2026-07-28 | `tool-activity.ts` 新增 `jobStageIcon(eventType)`：按事件类型前缀派生阶段图标（ingest→import / lint→scan-search / curate→folder-tree / fix→wrench / reenrich→sparkles / save→file-plus / research(-import)→globe / `job:cancelled`→stop / 其余 circle-dot），并把 `ToolActivityIconName` 扩到 28 个键。**刻意复用工具图标的同一套键**而非另起一套——日志时间线里工具行与阶段行混排，两套图标体系必然又长回「视觉割裂」；`job-log.ts` 的 `JobLogLine` 随之增加 `icon`（有 tool 取工具图标，否则取阶段图标），把图标决策留在可单测的纯函数层。**`agent:*` 不按前缀走而是拆三态**（`run-started`→circle-play / `step`→bot / `run-completed`→circle-check，其余 agent 子事件回退 bot）：实测一个 Ingest job 里 agent 事件占 1150/1154，只给一枚图标的话整列日志退化成同一个符号，读不出节奏；拆开后实测分布 400/379/379。run-completed 用中性灰 CircleCheck，与 job 级成功态的绿色裸 Check 分属两个层级 |

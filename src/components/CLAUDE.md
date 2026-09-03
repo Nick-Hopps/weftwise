@@ -132,7 +132,7 @@
 
 ### `providers.tsx`
 
-客户端 providers：TanStack Query 的 `QueryClientProvider`、主题初始化、内置 `<SubjectsBootstrap />`（启动时按 `?s=` URL > 持久化 > general > 列表第一个兜底初始化 `currentSubject*`，并通过引用比较跳过重复 set 防循环）。
+客户端 providers：TanStack Query 的 `QueryClientProvider`、主题初始化、内置 `<SubjectsBootstrap />`（按 `?s=` URL > 持久化 > general > 列表第一个兜底对齐 `currentSubject*`；决策抽为纯函数 `lib/subject-bootstrap.ts::decideBootstrapSubject`）。`?s=` 读的是 `useSearchParams()` 的**已提交**路由状态而非 `window.location`，且**只在该参数相对上次处理值真正变化时**才当作深链接覆盖——切换 subject 时 store 先变、导航后到，effect 因 store 变化重跑时 URL 仍是旧页的 `?s=<旧 subject>`，无此守卫会把刚切过去的 store 改回来，表现为侧栏目录与正文各显示一个 subject（2026-09-03 修）。
 
 ### `error-boundary.tsx`
 

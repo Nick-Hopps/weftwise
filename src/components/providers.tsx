@@ -1,13 +1,15 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import {
   QueryClient,
   QueryClientProvider,
   useQuery,
 } from '@tanstack/react-query';
-import { GENERAL_SUBJECT_SLUG, useUIStore } from '@/stores/ui-store';
+import { useUIStore } from '@/stores/ui-store';
 import { apiFetch } from '@/lib/api-fetch';
+import { consumedUrlSlug, decideBootstrapSubject } from '@/lib/subject-bootstrap';
 import type { SubjectListEntry } from '@/lib/contracts';
 import { GlobalJobTracker } from '@/components/shared/global-job-tracker';
 import { ScrollbarAutohide } from '@/components/shared/scrollbar-autohide';
@@ -72,13 +74,20 @@ async function fetchSubjects(): Promise<SubjectListEntry[]> {
 }
 
 /**
- * Reconcile the persisted subject with the server's truth on boot.
+ * Reconcile the persisted subject with the server's truth on boot and on
+ * cross-subject deep links.
  *
  * - Persists the `subjects` query under the same key SubjectSwitcher uses, so
  *   the dropdown opens with no spinner.
  * - If the persisted `currentSubjectId` is missing on the server (deleted
  *   elsewhere), fall back to "general"; otherwise leave the persisted choice
  *   untouched.
+ * - `?s=<slug>` on the *committed* URL wins over the persisted choice, but only
+ *   when that param actually changed since we last handled it. Re-running on a
+ *   store change while a navigation is still in flight must not read the stale
+ *   `?s=` of the page being left and flip the store back — that split the
+ *   sidebar from the content on every subject switch. Decision logic lives in
+ *   `decideBootstrapSubject` so it can be unit-tested.
  * - Always rewrites the store with a canonical `{id, slug}` so the cookie
  *   used by server middleware stays in sync.
  */
@@ -86,6 +95,13 @@ function SubjectsBootstrap() {
   const setCurrentSubject = useUIStore((s) => s.setCurrentSubject);
   const currentSubjectId = useUIStore((s) => s.currentSubjectId);
   const currentSubjectSlug = useUIStore((s) => s.currentSubjectSlug);
+  // Committed router state: it only changes once the navigation has landed.
+  // When this effect re-runs because the store changed mid-navigation, the
+  // value here is still the previous page's — but it equals the value we
+  // already handled, so the comparison below identifies it as stale instead
+  // of misreading it as a fresh deep link (which window.location invited).
+  const urlSlug = useSearchParams().get('s');
+  const lastAppliedUrlSlug = useRef<string | null | undefined>(undefined);
 
   const { data: subjects } = useQuery({
     queryKey: ['subjects'],
@@ -96,36 +112,18 @@ function SubjectsBootstrap() {
   useEffect(() => {
     if (!subjects || subjects.length === 0) return;
 
-    // Cross-subject deep links (e.g. `/wiki/foo?s=frontend`) win over the
-    // persisted choice — the SSR pages already use `?s` to pick a subject, so
-    // the client store has to follow or sidebar/graph/search drift apart.
-    // Read window.location directly so we don't drag the whole tree into a
-    // useSearchParams Suspense boundary.
-    const overrideSlug =
-      typeof window !== 'undefined'
-        ? new URLSearchParams(window.location.search).get('s')
-        : null;
-    const override = overrideSlug
-      ? subjects.find((s) => s.slug === overrideSlug)
-      : null;
+    const target = decideBootstrapSubject({
+      subjects,
+      current: { id: currentSubjectId, slug: currentSubjectSlug },
+      urlSlug,
+      lastAppliedUrlSlug: lastAppliedUrlSlug.current,
+    });
+    lastAppliedUrlSlug.current = consumedUrlSlug(subjects, urlSlug, lastAppliedUrlSlug.current);
 
-    const persistedMatch = currentSubjectId
-      ? subjects.find((s) => s.id === currentSubjectId)
-      : null;
-
-    const target =
-      override ??
-      persistedMatch ??
-      subjects.find((s) => s.slug === GENERAL_SUBJECT_SLUG) ??
-      subjects[0];
-
-    // Skip the no-op case so we don't churn the cookie (and any downstream
+    // null = no-op; skipping it avoids churning the cookie (and downstream
     // listeners) on every render that subscribes to the same subject.
-    if (target.id === currentSubjectId && target.slug === currentSubjectSlug) {
-      return;
-    }
-    setCurrentSubject({ id: target.id, slug: target.slug });
-  }, [subjects, currentSubjectId, currentSubjectSlug, setCurrentSubject]);
+    if (target) setCurrentSubject(target);
+  }, [subjects, urlSlug, currentSubjectId, currentSubjectSlug, setCurrentSubject]);
 
   return null;
 }
@@ -139,7 +137,10 @@ export function Providers({ children, initialLocale }: { children: React.ReactNo
         <DarkModeInitializer />
         <ScrollbarAutohide />
         <GlobalHotkeys />
-        <SubjectsBootstrap />
+        {/* useSearchParams 需要 Suspense 边界；该组件不渲染 UI，fallback 为空即可。*/}
+        <Suspense fallback={null}>
+          <SubjectsBootstrap />
+        </Suspense>
         {children}
         <CommandPalette />
         <ContextPanelSheet />
