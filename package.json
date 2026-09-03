@@ -2,6 +2,9 @@
   "name": "weftwise",
   "version": "0.81.0",
   "private": true,
+  "engines": {
+    "node": ">=22.22.0"
+  },
   "scripts": {
     "prepare": "git config core.hooksPath .githooks || true",
     "dev": "next dev",
@@ -73,7 +76,7 @@
     "@testing-library/react": "^16.3.3",
     "@types/adm-zip": "^0.5.8",
     "@types/better-sqlite3": "^7.6.0",
-    "@types/node": "^20",
+    "@types/node": "^22",
     "@types/pdf-parse": "^1.1.4",
     "@types/react": "^19",
     "@types/react-dom": "^19",

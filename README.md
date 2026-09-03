@@ -111,7 +111,7 @@ flowchart TB
 
 ### 环境要求
 
-- Node.js 20+
+- Node.js 22.22+（`.nvmrc` 与 `package.json#engines` 已声明；jsdom 30 的硬性要求）
 - npm
 - git
 - 至少一个 LLM provider 的 API key，或可访问的 Ollama / OpenAI-compatible 服务
