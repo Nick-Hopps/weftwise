@@ -7,6 +7,7 @@ import { analyzeHtmlSafety } from '@/server/sources/html-safety';
 import { readUrlSourceReference } from '@/server/sources/url-source';
 import { readUrlSourceReaderContent } from '@/server/sources/source-reader';
 import { SourceViewer } from '../../_components/source-viewer';
+import { PageSubjectSync } from '@/components/subjects/page-subject-sync';
 import { decodeRouteSegment } from '@/lib/route-params';
 import type { PageSourceFormat } from '@/lib/contracts';
 import { getServerI18n } from '@/lib/i18n/server';
@@ -57,15 +58,19 @@ export default async function SourcePage({ params }: { params: Promise<{ id: str
     : { text: undefined, truncated: false };
 
   return (
-    <SourceViewer
-      id={source.id}
-      filename={source.filename}
-      format={format}
-      content={content}
-      htmlSafety={htmlSafety}
-      sourceUrl={urlReference?.originUrl}
-      readerText={readerContent.text}
-      readerTextTruncated={readerContent.truncated}
-    />
+    <>
+      {/* 来源页的 subject 由 source 自身决定：客户端 store / 记忆页跟随它。*/}
+      <PageSubjectSync subject={{ id: subject.id, slug: subject.slug }} />
+      <SourceViewer
+        id={source.id}
+        filename={source.filename}
+        format={format}
+        content={content}
+        htmlSafety={htmlSafety}
+        sourceUrl={urlReference?.originUrl}
+        readerText={readerContent.text}
+        readerTextTruncated={readerContent.truncated}
+      />
+    </>
   );
 }

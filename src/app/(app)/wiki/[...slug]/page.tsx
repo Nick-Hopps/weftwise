@@ -10,6 +10,7 @@ import { readPageInSubject } from '@/server/wiki/wiki-store';
 import { serializeWikiDocument } from '@/server/wiki/markdown';
 import WikiReadingView from '@/components/wiki/wiki-reading-view';
 import { RetitleNotice } from '@/components/wiki/retitle-notice';
+import { PageSubjectSync } from '@/components/subjects/page-subject-sync';
 import { decodeRouteSegments } from '@/lib/route-params';
 import type { Subject } from '@/lib/contracts';
 import { getServerI18n } from '@/lib/i18n/server';
@@ -105,6 +106,8 @@ export default async function WikiPage({ params, searchParams }: WikiPageProps) 
 
   return (
     <>
+      {/* 页面自报 subject：客户端 store / cookie / 记忆页跟随服务端实际渲染的页面。*/}
+      <PageSubjectSync subject={{ id: subject.id, slug: subject.slug }} />
       <RetitleNotice />
       <WikiReadingView
         content={doc.body}
