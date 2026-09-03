@@ -82,6 +82,16 @@ describe('MarkdownText', () => {
     expect(html).toContain('overflow-x-auto');
     expect(html).toContain('[&amp;&gt;table]:table-fixed');
   });
+
+  it('渲染 KaTeX 数学公式与 mermaid 组件（与阅读页正文同管线）', () => {
+    const html = renderToStaticMarkup(React.createElement(MarkdownText, {
+      content: '缩放为 $\\lambda_1\\lambda_2$。\n\n```mermaid\nflowchart LR\n  A --> B\n```\n',
+    }));
+
+    expect(html).toContain('katex');
+    expect(html).not.toContain('$\\lambda_1');
+    expect(html).toContain('data-mermaid-src');
+  });
 });
 
 describe('MessageCitations', () => {

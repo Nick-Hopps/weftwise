@@ -28,7 +28,8 @@ interface MessageListProps {
 
 // Memoize to prevent re-parsing on every streaming tick for unchanged messages
 export const MarkdownText = memo(function MarkdownText({ content }: { content: string }) {
-  const rendered = useMemo(() => renderMarkdown(content), [content]);
+  // 与阅读页正文同管线：math 必须显式开启（renderMarkdown 缺省关闭）。
+  const rendered = useMemo(() => renderMarkdown(content, undefined, { math: true }), [content]);
   return (
     <div className={cn(
       'min-w-0 max-w-full overflow-x-auto text-sm leading-[22px] text-foreground',
