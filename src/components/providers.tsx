@@ -91,7 +91,7 @@ async function fetchSubjects(): Promise<SubjectListEntry[]> {
  * - Always rewrites the store with a canonical `{id, slug}` so the cookie
  *   used by server middleware stays in sync.
  */
-function SubjectsBootstrap() {
+export function SubjectsBootstrap() {
   const setCurrentSubject = useUIStore((s) => s.setCurrentSubject);
   const currentSubjectId = useUIStore((s) => s.currentSubjectId);
   const currentSubjectSlug = useUIStore((s) => s.currentSubjectSlug);

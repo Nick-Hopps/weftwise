@@ -132,7 +132,7 @@
 
 ### `providers.tsx`
 
-客户端 providers：TanStack Query 的 `QueryClientProvider`、主题初始化、内置 `<SubjectsBootstrap />`（按 `?s=` URL > 持久化 > general > 列表第一个兜底对齐 `currentSubject*`；决策抽为纯函数 `lib/subject-bootstrap.ts::decideBootstrapSubject`）。`?s=` 读的是 `useSearchParams()` 的**已提交**路由状态而非 `window.location`，且**只在该参数相对上次处理值真正变化时**才当作深链接覆盖——切换 subject 时 store 先变、导航后到，effect 因 store 变化重跑时 URL 仍是旧页的 `?s=<旧 subject>`，无此守卫会把刚切过去的 store 改回来，表现为侧栏目录与正文各显示一个 subject（2026-09-03 修）。
+客户端 providers：TanStack Query 的 `QueryClientProvider`、主题初始化、内置 `<SubjectsBootstrap />`（按 `?s=` URL > 持久化 > general > 列表第一个兜底对齐 `currentSubject*`；决策抽为纯函数 `lib/subject-bootstrap.ts::decideBootstrapSubject`）。`?s=` 读的是 `useSearchParams()` 的**已提交**路由状态而非 `window.location`，且**只在该参数相对上次处理值真正变化时**才当作深链接覆盖——切换 subject 时 store 先变、导航后到，effect 因 store 变化重跑时 URL 仍是旧页的 `?s=<旧 subject>`，无此守卫会把刚切过去的 store 改回来，表现为侧栏目录与正文各显示一个 subject（2026-09-03 修）。`SubjectsBootstrap` 以命名导出暴露**仅供测试**：`__tests__/subjects-bootstrap.test.tsx` 用 jsdom + testing-library 复现「store 先变、URL 后到、Back 回旧 `?s=`」的完整时序（变异验证：把 `lastAppliedUrlSlug` 固定为 `undefined` 即旧行为，该用例必红）。另一半观感问题——正文等 RSC 往返期间原地保留旧页——由 `app/(app)/loading.tsx` 的骨架屏过渡态覆盖。
 
 ### `error-boundary.tsx`
 
