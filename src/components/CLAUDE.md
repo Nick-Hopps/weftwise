@@ -202,6 +202,7 @@ src/components/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-03 | `wiki/explain-card.tsx` 展开/收起加过渡：正文包一层 `grid` 容器做 `grid-template-rows: 0fr ↔ 1fr`（正文高度由内容决定，`height:auto` 无法 transition，也不想为此测 DOM），箭头统一用 ChevronDown + `-rotate-90`。代价是收起后正文**留在 DOM**（卸载了就没有可收缩的内容），故收起时 `aria-hidden` + `inert` 同时摘出读屏与 Tab 序列；初始即收起的卡片仍懒渲染，展开过一次后常驻。`prefers-reduced-motion` 由 `globals.css` 的全局规则兜住，组件不重复处理。测试见 `wiki/__tests__/explain-card.test.tsx` |
 | 2026-09-02 | 定期维护（成熟度阶梯 + sweep）整体退役：`page_maturity` 启动期 DROP、maintenance settings key 清理、sweep/成熟度回写/邻居唤醒全链删除；re-enrich 手动/对话触发保留。spec/plan 见 `docs/{specs,plans}/2026-09-02-maintenance-retirement.md` |
 | 2026-09-01 | P3 reshape 退役：删除 `lens-feedback.tsx` / `layout/cognitive-lens-onboarding.tsx`；`page-actions` 只剩 Edit/Sources；`selection-ask-button` 选区信箱收窄 canonical-only；Settings「认知透镜」面板改为「读者画像」（`reader-profile`，仅 backgroundSummary）。见 `docs/plans/2026-09-01-reshape-retirement-p3.md` |
 | 2026-09-01 | P2 深入解释卡片前端：`selection-ask-button` 扩为 Ask AI/深入解释双动作（reshape 视图不给后者）；新增 `wiki/explain-card.tsx`（流式/编辑/收起/删除/armed 两步并入）与 `wiki/explain-cards-layer.tsx`（按 `data-md-block-*` 三级锚点匹配 portal 到块下方，失配降级页尾未锚定区）；`hooks/use-explain-cards.ts`（列表 + SSE 生成 + 例图有界轮询）；SSE parser 抽 `lib/sse-parser.ts` 单一实现（chat 同步改引） |
