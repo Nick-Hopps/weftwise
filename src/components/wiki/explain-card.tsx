@@ -37,8 +37,10 @@ export function ExplainCardView({
   const content = isStreaming ? streamingText : card.contentMd;
   const collapsed = !isStreaming && card.collapsed;
 
+  // 与阅读页正文同管线：math 必须显式开启（renderMarkdown 缺省关闭）。
+  // headingAnchors/selectionBlocks/interactive 不开——卡片是无标题的独立 aside。
   const rendered = useMemo(
-    () => (collapsed || editing ? null : renderMarkdown(content)),
+    () => (collapsed || editing ? null : renderMarkdown(content, undefined, { math: true })),
     [content, collapsed, editing],
   );
 

@@ -35,6 +35,11 @@ describe('buildExplainCardUserPrompt', () => {
   it('system prompt 声明例图标记行协议', () => {
     expect(EXPLAIN_CARD_SYSTEM_PROMPT).toContain('<!--image:');
   });
+
+  it('携带 mermaid v11 语法纪律（node 与 edge label 特殊字符须引号包裹）', () => {
+    expect(EXPLAIN_CARD_SYSTEM_PROMPT).toContain('mermaid v11');
+    expect(EXPLAIN_CARD_SYSTEM_PROMPT).toContain('edge labels');
+  });
 });
 
 describe('parseImageDirective', () => {
