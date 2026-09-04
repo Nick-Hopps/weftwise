@@ -348,6 +348,24 @@ export const explainCardAssets = sqliteTable(
   (t) => ({ cardIdx: index('explain_card_assets_card_idx').on(t.cardId) }),
 );
 
+// 选中文本高亮（四色）：用户标记，DB 主存、不进 vault、不过 Saga、不写证据。
+// anchor_json 为 PersistedTextRangeAnchor（块锚点 + 块内渲染文本 occurrence）。
+export const pageHighlights = sqliteTable(
+  'page_highlights',
+  {
+    id: text('id').primaryKey(),
+    subjectId: text('subject_id')
+      .notNull()
+      .references(() => subjects.id, { onDelete: 'cascade' }),
+    pageSlug: text('page_slug').notNull(),
+    anchorJson: text('anchor_json').notNull(), // PersistedTextRangeAnchor
+    color: text('color').notNull(), // orange|yellow|blue|green
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => ({ pageIdx: index('page_highlights_page_idx').on(t.subjectId, t.pageSlug) }),
+);
+
 // T3.2：待研究问题队列（Ask AI 未命中信号 + 手动添加），subject-scoped。
 export const researchBacklog = sqliteTable('research_backlog', {
   id: text('id').primaryKey(),

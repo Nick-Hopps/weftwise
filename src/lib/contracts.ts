@@ -864,7 +864,8 @@ export const ImageGenerateInputSchema = z.object({
 
 export type ImageGenerateInput = z.infer<typeof ImageGenerateInputSchema>;
 
-export const PersistedMarkdownBlockAnchorSchema = z.object({
+/** 块锚点的字段形状；`.refine` 后的 schema 不可 extend，故基础 object 单列。 */
+const markdownBlockAnchorFields = {
   start: z.number().int().nonnegative(),
   end: z.number().int().positive(),
   markdown: z.string().min(1),
@@ -872,10 +873,17 @@ export const PersistedMarkdownBlockAnchorSchema = z.object({
   suffix: z.string(),
   quote: z.string().trim().min(1),
   section: z.string().trim().min(1).nullable(),
-}).strict().refine((anchor) => anchor.end > anchor.start, {
+} as const;
+
+const endAfterStart = {
   message: 'anchor end must be after start',
-  path: ['end'],
-});
+  path: ['end'] as const,
+};
+
+export const PersistedMarkdownBlockAnchorSchema = z
+  .object(markdownBlockAnchorFields)
+  .strict()
+  .refine((anchor) => anchor.end > anchor.start, endAfterStart);
 
 /** 审批与后台任务持久化的 canonical Markdown 块锚点。 */
 export type PersistedMarkdownBlockAnchor = z.infer<typeof PersistedMarkdownBlockAnchorSchema>;
@@ -1147,6 +1155,43 @@ export interface ExplainCard {
   collapsed: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+// ── 选中文本高亮（四色，用户标记）────────────────────────────
+// 与深入解释卡片同为「DB 主存、不进 vault、不过 Saga」的旁路实体，但更轻：
+// 不写证据（C1：高亮是中性标记，不该抬难度也不该算掌握）、不触发任何 job。
+
+export const HighlightColorSchema = z.enum(['orange', 'yellow', 'blue', 'green']);
+export type HighlightColor = z.infer<typeof HighlightColorSchema>;
+
+/**
+ * 高亮锚点：块级沿用 `PersistedMarkdownBlockAnchor`（原文/prefix/suffix 三级重定位），
+ * 块内定位改用**渲染后纯文本**坐标——`quote` + 它在块渲染文本中的第 `occurrence`
+ * 次出现（0 起）。刻意不反算 Markdown 源码 offset：`**`/链接/公式语法让源码与
+ * 渲染文本长度不一致，反算既复杂又在页面重写后极易错位。
+ */
+export const PersistedTextRangeAnchorSchema = z
+  .object({ ...markdownBlockAnchorFields, occurrence: z.number().int().nonnegative() })
+  .strict()
+  .refine((anchor) => anchor.end > anchor.start, endAfterStart);
+
+export type PersistedTextRangeAnchor = z.infer<typeof PersistedTextRangeAnchorSchema>;
+
+export interface PageHighlight {
+  id: string;
+  subjectId: string;
+  pageSlug: string;
+  color: HighlightColor;
+  /** `anchor.quote` 即高亮文本。 */
+  anchor: PersistedTextRangeAnchor;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 前端创建输入：选区块锚点 + 块内出现序号 + 颜色。 */
+export interface HighlightCreateInput extends SelectionAnchorInput {
+  occurrence: number;
+  color: HighlightColor;
 }
 
 export type MasteryState = 'unknown' | 'exposed' | 'mastered' | 'struggling';
