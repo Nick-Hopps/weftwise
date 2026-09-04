@@ -13,7 +13,7 @@ vi.mock('../../wiki/wiki-store', () => ({
 }));
 
 const mockCreate = vi.hoisted(() => vi.fn());
-const mockListForPage = vi.hoisted(() => vi.fn(() => []));
+const mockListForPage = vi.hoisted(() => vi.fn((..._a: unknown[]) => []));
 vi.mock('../../db/repos/highlights-repo', () => ({
   create: (...a: unknown[]) => mockCreate(...a),
   listForPage: (...a: unknown[]) => mockListForPage(...a),

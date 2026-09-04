@@ -6,8 +6,11 @@ import {
   selectionRefId,
   findNearestHeadingText,
   findSelectionBlockRange,
+  textOffsetInBlock,
+  computeTextOccurrence,
   type HeadingScanNode,
   type SelectionBlockScanNode,
+  type TextScanNode,
 } from '@/lib/selection-text';
 
 /** 构造一个最小假节点，便于在 node 环境下测试标题扫描。 */
@@ -136,5 +139,69 @@ describe('findSelectionBlockRange', () => {
     });
     expect(findSelectionBlockRange(blockNode(), valid)).toBeNull();
     expect(findSelectionBlockRange(valid, earlier)).toBeNull();
+  });
+});
+
+// ── 块内渲染文本坐标（高亮）─────────────────────────────────────────────────
+
+/** 构造最小文本扫描节点：元素传 children，文本节点传 text。 */
+function el(children: TextScanNode[]): TextScanNode {
+  return { nodeType: 1, textContent: children.map((c) => c.textContent ?? '').join(''), childNodes: children };
+}
+function txt(text: string): TextScanNode {
+  return { nodeType: 3, textContent: text, childNodes: [] };
+}
+
+describe('textOffsetInBlock', () => {
+  it('单个文本节点：偏移原样返回', () => {
+    const t = txt('切线空间由 TBN 基定义');
+    expect(textOffsetInBlock(el([t]), t, 6)).toBe(6);
+  });
+
+  it('跨多个文本节点：累加在先的文本长度（含 inline 元素）', () => {
+    const a = txt('切线空间由 ');
+    const strongInner = txt('TBN 基');
+    const b = txt('定义。');
+    const block = el([a, el([strongInner]), b]);
+    expect(textOffsetInBlock(block, strongInner, 0)).toBe(6);
+    expect(textOffsetInBlock(block, b, 1)).toBe(6 + 5 + 1); // 'TBN 基' 为 5 字符
+  });
+
+  it('容器是元素时：偏移按其前 offset 个子节点的文本长度计', () => {
+    const a = txt('abc');
+    const b = txt('de');
+    const block = el([a, b]);
+    expect(textOffsetInBlock(block, block, 1)).toBe(3);
+    expect(textOffsetInBlock(block, block, 2)).toBe(5);
+  });
+
+  it('容器不在块内 → null', () => {
+    const outside = txt('别处');
+    expect(textOffsetInBlock(el([txt('abc')]), outside, 0)).toBeNull();
+  });
+});
+
+describe('computeTextOccurrence', () => {
+  const text = '重复词开头，中间重复词，末尾重复词。';
+
+  it('首次出现 → 0', () => {
+    expect(computeTextOccurrence(text, 0, '重复词')).toBe(0);
+  });
+
+  it('第二次出现 → 1', () => {
+    expect(computeTextOccurrence(text, text.indexOf('重复词', 1), '重复词')).toBe(1);
+  });
+
+  it('第三次出现 → 2', () => {
+    expect(computeTextOccurrence(text, text.lastIndexOf('重复词'), '重复词')).toBe(2);
+  });
+
+  it('起点处文本与 quote 不符 → null（选区含非文本节点等）', () => {
+    expect(computeTextOccurrence(text, 1, '重复词')).toBeNull();
+  });
+
+  it('空 quote 或负偏移 → null', () => {
+    expect(computeTextOccurrence(text, 0, '')).toBeNull();
+    expect(computeTextOccurrence(text, -1, '重复词')).toBeNull();
   });
 });

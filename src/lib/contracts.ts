@@ -877,7 +877,7 @@ const markdownBlockAnchorFields = {
 
 const endAfterStart = {
   message: 'anchor end must be after start',
-  path: ['end'] as const,
+  path: ['end'],
 };
 
 export const PersistedMarkdownBlockAnchorSchema = z

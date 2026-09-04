@@ -6,8 +6,11 @@ import {
   truncateForContext,
   findNearestHeadingText,
   findSelectionBlockRange,
+  textOffsetInBlock,
+  computeTextOccurrence,
   type HeadingScanNode,
   type SelectionBlockScanNode,
+  type TextScanNode,
 } from '@/lib/selection-text';
 
 export interface SelectionRect {
@@ -25,6 +28,15 @@ export interface SelectionInfo {
   endRect: SelectionRect;
   blockStart: number;
   blockEnd: number;
+  /** 选区是否落在单个顶层块内（高亮的前提，spec D2）。 */
+  singleBlock: boolean;
+  /**
+   * 高亮用的块内定位：选区在其所属块渲染文本中的原样子串与出现序号。
+   * 跨块、或起点处渲染文本与选区不符（含公式/图片等非文本内容）时为 null——
+   * 调用方据此禁用高亮，而不是存一个必然错位的锚点。
+   */
+  rangeText: string | null;
+  occurrence: number | null;
 }
 
 /**
@@ -78,6 +90,10 @@ export function useTextSelection(
         setSelection(null);
         return;
       }
+      // 起点所属块元素：单块判定与块内坐标都以它为基准。
+      const blockEl = startEl?.closest?.('[data-md-block-start]') ?? null;
+      const blockStartOnly = blockEl ? Number(blockEl.getAttribute('data-md-block-start')) : NaN;
+      const blockEndOnly = blockEl ? Number(blockEl.getAttribute('data-md-block-end')) : NaN;
       const section = findNearestHeadingText(
         startEl as unknown as HeadingScanNode | null,
       );
@@ -85,9 +101,34 @@ export function useTextSelection(
         (item) => item.width > 0 || item.height > 0,
       );
       const endDomRect = clientRects[clientRects.length - 1] ?? domRect;
+      // 高亮的块内坐标：只在单块选区上计算。
+      const singleBlock = blockRange.blockStart === blockStartOnly
+        && blockRange.blockEnd === blockEndOnly;
+      let rangeText: string | null = null;
+      let occurrence: number | null = null;
+      if (singleBlock && blockEl) {
+        const blockText = blockEl.textContent ?? '';
+        const startOffset = textOffsetInBlock(
+          blockEl as unknown as TextScanNode,
+          range.startContainer as unknown as TextScanNode,
+          range.startOffset,
+        );
+        const raw = range.toString();
+        if (startOffset !== null && raw.length > 0) {
+          const computed = computeTextOccurrence(blockText, startOffset, raw);
+          if (computed !== null) {
+            rangeText = raw;
+            occurrence = computed;
+          }
+        }
+      }
+
       setSelection({
         text: truncateForContext(norm),
         section,
+        singleBlock,
+        rangeText,
+        occurrence,
         rect: {
           top: domRect.top,
           left: domRect.left,
