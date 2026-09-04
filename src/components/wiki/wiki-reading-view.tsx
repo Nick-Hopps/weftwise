@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -29,6 +29,7 @@ import { SectionLabel } from '@/components/ui/panel';
 import { useApiFetch } from '@/lib/api-fetch';
 import { renderMarkdown } from '@/lib/markdown-client';
 import { cn } from '@/lib/cn';
+import { findScrollContainer, restoreViewportTop, viewportTopWithin } from '@/lib/scroll-anchor';
 import { extractArticleToc } from '@/lib/article-toc';
 import type { PageSourceDoc, PageSourceFormat } from '@/lib/contracts';
 import { useI18n } from '@/components/i18n-provider';
@@ -57,6 +58,36 @@ interface WikiReadingViewProps {
 }
 
 const SPLIT_KEY = 'wiki:split';
+
+/** 并入后补偿阅读位置的有效窗口：覆盖「删卡 + RSC 刷新」两步落地，过后不再纠正。 */
+const ANCHOR_RESTORE_WINDOW_MS = 5_000;
+
+interface PendingAnchor {
+  blockStart: string;
+  viewportTop: number;
+  at: number;
+}
+
+/**
+ * 记下某卡片锚点块当前在滚动视口里的位置。锚点块本身在插入点之前，
+ * 其 `data-md-block-start` 偏移不受并入影响，刷新后可原样找回。
+ */
+function captureCardAnchor(cardId: string): PendingAnchor | null {
+  const slot = document.querySelector(`[data-explain-card-slot="${CSS.escape(cardId)}"]`);
+  const block = slot?.previousElementSibling as HTMLElement | null;
+  const blockStart = block?.dataset.mdBlockStart;
+  if (!block || !blockStart) return null;
+  const container = findScrollContainer(block);
+  if (!container) return null;
+  return { blockStart, viewportTop: viewportTopWithin(container, block), at: Date.now() };
+}
+
+function restoreCardAnchor(pending: PendingAnchor): void {
+  const block = document.querySelector(`[data-md-block-start="${CSS.escape(pending.blockStart)}"]`);
+  const container = block ? findScrollContainer(block) : null;
+  if (!block || !container) return;
+  restoreViewportTop(container, block, pending.viewportTop);
+}
 
 export default function WikiReadingView(props: WikiReadingViewProps) {
   const { backlinks, sourceCount, editHref, ...rendererProps } = props;
@@ -133,13 +164,41 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     [pageHighlights.createHighlight], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const router = useRouter();
+  // 并入会分两步改变页面高度（卡片被删 + 正文插入新内容），而整篇正文的 DOM 节点
+  // 在 RSC 刷新时被 React 全部换掉，浏览器的 scroll anchoring 锚点随之失效——实测
+  // 阅读位置会跳走上千像素。这里记住锚点块并在两步都落地后把它拉回原位。
+  const pendingAnchorRef = useRef<{ blockStart: string; viewportTop: number; at: number } | null>(null);
   const mergeCardAndRefresh = useCallback(
     async (id: string) => {
-      await explainCards.mergeCard(id); // 失败由卡片组件的 run() 捕获展示
+      pendingAnchorRef.current = captureCardAnchor(id);
+      try {
+        await explainCards.mergeCard(id); // 失败由卡片组件的 run() 捕获展示
+      } catch (err) {
+        pendingAnchorRef.current = null;
+        throw err;
+      }
       router.refresh(); // 正文已在服务端变更，刷新 RSC 拿到并入后的内容
     },
     [explainCards.mergeCard, router], // eslint-disable-line react-hooks/exhaustive-deps
   );
+  // 卡片删除与正文刷新先后到达，卡片层的占位符还要在 effect 里重建；补偿在这段窗口内
+  // 的每次相关提交都跑一遍（幂等，收敛到同一位置），窗口过后自动解除。
+  useLayoutEffect(() => {
+    const pending = pendingAnchorRef.current;
+    if (!pending) return;
+    if (Date.now() - pending.at > ANCHOR_RESTORE_WINDOW_MS) {
+      pendingAnchorRef.current = null;
+      return;
+    }
+    const restore = () => restoreCardAnchor(pending);
+    restore();
+    const frame = requestAnimationFrame(restore);
+    const timer = setTimeout(restore, 150);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [props.content, explainCards.cards]);
   // 生成入口的 promise 不能裸挂（评审 I-2）：prepare 400/网络失败要么有 failed 卡片
   // 兜底（invalidate 已在 hook finally 里），要么至少不产生 unhandled rejection。
   const explainSelectionSafe = useCallback(
