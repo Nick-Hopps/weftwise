@@ -398,6 +398,7 @@ export function deleteWithContents(
     sqlite.prepare(`DELETE FROM concept_difficulties WHERE subject_id = ?`).run(id);
     sqlite.prepare(`DELETE FROM explain_card_assets WHERE card_id IN (SELECT id FROM explain_cards WHERE subject_id = ?)`).run(id);
     sqlite.prepare(`DELETE FROM explain_cards WHERE subject_id = ?`).run(id);
+    sqlite.prepare(`DELETE FROM page_highlights WHERE subject_id = ?`).run(id);
     sqlite.prepare(`DELETE FROM research_backlog WHERE subject_id = ?`).run(id);
     sqlite.prepare(`DELETE FROM ingest_checkpoints WHERE job_id IN (SELECT id FROM jobs WHERE subject_id = ?)`).run(id);
     sqlite.prepare(`DELETE FROM job_events WHERE job_id IN (SELECT id FROM jobs WHERE subject_id = ?)`).run(id);

@@ -115,6 +115,7 @@ export async function POST(request: NextRequest) {
     sqlite.prepare(`DELETE FROM page_evidence WHERE subject_id = ?`).run(subject.id);
     sqlite.prepare(`DELETE FROM explain_card_assets WHERE card_id IN (SELECT id FROM explain_cards WHERE subject_id = ?)`).run(subject.id);
     sqlite.prepare(`DELETE FROM explain_cards WHERE subject_id = ?`).run(subject.id);
+    sqlite.prepare(`DELETE FROM page_highlights WHERE subject_id = ?`).run(subject.id);
     sqlite.prepare(`DELETE FROM page_embeddings WHERE subject_id = ?`).run(subject.id);
     sqlite.prepare(`DELETE FROM pages_fts WHERE subject_id = ?`).run(subject.id);
     sqlite.prepare(`DELETE FROM wiki_links WHERE subject_id = ? OR target_subject_id = ?`).run(subject.id, subject.id);
@@ -258,6 +259,7 @@ async function resetAllSubjects(now: string): Promise<NextResponse> {
     sqlite.exec('DELETE FROM page_evidence');
     sqlite.exec('DELETE FROM explain_card_assets');
     sqlite.exec('DELETE FROM explain_cards');
+    sqlite.exec('DELETE FROM page_highlights');
     sqlite.exec('DELETE FROM page_embeddings');
     sqlite.exec('DELETE FROM pages_fts');
     sqlite.exec('DELETE FROM wiki_links');

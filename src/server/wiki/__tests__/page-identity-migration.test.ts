@@ -37,6 +37,12 @@ describe('migratePageIdentityCaches', () => {
       VALUES ('local','s1','old-page','quiz-correct','positive','strong','q1',NULL,'now')
     `).run();
 
+    db.prepare(`
+      INSERT INTO page_highlights
+        (id,subject_id,page_slug,anchor_json,color,created_at,updated_at)
+      VALUES ('h1','s1','old-page','{}','orange','now','now')
+    `).run();
+
     migratePageIdentityCaches('s1', { fromSlug: 'old-page', toSlug: 'new-page' });
     migratePageIdentityCaches('s1', { fromSlug: 'old-page', toSlug: 'new-page' });
 
@@ -44,6 +50,7 @@ describe('migratePageIdentityCaches', () => {
       ['page_sources', 'page_slug'],
       ['page_embeddings', 'slug'],
       ['page_evidence', 'slug'],
+      ['page_highlights', 'page_slug'],
     ]) {
       expect(db.prepare(`SELECT ${column} AS slug FROM ${table}`).all())
         .toEqual([{ slug: 'new-page' }]);

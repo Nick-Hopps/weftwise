@@ -10,6 +10,7 @@ import { parseFrontmatter } from './frontmatter';
 import * as pagesRepo from '../db/repos/pages-repo';
 import * as evidenceRepo from '../db/repos/evidence-repo';
 import * as explainCardsRepo from '../db/repos/explain-cards-repo';
+import * as highlightsRepo from '../db/repos/highlights-repo';
 import * as subjectsRepo from '../db/repos/subjects-repo';
 import { getRawDb } from '../db/client';
 import type { WikiPage, SubjectId, Subject } from '@/lib/contracts';
@@ -115,6 +116,8 @@ export function indexTouchedPages(subjectId: SubjectId, slugs: string[]): void {
       evidenceRepo.deleteByPage(subjectId, slug);
       // 深入解释卡片锚定该页正文，页面删除后失去归属（同 slug 重建时锚点也必然失配）。
       explainCardsRepo.deleteByPage(subjectId, slug);
+      // 高亮同理：锚点绑定该页正文，页面删除即失去归属。
+      highlightsRepo.deleteByPage(subjectId, slug);
       pagesRepo.deletePage(subjectId, slug);
       pagesRepo.deletePageAliases(subjectId, slug);
       continue;
