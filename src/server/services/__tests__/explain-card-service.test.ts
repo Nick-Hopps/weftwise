@@ -254,6 +254,30 @@ describe('mergeExplainCardIntoPage', () => {
     expect(input.body).toContain('a();\n\n\nb();'); // 卡片代码块空行保留
   });
 
+  it('并入内容里没有引用的例图不写进 vault（读者删掉了图片行）', async () => {
+    mockGetCard.mockReturnValue({ ...readyCard, contentMd: '读者把图片行删掉了，只剩文字。' });
+    mockListAssets.mockReturnValue([
+      { id: 'asset-9', mediaType: 'image/png', dataBase64: 'QUJD' },
+    ]);
+    await mergeExplainCardIntoPage(subject, 'card-1');
+    const input = mockUpdatePage.mock.calls[0][1] as { assets?: unknown[] };
+    expect(input.assets).toBeUndefined();
+  });
+
+  it('多张例图只转存被引用的那张', async () => {
+    mockGetCard.mockReturnValue({
+      ...readyCard,
+      contentMd: '解释。\n\n![保留](/api/card-assets/asset-keep)',
+    });
+    mockListAssets.mockReturnValue([
+      { id: 'asset-keep', mediaType: 'image/png', dataBase64: 'QUJD' },
+      { id: 'asset-drop', mediaType: 'image/png', dataBase64: 'WFla' },
+    ]);
+    await mergeExplainCardIntoPage(subject, 'card-1');
+    const input = mockUpdatePage.mock.calls[0][1] as { assets?: Array<{ filename: string }> };
+    expect(input.assets).toEqual([{ filename: 'card-asset-keep.png', contentBase64: 'QUJD' }]);
+  });
+
   it('白名单外的 media type 不转存，按缺失资产剥引用', async () => {
     mockGetCard.mockReturnValue({
       ...readyCard,

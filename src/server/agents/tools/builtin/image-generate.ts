@@ -12,7 +12,8 @@ import { resolveTask } from '@/server/llm/task-router';
 import { recordUsage } from '@/server/db/repos/usage-repo';
 
 const ASSET_MAX_BYTES = 8 * 1024 * 1024;
-const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+/** 可进 vault 的图片 media type 白名单（资产路径校验只认这三种的扩展名）。 */
+export const IMAGE_MEDIA_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
 export { ImageGenerateInputSchema } from '@/lib/contracts';
 export type { ImageGenerateInput } from '@/lib/contracts';
@@ -26,7 +27,8 @@ export const ImageGenerateOutputSchema = z.object({
 
 export type ImageGenerateOutput = z.infer<typeof ImageGenerateOutputSchema>;
 
-function extensionForMediaType(mediaType: string): 'png' | 'jpg' | 'webp' {
+/** 只对 `IMAGE_MEDIA_TYPES` 内的 media type 有意义：其余一律先被白名单挡掉。 */
+export function extensionForMediaType(mediaType: string): 'png' | 'jpg' | 'webp' {
   if (mediaType === 'image/png') return 'png';
   if (mediaType === 'image/webp') return 'webp';
   return 'jpg';
@@ -81,7 +83,7 @@ export async function generateImageAsset(
     console.warn('[usage] image generation record failed (ignored)', err);
   }
 
-  const file = result.files.find((candidate) => IMAGE_TYPES.has(candidate.mediaType));
+  const file = result.files.find((candidate) => IMAGE_MEDIA_TYPES.has(candidate.mediaType));
   if (!file) throw new Error('image.generate did not return a PNG, JPEG, or WebP image');
   if (file.uint8Array.byteLength > ASSET_MAX_BYTES) throw new Error('image.generate returned an image over 8 MiB');
 

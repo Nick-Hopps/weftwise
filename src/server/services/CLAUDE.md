@@ -311,6 +311,7 @@ src/server/services/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-04 | 并入正文收尾：`explain-card-service.mergeExplainCardIntoPage` 改为「例图转存 vault + 删卡」——`stripCardAssetImages` 由 `rewriteCardAssetImages` 取代（DB 资产 URL 改写为 `/api/assets/<subject>/card-<id>.<ext>`，映射缺失才剥引用），资产随 `updatePageInSubject` 的新 `assets` 入参进**同一 changeset**，只写并入正文真正引用到的图；写成功后 `deleteCard`（失败则卡片原样存活）。`card-image` job 去掉 merged 分支，改为落资产前复核卡片是否还在。spec/plan 见 `docs/{specs,plans}/2026-09-04-explain-card-merge-cleanup.md` |
 | 2026-09-02 | 定期维护（成熟度阶梯 + sweep）整体退役：`page_maturity` 启动期 DROP、maintenance settings key 清理、sweep/成熟度回写/邻居唤醒全链删除；re-enrich 手动/对话触发保留。spec/plan 见 `docs/{specs,plans}/2026-09-02-maintenance-retirement.md` |
 | 2026-09-01 | P3 reshape 退役：删除 `reshape-service.ts` / `style-learning.ts`；reenrich `buildProfileHint` 改签名 `(backgroundSummary, difficulties)`，探针从画像 stylePrefs 改为难点表驱动（`buildPageDifficulties` 先验 ⊕ 证据派生）。见 `docs/plans/2026-09-01-reshape-retirement-p3.md` |
 | 2026-09-02 | P4：ingest writer step 打开 `sectionedDeepDive` flag（deep create 页走大纲→逐节档，re-enrich 不开）；`MIN_SKILL_VERSIONS` 加 `ingest-writer-outline`/`ingest-writer-section` v1。plan 见 `docs/plans/2026-09-02-writer-sectioned-deep-p4.md` |

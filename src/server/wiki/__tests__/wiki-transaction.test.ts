@@ -157,6 +157,22 @@ describe('validateChangeset', () => {
     expect(validateChangeset(cs)).toEqual({ valid: true, errors: [], warnings: [] });
   });
 
+  it('图片资产扩展名白名单外一律拒绝（卡片例图转存的最后一道闸）', () => {
+    const cs = makeChangeset([{
+      action: 'create',
+      path: 'assets/general/card-1.svg',
+      content: 'PHN2Zz4=',
+      contentEncoding: 'base64',
+      auxiliary: true,
+      auxiliaryKind: 'asset',
+      assetFor: 'page-a',
+    }]);
+
+    expect(validateChangeset(cs).errors).toEqual([
+      expect.stringContaining('Auxiliary asset path is invalid'),
+    ]);
+  });
+
   it('movedFromPath 必须是同 Subject 匹配 delete 的 create marker', () => {
     const valid = makeChangeset([
       {

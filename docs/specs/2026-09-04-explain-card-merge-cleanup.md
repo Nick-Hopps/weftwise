@@ -88,7 +88,7 @@ anchoring 的锚点随之失效，只补偿了其中一小段。
 
 ### 自动化
 
-`npx vitest run` → `Test Files 353 passed (353) / Tests 3195 passed (3195)`，退出码 0；
+`npx vitest run` → `Test Files 354 passed (354) / Tests 3201 passed (3201)`，退出码 0（评审修复后复跑）；
 `npx tsc --noEmit` 无输出，退出码 0。
 
 ### 真实浏览器验收（本分支 dev server :3002，数据指向主仓 vault/DB）
@@ -121,6 +121,46 @@ entry（页面 update + 资产 create/base64/assetFor），preHead `2f9cbcd…` 
 **验收后已还原**：正文写回并入前备份（`grep -c 测试卡片` = 0，与备份仅差 frontmatter
 `updated` 时间戳），测试卡片与例图资产全删（`explain_cards` / `explain_card_assets` 均为 0 行），
 vault 无 `card-*.png` 残留，临时脚本已删。
+
+### 独立评审处置（2026-09-04，干净上下文子代理，只给 spec + `main...HEAD` diff）
+
+无 Critical。两条 Important 已修，Minor 择要修、其余记录如下。
+
+**已修 Important**
+
+- I-1 同一锚点块挂多张卡片时补偿静默失效：卡片层逐张 `insertAdjacentElement('afterend')`，
+  占位符相邻堆叠且**逆序**，先建的那张前面是另一张的占位符而非块，`previousElementSibling`
+  取不到 `data-md-block-start` → 直接跳过补偿、跳变原样复发。改为沿前兄弟找到第一个块元素；
+  未锚定卡片（页尾降级区）无块可参照，明确不补偿。
+  真实复现与验收：同块两卡，先建的那张占位符前确为另一占位符（`prevHasBlockStart: false`），
+  修复后并入位移 **0px**（锚点视口偏移 −8556 → −8556）。
+- I-2 未被并入正文引用的例图也会写进 vault：读者常把自动追加的图片行删掉，无条件转存
+  会在 `assets/<subject>/` 留下永远无人引用、也没有清理路径的资产。改为先改写引用、
+  再按「最终正文是否包含该 URL」过滤要写盘的资产；新增两条单测覆盖。
+
+**已修 Minor**
+
+- M3 capture/restore 的 DOM 查询收进 `articleRef` 作用域（评审说分屏 Sources 面板同样吐
+  块 offset —— 核对后**不成立**，`SourcesPane` 的 `renderMarkdown` 不开 `selectionBlocks`、
+  不产生该属性；但收作用域本身是对的，顺手做掉）。
+- M4 补偿窗口 5s → 2s 且限 2 次：例图轮询正好每 5s invalidate 一次卡片列表，
+  原窗口会让读者并入后主动滚走时被无关刷新拽回原位。
+- M6 media type 白名单去重：导出 `image-generate` 的 `IMAGE_MEDIA_TYPES` /
+  `extensionForMediaType` 并复用，不再自持第二份表（C5 落到白名单层）。
+- M7 补一条走真 `validateChangeset` 的非法扩展名（`.svg`）拒绝用例。
+- M8/M9 陈旧注释（repo/PATCH 路由）与并入路由的无用 import 清理；三处模块 CLAUDE.md 补变更行。
+- M11 补 plan T3 承诺的组件测试（确认文案明示删卡、armed 两步、失败时错误可见且卡片留存）。
+
+**记录不修**
+
+- M5 并入的幂等闸门随 `merged` 一起消失：写盘成功与 `deleteCard` 之间若进程中断，
+  卡片仍是 `ready`，重试会二次插入同一段文本。窗口是两条相邻同步语句，且并入需要人点两次
+  确认，代价与补一套幂等键不成比例——接受，记为已知取舍。
+- M10 遗留 `status='merged'` 行没有自动清理（`toCard` 是裸 `as` 转换）。本轮 M4 只对主库
+  执行过一次性删除；未经清理的 DB 副本会渲染出无操作按钮的僵尸卡片。
+- M12 「回滚的回滚」（redo）对含资产的操作会被新抛错挡住——inverse 条目里资产在其 preHead
+  处存在，而文本读取还原不了二进制。相比改造前（整次回滚被拒）不是回归，且报错更清楚；
+  彻底解决要从原 operation 的 changeset 取回 base64，不在本轮范围。
 
 ### 实现期偏差与新发现
 

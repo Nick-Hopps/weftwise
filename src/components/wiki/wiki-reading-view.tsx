@@ -60,30 +60,51 @@ interface WikiReadingViewProps {
 const SPLIT_KEY = 'wiki:split';
 
 /** 并入后补偿阅读位置的有效窗口：覆盖「删卡 + RSC 刷新」两步落地，过后不再纠正。 */
-const ANCHOR_RESTORE_WINDOW_MS = 5_000;
+const ANCHOR_RESTORE_WINDOW_MS = 2_000;
+/** 补偿次数上限：正常就是「卡片列表刷新」+「正文刷新」两次提交。 */
+const ANCHOR_RESTORE_MAX_RUNS = 2;
 
 interface PendingAnchor {
   blockStart: string;
   viewportTop: number;
   at: number;
+  runs: number;
+}
+
+/**
+ * 从卡片占位符往前找锚点块。同一个块上挂多张卡片时占位符是**相邻堆叠**的
+ * （卡片层逐张 `insertAdjacentElement('afterend')`，后插的排在前面），所以不能
+ * 只看 `previousElementSibling`——那样第二张之后的卡片一律取不到块，补偿静默
+ * 失效、跳变原样复发（评审 I-1）。
+ */
+function findAnchorBlock(slot: Element): HTMLElement | null {
+  for (let node = slot.previousElementSibling; node; node = node.previousElementSibling) {
+    const el = node as HTMLElement;
+    if (el.dataset.mdBlockStart) return el;
+    if (el.dataset.explainCardSlot === undefined) return null; // 相邻的只可能是同块的占位符
+  }
+  return null;
 }
 
 /**
  * 记下某卡片锚点块当前在滚动视口里的位置。锚点块本身在插入点之前，
  * 其 `data-md-block-start` 偏移不受并入影响，刷新后可原样找回。
+ * 未锚定卡片（降级到页尾那一区）没有块可参照，返回 null 不补偿。
  */
-function captureCardAnchor(cardId: string): PendingAnchor | null {
-  const slot = document.querySelector(`[data-explain-card-slot="${CSS.escape(cardId)}"]`);
-  const block = slot?.previousElementSibling as HTMLElement | null;
+function captureCardAnchor(root: HTMLElement | null, cardId: string): PendingAnchor | null {
+  const slot = root?.querySelector(`[data-explain-card-slot="${CSS.escape(cardId)}"]`);
+  const block = slot ? findAnchorBlock(slot) : null;
   const blockStart = block?.dataset.mdBlockStart;
   if (!block || !blockStart) return null;
   const container = findScrollContainer(block);
   if (!container) return null;
-  return { blockStart, viewportTop: viewportTopWithin(container, block), at: Date.now() };
+  return { blockStart, viewportTop: viewportTopWithin(container, block), at: Date.now(), runs: 0 };
 }
 
-function restoreCardAnchor(pending: PendingAnchor): void {
-  const block = document.querySelector(`[data-md-block-start="${CSS.escape(pending.blockStart)}"]`);
+function restoreCardAnchor(root: HTMLElement | null, pending: PendingAnchor): void {
+  // 查询限定在正文容器内：块 offset 只在一篇正文里唯一，同页其它 Markdown
+  // 渲染点（分栏的 Sources 面板）用的是同一套 data 属性命名。
+  const block = root?.querySelector(`[data-md-block-start="${CSS.escape(pending.blockStart)}"]`);
   const container = block ? findScrollContainer(block) : null;
   if (!block || !container) return;
   restoreViewportTop(container, block, pending.viewportTop);
@@ -167,10 +188,10 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   // 并入会分两步改变页面高度（卡片被删 + 正文插入新内容），而整篇正文的 DOM 节点
   // 在 RSC 刷新时被 React 全部换掉，浏览器的 scroll anchoring 锚点随之失效——实测
   // 阅读位置会跳走上千像素。这里记住锚点块并在两步都落地后把它拉回原位。
-  const pendingAnchorRef = useRef<{ blockStart: string; viewportTop: number; at: number } | null>(null);
+  const pendingAnchorRef = useRef<PendingAnchor | null>(null);
   const mergeCardAndRefresh = useCallback(
     async (id: string) => {
-      pendingAnchorRef.current = captureCardAnchor(id);
+      pendingAnchorRef.current = captureCardAnchor(articleRef.current, id);
       try {
         await explainCards.mergeCard(id); // 失败由卡片组件的 run() 捕获展示
       } catch (err) {
@@ -186,11 +207,14 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   useLayoutEffect(() => {
     const pending = pendingAnchorRef.current;
     if (!pending) return;
-    if (Date.now() - pending.at > ANCHOR_RESTORE_WINDOW_MS) {
+    // 窗口收得比例图轮询（5s）短，次数也有上限：并入的两步在同一个心跳里就落地了，
+    // 窗口拖长只会让读者并入后主动滚走时被无关的列表刷新拽回原位（评审 Minor-4）。
+    pending.runs += 1;
+    if (Date.now() - pending.at > ANCHOR_RESTORE_WINDOW_MS || pending.runs > ANCHOR_RESTORE_MAX_RUNS) {
       pendingAnchorRef.current = null;
       return;
     }
-    const restore = () => restoreCardAnchor(pending);
+    const restore = () => restoreCardAnchor(articleRef.current, pending);
     restore();
     const frame = requestAnimationFrame(restore);
     const timer = setTimeout(restore, 150);

@@ -11,7 +11,7 @@ import {
 
 /**
  * 深入解释卡片 repo（P2）。卡片是「即时深挖的暂存区」（spec D2/O3）：
- * DB 主存、编辑不过 Saga；并入正文（merged）后内容才进 vault 真源。
+ * DB 主存、编辑不过 Saga；并入正文后内容进 vault 真源、卡片随即删除。
  * 生命周期：删页/move 挂 indexer 与 page-identity-migration，删 subject 走
  * FK CASCADE + deleteWithContents 显式清单双保险。
  */

@@ -8,6 +8,7 @@ import { createMarkdownBlockAnchor, resolveMarkdownBlockAnchor } from '../wiki/m
 import { updatePageInSubject } from './page-write';
 import { buildPageDifficulties, type PageDifficultyEntry } from '../profile/difficulty-io';
 import { parseImageDirective } from '../llm/prompts/explain-card-prompt';
+import { IMAGE_MEDIA_TYPES, extensionForMediaType } from '../agents/tools/builtin/image-generate';
 import { recordEvidenceBatch } from './record-evidence';
 
 const LOCAL_USER_ID = 'local';
@@ -95,14 +96,6 @@ export function finalizeExplainCard(opts: {
   }
 }
 
-/** 例图能转存进 vault 的 media type 白名单（与 image-generate 的产出对齐）。 */
-const ASSET_EXTENSION_BY_MEDIA_TYPE: Record<string, string> = {
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-  'image/jpg': 'jpg',
-  'image/webp': 'webp',
-};
-
 /**
  * 把卡片内容里的 DB 资产例图引用（`/api/card-assets/<id>`）改写成 vault 资产 URL。
  * `urlByAssetId` 里没有的资产（已被删、或 media type 不在白名单）按原先的规则剥掉：
@@ -148,18 +141,24 @@ export async function mergeExplainCardIntoPage(subject: Subject, cardId: string)
 
   // 例图随正文进真源：DB 资产 → vault 资产。白名单外的 media type 不转存，
   // 按「资产缺失」剥引用——vault 资产路径只接受 png/jpg/webp。
-  const assets: Array<{ filename: string; contentBase64: string }> = [];
+  const candidates: Array<{ filename: string; contentBase64: string; url: string }> = [];
   const urlByAssetId = new Map<string, string>();
   for (const asset of cardsRepo.listAssets(cardId)) {
-    const extension = ASSET_EXTENSION_BY_MEDIA_TYPE[asset.mediaType];
-    if (!extension) continue;
-    const filename = `card-${asset.id}.${extension}`;
-    assets.push({ filename, contentBase64: asset.dataBase64 });
-    urlByAssetId.set(asset.id, `/api/assets/${subject.slug}/${filename}`);
+    if (!IMAGE_MEDIA_TYPES.has(asset.mediaType)) continue;
+    const filename = `card-${asset.id}.${extensionForMediaType(asset.mediaType)}`;
+    const url = `/api/assets/${subject.slug}/${filename}`;
+    candidates.push({ filename, contentBase64: asset.dataBase64, url });
+    urlByAssetId.set(asset.id, url);
   }
 
   const insertion = rewriteCardAssetImages(card.contentMd, urlByAssetId);
   if (!insertion) throw new Error('Card has no mergeable text content.');
+
+  // 只写并入正文真正引用到的图：读者常把自动追加的例图行删掉，无条件转存会在
+  // vault 里留下永远无人引用、也没有清理路径的资产（评审 I-2）。
+  const assets = candidates
+    .filter((candidate) => insertion.includes(candidate.url))
+    .map(({ filename, contentBase64 }) => ({ filename, contentBase64 }));
 
   // 空行规整只做插入接缝，绝不 touch 全文——页面其他位置的连续空行（典型是
   // fenced code block 内）是合法内容，全局折叠会静默改写未触及的正文，而忠实度

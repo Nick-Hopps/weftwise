@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 import { resolveSubjectFromRequest } from '@/server/middleware/subject';
-import * as cardsRepo from '@/server/db/repos/explain-cards-repo';
 import { mergeExplainCardIntoPage } from '@/server/services/explain-card-service';
 
 export const runtime = 'nodejs';
