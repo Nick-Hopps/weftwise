@@ -61,8 +61,8 @@ describe('explain-cards-repo', () => {
     expect(row.status).toBe('ready');
     expect(row.collapsed).toBe(true);
 
-    cardsRepo.setStatus(card.id, 'merged');
-    expect(cardsRepo.getCard(card.id)!.status).toBe('merged');
+    cardsRepo.setStatus(card.id, 'failed');
+    expect(cardsRepo.getCard(card.id)!.status).toBe('failed');
   });
 
   it('appendImage 落 asset 并可读回；deleteCard 级联删 asset', async () => {

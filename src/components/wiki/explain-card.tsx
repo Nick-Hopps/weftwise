@@ -9,7 +9,8 @@ import type { ExplainCard as ExplainCardData } from '@/lib/contracts';
 
 /**
  * 单张深入解释卡片（P2）：段落下方的浅色 aside。流式态只读增量文本；
- * ready 态可收起/编辑/删除（armed 两步确认）；merged 态只读收起标注（并入后正文归 vault 真源）。
+ * ready 态可收起/编辑/删除/并入正文（后两者 armed 两步确认）。
+ * 并入是终态：正文写入成功后卡片即被删除（vault 为唯一真源，追溯靠 git 历史）。
  *
  * 展开/收起走 `grid-template-rows: 0fr ↔ 1fr` 过渡：正文高度由内容决定，
  * 无法对 `height: auto` 做 transition，也不想为此测量 DOM。代价是正文在收起后
@@ -98,7 +99,6 @@ export function ExplainCardView({
           <span className="truncate max-w-[16rem] font-normal text-foreground-secondary">· {card.quote}</span>
         </button>
         {isStreaming && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-        {card.status === 'merged' && <span className="rounded bg-subtle px-1.5 py-0.5">{t('explainCard.merged')}</span>}
         {card.status === 'failed' && <span className="text-danger">{t('explainCard.failed')}</span>}
         <span className="flex-1" />
         {!isStreaming && card.status === 'ready' && !editing && onMerge && (
@@ -120,7 +120,7 @@ export function ExplainCardView({
             {mergeArmed ? t('explainCard.mergeConfirm') : t('explainCard.merge')}
           </button>
         )}
-        {!isStreaming && card.status !== 'merged' && !editing && (
+        {!isStreaming && !editing && (
           <>
             <button
               type="button"

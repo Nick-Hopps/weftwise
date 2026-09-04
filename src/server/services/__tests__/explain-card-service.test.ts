@@ -16,12 +16,15 @@ const mockCreateCard = vi.hoisted(() => vi.fn());
 const mockUpdateContent = vi.hoisted(() => vi.fn());
 const mockSetStatus = vi.hoisted(() => vi.fn());
 const mockGetCard = vi.hoisted(() => vi.fn());
+const mockListAssets = vi.hoisted(() => vi.fn(() => [] as Array<{ id: string; mediaType: string; dataBase64: string }>));
+const mockDeleteCard = vi.hoisted(() => vi.fn());
 vi.mock('../../db/repos/explain-cards-repo', () => ({
   createCard: (...a: unknown[]) => mockCreateCard(...a),
   updateContent: (...a: unknown[]) => mockUpdateContent(...a),
   setStatus: (...a: unknown[]) => mockSetStatus(...a),
-  setCollapsed: (...a: unknown[]) => mockSetCollapsed(...a),
   getCard: (...a: unknown[]) => mockGetCard(...a),
+  listAssets: (...a: unknown[]) => mockListAssets(...(a as [])),
+  deleteCard: (...a: unknown[]) => mockDeleteCard(...a),
 }));
 
 const mockEnqueue = vi.hoisted(() => vi.fn((..._a: unknown[]) => ({ id: 'job-1' })));
@@ -43,8 +46,6 @@ vi.mock('../page-write', () => ({
   updatePageInSubject: (...a: unknown[]) => mockUpdatePage(...a),
 }));
 
-const mockSetCollapsed = vi.hoisted(() => vi.fn());
-
 import { prepareExplainCard, finalizeExplainCard, mergeExplainCardIntoPage } from '../explain-card-service';
 
 const subject = { id: 's1', slug: 'general', name: 'G' } as Subject;
@@ -62,8 +63,9 @@ beforeEach(() => {
   mockEnqueue.mockClear();
   mockRecordEvidence.mockReset();
   mockGetCard.mockReset();
-  mockUpdatePage.mockClear();
-  mockSetCollapsed.mockReset();
+  mockUpdatePage.mockReset().mockResolvedValue({ updatedSlug: 'tangent-space', referencesUpdated: 0 });
+  mockListAssets.mockReset().mockReturnValue([]);
+  mockDeleteCard.mockReset();
 });
 
 describe('prepareExplainCard', () => {
@@ -149,29 +151,57 @@ describe('mergeExplainCardIntoPage', () => {
     },
   };
 
-  it('ready 卡片：锚点重定位 → 剥例图引用后插入块尾 → merged + 收起', async () => {
+  it('ready 卡片：锚点重定位 → 例图转存 vault → 插入块尾 → 删卡', async () => {
     mockGetCard.mockReturnValue(readyCard);
+    mockListAssets.mockReturnValue([
+      { id: 'asset-9', mediaType: 'image/png', dataBase64: 'QUJD' },
+    ]);
     await mergeExplainCardIntoPage(subject, 'card-1');
 
     expect(mockUpdatePage).toHaveBeenCalledTimes(1);
-    const input = mockUpdatePage.mock.calls[0][1] as { slug: string; body: string };
+    const input = mockUpdatePage.mock.calls[0][1] as {
+      slug: string;
+      body: string;
+      assets?: Array<{ filename: string; contentBase64: string }>;
+    };
     expect(input.slug).toBe('tangent-space');
     expect(input.body).toContain(`${anchorBlock}\n\n深挖解释。`);
     expect(input.body).toContain('第二段解释。');
-    expect(input.body).not.toContain('/api/card-assets/'); // DB 资产引用不进 vault 真源
     expect(input.body).toContain('其他段落。'); // 锚点块之后的原文保留
-    expect(mockSetStatus).toHaveBeenCalledWith('card-1', 'merged');
-    expect(mockSetCollapsed).toHaveBeenCalledWith('card-1', true);
+    // DB 资产引用不进 vault 真源：改写为随同一 changeset 落地的 vault 资产 URL
+    expect(input.body).not.toContain('/api/card-assets/');
+    expect(input.body).toContain('![图](/api/assets/general/card-asset-9.png)');
+    expect(input.assets).toEqual([{ filename: 'card-asset-9.png', contentBase64: 'QUJD' }]);
+    // 并入即终态：卡片（连同 DB 例图资产）删除，不留第二份
+    expect(mockDeleteCard).toHaveBeenCalledWith('card-1');
+    expect(mockSetStatus).not.toHaveBeenCalled();
   });
 
-  it('非 ready 态拒绝（generating/merged/failed 或卡片不存在）', async () => {
-    for (const status of ['generating', 'merged', 'failed']) {
+  it('无例图的卡片：不带 assets，正文纯文本插入', async () => {
+    mockGetCard.mockReturnValue({ ...readyCard, contentMd: '纯文本解释。' });
+    await mergeExplainCardIntoPage(subject, 'card-1');
+    const input = mockUpdatePage.mock.calls[0][1] as { body: string; assets?: unknown[] };
+    expect(input.body).toContain(`${anchorBlock}\n\n纯文本解释。`);
+    expect(input.assets).toBeUndefined();
+    expect(mockDeleteCard).toHaveBeenCalledWith('card-1');
+  });
+
+  it('写入失败时卡片原样存活（不删卡、不留半成品）', async () => {
+    mockGetCard.mockReturnValue(readyCard);
+    mockUpdatePage.mockRejectedValueOnce(new Error('Edit dropped too much content'));
+    await expect(mergeExplainCardIntoPage(subject, 'card-1')).rejects.toThrow(/dropped too much/);
+    expect(mockDeleteCard).not.toHaveBeenCalled();
+  });
+
+  it('非 ready 态拒绝（generating/failed 或卡片不存在）', async () => {
+    for (const status of ['generating', 'failed']) {
       mockGetCard.mockReturnValue({ ...readyCard, status });
-      await expect(mergeExplainCardIntoPage(subject, 'card-1')).rejects.toThrow(/not ready|already/i);
+      await expect(mergeExplainCardIntoPage(subject, 'card-1')).rejects.toThrow(/not ready/i);
     }
     mockGetCard.mockReturnValue(null);
     await expect(mergeExplainCardIntoPage(subject, 'gone')).rejects.toThrow(/not found/i);
     expect(mockUpdatePage).not.toHaveBeenCalled();
+    expect(mockDeleteCard).not.toHaveBeenCalled();
   });
 
   it('并入不改写正文其他位置：code block 内连续空行原样保留（评审 I-1）', async () => {
@@ -201,7 +231,7 @@ describe('mergeExplainCardIntoPage', () => {
     expect(input.body).toContain(`${anchorBlock}\n\n插入的解释。\n\n\`\`\`python`);
   });
 
-  it('剥例图引用覆盖行内形态且不折叠卡片内代码块空行（评审 Minor-1/2）', async () => {
+  it('资产已不存在时剥引用，覆盖行内形态且不折叠卡片内代码块空行（评审 Minor-1/2）', async () => {
     mockGetCard.mockReturnValue({
       ...readyCard,
       contentMd: [
@@ -222,6 +252,21 @@ describe('mergeExplainCardIntoPage', () => {
     expect(input.body).not.toContain('/api/card-assets/');
     expect(input.body).toContain('解释开头  后文。'); // 行内引用剥除、周边文本保留
     expect(input.body).toContain('a();\n\n\nb();'); // 卡片代码块空行保留
+  });
+
+  it('白名单外的 media type 不转存，按缺失资产剥引用', async () => {
+    mockGetCard.mockReturnValue({
+      ...readyCard,
+      contentMd: '解释。\n\n![图](/api/card-assets/asset-svg)',
+    });
+    mockListAssets.mockReturnValue([
+      { id: 'asset-svg', mediaType: 'image/svg+xml', dataBase64: 'PHN2Zz4=' },
+    ]);
+    await mergeExplainCardIntoPage(subject, 'card-1');
+    const input = mockUpdatePage.mock.calls[0][1] as { body: string; assets?: unknown[] };
+    expect(input.body).not.toContain('card-assets');
+    expect(input.body).not.toContain('svg');
+    expect(input.assets).toBeUndefined();
   });
 
   it('锚点已失配（段落被删）→ 上抛，不写页面', async () => {

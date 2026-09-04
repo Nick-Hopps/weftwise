@@ -95,37 +95,70 @@ export function finalizeExplainCard(opts: {
   }
 }
 
+/** 例图能转存进 vault 的 media type 白名单（与 image-generate 的产出对齐）。 */
+const ASSET_EXTENSION_BY_MEDIA_TYPE: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/webp': 'webp',
+};
+
 /**
- * 剥离卡片内容里的 DB 资产例图引用——/api/card-assets/ 是 DB 存储，引用不进 vault 真源。
+ * 把卡片内容里的 DB 资产例图引用（`/api/card-assets/<id>`）改写成 vault 资产 URL。
+ * `urlByAssetId` 里没有的资产（已被删、或 media type 不在白名单）按原先的规则剥掉：
  * 整行引用连同该行一起删；行内引用（用户编辑可产生）只删引用本体。
  * **不做全局空行折叠**：卡片内代码块的连续空行是合法内容（评审 Minor-1/2）。
  */
-export function stripCardAssetImages(content: string): string {
-  return content
-    .replace(/^[ \t]*!\[[^\]]*\]\(\/api\/card-assets\/[^)]+\)[ \t]*(\n|$)/gm, '')
-    .replace(/!\[[^\]]*\]\(\/api\/card-assets\/[^)]+\)/g, '')
+export function rewriteCardAssetImages(
+  content: string,
+  urlByAssetId: ReadonlyMap<string, string>,
+): string {
+  const REFERENCE = /!\[[^\]]*\]\(\/api\/card-assets\/([^)]+)\)/;
+  const mapped = content.replace(
+    new RegExp(REFERENCE.source, 'g'),
+    (match, assetId: string) => {
+      const url = urlByAssetId.get(assetId);
+      return url ? match.replace(`/api/card-assets/${assetId}`, url) : match;
+    },
+  );
+  // 剩下的（映射缺失）引用才剥离；先整行后行内，与改造前逐字一致。
+  return mapped
+    .replace(new RegExp(`^[ \\t]*${REFERENCE.source}[ \\t]*(\\n|$)`, 'gm'), '')
+    .replace(new RegExp(REFERENCE.source, 'g'), '')
     .trim();
 }
 
 /**
- * 把卡片内容并入 canonical 正文（D2 的「一键并入」）：锚点重定位 → 剥例图引用 →
- * 在锚点块之后插入 → 走既有 updatePageInSubject（Saga + 忠实度护栏 + embed 回填）。
+ * 把卡片内容并入 canonical 正文（D2 的「一键并入」）：锚点重定位 → 例图转存 vault →
+ * 在锚点块之后插入 → 走既有 updatePageInSubject（Saga + 忠实度护栏 + embed 回填），
+ * 正文与例图资产同属一个 changeset，绝不出现「正文引用了不存在的资产」的中间态。
  * 内容是读者已阅读/编辑过的文本，非 LLM 即兴提案，故走直接写 + 前端二次确认，
  * 不借道 PendingAction（其 NULL-conversation 通道是 tag-batch 专用，见 plan 偏差记录）。
- * 成功后卡片标记 merged 并收起（C1：解释不双活，vault 为唯一真源）。
+ * 成功后卡片直接删除（C1：并入即终态，vault 为唯一真源，追溯靠 git 历史）。
  */
 export async function mergeExplainCardIntoPage(subject: Subject, cardId: string): Promise<void> {
   const card = cardsRepo.getCard(cardId);
   if (!card) throw new Error('Card not found.');
   if (card.subjectId !== subject.id) throw new Error('Card not found.');
-  if (card.status !== 'ready') {
-    throw new Error(card.status === 'merged' ? 'Card already merged.' : 'Card is not ready to merge.');
-  }
+  if (card.status !== 'ready') throw new Error('Card is not ready to merge.');
   const document = readPageInSubject(subject.slug, card.pageSlug);
   if (!document) throw new Error(`Page "${card.pageSlug}" not found in this subject.`);
 
   const range = resolveMarkdownBlockAnchor(document.body, card.anchor);
-  const insertion = stripCardAssetImages(card.contentMd);
+
+  // 例图随正文进真源：DB 资产 → vault 资产。白名单外的 media type 不转存，
+  // 按「资产缺失」剥引用——vault 资产路径只接受 png/jpg/webp。
+  const assets: Array<{ filename: string; contentBase64: string }> = [];
+  const urlByAssetId = new Map<string, string>();
+  for (const asset of cardsRepo.listAssets(cardId)) {
+    const extension = ASSET_EXTENSION_BY_MEDIA_TYPE[asset.mediaType];
+    if (!extension) continue;
+    const filename = `card-${asset.id}.${extension}`;
+    assets.push({ filename, contentBase64: asset.dataBase64 });
+    urlByAssetId.set(asset.id, `/api/assets/${subject.slug}/${filename}`);
+  }
+
+  const insertion = rewriteCardAssetImages(card.contentMd, urlByAssetId);
   if (!insertion) throw new Error('Card has no mergeable text content.');
 
   // 空行规整只做插入接缝，绝不 touch 全文——页面其他位置的连续空行（典型是
@@ -135,9 +168,13 @@ export async function mergeExplainCardIntoPage(subject: Subject, cardId: string)
   const after = document.body.slice(range.end).replace(/^\n+/, '');
   const body = `${before}\n\n${insertion}${after ? `\n\n${after}` : '\n'}`;
 
-  await updatePageInSubject(subject, { slug: card.pageSlug, body });
-  cardsRepo.setStatus(cardId, 'merged');
-  cardsRepo.setCollapsed(cardId, true);
+  await updatePageInSubject(subject, {
+    slug: card.pageSlug,
+    body,
+    ...(assets.length > 0 ? { assets } : {}),
+  });
+  // 写成功之后才删卡：updatePageInSubject 抛错时卡片原样存活可重试（spec C6）。
+  cardsRepo.deleteCard(cardId);
 }
 
 export function failExplainCard(cardId: string): void {

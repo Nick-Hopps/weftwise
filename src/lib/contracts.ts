@@ -1141,7 +1141,7 @@ export function isEvidenceKind(value: string): value is EvidenceKind {
 }
 
 // ── 深入解释卡片（P2：选区定向深挖的暂存区，可编辑、可并入正文）────────────
-export type ExplainCardStatus = 'generating' | 'ready' | 'failed' | 'merged';
+export type ExplainCardStatus = 'generating' | 'ready' | 'failed';
 
 export interface ExplainCard {
   id: string;

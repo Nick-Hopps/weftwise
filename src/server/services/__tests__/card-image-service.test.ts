@@ -58,14 +58,20 @@ describe('card-image-service', () => {
     expect(result).toMatchObject({ assetId: 'asset-1' });
   });
 
-  it('卡片已删或已并入时安全跳过（不生图）', async () => {
+  it('卡片已删（含并入正文后删除）时安全跳过，不生图', async () => {
     mockGetCard.mockReturnValue(null);
     const r1 = await handlers.get('card-image')!(makeJob({ cardId: 'gone', prompt: 'x', subjectId: 's1' }), vi.fn());
     expect(r1).toMatchObject({ skipped: true });
-
-    mockGetCard.mockReturnValue({ id: 'c', status: 'merged', contentMd: 'x', subjectId: 's1' });
-    const r2 = await handlers.get('card-image')!(makeJob({ cardId: 'c', prompt: 'x', subjectId: 's1' }), vi.fn());
-    expect(r2).toMatchObject({ skipped: true });
     expect(mockGenerate).not.toHaveBeenCalled();
+  });
+
+  it('生图期间卡片被删（并入正文）：不落孤儿资产，job 不判失败', async () => {
+    mockGetCard
+      .mockReturnValueOnce({ id: 'c', status: 'ready', contentMd: 'x', subjectId: 's1' })
+      .mockReturnValue(null);
+    const r = await handlers.get('card-image')!(makeJob({ cardId: 'c', prompt: 'x', subjectId: 's1' }), vi.fn());
+    expect(r).toMatchObject({ skipped: true });
+    expect(mockAppendImage).not.toHaveBeenCalled();
+    expect(mockUpdateContent).not.toHaveBeenCalled();
   });
 });

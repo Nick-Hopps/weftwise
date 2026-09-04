@@ -28,9 +28,6 @@ export async function PATCH(request: NextRequest, ctx: { params: Promise<{ id: s
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'invalid body' }, { status: 400 });
   }
   if (parsed.data.contentMd !== undefined) {
-    if (card.status === 'merged') {
-      return NextResponse.json({ error: 'merged card is read-only' }, { status: 409 });
-    }
     cardsRepo.updateContent(id, parsed.data.contentMd, card.status === 'failed' ? 'ready' : undefined);
   }
   if (parsed.data.collapsed !== undefined) {

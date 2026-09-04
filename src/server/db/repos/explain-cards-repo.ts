@@ -109,6 +109,21 @@ export function appendImage(cardId: string, asset: { mediaType: string; dataBase
   return id;
 }
 
+/** 并入正文时按卡片列出全部例图资产（转存 vault 用），顺序稳定按创建时间。 */
+export function listAssets(cardId: string): Array<{ id: string; mediaType: string; dataBase64: string }> {
+  const db = getDb();
+  return db
+    .select({
+      id: explainCardAssets.id,
+      mediaType: explainCardAssets.mediaType,
+      dataBase64: explainCardAssets.dataBase64,
+    })
+    .from(explainCardAssets)
+    .where(eq(explainCardAssets.cardId, cardId))
+    .orderBy(asc(explainCardAssets.createdAt))
+    .all();
+}
+
 export function getAsset(id: string): { id: string; cardId: string; mediaType: string; dataBase64: string } | null {
   const db = getDb();
   const row = db.select().from(explainCardAssets).where(eq(explainCardAssets.id, id)).get();
