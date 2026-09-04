@@ -3,32 +3,48 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { resolveBlockStart, type BlockRange } from '@/lib/block-anchor-resolve';
 import { findQuoteRange } from '@/lib/highlight-range';
+import {
+  groupRectsIntoLines,
+  buildBands,
+  toContainerCoords,
+  hitBand,
+  type Band,
+  type FlatRect,
+} from '@/lib/highlight-geometry';
 import type { HighlightColor, PageHighlight } from '@/lib/contracts';
 import { HighlightEditPopover, POPOVER_ATTR } from './highlight-edit-popover';
 
-/** CSS Custom Highlight API 的注册名，与 globals.css 的 ::highlight() 规则一一对应。 */
-const HIGHLIGHT_NAMES: Record<HighlightColor, string> = {
-  orange: 'wh-orange',
-  yellow: 'wh-yellow',
-  blue: 'wh-blue',
-  green: 'wh-green',
-};
+const OVERLAY_ATTR = 'data-highlight-overlay';
+const BAND_ATTR = 'data-highlight-band';
+/** 色带上下各内收，避免相邻行的色带糊成一片。 */
+const BAND_INSET = 1;
+/** 行高兜底：块的 computed line-height 为 `normal` 时按字号估算。 */
+const FALLBACK_LINE_HEIGHT_RATIO = 1.5;
+
+interface PlacedBand extends Band {
+  highlightId: string;
+  color: HighlightColor;
+}
 
 interface HitTarget {
   highlight: PageHighlight;
   point: { x: number; y: number };
 }
 
-function supportsCustomHighlight(): boolean {
-  return typeof CSS !== 'undefined' && 'highlights' in CSS;
-}
-
 /**
- * 选中文本高亮的上色层。用 CSS Custom Highlight API 注册 Range，**不改动 React
- * 管理的 DOM**（spec C4）——包 span 会与 rehype-react 的重渲染打架。
+ * 选中文本高亮的上色层：**几何覆盖层**（spec O1）。
  *
- * 锚点两级：先用 `resolveBlockStart` 定位顶层块（原文/唯一性判定），再在块内按
- * quote + occurrence 找区间。任一级失配就跳过该条，记录保留（spec D9）。
+ * 不用 `::highlight()`——它只涂文本节点的字形盒子，而 KaTeX 用空的 `.mspace`
+ * 元素加 margin 撑符号间距、字号 1.21× 正文，于是正文与公式混排时高亮碎成一串
+ * 高低不齐的小色块。这里从 `Range.getClientRects()` 出发按行合成**等高**色带，
+ * 画在正文下方的独立层里，与 DOM 结构无关。
+ *
+ * 色带 div 由 effect 直接管理而非 React 渲染（spec O7）：一次 resize 可能重算
+ * 几十条矩形，走状态会带来无意义的 reconcile；该层是我们自己创建的节点，不与
+ * rehype-react 的输出冲突。
+ *
+ * 锚点仍是两级：`resolveBlockStart` 定块 → 块内按 quote + occurrence 找区间。
+ * 任一级失配就跳过该条，记录保留（spec D9）。
  */
 export function HighlightsLayer({
   containerRef,
@@ -43,74 +59,160 @@ export function HighlightsLayer({
   onRecolor: (id: string, color: HighlightColor) => Promise<void>;
   onRemove: (id: string) => Promise<void>;
 }) {
-  const rangesRef = useRef<Map<string, Range>>(new Map());
+  const bandsRef = useRef<PlacedBand[]>([]);
   const [hit, setHit] = useState<HitTarget | null>(null);
 
   useEffect(() => {
     const container = containerRef.current;
-    rangesRef.current = new Map();
-    if (!container || !supportsCustomHighlight()) return;
+    if (!container) return;
 
-    const blockEls = Array.from(container.querySelectorAll<HTMLElement>('[data-md-block-start]'));
-    const blocks: BlockRange[] = blockEls.map((el) => ({
-      start: Number(el.dataset.mdBlockStart),
-      end: Number(el.dataset.mdBlockEnd),
-    }));
-    const elByStart = new Map(blockEls.map((el) => [Number(el.dataset.mdBlockStart), el]));
+    const doc = container.ownerDocument;
+    const overlay = doc.createElement('div');
+    overlay.setAttribute(OVERLAY_ATTR, '');
+    overlay.style.position = 'absolute';
+    overlay.style.top = '0';
+    overlay.style.left = '0';
+    overlay.style.pointerEvents = 'none';
+    // 覆盖层是容器的最后一个子节点、不设 z-index：于是绘制在正文**之上**（同为
+    // z-auto 时后来者在上），色带不会被正文里带背景的元素（代码块 / 行内 code /
+    // callout / 表头）挡住；而 ReadingProgress(z-10) 与选区浮层(z-overlay) 有更
+    // 高层级，仍压在色带之上。色带自身是半透明的，文字透过来可读。
+    //
+    // 尺寸随**内容**而非视口：分栏模式下容器自身滚动，`inset:0` 的绝对定位包含块
+    // 只有 clientHeight 高、且随内容滚走，配 overflow:hidden 会把第一屏之外的色带
+    // 全部裁掉（评审 C-1，实测证实）。故不设 overflow，并在 paint 里按 scrollWidth
+    // / scrollHeight 撑满整个内容区。
+    container.appendChild(overlay);
 
-    const byColor = new Map<HighlightColor, Range[]>();
-    for (const item of highlights) {
-      const blockStart = resolveBlockStart(body, blocks, item.anchor);
-      const blockEl = blockStart !== null ? elByStart.get(blockStart) : undefined;
-      if (!blockEl) continue;
-      const range = findQuoteRange(blockEl, item.anchor.quote, item.anchor.occurrence);
-      if (!range) continue;
-      rangesRef.current.set(item.id, range);
-      const list = byColor.get(item.color);
-      if (list) list.push(range);
-      else byColor.set(item.color, [range]);
-    }
+    const paint = () => {
+      const blockEls = Array.from(container.querySelectorAll<HTMLElement>('[data-md-block-start]'));
+      const blocks: BlockRange[] = blockEls.map((el) => ({
+        start: Number(el.dataset.mdBlockStart),
+        end: Number(el.dataset.mdBlockEnd),
+      }));
+      const elByStart = new Map(blockEls.map((el) => [Number(el.dataset.mdBlockStart), el]));
+      const containerRect = container.getBoundingClientRect();
+      const scroll = { x: container.scrollLeft, y: container.scrollTop };
+      const border = { top: container.clientTop, left: container.clientLeft };
+      overlay.style.width = `${container.scrollWidth}px`;
+      overlay.style.height = `${container.scrollHeight}px`;
 
-    for (const [color, name] of Object.entries(HIGHLIGHT_NAMES) as [HighlightColor, string][]) {
-      const ranges = byColor.get(color);
-      if (ranges && ranges.length > 0) CSS.highlights.set(name, new Highlight(...ranges));
-      else CSS.highlights.delete(name);
-    }
+      const placed: PlacedBand[] = [];
+      for (const item of highlights) {
+        const blockStart = resolveBlockStart(body, blocks, item.anchor);
+        const blockEl = blockStart !== null ? elByStart.get(blockStart) : undefined;
+        if (!blockEl) continue;
+        const range = findQuoteRange(blockEl, item.anchor.quote, item.anchor.occurrence);
+        if (!range) continue;
+
+        const rects = Array.from(range.getClientRects()) as unknown as FlatRect[];
+        // 行高取选区起点最近的**块级**祖先：callout / blockquote / 表格单元格内的
+        // leading 与外层不同，取顶层块会算错；但也不能取"最近元素"——公式内部的
+        // span 是 KaTeX 自己的 1.2 倍行高，取它色带会明显偏矮（实测 21px vs 28px）。
+        const lineHeight = lineHeightOf(nearestBlockElement(range.startContainer, blockEl));
+        const lines = groupRectsIntoLines(lineHeight, rects);
+        if (lines.length === 0) continue;
+
+        for (const band of buildBands(lines, lineHeight, BAND_INSET)) {
+          placed.push({
+            ...toContainerCoords(band, containerRect, scroll, border),
+            highlightId: item.id,
+            color: item.color,
+          });
+        }
+      }
+
+      // 全量重建：色带数量随换行变化，逐条 diff 的复杂度换不来可感收益。
+      overlay.replaceChildren(
+        ...placed.map((band) => {
+          const el = doc.createElement('div');
+          el.setAttribute(BAND_ATTR, band.highlightId);
+          el.dataset.color = band.color;
+          el.style.position = 'absolute';
+          el.style.top = `${band.top}px`;
+          el.style.left = `${band.left}px`;
+          el.style.width = `${band.width}px`;
+          el.style.height = `${band.height}px`;
+          return el;
+        }),
+      );
+      bandsRef.current = placed;
+    };
+
+    paint();
+
+    // 任何会移动文字的事情都要重画：窗口/容器尺寸、字体晚到、mermaid 异步渲染、
+    // 图片撑开布局、quiz 展开收起（spec O5，顺带修掉上一轮记录不改的 M-10）。
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        paint();
+      });
+    };
+
+    const resizeObserver = new ResizeObserver(schedule);
+    resizeObserver.observe(container);
+
+    const mutationObserver = new MutationObserver((records) => {
+      // 忽略自己写的那一层，否则 replaceChildren 会把自己再唤醒一次（死循环）。
+      if (records.every((r) => r.target === overlay || overlay.contains(r.target))) return;
+      schedule();
+    });
+    mutationObserver.observe(container, { childList: true, subtree: true, characterData: true });
+
+    container.addEventListener('load', schedule, true); // 图片 / iframe 加载完成
+    // 内层横向滚动器（代码块 / 宽表格 / katex-display 都有 overflow-x-auto）横滚时
+    // 文字移动，却既无 mutation 也无 resize。捕获阶段收所有滚动；容器自身滚动重画
+    // 是幂等的（坐标系已跟随），多算一次无害。
+    container.addEventListener('scroll', schedule, true);
+    let cancelled = false;
+    doc.fonts?.ready
+      .then(() => {
+        if (!cancelled) schedule();
+      })
+      .catch(() => {});
 
     return () => {
-      for (const name of Object.values(HIGHLIGHT_NAMES)) CSS.highlights.delete(name);
-      rangesRef.current = new Map();
+      cancelled = true;
+      if (frame) cancelAnimationFrame(frame);
+      resizeObserver.disconnect();
+      mutationObserver.disconnect();
+      container.removeEventListener('load', schedule, true);
+      container.removeEventListener('scroll', schedule, true);
+      overlay.remove();
+      bandsRef.current = [];
     };
     // body 变化 = 正文重渲染（块元素全换），必须重建 Range。
   }, [containerRef, body, highlights]);
 
-  // 命中判定：Custom Highlight 不是真实节点，没有点击目标，只能按坐标反查。
+  // 命中判定纯几何：色带矩形本来就有，不再需要 caretPositionFromPoint（spec O4）。
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || !supportsCustomHighlight()) return;
+    if (!container) return;
 
     const onClick = (event: MouseEvent) => {
-      // 浮层渲染在容器内部，它自己的点击必须放行：浮层区域的落点必然不在任何高亮
-      // 区间内，照常处理会 setHit(null) 把浮层拆掉——在真实浏览器里这发生在 React
-      // 派发按钮 onClick 之前（容器监听位于 React 根监听之下），色点与删除因此永不响应。
+      // 浮层渲染在容器内部，它自己的点击必须放行：浮层区域必然不在色带内，照常
+      // 处理会 setHit(null) 把浮层拆掉——真实浏览器里这发生在 React 派发按钮
+      // onClick 之前（容器监听位于 React 根监听之下），色点与删除因此永不响应。
       const target = event.target;
       if (target instanceof Element && target.closest(`[${POPOVER_ATTR}]`)) return;
 
       const selection = window.getSelection();
       if (selection && !selection.isCollapsed) return; // 正在选词，交给选区浮层
-      const point = caretPoint(event.clientX, event.clientY);
-      if (!point) {
+
+      const rect = container.getBoundingClientRect();
+      const x = event.clientX - rect.left + container.scrollLeft;
+      const y = event.clientY - rect.top + container.scrollTop;
+      const index = hitBand(bandsRef.current, x, y);
+      if (index === null) {
         setHit(null);
         return;
       }
-      for (const item of highlights) {
-        const range = rangesRef.current.get(item.id);
-        if (range && isPointInsideRange(range, point.node, point.offset)) {
-          setHit({ highlight: item, point: { x: event.clientX, y: event.clientY } });
-          return;
-        }
-      }
-      setHit(null);
+      const id = bandsRef.current[index].highlightId;
+      const found = highlights.find((item) => item.id === id);
+      setHit(found ? { highlight: found, point: { x: event.clientX, y: event.clientY } } : null);
     };
 
     container.addEventListener('click', onClick);
@@ -142,27 +244,24 @@ export function HighlightsLayer({
   );
 }
 
-function caretPoint(x: number, y: number): { node: Node; offset: number } | null {
-  const doc = document as Document & {
-    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
-    caretRangeFromPoint?: (x: number, y: number) => Range | null;
-  };
-  const position = doc.caretPositionFromPoint?.(x, y);
-  if (position) return { node: position.offsetNode, offset: position.offset };
-  const range = doc.caretRangeFromPoint?.(x, y); // Safari
-  return range ? { node: range.startContainer, offset: range.startOffset } : null;
+/**
+ * Range 端点向上最近的**块级**元素（行内元素的 line-height 不代表行盒节奏）。
+ * 找不到就退回顶层块。
+ */
+function nearestBlockElement(node: Node, fallback: Element): Element {
+  let el: Element | null = node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as Element);
+  while (el && el !== fallback) {
+    if (!getComputedStyle(el).display.startsWith('inline')) return el;
+    el = el.parentElement;
+  }
+  return fallback;
 }
 
-/**
- * 点是否落在 Range 内。`isPointInRange` 对两个端点都返回 true，这里**刻意保留**
- * 端点：插入符落在首字之前 / 末字之后时，视觉上仍压在高亮的字形上，排除端点会
- * 让点首字左半、末字右半都打不开编辑态。代价是行尾空白吸附到末端插入符时会误
- * 命中一次，可接受（再点一次别处即收起）。
- */
-function isPointInsideRange(range: Range, node: Node, offset: number): boolean {
-  try {
-    return range.isPointInRange(node, offset);
-  } catch {
-    return false; // 节点已脱离文档
-  }
+/** 元素的行高；`normal` 时按字号估算，否则色带高度会退化成 NaN。 */
+function lineHeightOf(el: Element): number {
+  const style = getComputedStyle(el);
+  const parsed = Number.parseFloat(style.lineHeight);
+  if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  const fontSize = Number.parseFloat(style.fontSize);
+  return (Number.isFinite(fontSize) ? fontSize : 16) * FALLBACK_LINE_HEIGHT_RATIO;
 }

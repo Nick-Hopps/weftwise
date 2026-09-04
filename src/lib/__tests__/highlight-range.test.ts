@@ -48,3 +48,28 @@ describe('findQuoteRange', () => {
     expect(findQuoteRange(el, '', 0)).toBeNull();
   });
 });
+
+describe('findQuoteRange 与 KaTeX 混排', () => {
+  function katexBlock(): HTMLElement {
+    return block(
+      '形如 <span class="katex">'
+      + '<span class="katex-mathml"><math><mi>A</mi><mo>=</mo><mi>b</mi><annotation>A=b</annotation></math></span>'
+      + '<span class="katex-html" aria-hidden="true"><span class="mord">A</span><span class="mspace"></span><span class="mrel">=</span><span class="mord">b</span></span>'
+      + '</span> 的方程',
+    );
+  }
+
+  it('quote 为可见文本（不含 MathML 重复与源码）即可命中', () => {
+    const el = katexBlock();
+    const range = findQuoteRange(el, '形如 A=b 的', 0)!;
+    expect(range).not.toBeNull();
+    // Range 应从「形」开始、到「的」结束
+    expect(range.startContainer.textContent).toBe('形如 ');
+    expect(range.endContainer.textContent).toBe(' 的方程');
+  });
+
+  it('含 MathML 重复的旧式 quote 不再命中（投影已切换）', () => {
+    const el = katexBlock();
+    expect(findQuoteRange(el, '形如 A=bA=bA=b 的', 0)).toBeNull();
+  });
+});

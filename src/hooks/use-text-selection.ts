@@ -8,6 +8,7 @@ import {
   findSelectionBlockRange,
   textOffsetInBlock,
   computeTextOccurrence,
+  visibleTextOf,
   type HeadingScanNode,
   type SelectionBlockScanNode,
   type TextScanNode,
@@ -107,22 +108,31 @@ export function useTextSelection(
       let rangeText: string | null = null;
       let occurrence: number | null = null;
       if (singleBlock && blockEl) {
-        const blockText = blockEl.textContent ?? '';
+        // 一律用**可见**文本投影：`range.toString()` 不感知 CSS，跨 KaTeX 公式时
+        // 会把隐藏的 MathML 与 LaTeX 源码一起吐出来（spec O6）。
+        const blockText = visibleTextOf(blockEl as unknown as TextScanNode);
         const startOffset = textOffsetInBlock(
           blockEl as unknown as TextScanNode,
           range.startContainer as unknown as TextScanNode,
           range.startOffset,
         );
-        // 服务端会 trim quote，故这里也按 trim 后的文本算 occurrence——否则
-        // 选区带首尾空白时，存下的 quote 与算 occurrence 用的文本不是同一个串。
-        const raw = range.toString();
-        const trimmed = raw.trim();
-        const leading = trimmed.length > 0 ? raw.indexOf(trimmed) : -1;
-        if (startOffset !== null && leading >= 0) {
-          const computed = computeTextOccurrence(blockText, startOffset + leading, trimmed);
-          if (computed !== null) {
-            rangeText = trimmed;
-            occurrence = computed;
+        const endOffset = textOffsetInBlock(
+          blockEl as unknown as TextScanNode,
+          range.endContainer as unknown as TextScanNode,
+          range.endOffset,
+        );
+        if (startOffset !== null && endOffset !== null && endOffset > startOffset) {
+          const slice = blockText.slice(startOffset, endOffset);
+          // 服务端会 trim quote，故这里也按 trim 后的文本算 occurrence——否则
+          // 选区带首尾空白时，存下的 quote 与算 occurrence 用的文本不是同一个串。
+          const trimmed = slice.trim();
+          const leading = trimmed.length > 0 ? slice.indexOf(trimmed) : -1;
+          if (leading >= 0) {
+            const computed = computeTextOccurrence(blockText, startOffset + leading, trimmed);
+            if (computed !== null) {
+              rangeText = trimmed;
+              occurrence = computed;
+            }
           }
         }
       }

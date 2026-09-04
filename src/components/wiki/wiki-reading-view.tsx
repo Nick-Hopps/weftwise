@@ -200,7 +200,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     return (
       <div className="flex flex-col lg:h-[calc(100vh-var(--header-height))]">
         <div className="grid grid-cols-1 lg:grid-cols-2 lg:flex-1 lg:min-h-0">
-          <div ref={articleRef} className="wiki-reading-container min-w-0 lg:overflow-y-auto">
+          <div ref={articleRef} className="wiki-reading-container relative min-w-0 lg:overflow-y-auto">
             <ReadingProgress containerRef={articleRef} useContainerScroll />
             {article}
             <SelectionAskButton
@@ -234,7 +234,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   }
 
   return (
-    <div ref={articleRef} className="wiki-reading-container flex min-h-full flex-col">
+    <div ref={articleRef} className="wiki-reading-container relative flex min-h-full flex-col">
       <ReadingProgress containerRef={articleRef} />
       {article}
       <SelectionAskButton
