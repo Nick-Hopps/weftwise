@@ -46,7 +46,10 @@ export function HighlightSwatches({
           type="button"
           disabled={disabled}
           aria-label={t(LABEL_KEY[color])}
-          aria-pressed={activeColor === color}
+          // 创建态没有「当前色」，不能渲染成一个从未按下的切换组（读屏会误读）。
+          aria-pressed={activeColor ? activeColor === color : undefined}
+          aria-disabled={disabled || undefined}
+          title={disabled ? disabledHint : undefined}
           // 阻止默认避免点击清掉原生选区（创建态必须保住它）。
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => onPick(color)}

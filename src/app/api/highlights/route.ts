@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 import { resolveSubjectFromRequest } from '@/server/middleware/subject';
-import { HighlightColorSchema } from '@/lib/contracts';
-import { createHighlight, listHighlights } from '@/server/services/highlight-service';
+import { HighlightColorSchema, HIGHLIGHT_QUOTE_MAX } from '@/lib/contracts';
+import { createHighlight, listHighlights, HighlightInputError } from '@/server/services/highlight-service';
 
 export const runtime = 'nodejs';
 
@@ -12,7 +12,7 @@ const BodySchema = z.object({
   subjectId: z.string().optional(),
   subjectSlug: z.string().optional(),
   selection: z.object({
-    quote: z.string().trim().min(1).max(4_001),
+    quote: z.string().trim().min(1).max(HIGHLIGHT_QUOTE_MAX),
     section: z.string().trim().max(500).nullable(),
     blockStart: z.number().int().nonnegative(),
     blockEnd: z.number().int().positive(),
@@ -56,9 +56,12 @@ export async function POST(request: NextRequest) {
     const highlight = createHighlight(subject!, parsed.data.pageSlug, parsed.data.selection);
     return NextResponse.json({ highlight }, { status: 201 });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'failed to create highlight' },
-      { status: 400 },
-    );
+    // 只有输入类错误才回传消息：fs / SQLite / zod 的原始消息可能带 vault 绝对路径
+    // 或 SQL 细节，且它们是服务端故障而非参数错，混成 400 会让监控看不见 5xx。
+    if (err instanceof HighlightInputError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
+    console.error('[highlights] create failed:', err);
+    return NextResponse.json({ error: 'failed to create highlight' }, { status: 500 });
   }
 }

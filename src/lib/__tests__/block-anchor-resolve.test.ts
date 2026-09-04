@@ -34,4 +34,10 @@ describe('resolveBlockStart', () => {
     const dupBlocks = [{ start: 0, end: 4 }, { start: 6, end: 10 }];
     expect(resolveBlockStart(dupBody, dupBlocks, anchorFor(50, 54, '重复段。'))).toBeNull();
   });
+  it('offset 边界相同但块内容已被等长改写 → 不认第一级，回落唯一性判定', () => {
+    // 与服务端 resolveMarkdownBlockAnchor 的第一级一致：offset 命中还不够，
+    // 块原文必须相等；否则会把锚点重锚到内容已变的块里按 quote 找，错位上色。
+    const rewritten = body.replace('第二段：TBN 基的定义。', '第二段：法线贴图的定义。');
+    expect(resolveBlockStart(rewritten, blocks, anchorFor(14, 26, '第二段：TBN 基的定义。'))).toBeNull();
+  });
 });

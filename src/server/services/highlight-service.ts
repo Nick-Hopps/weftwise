@@ -3,7 +3,15 @@ import * as pagesRepo from '../db/repos/pages-repo';
 import * as highlightsRepo from '../db/repos/highlights-repo';
 import { readPageInSubject } from '../wiki/wiki-store';
 import { isCanonicalPageSlug } from '../wiki/page-identity';
-import { createMarkdownBlockAnchor, isSingleBlockRange } from '../wiki/markdown-block-anchor';
+import { createSingleBlockAnchor } from '../wiki/markdown-block-anchor';
+
+/** 用户输入类错误：route 只把这一类映射 400，其余一律 500（不回传内部消息）。 */
+export class HighlightInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'HighlightInputError';
+  }
+}
 
 /**
  * 选中文本高亮 service。route 只做 auth/subject/zod，页面校验与锚点规范化在此收口
@@ -16,21 +24,23 @@ export function createHighlight(
 ): PageHighlight {
   const normalizedSlug = pageSlug.trim();
   if (!isCanonicalPageSlug(normalizedSlug)) {
-    throw new Error('page slug must be a non-empty canonical page slug');
+    throw new HighlightInputError('page slug must be a non-empty canonical page slug');
   }
   const page = pagesRepo.getPageBySlug(subject.id, normalizedSlug);
-  if (!page) throw new Error('Page not found in this subject.');
+  if (!page) throw new HighlightInputError('Page not found in this subject.');
   if (pagesRepo.isMetaPage(page)) {
-    throw new Error('Cannot highlight a protected system page.');
+    throw new HighlightInputError('Cannot highlight a protected system page.');
   }
   const document = readPageInSubject(subject.slug, normalizedSlug);
-  if (!document) throw new Error('Page content not found in the vault.');
+  if (!document) throw new HighlightInputError('Page content not found in the vault.');
 
-  // 先要求完整块（与卡片同一把校验），再收紧到单块——块内 occurrence 以一个块的
-  // 渲染文本为基准，跨块无从表达。
-  const blockAnchor = createMarkdownBlockAnchor(document.body, input);
-  if (!isSingleBlockRange(document.body, input.blockStart, input.blockEnd)) {
-    throw new Error('Selection must fall within a single Markdown block.');
+  // 单块 + 完整块一次解析出锚点（块内 occurrence 以一个块的渲染文本为基准，
+  // 跨块无从表达）。解析整篇 Markdown 只做一遍。
+  let blockAnchor;
+  try {
+    blockAnchor = createSingleBlockAnchor(document.body, input);
+  } catch (err) {
+    throw new HighlightInputError(err instanceof Error ? err.message : 'invalid selection');
   }
 
   return highlightsRepo.create({

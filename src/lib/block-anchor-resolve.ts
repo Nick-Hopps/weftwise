@@ -19,7 +19,13 @@ export function resolveBlockStart(
   blocks: readonly BlockRange[],
   anchor: PersistedMarkdownBlockAnchor,
 ): number | null {
-  if (blocks.some((b) => b.start === anchor.start && b.end === anchor.end)) {
+  // 第一级与服务端 resolveMarkdownBlockAnchor 对齐：offset 命中**且**块原文相等。
+  // 只比 offset 会在正文被等长原地改写时把锚点留在内容已变的块里，随后按 quote
+  // 定位就可能落到不相关的短语上——宁可回落到唯一性判定/降级。
+  if (
+    body.slice(anchor.start, anchor.end) === anchor.markdown
+    && blocks.some((b) => b.start === anchor.start && b.end === anchor.end)
+  ) {
     return anchor.start;
   }
 

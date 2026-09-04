@@ -3,7 +3,7 @@ import '@/test/local-storage-shim';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SelectionInfo } from '@/hooks/use-text-selection';
-import type { PageHighlight } from '@/lib/contracts';
+import { HIGHLIGHT_QUOTE_MAX, type PageHighlight } from '@/lib/contracts';
 
 const mockSelection = vi.hoisted(() => ({ current: null as SelectionInfo | null }));
 vi.mock('@/hooks/use-text-selection', () => ({
@@ -71,6 +71,23 @@ describe('选区浮层的高亮色点', () => {
     mockSelection.current = selectionInfo({ occurrence: null, rangeText: null });
     render(<SelectionAskButton containerRef={containerRef} onHighlight={vi.fn()} />);
     expect((screen.getByRole('button', { name: 'Green highlight' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('超长选区（超过 quote 上限）禁用色点', () => {
+    const long = 'x'.repeat(HIGHLIGHT_QUOTE_MAX + 1);
+    mockSelection.current = selectionInfo({ text: long, rangeText: long });
+    const onHighlight = vi.fn();
+    render(<SelectionAskButton containerRef={containerRef} onHighlight={onHighlight} />);
+
+    const swatch = screen.getByRole('button', { name: 'Orange highlight' });
+    expect((swatch as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(swatch);
+    expect(onHighlight).not.toHaveBeenCalled();
+  });
+
+  it('创建态不渲染 aria-pressed（四个色点不是切换组）', () => {
+    render(<SelectionAskButton containerRef={containerRef} onHighlight={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Orange highlight' }).hasAttribute('aria-pressed')).toBe(false);
   });
 
   it('未传 onHighlight 时不渲染色点（沿用能力显式授予）', () => {

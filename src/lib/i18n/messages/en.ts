@@ -303,6 +303,7 @@ export const en = {
   'highlight.delete': 'Remove highlight',
   'highlight.edit': 'Edit highlight',
   'highlight.singleBlockOnly': 'Highlights must stay within one paragraph',
+  'highlight.tooLong': 'Selection is too long to highlight',
   'chat.currentContext': 'Current subject and page context',
   'chat.closeAI': 'Close Ask AI',
   'chat.resizeWidth': 'Resize Ask AI width',

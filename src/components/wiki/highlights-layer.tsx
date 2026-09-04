@@ -153,11 +153,15 @@ function caretPoint(x: number, y: number): { node: Node; offset: number } | null
   return range ? { node: range.startContainer, offset: range.startOffset } : null;
 }
 
-/** 点是否落在 Range 内。`isPointInRange` 含端点，故区间末端不算命中。 */
+/**
+ * 点是否落在 Range 内。`isPointInRange` 对两个端点都返回 true，这里**刻意保留**
+ * 端点：插入符落在首字之前 / 末字之后时，视觉上仍压在高亮的字形上，排除端点会
+ * 让点首字左半、末字右半都打不开编辑态。代价是行尾空白吸附到末端插入符时会误
+ * 命中一次，可接受（再点一次别处即收起）。
+ */
 function isPointInsideRange(range: Range, node: Node, offset: number): boolean {
   try {
-    if (!range.isPointInRange(node, offset)) return false;
-    return range.comparePoint(node, offset) === 0;
+    return range.isPointInRange(node, offset);
   } catch {
     return false; // 节点已脱离文档
   }

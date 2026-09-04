@@ -16,9 +16,9 @@ import { PATCH, DELETE } from '../route';
 
 const ctx = { params: Promise.resolve({ id: 'hl-1' }) };
 
-function req(body?: unknown) {
+function req(body?: unknown, method: 'PATCH' | 'DELETE' = 'PATCH') {
   return new NextRequest('http://localhost/api/highlights/hl-1', {
-    method: 'PATCH',
+    method,
     body: body === undefined ? undefined : JSON.stringify(body),
     headers: { 'content-type': 'application/json' },
   });
@@ -56,14 +56,14 @@ describe('PATCH /api/highlights/[id]', () => {
 
 describe('DELETE /api/highlights/[id]', () => {
   it('删除成功', async () => {
-    const res = await DELETE(req(), ctx);
+    const res = await DELETE(req(undefined, 'DELETE'), ctx);
     expect(res.status).toBe(200);
     expect(mockRemove).toHaveBeenCalledWith('hl-1');
   });
 
   it('不存在 → 404', async () => {
     mockGet.mockReturnValue(null);
-    expect((await DELETE(req(), ctx)).status).toBe(404);
+    expect((await DELETE(req(undefined, 'DELETE'), ctx)).status).toBe(404);
     expect(mockRemove).not.toHaveBeenCalled();
   });
 });

@@ -63,6 +63,22 @@ function Harness({
   );
 }
 
+function HarnessWith({ highlights }: { highlights: PageHighlight[] }) {
+  const ref = useRef<HTMLDivElement>(null);
+  return (
+    <div ref={ref} data-testid="article">
+      <p data-md-block-start="0" data-md-block-end={String(BODY.length)}>{BODY}</p>
+      <HighlightsLayer
+        containerRef={ref}
+        body={BODY}
+        highlights={highlights}
+        onRecolor={async () => {}}
+        onRemove={async () => {}}
+      />
+    </div>
+  );
+}
+
 function mount() {
   const onRecolor = vi.fn(async () => {});
   const onRemove = vi.fn(async () => {});
@@ -88,6 +104,23 @@ afterEach(() => {
 });
 
 describe('HighlightsLayer', () => {
+  it('quote 已不在块内的高亮被跳过，不影响同页其它高亮（spec D9）', () => {
+    const stale: PageHighlight = {
+      ...highlight,
+      id: 'hl-stale',
+      color: 'blue',
+      anchor: { ...highlight.anchor, quote: '这段文字已被改写掉' },
+    };
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    render(
+      <HarnessWith highlights={[highlight, stale]} />,
+    );
+    const registry = (globalThis as unknown as { CSS: { highlights: Map<string, FakeHighlight> } }).CSS.highlights;
+    expect(registry.get('wh-orange')?.ranges).toHaveLength(1);
+    expect(registry.has('wh-blue')).toBe(false);
+  });
+
   it('把高亮 Range 按颜色注册到 CSS.highlights', () => {
     mount();
     const registry = (globalThis as unknown as { CSS: { highlights: Map<string, FakeHighlight> } }).CSS.highlights;

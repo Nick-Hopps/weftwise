@@ -186,3 +186,29 @@ react-query key `['highlights', subjectId, pageSlug]`；`create / recolor / remo
 - **D-HL-1（缺陷，已修）**：编辑态浮层渲染在正文容器内，容器上的命中监听位于 React 根监听之下，先一步 `setHit(null)` 卸载浮层，色点与删除的 `onClick` 在真实浏览器里永不触发（实测 click 到达按钮但零请求）。修法：浮层带 `data-highlight-popover`，命中监听放行其内部点击。jsdom 复现不出该 flush 时序，故回归测试改锁**不变量**——「浮层内部的点击不得使浮层收起」。
 - **D-HL-2（对齐）**：客户端 occurrence 按 **trim 后**的选区文本计算，与服务端 `createMarkdownBlockAnchor` 的 trim 对齐；否则选区带首尾空白时，存下的 quote 与算 occurrence 所用的串不是同一个。
 - **D-HL-3（重构）**：`lib/explain-card-anchor.ts` → `lib/block-anchor-resolve.ts`，`resolveCardBlockStart` → `resolveBlockStart`，卡片与高亮共用一份定块逻辑（不留别名双份）。
+
+## 十、评审处置（2026-09-04，干净上下文子代理，仅给 spec + commit 范围 diff）
+
+评审结论：无 Critical，3 Important，10 Minor；并做了变异验证——删掉浮层放行守卫后，`highlights-layer.test.tsx` 那条不变量用例必红，确认不是空转测试。
+
+### 已采纳并修复
+
+| 编号 | 问题 | 处置 |
+|---|---|---|
+| I-1 | 超长选区（超 quote 上限）色点仍可点，POST 400 后高亮闪一下消失且无任何提示 | 上限提为共享常量 `HIGHLIGHT_QUOTE_MAX = 4000`（服务端 zod 与客户端门控同一个数，顺带修掉照抄来的 `4_001` off-by-one）；`canHighlight` 加长度判定，禁用提示新增 `highlight.tooLong`。**核验：当前 vault 最长顶层块 983 字，该路径暂不可达，属防御性修复** |
+| I-2 | POST 把一切异常打成 400 并回传 `err.message`，既吞 500 又可能泄露 vault 绝对路径 / SQL 细节 | service 新增 `HighlightInputError`，输入类错误才映射 400；其余 `console.error` 后返回 500 + 通用消息 |
+| I-3 | 乐观更新缺 `cancelQueries`（在飞的 GET 会覆盖乐观行）；回滚用整体快照（并发写会写回幽灵行、丢掉另一次的乐观行） | 写前 `cancelQueries`；回滚改为**定向逆操作**（按一次性临时 id 删除 / 颜色回原值 / 删除失败按 `createdAt` 插回原位） |
+| M-1 | `isPointInsideRange` 的 `comparePoint` 判定是死代码，注释说反了 | 删死代码、改正注释。**端点排除不采纳**——`caretPositionFromPoint` 在首字左半 / 末字右半返回的正是端点偏移，排除会让这两处点不开编辑态，代价大于「行尾空白吸附误命中一次」的收益，理由写进注释 |
+| M-2 | 客户端 `resolveBlockStart` 第一级只比 offset，不比 `markdown`；正文等长原地改写时会重锚到内容已变的块 | 第一级补 `markdown` 相等校验，与服务端 `resolveMarkdownBlockAnchor` 对齐（卡片与高亮共用此函数，行为一并收严：宁可降级未锚定/不渲染，不错位） |
+| M-3 | `highlights` 未落地时每渲染新建 `[]`，上色层 effect 白跑 | 模块级稳定空数组 |
+| M-4 | 乐观行 `anchor.markdown = ''` 不满足自身 schema | 保留占位（客户端从不 parse 缓存行），补注释写明「若将来要 parse 必须先补齐」 |
+| M-5 | 单块校验让每次 POST 多解析一遍整篇 Markdown | 合并为 `createSingleBlockAnchor`，`createMarkdownBlockAnchor` 增可选 `precomputedBlocks`，一次请求只解析一遍 |
+| M-7 | `[id]` 路由的 DELETE 用例发的是 PATCH 请求 | `req(body, method)` |
+| M-8 | 缺「一条锚点失配不影响同页其它条」的层级用例；乐观更新/回滚零测试 | 补上色层用例（两条高亮、一条 quote 已不存在 → 只注册一条）与 `use-highlights.test.tsx` 5 条（创建成功替换乐观行 / 创建失败撤回 / 改色失败回原色 / 并发一失败一成功 / 删除失败插回）。**说明：I-3 的症状是瞬态闪烁，这一层只能锁最终态，瞬态未被单测覆盖** |
+| M-9 | 创建态也渲染 `aria-pressed=false`（读屏误读为切换组）；禁用原因辅助技术拿不到 | 创建态不渲染 `aria-pressed`；禁用时每个按钮补 `aria-disabled` 与 `title` |
+
+### 记录不改
+
+- **M-6**：`PATCH/DELETE /api/highlights/[id]` 无 subject 归属校验，凭 id 可改任意 subject 的高亮。与 `explain-cards/[id]` 完全同构，单用户本地应用下不可利用；将来收紧应两处一起改，别只改新的。
+- **M-10**：注册的是 live Range，仅以 `body` 作为「DOM 变了」的代理。mermaid 异步渲染、quiz 交互等导致块内重渲染时，已注册 Range 会塌缩、高亮静默消失。`ExplainCardsLayer` 有同样假设，不算本次退步；若实测出现，出路是 `MutationObserver` 或对这类块显式跳过。
+- **M-8 的 e2e 缺口**：仓库无 e2e harness，「刷新后仍在」只能人工验（本轮已人工走通，见第九节）。

@@ -4,7 +4,7 @@ import { type RefObject } from 'react';
 import { Sparkles, Lightbulb } from 'lucide-react';
 import { useTextSelection } from '@/hooks/use-text-selection';
 import { useUIStore } from '@/stores/ui-store';
-import type { HighlightCreateInput, SelectionAnchorInput } from '@/lib/contracts';
+import { HIGHLIGHT_QUOTE_MAX, type HighlightCreateInput, type SelectionAnchorInput } from '@/lib/contracts';
 import { useI18n } from '@/components/i18n-provider';
 import { HighlightSwatches } from './highlight-swatches';
 
@@ -46,9 +46,11 @@ export function SelectionAskButton({
     'inline-flex items-center gap-1.5 px-2.5 h-8 text-xs font-medium text-foreground transition-colors hover:bg-subtle focus-ring';
 
   // 高亮只接受单块选区，且块内坐标必须算得出（含公式/图片的选区算不出）。
+  const tooLong = (selection.rangeText?.length ?? 0) > HIGHLIGHT_QUOTE_MAX;
   const canHighlight = selection.singleBlock
     && selection.occurrence !== null
-    && selection.rangeText !== null;
+    && selection.rangeText !== null
+    && !tooLong;
 
   return (
     <div
@@ -63,7 +65,7 @@ export function SelectionAskButton({
       {onHighlight && (
         <HighlightSwatches
           disabled={!canHighlight}
-          disabledHint={t('highlight.singleBlockOnly')}
+          disabledHint={tooLong ? t('highlight.tooLong') : t('highlight.singleBlockOnly')}
           onPick={(color) => {
             if (!canHighlight) return;
             onHighlight({

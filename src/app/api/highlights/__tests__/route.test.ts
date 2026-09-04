@@ -9,9 +9,11 @@ vi.mock('@/server/middleware/auth', () => ({ requireAuth: () => null, requireCsr
 vi.mock('@/server/middleware/subject', () => ({
   resolveSubjectFromRequest: (req: unknown, opts?: unknown) => mockResolve(req, opts),
 }));
+const HighlightInputError = vi.hoisted(() => class HighlightInputError extends Error {});
 vi.mock('@/server/services/highlight-service', () => ({
   listHighlights: (...a: unknown[]) => mockList(...a),
   createHighlight: (...a: unknown[]) => mockCreate(...a),
+  HighlightInputError,
 }));
 
 import { GET, POST } from '../route';
@@ -87,12 +89,21 @@ describe('POST /api/highlights', () => {
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
-  it('service 抛错（跨块 / meta 页 / 页不存在）→ 400 并回传消息', async () => {
+  it('service 抛输入类错误（跨块 / meta 页 / 页不存在）→ 400 并回传消息', async () => {
     mockCreate.mockImplementation(() => {
-      throw new Error('Selection must fall within a single Markdown block.');
+      throw new HighlightInputError('Selection must fall within a single Markdown block.');
     });
     const res = await post({ pageSlug: 'topic', selection });
     expect(res.status).toBe(400);
     expect((await res.json()).error).toMatch(/single Markdown block/);
+  });
+
+  it('非输入类异常 → 500 且不回传内部消息（不泄露 vault 路径 / SQL 细节）', async () => {
+    mockCreate.mockImplementation(() => {
+      throw new Error('SQLITE_CONSTRAINT: /Users/somebody/vault/wiki/general/x.md');
+    });
+    const res = await post({ pageSlug: 'topic', selection });
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).not.toMatch(/SQLITE_CONSTRAINT|vault/);
   });
 });

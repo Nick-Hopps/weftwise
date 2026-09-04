@@ -1161,6 +1161,9 @@ export interface ExplainCard {
 // 与深入解释卡片同为「DB 主存、不进 vault、不过 Saga」的旁路实体，但更轻：
 // 不写证据（C1：高亮是中性标记，不该抬难度也不该算掌握）、不触发任何 job。
 
+/** 高亮文本上限：客户端据此禁用色点，服务端 zod 用同一个数，避免只在一端拦。 */
+export const HIGHLIGHT_QUOTE_MAX = 4_000;
+
 export const HighlightColorSchema = z.enum(['orange', 'yellow', 'blue', 'green']);
 export type HighlightColor = z.infer<typeof HighlightColorSchema>;
 

@@ -293,6 +293,7 @@ export const zhCN = {
   'highlight.delete': '删除高亮',
   'highlight.edit': '编辑高亮',
   'highlight.singleBlockOnly': '高亮需落在同一段落内',
+  'highlight.tooLong': '选区过长，无法高亮',
   'chat.currentContext': '当前主题与页面上下文',
   'chat.closeAI': '关闭询问 AI',
   'chat.resizeWidth': '调整询问 AI 宽度',
