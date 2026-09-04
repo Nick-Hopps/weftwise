@@ -11,7 +11,7 @@ import {
 
 /**
  * 深入解释卡片 repo（P2）。卡片是「即时深挖的暂存区」（spec D2/O3）：
- * DB 主存、编辑不过 Saga；并入正文（merged）后内容才进 vault 真源。
+ * DB 主存、编辑不过 Saga；并入正文后内容进 vault 真源、卡片随即删除。
  * 生命周期：删页/move 挂 indexer 与 page-identity-migration，删 subject 走
  * FK CASCADE + deleteWithContents 显式清单双保险。
  */
@@ -107,6 +107,21 @@ export function appendImage(cardId: string, asset: { mediaType: string; dataBase
     .values({ id, cardId, mediaType: asset.mediaType, dataBase64: asset.dataBase64, createdAt: new Date().toISOString() })
     .run();
   return id;
+}
+
+/** 并入正文时按卡片列出全部例图资产（转存 vault 用），顺序稳定按创建时间。 */
+export function listAssets(cardId: string): Array<{ id: string; mediaType: string; dataBase64: string }> {
+  const db = getDb();
+  return db
+    .select({
+      id: explainCardAssets.id,
+      mediaType: explainCardAssets.mediaType,
+      dataBase64: explainCardAssets.dataBase64,
+    })
+    .from(explainCardAssets)
+    .where(eq(explainCardAssets.cardId, cardId))
+    .orderBy(asc(explainCardAssets.createdAt))
+    .all();
 }
 
 export function getAsset(id: string): { id: string; cardId: string; mediaType: string; dataBase64: string } | null {

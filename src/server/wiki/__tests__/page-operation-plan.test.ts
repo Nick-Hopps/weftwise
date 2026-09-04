@@ -142,3 +142,46 @@ describe('页面操作 planner', () => {
     expect(plan.diff).not.toContain('CONCURRENT BODY');
   });
 });
+
+describe('update 携带 vault 资产（并入正文的例图转存）', () => {
+  it('assets 展开成辅助资产 entry，路径由 plan 层拼装', async () => {
+    const plan = await planPageUpdate('job-asset', subject, {
+      slug: 'page-a',
+      body: 'new body\n\n![图](/api/assets/general/card-abc.png)',
+      effectiveAt,
+      assets: [{ filename: 'card-abc.png', contentBase64: 'AAAA' }],
+    });
+
+    expect(plan.affectedPages).toEqual([{ slug: 'page-a', action: 'update' }]);
+    const entries = plan.changeset.entries;
+    expect(entries).toHaveLength(2);
+    expect(entries[1]).toEqual({
+      action: 'create',
+      path: 'assets/general/card-abc.png',
+      content: 'AAAA',
+      contentEncoding: 'base64',
+      auxiliary: true,
+      auxiliaryKind: 'asset',
+      assetFor: 'page-a',
+    });
+  });
+
+  it('不传 assets 时 changeset 与今日逐字一致', async () => {
+    const plan = await planPageUpdate('job-no-asset', subject, {
+      slug: 'page-a', body: 'new body', effectiveAt,
+    });
+    expect(plan.changeset.entries).toHaveLength(1);
+    expect(plan.changeset.entries[0]).toMatchObject({ action: 'update', path: 'wiki/general/page-a.md' });
+    expect(plan.changeset.entries[0]).not.toHaveProperty('auxiliary');
+  });
+
+  it('资产校验不通过时 plan 抛错（不放行非法文件名）', async () => {
+    txMocks.validateChangeset.mockReturnValue({
+      valid: false, errors: ['[assets/general/bad.svg] Auxiliary asset path is invalid'], warnings: [],
+    });
+    await expect(planPageUpdate('job-bad-asset', subject, {
+      slug: 'page-a', body: 'new body', effectiveAt,
+      assets: [{ filename: 'bad.svg', contentBase64: 'AAAA' }],
+    })).rejects.toThrow(/Auxiliary asset path is invalid/);
+  });
+});

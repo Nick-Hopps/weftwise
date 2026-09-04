@@ -396,6 +396,35 @@ export async function planPageCreate(
   });
 }
 
+/**
+ * 随页面更新一起写进 vault 的二进制资产（当前唯一来源：深入解释卡片并入时转存的例图）。
+ * 调用方只给文件名，`assets/<subject>/` 前缀与 entry 形状在 plan 层拼装——与
+ * image-insert 共用同一套命名/校验规则（spec C5），不让第二套路径规则漏到调用方。
+ */
+export interface PageUpdateAssetInput {
+  filename: string;
+  contentBase64: string;
+}
+
+function appendAssetEntries(
+  subject: Subject,
+  pageSlug: string,
+  assets: readonly PageUpdateAssetInput[] | undefined,
+  entries: ChangesetEntry[],
+): void {
+  for (const asset of assets ?? []) {
+    entries.push({
+      action: 'create',
+      path: `assets/${subject.slug}/${asset.filename}`,
+      content: asset.contentBase64,
+      contentEncoding: 'base64',
+      auxiliary: true,
+      auxiliaryKind: 'asset',
+      assetFor: pageSlug,
+    });
+  }
+}
+
 async function planPageUpdateAtHead(
   jobId: string,
   subject: Subject,
@@ -405,6 +434,7 @@ async function planPageUpdateAtHead(
     body: string;
     summary?: string;
     tags?: string[];
+    assets?: readonly PageUpdateAssetInput[];
   } & PagePlanMeta,
   preHead: string,
   mutationEpoch: number,
@@ -439,6 +469,8 @@ async function planPageUpdateAtHead(
     entries,
     beforeByPath,
   });
+  // 资产 entry 最后追加：正文与 relink 的顺序是既有 diff 的基准，不能被资产插队。
+  appendAssetEntries(subject, input.slug, input.assets, entries);
 
   return finishPlan({
     operation: 'update',
@@ -460,6 +492,7 @@ export async function planPageUpdate(
     body: string;
     summary?: string;
     tags?: string[];
+    assets?: readonly PageUpdateAssetInput[];
   } & PagePlanMeta,
 ): Promise<PlannedPageOperation<{ updatedSlug: string; referencesUpdated: number }>> {
   const mutationEpoch = captureSubjectMutationEpoch(subject.id);

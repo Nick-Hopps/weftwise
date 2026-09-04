@@ -22,6 +22,7 @@ import {
   planPagePatch,
   planTagBatch,
   planPageUpdate,
+  type PageUpdateAssetInput,
   type PlannedPageOperation,
 } from '../wiki/page-operation-plan';
 import { readPageInSubject } from '../wiki/wiki-store';
@@ -167,7 +168,15 @@ export async function planUpdatePageInSubject(
  */
 export async function updatePageInSubject(
   subject: Subject,
-  input: { slug: string; title?: string; body: string; summary?: string; tags?: string[] },
+  input: {
+    slug: string;
+    title?: string;
+    body: string;
+    summary?: string;
+    tags?: string[];
+    /** 与正文同一 changeset 写入的 vault 资产（并入卡片时的例图转存，spec C3）。 */
+    assets?: readonly PageUpdateAssetInput[];
+  },
 ): Promise<{ updatedSlug: string; referencesUpdated: number }> {
   if (META_PAGE_SLUGS.has(input.slug)) {
     throw new Error(`Cannot update protected system page "${input.slug}".`);

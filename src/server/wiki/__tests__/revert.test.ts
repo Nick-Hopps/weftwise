@@ -67,4 +67,33 @@ describe('buildRevertEntries', () => {
       },
     ]);
   });
+
+  it('资产回滚保留 auxiliaryKind/assetFor —— 丢了会被当成 source sidecar 拒掉', () => {
+    const page = 'wiki/general/a.md';
+    const asset = 'assets/general/card-1.png';
+    const original: ChangesetEntry[] = [
+      { action: 'update', path: page, content: 'with image' },
+      {
+        action: 'create', path: asset, content: 'QUJD', contentEncoding: 'base64',
+        auxiliary: true, auxiliaryKind: 'asset', assetFor: 'a',
+      },
+    ];
+    expect(buildRevertEntries(original, (p) => (p === page ? 'before' : null), () => true)).toEqual([
+      { action: 'update', path: page, content: 'before' },
+      {
+        action: 'delete', path: asset, content: null,
+        auxiliary: true, auxiliaryKind: 'asset', assetFor: 'a',
+      },
+    ]);
+  });
+
+  it('资产在 preHead 已存在时明确拒绝回滚（文本读取还原不了二进制）', () => {
+    const asset = 'assets/general/card-1.png';
+    const original: ChangesetEntry[] = [{
+      action: 'update', path: asset, content: 'QUJD', contentEncoding: 'base64',
+      auxiliary: true, auxiliaryKind: 'asset', assetFor: 'a',
+    }];
+    expect(() => buildRevertEntries(original, () => 'binary-ish', () => true))
+      .toThrow(/asset/i);
+  });
 });

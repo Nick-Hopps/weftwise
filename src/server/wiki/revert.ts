@@ -25,21 +25,28 @@ export function buildRevertEntries(
   for (const entry of originalEntries) {
     if (seen.has(entry.path)) continue;
     seen.add(entry.path);
+    // auxiliary 的种类要一起带走：只留 `auxiliary: true` 会让资产条目在校验时
+    // 掉进 source sidecar 分支被拒，整次回滚失败（配图/并入例图的操作都会中招）。
+    const auxiliary = entry.auxiliary
+      ? {
+        auxiliary: true as const,
+        ...(entry.auxiliaryKind ? { auxiliaryKind: entry.auxiliaryKind } : {}),
+        ...(entry.assetFor ? { assetFor: entry.assetFor } : {}),
+      }
+      : {};
     const prior = fileAtPreHead(entry.path);
+    if (entry.auxiliaryKind === 'asset' && prior !== null) {
+      // 资产文件名按资产 id 生成、从不原地改写，走到这里说明前提被打破了；
+      // 文本读取还原不了二进制，宁可明确拒绝也不写回一份损坏的图。
+      throw new Error(`Cannot revert asset "${entry.path}": binary assets are not restorable.`);
+    }
     if (prior === null) {
-      result.push({
-        action: 'delete', path: entry.path, content: null,
-        ...(entry.auxiliary ? { auxiliary: true } : {}),
-      });
+      result.push({ action: 'delete', path: entry.path, content: null, ...auxiliary });
     } else if (currentExists(entry.path)) {
-      result.push({
-        action: 'update', path: entry.path, content: prior,
-        ...(entry.auxiliary ? { auxiliary: true } : {}),
-      });
+      result.push({ action: 'update', path: entry.path, content: prior, ...auxiliary });
     } else {
       result.push({
-        action: 'create', path: entry.path, content: prior,
-        ...(entry.auxiliary ? { auxiliary: true } : {}),
+        action: 'create', path: entry.path, content: prior, ...auxiliary,
         ...(reverseMoveBySourcePath.has(entry.path)
           ? { movedFromPath: reverseMoveBySourcePath.get(entry.path) }
           : {}),

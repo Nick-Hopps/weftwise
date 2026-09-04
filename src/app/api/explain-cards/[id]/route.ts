@@ -12,7 +12,7 @@ const PatchSchema = z.object({
   message: 'contentMd or collapsed is required',
 });
 
-/** 编辑卡片正文 / 切换收起态。merged 卡片只读（并入后正文归 vault 真源，卡片仅存档）。 */
+/** 编辑卡片正文 / 切换收起态。并入正文的卡片会被删除，这里只服务仍存活的卡片。 */
 export async function PATCH(request: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const authError = requireAuth(request);
   if (authError) return authError;
@@ -28,9 +28,6 @@ export async function PATCH(request: NextRequest, ctx: { params: Promise<{ id: s
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'invalid body' }, { status: 400 });
   }
   if (parsed.data.contentMd !== undefined) {
-    if (card.status === 'merged') {
-      return NextResponse.json({ error: 'merged card is read-only' }, { status: 409 });
-    }
     cardsRepo.updateContent(id, parsed.data.contentMd, card.status === 'failed' ? 'ready' : undefined);
   }
   if (parsed.data.collapsed !== undefined) {

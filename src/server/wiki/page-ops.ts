@@ -20,6 +20,7 @@ import {
   planPageMetadataPatch,
   planPagePatch,
   planPageUpdate,
+  type PageUpdateAssetInput,
 } from './page-operation-plan';
 import { generateStructuredOutput } from '../llm/provider-registry';
 import { MergeResultSchema, MERGE_SYSTEM_PROMPT, buildMergeUserPrompt } from '../llm/prompts/merge-prompt';
@@ -255,7 +256,14 @@ export async function executePageCreate(
 export async function executePageUpdate(
   jobId: string,
   subject: Subject,
-  params: { slug: string; title?: string; body: string; summary?: string; tags?: string[] },
+  params: {
+    slug: string;
+    title?: string;
+    body: string;
+    summary?: string;
+    tags?: string[];
+    assets?: readonly PageUpdateAssetInput[];
+  },
 ): Promise<{ updatedSlug: string; referencesUpdated: number }> {
   const plan = await planPageUpdate(jobId, subject, {
     ...params,
