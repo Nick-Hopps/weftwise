@@ -107,9 +107,43 @@ export interface TextScanNode {
   readonly nodeType: number;
   readonly textContent: string | null;
   readonly childNodes: ArrayLike<TextScanNode>;
+  /** 元素节点的 class；用于识别 KaTeX 的隐藏 MathML 子树。 */
+  readonly className?: unknown;
 }
 
 const TEXT_NODE = 3;
+
+/**
+ * KaTeX 为无障碍与复制保留一份**不可见**的 MathML（含符号重复与 LaTeX 源码），
+ * 它在 `textContent` 里，却不在读者眼里。高亮的块内坐标必须建立在**可见文本**上，
+ * 否则存下的 quote 会变成 `Ax=bA\mathbf{x}=\mathbf{b}Ax=b` 这种既不可读、又依赖
+ * KaTeX 内部结构的串（spec O6）。
+ */
+const HIDDEN_TEXT_CLASS = 'katex-mathml';
+
+/**
+ * 只跳这一个类，**不**泛化成「所有隐藏内容」：判据必须是「永久不可见且是同一段
+ * 文本的重复」。quiz 的折叠答案（`[data-quiz-answer][hidden]`，就在块内）是
+ * 可切换的——把它排除，读者一点「显示答案」投影就变长，同一高亮的 occurrence
+ * 随之失效、色带错位或消失。`className` 非字符串（SVG 的 SVGAnimatedString）时
+ * 一律按可见处理，不抛错。
+ */
+export function isHiddenTextSubtree(node: TextScanNode): boolean {
+  if (node.nodeType === TEXT_NODE) return false;
+  const cls = node.className;
+  return typeof cls === 'string' && cls.split(/\s+/).includes(HIDDEN_TEXT_CLASS);
+}
+
+/** 块的**可见**文本：跳过 KaTeX 隐藏的 MathML 子树。 */
+export function visibleTextOf(root: TextScanNode): string {
+  if (isHiddenTextSubtree(root)) return '';
+  if (root.nodeType === TEXT_NODE) return root.textContent ?? '';
+  let out = '';
+  for (let i = 0; i < root.childNodes.length; i++) {
+    out += visibleTextOf(root.childNodes[i]);
+  }
+  return out;
+}
 
 /**
  * Range 端点在块渲染文本中的字符偏移。
@@ -125,6 +159,8 @@ export function textOffsetInBlock(
   let found: number | null = null;
 
   const walk = (node: TextScanNode): boolean => {
+    // 隐藏子树既不贡献偏移，也不接受落点——容器落在里面时整体返回 null。
+    if (isHiddenTextSubtree(node)) return false;
     if (node === container) {
       if (node.nodeType === TEXT_NODE) {
         found = consumed + Math.max(0, offset);
@@ -132,7 +168,7 @@ export function textOffsetInBlock(
         // 元素容器：偏移是子节点下标，累加其前 offset 个子节点的文本长度。
         let inner = 0;
         for (let i = 0; i < Math.min(offset, node.childNodes.length); i++) {
-          inner += node.childNodes[i].textContent?.length ?? 0;
+          inner += visibleTextOf(node.childNodes[i]).length;
         }
         found = consumed + inner;
       }

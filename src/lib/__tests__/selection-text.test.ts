@@ -8,6 +8,7 @@ import {
   findSelectionBlockRange,
   textOffsetInBlock,
   computeTextOccurrence,
+  visibleTextOf,
   type HeadingScanNode,
   type SelectionBlockScanNode,
   type TextScanNode,
@@ -203,5 +204,71 @@ describe('computeTextOccurrence', () => {
   it('空 quote 或负偏移 → null', () => {
     expect(computeTextOccurrence(text, 0, '')).toBeNull();
     expect(computeTextOccurrence(text, -1, '重复词')).toBeNull();
+  });
+});
+
+// ── 可见文本投影（跳过 KaTeX 隐藏的 MathML 份）───────────────────────────────
+
+function katexLike(visible: string): TextScanNode {
+  // KaTeX 结构：.katex > .katex-mathml（隐藏，含符号 + LaTeX 源码）+ .katex-html（可见）
+  const mathml: TextScanNode = {
+    nodeType: 1, className: 'katex-mathml', childNodes: [txt(visible), txt('\\LaTeX{source}')],
+    textContent: visible + '\\LaTeX{source}',
+  };
+  const html: TextScanNode = {
+    nodeType: 1, className: 'katex-html', childNodes: [txt(visible)], textContent: visible,
+  };
+  return { nodeType: 1, className: 'katex', childNodes: [mathml, html], textContent: mathml.textContent! + visible };
+}
+
+describe('visibleTextOf', () => {
+  it('普通块与 textContent 一致', () => {
+    expect(visibleTextOf(el([txt('abc'), el([txt('de')])]))).toBe('abcde');
+  });
+
+  it('跳过 .katex-mathml 子树，只保留可见的一份公式文本', () => {
+    const block = el([txt('形如 '), katexLike('Ax=b'), txt(' 的方程')]);
+    expect(visibleTextOf(block)).toBe('形如 Ax=b 的方程');
+  });
+});
+
+describe('textOffsetInBlock 在可见投影上', () => {
+  it('公式之后的偏移不计入隐藏份', () => {
+    const after = txt(' 的方程');
+    const block = el([txt('形如 '), katexLike('Ax=b'), after]);
+    expect(textOffsetInBlock(block, after, 0)).toBe('形如 Ax=b'.length);
+  });
+
+  it('容器落在隐藏子树内 → null', () => {
+    const k = katexLike('Ax=b');
+    const hiddenText = k.childNodes[0].childNodes[0];
+    expect(textOffsetInBlock(el([k]), hiddenText, 0)).toBeNull();
+  });
+});
+
+describe('visibleTextOf 的隐藏判据边界', () => {
+  it('可切换显示的内容（quiz 折叠答案）**计入**投影', () => {
+    // 刻意如此：quiz 答案用 `hidden` 属性切换，文本始终在 DOM 里。若把它排除，
+    // 读者一点「显示答案」投影就变长，同一高亮的 occurrence 随之失效、色带错位。
+    // 只有 KaTeX 的 MathML 镜像才该跳过——它永久不可见，且是同一段文本的重复。
+    const answer: TextScanNode = {
+      nodeType: 1,
+      className: '',
+      hidden: true,
+      childNodes: [txt('答案文本')],
+      textContent: '答案文本',
+    } as TextScanNode;
+    const block = el([txt('问题？'), answer]);
+    expect(visibleTextOf(block)).toBe('问题？答案文本');
+  });
+
+  it('className 不是字符串（SVG 的 SVGAnimatedString）时不抛错，按可见处理', () => {
+    const svgLike = {
+      nodeType: 1,
+      className: { baseVal: 'katex-mathml', animVal: 'katex-mathml' },
+      childNodes: [txt('svg 文本')],
+      textContent: 'svg 文本',
+    } as unknown as TextScanNode;
+    expect(visibleTextOf(el([svgLike]))).toBe('svg 文本');
   });
 });

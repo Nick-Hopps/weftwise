@@ -6,17 +6,14 @@ import { useRef } from 'react';
 import { HighlightsLayer } from '@/components/wiki/highlights-layer';
 import type { PageHighlight } from '@/lib/contracts';
 
-// jsdom 缺 CSS Custom Highlight API 与 caretPositionFromPoint，两者都补上才能走通
-// 「点高亮文本 → 弹编辑态 → 点色点」这条链。DOM 结构必须与阅读页一致：编辑态浮层
-// 渲染在**容器内部**，否则容器上的命中监听与 React 委托监听的先后顺序失真，
-// 测不出「浮层自己的点击被命中监听吞掉」这个真实缺陷。
-class FakeHighlight {
-  ranges: Range[];
-  constructor(...ranges: Range[]) {
-    this.ranges = ranges;
-  }
-}
-
+/**
+ * jsdom 无布局：`getClientRects()` 恒返回空、`getBoundingClientRect()` 恒为 0。
+ * 覆盖层的正确性全在几何上，故这里 stub 这两处，让「Range → 色带 div」这条链
+ * 可测；行聚类与等高规则本身由 `highlight-geometry.test.ts` 的纯函数测试锁定。
+ *
+ * DOM 结构必须与阅读页一致：覆盖层与编辑态浮层都在容器**内部**，否则命中监听
+ * 与 React 委托监听的先后顺序失真，测不出「浮层自己的点击被吞掉」这个真实缺陷。
+ */
 const BODY = '线性代数是研究向量的数学分支。';
 
 const highlight: PageHighlight = {
@@ -38,15 +35,25 @@ const highlight: PageHighlight = {
   updatedAt: '2026-09-04T00:00:00.000Z',
 };
 
-/** 测试替身控制的「点击落点」：模拟 caretPositionFromPoint 的返回。 */
-let caretTarget: { node: Node; offset: number } | null = null;
+/** 当前 stub 的矩形；测试可改它来模拟重排。 */
+let stubbedRects: DOMRect[] = [];
+
+function domRect(left: number, top: number, width: number, height: number): DOMRect {
+  return {
+    left, top, width, height,
+    right: left + width, bottom: top + height, x: left, y: top,
+    toJSON: () => ({}),
+  } as DOMRect;
+}
 
 function Harness({
-  onRecolor,
-  onRemove,
+  highlights,
+  onRecolor = async () => {},
+  onRemove = async () => {},
 }: {
-  onRecolor: (id: string, color: 'orange' | 'yellow' | 'blue' | 'green') => Promise<void>;
-  onRemove: (id: string) => Promise<void>;
+  highlights: PageHighlight[];
+  onRecolor?: (id: string, color: 'orange' | 'yellow' | 'blue' | 'green') => Promise<void>;
+  onRemove?: (id: string) => Promise<void>;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   return (
@@ -55,7 +62,7 @@ function Harness({
       <HighlightsLayer
         containerRef={ref}
         body={BODY}
-        highlights={[highlight]}
+        highlights={highlights}
         onRecolor={onRecolor}
         onRemove={onRemove}
       />
@@ -63,115 +70,223 @@ function Harness({
   );
 }
 
-function HarnessWith({ highlights }: { highlights: PageHighlight[] }) {
-  const ref = useRef<HTMLDivElement>(null);
-  return (
-    <div ref={ref} data-testid="article">
-      <p data-md-block-start="0" data-md-block-end={String(BODY.length)}>{BODY}</p>
-      <HighlightsLayer
-        containerRef={ref}
-        body={BODY}
-        highlights={highlights}
-        onRecolor={async () => {}}
-        onRemove={async () => {}}
-      />
-    </div>
-  );
+function bands(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('[data-highlight-band]'));
 }
 
-function mount() {
-  const onRecolor = vi.fn(async () => {});
-  const onRemove = vi.fn(async () => {});
-  render(<Harness onRecolor={onRecolor} onRemove={onRemove} />);
-  const article = screen.getByTestId('article');
-  const block = article.querySelector('p')!;
-  // 第一次点击落在高亮文本上。
-  caretTarget = { node: block.firstChild!, offset: 1 };
-  return { article, block, onRecolor, onRemove };
-}
+/** 被改写的原型方法原件，afterEach 必须还原——否则污染同 worker 的其它用例。 */
+const originals = {
+  rangeRects: Range.prototype.getClientRects,
+  rangeBox: Range.prototype.getBoundingClientRect,
+  elementBox: Element.prototype.getBoundingClientRect,
+  resizeObserver: (globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver,
+};
+
+/** 容器 rect 与滚动量，供「分栏模式坐标系」用例改写。 */
+let containerBox = { left: 0, top: 0, width: 800, height: 600 };
 
 beforeEach(() => {
-  (globalThis as unknown as { CSS: unknown }).CSS = { highlights: new Map() };
-  (globalThis as unknown as { Highlight: unknown }).Highlight = FakeHighlight;
-  (document as unknown as { caretPositionFromPoint: unknown }).caretPositionFromPoint =
-    () => (caretTarget ? { offsetNode: caretTarget.node, offset: caretTarget.offset } : null);
+  // jsdom 没有 ResizeObserver；覆盖层用它感知容器尺寸变化，这里补一个惰性桩。
+  (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  stubbedRects = [domRect(100, 200, 60, 20)];
+  containerBox = { left: 0, top: 0, width: 800, height: 600 };
+  Range.prototype.getClientRects = function getClientRects() {
+    return stubbedRects as unknown as DOMRectList;
+  };
+  Range.prototype.getBoundingClientRect = function getBoundingClientRect() {
+    return stubbedRects[0] ?? domRect(0, 0, 0, 0);
+  };
+  Element.prototype.getBoundingClientRect = function getBoundingClientRect() {
+    return domRect(containerBox.left, containerBox.top, containerBox.width, containerBox.height);
+  };
 });
 
 afterEach(() => {
   cleanup();
-  caretTarget = null;
   document.body.innerHTML = '';
+  Range.prototype.getClientRects = originals.rangeRects;
+  Range.prototype.getBoundingClientRect = originals.rangeBox;
+  Element.prototype.getBoundingClientRect = originals.elementBox;
+  (globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver = originals.resizeObserver;
 });
 
-describe('HighlightsLayer', () => {
-  it('quote 已不在块内的高亮被跳过，不影响同页其它高亮（spec D9）', () => {
+describe('HighlightsLayer 覆盖层', () => {
+  it('为高亮绘制色带，带上颜色与身份标记', () => {
+    render(<Harness highlights={[highlight]} />);
+    const drawn = bands();
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0].dataset.color).toBe('orange');
+    expect(drawn[0].dataset.highlightBand).toBe('hl-1');
+  });
+
+  it('同一高亮跨两行 → 两条色带', () => {
+    stubbedRects = [domRect(100, 200, 60, 20), domRect(20, 230, 80, 20)];
+    render(<Harness highlights={[highlight]} />);
+    expect(bands()).toHaveLength(2);
+  });
+
+  it('覆盖层不吃指针事件（不得妨碍选词与链接）', () => {
+    render(<Harness highlights={[highlight]} />);
+    const overlay = document.querySelector<HTMLElement>('[data-highlight-overlay]')!;
+    expect(overlay.style.pointerEvents).toBe('none');
+  });
+
+  it('quote 已不在块内的高亮不产生色带，且不影响同页其它高亮（spec D9）', () => {
     const stale: PageHighlight = {
       ...highlight,
       id: 'hl-stale',
       color: 'blue',
       anchor: { ...highlight.anchor, quote: '这段文字已被改写掉' },
     };
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    render(
-      <HarnessWith highlights={[highlight, stale]} />,
-    );
-    const registry = (globalThis as unknown as { CSS: { highlights: Map<string, FakeHighlight> } }).CSS.highlights;
-    expect(registry.get('wh-orange')?.ranges).toHaveLength(1);
-    expect(registry.has('wh-blue')).toBe(false);
+    render(<Harness highlights={[highlight, stale]} />);
+    const drawn = bands();
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0].dataset.highlightBand).toBe('hl-1');
   });
 
-  it('把高亮 Range 按颜色注册到 CSS.highlights', () => {
-    mount();
-    const registry = (globalThis as unknown as { CSS: { highlights: Map<string, FakeHighlight> } }).CSS.highlights;
-    expect(registry.get('wh-orange')?.ranges[0]?.toString()).toBe('线性代数');
-    expect(registry.has('wh-blue')).toBe(false);
-  });
-
-  it('点击高亮文本弹出编辑态', () => {
-    const { block } = mount();
-    fireEvent.click(block);
+  it('点击色带内坐标弹出编辑态', () => {
+    render(<Harness highlights={[highlight]} />);
+    fireEvent.click(screen.getByTestId('article'), { clientX: 120, clientY: 210 });
     expect(screen.getByRole('toolbar', { name: 'Edit highlight' })).toBeTruthy();
   });
 
-  it('点击非高亮处收起编辑态', () => {
-    const { block } = mount();
-    fireEvent.click(block);
-    caretTarget = null; // 落点不在任何高亮区间内
-    fireEvent.click(block);
+  it('点击色带外收起编辑态', () => {
+    render(<Harness highlights={[highlight]} />);
+    const article = screen.getByTestId('article');
+    fireEvent.click(article, { clientX: 120, clientY: 210 });
+    fireEvent.click(article, { clientX: 500, clientY: 400 });
     expect(screen.queryByRole('toolbar', { name: 'Edit highlight' })).toBeNull();
   });
 
   it('编辑态内点色点触发改色——浮层自己的点击不得被命中监听吞掉', () => {
-    const { block, onRecolor } = mount();
-    fireEvent.click(block);
+    const onRecolor = vi.fn(async () => {});
+    render(<Harness highlights={[highlight]} onRecolor={onRecolor} />);
+    fireEvent.click(screen.getByTestId('article'), { clientX: 120, clientY: 210 });
 
-    const swatch = screen.getByRole('button', { name: 'Blue highlight' });
-    // 浮层上的落点不在高亮区间内（真实情形亦然）。
-    caretTarget = { node: swatch, offset: 0 };
-    fireEvent.click(swatch);
+    fireEvent.click(screen.getByRole('button', { name: 'Blue highlight' }));
     expect(onRecolor).toHaveBeenCalledWith('hl-1', 'blue');
   });
 
-  it('浮层内部的点击不得被命中监听判为「点在高亮外」而收起浮层', () => {
-    const { block } = mount();
-    fireEvent.click(block);
+  it('浮层内部的点击不得收起浮层', () => {
+    render(<Harness highlights={[highlight]} />);
+    fireEvent.click(screen.getByTestId('article'), { clientX: 120, clientY: 210 });
     const bar = screen.getByRole('toolbar', { name: 'Edit highlight' });
 
-    // 浮层自身区域的落点必然不在高亮区间内；命中监听若照常处理就会把浮层拆掉，
-    // 真实浏览器里这会在 React 派发 onClick 之前发生，按钮从此永不响应。
-    caretTarget = { node: bar, offset: 0 };
-    fireEvent.click(bar);
+    fireEvent.click(bar, { clientX: 999, clientY: 999 });
     expect(screen.queryByRole('toolbar', { name: 'Edit highlight' })).not.toBeNull();
   });
 
   it('编辑态内点删除触发删除', () => {
-    const { block, onRemove } = mount();
-    fireEvent.click(block);
+    const onRemove = vi.fn(async () => {});
+    render(<Harness highlights={[highlight]} onRemove={onRemove} />);
+    fireEvent.click(screen.getByTestId('article'), { clientX: 120, clientY: 210 });
 
-    const del = screen.getByRole('button', { name: 'Remove highlight' });
-    caretTarget = { node: del, offset: 0 };
-    fireEvent.click(del);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove highlight' }));
     expect(onRemove).toHaveBeenCalledWith('hl-1');
+  });
+
+  /** 把容器伪装成分栏模式那样的滚动容器，并重画一次。 */
+  async function asScrollContainer() {
+    const article = screen.getByTestId('article');
+    for (const [key, value] of [
+      ['scrollTop', 900], ['scrollLeft', 0], ['scrollHeight', 2000], ['scrollWidth', 800],
+    ] as const) {
+      Object.defineProperty(article, key, { value, configurable: true });
+    }
+    article.querySelector('p')!.appendChild(document.createElement('span'));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    return article;
+  }
+
+  it('分栏模式坐标系：容器自身滚动时色带用内容坐标，且不被第一屏裁掉', async () => {
+    // 容器是滚动容器（clientHeight 300、内容 2000），色带落在第一屏之外。
+    containerBox = { left: 0, top: 100, width: 800, height: 300 };
+    stubbedRects = [domRect(120, 250, 60, 20)];
+    render(<Harness highlights={[highlight]} />);
+    await asScrollContainer();
+
+    const drawn = bands();
+    expect(drawn).toHaveLength(1);
+    // 视口 250 + 高 20 → 行心 260；jsdom line-height 为 normal → 16*1.5=24，色带高 22。
+    // 视口 top = 260 - 11 = 249 → 内容坐标 = 249 - 容器 top 100 + scrollTop 900。
+    expect(Math.round(parseFloat(drawn[0].style.top))).toBe(1049);
+    const overlay = document.querySelector<HTMLElement>('[data-highlight-overlay]')!;
+    // 覆盖层撑满内容而非视口，且不裁剪——否则第一屏之外的色带全部看不见（评审 C-1）
+    expect(overlay.style.height).toBe('2000px');
+    expect(overlay.style.overflow).toBe('');
+  });
+
+  it('命中判定同样走内容坐标（容器滚动后仍能点开编辑态）', async () => {
+    containerBox = { left: 0, top: 100, width: 800, height: 300 };
+    stubbedRects = [domRect(120, 250, 60, 20)];
+    render(<Harness highlights={[highlight]} />);
+    const article = await asScrollContainer();
+
+    // 视口点 (140, 255) → 内容坐标 (140, 1055)，落在色带 1049..1071 内
+    fireEvent.click(article, { clientX: 140, clientY: 255 });
+    expect(screen.getByRole('toolbar', { name: 'Edit highlight' })).toBeTruthy();
+  });
+
+  it('选区起点在行内元素内时，色带高度取**块级**祖先的行高', async () => {
+    // KaTeX 内部 span 的 line-height 是它自己的 1.2 倍字号；取它色带会明显偏矮
+    // （实机 21px vs 正文 28px）。此处给块级 p 与行内 span 设不同 line-height。
+    const style = document.createElement('style');
+    style.textContent = `
+      [data-md-block-start] { line-height: 40px; }
+      [data-md-block-start] span.inline-probe { display: inline; line-height: 12px; }
+    `;
+    document.head.appendChild(style);
+    try {
+      render(<Harness highlights={[highlight]} />);
+      const p = screen.getByTestId('article').querySelector('p')!;
+      // 把 quote 包进一个行内 span，让 Range 起点落在它里面
+      p.innerHTML = `<span class="inline-probe">线性代数</span>是研究向量的数学分支。`;
+      await new Promise((resolve) => setTimeout(resolve, 60));
+
+      const drawn = bands();
+      expect(drawn).toHaveLength(1);
+      expect(drawn[0].style.height).toBe('38px'); // 40 - 2*inset，不是 12 - 2
+    } finally {
+      style.remove();
+    }
+  });
+
+  it('卸载后覆盖层不残留', () => {
+    const { unmount } = render(<Harness highlights={[highlight]} />);
+    expect(document.querySelector('[data-highlight-overlay]')).not.toBeNull();
+    unmount();
+    expect(document.querySelector('[data-highlight-overlay]')).toBeNull();
+  });
+
+  it('重画不会自触发（写色带引起的 mutation 必须被忽略，否则死循环）', async () => {
+    render(<Harness highlights={[highlight]} />);
+    let paints = 0;
+    const observer = new MutationObserver(() => { paints += 1; });
+    const overlay = document.querySelector<HTMLElement>('[data-highlight-overlay]')!;
+    observer.observe(overlay, { childList: true, subtree: true });
+
+    // 一次真实的正文变动应只引起一轮重画，随后收敛
+    screen.getByTestId('article').querySelector('p')!.appendChild(document.createElement('span'));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const afterFirst = paints;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    observer.disconnect();
+    expect(paints).toBe(afterFirst); // 静默期内不再有新的重画
+    expect(afterFirst).toBeLessThanOrEqual(2);
+  });
+
+  it('正文重排（子树变动）后按新矩形重绘', async () => {
+    render(<Harness highlights={[highlight]} />);
+    expect(bands()).toHaveLength(1);
+
+    // 模拟 mermaid / 图片撑开布局：矩形换成两行，并触发子树变动
+    stubbedRects = [domRect(100, 300, 60, 20), domRect(20, 330, 80, 20)];
+    screen.getByTestId('article').querySelector('p')!.appendChild(document.createElement('span'));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(bands()).toHaveLength(2);
   });
 });
