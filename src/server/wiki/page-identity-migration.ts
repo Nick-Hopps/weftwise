@@ -70,4 +70,10 @@ export function migratePageIdentityCaches(
     UPDATE explain_cards SET page_slug = ?
     WHERE subject_id = ? AND page_slug = ?
   `).run(toSlug, subjectId, fromSlug);
+
+  // 选中文本高亮：同上——slug 非主键，直接改列，且必须先于 indexTouchedPages。
+  sqlite.prepare(`
+    UPDATE page_highlights SET page_slug = ?
+    WHERE subject_id = ? AND page_slug = ?
+  `).run(toSlug, subjectId, fromSlug);
 }

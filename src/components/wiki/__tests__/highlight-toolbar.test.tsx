@@ -1,0 +1,160 @@
+// @vitest-environment jsdom
+import '@/test/local-storage-shim';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SelectionInfo } from '@/hooks/use-text-selection';
+import { HIGHLIGHT_QUOTE_MAX, type PageHighlight } from '@/lib/contracts';
+
+const mockSelection = vi.hoisted(() => ({ current: null as SelectionInfo | null }));
+vi.mock('@/hooks/use-text-selection', () => ({
+  useTextSelection: () => mockSelection.current,
+}));
+
+import { SelectionAskButton } from '@/components/wiki/selection-ask-button';
+import { HighlightEditPopover } from '@/components/wiki/highlight-edit-popover';
+
+const rect = { top: 200, left: 100, width: 80, height: 20 };
+
+function selectionInfo(over: Partial<SelectionInfo> = {}): SelectionInfo {
+  return {
+    text: 'TBN 基',
+    section: '章节一',
+    rect,
+    endRect: rect,
+    blockStart: 10,
+    blockEnd: 42,
+    singleBlock: true,
+    rangeText: 'TBN 基',
+    occurrence: 1,
+    ...over,
+  };
+}
+
+const containerRef = { current: document.createElement('div') };
+
+afterEach(cleanup);
+beforeEach(() => {
+  mockSelection.current = selectionInfo();
+});
+
+describe('选区浮层的高亮色点', () => {
+  it('渲染四个色点，点击回传选中色与块内坐标', () => {
+    const onHighlight = vi.fn();
+    render(<SelectionAskButton containerRef={containerRef} onHighlight={onHighlight} />);
+
+    const swatches = screen.getAllByRole('button', { name: /highlight$/i });
+    expect(swatches).toHaveLength(4);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Blue highlight' }));
+    expect(onHighlight).toHaveBeenCalledWith({
+      quote: 'TBN 基',
+      section: '章节一',
+      blockStart: 10,
+      blockEnd: 42,
+      occurrence: 1,
+      color: 'blue',
+    });
+  });
+
+  it('跨块选区时色点禁用且不回调', () => {
+    mockSelection.current = selectionInfo({ singleBlock: false, rangeText: null, occurrence: null });
+    const onHighlight = vi.fn();
+    render(<SelectionAskButton containerRef={containerRef} onHighlight={onHighlight} />);
+
+    const swatch = screen.getByRole('button', { name: 'Orange highlight' });
+    expect((swatch as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(swatch);
+    expect(onHighlight).not.toHaveBeenCalled();
+  });
+
+  it('块内坐标算不出（含公式等非文本内容）时同样禁用', () => {
+    mockSelection.current = selectionInfo({ occurrence: null, rangeText: null });
+    render(<SelectionAskButton containerRef={containerRef} onHighlight={vi.fn()} />);
+    expect((screen.getByRole('button', { name: 'Green highlight' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('超长选区（超过 quote 上限）禁用色点', () => {
+    const long = 'x'.repeat(HIGHLIGHT_QUOTE_MAX + 1);
+    mockSelection.current = selectionInfo({ text: long, rangeText: long });
+    const onHighlight = vi.fn();
+    render(<SelectionAskButton containerRef={containerRef} onHighlight={onHighlight} />);
+
+    const swatch = screen.getByRole('button', { name: 'Orange highlight' });
+    expect((swatch as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(swatch);
+    expect(onHighlight).not.toHaveBeenCalled();
+  });
+
+  it('创建态不渲染 aria-pressed（四个色点不是切换组）', () => {
+    render(<SelectionAskButton containerRef={containerRef} onHighlight={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Orange highlight' }).hasAttribute('aria-pressed')).toBe(false);
+  });
+
+  it('未传 onHighlight 时不渲染色点（沿用能力显式授予）', () => {
+    render(<SelectionAskButton containerRef={containerRef} />);
+    expect(screen.queryByRole('button', { name: /highlight$/i })).toBeNull();
+  });
+});
+
+const highlight: PageHighlight = {
+  id: 'hl-1',
+  subjectId: 's1',
+  pageSlug: 'page',
+  color: 'yellow',
+  anchor: {
+    start: 0, end: 10, markdown: '原文段落', prefix: '', suffix: '',
+    quote: '原文', section: null, occurrence: 0,
+  },
+  createdAt: '2026-09-04T00:00:00.000Z',
+  updatedAt: '2026-09-04T00:00:00.000Z',
+};
+
+describe('高亮编辑浮层', () => {
+  it('当前色标记为选中态', () => {
+    render(
+      <HighlightEditPopover
+        highlight={highlight}
+        point={{ x: 100, y: 200 }}
+        onRecolor={vi.fn()}
+        onDelete={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Yellow highlight' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Blue highlight' }).getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('点其它色调 onRecolor；点删除直接调 onDelete（不二次确认）', () => {
+    const onRecolor = vi.fn();
+    const onDelete = vi.fn();
+    render(
+      <HighlightEditPopover
+        highlight={highlight}
+        point={{ x: 100, y: 200 }}
+        onRecolor={onRecolor}
+        onDelete={onDelete}
+        onDismiss={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Orange highlight' }));
+    expect(onRecolor).toHaveBeenCalledWith('orange');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove highlight' }));
+    expect(onDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it('Esc 收起', () => {
+    const onDismiss = vi.fn();
+    render(
+      <HighlightEditPopover
+        highlight={highlight}
+        point={{ x: 100, y: 200 }}
+        onRecolor={vi.fn()}
+        onDelete={vi.fn()}
+        onDismiss={onDismiss}
+      />,
+    );
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onDismiss).toHaveBeenCalled();
+  });
+});

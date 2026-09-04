@@ -639,6 +639,24 @@ function migrateExplainCards(): void {
   `);
 }
 
+// 选中文本高亮（四色）：单表，anchor_json 存块锚点 + 块内 occurrence。
+function migrateHighlights(): void {
+  const sqlite = rawSqlite!;
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS page_highlights (
+      id TEXT PRIMARY KEY,
+      subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+      page_slug TEXT NOT NULL,
+      anchor_json TEXT NOT NULL,
+      color TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS page_highlights_page_idx
+      ON page_highlights(subject_id, page_slug);
+  `);
+}
+
 // T3.2：待研究问题队列（Ask AI 未命中信号 + 手动添加）。
 function migrateResearchBacklog(): void {
   const sqlite = rawSqlite!;
@@ -998,6 +1016,7 @@ function ensureTables() {
       migratePageEvidence();
       migrateConceptDifficulties();
       migrateExplainCards();
+      migrateHighlights();
       migrateResearchBacklog();
       migrateResearchProvenance();
       dedupeSourcesForUniqueIdentity();

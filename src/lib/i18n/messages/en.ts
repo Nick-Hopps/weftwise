@@ -294,6 +294,16 @@ export const en = {
   'explainCard.deleteConfirm': 'Confirm delete?',
   'explainCard.failed': 'Generation failed',
   'explainCard.unanchored': 'Detached notes (the anchored paragraph was rewritten)',
+
+  // Text highlight (four fixed colors)
+  'highlight.orange': 'Orange highlight',
+  'highlight.yellow': 'Yellow highlight',
+  'highlight.blue': 'Blue highlight',
+  'highlight.green': 'Green highlight',
+  'highlight.delete': 'Remove highlight',
+  'highlight.edit': 'Edit highlight',
+  'highlight.singleBlockOnly': 'Highlights must stay within one paragraph',
+  'highlight.tooLong': 'Selection is too long to highlight',
   'chat.currentContext': 'Current subject and page context',
   'chat.closeAI': 'Close Ask AI',
   'chat.resizeWidth': 'Resize Ask AI width',
