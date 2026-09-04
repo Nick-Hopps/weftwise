@@ -64,6 +64,7 @@
 - `editor-preview.tsx` / `deferred-editor-preview.tsx` —— 编辑器按需富预览：后者把连续输入合并为 400ms 停顿后的一次更新，再由前者复用 `PageRenderer`（**不传 title**→跳过 FrontmatterDisplay、仅正文），与阅读页同管线（wikilink/callout/mermaid/数学公式一致），避免逐键执行完整渲染
 - `retitle-notice.tsx` —— 🆕 阅读页一次性 banner：读 sessionStorage `wiki:retitle-notice`（编辑器改标题保存后写入），展示「已同步更新 N 处引用」5s 后消失；`page-editor` 保存 onSuccess 据 PUT 返回的 `referencesUpdated` 写入
 - `selection-ask-button.tsx` —— 正文选区末端浮出的「Ask AI」按钮：消费 `hooks/use-text-selection`（选区限定在阅读正文，并组合首尾完整顶层 Markdown 块 offset）；点击调 `ui-store.askAboutSelection`，结构化信箱保留 quote、section 和块范围（canonical-only，`sourceKind` 已随 reshape 退役删除）；滚动/折叠/落在容器外自动隐藏
+- `highlight-swatches.tsx` / `highlight-edit-popover.tsx` / `highlights-layer.tsx` —— 选中文本四色高亮：色点内联进 `selection-ask-button` 左侧（跨块或块内坐标算不出时禁用）；上色层用 CSS Custom Highlight API 注册 Range（**不包 span**，正文 DOM 归 rehype-react），锚点两级解析——`lib/block-anchor-resolve` 定块、`lib/highlight-range` 在块内按 `quote` + `occurrence` 找区间，失配静默不渲染且记录保留；点击高亮文本经 `caretPositionFromPoint` 反查命中后弹编辑态（改色 + 删除，不二次确认），浮层自身的点击被命中监听放行（`data-highlight-popover`），否则真实浏览器里浮层会在 React 派发 onClick 前被拆掉
 
 ### `chat/`
 
@@ -204,6 +205,7 @@ src/components/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-04 | 选中文本四色高亮：`wiki/{highlight-swatches,highlight-edit-popover,highlights-layer}.tsx` + `hooks/use-highlights.ts`（三个写操作乐观更新，失败回滚）；`use-text-selection` 增 `singleBlock`/`rangeText`/`occurrence`（块内坐标按 trim 后文本算，与服务端 trim 对齐）；`explain-card-anchor.ts` 改名 `block-anchor-resolve.ts`、函数改名 `resolveBlockStart`（卡片与高亮共用一份定块逻辑）。spec/plan 见 `docs/{specs,plans}/2026-09-04-text-highlight.md` |
 | 2026-09-03 | `wiki/explain-card.tsx` 删除补 armed 两步确认：原实现一点垃圾桶即 `DELETE`（物理删卡片 + 图片资产，无撤销），与 plan「确认后 DELETE」不符。改为与同卡「并入正文」同款内联 armed（点一次变 danger 底显示「确认删除？」、`onBlur` 复位、再点才删），不引入模态。测试 `wiki/__tests__/explain-card-delete.test.tsx`；偏差记录 D-P2-6 |
 | 2026-09-03 | `wiki/explain-card.tsx` 展开/收起加过渡：正文包一层 `grid` 容器做 `grid-template-rows: 0fr ↔ 1fr`（正文高度由内容决定，`height:auto` 无法 transition，也不想为此测 DOM），箭头统一用 ChevronDown + `-rotate-90`。代价是收起后正文**留在 DOM**（卸载了就没有可收缩的内容），故收起时 `aria-hidden` + `inert` 同时摘出读屏与 Tab 序列；初始即收起的卡片仍懒渲染，展开过一次后常驻。`prefers-reduced-motion` 由 `globals.css` 的全局规则兜住，组件不重复处理。测试见 `wiki/__tests__/explain-card.test.tsx` |
 | 2026-09-02 | 定期维护（成熟度阶梯 + sweep）整体退役：`page_maturity` 启动期 DROP、maintenance settings key 清理、sweep/成熟度回写/邻居唤醒全链删除；re-enrich 手动/对话触发保留。spec/plan 见 `docs/{specs,plans}/2026-09-02-maintenance-retirement.md` |

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { resolveBlockStart, type BlockRange } from '@/lib/block-anchor-resolve';
 import { findQuoteRange } from '@/lib/highlight-range';
 import type { HighlightColor, PageHighlight } from '@/lib/contracts';
-import { HighlightEditPopover } from './highlight-edit-popover';
+import { HighlightEditPopover, POPOVER_ATTR } from './highlight-edit-popover';
 
 /** CSS Custom Highlight API 的注册名，与 globals.css 的 ::highlight() 规则一一对应。 */
 const HIGHLIGHT_NAMES: Record<HighlightColor, string> = {
@@ -90,6 +90,12 @@ export function HighlightsLayer({
     if (!container || !supportsCustomHighlight()) return;
 
     const onClick = (event: MouseEvent) => {
+      // 浮层渲染在容器内部，它自己的点击必须放行：浮层区域的落点必然不在任何高亮
+      // 区间内，照常处理会 setHit(null) 把浮层拆掉——在真实浏览器里这发生在 React
+      // 派发按钮 onClick 之前（容器监听位于 React 根监听之下），色点与删除因此永不响应。
+      const target = event.target;
+      if (target instanceof Element && target.closest(`[${POPOVER_ATTR}]`)) return;
+
       const selection = window.getSelection();
       if (selection && !selection.isCollapsed) return; // 正在选词，交给选区浮层
       const point = caretPoint(event.clientX, event.clientY);

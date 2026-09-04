@@ -6,6 +6,9 @@ import type { HighlightColor, PageHighlight } from '@/lib/contracts';
 import { useI18n } from '@/components/i18n-provider';
 import { HighlightSwatches } from './highlight-swatches';
 
+/** 浮层的标记属性：上色层的命中监听据此放行浮层自身的点击。 */
+export const POPOVER_ATTR = 'data-highlight-popover';
+
 /** 与选区浮层同一套偏移常量，视觉节奏一致。 */
 const OFFSET = 8;
 const FLIP_THRESHOLD = 48;
@@ -49,6 +52,7 @@ export function HighlightEditPopover({
     <div
       role="toolbar"
       aria-label={t('highlight.edit')}
+      {...{ [POPOVER_ATTR]: '' }}
       style={{
         position: 'fixed',
         top: flipBelow ? point.y + OFFSET : point.y - OFFSET,
