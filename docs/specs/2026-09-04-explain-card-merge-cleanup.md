@@ -86,4 +86,52 @@ anchoring 的锚点随之失效，只补偿了其中一小段。
 
 ## 七、验证记录
 
-（实现后回填：完整命令 + 输出 + 退出码；含浏览器实测的滚动偏移数据）
+### 自动化
+
+`npx vitest run` → `Test Files 353 passed (353) / Tests 3195 passed (3195)`，退出码 0；
+`npx tsc --noEmit` 无输出，退出码 0。
+
+### 真实浏览器验收（本分支 dev server :3002，数据指向主仓 vault/DB）
+
+在 `linear-algebra-overview` 造 4 张 ready 卡片（其中 B 带一张 1×1 PNG 例图），
+逐张点「并入正文 → 并入并删卡」，用 Playwright 量锚点块相对滚动容器视口的偏移：
+
+| 用例 | 锚点相对视口 | 并入前偏移 | 并入后偏移 | 位移 | 卡片 |
+|------|--------------|-----------|-----------|------|------|
+| A 无图 | 视口上方（scrollTop 9000） | −8556 | −8556 | **0px** | 消失 |
+| B 带例图 | 视口内 | 228 | 228 | **0px** | 消失 |
+| C 无图 | 视口下方 | 870 | 870 | **0px** | 消失 |
+
+（成功标准 ≤8px。）
+
+**变异验证**：把 `captureCardAnchor(id)` 改成 `null`（补偿失效）后重跑用例 A，
+锚点偏移 −8556 → −7000、`scrollTop` 9000 → 7445，即**跳走 1556px**——与修复前的
+故障现象一致；恢复代码后回到 0px。
+
+**例图转存**：并入后正文图片为 `/api/assets/linear-algebra/card-<assetId>.png`，
+浏览器加载成功（`naturalWidth=1`、`complete=true`）；vault 落盘
+`assets/linear-algebra/card-9a3d0374….png`；operations 表最后一条 changeset 恰好两条
+entry（页面 update + 资产 create/base64/assetFor），preHead `2f9cbcd…` → postHead `40ee99e…`，
+即**同一 commit**。
+
+**失败路径**：把卡片锚点改成页面里不存在的段落后 `POST /api/explain-cards/<id>/merge`
+→ HTTP 422 `Selected Markdown block can no longer be resolved to one unique location.`，
+卡片仍在且 `status='ready'`，`explain_card_assets` 保留，vault 资产目录条目数不变（7 → 7）。
+
+**验收后已还原**：正文写回并入前备份（`grep -c 测试卡片` = 0，与备份仅差 frontmatter
+`updated` 时间戳），测试卡片与例图资产全删（`explain_cards` / `explain_card_assets` 均为 0 行），
+vault 无 `card-*.png` 残留，临时脚本已删。
+
+### 实现期偏差与新发现
+
+- **D-1（新增修复）**：`wiki/revert.ts::buildRevertEntries` 只带走 `auxiliary: true`、丢掉
+  `auxiliaryKind`/`assetFor`，含资产的操作在 History 撤回时被校验判成非法 source sidecar，
+  整次回滚 422。属**既有缺陷**（image-insert 的操作同款），但并入带例图的卡片会稳定触发，
+  故随本轮一并修掉：回滚条目保留 auxiliary 种类；资产在 preHead 已存在时明确抛错
+  （文本读取还原不了二进制，资产文件名按资产 id 生成、从不原地改写）。
+- **Minor（记录不修）**：`services/history-tools.ts::affectedPages` 用 `parseWikiPath` 解析
+  全部 entry，非 wiki 路径会被解析成伪页面（`assets/general/card-1.png` →
+  slug `general/card-1.png`，source sidecar 同理），History 列表与撤回响应里会多出这类条目。
+  纯展示层问题，与 ingest 的 sidecar 一样是既有行为，不在本轮范围。
+- **Minor（记录不修）**：`merged` 状态值已从 `ExplainCardStatus` 移除，DB 侧 `status` 列
+  仍是自由文本；本轮执行前库里两条存量 merged 卡片已删（M4），此后无写入方。
