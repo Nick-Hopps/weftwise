@@ -113,11 +113,15 @@ export function useTextSelection(
           range.startContainer as unknown as TextScanNode,
           range.startOffset,
         );
+        // 服务端会 trim quote，故这里也按 trim 后的文本算 occurrence——否则
+        // 选区带首尾空白时，存下的 quote 与算 occurrence 用的文本不是同一个串。
         const raw = range.toString();
-        if (startOffset !== null && raw.length > 0) {
-          const computed = computeTextOccurrence(blockText, startOffset, raw);
+        const trimmed = raw.trim();
+        const leading = trimmed.length > 0 ? raw.indexOf(trimmed) : -1;
+        if (startOffset !== null && leading >= 0) {
+          const computed = computeTextOccurrence(blockText, startOffset + leading, trimmed);
           if (computed !== null) {
-            rangeText = raw;
+            rangeText = trimmed;
             occurrence = computed;
           }
         }

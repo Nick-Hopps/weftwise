@@ -284,6 +284,15 @@ export const zhCN = {
   'explainCard.deleteConfirm': '确认删除？',
   'explainCard.failed': '生成失败',
   'explainCard.unanchored': '未锚定笔记（原锚点段落已被改写）',
+
+  // 选中文本高亮（固定四色）
+  'highlight.orange': '橙色高亮',
+  'highlight.yellow': '黄色高亮',
+  'highlight.blue': '蓝色高亮',
+  'highlight.green': '绿色高亮',
+  'highlight.delete': '删除高亮',
+  'highlight.edit': '编辑高亮',
+  'highlight.singleBlockOnly': '高亮需落在同一段落内',
   'chat.currentContext': '当前主题与页面上下文',
   'chat.closeAI': '关闭询问 AI',
   'chat.resizeWidth': '调整询问 AI 宽度',

@@ -152,6 +152,13 @@
   --color-focus-ring:         var(--base-warp-500);
   --color-selection-bg:       var(--base-warp-100);
 
+  /* 选中文本高亮（用户标记，刻意不复用 warning/success/info 状态色——
+   * 状态色表达「系统判断」，混用会让将来调状态色连带改高亮） */
+  --color-highlight-orange: 255 214 153;
+  --color-highlight-yellow: 255 240 150;
+  --color-highlight-blue:   180 214 255;
+  --color-highlight-green:  190 235 190;
+
   /* ─── SEMANTIC · Link（warp 经线靛 = 连接：wikilink 等结构性链接） ──────── */
   --color-link:       var(--base-warp-500);
   --color-link-hover: var(--base-warp-700);
@@ -241,6 +248,12 @@
   --color-focus-ring:         var(--base-warp-400);
   --color-selection-bg:       var(--color-accent-subtle);
 
+  /* 暗色下实底高亮会盖住文字，改用暗调底色 + 下方 ::highlight 的 alpha 叠加 */
+  --color-highlight-orange: 138 92 20;
+  --color-highlight-yellow: 130 112 20;
+  --color-highlight-blue:   32 78 140;
+  --color-highlight-green:  36 102 52;
+
   --color-link:       var(--base-warp-400);
   --color-link-hover: var(--base-warp-200);
 
@@ -302,6 +315,18 @@
     background-color: rgb(var(--color-selection-bg));
     color: rgb(var(--color-fg-primary));
   }
+
+  /* 选中文本高亮：CSS Custom Highlight API。名字与 highlights-layer.tsx 的
+   * HIGHLIGHT_NAMES 一一对应；不支持该 API 的浏览器整层 no-op（高亮不可见）。 */
+  ::highlight(wh-orange) { background-color: rgb(var(--color-highlight-orange) / 0.85); }
+  ::highlight(wh-yellow) { background-color: rgb(var(--color-highlight-yellow) / 0.85); }
+  ::highlight(wh-blue)   { background-color: rgb(var(--color-highlight-blue) / 0.85); }
+  ::highlight(wh-green)  { background-color: rgb(var(--color-highlight-green) / 0.85); }
+
+  .dark ::highlight(wh-orange) { background-color: rgb(var(--color-highlight-orange) / 0.55); }
+  .dark ::highlight(wh-yellow) { background-color: rgb(var(--color-highlight-yellow) / 0.55); }
+  .dark ::highlight(wh-blue)   { background-color: rgb(var(--color-highlight-blue) / 0.55); }
+  .dark ::highlight(wh-green)  { background-color: rgb(var(--color-highlight-green) / 0.55); }
 
   /* ─── Scrollbar ───────────────────────────────────────────────────────────
    * 原生竖向滚动条隐藏，改由 <ScrollbarAutohide> 的浮层 thumb 接管——它是真实

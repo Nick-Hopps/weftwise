@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { resolveCardBlockStart, type BlockRange } from '@/lib/explain-card-anchor';
+import { resolveBlockStart, type BlockRange } from '@/lib/block-anchor-resolve';
 import { useI18n } from '@/components/i18n-provider';
 import { ExplainCardView } from './explain-card';
 import type { ExplainCard } from '@/lib/contracts';
@@ -56,7 +56,7 @@ export function ExplainCardsLayer({
     let unanchored: HTMLElement | null = null;
 
     for (const card of allCards) {
-      const blockStart = resolveCardBlockStart(body, blocks, card.anchor);
+      const blockStart = resolveBlockStart(body, blocks, card.anchor);
       const blockEl = blockStart !== null ? elByStart.get(blockStart) : undefined;
       if (blockEl) {
         const slot = document.createElement('div');

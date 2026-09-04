@@ -1,8 +1,9 @@
 import type { PersistedMarkdownBlockAnchor } from './contracts';
 
 /**
- * 深入解释卡片的前端锚定（P2）：把卡片锚点解析到当前渲染正文的某个顶层块
- * （`data-md-block-start` 的 offset），决定卡片渲染在哪个块下方。
+ * 前端块锚定：把持久锚点解析到当前渲染正文的某个顶层块（`data-md-block-start`
+ * 的 offset）。消费方为深入解释卡片（决定卡片挂在哪个块下方）与选中文本高亮
+ * （决定在哪个块内找 quote）。
  *
  * 三级判定（服务端 resolveMarkdownBlockAnchor 的宽松镜像，只定位不改写）：
  * ① offset 精确命中现有块边界；② anchor.markdown 在正文中唯一出现 → 重定位到
@@ -13,7 +14,7 @@ export interface BlockRange {
   end: number;
 }
 
-export function resolveCardBlockStart(
+export function resolveBlockStart(
   body: string,
   blocks: readonly BlockRange[],
   anchor: PersistedMarkdownBlockAnchor,

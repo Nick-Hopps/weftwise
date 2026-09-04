@@ -64,6 +64,14 @@ const config: Config = {
           DEFAULT: 'rgb(var(--color-info-fg) / <alpha-value>)',
         },
 
+        // 选中文本高亮的四色（色点按钮用；正文上色走 ::highlight()）
+        highlight: {
+          orange: 'rgb(var(--color-highlight-orange) / <alpha-value>)',
+          yellow: 'rgb(var(--color-highlight-yellow) / <alpha-value>)',
+          blue:   'rgb(var(--color-highlight-blue) / <alpha-value>)',
+          green:  'rgb(var(--color-highlight-green) / <alpha-value>)',
+        },
+
         input: {
           bg:            'rgb(var(--color-input-bg) / <alpha-value>)',
           border:        'rgb(var(--color-input-border) / <alpha-value>)',

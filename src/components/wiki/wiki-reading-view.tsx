@@ -19,7 +19,9 @@ import { UrlSourcePreview } from './url-source-preview';
 import { PageActions } from './page-actions';
 import { SelectionAskButton } from './selection-ask-button';
 import { ExplainCardsLayer } from './explain-cards-layer';
+import { HighlightsLayer } from './highlights-layer';
 import { useExplainCards } from '@/hooks/use-explain-cards';
+import { usePageHighlights } from '@/hooks/use-highlights';
 import { ReadingProgress } from './reading-progress';
 import { usePageReadBeacon } from './use-page-read-beacon';
 import { ArticleToc } from './article-toc';
@@ -120,6 +122,16 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
 
   // 深入解释卡片（P2）：锚点绑定 canonical 正文。
   const explainCards = useExplainCards(slug);
+  // 选中文本高亮：与卡片同为锚定正文的旁路实体，但不进 LLM 输入、不写证据。
+  const pageHighlights = usePageHighlights(slug);
+  const highlightSelectionSafe = useCallback(
+    (input: Parameters<typeof pageHighlights.createHighlight>[0]) => {
+      void pageHighlights.createHighlight(input).catch((err) => {
+        console.error('[highlight] create failed:', err);
+      });
+    },
+    [pageHighlights.createHighlight], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const router = useRouter();
   const mergeCardAndRefresh = useCallback(
     async (id: string) => {
@@ -191,7 +203,18 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
           <div ref={articleRef} className="wiki-reading-container min-w-0 lg:overflow-y-auto">
             <ReadingProgress containerRef={articleRef} useContainerScroll />
             {article}
-            <SelectionAskButton containerRef={articleRef} onExplain={explainSelectionSafe} />
+            <SelectionAskButton
+              containerRef={articleRef}
+              onExplain={explainSelectionSafe}
+              onHighlight={highlightSelectionSafe}
+            />
+            <HighlightsLayer
+              containerRef={articleRef}
+              body={props.content}
+              highlights={pageHighlights.highlights}
+              onRecolor={pageHighlights.recolorHighlight}
+              onRemove={pageHighlights.removeHighlight}
+            />
             <ExplainCardsLayer
               containerRef={articleRef}
               body={props.content}
@@ -214,7 +237,18 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     <div ref={articleRef} className="wiki-reading-container flex min-h-full flex-col">
       <ReadingProgress containerRef={articleRef} />
       {article}
-      <SelectionAskButton containerRef={articleRef} onExplain={explainSelectionSafe} />
+      <SelectionAskButton
+        containerRef={articleRef}
+        onExplain={explainSelectionSafe}
+        onHighlight={highlightSelectionSafe}
+      />
+      <HighlightsLayer
+        containerRef={articleRef}
+        body={props.content}
+        highlights={pageHighlights.highlights}
+        onRecolor={pageHighlights.recolorHighlight}
+        onRemove={pageHighlights.removeHighlight}
+      />
       <ExplainCardsLayer
         containerRef={articleRef}
         body={props.content}
