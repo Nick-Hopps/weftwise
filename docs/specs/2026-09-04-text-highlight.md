@@ -167,3 +167,22 @@ react-query key `['highlights', subjectId, pageSlug]`；`create / recolor / remo
 ## 八、不做（本期）
 
 - 跨块高亮、高亮备注、高亮列表 / 导出、vault sidecar 持久化、并入正文为 `==mark==`。
+
+## 九、验证记录（2026-09-04）
+
+自动化：`npm run lint` 无 error；`npx tsc --noEmit` 无错误；全量 vitest **350 文件 / 3137 用例通过**。
+
+实机（`npm run dev`，隔离数据副本，Chromium）：
+
+| 标准 | 结论 |
+|---|---|
+| S1 | 单块选区点色点即上色、浮层收起、落库 201；刷新后自动重新命中。跨块选区四色点全部禁用并提示「高亮需落在同一段落内」，Ask AI / 深入解释不受影响 |
+| S2 | 点击高亮文本弹编辑态且当前色标记正确；改色（绿→橙）PATCH 落库并即时重绘；删除即时消失并 DELETE 落库；四色同页共存，明暗两模式下均可辨、文字清晰 |
+| S3 | 改写锚点段落后该条静默不渲染、DB 仍 4 行、其余三条不受影响；恢复原文后自动重新命中 |
+| S4 | 由真实 SQLite 测试锁定（`highlight-lifecycle` 删页 / 删 subject、`page-identity-migration` move），未再走 worker 复验 |
+
+### 实现期偏差与缺陷记录
+
+- **D-HL-1（缺陷，已修）**：编辑态浮层渲染在正文容器内，容器上的命中监听位于 React 根监听之下，先一步 `setHit(null)` 卸载浮层，色点与删除的 `onClick` 在真实浏览器里永不触发（实测 click 到达按钮但零请求）。修法：浮层带 `data-highlight-popover`，命中监听放行其内部点击。jsdom 复现不出该 flush 时序，故回归测试改锁**不变量**——「浮层内部的点击不得使浮层收起」。
+- **D-HL-2（对齐）**：客户端 occurrence 按 **trim 后**的选区文本计算，与服务端 `createMarkdownBlockAnchor` 的 trim 对齐；否则选区带首尾空白时，存下的 quote 与算 occurrence 所用的串不是同一个。
+- **D-HL-3（重构）**：`lib/explain-card-anchor.ts` → `lib/block-anchor-resolve.ts`，`resolveCardBlockStart` → `resolveBlockStart`，卡片与高亮共用一份定块逻辑（不留别名双份）。
