@@ -1,0 +1,98 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { NextRequest, NextResponse } from 'next/server';
+
+const mockResolve = vi.fn();
+const mockList = vi.fn();
+const mockCreate = vi.fn();
+
+vi.mock('@/server/middleware/auth', () => ({ requireAuth: () => null, requireCsrf: () => null }));
+vi.mock('@/server/middleware/subject', () => ({
+  resolveSubjectFromRequest: (req: unknown, opts?: unknown) => mockResolve(req, opts),
+}));
+vi.mock('@/server/services/highlight-service', () => ({
+  listHighlights: (...a: unknown[]) => mockList(...a),
+  createHighlight: (...a: unknown[]) => mockCreate(...a),
+}));
+
+import { GET, POST } from '../route';
+
+const selection = {
+  quote: 'TBN 基',
+  section: '章节一',
+  blockStart: 10,
+  blockEnd: 42,
+  occurrence: 0,
+  color: 'orange',
+};
+
+function post(body: unknown) {
+  return POST(new NextRequest('http://localhost/api/highlights', {
+    method: 'POST',
+    body: JSON.stringify(body),
+    headers: { 'content-type': 'application/json' },
+  }));
+}
+
+beforeEach(() => {
+  mockResolve.mockReset().mockReturnValue({ subject: { id: 's1', slug: 'general' }, error: null });
+  mockList.mockReset().mockReturnValue([]);
+  mockCreate.mockReset().mockReturnValue({ id: 'hl-1', color: 'orange' });
+});
+
+describe('GET /api/highlights', () => {
+  it('返回该页高亮', async () => {
+    mockList.mockReturnValue([{ id: 'hl-1' }]);
+    const res = await GET(new NextRequest('http://localhost/api/highlights?pageSlug=topic'));
+    expect(res.status).toBe(200);
+    expect((await res.json()).highlights).toEqual([{ id: 'hl-1' }]);
+    expect(mockList).toHaveBeenCalledWith('s1', 'topic');
+  });
+
+  it('缺 pageSlug → 400', async () => {
+    const res = await GET(new NextRequest('http://localhost/api/highlights'));
+    expect(res.status).toBe(400);
+    expect(mockList).not.toHaveBeenCalled();
+  });
+
+  it('subject 缺失 → 透传 error', async () => {
+    mockResolve.mockReturnValue({ subject: null, error: NextResponse.json({ error: 'x' }, { status: 400 }) });
+    expect((await GET(new NextRequest('http://localhost/api/highlights?pageSlug=t'))).status).toBe(400);
+    expect(mockList).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/highlights', () => {
+  it('happy path → 201 且落库', async () => {
+    const res = await post({ pageSlug: 'topic', selection });
+    expect(res.status).toBe(201);
+    expect((await res.json()).highlight).toEqual({ id: 'hl-1', color: 'orange' });
+    expect(mockCreate).toHaveBeenCalledWith({ id: 's1', slug: 'general' }, 'topic', selection);
+  });
+
+  it('非法颜色 → 400，不落库', async () => {
+    const res = await post({ pageSlug: 'topic', selection: { ...selection, color: 'purple' } });
+    expect(res.status).toBe(400);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it('缺 occurrence → 400', async () => {
+    const { occurrence: _drop, ...rest } = selection;
+    expect((await post({ pageSlug: 'topic', selection: rest })).status).toBe(400);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it('blockEnd <= blockStart → 400', async () => {
+    const res = await post({ pageSlug: 'topic', selection: { ...selection, blockEnd: 10 } });
+    expect(res.status).toBe(400);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it('service 抛错（跨块 / meta 页 / 页不存在）→ 400 并回传消息', async () => {
+    mockCreate.mockImplementation(() => {
+      throw new Error('Selection must fall within a single Markdown block.');
+    });
+    const res = await post({ pageSlug: 'topic', selection });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/single Markdown block/);
+  });
+});

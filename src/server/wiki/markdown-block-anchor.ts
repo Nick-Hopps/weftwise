@@ -30,6 +30,15 @@ function isCompleteBlockRange(blocks: readonly BlockRange[], start: number, end:
   return startIndex >= 0 && endIndex >= startIndex;
 }
 
+/**
+ * 选区是否恰好落在**单个**顶层块内。高亮的块内坐标（quote + occurrence）以
+ * 一个块的渲染文本为基准，跨块选区无从表达，故在入口就拒掉（spec D2）。
+ */
+export function isSingleBlockRange(body: string, start: number, end: number): boolean {
+  const blocks = topLevelBlocks(body);
+  return blocks.some((block) => block.start === start && block.end === end);
+}
+
 export function createMarkdownBlockAnchor(
   body: string,
   input: SelectionAnchorInput,
