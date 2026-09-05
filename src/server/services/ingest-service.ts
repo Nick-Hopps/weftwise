@@ -68,6 +68,8 @@ interface IngestParams {
   filename: string;
   subjectId: string;
   sourceAuthGrantId?: string;
+  /** 由服务端注入的 Research lineage；这里只判有无（见取原文失败的回滚分支）。 */
+  researchProvenance?: unknown;
 }
 
 /**
@@ -141,7 +143,9 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     }
     // 取原文失败 = 这次采集根本没成功，链接型 source 不该在库里留行（否则 Health 报孤立来源）。
     // 标记随错误落进 job result，重试时据此重建 source 再重抓（见 POST /api/jobs/[id]/retry）。
-    if (await rollbackUnfetchedUrlSource({ subject, source })) {
+    // Research child 除外：它的 sourceId 是 delivery lineage 的锚，删了对不上 provenance 状态机。
+    const isResearchChild = params.researchProvenance !== undefined;
+    if (!isResearchChild && await rollbackUnfetchedUrlSource({ subject, source })) {
       emit(
         'ingest:source-rolled-back',
         `Fetch failed; rolled back source ${filename}`,

@@ -579,6 +579,24 @@ describe('ingest-service', () => {
     expect(mockRollback).not.toHaveBeenCalled();
   });
 
+  // Research child 的 sourceId 是 delivery lineage 的锚，回滚会与 provenance 状态机对不上。
+  it('Research child 取原文失败不回滚，交给 provenance 状态机', async () => {
+    mockLoadSourceForIngest.mockRejectedValue(new Error('fetch failed: 404'));
+    const handler = handlers.get('ingest')!;
+    const job = {
+      ...makeJob(),
+      paramsJson: JSON.stringify({
+        sourceId: 'url-src',
+        filename: 'web-example.html',
+        subjectId: 's1',
+        researchProvenance: { runId: 'r1', approvalId: 'a1', candidateId: 'c1' },
+      }),
+    };
+
+    await expect(handler(job, vi.fn())).rejects.toThrow('fetch failed');
+    expect(mockRollback).not.toHaveBeenCalled();
+  });
+
   it('取原文成功、下游 LLM 阶段失败不回滚：原文已到手，重试不必重抓', async () => {
     mockLoadedKind = 'url';
     mockRunPipeline.mockRejectedValueOnce(new Error('downstream failure'));

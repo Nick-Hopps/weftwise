@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import * as queue from '@/server/jobs/queue';
 import * as events from '@/server/jobs/events';
 import * as sourcesRepo from '@/server/db/repos/sources-repo';
+import * as subjectsRepo from '@/server/db/repos/subjects-repo';
+import { saveUrlSource } from '@/server/sources/source-store';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 import { retryResearchIngestJob } from '@/server/services/research-approval-service';
 import { researchRunErrorResponse } from '../../../research-runs/error-response';
@@ -67,6 +69,32 @@ export async function POST(
     // params 不可解析 → 跳过校验（不太可能发生，ingest job 入队时总是写合法 JSON）
   }
   if (sourceId && !sourcesRepo.getSource(sourceId)) {
+    // 采集失败被回滚掉的 URL source 是另一回事：它不是用户主动删的，重试就该重新抓一次。
+    // 判据是 job result 里的 `sourceRolledBack` 标记（由 ingest handler 抛出、failJob 持久化），
+    // 而不是「source 不在了」——后者也涵盖 Health 页的主动删源，那种仍不可重试。
+    const refetch = resolveRefetchTarget(job, jobParams);
+    if (refetch) {
+      const subject = subjectsRepo.getById(refetch.subjectId);
+      if (!subject) {
+        return NextResponse.json({ error: 'Subject for this ingest no longer exists.' }, { status: 409 });
+      }
+      const saved = saveUrlSource(subject, refetch.originUrl);
+      const requeued = queue.requeueJobWithParams(id, {
+        sourceId: saved.id,
+        filename: saved.filename,
+      });
+      if (!requeued) {
+        return NextResponse.json(
+          { error: 'This ingest changed before the retry could start. Refresh and try again.' },
+          { status: 409 },
+        );
+      }
+      events.emit(id, 'job:retrying', 'Manual retry — fetching the URL again', {
+        manual: true,
+        refetched: true,
+      });
+      return NextResponse.json(requeued, { status: 202 });
+    }
     return NextResponse.json(
       { error: 'The source file for this ingest was deleted. Start a new ingest instead.' },
       { status: 409 },
@@ -120,4 +148,32 @@ function parseResearchProvenance(value: unknown): {
       .every((candidate) => typeof candidate === 'string' && candidate.trim().length > 0)
   ) return null;
   return record as { runId: string; approvalId: string; candidateId: string };
+}
+
+/**
+ * 判断这条 failed ingest 是否属于「采集失败已回滚 source」，可以凭 originUrl 重新抓取。
+ *
+ * Research child（带 `researchProvenance`）不走这条路：它们的 source ID 是 delivery
+ * lineage 的锚，重建会与 provenance 状态机对不上，仍按既有分支处理。
+ */
+function resolveRefetchTarget(
+  job: { resultJson?: string | null; subjectId?: string | null },
+  jobParams: Record<string, unknown> | null,
+): { originUrl: string; subjectId: string } | null {
+  if (!jobParams || jobParams.researchProvenance !== undefined) return null;
+  const originUrl = jobParams.originUrl;
+  const subjectId = job.subjectId ?? (typeof jobParams.subjectId === 'string' ? jobParams.subjectId : null);
+  if (typeof originUrl !== 'string' || !originUrl || !subjectId) return null;
+
+  let rolledBack = false;
+  try {
+    const parsed: unknown = JSON.parse(job.resultJson ?? '{}');
+    const error = (parsed as { error?: unknown }).error;
+    rolledBack = !!error
+      && typeof error === 'object'
+      && (error as Record<string, unknown>).sourceRolledBack === true;
+  } catch {
+    // result 不可解析 → 当作没有回滚标记，保持既有 409 行为
+  }
+  return rolledBack ? { originUrl, subjectId } : null;
 }
