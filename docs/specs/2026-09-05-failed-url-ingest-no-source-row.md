@@ -76,3 +76,32 @@ URL 型 source 的 `raw/...` 从未存在过（未跟踪），legacy 平铺 side
 4. 已成功摄入过、被页面引用的同 URL source，重新摄入抓取失败时**不被删除**。
 5. 健康页删除 URL 型孤立来源：**一次**点击（armed 确认后）即 200，行立即消失，无 500。
 6. 删除 raw 型孤立来源：raw 文件与 sidecar 照旧被删并进同一 commit。
+
+---
+
+## 六、验证记录（2026-09-05）
+
+### 自动化
+
+- `npx vitest run` → **356 files / 3221 tests 全绿**；`npx tsc --noEmit` 退出 0。
+- 复现证据：新增的 `src/app/api/sources/[id]/__tests__/route.git.test.ts`（真实 git + 临时 vault）
+  在修复前 3 条用例全部 500（且 `deleteSource` 已被调用），修复后全绿。
+
+### 真实实例（隔离 vault + 独立 DB，:3099）
+
+| 场景 | 结果 |
+|------|------|
+| 提交抓不到的 URL | job `failed`；`sources` 表 **0 行**；sidecar 目录空；事件流有 `ingest:source-rolled-back`；`result_json.error.sourceRolledBack = 1`；`params_json.originUrl` 已落 |
+| 该 subject 跑一次 lint | `{"findings":[],"mode":"discovery"}` —— **不再冒出 orphan-source** |
+| 对该 failed job 点重试 | 202，params 里 `sourceId` 换成重建出的新行；worker 重新抓取、再次失败、再次回滚，无残留 |
+| 删除 URL 型孤立来源（真实 sidecar 已进 git） | **一次** DELETE → 200 `{"deleted":true}`；DB 行删除；sidecar 删除并产生 `[subject:general] Delete orphan source …` 提交；`git status` 干净 |
+| 取原文成功、下游失败 | 提交 `https://example.com/` 后抓取与切块成功、planner 阶段 LLM 失败 → **source 行保留**（`sources=1`），符合 D1 边界 |
+
+### 偏差与未覆盖
+
+- **Research child 不参与回滚**（实现期判断，非 D1 的一部分）：其 `sourceId` 是 delivery
+  lineage 的锚，删掉会与 provenance 状态机对不上。因此经 Research 导入的 URL 若抓取失败，
+  仍会留下孤立来源，由既有 provenance 对账与 Health 处置负责。
+- **完整成功摄入未跑通**：本机 `llm-config.json` 指向的模型被供应商拒绝
+  （`unknown provider for model claude-opus-4-8`），与本次改动无关。取原文成功一侧的
+  边界已由上表最后一行证明。

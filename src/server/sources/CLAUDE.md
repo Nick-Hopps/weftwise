@@ -175,6 +175,7 @@ src/server/sources/
 ├── url-safety.ts                    # URL/DNS/IP 公网判定与固定目标解析
 ├── url-fetcher.ts                   # 逐跳 SSRF 校验 + IP 固定 + 超时/5MB/content-type 守卫
 ├── url-ingest.ts                    # URL 列表校验 ≤20 + allSettled 编排
+├── source-rollback.ts               # vault 落点清单 + 只提交 git 已跟踪路径；URL 取原文失败的回滚
 └── parsers/
     ├── markdown-parser.ts
     ├── html-parser.ts               # turndown
@@ -185,6 +186,7 @@ src/server/sources/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-05 | 新增 `source-rollback.ts`：(1) `sourceVaultPaths`/`purgeSourceVaultFiles` 收口 source 的 vault 落点清单与提交口径——提交前必须过滤成 **git 已跟踪子集**，否则 `git add` 对未匹配 pathspec 整体 fatal（URL 型 source 从不写 `raw/<subject>/<filename>`，legacy 平铺 sidecar 也早已不存在，`DELETE /api/sources/[id]` 因此长期在删完 DB 行后 500，用户要点两次才靠 404 收场）；(2) `rollbackUnfetchedUrlSource` 在 ingest 取原文失败时回滚链接型 source——**仅** `kind:'url'` 且零 `page_sources` 关联才删（带 originUrl 但无 kind 的网页快照 raw source 不算；同 URL 复用的既有行若已被页面引用不删），401/403 与 Research child 均不回滚。`persistSourceAndEnqueueIngest` 的 URL 分支同步把规范化 `originUrl` 写进 job params，供重试重建 source。spec/plan 见 `docs/{specs,plans}/2026-09-05-failed-url-ingest-no-source-row.md` |
 | 2026-07-26 | 展示元数据从 URL Source 泛化到全部 Source：新增 `source-presentation.ts`（归一化/读取/首段提取单一真实源），`saveRawSource` 支持创建时写入 `presentation`，`updateUrlSourcePresentation` 更名 `updateSourcePresentation`；Ingest 联网核查导入的网页快照因此在侧栏显示网页标题与描述，存量数据由 `npm run db:backfill-source-presentation` 回填。spec/plan 见 `docs/{specs,plans}/2026-07-26-web-citation-source-presentation.md` |
 | 2026-07-20 | Research URL child 接入同一短期加密 grant，但授权后必须经 provenance 事务恢复；API/service 失败删除新 grant，成功接管后 best-effort 清理旧 grant |
 | 2026-07-20 | URL Source 增加阅读正文持久化：worker 把有界 cleanText 写入 sidecar，`source-reader` 优先读取 readerText 并兼容从旧 chunks 去重重建；页面预览不重新抓取远程网页 |
