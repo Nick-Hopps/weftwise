@@ -3,8 +3,7 @@ import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 import { resolveSubjectFromRequest } from '@/server/middleware/subject';
 import * as sourcesRepo from '@/server/db/repos/sources-repo';
 import * as jobsRepo from '@/server/db/repos/jobs-repo';
-import { deleteRawSourceFiles } from '@/server/sources/source-store';
-import { commitVaultChanges } from '@/server/git/git-service';
+import { purgeSourceVaultFiles } from '@/server/sources/source-rollback';
 import { acquireVaultLock } from '@/server/wiki/vault-mutex';
 
 export const runtime = 'nodejs';
@@ -12,7 +11,8 @@ export const runtime = 'nodejs';
 /**
  * DELETE /api/sources/[id] —— 删除孤儿 source（零 page_sources 关联才允许）。
  * 同源 ingest job 在途（pending/running）时 409 in-flight（对称于 reingest 端点）。
- * vault 锁内：删 raw 文件 + sidecar（best-effort）→ 删 sources 行 → git commit。
+ * vault 锁内：`purgeSourceVaultFiles` 删 raw 文件 + sidecar（best-effort）并只提交 git
+ * 已跟踪的落点（URL 型 source 无 raw 文件，全未跟踪时跳过提交）→ 再删 sources 行。
  * 关联的 failed job 行不动（留着无害）：源摄入的重试入口——本孤儿 source 专用的
  * `POST /api/sources/[id]/reingest` 与 ingest workbench 通用的 `POST /api/jobs/[id]/retry`——
  * 都会在 requeue 前校验 sourceId 对应的 source 行是否还在，删除后若被点击重试统一 409。
@@ -50,16 +50,15 @@ export async function DELETE(
 
   const release = await acquireVaultLock();
   try {
-    deleteRawSourceFiles(subject.slug, source.filename, source.id);
-    sourcesRepo.deleteSource(source.id);
-    await commitVaultChanges(
+    // 先落盘再删行：`purgeSourceVaultFiles` 只把 git 已跟踪的落点交给提交
+    // （URL 型 source 从不写 raw 文件，`git add` 遇未跟踪 pathspec 会整体 fatal）。
+    // 万一提交仍失败，DB 行还在，重试是干净的——不会出现「行已删却报错、只能再点一次」。
+    await purgeSourceVaultFiles(
+      subject.slug,
+      source,
       `[subject:${subject.slug}] Delete orphan source ${source.filename}`,
-      [
-        `raw/${subject.slug}/${source.filename}`,
-        `.llm-wiki/sources/${subject.slug}/${source.id}.json`,
-        `.llm-wiki/sources/${source.id}.json`,
-      ],
     );
+    sourcesRepo.deleteSource(source.id);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return NextResponse.json({ error: `Failed to delete source: ${msg}` }, { status: 500 });

@@ -486,6 +486,8 @@ export function failJob(id: string, error: unknown, expectedAttempt?: number): b
       errorObj.status = e.status;
       errorObj.authOrigin = e.authOrigin;
     }
+    // 采集失败已回滚 source：重试入口据此重建 source 行再重抓，而非一律 409。
+    if (e.sourceRolledBack === true) errorObj.sourceRolledBack = true;
     if (e.usage) errorObj.usage = e.usage;
     if (e.finishReason) errorObj.finishReason = e.finishReason;
     if (e.text) errorObj.responseText = String(e.text).slice(0, 2000);

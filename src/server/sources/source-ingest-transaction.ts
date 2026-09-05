@@ -87,9 +87,10 @@ export function persistSourceAndEnqueueIngest(
 
   const sqlite = getRawDb();
   const isUrlSource = input.kind === 'url';
-  const safeFilename = isUrlSource
-    ? createUrlSourceIdentity(input.url).filename
-    : path.basename(input.filename);
+  const urlIdentity = isUrlSource ? createUrlSourceIdentity(input.url) : null;
+  const safeFilename = urlIdentity
+    ? urlIdentity.filename
+    : path.basename((input as { filename: string }).filename);
   const rawPath = isUrlSource ? null : vaultPath('raw', input.subject.slug, safeFilename);
   let previousRaw: Buffer | null = null;
   let rawExisted = false;
@@ -142,6 +143,9 @@ export function persistSourceAndEnqueueIngest(
         sourceId: saved.id,
         filename: safeFilename,
         subjectId: input.subject.id,
+        // 链接型 source 的地址也进 params：取原文失败会回滚 source 行，
+        // 重试要靠它重建 source 再重抓（见 POST /api/jobs/[id]/retry）。
+        ...(urlIdentity ? { originUrl: urlIdentity.originUrl } : {}),
       }),
       resultJson: null,
       createdAt: now,

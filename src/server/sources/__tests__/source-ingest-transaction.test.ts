@@ -111,10 +111,12 @@ describe('persistSourceAndEnqueueIngest', () => {
       'general',
       `${result.sourceId}.json`,
     ))).toBe(true);
+    // originUrl 进 params：取原文失败会回滚 source 行，重试要靠它重建 source 再重抓。
     expect(JSON.parse(result.job.paramsJson)).toEqual({
       sourceId: result.sourceId,
       filename: source.filename,
       subjectId: subject.id,
+      originUrl: 'https://example.com/article',
     });
   });
 

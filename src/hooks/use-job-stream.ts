@@ -176,6 +176,7 @@ export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStre
         'ingest:start',
         'ingest:resuming',
         'ingest:auth-required',
+        'ingest:source-rolled-back',
         'ingest:parsing',
         'ingest:chunking',
         'ingest:reading-wiki',

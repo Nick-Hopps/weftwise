@@ -46,6 +46,11 @@ vi.mock('../../sources/source-auth-grant', () => ({
   deleteSourceAuthGrant: (...args: unknown[]) => mockDeleteSourceAuthGrant(...args),
 }));
 
+const mockRollback = vi.hoisted(() => vi.fn(async (_input: unknown) => true));
+vi.mock('../../sources/source-rollback', () => ({
+  rollbackUnfetchedUrlSource: (input: unknown) => mockRollback(input),
+}));
+
 vi.mock('../../sources/source-store', () => ({
   getRawSourceContent: () => 'raw content',
   getRawSourceBuffer: () => null,
@@ -136,7 +141,10 @@ vi.mock('../../worker-runtime', () => ({
 }));
 
 const handlers = new Map<string, (job: unknown, emit: unknown) => Promise<unknown>>();
-vi.mock('../../jobs/worker', () => ({
+// 只替换 registerHandler；重试判定（decideJobFailureAction / MAX_RETRIES）用真实实现，
+// 否则「什么时候该回滚」这条边界会被 mock 掉。
+vi.mock('../../jobs/worker', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   registerHandler: (type: string, h: (job: unknown, emit: unknown) => Promise<unknown>) => { handlers.set(type, h); },
 }));
 
@@ -182,6 +190,7 @@ describe('ingest-service', () => {
     }));
     mockReadSourceAuthGrant.mockReset().mockReturnValue(null);
     mockDeleteSourceAuthGrant.mockReset();
+    mockRollback.mockReset().mockResolvedValue(true);
   });
 
   it('plan 携带 difficulties 时 commit 后落难点先验并 emit ingest:difficulties（P1 T2 wiring）', async () => {
@@ -515,5 +524,126 @@ describe('ingest-service', () => {
 
     await expect(handler(job, vi.fn())).rejects.toThrow('downstream failure');
     expect(mockDeleteSourceAuthGrant).not.toHaveBeenCalled();
+  });
+  // 取原文失败不落库：抓不到的 URL 不该在 sources 里留行（否则 Health 冒出孤立来源）。
+  it('URL 取原文失败 → 回滚 source，并把标记带进抛出的错误', async () => {
+    mockLoadSourceForIngest.mockRejectedValue(
+      new Error('URL hostname did not resolve: nope.example.com'),
+    );
+    const handler = handlers.get('ingest')!;
+    const job = {
+      ...makeJob(),
+      paramsJson: JSON.stringify({ sourceId: 'url-src', filename: 'web-example.html', subjectId: 's1' }),
+    };
+    const emit = vi.fn();
+
+    await expect(handler(job, emit)).rejects.toMatchObject({
+      message: expect.stringContaining('did not resolve'),
+      sourceRolledBack: true,
+    });
+    expect(mockRollback).toHaveBeenCalledWith({
+      subject: expect.objectContaining({ id: 's1', slug: 'general' }),
+      source: expect.objectContaining({ id: 'url-src' }),
+      jobId: 'j1',
+    });
+    expect(emit).toHaveBeenCalledWith(
+      'ingest:source-rolled-back',
+      expect.stringContaining('web-example.html'),
+      { sourceId: 'url-src' },
+    );
+  });
+
+  it('回滚被拒（已被页面引用 / 非 URL 型）时不标记，也不发事件', async () => {
+    mockRollback.mockResolvedValue(false);
+    mockLoadSourceForIngest.mockRejectedValue(
+      new Error('URL hostname did not resolve: nope.example.com'),
+    );
+    const handler = handlers.get('ingest')!;
+    const job = {
+      ...makeJob(),
+      paramsJson: JSON.stringify({ sourceId: 'url-src', filename: 'web-example.html', subjectId: 's1' }),
+    };
+    const emit = vi.fn();
+
+    await expect(handler(job, emit)).rejects.not.toMatchObject({ sourceRolledBack: true });
+    expect(emit).not.toHaveBeenCalledWith(
+      'ingest:source-rolled-back',
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it('401/403 鉴权挑战不回滚：source 行要留着等用户补 cookie 重试', async () => {
+    mockLoadSourceForIngest.mockRejectedValue(
+      new UrlAuthenticationRequiredError(401, 'https://accounts.example.com'),
+    );
+    const handler = handlers.get('ingest')!;
+    const job = {
+      ...makeJob(),
+      paramsJson: JSON.stringify({ sourceId: 'url-src', filename: 'web-example.html', subjectId: 's1' }),
+    };
+
+    await expect(handler(job, vi.fn())).rejects.toMatchObject({ code: 'url-auth-required' });
+    expect(mockRollback).not.toHaveBeenCalled();
+  });
+
+  // Research child 的 sourceId 是 delivery lineage 的锚，回滚会与 provenance 状态机对不上。
+  it('Research child 取原文失败不回滚，交给 provenance 状态机', async () => {
+    mockLoadSourceForIngest.mockRejectedValue(
+      new Error('URL hostname did not resolve: nope.example.com'),
+    );
+    const handler = handlers.get('ingest')!;
+    const job = {
+      ...makeJob(),
+      paramsJson: JSON.stringify({
+        sourceId: 'url-src',
+        filename: 'web-example.html',
+        subjectId: 's1',
+        researchProvenance: { runId: 'r1', approvalId: 'a1', candidateId: 'c1' },
+      }),
+    };
+
+    await expect(handler(job, vi.fn())).rejects.toThrow('did not resolve');
+    expect(mockRollback).not.toHaveBeenCalled();
+  });
+
+  it('取原文成功、下游 LLM 阶段失败不回滚：原文已到手，重试不必重抓', async () => {
+    mockLoadedKind = 'url';
+    mockRunPipeline.mockRejectedValueOnce(new Error('downstream failure'));
+    const handler = handlers.get('ingest')!;
+    const job = {
+      ...makeJob(),
+      paramsJson: JSON.stringify({ sourceId: 'url-src', filename: 'web-example.html', subjectId: 's1' }),
+    };
+
+    await expect(handler(job, vi.fn())).rejects.toThrow('downstream failure');
+    expect(mockRollback).not.toHaveBeenCalled();
+  });
+  // worker 对 `Fetch failed: HTTP 5xx` 一类判 retryable 并 requeue 同一 job；此刻若把 source 删了，
+  // 下一次尝试会直接死在 handler 顶部的「Source not found」，还会覆盖掉回滚标记 → 手动重试只剩 409。
+  it('还有自动重试额度的瞬时抓取错误不回滚', async () => {
+    mockLoadSourceForIngest.mockRejectedValue(new Error('Fetch failed: HTTP 503'));
+    const handler = handlers.get('ingest')!;
+    const job = {
+      ...makeJob(),
+      attemptCount: 1,
+      paramsJson: JSON.stringify({ sourceId: 'url-src', filename: 'web-example.html', subjectId: 's1' }),
+    };
+
+    await expect(handler(job, vi.fn())).rejects.toThrow('Fetch failed: HTTP 503');
+    expect(mockRollback).not.toHaveBeenCalled();
+  });
+
+  it('同一瞬时错误在最后一次尝试上回滚（此时 worker 会落终态）', async () => {
+    mockLoadSourceForIngest.mockRejectedValue(new Error('Fetch failed: HTTP 503'));
+    const handler = handlers.get('ingest')!;
+    const job = {
+      ...makeJob(),
+      attemptCount: 3, // > MAX_RETRIES(2) → decideJobFailureAction 判 fail
+      paramsJson: JSON.stringify({ sourceId: 'url-src', filename: 'web-example.html', subjectId: 's1' }),
+    };
+
+    await expect(handler(job, vi.fn())).rejects.toMatchObject({ sourceRolledBack: true });
+    expect(mockRollback).toHaveBeenCalled();
   });
 });

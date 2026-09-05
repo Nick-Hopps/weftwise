@@ -6,8 +6,7 @@ const mockGetSource = vi.fn();
 const mockListUnreferenced = vi.fn();
 const mockFindJob = vi.fn();
 const mockDeleteSource = vi.fn();
-const mockDeleteFiles = vi.fn();
-const mockCommit = vi.fn();
+const mockPurge = vi.fn();
 const mockRelease = vi.fn();
 const mockAcquire = vi.fn();
 
@@ -23,11 +22,8 @@ vi.mock('@/server/db/repos/sources-repo', () => ({
 vi.mock('@/server/db/repos/jobs-repo', () => ({
   findLatestIngestJobForSource: (...a: unknown[]) => mockFindJob(...a),
 }));
-vi.mock('@/server/sources/source-store', () => ({
-  deleteRawSourceFiles: (...a: unknown[]) => mockDeleteFiles(...a),
-}));
-vi.mock('@/server/git/git-service', () => ({
-  commitVaultChanges: (...a: unknown[]) => mockCommit(...a),
+vi.mock('@/server/sources/source-rollback', () => ({
+  purgeSourceVaultFiles: (...a: unknown[]) => mockPurge(...a),
 }));
 vi.mock('@/server/wiki/vault-mutex', () => ({
   acquireVaultLock: (...a: unknown[]) => mockAcquire(...a),
@@ -50,7 +46,7 @@ beforeEach(() => {
   mockListUnreferenced.mockReturnValue([SOURCE]);
   mockFindJob.mockReturnValue(null);
   mockAcquire.mockResolvedValue(mockRelease);
-  mockCommit.mockResolvedValue('sha');
+  mockPurge.mockResolvedValue(undefined);
 });
 
 describe('DELETE /api/sources/[id]', () => {
@@ -80,27 +76,25 @@ describe('DELETE /api/sources/[id]', () => {
     expect(mockDeleteSource).not.toHaveBeenCalled();
   });
 
-  it('正常删除：锁内 fs → DB → git commit，最后释放锁', async () => {
+  it('正常删除：锁内清 vault 落点 → 删 DB 行，最后释放锁', async () => {
     const res = await call('src1');
     expect(res.status).toBe(200);
     expect((await res.json()).deleted).toBe(true);
-    expect(mockDeleteFiles).toHaveBeenCalledWith('general', 'a.md', 'src1');
-    expect(mockDeleteSource).toHaveBeenCalledWith('src1');
-    expect(mockCommit).toHaveBeenCalledWith(
+    expect(mockPurge).toHaveBeenCalledWith(
+      'general',
+      SOURCE,
       '[subject:general] Delete orphan source a.md',
-      [
-        'raw/general/a.md',
-        '.llm-wiki/sources/general/src1.json',
-        '.llm-wiki/sources/src1.json',
-      ],
     );
+    expect(mockDeleteSource).toHaveBeenCalledWith('src1');
     expect(mockRelease).toHaveBeenCalled();
   });
 
-  it('commit 抛错时仍释放锁并返回 500', async () => {
-    mockCommit.mockRejectedValue(new Error('git broke'));
+  // 清理落在删行之前：提交失败时 DB 行还在，重试是干净的（不会「删了却报错」）。
+  it('清理抛错时仍释放锁、返回 500，且不删 DB 行', async () => {
+    mockPurge.mockRejectedValue(new Error('git broke'));
     const res = await call('src1');
     expect(res.status).toBe(500);
+    expect(mockDeleteSource).not.toHaveBeenCalled();
     expect(mockRelease).toHaveBeenCalled();
   });
 });

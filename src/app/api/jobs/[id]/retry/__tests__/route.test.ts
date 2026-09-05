@@ -6,6 +6,10 @@ const mockRequeue = vi.fn();
 const mockEmit = vi.fn();
 const mockGetSource = vi.fn();
 const mockRetryResearchIngestJob = vi.fn();
+const mockGetSubject = vi.fn();
+const mockSaveUrlSource = vi.fn();
+const mockRequeueWithParams = vi.fn();
+const mockGetByIdentity = vi.fn();
 
 vi.mock('@/server/middleware/auth', () => ({
   requireAuth: () => null,
@@ -14,12 +18,24 @@ vi.mock('@/server/middleware/auth', () => ({
 vi.mock('@/server/jobs/queue', () => ({
   get: (...args: Parameters<typeof mockGet>) => mockGet(...args),
   requeue: (...args: Parameters<typeof mockRequeue>) => mockRequeue(...args),
+  requeueJobWithParams: (...args: Parameters<typeof mockRequeueWithParams>) => (
+    mockRequeueWithParams(...args)
+  ),
+}));
+vi.mock('@/server/db/repos/subjects-repo', () => ({
+  getById: (...args: Parameters<typeof mockGetSubject>) => mockGetSubject(...args),
+}));
+vi.mock('@/server/sources/source-store', () => ({
+  saveUrlSource: (...args: Parameters<typeof mockSaveUrlSource>) => mockSaveUrlSource(...args),
 }));
 vi.mock('@/server/jobs/events', () => ({
   emit: (...args: Parameters<typeof mockEmit>) => mockEmit(...args),
 }));
 vi.mock('@/server/db/repos/sources-repo', () => ({
   getSource: (...args: Parameters<typeof mockGetSource>) => mockGetSource(...args),
+  getSourceByIdentity: (...args: Parameters<typeof mockGetByIdentity>) => (
+    mockGetByIdentity(...args)
+  ),
 }));
 vi.mock('@/server/services/research-approval-service', () => {
   class ResearchApprovalServiceError extends Error {
@@ -54,7 +70,29 @@ beforeEach(() => {
   mockEmit.mockReset();
   mockGetSource.mockReset();
   mockRetryResearchIngestJob.mockReset();
+  mockGetSubject.mockReset();
+  mockSaveUrlSource.mockReset();
+  mockRequeueWithParams.mockReset();
+  mockGetByIdentity.mockReset();
 });
+
+/** 采集失败被回滚过的 URL ingest job：result 带标记，params 带 originUrl。 */
+function rolledBackJob(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'j1',
+    type: 'ingest',
+    status: 'failed',
+    subjectId: 'sub1',
+    paramsJson: JSON.stringify({
+      sourceId: 'gone-src',
+      filename: 'web-example.com-a-1234abcd.html',
+      subjectId: 'sub1',
+      originUrl: 'https://example.com/a',
+    }),
+    resultJson: JSON.stringify({ error: { message: 'fetch failed', sourceRolledBack: true } }),
+    ...overrides,
+  };
+}
 
 describe('POST /api/jobs/[id]/retry', () => {
   it('404 当 job 不存在', async () => {
@@ -184,5 +222,97 @@ describe('POST /api/jobs/[id]/retry', () => {
     expect(res.status).toBe(409);
     expect(mockRequeue).not.toHaveBeenCalled();
     expect(mockRetryResearchIngestJob).not.toHaveBeenCalled();
+  });
+  it('202 当 source 被采集失败回滚过：重建 source 行后带新 sourceId 重排', async () => {
+    mockGet.mockReturnValue(rolledBackJob());
+    mockGetSource.mockReturnValue(null);
+    mockGetSubject.mockReturnValue({ id: 'sub1', slug: 'general' });
+    mockSaveUrlSource.mockReturnValue({
+      id: 'new-src',
+      filename: 'web-example.com-a-1234abcd.html',
+      originUrl: 'https://example.com/a',
+      contentHash: 'h',
+      created: true,
+    });
+    mockRequeueWithParams.mockReturnValue({ id: 'j1', type: 'ingest', status: 'pending' });
+
+    const res = await call();
+
+    expect(res.status).toBe(202);
+    expect(mockSaveUrlSource).toHaveBeenCalledWith(
+      { id: 'sub1', slug: 'general' },
+      'https://example.com/a',
+    );
+    expect(mockRequeueWithParams).toHaveBeenCalledWith('j1', {
+      sourceId: 'new-src',
+      filename: 'web-example.com-a-1234abcd.html',
+      sourceAuthGrantId: undefined,
+    });
+    expect(mockRequeue).not.toHaveBeenCalled();
+    expect(mockEmit).toHaveBeenCalledWith(
+      'j1',
+      'job:retrying',
+      expect.any(String),
+      expect.objectContaining({ manual: true, refetched: true }),
+    );
+  });
+
+  it('409 当没有回滚标记而 source 不存在（用户在 Health 页主动删的源）', async () => {
+    mockGet.mockReturnValue(rolledBackJob({
+      resultJson: JSON.stringify({ error: { message: 'fetch failed' } }),
+    }));
+    mockGetSource.mockReturnValue(null);
+
+    const res = await call();
+
+    expect(res.status).toBe(409);
+    expect(mockSaveUrlSource).not.toHaveBeenCalled();
+    expect(mockRequeueWithParams).not.toHaveBeenCalled();
+  });
+
+  it('409 当重建后的原子重排落空（job 已被别处改动）', async () => {
+    mockGet.mockReturnValue(rolledBackJob());
+    mockGetSource.mockReturnValue(null);
+    mockGetSubject.mockReturnValue({ id: 'sub1', slug: 'general' });
+    mockSaveUrlSource.mockReturnValue({
+      id: 'new-src',
+      filename: 'web-example.com-a-1234abcd.html',
+      originUrl: 'https://example.com/a',
+      contentHash: 'h',
+      created: true,
+    });
+    mockRequeueWithParams.mockReturnValue(null);
+
+    const res = await call();
+
+    expect(res.status).toBe(409);
+    expect(mockEmit).not.toHaveBeenCalled();
+  });
+
+  it('source 仍在时不重建，走原有 requeue', async () => {
+    mockGet
+      .mockReturnValueOnce(rolledBackJob())
+      .mockReturnValueOnce({ id: 'j1', type: 'ingest', status: 'pending' });
+    mockGetSource.mockReturnValue({ id: 'gone-src', subjectId: 'sub1', filename: 'a.html' });
+
+    const res = await call();
+
+    expect(res.status).toBe(202);
+    expect(mockSaveUrlSource).not.toHaveBeenCalled();
+    expect(mockRequeue).toHaveBeenCalledWith('j1');
+  });
+  // saveUrlSource 对同 identity 会复用既有行并清空 parsedAt——那条行可能已成功摄入、
+  // 挂着页面引用，等于绕开 reingest 的 already-referenced / in-flight 守卫。
+  it('409 当同一 URL 的 source 行已经重新存在，不去认领它', async () => {
+    mockGet.mockReturnValue(rolledBackJob());
+    mockGetSource.mockReturnValue(null);
+    mockGetSubject.mockReturnValue({ id: 'sub1', slug: 'general' });
+    mockGetByIdentity.mockReturnValue({ id: 'live-src', subjectId: 'sub1' });
+
+    const res = await call();
+
+    expect(res.status).toBe(409);
+    expect(mockSaveUrlSource).not.toHaveBeenCalled();
+    expect(mockRequeueWithParams).not.toHaveBeenCalled();
   });
 });
