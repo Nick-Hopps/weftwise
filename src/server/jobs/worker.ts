@@ -22,7 +22,7 @@ type JobHandler = (
 
 const handlers = new Map<string, JobHandler>();
 
-const MAX_RETRIES = 2;
+export const MAX_RETRIES = 2;
 const RETRY_DELAY_MS = 5_000;
 const HEARTBEAT_INTERVAL_MS = 30_000; // 30 seconds
 const MAINTENANCE_TICK_MS = 60_000; // 基础卫生操作低频 tick 间隔

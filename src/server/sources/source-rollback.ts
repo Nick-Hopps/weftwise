@@ -35,7 +35,10 @@ export async function purgeSourceVaultFiles(
   source: SourceIdentity,
   commitMessage: string,
 ): Promise<void> {
-  const tracked = await listTrackedVaultFiles(sourceVaultPaths(subjectSlug, source));
+  // `:(literal)` 防止文件名里的 * ? [ 被 git 当 glob 展开、连累无关的已跟踪文件。
+  const tracked = await listTrackedVaultFiles(
+    sourceVaultPaths(subjectSlug, source).map((path) => `:(literal)${path}`),
+  );
   deleteRawSourceFiles(subjectSlug, source.filename, source.id);
   if (tracked.length > 0) await commitVaultChanges(commitMessage, tracked);
 }
@@ -56,26 +59,36 @@ export function isUrlKindSource(source: Pick<Source, 'metadataJson'>): boolean {
 /**
  * 取原文失败后的回滚：采集不成功就不在库里留行，Health 也就不会冒出这条孤立来源。
  *
- * 只在两个条件同时成立时执行——
+ * 三个条件同时成立才执行——
  *  1. 链接型 source（本地上传/粘贴的原文在请求里就已落盘，解析失败仍保留，由用户处置）；
  *  2. 零 `page_sources` 关联（同 URL 会复用既有行；此前已成功摄入并挂着页面引用的 source
- *     绝不能因为这次抓取失败被删掉）。
+ *     绝不能因为这次抓取失败被删掉）；
+ *  3. 没有别的在途 ingest job 在用这条 source。
+ *  条件 2、3 与删除是同一条原子语句（`deleteUnusedSourceAtomic`），先查后删有竞态窗口。
  *
- * 鉴权挑战（401/403）不走这里：那条路径要靠 source 行还在，等用户补 cookie 重试。
+ * 两个不走这里的分支：鉴权挑战（401/403）要靠 source 行还在等用户补 cookie 重试；
+ * worker 还会自动重试的瞬时错误（调用方按 `decideJobFailureAction` 判定）也不能删——
+ * 删了下一次尝试会直接死在「Source not found」。
  *
  * @returns 是否真的回滚了。
  */
 export async function rollbackUnfetchedUrlSource(input: {
   subject: Pick<Subject, 'id' | 'slug'>;
   source: SourceIdentity;
+  /** 发起回滚的 job（它自己此刻是 running，不算「别的在途 job」）。 */
+  jobId: string;
 }): Promise<boolean> {
-  const { subject, source } = input;
+  const { subject, source, jobId } = input;
   if (!isUrlKindSource(source)) return false;
-  const unreferenced = sourcesRepo
-    .listUnreferencedSources(subject.id)
-    .some((candidate) => candidate.id === source.id);
-  if (!unreferenced) return false;
 
+  const deleted = sourcesRepo.deleteUnusedSourceAtomic({
+    sourceId: source.id,
+    subjectId: subject.id,
+    exceptJobId: jobId,
+  });
+  if (!deleted) return false;
+
+  // 行已删干净，文件清理与提交失败也不该反过来吞掉真正的采集错误。
   const release = await acquireVaultLock();
   try {
     await purgeSourceVaultFiles(
@@ -83,7 +96,6 @@ export async function rollbackUnfetchedUrlSource(input: {
       source,
       `[subject:${subject.slug}] Roll back unfetched source ${source.filename}`,
     );
-    sourcesRepo.deleteSource(source.id);
   } finally {
     release();
   }

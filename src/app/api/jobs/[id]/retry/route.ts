@@ -4,6 +4,7 @@ import * as events from '@/server/jobs/events';
 import * as sourcesRepo from '@/server/db/repos/sources-repo';
 import * as subjectsRepo from '@/server/db/repos/subjects-repo';
 import { saveUrlSource } from '@/server/sources/source-store';
+import { createUrlSourceIdentity } from '@/server/sources/url-source';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 import { retryResearchIngestJob } from '@/server/services/research-approval-service';
 import { researchRunErrorResponse } from '../../../research-runs/error-response';
@@ -78,10 +79,29 @@ export async function POST(
       if (!subject) {
         return NextResponse.json({ error: 'Subject for this ingest no longer exists.' }, { status: 409 });
       }
+      // 同 URL 的 source 行可能已经被别的途径重新建起来（甚至已成功摄入、挂着页面引用）。
+      // `saveUrlSource` 遇到同 identity 会**复用既有行并把 parsedAt 清空**，那等于绕过
+      // `/api/sources/[id]/reingest` 的 already-referenced / in-flight 两道守卫，所以这里
+      // 先自己查一次：已经有行就不认领，让用户走重新摄入。
+      let identity;
+      try {
+        identity = createUrlSourceIdentity(refetch.originUrl);
+      } catch {
+        return NextResponse.json({ error: 'The URL for this ingest is no longer valid.' }, { status: 409 });
+      }
+      if (sourcesRepo.getSourceByIdentity(subject.id, identity.contentHash, identity.filename)) {
+        return NextResponse.json(
+          { error: 'This URL already has a source again. Re-ingest that source instead.' },
+          { status: 409 },
+        );
+      }
       const saved = saveUrlSource(subject, refetch.originUrl);
       const requeued = queue.requeueJobWithParams(id, {
         sourceId: saved.id,
         filename: saved.filename,
+        // 旧 grant 绑定的是老 sourceId，重建后必然解不开；显式丢弃（JSON 序列化会丢掉 undefined 键），
+        // 密文本身由 TTL 回收。
+        sourceAuthGrantId: undefined,
       });
       if (!requeued) {
         return NextResponse.json(

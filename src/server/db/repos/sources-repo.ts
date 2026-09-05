@@ -294,6 +294,34 @@ export function listUnreferencedSources(subjectId: SubjectId): Source[] {
   return rows.map(rowToSource);
 }
 
+/**
+ * 原子删除「零 page_sources 关联」且「没有别的在途 ingest job 在用」的 source，返回是否真的删了。
+ *
+ * 供采集失败回滚使用。两道条件必须与删除同属一条语句：
+ *  - 零关联先查后删会留竞态窗口——同一 URL 提交两次时 `saveUrlSource` 复用同一行，
+ *    A 抓取成功正要写 `page_sources`、B 抓取失败正好判「零关联」，就会删出悬挂关联行
+ *    （`page_sources.source_id` 没有外键，插入不会被拒）；
+ *  - `exceptJobId` 是发起回滚的 job 自己（它此刻当然是 running），别的在途 job 一律让路。
+ */
+export function deleteUnusedSourceAtomic(input: {
+  sourceId: string;
+  subjectId: SubjectId;
+  exceptJobId: string;
+}): boolean {
+  const result = getRawDb().prepare(`
+    DELETE FROM sources
+    WHERE id = @sourceId AND subject_id = @subjectId
+      AND NOT EXISTS (SELECT 1 FROM page_sources WHERE source_id = @sourceId)
+      AND NOT EXISTS (
+        SELECT 1 FROM jobs
+        WHERE type = 'ingest' AND status IN ('pending', 'running') AND id <> @exceptJobId
+          AND CASE WHEN json_valid(params_json)
+            THEN json_extract(params_json, '$.sourceId') END = @sourceId
+      )
+  `).run(input);
+  return result.changes === 1;
+}
+
 /** 删除单个 source 行（调用方负责先确认零关联并清理 raw 文件/sidecar）。 */
 export function deleteSource(id: string): void {
   const db = getDb();

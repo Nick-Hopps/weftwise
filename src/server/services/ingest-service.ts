@@ -1,5 +1,5 @@
 // src/server/services/ingest-service.ts
-import { registerHandler } from '../jobs/worker';
+import { decideJobFailureAction, MAX_RETRIES, registerHandler } from '../jobs/worker';
 import * as subjectsRepo from '../db/repos/subjects-repo';
 import * as pagesRepo from '../db/repos/pages-repo';
 import * as sourcesRepo from '../db/repos/sources-repo';
@@ -143,9 +143,19 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     }
     // 取原文失败 = 这次采集根本没成功，链接型 source 不该在库里留行（否则 Health 报孤立来源）。
     // 标记随错误落进 job result，重试时据此重建 source 再重抓（见 POST /api/jobs/[id]/retry）。
-    // Research child 除外：它的 sourceId 是 delivery lineage 的锚，删了对不上 provenance 状态机。
+    //
+    // 两道排除：
+    //  - Research child：它的 sourceId 是 delivery lineage 的锚，删了对不上 provenance 状态机；
+    //  - worker 还要自动重试的瞬时错误（`Fetch failed: HTTP 503` 一类都命中 isRetryableError）：
+    //    此刻删掉 source，下一次尝试会在 handler 顶部直接死在「Source not found」，
+    //    连带把 failJob 写进 result 的回滚标记覆盖掉，手动重试入口从此只剩 409。
     const isResearchChild = params.researchProvenance !== undefined;
-    if (!isResearchChild && await rollbackUnfetchedUrlSource({ subject, source })) {
+    const willFailTerminally = decideJobFailureAction(error, job.attemptCount, MAX_RETRIES) === 'fail';
+    if (
+      !isResearchChild
+      && willFailTerminally
+      && await rollbackUnfetchedUrlSource({ subject, source, jobId: job.id })
+    ) {
       emit(
         'ingest:source-rolled-back',
         `Fetch failed; rolled back source ${filename}`,

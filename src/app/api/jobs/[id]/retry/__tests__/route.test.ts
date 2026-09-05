@@ -9,6 +9,7 @@ const mockRetryResearchIngestJob = vi.fn();
 const mockGetSubject = vi.fn();
 const mockSaveUrlSource = vi.fn();
 const mockRequeueWithParams = vi.fn();
+const mockGetByIdentity = vi.fn();
 
 vi.mock('@/server/middleware/auth', () => ({
   requireAuth: () => null,
@@ -32,6 +33,9 @@ vi.mock('@/server/jobs/events', () => ({
 }));
 vi.mock('@/server/db/repos/sources-repo', () => ({
   getSource: (...args: Parameters<typeof mockGetSource>) => mockGetSource(...args),
+  getSourceByIdentity: (...args: Parameters<typeof mockGetByIdentity>) => (
+    mockGetByIdentity(...args)
+  ),
 }));
 vi.mock('@/server/services/research-approval-service', () => {
   class ResearchApprovalServiceError extends Error {
@@ -69,6 +73,7 @@ beforeEach(() => {
   mockGetSubject.mockReset();
   mockSaveUrlSource.mockReset();
   mockRequeueWithParams.mockReset();
+  mockGetByIdentity.mockReset();
 });
 
 /** 采集失败被回滚过的 URL ingest job：result 带标记，params 带 originUrl。 */
@@ -241,6 +246,7 @@ describe('POST /api/jobs/[id]/retry', () => {
     expect(mockRequeueWithParams).toHaveBeenCalledWith('j1', {
       sourceId: 'new-src',
       filename: 'web-example.com-a-1234abcd.html',
+      sourceAuthGrantId: undefined,
     });
     expect(mockRequeue).not.toHaveBeenCalled();
     expect(mockEmit).toHaveBeenCalledWith(
@@ -294,5 +300,19 @@ describe('POST /api/jobs/[id]/retry', () => {
     expect(res.status).toBe(202);
     expect(mockSaveUrlSource).not.toHaveBeenCalled();
     expect(mockRequeue).toHaveBeenCalledWith('j1');
+  });
+  // saveUrlSource 对同 identity 会复用既有行并清空 parsedAt——那条行可能已成功摄入、
+  // 挂着页面引用，等于绕开 reingest 的 already-referenced / in-flight 守卫。
+  it('409 当同一 URL 的 source 行已经重新存在，不去认领它', async () => {
+    mockGet.mockReturnValue(rolledBackJob());
+    mockGetSource.mockReturnValue(null);
+    mockGetSubject.mockReturnValue({ id: 'sub1', slug: 'general' });
+    mockGetByIdentity.mockReturnValue({ id: 'live-src', subjectId: 'sub1' });
+
+    const res = await call();
+
+    expect(res.status).toBe(409);
+    expect(mockSaveUrlSource).not.toHaveBeenCalled();
+    expect(mockRequeueWithParams).not.toHaveBeenCalled();
   });
 });

@@ -1,15 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const mockListUnreferenced = vi.hoisted(() => vi.fn());
-const mockDeleteSource = vi.hoisted(() => vi.fn());
+const mockAtomicDelete = vi.hoisted(() => vi.fn());
 const mockDeleteFiles = vi.hoisted(() => vi.fn());
 const mockListTracked = vi.hoisted(() => vi.fn());
 const mockCommit = vi.hoisted(() => vi.fn());
 const mockRelease = vi.hoisted(() => vi.fn());
 
 vi.mock('../../db/repos/sources-repo', () => ({
-  listUnreferencedSources: (...a: unknown[]) => mockListUnreferenced(...a),
-  deleteSource: (...a: unknown[]) => mockDeleteSource(...a),
+  deleteUnusedSourceAtomic: (...a: unknown[]) => mockAtomicDelete(...a),
 }));
 vi.mock('../source-store', () => ({
   deleteRawSourceFiles: (...a: unknown[]) => mockDeleteFiles(...a),
@@ -33,7 +31,7 @@ const URL_SOURCE = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockListUnreferenced.mockReturnValue([URL_SOURCE]);
+  mockAtomicDelete.mockReturnValue(true);
   mockListTracked.mockResolvedValue([]);
   mockCommit.mockResolvedValue('sha');
 });
@@ -54,38 +52,51 @@ describe('isUrlKindSource', () => {
 });
 
 describe('rollbackUnfetchedUrlSource', () => {
-  it('链接型 + 零引用 → 删文件与 source 行，未跟踪时不提交', async () => {
-    expect(await rollbackUnfetchedUrlSource({ subject: SUBJECT, source: URL_SOURCE }))
-      .toBe(true);
+  const input = { subject: SUBJECT, source: URL_SOURCE, jobId: 'job-self' };
+
+  it('链接型 + 原子删除成功 → 清文件，未跟踪时不提交', async () => {
+    expect(await rollbackUnfetchedUrlSource(input)).toBe(true);
+    expect(mockAtomicDelete).toHaveBeenCalledWith({
+      sourceId: 'url-src',
+      subjectId: 's1',
+      exceptJobId: 'job-self',
+    });
     expect(mockDeleteFiles).toHaveBeenCalledWith('general', URL_SOURCE.filename, 'url-src');
-    expect(mockDeleteSource).toHaveBeenCalledWith('url-src');
     expect(mockCommit).not.toHaveBeenCalled();
     expect(mockRelease).toHaveBeenCalled();
   });
 
-  it('已被页面引用 → 不删（同 URL 会复用既有行，此前成功摄入的不能被这次失败抹掉）', async () => {
-    mockListUnreferenced.mockReturnValue([]);
-    expect(await rollbackUnfetchedUrlSource({ subject: SUBJECT, source: URL_SOURCE }))
-      .toBe(false);
-    expect(mockDeleteSource).not.toHaveBeenCalled();
+  // 有引用 / 别的 job 在用，都由那条原子语句判定（真实 DB 用例见 sources-repo-atomic-delete）。
+  it('原子删除被守卫挡下 → 不碰文件', async () => {
+    mockAtomicDelete.mockReturnValue(false);
+    expect(await rollbackUnfetchedUrlSource(input)).toBe(false);
     expect(mockDeleteFiles).not.toHaveBeenCalled();
+    expect(mockRelease).not.toHaveBeenCalled();
   });
 
-  it('非链接型 → 不删（本地上传的原文已落盘，交给用户处置）', async () => {
+  it('非链接型 → 连删都不试（本地上传的原文已落盘，交给用户处置）', async () => {
     const raw = { id: 'raw-src', filename: 'note.md', metadataJson: '{}' };
-    mockListUnreferenced.mockReturnValue([raw]);
-    expect(await rollbackUnfetchedUrlSource({ subject: SUBJECT, source: raw })).toBe(false);
-    expect(mockDeleteSource).not.toHaveBeenCalled();
+    expect(await rollbackUnfetchedUrlSource({ ...input, source: raw })).toBe(false);
+    expect(mockAtomicDelete).not.toHaveBeenCalled();
+    expect(mockDeleteFiles).not.toHaveBeenCalled();
   });
 
   it('sidecar 已进 git 时补一次删除提交', async () => {
     mockListTracked.mockResolvedValue(['.llm-wiki/sources/general/url-src.json']);
-    expect(await rollbackUnfetchedUrlSource({ subject: SUBJECT, source: URL_SOURCE }))
-      .toBe(true);
+    expect(await rollbackUnfetchedUrlSource(input)).toBe(true);
     expect(mockCommit).toHaveBeenCalledWith(
       expect.stringContaining('Roll back unfetched source'),
       ['.llm-wiki/sources/general/url-src.json'],
     );
+  });
+
+  it('落点以 :(literal) 交给 ls-files，文件名里的 glob 字符不被展开', async () => {
+    await rollbackUnfetchedUrlSource(input);
+    expect(mockListTracked).toHaveBeenCalledWith([
+      `:(literal)raw/general/${URL_SOURCE.filename}`,
+      ':(literal).llm-wiki/sources/general/url-src.json',
+      ':(literal).llm-wiki/sources/url-src.json',
+    ]);
   });
 
   it('落点清单三处：raw / subject sidecar / legacy 平铺 sidecar', () => {
