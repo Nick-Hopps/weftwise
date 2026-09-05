@@ -228,6 +228,18 @@ describe('jobs-repo.failJob URL auth error', () => {
     });
     expect(resultJson).not.toContain('must-not-persist');
   });
+
+  // 采集失败回滚过 source 的 job，重试要能据此重建 source 再重抓（用户主动删源的不带这个标记）。
+  it('持久化 sourceRolledBack 标记', async () => {
+    const repo = await import('../jobs-repo');
+    const job = repo.enqueueJob('ingest', { sourceId: 'source-2' });
+    const error = Object.assign(new Error('fetch failed'), { sourceRolledBack: true });
+
+    expect(repo.failJob(job.id, error)).toBe(true);
+    expect(JSON.parse(repo.getJob(job.id)!.resultJson!)).toMatchObject({
+      error: { sourceRolledBack: true },
+    });
+  });
 });
 
 describe('jobs-repo.findLatestIngestJobForSource', () => {

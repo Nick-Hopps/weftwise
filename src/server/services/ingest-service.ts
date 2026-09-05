@@ -15,6 +15,7 @@ import {
   type SourcePresentation,
 } from '../sources/source-presentation';
 import { loadSourceForIngest } from '../sources/source-loader';
+import { rollbackUnfetchedUrlSource } from '../sources/source-rollback';
 import { deriveUrlFilename, UrlAuthenticationRequiredError } from '../sources/url-fetcher';
 import {
   deleteSourceAuthGrant,
@@ -129,12 +130,26 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     });
   } catch (error) {
     if (error instanceof UrlAuthenticationRequiredError) {
+      // 鉴权挑战不回滚：source 行是 url-auth 补凭据后重试的落点。
       emit('ingest:auth-required', error.message, {
         code: error.code,
         status: error.status,
         authOrigin: error.authOrigin,
         sourceId,
       });
+      throw error;
+    }
+    // 取原文失败 = 这次采集根本没成功，链接型 source 不该在库里留行（否则 Health 报孤立来源）。
+    // 标记随错误落进 job result，重试时据此重建 source 再重抓（见 POST /api/jobs/[id]/retry）。
+    if (await rollbackUnfetchedUrlSource({ subject, source })) {
+      emit(
+        'ingest:source-rolled-back',
+        `Fetch failed; rolled back source ${filename}`,
+        { sourceId },
+      );
+      if (error instanceof Error) {
+        (error as Error & { sourceRolledBack?: boolean }).sourceRolledBack = true;
+      }
     }
     throw error;
   }

@@ -46,6 +46,11 @@ vi.mock('../../sources/source-auth-grant', () => ({
   deleteSourceAuthGrant: (...args: unknown[]) => mockDeleteSourceAuthGrant(...args),
 }));
 
+const mockRollback = vi.hoisted(() => vi.fn(async (_input: unknown) => true));
+vi.mock('../../sources/source-rollback', () => ({
+  rollbackUnfetchedUrlSource: (input: unknown) => mockRollback(input),
+}));
+
 vi.mock('../../sources/source-store', () => ({
   getRawSourceContent: () => 'raw content',
   getRawSourceBuffer: () => null,
@@ -182,6 +187,7 @@ describe('ingest-service', () => {
     }));
     mockReadSourceAuthGrant.mockReset().mockReturnValue(null);
     mockDeleteSourceAuthGrant.mockReset();
+    mockRollback.mockReset().mockResolvedValue(true);
   });
 
   it('plan 携带 difficulties 时 commit 后落难点先验并 emit ingest:difficulties（P1 T2 wiring）', async () => {
@@ -515,5 +521,74 @@ describe('ingest-service', () => {
 
     await expect(handler(job, vi.fn())).rejects.toThrow('downstream failure');
     expect(mockDeleteSourceAuthGrant).not.toHaveBeenCalled();
+  });
+  // 取原文失败不落库：抓不到的 URL 不该在 sources 里留行（否则 Health 冒出孤立来源）。
+  it('URL 取原文失败 → 回滚 source，并把标记带进抛出的错误', async () => {
+    mockLoadSourceForIngest.mockRejectedValue(new Error('fetch failed: 404'));
+    const handler = handlers.get('ingest')!;
+    const job = {
+      ...makeJob(),
+      paramsJson: JSON.stringify({ sourceId: 'url-src', filename: 'web-example.html', subjectId: 's1' }),
+    };
+    const emit = vi.fn();
+
+    await expect(handler(job, emit)).rejects.toMatchObject({
+      message: expect.stringContaining('fetch failed'),
+      sourceRolledBack: true,
+    });
+    expect(mockRollback).toHaveBeenCalledWith({
+      subject: expect.objectContaining({ id: 's1', slug: 'general' }),
+      source: expect.objectContaining({ id: 'url-src' }),
+    });
+    expect(emit).toHaveBeenCalledWith(
+      'ingest:source-rolled-back',
+      expect.stringContaining('web-example.html'),
+      { sourceId: 'url-src' },
+    );
+  });
+
+  it('回滚被拒（已被页面引用 / 非 URL 型）时不标记，也不发事件', async () => {
+    mockRollback.mockResolvedValue(false);
+    mockLoadSourceForIngest.mockRejectedValue(new Error('fetch failed: 404'));
+    const handler = handlers.get('ingest')!;
+    const job = {
+      ...makeJob(),
+      paramsJson: JSON.stringify({ sourceId: 'url-src', filename: 'web-example.html', subjectId: 's1' }),
+    };
+    const emit = vi.fn();
+
+    await expect(handler(job, emit)).rejects.not.toMatchObject({ sourceRolledBack: true });
+    expect(emit).not.toHaveBeenCalledWith(
+      'ingest:source-rolled-back',
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it('401/403 鉴权挑战不回滚：source 行要留着等用户补 cookie 重试', async () => {
+    mockLoadSourceForIngest.mockRejectedValue(
+      new UrlAuthenticationRequiredError(401, 'https://accounts.example.com'),
+    );
+    const handler = handlers.get('ingest')!;
+    const job = {
+      ...makeJob(),
+      paramsJson: JSON.stringify({ sourceId: 'url-src', filename: 'web-example.html', subjectId: 's1' }),
+    };
+
+    await expect(handler(job, vi.fn())).rejects.toMatchObject({ code: 'url-auth-required' });
+    expect(mockRollback).not.toHaveBeenCalled();
+  });
+
+  it('取原文成功、下游 LLM 阶段失败不回滚：原文已到手，重试不必重抓', async () => {
+    mockLoadedKind = 'url';
+    mockRunPipeline.mockRejectedValueOnce(new Error('downstream failure'));
+    const handler = handlers.get('ingest')!;
+    const job = {
+      ...makeJob(),
+      paramsJson: JSON.stringify({ sourceId: 'url-src', filename: 'web-example.html', subjectId: 's1' }),
+    };
+
+    await expect(handler(job, vi.fn())).rejects.toThrow('downstream failure');
+    expect(mockRollback).not.toHaveBeenCalled();
   });
 });
