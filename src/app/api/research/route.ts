@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import * as queue from '@/server/jobs/queue';
+import { MAX_RESEARCH_BRIEF_LENGTH } from '@/lib/research-plan';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 import { resolveSubjectFromRequest } from '@/server/middleware/subject';
 import { isWebSearchConfigured } from '@/server/search/web-search';
@@ -113,6 +114,17 @@ export async function POST(request: NextRequest) {
     topic = body.topic.trim();
   }
 
+  let brief: string | undefined;
+  if (hasOwn(body, 'brief') && body.brief !== undefined) {
+    if (typeof body.brief !== 'string' || body.brief.length > MAX_RESEARCH_BRIEF_LENGTH) {
+      return NextResponse.json(
+        { error: `brief must be a string of at most ${MAX_RESEARCH_BRIEF_LENGTH} characters` },
+        { status: 400 },
+      );
+    }
+    brief = body.brief.trim() || undefined;
+  }
+
   if (!isWebSearchConfigured()) {
     return NextResponse.json(
       { error: 'Web search is not configured. Set it up in Settings before running research.' },
@@ -120,9 +132,11 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const params = findingParams
-    ? { ...findingParams, subjectId: subject.id }
-    : { topic: topic!, subjectId: subject.id };
+  const params = {
+    ...(findingParams ?? { topic: topic! }),
+    ...(brief ? { brief } : {}),
+    subjectId: subject.id,
+  };
   const job = queue.enqueue('research', params, subject.id);
 
   return NextResponse.json(

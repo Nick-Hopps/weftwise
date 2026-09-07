@@ -12,9 +12,9 @@ import {
   ResearchBriefSchema,
 } from '../llm/prompts/research-prompt';
 import type { PromptContext } from '../llm/prompts/prompt-context';
+import { MAX_RESEARCH_BRIEF_LENGTH } from '@/lib/research-plan';
 
 export const MAX_BRIEF_TOPIC_LENGTH = 500;
-export const MAX_BRIEF_LENGTH = 4000;
 
 export class ResearchBriefError extends Error {
   constructor(message: string, readonly cause?: unknown) {
@@ -59,5 +59,5 @@ export async function generateResearchBriefs(input: GenerateResearchBriefsInput)
       `[research:brief] expected ${topics.length} brief(s), got ${result.briefs.length}; padding by position`,
     );
   }
-  return topics.map((_, index) => (result.briefs[index] ?? '').trim().slice(0, MAX_BRIEF_LENGTH));
+  return topics.map((_, index) => (result.briefs[index] ?? '').trim().slice(0, MAX_RESEARCH_BRIEF_LENGTH));
 }

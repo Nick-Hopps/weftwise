@@ -22,10 +22,31 @@ Rules:
 - Do not include the words "wiki" or "article" in the queries.
 - Output only the queries, no commentary.`;
 
-export function buildResearchQueriesUserPrompt(topics: string[], ctx: PromptContext): string {
+/**
+ * 用户在提示词弹窗里确认过的 brief。缺省（undefined / 空串）时**不输出任何行**，
+ * 保证旧调用方的 prompt 逐字节不变。
+ */
+function renderBriefBlock(brief: string | undefined): string[] {
+  const text = brief?.trim();
+  if (!text) return [];
+  return [
+    '=== USER-CONFIRMED BRIEF ===',
+    'The user reviewed and confirmed this brief; treat it as the authoritative statement of scope and intent.',
+    text,
+    '=== END BRIEF ===',
+    '',
+  ];
+}
+
+export function buildResearchQueriesUserPrompt(
+  topics: string[],
+  ctx: PromptContext,
+  brief?: string,
+): string {
   const lines = [
     renderLanguageDirective(ctx.language),
     '',
+    ...renderBriefBlock(brief),
     '=== TOPICS NEEDING COVERAGE ===',
     ...topics.map((t, i) => `${i + 1}. ${t}`),
     '=== END TOPICS ===',
@@ -79,10 +100,12 @@ export function buildResearchTriageUserPrompt(
   topics: string[],
   candidates: TriageCandidateInput[],
   ctx: PromptContext,
+  brief?: string,
 ): string {
   const lines = [
     renderLanguageDirective(ctx.language),
     '',
+    ...renderBriefBlock(brief),
     '=== TOPICS ===',
     ...topics.map((t, i) => `${i + 1}. ${t}`),
     '=== END TOPICS ===',

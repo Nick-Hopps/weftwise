@@ -130,6 +130,26 @@ describe('POST /api/research', () => {
     expect(mockResolveTopics).not.toHaveBeenCalled();
   });
 
+  it('topic / findingIds 分支都可携带 brief（trim 后透传），超长或非字符串 → 400', async () => {
+    const res = await POST(req({ topic: 'Rust async runtimes', brief: '  讲调度模型  ' }));
+    expect(res.status).toBe(202);
+    expect(mockEnqueue).toHaveBeenCalledWith(
+      'research',
+      { topic: 'Rust async runtimes', brief: '讲调度模型', subjectId: 's1' },
+      's1',
+    );
+
+    mockEnqueue.mockClear();
+    const withFindings = await POST(req({ findingIds: [GAP_ID], lintJobId: 'lint-1', brief: 'gRPC 流' }));
+    expect(withFindings.status).toBe(202);
+    expect(mockEnqueue.mock.calls[0][1]).toMatchObject({ brief: 'gRPC 流', findingIds: [GAP_ID] });
+
+    mockEnqueue.mockClear();
+    expect((await POST(req({ topic: 'x', brief: 'b'.repeat(4001) }))).status).toBe(400);
+    expect((await POST(req({ topic: 'x', brief: 7 }))).status).toBe(400);
+    expect(mockEnqueue).not.toHaveBeenCalled();
+  });
+
   it('findingIds 分支：精确验证最新 lint 快照并携带规范化上下文入队', async () => {
     const res = await POST(req({
       findingIds: [SECOND_GAP_ID, GAP_ID, GAP_ID],

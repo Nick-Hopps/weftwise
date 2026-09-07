@@ -42,6 +42,7 @@ import {
   dedupeCandidates,
   applyTriage,
   fallbackTriage,
+  MAX_RESEARCH_BRIEF_LENGTH,
   type RawCandidate,
 } from '@/lib/research-plan';
 import type {
@@ -59,6 +60,8 @@ interface ResearchParams {
   topic?: string;
   subjectId?: string;
   remediationContext?: RemediationContext;
+  /** 用户在提示词弹窗确认过的简报；喂给 query 生成与 triage。不持久化进 run。 */
+  brief?: string;
 }
 
 const FINDING_ID_PATTERN = /^[0-9a-f]{64}$/;
@@ -107,6 +110,14 @@ function parseResearchParams(job: Job): ResearchParams & { subjectId: string } {
     throw new Error('Research params must provide exactly one of findingIds or topic');
   }
 
+  let brief: string | undefined;
+  if (hasOwn(raw, 'brief') && raw.brief !== undefined) {
+    if (typeof raw.brief !== 'string' || raw.brief.length > MAX_RESEARCH_BRIEF_LENGTH) {
+      throw new Error(`Research brief must be a string of at most ${MAX_RESEARCH_BRIEF_LENGTH} characters`);
+    }
+    brief = raw.brief.trim() || undefined;
+  }
+
   if (hasTopic) {
     if (typeof raw.topic !== 'string' || raw.topic.trim().length === 0) {
       throw new Error('Research topic must be a non-empty string');
@@ -117,7 +128,7 @@ function parseResearchParams(job: Job): ResearchParams & { subjectId: string } {
     if (hasOwn(raw, 'lintJobId')) {
       throw new Error('Research topic params cannot include lintJobId');
     }
-    return { subjectId, topic: raw.topic.trim() };
+    return { subjectId, topic: raw.topic.trim(), brief };
   }
 
   if (
@@ -177,7 +188,7 @@ function parseResearchParams(job: Job): ResearchParams & { subjectId: string } {
     throw new Error('Research remediation context does not match finding params');
   }
 
-  return { subjectId, findingIds, lintJobId, remediationContext };
+  return { subjectId, findingIds, lintJobId, remediationContext, brief };
 }
 
 export async function runResearchJob(
@@ -236,7 +247,7 @@ export async function runResearchJob(
       'research:queries',
       ResearchQueriesSchema,
       RESEARCH_QUERIES_SYSTEM_PROMPT,
-      buildResearchQueriesUserPrompt(topics, promptCtx),
+      buildResearchQueriesUserPrompt(topics, promptCtx, params.brief),
       {},
       { usageSubjectId: subject.id, abortSignal: controller.signal },
     );
@@ -276,7 +287,7 @@ export async function runResearchJob(
           'research:triage',
           ResearchTriageSchema,
           RESEARCH_TRIAGE_SYSTEM_PROMPT,
-          buildResearchTriageUserPrompt(topics, candidates, promptCtx),
+          buildResearchTriageUserPrompt(topics, candidates, promptCtx, params.brief),
           {},
           { usageSubjectId: subject.id, abortSignal: controller.signal },
         );
