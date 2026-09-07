@@ -217,6 +217,36 @@ export function refetchResearchCandidates(
   }
 }
 
+export interface StartResearchIngestServiceInput {
+  runId: string;
+  subjectId: string;
+  candidateIds: string[];
+  expectedVersion: number;
+  idempotencyKey: string;
+}
+
+export interface StartResearchIngestServiceResult {
+  run: ResearchRunView;
+  ingestJobId: string;
+  replayed: boolean;
+}
+
+/** awaiting-ingest 的 run：把所选 fetched 候选交给一个多源 ingest job。 */
+export function startResearchIngest(
+  input: StartResearchIngestServiceInput,
+): StartResearchIngestServiceResult {
+  try {
+    const result = researchRepo.enqueueResearchIngestAtomic(input);
+    return {
+      run: mapStoredResearchRunToView(result.stored),
+      ingestJobId: result.ingestJobId,
+      replayed: result.replayed,
+    };
+  } catch (error) {
+    throw mapApprovalError(error, input.runId, input.subjectId);
+  }
+}
+
 /** failed run 的导入重试：重置 failed delivery、换发 coordinator，run 回到 importing。 */
 export function retryResearchRunImport(
   input: RetryResearchRunServiceInput,

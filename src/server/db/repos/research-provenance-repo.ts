@@ -136,6 +136,21 @@ export interface RefetchResearchDeliveriesResult {
   coordinatorJobId: string;
 }
 
+export interface EnqueueResearchIngestInput {
+  runId: string;
+  subjectId: SubjectId;
+  candidateIds: string[];
+  expectedVersion: number;
+  idempotencyKey: string;
+  now?: Date;
+}
+
+export interface EnqueueResearchIngestResult {
+  stored: StoredResearchRun;
+  ingestJobId: string;
+  replayed: boolean;
+}
+
 export interface MarkResearchDeliveryQueuedInput extends ResearchDeliveryClaimInput {
   sourceId: string;
   ingestJobId: string;
@@ -1011,7 +1026,8 @@ export function finalizeTopicResearchRunAtomic(runId: string, now = new Date()):
     if (!run || run.origin !== 'topic' || run.status !== 'importing') return false;
     const counts = researchDeliveryCounts(sqlite, runId);
     if (counts.total === 0 || counts.terminal !== counts.total) return false;
-    const status = counts.completed === counts.total
+    // skipped 是用户确认时主动不选的篇，不算失败：completed + skipped 覆盖全部即 completed。
+    const status = counts.completed > 0 && counts.completed + counts.skipped === counts.total
       ? 'completed'
       : counts.completed > 0 ? 'partial' : 'failed';
     const nowIso = now.toISOString();
@@ -1782,17 +1798,151 @@ function assertLeaseDuration(leaseMs: number): void {
 function researchDeliveryCounts(
   sqlite: RawDb,
   runId: string,
-): { total: number; terminal: number; completed: number } {
+): { total: number; terminal: number; completed: number; skipped: number } {
   const row = sqlite.prepare(`
     SELECT
       COUNT(*) AS total,
-      SUM(CASE WHEN status IN ('completed', 'failed') THEN 1 ELSE 0 END) AS terminal,
-      SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed
+      SUM(CASE WHEN status IN ('completed', 'failed', 'skipped') THEN 1 ELSE 0 END) AS terminal,
+      SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed,
+      SUM(CASE WHEN status = 'skipped' THEN 1 ELSE 0 END) AS skipped
     FROM research_candidate_ingests WHERE run_id = ?
-  `).get(runId) as { total: number; terminal: number | null; completed: number | null };
+  `).get(runId) as { total: number; terminal: number | null; completed: number | null; skipped: number | null };
   return {
     total: Number(row.total),
     terminal: Number(row.terminal ?? 0),
     completed: Number(row.completed ?? 0),
+    skipped: Number(row.skipped ?? 0),
   };
+}
+
+/**
+ * 用户在候选弹窗确认后：所选 `fetched` 候选交给**一个**多源 ingest job（params.sources[]），
+ * 同一事务内所选 delivery 置 queued 共用 ingest_job_id、未选的 fetched 置 skipped、run CAS 回 importing。
+ * 幂等：同 idempotencyKey 且 run 已进入 importing、所选集合与已入队集合一致 → 返回同一 job。
+ */
+export function enqueueResearchIngestAtomic(
+  input: EnqueueResearchIngestInput,
+): EnqueueResearchIngestResult {
+  if (!Number.isInteger(input.expectedVersion) || input.expectedVersion < 1) {
+    throw new ResearchProvenanceRepoError('run-stale', 'Research ingest expectedVersion must be a positive integer');
+  }
+  const candidateIds = canonicalizeResearchSelection(input.candidateIds);
+  if (candidateIds.length === 0) {
+    throw new ResearchProvenanceRepoError('selection-invalid', 'Research ingest requires at least one candidate');
+  }
+  const sqlite = getRawDb();
+  const transaction = sqlite.transaction((): EnqueueResearchIngestResult => {
+    const stored = findResearchRunByIdRaw(sqlite, input.runId, input.subjectId);
+    if (!stored) throw new ResearchProvenanceRepoError('run-not-found', 'Research run not found');
+    if (!stored.approval) {
+      throw new ResearchProvenanceRepoError('run-not-retryable', 'Research run has no approval evidence');
+    }
+
+    // 幂等重放：同 key 已把同一选择入队
+    const queued = stored.deliveries.filter((delivery) => delivery.ingestJobId !== null);
+    if (queued.length > 0) {
+      const jobId = queued[0]!.ingestJobId!;
+      const queuedIds = canonicalizeResearchSelection(queued.map((delivery) => delivery.candidateId));
+      const job = sqlite.prepare(`SELECT params_json FROM jobs WHERE id = ?`).get(jobId) as { params_json: string } | undefined;
+      let priorKey: unknown;
+      try {
+        priorKey = (JSON.parse(job?.params_json ?? '{}') as { researchProvenance?: { idempotencyKey?: unknown } })
+          .researchProvenance?.idempotencyKey;
+      } catch {
+        priorKey = undefined;
+      }
+      if (
+        priorKey === input.idempotencyKey
+        && queued.every((delivery) => delivery.ingestJobId === jobId)
+        && queuedIds.length === candidateIds.length
+        && queuedIds.every((id, index) => id === candidateIds[index])
+      ) {
+        return { stored, ingestJobId: jobId, replayed: true };
+      }
+    }
+
+    if (stored.run.status !== 'awaiting-ingest') {
+      throw new ResearchProvenanceRepoError(
+        'run-not-retryable',
+        `Research run is not awaiting ingest: ${stored.run.status}`,
+      );
+    }
+    if (stored.run.version !== input.expectedVersion) {
+      throw new ResearchProvenanceRepoError('run-stale', 'Research run version is stale');
+    }
+    const byCandidate = new Map(stored.deliveries.map((delivery) => [delivery.candidateId, delivery]));
+    const sources: Array<{ sourceId: string; filename: string }> = [];
+    for (const candidateId of candidateIds) {
+      const delivery = byCandidate.get(candidateId);
+      if (!delivery || delivery.status !== 'fetched' || !delivery.sourceId) {
+        throw new ResearchProvenanceRepoError(
+          'selection-invalid',
+          'Research ingest selection contains a candidate that is not fetched',
+        );
+      }
+      const source = sqlite.prepare(`
+        SELECT filename FROM sources WHERE id = ? AND subject_id = ?
+      `).get(delivery.sourceId, input.subjectId) as { filename: string } | undefined;
+      if (!source) {
+        throw new ResearchProvenanceRepoError('selection-invalid', 'Research candidate source is unavailable');
+      }
+      sources.push({ sourceId: delivery.sourceId, filename: source.filename });
+    }
+
+    const nowIso = (input.now ?? new Date()).toISOString();
+    const ingestJobId = randomUUID();
+    sqlite.prepare(`
+      INSERT INTO jobs (
+        id, type, status, subject_id, params_json, result_json, created_at,
+        started_at, completed_at, lease_expires_at, heartbeat_at, attempt_count
+      ) VALUES (?, 'ingest', 'pending', ?, ?, NULL, ?, NULL, NULL, NULL, NULL, 0)
+    `).run(
+      ingestJobId,
+      input.subjectId,
+      JSON.stringify({
+        subjectId: input.subjectId,
+        sources,
+        // Jobs 面板按 params.filename 取 label；多源用逗号串起来（与 ingest handler 派生一致）
+        filename: sources.map((source) => source.filename).join(', '),
+        researchProvenance: {
+          runId: input.runId,
+          approvalId: stored.approval.id,
+          candidateIds,
+          idempotencyKey: input.idempotencyKey,
+        },
+      }),
+      nowIso,
+    );
+
+    const markQueued = sqlite.prepare(`
+      UPDATE research_candidate_ingests
+      SET status = 'queued', ingest_job_id = ?, claim_token = NULL, lease_expires_at = NULL,
+          updated_at = ?, error_json = NULL
+      WHERE run_id = ? AND candidate_id = ? AND status = 'fetched' AND ingest_job_id IS NULL
+    `);
+    for (const candidateId of candidateIds) {
+      if (markQueued.run(ingestJobId, nowIso, input.runId, candidateId).changes !== 1) {
+        throw new ResearchProvenanceRepoError('run-stale', 'Research candidate changed concurrently');
+      }
+    }
+    sqlite.prepare(`
+      UPDATE research_candidate_ingests
+      SET status = 'skipped', updated_at = ?, completed_at = ?
+      WHERE run_id = ? AND status = 'fetched' AND ingest_job_id IS NULL
+    `).run(nowIso, nowIso, input.runId);
+
+    const runUpdate = sqlite.prepare(`
+      UPDATE research_runs
+      SET status = 'importing', version = version + 1, updated_at = ?, completed_at = NULL, error_json = NULL
+      WHERE id = ? AND subject_id = ? AND status = 'awaiting-ingest' AND version = ?
+    `).run(nowIso, input.runId, input.subjectId, input.expectedVersion);
+    if (runUpdate.changes !== 1) {
+      throw new ResearchProvenanceRepoError('run-stale', 'Research run version changed concurrently');
+    }
+
+    const latest = findResearchRunByIdRaw(sqlite, input.runId, input.subjectId);
+    if (!latest) throw new Error('Failed to reload Research run after ingest enqueue');
+    return { stored: latest, ingestJobId, replayed: false };
+  });
+  return transaction.immediate();
 }

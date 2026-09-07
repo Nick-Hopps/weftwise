@@ -283,3 +283,131 @@ describe('runResearchImportJob（取文阶段）', () => {
     expect(run.deliveries.map((delivery) => delivery.status)).toEqual(['fetched', 'fetched']);
   });
 });
+
+describe('startResearchIngest：确认后入队一个多源 ingest job', () => {
+  async function fetchedRun(urls = ['https://example.com/a', 'https://example.com/b', 'https://example.com/bad']) {
+    const ctx = await setup(urls);
+    const service = await import('../research-import-service');
+    await service.runResearchImportJob(ctx.coordinator, vi.fn(), { fetchUrlSource: htmlFetch(['https://example.com/bad']) });
+    const run = ctx.repo.findResearchRunById(ctx.stored.run.id, ctx.subject.id)!;
+    return { ...ctx, run };
+  }
+
+  it('2 选 1：一个 ingest job（sources[] + candidateIds），所选 queued 共用 jobId，未选 fetched 置 skipped，run → importing', async () => {
+    const { subject, repo, queue, run } = await fetchedRun();
+    const [a, b, bad] = run.deliveries;
+    const { getRawDb } = await import('../../db/client');
+
+    const result = repo.enqueueResearchIngestAtomic({
+      runId: run.run.id,
+      subjectId: subject.id,
+      candidateIds: [a!.candidateId],
+      expectedVersion: run.run.version,
+      idempotencyKey: 'ingest-1',
+    });
+
+    expect(result.replayed).toBe(false);
+    expect(result.stored.run.status).toBe('importing');
+    expect(result.stored.run.version).toBe(run.run.version + 1);
+    expect(countIngestJobs(getRawDb())).toBe(1);
+    const job = queue.get(result.ingestJobId)!;
+    expect(job).toMatchObject({ type: 'ingest', status: 'pending', subjectId: subject.id });
+    expect(JSON.parse(job.paramsJson)).toEqual({
+      subjectId: subject.id,
+      sources: [{ sourceId: a!.sourceId, filename: expect.stringMatching(/\.html$/) }],
+      filename: expect.any(String),
+      researchProvenance: {
+        runId: run.run.id,
+        approvalId: run.approval!.id,
+        candidateIds: [a!.candidateId],
+        idempotencyKey: 'ingest-1',
+      },
+    });
+    const after = new Map(result.stored.deliveries.map((delivery) => [delivery.candidateId, delivery]));
+    expect(after.get(a!.candidateId)).toMatchObject({ status: 'queued', ingestJobId: result.ingestJobId });
+    expect(after.get(b!.candidateId)).toMatchObject({ status: 'skipped', ingestJobId: null });
+    expect(after.get(bad!.candidateId)).toMatchObject({ status: 'failed' });
+  });
+
+  it('两篇都选 → 两条 delivery 共用同一个 ingestJobId', async () => {
+    const { subject, repo, run } = await fetchedRun();
+    const [a, b] = run.deliveries;
+    const result = repo.enqueueResearchIngestAtomic({
+      runId: run.run.id,
+      subjectId: subject.id,
+      candidateIds: [a!.candidateId, b!.candidateId],
+      expectedVersion: run.run.version,
+      idempotencyKey: 'ingest-2',
+    });
+    const queued = result.stored.deliveries.filter((delivery) => delivery.status === 'queued');
+    expect(queued).toHaveLength(2);
+    expect(new Set(queued.map((delivery) => delivery.ingestJobId))).toEqual(new Set([result.ingestJobId]));
+    expect(JSON.parse((await import('../../jobs/queue')).get(result.ingestJobId)!.paramsJson).sources).toHaveLength(2);
+  });
+
+  it('选中 failed 候选 → 拒绝且零 job；同 idempotencyKey 重放 → 同一 job；不同 key 再来 → run 已 importing 拒绝', async () => {
+    const { subject, repo, run } = await fetchedRun();
+    const [a, , bad] = run.deliveries;
+    const { getRawDb } = await import('../../db/client');
+
+    expect(() => repo.enqueueResearchIngestAtomic({
+      runId: run.run.id,
+      subjectId: subject.id,
+      candidateIds: [a!.candidateId, bad!.candidateId],
+      expectedVersion: run.run.version,
+      idempotencyKey: 'ingest-3',
+    })).toThrow(/not fetched|selection/i);
+    expect(countIngestJobs(getRawDb())).toBe(0);
+
+    const first = repo.enqueueResearchIngestAtomic({
+      runId: run.run.id,
+      subjectId: subject.id,
+      candidateIds: [a!.candidateId],
+      expectedVersion: run.run.version,
+      idempotencyKey: 'ingest-3',
+    });
+    const replay = repo.enqueueResearchIngestAtomic({
+      runId: run.run.id,
+      subjectId: subject.id,
+      candidateIds: [a!.candidateId],
+      expectedVersion: run.run.version,
+      idempotencyKey: 'ingest-3',
+    });
+    expect(replay.replayed).toBe(true);
+    expect(replay.ingestJobId).toBe(first.ingestJobId);
+    expect(countIngestJobs(getRawDb())).toBe(1);
+
+    expect(() => repo.enqueueResearchIngestAtomic({
+      runId: run.run.id,
+      subjectId: subject.id,
+      candidateIds: [a!.candidateId],
+      expectedVersion: first.stored.run.version,
+      idempotencyKey: 'ingest-4',
+    })).toThrow(/awaiting ingest|not/i);
+  });
+
+  it('多源 job 完成后：skipped 不算失败，run 聚合 completed；有 failed 篇则 partial', async () => {
+    const { subject, repo, queue, run } = await fetchedRun(['https://example.com/a', 'https://example.com/b']);
+    const [a, b] = run.deliveries;
+    const reconciler = await import('../research-provenance-reconciler');
+    const { getRawDb } = await import('../../db/client');
+    const result = repo.enqueueResearchIngestAtomic({
+      runId: run.run.id,
+      subjectId: subject.id,
+      candidateIds: [a!.candidateId],
+      expectedVersion: run.run.version,
+      idempotencyKey: 'ingest-5',
+    });
+    // 模拟多源 ingest job 完成
+    getRawDb().prepare(`UPDATE jobs SET status = 'completed', result_json = ? WHERE id = ?`).run(
+      JSON.stringify({ pagesCreated: ['page-a'], pagesUpdated: [], commitSha: 'sha', pagesBySource: { [a!.sourceId!]: ['page-a'] } }),
+      result.ingestJobId,
+    );
+    reconciler.reconcileResearchRun(run.run.id);
+    const done = repo.findResearchRunById(run.run.id, subject.id)!;
+    expect(done.run.status).toBe('completed');
+    expect(done.deliveries.find((d) => d.candidateId === a!.candidateId)).toMatchObject({ status: 'completed', touchedPagesJson: expect.stringContaining('page-a') });
+    expect(done.deliveries.find((d) => d.candidateId === b!.candidateId)).toMatchObject({ status: 'skipped' });
+    expect(queue.get(result.ingestJobId)!.status).toBe('completed');
+  });
+});
