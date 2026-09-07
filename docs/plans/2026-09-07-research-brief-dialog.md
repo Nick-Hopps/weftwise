@@ -12,8 +12,8 @@
 
 **涉及文件**
 - `src/lib/contracts.ts`：`ResearchRunStatus` + `awaiting-ingest`；`ResearchCandidateIngestStatus` + `fetched` / `auth-required` / `skipped`；新增 `PROMPT_SOURCE_KIND = 'prompt'` 与 `ResearchBriefResponse`、`IngestSourceRef` 类型
-- `src/server/db/schema.ts` + 新迁移 `drizzle/00xx_research_brief_dialog.sql`：两个 CHECK 重建（SQLite 需重建表，沿用既往 research 迁移的复制表模式）；`research_candidate_ingests_ingest_job_unique` → 普通索引
-- `src/server/db/client.ts`：迁移注册
+- `src/server/db/schema.ts`：CHECK 与索引定义同步（drizzle-kit 的 meta 快照早已落后于 schema 且 generate 为交互式，本项目实际迁移机制是 `client.ts::ensureTables` 的运行时迁移，**不生成** drizzle SQL）
+- `src/server/db/client.ts`：`migrateResearchProvenance` 新 CHECK；新增 `rebuildResearchStatusChecks` 对存量库按 pending_actions 模式原子重建两表；`ensureIndexes` 把 `ingest_job_unique` 换成普通索引 `ingest_job_idx`
 - i18n `zh-CN.ts` / `en.ts`：新状态文案键
 - `src/server/db/__tests__/research-provenance-drizzle-migration.test.ts`
 

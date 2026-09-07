@@ -14,6 +14,7 @@ import { useI18n } from '@/components/i18n-provider';
 
 const RUN_STATUS_MESSAGE = {
   'awaiting-approval': 'health.researchCandidates.status.awaitingApproval',
+  'awaiting-ingest': 'health.researchCandidates.status.awaitingIngest',
   importing: 'health.researchCandidates.status.importing',
   verifying: 'health.researchCandidates.status.verifying',
   completed: 'health.researchCandidates.status.completed',
@@ -31,10 +32,13 @@ const CANDIDATE_DECISION_MESSAGE = {
 const DELIVERY_STATUS_MESSAGE = {
   pending: 'health.researchCandidates.delivery.pending',
   fetching: 'health.researchCandidates.delivery.fetching',
+  fetched: 'health.researchCandidates.delivery.fetched',
+  'auth-required': 'health.researchCandidates.delivery.authRequired',
   queued: 'health.researchCandidates.delivery.queued',
   running: 'health.researchCandidates.delivery.running',
   completed: 'health.researchCandidates.delivery.completed',
   failed: 'health.researchCandidates.delivery.failed',
+  skipped: 'health.researchCandidates.delivery.skipped',
 } satisfies Record<ResearchCandidateIngestStatus, MessageKey>;
 
 export function defaultResearchCandidateIds(run: ResearchRunView): Set<string> {

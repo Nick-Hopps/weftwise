@@ -426,6 +426,8 @@ export interface ResearchCandidate {
 export type ResearchRunOrigin = 'findings' | 'topic';
 export type ResearchRunStatus =
   | 'awaiting-approval'
+  /** 候选已取文完毕，等用户确认后入队一个多源 ingest job */
+  | 'awaiting-ingest'
   | 'importing'
   | 'verifying'
   | 'completed'
@@ -442,10 +444,16 @@ export type ResearchCandidateDecision = 'pending' | 'approved' | 'rejected';
 export type ResearchCandidateIngestStatus =
   | 'pending'
   | 'fetching'
+  /** 原文已取到并写入 reader text，等用户确认采集 */
+  | 'fetched'
+  /** 取文需要登录态，等用户授权后重取 */
+  | 'auth-required'
   | 'queued'
   | 'running'
   | 'completed'
-  | 'failed';
+  | 'failed'
+  /** 已取到但用户确认时未勾选 */
+  | 'skipped';
 
 /** Research provenance 仓储行契约；JSON 字段保持原始字符串，由 service 显式解析。 */
 export interface ResearchRunRow {
