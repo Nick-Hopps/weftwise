@@ -115,6 +115,37 @@ describe('POST /api/ingest', () => {
     expect(JSON.parse(job.params_json)).not.toHaveProperty('researchProvenance');
   });
 
+  it('prompt 分支带 findingIds + lintJobId：服务端规范化 remediationContext 进 job params；lint 快照过期 → 409', async () => {
+    const subjectsRepo = await import('@/server/db/repos/subjects-repo');
+    const queue = await import('@/server/jobs/queue');
+    const { getRawDb } = await import('@/server/db/client');
+    const subject = subjectsRepo.getBySlug('general')!;
+    mocks.resolveSubject.mockReturnValue({ subject, error: null });
+    const { POST } = await import('../route');
+    const findingId = 'b'.repeat(64);
+    const lint = queue.enqueue('lint', { subjectId: subject.id }, subject.id);
+    getRawDb().prepare(`UPDATE jobs SET status = 'completed', completed_at = ?, result_json = ? WHERE id = ?`).run(
+      '2026-09-07T00:00:30.000Z',
+      JSON.stringify({ findings: [] }),
+      lint.id,
+    );
+
+    const stale = await POST(jsonRequest({
+      prompt: '简报', topic: 'gRPC streaming', subjectId: subject.id, findingIds: [findingId], lintJobId: 'lint-old',
+    }));
+    expect(stale.status).toBe(409);
+
+    const response = await POST(jsonRequest({
+      prompt: '简报', topic: 'gRPC streaming', subjectId: subject.id, findingIds: [findingId], lintJobId: lint.id,
+    }));
+    expect(response.status).toBe(202);
+    const body = await response.json() as { jobId: string };
+    const job = getRawDb().prepare(`SELECT params_json FROM jobs WHERE id = ?`).get(body.jobId) as { params_json: string };
+    expect(JSON.parse(job.params_json)).toMatchObject({
+      remediationContext: { lintJobId: lint.id, findingIds: [findingId], action: 'research' },
+    });
+  });
+
   it('URL Source 只保存链接并入队，不在 Route 抓取或写 raw HTML', async () => {
     const subjectsRepo = await import('@/server/db/repos/subjects-repo');
     const { getRawDb } = await import('@/server/db/client');

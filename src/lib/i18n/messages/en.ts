@@ -842,6 +842,19 @@ export const en = {
   'health.researchCandidates.refetchAll': 'Fetch all failed again ({count})',
   'health.researchCandidates.loginAndFetch': 'Log in and fetch',
   'health.researchCandidates.ingestJobLabel': 'Research ingest ({count} sources)',
+  'health.brief.title': 'Research brief',
+  'health.brief.description': 'This brief summarises the scope and focus of the research; edit it freely. Confirm to ingest from the brief, or tick web search to look for candidate sources first.',
+  'health.brief.generating': 'Generating brief…',
+  'health.brief.generationFailed': 'The brief could not be generated. Write one yourself and continue.',
+  'health.brief.textareaLabel': 'Research brief',
+  'health.brief.placeholder': 'Describe the scope, key concepts, intended reader and the questions to answer…',
+  'health.brief.length': '{count} / {max}',
+  'health.brief.webSearch': 'Web search',
+  'health.brief.webSearchHint': 'Search the web for candidate sources first, then approve and confirm fetched pages before ingesting. Leave unticked to have the model write from the brief directly.',
+  'health.brief.webSearchNotConfigured': 'Web search is not configured. Add a search API key in Settings first.',
+  'health.brief.confirmIngest': 'Ingest from brief',
+  'health.brief.confirmResearch': 'Research on the web',
+  'health.error.briefConfirm': 'Could not submit. Please retry.',
 } as const;
 
 export type MessageKey = keyof typeof en;

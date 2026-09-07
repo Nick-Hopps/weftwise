@@ -1,0 +1,141 @@
+'use client';
+
+import React from 'react';
+import { Globe, Loader2, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { useI18n } from '@/components/i18n-provider';
+import { MAX_RESEARCH_BRIEF_LENGTH } from '@/lib/research-plan';
+
+export interface ResearchBriefDialogProps {
+  topic: string;
+  brief: string;
+  onBriefChange: (brief: string) => void;
+  /** 正在同步生成 brief；文本框可编辑但确认禁用（避免用半成品确认）。 */
+  generating: boolean;
+  /** 生成失败的提示（不阻塞：用户可手写后确认）。 */
+  generationError: string | null;
+  webSearch: boolean;
+  onWebSearchChange: (value: boolean) => void;
+  /** null = 配置状态未知（设置尚未加载），不禁用。false 时勾选框禁用并提示。 */
+  webSearchConfigured: boolean | null;
+  confirming: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}
+
+/**
+ * 提示词弹窗（纯展示）：主题 → 可编辑简报 → 「联网搜索」可选 → 确认。
+ * 生成/存储/提交都由父级（health-view）处理，便于 SSR 渲染测试。
+ */
+export function ResearchBriefDialog({
+  topic,
+  brief,
+  onBriefChange,
+  generating,
+  generationError,
+  webSearch,
+  onWebSearchChange,
+  webSearchConfigured,
+  confirming,
+  onConfirm,
+  onClose,
+}: ResearchBriefDialogProps) {
+  const { t } = useI18n();
+  const busy = generating || confirming;
+  const webSearchDisabled = webSearchConfigured === false;
+  const effectiveWebSearch = webSearch && !webSearchDisabled;
+  const canConfirm = !busy && brief.trim().length > 0;
+
+  return (
+    <div
+      role="presentation"
+      onClick={(event) => {
+        if (!confirming && event.target === event.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-command flex items-start justify-center pt-[10vh] bg-overlay/40 backdrop-blur-sm animate-fade-in"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="research-brief-title"
+        className="w-full max-w-2xl mx-4 flex flex-col bg-surface rounded-lg shadow-lg border border-border overflow-hidden animate-slide-down max-h-[80vh]"
+      >
+        <div className="flex items-center justify-between px-4 py-3 border-b border-border">
+          <div className="min-w-0">
+            <h2 id="research-brief-title" className="text-sm font-semibold text-foreground">
+              {t('health.brief.title')}
+            </h2>
+            <p className="text-xs text-foreground-tertiary truncate" title={topic}>{topic}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={confirming}
+            className="text-foreground-tertiary hover:text-foreground"
+            aria-label={t('health.close')}
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+          <p className="text-xs text-foreground-secondary">{t('health.brief.description')}</p>
+          {generating && (
+            <p className="flex items-center gap-2 text-xs text-foreground-tertiary" role="status">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+              {t('health.brief.generating')}
+            </p>
+          )}
+          {generationError && !generating && (
+            <p className="rounded-md border border-warning-border/40 bg-warning-bg px-3 py-2 text-xs text-warning" role="alert">
+              {t('health.brief.generationFailed')}
+            </p>
+          )}
+          <textarea
+            value={brief}
+            onChange={(event) => onBriefChange(event.target.value.slice(0, MAX_RESEARCH_BRIEF_LENGTH))}
+            disabled={confirming}
+            rows={10}
+            maxLength={MAX_RESEARCH_BRIEF_LENGTH}
+            aria-label={t('health.brief.textareaLabel')}
+            placeholder={t('health.brief.placeholder')}
+            className="w-full resize-y rounded-md border border-border bg-canvas px-3 py-2 text-sm leading-relaxed text-foreground focus:outline-none focus:ring-2 focus:ring-focus"
+          />
+          <div className="flex items-center justify-between gap-3 text-xs text-foreground-tertiary">
+            <span>{t('health.brief.length', { count: brief.length, max: MAX_RESEARCH_BRIEF_LENGTH })}</span>
+          </div>
+
+          <label className={`flex items-start gap-2 rounded-md border border-border px-3 py-2 ${webSearchDisabled ? 'opacity-70' : ''}`}>
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={effectiveWebSearch}
+              onChange={(event) => onWebSearchChange(event.target.checked)}
+              disabled={webSearchDisabled || confirming}
+            />
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-1.5 text-sm text-foreground">
+                <Globe className="h-3.5 w-3.5 text-foreground-tertiary" aria-hidden />
+                {t('health.brief.webSearch')}
+              </span>
+              <span className="block text-xs text-foreground-tertiary">
+                {webSearchDisabled
+                  ? t('health.brief.webSearchNotConfigured')
+                  : t('health.brief.webSearchHint')}
+              </span>
+            </span>
+          </label>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-border">
+          <Button intent="secondary" onClick={onClose} disabled={confirming}>
+            {t('health.researchCandidates.cancel')}
+          </Button>
+          <Button intent="primary" onClick={onConfirm} loading={confirming} disabled={!canConfirm}>
+            {effectiveWebSearch ? t('health.brief.confirmResearch') : t('health.brief.confirmIngest')}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
