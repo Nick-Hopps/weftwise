@@ -1,16 +1,18 @@
 'use client';
 
-import React from 'react';
-import { AlertTriangle, CheckCircle2, Clock3, XCircle } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Clock3, Globe, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import type { PendingActionView } from '@/lib/contracts';
+import type { PendingActionResearchOverride, PendingActionView } from '@/lib/contracts';
+import { MAX_RESEARCH_BRIEF_LENGTH } from '@/lib/research-plan';
 import { useI18n } from '@/components/i18n-provider';
 import type { MessageKey } from '@/lib/i18n/messages';
 
 export interface PendingActionCardProps {
   action: PendingActionView;
   busy: boolean;
-  onApprove(actionId: string): void;
+  /** 研究卡片批准时带上用户在卡片里改过的简报与联网选项。 */
+  onApprove(actionId: string, override?: PendingActionResearchOverride): void;
   onReject(actionId: string): void;
   affectedPageLimit?: number;
 }
@@ -57,6 +59,16 @@ export function PendingActionCard({
   const { t } = useI18n();
   const titleId = `pending-action-${action.actionId}`;
   const isPending = action.status === 'pending';
+  const research = action.operation === 'workflow-research-start' ? action.research : undefined;
+  const [briefDraft, setBriefDraft] = useState(research?.brief ?? '');
+  const [webSearchDraft, setWebSearchDraft] = useState(research?.webSearch ?? false);
+  useEffect(() => {
+    setBriefDraft(research?.brief ?? '');
+    setWebSearchDraft(research?.webSearch ?? false);
+  }, [research?.brief, research?.webSearch, action.actionId]);
+  const webSearchDisabled = research ? !research.webSearchConfigured : false;
+  const effectiveWebSearch = webSearchDraft && !webSearchDisabled;
+  const researchApproveDisabled = research ? briefDraft.trim().length === 0 && !effectiveWebSearch : false;
   const shownPages = action.affectedPages.slice(0, affectedPageLimit);
   const hiddenPageCount = action.affectedPages.length - shownPages.length;
   const isImageInsert = action.operation === 'workflow-image-insert-start';
@@ -113,10 +125,50 @@ export function PendingActionCard({
         </p>
       )}
 
-      {action.kind === 'workflow' && action.operation === 'workflow-research-start' && (
-        <p className="mt-2 text-xs text-foreground-secondary">
-          {t('chat.action.researchHint')}
-        </p>
+      {research && (
+        <div className="mt-3 space-y-2 border-t border-border-subtle pt-3 text-xs">
+          <p className="font-medium text-foreground-secondary">{t('chat.action.researchBrief')}</p>
+          {isPending ? (
+            <textarea
+              value={briefDraft}
+              onChange={(event) => setBriefDraft(event.target.value.slice(0, MAX_RESEARCH_BRIEF_LENGTH))}
+              disabled={busy}
+              rows={6}
+              maxLength={MAX_RESEARCH_BRIEF_LENGTH}
+              aria-label={t('chat.action.researchBrief')}
+              placeholder={t('chat.action.researchBriefPlaceholder')}
+              className="w-full resize-y rounded-md border border-border bg-canvas px-2 py-1.5 text-xs leading-relaxed text-foreground focus:outline-none focus:ring-2 focus:ring-focus"
+            />
+          ) : (
+            <p className="whitespace-pre-wrap break-words text-foreground">{research.brief || t('chat.action.researchBriefEmpty')}</p>
+          )}
+          {isPending ? (
+            <label className={`flex items-start gap-2 ${webSearchDisabled ? 'opacity-70' : ''}`}>
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={effectiveWebSearch}
+                onChange={(event) => setWebSearchDraft(event.target.checked)}
+                disabled={webSearchDisabled || busy}
+              />
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-1.5 text-foreground">
+                  <Globe className="h-3.5 w-3.5 text-foreground-tertiary" aria-hidden />
+                  {t('chat.action.researchWebSearch')}
+                </span>
+                <span className="block text-foreground-tertiary">
+                  {webSearchDisabled
+                    ? t('chat.action.researchWebSearchNotConfigured')
+                    : t('chat.action.researchHint')}
+                </span>
+              </span>
+            </label>
+          ) : (
+            <p className="text-foreground-secondary">
+              {research.webSearch ? t('chat.action.researchModeWeb') : t('chat.action.researchModeIngest')}
+            </p>
+          )}
+        </div>
       )}
 
       {isImageInsert && action.imageInsert && (
@@ -192,9 +244,15 @@ export function PendingActionCard({
           <Button
             size="sm"
             loading={busy}
-            onClick={() => onApprove(action.actionId)}
+            disabled={researchApproveDisabled}
+            onClick={() => onApprove(
+              action.actionId,
+              research ? { brief: briefDraft.trim(), webSearch: effectiveWebSearch } : undefined,
+            )}
           >
-            {t('chat.action.approve')}
+            {research
+              ? (effectiveWebSearch ? t('chat.action.approveResearchWeb') : t('chat.action.approveResearchIngest'))
+              : t('chat.action.approve')}
           </Button>
           <Button
             intent="outline"

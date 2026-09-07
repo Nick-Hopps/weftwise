@@ -6,7 +6,7 @@ import * as subjectsRepo from '@/server/db/repos/subjects-repo';
 import { saveUrlSource } from '@/server/sources/source-store';
 import { createUrlSourceIdentity } from '@/server/sources/url-source';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
-import { retryResearchIngestJob } from '@/server/services/research-approval-service';
+import { retryResearchIngestJob, retryResearchMultiIngestJob } from '@/server/services/research-approval-service';
 import { researchRunErrorResponse } from '../../../research-runs/error-response';
 
 export const runtime = 'nodejs';
@@ -130,11 +130,18 @@ export async function POST(
       );
     }
     try {
-      const result = retryResearchIngestJob({
-        ...provenance,
-        ingestJobId: id,
-        subjectId: job.subjectId,
-      });
+      const result = 'candidateIds' in provenance
+        ? retryResearchMultiIngestJob({
+            runId: provenance.runId,
+            approvalId: provenance.approvalId,
+            ingestJobId: id,
+            subjectId: job.subjectId,
+          })
+        : retryResearchIngestJob({
+            ...provenance,
+            ingestJobId: id,
+            subjectId: job.subjectId,
+          });
       events.emit(id, 'job:retrying', 'Manual retry — resuming Research ingest from checkpoint', {
         manual: true,
         research: true,
@@ -153,21 +160,39 @@ export async function POST(
   return NextResponse.json(queue.get(id), { status: 202 });
 }
 
-function parseResearchProvenance(value: unknown): {
-  runId: string;
-  approvalId: string;
-  candidateId: string;
-} | null {
+/**
+ * 两种服务端注入形态：单候选 child `{ runId, approvalId, candidateId }`（历史 job），
+ * 多源 job `{ runId, approvalId, candidateIds[], idempotencyKey }`（研究确认后统一采集）。
+ */
+function parseResearchProvenance(value: unknown):
+  | { runId: string; approvalId: string; candidateId: string }
+  | { runId: string; approvalId: string; candidateIds: string[] }
+  | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record);
+  const nonEmpty = (candidate: unknown) => typeof candidate === 'string' && candidate.trim().length > 0;
   if (
-    keys.length !== 3
-    || !keys.every((key) => ['runId', 'approvalId', 'candidateId'].includes(key))
-    || ![record.runId, record.approvalId, record.candidateId]
-      .every((candidate) => typeof candidate === 'string' && candidate.trim().length > 0)
-  ) return null;
-  return record as { runId: string; approvalId: string; candidateId: string };
+    keys.length === 3
+    && keys.every((key) => ['runId', 'approvalId', 'candidateId'].includes(key))
+    && [record.runId, record.approvalId, record.candidateId].every(nonEmpty)
+  ) {
+    return record as { runId: string; approvalId: string; candidateId: string };
+  }
+  if (
+    keys.every((key) => ['runId', 'approvalId', 'candidateIds', 'idempotencyKey'].includes(key))
+    && [record.runId, record.approvalId].every(nonEmpty)
+    && Array.isArray(record.candidateIds)
+    && record.candidateIds.length > 0
+    && record.candidateIds.every(nonEmpty)
+  ) {
+    return {
+      runId: record.runId as string,
+      approvalId: record.approvalId as string,
+      candidateIds: record.candidateIds as string[],
+    };
+  }
+  return null;
 }
 
 /**

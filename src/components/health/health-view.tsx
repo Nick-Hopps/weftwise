@@ -33,6 +33,18 @@ import { groupBySeverity } from './lint-findings';
 import { FindingRow, findingTypeLabel } from './finding-row';
 import { ResearchCandidatesDialog } from './research-candidates-dialog';
 import { ResearchBacklogSection } from './research-backlog-section';
+import { IngestAuthDialog } from '@/app/(app)/_components/ingest-auth-dialog';
+import { ResearchBriefDialog } from './research-brief-dialog';
+import {
+  clearStoredBrief,
+  readStoredBrief,
+  readStoredBriefStates,
+  writeStoredBrief,
+  type BriefRef,
+} from '@/lib/research-brief-storage';
+import { apiFetch as rawApiFetch } from '@/lib/api-fetch';
+import type { UrlAuthChallenge, UrlAuthSubmissionResult } from '@/lib/ingest-auth';
+import { dispatchJobStarted } from '@/lib/job-started-event';
 import { blockImeEnterSubmit } from '@/lib/keyboard';
 import {
   isMatchingResearchRunUpdate,
@@ -41,6 +53,7 @@ import {
 } from '@/lib/research-run-updated-event';
 import { MAX_RESEARCH_BATCH_JOBS } from '@/lib/research-plan';
 import type {
+  AppSettings,
   Job,
   LintFinding,
   PostconditionReport,
@@ -87,6 +100,17 @@ type Scope = 'subject' | 'all';
 /** 稳定空集：避免逐行渲染时新建对象。 */
 const EMPTY_COVERED: ReadonlySet<string> = new Set();
 type ResearchOrigin = 'manual' | 'backlog' | 'remediation';
+/** 提示词弹窗状态：主动入口立即打开，brief 同步生成；批量入口带 initialBrief 直接打开。 */
+type BriefDialogState = {
+  topic: string;
+  source: ResearchOrigin;
+  findingId?: string;
+  brief: string;
+  generating: boolean;
+  generationError: string | null;
+  webSearch: boolean;
+  confirming: boolean;
+};
 type ActionJobMeta = {
   jobId: string;
   origin: HealthOrigin;
@@ -554,6 +578,31 @@ export function HealthView() {
   const [topicInput, setTopicInput] = useState('');
   const [researchComposerOpen, setResearchComposerOpen] = useState(false);
   const [researchActing, setResearchActing] = useState(false);
+  const [briefDialog, setBriefDialog] = useState<BriefDialogState | null>(null);
+  /** 批量研究：各 finding 的提示词生成状态；ready/failed 从 sessionStorage 恢复，generating 只在本次会话。 */
+  const [briefStates, setBriefStates] = useState<Record<string, 'generating' | 'ready' | 'failed'>>({});
+  const [briefBatchGenerating, setBriefBatchGenerating] = useState(false);
+  /** openBriefDialog 的 Promise resolver：确认后回传 jobId、关闭回传 null（backlog 靠它回填状态）。 */
+  const briefResolverRef = useRef<((jobId: string | null) => void) | null>(null);
+  const briefGenerationRef = useRef(0);
+  const settingsQuery = useQuery<AppSettings>({
+    queryKey: ['app-settings'],
+    queryFn: async () => {
+      const res = await rawApiFetch('/api/settings');
+      if (!res.ok) throw new Error(`GET /api/settings → ${res.status}`);
+      return (await res.json()) as AppSettings;
+    },
+    enabled: briefDialog !== null,
+    staleTime: 30_000,
+  });
+  const webSearchConfigured = settingsQuery.data
+    ? settingsQuery.data.webSearchApiKey.trim().length > 0
+    : null;
+  /** awaiting-ingest 里某条 auth-required 候选的登录框目标（challenge 由 delivery.error 派生）。 */
+  const [researchAuthTarget, setResearchAuthTarget] = useState<{
+    candidateId: string;
+    challenge: UrlAuthChallenge;
+  } | null>(null);
   const [handledSourceIds, setHandledSourceIds] = useState<Set<string>>(new Set());
   const [deletingSourceIds, setDeletingSourceIds] = useState<Set<string>>(new Set());
   const {
@@ -791,8 +840,236 @@ export function HealthView() {
     return readResearchRun(response, t);
   }
 
-  async function startResearch(topic: string, source: Exclude<ResearchOrigin, 'remediation'>): Promise<string | null> {
+  /**
+   * 批量研究：不再入队，改为一次 `/api/research/brief` 为前 N 条 finding 生成提示词，
+   * 结果写 sessionStorage 并让各行出现「查看提示词」，用户逐行点开弹窗确认后才入队。
+   */
+  async function generateBatchBriefs(findingIds: string[]): Promise<void> {
     const origin = captureOrigin();
+    if (
+      !isCurrentOrigin(origin)
+      || origin.scope !== 'subject'
+      || !data?.jobId
+      || findingIds.length === 0
+      || briefBatchGenerating
+    ) return;
+    setRemediationError(null);
+    setBriefBatchGenerating(true);
+    setBriefStates((current) => ({
+      ...current,
+      ...Object.fromEntries(findingIds.map((id) => [id, 'generating' as const])),
+    }));
+    try {
+      const res = await apiFetch('/api/research/brief', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subjectId: origin.subjectId, findingIds, lintJobId: data.jobId }),
+      });
+      if (!isCurrentOrigin(origin)) return;
+      if (!res.ok) throw new Error(`brief ${res.status}`);
+      const json = (await res.json()) as { briefs?: unknown };
+      const briefs = Array.isArray(json.briefs) ? json.briefs : [];
+      const generatedAt = new Date().toISOString();
+      const next: Record<string, 'ready' | 'failed'> = {};
+      findingIds.forEach((id, index) => {
+        const brief = typeof briefs[index] === 'string' ? (briefs[index] as string) : '';
+        const failed = brief.trim().length === 0;
+        writeStoredBrief(origin.subjectId, { kind: 'finding', findingId: id }, { brief, generatedAt, ...(failed ? { failed: true } : {}) });
+        next[id] = failed ? 'failed' : 'ready';
+      });
+      setBriefStates((current) => ({ ...current, ...next }));
+    } catch (error) {
+      if (!isCurrentOrigin(origin)) return;
+      const generatedAt = new Date().toISOString();
+      for (const id of findingIds) {
+        writeStoredBrief(origin.subjectId, { kind: 'finding', findingId: id }, { brief: '', generatedAt, failed: true });
+      }
+      setBriefStates((current) => ({
+        ...current,
+        ...Object.fromEntries(findingIds.map((id) => [id, 'failed' as const])),
+      }));
+      setRemediationError(error instanceof Error ? error.message : t('health.error.briefBatch'));
+    } finally {
+      if (isCurrentOrigin(origin)) setBriefBatchGenerating(false);
+    }
+  }
+
+  /**
+   * 提示词弹窗入口（三处主动触发 + 批量行内入口共用）。立即打开；无 initialBrief 时同步生成。
+   * 返回值在用户确认后是入队的 jobId（research 或 prompt ingest），关闭则为 null。
+   */
+  function openBriefDialog(input: {
+    topic: string;
+    source: ResearchOrigin;
+    findingId?: string;
+    initialBrief?: string;
+  }): Promise<string | null> {
+    const origin = captureOrigin();
+    if (!isCurrentOrigin(origin) || origin.scope !== 'subject') return Promise.resolve(null);
+    briefResolverRef.current?.(null);
+    const promise = new Promise<string | null>((resolve) => {
+      briefResolverRef.current = resolve;
+    });
+    const ref: BriefRef = input.findingId
+      ? { kind: 'finding', findingId: input.findingId }
+      : { kind: 'topic', topic: input.topic };
+    const stored = input.findingId ? readStoredBrief(origin.subjectId, ref) : null;
+    const initialBrief = input.initialBrief ?? stored?.brief ?? '';
+    const needsGeneration = initialBrief.trim().length === 0;
+    setBriefDialog({
+      topic: input.topic,
+      source: input.source,
+      findingId: input.findingId,
+      brief: initialBrief,
+      generating: needsGeneration,
+      generationError: null,
+      webSearch: false,
+      confirming: false,
+    });
+    if (needsGeneration) {
+      const generation = ++briefGenerationRef.current;
+      void (async () => {
+        try {
+          const body = input.findingId && data?.jobId
+            ? { subjectId: origin.subjectId, findingIds: [input.findingId], lintJobId: data.jobId }
+            : { subjectId: origin.subjectId, topics: [input.topic] };
+          const res = await apiFetch('/api/research/brief', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+          if (!res.ok) throw new Error(`brief ${res.status}`);
+          const json = (await res.json()) as { briefs?: unknown };
+          const brief = Array.isArray(json.briefs) && typeof json.briefs[0] === 'string' ? json.briefs[0] : '';
+          if (briefGenerationRef.current !== generation || !isCurrentOrigin(origin)) return;
+          if (input.findingId) {
+            writeStoredBrief(origin.subjectId, ref, { brief, generatedAt: new Date().toISOString() });
+          }
+          setBriefDialog((current) => current ? { ...current, brief: current.brief || brief, generating: false } : current);
+        } catch (error) {
+          if (briefGenerationRef.current !== generation || !isCurrentOrigin(origin)) return;
+          setBriefDialog((current) => current
+            ? { ...current, generating: false, generationError: error instanceof Error ? error.message : 'brief-generation-failed' }
+            : current);
+        }
+      })();
+    }
+    return promise;
+  }
+
+  function closeBriefDialog(): void {
+    briefGenerationRef.current += 1;
+    setBriefDialog(null);
+    const resolve = briefResolverRef.current;
+    briefResolverRef.current = null;
+    resolve?.(null);
+  }
+
+  /** 确认：勾联网 → research job（带 brief）；否则 → prompt ingest。 */
+  async function confirmBriefDialog(): Promise<void> {
+    const dialog = briefDialog;
+    if (!dialog || dialog.confirming || dialog.generating || !dialog.brief.trim()) return;
+    const origin = captureOrigin();
+    if (!isCurrentOrigin(origin) || origin.scope !== 'subject') return;
+    setBriefDialog({ ...dialog, confirming: true });
+    const brief = dialog.brief.trim();
+    let jobId: string | null = null;
+    try {
+      jobId = dialog.webSearch && webSearchConfigured !== false
+        ? await startResearch(dialog.topic, dialog.source, { brief, findingId: dialog.findingId })
+        : await startPromptIngest(dialog.topic, brief, dialog.findingId, origin);
+    } finally {
+      if (jobId) {
+        // 已入队：清掉暂存的提示词，行内「查看提示词」入口让位给服务端派生的任务状态
+        if (dialog.findingId && origin.scope === 'subject') {
+          clearStoredBrief(origin.subjectId, { kind: 'finding', findingId: dialog.findingId });
+          setBriefStates((current) => {
+            if (!(dialog.findingId! in current)) return current;
+            const next = { ...current };
+            delete next[dialog.findingId!];
+            return next;
+          });
+        }
+        briefGenerationRef.current += 1;
+        setBriefDialog(null);
+        const resolve = briefResolverRef.current;
+        briefResolverRef.current = null;
+        resolve?.(jobId);
+      } else {
+        setBriefDialog((current) => current ? { ...current, confirming: false } : current);
+      }
+    }
+  }
+
+  /** 不联网：提示词作为 prompt source 入队一个 ingest job。 */
+  async function startPromptIngest(
+    topic: string,
+    brief: string,
+    findingId: string | undefined,
+    origin: HealthOrigin,
+  ): Promise<string | null> {
+    try {
+      const res = await apiFetch('/api/ingest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          subjectId: origin.subjectId,
+          prompt: brief,
+          topic,
+          ...(findingId && data?.jobId ? { findingIds: [findingId], lintJobId: data.jobId } : {}),
+        }),
+      });
+      if (!isCurrentOrigin(origin)) return null;
+      if (!res.ok) {
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        showResearchError(findingId ? 'remediation' : 'manual', json.error ?? t('health.error.briefConfirm'));
+        return null;
+      }
+      const json = (await res.json()) as { jobId?: string };
+      if (!json.jobId) return null;
+      dispatchJobStarted({ jobId: json.jobId, type: 'ingest', label: topic, queueStatus: 'pending' });
+      await queryClient.invalidateQueries({ queryKey: ['health-active-jobs', origin.subjectId] });
+      return json.jobId;
+    } catch {
+      if (isCurrentOrigin(origin)) showResearchError(findingId ? 'remediation' : 'manual', t('health.error.briefConfirm'));
+      return null;
+    }
+  }
+
+  async function startResearch(
+    topic: string,
+    source: ResearchOrigin,
+    options: { brief?: string; findingId?: string } = {},
+  ): Promise<string | null> {
+    const origin = captureOrigin();
+    // finding 行发起：带 findingIds + lintJobId 走 remediation 语义，状态由服务端在途 job 派生
+    if (options.findingId) {
+      if (!isCurrentOrigin(origin) || origin.scope !== 'subject' || !data?.jobId) return null;
+      try {
+        const res = await apiFetch('/api/research', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            subjectId: origin.subjectId,
+            findingIds: [options.findingId],
+            lintJobId: data.jobId,
+            ...(options.brief ? { brief: options.brief } : {}),
+          }),
+        });
+        if (!isCurrentOrigin(origin)) return null;
+        if (!res.ok) {
+          const json = (await res.json().catch(() => ({}))) as { error?: string };
+          setRemediationError(json.error ?? t('health.error.researchStatus', { status: res.status }));
+          return null;
+        }
+        const json = (await res.json()) as { jobId?: string };
+        await queryClient.invalidateQueries({ queryKey: ['health-active-jobs', origin.subjectId] });
+        return json.jobId ?? null;
+      } catch {
+        if (isCurrentOrigin(origin)) setRemediationError(t('health.error.researchRetry'));
+        return null;
+      }
+    }
     if (
       !isCurrentOrigin(origin)
       || origin.scope !== 'subject'
@@ -805,13 +1082,17 @@ export function HealthView() {
       const res = await apiFetch('/api/research', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ topic, subjectId: origin.subjectId }),
+        body: JSON.stringify({
+          topic,
+          subjectId: origin.subjectId,
+          ...(options.brief ? { brief: options.brief } : {}),
+        }),
       });
       if (!isCurrentOrigin(origin)) return null;
       if (res.ok) {
         const json = (await res.json()) as { jobId: string };
         if (!isCurrentOrigin(origin) || !json.jobId) return null;
-        const meta = { jobId: json.jobId, origin, source, target: BATCH_TARGET };
+        const meta = { jobId: json.jobId, origin, source: source as Exclude<ResearchOrigin, 'remediation'>, target: BATCH_TARGET };
         researchJobMetaRef.current = meta;
         actionJobMetaRef.current.research = meta;
         setObservedTargets((current) => ({ ...current, research: BATCH_TARGET }));
@@ -1126,6 +1407,160 @@ export function HealthView() {
     }
   }
 
+  /** awaiting-ingest：用已勾选的 fetched 候选入队一个多源 ingest job。 */
+  async function startResearchIngest(candidateIds: string[]) {
+    const result = candidateResult;
+    if (
+      !result
+      || result.run.status !== 'awaiting-ingest'
+      || candidateIds.length === 0
+      || !isCurrentOrigin(result.origin)
+      || researchActionOriginRef.current
+    ) return;
+    researchActionOriginRef.current = result.origin;
+    setResearchActing(true);
+    const selection = [...candidateIds].sort().join('\u0000');
+    const previousAttempt = researchApprovalAttemptRef.current;
+    const idempotencyKey = previousAttempt?.runId === result.run.id
+      && previousAttempt.selection === `ingest:${selection}`
+      ? previousAttempt.idempotencyKey
+      : createResearchIdempotencyKey(result.run.id);
+    researchApprovalAttemptRef.current = { runId: result.run.id, selection: `ingest:${selection}`, idempotencyKey };
+    try {
+      const response = await apiFetch(
+        `/api/research-runs/${encodeURIComponent(result.run.id)}/ingest`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            subjectId: result.run.subjectId,
+            candidateIds,
+            expectedVersion: result.run.version,
+            idempotencyKey,
+          }),
+        },
+      );
+      const run = await readResearchRun(response, t);
+      const ingestJobId = await (async () => {
+        try {
+          const clone = response.clone();
+          const json = await clone.json() as { ingestJobId?: unknown };
+          return typeof json.ingestJobId === 'string' ? json.ingestJobId : null;
+        } catch {
+          return null;
+        }
+      })();
+      if (!isCurrentOrigin(result.origin)) return;
+      setCandidateResult({ run, origin: result.origin });
+      if (ingestJobId) {
+        dispatchJobStarted({
+          jobId: ingestJobId,
+          type: 'ingest',
+          label: t('health.researchCandidates.ingestJobLabel', { count: candidateIds.length }),
+          queueStatus: 'pending',
+        });
+      }
+      invalidateWorkflowLifecycle(result.origin);
+    } catch (error) {
+      if (isCurrentOrigin(result.origin)) {
+        showResearchError(
+          result.run.origin === 'findings' ? 'remediation' : 'manual',
+          error instanceof Error ? error.message : t('health.error.startIngest'),
+        );
+      }
+    } finally {
+      const held = researchActionOriginRef.current;
+      if (held && isHealthOriginCurrent(held, result.origin)) {
+        researchActionOriginRef.current = null;
+        if (isCurrentOrigin(result.origin)) setResearchActing(false);
+      }
+    }
+  }
+
+  /** awaiting-ingest：重取 failed / auth-required 候选；带凭据时只能是一条 auth-required。 */
+  async function refetchResearchCandidates(
+    candidateIds: string[],
+    credentials?: { cookie: string; authorization: string },
+  ): Promise<ResearchRunView> {
+    const result = candidateResult;
+    if (
+      !result
+      || result.run.status !== 'awaiting-ingest'
+      || candidateIds.length === 0
+      || !isCurrentOrigin(result.origin)
+      || researchActionOriginRef.current
+    ) {
+      throw new Error(t('health.error.refetch'));
+    }
+    researchActionOriginRef.current = result.origin;
+    setResearchActing(true);
+    try {
+      const body: Record<string, unknown> = {
+        subjectId: result.run.subjectId,
+        candidateIds,
+        expectedVersion: result.run.version,
+      };
+      if (credentials && (credentials.cookie || credentials.authorization)) {
+        body.credentials = {
+          ...(credentials.cookie ? { cookie: credentials.cookie } : {}),
+          ...(credentials.authorization ? { authorization: credentials.authorization } : {}),
+        };
+      }
+      const response = await apiFetch(
+        `/api/research-runs/${encodeURIComponent(result.run.id)}/refetch`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+      );
+      const run = await readResearchRun(response, t);
+      if (isCurrentOrigin(result.origin)) {
+        setCandidateResult({ run, origin: result.origin });
+        invalidateWorkflowLifecycle(result.origin);
+      }
+      return run;
+    } catch (error) {
+      if (isCurrentOrigin(result.origin) && !credentials) {
+        showResearchError(
+          result.run.origin === 'findings' ? 'remediation' : 'manual',
+          error instanceof Error ? error.message : t('health.error.refetch'),
+        );
+      }
+      throw error;
+    } finally {
+      const held = researchActionOriginRef.current;
+      if (held && isHealthOriginCurrent(held, result.origin)) {
+        researchActionOriginRef.current = null;
+        if (isCurrentOrigin(result.origin)) setResearchActing(false);
+      }
+    }
+  }
+
+  /** awaiting-ingest：auth-required 候选 → 打开登录框（challenge 取自 delivery.error）。 */
+  function openResearchLogin(candidateId: string) {
+    const result = candidateResult;
+    const candidate = result?.run.candidates.find((item) => item.id === candidateId);
+    const error = candidate?.delivery?.error;
+    if (
+      !result
+      || !candidate
+      || candidate.delivery?.status !== 'auth-required'
+      || !candidate.delivery.sourceId
+      || !error?.authOrigin
+      || !error.status
+    ) return;
+    setResearchAuthTarget({
+      candidateId,
+      challenge: {
+        challengeId: `research:${result.run.id}:${candidateId}:${candidate.delivery.attemptCount}`,
+        status: error.status,
+        authOrigin: error.authOrigin,
+        sourceId: candidate.delivery.sourceId,
+      },
+    });
+  }
+
   async function reselectResearchCandidates() {
     const result = candidateResult;
     if (
@@ -1267,6 +1702,23 @@ export function HealthView() {
   // 一个主题一个 job 且 worker 串行执行，一次只提交前 N 条（快照已按严重度排序）。
   const researchBatchIds = researchFindingIds.slice(0, MAX_RESEARCH_BATCH_JOBS);
   const researchDeferredCount = researchFindingIds.length - researchBatchIds.length;
+
+  // 刷新恢复：可见 finding 里已在 sessionStorage 有 brief 的行显示「查看提示词」入口。
+  const visibleFindingIdsKey = visibleFindings.map((finding) => finding.id).join('\u0000');
+  useEffect(() => {
+    if (allSubjects || !originSubjectId) return;
+    const ids = visibleFindingIdsKey ? visibleFindingIdsKey.split('\u0000') : [];
+    const restored = readStoredBriefStates(originSubjectId, ids);
+    setBriefStates((current) => {
+      const next: Record<string, 'generating' | 'ready' | 'failed'> = {};
+      for (const id of ids) {
+        const state = current[id] === 'generating' ? 'generating' : restored[id];
+        if (state) next[id] = state;
+      }
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleFindingIdsKey, originSubjectId, allSubjects]);
   /**
    * 工具栏批量按钮的状态**只看自己那一批**（`BATCH_TARGET`）。
    *
@@ -1501,15 +1953,15 @@ export function HealthView() {
                 intent={researchButtonState === 'running' || researchButtonState === 'cancelling' ? 'danger' : 'outline'}
                 onClick={() => researchJobId && researchButtonState !== 'idle'
                   ? void cancelHealthAction('research', researchJobId, BATCH_TARGET)
-                  : void runRemediation('research', researchBatchIds)}
-                loading={researchButtonState === 'starting' || researchButtonState === 'cancelling'}
-                disabled={researchButtonState === 'idle' && remediationButtonDisabled({
+                  : void generateBatchBriefs(researchBatchIds)}
+                loading={briefBatchGenerating || researchButtonState === 'starting' || researchButtonState === 'cancelling'}
+                disabled={briefBatchGenerating || (researchButtonState === 'idle' && remediationButtonDisabled({
                   neverRun,
                   targetCount: researchBatchIds.length,
                   action: 'research',
                   busyActions: batchBusyActions,
                   lintRunning: running,
-                })}
+                }))}
                 title={researchButtonState !== 'idle'
                   ? t('jobs.stop')
                   : researchDeferredCount > 0
@@ -1545,7 +1997,7 @@ export function HealthView() {
               if (batchBusyActions.has('research')) return;
               const topic = topicInput.trim();
               if (!topic) return;
-              void startResearch(topic, 'manual');
+              void openBriefDialog({ topic, source: 'manual' });
               setTopicInput('');
             }}
           >
@@ -1632,7 +2084,44 @@ export function HealthView() {
           onDismiss={dismissResearchCandidates}
           onRetry={retryResearchCandidates}
           onReselect={reselectResearchCandidates}
+          onStartIngest={(ids) => void startResearchIngest(ids)}
+          onRefetch={(ids) => void refetchResearchCandidates(ids).catch(() => undefined)}
+          onLogin={openResearchLogin}
           acting={researchActing}
+        />
+      )}
+      {briefDialog && (
+        <ResearchBriefDialog
+          topic={briefDialog.topic}
+          brief={briefDialog.brief}
+          onBriefChange={(brief) => setBriefDialog((current) => current ? { ...current, brief } : current)}
+          generating={briefDialog.generating}
+          generationError={briefDialog.generationError}
+          webSearch={briefDialog.webSearch}
+          onWebSearchChange={(webSearch) => setBriefDialog((current) => current ? { ...current, webSearch } : current)}
+          webSearchConfigured={webSearchConfigured}
+          confirming={briefDialog.confirming}
+          onConfirm={() => void confirmBriefDialog()}
+          onClose={closeBriefDialog}
+        />
+      )}
+      {candidateResult && researchAuthTarget && (
+        <IngestAuthDialog
+          open
+          jobId={`research-${candidateResult.run.id}`}
+          subjectId={candidateResult.run.subjectId}
+          challenge={researchAuthTarget.challenge}
+          onClose={() => setResearchAuthTarget(null)}
+          onSubmit={async (credentials): Promise<UrlAuthSubmissionResult> => {
+            const run = await refetchResearchCandidates([researchAuthTarget.candidateId], credentials);
+            return {
+              jobId: run.approval?.coordinatorJobId ?? '',
+              status: 'pending',
+              expiresAt: '',
+              researchRun: run,
+            };
+          }}
+          onAuthenticated={() => setResearchAuthTarget(null)}
         />
       )}
 
@@ -1752,11 +2241,29 @@ export function HealthView() {
                               );
                             } : undefined}
                             onAction={!allSubjects ? (action) => {
-                              if (action.type !== 'review-source') {
+                              if (action.type === 'research') {
+                                void openBriefDialog({
+                                  topic: finding.description,
+                                  source: 'remediation',
+                                  findingId: finding.id,
+                                });
+                              } else if (action.type !== 'review-source') {
                                 void runRemediation(action.type, [finding.id], finding.id);
                               }
                             } : undefined}
                             onReviewRun={!allSubjects ? openResearchRun : undefined}
+                            briefState={briefStates[finding.id]}
+                            onOpenBrief={!allSubjects ? () => {
+                              const stored = originSubjectId
+                                ? readStoredBrief(originSubjectId, { kind: 'finding', findingId: finding.id })
+                                : null;
+                              void openBriefDialog({
+                                topic: finding.description,
+                                source: 'remediation',
+                                findingId: finding.id,
+                                ...(stored?.brief ? { initialBrief: stored.brief } : {}),
+                              });
+                            } : undefined}
                             onDeleteSource={
                               finding.type === 'orphan-source' && finding.sourceId && !allSubjects
                                 ? () => deleteSource(finding.sourceId!)
@@ -1778,7 +2285,7 @@ export function HealthView() {
         <div className="mt-10 border-t border-border pt-7">
           <ResearchBacklogSection
             researchBusy={batchBusyActions.has('research')}
-            onResearch={(topic) => startResearch(topic, 'backlog')}
+            onResearch={(topic) => openBriefDialog({ topic, source: 'backlog' })}
           />
         </div>
       )}

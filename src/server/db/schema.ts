@@ -411,7 +411,7 @@ export const researchRuns = sqliteTable(
     ),
     statusCheck: check(
       'research_runs_status_check',
-      sql`${t.status} IN ('awaiting-approval','importing','verifying','completed','partial','failed','dismissed','empty')`,
+      sql`${t.status} IN ('awaiting-approval','awaiting-ingest','importing','verifying','completed','partial','failed','dismissed','empty')`,
     ),
   }),
 );
@@ -532,13 +532,13 @@ export const researchCandidateIngests = sqliteTable(
   },
   (t) => ({
     pk: primaryKey({ columns: [t.approvalId, t.candidateId] }),
-    ingestJobUnique: uniqueIndex('research_candidate_ingests_ingest_job_unique')
+    ingestJobIdx: index('research_candidate_ingests_ingest_job_idx')
       .on(t.ingestJobId),
     statusLeaseIdx: index('research_candidate_ingests_status_lease_idx')
       .on(t.status, t.leaseExpiresAt),
     statusCheck: check(
       'research_candidate_ingests_status_check',
-      sql`${t.status} IN ('pending','fetching','queued','running','completed','failed')`,
+      sql`${t.status} IN ('pending','fetching','fetched','auth-required','queued','running','completed','failed','skipped')`,
     ),
     approvalRunFk: foreignKey({
       columns: [t.approvalId, t.runId],

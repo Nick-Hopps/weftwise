@@ -243,6 +243,29 @@ describe('createPendingActionPreview', () => {
     expect(view).toMatchObject({ kind: 'workflow', diff: null, operation: 'reenrich' });
   });
 
+  it('research 预览把生成的 brief 与 webSearch 写进持久化 payload（hash 覆盖它们），预览阶段不入队', async () => {
+    workflowMocks.planWorkflowResearch.mockResolvedValue({
+      kind: 'workflow', preHead: 'head-1', summary: '研究主题 SQLite',
+      affectedPages: [], diff: null, warnings: [],
+      research: { topic: 'SQLite', brief: '生成的简报', webSearch: false, webSearchConfigured: true },
+    });
+
+    const view = await createPendingWorkflowActionPreview({
+      conversationId: 'c1', subject,
+      input: { operation: 'workflow-research-start', payload: { topic: 'SQLite' } }, now,
+    });
+
+    expect(workflowMocks.planWorkflowResearch).toHaveBeenCalledWith(subject, { topic: 'SQLite' });
+    const created = repoMocks.createPendingAction.mock.calls[0][0] as { payloadJson: string; payloadHash: string };
+    expect(JSON.parse(created.payloadJson)).toEqual({
+      brief: '生成的简报', effectiveAt: now.toISOString(), topic: 'SQLite', webSearch: false,
+    });
+    expect(view).toMatchObject({
+      operation: 'workflow-research-start',
+      research: { topic: 'SQLite', brief: '生成的简报', webSearch: false },
+    });
+  });
+
   it('history revert 保存独立 operation payload，预览阶段零写入', async () => {
     const view = await createPendingHistoryRevertPreview({
       conversationId: 'c1', subject, operationId: ' op-old ', now,
@@ -265,7 +288,8 @@ describe('createPendingActionPreview', () => {
 
   it.each([
     ['workflow-reenrich-start', { slug: ' page-a ' }, 'planWorkflowReenrich', 'page-a'],
-    ['workflow-research-start', { topic: ' SQLite ' }, 'planWorkflowResearch', 'SQLite'],
+    // research 的规划器接收整份 payload（topic + 可选 brief/webSearch），不再只传 topic 字符串
+    ['workflow-research-start', { topic: ' SQLite ' }, 'planWorkflowResearch', { topic: 'SQLite' }],
     ['workflow-cancel', { jobId: ' job-1 ' }, 'planWorkflowCancel', 'job-1'],
   ] as const)('%s 保存规范化 workflow payload，预览阶段零 job 副作用', async (
     operation,

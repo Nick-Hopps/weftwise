@@ -7,7 +7,7 @@ const conversationMocks = vi.hoisted(() => ({ getConversation: vi.fn() }));
 vi.mock('../../db/repos/conversations-repo', () => conversationMocks);
 const repoMocks = vi.hoisted(() => ({
   getScoped: vi.fn(), claimApproval: vi.fn(), claimExecution: vi.fn(), refreshPreview: vi.fn(),
-  refreshExecutingPreview: vi.fn(),
+  refreshExecutingPreview: vi.fn(), replaceApprovedPayload: vi.fn(),
   markApplied: vi.fn(), markFailed: vi.fn(), rejectPending: vi.fn(), expirePending: vi.fn(() => 0),
   listRecoverable: vi.fn((): PendingActionRecord[] => []), pruneTerminal: vi.fn(() => 0),
 }));
@@ -45,9 +45,12 @@ const finalizerMocks = vi.hoisted(() => ({
   finalizeAppliedPageAction: vi.fn(),
   finalizeAppliedHistoryRevertAction: vi.fn(),
   finalizeWorkflowStartAction: vi.fn(),
+  finalizeWorkflowStartActionWithJob: vi.fn(),
   finalizeWorkflowCancelAction: vi.fn(),
 }));
 vi.mock('../pending-action-finalizer', () => finalizerMocks);
+const promptIngestMocks = vi.hoisted(() => ({ enqueuePromptIngest: vi.fn() }));
+vi.mock('../prompt-ingest-service', () => promptIngestMocks);
 
 import {
   approvePendingAction, maintainPendingActions, rejectPendingAction, recoverPendingActions,
@@ -297,6 +300,81 @@ describe('approvePendingAction', () => {
       params: { topic: 'SQLite', subjectId: 's1' }, nowIso: now.toISOString(),
     });
     expect(result.jobId).toBe('job-1');
+  });
+
+  function researchPending(payloadExtra: Record<string, unknown>) {
+    const workflowPayload = { topic: 'SQLite', effectiveAt: payload.effectiveAt, ...payloadExtra };
+    const workflowPreview = {
+      ...preview, kind: 'workflow' as const, summary: '研究主题 SQLite',
+      affectedPages: [], diff: null,
+      research: { topic: 'SQLite', brief: String(payloadExtra.brief ?? ''), webSearch: Boolean(payloadExtra.webSearch), webSearchConfigured: true },
+    };
+    const pending = record('pending', {
+      operation: 'workflow-research-start', payloadJson: canonicalJson(workflowPayload),
+      payloadHash: hashPendingActionPayload({ conversationId: 'c1', subjectId: 's1',
+        operation: 'workflow-research-start', payload: workflowPayload }),
+      previewJson: JSON.stringify(workflowPreview),
+    });
+    return { pending, workflowPayload, workflowPreview };
+  }
+
+  it('research 批准带 payloadOverride：重算 hash 落回记录后按 override 入队（勾联网 → research job 带 brief）', async () => {
+    const { pending, workflowPreview } = researchPending({ brief: '原简报', webSearch: false });
+    const overridePayload = { topic: 'SQLite', effectiveAt: payload.effectiveAt, brief: '改过的简报', webSearch: true };
+    const overrideHash = hashPendingActionPayload({ conversationId: 'c1', subjectId: 's1',
+      operation: 'workflow-research-start', payload: overridePayload });
+    repoMocks.getScoped.mockReturnValueOnce(pending).mockReturnValueOnce({
+      ...pending, status: 'applied', jobId: 'job-1', appliedAt: now.toISOString(),
+    });
+    repoMocks.claimApproval.mockReturnValue({ ...pending, status: 'approved' });
+    repoMocks.replaceApprovedPayload.mockReturnValue({
+      ...pending, status: 'approved', payloadJson: canonicalJson(overridePayload), payloadHash: overrideHash,
+    });
+    workflowMocks.planWorkflowResearch.mockResolvedValue({ ...workflowPreview, research: { ...workflowPreview.research, brief: '改过的简报', webSearch: true } });
+
+    const result = await approvePendingAction({
+      id: 'a1', subject, now, payloadOverride: { brief: '改过的简报', webSearch: true },
+    });
+
+    expect(repoMocks.replaceApprovedPayload).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'a1', subjectId: 's1', payloadJson: canonicalJson(overridePayload), payloadHash: overrideHash,
+    }));
+    expect(workflowMocks.planWorkflowResearch).toHaveBeenCalledWith(subject, { topic: 'SQLite', brief: '改过的简报', webSearch: true });
+    expect(finalizerMocks.finalizeWorkflowStartAction).toHaveBeenCalledWith({
+      actionId: 'a1', subjectId: 's1', type: 'research',
+      params: { topic: 'SQLite', brief: '改过的简报', subjectId: 's1' }, nowIso: now.toISOString(),
+    });
+    expect(promptIngestMocks.enqueuePromptIngest).not.toHaveBeenCalled();
+    expect(result.jobId).toBe('job-1');
+  });
+
+  it('research 不勾联网 → 提示词采集：enqueuePromptIngest 后用已存在的 job 最终化，不入队 research', async () => {
+    const { pending, workflowPreview } = researchPending({ brief: '按简报采集', webSearch: false });
+    repoMocks.getScoped.mockReturnValueOnce(pending).mockReturnValueOnce({
+      ...pending, status: 'applied', jobId: 'ingest-7', appliedAt: now.toISOString(),
+    });
+    repoMocks.claimApproval.mockReturnValue({ ...pending, status: 'approved' });
+    workflowMocks.planWorkflowResearch.mockResolvedValue(workflowPreview);
+    promptIngestMocks.enqueuePromptIngest.mockReturnValue({ sourceId: 'src-7', job: { id: 'ingest-7' } });
+    finalizerMocks.finalizeWorkflowStartActionWithJob.mockReturnValue(true);
+
+    const result = await approvePendingAction({ id: 'a1', subject, now });
+
+    expect(promptIngestMocks.enqueuePromptIngest).toHaveBeenCalledWith({
+      subject, prompt: '按简报采集', topic: 'SQLite',
+    });
+    expect(finalizerMocks.finalizeWorkflowStartActionWithJob).toHaveBeenCalledWith({
+      actionId: 'a1', subjectId: 's1', jobId: 'ingest-7', nowIso: now.toISOString(),
+    });
+    expect(finalizerMocks.finalizeWorkflowStartAction).not.toHaveBeenCalled();
+    expect(result.jobId).toBe('ingest-7');
+  });
+
+  it('payloadOverride 只允许 workflow-research-start：其他 operation 带 override → 400 且不 claim', async () => {
+    await expect(approvePendingAction({
+      id: 'a1', subject, now, payloadOverride: { brief: 'x', webSearch: false },
+    })).rejects.toMatchObject({ code: 'ACTION_OVERRIDE_NOT_ALLOWED', httpStatus: 400 });
+    expect(repoMocks.claimApproval).not.toHaveBeenCalled();
   });
 
   it('选区配图批准时重新验证锚点，并原子启动 image-insert job', async () => {

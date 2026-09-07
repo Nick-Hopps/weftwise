@@ -63,3 +63,64 @@ describe('PendingActionCard image insert', () => {
     expect(html).not.toContain('Illustration inserted');
   });
 });
+
+function researchAction(overrides: Partial<PendingActionView> = {}): PendingActionView {
+  return {
+    actionId: 'action-research-1',
+    conversationId: 'conversation-1',
+    operation: 'workflow-research-start',
+    status: 'pending',
+    kind: 'workflow',
+    preHead: 'head-1',
+    summary: '研究主题 SQLite WAL',
+    affectedPages: [],
+    diff: null,
+    warnings: [],
+    research: {
+      topic: 'SQLite WAL',
+      brief: '讲 WAL 的写路径、检查点与崩溃恢复。',
+      webSearch: false,
+      webSearchConfigured: true,
+    },
+    expiresAt: '2026-09-07T00:30:00.000Z',
+    operationId: null,
+    jobId: null,
+    error: null,
+    ...overrides,
+  };
+}
+
+describe('PendingActionCard research brief', () => {
+  it('pending 研究卡内嵌可编辑简报与联网勾选（默认不勾）', () => {
+    const html = renderToStaticMarkup(React.createElement(PendingActionCard, {
+      action: researchAction(),
+      busy: false,
+      onApprove: vi.fn(),
+      onReject: vi.fn(),
+    }));
+    expect(html).toContain('<textarea');
+    expect(html).toContain('讲 WAL 的写路径、检查点与崩溃恢复。');
+    expect(html).toMatch(/type="checkbox"(?![^>]*checked)/);
+    expect(html).toContain('Web search');
+  });
+
+  it('web search 未配置时勾选框禁用并提示；非 pending 状态只展示只读简报', () => {
+    const notConfigured = renderToStaticMarkup(React.createElement(PendingActionCard, {
+      action: researchAction({ research: { topic: 'SQLite WAL', brief: 'b', webSearch: false, webSearchConfigured: false } }),
+      busy: false,
+      onApprove: vi.fn(),
+      onReject: vi.fn(),
+    }));
+    expect(notConfigured).toMatch(/type="checkbox"[^>]*disabled=""/);
+    expect(notConfigured).toContain('not configured');
+
+    const applied = renderToStaticMarkup(React.createElement(PendingActionCard, {
+      action: researchAction({ status: 'applied', jobId: 'job-1' }),
+      busy: false,
+      onApprove: vi.fn(),
+      onReject: vi.fn(),
+    }));
+    expect(applied).not.toContain('<textarea');
+    expect(applied).toContain('讲 WAL 的写路径、检查点与崩溃恢复。');
+  });
+});

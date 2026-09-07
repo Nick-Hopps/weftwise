@@ -7,6 +7,12 @@ import {
   persistSourceAndEnqueueIngest,
   SubjectWriteLeaseError,
 } from '@/server/sources/source-ingest-transaction';
+import { enqueuePromptIngest, validatePromptIngestInput } from '@/server/services/prompt-ingest-service';
+import * as queue from '@/server/jobs/queue';
+import { selectLatestFindings } from '@/server/services/lint-latest';
+import { normalizeRemediationContext } from '@/server/services/remediation-context';
+import { MAX_RESEARCH_BATCH_JOBS } from '@/lib/research-plan';
+import type { RemediationContext } from '@/lib/contracts';
 
 export const runtime = 'nodejs';
 
@@ -68,9 +74,67 @@ export async function POST(request: NextRequest) {
         text?: string;
         filename?: string;
         urls?: unknown;
+        prompt?: unknown;
+        topic?: unknown;
+        findingIds?: unknown;
+        lintJobId?: unknown;
         subjectId?: string;
         subjectSlug?: string;
       };
+
+      // ── 提示词分支：与 text / urls 互斥 ────────────────────────
+      if (body.prompt !== undefined) {
+        if (body.text !== undefined || body.urls !== undefined) {
+          return NextResponse.json(
+            { error: 'Provide only one of "prompt", "urls" or "text"' },
+            { status: 400 },
+          );
+        }
+        const validated = validatePromptIngestInput({ prompt: body.prompt, topic: body.topic });
+        if ('error' in validated) {
+          return NextResponse.json({ error: validated.error }, { status: 400 });
+        }
+        const resolution = resolveSubjectFromRequest(request, { body });
+        if (resolution.error) return resolution.error;
+        const { subject } = resolution;
+        // Health finding 行发起：服务端按当前 lint 快照规范化 remediationContext，让行能跟踪该 job
+        let remediationContext: RemediationContext | undefined;
+        if (body.findingIds !== undefined || body.lintJobId !== undefined) {
+          if (
+            !Array.isArray(body.findingIds)
+            || body.findingIds.length === 0
+            || body.findingIds.length > MAX_RESEARCH_BATCH_JOBS
+            || !body.findingIds.every((id) => typeof id === 'string' && /^[0-9a-f]{64}$/.test(id))
+            || typeof body.lintJobId !== 'string'
+            || body.lintJobId.trim().length === 0
+          ) {
+            return NextResponse.json(
+              { error: 'findingIds require a current lintJobId and 64 character hex IDs' },
+              { status: 400 },
+            );
+          }
+          const latestLint = queue.listLatestCompletedLint(subject.id);
+          const latest = selectLatestFindings(latestLint ? [latestLint] : []);
+          if (latest.jobId !== body.lintJobId) {
+            return NextResponse.json({ error: 'Research lint snapshot is stale' }, { status: 409 });
+          }
+          remediationContext = normalizeRemediationContext({
+            lintJobId: body.lintJobId,
+            findingIds: body.findingIds as string[],
+            action: 'research',
+          });
+        }
+        const { sourceId, job } = enqueuePromptIngest({
+          subject,
+          prompt: validated.prompt,
+          topic: validated.topic,
+          ...(remediationContext ? { remediationContext } : {}),
+        });
+        return NextResponse.json(
+          { jobId: job.id, sourceId, subjectId: subject.id, subjectSlug: subject.slug },
+          { status: 202 },
+        );
+      }
 
       // ── URL 批量分支：与 text 互斥 ──────────────────────────────
       if (body.urls !== undefined) {

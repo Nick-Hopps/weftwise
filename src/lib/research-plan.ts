@@ -16,6 +16,8 @@ export const MAX_RESULTS = 6;
  * 堵住数小时，故需要这个上限；服务端校验与工具栏计数共用它，避免两端漂移。
  */
 export const MAX_RESEARCH_BATCH_JOBS = 10;
+/** 提示词弹窗里用户确认的 brief 上限（字符）；route 与 research-service 共用。 */
+export const MAX_RESEARCH_BRIEF_LENGTH = 4000;
 /** triage 保留门槛：score >= 2 才进入最终产出。 */
 export const MIN_TRIAGE_SCORE = 2;
 /** 前端默认勾选门槛：score === 3 才默认选中。 */

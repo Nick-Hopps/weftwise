@@ -78,6 +78,18 @@ export async function POST(
     jobParams,
     'researchProvenance',
   );
+  if (
+    hasResearchProvenance
+    && jobParams.researchProvenance
+    && typeof jobParams.researchProvenance === 'object'
+    && Array.isArray((jobParams.researchProvenance as { candidateIds?: unknown }).candidateIds)
+  ) {
+    // 多源研究采集 job 不抓 URL（正文已在取文阶段落库），登录态应在候选弹窗的「登录后获取」里提供。
+    return NextResponse.json(
+      { error: 'Multi-source research ingests do not fetch URLs; supply credentials from the research candidates dialog instead.' },
+      { status: 422 },
+    );
+  }
   const researchProvenance = parseResearchProvenance(jobParams.researchProvenance);
   if (hasResearchProvenance && !researchProvenance) {
     return NextResponse.json(

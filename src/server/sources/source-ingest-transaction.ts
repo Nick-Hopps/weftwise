@@ -6,6 +6,7 @@ import { vaultPath } from '../config/env';
 import { getRawDb } from '../db/client';
 import { deleteRawSourceFiles, saveRawSource, saveUrlSource } from './source-store';
 import { createUrlSourceIdentity } from './url-source';
+import { promptSourceFilename } from './prompt-source';
 
 export interface SubjectWriteLease {
   subjectId: string;
@@ -48,6 +49,12 @@ export type PersistSourceAndEnqueueInput = PersistSourceAndEnqueueCommon & (
       kind: 'url';
       url: string;
     }
+  | {
+      /** 提示词来源：简报文本即 raw 文件，文件名由 topic + 时间戳派生。 */
+      kind: 'prompt';
+      prompt: string;
+      topic: string;
+    }
 );
 
 export interface PersistSourceAndEnqueueResult {
@@ -88,9 +95,12 @@ export function persistSourceAndEnqueueIngest(
   const sqlite = getRawDb();
   const isUrlSource = input.kind === 'url';
   const urlIdentity = isUrlSource ? createUrlSourceIdentity(input.url) : null;
+  const promptInput = input.kind === 'prompt' ? input : null;
   const safeFilename = urlIdentity
     ? urlIdentity.filename
-    : path.basename((input as { filename: string }).filename);
+    : promptInput
+      ? promptSourceFilename(promptInput.topic)
+      : path.basename((input as { filename: string }).filename);
   const rawPath = isUrlSource ? null : vaultPath('raw', input.subject.slug, safeFilename);
   let previousRaw: Buffer | null = null;
   let rawExisted = false;
@@ -122,14 +132,19 @@ export function persistSourceAndEnqueueIngest(
       rawExisted = fs.existsSync(rawPath);
       previousRaw = rawExisted ? fs.readFileSync(rawPath) : null;
     }
-    const saved = isUrlSource
+    const saved = input.kind === 'url'
       ? saveUrlSource(input.subject, input.url)
-      : saveRawSource(
-          input.subject,
-          input.filename,
-          input.content,
-          input.originUrl ? { originUrl: input.originUrl } : undefined,
-        );
+      : input.kind === 'prompt'
+        ? saveRawSource(input.subject, safeFilename, input.prompt, {
+            prompt: { topic: input.topic },
+            presentation: { title: input.topic },
+          })
+        : saveRawSource(
+            input.subject,
+            input.filename,
+            input.content,
+            input.originUrl ? { originUrl: input.originUrl } : undefined,
+          );
     if (saved.created) compensation.createdSourceId = saved.id;
 
     const now = new Date().toISOString();
@@ -196,6 +211,77 @@ export function persistSourceAndEnqueueIngest(
       } catch {
         // best-effort 补偿；原始异常仍是调用方需要处理的主错误。
       }
+    }
+    throw error;
+  }
+}
+
+export interface PersistUrlSourceOnlyInput {
+  subject: Pick<Subject, 'id' | 'slug'>;
+  lease: SubjectWriteLease;
+  url: string;
+  /** 仅供服务端协调器维持跨表事务边界。 */
+  transactionHooks?: {
+    beforePersist?: (sqlite: ReturnType<typeof getRawDb>) => void;
+    afterPersist?: (
+      sqlite: ReturnType<typeof getRawDb>,
+      result: PersistUrlSourceOnlyResult,
+    ) => void;
+  };
+}
+
+export interface PersistUrlSourceOnlyResult {
+  sourceId: string;
+  /** 本次是否新建了 source 行（同 URL 复用既有行时为 false）。 */
+  created: boolean;
+}
+
+/**
+ * 只落 URL source 行、不入队 ingest：research-import 取文阶段用。与
+ * `persistSourceAndEnqueueIngest` 同样在 IMMEDIATE transaction 内复验 Subject lease，
+ * 事务失败时删除本次新建的 sidecar。
+ */
+export function persistUrlSourceOnly(input: PersistUrlSourceOnlyInput): PersistUrlSourceOnlyResult {
+  if (input.lease.subjectId !== input.subject.id) {
+    throw new SubjectWriteLeaseError('subject-stale', 'Subject 写 lease 与目标不匹配');
+  }
+  const sqlite = getRawDb();
+  const identity = createUrlSourceIdentity(input.url);
+  const compensation: { createdSourceId: string | null } = { createdSourceId: null };
+
+  const transaction = sqlite.transaction((): PersistUrlSourceOnlyResult => {
+    const row = sqlite.prepare(`
+      SELECT slug, maintenance_state, mutation_epoch
+      FROM subjects
+      WHERE id = ?
+    `).get(input.subject.id) as {
+      slug: string;
+      maintenance_state: string;
+      mutation_epoch: number;
+    } | undefined;
+    if (!row) {
+      throw new SubjectWriteLeaseError('subject-not-found', 'Subject 已不存在');
+    }
+    if (row.slug !== input.subject.slug || row.mutation_epoch !== input.lease.mutationEpoch) {
+      throw new SubjectWriteLeaseError('subject-stale', 'Subject 已在抓取期间变更');
+    }
+    if (row.maintenance_state !== 'active') {
+      throw new SubjectWriteLeaseError('subject-maintenance', 'Subject 正在维护，请稍后重试');
+    }
+
+    input.transactionHooks?.beforePersist?.(sqlite);
+    const saved = saveUrlSource(input.subject, input.url);
+    if (saved.created) compensation.createdSourceId = saved.id;
+    const result = { sourceId: saved.id, created: saved.created };
+    input.transactionHooks?.afterPersist?.(sqlite, result);
+    return result;
+  });
+
+  try {
+    return transaction.immediate();
+  } catch (error) {
+    if (compensation.createdSourceId) {
+      deleteRawSourceFiles(input.subject.slug, identity.filename, compensation.createdSourceId);
     }
     throw error;
   }

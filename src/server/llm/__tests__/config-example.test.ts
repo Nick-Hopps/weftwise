@@ -37,7 +37,7 @@ describe('llm-config.example.json', () => {
   it('覆盖全部当前 route key 且不声明工具 Profile ID', () => {
     const expected = [
       'query', 'lint', 'merge', 'split', 'curate', 'fix', 'embedding',
-      'research:queries', 'research:triage',
+      'research:brief', 'research:queries', 'research:triage',
       'ingest:planner', 'ingest:chunk-summarizer', 'ingest:writer', 'ingest:writer-outline',
       'ingest:writer-section', 'ingest:enricher', 'ingest:image',
       'ingest:verifier', 'ingest:verifier-triage', 'ingest:verifier-apply',

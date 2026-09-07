@@ -9,6 +9,10 @@ const mocks = vi.hoisted(() => ({
   reconcile: vi.fn(),
   getPage: vi.fn(),
   readPage: vi.fn(),
+  generateBriefs: vi.fn(),
+}));
+vi.mock('../research-brief-service', () => ({
+  generateResearchBriefs: (...args: unknown[]) => mocks.generateBriefs(...args),
 }));
 
 vi.mock('@/server/jobs/queue', () => ({
@@ -114,22 +118,43 @@ describe('workflow plan', () => {
     expect(mocks.planReenrich).toHaveBeenCalledWith('s1', 'page-a');
   });
 
-  it('Research trim topic 并生成不写 Wiki 的工作流预览', async () => {
-    await expect(planWorkflowResearch(subject, '  SQLite WAL  ')).resolves.toEqual({
+  it('Research trim topic；无 brief 时同步生成简报写进预览 research 字段，默认不联网', async () => {
+    mocks.generateBriefs.mockResolvedValue(['简报：讲 WAL 的写路径与恢复。']);
+    await expect(planWorkflowResearch(subject, { topic: '  SQLite WAL  ' })).resolves.toEqual({
       kind: 'workflow',
       preHead: 'head-1',
       summary: '研究主题 SQLite WAL',
       affectedPages: [],
       diff: null,
-      warnings: [expect.stringContaining('候选')],
+      warnings: [expect.stringContaining('提示词')],
+      research: {
+        topic: 'SQLite WAL',
+        brief: '简报：讲 WAL 的写路径与恢复。',
+        webSearch: false,
+        webSearchConfigured: true,
+      },
     });
+    expect(mocks.generateBriefs).toHaveBeenCalledWith(expect.objectContaining({ topics: ['SQLite WAL'] }));
   });
 
-  it('Research 未配置 Web Search 或 topic 过长时拒绝', async () => {
+  it('Research 已带 brief 时不再生成；brief 生成失败时留空不阻断预览', async () => {
+    await expect(planWorkflowResearch(subject, { topic: 'SQLite', brief: '用户改过的简报', webSearch: true }))
+      .resolves.toMatchObject({ research: { brief: '用户改过的简报', webSearch: true } });
+    expect(mocks.generateBriefs).not.toHaveBeenCalled();
+
+    mocks.generateBriefs.mockRejectedValue(new Error('llm down'));
+    await expect(planWorkflowResearch(subject, { topic: 'SQLite' }))
+      .resolves.toMatchObject({ research: { brief: '', webSearch: false } });
+  });
+
+  it('Research 勾联网但未配置 Web Search → 拒绝；不联网则不校验；topic 过长拒绝', async () => {
+    mocks.generateBriefs.mockResolvedValue(['b']);
     mocks.webConfigured.mockReturnValue(false);
-    await expect(planWorkflowResearch(subject, 'SQLite')).rejects.toThrow(/Web search/i);
+    await expect(planWorkflowResearch(subject, { topic: 'SQLite', webSearch: true })).rejects.toThrow(/Web search/i);
+    await expect(planWorkflowResearch(subject, { topic: 'SQLite' }))
+      .resolves.toMatchObject({ research: { webSearch: false, webSearchConfigured: false } });
     mocks.webConfigured.mockReturnValue(true);
-    await expect(planWorkflowResearch(subject, 'x'.repeat(501))).rejects.toThrow(/500/);
+    await expect(planWorkflowResearch(subject, { topic: 'x'.repeat(501) })).rejects.toThrow(/500/);
   });
 
   it('cancel 只允许 active Subject 非终态 job', async () => {

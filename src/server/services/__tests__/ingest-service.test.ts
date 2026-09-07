@@ -21,7 +21,9 @@ vi.mock('../../db/repos/sources-repo', () => ({
     parsedAt: null,
     metadataJson: id === 'url-src'
       ? JSON.stringify({ kind: 'url', originUrl: 'https://example.com/a' })
-      : '{}',
+      : id === 'prompt-src'
+        ? JSON.stringify({ kind: 'prompt', topic: 'Rust async' })
+        : '{}',
   }),
 }));
 
@@ -31,7 +33,7 @@ vi.mock('../../sources/parser-registry', () => ({
   requiresBuffer: () => false,
 }));
 
-let mockLoadedKind: 'raw' | 'url' = 'raw';
+let mockLoadedKind: 'raw' | 'url' | 'prompt' = 'raw';
 const mockUpdateSourcePresentation = vi.hoisted(() => vi.fn());
 const mockUpdateUrlSourceReaderText = vi.hoisted(() => vi.fn());
 const mockLoadSourceForIngest = vi.hoisted(() => vi.fn());
@@ -51,10 +53,16 @@ vi.mock('../../sources/source-rollback', () => ({
   rollbackUnfetchedUrlSource: (input: unknown) => mockRollback(input),
 }));
 
+const mockReaderText = vi.hoisted(() => vi.fn((_sourceId: string): { text?: string; truncated: boolean } => ({ truncated: false })));
+vi.mock('../../sources/source-reader', () => ({
+  readUrlSourceReaderContent: (sourceId: string) => mockReaderText(sourceId),
+}));
+
+const mockUpdateSourceChunks = vi.hoisted(() => vi.fn());
 vi.mock('../../sources/source-store', () => ({
   getRawSourceContent: () => 'raw content',
   getRawSourceBuffer: () => null,
-  updateSourceChunks: vi.fn(),
+  updateSourceChunks: (...args: unknown[]) => mockUpdateSourceChunks(...args),
   updateSourcePresentation: (...args: unknown[]) => mockUpdateSourcePresentation(...args),
   updateUrlSourceReaderText: (...args: unknown[]) => mockUpdateUrlSourceReaderText(...args),
   saveRawSource: vi.fn(() => ({ id: 'web-src-1', contentHash: 'abc' })),
@@ -360,6 +368,115 @@ describe('ingest-service', () => {
     };
     expect(typeof opts.initialInput.languageDirective).toBe('string');
     expect(opts.initialInput.languageDirective!.length).toBeGreaterThan(0);
+  });
+
+  it('prompt Source：planner 收到 sourceDirective、writer 的 expositionDirective 换成简报展开指令；raw 源两者都没有', async () => {
+    mockSkillVersion = 9;
+    mockCleanText = '这是用户确认的简报。';
+    mockMaxTokens = 100_000;
+    const handler = handlers.get('ingest')!;
+
+    mockRunPipeline.mockClear();
+    await handler(makeJob(), vi.fn());
+    const rawOpts = (mockRunPipeline.mock.calls as unknown as Array<[unknown]>)[0][0] as {
+      initialInput: { sourceDirective?: string; expositionDirective: string };
+    };
+    expect(rawOpts.initialInput.sourceDirective).toBeUndefined();
+    expect(rawOpts.initialInput.expositionDirective).not.toContain('BRIEF');
+
+    mockLoadedKind = 'prompt';
+    mockRunPipeline.mockClear();
+    const emit = vi.fn();
+    const promptJob = makeJob();
+    promptJob.paramsJson = JSON.stringify({ ...JSON.parse(promptJob.paramsJson), sourceId: 'prompt-src' });
+    await handler(promptJob, emit);
+    const promptOpts = (mockRunPipeline.mock.calls as unknown as Array<[unknown]>)[0][0] as {
+      initialInput: { sourceDirective?: string; expositionDirective: string };
+    };
+    expect(promptOpts.initialInput.sourceDirective).toContain('BRIEF');
+    expect(promptOpts.initialInput.expositionDirective).toContain('BRIEF');
+    expect(emit).toHaveBeenCalledWith('ingest:start', expect.any(String), expect.objectContaining({ sourceKind: 'prompt' }));
+    // prompt 源没有 URL 展示元数据/阅读正文可写
+    expect(mockUpdateSourcePresentation).not.toHaveBeenCalled();
+    expect(mockUpdateUrlSourceReaderText).not.toHaveBeenCalled();
+  });
+
+  it('多源 job：从 reader text 取正文、不抓取、统一规划，page_sources 与 pagesBySource 按 sourceRefs 归属', async () => {
+    mockSkillVersion = 9;
+    mockMaxTokens = 100_000;
+    mockReaderText.mockImplementation((sourceId) => ({ text: `正文 ${sourceId}`, truncated: false }));
+    mockRunPipeline.mockClear();
+    mockCommitPending.mockClear();
+    mockUpdateSourceChunks.mockClear();
+    mockRunPipeline.mockResolvedValueOnce({
+      plan: {
+        pages: [
+          { slug: 'a', title: 'A', summary: 'sum a', sourceRefs: [{ sourceId: 'm1', chunkIds: ['c0'] }] },
+          { slug: 'b', title: 'B', summary: 'sum b', sourceRefs: [{ sourceId: 'm1', chunkIds: ['c0'] }, { sourceId: 'm2', chunkIds: ['c0'] }] },
+        ],
+      },
+      subjectSlug: 'general',
+      languageDirective: 'x',
+      sources: [{ sourceId: 'm1', filename: 'a.html' }, { sourceId: 'm2', filename: 'b.html' }],
+      writerOutputs: [],
+    } as never);
+    mockCommitPending.mockResolvedValueOnce({
+      pagesCreated: ['a', 'b', 'index', 'log'],
+      pagesUpdated: [],
+      linksAdded: 0,
+      commitSha: 'sha-multi',
+    });
+
+    const job = makeJob();
+    job.paramsJson = JSON.stringify({
+      subjectId: 's1',
+      sources: [{ sourceId: 'm1', filename: 'a.html' }, { sourceId: 'm2', filename: 'b.html' }],
+      researchProvenance: { runId: 'run-1', approvalId: 'approval-1', candidateIds: ['c1', 'c2'] },
+    });
+    const emit = vi.fn();
+    const result = await handlers.get('ingest')!(job, emit) as {
+      pagesBySource?: Record<string, string[]>;
+      commitSha: string;
+    };
+
+    expect(mockLoadSourceForIngest).not.toHaveBeenCalled();
+    expect(emit).toHaveBeenCalledWith('ingest:start', expect.any(String), expect.objectContaining({ sourceKind: 'multi', sourceCount: 2 }));
+    const opts = (mockRunPipeline.mock.calls as unknown as Array<[unknown]>)[0][0] as {
+      initialInput: { sources: unknown[]; chunkRefs: Array<{ key: string; content: string }> };
+    };
+    expect(opts.initialInput.sources).toEqual([
+      { sourceId: 'm1', filename: 'a.html' },
+      { sourceId: 'm2', filename: 'b.html' },
+    ]);
+    const prefixes = new Set(opts.initialInput.chunkRefs.map((ref) => ref.key.split(':')[0]));
+    expect(prefixes).toEqual(new Set(['m1', 'm2']));
+    expect(opts.initialInput.chunkRefs.some((ref) => ref.content.includes('正文 m1'))).toBe(true);
+    expect(mockUpdateSourceChunks.mock.calls.map((call) => call[0])).toEqual(['m1', 'm2']);
+
+    // commitPending 第三参携带按 sourceRefs 归属的 page_sources 链接（不再按单 sourceId 全量挂）
+    const commitArgs = mockCommitPending.mock.calls[0] as unknown as [unknown, unknown, { links: Array<{ sourceId: string; pageSlugs: string[] }> } | undefined];
+    expect(commitArgs[2]?.links).toEqual(expect.arrayContaining([
+      { sourceId: 'm1', pageSlugs: ['a', 'b'] },
+      { sourceId: 'm2', pageSlugs: ['b'] },
+    ]));
+    expect(result.pagesBySource).toEqual({ m1: ['a', 'b'], m2: ['b'] });
+    expect(result.commitSha).toBe('sha-multi');
+  });
+
+  it('多源 job：任一 source 缺 reader text → 启动前失败并指明 sourceId，不调流水线', async () => {
+    mockSkillVersion = 9;
+    mockMaxTokens = 100_000;
+    mockReaderText.mockImplementation((sourceId) => sourceId === 'm1'
+      ? { text: '正文 m1', truncated: false }
+      : { truncated: false });
+    mockRunPipeline.mockClear();
+    const job = makeJob();
+    job.paramsJson = JSON.stringify({
+      subjectId: 's1',
+      sources: [{ sourceId: 'm1', filename: 'a.html' }, { sourceId: 'm2', filename: 'b.html' }],
+    });
+    await expect(handlers.get('ingest')!(job, vi.fn())).rejects.toThrow(/m2/);
+    expect(mockRunPipeline).not.toHaveBeenCalled();
   });
 
   it('URL Source 每次重新抓取后清除旧 checkpoint，避免混用不同网页版本', async () => {

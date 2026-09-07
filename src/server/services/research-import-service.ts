@@ -1,25 +1,49 @@
+/**
+ * research-import coordinator：候选批准后的**取文阶段**。
+ *
+ * 逐候选 claim → 落 URL source 行 → 现场抓取并解析 → 成功写 reader text 置 `fetched`；
+ * 需要登录置 `auth-required`（保留 source 行承接授权）；其它失败回滚 source 行置 `failed`。
+ * 全部处理完 run 置 `awaiting-ingest`，等用户在候选弹窗确认后由
+ * `POST /api/research-runs/:id/ingest` 入队**一个**多源 ingest job。本 job 不再入队 ingest。
+ *
+ * 同一 job 类型也承担 refetch：params 带 `candidateIds` 时只处理这些候选，可选 `sourceAuthGrantId`
+ * 为其中一条需要登录的候选提供凭据（grant 绑定本 coordinator job 与该 source）。
+ */
 import type { Job, ResearchCandidateIngestStatus } from '@/lib/contracts';
 import { describeErrorMessage } from '@/lib/error-format';
 import * as subjectsRepo from '../db/repos/subjects-repo';
+import * as sourcesRepo from '../db/repos/sources-repo';
 import * as researchRepo from '../db/repos/research-provenance-repo';
 import { registerHandler } from '../jobs/worker';
 import {
   acquireSubjectWriteLease,
-  persistSourceAndEnqueueIngest,
+  persistUrlSourceOnly,
 } from '../sources/source-ingest-transaction';
+import { loadSourceForIngest } from '../sources/source-loader';
+import { deleteSourceAuthGrant, readSourceAuthGrant } from '../sources/source-auth-grant';
+import { rollbackUnfetchedUrlSource } from '../sources/source-rollback';
+import { updateSourcePresentation, updateUrlSourceReaderText } from '../sources/source-store';
+import { UrlAuthenticationRequiredError } from '../sources/url-fetcher';
 import {
   canonicalizeResearchSelection,
   validateStoredResearchCandidates,
 } from './research-provenance';
 
-const DELIVERY_LEASE_MS = 60_000;
-const PARAM_KEYS = new Set(['runId', 'approvalId', 'subjectId']);
+/** 抓取（10s/跳 × 最多 5 跳）+ 解析可能超过 1 分钟；租约给足，写回前再续一次。 */
+const DELIVERY_LEASE_MS = 180_000;
+const REQUIRED_PARAM_KEYS = ['runId', 'approvalId', 'subjectId'] as const;
+const OPTIONAL_PARAM_KEYS = ['candidateIds', 'sourceAuthGrantId'] as const;
+const PARAM_KEYS = new Set<string>([...REQUIRED_PARAM_KEYS, ...OPTIONAL_PARAM_KEYS]);
 const SENSITIVE_ERROR_PATTERN = /(?:https?:\/\/|file:\/\/|\/(?:Users|home|private|var|etc)\/|[a-z]:\\|bearer\s+|sk-[a-z0-9_-]+|(?:api[-_ ]?key|token|authorization|password|credential)\s*[:=])/i;
 
 interface ResearchImportParams {
   runId: string;
   approvalId: string;
   subjectId: string;
+  /** refetch：只处理这些候选；缺省处理审批选中的全部候选。 */
+  candidateIds?: string[];
+  /** refetch：为需要登录的候选提供凭据；grant 绑定本 job 与目标 source。 */
+  sourceAuthGrantId?: string;
 }
 
 type Emit = (
@@ -29,8 +53,11 @@ type Emit = (
 ) => void;
 
 export interface ResearchImportDependencies {
-  /** @deprecated URL 抓取已由 child ingest worker 负责；保留测试/调用签名兼容。 */
-  fetchUrlSource?: (url: string) => Promise<{ filename: string; content: string }>;
+  /** 抓取器注入点（测试用）；缺省用真实 `fetchUrlSource`。 */
+  fetchUrlSource?: (
+    url: string,
+    options?: { credentials?: { origin: string; cookie?: string; authorization?: string } },
+  ) => Promise<{ filename: string; content: string }>;
 }
 
 export interface ResearchImportResult extends Record<string, unknown> {
@@ -45,9 +72,8 @@ export interface ResearchImportResult extends Record<string, unknown> {
 export async function runResearchImportJob(
   job: Job,
   emit: Emit,
-  _dependencies: ResearchImportDependencies = {},
+  dependencies: ResearchImportDependencies = {},
 ): Promise<ResearchImportResult> {
-  void _dependencies;
   const params = parseResearchImportParams(job);
   const stored = researchRepo.findResearchRunById(params.runId, params.subjectId);
   if (
@@ -86,11 +112,18 @@ export async function runResearchImportJob(
     throw new Error('Research import approval evidence is inconsistent');
   }
 
-  emit('research-import:start', '开始调度已批准的 Research 候选', {
+  const targetIds = params.candidateIds
+    ? params.candidateIds.filter((candidateId) => selectedIds.includes(candidateId))
+    : selectedIds;
+  if (params.candidateIds && targetIds.length !== params.candidateIds.length) {
+    throw new Error('Research import candidateIds are not part of the approved selection');
+  }
+
+  emit('research-import:start', '开始获取已批准的 Research 候选原文', {
     runId: params.runId,
-    candidateCount: selectedIds.length,
+    candidateCount: targetIds.length,
   });
-  for (const candidateId of selectedIds) {
+  for (const candidateId of targetIds) {
     const snapshot = snapshotsById.get(candidateId);
     if (!snapshot) throw new Error('Research import candidate snapshot is missing');
     const claim = researchRepo.claimResearchDelivery({
@@ -99,92 +132,155 @@ export async function runResearchImportJob(
       leaseMs: DELIVERY_LEASE_MS,
     });
     if (!claim) continue;
+    const claimToken = claim.claimToken!;
 
+    let sourceId: string | null = claim.sourceId;
+    let createdSource = false;
     try {
-      if (claim.sourceId && !claim.ingestJobId) {
-        const child = researchRepo.enqueueResearchDeliveryFromSourceAtomic({
-          runId: params.runId,
-          subjectId: params.subjectId,
+      emit('research-import:fetching', '正在获取 Research 候选原文', { candidateId });
+      if (!sourceId) {
+        const lease = acquireSubjectWriteLease(subject.id);
+        const renewed = researchRepo.renewResearchDeliveryClaim({
           approvalId: params.approvalId,
           candidateId,
-          claimToken: claim.claimToken!,
-          sourceId: claim.sourceId,
+          claimToken,
+          leaseMs: DELIVERY_LEASE_MS,
         });
-        emit('research-import:queued', 'Research 候选已从现有来源恢复 Ingest 队列', {
-          candidateId,
-          sourceId: claim.sourceId,
-          ingestJobId: child.id,
-          recovered: true,
+        if (!renewed) {
+          emit('research-import:claim-lost', 'Research 候选租约已失效', { candidateId });
+          continue;
+        }
+        const persisted = persistUrlSourceOnly({
+          subject,
+          lease,
+          url: snapshot.normalizedUrl,
+          transactionHooks: {
+            beforePersist: (sqlite) => {
+              researchRepo.assertResearchDeliveryClaimInTransaction(sqlite, {
+                approvalId: params.approvalId,
+                candidateId,
+                claimToken,
+              });
+            },
+            afterPersist: (sqlite, result) => {
+              researchRepo.attachResearchDeliverySourceInTransaction(sqlite, {
+                approvalId: params.approvalId,
+                candidateId,
+                claimToken,
+                sourceId: result.sourceId,
+              });
+            },
+          },
         });
-        continue;
+        sourceId = persisted.sourceId;
+        createdSource = persisted.created;
       }
 
-      emit('research-import:linking', '正在创建 Research URL Source', { candidateId });
-      const lease = acquireSubjectWriteLease(subject.id);
-      const claimToken = claim.claimToken!;
-      const renewed = researchRepo.renewResearchDeliveryClaim({
+      const source = sourcesRepo.getSource(sourceId);
+      if (!source || source.subjectId !== subject.id) {
+        throw new Error('Research delivery source is unavailable');
+      }
+      const grant = params.sourceAuthGrantId
+        ? readSourceAuthGrant(params.sourceAuthGrantId, { jobId: job.id, sourceId })
+        : null;
+      const loaded = await loadSourceForIngest(source, subject.slug, {
+        ...(dependencies.fetchUrlSource ? { fetchUrlSource: dependencies.fetchUrlSource as never } : {}),
+        ...(grant
+          ? { credentials: { origin: grant.authOrigin, cookie: grant.cookie, authorization: grant.authorization } }
+          : {}),
+      });
+      // 抓取耗时后先续租再写回：租约已被别的 claim 接管时不能覆盖它的 source 数据
+      const stillMine = researchRepo.renewResearchDeliveryClaim({
         approvalId: params.approvalId,
         candidateId,
         claimToken,
         leaseMs: DELIVERY_LEASE_MS,
       });
-      if (!renewed) {
-        emit('research-import:claim-lost', 'Research 候选租约已失效', { candidateId });
+      if (!stillMine) {
+        emit('research-import:claim-lost', 'Research 候选租约已失效（抓取耗时过长）', { candidateId });
         continue;
       }
-
-      const persisted = persistSourceAndEnqueueIngest({
-        kind: 'url',
-        subject,
-        lease,
-        url: snapshot.normalizedUrl,
-        jobParams: {
-          researchProvenance: {
-            runId: params.runId,
-            approvalId: params.approvalId,
-            candidateId,
-          },
-        },
-        transactionHooks: {
-          beforePersist: (sqlite) => {
-            researchRepo.assertResearchDeliveryClaimInTransaction(sqlite, {
-              approvalId: params.approvalId,
-              candidateId,
-              claimToken,
-            });
-          },
-          afterEnqueue: (sqlite, result) => {
-            researchRepo.markResearchDeliveryQueuedInTransaction(sqlite, {
-              approvalId: params.approvalId,
-              candidateId,
-              claimToken,
-              sourceId: result.sourceId,
-              ingestJobId: result.job.id,
-            });
-          },
-        },
-      });
-      emit('research-import:queued', 'Research 候选已进入 Ingest 队列', {
+      updateSourcePresentation(sourceId, { title: loaded.title, description: loaded.description });
+      updateUrlSourceReaderText(sourceId, loaded.cleanText);
+      const fetched = researchRepo.markResearchDeliveryFetched({
+        approvalId: params.approvalId,
         candidateId,
-        sourceId: persisted.sourceId,
-        ingestJobId: persisted.job.id,
+        claimToken,
+        sourceId,
+      });
+      if (fetched && grant && params.sourceAuthGrantId) {
+        try {
+          deleteSourceAuthGrant(params.sourceAuthGrantId);
+        } catch {
+          emit('research-import:warn', 'Authentication grant cleanup failed; it will expire automatically', { candidateId });
+        }
+      }
+      emit('research-import:fetched', 'Research 候选原文已获取', {
+        candidateId,
+        sourceId,
+        recorded: fetched,
+        chars: loaded.cleanText.length,
       });
     } catch (error) {
+      if (error instanceof UrlAuthenticationRequiredError && sourceId) {
+        const recorded = researchRepo.markResearchDeliveryAuthRequired({
+          approvalId: params.approvalId,
+          candidateId,
+          claimToken,
+          error: {
+            code: error.code,
+            message: error.message,
+            status: error.status,
+            authOrigin: error.authOrigin,
+          },
+        });
+        emit('research-import:auth-required', 'Research 候选需要登录后才能获取', {
+          candidateId,
+          sourceId,
+          status: error.status,
+          authOrigin: error.authOrigin,
+          recorded,
+        });
+        continue;
+      }
+      // 取文失败 = 这篇根本没采到：本次新建且尚无引用的 source 行不该留下（否则 Health 报孤立来源）。
+      let rolledBack = false;
+      if (sourceId && createdSource) {
+        const source = sourcesRepo.getSource(sourceId);
+        if (source) {
+          try {
+            rolledBack = await rollbackUnfetchedUrlSource({ subject, source, jobId: job.id });
+          } catch (rollbackError) {
+            console.error('[research-import] source rollback failed', rollbackError);
+          }
+        }
+      }
       const failed = researchRepo.failResearchDeliveryClaim({
         approvalId: params.approvalId,
         candidateId,
-        claimToken: claim.claimToken!,
+        claimToken,
         error: safeImportError(error),
+        clearSourceId: rolledBack || !sourceId,
       });
-      emit('research-import:candidate-failed', 'Research 候选导入失败', {
+      emit('research-import:candidate-failed', 'Research 候选原文获取失败', {
         candidateId,
         recorded: failed,
+        sourceRolledBack: rolledBack,
       });
     }
   }
 
+  const awaiting = researchRepo.markResearchRunAwaitingIngestAtomic(params.runId);
   const latest = researchRepo.findResearchRunById(params.runId, params.subjectId);
-  if (!latest) throw new Error('Research run disappeared after import coordination');
+  if (!latest) throw new Error('Research run disappeared after fetch coordination');
+  const counts = countDeliveries(latest.deliveries.map((delivery) => delivery.status));
+  emit(
+    'research-import:awaiting-ingest',
+    awaiting
+      ? `原文获取完成：${counts.fetched} 篇可采集、${counts.failed} 篇失败、${counts.authRequired} 篇需登录，等待确认`
+      : 'Research 候选原文处理完成',
+    { runId: params.runId, ...counts, awaitingIngest: awaiting },
+  );
   return {
     deliveries: latest.deliveries.map((delivery) => ({
       candidateId: delivery.candidateId,
@@ -192,6 +288,18 @@ export async function runResearchImportJob(
       sourceId: delivery.sourceId,
       ingestJobId: delivery.ingestJobId,
     })),
+  };
+}
+
+function countDeliveries(statuses: ResearchCandidateIngestStatus[]): {
+  fetched: number;
+  failed: number;
+  authRequired: number;
+} {
+  return {
+    fetched: statuses.filter((status) => status === 'fetched').length,
+    failed: statuses.filter((status) => status === 'failed').length,
+    authRequired: statuses.filter((status) => status === 'auth-required').length,
   };
 }
 
@@ -205,7 +313,7 @@ function parseResearchImportParams(job: Job): ResearchImportParams {
   }
   if (!isRecord(value)) throw new Error('Research import params must be an object');
   const keys = Object.keys(value);
-  if (keys.some((key) => !PARAM_KEYS.has(key)) || keys.length !== PARAM_KEYS.size) {
+  if (keys.some((key) => !PARAM_KEYS.has(key)) || REQUIRED_PARAM_KEYS.some((key) => !(key in value))) {
     throw new Error('Research import params contain unknown or missing fields');
   }
   if (![value.runId, value.approvalId, value.subjectId].every(isNonEmptyString)) {
@@ -214,7 +322,22 @@ function parseResearchImportParams(job: Job): ResearchImportParams {
   if (!job.subjectId || value.subjectId !== job.subjectId) {
     throw new Error('Research import params subjectId does not match job subject');
   }
-  return value as unknown as ResearchImportParams;
+  if (
+    value.candidateIds !== undefined
+    && (!Array.isArray(value.candidateIds) || value.candidateIds.length === 0 || !value.candidateIds.every(isNonEmptyString))
+  ) {
+    throw new Error('Research import params candidateIds must be a non-empty string array');
+  }
+  if (value.sourceAuthGrantId !== undefined && !isNonEmptyString(value.sourceAuthGrantId)) {
+    throw new Error('Research import params sourceAuthGrantId must be a non-empty string');
+  }
+  return {
+    runId: value.runId as string,
+    approvalId: value.approvalId as string,
+    subjectId: value.subjectId as string,
+    ...(value.candidateIds ? { candidateIds: canonicalizeResearchSelection(value.candidateIds as string[]) } : {}),
+    ...(value.sourceAuthGrantId ? { sourceAuthGrantId: value.sourceAuthGrantId as string } : {}),
+  };
 }
 
 function parseSelectedCandidateIds(json: string): string[] {
@@ -237,9 +360,9 @@ function parseSelectedCandidateIds(json: string): string[] {
 function safeImportError(error: unknown): { code: string; message: string } {
   const message = describeErrorMessage(error);
   return {
-    code: 'RESEARCH_CANDIDATE_IMPORT_FAILED',
+    code: 'RESEARCH_CANDIDATE_FETCH_FAILED',
     message: !message || SENSITIVE_ERROR_PATTERN.test(message)
-      ? 'Candidate import failed.'
+      ? 'Candidate fetch failed.'
       : message.slice(0, 500),
   };
 }

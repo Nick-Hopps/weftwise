@@ -8,6 +8,7 @@ import type {
   TagBatchInput,
   TagBatchPreviewInput,
   WorkflowPreviewInput,
+  PendingActionResearchOverride,
 } from '@/lib/contracts';
 import * as conversationsRepo from '../db/repos/conversations-repo';
 import * as pendingActionsRepo from '../db/repos/pending-actions-repo';
@@ -34,7 +35,9 @@ import {
   applyPlannedPageOperation,
   type PlannedPageOperation,
 } from '../wiki/page-operation-plan';
+import { enqueuePromptIngest } from './prompt-ingest-service';
 import {
+  finalizeWorkflowStartActionWithJob,
   finalizeAppliedHistoryRevertAction,
   finalizeAppliedPageAction,
   finalizeWorkflowCancelAction,
@@ -105,7 +108,8 @@ export type PendingActionErrorCode =
   | 'ACTION_STALE_PREVIEW'
   | 'ACTION_PAYLOAD_MISMATCH'
   | 'ACTION_PLAN_INVALID'
-  | 'ACTION_APPLY_FAILED';
+  | 'ACTION_APPLY_FAILED'
+  | 'ACTION_OVERRIDE_NOT_ALLOWED';
 
 export class PendingActionError extends Error {
   constructor(
@@ -365,7 +369,7 @@ async function planWorkflowPreview(
     case 'workflow-reenrich-start':
       return planWorkflowReenrich(subject, input.payload.slug);
     case 'workflow-research-start':
-      return planWorkflowResearch(subject, input.payload.topic);
+      return planWorkflowResearch(subject, input.payload);
     case 'workflow-image-insert-start':
       return planWorkflowImageInsert(subject, input.payload);
     case 'workflow-cancel':
@@ -401,6 +405,15 @@ export async function createPendingWorkflowActionPreview(input: {
       error instanceof Error ? error.message : 'Unable to plan this workflow action.',
       409,
     );
+  }
+  // 研究：预览阶段生成的 brief 与联网选项进 payload（hash 覆盖），批准时按它入队；
+  // 卡片内嵌编辑后通过 payloadOverride 覆盖同一字段。
+  if (normalized.operation === 'workflow-research-start' && preview.research) {
+    normalized.payload = {
+      ...normalized.payload,
+      brief: preview.research.brief,
+      webSearch: preview.research.webSearch,
+    };
   }
   const payloadHash = hashPendingActionPayload({
     conversationId: input.conversationId,
@@ -611,7 +624,11 @@ async function replanRecord(record: PendingActionRecord, subject: Subject): Prom
 }
 
 export async function approvePendingAction(input: {
-  id: string; subject: Subject; now?: Date;
+  id: string;
+  subject: Subject;
+  now?: Date;
+  /** 研究卡片内嵌编辑的结果；只允许 workflow-research-start。 */
+  payloadOverride?: PendingActionResearchOverride;
 }): Promise<PendingActionView> {
   const now = input.now ?? new Date();
   const nowIso = now.toISOString();
@@ -619,8 +636,15 @@ export async function approvePendingAction(input: {
   const initial = scopedRecord(input.id, input.subject.id);
   const terminal = assertConsumable(initial);
   if (terminal) return terminal;
+  if (input.payloadOverride && initial.operation !== 'workflow-research-start') {
+    throw new PendingActionError(
+      'ACTION_OVERRIDE_NOT_ALLOWED',
+      'Only research actions accept a payload override.',
+      400,
+    );
+  }
 
-  const approved = pendingActionsRepo.claimApproval(input.id, input.subject.id, nowIso);
+  let approved = pendingActionsRepo.claimApproval(input.id, input.subject.id, nowIso);
   if (!approved) {
     const current = scopedRecord(input.id, input.subject.id);
     const currentTerminal = assertConsumable(current);
@@ -644,6 +668,32 @@ export async function approvePendingAction(input: {
     pendingActionsRepo.markFailed(input.id, input.subject.id,
       JSON.stringify({ code: 'ACTION_PAYLOAD_MISMATCH', message: 'Stored action payload changed.' }), nowIso);
     throw new PendingActionError('ACTION_PAYLOAD_MISMATCH', 'Stored action payload changed.', 409);
+  }
+
+  // 研究卡片的用户修改：覆盖 brief/webSearch 并重算 hash 落回记录，之后一律按记录重规划。
+  if (
+    input.payloadOverride
+    && approved.operation === 'workflow-research-start'
+    && typeof payload === 'object' && payload !== null && !Array.isArray(payload)
+  ) {
+    const overridden = {
+      ...(payload as Record<string, unknown>),
+      brief: input.payloadOverride.brief.trim(),
+      webSearch: input.payloadOverride.webSearch,
+    };
+    const overriddenHash = hashPendingActionPayload({
+      conversationId: approved.conversationId, subjectId: approved.subjectId,
+      operation: approved.operation, payload: overridden,
+    });
+    const replaced = pendingActionsRepo.replaceApprovedPayload({
+      id: input.id, subjectId: input.subject.id,
+      payloadJson: canonicalJson(overridden), payloadHash: overriddenHash, updatedAt: nowIso,
+    });
+    if (!replaced) {
+      throw new PendingActionError('ACTION_IN_PROGRESS', 'Action is already being processed.', 409);
+    }
+    approved = replaced;
+    payload = overridden;
   }
 
   let replanned: ReplannedAction;
@@ -770,18 +820,41 @@ export async function approvePendingAction(input: {
             nowIso,
           });
           break;
-        case 'workflow-research-start':
-          finalizeWorkflowStartAction({
+        case 'workflow-research-start': {
+          const research = replanned.workflowInput.payload;
+          // 旧卡片（payload 无 brief/webSearch 字段）仍按当年语义联网研究
+          const legacy = research.brief === undefined && research.webSearch === undefined;
+          const brief = research.brief?.trim() ?? '';
+          if (legacy || research.webSearch) {
+            finalizeWorkflowStartAction({
+              actionId: input.id,
+              subjectId: input.subject.id,
+              type: 'research',
+              params: {
+                topic: research.topic,
+                ...(brief ? { brief } : {}),
+                subjectId: input.subject.id,
+              },
+              nowIso,
+            });
+            break;
+          }
+          if (!brief) {
+            throw new Error('Research brief is empty; write one or enable web search.');
+          }
+          const enqueued = enqueuePromptIngest({
+            subject: input.subject,
+            prompt: brief,
+            topic: research.topic,
+          });
+          finalizeWorkflowStartActionWithJob({
             actionId: input.id,
             subjectId: input.subject.id,
-            type: 'research',
-            params: {
-              topic: replanned.workflowInput.payload.topic,
-              subjectId: input.subject.id,
-            },
+            jobId: enqueued.job.id,
             nowIso,
           });
           break;
+        }
         case 'workflow-image-insert-start':
           finalizeWorkflowStartAction({
             actionId: input.id,

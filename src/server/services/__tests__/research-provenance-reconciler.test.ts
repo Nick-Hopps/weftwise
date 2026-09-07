@@ -86,6 +86,47 @@ describe('materializeIngestProvenance', () => {
     });
   });
 
+  it('多源 job：传入 sourceId 时 touchedPages 只保留 pagesBySource 归属该 source 的页；不传则全量', async () => {
+    const reconciler = await import('../research-provenance-reconciler');
+    const multi = job({
+      resultJson: JSON.stringify({
+        pagesCreated: ['alpha', 'zeta', 'index'],
+        pagesUpdated: ['beta'],
+        commitSha: 'result-head',
+        pagesBySource: { 'src-1': ['alpha', 'beta'], 'src-2': ['zeta'] },
+      }),
+    });
+    const scoped = reconciler.materializeIngestProvenance(
+      multi,
+      { id: 'subject-1', slug: 'general' },
+      [operation({ id: 'op-a' })],
+      new Set(['subject-1:index']),
+      'src-2',
+    );
+    expect(scoped.touchedPages).toEqual([
+      { slug: 'zeta', action: 'created', system: false },
+    ]);
+    expect(scoped.commitSha).toBe('result-head');
+
+    const all = reconciler.materializeIngestProvenance(
+      multi,
+      { id: 'subject-1', slug: 'general' },
+      [operation({ id: 'op-a' })],
+      new Set(['subject-1:index']),
+    );
+    expect(all.touchedPages.map((page) => page.slug)).toEqual(['alpha', 'beta', 'index', 'zeta']);
+
+    // 单源旧 result（无 pagesBySource）即使传 sourceId 也保持全量，不误删证据
+    const legacy = reconciler.materializeIngestProvenance(
+      job({ resultJson: JSON.stringify({ pagesCreated: ['alpha'], pagesUpdated: [], commitSha: 'h' }) }),
+      { id: 'subject-1', slug: 'general' },
+      [],
+      new Set(),
+      'src-9',
+    );
+    expect(legacy.touchedPages.map((page) => page.slug)).toEqual(['alpha']);
+  });
+
   it('result 损坏或缺失时回退 applied operations', async () => {
     const reconciler = await import('../research-provenance-reconciler');
     const result = reconciler.materializeIngestProvenance(

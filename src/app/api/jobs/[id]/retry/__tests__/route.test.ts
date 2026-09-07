@@ -54,8 +54,10 @@ vi.mock('@/server/services/research-approval-service', () => {
     retryResearchIngestJob: (...args: Parameters<typeof mockRetryResearchIngestJob>) => (
       mockRetryResearchIngestJob(...args)
     ),
+    retryResearchMultiIngestJob: (...args: unknown[]) => mockRetryResearchMultiIngestJob(...args),
   };
 });
+const mockRetryResearchMultiIngestJob = vi.hoisted(() => vi.fn());
 
 import { POST } from '../route';
 
@@ -205,6 +207,34 @@ describe('POST /api/jobs/[id]/retry', () => {
       status: 'pending',
       researchRun: { id: 'run-1', status: 'importing' },
     });
+  });
+
+  it('202 当 failed 多源 Research ingest（provenance 带 candidateIds）→ 走多 delivery 恢复原语', async () => {
+    mockGet
+      .mockReturnValueOnce({
+        id: 'j1', type: 'ingest', status: 'failed', subjectId: 'sub1',
+        paramsJson: JSON.stringify({
+          subjectId: 'sub1',
+          sources: [{ sourceId: 's1', filename: 'a.html' }, { sourceId: 's2', filename: 'b.html' }],
+          researchProvenance: {
+            runId: 'run-1', approvalId: 'approval-1', candidateIds: ['c1', 'c2'], idempotencyKey: 'k',
+          },
+        }),
+      })
+      .mockReturnValueOnce({ id: 'j1', type: 'ingest', status: 'pending', subjectId: 'sub1' });
+    mockGetSource.mockReturnValue({ id: 's1', subjectId: 'sub1', filename: 'a.html' });
+    mockRetryResearchMultiIngestJob.mockReturnValue({
+      run: { id: 'run-1', subjectId: 'sub1', status: 'importing', version: 5 },
+    });
+
+    const res = await call();
+
+    expect(res.status).toBe(202);
+    expect(mockRetryResearchMultiIngestJob).toHaveBeenCalledWith({
+      runId: 'run-1', approvalId: 'approval-1', ingestJobId: 'j1', subjectId: 'sub1',
+    });
+    expect(mockRetryResearchIngestJob).not.toHaveBeenCalled();
+    expect(mockRequeue).not.toHaveBeenCalled();
   });
 
   it('409 当 Research provenance 损坏，不触达状态机', async () => {

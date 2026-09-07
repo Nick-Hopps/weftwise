@@ -5,6 +5,7 @@ import { getById as getSubjectById } from '@/server/db/repos/subjects-repo';
 import { getRawSourceContent } from '@/server/sources/source-store';
 import { analyzeHtmlSafety } from '@/server/sources/html-safety';
 import { readUrlSourceReference } from '@/server/sources/url-source';
+import { readPromptSourceReference } from '@/server/sources/prompt-source';
 import { readUrlSourceReaderContent } from '@/server/sources/source-reader';
 import { SourceViewer } from '../../_components/source-viewer';
 import { PageSubjectSync } from '@/components/subjects/page-subject-sync';
@@ -68,6 +69,7 @@ export default async function SourcePage({ params }: { params: Promise<{ id: str
         content={content}
         htmlSafety={htmlSafety}
         sourceUrl={urlReference?.originUrl}
+        isPromptSource={readPromptSourceReference(source) !== null}
         readerText={readerContent.text}
         readerTextTruncated={readerContent.truncated}
       />

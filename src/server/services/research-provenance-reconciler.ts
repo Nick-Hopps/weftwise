@@ -20,7 +20,9 @@ import {
 import { checkThinPages } from './lint-deterministic';
 import { normalizeSlug } from '../wiki/page-identity';
 
-const TERMINAL_DELIVERY = new Set(['completed', 'failed']);
+const TERMINAL_DELIVERY = new Set(['completed', 'failed', 'skipped']);
+/** 取文阶段的稳定态：还没有 ingest job，等用户在候选弹窗确认。 */
+const FETCH_STAGE_SETTLED = new Set(['fetched', 'auth-required', 'failed']);
 const SAFE_ERROR_LIMIT = 500;
 const SENSITIVE_ERROR_PATTERN = /(?:https?:\/\/|file:\/\/|\/(?:Users|home|private|var|etc)\/|[a-z]:\\|bearer\s+|sk-[a-z0-9_-]+|(?:api[-_ ]?key|token|authorization|password|credential)\s*[:=])/i;
 
@@ -39,14 +41,17 @@ export function materializeIngestProvenance(
   subject: { id: string; slug: string },
   operations: OperationRow[],
   metaPageKeys: Set<string>,
+  /** 多源 job：只保留 result.pagesBySource 归属该 source 的页；result 无该映射时保持全量。 */
+  sourceId?: string,
 ): MaterializedIngestProvenance {
   const operationIds = [...new Set(operations.map((row) => row.id))].sort();
   const result = parseIngestResult(job.resultJson);
   let created: string[];
   let updated: string[];
   if (result) {
-    created = result.pagesCreated;
-    updated = result.pagesUpdated;
+    const scoped = sourceId && result.pagesBySource ? new Set(result.pagesBySource[sourceId] ?? []) : null;
+    created = scoped ? result.pagesCreated.filter((slug) => scoped.has(slug)) : result.pagesCreated;
+    updated = scoped ? result.pagesUpdated.filter((slug) => scoped.has(slug)) : result.pagesUpdated;
   } else {
     const scope = buildPostconditionScope(job.id, subject, operations);
     created = scope.createdSlugs;
@@ -83,11 +88,36 @@ export function reconcileResearchRun(runId: string): void {
   if (!stored || !['importing', 'verifying'].includes(stored.run.status)) return;
 
   const coordinator = stored.approval ? queue.get(stored.approval.coordinatorJobId) : null;
-  if (coordinator?.status === 'failed') {
-    researchRepo.failUnscheduledResearchDeliveries(runId, {
-      code: 'RESEARCH_COORDINATOR_FAILED',
-      message: 'Research import coordinator did not schedule this candidate.',
-    });
+  // coordinator 任一终态后，仍留在 pending/fetching 的 delivery 都不可能再被推进
+  // （completed 时是租约过期让 CAS 失败留下的残行）：一律终结为 failed，供用户重取。
+  if (coordinator && (coordinator.status === 'failed' || coordinator.status === 'completed')) {
+    researchRepo.failUnscheduledResearchDeliveries(runId, coordinator.status === 'failed'
+      ? {
+          code: 'RESEARCH_COORDINATOR_FAILED',
+          message: 'Research import coordinator did not schedule this candidate.',
+        }
+      : {
+          code: 'RESEARCH_FETCH_LEASE_EXPIRED',
+          message: 'Research candidate fetch did not finish within its lease; fetch it again.',
+        });
+    stored = researchRepo.findResearchRunById(runId) ?? stored;
+  }
+
+  // 取文阶段收口：coordinator 已终态、所有 delivery 离开 pending/fetching 且尚无任何 ingest job
+  // → run 该停在 awaiting-ingest 等用户确认（coordinator 在写 awaiting-ingest 前崩溃时由此补齐）。
+  if (
+    stored.run.status === 'importing'
+    && coordinator
+    && ['completed', 'failed'].includes(coordinator.status)
+    && stored.deliveries.length > 0
+    && stored.deliveries.every((delivery) => (
+      delivery.ingestJobId === null && FETCH_STAGE_SETTLED.has(delivery.status)
+    ))
+    // 一篇都没取到 → 不停在 awaiting-ingest，交给下面的终态聚合记 failed（用户可重试/重选）
+    && stored.deliveries.some((delivery) => delivery.status === 'fetched' || delivery.status === 'auth-required')
+  ) {
+    researchRepo.markResearchRunAwaitingIngestAtomic(runId);
+    return;
   }
 
   const subject = subjectsRepo.getById(stored.run.subjectId);
@@ -138,6 +168,7 @@ export function reconcileResearchRun(runId: string): void {
         subject,
         operations,
         pagesRepo.getMetaPageKeys(subject.id),
+        delivery.sourceId ?? undefined,
       );
     } catch {
       evidence = {
@@ -324,6 +355,7 @@ function parseIngestResult(json: string | null): {
   pagesCreated: string[];
   pagesUpdated: string[];
   commitSha: string | null;
+  pagesBySource: Record<string, string[]> | null;
 } | null {
   if (!json) return null;
   try {
@@ -331,10 +363,16 @@ function parseIngestResult(json: string | null): {
     if (!isRecord(value)) return null;
     if (!isStringArray(value.pagesCreated) || !isStringArray(value.pagesUpdated)) return null;
     if (value.commitSha !== undefined && typeof value.commitSha !== 'string') return null;
+    let pagesBySource: Record<string, string[]> | null = null;
+    if (value.pagesBySource !== undefined) {
+      if (!isRecord(value.pagesBySource) || !Object.values(value.pagesBySource).every(isStringArray)) return null;
+      pagesBySource = value.pagesBySource as Record<string, string[]>;
+    }
     return {
       pagesCreated: value.pagesCreated,
       pagesUpdated: value.pagesUpdated,
       commitSha: typeof value.commitSha === 'string' && value.commitSha ? value.commitSha : null,
+      pagesBySource,
     };
   } catch {
     return null;

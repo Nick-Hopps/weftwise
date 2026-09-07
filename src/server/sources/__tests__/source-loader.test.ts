@@ -51,6 +51,27 @@ describe('loadSourceForIngest', () => {
     expect(fetchUrlSource).toHaveBeenCalledWith('https://example.com/a', { credentials });
   });
 
+  it('prompt Source 从 raw 读取提示词正文并标记 kind=prompt', async () => {
+    const { loadSourceForIngest } = await import('../source-loader');
+    const promptSource: Source = {
+      ...rawSource,
+      id: 'prompt-1',
+      filename: 'prompt-rust-20260907-1200.md',
+      metadataJson: JSON.stringify({ kind: 'prompt', topic: 'Rust async' }),
+    };
+    const fetchUrlSource = vi.fn();
+    const getRawSourceContent = vi.fn(() => '讲调度模型差异。');
+
+    const result = await loadSourceForIngest(promptSource, 'general', {
+      fetchUrlSource,
+      getRawSourceContent,
+      getRawSourceBuffer: vi.fn(() => null),
+    });
+
+    expect(fetchUrlSource).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ kind: 'prompt', cleanText: '讲调度模型差异。', title: 'Rust async' });
+  });
+
   it('普通文本 Source 继续读取 raw 文件且不访问网络', async () => {
     const { loadSourceForIngest } = await import('../source-loader');
     const fetchUrlSource = vi.fn();

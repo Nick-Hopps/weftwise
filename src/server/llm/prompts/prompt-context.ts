@@ -98,3 +98,20 @@ export function renderExpositionDirective(level: AugmentationLevel): string {
     '=== END EXPOSITION DEPTH ===',
   ].join('\n');
 }
+
+/**
+ * 提示词来源（`kind === 'prompt'`）的输入不是原文而是用户确认过的简报。
+ * 渲染「SOURCE IS A BRIEF」块：planner 直接看到（作 `sourceDirective`），writer 以它
+ * 取代按档位的 `expositionDirective`——简报本身就是深度与范围的说明，faithful 档在此无意义。
+ */
+export function renderBriefExpansionDirective(): string {
+  return [
+    '=== SOURCE IS A BRIEF ===',
+    'The source chunks are NOT a document to summarise. They are a short brief the user wrote and confirmed: the scope, key concepts, intended reader and questions the pages must answer.',
+    'Treat the brief as the specification. Plan pages that cover the scope it describes, then write each page from your own knowledge at the depth the brief asks for: full explanations, mechanisms, worked examples and trade-offs — the brief itself is never the content.',
+    'Do NOT restate, paraphrase or quote the brief as if it were source material, and do not mention that you were given a brief.',
+    'Stay inside the scope the brief defines. Where the brief names a reader or depth, follow it; otherwise write for a motivated practitioner.',
+    'Everything you assert must be correct; a later verifier stage fact-checks the prose, so flag genuinely uncertain claims as uncertain instead of stating them as fact. Never translate slugs, [[wikilink]] targets, frontmatter keys, or code.',
+    '=== END SOURCE IS A BRIEF ===',
+  ].join('\n');
+}

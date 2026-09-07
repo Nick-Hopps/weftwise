@@ -341,6 +341,51 @@ describe('runResearchJob', () => {
     expect(emit).toHaveBeenCalledWith('research:complete', expect.any(String), expect.any(Object));
   });
 
+  it('携带 brief 时 query 与 triage 的 user prompt 都包含该文本；不带时逐字节不变', async () => {
+    const respond = () => {
+      genMock.generateStructuredOutput
+        .mockResolvedValueOnce({ queries: ['rust async runtimes'] })
+        .mockResolvedValueOnce({ results: [{ url: 'https://a.com', score: 3, reason: 'great' }] });
+      searchMock.webSearch.mockResolvedValueOnce([{ title: 'A', url: 'https://a.com', snippet: 'a' }]);
+    };
+
+    respond();
+    await runResearchJob(researchJob({ topic: 'Rust async runtimes', subjectId: 's1' }), vi.fn());
+    const [plainQueries, plainTriage] = genMock.generateStructuredOutput.mock.calls.map((call) => call[3]);
+
+    genMock.generateStructuredOutput.mockReset();
+    respond();
+    const brief = '重点讲 Tokio 与 async-std 的调度模型差异，面向有并发经验的读者。';
+    await runResearchJob(
+      researchJob({ topic: 'Rust async runtimes', subjectId: 's1', brief }),
+      vi.fn(),
+    );
+    const [briefQueries, briefTriage] = genMock.generateStructuredOutput.mock.calls.map((call) => call[3]);
+
+    expect(briefQueries).toContain(brief);
+    expect(briefTriage).toContain(brief);
+    expect(briefQueries).not.toBe(plainQueries);
+    expect(plainQueries).not.toContain('BRIEF');
+    expect(plainTriage).not.toContain('BRIEF');
+  });
+
+  it('findingIds 路径同样接受 brief', async () => {
+    genMock.generateStructuredOutput
+      .mockResolvedValueOnce({ queries: ['grpc streaming'] })
+      .mockResolvedValueOnce({ results: [] });
+    const brief = 'gRPC 双向流的背压与取消语义';
+    await runResearchJob(
+      researchJob({
+        findingIds: [GAP_ID],
+        lintJobId: 'lint-1',
+        remediationContext: remediationContext([GAP_ID]),
+        brief,
+      }),
+      vi.fn(),
+    );
+    expect(genMock.generateStructuredOutput.mock.calls[0][3]).toContain(brief);
+  });
+
   it('query、搜索与 triage 共用同一个 job abort signal', async () => {
     genMock.generateStructuredOutput
       .mockResolvedValueOnce({ queries: ['cancel propagation'] })
@@ -508,6 +553,8 @@ describe('runResearchJob', () => {
     ['处置 lintJobId 不匹配', researchJob({ findingIds: [GAP_ID], lintJobId: 'lint-1', remediationContext: remediationContext([GAP_ID], { lintJobId: 'lint-2' }) }), /context.*match/],
     ['处置 findingIds 不匹配', researchJob({ findingIds: [GAP_ID], lintJobId: 'lint-1', remediationContext: remediationContext([SECOND_GAP_ID]) }), /context.*match/],
     ['topic 路径携带处置上下文', researchJob({ topic: 'x', remediationContext: remediationContext() }), /context/],
+    ['brief 非字符串', researchJob({ topic: 'x', brief: 42 }), /brief/],
+    ['brief 超过 4000 字', researchJob({ topic: 'x', brief: 'b'.repeat(4001) }), /brief/],
   ] as const)('%s 时在调用 LLM 前拒绝', async (_label, invalidJob, message) => {
     await expect(runResearchJob(invalidJob, vi.fn())).rejects.toThrow(message);
     expect(queueMock.get).not.toHaveBeenCalled();

@@ -234,6 +234,23 @@ export function refreshPreview(input: {
  * 仅用于页面 apply 在 vault 锁内发现陈旧 HEAD 的补偿转换。
  * operationId 必须匹配本次执行抢占，避免把其他执行者或已完成 action 退回 pending。
  */
+/** 批准时用户修改了研究 payload：只在 approved 态覆盖 payload 与 hash（预览不动，重规划会刷新）。 */
+export function replaceApprovedPayload(input: {
+  id: string;
+  subjectId: string;
+  payloadJson: string;
+  payloadHash: string;
+  updatedAt: string;
+}): PendingActionRecord | null {
+  const result = getRawDb().prepare(
+    `UPDATE pending_actions
+     SET payload_json = ?, payload_hash = ?, updated_at = ?
+     WHERE id = ? AND subject_id = ? AND status = 'approved'`,
+  ).run(input.payloadJson, input.payloadHash, input.updatedAt, input.id, input.subjectId);
+  if (result.changes !== 1) return null;
+  return getScoped(input.id, input.subjectId);
+}
+
 export function refreshExecutingPreview(input: {
   id: string;
   subjectId: string;

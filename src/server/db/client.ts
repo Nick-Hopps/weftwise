@@ -689,7 +689,7 @@ function migrateResearchProvenance(): void {
       queries_json TEXT NOT NULL DEFAULT '[]',
       candidate_set_hash TEXT NOT NULL,
       status TEXT NOT NULL
-        CHECK (status IN ('awaiting-approval','importing','verifying','completed','partial','failed','dismissed','empty')),
+        CHECK (status IN ('awaiting-approval','awaiting-ingest','importing','verifying','completed','partial','failed','dismissed','empty')),
       version INTEGER NOT NULL DEFAULT 1,
       verification_lint_job_id TEXT,
       created_at TEXT NOT NULL,
@@ -749,7 +749,7 @@ function migrateResearchProvenance(): void {
       run_id TEXT NOT NULL,
       normalized_url TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('pending','fetching','queued','running','completed','failed')),
+        CHECK (status IN ('pending','fetching','fetched','auth-required','queued','running','completed','failed','skipped')),
       source_id TEXT,
       ingest_job_id TEXT,
       operation_ids_json TEXT NOT NULL DEFAULT '[]',
@@ -771,6 +771,109 @@ function migrateResearchProvenance(): void {
         REFERENCES research_candidates(id, run_id) ON DELETE CASCADE
     );
   `);
+
+  rebuildResearchStatusChecks();
+}
+
+/**
+ * 2026-09-07：run 新增 `awaiting-ingest`、delivery 新增 `fetched` / `auth-required` / `skipped`。
+ * CHECK 不能 ALTER，存量库按 pending_actions 的模式整表原子重建；已是新 CHECK 时零操作。
+ * 重建保留全部列与行；依赖索引由 ensureIndexes 幂等补回。
+ */
+function rebuildResearchStatusChecks(): void {
+  const sqlite = rawSqlite!;
+  const tableSql = (table: string): string => {
+    const row = sqlite.prepare(
+      `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`,
+    ).get(table) as { sql: string | null } | undefined;
+    return row?.sql?.toLowerCase() ?? '';
+  };
+
+  if (!tableSql('research_runs').includes("'awaiting-ingest'")) {
+    sqlite.transaction(() => {
+      sqlite.exec(`
+        DROP TABLE IF EXISTS research_runs_new;
+        CREATE TABLE research_runs_new (
+          id TEXT PRIMARY KEY NOT NULL,
+          subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+          research_job_id TEXT NOT NULL,
+          origin TEXT NOT NULL CHECK (origin IN ('findings','topic')),
+          lint_job_id TEXT,
+          topic TEXT,
+          topics_json TEXT NOT NULL DEFAULT '[]',
+          queries_json TEXT NOT NULL DEFAULT '[]',
+          candidate_set_hash TEXT NOT NULL,
+          status TEXT NOT NULL
+            CHECK (status IN ('awaiting-approval','awaiting-ingest','importing','verifying','completed','partial','failed','dismissed','empty')),
+          version INTEGER NOT NULL DEFAULT 1,
+          verification_lint_job_id TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          completed_at TEXT,
+          error_json TEXT
+        );
+        INSERT INTO research_runs_new (
+          id, subject_id, research_job_id, origin, lint_job_id, topic, topics_json, queries_json,
+          candidate_set_hash, status, version, verification_lint_job_id, created_at, updated_at,
+          completed_at, error_json
+        )
+        SELECT
+          id, subject_id, research_job_id, origin, lint_job_id, topic, topics_json, queries_json,
+          candidate_set_hash, status, version, verification_lint_job_id, created_at, updated_at,
+          completed_at, error_json
+        FROM research_runs;
+        DROP TABLE research_runs;
+        ALTER TABLE research_runs_new RENAME TO research_runs;
+      `);
+    })();
+  }
+
+  if (!tableSql('research_candidate_ingests').includes("'auth-required'")) {
+    sqlite.transaction(() => {
+      sqlite.exec(`
+        DROP TABLE IF EXISTS research_candidate_ingests_new;
+        CREATE TABLE research_candidate_ingests_new (
+          approval_id TEXT NOT NULL,
+          candidate_id TEXT NOT NULL,
+          run_id TEXT NOT NULL,
+          normalized_url TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending'
+            CHECK (status IN ('pending','fetching','fetched','auth-required','queued','running','completed','failed','skipped')),
+          source_id TEXT,
+          ingest_job_id TEXT,
+          operation_ids_json TEXT NOT NULL DEFAULT '[]',
+          touched_pages_json TEXT NOT NULL DEFAULT '[]',
+          commit_sha TEXT,
+          claim_token TEXT,
+          lease_expires_at TEXT,
+          attempt_count INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          completed_at TEXT,
+          error_json TEXT,
+          PRIMARY KEY (approval_id, candidate_id),
+          CONSTRAINT research_candidate_ingests_approval_run_fk
+            FOREIGN KEY (approval_id, run_id)
+            REFERENCES research_approvals(id, run_id) ON DELETE CASCADE,
+          CONSTRAINT research_candidate_ingests_candidate_run_fk
+            FOREIGN KEY (candidate_id, run_id)
+            REFERENCES research_candidates(id, run_id) ON DELETE CASCADE
+        );
+        INSERT INTO research_candidate_ingests_new (
+          approval_id, candidate_id, run_id, normalized_url, status, source_id, ingest_job_id,
+          operation_ids_json, touched_pages_json, commit_sha, claim_token, lease_expires_at,
+          attempt_count, created_at, updated_at, completed_at, error_json
+        )
+        SELECT
+          approval_id, candidate_id, run_id, normalized_url, status, source_id, ingest_job_id,
+          operation_ids_json, touched_pages_json, commit_sha, claim_token, lease_expires_at,
+          attempt_count, created_at, updated_at, completed_at, error_json
+        FROM research_candidate_ingests;
+        DROP TABLE research_candidate_ingests;
+        ALTER TABLE research_candidate_ingests_new RENAME TO research_candidate_ingests;
+      `);
+    })();
+  }
 }
 
 /**
@@ -975,7 +1078,8 @@ function ensureIndexes(): void {
       ON research_candidates(id, run_id);
     CREATE INDEX IF NOT EXISTS research_candidates_run_rank_idx
       ON research_candidates(run_id, rank);
-    CREATE UNIQUE INDEX IF NOT EXISTS research_candidate_ingests_ingest_job_unique
+    DROP INDEX IF EXISTS research_candidate_ingests_ingest_job_unique;
+    CREATE INDEX IF NOT EXISTS research_candidate_ingests_ingest_job_idx
       ON research_candidate_ingests(ingest_job_id);
     CREATE INDEX IF NOT EXISTS research_candidate_ingests_status_lease_idx
       ON research_candidate_ingests(status, lease_expires_at);

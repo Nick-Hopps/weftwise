@@ -33,6 +33,7 @@
 | `highlight-range.ts` | 可见文本投影及块内 quote/occurrence → DOM Range，跳过 KaTeX 隐藏 MathML |
 | `highlight-geometry.ts` | Range rect 按行合成等高色带、命中判定；高亮覆盖层的纯几何内核 |
 | `subjects-api.ts` | Subject CRUD 与 ZIP 导入导出的客户端 API 封装 |
+| `research-brief-storage.ts` | 研究提示词的 sessionStorage 暂存（不落库）：`briefStorageKey` / `readStoredBrief` / `writeStoredBrief` / `clearStoredBrief` / `readStoredBriefStates`，全部 try/catch，隐私模式静默失效 |
 | `body-font-size.ts` | 正文字号 CSS 边界：校验并格式化 `px` 值，把 `app_settings.bodyFontSize` 同步到根变量 `--wiki-body-font-size` |
 
 ## 对外接口（关键类型）
@@ -106,7 +107,7 @@ researchProvenance job param { runId, approvalId, candidateId } // 仅服务端�
 
 #### Research 批准与 provenance 契约（Phase 2C）
 
-- `ResearchRunStatus` 覆盖 `awaiting-approval/importing/verifying/completed/partial/failed/dismissed/empty`；run view 是审批、导入和验证 UI 的唯一事实源，discovery job result 只以 `runId` 作为权威定位，兼容摘要不参与批准。
+- `ResearchRunStatus` 覆盖 `awaiting-approval/awaiting-ingest/importing/verifying/completed/partial/failed/dismissed/empty`（`awaiting-ingest`：候选已取文，等用户确认后入队一个多源 ingest job）；`ResearchCandidateIngestStatus` 新增 `fetched` / `auth-required` / `skipped`，delivery `error` 在 auth-required 时附 `status` 与 `authOrigin`；`IngestResult.pagesBySource` 记多源 job 逐 source 的页归属；run view 是审批、导入和验证 UI 的唯一事实源，discovery job result 只以 `runId` 作为权威定位，兼容摘要不参与批准。
 - candidate ID 由 run + normalized URL 稳定派生；批准只提交 ID、expectedVersion 与 idempotency key，不提交 URL。`ResearchApiError` 可携带当前 run 供 stale/幂等冲突恢复。
 - delivery view 暴露安全 lineage（source/child job/operation/touched page/commit）和脱敏错误，不暴露 claim token、lease 或原始敏感异常。
 - `researchProvenance` job param 只允许 Research coordinator 写入 child Ingest；公共 `/api/ingest` contract 不接受该字段。
@@ -179,6 +180,7 @@ src/lib/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-07 | 研究提示词流程：`contracts.ts` 的 `ResearchRunStatus` + `awaiting-ingest`、`ResearchCandidateIngestStatus` + `fetched/auth-required/skipped`、`IngestResult.pagesBySource`、`WorkflowResearchStartInput` + `brief/webSearch`、`PendingActionPreview.research`、`PendingActionResearchOverride`；`research-plan.ts` 新增 `MAX_RESEARCH_BRIEF_LENGTH=4000`（route/service/弹窗共用）；新增 `research-brief-storage.ts`。spec/plan 见 `docs/{specs,plans}/2026-09-07-research-brief-dialog.md` |
 | 2026-09-03 | `markdown-client.ts` 新增 `normalizeMathDelimiters`：`math:true` **且未开 `selectionBlocks`** 时在源码字符串层把 LLM 常吐的 `\[…\]` / `\(…\)` 归一成 remark-math 唯一认得的 `$$…$$` / `$…$`（覆盖解释卡片、Chat；阅读页正文因 `selectionBlocks` 依赖原文 offset 而**刻意不归一**，归一会改变字符串长度让选区错位）。单趟扫描：替换产物不二次扫描、无正则回溯；`\[…\]` 独占成行才出块级 `$$`，行内保持行内以免撕裂列表/引用/表格；围栏/行内代码、已有 `$` 公式、`\\` 转义对原样拷贝；未闭合定界符起原样保留（流式）。评审处置与取舍见 `docs/specs/2026-09-03-math-delimiter-normalization.md` |
 | 2026-09-03 | 新增 `subject-follow.ts`：页面自报 subject 的纯决策。第二个根因：无 `?s=` 的 URL 服务端按 cookie 判 subject，cookie 只反映最后一次切换，Back / 刷新回到历史 URL 就落到「位于另一个主题」提示页；而 `useSwitchSubject` 离开时按 **store** 记忆页会在 store 与页面不一致时把 A 的页记到 B 名下，恢复时再撞同一提示页。修法：阅读页/来源页渲染 `PageSubjectSync` 自报 subject → store/cookie/记忆页跟随；服务端 `page-subject-fallback.ts` 在 cookie subject 缺页且唯一命中时直接渲染；store 迁移 v7 清空旧记忆。spec/plan 见 `docs/{specs,plans}/2026-09-03-page-declared-subject.md` |
 | 2026-09-03 | 新增 `subject-bootstrap.ts::decideBootstrapSubject`：把 `providers.tsx::SubjectsBootstrap` 的对齐决策抽成可单测纯函数，并加「`?s=` 仅在变化时覆盖」守卫。根因：切换 subject 时 `setCurrentSubject` 同步先行、`router.push` 异步后到，effect 因 store 变化重跑却读到旧页 URL 的 `?s=<旧 subject>`，把 store（连同 cookie）改回旧 subject——侧栏目录与正文因此各显示一个 subject，直到 `subjects` 查询重拉才对齐 |

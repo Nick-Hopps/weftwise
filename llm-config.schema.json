@@ -35,6 +35,7 @@
         "curate": { "$ref": "#/$defs/taskRoute", "description": "Agent-driven page curation: triage then confirm merge/split candidates." },
         "fix": { "$ref": "#/$defs/taskRoute", "description": "Health fix: repair lint findings page by page." },
         "embedding": { "$ref": "#/$defs/taskRoute", "description": "Vector embeddings for semantic search. Only openai / openai-compatible / ollama providers are supported." },
+        "research:brief": { "$ref": "#/$defs/taskRoute", "description": "Research: write an editable brief per topic before searching or ingesting." },
         "research:queries": { "$ref": "#/$defs/taskRoute", "description": "Research: generate web search queries." },
         "research:triage": { "$ref": "#/$defs/taskRoute", "description": "Research: score and select candidate evidence." },
         "ingest:planner": { "$ref": "#/$defs/taskRoute", "description": "Ingest: plan page structure." },

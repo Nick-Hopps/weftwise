@@ -310,6 +310,16 @@ export interface WorkflowReenrichStartInput {
 
 export interface WorkflowResearchStartInput {
   topic: string;
+  /** 用户确认过的简报；工具调用时缺省，预览阶段同步生成后写入 payload。 */
+  brief?: string;
+  /** 是否先联网检索候选；缺省 false（提示词采集）。 */
+  webSearch?: boolean;
+}
+
+/** 批准研究卡片时允许携带的用户修改（只对 workflow-research-start 生效）。 */
+export interface PendingActionResearchOverride {
+  brief: string;
+  webSearch: boolean;
 }
 
 export interface WorkflowCancelInput {
@@ -371,6 +381,8 @@ export interface IngestResult {
   pagesUpdated: string[];
   linksAdded: number;
   commitSha: string;
+  /** 多源 ingest：实际提交的页按 sourceId 归属（含 index/log 之外的内容页）；单源缺省。 */
+  pagesBySource?: Record<string, string[]>;
 }
 
 export interface QueryResult {
@@ -426,6 +438,8 @@ export interface ResearchCandidate {
 export type ResearchRunOrigin = 'findings' | 'topic';
 export type ResearchRunStatus =
   | 'awaiting-approval'
+  /** 候选已取文完毕，等用户确认后入队一个多源 ingest job */
+  | 'awaiting-ingest'
   | 'importing'
   | 'verifying'
   | 'completed'
@@ -442,10 +456,16 @@ export type ResearchCandidateDecision = 'pending' | 'approved' | 'rejected';
 export type ResearchCandidateIngestStatus =
   | 'pending'
   | 'fetching'
+  /** 原文已取到并写入 reader text，等用户确认采集 */
+  | 'fetched'
+  /** 取文需要登录态，等用户授权后重取 */
+  | 'auth-required'
   | 'queued'
   | 'running'
   | 'completed'
-  | 'failed';
+  | 'failed'
+  /** 已取到但用户确认时未勾选 */
+  | 'skipped';
 
 /** Research provenance 仓储行契约；JSON 字段保持原始字符串，由 service 显式解析。 */
 export interface ResearchRunRow {
@@ -548,7 +568,8 @@ export interface ResearchCandidateDeliveryView {
   commitSha: string | null;
   attemptCount: number;
   completedAt: string | null;
-  error: { code?: string; message: string } | null;
+  /** `auth-required` 时附带登录挑战：status 与 authOrigin，供前端拉起授权框。 */
+  error: { code?: string; message: string; status?: 401 | 403; authOrigin?: string } | null;
 }
 
 export interface ResearchCandidateView extends ResearchCandidateSnapshot {
@@ -953,7 +974,7 @@ export interface MovePageInput {
 
 export type WorkflowPreviewInput =
   | { operation: 'workflow-reenrich-start'; payload: { slug: string } }
-  | { operation: 'workflow-research-start'; payload: { topic: string } }
+  | { operation: 'workflow-research-start'; payload: WorkflowResearchStartInput }
   | {
       operation: 'workflow-image-insert-start';
       payload: {
@@ -980,6 +1001,13 @@ export interface PendingActionPreview {
     alt: string;
     aspectRatio?: string;
     style?: string;
+  };
+  /** workflow-research-start：卡片内嵌编辑的简报与联网选项；批准时可用 payloadOverride 覆盖。 */
+  research?: {
+    topic: string;
+    brief: string;
+    webSearch: boolean;
+    webSearchConfigured: boolean;
   };
 }
 

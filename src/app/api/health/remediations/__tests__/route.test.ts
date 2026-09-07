@@ -90,11 +90,10 @@ describe('POST /api/health/remediations', () => {
     });
   });
 
-  it('Research 拆分出的多个 jobId 原样透传', async () => {
-    remediateMock.mockResolvedValue({
-      jobIds: ['job-1', 'job-2', 'job-3'],
-      deduplicated: false,
-    });
+  it('Research 动作由 service 拒绝为 400 research-uses-brief-flow 并原样透传', async () => {
+    remediateMock.mockRejectedValue(
+      new RemediationRequestError(400, 'research-uses-brief-flow', 'Research starts from the brief dialog'),
+    );
 
     const response = await POST(request({
       lintJobId: 'lint-1',
@@ -103,10 +102,10 @@ describe('POST /api/health/remediations', () => {
       subjectId: 's1',
     }));
 
-    expect(response.status).toBe(202);
+    expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({
-      jobIds: ['job-1', 'job-2', 'job-3'],
-      deduplicated: false,
+      error: 'Research starts from the brief dialog',
+      code: 'research-uses-brief-flow',
     });
   });
 
