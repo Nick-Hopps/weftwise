@@ -20,7 +20,9 @@ import {
 import { checkThinPages } from './lint-deterministic';
 import { normalizeSlug } from '../wiki/page-identity';
 
-const TERMINAL_DELIVERY = new Set(['completed', 'failed']);
+const TERMINAL_DELIVERY = new Set(['completed', 'failed', 'skipped']);
+/** 取文阶段的稳定态：还没有 ingest job，等用户在候选弹窗确认。 */
+const FETCH_STAGE_SETTLED = new Set(['fetched', 'auth-required', 'failed']);
 const SAFE_ERROR_LIMIT = 500;
 const SENSITIVE_ERROR_PATTERN = /(?:https?:\/\/|file:\/\/|\/(?:Users|home|private|var|etc)\/|[a-z]:\\|bearer\s+|sk-[a-z0-9_-]+|(?:api[-_ ]?key|token|authorization|password|credential)\s*[:=])/i;
 
@@ -91,6 +93,24 @@ export function reconcileResearchRun(runId: string): void {
       code: 'RESEARCH_COORDINATOR_FAILED',
       message: 'Research import coordinator did not schedule this candidate.',
     });
+    stored = researchRepo.findResearchRunById(runId) ?? stored;
+  }
+
+  // 取文阶段收口：coordinator 已终态、所有 delivery 离开 pending/fetching 且尚无任何 ingest job
+  // → run 该停在 awaiting-ingest 等用户确认（coordinator 在写 awaiting-ingest 前崩溃时由此补齐）。
+  if (
+    stored.run.status === 'importing'
+    && coordinator
+    && ['completed', 'failed'].includes(coordinator.status)
+    && stored.deliveries.length > 0
+    && stored.deliveries.every((delivery) => (
+      delivery.ingestJobId === null && FETCH_STAGE_SETTLED.has(delivery.status)
+    ))
+    // 一篇都没取到 → 不停在 awaiting-ingest，交给下面的终态聚合记 failed（用户可重试/重选）
+    && stored.deliveries.some((delivery) => delivery.status === 'fetched' || delivery.status === 'auth-required')
+  ) {
+    researchRepo.markResearchRunAwaitingIngestAtomic(runId);
+    return;
   }
 
   const subject = subjectsRepo.getById(stored.run.subjectId);

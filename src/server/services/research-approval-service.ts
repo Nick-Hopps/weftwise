@@ -20,6 +20,8 @@ import {
 } from './research-provenance';
 import { findingId } from './finding-identity';
 import { reconcileResearchProvenanceForJob } from './research-provenance-reconciler';
+import { randomUUID } from 'node:crypto';
+import { createSourceAuthGrant, deleteSourceAuthGrant } from '../sources/source-auth-grant';
 
 const SAFE_MESSAGE_LIMIT = 500;
 const SENSITIVE_MESSAGE_PATTERN = /(?:https?:\/\/|file:\/\/|\/(?:Users|home|private|var|etc)\/|[a-z]:\\|bearer\s+|sk-[a-z0-9_-]+|(?:api[-_ ]?key|token|authorization|password|credential)\s*[:=])/i;
@@ -136,6 +138,81 @@ export function retryResearchIngestJob(
       ),
     };
   } catch (error) {
+    throw mapApprovalError(error, input.runId, input.subjectId);
+  }
+}
+
+export interface RefetchResearchCandidatesServiceInput {
+  runId: string;
+  subjectId: string;
+  candidateIds: string[];
+  expectedVersion: number;
+  /** 为其中**一条** auth-required 候选提供登录态；grant 绑定新 coordinator 与该 source。 */
+  credentials?: { cookie?: string; authorization?: string };
+}
+
+export interface RefetchResearchCandidatesServiceResult {
+  run: ResearchRunView;
+  coordinatorJobId: string;
+}
+
+/**
+ * awaiting-ingest 阶段重取 failed / auth-required 候选。带凭据时只允许一条 auth-required 候选：
+ * grant 以 (coordinatorJobId, sourceId) 绑定，coordinator 用它抓取该 source。
+ */
+export function refetchResearchCandidates(
+  input: RefetchResearchCandidatesServiceInput,
+): RefetchResearchCandidatesServiceResult {
+  const coordinatorJobId = randomUUID();
+  let grantId: string | undefined;
+  if (input.credentials) {
+    const current = getResearchRun(input.runId, input.subjectId);
+    const targets = input.candidateIds
+      .map((candidateId) => current.candidates.find((candidate) => candidate.id === candidateId))
+      .filter((candidate): candidate is ResearchCandidateView => candidate !== undefined);
+    const authTarget = targets.length === 1 ? targets[0] : undefined;
+    if (
+      !authTarget
+      || authTarget.delivery?.status !== 'auth-required'
+      || !authTarget.delivery.sourceId
+      || !authTarget.delivery.error?.authOrigin
+    ) {
+      throw new ResearchApprovalServiceError(
+        'RESEARCH_RUN_NOT_RETRYABLE',
+        'Credentials can only be supplied for exactly one candidate that is waiting for login.',
+        409,
+        current,
+      );
+    }
+    grantId = createSourceAuthGrant({
+      jobId: coordinatorJobId,
+      sourceId: authTarget.delivery.sourceId,
+      authOrigin: authTarget.delivery.error.authOrigin,
+      cookie: input.credentials.cookie,
+      authorization: input.credentials.authorization,
+    }).id;
+  }
+  try {
+    const result = researchRepo.refetchResearchDeliveriesAtomic({
+      runId: input.runId,
+      subjectId: input.subjectId,
+      candidateIds: input.candidateIds,
+      expectedVersion: input.expectedVersion,
+      coordinatorJobId,
+      sourceAuthGrantId: grantId,
+    });
+    return {
+      run: mapStoredResearchRunToView(result.stored),
+      coordinatorJobId: result.coordinatorJobId,
+    };
+  } catch (error) {
+    if (grantId) {
+      try {
+        deleteSourceAuthGrant(grantId);
+      } catch {
+        // grant 最迟由 TTL 清理
+      }
+    }
     throw mapApprovalError(error, input.runId, input.subjectId);
   }
 }
@@ -397,7 +474,7 @@ function parseStringArrayOrEmpty(json: string): string[] {
 function parseSafeError(
   json: string | null,
   fallback: string,
-): { code?: string; message: string } | null {
+): ResearchCandidateDeliveryView['error'] {
   if (!json) return null;
   try {
     const value = parseJson(json);
@@ -405,16 +482,25 @@ function parseSafeError(
       return { message: 'Stored error details are unavailable.' };
     }
     const message = value.message.trim();
+    // 登录挑战的 authOrigin 是唯一允许透出的 URL 字段：只放行严格的 http(s) origin，供前端拉起授权框。
+    const authChallenge = value.code === 'url-auth-required'
+      && (value.status === 401 || value.status === 403)
+      && typeof value.authOrigin === 'string'
+      && /^https?:\/\/[^/?#\s]+$/.test(value.authOrigin)
+      ? { status: value.status as 401 | 403, authOrigin: value.authOrigin }
+      : null;
     if (
       message.length === 0
       || message.length > SAFE_MESSAGE_LIMIT
       || SENSITIVE_MESSAGE_PATTERN.test(message)
     ) {
-      return { message: fallback };
+      return { ...(authChallenge ?? {}), ...(typeof value.code === 'string' ? { code: value.code } : {}), message: fallback };
     }
-    return typeof value.code === 'string'
-      ? { code: value.code, message }
-      : { message };
+    return {
+      ...(authChallenge ?? {}),
+      ...(typeof value.code === 'string' ? { code: value.code } : {}),
+      message,
+    };
   } catch {
     return { message: 'Stored error details are unavailable.' };
   }

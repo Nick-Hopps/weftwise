@@ -352,7 +352,8 @@ function researchRunOutcome(
   run: ResearchRunView,
   findingId: string,
 ): RemediationStatus {
-  if (run.status === 'awaiting-approval') return 'awaiting-approval';
+  // awaiting-ingest：原文已取到、等用户确认采集，同样是「需要处理」的行内入口。
+  if (run.status === 'awaiting-approval' || run.status === 'awaiting-ingest') return 'awaiting-approval';
   if (run.status === 'importing' || run.status === 'verifying') return 'queued';
   if (run.status === 'dismissed' || run.status === 'empty') return 'skipped';
 

@@ -558,7 +558,8 @@ export interface ResearchCandidateDeliveryView {
   commitSha: string | null;
   attemptCount: number;
   completedAt: string | null;
-  error: { code?: string; message: string } | null;
+  /** `auth-required` 时附带登录挑战：status 与 authOrigin，供前端拉起授权框。 */
+  error: { code?: string; message: string; status?: 401 | 403; authOrigin?: string } | null;
 }
 
 export interface ResearchCandidateView extends ResearchCandidateSnapshot {

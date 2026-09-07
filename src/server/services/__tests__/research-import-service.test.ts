@@ -4,6 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Job } from '@/lib/contracts';
 
+vi.mock('../../git/git-service', () => ({
+  listTrackedVaultFiles: vi.fn(async () => []),
+  commitVaultChanges: vi.fn(async () => 'sha'),
+}));
+
 let dir: string;
 let previousDb: string | undefined;
 let previousVault: string | undefined;
@@ -58,94 +63,95 @@ async function setup(urls = ['https://example.com/a']) {
   return { subject, repo, queue, stored: approved.stored, coordinator };
 }
 
-describe('runResearchImportJob', () => {
-  it('只从服务端 candidate snapshot 读取 URL，并原子创建 source、child ingest 与 queued delivery', async () => {
-    const { subject, repo, queue, stored, coordinator } = await setup();
+function htmlFetch(failUrls: string[] = []) {
+  return vi.fn(async (url: string) => {
+    if (failUrls.includes(url)) throw new Error('Fetch failed: HTTP 404');
+    return {
+      filename: 'candidate.html',
+      content: `<title>Title of ${url}</title><meta name="description" content="Desc"><p>正文 ${url}</p>`,
+    };
+  });
+}
+
+function countIngestJobs(sqlite: { prepare: (sql: string) => { get: () => unknown } }): number {
+  return (sqlite.prepare("SELECT count(*) AS count FROM jobs WHERE type = 'ingest'").get() as { count: number }).count;
+}
+
+describe('runResearchImportJob（取文阶段）', () => {
+  it('逐候选取文：成功篇落 source + reader text 置 fetched，失败篇回滚 source 置 failed；run 停在 awaiting-ingest，零 ingest job', async () => {
+    const urls = ['https://example.com/a', 'https://example.com/bad', 'https://example.com/c'];
+    const { subject, repo, stored, coordinator } = await setup(urls);
     const service = await import('../research-import-service');
-    const fetch = vi.fn(async (url: string) => ({ filename: 'candidate.html', content: `<p>${url}</p>` }));
+    const sourceReader = await import('../../sources/source-reader');
+    const sourcesRepo = await import('../../db/repos/sources-repo');
+    const { getRawDb } = await import('../../db/client');
+    const fetch = htmlFetch(['https://example.com/bad']);
+    const emit = vi.fn();
 
-    const result = await service.runResearchImportJob(coordinator, vi.fn(), { fetchUrlSource: fetch });
+    const result = await service.runResearchImportJob(coordinator, emit, { fetchUrlSource: fetch });
 
-    expect(fetch).not.toHaveBeenCalled();
-    expect(result.deliveries).toHaveLength(1);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(result.deliveries.map((delivery) => delivery.status)).toEqual(['fetched', 'failed', 'fetched']);
     const run = repo.findResearchRunById(stored.run.id, subject.id)!;
-    expect(run.deliveries[0]).toMatchObject({ status: 'queued', attemptCount: 1 });
-    expect(run.deliveries[0]!.sourceId).toBeTruthy();
-    expect(run.deliveries[0]!.ingestJobId).toBeTruthy();
-    const child = queue.get(run.deliveries[0]!.ingestJobId!)!;
-    expect(JSON.parse(child.paramsJson)).toMatchObject({
-      researchProvenance: {
-        runId: stored.run.id,
-        approvalId: stored.approval!.id,
-        candidateId: stored.candidates[0]!.id,
-      },
-      sourceId: run.deliveries[0]!.sourceId,
-      subjectId: subject.id,
-    });
-    const childParams = JSON.parse(child.paramsJson) as { filename: string };
-    expect(childParams.filename).toMatch(/^web-example\.com-a-[a-f0-9]{8}\.html$/);
-    const source = (await import('../../db/repos/sources-repo')).getSource(run.deliveries[0]!.sourceId!)!;
-    expect(JSON.parse(source.metadataJson)).toMatchObject({
+    expect(run.run.status).toBe('awaiting-ingest');
+    expect(countIngestJobs(getRawDb())).toBe(0);
+
+    const [good, bad, other] = run.deliveries;
+    expect(good).toMatchObject({ status: 'fetched', ingestJobId: null, attemptCount: 1 });
+    expect(good!.sourceId).toBeTruthy();
+    expect(sourceReader.readUrlSourceReaderContent(good!.sourceId!).text).toContain('正文 https://example.com/a');
+    const goodSource = sourcesRepo.getSource(good!.sourceId!)!;
+    expect(JSON.parse(goodSource.metadataJson)).toMatchObject({
       kind: 'url',
       originUrl: 'https://example.com/a',
+      title: 'Title of https://example.com/a',
     });
-    expect(existsSync(join(dir, 'vault', 'raw', 'general', source.filename))).toBe(false);
+    expect(existsSync(join(dir, 'vault', 'raw', 'general', goodSource.filename))).toBe(false);
+
+    expect(bad).toMatchObject({ status: 'failed', sourceId: null, ingestJobId: null });
+    expect(bad!.errorJson).toContain('404');
+    expect(other).toMatchObject({ status: 'fetched' });
+    // 失败篇的 source 行已回滚：库里只剩两篇
+    expect(getRawDb().prepare('SELECT count(*) AS count FROM sources').get()).toEqual({ count: 2 });
+    expect(emit).toHaveBeenCalledWith('research-import:fetched', expect.any(String), expect.objectContaining({ candidateId: stored.candidates[0]!.id }));
+    expect(emit).toHaveBeenCalledWith('research-import:awaiting-ingest', expect.any(String), expect.objectContaining({ fetched: 2, failed: 1 }));
   });
 
-  it('重复执行 coordinator 不重复抓取、source、sidecar 或 child job', async () => {
+  it('重复执行 coordinator：fetched 篇不再 claim、不重复抓取，结果幂等', async () => {
     const { subject, repo, stored, coordinator } = await setup();
     const service = await import('../research-import-service');
     const { getRawDb } = await import('../../db/client');
-    const fetch = vi.fn(async () => ({ filename: 'candidate.html', content: '<p>A</p>' }));
+    const fetch = htmlFetch();
 
     await service.runResearchImportJob(coordinator, vi.fn(), { fetchUrlSource: fetch });
     await service.runResearchImportJob(coordinator, vi.fn(), { fetchUrlSource: fetch });
 
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(1);
     const sqlite = getRawDb();
     expect(sqlite.prepare('SELECT count(*) AS count FROM sources').get()).toEqual({ count: 1 });
-    expect(sqlite.prepare("SELECT count(*) AS count FROM jobs WHERE type = 'ingest'").get())
-      .toEqual({ count: 1 });
-    expect(repo.findResearchRunById(stored.run.id, subject.id)!.deliveries[0])
-      .toMatchObject({ status: 'queued' });
+    expect(countIngestJobs(sqlite)).toBe(0);
+    expect(repo.findResearchRunById(stored.run.id, subject.id)!.deliveries[0]).toMatchObject({ status: 'fetched' });
     expect(readdirSync(join(dir, 'vault', '.llm-wiki', 'sources', 'general'))).toHaveLength(1);
   });
 
-  it('已有 sourceId 但缺 child job 时从 source 原子续建，不重复抓取或 sidecar', async () => {
-    const { subject, repo, stored, coordinator } = await setup();
+  it('需要登录的站点：delivery 置 auth-required、source 行保留、错误携带 authOrigin', async () => {
+    const { subject, repo, stored, coordinator } = await setup(['https://private.example.com/doc']);
     const service = await import('../research-import-service');
-    const sourceStore = await import('../../sources/source-store');
+    const { UrlAuthenticationRequiredError } = await import('../../sources/url-fetcher');
     const { getRawDb } = await import('../../db/client');
-    const saved = sourceStore.saveUrlSource(subject, 'https://example.com/a');
-    getRawDb().prepare(`
-      UPDATE research_candidate_ingests SET source_id = ? WHERE run_id = ?
-    `).run(saved.id, stored.run.id);
-    const fetch = vi.fn();
-
-    await service.runResearchImportJob(coordinator, vi.fn(), { fetchUrlSource: fetch });
-
-    expect(fetch).not.toHaveBeenCalled();
-    const delivery = repo.findResearchRunById(stored.run.id, subject.id)!.deliveries[0]!;
-    expect(delivery).toMatchObject({ status: 'queued', sourceId: saved.id });
-    expect(delivery.ingestJobId).toBeTruthy();
-    expect(readdirSync(join(dir, 'vault', '.llm-wiki', 'sources', 'general')))
-      .toEqual([`${saved.id}.json`]);
-  });
-
-  it('多个候选只创建 URL 引用，不在 coordinator 中抓取', async () => {
-    const { subject, repo, stored, coordinator } = await setup([
-      'https://example.com/fail',
-      'https://example.com/success',
-    ]);
-    const service = await import('../research-import-service');
-    const fetch = vi.fn();
+    const fetch = vi.fn(async () => {
+      throw new UrlAuthenticationRequiredError(401, 'https://private.example.com');
+    });
 
     const result = await service.runResearchImportJob(coordinator, vi.fn(), { fetchUrlSource: fetch });
 
-    expect(fetch).not.toHaveBeenCalled();
-    expect(result.deliveries.map((delivery) => delivery.status)).toEqual(['queued', 'queued']);
-    const deliveries = repo.findResearchRunById(stored.run.id, subject.id)!.deliveries;
-    expect(deliveries.map((delivery) => delivery.status)).toEqual(['queued', 'queued']);
+    expect(result.deliveries[0]!.status).toBe('auth-required');
+    const run = repo.findResearchRunById(stored.run.id, subject.id)!;
+    expect(run.run.status).toBe('awaiting-ingest');
+    const delivery = run.deliveries[0]!;
+    expect(delivery.sourceId).toBeTruthy();
+    expect(JSON.parse(delivery.errorJson!)).toMatchObject({ code: 'url-auth-required', status: 401, authOrigin: 'https://private.example.com' });
+    expect(getRawDb().prepare('SELECT count(*) AS count FROM sources').get()).toEqual({ count: 1 });
   });
 
   it('拒绝未知参数、URL 参数与 job/params Subject 不一致', async () => {
@@ -158,6 +164,7 @@ describe('runResearchImportJob', () => {
       { ...base, url: 'https://attacker.invalid' },
       { ...base, unexpected: true },
       { ...base, subjectId: 'other-subject' },
+      { ...base, candidateIds: 'not-an-array' },
     ]) {
       const malformed: Job = { ...coordinator, paramsJson: JSON.stringify(params) };
       await expect(service.runResearchImportJob(malformed, vi.fn(), { fetchUrlSource: fetch }))
@@ -166,28 +173,113 @@ describe('runResearchImportJob', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('child job 插入失败时补偿 source/raw/sidecar，delivery 终结为 failed', async () => {
+  it('refetch：只重取指定候选，其余 fetched 不动；带 grant 时凭据交给抓取器；对 fetched 候选拒绝', async () => {
+    const urls = ['https://example.com/a', 'https://private.example.com/doc'];
+    const { subject, repo, queue, stored, coordinator } = await setup(urls);
+    const service = await import('../research-import-service');
+    const { UrlAuthenticationRequiredError } = await import('../../sources/url-fetcher');
+    const { createSourceAuthGrant } = await import('../../sources/source-auth-grant');
+    const { randomUUID } = await import('node:crypto');
+
+    const firstFetch = vi.fn(async (url: string) => {
+      if (url.startsWith('https://private')) throw new UrlAuthenticationRequiredError(401, 'https://private.example.com');
+      return { filename: 'a.html', content: '<p>正文 a</p>' };
+    });
+    await service.runResearchImportJob(coordinator, vi.fn(), { fetchUrlSource: firstFetch });
+    let run = repo.findResearchRunById(stored.run.id, subject.id)!;
+    expect(run.deliveries.map((delivery) => delivery.status)).toEqual(['fetched', 'auth-required']);
+    const authDelivery = run.deliveries[1]!;
+
+    // fetched 候选不可 refetch
+    expect(() => repo.refetchResearchDeliveriesAtomic({
+      runId: stored.run.id,
+      subjectId: subject.id,
+      candidateIds: [run.deliveries[0]!.candidateId],
+      expectedVersion: run.run.version,
+      coordinatorJobId: randomUUID(),
+    })).toThrow(/not retryable|refetch/i);
+
+    const coordinatorJobId = randomUUID();
+    const grant = createSourceAuthGrant({
+      jobId: coordinatorJobId,
+      sourceId: authDelivery.sourceId!,
+      authOrigin: 'https://private.example.com',
+      cookie: 'session=abc',
+    });
+    const refetched = repo.refetchResearchDeliveriesAtomic({
+      runId: stored.run.id,
+      subjectId: subject.id,
+      candidateIds: [authDelivery.candidateId],
+      expectedVersion: run.run.version,
+      coordinatorJobId,
+      sourceAuthGrantId: grant.id,
+    });
+    expect(refetched.coordinatorJobId).toBe(coordinatorJobId);
+    expect(refetched.stored.run.status).toBe('importing');
+    expect(refetched.stored.deliveries.map((delivery) => delivery.status)).toEqual(['fetched', 'pending']);
+    const newCoordinator = queue.get(coordinatorJobId)!;
+    expect(JSON.parse(newCoordinator.paramsJson)).toMatchObject({
+      runId: stored.run.id,
+      approvalId: stored.approval!.id,
+      candidateIds: [authDelivery.candidateId],
+      sourceAuthGrantId: grant.id,
+    });
+
+    const secondFetch = vi.fn(async (_url: string, options?: { credentials?: { cookie?: string; origin: string } }) => {
+      expect(options?.credentials).toMatchObject({ cookie: 'session=abc', origin: 'https://private.example.com' });
+      return { filename: 'doc.html', content: '<p>private 正文</p>' };
+    });
+    await service.runResearchImportJob(newCoordinator, vi.fn(), { fetchUrlSource: secondFetch });
+
+    expect(secondFetch).toHaveBeenCalledTimes(1);
+    run = repo.findResearchRunById(stored.run.id, subject.id)!;
+    expect(run.run.status).toBe('awaiting-ingest');
+    expect(run.deliveries.map((delivery) => delivery.status)).toEqual(['fetched', 'fetched']);
+    // 复用同一 source 行，不重复建 source
+    expect(run.deliveries[1]!.sourceId).toBe(authDelivery.sourceId);
+  });
+
+  it('source 落库失败时不留 source/sidecar，delivery 终结为 failed；一篇都没取到则不停 awaiting-ingest，由 reconciler 终结为 failed', async () => {
     const { subject, repo, stored, coordinator } = await setup();
     const service = await import('../research-import-service');
     const { getRawDb } = await import('../../db/client');
     const sqlite = getRawDb();
     sqlite.exec(`
-      CREATE TRIGGER fail_research_child
-      BEFORE INSERT ON jobs WHEN NEW.type = 'ingest'
-      BEGIN SELECT RAISE(ABORT, 'child insert failed'); END
+      CREATE TRIGGER fail_source_insert
+      BEFORE INSERT ON sources
+      BEGIN SELECT RAISE(ABORT, 'source insert failed'); END
     `);
+    const fetch = htmlFetch();
 
-    const fetch = vi.fn();
     const result = await service.runResearchImportJob(coordinator, vi.fn(), { fetchUrlSource: fetch });
 
-    expect(result.deliveries).toEqual([
-      expect.objectContaining({ status: 'failed' }),
-    ]);
+    expect(result.deliveries).toEqual([expect.objectContaining({ status: 'failed' })]);
     expect(sqlite.prepare('SELECT count(*) AS count FROM sources').get()).toEqual({ count: 0 });
-    expect(repo.findResearchRunById(stored.run.id, subject.id)!.deliveries[0])
-      .toMatchObject({ status: 'failed', sourceId: null, ingestJobId: null });
-    expect(fetch).not.toHaveBeenCalled();
+    expect(repo.findResearchRunById(stored.run.id, subject.id)!.run.status).toBe('importing');
+    sqlite.prepare(`UPDATE jobs SET status = 'completed' WHERE id = ?`).run(coordinator.id);
+    const reconciler = await import('../research-provenance-reconciler');
+    reconciler.reconcileResearchRun(stored.run.id);
+    expect(repo.findResearchRunById(stored.run.id, subject.id)!.run.status).toBe('failed');
     const sidecarDir = join(dir, 'vault', '.llm-wiki', 'sources', 'general');
     expect(existsSync(sidecarDir) ? readdirSync(sidecarDir) : []).toEqual([]);
+  });
+
+  it('reconciler：coordinator 中途失败、delivery 已全部离开 pending/fetching 且尚无 ingest job → run 收敛到 awaiting-ingest', async () => {
+    const { subject, repo, stored, coordinator } = await setup(['https://example.com/a', 'https://example.com/b']);
+    const service = await import('../research-import-service');
+    const reconciler = await import('../research-provenance-reconciler');
+    const { getRawDb } = await import('../../db/client');
+    await service.runResearchImportJob(coordinator, vi.fn(), { fetchUrlSource: htmlFetch() });
+
+    // 模拟：run 仍在 importing（awaiting-ingest 写入前崩溃），coordinator 记为 failed
+    const sqlite = getRawDb();
+    sqlite.prepare(`UPDATE research_runs SET status = 'importing' WHERE id = ?`).run(stored.run.id);
+    sqlite.prepare(`UPDATE jobs SET status = 'failed' WHERE id = ?`).run(coordinator.id);
+
+    reconciler.reconcileResearchRun(stored.run.id);
+
+    const run = repo.findResearchRunById(stored.run.id, subject.id)!;
+    expect(run.run.status).toBe('awaiting-ingest');
+    expect(run.deliveries.map((delivery) => delivery.status)).toEqual(['fetched', 'fetched']);
   });
 });
