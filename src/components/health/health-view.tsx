@@ -33,6 +33,9 @@ import { groupBySeverity } from './lint-findings';
 import { FindingRow, findingTypeLabel } from './finding-row';
 import { ResearchCandidatesDialog } from './research-candidates-dialog';
 import { ResearchBacklogSection } from './research-backlog-section';
+import { IngestAuthDialog } from '@/app/(app)/_components/ingest-auth-dialog';
+import type { UrlAuthChallenge, UrlAuthSubmissionResult } from '@/lib/ingest-auth';
+import { dispatchJobStarted } from '@/lib/job-started-event';
 import { blockImeEnterSubmit } from '@/lib/keyboard';
 import {
   isMatchingResearchRunUpdate,
@@ -554,6 +557,11 @@ export function HealthView() {
   const [topicInput, setTopicInput] = useState('');
   const [researchComposerOpen, setResearchComposerOpen] = useState(false);
   const [researchActing, setResearchActing] = useState(false);
+  /** awaiting-ingest 里某条 auth-required 候选的登录框目标（challenge 由 delivery.error 派生）。 */
+  const [researchAuthTarget, setResearchAuthTarget] = useState<{
+    candidateId: string;
+    challenge: UrlAuthChallenge;
+  } | null>(null);
   const [handledSourceIds, setHandledSourceIds] = useState<Set<string>>(new Set());
   const [deletingSourceIds, setDeletingSourceIds] = useState<Set<string>>(new Set());
   const {
@@ -1126,6 +1134,160 @@ export function HealthView() {
     }
   }
 
+  /** awaiting-ingest：用已勾选的 fetched 候选入队一个多源 ingest job。 */
+  async function startResearchIngest(candidateIds: string[]) {
+    const result = candidateResult;
+    if (
+      !result
+      || result.run.status !== 'awaiting-ingest'
+      || candidateIds.length === 0
+      || !isCurrentOrigin(result.origin)
+      || researchActionOriginRef.current
+    ) return;
+    researchActionOriginRef.current = result.origin;
+    setResearchActing(true);
+    const selection = [...candidateIds].sort().join('\u0000');
+    const previousAttempt = researchApprovalAttemptRef.current;
+    const idempotencyKey = previousAttempt?.runId === result.run.id
+      && previousAttempt.selection === `ingest:${selection}`
+      ? previousAttempt.idempotencyKey
+      : createResearchIdempotencyKey(result.run.id);
+    researchApprovalAttemptRef.current = { runId: result.run.id, selection: `ingest:${selection}`, idempotencyKey };
+    try {
+      const response = await apiFetch(
+        `/api/research-runs/${encodeURIComponent(result.run.id)}/ingest`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            subjectId: result.run.subjectId,
+            candidateIds,
+            expectedVersion: result.run.version,
+            idempotencyKey,
+          }),
+        },
+      );
+      const run = await readResearchRun(response, t);
+      const ingestJobId = await (async () => {
+        try {
+          const clone = response.clone();
+          const json = await clone.json() as { ingestJobId?: unknown };
+          return typeof json.ingestJobId === 'string' ? json.ingestJobId : null;
+        } catch {
+          return null;
+        }
+      })();
+      if (!isCurrentOrigin(result.origin)) return;
+      setCandidateResult({ run, origin: result.origin });
+      if (ingestJobId) {
+        dispatchJobStarted({
+          jobId: ingestJobId,
+          type: 'ingest',
+          label: t('health.researchCandidates.ingestJobLabel', { count: candidateIds.length }),
+          queueStatus: 'pending',
+        });
+      }
+      invalidateWorkflowLifecycle(result.origin);
+    } catch (error) {
+      if (isCurrentOrigin(result.origin)) {
+        showResearchError(
+          result.run.origin === 'findings' ? 'remediation' : 'manual',
+          error instanceof Error ? error.message : t('health.error.startIngest'),
+        );
+      }
+    } finally {
+      const held = researchActionOriginRef.current;
+      if (held && isHealthOriginCurrent(held, result.origin)) {
+        researchActionOriginRef.current = null;
+        if (isCurrentOrigin(result.origin)) setResearchActing(false);
+      }
+    }
+  }
+
+  /** awaiting-ingest：重取 failed / auth-required 候选；带凭据时只能是一条 auth-required。 */
+  async function refetchResearchCandidates(
+    candidateIds: string[],
+    credentials?: { cookie: string; authorization: string },
+  ): Promise<ResearchRunView> {
+    const result = candidateResult;
+    if (
+      !result
+      || result.run.status !== 'awaiting-ingest'
+      || candidateIds.length === 0
+      || !isCurrentOrigin(result.origin)
+      || researchActionOriginRef.current
+    ) {
+      throw new Error(t('health.error.refetch'));
+    }
+    researchActionOriginRef.current = result.origin;
+    setResearchActing(true);
+    try {
+      const body: Record<string, unknown> = {
+        subjectId: result.run.subjectId,
+        candidateIds,
+        expectedVersion: result.run.version,
+      };
+      if (credentials && (credentials.cookie || credentials.authorization)) {
+        body.credentials = {
+          ...(credentials.cookie ? { cookie: credentials.cookie } : {}),
+          ...(credentials.authorization ? { authorization: credentials.authorization } : {}),
+        };
+      }
+      const response = await apiFetch(
+        `/api/research-runs/${encodeURIComponent(result.run.id)}/refetch`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+      );
+      const run = await readResearchRun(response, t);
+      if (isCurrentOrigin(result.origin)) {
+        setCandidateResult({ run, origin: result.origin });
+        invalidateWorkflowLifecycle(result.origin);
+      }
+      return run;
+    } catch (error) {
+      if (isCurrentOrigin(result.origin) && !credentials) {
+        showResearchError(
+          result.run.origin === 'findings' ? 'remediation' : 'manual',
+          error instanceof Error ? error.message : t('health.error.refetch'),
+        );
+      }
+      throw error;
+    } finally {
+      const held = researchActionOriginRef.current;
+      if (held && isHealthOriginCurrent(held, result.origin)) {
+        researchActionOriginRef.current = null;
+        if (isCurrentOrigin(result.origin)) setResearchActing(false);
+      }
+    }
+  }
+
+  /** awaiting-ingest：auth-required 候选 → 打开登录框（challenge 取自 delivery.error）。 */
+  function openResearchLogin(candidateId: string) {
+    const result = candidateResult;
+    const candidate = result?.run.candidates.find((item) => item.id === candidateId);
+    const error = candidate?.delivery?.error;
+    if (
+      !result
+      || !candidate
+      || candidate.delivery?.status !== 'auth-required'
+      || !candidate.delivery.sourceId
+      || !error?.authOrigin
+      || !error.status
+    ) return;
+    setResearchAuthTarget({
+      candidateId,
+      challenge: {
+        challengeId: `research:${result.run.id}:${candidateId}:${candidate.delivery.attemptCount}`,
+        status: error.status,
+        authOrigin: error.authOrigin,
+        sourceId: candidate.delivery.sourceId,
+      },
+    });
+  }
+
   async function reselectResearchCandidates() {
     const result = candidateResult;
     if (
@@ -1632,7 +1794,29 @@ export function HealthView() {
           onDismiss={dismissResearchCandidates}
           onRetry={retryResearchCandidates}
           onReselect={reselectResearchCandidates}
+          onStartIngest={(ids) => void startResearchIngest(ids)}
+          onRefetch={(ids) => void refetchResearchCandidates(ids).catch(() => undefined)}
+          onLogin={openResearchLogin}
           acting={researchActing}
+        />
+      )}
+      {candidateResult && researchAuthTarget && (
+        <IngestAuthDialog
+          open
+          jobId={`research-${candidateResult.run.id}`}
+          subjectId={candidateResult.run.subjectId}
+          challenge={researchAuthTarget.challenge}
+          onClose={() => setResearchAuthTarget(null)}
+          onSubmit={async (credentials): Promise<UrlAuthSubmissionResult> => {
+            const run = await refetchResearchCandidates([researchAuthTarget.candidateId], credentials);
+            return {
+              jobId: run.approval?.coordinatorJobId ?? '',
+              status: 'pending',
+              expiresAt: '',
+              researchRun: run,
+            };
+          }}
+          onAuthenticated={() => setResearchAuthTarget(null)}
         />
       )}
 

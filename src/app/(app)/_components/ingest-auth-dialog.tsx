@@ -29,6 +29,7 @@ export function IngestAuthDialog({
   challenge,
   onClose,
   onAuthenticated,
+  onSubmit,
 }: {
   open: boolean;
   jobId: string;
@@ -36,6 +37,11 @@ export function IngestAuthDialog({
   challenge: UrlAuthChallenge | null;
   onClose: () => void;
   onAuthenticated: (result: UrlAuthSubmissionResult) => void;
+  /**
+   * 自定义提交：给出即不再 POST `/api/jobs/:id/url-auth`，而是把凭据交给调用方
+   * （Research 取文阶段用它走 `/api/research-runs/:id/refetch`）。返回值原样传给 onAuthenticated。
+   */
+  onSubmit?: (credentials: { cookie: string; authorization: string }) => Promise<UrlAuthSubmissionResult>;
 }) {
   const { t } = useI18n();
   const [cookie, setCookie] = useState('');
@@ -69,6 +75,10 @@ export function IngestAuthDialog({
     setSubmitting(true);
     setError(null);
     try {
+      if (onSubmit) {
+        onAuthenticated(await onSubmit({ cookie: cookie.trim(), authorization: authorization.trim() }));
+        return;
+      }
       const subjectId = jobSubjectId ?? useUIStore.getState().currentSubjectId;
       const response = await apiFetch(`/api/jobs/${jobId}/url-auth`, {
         method: 'POST',

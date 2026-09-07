@@ -61,6 +61,27 @@ export function researchRunReselectable(run: ResearchRunView): boolean {
   return researchRunRetryable(run);
 }
 
+/** awaiting-ingest：默认勾选全部已取到原文的候选。 */
+export function defaultIngestCandidateIds(run: ResearchRunView): Set<string> {
+  return new Set(
+    run.candidates
+      .filter((candidate) => candidate.delivery?.status === 'fetched')
+      .map((candidate) => candidate.id),
+  );
+}
+
+/** awaiting-ingest：可重新获取的候选（取文失败或需要登录）。 */
+export function refetchableCandidateIds(run: ResearchRunView): string[] {
+  return run.candidates
+    .filter((candidate) => candidate.delivery?.status === 'failed' || candidate.delivery?.status === 'auth-required')
+    .map((candidate) => candidate.id);
+}
+
+/** 至少一篇已取到原文才能开始采集。 */
+export function researchRunIngestable(run: ResearchRunView): boolean {
+  return run.status === 'awaiting-ingest' && defaultIngestCandidateIds(run).size > 0;
+}
+
 export function ResearchCandidatesDialog({
   run,
   onClose,
@@ -68,6 +89,9 @@ export function ResearchCandidatesDialog({
   onDismiss,
   onRetry,
   onReselect,
+  onStartIngest,
+  onRefetch,
+  onLogin,
   acting,
 }: {
   run: ResearchRunView;
@@ -76,26 +100,40 @@ export function ResearchCandidatesDialog({
   onDismiss: () => void;
   onRetry: () => void;
   onReselect?: () => void;
+  /** awaiting-ingest：用已勾选的 fetched 候选入队一个多源 ingest job。 */
+  onStartIngest?: (candidateIds: string[]) => void;
+  /** awaiting-ingest：重新获取 failed / auth-required 候选。 */
+  onRefetch?: (candidateIds: string[]) => void;
+  /** awaiting-ingest：为 auth-required 候选打开登录框。 */
+  onLogin?: (candidateId: string) => void;
   acting: boolean;
 }) {
   const { t } = useI18n();
+  const ingesting = run.status === 'awaiting-ingest';
+  const defaultChecked = ingesting ? defaultIngestCandidateIds : defaultResearchCandidateIds;
   const [checked, setChecked] = useState<Set<string>>(
-    () => defaultResearchCandidateIds(run),
+    () => defaultChecked(run),
   );
   useEffect(() => {
-    setChecked(defaultResearchCandidateIds(run));
+    setChecked(defaultChecked(run));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run]);
 
   const approvable = run.status === 'awaiting-approval';
   const selectedIds = useMemo(
     () => run.candidates
-      .filter((candidate) => candidate.decision === 'pending' && checked.has(candidate.id))
+      .filter((candidate) => (
+        ingesting
+          ? candidate.delivery?.status === 'fetched'
+          : candidate.decision === 'pending'
+      ) && checked.has(candidate.id))
       .map((candidate) => candidate.id),
-    [run.candidates, checked],
+    [run.candidates, checked, ingesting],
   );
+  const refetchable = useMemo(() => (ingesting ? refetchableCandidateIds(run) : []), [run, ingesting]);
 
   function toggle(candidateId: string) {
-    if (!approvable) return;
+    if (!approvable && !ingesting) return;
     setChecked((previous) => {
       const next = new Set(previous);
       if (next.has(candidateId)) next.delete(candidateId);
@@ -148,7 +186,8 @@ export function ResearchCandidatesDialog({
                 data-candidate-id={candidate.id}
                 className="flex items-start gap-3 px-2 py-2 rounded-md hover:bg-subtle"
               >
-                {approvable && candidate.decision === 'pending' && (
+                {((approvable && candidate.decision === 'pending')
+                  || (ingesting && candidate.delivery?.status === 'fetched')) && (
                   <input
                     type="checkbox"
                     className="mt-1"
@@ -207,6 +246,36 @@ export function ResearchCandidatesDialog({
                   {candidate.delivery?.error && (
                     <p className="text-xs text-danger">{candidate.delivery.error.message}</p>
                   )}
+                  {ingesting && candidate.delivery?.status === 'failed' && onRefetch && (
+                    <div className="pt-1">
+                      <Button
+                        intent="secondary"
+                        size="sm"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          onRefetch([candidate.id]);
+                        }}
+                        disabled={acting}
+                      >
+                        {t('health.researchCandidates.refetch')}
+                      </Button>
+                    </div>
+                  )}
+                  {ingesting && candidate.delivery?.status === 'auth-required' && onLogin && (
+                    <div className="pt-1">
+                      <Button
+                        intent="secondary"
+                        size="sm"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          onLogin(candidate.id);
+                        }}
+                        disabled={acting}
+                      >
+                        {t('health.researchCandidates.loginAndFetch')}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               </label>
             ))
@@ -215,12 +284,31 @@ export function ResearchCandidatesDialog({
 
         <div className="flex flex-col items-stretch gap-2 px-4 py-3 border-t border-border sm:flex-row sm:items-center sm:justify-between">
           <span className="text-xs text-foreground-tertiary">
-            {approvable
+            {approvable || ingesting
               ? t('health.researchCandidates.selected', { count: selectedIds.length })
               : t(RUN_STATUS_MESSAGE[run.status])}
           </span>
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {approvable ? (
+            {ingesting ? (
+              <>
+                {refetchable.length > 1 && onRefetch && (
+                  <Button intent="secondary" onClick={() => onRefetch(refetchable)} disabled={acting}>
+                    {t('health.researchCandidates.refetchAll', { count: refetchable.length })}
+                  </Button>
+                )}
+                <Button intent="secondary" onClick={onClose} disabled={acting}>
+                  {t('health.close')}
+                </Button>
+                <Button
+                  intent="primary"
+                  onClick={() => onStartIngest?.(selectedIds)}
+                  loading={acting}
+                  disabled={selectedIds.length === 0 || !onStartIngest}
+                >
+                  {t('health.researchCandidates.startIngest', { count: selectedIds.length })}
+                </Button>
+              </>
+            ) : approvable ? (
               <>
                 <Button intent="secondary" onClick={onDismiss} disabled={acting}>
                   {t('health.researchCandidates.dismiss')}

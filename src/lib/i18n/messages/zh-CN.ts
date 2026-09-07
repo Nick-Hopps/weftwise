@@ -796,6 +796,8 @@ export const zhCN = {
   'health.error.runRequestStatus': '研究运行请求失败（{status}）。',
   'health.error.runResponseInvalid': '研究运行响应无效。',
   'health.error.runInvalid': '研究运行数据无效。',
+  'health.error.startIngest': '开始采集失败，请重试。',
+  'health.error.refetch': '重新获取原文失败，请重试。',
   'health.researchCandidates.title': '研究候选项（{count}）',
   'health.researchCandidates.status.awaitingApproval': '等待批准',
   'health.researchCandidates.status.awaitingIngest': '原文已获取，等待确认采集',
@@ -824,4 +826,9 @@ export const zhCN = {
   'health.researchCandidates.approve': '批准 {count} 项',
   'health.researchCandidates.retryFailedImports': '重试失败的导入',
   'health.researchCandidates.reselect': '重新选择候选项',
+  'health.researchCandidates.startIngest': '开始采集（{count}）',
+  'health.researchCandidates.refetch': '重新获取',
+  'health.researchCandidates.refetchAll': '重新获取全部失败项（{count}）',
+  'health.researchCandidates.loginAndFetch': '登录后获取',
+  'health.researchCandidates.ingestJobLabel': '研究候选采集（{count} 篇）',
 } as const satisfies Record<MessageKey, string>;

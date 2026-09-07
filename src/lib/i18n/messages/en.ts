@@ -807,6 +807,8 @@ export const en = {
   'health.error.runRequestStatus': 'Research run request failed ({status}).',
   'health.error.runResponseInvalid': 'Research run response is invalid.',
   'health.error.runInvalid': 'Research run is invalid.',
+  'health.error.startIngest': 'Could not start the ingest. Please retry.',
+  'health.error.refetch': 'Could not fetch the source again. Please retry.',
   'health.researchCandidates.title': 'Research candidates ({count})',
   'health.researchCandidates.status.awaitingApproval': 'Awaiting approval',
   'health.researchCandidates.status.awaitingIngest': 'Sources fetched, awaiting ingest confirmation',
@@ -835,6 +837,11 @@ export const en = {
   'health.researchCandidates.approve': 'Approve {count}',
   'health.researchCandidates.retryFailedImports': 'Retry failed imports',
   'health.researchCandidates.reselect': 'Choose different candidates',
+  'health.researchCandidates.startIngest': 'Start ingest ({count})',
+  'health.researchCandidates.refetch': 'Fetch again',
+  'health.researchCandidates.refetchAll': 'Fetch all failed again ({count})',
+  'health.researchCandidates.loginAndFetch': 'Log in and fetch',
+  'health.researchCandidates.ingestJobLabel': 'Research ingest ({count} sources)',
 } as const;
 
 export type MessageKey = keyof typeof en;

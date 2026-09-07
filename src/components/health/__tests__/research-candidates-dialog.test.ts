@@ -17,8 +17,11 @@ vi.mock('@/components/i18n-provider', async () => {
 });
 
 import {
+  defaultIngestCandidateIds,
   defaultResearchCandidateIds,
+  refetchableCandidateIds,
   ResearchCandidatesDialog,
+  researchRunIngestable,
   researchRunReselectable,
   researchRunRetryable,
 } from '../research-candidates-dialog';
@@ -101,6 +104,113 @@ function run(status: ResearchRunView['status'] = 'awaiting-approval'): ResearchR
     error: null,
   };
 }
+
+function awaitingIngestRun(): ResearchRunView {
+  const base = run('importing');
+  const delivery = (
+    status: 'fetched' | 'failed' | 'auth-required',
+    id: string,
+    error: ResearchRunView['candidates'][number]['delivery'] extends infer D ? D extends { error: infer E } ? E : never : never = null,
+  ) => ({
+    status,
+    sourceId: status === 'failed' ? null : `source-${id}`,
+    ingestJobId: null,
+    operationIds: [],
+    touchedPages: [],
+    commitSha: null,
+    attemptCount: 1,
+    completedAt: null,
+    error,
+  });
+  return {
+    ...base,
+    status: 'awaiting-ingest',
+    version: 3,
+    candidates: [
+      { ...base.candidates[0]!, id: 'candidate-a', decision: 'approved', delivery: delivery('fetched', 'a') },
+      { ...base.candidates[1]!, id: 'candidate-b', url: 'https://example.com/b', decision: 'approved', delivery: delivery('fetched', 'b') },
+      {
+        ...base.candidates[1]!, id: 'candidate-c', url: 'https://example.com/c', title: 'C', decision: 'approved',
+        delivery: delivery('failed', 'c', { code: 'RESEARCH_CANDIDATE_FETCH_FAILED', message: 'Fetch failed: HTTP 404' }),
+      },
+      {
+        ...base.candidates[1]!, id: 'candidate-d', url: 'https://private.example.com/d', title: 'D', decision: 'approved',
+        delivery: delivery('auth-required', 'd', { code: 'url-auth-required', message: 'Authentication required (HTTP 401)', status: 401, authOrigin: 'https://private.example.com' }),
+      },
+    ],
+    approval: {
+      id: 'approval-1',
+      selectedCandidateIds: ['candidate-a', 'candidate-b', 'candidate-c', 'candidate-d'],
+      coordinatorJobId: 'coordinator-1',
+      createdAt: '2026-07-14T00:00:00.000Z',
+    },
+  };
+}
+
+describe('ResearchCandidatesDialog awaiting-ingest（取文确认）', () => {
+  beforeEach(() => {
+    testLocale.value = 'en';
+  });
+
+  it('派生：默认勾选全部 fetched，failed/auth-required 可重取，run 可采集', () => {
+    const view = awaitingIngestRun();
+    expect([...defaultIngestCandidateIds(view)]).toEqual(['candidate-a', 'candidate-b']);
+    expect(refetchableCandidateIds(view)).toEqual(['candidate-c', 'candidate-d']);
+    expect(researchRunIngestable(view)).toBe(true);
+    expect(researchRunIngestable(run('importing'))).toBe(false);
+    expect(researchRunIngestable({
+      ...view,
+      candidates: view.candidates.filter((candidate) => candidate.delivery?.status !== 'fetched'),
+    })).toBe(false);
+  });
+
+  it('逐篇显示取文状态；失败行有重试、需登录行有登录入口；底部「开始采集 (2)」', () => {
+    const view = awaitingIngestRun();
+    const html = renderToStaticMarkup(React.createElement(ResearchCandidatesDialog, {
+      run: view,
+      onClose: vi.fn(),
+      onApprove: vi.fn(),
+      onDismiss: vi.fn(),
+      onRetry: vi.fn(),
+      onStartIngest: vi.fn(),
+      onRefetch: vi.fn(),
+      onLogin: vi.fn(),
+      acting: false,
+    }));
+
+    expect(html).toContain('Sources fetched, awaiting ingest confirmation');
+    expect(html.match(/checked=""/g)).toHaveLength(2);
+    expect(html).toContain('Start ingest (2)');
+    expect(html).toContain('Fetch failed: HTTP 404');
+    expect(html).toContain('Fetch again');
+    expect(html).toContain('Log in and fetch');
+    expect(html).not.toContain('Approve');
+  });
+
+  it('没有可采集篇时「开始采集」禁用；简体中文文案', () => {
+    testLocale.value = 'zh-CN';
+    const view = awaitingIngestRun();
+    const noneFetched = {
+      ...view,
+      candidates: view.candidates.filter((candidate) => candidate.delivery?.status !== 'fetched'),
+    };
+    const html = renderToStaticMarkup(React.createElement(ResearchCandidatesDialog, {
+      run: noneFetched,
+      onClose: vi.fn(),
+      onApprove: vi.fn(),
+      onDismiss: vi.fn(),
+      onRetry: vi.fn(),
+      onStartIngest: vi.fn(),
+      onRefetch: vi.fn(),
+      onLogin: vi.fn(),
+      acting: false,
+    }));
+    expect(html).toContain('原文已获取，等待确认采集');
+    expect(html).toMatch(/<button disabled="">[^<]*开始采集（0）/);
+    expect(html).toContain('重新获取');
+    expect(html).toContain('登录后获取');
+  });
+});
 
 describe('ResearchCandidatesDialog', () => {
   beforeEach(() => {
