@@ -247,6 +247,27 @@ export function startResearchIngest(
   }
 }
 
+export interface RetryResearchMultiIngestJobServiceInput {
+  runId: string;
+  subjectId: string;
+  approvalId: string;
+  ingestJobId: string;
+}
+
+/** failed 多源 ingest job 先完成终态对账，再原位恢复该 job 下全部 delivery 与 run。 */
+export function retryResearchMultiIngestJob(
+  input: RetryResearchMultiIngestJobServiceInput,
+): RetryResearchIngestJobServiceResult {
+  reconcileResearchProvenanceForJob(input.ingestJobId);
+  try {
+    return {
+      run: mapStoredResearchRunToView(researchRepo.retryResearchMultiIngestJobAtomic(input)),
+    };
+  } catch (error) {
+    throw mapApprovalError(error, input.runId, input.subjectId);
+  }
+}
+
 /** failed run 的导入重试：重置 failed delivery、换发 coordinator，run 回到 importing。 */
 export function retryResearchRunImport(
   input: RetryResearchRunServiceInput,
@@ -516,7 +537,7 @@ function parseSafeError(
     const authChallenge = value.code === 'url-auth-required'
       && (value.status === 401 || value.status === 403)
       && typeof value.authOrigin === 'string'
-      && /^https?:\/\/[^/?#\s]+$/.test(value.authOrigin)
+      && isStrictHttpOrigin(value.authOrigin)
       ? { status: value.status as 401 | 403, authOrigin: value.authOrigin }
       : null;
     if (
@@ -614,4 +635,14 @@ function notFound(): ResearchApprovalServiceError {
     'Research run not found.',
     404,
   );
+}
+
+/** 只放行严格的 http(s) origin（无 userinfo / path / query），与 `new URL().origin` 逐字节相等。 */
+function isStrictHttpOrigin(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'http:' || url.protocol === 'https:') && url.origin === value;
+  } catch {
+    return false;
+  }
 }

@@ -20,7 +20,7 @@ import {
   persistUrlSourceOnly,
 } from '../sources/source-ingest-transaction';
 import { loadSourceForIngest } from '../sources/source-loader';
-import { readSourceAuthGrant } from '../sources/source-auth-grant';
+import { deleteSourceAuthGrant, readSourceAuthGrant } from '../sources/source-auth-grant';
 import { rollbackUnfetchedUrlSource } from '../sources/source-rollback';
 import { updateSourcePresentation, updateUrlSourceReaderText } from '../sources/source-store';
 import { UrlAuthenticationRequiredError } from '../sources/url-fetcher';
@@ -29,7 +29,8 @@ import {
   validateStoredResearchCandidates,
 } from './research-provenance';
 
-const DELIVERY_LEASE_MS = 60_000;
+/** 抓取（10s/跳 × 最多 5 跳）+ 解析可能超过 1 分钟；租约给足，写回前再续一次。 */
+const DELIVERY_LEASE_MS = 180_000;
 const REQUIRED_PARAM_KEYS = ['runId', 'approvalId', 'subjectId'] as const;
 const OPTIONAL_PARAM_KEYS = ['candidateIds', 'sourceAuthGrantId'] as const;
 const PARAM_KEYS = new Set<string>([...REQUIRED_PARAM_KEYS, ...OPTIONAL_PARAM_KEYS]);
@@ -188,6 +189,17 @@ export async function runResearchImportJob(
           ? { credentials: { origin: grant.authOrigin, cookie: grant.cookie, authorization: grant.authorization } }
           : {}),
       });
+      // 抓取耗时后先续租再写回：租约已被别的 claim 接管时不能覆盖它的 source 数据
+      const stillMine = researchRepo.renewResearchDeliveryClaim({
+        approvalId: params.approvalId,
+        candidateId,
+        claimToken,
+        leaseMs: DELIVERY_LEASE_MS,
+      });
+      if (!stillMine) {
+        emit('research-import:claim-lost', 'Research 候选租约已失效（抓取耗时过长）', { candidateId });
+        continue;
+      }
       updateSourcePresentation(sourceId, { title: loaded.title, description: loaded.description });
       updateUrlSourceReaderText(sourceId, loaded.cleanText);
       const fetched = researchRepo.markResearchDeliveryFetched({
@@ -196,6 +208,13 @@ export async function runResearchImportJob(
         claimToken,
         sourceId,
       });
+      if (fetched && grant && params.sourceAuthGrantId) {
+        try {
+          deleteSourceAuthGrant(params.sourceAuthGrantId);
+        } catch {
+          emit('research-import:warn', 'Authentication grant cleanup failed; it will expire automatically', { candidateId });
+        }
+      }
       emit('research-import:fetched', 'Research 候选原文已获取', {
         candidateId,
         sourceId,

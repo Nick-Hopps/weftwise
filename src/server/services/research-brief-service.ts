@@ -45,7 +45,8 @@ export async function generateResearchBriefs(input: GenerateResearchBriefsInput)
       RESEARCH_BRIEF_SYSTEM_PROMPT,
       buildResearchBriefUserPrompt(topics, promptCtx),
       {},
-      { usageSubjectId: subject.id, abortSignal: input.abortSignal },
+      // 推理型模型偶发只吐 reasoning、可见文本为空（NoObjectGeneratedError）：开 2 次 schema 定向重试
+      { usageSubjectId: subject.id, abortSignal: input.abortSignal, schemaRetries: 2 },
     );
   } catch (error) {
     throw new ResearchBriefError(

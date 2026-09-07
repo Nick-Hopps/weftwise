@@ -123,3 +123,16 @@
 - **聊天卡片批准的原子性**：勾联网走既有 `finalizeWorkflowStartAction`（入队 + 标 applied 同一事务）；不勾联网时 source 落库与 ingest 入队是 `persistSourceAndEnqueueIngest` 自己的 IMMEDIATE 事务，之后才 `finalizeWorkflowStartActionWithJob` 标 applied——两步之间崩溃会留下「job 已跑、action 仍 executing」，由既有 pending-action 维护流程收口，属可接受窗口。
 - **drizzle SQL 迁移未生成**：`drizzle-kit generate` 为交互式且 meta 快照早已落后于 schema，本项目实际迁移机制是 `client.ts::ensureTables` 的运行时迁移；两处 CHECK 的存量库重建走 `rebuildResearchStatusChecks`。
 - **Jobs 面板多源 label**：未做「N 篇来源」i18n label，多源 job 的 `params.filename` 由逗号串起的文件名充当（与 ingest handler 派生一致）。
+
+## 评审处置（2026-09-07，干净上下文子代理，范围 b0d90d20..HEAD）
+
+- **C1 已修**：开始采集时未选中的 `auth-required` 与 `fetched` 一起置 `skipped`（保留错误），否则 job 完成后 run 永久停 importing（有测试）。
+- **I1 已修**：`POST /api/jobs/:id/retry` 识别多源 provenance（`candidateIds`），走新原语 `retryResearchMultiIngestJobAtomic`（该 job 下全部 failed delivery 回 queued、job 回 pending、run 回 importing，同一事务）；`url-auth` 对多源 job 返回 422 并指向候选弹窗的「登录后获取」。
+- **I2 已修**：取文租约 60s→180s，抓取后写回前先续租；reconciler 在 coordinator 任一终态（completed/failed）都把残留 pending/fetching 终结为 failed（错误码 `RESEARCH_FETCH_LEASE_EXPIRED`），run 得以收敛（有测试）。
+- **M1 已修**：`authOrigin` 放行改为 `new URL(x).origin === x` 严格等价。
+- **M2 已修**：确认入队后清除该 finding 的 sessionStorage brief 与行内入口状态。
+- **M4 已修**：coordinator 用 grant 抓取成功后即删 grant（有测试）。
+- **M3 记录**：多源 `pagesBySource` 只含 plan 内页，delivery 的 touchedPages 不含 index/log 系统页（单源含）；不影响终态判定。
+- **M5 待验证**：coordinator 被取消或被 job 清理删除时 awaiting-ingest 收敛分支不触发；research-import 当前不在取消入口内，job 清理只删终态且保留期长，暂不处理。
+- **M6 已记录**：refetch 契约实际为 `{ candidateIds, expectedVersion, credentials? }`，grant 在服务端铸造并绑定新 coordinator（比 spec 表更安全）。
+- **M7 记录**：`health-view.confirmBriefDialog` 两条分支缺组件级测试（现有测试只覆盖纯展示弹窗）；已在真实环境走查中覆盖（见下）。

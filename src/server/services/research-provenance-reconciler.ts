@@ -88,11 +88,18 @@ export function reconcileResearchRun(runId: string): void {
   if (!stored || !['importing', 'verifying'].includes(stored.run.status)) return;
 
   const coordinator = stored.approval ? queue.get(stored.approval.coordinatorJobId) : null;
-  if (coordinator?.status === 'failed') {
-    researchRepo.failUnscheduledResearchDeliveries(runId, {
-      code: 'RESEARCH_COORDINATOR_FAILED',
-      message: 'Research import coordinator did not schedule this candidate.',
-    });
+  // coordinator 任一终态后，仍留在 pending/fetching 的 delivery 都不可能再被推进
+  // （completed 时是租约过期让 CAS 失败留下的残行）：一律终结为 failed，供用户重取。
+  if (coordinator && (coordinator.status === 'failed' || coordinator.status === 'completed')) {
+    researchRepo.failUnscheduledResearchDeliveries(runId, coordinator.status === 'failed'
+      ? {
+          code: 'RESEARCH_COORDINATOR_FAILED',
+          message: 'Research import coordinator did not schedule this candidate.',
+        }
+      : {
+          code: 'RESEARCH_FETCH_LEASE_EXPIRED',
+          message: 'Research candidate fetch did not finish within its lease; fetch it again.',
+        });
     stored = researchRepo.findResearchRunById(runId) ?? stored;
   }
 

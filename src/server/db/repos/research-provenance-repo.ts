@@ -1809,10 +1809,12 @@ export function enqueueResearchIngestAtomic(
         throw new ResearchProvenanceRepoError('run-stale', 'Research candidate changed concurrently');
       }
     }
+    // 未选中的 fetched 与仍需登录的 auth-required 一起置 skipped（保留 error_json 供展示）：
+    // 否则 auth-required 既非终态又永不推进，job 完成后 run 会永久停在 importing。
     sqlite.prepare(`
       UPDATE research_candidate_ingests
       SET status = 'skipped', updated_at = ?, completed_at = ?
-      WHERE run_id = ? AND status = 'fetched' AND ingest_job_id IS NULL
+      WHERE run_id = ? AND status IN ('fetched', 'auth-required') AND ingest_job_id IS NULL
     `).run(nowIso, nowIso, input.runId);
 
     const runUpdate = sqlite.prepare(`
@@ -1827,6 +1829,88 @@ export function enqueueResearchIngestAtomic(
     const latest = findResearchRunByIdRaw(sqlite, input.runId, input.subjectId);
     if (!latest) throw new Error('Failed to reload Research run after ingest enqueue');
     return { stored: latest, ingestJobId, replayed: false };
+  });
+  return transaction.immediate();
+}
+
+export interface RetryResearchMultiIngestJobInput {
+  runId: string;
+  subjectId: SubjectId;
+  approvalId: string;
+  ingestJobId: string;
+  now?: Date;
+}
+
+/**
+ * 多源 research ingest job 的原位重试：该 job 下全部 failed delivery 回 queued、job 回 pending、
+ * run CAS 回 importing，同一 IMMEDIATE transaction。只接受尚未进入 verification 的 run。
+ */
+export function retryResearchMultiIngestJobAtomic(
+  input: RetryResearchMultiIngestJobInput,
+): StoredResearchRun {
+  const sqlite = getRawDb();
+  const transaction = sqlite.transaction((): StoredResearchRun => {
+    const stored = findResearchRunByIdRaw(sqlite, input.runId, input.subjectId);
+    if (!stored) throw new ResearchProvenanceRepoError('run-not-found', 'Research run not found');
+    if (
+      !['importing', 'partial', 'failed'].includes(stored.run.status)
+      || stored.run.verificationLintJobId
+      || stored.findings.some((finding) => finding.verificationStatus !== 'pending')
+    ) {
+      throw new ResearchProvenanceRepoError(
+        'run-not-retryable',
+        'Research ingest failed after the run became terminal or entered verification',
+      );
+    }
+    if (!stored.approval || stored.approval.id !== input.approvalId) {
+      throw new ResearchProvenanceRepoError('run-not-retryable', 'Research ingest approval evidence does not match');
+    }
+    const deliveries = stored.deliveries.filter((row) => row.ingestJobId === input.ingestJobId);
+    if (deliveries.length === 0 || !deliveries.every((row) => row.status === 'failed' && row.sourceId)) {
+      throw new ResearchProvenanceRepoError('run-not-retryable', 'Research ingest deliveries are not retryable');
+    }
+    const job = sqlite.prepare(`
+      SELECT type, status, subject_id, cancel_requested, result_json FROM jobs WHERE id = ?
+    `).get(input.ingestJobId) as {
+      type: string; status: string; subject_id: string | null; cancel_requested: number | null; result_json: string | null;
+    } | undefined;
+    if (
+      !job || job.type !== 'ingest' || job.status !== 'failed' || job.subject_id !== input.subjectId
+      || job.cancel_requested === 1 || isCancelledJobResult(job.result_json)
+    ) {
+      throw new ResearchProvenanceRepoError('run-not-retryable', 'Research ingest job is not retryable');
+    }
+    const nowIso = (input.now ?? new Date()).toISOString();
+    const jobUpdate = sqlite.prepare(`
+      UPDATE jobs
+      SET status = 'pending', result_json = NULL, completed_at = NULL,
+          lease_expires_at = NULL, heartbeat_at = NULL, cancel_requested = 0
+      WHERE id = ? AND type = 'ingest' AND status = 'failed' AND subject_id = ? AND cancel_requested = 0
+    `).run(input.ingestJobId, input.subjectId);
+    if (jobUpdate.changes !== 1) {
+      throw new ResearchProvenanceRepoError('run-not-retryable', 'Research ingest job changed concurrently');
+    }
+    const deliveryUpdate = sqlite.prepare(`
+      UPDATE research_candidate_ingests
+      SET status = 'queued', completed_at = NULL, error_json = NULL,
+          operation_ids_json = '[]', touched_pages_json = '[]', commit_sha = NULL,
+          claim_token = NULL, lease_expires_at = NULL, updated_at = ?
+      WHERE run_id = ? AND approval_id = ? AND ingest_job_id = ? AND status = 'failed'
+    `).run(nowIso, input.runId, input.approvalId, input.ingestJobId);
+    if (deliveryUpdate.changes !== deliveries.length) {
+      throw new ResearchProvenanceRepoError('run-not-retryable', 'Research ingest deliveries changed concurrently');
+    }
+    const runUpdate = sqlite.prepare(`
+      UPDATE research_runs
+      SET status = 'importing', version = version + 1, updated_at = ?, completed_at = NULL, error_json = NULL
+      WHERE id = ? AND subject_id = ? AND status = ? AND version = ?
+    `).run(nowIso, input.runId, input.subjectId, stored.run.status, stored.run.version);
+    if (runUpdate.changes !== 1) {
+      throw new ResearchProvenanceRepoError('run-stale', 'Research run version changed concurrently');
+    }
+    const latest = findResearchRunByIdRaw(sqlite, input.runId, input.subjectId);
+    if (!latest) throw new Error('Failed to reload retried Research run');
+    return latest;
   });
   return transaction.immediate();
 }

@@ -36,6 +36,7 @@ import { ResearchBacklogSection } from './research-backlog-section';
 import { IngestAuthDialog } from '@/app/(app)/_components/ingest-auth-dialog';
 import { ResearchBriefDialog } from './research-brief-dialog';
 import {
+  clearStoredBrief,
   readStoredBrief,
   readStoredBriefStates,
   writeStoredBrief,
@@ -979,6 +980,16 @@ export function HealthView() {
         : await startPromptIngest(dialog.topic, brief, dialog.findingId, origin);
     } finally {
       if (jobId) {
+        // 已入队：清掉暂存的提示词，行内「查看提示词」入口让位给服务端派生的任务状态
+        if (dialog.findingId && origin.scope === 'subject') {
+          clearStoredBrief(origin.subjectId, { kind: 'finding', findingId: dialog.findingId });
+          setBriefStates((current) => {
+            if (!(dialog.findingId! in current)) return current;
+            const next = { ...current };
+            delete next[dialog.findingId!];
+            return next;
+          });
+        }
         briefGenerationRef.current += 1;
         setBriefDialog(null);
         const resolve = briefResolverRef.current;
