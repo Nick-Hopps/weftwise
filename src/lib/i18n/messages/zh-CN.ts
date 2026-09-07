@@ -404,6 +404,7 @@ export const zhCN = {
   'source.openRaw': '打开原始文件',
   'source.openOriginal': '打开原网页',
   'source.web': '网页',
+  'source.prompt': '提示词采集',
   'source.preview.mode': '网页来源视图',
   'source.preview.live': '实时网页',
   'source.preview.reader': '阅读模式',

@@ -7,6 +7,7 @@ import {
   persistSourceAndEnqueueIngest,
   SubjectWriteLeaseError,
 } from '@/server/sources/source-ingest-transaction';
+import { enqueuePromptIngest, validatePromptIngestInput } from '@/server/services/prompt-ingest-service';
 
 export const runtime = 'nodejs';
 
@@ -68,9 +69,37 @@ export async function POST(request: NextRequest) {
         text?: string;
         filename?: string;
         urls?: unknown;
+        prompt?: unknown;
+        topic?: unknown;
         subjectId?: string;
         subjectSlug?: string;
       };
+
+      // ── 提示词分支：与 text / urls 互斥 ────────────────────────
+      if (body.prompt !== undefined) {
+        if (body.text !== undefined || body.urls !== undefined) {
+          return NextResponse.json(
+            { error: 'Provide only one of "prompt", "urls" or "text"' },
+            { status: 400 },
+          );
+        }
+        const validated = validatePromptIngestInput({ prompt: body.prompt, topic: body.topic });
+        if ('error' in validated) {
+          return NextResponse.json({ error: validated.error }, { status: 400 });
+        }
+        const resolution = resolveSubjectFromRequest(request, { body });
+        if (resolution.error) return resolution.error;
+        const { subject } = resolution;
+        const { sourceId, job } = enqueuePromptIngest({
+          subject,
+          prompt: validated.prompt,
+          topic: validated.topic,
+        });
+        return NextResponse.json(
+          { jobId: job.id, sourceId, subjectId: subject.id, subjectSlug: subject.slug },
+          { status: 202 },
+        );
+      }
 
       // ── URL 批量分支：与 text 互斥 ──────────────────────────────
       if (body.urls !== undefined) {

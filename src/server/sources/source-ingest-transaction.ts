@@ -6,6 +6,7 @@ import { vaultPath } from '../config/env';
 import { getRawDb } from '../db/client';
 import { deleteRawSourceFiles, saveRawSource, saveUrlSource } from './source-store';
 import { createUrlSourceIdentity } from './url-source';
+import { promptSourceFilename } from './prompt-source';
 
 export interface SubjectWriteLease {
   subjectId: string;
@@ -48,6 +49,12 @@ export type PersistSourceAndEnqueueInput = PersistSourceAndEnqueueCommon & (
       kind: 'url';
       url: string;
     }
+  | {
+      /** 提示词来源：简报文本即 raw 文件，文件名由 topic + 时间戳派生。 */
+      kind: 'prompt';
+      prompt: string;
+      topic: string;
+    }
 );
 
 export interface PersistSourceAndEnqueueResult {
@@ -88,9 +95,12 @@ export function persistSourceAndEnqueueIngest(
   const sqlite = getRawDb();
   const isUrlSource = input.kind === 'url';
   const urlIdentity = isUrlSource ? createUrlSourceIdentity(input.url) : null;
+  const promptInput = input.kind === 'prompt' ? input : null;
   const safeFilename = urlIdentity
     ? urlIdentity.filename
-    : path.basename((input as { filename: string }).filename);
+    : promptInput
+      ? promptSourceFilename(promptInput.topic)
+      : path.basename((input as { filename: string }).filename);
   const rawPath = isUrlSource ? null : vaultPath('raw', input.subject.slug, safeFilename);
   let previousRaw: Buffer | null = null;
   let rawExisted = false;
@@ -122,14 +132,19 @@ export function persistSourceAndEnqueueIngest(
       rawExisted = fs.existsSync(rawPath);
       previousRaw = rawExisted ? fs.readFileSync(rawPath) : null;
     }
-    const saved = isUrlSource
+    const saved = input.kind === 'url'
       ? saveUrlSource(input.subject, input.url)
-      : saveRawSource(
-          input.subject,
-          input.filename,
-          input.content,
-          input.originUrl ? { originUrl: input.originUrl } : undefined,
-        );
+      : input.kind === 'prompt'
+        ? saveRawSource(input.subject, safeFilename, input.prompt, {
+            prompt: { topic: input.topic },
+            presentation: { title: input.topic },
+          })
+        : saveRawSource(
+            input.subject,
+            input.filename,
+            input.content,
+            input.originUrl ? { originUrl: input.originUrl } : undefined,
+          );
     if (saved.created) compensation.createdSourceId = saved.id;
 
     const now = new Date().toISOString();

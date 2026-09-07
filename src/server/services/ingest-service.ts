@@ -31,7 +31,14 @@ import {
 import * as queue from '../jobs/queue';
 import * as difficultyRepo from '../db/repos/difficulty-repo';
 import { extractDifficultyPriors, type PlanPageDifficultyEntry } from './ingest-difficulty';
-import { renderLanguageDirective, renderAugmentationDirective, renderExpositionDirective } from '../llm/prompts/prompt-context';
+import {
+  renderLanguageDirective,
+  renderAugmentationDirective,
+  renderExpositionDirective,
+  renderBriefExpansionDirective,
+} from '../llm/prompts/prompt-context';
+import { readPromptSourceReference } from '../sources/prompt-source';
+import { readUrlSourceReference } from '../sources/url-source';
 import { runPipeline, type PipelineStep } from '../agents/runtime/orchestrator';
 import { hybridRankSlugs } from '../search/hybrid-retrieval';
 import { createBudgetTracker } from '../agents/runtime/budget';
@@ -113,7 +120,11 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     throw new Error(`Source ${sourceId} not found in subject ${subject.slug}`);
   }
 
-  emit('ingest:start', `Ingest started for subject ${subject.slug}`, { subject: subject.slug, filename });
+  emit('ingest:start', `Ingest started for subject ${subject.slug}`, {
+    subject: subject.slug,
+    filename,
+    sourceKind: readPromptSourceReference(source) ? 'prompt' : readUrlSourceReference(source) ? 'url' : 'raw',
+  });
 
   emit('ingest:parsing', `Parsing source: ${filename}`);
   const sourceAuthGrant = sourceAuthGrantId
@@ -286,10 +297,16 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   const augmentationLevel = subject.augmentationLevel;
   const augmentationDirective =
     augmentationLevel === 'off' ? '' : renderAugmentationDirective(augmentationLevel);
-  const expositionDirective = renderExpositionDirective(augmentationLevel);
+  // 提示词来源：简报即规格，writer 的深度指令整体换成「按简报展开」（faithful 档对简报无意义），
+  // planner 通过 sourceDirective 看到同一段说明；raw / url 源两者都不出现，prompt 逐字节不变。
+  const isPromptSource = loadedSource.kind === 'prompt';
+  const sourceDirective = isPromptSource ? renderBriefExpansionDirective() : undefined;
+  const expositionDirective = isPromptSource
+    ? renderBriefExpansionDirective()
+    : renderExpositionDirective(augmentationLevel);
 
   // carry 透传 key：让 planner 输出后 fanout/reviewer 仍能读到上下文（planner outputSchema 只有 plan）
-  const carryKeys = ['chunkRefs', 'sources', 'subjectSlug', 'existingPages', 'outline', 'languageDirective', 'augmentationDirective', 'expositionDirective'];
+  const carryKeys = ['chunkRefs', 'sources', 'subjectSlug', 'existingPages', 'outline', 'languageDirective', 'augmentationDirective', 'expositionDirective', 'sourceDirective'];
   const steps = buildIngestSteps({ inline, level: augmentationLevel, carryKeys });
 
   emit('ingest:planning', `Planning source: ${filename}`, { path: inline ? 'inline' : 'map-reduce' });
@@ -313,6 +330,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
       languageDirective,
       augmentationDirective,
       expositionDirective,
+      ...(sourceDirective ? { sourceDirective } : {}),
     },
   }) as {
     plan?: {

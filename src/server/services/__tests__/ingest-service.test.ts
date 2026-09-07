@@ -21,7 +21,9 @@ vi.mock('../../db/repos/sources-repo', () => ({
     parsedAt: null,
     metadataJson: id === 'url-src'
       ? JSON.stringify({ kind: 'url', originUrl: 'https://example.com/a' })
-      : '{}',
+      : id === 'prompt-src'
+        ? JSON.stringify({ kind: 'prompt', topic: 'Rust async' })
+        : '{}',
   }),
 }));
 
@@ -31,7 +33,7 @@ vi.mock('../../sources/parser-registry', () => ({
   requiresBuffer: () => false,
 }));
 
-let mockLoadedKind: 'raw' | 'url' = 'raw';
+let mockLoadedKind: 'raw' | 'url' | 'prompt' = 'raw';
 const mockUpdateSourcePresentation = vi.hoisted(() => vi.fn());
 const mockUpdateUrlSourceReaderText = vi.hoisted(() => vi.fn());
 const mockLoadSourceForIngest = vi.hoisted(() => vi.fn());
@@ -360,6 +362,37 @@ describe('ingest-service', () => {
     };
     expect(typeof opts.initialInput.languageDirective).toBe('string');
     expect(opts.initialInput.languageDirective!.length).toBeGreaterThan(0);
+  });
+
+  it('prompt Source：planner 收到 sourceDirective、writer 的 expositionDirective 换成简报展开指令；raw 源两者都没有', async () => {
+    mockSkillVersion = 9;
+    mockCleanText = '这是用户确认的简报。';
+    mockMaxTokens = 100_000;
+    const handler = handlers.get('ingest')!;
+
+    mockRunPipeline.mockClear();
+    await handler(makeJob(), vi.fn());
+    const rawOpts = (mockRunPipeline.mock.calls as unknown as Array<[unknown]>)[0][0] as {
+      initialInput: { sourceDirective?: string; expositionDirective: string };
+    };
+    expect(rawOpts.initialInput.sourceDirective).toBeUndefined();
+    expect(rawOpts.initialInput.expositionDirective).not.toContain('BRIEF');
+
+    mockLoadedKind = 'prompt';
+    mockRunPipeline.mockClear();
+    const emit = vi.fn();
+    const promptJob = makeJob();
+    promptJob.paramsJson = JSON.stringify({ ...JSON.parse(promptJob.paramsJson), sourceId: 'prompt-src' });
+    await handler(promptJob, emit);
+    const promptOpts = (mockRunPipeline.mock.calls as unknown as Array<[unknown]>)[0][0] as {
+      initialInput: { sourceDirective?: string; expositionDirective: string };
+    };
+    expect(promptOpts.initialInput.sourceDirective).toContain('BRIEF');
+    expect(promptOpts.initialInput.expositionDirective).toContain('BRIEF');
+    expect(emit).toHaveBeenCalledWith('ingest:start', expect.any(String), expect.objectContaining({ sourceKind: 'prompt' }));
+    // prompt 源没有 URL 展示元数据/阅读正文可写
+    expect(mockUpdateSourcePresentation).not.toHaveBeenCalled();
+    expect(mockUpdateUrlSourceReaderText).not.toHaveBeenCalled();
   });
 
   it('URL Source 每次重新抓取后清除旧 checkpoint，避免混用不同网页版本', async () => {

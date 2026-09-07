@@ -82,6 +82,39 @@ describe('POST /api/ingest', () => {
     });
   });
 
+  it('prompt 分支：缺 topic → 400；正常 → prompt source + 单源 ingest job，忽略客户端 provenance', async () => {
+    const subjectsRepo = await import('@/server/db/repos/subjects-repo');
+    const { getRawDb } = await import('@/server/db/client');
+    const subject = subjectsRepo.getBySlug('general')!;
+    mocks.resolveSubject.mockReturnValue({ subject, error: null });
+    const { POST } = await import('../route');
+
+    expect((await POST(jsonRequest({ prompt: '讲调度模型', subjectId: subject.id }))).status).toBe(400);
+    expect((await POST(jsonRequest({ prompt: '   ', topic: 'Rust', subjectId: subject.id }))).status).toBe(400);
+    expect((await POST(jsonRequest({ prompt: 'x', topic: 'Rust', text: 'y', filename: 'y.md' }))).status).toBe(400);
+
+    const response = await POST(jsonRequest({
+      prompt: '重点讲 Tokio 调度模型。',
+      topic: 'Rust async runtimes',
+      subjectId: subject.id,
+      researchProvenance: { runId: 'attacker-run' },
+    }));
+    expect(response.status).toBe(202);
+    const body = await response.json() as { jobId: string; sourceId: string };
+    const source = getRawDb().prepare(`SELECT metadata_json FROM sources WHERE id = ?`).get(body.sourceId) as {
+      metadata_json: string;
+    };
+    expect(JSON.parse(source.metadata_json)).toMatchObject({ kind: 'prompt', topic: 'Rust async runtimes' });
+    const job = getRawDb().prepare(`SELECT params_json FROM jobs WHERE id = ?`).get(body.jobId) as {
+      params_json: string;
+    };
+    expect(JSON.parse(job.params_json)).toEqual(expect.objectContaining({
+      sourceId: body.sourceId,
+      subjectId: subject.id,
+    }));
+    expect(JSON.parse(job.params_json)).not.toHaveProperty('researchProvenance');
+  });
+
   it('URL Source 只保存链接并入队，不在 Route 抓取或写 raw HTML', async () => {
     const subjectsRepo = await import('@/server/db/repos/subjects-repo');
     const { getRawDb } = await import('@/server/db/client');

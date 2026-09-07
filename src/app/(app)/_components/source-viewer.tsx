@@ -37,6 +37,8 @@ interface SourceViewerProps {
   htmlSafety?: HtmlSafety;
   /** URL Source：直接在沙箱 iframe 中加载原站。 */
   sourceUrl?: string;
+  /** 提示词来源：raw 文件即用户确认的简报，标签显示「提示词采集」。 */
+  isPromptSource?: boolean;
   /** URL Source：摄入时保存的本地 Markdown 阅读正文。 */
   readerText?: string;
   readerTextTruncated?: boolean;
@@ -56,6 +58,7 @@ export function SourceViewer({
   content,
   htmlSafety,
   sourceUrl,
+  isPromptSource = false,
   readerText,
   readerTextTruncated,
 }: SourceViewerProps) {
@@ -84,7 +87,9 @@ export function SourceViewer({
         </span>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span className="truncate font-mono text-sm font-semibold text-foreground">{filename}</span>
-          <Tag tone="neutral">{sourceUrl ? t('source.web') : t(FORMAT_LABEL[format])}</Tag>
+          <Tag tone="neutral">
+            {sourceUrl ? t('source.web') : isPromptSource ? t('source.prompt') : t(FORMAT_LABEL[format])}
+          </Tag>
         </div>
         <a
           href={viewUrl}

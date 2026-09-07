@@ -120,6 +120,43 @@ describe('persistSourceAndEnqueueIngest', () => {
     });
   });
 
+  it('prompt source：提示词写进 raw 文件、metadata 标 kind=prompt + topic，job 走单源旧参数', async () => {
+    const subjectsRepo = await import('../../db/repos/subjects-repo');
+    const { getRawDb } = await import('../../db/client');
+    const { readFileSync } = await import('node:fs');
+    const tx = await import('../source-ingest-transaction');
+    const subject = subjectsRepo.getBySlug('general')!;
+
+    const result = tx.persistSourceAndEnqueueIngest({
+      kind: 'prompt',
+      subject,
+      lease: tx.acquireSubjectWriteLease(subject.id),
+      topic: 'Rust async runtimes',
+      prompt: '重点讲 Tokio 与 async-std 的调度模型差异。',
+      jobParams: { remediationContext: { lintJobId: 'lint-1', findingIds: ['a'.repeat(64)], action: 'research' } },
+    });
+
+    const sqlite = getRawDb();
+    const source = sqlite.prepare(`SELECT * FROM sources WHERE id = ?`).get(result.sourceId) as {
+      filename: string;
+      metadata_json: string;
+    };
+    expect(source.filename).toMatch(/^prompt-rust-async-runtimes-\d{8}-\d{4}\.md$/);
+    expect(JSON.parse(source.metadata_json)).toMatchObject({
+      kind: 'prompt',
+      topic: 'Rust async runtimes',
+      title: 'Rust async runtimes',
+    });
+    expect(readFileSync(join(dir, 'vault', 'raw', 'general', source.filename), 'utf-8'))
+      .toBe('重点讲 Tokio 与 async-std 的调度模型差异。');
+    expect(JSON.parse(result.job.paramsJson)).toEqual({
+      sourceId: result.sourceId,
+      filename: source.filename,
+      subjectId: subject.id,
+      remediationContext: { lintJobId: 'lint-1', findingIds: ['a'.repeat(64)], action: 'research' },
+    });
+  });
+
   it('reset 提升 epoch 后拒绝旧 lease，且不重建文件、source 或 job', async () => {
     const subjectsRepo = await import('../../db/repos/subjects-repo');
     const { getRawDb } = await import('../../db/client');

@@ -9,6 +9,7 @@ import {
   type SourcePresentation,
 } from './source-presentation';
 import { createUrlSourceIdentity, URL_SOURCE_KIND } from './url-source';
+import { PROMPT_SOURCE_KIND } from './prompt-source';
 
 export interface SavedSourceResult {
   id: string;
@@ -33,8 +34,10 @@ interface SourceMetadataFile {
   savedAt: string;
   /** 网页来源的原始 URL（URL ingest 溯源用）。 */
   originUrl?: string;
-  /** 链接型网页 Source 不存在 raw 文件；预览与 worker 由 originUrl 驱动。 */
-  kind?: typeof URL_SOURCE_KIND;
+  /** 链接型网页 Source 不存在 raw 文件；预览与 worker 由 originUrl 驱动。`prompt` 为提示词来源（raw 文件即简报）。 */
+  kind?: typeof URL_SOURCE_KIND | typeof PROMPT_SOURCE_KIND;
+  /** 提示词来源对应的主题（用户输入原文）。 */
+  topic?: string;
   /** URL Source 摄入时生成的有界 Markdown 阅读正文。 */
   readerText?: string;
   readerTextTruncated?: boolean;
@@ -62,7 +65,12 @@ export function saveRawSource(
   subject: Pick<Subject, 'id' | 'slug'>,
   filename: string,
   content: Buffer | string,
-  extra?: { originUrl?: string; presentation?: SourcePresentation },
+  extra?: {
+    originUrl?: string;
+    presentation?: SourcePresentation;
+    /** 提示词来源：写入 kind + topic，供 loader / 来源页识别。 */
+    prompt?: { topic: string };
+  },
 ): SavedSourceResult {
   const safeFilename = path.basename(filename);
   if (!safeFilename || safeFilename === '.' || safeFilename === '..') {
@@ -111,6 +119,7 @@ export function saveRawSource(
       contentHash,
       savedAt: new Date().toISOString(),
       ...(extra?.originUrl ? { originUrl: extra.originUrl } : {}),
+      ...(extra?.prompt ? { kind: PROMPT_SOURCE_KIND, topic: extra.prompt.topic } : {}),
       ...(presentation.title ? { title: presentation.title } : {}),
       ...(presentation.description ? { description: presentation.description } : {}),
     };

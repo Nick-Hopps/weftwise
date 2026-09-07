@@ -3,6 +3,7 @@ import { parseSourceAsync, requiresBuffer } from './parser-registry';
 import { getRawSourceBuffer, getRawSourceContent } from './source-store';
 import { fetchUrlSource, type UrlFetchCredentials } from './url-fetcher';
 import { readUrlSourceReference } from './url-source';
+import { readPromptSourceReference } from './prompt-source';
 
 export interface SourceLoaderDependencies {
   fetchUrlSource?: typeof fetchUrlSource;
@@ -12,7 +13,7 @@ export interface SourceLoaderDependencies {
 }
 
 export interface LoadedSourceForIngest {
-  kind: 'raw' | 'url';
+  kind: 'raw' | 'url' | 'prompt';
   cleanText: string;
   title?: string;
   description?: string;
@@ -54,5 +55,13 @@ export async function loadSourceForIngest(
     textContent = raw;
   }
   const parsed = await parseSourceAsync(source.filename, textContent, bufferContent);
+  const promptReference = readPromptSourceReference(source);
+  if (promptReference) {
+    return {
+      kind: 'prompt',
+      cleanText: parsed.cleanText,
+      ...(promptReference.topic ? { title: promptReference.topic } : {}),
+    };
+  }
   return { kind: 'raw', cleanText: parsed.cleanText };
 }

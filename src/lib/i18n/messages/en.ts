@@ -414,6 +414,7 @@ export const en = {
   'source.openRaw': 'Open raw',
   'source.openOriginal': 'Open original',
   'source.web': 'Web',
+  'source.prompt': 'Prompt',
   'source.preview.mode': 'Web source view',
   'source.preview.live': 'Live website',
   'source.preview.reader': 'Reader mode',
