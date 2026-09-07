@@ -43,6 +43,11 @@
       "profile": "openai-default",
       "model": "text-embedding-3-large"
     },
+    "research:brief": {
+      "profile": "deepseek-default",
+      "model": "deepseek-v4-flash",
+      "maxTokens": 4096
+    },
     "research:queries": {
       "profile": "deepseek-default",
       "model": "deepseek-v4-flash",

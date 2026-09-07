@@ -23,6 +23,7 @@
 | 内置 | `curate` | agent 策展：tool-loop（模型自驱读页后调 wiki.merge/split/delete/create） |
 | 内置 | `fix` | 体检修复：逐页修 lint findings |
 | 内置 | `embedding` | 向量嵌入（仅 openai / openai-compatible / ollama 供应商） |
+| 阶段 | `research:brief` | Research：为主题生成可编辑的概括性提示词（弹窗，先于检索/采集） |
 | 阶段 | `research:queries` | Research：生成联网检索 query |
 | 阶段 | `research:triage` | Research：候选证据评分与筛选 |
 | 阶段 | `ingest:planner` | ingest：规划页面切分 |
