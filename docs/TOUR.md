@@ -99,7 +99,7 @@ Query 在 Web 请求中流式执行。结构化意图分类后按可信页面/�
 
 Lint 组合确定性扫描与语义证据校验。finding 身份包含 v1 描述哈希与 v2 结构化证据元组；处置以最新 lint、稳定 ID、CAS 和幂等去重约束。修复的可写范围按实际处置落点定义，不能只按 finding 挂载页。
 
-只有 `fixed` 从旧快照移除，`skipped/failed` 留在列表可重试。Research 先发现候选，用户批准稳定 candidate ID 后再导入，run/delivery/job 与实际写入 provenance 持续对账。Curate 可在 allowedSet 内补链、patch、治理标签、合并/拆分；页面移动由 Ask AI 提案审批触发。
+只有 `fixed` 从旧快照移除，`skipped/failed` 留在列表可重试。Research 从提示词弹窗开始：先为主题生成可编辑简报，不勾联网则简报作 prompt source 直接采集；勾联网才发现候选，用户批准稳定 candidate ID 后 coordinator 逐篇取文（失败可重取、需登录可授权），run 停在 `awaiting-ingest` 等确认，确认后入队一个多源 ingest job，run/delivery/job 与实际写入 provenance 持续对账。Curate 可在 allowedSet 内补链、patch、治理标签、合并/拆分；页面移动由 Ask AI 提案审批触发。
 
 ## 13. 阅读、深挖与掌握度
 

@@ -151,11 +151,6 @@ export interface EnqueueResearchIngestResult {
   replayed: boolean;
 }
 
-export interface MarkResearchDeliveryQueuedInput extends ResearchDeliveryClaimInput {
-  sourceId: string;
-  ingestJobId: string;
-}
-
 export interface CompleteResearchDeliveryInput {
   approvalId: string;
   candidateId: string;
@@ -171,12 +166,6 @@ export interface ResearchFindingVerificationOutcome {
   findingId: string;
   status: Exclude<ResearchFindingVerificationStatus, 'pending'>;
   snapshot: unknown | null;
-}
-
-export interface EnqueueResearchDeliveryFromSourceInput extends ResearchDeliveryClaimInput {
-  runId: string;
-  subjectId: SubjectId;
-  sourceId: string;
 }
 
 type RawDb = ReturnType<typeof getRawDb>;
@@ -825,111 +814,6 @@ export function refetchResearchDeliveriesAtomic(
     const latest = findResearchRunByIdRaw(sqlite, input.runId, input.subjectId);
     if (!latest) throw new Error('Failed to reload refetched Research run');
     return { stored: latest, coordinatorJobId: input.coordinatorJobId };
-  });
-  return transaction.immediate();
-}
-
-/**
- * 供 source 持久化事务调用：source、child job 与 delivery queued 必须同成同败。
- * 调用方必须传入当前 transaction 使用的同一 SQLite 连接。
- */
-export function markResearchDeliveryQueuedInTransaction(
-  sqlite: RawDb,
-  input: MarkResearchDeliveryQueuedInput,
-): void {
-  const nowIso = (input.now ?? new Date()).toISOString();
-  const result = sqlite.prepare(`
-    UPDATE research_candidate_ingests
-    SET status = 'queued', source_id = ?, ingest_job_id = ?,
-        claim_token = NULL, lease_expires_at = NULL, updated_at = ?, error_json = NULL
-    WHERE approval_id = ? AND candidate_id = ?
-      AND status = 'fetching' AND claim_token = ?
-      AND lease_expires_at IS NOT NULL AND lease_expires_at > ?
-      AND (source_id IS NULL OR source_id = ?) AND ingest_job_id IS NULL
-  `).run(
-    input.sourceId,
-    input.ingestJobId,
-    nowIso,
-    input.approvalId,
-    input.candidateId,
-    input.claimToken,
-    nowIso,
-    input.sourceId,
-  );
-  if (result.changes !== 1) {
-    throw new Error('Research delivery claim is stale or no longer writable');
-  }
-}
-
-/**
- * 崩溃恢复分支：delivery 已有 canonical source 但缺 child job 时，不再联网或重写文件，
- * 在同一事务内复验 claim、创建 Ingest job 并推进 queued。
- */
-export function enqueueResearchDeliveryFromSourceAtomic(
-  input: EnqueueResearchDeliveryFromSourceInput,
-): Job {
-  const sqlite = getRawDb();
-  const transaction = sqlite.transaction((): Job => {
-    const now = input.now ?? new Date();
-    const nowIso = now.toISOString();
-    const source = sqlite.prepare(`
-      SELECT filename FROM sources WHERE id = ? AND subject_id = ?
-    `).get(input.sourceId, input.subjectId) as { filename: string } | undefined;
-    if (!source) throw new Error('Research delivery source is unavailable');
-    const claim = sqlite.prepare(`
-      SELECT 1 FROM research_candidate_ingests
-      WHERE approval_id = ? AND candidate_id = ? AND run_id = ?
-        AND status = 'fetching' AND claim_token = ?
-        AND lease_expires_at IS NOT NULL AND lease_expires_at > ?
-        AND source_id = ? AND ingest_job_id IS NULL
-    `).get(
-      input.approvalId,
-      input.candidateId,
-      input.runId,
-      input.claimToken,
-      nowIso,
-      input.sourceId,
-    );
-    if (!claim) throw new Error('Research delivery claim is stale or no longer writable');
-
-    const job: Job = {
-      id: randomUUID(),
-      type: 'ingest',
-      status: 'pending',
-      subjectId: input.subjectId,
-      paramsJson: JSON.stringify({
-        researchProvenance: {
-          runId: input.runId,
-          approvalId: input.approvalId,
-          candidateId: input.candidateId,
-        },
-        sourceId: input.sourceId,
-        filename: source.filename,
-        subjectId: input.subjectId,
-      }),
-      resultJson: null,
-      createdAt: nowIso,
-      startedAt: null,
-      completedAt: null,
-      leaseExpiresAt: null,
-      heartbeatAt: null,
-      attemptCount: 0,
-    };
-    sqlite.prepare(`
-      INSERT INTO jobs (
-        id, type, status, subject_id, params_json, result_json, created_at,
-        started_at, completed_at, lease_expires_at, heartbeat_at, attempt_count
-      ) VALUES (?, ?, ?, ?, ?, NULL, ?, NULL, NULL, NULL, NULL, 0)
-    `).run(job.id, job.type, job.status, job.subjectId, job.paramsJson, job.createdAt);
-    markResearchDeliveryQueuedInTransaction(sqlite, {
-      approvalId: input.approvalId,
-      candidateId: input.candidateId,
-      claimToken: input.claimToken,
-      sourceId: input.sourceId,
-      ingestJobId: job.id,
-      now,
-    });
-    return job;
   });
   return transaction.immediate();
 }

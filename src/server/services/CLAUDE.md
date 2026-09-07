@@ -149,7 +149,15 @@ Research finding 的 immutable `snapshot_json` 必须无损覆盖 finding identi
 
 **Research scope**：finding 分支必须同时携带稳定 `findingIds` 与当前 `lintJobId`；`research-scope.ts::resolveTopicsFromFindingIds()` 精确读取该 subject 的 completed lint 快照，并要求全部 ID 属于可 Research 的 `coverage-gap` 或 `thin-page`，混入其他类型则整体拒绝。topic 分支保持通用手动/Backlog 入口；旧数组下标协议已退役。通过统一 remediation 入口创建的 Research job 同样携带规范化 context，供刷新恢复与状态推导。
 
-### Research approval provenance Phase 2C
+### Research brief 流程（2026-09-07）
+
+`research-brief-service.ts::generateResearchBriefs` 为 1–10 个主题同步生成可编辑简报（路由 `research:brief`），供 `POST /api/research/brief`、Health 弹窗与聊天卡片共用；不落库。`prompt-ingest-service.ts::enqueuePromptIngest` 把用户确认的简报作为 `prompt` 类 source 落库并入队**单源** ingest job（ingest handler 据 `loadedSource.kind === 'prompt'` 给 planner 注入 `sourceDirective`、把 writer 的 `expositionDirective` 换成 `renderBriefExpansionDirective()`）。`research-service` 的 job 参数可选 `brief`，query 生成与 triage 都带上它。`remediation-service` 的 research 动作改为 400 `research-uses-brief-flow`：批量研究由客户端生成简报后逐行确认，服务端不再直接入队。
+
+### Research approval provenance Phase 2C（2026-09-07 起：取文 → 确认 → 单个多源 ingest）
+
+`research-import-service.ts` 现在是**取文阶段**：逐候选 claim → `persistUrlSourceOnly` 落 source 行 → `loadSourceForIngest` 现场抓取解析 → 写 reader text 置 `fetched`；`UrlAuthenticationRequiredError` 置 `auth-required`（保留 source 行）；其它失败 `rollbackUnfetchedUrlSource` 后置 `failed`。至少一篇 fetched/auth-required 时 run 置 `awaiting-ingest`（`markResearchRunAwaitingIngestAtomic`），一篇都没取到则留给 reconciler 按既有规则终结 failed（用户走既有重试/重选）。`POST /api/research-runs/:id/refetch` 重取 failed/auth-required 候选（可为一条 auth-required 候选带凭据，grant 绑定新 coordinator job 与该 source）；`POST /api/research-runs/:id/ingest` 校验所选均为 `fetched` → `enqueueResearchIngestAtomic` 创建**一个** ingest job（`params.sources[]` + `researchProvenance.candidateIds`），所选 delivery 共用 `ingestJobId`，未选置 `skipped`（终态、不算失败）。reconciler 逐 delivery 用 `result.pagesBySource[sourceId]` 记各自 touchedPages。下文的 child/逐候选描述为历史语义。
+
+
 
 `research-service.ts` 完成查询与 triage 后，不再把 job `resultJson.candidates` 当批准事实，而是用稳定 run/candidate ID 持久化候选快照、finding 快照、topics 与 queries；客户端与审批链路只将 job result 的 `runId` 作为权威定位，兼容字段不能参与批准。job 级 AbortController 每秒轮询取消标记，同一 signal 贯穿 query 生成、全部 Tavily 搜索与 triage；阶段边界及 provenance 写入前再次 fail closed，取消统一抛 `AgentCancelled`，不得继续持久化候选 run。`research-approval-service.ts` 将存储行严格映射为脱敏 `ResearchRunView`，批准 API 只接受 candidate ID、expectedVersion 与 idempotency key；repo 在单个 `IMMEDIATE` transaction 内 CAS run、写 approval、冻结 selected/rejected decision、建立每候选 delivery 并创建唯一 `research-import` coordinator。
 
@@ -321,6 +329,7 @@ src/server/services/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-07 | 主题研究改为提示词弹窗 + 候选统一多源采集：新增 `research-brief-service`（同步生成简报）、`prompt-ingest-service`（简报作 prompt source 入队）；`ingest-service` 支持 `params.sources[]` 多源（正文取自 reader text、`attributePagesToSources` 按 planner sourceRefs 归属 page_sources 与 `result.pagesBySource`）与 prompt source 的简报展开指令；`research-import-service` 改为取文阶段 + `awaiting-ingest`；`research-approval-service` 新增 `refetchResearchCandidates` / `startResearchIngest`；`remediation-service` 的 research 动作改 400；`pending-action-service` 研究预览把生成的 brief/webSearch 写进 payload，批准接受 `payloadOverride`（重算 hash 落回记录），不勾联网时 `enqueuePromptIngest` + `finalizeWorkflowStartActionWithJob`。spec/plan 见 `docs/{specs,plans}/2026-09-07-research-brief-dialog.md` |
 | 2026-09-05 | 采集失败不落库：`ingest-service` 的 `loadSourceForIngest` catch 分支拆成三条路——401/403 照旧发 `ingest:auth-required` 并保留 source（url-auth 重试要靠它）；Research child 不动（`sourceId` 是 delivery lineage 的锚）；**worker 还有自动重试额度的瞬时错误**也不动（按真实 `decideJobFailureAction(error, job.attemptCount, MAX_RETRIES)` 判定，删了会让下一次尝试死在「Source not found」并覆盖回滚标记）；其余取原文失败调 `sources/source-rollback::rollbackUnfetchedUrlSource` 回滚链接型 source，成功回滚则 emit `ingest:source-rolled-back` 并给抛出的错误挂 `sourceRolledBack`（`jobs-repo::failJob` 持久化进 `result_json.error`，供 `POST /api/jobs/[id]/retry` 区分「回滚掉的」与「用户在 Health 页主动删的」）。取原文之后的 LLM 阶段失败一律不回滚——原文已到手，重试不必重抓。spec/plan 见 `docs/{specs,plans}/2026-09-05-failed-url-ingest-no-source-row.md` |
 | 2026-09-04 | 并入正文收尾：`explain-card-service.mergeExplainCardIntoPage` 改为「例图转存 vault + 删卡」——`stripCardAssetImages` 由 `rewriteCardAssetImages` 取代（DB 资产 URL 改写为 `/api/assets/<subject>/card-<id>.<ext>`，映射缺失才剥引用），资产随 `updatePageInSubject` 的新 `assets` 入参进**同一 changeset**，只写并入正文真正引用到的图；写成功后 `deleteCard`（失败则卡片原样存活）。`card-image` job 去掉 merged 分支，改为落资产前复核卡片是否还在。spec/plan 见 `docs/{specs,plans}/2026-09-04-explain-card-merge-cleanup.md` |
 | 2026-09-02 | 定期维护（成熟度阶梯 + sweep）整体退役：`page_maturity` 启动期 DROP、maintenance settings key 清理、sweep/成熟度回写/邻居唤醒全链删除；re-enrich 手动/对话触发保留。spec/plan 见 `docs/{specs,plans}/2026-09-02-maintenance-retirement.md` |

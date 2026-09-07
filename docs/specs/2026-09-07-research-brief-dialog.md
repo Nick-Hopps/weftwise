@@ -115,3 +115,11 @@
 - **为什么多源 job 不复用 `/api/ingest` 的 `urls[]`**：该入口的用户心智是「N 个链接 N 个来源各自采集」，且没有确认环节；改它属于另一个议题。
 - **为什么批量研究不再服务端拆 job**：批量的第一步现在是生成 brief 并等用户逐行确认，服务端没有可立即入队的东西；「1 主题 = 1 research job」的预算结论仍然成立，只是入队时机后移到用户确认。
 - **为什么 PendingAction 允许 payload override**：卡片内嵌编辑是盘问结论；否则要在聊天里多跳一次到 Health 弹窗。限定单一 operation、服务端重算 hash，冻结校验的安全意图（防批准与预览不一致）不受影响。
+
+## 实现偏差记录
+
+- **一篇都没取到时不停 `awaiting-ingest`**：spec 原写「全部处理完 run 置 awaiting-ingest」。实现里若没有任何 `fetched` / `auth-required`，run 留在 importing 交 reconciler 按既有规则终结为 `failed`——因为此时弹窗里没有可确认的东西，而 failed 态已有「重试导入 / 重新选择」两条现成出路（重试会再次取文）。
+- **提示词采集的 finding 归属**：`POST /api/ingest` 的 prompt 分支接受 `findingIds + lintJobId`（服务端规范化 `remediationContext`，同 `/api/research` 的 409 stale 规则），而不是 spec 表里写的客户端直传 `remediationContext`。
+- **聊天卡片批准的原子性**：勾联网走既有 `finalizeWorkflowStartAction`（入队 + 标 applied 同一事务）；不勾联网时 source 落库与 ingest 入队是 `persistSourceAndEnqueueIngest` 自己的 IMMEDIATE 事务，之后才 `finalizeWorkflowStartActionWithJob` 标 applied——两步之间崩溃会留下「job 已跑、action 仍 executing」，由既有 pending-action 维护流程收口，属可接受窗口。
+- **drizzle SQL 迁移未生成**：`drizzle-kit generate` 为交互式且 meta 快照早已落后于 schema，本项目实际迁移机制是 `client.ts::ensureTables` 的运行时迁移；两处 CHECK 的存量库重建走 `rebuildResearchStatusChecks`。
+- **Jobs 面板多源 label**：未做「N 篇来源」i18n label，多源 job 的 `params.filename` 由逗号串起的文件名充当（与 ingest handler 派生一致）。

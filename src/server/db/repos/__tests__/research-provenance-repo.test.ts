@@ -552,7 +552,7 @@ describe('research-provenance-repo delivery 租约', () => {
     expect(reclaimed.claimToken).not.toBe(first.claimToken);
   });
 
-  it('旧 token 的续租、失败与 source/job queued 回写全部被 CAS 拒绝', async () => {
+  it('旧 token 的续租、失败、挂 source 与置 fetched 全部被 CAS 拒绝', async () => {
     const { repo, sqlite, approvalId, candidateId } = await createDelivery();
     const first = repo.claimResearchDelivery({
       approvalId,
@@ -582,18 +582,24 @@ describe('research-provenance-repo delivery 租约', () => {
       error: { code: 'FETCH_FAILED', message: '旧请求失败' },
     })).toBe(false);
 
-    const transaction = sqlite.transaction(() => repo.markResearchDeliveryQueuedInTransaction(
+    const transaction = sqlite.transaction(() => repo.attachResearchDeliverySourceInTransaction(
       sqlite,
       {
         approvalId,
         candidateId,
         claimToken: first.claimToken!,
         sourceId: 'source-old',
-        ingestJobId: 'job-old',
         now: new Date('2026-07-14T01:00:02.000Z'),
       },
     ));
     expect(() => transaction.immediate()).toThrow(/claim/i);
+    expect(repo.markResearchDeliveryFetched({
+      approvalId,
+      candidateId,
+      claimToken: first.claimToken!,
+      sourceId: 'source-old',
+      now: new Date('2026-07-14T01:00:02.000Z'),
+    })).toBe(false);
 
     const delivery = repo.findResearchRunById(current.runId)!.deliveries[0]!;
     expect(delivery).toMatchObject({
