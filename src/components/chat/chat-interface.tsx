@@ -39,6 +39,7 @@ import type {
   PendingActionView,
   SelectionAnchorInput,
   WebCitation,
+  PendingActionResearchOverride,
 } from '@/lib/contracts';
 
 interface Passage {
@@ -296,6 +297,7 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
   const handlePendingAction = useCallback(async (
     actionId: string,
     decision: 'approve' | 'reject',
+    override?: PendingActionResearchOverride,
   ) => {
     const subjectId = useUIStore.getState().currentSubjectId;
     if (!subjectId || busyActionId) return;
@@ -304,7 +306,10 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
       const response = await apiFetchClient(`/api/pending-actions/${actionId}/${decision}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ subjectId }),
+        body: JSON.stringify({
+          subjectId,
+          ...(decision === 'approve' && override ? { payloadOverride: override } : {}),
+        }),
       });
       const data = (await response.json().catch(() => ({}))) as {
         action?: PendingActionView;
@@ -590,7 +595,7 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
               key={action.actionId}
               action={action}
               busy={busyActionId === action.actionId}
-              onApprove={(actionId) => void handlePendingAction(actionId, 'approve')}
+              onApprove={(actionId, override) => void handlePendingAction(actionId, 'approve', override)}
               onReject={(actionId) => void handlePendingAction(actionId, 'reject')}
             />
           ))}

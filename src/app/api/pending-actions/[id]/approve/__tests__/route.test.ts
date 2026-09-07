@@ -69,6 +69,28 @@ describe('POST /api/pending-actions/[id]/approve', () => {
     expect(await res.json()).toEqual({ action: { actionId: 'a1', status: 'applied' } });
   });
 
+  it('payloadOverride 透传给 service；非法 override → 400 且不调用 service', async () => {
+    const ok = await call('a1', { subjectId: 's1', payloadOverride: { brief: '改过的简报', webSearch: true } });
+    expect(ok.status).toBe(200);
+    expect(mockApprove).toHaveBeenCalledWith({
+      id: 'a1',
+      subject: { id: 's1', slug: 'general' },
+      payloadOverride: { brief: '改过的简报', webSearch: true },
+    });
+
+    mockApprove.mockClear();
+    for (const payloadOverride of [
+      { brief: 'x' },
+      { webSearch: true },
+      { brief: 'x'.repeat(4001), webSearch: false },
+      { brief: 'x', webSearch: 'yes' },
+    ]) {
+      const res = await call('a1', { subjectId: 's1', payloadOverride });
+      expect(res.status).toBe(400);
+    }
+    expect(mockApprove).not.toHaveBeenCalled();
+  });
+
   it('预览陈旧返回 409，并携带服务端刷新的 action', async () => {
     const refreshed = { actionId: 'a1', status: 'pending', diff: 'new diff' };
     mockApprove.mockRejectedValue(

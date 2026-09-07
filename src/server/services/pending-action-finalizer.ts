@@ -92,6 +92,28 @@ export function finalizeWorkflowStartAction(input: {
 }
 
 /**
+ * job 已由别的原语创建（提示词采集：source 落库与 ingest 入队是 `persistSourceAndEnqueueIngest`
+ * 自己的 IMMEDIATE 事务）时，只把 action 标 applied 并记下 jobId。
+ */
+export function finalizeWorkflowStartActionWithJob(input: {
+  actionId: string;
+  subjectId: string;
+  jobId: string;
+  nowIso: string;
+}): boolean {
+  const marked = pendingActionsRepo.markApplied(
+    input.actionId,
+    input.subjectId,
+    input.nowIso,
+    { jobId: input.jobId },
+  );
+  if (!marked) {
+    throw new Error('Pending action must be executing before workflow finalization.');
+  }
+  return true;
+}
+
+/**
  * 工作流取消最终化：在同一事务内复核 subject/终态、取消 job 并标记 action applied。
  */
 export function finalizeWorkflowCancelAction(input: {

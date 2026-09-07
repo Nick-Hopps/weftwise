@@ -7,6 +7,7 @@ import type {
   Subject,
   WorkflowPreviewInput,
   WorkflowStatusResult,
+  WorkflowResearchStartInput,
 } from '@/lib/contracts';
 import { ImageGenerateInputSchema } from '@/lib/contracts';
 import { getVaultHead } from '../git/git-service';
@@ -21,12 +22,13 @@ import {
 import { isCanonicalPageSlug } from '../wiki/page-identity';
 import { isWebSearchConfigured } from '../search/web-search';
 import { planReenrich } from './reenrich-enqueue';
+import { generateResearchBriefs } from './research-brief-service';
 import { reconcileResearchProvenanceForJob } from './research-provenance-reconciler';
 
 export const WORKFLOW_RESEARCH_TOPIC_MAX_LENGTH = 500;
 
 export const RESEARCH_APPROVAL_WARNING =
-  '批准后只启动资料发现；研究候选仍需单独批准才会导入并写入 Wiki。';
+  '批准的是按提示词研究/采集的后台任务；勾选联网时候选项仍需另行批准后才会导入。';
 
 export const CANCEL_APPROVAL_WARNING =
   '批准后任务会被终止；运行中的模型调用会在取消轮询生效后中断。';
@@ -164,13 +166,30 @@ export function normalizeResearchTopic(topic: string): string {
   return normalized;
 }
 
+/**
+ * 研究工作流预览：payload 缺 brief 时（工具首次调用）同步生成简报写进预览 `research` 字段，
+ * 供聊天卡片内嵌编辑；批准时按 payload（含用户 override）重新规划。
+ * 勾联网才校验 Web Search 配置——不勾走提示词采集，无需联网。
+ */
 export async function planWorkflowResearch(
-  _subject: Subject,
-  topic: string,
+  subject: Subject,
+  payload: WorkflowResearchStartInput,
 ): Promise<PendingActionPreview> {
-  const normalized = normalizeResearchTopic(topic);
-  if (!isWebSearchConfigured()) {
+  const normalized = normalizeResearchTopic(payload.topic);
+  const webSearchConfigured = isWebSearchConfigured();
+  const webSearch = payload.webSearch ?? false;
+  if (webSearch && !webSearchConfigured) {
     throw new Error('Web search is not configured. Set it up before starting research.');
+  }
+  let brief = payload.brief?.trim() ?? '';
+  if (payload.brief === undefined) {
+    try {
+      const [generated] = await generateResearchBriefs({ subject, topics: [normalized] });
+      brief = (generated ?? '').trim();
+    } catch (error) {
+      console.error('[workflow-research] brief generation failed; leaving brief empty', error);
+      brief = '';
+    }
   }
   return {
     kind: 'workflow',
@@ -179,6 +198,7 @@ export async function planWorkflowResearch(
     affectedPages: [],
     diff: null,
     warnings: [RESEARCH_APPROVAL_WARNING],
+    research: { topic: normalized, brief, webSearch, webSearchConfigured },
   };
 }
 

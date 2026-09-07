@@ -310,6 +310,16 @@ export interface WorkflowReenrichStartInput {
 
 export interface WorkflowResearchStartInput {
   topic: string;
+  /** 用户确认过的简报；工具调用时缺省，预览阶段同步生成后写入 payload。 */
+  brief?: string;
+  /** 是否先联网检索候选；缺省 false（提示词采集）。 */
+  webSearch?: boolean;
+}
+
+/** 批准研究卡片时允许携带的用户修改（只对 workflow-research-start 生效）。 */
+export interface PendingActionResearchOverride {
+  brief: string;
+  webSearch: boolean;
 }
 
 export interface WorkflowCancelInput {
@@ -964,7 +974,7 @@ export interface MovePageInput {
 
 export type WorkflowPreviewInput =
   | { operation: 'workflow-reenrich-start'; payload: { slug: string } }
-  | { operation: 'workflow-research-start'; payload: { topic: string } }
+  | { operation: 'workflow-research-start'; payload: WorkflowResearchStartInput }
   | {
       operation: 'workflow-image-insert-start';
       payload: {
@@ -991,6 +1001,13 @@ export interface PendingActionPreview {
     alt: string;
     aspectRatio?: string;
     style?: string;
+  };
+  /** workflow-research-start：卡片内嵌编辑的简报与联网选项；批准时可用 payloadOverride 覆盖。 */
+  research?: {
+    topic: string;
+    brief: string;
+    webSearch: boolean;
+    webSearchConfigured: boolean;
   };
 }
 

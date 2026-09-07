@@ -180,7 +180,11 @@ export const WorkflowPreviewInputSchema = z.discriminatedUnion('operation', [
   }).strict(),
   z.object({
     operation: z.literal('workflow-research-start'),
-    payload: z.object({ topic: TrimmedTextSchema.max(500) }).strict(),
+    payload: z.object({
+      topic: TrimmedTextSchema.max(500),
+      brief: z.string().max(4000).optional(),
+      webSearch: z.boolean().optional(),
+    }).strict(),
   }).strict(),
   z.object({
     operation: z.literal('workflow-image-insert-start'),
