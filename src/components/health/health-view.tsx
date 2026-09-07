@@ -35,7 +35,12 @@ import { ResearchCandidatesDialog } from './research-candidates-dialog';
 import { ResearchBacklogSection } from './research-backlog-section';
 import { IngestAuthDialog } from '@/app/(app)/_components/ingest-auth-dialog';
 import { ResearchBriefDialog } from './research-brief-dialog';
-import { readStoredBrief, writeStoredBrief, type BriefRef } from '@/lib/research-brief-storage';
+import {
+  readStoredBrief,
+  readStoredBriefStates,
+  writeStoredBrief,
+  type BriefRef,
+} from '@/lib/research-brief-storage';
 import { apiFetch as rawApiFetch } from '@/lib/api-fetch';
 import type { UrlAuthChallenge, UrlAuthSubmissionResult } from '@/lib/ingest-auth';
 import { dispatchJobStarted } from '@/lib/job-started-event';
@@ -573,6 +578,9 @@ export function HealthView() {
   const [researchComposerOpen, setResearchComposerOpen] = useState(false);
   const [researchActing, setResearchActing] = useState(false);
   const [briefDialog, setBriefDialog] = useState<BriefDialogState | null>(null);
+  /** 批量研究：各 finding 的提示词生成状态；ready/failed 从 sessionStorage 恢复，generating 只在本次会话。 */
+  const [briefStates, setBriefStates] = useState<Record<string, 'generating' | 'ready' | 'failed'>>({});
+  const [briefBatchGenerating, setBriefBatchGenerating] = useState(false);
   /** openBriefDialog 的 Promise resolver：确认后回传 jobId、关闭回传 null（backlog 靠它回填状态）。 */
   const briefResolverRef = useRef<((jobId: string | null) => void) | null>(null);
   const briefGenerationRef = useRef(0);
@@ -829,6 +837,60 @@ export function HealthView() {
       `/api/research-runs/${encodeURIComponent(runId)}?subjectId=${encodeURIComponent(origin.subjectId)}`,
     );
     return readResearchRun(response, t);
+  }
+
+  /**
+   * 批量研究：不再入队，改为一次 `/api/research/brief` 为前 N 条 finding 生成提示词，
+   * 结果写 sessionStorage 并让各行出现「查看提示词」，用户逐行点开弹窗确认后才入队。
+   */
+  async function generateBatchBriefs(findingIds: string[]): Promise<void> {
+    const origin = captureOrigin();
+    if (
+      !isCurrentOrigin(origin)
+      || origin.scope !== 'subject'
+      || !data?.jobId
+      || findingIds.length === 0
+      || briefBatchGenerating
+    ) return;
+    setRemediationError(null);
+    setBriefBatchGenerating(true);
+    setBriefStates((current) => ({
+      ...current,
+      ...Object.fromEntries(findingIds.map((id) => [id, 'generating' as const])),
+    }));
+    try {
+      const res = await apiFetch('/api/research/brief', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subjectId: origin.subjectId, findingIds, lintJobId: data.jobId }),
+      });
+      if (!isCurrentOrigin(origin)) return;
+      if (!res.ok) throw new Error(`brief ${res.status}`);
+      const json = (await res.json()) as { briefs?: unknown };
+      const briefs = Array.isArray(json.briefs) ? json.briefs : [];
+      const generatedAt = new Date().toISOString();
+      const next: Record<string, 'ready' | 'failed'> = {};
+      findingIds.forEach((id, index) => {
+        const brief = typeof briefs[index] === 'string' ? (briefs[index] as string) : '';
+        const failed = brief.trim().length === 0;
+        writeStoredBrief(origin.subjectId, { kind: 'finding', findingId: id }, { brief, generatedAt, ...(failed ? { failed: true } : {}) });
+        next[id] = failed ? 'failed' : 'ready';
+      });
+      setBriefStates((current) => ({ ...current, ...next }));
+    } catch (error) {
+      if (!isCurrentOrigin(origin)) return;
+      const generatedAt = new Date().toISOString();
+      for (const id of findingIds) {
+        writeStoredBrief(origin.subjectId, { kind: 'finding', findingId: id }, { brief: '', generatedAt, failed: true });
+      }
+      setBriefStates((current) => ({
+        ...current,
+        ...Object.fromEntries(findingIds.map((id) => [id, 'failed' as const])),
+      }));
+      setRemediationError(error instanceof Error ? error.message : t('health.error.briefBatch'));
+    } finally {
+      if (isCurrentOrigin(origin)) setBriefBatchGenerating(false);
+    }
   }
 
   /**
@@ -1629,6 +1691,23 @@ export function HealthView() {
   // 一个主题一个 job 且 worker 串行执行，一次只提交前 N 条（快照已按严重度排序）。
   const researchBatchIds = researchFindingIds.slice(0, MAX_RESEARCH_BATCH_JOBS);
   const researchDeferredCount = researchFindingIds.length - researchBatchIds.length;
+
+  // 刷新恢复：可见 finding 里已在 sessionStorage 有 brief 的行显示「查看提示词」入口。
+  const visibleFindingIdsKey = visibleFindings.map((finding) => finding.id).join('\u0000');
+  useEffect(() => {
+    if (allSubjects || !originSubjectId) return;
+    const ids = visibleFindingIdsKey ? visibleFindingIdsKey.split('\u0000') : [];
+    const restored = readStoredBriefStates(originSubjectId, ids);
+    setBriefStates((current) => {
+      const next: Record<string, 'generating' | 'ready' | 'failed'> = {};
+      for (const id of ids) {
+        const state = current[id] === 'generating' ? 'generating' : restored[id];
+        if (state) next[id] = state;
+      }
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleFindingIdsKey, originSubjectId, allSubjects]);
   /**
    * 工具栏批量按钮的状态**只看自己那一批**（`BATCH_TARGET`）。
    *
@@ -1863,15 +1942,15 @@ export function HealthView() {
                 intent={researchButtonState === 'running' || researchButtonState === 'cancelling' ? 'danger' : 'outline'}
                 onClick={() => researchJobId && researchButtonState !== 'idle'
                   ? void cancelHealthAction('research', researchJobId, BATCH_TARGET)
-                  : void runRemediation('research', researchBatchIds)}
-                loading={researchButtonState === 'starting' || researchButtonState === 'cancelling'}
-                disabled={researchButtonState === 'idle' && remediationButtonDisabled({
+                  : void generateBatchBriefs(researchBatchIds)}
+                loading={briefBatchGenerating || researchButtonState === 'starting' || researchButtonState === 'cancelling'}
+                disabled={briefBatchGenerating || (researchButtonState === 'idle' && remediationButtonDisabled({
                   neverRun,
                   targetCount: researchBatchIds.length,
                   action: 'research',
                   busyActions: batchBusyActions,
                   lintRunning: running,
-                })}
+                }))}
                 title={researchButtonState !== 'idle'
                   ? t('jobs.stop')
                   : researchDeferredCount > 0
@@ -2162,6 +2241,18 @@ export function HealthView() {
                               }
                             } : undefined}
                             onReviewRun={!allSubjects ? openResearchRun : undefined}
+                            briefState={briefStates[finding.id]}
+                            onOpenBrief={!allSubjects ? () => {
+                              const stored = originSubjectId
+                                ? readStoredBrief(originSubjectId, { kind: 'finding', findingId: finding.id })
+                                : null;
+                              void openBriefDialog({
+                                topic: finding.description,
+                                source: 'remediation',
+                                findingId: finding.id,
+                                ...(stored?.brief ? { initialBrief: stored.brief } : {}),
+                              });
+                            } : undefined}
                             onDeleteSource={
                               finding.type === 'orphan-source' && finding.sourceId && !allSubjects
                                 ? () => deleteSource(finding.sourceId!)

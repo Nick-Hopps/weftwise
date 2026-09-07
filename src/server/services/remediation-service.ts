@@ -4,9 +4,7 @@ import type {
   RemediationContext,
   Subject,
 } from '@/lib/contracts';
-import { MAX_RESEARCH_BATCH_JOBS } from '@/lib/research-plan';
 import * as queue from '../jobs/queue';
-import { isWebSearchConfigured } from '../search/web-search';
 import { selectLatestFindings } from './lint-latest';
 import {
   findDuplicateRemediationJob,
@@ -105,14 +103,14 @@ export async function remediate(input: {
 
   const ids = [...new Set(rawFindingIds as string[])].sort();
   const executableAction = action as ExecutableRemediationAction;
-  if (
-    executableAction === 'research'
-    && ids.length > MAX_RESEARCH_BATCH_JOBS
-  ) {
+  // Research 不再由本入口入队：客户端先 POST /api/research/brief 生成提示词、弹窗确认后，
+  // 按勾选走 POST /api/research（联网）或 POST /api/ingest 的 prompt 分支。这里拒绝而不是静默兼容，
+  // 否则旧客户端会绕过用户确认直接联网。
+  if (executableAction === 'research') {
     throw new RemediationRequestError(
       400,
-      'invalid-research-batch',
-      `Research accepts at most ${MAX_RESEARCH_BATCH_JOBS} findings per request`,
+      'research-uses-brief-flow',
+      'Research starts from the brief dialog: generate a brief with /api/research/brief and confirm it first',
     );
   }
   const latestLint = queue.listLatestCompletedLint(input.subject.id);
@@ -191,12 +189,6 @@ export async function remediate(input: {
     }, input.subject.id, context, lint.ranAt));
   }
 
-  if (executableAction === 'research') {
-    // 一个主题一个 job：整个 research 流水线的 query/候选/结果预算是按 job 分配的
-    // （见 lib/research-plan.ts），合批会让靠后的主题拿不到检索。
-    return researchPerFinding(input.subject.id, lintJobId, ids, lint.ranAt);
-  }
-
   return single(reingest(input.subject, findings, context));
 }
 
@@ -204,42 +196,6 @@ function single(
   result: { jobId: string; deduplicated: boolean },
 ): RemediationResult {
   return { jobIds: [result.jobId], deduplicated: result.deduplicated };
-}
-
-/**
- * 按 finding 逐个创建单主题 research job。
- *
- * 不做补偿事务：中途抛错时已创建的 job 都是合法可执行的，用户重试会经
- * `findDuplicateRemediationJob` 复用它们而不是重复排队。Web search 配置检查留在
- * per-job `beforeCreate` 里——首个创建尝试就会抛出（零 job 落库），同时保住
- * 「整批命中 duplicate 时不校验配置」的既有语义，in-flight job 不因配置变化被拒。
- */
-function researchPerFinding(
-  subjectId: string,
-  lintJobId: string,
-  ids: string[],
-  lintRanAt: string | null,
-): RemediationResult {
-  const jobIds: string[] = [];
-  let allDeduplicated = true;
-
-  for (const findingId of ids) {
-    const context = normalizeRemediationContext({
-      lintJobId,
-      findingIds: [findingId],
-      action: 'research',
-    });
-    const result = getOrCreateRemediationJob('research', {
-      findingIds: [findingId],
-      lintJobId,
-      subjectId,
-      remediationContext: context,
-    }, subjectId, context, lintRanAt, assertWebSearchConfigured);
-    jobIds.push(result.jobId);
-    if (!result.deduplicated) allDeduplicated = false;
-  }
-
-  return { jobIds, deduplicated: allDeduplicated };
 }
 
 function getOrCreateRemediationJob(
@@ -266,15 +222,6 @@ function getOrCreateRemediationJob(
   return { jobId: result.job.id, deduplicated: result.deduplicated };
 }
 
-function assertWebSearchConfigured(): void {
-  if (!isWebSearchConfigured()) {
-    throw new RemediationRequestError(
-      422,
-      'web-search-not-configured',
-      'Web search is not configured',
-    );
-  }
-}
 
 function reingest(
   subject: Subject,

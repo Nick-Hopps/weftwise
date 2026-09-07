@@ -88,3 +88,18 @@ export function clearStoredBrief(
     // ignore
   }
 }
+
+/** 批量入口刷新恢复：按 finding 读出 ready（有 brief）/ failed（生成失败待手写），缺失的不出现。 */
+export function readStoredBriefStates(
+  subjectId: string,
+  findingIds: string[],
+  storage: BriefStorage | null = defaultStorage(),
+): Record<string, 'ready' | 'failed'> {
+  const states: Record<string, 'ready' | 'failed'> = {};
+  for (const findingId of findingIds) {
+    const stored = readStoredBrief(subjectId, { kind: 'finding', findingId }, storage);
+    if (!stored) continue;
+    states[findingId] = stored.failed && !stored.brief.trim() ? 'failed' : 'ready';
+  }
+  return states;
+}

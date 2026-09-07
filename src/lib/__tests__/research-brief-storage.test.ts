@@ -3,6 +3,7 @@ import {
   briefStorageKey,
   clearStoredBrief,
   readStoredBrief,
+  readStoredBriefStates,
   writeStoredBrief,
   type BriefStorage,
 } from '../research-brief-storage';
@@ -50,5 +51,15 @@ describe('research-brief-storage', () => {
     expect(readStoredBrief('s1', ref, throwing)).toBeNull();
     expect(() => writeStoredBrief('s1', ref, { brief: 'x', generatedAt: 'now' }, throwing)).not.toThrow();
     expect(() => clearStoredBrief('s1', ref, throwing)).not.toThrow();
+  });
+
+  it('readStoredBriefStates：按 finding 批量读出 ready / failed，缺失的不出现', () => {
+    const storage = memoryStorage();
+    const a = 'a'.repeat(64);
+    const b = 'b'.repeat(64);
+    const c = 'c'.repeat(64);
+    writeStoredBrief('s1', { kind: 'finding', findingId: a }, { brief: '简报', generatedAt: 'now' }, storage);
+    writeStoredBrief('s1', { kind: 'finding', findingId: b }, { brief: '', generatedAt: 'now', failed: true }, storage);
+    expect(readStoredBriefStates('s1', [a, b, c], storage)).toEqual({ [a]: 'ready', [b]: 'failed' });
   });
 });

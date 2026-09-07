@@ -15,6 +15,7 @@ import {
   Trash2,
   Unlink,
   Unplug,
+  Loader2,
   type LucideIcon,
 } from 'lucide-react';
 import type {
@@ -116,6 +117,8 @@ export function FindingRow({
   onStop,
   onReviewRun,
   onDeleteSource,
+  briefState,
+  onOpenBrief,
 }: {
   finding: EnrichedLintFinding;
   plan?: RemediationPlan;
@@ -140,6 +143,13 @@ export function FindingRow({
   /** 只有可执行视图会挂：打开该 finding 自己的 Research 候选审批。 */
   onReviewRun?: (runId: string) => void;
   onDeleteSource?: () => void;
+  /**
+   * 批量研究的提示词生成状态（sessionStorage 恢复）：generating 显示生成中、
+   * ready / failed 渲染「查看提示词」入口并取代重复的 Research 按钮。
+   */
+  briefState?: 'generating' | 'ready' | 'failed';
+  /** 只有可执行视图会挂：打开该 finding 的提示词弹窗。 */
+  onOpenBrief?: () => void;
 }) {
   const { t } = useI18n();
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -155,6 +165,8 @@ export function FindingRow({
     ? plan.runId
     : undefined;
   const reviewable = Boolean(reviewRunId && onReviewRun);
+  // 提示词入口只在可执行视图出现；有它时行内不再重复渲染「研究」按钮。
+  const briefEntry = briefState && onOpenBrief ? briefState : undefined;
 
   useEffect(() => {
     if (deleting || acting.size > 0 || planActionBusy) {
@@ -242,7 +254,23 @@ export function FindingRow({
                 {t('health.reviewCandidates')}
               </Button>
             )}
-            {plan?.actions.filter((item) => !(reviewable && item.type === 'research')).map((item) =>
+            {briefEntry === 'generating' && (
+              <span className="inline-flex items-center gap-1.5 text-xs text-foreground-tertiary" role="status">
+                <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+                {t('health.brief.generatingShort')}
+              </span>
+            )}
+            {(briefEntry === 'ready' || briefEntry === 'failed') && (
+              <Button
+                intent={briefEntry === 'failed' ? 'secondary' : 'outline'}
+                size="sm"
+                disabled={deleting}
+                onClick={() => onOpenBrief?.()}
+              >
+                {briefEntry === 'failed' ? t('health.brief.viewFailed') : t('health.brief.view')}
+              </Button>
+            )}
+            {plan?.actions.filter((item) => !((reviewable || briefEntry) && item.type === 'research')).map((item) =>
               item.type === 'review-source' && item.href ? (
                 <Link
                   key={item.type}

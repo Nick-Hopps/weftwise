@@ -671,6 +671,52 @@ describe('Health remediation UI helper', () => {
     expect(html).not.toContain('Research topic');
   });
 
+  it('批量生成提示词：generating 显示生成中并隐藏 Research 按钮；ready 渲染「查看提示词」入口；failed 提示手写', () => {
+    const plan: RemediationPlan = {
+      findingId: gap.id,
+      workflow: 'research',
+      status: 'queued',
+      actions: [{ type: 'research', label: 'Research topic', destructive: false }],
+      reason: 'gap',
+    };
+    const generating = renderToStaticMarkup(React.createElement(FindingRow, {
+      finding: gap,
+      plan,
+      briefState: 'generating',
+      onAction: () => undefined,
+      onOpenBrief: () => undefined,
+    }));
+    expect(generating).toContain('Generating brief');
+    expect(generating).not.toContain('Research topic');
+
+    const ready = renderToStaticMarkup(React.createElement(FindingRow, {
+      finding: gap,
+      plan,
+      briefState: 'ready',
+      onAction: () => undefined,
+      onOpenBrief: () => undefined,
+    }));
+    expect(ready).toContain('View brief');
+    expect(ready).not.toContain('Research topic');
+
+    const failed = renderToStaticMarkup(React.createElement(FindingRow, {
+      finding: gap,
+      plan,
+      briefState: 'failed',
+      onAction: () => undefined,
+      onOpenBrief: () => undefined,
+    }));
+    expect(failed).toContain('Brief failed');
+
+    // 只读视图（未挂 onOpenBrief）不渲染入口，也不吞掉原按钮
+    const readonlyRow = renderToStaticMarkup(React.createElement(FindingRow, {
+      finding: gap,
+      plan,
+      briefState: 'ready',
+    }));
+    expect(readonlyRow).not.toContain('View brief');
+  });
+
   it('缺 runId 的 awaiting-approval 不渲染审批入口，也不猜测 run 身份', () => {
     const html = renderToStaticMarkup(React.createElement(FindingRow, {
       finding: gap,

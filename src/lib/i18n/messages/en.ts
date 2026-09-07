@@ -688,8 +688,8 @@ export const en = {
   'health.curate': 'Curate orphaned pages',
   'health.fix': 'Fix deterministic findings',
   'health.reviewCandidates': 'Review candidates',
-  'health.research': 'Research coverage gaps',
-  'health.research.batchLimit': 'Researches the first {batch} topics — one job each, run in order. {remaining} more need another click.',
+  'health.research': 'Generate research briefs for coverage gaps',
+  'health.research.batchLimit': 'Generates briefs for the first {batch} topics; open each row to confirm. {remaining} more need another click.',
   'health.topicPlaceholder': 'Topic or question',
   'health.researchTopic': 'Research topic',
   'health.restoreError': 'Could not restore active jobs. Actions remain disabled while retrying.',
@@ -855,6 +855,10 @@ export const en = {
   'health.brief.confirmIngest': 'Ingest from brief',
   'health.brief.confirmResearch': 'Research on the web',
   'health.error.briefConfirm': 'Could not submit. Please retry.',
+  'health.error.briefBatch': 'Could not generate the briefs. Please retry.',
+  'health.brief.generatingShort': 'Generating brief…',
+  'health.brief.view': 'View brief',
+  'health.brief.viewFailed': 'Brief failed — write one',
 } as const;
 
 export type MessageKey = keyof typeof en;
