@@ -136,3 +136,21 @@
 - **M5 待验证**：coordinator 被取消或被 job 清理删除时 awaiting-ingest 收敛分支不触发；research-import 当前不在取消入口内，job 清理只删终态且保留期长，暂不处理。
 - **M6 已记录**：refetch 契约实际为 `{ candidateIds, expectedVersion, credentials? }`，grant 在服务端铸造并绑定新 coordinator（比 spec 表更安全）。
 - **M7 记录**：`health-view.confirmBriefDialog` 两条分支缺组件级测试（现有测试只覆盖纯展示弹窗）；已在真实环境走查中覆盖（见下）。
+
+## 验证记录（2026-09-07）
+
+自动化：`npx vitest run` 363 文件 / 3278 用例全过；`npx tsc --noEmit` 通过；`npm run lint` 0 error（含评审修复后复跑）。
+
+真实环境走查（worktree 起 Web :3002 + 独立 worker，数据为主库副本，`world-history` 主题，taluna/deepseek 路由）：
+
+- `POST /api/research/brief` 单主题 12.9s 返回一段 700+ 字中文简报；批量（2 个 finding）约 40s 生成后两行出现「查看提示词」，**刷新后仍在**，点开弹窗预填 380 字简报（sessionStorage 生效）。
+- 不勾联网：`POST /api/ingest { prompt, topic }` 立即落 `prompt-<topic>-<ts>.md` source 并入队单源 ingest job，planner 按简报规划出 5 页（deep 档走 writer-outline）；finding 行弹窗手写简报后「按提示词采集」创建的 job 参数带服务端规范化的 `remediationContext`。
+- 勾联网：research job 带 `brief`，query+triage 共 30s 产出 6 个候选；批准 4 个后 coordinator 逐篇取文，4 篇全部 `fetched`、run 停在 `awaiting-ingest`、**零 ingest job**；`POST /ingest` 选 3 篇 → 只创建 1 个 job（`params.sources[]` 3 项），3 条 delivery 共用 `ingestJobId`，未选 1 篇 `skipped`。
+- 多源 job 因 provider 结构化输出波动失败后，reconciler 把 3 条 delivery 记 failed、run 记 failed（skipped 不算失败）；`POST /api/jobs/:id/retry` 识别多源 provenance 原位重试 → deliveries 回 queued、run 回 importing（评审 I1 路径实测通过）。
+- 候选弹窗 UI：批准后状态切「正在导入已批准候选项」、delivery 显示「已批准 / 等待导入」。
+- 提示词弹窗 UI：生成失败（deepseek-v4-pro 偶发只吐 reasoning，`NoObjectGeneratedError`）时正确降级为「生成失败，可手写」，确认按钮在手写后可用——据此给 `research:brief` 调用加了 `schemaRetries: 2`。
+
+未走到 / 已知波动：
+- 两个 prompt ingest job 与多源 ingest job 都在 writer-outline / chunk-summarizer / planner 的结构化输出阶段撞上 provider `NoObjectGeneratedError`（既有流水线问题，与本轮改动无关；重试可续传）。走查库的 `llm-config.json` 未配置 `research:brief` 路由，实际走 defaults（deepseek-v4-pro）；建议像示例配置一样路由到 `deepseek-v4-flash`。
+- 聊天研究卡片未在真实环境点击，靠 `pending-action-card` / `pending-action-service` 测试锁定。
+- 取文确认弹窗的 awaiting-ingest 视图与「开始采集」按钮在真实环境只走了 API（UI 层由 SSR 渲染测试覆盖）。
