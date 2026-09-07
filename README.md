@@ -20,9 +20,9 @@
 传统笔记工具把整理工作留给人，普通 AI 问答又往往在会话结束后失去上下文。weftwise 把两者之间缺失的那一层补了起来：它不只回答问题，而是让一组受约束的 AI agent 将资料转化为长期存在的知识网络。
 
 - **从资料到知识网络**：解析来源、规划主题、分工写作、内容增益、事实核查，再生成带 wikilink 的页面。
-- **本地优先且可恢复**：Markdown 正文存放在本地 vault，SQLite 只是可重建索引，所有内容变更都有 git 历史。
-- **不让模型直接写盘**：模型只生成结构化结果，真正写入统一经过校验、权限策略和 Saga 事务。
-- **持续维护而非一次生成**：Health、Fix、Curate、Research、重塑视角与历史回滚共同维护知识库质量。
+- **本地优先且可恢复**：Markdown 正文存放在本地 vault，Wiki 页面和随附资产变更有 git 历史；SQLite 同时保存可重建索引与独立应用数据。
+- **不让模型直接写盘**：模型生成结构化结果或正文文本，页面文件由服务端确定性组装，真正写入经过校验、权限策略和 Saga 事务。
+- **持续维护而非一次生成**：Health、Fix、Curate、Research、手动重新增益与历史回滚共同维护知识库质量。
 - **面向多个知识领域**：每个 Subject 都是独立工作区，同名页面互不污染，也能显式跨主题引用。
 
 ## 核心体验
@@ -34,8 +34,11 @@
 | **Ask AI** | 基于当前 Subject 和页面上下文问答；引用 Wiki 证据，并将写操作转成可审阅的 PendingAction |
 | **Research** | 从健康检查发现知识缺口，联网检索候选资料，人工批准后再进入 Ingest 流水线 |
 | **Health & Fix** | 发现断链、孤立来源、内容矛盾等问题；按精确工具权限修复并再次验证 |
-| **Curate** | 整理标签与链接，辅助合并、拆分、移动和重命名页面，保持知识结构清晰 |
-| **History** | 查看每次变更的页面级 diff，通过审批流程回滚历史操作 |
+| **Curate** | 整理标签与链接，辅助合并、拆分页面，保持知识结构清晰；页面移动通过 Ask AI 提案审批执行 |
+| **History** | 查看已记录操作的页面级 diff，确认后回滚；Ask AI 发起的回滚先生成审批预览 |
+| **阅读与学习** | 选中文本添加四色高亮、生成深入解释卡片；编辑卡片后可连同例图并入正文 |
+| **掌握度与复习** | 根据阅读、问答和测验证据查看掌握度图层与证据解释，在首页查看到期复习清单 |
+| **Subject 迁移** | 导出、导入 Subject ZIP 归档；包含 Wiki、原始资料、vault 资产和来源 sidecar |
 
 ## 从一份资料到一张知识网
 
@@ -54,11 +57,11 @@ flowchart LR
     I --> L[("Git History")]
 ```
 
-流水线中的 agent 只能读取 Wiki 或生成结构化输出，不能任意修改文件。写入在 service 层统一收口，按 `validate → fs → SQLite transaction → git commit` 执行；任一步失败都会进入补偿流程。
+流水线中的 agent 可以读取 Wiki、生成结构化结果或正文文本；Enricher 可生成暂存图片，不能任意修改文件。深挖档新页面按大纲逐节生成，Writer 正文统一经服务端组装 frontmatter/path 并校验。写入在 service 层统一收口，按 `validate → fs → SQLite transaction → git commit` 执行；任一步失败都会进入补偿流程。
 
 ## 架构
 
-weftwise 将短生命周期的 Web/API 与长时间运行的 AI 任务拆成两个进程。Web 进程负责页面、读取和入队；Worker 从 SQLite 领取带租约的任务，执行 LLM 工作流，并在 vault 锁保护下提交变更。
+weftwise 将短生命周期的 Web/API 与长时间运行的 AI 任务拆成两个进程。Web 进程负责页面、读取、同步编辑、流式 Query/解释卡片生成以及后台任务入队；Worker 从 SQLite 领取带租约的 Ingest、Lint、Curate、Research、Fix、Save-to-Wiki、重新增益、embedding 和生图等任务。两进程的 vault 写入共用跨进程锁。
 
 ```mermaid
 flowchart TB
@@ -66,14 +69,14 @@ flowchart TB
 
     subgraph Web["Next.js Web / API"]
       Pages["App Router"]
-      Routes["Route Handlers<br/>Auth · CSRF · Subject resolution"]
+      Routes["Route Handlers<br/>Auth · CSRF · Subject resolution<br/>Query / Explain SSE · Sync writes"]
     end
 
     subgraph Worker["Worker Process"]
       Queue["Job lease · heartbeat · retry"]
-      Services["Ingest · Query · Research<br/>Lint · Fix · Curate · Embedding"]
+      Services["Ingest · Save-to-Wiki · Research<br/>Lint · Fix · Curate · Re-enrich<br/>Embedding · Image / Card Image"]
       Agents["Multi-agent runtime<br/>ToolProfile · execution policy"]
-      Saga["Wiki Saga<br/>validate · apply · rollback"]
+      Saga["Shared Wiki Saga<br/>validate · apply · rollback"]
     end
 
     subgraph Storage["Shared persistent storage"]
@@ -86,7 +89,9 @@ flowchart TB
 
     Browser <-->|"HTTP · SSE"| Pages
     Pages --> Routes
-    Routes -->|"enqueue / read"| DB
+    Routes -->|"enqueue / read / app state"| DB
+    Routes -->|"page save / approved writes"| Saga
+    Routes -->|"Query / Explain SSE"| Providers
     DB --> Queue
     Queue --> Services
     Services --> Agents
@@ -99,9 +104,9 @@ flowchart TB
 
 ### 几条不能绕过的不变量
 
-1. **Vault 是内容真源**：Wiki 页面和来源 sidecar 都持久化到 vault；数据库损坏时可以重建。
-2. **所有 Wiki 写入走 Saga**：文件系统、SQLite 和 git 无法组成真正的 ACID，因此使用可补偿事务保持最终一致。
-3. **模型输出必须结构化**：LLM 经 AI SDK 与 Zod schema 产出对象，不直接生成或覆盖 Markdown 文件。
+1. **Vault 是 Wiki 内容真源**：页面、vault 资产和来源 sidecar 可以用于恢复内容索引；高亮、未并入的解释卡片、会话、证据与设置等应用数据仍需备份 SQLite。
+2. **页面写入走 Saga**：正文及随附资产通过校验、锁、SQLite 索引与 git 提交形成可补偿事务；Subject 导入/删除、来源清理、reset 则使用各自受锁保护的生命周期流程。
+3. **模型不负责文件格式**：结构化任务经 Zod 校验；Writer 可输出正文文本，由服务端组装文件并往返校验。底层通过 AI SDK 的 `streamObject` / `streamText` 调用并按需聚合。
 4. **工具权限按运行上下文收缩**：Query 只能读取或提案；Fix、Curate 等写工具还需要匹配的 profile、页面范围和 job capability。
 5. **Subject 贯穿全链路**：API、任务、检索、页面身份、文件路径和提交记录都携带 Subject，跨主题链接必须显式声明。
 
@@ -111,7 +116,7 @@ flowchart TB
 
 ### 环境要求
 
-- Node.js 22.22+（`.nvmrc` 与 `package.json#engines` 已声明；jsdom 30 的硬性要求）
+- Node.js 22.22+（最低版本见 `package.json#engines`；`.nvmrc` 选择 Node 22 系列）
 - npm
 - git
 - 至少一个 LLM provider 的 API key，或可访问的 Ollama / OpenAI-compatible 服务
@@ -188,7 +193,7 @@ docker compose up --build
 
 路由合并顺序为 `defaults < task < 调用点 override`。完整示例见 [`llm-config.example.json`](./llm-config.example.json)，字段约束见 [`llm-config.schema.json`](./llm-config.schema.json)。Embedding 未配置时，语义检索会安全降级为 FTS 全文检索。
 
-联网 Research 与事实核查使用独立的 Web Search 设置，可在应用内 **Settings → Web Search** 配置，不需要写入 Zustand 或重启 Worker。
+联网 Research 与事实核查使用独立的 Web Search 设置，可在应用内 **Settings → Automation → Web Search** 配置，设置保存在服务端，保存后实时生效。
 
 ## 数据目录
 
@@ -197,6 +202,7 @@ data/
 ├── vault/                         # Git 仓库；Wiki 内容的持久化真源
 │   ├── wiki/<subject>/*.md        # Obsidian-compatible Wiki 页面
 │   ├── raw/<subject>/...          # 导入的原始资料
+│   ├── assets/<subject>/...       # 已写入 Wiki 的图片
 │   └── .llm-wiki/
 │       ├── sources/<subject>/*.json
 │       └── skills/*.md
@@ -204,6 +210,8 @@ data/
 ├── .source-auth-key               # URL 登录态临时 grant 主密钥（0600）
 └── source-auth/                   # 任务级 AES-GCM 临时密文（成功/过期清理）
 ```
+
+**恢复边界**：`db:rebuild` 重建页面、链接、FTS 和来源关联，不能从 vault 恢复独立应用数据。Subject ZIP 也不是完整应用备份，不包含会话、掌握度证据、高亮、未并入的解释卡片、任务和 git 历史。完整备份应保留 vault、SQLite 及所需本地配置；运行中复制 SQLite 时需使用一致性备份方式，不能只复制 WAL 模式下的主数据库文件。
 
 需要登录的 URL 只把短期 Cookie/Authorization 加密保存在数据库同目录；这些凭证不会进入
 vault/Git 或明文 SQLite，也不会自动复用于其他来源。
@@ -213,7 +221,7 @@ vault/Git 或明文 SQLite，也不会自动复用于其他来源。
 ```bash
 VAULT_PATH=./data/vault
 DATABASE_PATH=./data/wiki.db
-WIKI_API_KEY=                      # 可选；设置后写接口需要认证
+WIKI_API_KEY=                      # 可选；设置后写接口及受保护的 GET 接口均需认证
 WORKER_POLL_INTERVAL_MS=2000
 ```
 
@@ -231,6 +239,10 @@ WORKER_POLL_INTERVAL_MS=2000
 | `npm run db:rebuild` | 从 vault 全量重建 SQLite 缓存 |
 | `npm run db:migrate-subjects` | 将旧版单主题数据迁移到 Subject 架构 |
 | `npm run eval:retrieval` | 对 FTS、向量和混合检索运行基准评估 |
+| `npm run eval:comprehensibility` | 对同源页面按五维 rubric 评估讲解质量 |
+| `npm run test:report` | 运行测试并生成按功能聚合的 HTML 报告 |
+| `npm run mastery:report` | 输出掌握度证据分析报告 |
+| `npm run vault:repair-quiz-separator -- --dry-run` | 检查存量 quiz 答案分隔符 |
 
 ## 技术栈
 
@@ -238,7 +250,7 @@ WORKER_POLL_INTERVAL_MS=2000
 |------|------|
 | Web | Next.js 15 · React 19 · TypeScript 5 |
 | UI | Tailwind CSS · Zustand · TanStack React Query · Lucide · Cytoscape |
-| AI | Vercel AI SDK · Zod structured output · 多供应商 task router |
+| AI | Vercel AI SDK 5 · Zod structured output · 多供应商 task router |
 | 内容 | unified / remark / rehype · Shiki · KaTeX · Mermaid · Obsidian wikilink |
 | 数据 | SQLite · better-sqlite3 · Drizzle ORM · FTS5 · 向量余弦检索 |
 | 可靠性 | 持久化 Job Queue · Lease / Heartbeat · Saga · Git |
@@ -259,6 +271,9 @@ src/
 │   ├── search/      # FTS、向量检索与 RRF 混合排序
 │   ├── services/    # Ingest、Query、Research、Lint、Fix、Curate 等编排
 │   ├── sources/     # 文件解析、URL 抓取与来源持久化
+│   ├── subjects/    # Subject ZIP 导入导出
+│   ├── profile/     # 证据驱动的掌握度与难度派生
+│   ├── eval/        # 可理解性评估指标
 │   └── wiki/        # 页面身份、wikilink、changeset、Saga 与回滚
 └── stores/          # Zustand 客户端 UI 状态
 ```
@@ -277,9 +292,9 @@ src/
 ## 开发约定
 
 - 领域类型集中在 `src/lib/contracts.ts`，避免跨层重复定义。
-- 新增写接口必须经过认证、CSRF 与 Subject 解析；长任务只入队，不在 Route Handler 内执行。
-- 新增 LLM 任务需要同步更新 task schema、示例配置与 prompt，并使用结构化输出。
-- 修改检索算法或参数时，必须附带 `npm run eval:retrieval` 的前后指标。
+- 新增写接口必须经过认证、CSRF 与 Subject 解析；后台长任务只入队，不在 Route Handler 内执行，同步页面/应用状态写入复用服务层与 repo。
+- 新增 LLM 任务需要同步示例配置与 prompt；新增内置 task 才扩展 schema，开放的 `<pipeline>:<stage>` 路由复用现有规则。结构化结果和正文文本分别走对应的校验与组装路径。
+- 修改检索算法或参数时，必须附带 `npm run eval:retrieval` 的前后指标；修改 writer/enricher 讲解指令时，附带 `npm run eval:comprehensibility` 同源样本前后评分。
 - 修复缺陷先写失败测试；完成前至少运行相关测试、类型检查和 `git diff --check`。
 
 欢迎从 [`docs/TOUR.md`](./docs/TOUR.md) 开始阅读代码。品牌资产与使用规范位于 [`docs/brand/`](./docs/brand/README.md)。

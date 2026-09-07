@@ -1,10 +1,10 @@
 [根目录](../../../CLAUDE.md) > [src](../../) > [server](../) > **services**
 
-# `src/server/services/` — 长任务处理器
+# `src/server/services/` — 业务编排与任务处理器
 
 ## 模块职责
 
-把 "queue 任务类型" 绑定到实际的业务编排（LLM 调用 → changeset → git）。**每个文件都是 side-effect import**：在 `worker-entry.ts` 顶部被引用一次即完成 `registerHandler` 注册。
+编排 LLM、审批、页面写入与独立应用状态。任务 service 通过 `worker-entry.ts` 的 side-effect import 注册 handler；其他文件是供 Web/Worker 共用的同步服务、纯函数或状态机，不都注册 job。
 
 ## 入口与启动
 
@@ -17,10 +17,13 @@ worker-entry.ts
   ├── import './services/fix-service';       // register 'fix'
   ├── import './services/research-service';  // register 'research'
   ├── import './services/research-import-service'; // register 'research-import'
-  └── import './services/reenrich-service';  // register 're-enrich'
+  ├── import './services/reenrich-service';  // register 're-enrich'
+  ├── import './services/embedding-service'; // register 'embed-index'
+  ├── import './services/image-insert-service'; // register 'image-insert'
+  └── import './services/card-image-service'; // register 'card-image'
 ```
 
-## 对外接口（Handlers 概览）
+## 对外接口（Handlers 与同步服务）
 
 ### `ingest-service.ts` — 任务类型 `'ingest'`
 
@@ -31,14 +34,14 @@ worker-entry.ts
 URL 抓取 401/403 时，handler 发 `ingest:auth-required {code,status,authOrigin,sourceId}` 并让
 job 失败；用户授权后 job params 只增加 `sourceAuthGrantId`。worker 按 job/source 解密 grant，
 把 Cookie/Authorization 作为 exact-origin credentials 交给 loader；下游失败保留 grant 供同
-job retry，完整提交成功后删除。凭证本身不进入事件、job result 或 source sidecar。
+job retry，完整提交成功后删除。凭证本身不进入事件、job result 或 source sidecar。其他取原文失败通过 `sources/source-rollback.ts` 判断是否回滚来源：有页面引用/其他在途任务、Research child 和仍有自动重试额度的瞬时错误保留；允许回滚时原子删无用来源并记 `sourceRolledBack`，人工 retry 按服务端 `originUrl` 重建来源。
 
-调用 `runPipeline(...)` 执行 **4 个内容 skill 阶段**（全部结构化输出、无写盘工具，只往 `ctx.pending` 暂存），随后由 service 层 `finalizeIngest` 收口提交：
+调用 `runPipeline(...)` 执行 **4 个内容 skill 阶段**（无任意写盘工具；结构化对象或 Writer 正文文本经组装校验后往 `ctx.pending` 暂存），随后由 service 层 `finalizeIngest` 收口提交：
 
-1. **`ingest-planner`**（sequence）：读原始源文件，产出页面变更计划（`ChangesetEntry[]` 骨架）。
-2. **`ingest-writer`**（fanout × N pages）：对每个 plan 条目生成忠实层散文（与源文忠实对应的 markdown 正文，不含 callout）与 frontmatter。`checkpointAs: 'writer-page'`。
-3. **`ingest-enricher`**（fanout × N pages）：读取 writer 产出（injectPriorPageAs），叠加 `[!type]` callout 增益层（intuition / example / quiz / background / diagram / pitfall 六类）。**组合输出（`generateText` + `image.generate` + `finish`）**；生图返回 PNG/JPEG/WebP asset，与页面同一 Saga 提交。`checkpointAs: 'enricher-page'`。
-4. **verify（`kind:'verify'` step → `agents/runtime/verify-page.ts::runPageVerification`，fanout × N pages）**：读取 enricher 产出（injectPriorPageAs:'content'），**P3 确定性两段式联网核查**——triage（`ingest-verifier-triage` 挑存疑 callout 断言+query）→ 编排层 Tavily 搜索（去重+上限3+`Promise.allSettled`）→ apply（`ingest-verifier-apply` 证据驱动改 callout）。全程 `generateObject` 无 tools。降级：未配置/triage 空/零证据 → 既有 `ingest-verifier`(v2) 自检 或 passthrough。被引用 URL 经编排层确定性追加进页 frontmatter `sources` + 累积进 `ctx.citedSources`。`checkpointAs: 'verifier-page'`。搜索后端配置在全局设置（`settings-repo::getWebSearchConfig`），未配置时整段退化为 P2 自检。
+1. **`ingest-planner`**（sequence）：读原始源文件，产出带页面身份、来源与可选 `difficulties` 难点先验的计划条目。
+2. **`ingest-writer`**（fanout × N pages）：对每个 plan 条目生成忠实的 Markdown 正文；frontmatter/path 由 `assembleWriterPage` 确定性组装并往返校验，模型不负责文件格式。deep create 通过 `sectioned-writer.ts` 大纲→逐节顺序生成，支持 `writer-outline`/`writer-section` 检查点；update 与非 deep 页保持单发。`checkpointAs: 'writer-page'`。
+3. **`ingest-enricher`**（fanout × N pages）：读取 writer 产出（injectPriorPageAs），叠加 `[!type]` callout 增益层（intuition / example / quiz / background / diagram / pitfall 六类）。**组合输出（`streamText` + `image.generate` + `finish`，流后聚合）**；生图返回 PNG/JPEG/WebP asset，与页面同一 Saga 提交。`checkpointAs: 'enricher-page'`。
+4. **verify（`kind:'verify'` step → `agents/runtime/verify-page.ts::runPageVerification`，fanout × N pages）**：读取 enricher 产出（injectPriorPageAs:'content'），**P3 确定性两段式联网核查**——triage（`ingest-verifier-triage` 挑存疑 callout 断言+query）→ 编排层 Tavily 搜索（去重 + `derivePageDepthTier` 档位上限 normal 3 / deep 6 + `Promise.allSettled`）→ apply（`ingest-verifier-apply` 证据驱动改 callout）。模型阶段使用 `streamObject` 聚合与 schema 校验，无 tools。降级：未配置/triage 空/零证据 → 既有 `ingest-verifier`(v2) 自检 或 passthrough。被引用 URL 经编排层确定性追加进页 frontmatter `sources` + 累积进 `ctx.citedSources`。`checkpointAs: 'verifier-page'`。搜索后端配置在全局设置（`settings-repo::getWebSearchConfig`），未配置时整段退化为 P2 自检。
 
 **finalize（`finalizeIngest`，service 层，非 agent）**：
 - **T2.1（2026-07-06）：index/log 不再走 LLM**，改由 `wiki/meta-pages.ts` 纯函数确定性渲染——`renderIndexPage(pages, opts)` 按每页第一个 tag 分组（无 tag 归 Uncategorized/未分类，永远排最后）、组内按标题排序，条目 `[[slug|Title]] — summary`；`renderLogPage(entries, opts)` 保留最近 `MAX_LOG_ENTRIES=50` 条（新条目在前，超出截断），既有条目由 `parseLogEntries` 从现有 `log.md` 正文解析 bullet 行还原，新条目由 `buildIngestLogEntry(sources, pageCount)` 生成。索引覆盖全 subject（existing ∪ 本次 plan 页，排除 index/log meta）；每页 tags 优先取本次实际写入内容（`ctx.pending` 里 writer/enricher/verifier 产物的 frontmatter，经 `pendingPageTags()` 解析），未触碰页沿用 DB 既有 tags。固定文案（分组标题/表头）按 `resolveTemplateLang(wikiLanguage)` 粗略二值化为 zh/en 模板；页面自身的 title/summary 仍是 LLM 按 wikiLanguage 生成的原文，不受此二值化影响。**去掉了一次全 subject 页清单塞进 prompt 的 LLM 调用**，token 消耗不再随页数增长，且 index/log 结构不再受 LLM 遗漏/幻觉影响。
@@ -53,6 +56,13 @@ job retry，完整提交成功后删除。凭证本身不进入事件、job resu
 旧的多阶段 LLM 直调（`generateStructuredOutput` plan → pageBody → index）与 `buildLogContent` helper 均已移除，详见 `src/server/agents/CLAUDE.md`。
 
 接入断点续传：上传文件启动时 `loadCheckpoint(job.id)` 载入检查点句柄并挂至 `AgentContext.checkpoint`；若 `ckpt.hasAny()` 则 emit `ingest:resuming`；steps 标注 `checkpointAs` 使 orchestrator 逐页续传；预算预检调 `reduceCostForResume(ingest-prep)` 按已写页比例折减估算值；pipeline 成功返回前 `checkpoint.clear()` 删除所有检查点行。URL Source 每次执行都会重新抓取活网页面；若检测到旧 checkpoint，先清空并发出 `ingest:url-refreshed`，防止把不同网页版本的阶段产物混合续传。
+
+### 阅读交互服务（Web 同步/SSE + 例图后台任务）
+
+- `highlight-service.ts`：校验页面存在、单块选区与锚点；创建/改色/删除/列表只写读 DB，高亮不写正文、不记掌握度证据、不入队。
+- `explain-card-service.ts`：`prepareExplainCard` 校验块锚点并读取页级难点，记录深挖证据；Web 路由通过 `explain:card` SSE 生成正文，`finalizeExplainCard` 存卡并按需排 `card-image`。
+- `card-image-service.ts`：Worker 生图，复用 `ingest:image`，图片留在 DB 卡片暂存区。
+- `mergeExplainCardIntoPage`：重定位锚点，保留页面其他文本；只将仍被卡片正文引用的图片转存 vault，正文+资产同一 Saga。成功后删卡及 DB 例图，失败保留卡片可重试；没有 `merged` 终态。
 
 ### `query-service.ts` — 任务类型 `'save-to-wiki'` + agentic 工具循环 + 多轮记忆
 
@@ -74,7 +84,7 @@ job retry，完整提交成功后删除。凭证本身不进入事件、job resu
 - `QUERY_AGENTIC_SYSTEM_PROMPT` 的 CITE INLINE 纪律要求 active Subject 用 `[[slug]]`，其他 Subject 用 `[[subject:slug]]`；两者都必须是本轮 `wiki_read` / `wiki_read_cross_subject` 真正读过的页面；
 - `extractCitationsFromAnswer(answer, accessed, subjectSlug)`（`citation-extract.ts`，纯函数）：`extractWikiLinks` 解析答案全文 → 复合页面身份与 `accessed.bodies/crossBodies` 求交集（过滤幻觉链接、错误 Subject 和未读页）→ 按 `subjectSlug + slug` 去重；`pickExcerpt(anchorText, pageBody)` 用词重叠打分在页面正文按句界切出 1-3 句，**恒为页面原文字面子串**；跨主题 citation 额外携带 `subjectSlug`；
 - 流式分支（`streamAgenticQuery` + `/api/query`）与 `runQuery` 均在**流结束后**同步调用此解析，聊天 UI 正文内联 `[[slug]]` 由前端渲染层直接渲染成 wikilink，不再需要模型额外产出 citations 数组；
-- **联网来源同构**：`extractWebCitationsFromAnswer(answer, accessed)`（同文件，纯函数）扫描答案里出现的所有 http(s) URL，与 `accessed.webResults` 求交——模型凭空写的 URL 一律不进来源。**不解析 markdown 语法**：`[t](url)`、裸 URL、`<url>`、括号包裹都被同一次 URL 扫描命中，收尾括号与句末标点交给 `normalizeCitationUrl` 的括号平衡规则剥离，覆盖面比按 markdown 结构解析更广。精确匹配之外有一层 **`origin+pathname` 回退**：实测 Tavily 会返回带跟踪参数的 URL（`…/a/20260720A09YMY00?uid[0]=…`）而模型按纪律抄的是干净 URL，只做精确匹配会把**真实来源当幻觉丢掉**；回退仅在「答案侧无 query」且「该路径只有唯一候选」时生效，多义一律不猜（否则 `?id=1` 与 `?id=2` 会被错认成同一篇）。标题取 `webResults` 里的服务端记录，**不取模型写的锚文本**（锚文本可与目标页无关）；刻意不给 web 条目做 excerpt——搜索引擎摘要不具备 wiki excerpt「恒为页面原文字面子串」的保证，混在一起会拉平两者的可信度档位；
+- **联网来源同构**：`extractWebCitationsFromAnswer(answer, accessed)`（同文件，纯函数）扫描答案里出现的所有 http(s) URL，与 `accessed.webResults` 求交——模型凭空写的 URL 一律不进来源。**不解析 Markdown 语法**：Markdown 链接、裸 URL、`<url>`、括号包裹都被同一次 URL 扫描命中，收尾括号与句末标点交给 `normalizeCitationUrl` 的括号平衡规则剥离，覆盖面比按 Markdown 结构解析更广。精确匹配之外有一层 **`origin+pathname` 回退**：实测 Tavily 会返回带跟踪参数的 URL（`…/a/20260720A09YMY00?uid[0]=…`）而模型按纪律抄的是干净 URL，只做精确匹配会把**真实来源当幻觉丢掉**；回退仅在「答案侧无 query」且「该路径只有唯一候选」时生效，多义一律不猜（否则 `?id=1` 与 `?id=2` 会被错认成同一篇）。标题取 `webResults` 里的服务端记录，**不取模型写的锚文本**（锚文本可与目标页无关）；刻意不给 web 条目做 excerpt——搜索引擎摘要不具备 wiki excerpt「恒为页面原文字面子串」的保证，混在一起会拉平两者的可信度档位；
 - coverage 判定与引用解析解耦，改为**流后异步 fire-and-forget 小调用**：`assessCoverageInBackground(subject, question, answer)` 只喂问题+答案（不喂 accessed 上下文），走 `CoverageSchema`/`COVERAGE_SYSTEM_PROMPT`/`buildCoverageUserPrompt`（`query-prompt.ts`）判定 `coverageSufficient`；`false` 时经 `recordCoverageGap` best-effort 写入 `research-backlog-repo.create`（source='ask-ai'；`try/catch` 包裹，写入失败/异常只 `console.error` 不影响已返回的问答响应，也不阻塞响应本身）；`done` 事件不再携带 `coverageSufficient`（T3.2 引入时曾同步携带，现已异步化）；
 - `resolveQueryTools(mode)` — `read` 包含当前 Subject 证据工具、跨 Subject 三工具、`history.list/diff`、`workflow.status` 与可选 `web.search`；`propose` 额外开放页面、`wiki.move`、History/workflow PendingAction 工具和一个版本的 `wiki.reenrich` alias；`image-insert` 只增加经 LLM 分类确认的 `wiki.image.insert`，复用 `query:propose` policy 但不携带其他 propose ToolDef。所有 preview 仍严格绑定 active Subject；
 - 任务 `save-to-wiki`：同时支持 `params.subjectId`（来自 body）与 `job.subjectId`（来自 enqueue）；`saveQueryAsPage` 经纯函数 `buildReferencesSection(citations, webCitations, subjectSlug)` 组装 answer + `## References` 正文（wiki 引用写 wikilink、网页来源写 `- [标题](url)`，wiki 在前；两侧皆空则整节不出现）和 `query-answer` tag，再调用 `page-write::createPageInSubject(..., { jobId })`，与 `wiki.create` 共用唯一 slug、create plan/apply、Saga 和 embedding 回填。页面 citation 只保留为正文 wikilink，frontmatter `sources` 继续专用于 raw source ID（本路径为空）。若 worker 在 commit 后、job complete 前重试，则按该 job 的 applied operation 恢复唯一 canonical create slug、核对页面仍存在并补 enqueue embedding，不创建后缀重复页。
@@ -156,7 +166,7 @@ Health 前端刷新时按 subject 读取 active jobs，并可从 queued 或 awai
 1. 解析 scope + seedSet：`scope:'pages'`（auto）→ seed = params.slugs，再用 `expandScopeWithNeighbors` 扩展本-subject 邻居；`scope:'subject'`（manual）→ 全 subject 非 meta 页，seedSet=null（无 seed 过滤）。**带 orphan worklist 时再经 `expandScopeWithOrphanSourceCandidates` 补候选源页**：对每个孤页用「title + summary」调 `hybridRankSlugs` 取前 `ORPHAN_SOURCE_CANDIDATES=5`（过滤 meta 与孤页自身）并入 scope，emit `curate:orphan-candidates`。理由：孤页定义上没有入链，一跳图邻居只剩它自己链出去的页，与「谁该链到它」几乎无关；「哪一页最该提到它」本质是语义相似度问题。无 worklist 时**一次检索都不发**，allowedSet 逐元素不变。
 2. 读取 scope 内每页元数据（slug/title/summary/tags/bodyChars，不喂正文——模型用 `wiki.read` 自取）。
 3. 令 `allowedSet = seed + 本 subject 一跳邻居`，装配 `createCurateGuard({ seedSet, allowedSet, caps })` + `buildCurateToolContext`，按 mode 解析 profile 后将同一 allowedSet 交给 `ToolExecutionPolicy`：manual 为 read/search/inspect/merge/split/metadata.patch/link.ensure/create/delete；auto 为 read/search/inspect/merge/split/metadata.patch/link.ensure，无 list/create/delete。
-4. 调 `generateTextWithTools('curate', { system: CURATE_AGENTIC_SYSTEM_PROMPT, messages, tools, maxSteps: 40 })` 驱动工具循环；模型自驱读页，在已有唯一自然锚点上补/调一个链接或调整 metadata，也可执行既有结构操作；所有写临界区 job-local 串行，guard 鉴权后调 page-ops 内核 + emit 事件。**带 remediation context 时，第 0 步解析出的 orphan worklist 会经 `buildCurateAgenticUserPrompt` 的 `orphans` 参注入 user prompt**（页面 + description + suggestedFix，**不含 finding ID**——归因只靠服务端 `touchedSlugs`），并显式给出「邻域内找不到自然锚点就不要写、只报告为什么找不到」的出路；无 worklist 时 prompt 逐字节不变。此前 worklist 只用于结果归因、从不进 prompt，模型在信息真空里按 `When in doubt, do NOTHING` 稳定零写入。
+4. 调 `generateTextWithTools('curate', { system: CURATE_AGENTIC_SYSTEM_PROMPT, messages, tools, maxSteps: 40 })` 驱动工具循环；模型自驱读页，在已有唯一自然锚点上补/调一个链接或调整 metadata，也可执行既有结构操作；所有写临界区 job-local 串行，guard 鉴权后调 page-ops 内核 + emit 事件。**带 remediation context 时，第 0 步解析出的 orphan worklist 会经 `buildCurateAgenticUserPrompt` 的 `orphans` 参注入 user prompt**（页面 + description + suggestedFix，**不含 finding ID**——归因只靠服务端 `touchedSlugs`），允许在可写源页没有自然锚点时用 `wiki.patch` 补一句有根据的关联；证据不足时保留问题并说明原因；无 worklist 时 prompt 逐字节不变。此前 worklist 只用于结果归因、从不进 prompt，模型在信息真空里按 `When in doubt, do NOTHING` 稳定零写入。
 5. guard.totals() 非零则 enqueue embed-index。
 6. 按当前 `jobId + subjectId` 的 applied operations 执行共享确定性后置校验；无 operation 返回 clean，残留或校验异常返回 `completed + residual`，不回滚或重放写入。带 remediation context 时，从其精确 completed lint 快照按稳定 ID 恢复 orphan worklist，并生成逐 finding `perFindingOutcomes`：校验异常或无法归因的 residual 全 failed；其余 residual 按 `pageSlug / relatedSlugs` 只标记相关 orphan（同页多条保守同结果）；**其余按「该孤页现在是否真有非 meta 入链」判定**（`lint-deterministic::pageHasInboundLinks`，与 `checkOrphanPages` 共用 `collectInboundSlugs` 口径）——有则 fixed，无则 skipped。**不能按 `touchedSlugs` 判**：孤页的修复天然写在**源页**上，孤页自己永远不在 touchedSlugs 里，按它判会让补链成功也被记成 skipped（2026-07-29 修复）。这个判据也更强：它验的是问题本身没了。旧/manual Curate 无 worklist，状态层继续使用 job-level 兼容判定。
 
@@ -170,7 +180,7 @@ Health 前端刷新时按 subject 读取 active jobs，并可从 queued 或 awai
 **事件**：`curate:start` / `curate:agent:start`（进入工具循环前，报候选页数/mode/caps）/ `curate:tool`（每次工具调用，`toolActivityLine` 渲染成可读一行，经 `generateTextWithTools` 的 `onToolCall` 回调触发）/ `curate:merge`（merge 执行前）/ `curate:split`（split 执行前）/ `curate:delete`（delete 执行前）/ `curate:create`（create 成功后）/ `curate:skip`（guard 拒绝）/ `curate:verify:start` / `curate:verify:complete` / `curate:complete`。
 
 **`curate-tools.ts`**（新增）— worker 侧 `ToolContext` 构造：
-- `buildCurateToolContext(subject, { guard, jobId, emit })` — read/search 与 merge/split/create/delete/metadata/link 写能力统一经 Guard，并注入 subject evidence reader；compile policy 用同一 allowedSet 过滤 scope 外证据。所有写操作串行执行，防止并发调用越过 cap；Auto 仍无 list/create/delete。
+- `buildCurateToolContext(subject, { guard, jobId, emit })` — read/search 与 merge/split/create/delete/patch/metadata/link 写能力统一经 Guard，并注入 subject evidence reader；compile policy 用同一 allowedSet 过滤 scope 外证据。所有写操作串行执行，防止并发调用越过 cap；Auto 仍无 list/create/delete。
 
 ### `fix-service.ts` 🆕 — 任务类型 `'fix'`
 

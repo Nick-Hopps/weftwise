@@ -28,17 +28,17 @@ Route Handler / Worker Handler
 ## 入口与启动
 
 - **Worker 进程入口**：`worker-entry.ts`
-  - 自加载 `.env`；
+  - `dev:all` / `start:all` 通过 Node `--env-file-if-exists` 加载 `.env` 与 `.env.local`（后者覆盖前者）；入口也兼容加载 `.env`；
   - 初始化 DB；
   - **确保至少有一个 subject 存在**（零 project 时 seed 一个空 `general`；`general` 可被用户删除，故判据不是「general 存在」）；
   - FTS 自愈（空索引重建）；
   - 回收过期租约的任务 (`queue.reclaimExpired`)；
-  - 回滚 `operations` 表中 `status='pending'` 的记录（按 `operations.subject_id` 仅 reindex 该 subject，缺失则 warn 跳过）；
+  - 通过 `recoverPendingOperation` 恢复 pending operations：查 `[cs:<id>]` 标记，已提交则前滚；未提交且 HEAD 未前进则回滚；HEAD 已前进但无标记时标 orphaned 并告警；
   - 确保 vault git 仓库存在；
   - 启动 `startWorker(pollMs)` 轮询；
   - 注册 `SIGTERM` / `SIGINT` 优雅关停。
 
-- **Next.js 侧入口**：通过 Route Handler import `server/jobs/queue` 入队；不直接 import `worker.ts`。
+- **Next.js 侧入口**：Route Handler 通过 queue 入队后台任务，并调用 service/repo 完成同步页面/应用状态写入；Query 与解释卡片正文在 Web 内流式生成。不会在 Web 中启动 worker 轮询。
 
 ## 对外接口（主要导出符号）
 
@@ -48,11 +48,11 @@ Route Handler / Worker Handler
 | `jobs/worker` | `registerHandler / startWorker / stopWorker` |
 | `jobs/events` | `emit`（写 `job_events` 并推送到 SSE 订阅者） |
 | `wiki/wiki-transaction` | `createChangeset(jobId, subject, entries) / validateChangeset / applyChangeset / rollbackChangeset` |
-| `wiki/wiki-store` | `readPageBySlug(subjectSlug, slug) / writeVaultFiles / deleteVaultFile / scanWikiPages(subjectSlug?)` |
+| `wiki/wiki-store` | `readPageInSubject(subjectSlug, slug) / writeVaultFiles / deleteVaultFile / scanWikiPages(subjectSlug?)` |
 | `wiki/markdown` | `parseWikiDocument / serializeWikiDocument`（单一真相 round-trip） |
 | `wiki/wikilinks` | `extractWikiLinks(md, { currentSubjectSlug, titleResolver }) / resolveWikiLinkTarget / normalizeWikiLink` |
 | `wiki/indexer` | `indexTouchedPages(subjectId, slugs) / rebuildSearchIndex`（写 pages + wiki_links + FTS） |
-| `wiki/page-identity` | `parseWikiPath / wikiPathFor(subjectSlug, slug) / normalizeSlug / GENERAL_SUBJECT_SLUG` |
+| `wiki/page-identity` | `parseWikiPath / buildWikiPath(subjectSlug, slug) / assertCanonicalPageSlug / GENERAL_SUBJECT_SLUG` |
 | `llm/provider-registry` | `generateStructuredOutput / streamTextResponse / generateEmbeddings / isEmbeddingConfigured / embeddingModelId`（⑧；结构化输出可选 caller AbortSignal，并与 route timeout 合并） |
 | `llm/task-router` | `resolveTask`（合并 defaults / task / override） |
 | `search/vector-math` | `encodeVector / decodeVector / cosineSimilarity / rrfMerge`（⑧ 向量纯函数） |
@@ -60,7 +60,7 @@ Route Handler / Worker Handler
 | `search/hybrid-retrieval` | `hybridRankSlugs(query, subjectId)`（⑧ FTS + 向量 RRF；未配置回落纯 FTS） |
 | `search/web-search` | `isWebSearchConfigured() / webSearch(query, abortSignal?) / extractContent(urls)`（⑨ Tavily HTTP search+extract；search 可把调用方取消与 8s timeout 合并；配置经 `settings-repo::getWebSearchConfig` 实时读 `app_settings`；未配置抛 `LLMConfigError`） |
 | `db/client` | `getDb / getRawDb`（启动时自迁移 legacy schema → subject-aware） |
-| `db/repos/*` | `subjectsRepo / pagesRepo / jobsRepo / sourcesRepo / embeddingsRepo` 的 CRUD + FTS search（全部要求 `subjectId`）|
+| `db/repos/*` | `subjectsRepo / pagesRepo / jobsRepo / sourcesRepo / embeddingsRepo` 的 CRUD + FTS search（作用域通过参数或实体携带；全局配置与显式跨主题查询例外）|
 | `git/git-service` | `ensureVaultRepo / getVaultHead / commitVaultChanges / restoreToHead / getFileAtCommit / getDiff / getVaultLog / parseGitLog` |
 | `middleware/auth` | `requireAuth / requireCsrf / createSessionResponse` |
 | `middleware/subject` | `resolveSubjectFromRequest(request, { required?, body? })`（兜底走 `subjectsRepo.getFallbackSubject()`：general → 第一个 project → 500）|
@@ -90,7 +90,13 @@ Route Handler / Worker Handler
 | `operations` | Saga changeset 及其 `preHead` / `postHead` / `subject_id`，供崩溃回滚 |
 | `page_embeddings` | 向量嵌入存储（PK `(subject_id, slug)` + model + content_hash + vector BLOB，FK CASCADE）（⑧） |
 | `pages_fts` | FTS5 虚拟表，title + summary + body（含 UNINDEXED `subject_id` / `slug`） |
+| `app_settings` / `user_profiles` | 全局设置和读者背景，DB 主存 |
+| `concept_difficulties` | planner 难点先验；证据后验读时派生，不写回先验表 |
+| `explain_cards` / `explain_card_assets` | 解释卡片及例图暂存；并入后内容/资产进 vault 并删卡 |
+| `page_highlights` | 四色选区标记，DB 主存，不写正文与掌握度证据 |
 | `page_evidence` | 逐页掌握度证据流（append-only；`kind`/`polarity`/`strength`/`anchor`/`detail_json`，FK `subject_id` CASCADE）；掌握度读时由 `profile/mastery.ts::deriveMastery` 纯函数派生，**无物化表**。取代已退役的 `profile_signals` |
+
+**恢复边界**：SQLite 同时承载内容索引和独立应用数据；`db:rebuild` 从 vault 恢复页面、链接、FTS 与来源关联，不恢复会话、设置、证据、高亮和未并入卡片。Subject ZIP 的文件迁移见 `subjects/subject-archive.ts`。
 
 ## 测试与质量
 
@@ -100,10 +106,10 @@ Route Handler / Worker Handler
 ## 常见问题 (FAQ)
 
 - **两个进程同时写 vault 怎么办？**
-  - worker 内部用 `isProcessing` flag 串行；
+  - worker 用 `runningJobs` + `decideClaim` 实现 Ingest 有界并发、非 Ingest 独占；
   - 写 vault 时抢 `acquireVaultLock`（`wiki/vault-mutex.ts`）：进程内互斥队列 + **跨进程文件锁**（vault 同级 `.vault.lock`）——Next.js 路由（PUT/DELETE /api/pages、revert 等）与 worker 分属两个进程，文件锁保证同一时刻只有一个进程能执行 Saga 写入。
 - **崩溃后 SQLite 与 git 不一致？**
-  启动时扫 `operations` 表的 `pending` 记录，调 `rollbackChangeset(pre_head)` 把 git 强制回退并清数据库对应变更；按 `operations.subject_id` 仅 reindex 该 subject。
+  启动时通过 `wiki/recovery.ts::recoverPendingOperation` 根据提交标记和 HEAD 判定前滚、回滚或告警，不会一律 reset git。
 - **如何为新接口注入 subject？**
   顶部调 `const { subject, error } = resolveSubjectFromRequest(request, { required: true, body })`；error 非空直接 `return error`。
 
@@ -119,6 +125,9 @@ src/server/
 ├── llm/          → 见 llm/CLAUDE.md
 ├── services/     → 见 services/CLAUDE.md
 ├── sources/      → 见 sources/CLAUDE.md
+├── subjects/     → Subject ZIP 导入导出
+├── profile/      → 掌握度、难度派生与 I/O 适配
+├── eval/         → 可理解性评估指标
 ├── git/git-service.ts
 ├── middleware/auth.ts
 ├── middleware/subject.ts            # resolveSubjectFromRequest 单一真实源

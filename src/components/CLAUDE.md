@@ -17,8 +17,8 @@
 |------|------|
 | `shell.tsx` | 主 Shell，含 Header + Sidebar + 主内容 + 可伸缩 ContextPanel（`pointer` 事件实现拖拽宽度）|
 | `header.tsx` | 顶栏：logo、`<SubjectSwitcher />`、面包屑、命令面板触发、dark mode toggle、context panel toggle |
-| `sidebar.tsx` | 左侧目录树（按 `currentSubjectId` 过滤的 wiki pages + 最近访问）；Sources 对 URL Source 展示 worker 已持久化的网页标题与描述，普通文件仍展示 filename |
-| `subject-switcher.tsx` | 🔀 cmdk + 自定义浮层；显示 subjects 列表；⌘O 唤起；切换时写 store + cookie + invalidate 8 个 query key + `router.refresh()`；"New subject…" 改调 openSubjectDialog（删 ?new=1），切换复用 useSwitchSubject |
+| `sidebar.tsx` | 左侧目录树（按 `currentSubjectId` 过滤的 wiki pages + 最近访问）；Sources 对 URL Source 展示 worker 已持久化的网页标题与描述，普通文件也优先使用持久化展示元数据，缺失时回退 filename |
+| `subject-switcher.tsx` | 🔀 cmdk + 自定义浮层；显示 subjects 列表；⌘O 唤起；切换时写 store + cookie + 失效相关 query 缓存（范围由 `useSwitchSubject` 统一维护） + `router.refresh()`；"New subject…" 改调 openSubjectDialog（删 ?new=1），切换复用 useSwitchSubject |
 | `context-panel.tsx` | 右侧页面 Context 检查器（backlinks / frontmatter / mini-graph） |
 | `context-panel-sheet.tsx` | Context 的移动端右侧抽屉版本 |
 | `context-panel-context-tab.tsx` | Context 内容：backlinks + frontmatter + mini-graph（queryKey 含 subjectId） |
@@ -64,6 +64,7 @@
 - `editor-preview.tsx` / `deferred-editor-preview.tsx` —— 编辑器按需富预览：后者把连续输入合并为 400ms 停顿后的一次更新，再由前者复用 `PageRenderer`（**不传 title**→跳过 FrontmatterDisplay、仅正文），与阅读页同管线（wikilink/callout/mermaid/数学公式一致），避免逐键执行完整渲染
 - `retitle-notice.tsx` —— 🆕 阅读页一次性 banner：读 sessionStorage `wiki:retitle-notice`（编辑器改标题保存后写入），展示「已同步更新 N 处引用」5s 后消失；`page-editor` 保存 onSuccess 据 PUT 返回的 `referencesUpdated` 写入
 - `selection-ask-button.tsx` —— 正文选区末端浮出的「Ask AI」按钮：消费 `hooks/use-text-selection`（选区限定在阅读正文，并组合首尾完整顶层 Markdown 块 offset）；点击调 `ui-store.askAboutSelection`，结构化信箱保留 quote、section 和块范围（canonical-only，`sourceKind` 已随 reshape 退役删除）；滚动/折叠/落在容器外自动隐藏
+- `wiki-reading-view.tsx` / `explain-cards-layer.tsx` / `explain-card.tsx` —— 阅读页选区深入解释：SSE 生成卡片正文，支持折叠、编辑、删除和确认并入正文；并入成功移除卡片、恢复锚点块阅读位置，例图随正文转存 vault。未并入卡片与高亮都以 DB 为主存，不能从 vault 重建。
 - `highlight-swatches.tsx` / `highlight-edit-popover.tsx` / `highlights-layer.tsx` —— 选中文本四色高亮：色点内联进 `selection-ask-button` 左侧（跨块、块内坐标算不出、或选区超 `HIGHLIGHT_QUOTE_MAX` 时禁用）；上色层是**几何覆盖层**——`Range.getClientRects()` → `lib/highlight-geometry` 按行聚类成等高色带 → 写进容器内一个`absolute/inset-0/z-0/pointer-events-none` 的 `[data-highlight-overlay]` 层（色带 div 由 effect 直接管理，不走 React 渲染）；正文侧 `wiki-reading-layout` 加 `relative z-[1]` 压在色带之上。锚点两级解析——`lib/block-anchor-resolve` 定块、`lib/highlight-range` 在块内按 `quote` + `occurrence` 找区间（搜索文本是**可见文本投影**，跳过 KaTeX 隐藏的 `.katex-mathml`），失配静默不渲染且记录保留；重绘时机 = `ResizeObserver` + `MutationObserver`（rAF 合并、忽略自身层）+ `document.fonts.ready` + 冒泡 `load`，覆盖 mermaid/图片/字体导致的重排。命中判定纯几何（`hitBand`），浮层自身的点击被命中监听放行（`data-highlight-popover`），否则真实浏览器里浮层会在 React 派发 onClick 前被拆掉
 
 ### `chat/`
@@ -137,6 +138,10 @@
 
 **`SubjectsBootstrap` 的 `?s=` 推断只是兜底**：页面路由上「当前 subject」的事实源是 `subjects/page-subject-sync.tsx::PageSubjectSync`——阅读页 / 来源页（Server Component，知道自己渲染的是哪个 subject）渲染这个无 UI 组件自报 subject，store / cookie 跟随（相同不写），并**在到达时**以页面自报的 subject 为 key 记「该 subject 上次打开的页」（`useSwitchSubject` 不再在离开时按 store 记账——store 与页面不一致时那会把 A 的页记到 B 名下）。`WikiPageElsewhere`（多 subject 同名的歧义提示）不挂，编辑页不记账。**守卫**：effect 依赖只有页面自报的 `id/slug`，store 当前值在 effect 内 `getState()` 即时读——`useSwitchSubject` 先写 store 再 `router.push`，旧页在 RSC 往返期间仍挂载，若订阅 store 重跑就会用旧页自报值把刚切过去的 store/cookie 改回来，目标 subject 无记忆页时落到不挂本组件的 dashboard 后再无人纠正（评审 C1，`page-subject-sync.test.tsx` 有回归用例）。这与 `SubjectsBootstrap` 的 `lastAppliedUrlSlug` 守的是同一类窗口：**任何在 store 变化时重跑、又拿「旧页残留信息」写回 store 的 effect 都会重演这个 bug**。取代 2026-06-30 的「离开时记账」。见 `docs/specs/2026-09-03-page-declared-subject.md`。
 
+### Subject ZIP 导入导出
+
+`(app)/subjects/page.tsx` 提供 ZIP 导入入口，`SubjectDialog` 提供导出动作；`lib/subjects-api.ts` 统一封装请求。归档只迁移 manifest + wiki/raw/assets/sources，不含会话、证据、高亮、未并入卡片及 git 历史；导入 slug 冲突时可换名重试。
+
 ### `error-boundary.tsx`
 
 React 错误边界，包裹 `(app)/layout.tsx` 主内容。
@@ -167,7 +172,7 @@ React 错误边界，包裹 `(app)/layout.tsx` 主内容。
   1. 按关注点放到对应目录（找不到就新增一个）；
   2. 优先组合 `ui/*` 原语；
   3. 数据请求用 React Query + `api-fetch`；
-  4. 全局状态放 `stores/ui-store`（有持久化+迁移支持）。
+  4. 客户端 UI 状态放 `stores/ui-store`（persist 版本以 `UI_STORE_VERSION` 为准，当前 v7）；全局设置、读者背景等服务端数据走对应 API/React Query，不镜像进 Zustand。
 - **新增 ContextPanel Tab**：
   1. Context 检查器新增内容时，优先扩展 `context-panel-context-tab.tsx`；
   2. Ask AI 的容器交互放在 `ask-ai-floating-panel.tsx`，对话能力继续复用 `chat/*`；
@@ -175,7 +180,7 @@ React 错误边界，包裹 `(app)/layout.tsx` 主内容。
 
 ## 测试与质量
 
-目前 Health 有纯 helper / 服务端 plan 渲染测试，并覆盖 Research candidate ID 默认选择、批准/忽略分离及各 run 状态/delivery 展示；其余组件建议：
+现有测试覆盖 Health/Research 状态投影、Subject 启动与页面身份同步、解释卡片并入/删除、高亮覆盖层/工具栏、编辑器及阅读交互。组件测试使用 Vitest + jsdom + Testing Library，Zustand 测试先导入 `@/test/local-storage-shim`；数量以本轮测试报告为准。进一步的视觉验证可用：
 
 - Storybook 或 Playwright component test 覆盖 `ui/*` 原语的变体矩阵。
 - Shell 中的拖拽 resize（pointer events + `clampPanelWidth`）边界。

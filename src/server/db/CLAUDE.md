@@ -4,8 +4,8 @@
 
 ## 模块职责
 
-1. 启动并持有**全局唯一** better-sqlite3 连接（`client.ts`）。
-2. 声明 Drizzle schema（`schema.ts`）—— 但实际建表是启动时的原生 `CREATE TABLE IF NOT EXISTS`（见 `client.ts` 的 `ensureTables`，含 FTS5 虚拟表与触发器）。
+1. 启动并持有**每进程单例** better-sqlite3 连接（`client.ts`）。
+2. 声明 Drizzle schema（`schema.ts`）—— 但实际建表是启动时的原生 `CREATE TABLE IF NOT EXISTS`（见 `client.ts` 的 `ensureTables`，含 FTS5 虚拟表；FTS 由代码显式更新，无同步触发器）。
 3. **legacy schema 自迁移**（`client.ts::ensureTables`）：检测到旧的 `pages.slug PK / sources` 没 `subject_id` 等 → 用 `pragma foreign_keys=OFF` 包裹 `_new + INSERT FROM + DROP + RENAME`，所有 legacy 行继承 `general` subject_id。
 4. 启动时确保**至少有一个** subject 存在（`ensureSubjectsAndGeneral()`；判据是「零 project 才建 general」，不是「没有 general 就建」——`general` 可被用户删除）。
 5. 对外提供 `repos/*` —— 面向领域的 CRUD + 聚合查询。
@@ -33,20 +33,20 @@
 
 ### `pages-repo.ts`
 
-> **所有方法第一形参强制 `subjectId`**（除显式跨主题查询外）。
+> 作用域由 `subjectId` 参数或 `WikiPage.subjectId` 携带；跨主题查询使用显式独立接口。
 
-- `createPage / upsertPage / updatePage / deletePage`
+- `upsertPage(page: WikiPage) / deletePage(subjectId, slug)`
 - `getPageBySlug(subjectId, slug): WikiPage | null`
 - `getAllPages(subjectId): WikiPage[]`
 - `getAllLinks(subjectId?): WikiLink[]`（不传时全量，用于 graph 全景图）
 - `searchPages(subjectId, query): { page, snippet, rank }[]`（FTS5 + `subject_id` filter；snippet 固定取正文列并携带受控 `<mark>` 命中标记）
-- `getBacklinks(subjectId, slug): WikiLink[]`
+- `getBacklinks(subjectId, slug): WikiPage[]`
 - `getMetaPageKeys(subjectId): Set<string>`（复合键 `<subjectId>:<slug>` 防跨主题误命中）
-- `findPageInOtherSubjects(slug): { subjectId, slug, title }[]`（404 兜底提示用）
+- `findPageBySlugAcrossSubjects(slug): WikiPage[]`（404 兜底提示用）
 
 ### `jobs-repo.ts`
 
-- `enqueueJob(type, subjectId, params): Job` —— `subject_id` 写入 jobs；`ingest` / `save-to-wiki` 必填，全量 `lint` / `reset` 可为 NULL
+- `enqueueJob(type, subjectId, params): Job` —— `subject_id` 写入 jobs；`ingest` / `save-to-wiki` 必填，全量 `lint` 可为 NULL；reset 是同步路由，不是 job type
 - `claimNextJob(type?): Job | null` —— 原子"pending → running"并写 `lease_expires_at`
 - `updateHeartbeat(id, expectedAttempt)` —— `attempt_count` fencing token 防旧 worker 续租新 attempt
 - `completeJob / failJob / requeueJob / reclaimExpiredJobs`
@@ -59,7 +59,7 @@
 
 ### `sources-repo.ts`
 
-- `upsertSource(subjectId, payload) / findByHash(subjectId, hash) / linkPageToSource(subjectId, pageSlug, sourceId)`
+- `upsertSource(source: Source) / getSourceByHash(subjectId, hash) / linkPageSource(subjectId, pageSlug, sourceId)`
 - `listUnreferencedSources(subjectId)` —— 零 page_sources 关联的 source（孤儿候选）；`deleteSource(id)` —— 删单行（文件清理归 source-store）；`findLatestIngestJobForSource(subjectId, sourceId)`（jobs-repo）—— 使用受 `json_valid` 保护的 source 与 source+status 两个 JSON 表达式索引，先返回任意 pending/running，只有无 active 才返回最新 terminal；损坏 JSON 历史不会中断查询或建索引
 - `listPageSourceIntegrityRows(subjectId, pageSlugs)` —— 定向 LEFT JOIN pages/sources，保留 page/source 悬空与 source Subject 错配行，供 Fix / Curate 写后只读校验
 
@@ -132,6 +132,13 @@
 > 否则旧 slug 文件已消失、索引器会先把证据当删页清掉）；删 subject 与 reset 走 FK CASCADE
 > + 显式清单双保险。
 
+### 难点、解释卡片与高亮 repositories
+
+- `difficulty-repo.ts`：`concept_difficulties` 保存 planner 难点先验；证据派生后验只在 `profile/difficulty-io.ts` 读取时组合，不写回先验。
+- `explain-cards-repo.ts`：卡片及 base64 例图 DB 主存，状态为 `generating / ready / failed`；并入正文后删除卡片，不保留 `merged` 终态。`listAssets(cardId)` 供并入时转存仍被正文引用的图片。
+- `highlights-repo.ts`：高亮颜色与 `PersistedTextRangeAnchor` 主存；不改 vault，不追加掌握度证据。删页/move/删 Subject/reset 负责生命周期清理或迁移。
+- 高亮、未并入卡片/例图、会话、证据、设置等无法只靠 vault 重建；`db:rebuild` 是内容索引恢复工具，不是完整应用备份恢复。
+
 ### `settings-repo.ts`（全局键值设置）
 
 通用 key/value 表，承载所有"全 app 单实例"的全局设置（首个使用方：`wikiLanguage`，存语言名字符串如 "English" / "Chinese"）。
@@ -189,7 +196,7 @@
 | `page_sources` | `(subject_id, page_slug, source_id)` | 多对多溯源 |
 | `jobs` | `id` | `subject_id` 可空（全局型 lint / reset）；ingest/save-to-wiki 必填 |
 | `job_events` | `id` | 持久化顺序由 SQLite `rowid`（INSERT 顺序）决定；SSE 用 `Last-Event-Id` 解析 cursor rowid 后续播 |
-| `operations` | `id` | `subject_id` 用于 rollback 时仅 reindex 该 subject；状态机 `pending / applied / rolled-back / reverted`；🆕 GC：`pruneOldOperations` 每 subject 只保留最近 500 条终态行（`pending` 永不删），挂在 worker 低频 sweep（无时间戳列，退化为单条件数量保留，见 operations-repo.ts 注释） |
+| `operations` | `id` | `subject_id` 用于 rollback 时仅 reindex 该 subject；状态机 `pending / applied / rolled-back / reverted`；🆕 GC：`pruneOldOperations` 每 subject 只保留最近 500 条终态行（`pending` 永不删），挂在 worker 低频运行数据清理 tick（不是已退役的内容维护 sweep）（无时间戳列，退化为单条件数量保留，见 operations-repo.ts 注释） |
 | `ingest_checkpoints` | `(job_id, kind, key)` 复合 PK | 断点续传：chunk 摘要 / plan / 每页 writer 产出；job 成功即删；已取消 job 原子拒绝迟到写入且不暴露恢复进度；不进 vault |
 | `conversations` | `id` | `subject_id` FK→subjects ON DELETE CASCADE；`title` + `created_at` + `updated_at` |
 | `messages` | `id` | `conversation_id` FK→conversations ON DELETE CASCADE；`role` ('user'\|'assistant') + `content` + `citations_json` (nullable，role=user 时保存用户正文引用，role=assistant 时保存回答 citations) |
@@ -202,7 +209,7 @@
 | `research_approvals` | `id` | 每 run 唯一；保存 canonical candidate ID selection、payload hash、idempotency key 与 coordinator job ID |
 | `research_candidate_ingests` | `(approval_id, candidate_id)` | run/candidate/approval 复合外键；claim token/lease、source/child job、operation/page/commit lineage；`ingest_job_id` UNIQUE |
 | `page_evidence` | `id`（自增） | `(user_id, subject_id, slug, kind, polarity, strength, anchor, detail_json, created_at)`；FK `subject_id` CASCADE；两个索引 `page_evidence_page_idx (user,subject,slug,created_at)` / `page_evidence_scope_idx (user,subject,created_at)`；掌握度**读时派生**，无物化表 |
-| `llm_usage` | `id`（自增） | app 级明细；`subject_id` 可空、FK→subjects ON DELETE SET NULL，一次 LLM 调用一行：`task` + `model` + token 数 + `created_at`；`(subject_id, created_at)` 支持项目筛选，旧记录和全局调用保持未归因；90 天 GC（`pruneOldUsage`，worker 低频 sweep） |
+| `llm_usage` | `id`（自增） | app 级明细；`subject_id` 可空、FK→subjects ON DELETE SET NULL，一次 LLM 调用一行：`task` + `model` + token 数 + `created_at`；`(subject_id, created_at)` 支持项目筛选，旧记录和全局调用保持未归因；90 天 GC（`pruneOldUsage`，worker 低频运行数据清理 tick（不是已退役的内容维护 sweep）） |
 
 ## 扩展指南
 

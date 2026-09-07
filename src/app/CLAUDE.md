@@ -7,7 +7,7 @@
 承载整个应用的路由层与 HTTP 接口层。包括两部分：
 
 1. **页面路由**（`(app)/` 路由组）— 基于 Shell 布局的用户界面。
-2. **API 路由**（`api/`）— Next.js Route Handlers，对外暴露 REST 接口。所有写操作都**只做入队**，长任务交给独立 worker。
+2. **API 路由**（`api/`）— Next.js Route Handlers，对外暴露 REST 接口。后台任务先入队交给独立 worker；同步编辑、审批执行、应用状态写入由 Web 调服务层完成，Query 与解释卡片正文在 Web 内流式生成。
 
 ## 入口与启动
 
@@ -21,7 +21,7 @@
 | `(app)/subjects/page.tsx` | 🔀 Subject 管理页：可点卡片网格（点主体=切换并进入工作区，右上 gear=打开统一编辑弹窗）+ 友好空态；创建/编辑/删除收敛到全局 `SubjectDialog`（不再有内联表单/`window.confirm`/`?new=1`）|
 | `(app)/health/page.tsx` | 🆕 知识库体检工作台：触发 lint（当前 subject / 全量）+ 摘要带 + 类型筛选 + 按严重度分组的紧凑 findings 列表 + 逐条/批量处置（含可折叠的自定义 Research 与页面底部 Research backlog）|
 | `(app)/history/page.tsx` | 🆕 操作时间线：当前 subject 写操作倒序（类型/受影响页/时间戳，仿 /health /tags），单次操作可展开查看 unified diff + 回滚按钮（前向 Saga 还原） |
-| `(app)/wiki/[...slug]/edit/page.tsx` | 🆕 页面在线编辑：`@uiw/react-md-editor` 编辑整文件 markdown，保存走 `PUT /api/pages`（Saga 重索引）后跳回读页 |
+| `(app)/wiki/edit/[...slug]/page.tsx` | 🆕 页面在线编辑：`@uiw/react-md-editor` 编辑整文件 markdown，保存走 `PUT /api/pages/[...slug]`（Saga 重索引）后跳回读页 |
 | `(app)/tags/page.tsx` | 标签工作台：当前 Subject 标签覆盖统计、可搜索/排序目录和 Review 治理（Rename/Merge/Delete 服务端预览审批）|
 | `(app)/tags/[tag]/page.tsx` | 标签组合浏览：页面摘要列表、相关标签叠加、AND/OR、搜索与排序 |
 | `globals.css` | Tailwind + 自定义 CSS 变量（设计 token） |
@@ -64,7 +64,7 @@
 | `/api/jobs/[id]/events` | GET (SSE) | Server-Sent Events 流，供前端实时追踪任务进度；支持 `Last-Event-Id` 续播 |
 | `/api/pages` | GET | 列出 wiki 页面（按 `?subjectId` 过滤，排除 `meta` tag） |
 | `/api/pages/[...slug]` | GET | 读取单个页面（含 frontmatter、body、backlinks）；404 时返回 `otherSubjects: [{subjectId, slug, title}]` 提示；响应含整文件 raw 字段（供编辑器加载）|
-| `/api/pages/[...slug]` | DELETE | 删除单个页面；DRY 复用 `services/page-write.ts::validateDeleteTarget`（守卫：`general`/`index`/`log` meta 页禁删，404 不存在）+ `executePageDelete`（Saga 事务 + embed 回填 enqueue）；响应附 `brokenBacklinks: number`（原来指向被删页的同-subject 链接数，供调用方提示用户清理）|
+| `/api/pages/[...slug]` | DELETE | 删除单个页面；DRY 复用 `services/page-write.ts::validateDeleteTarget`（守卫：`index`/`log` 系统页及 meta-tag 页禁删，404 不存在）+ `executePageDelete`（Saga 事务 + embed 回填 enqueue）；响应附 `brokenBacklinks: number`（原来指向被删页的同-subject 链接数，供调用方提示用户清理）|
 | `/api/pages/[...slug]` | PUT | 改整文件 markdown（Saga 重索引）。若 frontmatter 标题变化且 `refreshReferences`(默认 true)，同事务把本 subject 内以旧标题书写的 `[[Old Title]]` 引用重写为新标题（排除自引用页），返回 `referencesUpdated` 计数；slug/URL/文件不动 |
 | `/api/assets/[...path]` | GET | 读取 enrich 生成的 subject-scoped PNG/JPEG/WebP 图片；只允许 `assets/<subject>/<filename>` 安全路径 |
 | `/api/search` | GET | FTS5 全文搜索（`?q=...&subjectId=...`） |
@@ -74,6 +74,19 @@
 | `/api/query` | POST | 默认流式分支扩展：body 加 `conversationId?`（无/跨 subject 静默当新会话防泄漏）与 `messageReferences?`（最多 40 条，非空时要求 `pageSlug`）→ 载末 8 条历史注入 prompt → 流末 best-effort 落库 role-aware 消息证据 → done 回传 `{subjectId, conversationId}`；save-as-page/save-to-wiki 模式不持久化 |
 | `/api/evidence` | POST | 追加一条逐页掌握度证据；`requireAuth` + `requireCsrf` + `resolveSubjectFromRequest(required)`；body `{ slug, kind, anchor?, strength?, detail? }`。**写前用 `getPageBySlug` 校验 slug 在该 subject 内存在，不存在 404 不落行**（否则陈旧客户端会持续累积指向幽灵页的证据，生命周期闭合兜不住从未存在过的 slug） |
 | `/api/mastery` | GET | **无参**：全量 `slug → MasteryVerdictLite`（**不含 `recent`**，否则响应体随使用量线性膨胀）；**带 `slug`**：单页完整 `MasteryVerdict` 含 `recent`，供审计面；**带 `due=1`**：复习清单 `{ entries, total, limit }`——`mastered` 且已过 `dueAt` 的页按 `dueAt` 升序、上限 20（已失效回落 `exposed` 的**不含**，否则清单会单调膨胀成清不完的待办）。三条分支共用同一份 meta 页排除口径（同 `/api/graph`）与同一个 `deriveMastery`；空库返回空，下游按全 `unknown` 处理（冷启动零回归） |
+| `/api/settings` | GET / PUT | 读取/更新全局设置；实时生效，不要求 Subject |
+| `/api/profile` | GET / PUT | 读取/更新本地用户读者背景与引导状态 |
+| `/api/explain-cards` | GET / POST | 按 pageSlug 列出卡片；选区建卡并 SSE 生成正文（`explain:card`），需要例图时入队 `card-image` |
+| `/api/explain-cards/[id]` | PATCH / DELETE | 按卡片 ID 编辑正文/折叠状态或删除；独立 DB 写入 |
+| `/api/explain-cards/[id]/merge` | POST | 重新定位锚点，正文和仍被引用的例图同一 Saga 写入 vault；成功删卡，失败保留 |
+| `/api/card-assets/[id]` | GET | 读取 DB 中未并入正文的卡片例图 |
+| `/api/highlights` | GET / POST | 按 pageSlug 列出高亮或创建单块选区高亮；DB 主存，不写正文/证据、不入队 |
+| `/api/highlights/[id]` | PATCH / DELETE | 修改颜色或删除高亮 |
+| `/api/subjects/[id]/export` | GET | 持 vault 锁导出 manifest + wiki/raw/assets/sources ZIP，不含独立 DB 应用数据与 git 历史 |
+| `/api/subjects/import` | POST | multipart `file` + 可选 `slug`，导入为新 Subject；201 成功、409 slug 冲突、413 超过 200MB |
+| `/api/sources/[id]/raw` | GET | 读取原始来源；HTML 响应带沙箱限制，URL 引用无 raw HTML 文件 |
+| `/api/research-runs/[id]/retry` | POST | 通过 Research 专用状态机重试失败导入，校验 run 版本与 Subject |
+| `/api/jobs/[id]/cancel` | POST | 协作式取消任务并发布终态事件，Research 任务同步触发 provenance 对账 |
 | `/api/session` | POST | 使用 `WIKI_API_KEY` 换取 HttpOnly `wiki_session` cookie |
 | `/api/reset` | POST | **危险**操作：默认全量重置（保留 general 不删；general 已被用户删掉时先经 `ensureGeneralSubject()` 补回，否则 vault staging marker 会空指针）；带 `subjectId` 时仅删该 subject 的 SQLite 行 + vault 子目录；两种模式都按外键顺序清理 Research provenance 五表（需 auth + CSRF） |
 
@@ -89,9 +102,9 @@
 
 请求中的 `lintJobId` 是 compare-and-set token；`findingIds` 在服务端去重排序后写入 `job.paramsJson.remediationContext`。`review-source` 是只读导航，不允许提交到此端点；orphan-source 删除也不属于通用 remediation action。
 
-> **鉴权约定**：所有 **写** 或 **敏感读** 路由都在顶部调 `requireAuth(request)`；浏览器发起的 POST 还要调 `requireCsrf(request)`（Origin 校验）。SSE 因 EventSource 不能发 header，允许 `?apiKey=` query 兜底（见 `src/server/middleware/auth.ts:55`）。
+> **鉴权约定**：所有 **写** 或 **敏感读** 路由都在顶部调 `requireAuth(request)`；浏览器发起的 POST/PUT/PATCH/DELETE 还要调 `requireCsrf(request)`（Origin 校验）。SSE 因 EventSource 不能发 header，允许 `?apiKey=` query 兜底（见 `src/server/middleware/auth.ts:55`）。
 >
-> **Subject 解析约定**：所有 subject-scoped 路由顶部调 `resolveSubjectFromRequest(request, { required, body })`。优先级：`?subjectId=` UUID > `?s=` slug > body subjectId/Slug > cookie `wiki_subject` > 兜底（`getFallbackSubject()`：general → 第一个 project）；`required:true` 时缺失返回 400。
+> **Subject 解析约定**：使用工作区上下文的路由调用 `resolveSubjectFromRequest(request, { required, body })`；路径资源 ID 路由按各自资源校验。当前实现先选 ID（`query.subjectId ?? body.subjectId`），ID 候选为空时才选 slug（`query.s ?? body.subjectSlug ?? cookie wiki_subject`），因此 body ID 优先于 `?s=`；未知 ID 总是 404，未知 slug 在 required 模式返回 404、否则走兜底。没有候选时 `required:true` 返回 400，否则经 `getFallbackSubject()` 选 general → 第一个 project，无 project 返回 500；读路径不补建。
 
 ## 关键依赖与配置
 
@@ -106,7 +119,7 @@
   2. 顶部加 `export const runtime = 'nodejs'`；
   3. 先 `requireAuth` 再 `requireCsrf`；
   4. 解析 body 后 `resolveSubjectFromRequest(request, { required: true, body })`；error 非空直接 `return error`；
-  5. **不要**在这里跑 LLM 或 git；调 `queue.enqueue(<type>, params, subject.id)`（签名为 `enqueue(type, params?, subjectId?)`）即可，并在对应 `src/server/services/*` 注册 handler。
+  5. 后台长任务调用 `queue.enqueue(type, params, subject.id)`，在对应 service 注册 handler；同步页面操作复用 service 的 Saga 内核，应用状态写入复用 repo。流式 Query/解释卡片属于 Web 请求生命周期，不注册成 worker job。
 - **新增页面**：在 `(app)/` 下新建目录或文件；默认会套用 `Shell` 布局。私有子组件放 `_components/`。
 
 ## 相关文件清单

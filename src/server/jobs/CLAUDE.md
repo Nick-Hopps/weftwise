@@ -11,7 +11,7 @@
 ## 入口与启动
 
 - **Worker 进程**：`src/server/worker-entry.ts` 调 `startWorker(pollMs)`。
-- **Next.js 侧**：Route Handler 只用 `queue.enqueue(...)`；绝不在这里跑 handler。
+- **Next.js 侧**：后台任务通过 `queue.enqueue(...)` 入队；Web 不启动 worker 轮询。同步写入和 Query/解释卡片流式生成属于 Web 自身职责。
 
 ## 对外接口
 
@@ -43,6 +43,7 @@ stopWorker()
 
 - **并发调度**：`runningJobs` Map 跟踪当前在跑任务（id→type）；每 tick 用纯函数 `decideClaim(runningTypes, ingestLimit)` 三态决策（可 claim ingest / 可 claim 非 ingest / 都不行）——非 ingest 类型独占（跑着任何非 ingest 任务时不再 claim）、ingest 之间允许并发但受 `app_settings.ingestConcurrency`（默认 2，范围 1-4，每 tick 实时读）上限约束；vault 写入安全靠 `vault-mutex`（进程内队列 + 跨进程文件锁）兜底，而非串行调度。
 - **租约 fencing**：claim 原子自增的 `attempt_count` 是本次执行 token；每 30s heartbeat 及 complete/fail/requeue 都必须同时匹配 `running + attempt_count`，旧 worker 即使迟到也不能续租或覆盖新 attempt。handler 完成、失败或 requeue 后均在 `finally` 清理定时器。
+- **卡片例图**：`card-image` 由 `services/card-image-service.ts` 注册；解释卡片正文在 Web 侧 SSE 生成，例图才进入 Worker，结果存 DB 暂存区。
 - **重试**：`MAX_RETRIES=2`，基础延迟 5s，仅对可识别的临时错误（timeout / econnreset / 429 / 502 / 503 / 524 / terminated / other side closed / failed to process successful response / fetch failed / aborted / rate limit，关键字同时搜 `error.message` 和 `error.cause`）；AI SDK 的 `AI_RetryError` 按 `.reason` 精确判定（`maxRetriesExceeded`→retry，`errorNotRetryable`→fail，不猜关键字）；调 `queue.requeue(jobId, attemptCount)` 保持 job ID，只有当前 attempt 可重排，且仅在 requeue 成功、状态已为 pending 后发布 `job:retrying`。
 - **终态事件契约**：service 业务事件 → 带 attempt fencing 的状态迁移 → 对应 `job:*` 状态事件 → provenance 对账。complete/fail/requeue/requestCancel 的 CAS 未命中时旧 Worker 静默退出，不发布与 jobs 表冲突的状态事件；重复取消已取消任务返回 `already-terminal`。
 - **Research 对账**：job 真正完成或最终失败后调用 `reconcileResearchProvenanceForJob(jobId)`；自动 retry 中间态不对账。worker 启动和维护 tick 再扫描未完成 run，补偿 cancel route、进程崩溃和终态 hook 失败；该扫描先于 operation GC，确保 operation IDs 仍可物化。
@@ -60,7 +61,7 @@ emit(jobId, type, message, data?): void
 | 字段 | 说明 |
 |------|------|
 | `id` | UUID |
-| `type` | `'ingest' \| 'lint' \| 'save-to-wiki' \| 'curate' \| 'embed-index' \| 're-enrich' \| 'fix' \| 'research' \| 'research-import' \| 'image-insert'`（来自 `lib/contracts.Job`） |
+| `type` | `'ingest' \| 'lint' \| 'save-to-wiki' \| 'curate' \| 'embed-index' \| 're-enrich' \| 'fix' \| 'research' \| 'research-import' \| 'image-insert' \| 'card-image'`（来自 `lib/contracts.Job`） |
 | `status` | `'pending' \| 'running' \| 'completed' \| 'failed'` |
 | `params_json` / `result_json` | 任意 JSON 入参与结果 |
 | `lease_expires_at` | 租约过期时间（`claim` 时写） |

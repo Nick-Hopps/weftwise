@@ -1,6 +1,6 @@
 # weftwise — 项目架构导航
 
-> 个人知识管理 Web 应用：由 LLM 从原始资料（Markdown / HTML / PDF / 纯文本）增量构建并维护一个可持久化、相互交叉引用的 Wiki 系统。
+> 个人知识管理 Web 应用：由 LLM 从原始资料（Markdown / HTML / PDF / 纯文本 / URL）增量构建并维护一个可持久化、相互交叉引用的 Wiki 系统。
 
 ---
 
@@ -20,9 +20,9 @@
 |------|------|
 | 框架 | Next.js 15 (App Router) + React 19 + TypeScript 5 |
 | 样式 | Tailwind CSS 3.4 + class-variance-authority + 自定义 CSS 变量主题 |
-| 状态 | Zustand（客户端 UI 状态，含持久化迁移 v1→v4）+ TanStack React Query |
-| 数据库 | better-sqlite3 11 + Drizzle ORM 0.38 + FTS5 全文检索 + 向量语义检索（page_embeddings BLOB + JS cosine） |
-| LLM | Vercel AI SDK 4 + 多供应商（Anthropic / OpenAI / Google / DeepSeek / Mistral / xAI / Ollama / OpenAI-compatible）|
+| 状态 | Zustand（客户端 UI 状态，持久化版本以 `src/stores/ui-store.ts::UI_STORE_VERSION` 为准，当前 v7）+ TanStack React Query |
+| 数据库 | better-sqlite3 12 + Drizzle ORM 0.38 + FTS5 全文检索 + 向量语义检索（page_embeddings BLOB + JS cosine） |
+| LLM | Vercel AI SDK 5 + 多供应商（Anthropic / OpenAI / Google / DeepSeek / Mistral / xAI / Ollama / OpenAI-compatible）|
 | Markdown | unified / remark / rehype + gray-matter（frontmatter）+ rehype-pretty-code（Shiki 高亮）+ @uiw/react-md-editor |
 | 其它 | simple-git（Vault git 提交）、pdf-parse、turndown（HTML → MD）、cytoscape（图可视化）、zod（Schema）|
 
@@ -38,7 +38,7 @@
 │ ──────────────────────   │        │ ──────────────────────────  │
 │ · App Router 页面        │        │ · 从 jobs 表拉取任务        │
 │ · /api/* Route Handlers  │──enq──▶│ · 多阶段 LLM 调用           │
-│ · 仅做入队与读操作       │        │ · 写 vault + SQLite + git   │
+│ · 读/同步写/流式问答/入队 │        │ · 写 vault + SQLite + git   │
 └──────────┬───────────────┘        └──────────┬──────────────────┘
            │                                   │
            │     ┌──────────────── 共享卷 ──────────┼─────────────┐
@@ -55,18 +55,25 @@
 |------|------|------|
 | 长任务执行 | 独立 worker 进程（`src/server/worker-entry.ts`）| Route Handler 生命周期不可靠；worker 提供清晰的任务管理 |
 | Wiki 写入 | Saga 事务模式：内存 changeset → validate → fs → SQLite tx → git commit | fs + SQLite + git 无法组成真正的 ACID；需要可恢复的补偿流 |
-| LLM 产出 | `generateObject()` + Zod schema + 本地序列化 | 防止跨供应商格式漂移 |
+| LLM 产出 | 结构化结果经 Zod 校验；Writer 文本经 `assembleWriterPage` 组装 | 底层统一 `streamObject` / `streamText` + 聚合；模型不负责 frontmatter/path，长文避免 JSON 封套 |
 | Wikilink 解析 | 单一 `resolveWikiLinkTarget()`（`src/server/wiki/wikilinks.ts`）| 避免前端/indexer/lint/LLM 校验多份实现语义漂移 |
 | 并发控制 | `vault-mutex.ts` + worker 的 Ingest 有界并发/非 Ingest 独占 + SQLite WAL | Ingest 可并发处理，所有 vault 写入仍由进程内队列和跨进程文件锁串行保护 |
-| 源数据 | `vault/.llm-wiki/sources/<subject>/*.json` 同时落地 | SQLite 仅作为可重建缓存 |
+| 源数据 | `vault/.llm-wiki/sources/<subject>/*.json` 同时落地 | 仅页面/来源等索引可重建；会话、设置、证据、高亮和未并入的解释卡片以 DB 为主存 |
 | Subject 隔离 | first-class `subjects` 表 + `pages` 复合 PK `(subject_id, slug)` + `path UNIQUE` | 跨主题同名 slug 合法；fs 路径仍唯一；删除 subject 级联清理全部关联数据（DB 单事务 + vault 目录 + git commit），仅「有 active job」与「被跨主题引用」禁删 |
 | 默认 Subject 的形态 | `general` 是**零 project 时的自动兜底**，不是受保护的特例 | 任何 project（含 `general`、含当前 active）都可删；不变量是「**至少有一个 project**」，由 `subjectsRepo.ensureDefaultSubject()` 在**删除路径尾部**与**启动期**（`db/client.ts::ensureSubjectsAndGeneral` 判据＝零 project 才建）两处维护。判据必须是「零 project」而非「没有 general」——后者会让用户删掉的 `general` 在下次启动原地复活。`general` 缺失是合法状态，读路径统一走 `subjectsRepo.getFallbackSubject()`（general → 第一个 project → null）**只读不补建**。唯一仍要求具体 general 的是全局 `/api/reset`（保留它的行、重建 stub 页、拿它的 id 当 vault staging marker），故另有 `ensureGeneralSubject()` |
-| Subject 解析 | `src/server/middleware/subject.ts::resolveSubjectFromRequest()`（`?subjectId` > `?s=` > body > cookie `wiki_subject` > general 兜底）| 服务端唯一真实源；前端通过 store + cookie 同步 |
+| Subject 解析 | `src/server/middleware/subject.ts::resolveSubjectFromRequest()`（先取 ID：`?subjectId ?? body.subjectId`；ID 候选为空再取 slug：`?s ?? body.subjectSlug ?? cookie wiki_subject`；缺省 general → 第一个 project）| 服务端唯一真实源；ID 候选先于 slug，故 body ID 优先于 `?s=`；未知 ID 返回 404。前端通过 store + cookie 同步 |
 | 逐页掌握度 | append-only `page_evidence` 证据流 + 读时纯函数派生（`server/profile/mastery.ts`），**不建物化表** | 判定规则一定会迭代，物化就要全量重算；衰减天然按 `now` 计算无需调度；**证据即解释**——任何结论都能回溯到原始条目与时间戳 |
 | 正文交互能力 | 由最外层知道语境的调用方**显式授予**（`renderMarkdown(..., { interactive })`），中间层与展示层不得推断 | `renderMarkdown` 有 6 个消费方，其中 4 个没有页面身份；让 `PageRenderer` 自行构造，编辑器预览会立刻长出判分按钮 |
 | Health 处置的写范围与归因 | 都按**该 finding 的处置落点**（`fixWritableSlugs` / `pageHasInboundLinks` 等按类型的判据），**不按 `finding.pageSlug`** | `pageSlug` 只是 lint 的挂载点，不等于修复要写哪一页：orphan 的补链写在**源页**上（7-29），contradiction 的错常常在**对侧页**上（7-30）。按 pageSlug 开写白名单会让模型判对了也写不进去，按 pageSlug 判 `touchedSlugs` 会让修好了也记成 `skipped`——两次真实缺陷同一个根因 |
 | 处置未解决时的可见性 | `fixed` 才从 Health 列表移除；`skipped`/`failed` 留在列表标注真实状态并可重试（`isUnresolvedOutcome`） | 隐藏未解决的 finding 等于谎报已处理：用户看到问题消失、下次 discovery 又原样发现同一稳定 ID。零写入必须能区分「被门控挡住」（failed）与「模型主动留着」（skipped），否则「改不了」会被渲染成「无需更改」 |
 | 选中文本高亮的落点 | 独立表 `page_highlights`（DB 主存），**不改写 vault 正文**；块级复用 `PersistedMarkdownBlockAnchor`，块内用**渲染文本**坐标（`quote` + `occurrence`） | 写正文等于每次高亮都过一遍 Saga + git commit，且标记会进 LLM 输入、被 writer/enricher 重写吞掉。块内坐标刻意不反算 Markdown 源码 offset——`**`/链接/公式让源码与渲染文本长度不一致，反算在页面重写后必然错位。代价明示：不受 git 版本控制、`db:rebuild` 不可重建（与 explain_cards 同）。高亮是**用户标记**，故不写 `page_evidence`（不抬难度、不算掌握）、不入队任何 job；上色走**几何覆盖层**（`Range.getClientRects()` → 按行合成等高色带 → 画在正文下方的独立层）而非 `::highlight()` 或包 span：`::highlight()` 只涂文本字形盒子，KaTeX 用空的 `.mspace` 元素加 margin 撑符号间距、字号 1.21× 正文，混排时高亮会碎成一串高低不齐的小色块；包 span 则会与 rehype-react 的重渲染打架。块内坐标建立在**可见文本投影**上（跳过 KaTeX 为无障碍保留的隐藏 MathML），否则存下的 quote 会含符号重复与 LaTeX 源码。见 `docs/specs/2026-09-04-highlight-overlay.md` |
+
+### 当前阅读与数据边界
+
+- 阅读页支持选区深入解释卡片、四色高亮、quiz 判分、掌握度图层与到期复习清单。解释卡片及例图并入正文时同一 Saga 转存 vault；成功后删卡，失败保留可重试。
+- `db:rebuild` 只恢复 vault 可推导的数据；Subject ZIP 只迁移 manifest、Wiki、raw、vault 资产和来源 sidecar，不包含独立 DB 应用状态或 git 历史。备份边界见 [README](./README.md#数据目录)。
+- Web 直接处理流式 Query/解释卡片以及同步页面与应用状态写入；Ingest、Lint、Curate、Research、Fix、Save-to-Wiki、re-enrich、embedding 和生图等 job 交给 Worker。页面/资产写入共用 Saga；Subject 导入/删除、来源清理与 reset 有各自受锁保护的生命周期流程。
+- Cognitive Lens / reshape 和定期维护 sweep 已退役；手动/对话触发 re-enrich 保留。
 
 ### 模块结构图
 
@@ -120,7 +127,7 @@ graph TD
 |------|------------|----------|
 | `src/app/` | Next.js App Router，包含页面（含 `(app)/subjects` 管理页）与 `/api/*` Route Handlers（含 `/api/subjects`） | [查看](./src/app/CLAUDE.md) |
 | `src/server/` | 所有后端业务代码（"server-only"），分层为数据/事务/任务/LLM/服务/中间件 | [查看](./src/server/CLAUDE.md) |
-| `src/server/agents/` | Ingest multi-agent runtime + 全 runner 共用的 30 个 builtin tool、8 个 ToolProfile 与执行策略 | [查看](./src/server/agents/CLAUDE.md) |
+| `src/server/agents/` | Ingest multi-agent runtime + 全 runner 共用的 30 个 builtin tool、9 个 ToolProfile 与执行策略 | [查看](./src/server/agents/CLAUDE.md) |
 | `src/server/db/` | Drizzle schema、SQLite 单例、subjects/pages/jobs/sources/embeddings repos + FTS5 | [查看](./src/server/db/CLAUDE.md) |
 | `src/server/wiki/` | Saga 事务核心 + page plan/apply + metadata/link 窄写内核（subject-aware） | [查看](./src/server/wiki/CLAUDE.md) |
 | `src/server/search/` | 向量语义检索：vector-math / semantic-search / hybrid-retrieval（⑧） | N/A |
@@ -128,6 +135,9 @@ graph TD
 | `src/server/llm/` | 多供应商路由、task-router（defaults < task < override）、结构化输出、向量嵌入（⑧） | [查看](./src/server/llm/CLAUDE.md) |
 | `src/server/services/` | 任务/工作流编排：ingest/query/lint/fix/curate/research/re-enrich/embedding + PendingAction/Research 审批与 provenance 对账（强制 subjectId） | [查看](./src/server/services/CLAUDE.md) |
 | `src/server/sources/` | 上传文件解析与持久化 + URL 引用实体 + worker 侧 SSRF-safe 临时抓取（URL 不落 raw HTML） | [查看](./src/server/sources/CLAUDE.md) |
+| `src/server/subjects/` | Subject ZIP 导入导出（manifest + wiki/raw/assets/sources）；导入前校验路径，持锁写入、索引与提交，失败补偿 | `src/server/subjects/subject-archive.ts` |
+| `src/server/profile/` | 读者背景、逐页掌握度和难度后验纯函数及 I/O 适配 | `src/server/profile/` |
+| `src/server/eval/` | 可理解性 rubric 聚合与对比指标 | `src/server/eval/comprehensibility-metrics.ts` |
 | `src/server/git/` | vault 仓库初始化、commit、restoreToHead（用于 Saga 回滚）| `src/server/git/git-service.ts` |
 | `src/server/middleware/` | `requireAuth` + `requireCsrf` + `resolveSubjectFromRequest`（subject 解析单一真实源）| `src/server/middleware/{auth,subject}.ts` |
 | `src/server/config/` | env schema（zod）+ `vaultPath()` 辅助 | `src/server/config/env.ts` |
@@ -162,6 +172,11 @@ LLM 配置存放于 `llm-config.json`（参考 `llm-config.example.json`），�
 | `npm run start` | 启动已构建的 Next.js |
 | `npm run start:all` | 同时启动 Next.js + worker |
 | `npm run lint` | ESLint（`eslint-config-next`）|
+| `npm test` / `npm run test:watch` | Vitest 全量运行 / 监听 |
+| `npm run test:report` | 运行 Vitest 并生成按功能聚合的 HTML 报告 |
+| `npm run mastery:report` | 逐页掌握度与证据报告（参数见脚本 Usage） |
+| `npm run db:seed-mastery-evidence` | 掌握度验证用的证据播种（会写 DB，参数见脚本 Usage） |
+| `npm run vault:repair-quiz-separator` | 存量 quiz 分隔符修复；先用 `-- --dry-run` 检查 |
 | `npm run db:generate` | drizzle-kit 生成迁移 |
 | `npm run db:migrate` | drizzle-kit 应用迁移 |
 | `npm run db:migrate-subjects` | 一次性脚本：legacy DB/vault → subject-aware（备份 → backfill → git mv）|
@@ -174,7 +189,7 @@ LLM 配置存放于 `llm-config.json`（参考 `llm-config.example.json`），�
 
 ## 六、测试策略
 
-> vitest 已配置（`vitest.config.ts`），测试文件分布在各模块 `__tests__/` 目录（340 文件 / 3063 用例，2026-09-03）。默认环境 `node`；组件级测试用 `.test.tsx` + 文件头 `// @vitest-environment jsdom` + `@testing-library/react`（首例 `src/components/__tests__/subjects-bootstrap.test.tsx`）。**坑**：Node ≥22 自带实验性 `globalThis.localStorage`（无 `--localstorage-file` 时为 `undefined`），vitest 的 jsdom 环境不覆盖已存在的全局键，zustand persist 会拿到 `undefined` storage——在所有 `@/stores/*` import **之前** `import '@/test/local-storage-shim'`（ESM 按源顺序求值）；`rerender` 必须传**新建**的 JSX 元素，复用同一对象 React 会按引用相等 bail-out。
+> vitest 已配置（`vitest.config.ts`），测试文件分布在各模块 `__tests__/` 目录；当前测试数量与通过状态以本轮 `npm test` 或 `npm run test:report` 输出为准。默认环境 `node`；组件级测试用 `.test.tsx` + 文件头 `// @vitest-environment jsdom` + `@testing-library/react`（首例 `src/components/__tests__/subjects-bootstrap.test.tsx`）。**坑**：Node ≥22 自带实验性 `globalThis.localStorage`（无 `--localstorage-file` 时为 `undefined`），vitest 的 jsdom 环境不覆盖已存在的全局键，zustand persist 会拿到 `undefined` storage——在所有 `@/stores/*` import **之前** `import '@/test/local-storage-shim'`（ESM 按源顺序求值）；`rerender` 必须传**新建**的 JSX 元素，复用同一对象 React 会按引用相等 bail-out。
 > 已覆盖：既有 Wiki/Saga/agents/ingest/DB/search/lint/Health 全链路，以及 30 个 builtin 的 registry/Profile/compile policy、跨 Subject 只读/复合引用、History list/diff/revert 审批、workflow status/start/cancel 审批、Ask AI canonical 完整块选区配图审批/原子 job/页面+资产 Saga、`wiki.move` 页面身份迁移（alias/旧 URL/跨 Subject 链接/source sidecar/派生缓存/回滚）、frontmatter emoji/fenced code/CRLF 往返与跨 Subject 同名 title resolver、metadata/link 窄写纯函数与 plan/apply、Fix/Curate 串行 Guard、Query PendingAction preview/approve/stale、Research run 原子批准/候选租约/Ingest lineage/验证对账/Health 恢复、URL Source 引用持久化/worker 临时抓取/网页标题描述/远程沙箱预览、逐跳 SSRF 防护、旧 CHECK 原子迁移和 job/embedding + applied 原子最终化；worker 心跳生命周期、双进程 job claim、到期租约、Saga 失败终态/事件顺序、job_events 同毫秒续播、pages 复合 PK/path unique 与手动 FTS update/delete 一致性也已由真实 SQLite/WAL 测试锁定。
 
 ---
@@ -184,9 +199,9 @@ LLM 配置存放于 `llm-config.json`（参考 `llm-config.example.json`），�
 - **强 TypeScript**：所有领域类型集中在 `src/lib/contracts.ts`（避免循环依赖与双向漂移）。
 - **"server-only" 屏障**：`src/server/**` 不得被客户端组件直接 import（靠 Next.js 的 `runtime = 'nodejs'` + 路径约定）。
 - **Wikilink / slug 规则**：唯一真实源为 `src/server/wiki/wikilinks.ts` 与 `src/server/wiki/page-identity.ts`，不得在其他模块复刻；跨主题用 `[[other-subject:Page]]`，无前缀=本 subject。
-- **Subject 解析规则**：所有 API 必须经 `resolveSubjectFromRequest()` 解析；写接口在缺失 subject 时按需 `required:true` 直接 400；客户端只读 `useUIStore::currentSubject*` 与 `useApiFetch()`，不要手写 cookie/query 拼装。
+- **Subject 解析规则**：使用当前工作区上下文的 API 必须经 `resolveSubjectFromRequest()` 解析；`/api/subjects/[id]` 等资源路由按路径 ID 定位，全局设置/会话认证等接口不强加 subject。写接口在缺失 subject 时按需 `required:true` 直接 400；客户端只读 `useUIStore::currentSubject*` 与 `useApiFetch()`，不要手写 cookie/query 拼装。
 - **全局设置规则**：`wikiLanguage` 等"全 app 单实例"配置存放在 `app_settings` 表，统一通过 `db/repos/settings-repo.ts` 读写；服务层（ingest / query / lint）每次调用时实时读取，UI 修改无需重启 worker；server 是唯一真实源，**不要**镜像到 Zustand。
-- **LLM 输出**：**模型不负责文件格式**——结构化任务用 `generateObject()` + zod schema；长文任务（ingest writer v7 起）允许 `generateText` 文本产出，但必须经服务端确定性组装 frontmatter/path（`agents/runtime/assemble-writer-page.ts`）与 parse 往返校验后才进 changeset，禁止让模型直出完整 markdown 文件落盘。
+- **LLM 输出**：**模型不负责文件格式**——结构化任务用 `streamObject` 聚合 + Zod schema；长文任务（ingest writer v7 起）允许 `streamText` 文本产出，但必须经服务端确定性组装 frontmatter/path（`agents/runtime/assemble-writer-page.ts`）与 parse 往返校验后才进 changeset，禁止让模型直出完整 markdown 文件落盘。
 - **Saga 顺序**：`createChangeset(jobId, subject, entries)` → `validateChangeset` → （获取 vault 锁）→ 写 fs → 写 SQLite 事务 → git commit（message 含 `[subject:<slug>]`）→ 释放锁；失败分支必调 `rollbackChangeset`。
 - **工具治理规则**：Query 永远只持有 read/propose 工具，写入必须先生成 PendingAction 并由独立批准 API 消费；Fix/Curate 真实写工具必须同时经过精确 ToolProfile、job capability、allowedSet/Guard。metadata/link 小改优先使用 `wiki.metadata.patch` / `wiki.link.ensure`，不得用通用正文重写扩大权限面。
 - **路径风格**：TS 路径别名 `@/*` → `src/*`。
@@ -201,7 +216,7 @@ LLM 配置存放于 `llm-config.json`（参考 `llm-config.example.json`），�
 当改动涉及以下场景时，请先阅读对应模块的 `CLAUDE.md`：
 
 - 触到 **vault / git / 数据库** 任一环节 → 阅读 `src/server/wiki/CLAUDE.md` 与 `src/server/db/CLAUDE.md`（Saga 不能绕过；subject 必须贯通到底）。
-- 新增 **LLM 任务类型** → 阅读 `src/server/llm/CLAUDE.md`（需更新 `LLMTaskSchema` + `llm-config.json` + 对应 prompt；如需带 subject 上下文请在 prompt header 注入）。
+- 新增 **LLM 任务类型** → 阅读 `src/server/llm/CLAUDE.md`（新增内置 task 时更新 `LLMTaskSchema`；开放 `<pipeline>:<stage>` key 无需扩 schema；同步 `llm-config.example.json` 与对应 prompt。如需带 subject 上下文请在 prompt header 注入）。
 - 新增 **Route Handler** → 阅读 `src/app/CLAUDE.md`：
   - 写操作必须 `requireAuth(request)` + `requireCsrf(request)`；
   - subject-scoped 路由顶部调 `resolveSubjectFromRequest(request, { required: true, body })`；
@@ -214,7 +229,7 @@ LLM 配置存放于 `llm-config.json`（参考 `llm-config.example.json`），�
 
 - 小型维护变更可直接在当前分支完成；新功能基于当前分支创建 `feat/<需求描述>` worktree。
 - commit message 使用英文 Conventional Commit 前缀 + 中文一句话摘要，例如 `feat: 新增页面证据工具`、`fix: 修复任务终态竞态`、`docs: 同步架构文档`。
-- 特性分支使用 `--no-ff` 合回基线；merge message 使用 `merge: 合并 feat/<需求描述>：<中文摘要>`，合并后删除 worktree 与分支。
+- 特性分支使用 `--no-ff` 合回基线；merge message 使用 `merge: 合并 feat/<需求描述>：<中文摘要>`，清理 worktree 与分支前先征得用户同意。
 - 禁止使用 `功能：`、`修复：`、`文档：`、`重构：`、`测试：`、`合并 feat/...` 等中文类别前缀。
 
 ### 版本号自动化（SemVer，beta 阶段）

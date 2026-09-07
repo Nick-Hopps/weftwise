@@ -4,13 +4,13 @@
 
 ## 模块职责
 
-在 Vercel AI SDK 的基础上，提供**按任务路由 + 多供应商 profile** 的统一入口，支持：
+在 Vercel AI SDK 5 的基础上，提供**按任务路由 + 多供应商 profile** 的统一入口，支持：
 
 - 8 种供应商（Anthropic / OpenAI / Google / DeepSeek / Mistral / xAI / Ollama / OpenAI-compatible）。
 - 内置任务 —— `query` / `lint` / `merge` / `split` / `curate` / `fix` / `embedding` —— 每类可单独指定模型、温度、超时、provider options 等；多阶段流水线（ingest）按 `ingest:<stage>` 逐阶段路由。
-- 结构化输出（`generateObject` + Zod schema）与流式文本（`streamText`）。
+- 结构化输出（`streamObject` + Zod schema + 流后聚合）、流式文本与工具循环（`streamText`）。函数名 `generateStructuredOutput` / `generateTextWithTools` 保留，底层也走流式聚合。
 
-### 全部已知 task（`llm-config.json::tasks` 可路由的 key）
+### 主要 task（`llm-config.json::tasks` 可路由的 key）
 
 `tasks` 是扁平 `z.record`，key 分两类。`resolveTask` / `resolveSkillModel` 均**只读完全匹配的顶层 key**（无前缀回退；多阶段流水线的某阶段用 `<pipeline>:<stage>`，由 agent-loop 从 skill id 派生）。
 
@@ -36,8 +36,10 @@
 | 阶段 | `ingest:verifier-triage` | ingest：联网核查 triage（挑存疑断言+query） |
 | 阶段 | `ingest:verifier-apply` | ingest：联网核查 apply（证据驱动改 callout） |
 | 阶段 | `reenrich:supplement` | Re-enrich：补充现有页面正文缺口 |
+| 阶段 | `explain:card` | 选区深入解释卡片正文（Web SSE）；卡片例图复用 `ingest:image` |
+| 阶段 | `eval:rubric` | 可理解性五维评分；缺省继承 defaults |
 
-> **没有 `ingest` 这个整体 task**——multi-agent 重构后流水线按 `ingest:<stage>` 逐阶段路由（由 `agent-loop::skillTaskKey(skill.id)` 把 skill id `ingest-<stage>` 的首个连字符换冒号派生；id/文件名仍用连字符，冒号只在路由 key）。`<pipeline>:<stage>` 是**开放命名空间**（schema 正则 `^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$`），上表 8 个 ingest 阶段是 `examples/skills/` 与 enrich 生图工具使用的路由。每个阶段的 task 配置**可选**：缺省则继承 `defaults`，skill frontmatter 可再覆盖（合并序 `defaults < tasks['<pipeline>:<stage>'] < frontmatter`）。`llm-config.example.json` 把 8 个阶段全列出作参考，并演示按阶段分层路由（机械阶段如 summarizer / triage 走便宜模型，重推理阶段走强模型）。
+> **没有 `ingest` 这个整体 task**——multi-agent 重构后流水线按 `ingest:<stage>` 逐阶段路由（由 `agent-loop::skillTaskKey(skill.id)` 把 skill id `ingest-<stage>` 的首个连字符换冒号派生；id/文件名仍用连字符，冒号只在路由 key）。`<pipeline>:<stage>` 是**开放命名空间**（schema 正则 `^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$`），上表 10 个 ingest 路由是 `examples/skills/` 与 enrich 生图工具使用的路由。每个阶段的 task 配置**可选**：缺省则继承 `defaults`，skill frontmatter 可再覆盖（合并序 `defaults < tasks['<pipeline>:<stage>'] < frontmatter`）。`llm-config.example.json` 把这些 ingest 路由列出作参考，并演示按阶段分层路由（机械阶段如 summarizer / triage 走便宜模型，重推理阶段走强模型）。
 
 ## 入口与启动
 
@@ -56,7 +58,7 @@ generateStructuredOutput<T>(
   systemPrompt: string,
   userPrompt: string,
   overrides?: LLMRouteOverride,
-  options?: { schemaRetries?: number },
+  options?: { schemaRetries?: number; abortSignal?: AbortSignal },
 ): Promise<T>
 
 streamTextResponse(task, systemPrompt, userPrompt, overrides?): StreamTextResult
@@ -76,7 +78,7 @@ embeddingModelId(): string
 
 `streamTextWithTools` / `generateTextWithTools` 是工具循环版入口（供 query agentic 问答使用）：
 - 接受 `tools`（AI SDK `Tool` 字典）与 `maxSteps` 最大步数；
-- 底层调 AI SDK `streamText` / `generateText`（`{tools, maxSteps}` 参数）；
+- 底层统一调 AI SDK 5 `streamText`：应用参数 `maxSteps` 转为 `stopWhen: stepCountIs(maxSteps)`，`maxTokens` 转为 `maxOutputTokens`；`generateTextWithTools` 聚合流后返回完整结果；
 - 同样自带超时 AbortController + 统一日志。
 
 前两个（非工具循环）自带：
@@ -100,7 +102,7 @@ getLanguageModel(route: ResolvedTaskRoute) → LanguageModel
 getEmbeddingModel(route: ResolvedTaskRoute) → LanguageModel  // ⑧ 向量模型工厂
 ```
 
-`ResolvedTaskRoute` 同时包含 AI SDK 的 `CallSettings`（`maxTokens` / `temperature` / `topP` / ...）和应用级字段（`timeoutMs` / `logLabel`）。
+`ResolvedTaskRoute` 同时包含 AI SDK 的 调用配置（`maxTokens` / `temperature` / `topP` / ...，进入 AI SDK 时映射为其实际字段）和应用级字段（`timeoutMs` / `logLabel`）。
 `getEmbeddingModel` 路由 embedding task 到相应 provider 的向量模型（openai / openai-compatible / ollama；其余 provider 直接抛错）。
 
 ### `config-schema.ts`
@@ -200,7 +202,7 @@ getEmbeddingModel(route: ResolvedTaskRoute) → LanguageModel  // ⑧ 向量模�
 ## 常见问题 (FAQ)
 
 - **切换供应商会不会出格式问题？**
-  所有任务都用 `generateObject` + Zod schema 做"契约化输出"。一个 LLM 若拒绝生成合格 JSON 会在 `AI SDK` 层抛错并被 worker 捕获 → 判定为不可重试。
+  结构化任务通过 `streamObject` 聚合后经 Zod 校验；带 tools + schema 的 agent 使用 `finish` 捕获结构化对象。Writer 正文文本交 `assembleWriterPage` 组装与往返校验，Query/解释卡片使用文本流。schema 失败只在配置的有限次数内重试，最终错误交调用方；Worker 再按 `isRetryableError` 分类。
 - **如何本地调试？**
   把 `llm-config.json::defaults.profile` 切到 `"ollama"`，模型换本地可跑的（如 `llama3.1`）。`timeoutMs` 可调到 30 分钟以应对本地推理慢。
 

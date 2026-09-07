@@ -6,11 +6,11 @@
 
 为长任务提供**多 agent 流水线执行环境**。核心动机：ingest 任务的四阶段内容工作流（规划 → 生成 → 增益 → 核查）在单次 LLM 调用中难以保证质量与可控性，需要独立 agent 角色分工、互相交接上下文、并受统一预算约束。
 
-> **2026-06-21 重构**：原第五阶段 tool-using `ingest-reviewer`（`generateText` + `commit_changeset` 工具循环）在 packyapi 的 openai-compatible 转译下工具死循环（反复读 index/log 却不消费、永不 commit → 撞 maxSteps），已删除。索引/日志生成下沉为**无 tools 的 `ingest-indexer` 结构化输出**，**commit 上移回 service 层**（`ingest-service.ts::finalizeIngest` → `commitPending`）。详见根 `CLAUDE.md` Changelog 2026-06-21。
+> **2026-06-21 重构**：原第五阶段 tool-using `ingest-reviewer`（`generateText` + `commit_changeset` 工具循环）在 packyapi 的 openai-compatible 转译下工具死循环（反复读 index/log 却不消费、永不 commit → 撞 maxSteps），已删除。索引/日志生成下沉为**无 tools 的 `ingest-indexer` 结构化输出**，**commit 上移回 service 层**（`ingest-service.ts::finalizeIngest` → `commitPending`）。此段为历史演进记录，当前提交边界见下文。
 >
-> **2026-07-06（T2.1）重构**：`ingest-indexer` skill 本身也已移除——index/log 改为 `wiki/meta-pages.ts` 纯函数确定性渲染（不再有任何 LLM 调用）。动机：原方案每次 ingest 都要把**全 subject 页清单**塞进 indexer 的 prompt，页数上几百后单调膨胀直至超上下文窗口，且每次都要重复付一遍 token；目录/日志本质是可从数据库+本次运行信息确定性派生的数据。详见根 `CLAUDE.md` Changelog 2026-07-06。
+> **2026-07-06（T2.1）重构**：`ingest-indexer` skill 本身也已移除——index/log 改为 `wiki/meta-pages.ts` 纯函数确定性渲染（不再有任何 LLM 调用）。动机：原方案每次 ingest 都要把**全 subject 页清单**塞进 indexer 的 prompt，页数上几百后单调膨胀直至超上下文窗口，且每次都要重复付一遍 token；目录/日志本质是可从数据库+本次运行信息确定性派生的数据。当前实现见 `wiki/meta-pages.ts` 与下文 finalize。
 
-当前启用范围：**仅 `ingest` 任务**。其余任务（`query` / `lint`）仍走 `services/` 内的直接 LLM 调用。
+当前 `runPipeline` 服务于 Ingest 和 re-enrich；Query、Fix、Curate 等 runner 共用 builtin registry/Profile/compile policy，LLM 编排入口仍在各自 service。
 
 ---
 
@@ -19,7 +19,7 @@
 ```
 ingest-service.ts
         │
-        ▼ runPipeline(jobId, subject, sources, ctx)
+        ▼ runPipeline({ steps, resolveSkill, ctx, initialInput })
   orchestrator.ts
         │
         ├── [大文件路径] map: skill 'ingest-chunk-summarizer' × N chunks
@@ -30,22 +30,22 @@ ingest-service.ts
         │
         ├── step 2: fanout skill 'ingest-writer' × N pages  (fanout)
         │     └── tools: wiki.read, wiki.search
-        │       每个 writer entry 暂存进 ctx.pending（+overlay 读隔离）
+        │       正文经 assembleWriterPage 组装 entry，再暂存 ctx.pending
         │       忠实层散文：只产出与原文忠实对应的 markdown 正文，不含 callout
-        │       checkpointAs: 'writer-page'
+        │       checkpointAs: 'writer-page'；deep create 额外按 outline/section 续传
         │
         ├── step 3: fanout skill 'ingest-enricher' × N pages  (fanout)
-        │     └── 组合输出（generateText + image.generate + finish）
+        │     └── 组合输出（streamText + image.generate + finish，流后聚合）
         │       读取 step 2 的页面内容（injectPriorPageAs），叠加 [!type] callout 增益层
         │       callout 类型：intuition / example / quiz / background / diagram / pitfall
         │       ctx.pending 按 path upsert（last-write-wins，覆盖 writer 产出）
         │       checkpointAs: 'enricher-page'
         │
         ├── step 4: verify (kind:'verify') × N pages  ——P3 联网核查（⑨）
-        │     └── runtime/verify-page.ts::runPageVerification（全程 generateObject 无 tools）
+        │     └── runtime/verify-page.ts::runPageVerification（streamObject + Zod 校验，无 tools）
         │       读取 step 3 的页面内容（injectPriorPageAs:'content'），逐页两段式：
         │         ① triage skill 'ingest-verifier-triage' → { doubtfulClaims:[{excerpt,query,reason}] }
-        │         ② 编排层 Tavily 搜索（query 去重+上限3+Promise.allSettled）
+        │         ② 编排层 Tavily 搜索（query 去重 + 档位上限 normal 3 / deep 6 + Promise.allSettled）
         │         ③ apply skill 'ingest-verifier-apply' → 证据驱动改 callout + citedSources
         │       降级：未配置/零证据/**triage 抛错** → 既有 'ingest-verifier'(v2) 自检；
         │         自检**也抛错** → 原样通过 + emit `ingest:warn`（三处经同一个
@@ -74,13 +74,14 @@ ingest-service.ts
                     (validate → fs → SQLite → git)
 ```
 
-**写入边界**：流水线内的 agent（Planner / Writer / Enricher / Verifier）**全部为结构化输出，无任何写盘工具**——它们只把页面暂存进 `ctx.pending`。真正的 commit 由 **service 层**（`finalizeIngest` → `runtime/commit-pending.ts::commitPending`）在流水线结束后执行，符合"写操作经 services → wiki-transaction"的 Saga 契约。builtin registry 不再注册任何通用 commit 或动态 dispatch 工具。
+**写入边界**：流水线内的 agent（Planner / Writer / Enricher / Verifier）**无任意写盘工具**；Planner/Verifier 等产出结构化对象，Writer 输出正文文本，Enricher 可生成暂存图片。orchestrator 组装并校验页面后暂存进 `ctx.pending`。真正的 commit 由 **service 层**（`finalizeIngest` → `runtime/commit-pending.ts::commitPending`）在流水线结束后执行，符合"写操作经 services → wiki-transaction"的 Saga 契约。builtin registry 不再注册任何通用 commit 或动态 dispatch 工具。
 
 **执行路径分支**（`compile.ts` + `agent-loop.ts`）：
-- **有 tools + 有 outputSchema → 组合路径**：`compileToolSet` 额外合成 `finish` 工具（`FINISH_TOOL_NAME`）；agent-loop 末步触发 `finish` 时由 `synthesizeFinishTool(schema, capture)` 捕获结构化输出，`experimental_prepareStep` 在最后一步强制结束循环。planner / writer 走此路径，既能在循环中调 `wiki.read/search`，又能在收尾时产出结构化结果。
-- **无 tools + 有 outputSchema → `generateObject` 路径**：verifier 等纯结构化输出 skill 走此路径，`generateStructuredResult` 直接调用，无工具循环；enricher 现为有 `image.generate` 工具的组合路径。（`indexer` 已于 T2.1 移除，不再是 skill——index/log 改由 service 层纯函数确定性渲染）
+- **有 tools + 有 outputSchema → 组合路径**：`compileToolSet` 额外合成 `finish` 工具（`FINISH_TOOL_NAME`）；agent-loop 末步触发 `finish` 时由 `synthesizeFinishTool(schema, capture)` 捕获结构化输出，`prepareStep` 在最后一步强制结束循环。Planner 和 Enricher 走此路径，底层 `streamText` 聚合后捕获结构化结果。
+- **无 tools + 有 outputSchema → `streamObject` 聚合路径**：verifier 等纯结构化输出 skill 走此路径，`generateStructuredResult` 直接调用，无工具循环；enricher 现为有 `image.generate` 工具的组合路径。（`indexer` 已于 T2.1 移除，不再是 skill——index/log 改由 service 层纯函数确定性渲染）
+- **无 outputSchema → 文本路径**：Writer 通过 `streamText` 聚合正文，可调用只读工具；`assembleWriterPage` 确定性组装 frontmatter/path 并做 parse 往返校验。deep create 使用 `sectioned-writer.ts` 先大纲后逐节，update 与非 deep 页保持单发。
 - **`createBuiltinToolRegistry()` 进程无关**：ingest worker 与 query runner 各自构造包含 30 个 builtin 的 registry（无参、无全局单例）；`ToolContext` 差异由 `compileToolSet` 调用方注入，不在 registry 工厂层。
-- **`ToolProfile + ToolExecutionPolicy` 是运行时授权边界**：所有 runner 先解析 profile，再把必传 policy 交给 `compileToolSet`；编译器过滤 profile 外工具、拒绝未允许 sideEffect、校验 subject，Fix/Curate 写工具还必须有匹配 job type 的 capability；存在 `allowedPageSlugs` 时包装 read/search/inspect/source-page-filter/list 与写上下文，`wiki.link.ensure` 只按 source page 判写 scope，跨主题 target 仅作存在性验证。审计回调记录 profile/sideEffect/subject/目标页，但会递归遮盖 body/content/markdown/text/excerpt/diff/patch 及 metadata 值。Query mode 为 `read/propose/image-insert`：read 使用 `query:read` policy；propose 使用 `query:propose` policy 并获得页面/History/workflow PendingAction 提案能力；image-insert 复用 `query:propose` policy，但实际 ToolDef 只在只读面上增加 `wiki.image.insert`，不携带通用提案工具。三者均不含任何 enqueue/destructive 直接执行工具；`fix:links` 只用 `wiki.link.ensure`，`fix:contradiction` 才额外开放 patch/update；Curate 两种 profile 均可在 allowedSet 内使用 link/metadata 窄写；ingest 只使用 planner/writer 只读 profile。
+- **`ToolProfile + ToolExecutionPolicy` 是运行时授权边界**：所有 runner 先解析 profile，再把必传 policy 交给 `compileToolSet`；编译器过滤 profile 外工具、拒绝未允许 sideEffect、校验 subject，Fix/Curate 写工具还必须有匹配 job type 的 capability；存在 `allowedPageSlugs` 时包装 read/search/inspect/source-page-filter/list 与写上下文，`wiki.link.ensure` 只按 source page 判写 scope，跨主题 target 仅作存在性验证。审计回调记录 profile/sideEffect/subject/目标页，但会递归遮盖 body/content/markdown/text/excerpt/diff/patch 及 metadata 值。Query mode 为 `read/propose/image-insert`：read 使用 `query:read` policy；propose 使用 `query:propose` policy 并获得页面/History/workflow PendingAction 提案能力；image-insert 复用 `query:propose` policy，但实际 ToolDef 只在只读面上增加 `wiki.image.insert`，不携带通用提案工具。三者均不含任何 enqueue/destructive 直接执行工具；`fix:links` 只用 `wiki.link.ensure`，`fix:contradiction` 才额外开放 patch/update；Curate 两种 profile 均可在 allowedSet 内使用 link/metadata 窄写；Ingest 的 planner/writer 为只读 profile，enricher profile 只开放 `image.generate`，图片暂存后由 service 随页面提交。
 
 **暂存提交**：每个内容阶段（writer → enricher → verifier）的页面均由 orchestrator 暂存进 `ctx.pending`；同一 path 的 upsert 采用 **last-write-wins**（后一阶段覆盖前一阶段产出）。`commitPending` 提交 `pending ∪ [index.md, log.md]`（按 path 去重、supplied 覆盖）。`index.md` / `log.md`（meta 页）由 `wiki/meta-pages.ts` 纯函数渲染，所有内容页随 `pending` 自动提交——T2.1 起索引/日志根本不再有 LLM 调用（此前是无 tools 结构化输出，不接触页正文；现在连该调用也去掉了），从根本上杜绝巨量提示词随页数增长与工具循环风险。
 
@@ -95,12 +96,12 @@ ingest-service.ts
 ```ts
 import { runPipeline } from '@/server/agents/runtime/orchestrator';
 
-await runPipeline(job.id, subject, parsedSources, promptCtx);
+await runPipeline({ steps, resolveSkill, ctx, initialInput });
 ```
 
 agent-loop 的实例化发生在 `orchestrator.ts` 内部，每个 skill step 独享一个 loop 实例，共享同一个 `BudgetTracker`。
 
-Worker 启动时（`worker-entry.ts`）由 `buildSkillRegistry()` 将 `examples/skills/` 下的内置 skill YAML 播种到 `vault/.llm-wiki/skills/`。缺失文件直接复制；已存在文件默认不覆盖，只有完整 SHA-256 命中 manifest 中历史原版白名单时才原子升级，用户改版始终保留。
+Worker 启动时（`worker-entry.ts`）由 `buildSkillRegistry()` 将 `examples/skills/` 下的内置 Markdown skill（YAML frontmatter + prompt 正文） 播种到 `vault/.llm-wiki/skills/`。缺失文件直接复制；已存在文件默认不覆盖，只有完整 SHA-256 命中 manifest 中历史原版白名单时才原子升级，用户改版始终保留。
 
 ---
 
@@ -115,10 +116,12 @@ Worker 启动时（`worker-entry.ts`）由 `buildSkillRegistry()` 将 `examples/
 | 文件 | 职责 |
 |------|------|
 | `agent-loop.ts` | 单个 agent 的 tool-call 驱动循环；调用 `llm/provider-registry::resolveModel(route)` 获取模型，循环执行直到 stop 或 budget 超限 |
-| `orchestrator.ts` | 按 step 顺序驱动多个 agent-loop；管理 context 传递（上一 step 的输出作为下一 step 的 user prompt 前缀）；捕获 emit 事件写 SSE；支持 sequence（carryThrough/omitFromInput）/fanout/map 三种 step；map 用于大文件逐块摘要；chunkStore 块路由（relevantChunks 按 planner sourceRefs 注入）；step 支持 `checkpointAs`（'plan'/'writer-page'/'enricher-page'/'verifier-page'/'chunk-summary'），命中检查点跳过 LLM（也跳过 T1.5 预扣），每页完成即落盘；fanout step 可携带 `injectPriorPageAs`，自动将上一阶段对应 path 的 content 注入当前阶段输入；亦可携带 `injectExistingPageForUpdate`（仅 writer step 启用），当本页 slug 命中 `existingPages`（=更新已有页）时经 `ctx.overlay.readPage` 注入现有正文 `existingPageContent`，供 writer 增量并入而非覆盖（⑤）；命中该注入时 writer 产物额外经 `merge-update-fidelity.ts::reconcileMergeUpdateFidelity` 校验（T1.4，违规→重写一次→仍违规→保守拼接回落）；`ctx.pending` 按 path upsert（last-write-wins，后阶段覆盖前阶段）；T1.5 起 fanout/verify/supplement 分支的每一项在派发前先 `ctx.budget.reserve(perItemEstimate)` 预扣、`finally` 里 `settle` 释放（成功/失败都会释放），防止并发 fanout 在任何一页记账前就全体击穿 `assertWithin` 闸门；单项预扣量优先取 `ctx.estimateFanoutReserve?.(itemCount)`（ingest 与 re-enrich 均注入，复用 `ingest-prep.ts::estimatePerPageTokens`），仅未注入的其他调用方回退 `maxTokensPerJob / itemCount` 均分估算 |
+| `orchestrator.ts` | 按 step 顺序驱动多个 agent-loop；管理 context 传递（上一 step 的输出作为下一 step 的 user prompt 前缀）；捕获 emit 事件写 SSE；支持 sequence（carryThrough/omitFromInput）/fanout/map/verify/supplement 五种 step；map 用于大文件逐块摘要，verify 用于逐页核查，supplement 用于 re-enrich；chunkStore 块路由（relevantChunks 按 planner sourceRefs 注入）；step 支持 `checkpointAs`（'plan'/'writer-page'/'enricher-page'/'verifier-page'/'chunk-summary'），命中检查点跳过 LLM（也跳过 T1.5 预扣），每页完成即落盘；fanout step 可携带 `injectPriorPageAs`，自动将上一阶段对应 path 的 content 注入当前阶段输入；亦可携带 `injectExistingPageForUpdate`（仅 writer step 启用），当本页 slug 命中 `existingPages`（=更新已有页）时经 `ctx.overlay.readPage` 注入现有正文 `existingPageContent`，供 writer 增量并入而非覆盖（⑤）；命中该注入时 writer 产物额外经 `merge-update-fidelity.ts::reconcileMergeUpdateFidelity` 校验（T1.4，违规→重写一次→仍违规→保守拼接回落）；`ctx.pending` 按 path upsert（last-write-wins，后阶段覆盖前阶段）；T1.5 起 fanout/verify/supplement 分支的每一项在派发前先 `ctx.budget.reserve(perItemEstimate)` 预扣、`finally` 里 `settle` 释放（成功/失败都会释放），防止并发 fanout 在任何一页记账前就全体击穿 `assertWithin` 闸门；单项预扣量优先取 `ctx.estimateFanoutReserve?.(itemCount)`（ingest 与 re-enrich 均注入，复用 `ingest-prep.ts::estimatePerPageTokens`），仅未注入的其他调用方回退 `maxTokensPerJob / itemCount` 均分估算 |
+| `assemble-writer-page.ts` | Writer 文本 → 确定性 frontmatter/path → parse 往返校验；空正文拒绝，update 保留既有 frontmatter 基线 |
+| `sectioned-writer.ts` | deep create 大纲 → 逐节顺序生成 → 拼装；复用 `derivePageDepthTier`，节级 checkpoint 支持续传 |
 | `budget.ts` | `createBudgetTracker`（job 级 token）+ `createRunStepTracker`（单实例 step）；超限抛 `BudgetExceededError`；T1.5 起 tracker 额外提供 `reserve(estimated)`/`settle(handle, actual)` 预扣 API，维持不变式 `tokensUsed + reserved <= maxTokensPerJob`（`assertWithin` 判定时一并计入 reserved）；额度不足时 `reserve()` 排队等待其他预留 `settle` 释放，若排队后即便所有在飞预留都结算完仍不够则拒绝并抛 `BudgetExceededError`；`settle` 只释放预留、不重复记账（真实消费仍由 `chargeTokens` 单一入口计入，避免双计） |
 | `overlay-vault.ts` | 读写隔离层：agent 读操作走 vault 快照，写操作累积为内存 diff，commit 时才一次性落地 |
-| `checkpoint.ts` | `loadCheckpoint(jobId)` → `IngestCheckpoint`；内存索引 + 落盘双写（checkpoints-repo）；挂于 `AgentContext.checkpoint?`，缺省时 orchestrator 行为不变。kinds：chunk-summary/plan/writer-page/enricher-page/verifier-page/`supplement-page`（re-enrich 专用，`getSupplementPage/putSupplementPage`）+ `cited-sources`（⑨ 续传补源：整张 `CitedSource[]` 单 blob，`getCitedSources/putCitedSources`，`verify-page` record 后 persist、`ingest-service` pipeline 前 rehydrate） |
+| `checkpoint.ts` | `loadCheckpoint(jobId)` → `IngestCheckpoint`；内存索引 + 落盘双写（checkpoints-repo）；挂于 `AgentContext.checkpoint?`，缺省时 orchestrator 行为不变。kinds：chunk-summary/plan/writer-page/writer-outline/writer-section/enricher-page/verifier-page/`supplement-page`（re-enrich 专用，`getSupplementPage/putSupplementPage`）+ `cited-sources`（⑨ 续传补源：整张 `CitedSource[]` 单 blob，`getCitedSources/putCitedSources`，`verify-page` record 后 persist、`ingest-service` pipeline 前 rehydrate） |
 | `verify-page.ts` | `runPageVerification({ resolveSkill, ctx, input }): Promise<AgentRunResult>`（⑨）——逐页两段式联网核查：triage→编排层 `webSearch`→apply / 降级到 `ingest-verifier`(v2) 自检 / triage 空时 passthrough。**降级链（2026-08-18）**：未配 web 搜索 / 零证据 / **triage 自身抛错** 三处都经 `selfCheckOrPassthrough` 转自检，自检也抛错则原样通过（`runId: 'passthrough-unverified'`、token 计 0）+ emit `ingest:warn`——核查是可降级步骤，而 orchestrator 的 fanout 是 fail-fast，让它裸奔会让一次核查失败废掉已产出的整本写页成果（真实事故：triage 的 `maxTokens` 8192 被 reasoning 吃光 → `NoObjectGeneratedError`，见 `docs/specs/2026-08-18-verifier-triage-output-budget.md`）。两个例外：**`AgentCancelled` / `BudgetExceededError` 穿透所有降级**（控制流异常，否则被中止或预算击穿的 job 会带着未核查页报 completed）；**`page.content` 缺失时抛原异常不 passthrough**（`ctx.pending` 按 path last-write-wins，空 content 会静默覆盖 enricher 整页）。**apply 阶段刻意不在降级范围内**——它已拿到证据，静默 passthrough 会丢掉已付费的核查结果；apply 的 citedSources URL 经 `parseFrontmatter/serializeFrontmatter` 确定性追加进页 frontmatter `sources`，并累积进 `ctx.citedSources`（按 url 去重、合并 citedBy、fallbackContent 取匹配 snippet）。全程无 tools |
 | `quiz-separator-guard.ts` 🆕 | `reconcileQuizSeparator({ first, rerun, emit, slug })`——enricher 产物的 quiz 答案分隔符护栏，与 `merge-update-fidelity.ts` 同构的「重写一次 → 回落」：违规（判定见 `wiki/quiz-separator.ts`）→ 把 `quizSeparatorViolations` 拼回输入重写一次 → 仍违规 → **确定性修复**（`repairQuizSeparator`，零 token）+ emit `ingest:warn`。**合规产物原样返回**（连 `AgentRunResult` 对象本体都不换），护栏不得改动守约产物的任何字节。回落选确定性修复而非保留原样：修复固化进 vault 后可 git diff 审阅、可回滚，比让答案继续剧透强 |
 | `supplement-page.ts` | `runPageSupplement({ skill, ctx, input }): Promise<AgentRunResult>`——re-enrich 专用，难点探针（读者背景 + 难点表）驱动正文缺口补全：调 skill（`reenrich-supplement`）产候选 → `supplement-guard.ts::checkSupplementFidelity` 4 项确定性护栏校验 → 不过则把 `violations[]` 拼回输入重写一次 → 仍不过则回落原文 passthrough（emit `reenrich:supplement-fallback`，不阻断后续阶段）。共用 fanout 骨架（`orchestrator.ts` 的 `kind:'supplement'` 分支），仅「每项计算」不同 |
@@ -140,7 +143,7 @@ Worker 启动时（`worker-entry.ts`）由 `buildSkillRegistry()` 将 `examples/
 | `evidence-reader.ts` | subject-scoped 确定性证据读取层：页面关系/来源/健康、source chunk 检索与窗口读取、keyset page list；可 import repos/source store，不依赖 AI SDK |
 | `evidence-results.ts` | 纯契约 helper：scope 外与不存在页共用的空 `WikiInspection`，不加载 DB |
 | `tool-context.ts` | `ToolContext` 接口定义（当前 Subject 证据 + Query 专用跨 Subject/History/workflow 状态只读 + 可选页面/move/History/workflow preview 与 `onPendingAction` + metadata/link 窄写等 worker 能力）；不再暴露原始 `AgentContext` 逃生舱。Query propose 只注入预览服务，Fix/Curate 实际写能力仍按 profile 与 Guard 限制 |
-| `profiles.ts` | 八个 `ToolProfile` + `resolveToolProfile/createToolExecutionPolicy/profileForIngestSkill`；集中声明 runner 工具 allowlist、允许 sideEffect、审批标记与可选 page scope/job capability。Query 两个 profile 独占跨 Subject 只读工具且永无真实写工具；Fix links/contradiction 和 Curate auto/manual 使用精确不同的写面 |
+| `profiles.ts` | 九个 `ToolProfile` + `resolveToolProfile/createToolExecutionPolicy/profileForIngestSkill`；集中声明 runner 工具 allowlist、允许 sideEffect、审批标记与可选 page scope/job capability。Query 两个 profile 独占跨 Subject 只读工具且永无真实写工具；Fix links/contradiction 和 Curate auto/manual 使用精确不同的写面 |
 | `compile.ts` | `compileToolSet(toolDefs, ctx, { policy, ... })` — policy 必传；过滤工具、校验 sideEffect/subject/job capability、包装 page scope，并把脱敏后的 profile/sideEffect/subject/pageSlugs 送入审计回调。`synthesizeFinishTool` 仍仅作为 provider 收尾适配器 |
 | `builtin/wiki-read.ts` | `wiki.read` — 通过 `ToolContext.readPage` 读取 wiki 页面内容（取代旧 `vault-read.ts`） |
 | `builtin/wiki-search.ts` | `wiki.search` — 通过 `ToolContext.search` 做 FTS5 搜索（取代旧 `vault-search.ts`） |
@@ -159,7 +162,7 @@ Worker 启动时（`worker-entry.ts`）由 `buildSkillRegistry()` 将 `examples/
 | `builtin/workflow-research-start.ts` | `workflow.research.start` — 只创建 Research discovery PendingAction，候选导入仍需二次批准 |
 | `builtin/workflow-cancel.ts` | `workflow.cancel` — 只创建 active Subject 非终态 job 的取消 PendingAction，不直接终止任务 |
 | `builtin/wiki-update.ts` | `wiki.update` — 通过 `ToolContext.updatePage` 更新页面标题/正文，改标题联动 relink（`sideEffect:'update'`，仅 `fix:contradiction` profile） |
-| `builtin/wiki-patch.ts` | `wiki.patch` — 通过 `ToolContext.patchPage` 做 old_string/new_string 精确替换（`sideEffect:'update'`，仅 `fix:contradiction` profile） |
+| `builtin/wiki-patch.ts` | `wiki.patch` — 通过 `ToolContext.patchPage` 做 old_string/new_string 精确替换（`sideEffect:'update'`，`fix:contradiction` 与两个 Curate profile） |
 | `builtin/wiki-metadata-patch.ts` | `wiki.metadata.patch` — 只改 title/summary/tags/aliases，正文逐字保留（`sideEffect:'update'`，仅 Curate profile） |
 | `builtin/wiki-link-ensure.ts` | `wiki.link.ensure` — 对 source 页维护唯一一个 link/unlink/retarget，target 只验证不写入（`sideEffect:'update'`，Fix/Curate profile） |
 | `builtin/web-search.ts` | `web.search` — 只读联网检索，通过 `ToolContext.webSearch` 包装 `search/web-search.ts::webSearch`（`sideEffect:'none'`，仅 query runner 在 `isWebSearchConfigured()` 为真时解析注入）（T3.2）。query 侧的包装会把返回结果留痕进 `AccessedPages.webResults`，供流末「答案 URL ∩ 本轮搜索结果」求交产出网页来源；工具自身契约不变 |
@@ -255,7 +258,7 @@ src/server/agents/tools/builtin/__tests__/
 ## 常见问题 (FAQ)
 
 - **谁负责 commit？为什么不在 agent 内？**
-  流水线内所有 agent 都是结构化输出（无写盘工具），只往 `ctx.pending` 暂存。commit 由 service 层 `finalizeIngest` 在流水线结束后统一执行（`commitPending`）。这样写操作回归 services → wiki-transaction 的 Saga 契约，也避免了原 reviewer 用工具循环 commit 在 openai-compatible 供应商上的死循环/巨量参数问题。
+  流水线 agent 无任意写盘工具；结构化输出与 Writer 正文文本经编排层校验、组装后往 `ctx.pending` 暂存。commit 由 service 层 `finalizeIngest` 在流水线结束后统一执行（`commitPending`）。这样写操作回归 services → wiki-transaction 的 Saga 契约，也避免了原 reviewer 用工具循环 commit 在 openai-compatible 供应商上的死循环/巨量参数问题。
 
 - **budget 超限后 job 会怎样？**
   `BudgetExceededError` 被 orchestrator 捕获，触发 `rollbackChangeset`（如已有部分写入）并以 `status='failed'` 结束 job，`error_json` 中记录 budget snapshot。该错误标记为不可重试（避免无限消耗 token）。

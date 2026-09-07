@@ -29,6 +29,10 @@
 | `job-started-event.ts` | 客户端后台任务启动事件契约：必须携带 `jobId/type/label/queueStatus`；PendingAction workflow 映射真实 job 类型，ingest 专属 UI 用 `isIngestJobStarted` 过滤 |
 | `error-format.ts` | 🆕 `describeErrorMessage(error)`：AI SDK `RetryError` 最后一次尝试自身 message 为空时，补上 `.lastError` 的 message/cause，避免真实原因丢失；`server/jobs/worker.ts` 与 `server/db/repos/jobs-repo.ts::failJob` 共用 |
 | `theme/read-theme-vars.ts` | 从 `document.documentElement` 读 CSS 变量（主题同步） |
+| `block-anchor-resolve.ts` | 客户端 Markdown 块锚点定位，解释卡片与高亮复用 |
+| `highlight-range.ts` | 可见文本投影及块内 quote/occurrence → DOM Range，跳过 KaTeX 隐藏 MathML |
+| `highlight-geometry.ts` | Range rect 按行合成等高色带、命中判定；高亮覆盖层的纯几何内核 |
+| `subjects-api.ts` | Subject CRUD 与 ZIP 导入导出的客户端 API 封装 |
 | `body-font-size.ts` | 正文字号 CSS 边界：校验并格式化 `px` 值，把 `app_settings.bodyFontSize` 同步到根变量 `--wiki-body-font-size` |
 
 ## 对外接口（关键类型）
@@ -40,7 +44,7 @@ SubjectId      = string  // uuid 或 'subject-general' / 'subject-<uuid>' legacy
 Subject        { id: SubjectId, slug, name, description, createdAt, updatedAt }
 WikiPage       { subjectId, slug, title, path, summary, contentHash, tags, createdAt, updatedAt }
 WikiLink       { subjectId, sourceSlug, targetSubjectId, targetSlug, context }
-Job            { id, type: 'ingest'|'lint'|'save-to-wiki'|'embed-index'|'curate'|'re-enrich'|'fix'|'research'|'research-import'|'image-insert', status, subjectId: SubjectId|null,
+Job            { id, type: 'ingest'|'lint'|'save-to-wiki'|'embed-index'|'curate'|'re-enrich'|'fix'|'research'|'research-import'|'image-insert'|'card-image', status, subjectId: SubjectId|null,
                  paramsJson, resultJson, createdAt, startedAt, completedAt,
                  leaseExpiresAt, heartbeatAt, attemptCount }
 JobEvent       { id, jobId, type, message, dataJson, createdAt }
@@ -60,7 +64,7 @@ HealthSnapshot { ...LintLatestResult, remediations: Record<findingId,Remediation
 PostconditionScope { jobId, subjectId, createdSlugs, updatedSlugs, deletedSlugs, touchedSlugs, operationIds }
 PostconditionFinding { type, severity, pageSlug|null, description, relatedSlugs? }
 PostconditionReport { status: 'clean'|'residual', checkedAt, scope, residualFindings, semanticStatus, verificationError }
-ChangesetEntry { action: 'create'|'update'|'delete', path, content }
+ChangesetEntry { action: 'create'|'update'|'delete', path, content, contentEncoding?, auxiliary?, assetFor?, attachments? }
 Changeset      { id, jobId, subjectId, subjectSlug, entries, preHead, postHead,
                  status: 'pending'|'applied'|'rolled-back' }
 HistoryEntry   { id, sha, date, type: string, message, affectedPages: HistoryAffectedPage[], status: 'applied'|'reverted' }
@@ -71,12 +75,15 @@ Conversation   { id, subjectId, title, createdAt, updatedAt }
 ConversationMessage { id, conversationId, role: 'user'|'assistant', content, references: UserMessageReference[]|null, citations: AnswerCitation[]|null, createdAt }
 MetadataPatchInput { slug, title?, summary?, tags?, aliases? }
 LinkEnsureInput { sourceSlug, targetSubjectSlug?, targetSlug, oldString, displayText?, mode:'link'|'unlink'|'retarget' }
-PendingActionOperation = 'create'|'update'|'patch'|'delete'|'move'|'reenrich'|'metadata-patch'|'link-ensure'|'history-revert'|'workflow-reenrich-start'|'workflow-research-start'|'workflow-image-insert-start'|'workflow-cancel'
+PendingActionOperation = 'create'|'update'|'patch'|'delete'|'move'|'reenrich'|'metadata-patch'|'link-ensure'|'history-revert'|'workflow-reenrich-start'|'workflow-research-start'|'workflow-image-insert-start'|'workflow-cancel'|'tag-batch'
 PreviewChangeInput { operation, payload } // discriminated union；Query 只提交预览，不持有真实写工具
 MovePageInput { slug, newSlug } // 当前 Subject canonical 页面身份迁移
 WorkflowStatusResult { found, job: null|{ jobId,type,status,cancelled,createdAt,startedAt,completedAt,attemptCount } }
 SelectionAnchorInput { quote, section, blockStart, blockEnd } // canonical-only（sourceKind 已随 reshape 退役删除）
 PersistedMarkdownBlockAnchor { start, end, markdown, prefix, suffix, quote, section }
+PersistedTextRangeAnchor { block: PersistedMarkdownBlockAnchor, quote, occurrence }
+ExplainCardStatus = 'generating'|'ready'|'failed' // 并入成功删卡
+HighlightColor = 'orange'|'yellow'|'blue'|'green'
 ImageGenerateInput { prompt, alt, aspectRatio?, style? }
 WorkflowPreviewInput { operation:'workflow-reenrich-start'|'workflow-research-start'|'workflow-image-insert-start'|'workflow-cancel', payload }
 ResearchRunView { id, subjectId, researchJobId, origin, status, version, findings, candidates, approval, verificationLintJobId, ... }
@@ -91,8 +98,8 @@ researchProvenance job param { runId, approvalId, candidateId } // 仅服务端�
 
 #### Health finding 与处置契约（Phase 2A）
 
-- `EnrichedLintFinding.id` 是 64 位小写 SHA-256 hex。服务端以 `lint-finding:v1 + subjectId + type + pageSlug + (sourceId ?? sourceFilename ?? '') + normalizedDescription` 生成；description 依次执行 Unicode NFKC、换行统一、连续空白折叠和 trim。`severity`、`suggestedFix`、`failedJobId`、`subjectSlug` 与数组位置不参与身份。
-- 新 lint 快照写入和历史快照读取都调用同一 identity 算法；读取时不信任 JSON 内已有 ID，并按计算后的 ID 去重、保留首次出现顺序。因此排序、筛选、序列化和旧快照补算不会改变 ID；LLM 改写 description 则会形成新身份。
+- `EnrichedLintFinding.id` 是 64 位小写 SHA-256 hex，由 `server/services/finding-identity.ts` 统一生成：确定性与旧记录走 v1 描述哈希；经校验的语义 finding 走 v2 结构化元组（missing-crossref 的 source/target、coverage-gap 的 target、contradiction 的排序引文对）。
+- 新 lint 快照写入和历史快照读取都调用同一 identity 算法；读取时不信任 JSON 内已有 ID，并按计算后的 ID 去重、保留首次出现顺序。因此排序、筛选、序列化和旧快照补算不会改变 ID；v1 描述变化会形成新身份；v2 身份不受 description 改写影响。
 - `RemediationStatus` 为 `fixed | queued | awaiting-approval | skipped | failed`；`RemediationPlan` 由服务端提供 workflow、状态、原因、动作和可选关联 `jobId`，客户端不得按 finding type 猜测替代动作。
 - `RemediationAction.destructive` 当前恒为 `false`。`delete-source` 不属于通用 action union；orphan-source 删除继续走专用 API 与二次确认。
 - `HealthSnapshot` 扩展 `LintLatestResult`：`remediations` 以当前 finding ID 索引逐条 plan，`recentOutcomes` 记录已从新快照消失的近期处置结果；`RemediationContext` 用 `{ lintJobId, findingIds, action }` 把任务绑定到来源快照和 subject 范围。

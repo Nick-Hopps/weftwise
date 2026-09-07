@@ -57,13 +57,13 @@ sourceKindFor(filename: string): SourceKind
 ### `source-store.ts`
 
 ```ts
-saveRawSource(filename, content: string | Buffer): { id: string }
-  // 1. 按内容 hash 去重（命中则直接返回已有 id）
-  // 2. 写 vault/sources/<id>-<filename>
+saveRawSource(subject, filename, content: string | Buffer, extra?): SavedSourceResult
+  // 1. 按 subject + 内容身份去重（命中则返回 canonical id）
+  // 2. 写 vault/raw/<subject>/<filename>
   // 3. upsert sources 表（见 db/repos/sources-repo）
-  // 4. 写 vault/.llm-wiki/sources/<id>.json
+  // 4. 写 vault/.llm-wiki/sources/<subject>/<id>.json
 
-saveUrlSource(url): { id: string; filename: string; originUrl: string }
+saveUrlSource(subject, url): SavedUrlSourceResult
   // 1. 校验并规范化 http(s) URL
   // 2. 按 subject + URL 身份去重
   // 3. upsert sources 表并只写 kind=url/originUrl sidecar
@@ -79,6 +79,10 @@ updateUrlSourceReaderText(sourceId, cleanText) // URL Source 有界 Markdown 阅
 
 `saveRawSource` 的 `extra.presentation` 可在创建 canonical source 时直接写入展示元数据
 （Ingest 联网核查导入的网页快照走此路径）；命中内容去重时不覆盖既有展示字段。
+
+### `source-rollback.ts` — 取原文失败与孤立来源清理
+
+URL 取原文失败后，仅对 `kind:'url'` 且无页面关联、无其他在途 Ingest 的来源执行原子判定与删除；401/403 授权恢复、Research child lineage、仍可自动重试的瞬时错误保留来源。回滚结果记录 `sourceRolledBack`，人工 retry 依据服务端保存的 `params.originUrl` 重建来源后重排。来源清理提交前过滤为 git 已跟踪路径，避免缺失 raw/legacy sidecar 的 pathspec 让一次删除报错。
 
 ### `source-presentation.ts`
 
