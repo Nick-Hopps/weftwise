@@ -371,6 +371,8 @@ export interface IngestResult {
   pagesUpdated: string[];
   linksAdded: number;
   commitSha: string;
+  /** 多源 ingest：实际提交的页按 sourceId 归属（含 index/log 之外的内容页）；单源缺省。 */
+  pagesBySource?: Record<string, string[]>;
 }
 
 export interface QueryResult {

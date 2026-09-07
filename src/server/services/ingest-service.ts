@@ -38,6 +38,7 @@ import {
   renderBriefExpansionDirective,
 } from '../llm/prompts/prompt-context';
 import { readPromptSourceReference } from '../sources/prompt-source';
+import { readUrlSourceReaderContent } from '../sources/source-reader';
 import { readUrlSourceReference } from '../sources/url-source';
 import { runPipeline, type PipelineStep } from '../agents/runtime/orchestrator';
 import { hybridRankSlugs } from '../search/hybrid-retrieval';
@@ -69,14 +70,62 @@ import { extractContent } from '../search/web-search';
 import type { AgentContext, CitedSource } from '../agents/types';
 import type { AugmentationLevel, ChangesetEntry, IngestResult, Job } from '@/lib/contracts';
 
-// 当前单源；prepareIngest 已接受数组，未来多源批量在此扩展
+interface IngestSourceRef {
+  sourceId: string;
+  filename: string;
+}
+
+/**
+ * 单源（默认）：`sourceId` + `filename`，worker 现场加载/抓取正文。
+ * 多源（研究候选统一采集）：`sources[]`，正文已由取文阶段写进各 source 的 reader text，
+ * handler 只读不抓；两组字段互斥，有 `sources` 时忽略 `sourceId` / `filename`。
+ */
 interface IngestParams {
   sourceId: string;
   filename: string;
+  sources?: IngestSourceRef[];
   subjectId: string;
   sourceAuthGrantId?: string;
   /** 由服务端注入的 Research lineage；这里只判有无（见取原文失败的回滚分支）。 */
   researchProvenance?: unknown;
+}
+
+function parseMultiSources(value: unknown): IngestSourceRef[] | null {
+  if (value === undefined) return null;
+  if (
+    !Array.isArray(value)
+    || value.length === 0
+    || !value.every(
+      (entry) => typeof entry === 'object' && entry !== null
+        && typeof (entry as IngestSourceRef).sourceId === 'string' && (entry as IngestSourceRef).sourceId
+        && typeof (entry as IngestSourceRef).filename === 'string' && (entry as IngestSourceRef).filename,
+    )
+  ) {
+    throw new Error('Ingest job sources must be a non-empty array of { sourceId, filename }');
+  }
+  const ids = new Set((value as IngestSourceRef[]).map((entry) => entry.sourceId));
+  if (ids.size !== value.length) throw new Error('Ingest job sources contain duplicate sourceId');
+  return (value as IngestSourceRef[]).map(({ sourceId, filename }) => ({ sourceId, filename }));
+}
+
+/** 按 planner 的 sourceRefs 把页归属到 source；没标注 refs 的页保守归属全部 source。 */
+export function attributePagesToSources(
+  planPages: Array<{ slug: string; sourceRefs?: Array<{ sourceId: string }> }>,
+  sources: IngestSourceRef[],
+  committedSlugs?: Iterable<string>,
+): Record<string, string[]> {
+  const committed = committedSlugs ? new Set(committedSlugs) : null;
+  const known = new Set(sources.map((source) => source.sourceId));
+  const bySource: Record<string, string[]> = Object.fromEntries(sources.map((source) => [source.sourceId, []]));
+  for (const page of planPages) {
+    if (committed && !committed.has(page.slug)) continue;
+    const refs = (page.sourceRefs ?? []).map((ref) => ref.sourceId).filter((id) => known.has(id));
+    const targets = refs.length > 0 ? new Set(refs) : known;
+    for (const sourceId of targets) {
+      if (!bySource[sourceId].includes(page.slug)) bySource[sourceId].push(page.slug);
+    }
+  }
+  return bySource;
 }
 
 /**
@@ -109,12 +158,49 @@ export function buildIngestSteps(opts: {
 
 registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown>> => {
   const params = JSON.parse(job.paramsJson) as Partial<IngestParams>;
-  const { sourceId, filename, subjectId, sourceAuthGrantId } = params;
-  if (!sourceId || !filename) throw new Error('Ingest job missing sourceId or filename');
+  const multiSources = parseMultiSources(params.sources);
+  const { subjectId, sourceAuthGrantId } = params;
+  const sourceId = multiSources ? multiSources[0].sourceId : params.sourceId;
+  const filename = multiSources
+    ? multiSources.map((source) => source.filename).join(', ')
+    : params.filename;
+  if (!multiSources && (!sourceId || !filename)) throw new Error('Ingest job missing sourceId or filename');
   if (!subjectId) throw new Error('Ingest job missing subjectId — re-queue with a subject');
+  if (!sourceId || !filename) throw new Error('Ingest job missing sourceId or filename');
 
   const subject = subjectsRepo.getById(subjectId);
   if (!subject) throw new Error(`Subject ${subjectId} not found`);
+
+  const sourcesForRun: IngestSourceRef[] = multiSources ?? [{ sourceId, filename }];
+  let loadedKind: 'raw' | 'url' | 'prompt' | 'multi';
+  let prep: ReturnType<typeof prepareIngest>;
+
+  if (multiSources) {
+    // 多源：正文已由 research-import 取文阶段写进 reader text；缺失即坏数据，不静默跳过。
+    emit('ingest:start', `Ingest started for subject ${subject.slug}`, {
+      subject: subject.slug,
+      filename,
+      sourceKind: 'multi',
+      sourceCount: multiSources.length,
+    });
+    const inputs = multiSources.map((ref) => {
+      const source = sourcesRepo.getSource(ref.sourceId);
+      if (!source || source.subjectId !== subject.id) {
+        throw new Error(`Source ${ref.sourceId} not found in subject ${subject.slug}`);
+      }
+      const reader = readUrlSourceReaderContent(ref.sourceId);
+      if (!reader.text) {
+        throw new Error(`Source ${ref.sourceId} (${ref.filename}) has no fetched text; refetch it before ingesting`);
+      }
+      return { sourceId: ref.sourceId, filename: ref.filename, cleanText: reader.text };
+    });
+    emit('ingest:parsing', `Parsing ${inputs.length} fetched source(s)`);
+    loadedKind = 'multi';
+    prep = prepareIngest(inputs);
+    for (const input of inputs) {
+      updateSourceChunks(input.sourceId, prep.chunksBySource[input.sourceId] ?? []);
+    }
+  } else {
   const source = sourcesRepo.getSource(sourceId);
   if (!source || source.subjectId !== subject.id) {
     throw new Error(`Source ${sourceId} not found in subject ${subject.slug}`);
@@ -187,8 +273,10 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   }
 
   // 解析期确定性准备：预清洗 → 切块（零 token）
-  const prep = prepareIngest([{ sourceId, filename, cleanText: loadedSource.cleanText }]);
+  loadedKind = loadedSource.kind;
+  prep = prepareIngest([{ sourceId, filename, cleanText: loadedSource.cleanText }]);
   updateSourceChunks(sourceId, prep.chunksBySource[sourceId] ?? []);
+  }
 
   const budgetSnapshot = {
     maxSteps: getAgentMaxSteps(),
@@ -199,11 +287,11 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   // 断点续传：载入该 job 已有检查点（重试 = requeue 同一 job.id）
   const checkpoint = loadCheckpoint(job.id);
   const hadCheckpoint = checkpoint.hasAny();
-  if (loadedSource.kind === 'url' && hadCheckpoint) {
+  if (loadedKind === 'url' && hadCheckpoint) {
     checkpoint.clear();
     emit('ingest:url-refreshed', 'URL source was fetched again; cleared old checkpoint');
   }
-  const resumeProgress = loadedSource.kind === 'url'
+  const resumeProgress = loadedKind === 'url'
     ? null
     : hadCheckpoint
       ? checkpoint.progress()
@@ -299,7 +387,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     augmentationLevel === 'off' ? '' : renderAugmentationDirective(augmentationLevel);
   // 提示词来源：简报即规格，writer 的深度指令整体换成「按简报展开」（faithful 档对简报无意义），
   // planner 通过 sourceDirective 看到同一段说明；raw / url 源两者都不出现，prompt 逐字节不变。
-  const isPromptSource = loadedSource.kind === 'prompt';
+  const isPromptSource = loadedKind === 'prompt';
   const sourceDirective = isPromptSource ? renderBriefExpansionDirective() : undefined;
   const expositionDirective = isPromptSource
     ? renderBriefExpansionDirective()
@@ -309,7 +397,10 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   const carryKeys = ['chunkRefs', 'sources', 'subjectSlug', 'existingPages', 'outline', 'languageDirective', 'augmentationDirective', 'expositionDirective', 'sourceDirective'];
   const steps = buildIngestSteps({ inline, level: augmentationLevel, carryKeys });
 
-  emit('ingest:planning', `Planning source: ${filename}`, { path: inline ? 'inline' : 'map-reduce' });
+  emit('ingest:planning', `Planning source: ${filename}`, {
+    path: inline ? 'inline' : 'map-reduce',
+    sourceCount: sourcesForRun.length,
+  });
 
   // 内容阶段（planner → writer → enricher → verifier）把每页暂存进 ctx.pending；
   // runPipeline 返回末阶段 carry（含 plan/sources/languageDirective），不在 agent 内提交。
@@ -323,7 +414,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     ctx,
     initialInput: {
       chunkRefs: inline ? fillInlineContent(prep.chunkRefs, prep.chunkStore) : prep.chunkRefs,
-      sources: [{ sourceId, filename }],
+      sources: sourcesForRun,
       subjectSlug: subject.slug,
       existingPages,
       outline: prep.outline,
@@ -339,10 +430,22 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
         title: string;
         summary?: string;
         difficulties?: PlanPageDifficultyEntry[];
+        sourceRefs?: Array<{ sourceId: string; chunkIds?: string[] }>;
       }>;
     };
     sources?: Array<{ sourceId: string; filename: string }>;
   };
+
+  // 多源：page_sources 按 planner 的 sourceRefs 逐源归属（commitPending 只会按单 params.sourceId 全量挂，
+  // 多源 job 没有 params.sourceId，故这里显式给出）；单源保持 commitPending 既有行为。
+  const plannedBySource = multiSources
+    ? attributePagesToSources(carry.plan?.pages ?? [], multiSources)
+    : null;
+  const sourceLinks = plannedBySource
+    ? Object.entries(plannedBySource)
+        .filter(([, slugs]) => slugs.length > 0)
+        .map(([linkedSourceId, pageSlugs]) => ({ sourceId: linkedSourceId, pageSlugs }))
+    : [];
 
   // finalize：确定性渲染 index.md / log.md（T2.1，不再走 LLM），
   // 然后 commitPending 把 ctx.pending（全部内容页）∪ index/log 一次性原子提交。
@@ -352,10 +455,19 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     // tags 优先取本次实际写入内容的 frontmatter（writer/enricher/verifier 产物），
     // 未触碰的页沿用 DB 中的既有 tags。
     pages: mergePagesForIndex(existingPages, carry.plan?.pages ?? [], pendingPageTags(ctx)),
-    sources: carry.sources ?? [{ sourceId, filename }],
+    sources: carry.sources ?? sourcesForRun,
     subjectName: subject.name,
     wikiLanguage: getWikiLanguage(),
+    sourceLinks,
   });
+  // 多源：把实际提交的页按 source 归属回填给 result，供 research 对账逐 delivery 记 touchedPages。
+  const pagesBySource = plannedBySource
+    ? attributePagesToSources(
+        carry.plan?.pages ?? [],
+        multiSources!,
+        [...result.pagesCreated, ...result.pagesUpdated],
+      )
+    : undefined;
 
   // 难点先验落库（P1）：commit 成功后按 plan 条目 upsert 概念难点表。
   // best-effort——难点表是增强层，落库失败不应废掉已提交的 ingest 成果。
@@ -406,7 +518,10 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     }
   }
 
-  return result as unknown as Record<string, unknown>;
+  return {
+    ...(result as unknown as Record<string, unknown>),
+    ...(pagesBySource ? { pagesBySource } : {}),
+  };
 });
 
 type IndexPage = { slug: string; title: string; summary: string; tags: string[] };
@@ -457,6 +572,8 @@ async function finalizeIngest(
     sources: Array<{ sourceId: string; filename: string }>;
     subjectName: string;
     wikiLanguage: string;
+    /** 多源 job 的 page_sources 归属（单源为空，由 commitPending 按 params.sourceId 挂）。 */
+    sourceLinks?: Array<{ sourceId: string; pageSlugs: string[] }>;
   },
 ): Promise<IngestResult> {
   // 读现有 index/log 全文（含 overlay 暂存），供 log.md 增量续写；不存在则为 null（首建）。
@@ -505,7 +622,11 @@ async function finalizeIngest(
     }
   }
 
-  return commitPending(ctx, metaEntries, webSources);
+  const sourceLinks = args.sourceLinks ?? [];
+  const linkOps = sourceLinks.length > 0
+    ? { links: [...sourceLinks, ...(webSources?.links ?? [])], extraStagePaths: webSources?.extraStagePaths ?? [] }
+    : webSources;
+  return commitPending(ctx, metaEntries, linkOps);
 }
 
 /** 从 URL 派生安全的 .md 文件名（host + 末段 + 短 hash）。 */

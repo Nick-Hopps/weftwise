@@ -39,14 +39,17 @@ export function materializeIngestProvenance(
   subject: { id: string; slug: string },
   operations: OperationRow[],
   metaPageKeys: Set<string>,
+  /** 多源 job：只保留 result.pagesBySource 归属该 source 的页；result 无该映射时保持全量。 */
+  sourceId?: string,
 ): MaterializedIngestProvenance {
   const operationIds = [...new Set(operations.map((row) => row.id))].sort();
   const result = parseIngestResult(job.resultJson);
   let created: string[];
   let updated: string[];
   if (result) {
-    created = result.pagesCreated;
-    updated = result.pagesUpdated;
+    const scoped = sourceId && result.pagesBySource ? new Set(result.pagesBySource[sourceId] ?? []) : null;
+    created = scoped ? result.pagesCreated.filter((slug) => scoped.has(slug)) : result.pagesCreated;
+    updated = scoped ? result.pagesUpdated.filter((slug) => scoped.has(slug)) : result.pagesUpdated;
   } else {
     const scope = buildPostconditionScope(job.id, subject, operations);
     created = scope.createdSlugs;
@@ -138,6 +141,7 @@ export function reconcileResearchRun(runId: string): void {
         subject,
         operations,
         pagesRepo.getMetaPageKeys(subject.id),
+        delivery.sourceId ?? undefined,
       );
     } catch {
       evidence = {
@@ -324,6 +328,7 @@ function parseIngestResult(json: string | null): {
   pagesCreated: string[];
   pagesUpdated: string[];
   commitSha: string | null;
+  pagesBySource: Record<string, string[]> | null;
 } | null {
   if (!json) return null;
   try {
@@ -331,10 +336,16 @@ function parseIngestResult(json: string | null): {
     if (!isRecord(value)) return null;
     if (!isStringArray(value.pagesCreated) || !isStringArray(value.pagesUpdated)) return null;
     if (value.commitSha !== undefined && typeof value.commitSha !== 'string') return null;
+    let pagesBySource: Record<string, string[]> | null = null;
+    if (value.pagesBySource !== undefined) {
+      if (!isRecord(value.pagesBySource) || !Object.values(value.pagesBySource).every(isStringArray)) return null;
+      pagesBySource = value.pagesBySource as Record<string, string[]>;
+    }
     return {
       pagesCreated: value.pagesCreated,
       pagesUpdated: value.pagesUpdated,
       commitSha: typeof value.commitSha === 'string' && value.commitSha ? value.commitSha : null,
+      pagesBySource,
     };
   } catch {
     return null;
