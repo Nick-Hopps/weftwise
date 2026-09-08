@@ -20,6 +20,23 @@ const mocks = vi.hoisted(() => ({
       return err instanceof this;
     }
   },
+  // 可实例化的 NoObjectGeneratedError 替身：isInstance 走 instanceof，供 schema 重试门限识别。
+  NoObjectGeneratedError: class extends Error {
+    text?: string;
+    usage?: unknown;
+    finishReason?: string;
+    cause?: unknown;
+    constructor(opts: { message?: string; text?: string; usage?: unknown; finishReason?: string; cause?: unknown } = {}) {
+      super(opts.message ?? 'No object generated: could not parse the response.');
+      this.text = opts.text;
+      this.usage = opts.usage;
+      this.finishReason = opts.finishReason;
+      this.cause = opts.cause;
+    }
+    static isInstance(err: unknown): boolean {
+      return err instanceof this;
+    }
+  },
   resolveTask: vi.fn(() => ({
     task: 'skill:writer',
     profileName: 'test',
@@ -39,6 +56,7 @@ vi.mock('ai', () => ({
   streamText: mocks.streamText,
   tool: mocks.tool,
   InvalidToolInputError: mocks.InvalidToolInputError,
+  NoObjectGeneratedError: mocks.NoObjectGeneratedError,
   stepCountIs: (n: number) => ({ stepCount: n }),
 }));
 
@@ -49,6 +67,7 @@ vi.mock('../../../llm/task-router', () => ({
 vi.mock('../../../llm/provider-registry', () => ({
   resolveModel: mocks.resolveModel,
   withAnthropicStructuredOutputDefault: () => undefined,
+  schemaRetrySystemPrompt: (system: string, detail?: string) => `${system}\n=== STRUCTURED OUTPUT RETRY ===\n${detail ?? ''}`,
 }));
 
 vi.mock('../../../db/repos/settings-repo', () => ({
@@ -57,6 +76,7 @@ vi.mock('../../../db/repos/settings-repo', () => ({
 
 import { runAgentLoop, readCacheHitTokens, inputLabel, currentPageSlugForSkill, summarizeGenerationError, repairToolCallArgs, skillTaskKey } from '../agent-loop';
 import { BudgetExceededError } from '../budget';
+import { AgentCancelled } from '../errors';
 import { streamTextResultStub, streamObjectResultStub } from '../../../llm/__tests__/stream-stubs.helper';
 
 describe('repairToolCallArgs', () => {
@@ -466,5 +486,101 @@ describe('runAgentLoop 组合路径 finish 入参校验失败重试', () => {
 
     await expect(runAgentLoop({ skill: combinedWriter(), ctx, input: { slug: 'page' } })).rejects.toThrow();
     expect(mocks.streamText).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('runAgentLoop structured output schema retry', () => {
+  // 复现 job ca2ccc92：模型返回围栏 + 裸引号，SDK 解析失败且 recover 救不回。
+  // 原生 Anthropic 下同类缝：zod 比 JSON Schema 严（min(3) / refine）也走这里。
+  const unrecoverable = (over: Record<string, unknown> = {}) => new mocks.NoObjectGeneratedError({
+    text: '```json\n{"entry":{"action":"create","path":"p","content":"把空间"拉伸"或"压缩""}}\n```',
+    usage: { inputTokens: 100, outputTokens: 50 },
+    finishReason: 'stop',
+    cause: new Error('JSON parsing failed'),
+    ...over,
+  });
+  const good = { entry: { action: 'create', path: 'wiki/general/x.md', content: 'ok' } };
+
+  it('不可恢复的 NoObjectGeneratedError → 带错误反馈重试 1 次并返回第二次结果', async () => {
+    mocks.streamObject.mockReset();
+    mocks.streamObject
+      .mockReturnValueOnce(streamObjectResultStub({ rejectWith: unrecoverable() }))
+      .mockReturnValueOnce(streamObjectResultStub({ object: good, usage: { inputTokens: 10, outputTokens: 20 } }));
+
+    const ctx = ctxStub();
+    const result = await runAgentLoop({ skill: writerSkill(), ctx, input: { slug: 'x' } });
+
+    expect(result.output).toEqual(good);
+    expect(mocks.streamObject).toHaveBeenCalledTimes(2);
+    const secondCall = mocks.streamObject.mock.calls[1][0] as { messages: Array<{ role: string; content: string }> };
+    expect(secondCall.messages[0].role).toBe('system');
+    expect(secondCall.messages[0].content).toContain('STRUCTURED OUTPUT RETRY');
+    expect(secondCall.messages[0].content).toContain('JSON parsing failed');
+    expect(secondCall.messages[0].content).toContain('Return the requested entry.');
+    // 失败尝试的 token 当场计入预算（100+50），再是最终结果（10+20）；重试前的闸门排在失败记账之后
+    expect((ctx.budget.chargeTokens as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual([150, 30]);
+    expect(ctx.budget.assertWithin).toHaveBeenCalledTimes(2);
+    const chargeOrder = (ctx.budget.chargeTokens as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0];
+    const gateOrder = (ctx.budget.assertWithin as ReturnType<typeof vi.fn>).mock.invocationCallOrder[1];
+    expect(chargeOrder).toBeLessThan(gateOrder);
+    expect(ctx.emit).toHaveBeenCalledWith(
+      'agent:step',
+      expect.stringContaining('retrying structured output'),
+      expect.objectContaining({ kind: 'structured-output-retry', attempt: 1, detail: expect.stringContaining('JSON parsing failed') }),
+    );
+  });
+
+  it('两次都失败 → 抛出第二次错误，streamObject 恰调用 2 次', async () => {
+    mocks.streamObject.mockReset();
+    const second = unrecoverable({ cause: new Error('second failure') });
+    mocks.streamObject
+      .mockReturnValueOnce(streamObjectResultStub({ rejectWith: unrecoverable() }))
+      .mockReturnValueOnce(streamObjectResultStub({ rejectWith: second }));
+
+    const ctx = ctxStub();
+    await expect(runAgentLoop({ skill: writerSkill(), ctx, input: { slug: 'x' } })).rejects.toBe(second);
+    expect(mocks.streamObject).toHaveBeenCalledTimes(2);
+    // 最终失败也不丢首次尝试的花费（评审 I-1）
+    expect(ctx.budget.chargeTokens).toHaveBeenCalledWith(150);
+  });
+
+  it('finishReason=length（截断）→ 不重试', async () => {
+    mocks.streamObject.mockReset();
+    const err = unrecoverable({ finishReason: 'length' });
+    mocks.streamObject.mockReturnValueOnce(streamObjectResultStub({ rejectWith: err }));
+
+    await expect(runAgentLoop({ skill: writerSkill(), ctx: ctxStub(), input: { slug: 'x' } })).rejects.toBe(err);
+    expect(mocks.streamObject).toHaveBeenCalledTimes(1);
+  });
+
+  it('可恢复的失败 → 走恢复，不重试', async () => {
+    mocks.streamObject.mockReset();
+    mocks.streamObject.mockReturnValueOnce(streamObjectResultStub({
+      rejectWith: unrecoverable({ text: '```json\n' + JSON.stringify(good) + '\n```' }),
+    }));
+
+    const result = await runAgentLoop({ skill: writerSkill(), ctx: ctxStub(), input: { slug: 'x' } });
+    expect(result.output).toEqual(good);
+    expect(mocks.streamObject).toHaveBeenCalledTimes(1);
+  });
+
+  it('非 NoObjectGeneratedError 的普通错误 → 不重试', async () => {
+    mocks.streamObject.mockReset();
+    const err = Object.assign(new Error('boom'), { text: 'not json at all' });
+    mocks.streamObject.mockReturnValueOnce(streamObjectResultStub({ rejectWith: err }));
+
+    await expect(runAgentLoop({ skill: writerSkill(), ctx: ctxStub(), input: { slug: 'x' } })).rejects.toBe(err);
+    expect(mocks.streamObject).toHaveBeenCalledTimes(1);
+  });
+
+  it('重试前发现已取消 → 抛 AgentCancelled，不发第二次请求', async () => {
+    mocks.streamObject.mockReset();
+    mocks.streamObject.mockReturnValueOnce(streamObjectResultStub({ rejectWith: unrecoverable() }));
+    const ctx = ctxStub();
+    let calls = 0;
+    ctx.cancelled = () => ++calls > 1; // 首次闸门放行，重试前的闸门命中
+
+    await expect(runAgentLoop({ skill: writerSkill(), ctx, input: { slug: 'x' } })).rejects.toBeInstanceOf(AgentCancelled);
+    expect(mocks.streamObject).toHaveBeenCalledTimes(1);
   });
 });

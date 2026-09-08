@@ -1,13 +1,13 @@
 // 流式调用（streamText/streamObject + collectStream*）而非一次性 generate*：
 // 非流式长响应会被中转网关（taluna 等）在 ~100s 处切断返回 524；流式下持续收到字节不触发该超时。
 // 聚合后对外契约与 generate* 等价，见 llm/stream-aggregate.ts。
-import { streamObject, streamText, InvalidToolInputError, stepCountIs, type ToolSet, type ModelMessage } from 'ai';
+import { streamObject, streamText, InvalidToolInputError, NoObjectGeneratedError, stepCountIs, type ToolSet, type ModelMessage } from 'ai';
 import { collectStreamText, collectStreamObject } from '../../llm/stream-aggregate';
 import { randomUUID } from 'node:crypto';
 import type { ZodSchema } from 'zod';
 import type { AgentContext, SkillTemplate } from '../types';
 import { resolveTask } from '../../llm/task-router';
-import { resolveModel, withAnthropicStructuredOutputDefault } from '../../llm/provider-registry';
+import { resolveModel, withAnthropicStructuredOutputDefault, schemaRetrySystemPrompt } from '../../llm/provider-registry';
 import { summarizeGenerationError } from '../../llm/generation-error';
 import { getAgentTaskRouterMode } from '../../db/repos/settings-repo';
 import { recordUsage } from '../../db/repos/usage-repo';
@@ -191,7 +191,20 @@ function buildMessages(skill: SkillTemplate, input: unknown): ModelMessage[] {
   ];
 }
 
-/** 结构化输出路径：generateObject，失败时尝试从 err.text 恢复。 */
+/** 结构化路径的 schema 重试次数（固定，不设配置面；与 lint-semantic 的 schemaRetries: 1 对齐）。 */
+const STRUCTURED_SCHEMA_RETRIES = 1;
+
+/**
+ * 结构化输出路径：streamObject；失败时先尝试从 err.text 恢复，救不回再带错误反馈重试。
+ *
+ * 顺序与门限（spec 2026-09-08-agent-loop-schema-retries）：
+ * - 恢复优先：recoverStructuredOutput 能救就不花钱重试；
+ * - 只对 NoObjectGeneratedError 重试（解析/校验失败）；网络类错误交给 worker 任务级重试；
+ * - finishReason=length（截断）不重试：预算不足再来一次必然再截；
+ * - 失败尝试的 token **当场**记入 budget 与 Usage（不等最终结果）：这样重试后仍失败 /
+ *   被闸门挡住时花费不丢，且紧随其后的 assertWithin 看得见这笔钱；步数不额外计。
+ * - messages[0] 必须是 buildMessages 产出的 system（重试时整条替换为带反馈的 system）。
+ */
 async function generateStructuredResult(
   skill: SkillTemplate,
   ctx: AgentContext,
@@ -202,39 +215,80 @@ async function generateStructuredResult(
   messages: ModelMessage[],
 ): Promise<GenerationResult> {
   const schema = skill.outputSchema!;
-  try {
-    const result = await collectStreamObject(streamObject({
-      model,
-      schema,
-      messages,
-      maxOutputTokens: skill.model?.maxTokens ?? route.maxTokens,
-      temperature: skill.model?.temperature ?? route.temperature,
-      providerOptions: withAnthropicStructuredOutputDefault(route),
-    }));
-    return {
-      output: result.object,
-      inputTokens: result.usage?.inputTokens ?? 0,
-      outputTokens: result.usage?.outputTokens ?? 0,
-      cacheHitTokens: readCacheHitTokens(result.providerMetadata),
-    };
-  } catch (err) {
-    const recovered = recoverStructuredOutput(err, schema);
-    if (!recovered) throw err;
+  let currentMessages = messages;
 
-    ctx.emit('agent:step', `${skill.name} recovered structured output`, {
-      runId,
-      parentRunId: ctx.parentRunId,
-      skillId: skill.id,
-      stepIndex: runSteps.stepCount,
-      kind: 'structured-output-recovery',
-      reason: recovered.reason,
-    });
-    return {
-      output: recovered.object,
-      inputTokens: recovered.inputTokens,
-      outputTokens: recovered.outputTokens,
-      cacheHitTokens: 0, // 恢复路径（解析失败）不追踪缓存命中
-    };
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const result = await collectStreamObject(streamObject({
+        model,
+        schema,
+        messages: currentMessages,
+        maxOutputTokens: skill.model?.maxTokens ?? route.maxTokens,
+        temperature: skill.model?.temperature ?? route.temperature,
+        providerOptions: withAnthropicStructuredOutputDefault(route),
+      }));
+      return {
+        output: result.object,
+        inputTokens: result.usage?.inputTokens ?? 0,
+        outputTokens: result.usage?.outputTokens ?? 0,
+        cacheHitTokens: readCacheHitTokens(result.providerMetadata),
+      };
+    } catch (err) {
+      const recovered = recoverStructuredOutput(err, schema);
+      if (recovered) {
+        ctx.emit('agent:step', `${skill.name} recovered structured output`, {
+          runId,
+          parentRunId: ctx.parentRunId,
+          skillId: skill.id,
+          stepIndex: runSteps.stepCount,
+          kind: 'structured-output-recovery',
+          reason: recovered.reason,
+        });
+        return {
+          output: recovered.object,
+          inputTokens: recovered.inputTokens,
+          outputTokens: recovered.outputTokens,
+          cacheHitTokens: 0, // 恢复路径（解析失败）不追踪缓存命中
+        };
+      }
+
+      const summary = summarizeGenerationError(err, { includeRawText: false });
+      const retryable =
+        attempt < STRUCTURED_SCHEMA_RETRIES &&
+        NoObjectGeneratedError.isInstance(err) &&
+        summary.finishReason !== 'length';
+      if (!retryable) throw err;
+
+      chargeFailedAttempt(ctx, route, readUsageToken(err, 'inputTokens'), readUsageToken(err, 'outputTokens'));
+      if (ctx.cancelled()) throw new AgentCancelled();
+      ctx.budget.assertWithin();
+
+      ctx.emit('agent:step', `${skill.name} retrying structured output (${attempt + 1}/${STRUCTURED_SCHEMA_RETRIES})`, {
+        runId,
+        parentRunId: ctx.parentRunId,
+        skillId: skill.id,
+        stepIndex: runSteps.stepCount,
+        kind: 'structured-output-retry',
+        attempt: attempt + 1,
+        finishReason: summary.finishReason,
+        detail: summary.detail,
+      });
+      currentMessages = [
+        { role: 'system', content: schemaRetrySystemPrompt(skill.systemPrompt, summary.detail) },
+        ...messages.slice(1),
+      ];
+    }
+  }
+}
+
+/** 失败尝试的 token 当场记入预算与 Usage（Usage 记账 best-effort，与 runAgentLoop 尾部同款）。 */
+function chargeFailedAttempt(ctx: AgentContext, route: TaskRoute, inputTokens: number, outputTokens: number): void {
+  if (inputTokens + outputTokens === 0) return;
+  ctx.budget.chargeTokens(inputTokens + outputTokens);
+  try {
+    recordUsage({ task: route.task, model: route.model, inputTokens, outputTokens, subjectId: ctx.subject.id });
+  } catch (err) {
+    console.warn('[usage] record failed (ignored)', err);
   }
 }
 

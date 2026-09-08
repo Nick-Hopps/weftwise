@@ -97,7 +97,7 @@ export interface StructuredOutputOptions {
   abortSignal?: AbortSignal;
 }
 
-function schemaRetrySystemPrompt(systemPrompt: string, detail: string | undefined): string {
+export function schemaRetrySystemPrompt(systemPrompt: string, detail: string | undefined): string {
   return `${systemPrompt}
 
 === STRUCTURED OUTPUT RETRY ===
