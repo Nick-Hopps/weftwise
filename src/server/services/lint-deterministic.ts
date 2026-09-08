@@ -106,12 +106,17 @@ function checkOrphanPages(
   allLinks: WikiLink[]
 ): LintFinding[] {
   const findings: LintFinding[] = [];
+  const contentPages = allPages.filter(
+    (page) => !META_PAGE_SLUGS.has(page.slug) && !(page.tags ?? []).includes('meta')
+  );
+  // 主题只有一篇内容页时，除 meta 页外没有任何页能链到它（meta 出链不计入链），
+  // 「无入链」不是结构缺陷而是必然状态，不报 orphan。
+  if (contentPages.length < 2) return findings;
+
   // allLinks 为跨主题全量：跨主题入链也算 inbound
   const inboundSlugs = collectInboundSlugs(subject, allLinks);
 
-  for (const page of allPages) {
-    if (META_PAGE_SLUGS.has(page.slug)) continue;
-    if ((page.tags ?? []).includes('meta')) continue;
+  for (const page of contentPages) {
     if (!inboundSlugs.has(page.slug)) {
       findings.push({
         type: 'orphan',
