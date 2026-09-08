@@ -27,7 +27,6 @@ import { ResearchBriefDialog, type ResearchBriefDialogProps } from '../research-
 
 function props(overrides: Partial<ResearchBriefDialogProps> = {}): ResearchBriefDialogProps {
   return {
-    topic: 'Rust async runtimes',
     brief: '重点讲 Tokio 与 async-std 的调度模型差异。',
     onBriefChange: vi.fn(),
     generating: false,
@@ -47,9 +46,11 @@ describe('ResearchBriefDialog', () => {
     testLocale.value = 'en';
   });
 
-  it('展示主题、可编辑简报、默认不勾联网；确认文案随勾选切换为「联网研究」', () => {
-    const html = renderToStaticMarkup(React.createElement(ResearchBriefDialog, props()));
-    expect(html).toContain('Rust async runtimes');
+  it('标题下不展示主题预览；可编辑简报、默认不勾联网；确认文案随勾选切换为「联网研究」', () => {
+    // 主题文本（finding 场景下是整段 description）即使被传入也不再渲染到标题下方
+    const withTopic = { ...props(), topic: 'Rust async runtimes' } as ResearchBriefDialogProps;
+    const html = renderToStaticMarkup(React.createElement(ResearchBriefDialog, withTopic));
+    expect(html).not.toContain('Rust async runtimes');
     expect(html).toContain('重点讲 Tokio');
     expect(html).toContain('<textarea');
     expect(html).toMatch(/type="checkbox"(?![^>]*checked)/);

@@ -7,7 +7,6 @@ import { useI18n } from '@/components/i18n-provider';
 import { MAX_RESEARCH_BRIEF_LENGTH } from '@/lib/research-plan';
 
 export interface ResearchBriefDialogProps {
-  topic: string;
   brief: string;
   onBriefChange: (brief: string) => void;
   /** 正在同步生成 brief；文本框可编辑但确认禁用（避免用半成品确认）。 */
@@ -24,11 +23,10 @@ export interface ResearchBriefDialogProps {
 }
 
 /**
- * 提示词弹窗（纯展示）：主题 → 可编辑简报 → 「联网搜索」可选 → 确认。
+ * 提示词弹窗（纯展示）：可编辑简报 → 「联网搜索」可选 → 确认。
  * 生成/存储/提交都由父级（health-view）处理，便于 SSR 渲染测试。
  */
 export function ResearchBriefDialog({
-  topic,
   brief,
   onBriefChange,
   generating,
@@ -61,12 +59,9 @@ export function ResearchBriefDialog({
         className="w-full max-w-2xl mx-4 flex flex-col bg-surface rounded-lg shadow-lg border border-border overflow-hidden animate-slide-down max-h-[80vh]"
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-border">
-          <div className="min-w-0">
-            <h2 id="research-brief-title" className="text-sm font-semibold text-foreground">
-              {t('health.brief.title')}
-            </h2>
-            <p className="text-xs text-foreground-tertiary truncate" title={topic}>{topic}</p>
-          </div>
+          <h2 id="research-brief-title" className="text-sm font-semibold text-foreground">
+            {t('health.brief.title')}
+          </h2>
           <button
             type="button"
             onClick={onClose}

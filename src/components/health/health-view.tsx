@@ -2092,7 +2092,6 @@ export function HealthView() {
       )}
       {briefDialog && (
         <ResearchBriefDialog
-          topic={briefDialog.topic}
           brief={briefDialog.brief}
           onBriefChange={(brief) => setBriefDialog((current) => current ? { ...current, brief } : current)}
           generating={briefDialog.generating}
