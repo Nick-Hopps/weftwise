@@ -80,6 +80,36 @@ describe('runDeterministicChecksForSubject', () => {
     expect(orphans).not.toContain('b'); // 本主题入链 a→b
     expect(orphans).not.toContain('c'); // 跨主题入链 s2:x→c → 证明 orphan 用的是跨主题 allLinks
   });
+
+  it('orphan：主题只有一篇内容页（含 meta 页）时不报——没有别的页能链到它', async () => {
+    const subjectsRepo = await import('@/server/db/repos/subjects-repo');
+    const pagesRepo = await import('@/server/db/repos/pages-repo');
+    const solo = subjectsRepo.create({ slug: 'solo-lint', name: 'Solo' });
+    pagesRepo.upsertPage({ ...page(solo.id, 'index'), tags: ['meta'] });
+    pagesRepo.upsertPage({ ...page(solo.id, 'notes'), tags: ['meta'] });
+    pagesRepo.upsertPage(page(solo.id, 'only-article'));
+    // index 链到它也不算入链（meta 出链被排除），此前会被误报为 orphan
+    pagesRepo.setLinksForPage(solo.id, 'index', [
+      { targetSubjectId: solo.id, targetSlug: 'only-article', context: '[[only-article]]' },
+    ]);
+    const { runDeterministicChecksForSubject } = await import('../lint-deterministic');
+    expect(runDeterministicChecksForSubject(solo).filter((f) => f.type === 'orphan')).toEqual([]);
+  });
+
+  it('orphan：主题有两篇互不相链的内容页时仍都报', async () => {
+    const subjectsRepo = await import('@/server/db/repos/subjects-repo');
+    const pagesRepo = await import('@/server/db/repos/pages-repo');
+    const duo = subjectsRepo.create({ slug: 'duo-lint', name: 'Duo' });
+    pagesRepo.upsertPage({ ...page(duo.id, 'index'), tags: ['meta'] });
+    pagesRepo.upsertPage(page(duo.id, 'p1'));
+    pagesRepo.upsertPage(page(duo.id, 'p2'));
+    const { runDeterministicChecksForSubject } = await import('../lint-deterministic');
+    const orphans = runDeterministicChecksForSubject(duo)
+      .filter((f) => f.type === 'orphan')
+      .map((f) => f.pageSlug)
+      .sort();
+    expect(orphans).toEqual(['p1', 'p2']);
+  });
 });
 
 describe('pageHasInboundLinks', () => {
