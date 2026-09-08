@@ -223,6 +223,14 @@ LLM 配置存放于 `llm-config.json`（参考 `llm-config.example.json`），�
   - 长任务只入队 `queue.enqueue(...)`，立即返回 202 + `jobId`，并把 `subjectId` 写到 job params。
 - 新增 **客户端组件** → 阅读 `src/components/CLAUDE.md`，优先复用 `components/ui/*` 设计系统原语；数据请求一律 `useApiFetch()` 自动带 subject。
 
+**文档同步纪律**：每次开发新功能或修复问题后，须在同一分支内同步更新所有涉及的文档，文档过期视为改动未完成：
+
+- 改动模块的行为、接口、状态机或判定口径 → 更新该模块的 `CLAUDE.md`（含模块索引表与变更记录）；
+- 面向用户可感知的变化 → `CHANGELOG.md` 追加一行，并视情况更新 `README.md` / `docs/TOUR.md`；
+- 新增或改动环境变量 / LLM 路由 → 同步 `.env.example` / `llm-config.example.json`；
+- 有 spec 的需求 → 把评审处置、实现偏差与验证记录回填到 `docs/specs/` 对应文件；
+- 提交前用 `git diff --stat` 对照改动路径逐个检查对应文档是否已更新。
+
 ---
 
 ## 九、Git 协作约定
