@@ -943,7 +943,19 @@ export function HealthView() {
           const brief = Array.isArray(json.briefs) && typeof json.briefs[0] === 'string' ? json.briefs[0] : '';
           if (briefGenerationRef.current !== generation || !isCurrentOrigin(origin)) return;
           if (input.findingId) {
-            writeStoredBrief(origin.subjectId, ref, { brief, generatedAt: new Date().toISOString() });
+            // 与批量入口同一判据：空 brief 记 failed，行内入口才能提示手写而非「已生成」。
+            const failed = brief.trim().length === 0;
+            writeStoredBrief(origin.subjectId, ref, {
+              brief,
+              generatedAt: new Date().toISOString(),
+              ...(failed ? { failed: true } : {}),
+            });
+            // 弹窗背后的行内入口同步切成「查看提示词」：用户取消时提示词已暂存，
+            // 行上若还显示「研究主题」，再点就白白重生成一遍（也读不到暂存的那份）。
+            setBriefStates((current) => ({
+              ...current,
+              [input.findingId as string]: failed ? 'failed' : 'ready',
+            }));
           }
           setBriefDialog((current) => current ? { ...current, brief: current.brief || brief, generating: false } : current);
         } catch (error) {

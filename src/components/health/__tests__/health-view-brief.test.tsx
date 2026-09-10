@@ -1,0 +1,117 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+// 必须先于 store 模块求值：Node ≥22 的实验性 localStorage 会挡住 jsdom 的实现。
+import '@/test/local-storage-shim';
+import { useUIStore } from '@/stores/ui-store';
+import type { EnrichedLintFinding, HealthSnapshot } from '@/lib/contracts';
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ refresh: () => undefined, push: () => undefined }),
+  useSearchParams: () => new URLSearchParams(),
+  usePathname: () => '/health',
+}));
+
+import { HealthView } from '../health-view';
+
+const SUBJECT_ID = 'subject-1';
+
+const gap: EnrichedLintFinding = {
+  id: 'gap-1',
+  subjectId: SUBJECT_ID,
+  subjectSlug: 'general',
+  type: 'coverage-gap',
+  severity: 'warning',
+  pageSlug: 'page-gap',
+  description: 'Rust async runtimes 尚无页面',
+  suggestedFix: null,
+};
+
+const snapshot: HealthSnapshot = {
+  jobId: 'lint-1',
+  ranAt: '2026-09-11T00:00:00.000Z',
+  bySeverity: { critical: 0, warning: 1, info: 0 },
+  findings: [gap],
+  remediations: {
+    [gap.id]: {
+      findingId: gap.id,
+      workflow: 'research',
+      status: 'queued',
+      actions: [{ type: 'research', label: 'Research topic', destructive: false }],
+      reason: 'gap',
+    },
+  },
+  recentOutcomes: {},
+};
+
+function json(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+let briefCalls = 0;
+
+function installFetch(): void {
+  briefCalls = 0;
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : String(input);
+    if (url.startsWith('/api/jobs')) return json([]);
+    if (url.startsWith('/api/research-backlog')) return json({ entries: [] });
+    if (url.startsWith('/api/settings')) return json({ webSearchApiKey: '' });
+    if (url.startsWith('/api/research/brief')) {
+      briefCalls += 1;
+      return json({ briefs: ['聚焦 tokio 与 async-std 的调度模型对比'] });
+    }
+    if (url.startsWith('/api/lint/latest')) return json(snapshot);
+    throw new Error(`unexpected fetch: ${url}`);
+  }));
+}
+
+function mount() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['lint-latest', SUBJECT_ID], snapshot);
+  return render(
+    <QueryClientProvider client={client}>
+      <HealthView />
+    </QueryClientProvider>,
+  );
+}
+
+describe('Health 逐条研究：弹窗取消后行内入口', () => {
+  beforeEach(() => {
+    window.sessionStorage.clear();
+    useUIStore.getState().setCurrentSubject({ id: SUBJECT_ID, slug: 'general' });
+    installFetch();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('手动点开「研究主题」生成提示词后取消：行内改显示「查看提示词」，再点开不重新生成', async () => {
+    mount();
+
+    const research = await screen.findByRole('button', { name: 'Research topic' });
+    await waitFor(() => expect((research as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(research);
+    await waitFor(() => expect(briefCalls).toBe(1));
+    const textarea = await screen.findByRole('textbox', { name: /brief/i });
+    await waitFor(() =>
+      expect((textarea as HTMLTextAreaElement).value).toContain('tokio'),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    const view = await screen.findByRole('button', { name: 'View brief' });
+    expect(screen.queryByRole('button', { name: 'Research topic' })).toBeNull();
+
+    // 已暂存：再点开直接回填，不再打 /api/research/brief
+    fireEvent.click(view);
+    const reopened = await screen.findByRole('textbox', { name: /brief/i });
+    expect((reopened as HTMLTextAreaElement).value).toContain('tokio');
+    expect(briefCalls).toBe(1);
+  });
+});
