@@ -35,6 +35,7 @@ import { ResearchCandidatesDialog } from './research-candidates-dialog';
 import { ResearchBacklogSection } from './research-backlog-section';
 import { IngestAuthDialog } from '@/app/(app)/_components/ingest-auth-dialog';
 import { ResearchBriefDialog } from './research-brief-dialog';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 import {
   clearStoredBrief,
   readStoredBrief,
@@ -2089,51 +2090,57 @@ export function HealthView() {
       </div>
 
       {candidateResult && (
-        <ResearchCandidatesDialog
-          run={candidateResult.run}
-          onClose={() => setCandidateResult(null)}
-          onApprove={approveResearchCandidates}
-          onDismiss={dismissResearchCandidates}
-          onRetry={retryResearchCandidates}
-          onReselect={reselectResearchCandidates}
-          onStartIngest={(ids) => void startResearchIngest(ids)}
-          onRefetch={(ids) => void refetchResearchCandidates(ids).catch(() => undefined)}
-          onLogin={openResearchLogin}
-          acting={researchActing}
-        />
+        <OverlayPortal>
+          <ResearchCandidatesDialog
+            run={candidateResult.run}
+            onClose={() => setCandidateResult(null)}
+            onApprove={approveResearchCandidates}
+            onDismiss={dismissResearchCandidates}
+            onRetry={retryResearchCandidates}
+            onReselect={reselectResearchCandidates}
+            onStartIngest={(ids) => void startResearchIngest(ids)}
+            onRefetch={(ids) => void refetchResearchCandidates(ids).catch(() => undefined)}
+            onLogin={openResearchLogin}
+            acting={researchActing}
+          />
+        </OverlayPortal>
       )}
       {briefDialog && (
-        <ResearchBriefDialog
-          brief={briefDialog.brief}
-          onBriefChange={(brief) => setBriefDialog((current) => current ? { ...current, brief } : current)}
-          generating={briefDialog.generating}
-          generationError={briefDialog.generationError}
-          webSearch={briefDialog.webSearch}
-          onWebSearchChange={(webSearch) => setBriefDialog((current) => current ? { ...current, webSearch } : current)}
-          webSearchConfigured={webSearchConfigured}
-          confirming={briefDialog.confirming}
-          onConfirm={() => void confirmBriefDialog()}
-          onClose={closeBriefDialog}
-        />
+        <OverlayPortal>
+          <ResearchBriefDialog
+            brief={briefDialog.brief}
+            onBriefChange={(brief) => setBriefDialog((current) => current ? { ...current, brief } : current)}
+            generating={briefDialog.generating}
+            generationError={briefDialog.generationError}
+            webSearch={briefDialog.webSearch}
+            onWebSearchChange={(webSearch) => setBriefDialog((current) => current ? { ...current, webSearch } : current)}
+            webSearchConfigured={webSearchConfigured}
+            confirming={briefDialog.confirming}
+            onConfirm={() => void confirmBriefDialog()}
+            onClose={closeBriefDialog}
+          />
+        </OverlayPortal>
       )}
       {candidateResult && researchAuthTarget && (
-        <IngestAuthDialog
-          open
-          jobId={`research-${candidateResult.run.id}`}
-          subjectId={candidateResult.run.subjectId}
-          challenge={researchAuthTarget.challenge}
-          onClose={() => setResearchAuthTarget(null)}
-          onSubmit={async (credentials): Promise<UrlAuthSubmissionResult> => {
-            const run = await refetchResearchCandidates([researchAuthTarget.candidateId], credentials);
-            return {
-              jobId: run.approval?.coordinatorJobId ?? '',
-              status: 'pending',
-              expiresAt: '',
-              researchRun: run,
-            };
-          }}
-          onAuthenticated={() => setResearchAuthTarget(null)}
-        />
+        <OverlayPortal>
+          <IngestAuthDialog
+            open
+            jobId={`research-${candidateResult.run.id}`}
+            subjectId={candidateResult.run.subjectId}
+            challenge={researchAuthTarget.challenge}
+            onClose={() => setResearchAuthTarget(null)}
+            onSubmit={async (credentials): Promise<UrlAuthSubmissionResult> => {
+              const run = await refetchResearchCandidates([researchAuthTarget.candidateId], credentials);
+              return {
+                jobId: run.approval?.coordinatorJobId ?? '',
+                status: 'pending',
+                expiresAt: '',
+                researchRun: run,
+              };
+            }}
+            onAuthenticated={() => setResearchAuthTarget(null)}
+          />
+        </OverlayPortal>
       )}
 
       <div className="mt-6">

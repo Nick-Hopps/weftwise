@@ -10,7 +10,6 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   Check,
   ChevronDown,
@@ -30,6 +29,7 @@ import { eventLogLines, parseJobError, type JobLogLine } from '@/lib/job-log';
 import { jobActivityTitle } from '@/lib/tool-activity';
 import { SemanticIcon } from './tool-activity-icon';
 import { useI18n } from '@/components/i18n-provider';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 
 interface JobDetailDialogProps {
   jobId: string;
@@ -113,150 +113,151 @@ export function JobDetailDialog({ jobId, events, status, open, onClose }: JobDet
   // jobActivityTitle 返回的是 message key，必须过 t()——直接渲染会把 `jobs.activity.ingest` 上屏。
   const title = t(jobActivityTitle(events));
 
-  // 经 portal 渲染到 body：挂载点（JobsPanel/ProgressToast）祖先带 transform 类，
+  // 经 OverlayPortal 挂到 body：挂载点（JobsPanel/ProgressToast）祖先带 transform 类，
   // 会劫持 position:fixed 的包含块，导致全屏遮罩被钉在右下角小面板内。
-  return createPortal(
-    <div
-      role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      className="fixed inset-0 z-command flex items-start justify-center pt-[12vh] bg-overlay/40 backdrop-blur-sm animate-fade-in"
-    >
+  return (
+    <OverlayPortal>
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={`job-detail-title-${jobId}`}
-        className="flex h-[70vh] max-h-[640px] w-full max-w-2xl mx-4 flex-col bg-surface rounded-lg shadow-lg border border-border overflow-hidden animate-slide-down"
+        role="presentation"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+        className="fixed inset-0 z-command flex items-start justify-center pt-[12vh] bg-overlay/40 backdrop-blur-sm animate-fade-in"
       >
-        <div className="flex items-center justify-between h-12 shrink-0 px-4 border-b border-border">
-          <h2 id={`job-detail-title-${jobId}`} className="text-sm font-semibold text-foreground">
-            {title}
-            {status === 'completed' && ` — ${t('jobs.done')}`}
-            {status === 'failed' && ` — ${t('jobs.failed')}`}
-          </h2>
-          <IconButton
-            size="sm"
-            onClick={onClose}
-            aria-label={t('jobs.close')}
-            className="tip tip-l"
-            data-tip={t('jobs.closeShortcut')}
-          >
-            <X />
-          </IconButton>
-        </div>
-
-        <div className="flex min-h-0 flex-1 flex-col">
-          {/* 日志区 */}
-          <div className="shrink-0 border-b border-border bg-subtle/40 px-5 py-2.5 text-xs font-medium text-foreground-secondary">
-            {t('jobs.log', { count: lines.length })}
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={`job-detail-title-${jobId}`}
+          className="flex h-[70vh] max-h-[640px] w-full max-w-2xl mx-4 flex-col bg-surface rounded-lg shadow-lg border border-border overflow-hidden animate-slide-down"
+        >
+          <div className="flex items-center justify-between h-12 shrink-0 px-4 border-b border-border">
+            <h2 id={`job-detail-title-${jobId}`} className="text-sm font-semibold text-foreground">
+              {title}
+              {status === 'completed' && ` — ${t('jobs.done')}`}
+              {status === 'failed' && ` — ${t('jobs.failed')}`}
+            </h2>
+            <IconButton
+              size="sm"
+              onClick={onClose}
+              aria-label={t('jobs.close')}
+              className="tip tip-l"
+              data-tip={t('jobs.closeShortcut')}
+            >
+              <X />
+            </IconButton>
           </div>
-          <div
-            ref={logRef}
-            onScroll={handleScroll}
-            className="min-h-0 flex-1 overflow-y-auto px-3 py-2"
-          >
-            {lines.length === 0 ? (
-              <p className="px-2 py-3 text-xs text-foreground-tertiary">{t('jobs.noLogs')}</p>
-            ) : (
-              lines.map((line, idx) => (
-                <div
-                  key={idx}
-                  className={cn(
-                    'grid grid-cols-[4.5rem_1.25rem_minmax(0,1fr)] items-start gap-x-2 rounded-sm px-2 py-1.5 transition-colors hover:bg-subtle/60',
-                    line.tone === 'error' && 'bg-danger/5',
-                  )}
-                >
-                  <time className="pt-px font-mono text-[11px] leading-5 tabular-nums text-foreground-tertiary">
-                    {line.time}
-                  </time>
-                  <span className="flex h-5 items-center justify-center" aria-hidden="true">
-                    <LogEventIcon line={line} />
-                  </span>
-                  <span
+
+          <div className="flex min-h-0 flex-1 flex-col">
+            {/* 日志区 */}
+            <div className="shrink-0 border-b border-border bg-subtle/40 px-5 py-2.5 text-xs font-medium text-foreground-secondary">
+              {t('jobs.log', { count: lines.length })}
+            </div>
+            <div
+              ref={logRef}
+              onScroll={handleScroll}
+              className="min-h-0 flex-1 overflow-y-auto px-3 py-2"
+            >
+              {lines.length === 0 ? (
+                <p className="px-2 py-3 text-xs text-foreground-tertiary">{t('jobs.noLogs')}</p>
+              ) : (
+                lines.map((line, idx) => (
+                  <div
+                    key={idx}
                     className={cn(
-                      'min-w-0 whitespace-pre-wrap break-words text-[13px] leading-5 text-foreground-secondary',
-                      line.tone === 'success' && 'font-medium text-foreground',
-                      line.tone === 'warning' && 'text-warning',
-                      line.tone === 'error' && 'font-medium text-danger',
+                      'grid grid-cols-[4.5rem_1.25rem_minmax(0,1fr)] items-start gap-x-2 rounded-sm px-2 py-1.5 transition-colors hover:bg-subtle/60',
+                      line.tone === 'error' && 'bg-danger/5',
                     )}
                   >
-                    {line.text}
-                  </span>
+                    <time className="pt-px font-mono text-[11px] leading-5 tabular-nums text-foreground-tertiary">
+                      {line.time}
+                    </time>
+                    <span className="flex h-5 items-center justify-center" aria-hidden="true">
+                      <LogEventIcon line={line} />
+                    </span>
+                    <span
+                      className={cn(
+                        'min-w-0 whitespace-pre-wrap break-words text-[13px] leading-5 text-foreground-secondary',
+                        line.tone === 'success' && 'font-medium text-foreground',
+                        line.tone === 'warning' && 'text-warning',
+                        line.tone === 'error' && 'font-medium text-danger',
+                      )}
+                    >
+                      {line.text}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* 错误区（仅失败时） */}
+            {status === 'failed' && (
+              <div className="shrink-0 border-t border-border bg-danger/5 max-h-[45%] overflow-y-auto">
+                <div className="flex items-center justify-between px-4 py-2">
+                  <span className="text-xs font-medium text-danger">{t('common.error')}</span>
+                  {jobError && (
+                    <IconButton
+                      size="sm"
+                      onClick={copyError}
+                      aria-label={t('jobs.copyError')}
+                      className="tip tip-l"
+                      data-tip={copied ? t('jobs.copied') : t('jobs.copyErrorDetails')}
+                    >
+                      {copied ? <Check /> : <Copy />}
+                    </IconButton>
+                  )}
                 </div>
-              ))
+                <div className="px-4 pb-3 space-y-2">
+                  {jobQuery.isLoading && <p className="text-xs text-foreground-tertiary">{t('jobs.loadingError')}</p>}
+                  {jobError ? (
+                    <>
+                      <p className="text-sm font-medium text-foreground whitespace-pre-wrap break-words">
+                        {jobError.message}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setErrorExpanded((v) => !v)}
+                        aria-expanded={errorExpanded}
+                        data-tip={errorExpanded ? t('jobs.hideTechnical') : t('jobs.showTechnical')}
+                        className="tip tip-b flex items-center gap-1 text-xs text-foreground-secondary focus-ring"
+                      >
+                        {errorExpanded ? (
+                          <ChevronDown className="h-3 w-3" />
+                        ) : (
+                          <ChevronRight className="h-3 w-3" />
+                        )}
+                        {t('jobs.technicalDetails')}
+                      </button>
+                      {errorExpanded && (
+                        <div className="space-y-2 font-mono text-xs text-foreground-tertiary">
+                          {jobError.stack && <pre className="whitespace-pre-wrap break-words">{jobError.stack}</pre>}
+                          {jobError.cause && (
+                            <pre className="whitespace-pre-wrap break-words">cause: {jobError.cause}</pre>
+                          )}
+                          {jobError.responseText && (
+                            <pre className="whitespace-pre-wrap break-words">response: {jobError.responseText}</pre>
+                          )}
+                          {jobError.finishReason && (
+                            <pre className="whitespace-pre-wrap break-words">finishReason: {jobError.finishReason}</pre>
+                          )}
+                          {jobError.usage != null && (
+                            <pre className="whitespace-pre-wrap break-words">usage: {JSON.stringify(jobError.usage)}</pre>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    !jobQuery.isLoading && (
+                      <p className="text-sm text-foreground-secondary whitespace-pre-wrap break-words">
+                        {lines.filter((l) => l.isError).slice(-1)[0]?.text ?? t('jobs.noFailureDetails')}
+                      </p>
+                    )
+                  )}
+                </div>
+              </div>
             )}
           </div>
-
-          {/* 错误区（仅失败时） */}
-          {status === 'failed' && (
-            <div className="shrink-0 border-t border-border bg-danger/5 max-h-[45%] overflow-y-auto">
-              <div className="flex items-center justify-between px-4 py-2">
-                <span className="text-xs font-medium text-danger">{t('common.error')}</span>
-                {jobError && (
-                  <IconButton
-                    size="sm"
-                    onClick={copyError}
-                    aria-label={t('jobs.copyError')}
-                    className="tip tip-l"
-                    data-tip={copied ? t('jobs.copied') : t('jobs.copyErrorDetails')}
-                  >
-                    {copied ? <Check /> : <Copy />}
-                  </IconButton>
-                )}
-              </div>
-              <div className="px-4 pb-3 space-y-2">
-                {jobQuery.isLoading && <p className="text-xs text-foreground-tertiary">{t('jobs.loadingError')}</p>}
-                {jobError ? (
-                  <>
-                    <p className="text-sm font-medium text-foreground whitespace-pre-wrap break-words">
-                      {jobError.message}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setErrorExpanded((v) => !v)}
-                      aria-expanded={errorExpanded}
-                      data-tip={errorExpanded ? t('jobs.hideTechnical') : t('jobs.showTechnical')}
-                      className="tip tip-b flex items-center gap-1 text-xs text-foreground-secondary focus-ring"
-                    >
-                      {errorExpanded ? (
-                        <ChevronDown className="h-3 w-3" />
-                      ) : (
-                        <ChevronRight className="h-3 w-3" />
-                      )}
-                      {t('jobs.technicalDetails')}
-                    </button>
-                    {errorExpanded && (
-                      <div className="space-y-2 font-mono text-xs text-foreground-tertiary">
-                        {jobError.stack && <pre className="whitespace-pre-wrap break-words">{jobError.stack}</pre>}
-                        {jobError.cause && (
-                          <pre className="whitespace-pre-wrap break-words">cause: {jobError.cause}</pre>
-                        )}
-                        {jobError.responseText && (
-                          <pre className="whitespace-pre-wrap break-words">response: {jobError.responseText}</pre>
-                        )}
-                        {jobError.finishReason && (
-                          <pre className="whitespace-pre-wrap break-words">finishReason: {jobError.finishReason}</pre>
-                        )}
-                        {jobError.usage != null && (
-                          <pre className="whitespace-pre-wrap break-words">usage: {JSON.stringify(jobError.usage)}</pre>
-                        )}
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  !jobQuery.isLoading && (
-                    <p className="text-sm text-foreground-secondary whitespace-pre-wrap break-words">
-                      {lines.filter((l) => l.isError).slice(-1)[0]?.text ?? t('jobs.noFailureDetails')}
-                    </p>
-                  )
-                )}
-              </div>
-            </div>
-          )}
         </div>
       </div>
-    </div>,
-    document.body,
+    </OverlayPortal>
   );
 }

@@ -29,6 +29,7 @@ import {
   WorkspaceSummary,
   WorkspaceToolbar,
 } from '@/components/ui/workspace-page';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 import type { PendingActionView, WikiPage } from '@/lib/contracts';
 import { PendingActionCard } from '@/components/chat/pending-action-card';
 import { useI18n } from '@/components/i18n-provider';
@@ -357,18 +358,20 @@ export function TagsIndexView() {
       )}
 
       {governanceIntent && subjectId && (
-        <TagGovernanceDialog
-          sourceTag={governanceIntent.sourceTag}
-          suggestedTarget={governanceIntent.suggestedTarget}
-          existingTags={summaries.map((summary) => summary.tag)}
-          subjectId={subjectId}
-          onClose={() => setGovernanceIntent(null)}
-          onCreated={(action) => {
-            setLocalAction(action);
-            setActionError(null);
-            void queryClient.invalidateQueries({ queryKey: ['tag-actions', subjectId] });
-          }}
-        />
+        <OverlayPortal>
+          <TagGovernanceDialog
+            sourceTag={governanceIntent.sourceTag}
+            suggestedTarget={governanceIntent.suggestedTarget}
+            existingTags={summaries.map((summary) => summary.tag)}
+            subjectId={subjectId}
+            onClose={() => setGovernanceIntent(null)}
+            onCreated={(action) => {
+              setLocalAction(action);
+              setActionError(null);
+              void queryClient.invalidateQueries({ queryKey: ['tag-actions', subjectId] });
+            }}
+          />
+        </OverlayPortal>
       )}
     </WorkspacePage>
   );

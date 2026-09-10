@@ -114,4 +114,19 @@ describe('Health 逐条研究：弹窗取消后行内入口', () => {
     expect((reopened as HTMLTextAreaElement).value).toContain('tokio');
     expect(briefCalls).toBe(1);
   });
+
+  it('提示词弹窗经 portal 挂到 body：不当 WorkspacePage 的 space-y 子元素（否则 fixed 遮罩被 margin-top 顶偏、盖不住页头）', async () => {
+    const { container } = mount();
+
+    const research = await screen.findByRole('button', { name: 'Research topic' });
+    await waitFor(() => expect((research as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(research);
+
+    const dialog = await screen.findByRole('dialog');
+    const overlay = dialog.closest('[role="presentation"]');
+    expect(overlay).not.toBeNull();
+    // 挂载点必须是 body 直下：留在页面容器里就会继承 space-y-* 的 margin。
+    expect(overlay!.parentElement).toBe(document.body);
+    expect(container.contains(dialog)).toBe(false);
+  });
 });

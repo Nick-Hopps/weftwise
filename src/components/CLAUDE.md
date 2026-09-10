@@ -42,6 +42,7 @@
 - `tabs.tsx`
 - `switch.tsx` / `segmented.tsx` / `select.tsx`
 - `workspace-page.tsx` —— 知识运维页面共享骨架：统一 1080px 页面宽度、页头、无卡片指标带、sticky 工具栏与空/错状态；只承载视觉结构，不读取 Subject 或业务数据
+- `overlay-portal.tsx` —— 🆕 全屏遮罩的挂载出口：portal 到 `document.body`（挂载后才 portal，SSR 阶段返回 null）。**写在页面 JSX 里的全屏弹窗必须包它**：`WorkspacePage` 的 `space-y-*`（`> * + * { margin-top }`）同样落在 out-of-flow 子元素上，`fixed inset-0` 的遮罩会整体下移一个间距、盖不住页头（2026-09-11 实测遮罩 `rect.y=28`，视口高 704）；祖先带 `transform`/`filter` 时更会直接劫持 fixed 的包含块。弹窗组件本身不含 portal，才能继续用 `renderToStaticMarkup` 做 SSR 断言
 
 ### `wiki/` — wiki 页面渲染
 
@@ -211,6 +212,7 @@ src/components/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-11 | 全屏弹窗遮罩盖不满视口：新增 `ui/overlay-portal.tsx`，`health-view` 的提示词/候选/登录三个弹窗与 `tags-index-view` 的标签治理弹窗改经 portal 挂 body，`shared/job-detail-dialog` 复用同一 helper（去掉自建 `createPortal`）。根因是 `WorkspacePage` 的 `space-y-7` 把 `margin-top: 28px` 落到了 out-of-flow 的遮罩上（**不是 z-index**：遮罩 z=50 本就压住 header 的 20，实测 y=40 处命中的就是遮罩），顶部漏出 28px 正好露出页头上半截 |
 | 2026-09-11 | `health-view` 逐条研究：手动点开提示词弹窗生成完成后，同步写 `briefStates`（空 brief 记 `failed`），取消弹窗后行内入口显示「查看提示词」而非「研究主题」。原先只有批量入口更新 `briefStates`，手动生成的 brief 虽已进 sessionStorage 却在行上不可见。测试 `health/__tests__/health-view-brief.test.tsx`（首个挂载整个 `HealthView` 的 jsdom 测试）|
 | 2026-09-07 | 主题研究提示词弹窗：新增 `health/research-brief-dialog.tsx`；`health-view` 三处主动入口改弹窗、批量研究改后台生成 brief + 行内「查看提示词」（sessionStorage 恢复）、候选弹窗新增取文确认/重取/登录后重取/开始采集；`finding-row` 新增 `briefState` / `onOpenBrief`；`ingest-auth-dialog` 新增 `onSubmit` 自定义提交；`chat/pending-action-card` 研究卡内嵌可编辑简报 + 联网勾选，`onApprove` 带 override。spec/plan 见 `docs/{specs,plans}/2026-09-07-research-brief-dialog.md` |
 | 2026-09-04 | 并入正文后卡片消失 + 阅读位置不动：`explain-card` 去掉 merged 徽标与只读分支、确认文案改为明示删卡；`wiki-reading-view` 并入前记下锚点块在滚动容器里的视口偏移，删卡与 RSC 刷新都落地后拉回原位（新 `lib/scroll-anchor.ts`：`computeScrollCorrection` / `findScrollContainer` / `restoreViewportTop`，`behavior:'instant'` 绕开全局 smooth）。补偿有 2s / 2 次上限，且**必须沿占位符向前找块**——同块多张卡片的占位符相邻堆叠，只看 `previousElementSibling` 会静默失效。spec/plan 见 `docs/{specs,plans}/2026-09-04-explain-card-merge-cleanup.md` |
