@@ -35,6 +35,7 @@ import { ResearchCandidatesDialog } from './research-candidates-dialog';
 import { ResearchBacklogSection } from './research-backlog-section';
 import { IngestAuthDialog } from '@/app/(app)/_components/ingest-auth-dialog';
 import { ResearchBriefDialog } from './research-brief-dialog';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 import {
   clearStoredBrief,
   readStoredBrief,
@@ -943,7 +944,19 @@ export function HealthView() {
           const brief = Array.isArray(json.briefs) && typeof json.briefs[0] === 'string' ? json.briefs[0] : '';
           if (briefGenerationRef.current !== generation || !isCurrentOrigin(origin)) return;
           if (input.findingId) {
-            writeStoredBrief(origin.subjectId, ref, { brief, generatedAt: new Date().toISOString() });
+            // 与批量入口同一判据：空 brief 记 failed，行内入口才能提示手写而非「已生成」。
+            const failed = brief.trim().length === 0;
+            writeStoredBrief(origin.subjectId, ref, {
+              brief,
+              generatedAt: new Date().toISOString(),
+              ...(failed ? { failed: true } : {}),
+            });
+            // 弹窗背后的行内入口同步切成「查看提示词」：用户取消时提示词已暂存，
+            // 行上若还显示「研究主题」，再点就白白重生成一遍（也读不到暂存的那份）。
+            setBriefStates((current) => ({
+              ...current,
+              [input.findingId as string]: failed ? 'failed' : 'ready',
+            }));
           }
           setBriefDialog((current) => current ? { ...current, brief: current.brief || brief, generating: false } : current);
         } catch (error) {
@@ -2077,51 +2090,57 @@ export function HealthView() {
       </div>
 
       {candidateResult && (
-        <ResearchCandidatesDialog
-          run={candidateResult.run}
-          onClose={() => setCandidateResult(null)}
-          onApprove={approveResearchCandidates}
-          onDismiss={dismissResearchCandidates}
-          onRetry={retryResearchCandidates}
-          onReselect={reselectResearchCandidates}
-          onStartIngest={(ids) => void startResearchIngest(ids)}
-          onRefetch={(ids) => void refetchResearchCandidates(ids).catch(() => undefined)}
-          onLogin={openResearchLogin}
-          acting={researchActing}
-        />
+        <OverlayPortal>
+          <ResearchCandidatesDialog
+            run={candidateResult.run}
+            onClose={() => setCandidateResult(null)}
+            onApprove={approveResearchCandidates}
+            onDismiss={dismissResearchCandidates}
+            onRetry={retryResearchCandidates}
+            onReselect={reselectResearchCandidates}
+            onStartIngest={(ids) => void startResearchIngest(ids)}
+            onRefetch={(ids) => void refetchResearchCandidates(ids).catch(() => undefined)}
+            onLogin={openResearchLogin}
+            acting={researchActing}
+          />
+        </OverlayPortal>
       )}
       {briefDialog && (
-        <ResearchBriefDialog
-          brief={briefDialog.brief}
-          onBriefChange={(brief) => setBriefDialog((current) => current ? { ...current, brief } : current)}
-          generating={briefDialog.generating}
-          generationError={briefDialog.generationError}
-          webSearch={briefDialog.webSearch}
-          onWebSearchChange={(webSearch) => setBriefDialog((current) => current ? { ...current, webSearch } : current)}
-          webSearchConfigured={webSearchConfigured}
-          confirming={briefDialog.confirming}
-          onConfirm={() => void confirmBriefDialog()}
-          onClose={closeBriefDialog}
-        />
+        <OverlayPortal>
+          <ResearchBriefDialog
+            brief={briefDialog.brief}
+            onBriefChange={(brief) => setBriefDialog((current) => current ? { ...current, brief } : current)}
+            generating={briefDialog.generating}
+            generationError={briefDialog.generationError}
+            webSearch={briefDialog.webSearch}
+            onWebSearchChange={(webSearch) => setBriefDialog((current) => current ? { ...current, webSearch } : current)}
+            webSearchConfigured={webSearchConfigured}
+            confirming={briefDialog.confirming}
+            onConfirm={() => void confirmBriefDialog()}
+            onClose={closeBriefDialog}
+          />
+        </OverlayPortal>
       )}
       {candidateResult && researchAuthTarget && (
-        <IngestAuthDialog
-          open
-          jobId={`research-${candidateResult.run.id}`}
-          subjectId={candidateResult.run.subjectId}
-          challenge={researchAuthTarget.challenge}
-          onClose={() => setResearchAuthTarget(null)}
-          onSubmit={async (credentials): Promise<UrlAuthSubmissionResult> => {
-            const run = await refetchResearchCandidates([researchAuthTarget.candidateId], credentials);
-            return {
-              jobId: run.approval?.coordinatorJobId ?? '',
-              status: 'pending',
-              expiresAt: '',
-              researchRun: run,
-            };
-          }}
-          onAuthenticated={() => setResearchAuthTarget(null)}
-        />
+        <OverlayPortal>
+          <IngestAuthDialog
+            open
+            jobId={`research-${candidateResult.run.id}`}
+            subjectId={candidateResult.run.subjectId}
+            challenge={researchAuthTarget.challenge}
+            onClose={() => setResearchAuthTarget(null)}
+            onSubmit={async (credentials): Promise<UrlAuthSubmissionResult> => {
+              const run = await refetchResearchCandidates([researchAuthTarget.candidateId], credentials);
+              return {
+                jobId: run.approval?.coordinatorJobId ?? '',
+                status: 'pending',
+                expiresAt: '',
+                researchRun: run,
+              };
+            }}
+            onAuthenticated={() => setResearchAuthTarget(null)}
+          />
+        </OverlayPortal>
       )}
 
       <div className="mt-6">
