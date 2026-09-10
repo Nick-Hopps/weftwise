@@ -257,6 +257,37 @@ describe('error part 非 Error 载荷归一化', () => {
     expect((thrown as Error).message).not.toContain('abc123');
   });
 
+  it('各类 *_token 凭证键名都要遮——收紧 token 匹配不得放跑真凭证', async () => {
+    const thrown = await throwOfErrorPart({
+      message: 'denied',
+      api_token: 'AAA-secret',
+      session_token: 'BBB-secret',
+      csrf_token: 'CCC-secret',
+      jwt: 'DDD-secret',
+      access_key: 'EEE-secret',
+      pwd: 'FFF-secret',
+    });
+
+    for (const leak of ['AAA', 'BBB', 'CCC', 'DDD', 'EEE', 'FFF']) {
+      expect((thrown as Error).message).not.toContain(`${leak}-secret`);
+    }
+  });
+
+  it('复数 tokens 键但值是字符串仍视为凭证——用量计数一定是数字', async () => {
+    const thrown = await throwOfErrorPart({ message: 'denied', tokens: 'GGG-secret' });
+
+    expect((thrown as Error).message).not.toContain('GGG-secret');
+  });
+
+  it('Basic 认证头与大小写变体也遮蔽', async () => {
+    const thrown = await throwOfErrorPart({
+      message: 'Authorization: Basic dXNlcjpwYXNz rejected; bearer sk-live-99887766 too',
+    });
+
+    expect((thrown as Error).message).not.toContain('dXNlcjpwYXNz');
+    expect((thrown as Error).message).not.toContain('sk-live-99887766');
+  });
+
   it('用量字段不被误伤——total_tokens 是排障最需要的信息，不该当成凭证遮掉', async () => {
     const thrown = await throwOfErrorPart({
       message: 'budget exceeded',

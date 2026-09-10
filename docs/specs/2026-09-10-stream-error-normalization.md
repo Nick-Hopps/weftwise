@@ -131,3 +131,18 @@
 | Minor-9 | `probeMessage` 顺序与 spec 文字措辞有出入（行为等价） | 已对齐 spec 决策 2 的表述 |
 
 CHANGELOG 中「所有 LLM 报错带上 `[Task][Model]`」的口径已按评审意见收窄：`streamTextResponse` / `generateEmbeddings` 无 catch，不在覆盖范围内。
+
+## 八、第二轮复核处置（2026-09-10）
+
+第二轮只复核修复本身。子代理确认循环引用重写正确（12 组构造实跑，含嵌套数组、`toJSON`、2000 层嵌套、经数组成环），并确认全仓库只有两处手写消费流。两条 Important 均属实：
+
+| 编号 | 问题 | 处置 |
+|---|---|---|
+| I-A | **Minor-1 的剥前缀在本 spec 的原始触发路径上不生效**：正则锚定了行首，而 `lint-service:186` 会把标注后的 message 包进 `Semantic lint failed for N subject(s): <slug>: …`，前缀落到句中剥不掉；多次包装也只剥一次 | 已修：抽出 `stripLlmAnnotations`，去锚点改全局替换，并对 `causeText` 一并剥。**教训**：上一轮我的测试只覆盖了行首形态——那是照着实现写测试，而不是照着真实调用链写。lint 恰恰是唯一会二次包装的消费方，也正是这个 spec 的来源 |
+| I-B | Minor-3 收紧 `token` 换来真实漏洞：`api_token` / `session_token` / `csrf_token` 全部泄露，另漏 `jwt` / `access_key` / `pwd`；而 I-1 的修复同时把这段文本经 SSE 推到了浏览器，威胁模型从「日志可读性」升级为「面向客户端的输出过滤」 | 已修：`token` 恢复裸配，用量豁免改为**复数 `tokens` 且值为数字**（用量一定是计数、凭证一定是字符串，按类型区分比枚举键名可靠）；补 `jwt`/`access_key`/`pwd`；`INLINE_CREDENTIAL_PATTERN` 加 `i` 标志与 `Basic`、JWT 三段式 |
+
+Minor 处置：M-2 已补两条 query route 测试（**变异检验 2 条中仅 1 条真红**——凭证那条在旧代码上也绿，因为 `[object Object]` 本就把一切藏住了，它只作为 masking 的回归护栏，不算锁住 I-1）；M-3 已修（console 行改打未标注文案，`prefix` 本就承载 task/model）；M-1、M-4、M-5 记录如下，不改：
+
+- **M-1**：`explain-cards/route.ts:96` 消费的是 `textStream`，而 ai@5 的 `textStream` **只 enqueue `text-delta`、直接丢弃 error part 且不 error 掉流**。故它拿不到 `part.error`，与归一化无关；副作用是网关吐 error part 时它静默走到 `fullText` 为空 → `throw new Error('empty explanation')`，真实故障 100% 丢失（比 `[object Object]` 更糟）。**既有缺陷，本 spec 范围外**，留底以免下一个人重查。
+- **M-4**：本轮 8 条新测试变异检验为 7/8，「剥前缀不影响正文里的真实状态码」是防过度剥离的守护性断言，在修复前也绿。第七节开头「13 条全红」只适用于第一轮。
+- **M-5**：若错误对象允许加属性但 `message` 不可写（sealed 或 message 是 getter），会出现 `ANNOTATED` 已置位而前缀没打上，后续标注被幂等门挡掉。静默降级正是意图，无害。

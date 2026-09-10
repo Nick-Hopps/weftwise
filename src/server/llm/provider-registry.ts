@@ -198,15 +198,11 @@ export async function generateStructuredOutput<T>(
         }
       }
     }
-    // 先标注再打日志：否则 console 那行没有 [Task][Model]，而事件与 UI 有，
-    // 同一次故障在两条链路上形态不同，排障时容易误判成两回事。
-    annotateLlmError(err, route);
-    console.error(
-      `${prefix} failed after ${elapsed}s:`,
-      err instanceof Error ? err.message : err,
-      details,
-    );
-    throw err;
+    // console 行已有 `prefix` 承载 task/model，故先取未标注的文案再标注，避免同一前缀
+    // 在一行里打两遍；标注本身是给事件与 UI 用的（那两处没有 prefix）。
+    const rawMessage = err instanceof Error ? err.message : err;
+    console.error(`${prefix} failed after ${elapsed}s:`, rawMessage, details);
+    throw annotateLlmError(err, route);
   } finally {
     clearTimeout(timeoutId);
     options.abortSignal?.removeEventListener('abort', abortFromCaller);

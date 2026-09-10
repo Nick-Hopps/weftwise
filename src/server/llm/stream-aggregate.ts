@@ -34,15 +34,28 @@ const PAYLOAD_SERIALIZATION_LIMIT = 500;
 const HEAD_LIMIT = 300;
 
 /**
- * 按字段名遮蔽的键（小写比较）。只匹配键名，不对值做全文正则——避免误伤正文。
- * `token` 刻意不裸配：`total_tokens` / `maxTokens` / `tokenizer` 是排障最需要的用量信息，
- * 遮掉它们等于为了防凭证泄露把诊断也一起蒙上。
+ * 按字段名遮蔽的键（大小写不敏感）。`token` 必须裸配——`api_token` / `session_token` /
+ * `csrf_token` 都是真凭证，靠枚举前缀一定会漏。用量计数的豁免不靠键名白名单，
+ * 见 `isUsageTokenField`。
  */
 const SENSITIVE_KEY_PATTERN =
-  /(authorization|api[-_]?key|secret|password|passwd|cookie|credentials?|private[-_]?key|signature|session[-_]?id|(access|refresh|auth|id|bearer)[-_]?token|^token$|^auth$|^key$)/i;
+  /(authorization|api[-_]?key|access[-_]?key|secret|password|passwd|^pwd$|cookie|credentials?|private[-_]?key|signature|session|jwt|token|^auth$|^key$)/i;
 
-/** 值内联凭证的窄替换：遮蔽不了键名时（主文案就是一句话），至少把 Bearer / sk- 串抹掉。 */
-const INLINE_CREDENTIAL_PATTERN = /\b(Bearer\s+\S+|sk-[A-Za-z0-9_-]{8,})/g;
+/**
+ * 用量计数豁免：`total_tokens` / `maxTokens` / `cachedInputTokens` 是排障最需要的信息，
+ * 遮掉等于为防泄露把诊断一起蒙上。判据是**复数 tokens 且值为数字**——用量一定是计数，
+ * 凭证一定是字符串，靠类型区分比枚举键名可靠。
+ */
+function isUsageTokenField(key: string, value: unknown): boolean {
+  return typeof value === 'number' && /tokens$/i.test(key);
+}
+
+/**
+ * 值内联凭证的窄替换：键名遮蔽管不到「凭证写在一句话里」的形态
+ *（`message: "... Authorization: Bearer sk-... rejected"`），而这正是最常见的回显方式。
+ */
+const INLINE_CREDENTIAL_PATTERN =
+  /\b(Bearer\s+\S+|Basic\s+\S+|sk-[A-Za-z0-9_-]{8,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)/gi;
 
 /** 主文案脱敏 + 截断。凭证回显最常见的落点恰恰是文案本身，不能只管序列化片段。 */
 function sanitizeHead(text: string): string {
@@ -62,7 +75,7 @@ function serializePayload(payload: unknown): string {
   const ancestors: unknown[] = [];
   try {
     const json = JSON.stringify(payload, function (this: unknown, key, value) {
-      if (key && SENSITIVE_KEY_PATTERN.test(key)) return '***';
+      if (key && SENSITIVE_KEY_PATTERN.test(key) && !isUsageTokenField(key, value)) return '***';
       // 键名不敏感、值里却内联着凭证是常见形态（`message: "... Bearer sk-... rejected"`），
       // 只按键名遮蔽会让凭证从 message 字段整条漏进 job_events。
       if (typeof value === 'string') return value.replace(INLINE_CREDENTIAL_PATTERN, '***');

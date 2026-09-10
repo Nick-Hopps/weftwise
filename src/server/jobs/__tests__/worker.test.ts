@@ -128,6 +128,31 @@ describe('decideJobFailureAction', () => {
     expect(decideJobFailureAction(annotated, 1, 2)).toBe('fail');
   });
 
+  it('前缀被外层包装推到句中时也要剥——lint 正是这么包的（本 spec 的原始触发路径）', () => {
+    // lint-service:186 把标注后的 message 拼进 `Semantic lint failed for N subject(s): <slug>: <msg>`
+    const wrapped = new Error(
+      'Semantic lint failed for 1 subject(s): linear-algebra: '
+        + '[Task: lint][Model: openai:gpt-4-turbo-0429] 401 Unauthorized: invalid api key',
+    );
+
+    expect(decideJobFailureAction(wrapped, 1, 2)).toBe('fail');
+  });
+
+  it('多次包装出现两个前缀时全部剥掉', () => {
+    const doubled = new Error(
+      '[Task: a][Model: m-0429] [Task: a][Model: m-0429] 401 Unauthorized',
+    );
+
+    expect(decideJobFailureAction(doubled, 1, 2)).toBe('fail');
+  });
+
+  it('cause 里的前缀同样不参与匹配', () => {
+    const err = new Error('wrapper failed');
+    err.cause = new Error('[Task: lint][Model: openai:gpt-4-turbo-0429] 401 Unauthorized');
+
+    expect(decideJobFailureAction(err, 1, 2)).toBe('fail');
+  });
+
   it('剥前缀不影响正文里的真实状态码', () => {
     const annotated = new Error(
       '[Task: lint][Model: anthropic:claude-sonnet-5] upstream returned 503',
