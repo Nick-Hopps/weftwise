@@ -78,7 +78,7 @@ export function TagGovernanceDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      className="fixed inset-0 z-command flex items-center justify-center bg-overlay/40 p-4 backdrop-blur-sm animate-fade-in"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !busy) onClose();
       }}
@@ -87,7 +87,7 @@ export function TagGovernanceDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="tag-governance-title"
-        className="w-full max-w-md rounded-lg border border-border bg-surface shadow-lg"
+        className="w-full max-w-md rounded-lg border border-border bg-surface shadow-lg animate-slide-down"
       >
         <header className="flex items-start justify-between gap-4 border-b border-border px-4 py-3">
           <div className="min-w-0">

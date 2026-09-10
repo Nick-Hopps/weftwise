@@ -101,7 +101,7 @@
 - `tag-review-queue.tsx` —— 无请求的 Review 展示层：按格式变体、非重复单次标签、未标记页面分区；格式变体使用 `Preview merge` 上抛源标签与推荐目标，未标记页面只导航、不复制 metadata 写入能力
 - `tag-pages-view.tsx` —— 标签组合浏览：单标签页面列表扩展为摘要/更新时间/关联标签视图，相关标签可叠加为 `with` 条件并在 `Match all / Match any` 间切换；搜索、排序、组合条件同步到 URL
 - `use-tag-search-params.ts` / `tags-route-fallback.tsx` —— 两个 Tags 路由共用的 URL 状态更新器与 Suspense 加载态
-- `tag-governance-dialog.tsx` / `tag-governance-state.ts` —— Rename/Merge/Delete 意图表单与工作台审批恢复逻辑；表单只请求服务端预览，批准/拒绝复用 PendingActionCard 和通用审批 API
+- `tag-governance-dialog.tsx` / `tag-governance-state.ts` —— Rename/Merge/Delete 意图表单与工作台审批恢复逻辑；表单只请求服务端预览，批准/拒绝复用 PendingActionCard 和通用审批 API；遮罩与其余全屏弹窗同一套配方（`z-command` + `bg-overlay/40` + `backdrop-blur-sm` + 淡入/下滑，经 `OverlayPortal` 挂 body）
 
 ### `health/`
 
@@ -212,6 +212,7 @@ src/components/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-11 | `tag-governance-dialog` 遮罩收进设计 token：`z-50` → `z-command`、`bg-black/40` → `bg-overlay/40`（后者跟随主题，前者在暗色下压不出层次），并补 `backdrop-blur-sm` 与淡入/下滑动效，与其余全屏弹窗一致 |
 | 2026-09-11 | 全屏弹窗遮罩盖不满视口：新增 `ui/overlay-portal.tsx`，`health-view` 的提示词/候选/登录三个弹窗与 `tags-index-view` 的标签治理弹窗改经 portal 挂 body，`shared/job-detail-dialog` 复用同一 helper（去掉自建 `createPortal`）。根因是 `WorkspacePage` 的 `space-y-7` 把 `margin-top: 28px` 落到了 out-of-flow 的遮罩上（**不是 z-index**：遮罩 z=50 本就压住 header 的 20，实测 y=40 处命中的就是遮罩），顶部漏出 28px 正好露出页头上半截 |
 | 2026-09-11 | `health-view` 逐条研究：手动点开提示词弹窗生成完成后，同步写 `briefStates`（空 brief 记 `failed`），取消弹窗后行内入口显示「查看提示词」而非「研究主题」。原先只有批量入口更新 `briefStates`，手动生成的 brief 虽已进 sessionStorage 却在行上不可见。测试 `health/__tests__/health-view-brief.test.tsx`（首个挂载整个 `HealthView` 的 jsdom 测试）|
 | 2026-09-07 | 主题研究提示词弹窗：新增 `health/research-brief-dialog.tsx`；`health-view` 三处主动入口改弹窗、批量研究改后台生成 brief + 行内「查看提示词」（sessionStorage 恢复）、候选弹窗新增取文确认/重取/登录后重取/开始采集；`finding-row` 新增 `briefState` / `onOpenBrief`；`ingest-auth-dialog` 新增 `onSubmit` 自定义提交；`chat/pending-action-card` 研究卡内嵌可编辑简报 + 联网勾选，`onApprove` 带 override。spec/plan 见 `docs/{specs,plans}/2026-09-07-research-brief-dialog.md` |
