@@ -29,6 +29,7 @@ enrich 阶段报 `Failed after 3 attempts. Last error: bad response status code 
 - **返回值契约逐字段不变**：`GenerationResult`（output/inputTokens/outputTokens/cacheHitTokens）、`generateStructuredOutput` 返回 `T`、`generateTextWithTools` 返回 `{ text }`。
 - **错误语义等价**：
   - `streamText` 的错误不能被静默吞掉（SDK 流式路径错误经 error part 传递），聚合处必须 rethrow，使上层 catch（`summarizeGenerationError`、schema 恢复、finish 重试、worker `isRetryableError`）行为不变。
+    > **2026-09-10 修订**：本条「原样 rethrow」已收窄为「**Error 实例原样上抛，非 Error 载荷归一化成 Error 后上抛**」。此处「使上层 catch 行为不变」的前提是载荷为 Error，而 SDK 对 `part.error` 不做类型保证——裸对象/裸字符串会让上述三个 catch 同时失效。见 `docs/specs/2026-09-10-stream-error-normalization.md`。
   - `generateObject → streamObject` 后，`NoObjectGeneratedError` 仍须携带 `text`/`usage`（`recoverStructuredOutput` 与 `schemaRetries` 依赖它）。
 - **工具循环特性保留**：`stopWhen: stepCountIs`、`prepareStep`（末步收窄 finish）、`experimental_repairToolCall`——`streamText` 均需等价接入。
 - **timeoutMs 语义不变**：仍作为整次调用的总超时 abort（流式下网关不再抢先切断，20 分钟客户端上限继续兜底）。
