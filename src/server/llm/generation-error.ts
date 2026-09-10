@@ -1,3 +1,26 @@
+/** 已标注标记：错误会穿过多层 catch，用它保证前缀不叠加。 */
+const ANNOTATED = Symbol.for('weftwise.llm.errorAnnotated');
+
+/**
+ * 给错误打上任务与模型标记，返回**同一对象**。
+ *
+ * 为什么就地改写而不包装：`NoObjectGeneratedError.isInstance`（`provider-registry:168`、
+ * `agent-loop:255`）、`AgentCancelled` 与 `worker:157` 的重试归类都按错误身份判定，
+ * 包装会让这些分支全部失配。
+ *
+ * 为什么进 `message` 而不是只挂属性：这条文本要落进 `job_events.message` 与 UI，
+ * 多供应商下「哪个任务打的哪个模型」是排障的第一个问题，而 `prefix` 此前只进 console。
+ */
+export function annotateLlmError<T>(err: T, route: { task: string; logLabel: string }): T {
+  if (!(err instanceof Error)) return err;
+
+  const marked = err as Error & { [ANNOTATED]?: boolean };
+  if (marked[ANNOTATED]) return err;
+  marked[ANNOTATED] = true;
+  err.message = `[Task: ${route.task}][Model: ${route.logLabel}] ${err.message}`;
+  return err;
+}
+
 export interface GenerationErrorSummary {
   finishReason?: string;
   /** 模型原始输出（截断）；仅允许在明确可承载正文的内部诊断事件中启用。 */

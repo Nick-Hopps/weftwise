@@ -18,7 +18,7 @@ import { resolveTask } from './task-router';
 import { LLMConfigError } from './errors';
 import { AgentCancelled } from '../agents/runtime/errors';
 import { recordUsage } from '../db/repos/usage-repo';
-import { summarizeGenerationError } from './generation-error';
+import { annotateLlmError, summarizeGenerationError } from './generation-error';
 
 /** shouldCancel 轮询间隔（ms）——固定 2s，兼顾及时性与开销。 */
 const CANCEL_POLL_INTERVAL_MS = 2000;
@@ -194,7 +194,7 @@ export async function generateStructuredOutput<T>(
       err instanceof Error ? err.message : err,
       details,
     );
-    throw err;
+    throw annotateLlmError(err, route);
   } finally {
     clearTimeout(timeoutId);
     options.abortSignal?.removeEventListener('abort', abortFromCaller);
@@ -374,7 +374,7 @@ export async function generateTextWithTools(
     return { text: result.text };
   } catch (err) {
     if (cancelledRef.current) throw new AgentCancelled();
-    throw err;
+    throw annotateLlmError(err, route);
   } finally {
     clearTimeout(timeoutId);
     stopCancelPolling();

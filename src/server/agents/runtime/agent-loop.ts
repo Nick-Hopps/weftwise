@@ -8,7 +8,7 @@ import type { ZodSchema } from 'zod';
 import type { AgentContext, SkillTemplate } from '../types';
 import { resolveTask } from '../../llm/task-router';
 import { resolveModel, withAnthropicStructuredOutputDefault, schemaRetrySystemPrompt } from '../../llm/provider-registry';
-import { summarizeGenerationError } from '../../llm/generation-error';
+import { annotateLlmError, summarizeGenerationError } from '../../llm/generation-error';
 import { getAgentTaskRouterMode } from '../../db/repos/settings-repo';
 import { recordUsage } from '../../db/repos/usage-repo';
 import { createRunStepTracker } from './budget';
@@ -95,6 +95,8 @@ export async function runAgentLoop(opts: {
   } catch (err) {
     // 结构化输出失败（解析失败 / 不符合 schema，恢复也补不了）：emit 富诊断（原始输出 + 问题路径），
     // 让"哪页/哪块、模型吐了什么、哪个字段错"在 job_events 与 UI 直接可见，再原样上抛。
+    // agent 路径自行 streamObject/streamText，不经 provider-registry，故任务/模型在此标注。
+    annotateLlmError(err, route);
     ctx.emit('agent:error', `${skill.name} generation failed${label ? ` for ${label}` : ''}`, {
       runId,
       parentRunId: ctx.parentRunId,
