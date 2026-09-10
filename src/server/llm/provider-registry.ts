@@ -18,7 +18,7 @@ import { resolveTask } from './task-router';
 import { LLMConfigError } from './errors';
 import { AgentCancelled } from '../agents/runtime/errors';
 import { recordUsage } from '../db/repos/usage-repo';
-import { summarizeGenerationError } from './generation-error';
+import { annotateLlmError, summarizeGenerationError } from './generation-error';
 
 /** shouldCancel 轮询间隔（ms）——固定 2s，兼顾及时性与开销。 */
 const CANCEL_POLL_INTERVAL_MS = 2000;
@@ -185,16 +185,24 @@ export async function generateStructuredOutput<T>(
       if (e.usage) details.usage = e.usage;
       if (e.finishReason) details.finishReason = e.finishReason;
       if (e.cause) {
-        details.cause =
-          e.cause instanceof Error ? e.cause.message : String(e.cause);
+        // cause 现在可能是归一化保留下来的原始裸载荷，String() 会打出 [object Object]
+        // ——正是本次要根治的症状，别在诊断日志里复刻一遍。
+        if (e.cause instanceof Error) details.cause = e.cause.message;
+        else if (typeof e.cause === 'string') details.cause = e.cause;
+        else {
+          try {
+            details.cause = JSON.stringify(e.cause);
+          } catch {
+            details.cause = String(e.cause);
+          }
+        }
       }
     }
-    console.error(
-      `${prefix} failed after ${elapsed}s:`,
-      err instanceof Error ? err.message : err,
-      details,
-    );
-    throw err;
+    // console 行已有 `prefix` 承载 task/model，故先取未标注的文案再标注，避免同一前缀
+    // 在一行里打两遍；标注本身是给事件与 UI 用的（那两处没有 prefix）。
+    const rawMessage = err instanceof Error ? err.message : err;
+    console.error(`${prefix} failed after ${elapsed}s:`, rawMessage, details);
+    throw annotateLlmError(err, route);
   } finally {
     clearTimeout(timeoutId);
     options.abortSignal?.removeEventListener('abort', abortFromCaller);
@@ -374,7 +382,7 @@ export async function generateTextWithTools(
     return { text: result.text };
   } catch (err) {
     if (cancelledRef.current) throw new AgentCancelled();
-    throw err;
+    throw annotateLlmError(err, route);
   } finally {
     clearTimeout(timeoutId);
     stopCancelPolling();

@@ -110,6 +110,19 @@ const NON_RETRYABLE_ERROR_NAMES = new Set([
   'SubjectError',
 ]);
 
+/**
+ * 剥掉 `annotateLlmError` 打的 `[Task: x][Model: y]` 标注再做关键字匹配。
+ *
+ * 模型名里的数字会撞关键字——`gpt-4-turbo-0429` 的 `0429` 命中 `429`，把 401 这类
+ * 永久性错误变成重试 3 次。**不能锚定行首**：外层还会再包一层
+ *（`lint-service:186` 拼成 `Semantic lint failed for N subject(s): <slug>: <标注后的 msg>`），
+ * 标注因此落在句中；也可能出现多次，故用全局替换。
+ * 该模式只可能由 annotateLlmError 产生，无误伤面。
+ */
+function stripLlmAnnotations(text: string): string {
+  return text.replace(/\[Task: [^\]]*\]\[Model: [^\]]*\]\s*/g, '');
+}
+
 function isRetryableError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   if (NON_RETRYABLE_ERROR_NAMES.has(error.name)) return false;
@@ -123,7 +136,7 @@ function isRetryableError(error: unknown): boolean {
   // 两处都搜一遍关键字。
   const cause = (error as { cause?: unknown }).cause;
   const causeText = typeof cause === 'string' ? cause : cause instanceof Error ? cause.message : '';
-  const msg = `${error.message} ${causeText}`.toLowerCase();
+  const msg = stripLlmAnnotations(`${error.message} ${causeText}`).toLowerCase();
   return (
     msg.includes('aborted') ||
     msg.includes('timeout') ||

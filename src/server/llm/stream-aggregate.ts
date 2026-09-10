@@ -9,11 +9,132 @@
  * - streamText 在零 step 失败时以 NoOutputGeneratedError reject 各 promise，但真实错误
  *   （如 524）只在 error part 里——rethrow error part 才能让 worker 的 isRetryableError
  *   与 summarizeGenerationError 拿到与非流式一致的错误对象。
+ *
+ * error part 的上抛契约（2026-09-10 收窄，原为「一律原样上抛」）：
+ * **Error 实例原样上抛；非 Error 载荷归一化成 Error 后上抛。**
+ * SDK 对 `part.error` 不做类型保证——`@ai-sdk/openai` 与 `@ai-sdk/anthropic` 给裸对象、
+ * `@ai-sdk/openai-compatible` 给裸字符串。而上面那个「与非流式一致」的前提恰恰是
+ * 「载荷是 Error」：裸对象直抵下游会同时打瞎 summarizeGenerationError（返 `{}`）、
+ * lint-service 的 `String(error)`（得 `[object Object]`）和 worker 的 isRetryableError
+ * （`!(error instanceof Error)` 直接判死，瞬时网关故障零重试）。
+ * 见 `docs/specs/2026-09-10-stream-error-normalization.md`。
  * - streamObject 的 finish 解析/校验失败不产生 error part，而是 reject `object` promise
  *   （NoObjectGeneratedError 携带 text/usage）——这条路径必须原样上抛，
  *   recoverStructuredOutput / schemaRetries 依赖 err.text。
  */
 import type { LanguageModelUsage, ProviderMetadata } from 'ai';
+
+// ---------------------------------------------------------------------------
+// error part 载荷归一化
+// ---------------------------------------------------------------------------
+
+/** 序列化片段的长度上限：够装下典型网关错误体的头部，又不至于糊满一行 UI。 */
+const PAYLOAD_SERIALIZATION_LIMIT = 500;
+/** 主文案上限：openai-compatible 的载荷就是一整个字符串，网关可能塞一整页 HTML 错误页。 */
+const HEAD_LIMIT = 300;
+
+/**
+ * 按字段名遮蔽的键（大小写不敏感）。`token` 必须裸配——`api_token` / `session_token` /
+ * `csrf_token` 都是真凭证，靠枚举前缀一定会漏。用量计数的豁免不靠键名白名单，
+ * 见 `isUsageTokenField`。
+ */
+const SENSITIVE_KEY_PATTERN =
+  /(authorization|api[-_]?key|access[-_]?key|secret|password|passwd|^pwd$|cookie|credentials?|private[-_]?key|signature|session|jwt|token|^auth$|^key$)/i;
+
+/**
+ * 用量计数豁免：`total_tokens` / `maxTokens` / `cachedInputTokens` 是排障最需要的信息，
+ * 遮掉等于为防泄露把诊断一起蒙上。判据是**复数 tokens 且值为数字**——用量一定是计数，
+ * 凭证一定是字符串，靠类型区分比枚举键名可靠。
+ */
+function isUsageTokenField(key: string, value: unknown): boolean {
+  return typeof value === 'number' && /tokens$/i.test(key);
+}
+
+/**
+ * 值内联凭证的窄替换：键名遮蔽管不到「凭证写在一句话里」的形态
+ *（`message: "... Authorization: Bearer sk-... rejected"`），而这正是最常见的回显方式。
+ */
+const INLINE_CREDENTIAL_PATTERN =
+  /\b(Bearer\s+\S+|Basic\s+\S+|sk-[A-Za-z0-9_-]{8,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)/gi;
+
+/** 主文案脱敏 + 截断。凭证回显最常见的落点恰恰是文案本身，不能只管序列化片段。 */
+function sanitizeHead(text: string): string {
+  const masked = text.replace(INLINE_CREDENTIAL_PATTERN, '***');
+  return masked.length > HEAD_LIMIT ? `${masked.slice(0, HEAD_LIMIT)}…` : masked;
+}
+
+/**
+ * 安全序列化：遮蔽敏感字段、处理循环引用。
+ * 在错误处理路径上抛二次错误是最坏的形态，故 JSON.stringify 的失败必须被吃掉。
+ */
+function serializePayload(payload: unknown): string {
+  // 只在**当前路径**（祖先链）上判环。用 WeakSet 只增不减会把 `{x: shared, y: shared}`
+  // 这种非环的共享引用误标成 [Circular]，白丢一半诊断信息。
+  // replacer 里的 `this` 是 value 所属的容器对象，据此回退到正确的祖先深度——
+  // 因此这里必须是 function 而非箭头函数。
+  const ancestors: unknown[] = [];
+  try {
+    const json = JSON.stringify(payload, function (this: unknown, key, value) {
+      if (key && SENSITIVE_KEY_PATTERN.test(key) && !isUsageTokenField(key, value)) return '***';
+      // 键名不敏感、值里却内联着凭证是常见形态（`message: "... Bearer sk-... rejected"`），
+      // 只按键名遮蔽会让凭证从 message 字段整条漏进 job_events。
+      if (typeof value === 'string') return value.replace(INLINE_CREDENTIAL_PATTERN, '***');
+      if (value && typeof value === 'object') {
+        while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) ancestors.pop();
+        if (ancestors.includes(value)) return '[Circular]';
+        ancestors.push(value);
+      }
+      return value;
+    });
+    if (json === undefined) return String(payload);
+    return json.length > PAYLOAD_SERIALIZATION_LIMIT
+      ? `${json.slice(0, PAYLOAD_SERIALIZATION_LIMIT)}…`
+      : json;
+  } catch (err) {
+    return `<unserializable payload: ${err instanceof Error ? err.message : String(err)}>`;
+  }
+}
+
+/**
+ * 探测主文案。顺序依 SDK 各 provider 的实测形态而定（2026-09-10 查 node_modules）：
+ * - `@ai-sdk/openai-compatible:526` enqueue 的是 `value.error.message`——**裸字符串**
+ * - `@ai-sdk/openai:919` / `@ai-sdk/anthropic:3516` enqueue 的是 `value.error`——裸对象，
+ *   且 SDK 已拆掉外层，故 `message` 在顶层而非 `payload.error.message`
+ * 第三顺位留给未拆外层的 provider。
+ */
+function probeMessage(payload: unknown): string | undefined {
+  if (typeof payload === 'string') return payload;
+  if (!payload || typeof payload !== 'object') return undefined;
+
+  const p = payload as Record<string, unknown>;
+  if (typeof p.message === 'string') return p.message;
+
+  const inner = p.error;
+  if (typeof inner === 'string') return inner;
+  if (inner && typeof inner === 'object') {
+    const innerMessage = (inner as Record<string, unknown>).message;
+    if (typeof innerMessage === 'string') return innerMessage;
+  }
+  return undefined;
+}
+
+/**
+ * 把非 Error 的 error part 载荷包成 Error，原载荷挂 `cause`。
+ *
+ * 为什么序列化片段必须拼进 `message` 而不能只挂 `cause`：`worker.ts::isRetryableError`
+ * 的判定是 `` `${error.message} ${causeText}` `` 关键字匹配，而 `causeText` 只认
+ * `string | Error` 两种 cause——裸对象挂在 cause 上它看不见。状态码常只出现在
+ * `code` / `type` / `statusCode` 里（anthropic 干脆不给状态码，只有 `type`），
+ * 不兜底序列化，重试判定就还是瞎的。
+ */
+export function normalizeStreamErrorPayload(payload: unknown): Error {
+  const probed = probeMessage(payload);
+  const serialized = serializePayload(payload);
+  const head = probed ? sanitizeHead(probed) : 'stream error part with non-Error payload';
+  const error = new Error(`${head} (payload: ${serialized})`, { cause: payload });
+  error.name = 'StreamErrorPartError';
+  return error;
+}
 
 // 结构化最小类型（而非 Pick<ReturnType<typeof streamText>>）：
 // 只声明聚合层真正消费的字段，避免与 SDK 泛型签名耦合。
@@ -44,7 +165,14 @@ async function drainFullStream(
   let firstError: unknown;
   for await (const part of stream) {
     if (part.type === 'error' && firstError === undefined) {
-      firstError = part.error ?? new Error('stream error part without error payload');
+      if (part.error === undefined || part.error === null) {
+        firstError = new Error('stream error part without error payload');
+      } else if (part.error instanceof Error) {
+        firstError = part.error;
+      } else {
+        // 非 Error 载荷（裸对象 / 裸字符串）归一化后再上抛，否则下游全瞎——见函数注释。
+        firstError = normalizeStreamErrorPayload(part.error);
+      }
     }
     // streamText 的 abort（timeout/取消）不抛错也不产生 error part——SDK 在 pull 处把
     // AbortError 转成 `{type:'abort'}` part 后正常 close，已完成 step 的 text/usage

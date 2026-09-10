@@ -309,6 +309,49 @@ describe('POST /api/query 流式持久化', () => {
     );
   });
 
+  it('error part 是裸对象（网关形态）→ SSE 给出真实错误文本而非 [object Object]', async () => {
+    mockAgentic.mockReturnValue({
+      stream: {
+        fullStream: (async function* () {
+          // @ai-sdk/openai 的 error part 载荷是裸对象，不是 Error
+          yield {
+            type: 'error',
+            error: { message: 'upstream connection closed', type: 'server_error', code: 524 },
+          } as const;
+        })(),
+      },
+      accessed: { meta: new Map(), bodies: new Map() },
+    });
+
+    const res = await call({ question: '触发网关错误', subjectId: 's1' });
+    const sse = await readSSE(res);
+
+    expect(sse.match(/event: error/g)).toHaveLength(1);
+    expect(sse).not.toContain('[object Object]');
+    expect(sse).toContain('upstream connection closed');
+    expect(sse).toContain('524');
+  });
+
+  it('error part 裸对象里内联的凭证不得经 SSE 送到浏览器', async () => {
+    mockAgentic.mockReturnValue({
+      stream: {
+        fullStream: (async function* () {
+          yield {
+            type: 'error',
+            error: { message: 'rejected: Bearer sk-live-abcdefgh', api_token: 'HHH-secret' },
+          } as const;
+        })(),
+      },
+      accessed: { meta: new Map(), bodies: new Map() },
+    });
+
+    const res = await call({ question: '触发凭证回显', subjectId: 's1' });
+    const sse = await readSSE(res);
+
+    expect(sse).not.toContain('sk-live-abcdefgh');
+    expect(sse).not.toContain('HHH-secret');
+  });
+
   it('fullStream error part → 只发一次错误终态，不回落、不持久化、不评估 coverage', async () => {
     mockAgentic.mockReturnValue({
       stream: {
