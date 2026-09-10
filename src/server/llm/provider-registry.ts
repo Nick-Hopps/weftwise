@@ -185,16 +185,28 @@ export async function generateStructuredOutput<T>(
       if (e.usage) details.usage = e.usage;
       if (e.finishReason) details.finishReason = e.finishReason;
       if (e.cause) {
-        details.cause =
-          e.cause instanceof Error ? e.cause.message : String(e.cause);
+        // cause 现在可能是归一化保留下来的原始裸载荷，String() 会打出 [object Object]
+        // ——正是本次要根治的症状，别在诊断日志里复刻一遍。
+        if (e.cause instanceof Error) details.cause = e.cause.message;
+        else if (typeof e.cause === 'string') details.cause = e.cause;
+        else {
+          try {
+            details.cause = JSON.stringify(e.cause);
+          } catch {
+            details.cause = String(e.cause);
+          }
+        }
       }
     }
+    // 先标注再打日志：否则 console 那行没有 [Task][Model]，而事件与 UI 有，
+    // 同一次故障在两条链路上形态不同，排障时容易误判成两回事。
+    annotateLlmError(err, route);
     console.error(
       `${prefix} failed after ${elapsed}s:`,
       err instanceof Error ? err.message : err,
       details,
     );
-    throw annotateLlmError(err, route);
+    throw err;
   } finally {
     clearTimeout(timeoutId);
     options.abortSignal?.removeEventListener('abort', abortFromCaller);

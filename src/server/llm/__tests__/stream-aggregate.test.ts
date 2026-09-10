@@ -236,6 +236,44 @@ describe('error part 非 Error 载荷归一化', () => {
     expect(thrown).toBe(boom);
   });
 
+  it('主文案里内联的凭证也遮蔽——凭证回显最常见的落点是文案本身，不是键名', async () => {
+    const thrown = await throwOfErrorPart({
+      message: 'Auth failed: header Authorization: Bearer sk-live-12345 rejected',
+    });
+
+    expect((thrown as Error).message).not.toContain('sk-live-12345');
+    expect((thrown as Error).message).toContain('***');
+  });
+
+  it('超长裸字符串（网关整页 HTML 错误页）：主文案也截断，不只截序列化片段', async () => {
+    const thrown = await throwOfErrorPart(`<html>${'y'.repeat(4000)}</html>`);
+
+    expect((thrown as Error).message.length).toBeLessThan(1200);
+  });
+
+  it('cookie 等回显请求头的键名同样遮蔽', async () => {
+    const thrown = await throwOfErrorPart({ message: 'denied', cookie: 'session=abc123' });
+
+    expect((thrown as Error).message).not.toContain('abc123');
+  });
+
+  it('用量字段不被误伤——total_tokens 是排障最需要的信息，不该当成凭证遮掉', async () => {
+    const thrown = await throwOfErrorPart({
+      message: 'budget exceeded',
+      usage: { total_tokens: 99123, prompt_tokens: 4567 },
+    });
+
+    expect((thrown as Error).message).toContain('99123');
+    expect((thrown as Error).message).toContain('4567');
+  });
+
+  it('非环的共享引用不被误标 [Circular]', async () => {
+    const shared = { a: 1 };
+    const thrown = await throwOfErrorPart({ message: 'shared', x: shared, y: shared });
+
+    expect((thrown as Error).message).not.toContain('[Circular]');
+  });
+
   it('归一化后的 Error 能被 summarizeGenerationError 提取出非空 detail', async () => {
     const thrown = await throwOfErrorPart({ message: 'upstream connection closed', code: 524 });
     const summary = summarizeGenerationError(thrown, { includeRawText: false });

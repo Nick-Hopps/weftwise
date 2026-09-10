@@ -30,22 +30,46 @@ import type { LanguageModelUsage, ProviderMetadata } from 'ai';
 
 /** 序列化片段的长度上限：够装下典型网关错误体的头部，又不至于糊满一行 UI。 */
 const PAYLOAD_SERIALIZATION_LIMIT = 500;
+/** 主文案上限：openai-compatible 的载荷就是一整个字符串，网关可能塞一整页 HTML 错误页。 */
+const HEAD_LIMIT = 300;
 
-/** 按字段名遮蔽的键（小写比较）。只匹配键名，不对值做全文正则——避免误伤正文。 */
-const SENSITIVE_KEY_PATTERN = /(authorization|api[-_]?key|token|secret|password|^key$)/i;
+/**
+ * 按字段名遮蔽的键（小写比较）。只匹配键名，不对值做全文正则——避免误伤正文。
+ * `token` 刻意不裸配：`total_tokens` / `maxTokens` / `tokenizer` 是排障最需要的用量信息，
+ * 遮掉它们等于为了防凭证泄露把诊断也一起蒙上。
+ */
+const SENSITIVE_KEY_PATTERN =
+  /(authorization|api[-_]?key|secret|password|passwd|cookie|credentials?|private[-_]?key|signature|session[-_]?id|(access|refresh|auth|id|bearer)[-_]?token|^token$|^auth$|^key$)/i;
+
+/** 值内联凭证的窄替换：遮蔽不了键名时（主文案就是一句话），至少把 Bearer / sk- 串抹掉。 */
+const INLINE_CREDENTIAL_PATTERN = /\b(Bearer\s+\S+|sk-[A-Za-z0-9_-]{8,})/g;
+
+/** 主文案脱敏 + 截断。凭证回显最常见的落点恰恰是文案本身，不能只管序列化片段。 */
+function sanitizeHead(text: string): string {
+  const masked = text.replace(INLINE_CREDENTIAL_PATTERN, '***');
+  return masked.length > HEAD_LIMIT ? `${masked.slice(0, HEAD_LIMIT)}…` : masked;
+}
 
 /**
  * 安全序列化：遮蔽敏感字段、处理循环引用。
  * 在错误处理路径上抛二次错误是最坏的形态，故 JSON.stringify 的失败必须被吃掉。
  */
 function serializePayload(payload: unknown): string {
-  const seen = new WeakSet<object>();
+  // 只在**当前路径**（祖先链）上判环。用 WeakSet 只增不减会把 `{x: shared, y: shared}`
+  // 这种非环的共享引用误标成 [Circular]，白丢一半诊断信息。
+  // replacer 里的 `this` 是 value 所属的容器对象，据此回退到正确的祖先深度——
+  // 因此这里必须是 function 而非箭头函数。
+  const ancestors: unknown[] = [];
   try {
-    const json = JSON.stringify(payload, (key, value) => {
+    const json = JSON.stringify(payload, function (this: unknown, key, value) {
       if (key && SENSITIVE_KEY_PATTERN.test(key)) return '***';
+      // 键名不敏感、值里却内联着凭证是常见形态（`message: "... Bearer sk-... rejected"`），
+      // 只按键名遮蔽会让凭证从 message 字段整条漏进 job_events。
+      if (typeof value === 'string') return value.replace(INLINE_CREDENTIAL_PATTERN, '***');
       if (value && typeof value === 'object') {
-        if (seen.has(value as object)) return '[Circular]';
-        seen.add(value as object);
+        while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) ancestors.pop();
+        if (ancestors.includes(value)) return '[Circular]';
+        ancestors.push(value);
       }
       return value;
     });
@@ -93,7 +117,7 @@ function probeMessage(payload: unknown): string | undefined {
 export function normalizeStreamErrorPayload(payload: unknown): Error {
   const probed = probeMessage(payload);
   const serialized = serializePayload(payload);
-  const head = probed ?? 'stream error part with non-Error payload';
+  const head = probed ? sanitizeHead(probed) : 'stream error part with non-Error payload';
   const error = new Error(`${head} (payload: ${serialized})`, { cause: payload });
   error.name = 'StreamErrorPartError';
   return error;

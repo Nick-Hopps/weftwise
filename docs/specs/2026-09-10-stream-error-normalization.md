@@ -110,3 +110,24 @@
 - 影响面有限：用户可见的那行没丢信息。`lint-service:174` 的事件 message 用的是 `error.message`，`524` 在其中；丢的只有结构化字段 `data_json.detail`。
 - 不修的理由（Nick 拍板）：`AISDKError.cause` 类型是 `unknown`，把 cause 偏好收窄为 `cause instanceof Error` 会波及四个消费方（`provider-registry` 的 schemaRetries 提示词、`agent-loop` ×2、`lint-service`），而没有任何失败样本支持这个改动——铁律 2 要拦的形状。
 - 发现过程值得记一笔：这条是**加强断言后才暴露**的。最初写的三条测试里有两条在未修复的代码上就是绿的（裸对象自带 `.message`，断言恰好成立），补 `toBeInstanceOf(Error)` 才变红。假通过的测试比没有测试更坏。
+
+## 七、评审处置（干净上下文子代理，基于 `adfbd8c6..HEAD` diff + 本 spec，2026-09-10）
+
+子代理独立跑了变异检验：把两个实现文件回退到 `adfbd8c6` 后新增测试 13 条全红，确认无假通过残留。结论「需修改后合并」，逐条核对后全部采纳：
+
+| 编号 | 问题 | 处置 |
+|---|---|---|
+| I-1 | `app/api/query/route.ts:369` 是**第二份 error part 实现**（`new Error(String(part.error))`），不经 `drainFullStream`——`[object Object]` 在用户最常看到的聊天路径上原样保留 | 已修：改调 `normalizeStreamErrorPayload`。**决策 1「一处修全覆盖」的主张就此证伪**——手写消费 `fullStream` 的地方不在聚合层管辖内 |
+| I-2 | 遮蔽挡不住决策 3 自己声明的威胁模型：主文案 `head` 完全不过遮蔽，键名清单漏 `cookie`/`credentials`/`private_key` 等 | 已修：新增 `sanitizeHead` + 键名清单扩充。**补测试时又抓到更深一层**——键名不敏感而值内联凭证（`message: "… Bearer sk-… rejected"`）会整条漏进序列化片段，故遮蔽下沉到值级 |
+| I-3 | 裸字符串载荷的 message 无长度上限，而裸字符串正是 openai-compatible 那条路 | 已修：`HEAD_LIMIT = 300` |
+| Minor-1 | `annotateLlmError` 的前缀污染重试关键字：`gpt-4-turbo-0429` 的 `0429` 命中 `429`，让 401 这类永久错误被重试 3 次 | 已修（Nick 拍板）：`isRetryableError` 匹配前剥掉前缀。**这是本次改动新引入的耦合**，不是既有问题，故不按「Minor 记录了事」处理。注意它碰的是 `worker.ts:126` 的匹配逻辑，与决策 5 声明不动的 `:114` 那道 `instanceof` 短路是两回事 |
+| Minor-2 | 冻结的错误对象会让标注抛 `TypeError`，顶替真实错误 | 已修：try/catch 静默降级 |
+| Minor-3 | `token` 裸配误伤 `total_tokens`/`maxTokens`——遮掉了排障最需要的用量信息 | 已修：收紧为 `(access\|refresh\|auth\|id\|bearer)_token` 与 `^token$` |
+| Minor-4 | `seen` 只增不减，非环的共享引用被误标 `[Circular]` | 已修：改用 replacer 的 `this` 追祖先链判环。**第一版修法是错的**——用 `queueMicrotask` 清 `seen`，而 `JSON.stringify` 同步执行，微任务不会在遍历期间跑 |
+| Minor-5 | 标注时机不一致：console 那行没前缀、事件有 | 已修：先标注后打日志 |
+| Minor-6 | `provider-registry:189` 的 `String(e.cause)` 对裸载荷又打出 `[object Object]` | 已修：走 JSON.stringify |
+| Minor-7 | 探针脚本文件头写「不入库」却被提交 | 已修文案：Nick 决定保留复用，头注释改为说明保留理由 |
+| Minor-8 | `annotateLlmError` 的两条守护性断言对空实现也绿 | 不改。属守护性断言，但**不计入「锁住行为」的证据** |
+| Minor-9 | `probeMessage` 顺序与 spec 文字措辞有出入（行为等价） | 已对齐 spec 决策 2 的表述 |
+
+CHANGELOG 中「所有 LLM 报错带上 `[Task][Model]`」的口径已按评审意见收窄：`streamTextResponse` / `generateEmbeddings` 无 catch，不在覆盖范围内。

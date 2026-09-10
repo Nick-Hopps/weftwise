@@ -37,6 +37,14 @@ describe('annotateLlmError', () => {
     expect(err.message.match(/lint/g)).toHaveLength(1);
   });
 
+  it('冻结的错误对象：静默降级，不用 TypeError 顶替掉真实错误', () => {
+    const frozen = Object.freeze(new Error('frozen boom'));
+
+    expect(() => annotateLlmError(frozen, ROUTE)).not.toThrow();
+    expect(annotateLlmError(frozen, ROUTE)).toBe(frozen);
+    expect(frozen.message).toContain('frozen boom');
+  });
+
   it('非 Error 输入原样返回，不在错误路径上再抛错', () => {
     const payload = { message: 'raw' };
 

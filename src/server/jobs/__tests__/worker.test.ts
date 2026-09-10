@@ -118,6 +118,24 @@ describe('decideJobFailureAction', () => {
     expect(decideJobFailureAction(new Error('something broke'), 1, 2)).toBe('fail');
   });
 
+  it('[Task][Model] 前缀不参与关键字匹配——模型名里的数字不得把永久错误变成可重试', () => {
+    // annotateLlmError 会把 logLabel 写进 message；`gpt-4-turbo-0429` 里的 `0429`
+    // 会命中 `429` 关键字，让 401 这类永久性错误被无谓重试 3 次。
+    const annotated = new Error(
+      '[Task: query][Model: openai:gpt-4-turbo-0429] 401 Unauthorized: invalid api key',
+    );
+
+    expect(decideJobFailureAction(annotated, 1, 2)).toBe('fail');
+  });
+
+  it('剥前缀不影响正文里的真实状态码', () => {
+    const annotated = new Error(
+      '[Task: lint][Model: anthropic:claude-sonnet-5] upstream returned 503',
+    );
+
+    expect(decideJobFailureAction(annotated, 1, 2)).toBe('retry');
+  });
+
   it('AI_RetryError reason=maxRetriesExceeded → retry（SDK 已判定每次尝试都是瞬时错误，只是次数用完）', () => {
     const err = new AIRetryError('Failed after 3 attempts. Last error: ', 'maxRetriesExceeded');
     expect(decideJobFailureAction(err, 1, 2)).toBe('retry');

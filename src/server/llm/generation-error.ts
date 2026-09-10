@@ -16,8 +16,14 @@ export function annotateLlmError<T>(err: T, route: { task: string; logLabel: str
 
   const marked = err as Error & { [ANNOTATED]?: boolean };
   if (marked[ANNOTATED]) return err;
-  marked[ANNOTATED] = true;
-  err.message = `[Task: ${route.task}][Model: ${route.logLabel}] ${err.message}`;
+  // 冻结/密封的错误对象会让赋值抛 TypeError，把真实错误顶替掉——标注是诊断增强，
+  // 失败必须静默降级，绝不能在错误路径上制造第二个错误。
+  try {
+    marked[ANNOTATED] = true;
+    err.message = `[Task: ${route.task}][Model: ${route.logLabel}] ${err.message}`;
+  } catch {
+    // 保持原错误原样上抛
+  }
   return err;
 }
 

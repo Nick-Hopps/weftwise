@@ -123,7 +123,10 @@ function isRetryableError(error: unknown): boolean {
   // 两处都搜一遍关键字。
   const cause = (error as { cause?: unknown }).cause;
   const causeText = typeof cause === 'string' ? cause : cause instanceof Error ? cause.message : '';
-  const msg = `${error.message} ${causeText}`.toLowerCase();
+  // 剥掉 annotateLlmError 打的 [Task][Model] 前缀再匹配：模型名里的数字会撞关键字
+  //（`gpt-4-turbo-0429` 的 `0429` 命中 `429`），让 401 这类永久性错误被无谓重试。
+  const message = error.message.replace(/^\[Task: [^\]]*\]\[Model: [^\]]*\]\s*/, '');
+  const msg = `${message} ${causeText}`.toLowerCase();
   return (
     msg.includes('aborted') ||
     msg.includes('timeout') ||

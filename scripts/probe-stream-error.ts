@@ -1,5 +1,9 @@
 /**
- * 一次性探针（T1 取证，不入库）：捕获 OpenAI 兼容网关在 error part 里塞的**真实载荷形态**。
+ * 探针：捕获某个 provider 在流式 error part 里塞的**真实载荷形态**。
+ *
+ * 原为一次性取证脚本，保留复用——对任一 provider 打一发即可看到它的 error part 到底
+ * 是 Error、裸对象还是裸字符串，这个事实决定 `normalizeStreamErrorPayload` 的探测顺序，
+ * 而 SDK 各 provider 之间并不一致（见 spec 第一节表格）。换 provider 时改下面两个常量。
  *
  * 背景：`stream-aggregate.ts::drainFullStream` 把 `part.error` 原样上抛，而 SDK 对该字段
  * 不做类型保证。lint job 7a773087 三连失败时它被 `String(error)` 压成了 `[object Object]`，
