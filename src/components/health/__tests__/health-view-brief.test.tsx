@@ -28,11 +28,23 @@ const gap: EnrichedLintFinding = {
   suggestedFix: null,
 };
 
+/** 另一条 finding，用来覆盖「提交窗口内的运行态呈现」——plan 刻意不是 queued。 */
+const broken: EnrichedLintFinding = {
+  id: 'broken-1',
+  subjectId: SUBJECT_ID,
+  subjectSlug: 'general',
+  type: 'broken-link',
+  severity: 'warning',
+  pageSlug: 'page-broken',
+  description: '指向不存在的页面',
+  suggestedFix: null,
+};
+
 const snapshot: HealthSnapshot = {
   jobId: 'lint-1',
   ranAt: '2026-09-11T00:00:00.000Z',
-  bySeverity: { critical: 0, warning: 1, info: 0 },
-  findings: [gap],
+  bySeverity: { critical: 0, warning: 2, info: 0 },
+  findings: [gap, broken],
   remediations: {
     [gap.id]: {
       findingId: gap.id,
@@ -40,6 +52,13 @@ const snapshot: HealthSnapshot = {
       status: 'queued',
       actions: [{ type: 'research', label: 'Research topic', destructive: false }],
       reason: 'gap',
+    },
+    [broken.id]: {
+      findingId: broken.id,
+      workflow: 'fix',
+      status: 'awaiting-approval',
+      actions: [{ type: 'fix', label: 'Fix issue', destructive: false }],
+      reason: 'broken link',
     },
   },
   recentOutcomes: {},
@@ -90,6 +109,7 @@ function installFetch(): void {
     if (url.startsWith('/api/jobs')) {
       return json(url.includes('status=pending') ? pendingJobs : []);
     }
+    if (url.startsWith('/api/health/remediations')) return new Promise<Response>(() => {});
     if (url.startsWith('/api/research-backlog')) return json({ entries: [] });
     if (url.startsWith('/api/settings')) return json({ webSearchApiKey: '' });
     if (url.startsWith('/api/research/brief')) {
@@ -173,6 +193,19 @@ describe('Health 逐条研究：弹窗取消后行内入口', () => {
       const next = await screen.findByRole('button', { name: 'Stop job' });
       expect((next as HTMLButtonElement).disabled).toBe(false);
     });
+  });
+
+  it('提交窗口内（POST 未回）运行态文案照常出现：targetKey 的分隔符与解析口径必须同源', async () => {
+    // submittingTargets 的键由 targetKey 拼、由 workflowBusyActions 拆。两处分隔符写的是
+    // 不同字符时拆不出 action，这段窗口的活动文案与按钮 loading 会整个哑掉——分隔符是不可见
+    // 字符，两份定义漂移不会有任何编译期或视觉信号。
+    mount();
+
+    const fix = await screen.findByRole('button', { name: 'Fix issue' });
+    await waitFor(() => expect((fix as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(fix);
+
+    expect(await screen.findByText('Fixing issues…')).toBeTruthy();
   });
 
   it('提示词弹窗经 portal 挂到 body：不当 WorkspacePage 的 space-y 子元素（否则 fixed 遮罩被 margin-top 顶偏、盖不住页头）', async () => {

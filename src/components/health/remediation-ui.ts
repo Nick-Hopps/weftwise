@@ -229,7 +229,7 @@ export function isHealthOriginCurrent(current: HealthOrigin, candidate: HealthOr
  * 批量按钮一次提交整个可见列表、一次只跑一批，所以它自己就是一个固定 target；
  * 逐条行用各自的 finding ID。两者是不同 target，互不占用。
  */
-export const BATCH_TARGET = ' batch';
+export const BATCH_TARGET = '\0batch';
 
 /**
  * 同步 ref 门：React state 提交前也能拒绝**同一目标**的第二次点击。
@@ -241,7 +241,7 @@ export const BATCH_TARGET = ' batch';
  */
 export function createActionGate() {
   const active = new Map<string, HealthOrigin>();
-  const keyOf = (action: ExecutableRemediationAction, target: string) => `${action} ${target}`;
+  const keyOf = targetKey;
 
   return {
     tryAcquire(
@@ -272,6 +272,26 @@ export function createActionGate() {
       active.clear();
     },
   };
+}
+
+/**
+ * 处置目标键（`action + target`）的**唯一**拼装与解析口径。
+ *
+ * 分隔符用 NUL 是因为 target 可能是 finding ID 或 `BATCH_TARGET` 哨兵，两者都不含它。
+ * 必须写成 `\0` 转义而不是裸字节：裸字节让 git 把整个文件当二进制（diff 显示 Bin、
+ * grep 要加 `-a`），也让「拼的时候用空格、拆的时候用 NUL」这类漂移在视觉上完全无痕
+ * ——`health-view` 曾各写一份，提交窗口内的运行态文案因此一直哑着（2026-09-12）。
+ */
+export function targetKey(action: ExecutableRemediationAction, target: string): string {
+  return `${action}\0${target}`;
+}
+
+/** 从 `targetKey` 的产物取回 action；不是合法键时返回 null。 */
+export function targetKeyAction(key: string): ExecutableRemediationAction | null {
+  const action = key.split('\0')[0];
+  return EXECUTABLE_REMEDIATION_ACTIONS.includes(action as ExecutableRemediationAction)
+    ? action as ExecutableRemediationAction
+    : null;
 }
 
 export function persistedBusyActions(

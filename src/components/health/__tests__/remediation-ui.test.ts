@@ -32,6 +32,9 @@ import {
   persistedBusyActions,
   readStrictRemediationContext,
   rowActionDisabled,
+  targetKey,
+  targetKeyAction,
+  EXECUTABLE_REMEDIATION_ACTIONS,
   healthTerminalInvalidationKeys,
   selectRecoverableHealthJobs,
   researchBacklogPatchBody,
@@ -590,6 +593,19 @@ describe('Health remediation UI helper', () => {
       },
     }, '2026-09-12T00:01:00.000Z');
     expect(coveredFindingIds([reingest], 'research').size).toBe(0);
+  });
+
+  it('targetKey / targetKeyAction 是同源往返，非法键返回 null', () => {
+    // 分隔符是不可见字符：两处各写一份必然无声漂移（health-view 曾拼空格、拆 NUL）。
+    for (const action of EXECUTABLE_REMEDIATION_ACTIONS) {
+      for (const target of ['finding-a', BATCH_TARGET, 'a b c']) {
+        expect(targetKeyAction(targetKey(action, target))).toBe(action);
+      }
+    }
+    expect(targetKey('fix', 'finding-a')).toBe('fix\0finding-a');
+    expect(targetKeyAction('fix finding-a')).toBeNull();
+    expect(targetKeyAction('nope\0finding-a')).toBeNull();
+    expect(targetKeyAction('')).toBeNull();
   });
 
   it('rowActionDisabled 只看本行是否被覆盖，hydration 门仍整类禁用', () => {

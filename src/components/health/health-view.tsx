@@ -90,6 +90,8 @@ import {
   selectRecoverableHealthJobs,
   summarizeFixOutcomes,
   rowActionDisabled,
+  targetKey,
+  targetKeyAction,
   type ExecutableRemediationAction,
   type HealthActionButtonState,
   type RecoverableHealthJob,
@@ -276,9 +278,10 @@ export function HealthView() {
     () => new Set<ExecutableRemediationAction>([
       ...snapshotBusyActions,
       ...blockingRecoverableActions(recoverableJobs),
-      ...[...submittingTargets].map(
-        (key) => key.split(' ')[0] as ExecutableRemediationAction,
-      ),
+      ...[...submittingTargets].flatMap((key) => {
+        const action = targetKeyAction(key);
+        return action ? [action] : [];
+      }),
     ]),
     [snapshotBusyActions, recoverableJobs, submittingTargets],
   );
@@ -304,10 +307,6 @@ export function HealthView() {
     for (const queryKey of healthTerminalInvalidationKeys(origin.subjectId)) {
       void queryClient.invalidateQueries({ queryKey });
     }
-  }
-
-  function targetKey(action: ExecutableRemediationAction, target: string): string {
-    return `${action} ${target}`;
   }
 
   /**
