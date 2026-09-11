@@ -212,6 +212,7 @@ src/components/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-11 | `use-job-stream` 事件白名单删除 `lint:verification:done`：Health 修后不再有 verification lint job，历史该类 job 的这条事件不再展示 |
 | 2026-09-11 | `tag-governance-dialog` 遮罩收进设计 token：`z-50` → `z-command`、`bg-black/40` → `bg-overlay/40`（后者跟随主题，前者在暗色下压不出层次），并补 `backdrop-blur-sm` 与淡入/下滑动效，与其余全屏弹窗一致 |
 | 2026-09-11 | 全屏弹窗遮罩盖不满视口：新增 `ui/overlay-portal.tsx`，`health-view` 的提示词/候选/登录三个弹窗与 `tags-index-view` 的标签治理弹窗改经 portal 挂 body，`shared/job-detail-dialog` 复用同一 helper（去掉自建 `createPortal`）。根因是 `WorkspacePage` 的 `space-y-7` 把 `margin-top: 28px` 落到了 out-of-flow 的遮罩上（**不是 z-index**：遮罩 z=50 本就压住 header 的 20，实测 y=40 处命中的就是遮罩），顶部漏出 28px 正好露出页头上半截 |
 | 2026-09-11 | `health-view` 逐条研究：手动点开提示词弹窗生成完成后，同步写 `briefStates`（空 brief 记 `failed`），取消弹窗后行内入口显示「查看提示词」而非「研究主题」。原先只有批量入口更新 `briefStates`，手动生成的 brief 虽已进 sessionStorage 却在行上不可见。测试 `health/__tests__/health-view-brief.test.tsx`（首个挂载整个 `HealthView` 的 jsdom 测试）|

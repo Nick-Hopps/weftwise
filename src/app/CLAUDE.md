@@ -40,7 +40,7 @@
 | `/api/pending-actions/[id]/approve` | POST | 批准服务端持久化的预览；忽略客户端 operation/payload（唯一例外：研究卡的 `payloadOverride: { brief, webSearch }`，服务端重算 hash 落回记录后重规划），重新规划后执行页面/move/History Saga，或原子 start/cancel workflow job；选区配图批准时重新验证 canonical 块锚点并启动 `image-insert`，批准前零生图；陈旧预览 409 返回刷新 action |
 | `/api/pending-actions/[id]/reject` | POST | 拒绝仍为 pending 的审批操作；幂等边界与 subject 隔离由 service/repo 状态机保证 |
 | `/api/tag-actions` | GET / POST | Tags 工作台审批恢复 / 创建批量治理预览；POST 接受 `{ action:'rename'|'merge'|'delete', sourceTag, targetTag?, subjectId }`，只持久化无 conversation 的 `tag-batch` PendingAction，不直接写 Vault |
-| `/api/lint` | POST | 入队 `lint` 任务；默认 subject-scoped discovery，`{ allSubjects: true }` 显式全量发现；显式 verification body 暂留旧客户端兼容，Health 处置终态不再调用；返回 `jobId + mode` |
+| `/api/lint` | POST | 入队 `lint` 任务；默认 subject-scoped 发现，`{ allSubjects: true }` 显式全量发现；只有这一种模式，Health 处置终态不入队 lint（修后判定走 postcondition 投影）；返回 `jobId`（subject 版附 `subjectId + subjectSlug`，全量版附 `scope`）|
 | `/api/lint/latest` | GET | 返回当前 subject（或 `?allSubjects=1` 全量）最近一次 completed lint 的完整 `HealthSnapshot`；有界读取近期 jobs 与关联 Research run 后，直接投影掉 baseline 之后已完成处置验证的 finding，并按当前 `sources/page_sources` 过滤已删除或已重新关联的 `orphan-source`；真实 fixed/failed/skipped 结果进入近期摘要，并重算 severity；从未跑过返回完整空快照，All Subjects plans 只读 |
 | `/api/health/remediations` | POST | Phase 2A 统一处置入口：`{ subjectId, lintJobId, findingIds, action:'fix'\|'curate'\|'re-ingest' }`；服务端重新校验当前 subject 最新 lint、稳定 ID 与 router action，原子去重后委托既有 workflow；202 返回 `{ jobIds, deduplicated }`（长度恒为 1）。`action:'research'` 自 2026-09-07 起 400 `research-uses-brief-flow`——研究改走 `/api/research/brief` → 弹窗确认 → `/api/research` 或 `/api/ingest` |
 | `/api/curate` | POST | 校验 `{ subjectId }` 后入队 `curate` 任务（对当前 subject 全量页面做 agent 策展：tool-loop 自驱 `wiki.merge/split/delete/create`，`createCurateGuard` 硬护栏 caps 各≤5）；返回 202 + `{ jobId }` |
@@ -188,6 +188,7 @@ src/app/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-11 | `/api/lint` 删除 verification 模式与响应 `mode` 字段：请求只区分 subject-scoped 与 `allSubjects`，带 `verification` 的请求按未知字段忽略而非报错 |
 | 2026-09-07 | 主题研究提示词弹窗：新增 `POST /api/research/brief`、`POST /api/research-runs/[id]/refetch`、`POST /api/research-runs/[id]/ingest`；`/api/research` 可选 `brief`；`/api/ingest` 新增 `{ prompt, topic }` 分支；`/api/health/remediations` 的 research 动作改 400；`/api/pending-actions/[id]/approve` 接受研究卡 `payloadOverride`。spec/plan 见 `docs/{specs,plans}/2026-09-07-research-brief-dialog.md` |
 | 2026-09-02 | 定期维护（成熟度阶梯 + sweep）整体退役：`page_maturity` 启动期 DROP、maintenance settings key 清理、sweep/成熟度回写/邻居唤醒全链删除；re-enrich 手动/对话触发保留。spec/plan 见 `docs/{specs,plans}/2026-09-02-maintenance-retirement.md` |
 | 2026-09-01 | P3 reshape 退役：删除 `GET/POST /api/lens/[...slug]` 与 `GET /api/rendition-assets/[id]`；`/api/evidence` 不再跑风格 reducer（`self-report-*` 只剩历史行读侧识别）；`/api/profile` 保留（`backgroundSummary` 是 reenrich 探针活依赖）。见 `docs/plans/2026-09-01-reshape-retirement-p3.md` |

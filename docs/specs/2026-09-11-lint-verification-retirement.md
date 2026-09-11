@@ -62,7 +62,7 @@ Health 的 lint 一度有两种模式：
 
 ## 成功标准
 
-1. `grep -rn "LintVerification\|baselineLintJobId\|lint:verification" src/` 零命中。
+1. `grep -rn "LintVerification\|baselineLintJobId\|lint:verification" src/` 只剩三类预期命中：`remediation-status.ts::completedAfterSnapshot` 的同名参数（现行投影机制，非本模式）、各 `CLAUDE.md` 的变更记录行、`route.test.ts` 中钉住「废弃字段被忽略」的用例 body。
 2. `npx tsc --noEmit` 通过；`npm run lint` 通过。
 3. 全量 `npx vitest run` 绿，且 lint 相关测试（`route.test.ts` / lint-service 系列 / remediation-status / health 组件）无用例净损失以外的失败。
 4. 手动 Run check 仍能正常入队并返回 `{ jobId, subjectId, subjectSlug }`；Fix/Curate 完成后 Health 列表仍按 postcondition 投影收敛（行为不变）。
@@ -72,3 +72,16 @@ Health 的 lint 一度有两种模式：
 
 - **代价**：`use-job-stream` 白名单去掉 `lint:verification:done` 后，历史 verification lint job（若本地库里有）的详情页不再展示该事件行。历史 job 的 findings 仍可正常读取，仅事件展示退化，可接受。
 - **回退路径**：若将来 postcondition 判定被证明不可靠、需要回到「修后复扫」，完整实现可从 `git show 464dd527` 取回（含前端接线与三份测试）。
+
+## 实现记录（2026-09-11 回填）
+
+超出原移除清单的两处处置：
+
+- **删 `remediation-ui.test.ts` 的 `not.toHaveProperty('baselineLintJobId')` 断言**：它是 `169cffd7` 留下的回归钉，钉住恢复 remediation job 时不透传 baseline。verification 全链路删除后该字段连类型都不存在，断言变成钉一个死概念，留着只会让后来人以为还有这回事。
+- **新建 `src/server/services/__tests__/lint-service.test.ts`**：被删的 `lint-service-verification.test.ts` 里第二个用例「语义 schema 失败时写入脱敏诊断」**与 verification 无关**——它保护的是 discovery 路径不把模型原始输出写进事件（2026-07-15 的脱敏要求）。整文件删除会连带丢掉这条保护，故原样迁入新文件，并补两条钉住本次口径的用例：result 只含 `findings`、残留 verification 参数不改变行为且不再发 `lint:verification:done`。
+
+**变异验证**：把 `runLintJob` 的返回改回 `{ findings, mode: 'discovery' }`，新测试 2 failed | 1 passed；还原后 3 passed——`Object.keys(result)` 断言确有判别力。
+
+**本轮验证输出**：`npx tsc --noEmit` → exit 0；`npm run lint` → exit 0（0 个 Error，既有 warning 均在 `src/server/wiki/`，与本次无关）；`npx vitest run` 全量 → exit 0，367 files / 3342 tests passed（含新增 `lint-service.test.ts` 3 用例，净删 verification 专项 2 文件 / 10 用例）。
+
+**未实跑说明**：未起 `dev:all` 手动跑 Health Run check。替代证据是契约两端的单测覆盖——入队形状由 `api/lint/route.test.ts` 钉住，job result 形状由新 `lint-service.test.ts` 钉住，读取侧 `lint-latest.test.ts`（14 用例）只读 `findings` 字段，不依赖被删的 `mode`。
