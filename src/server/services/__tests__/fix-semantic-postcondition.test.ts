@@ -24,11 +24,18 @@ const wikiMock = vi.hoisted(() => ({
 }));
 vi.mock('@/server/wiki/wiki-store', () => wikiMock);
 
+const aliasMap = vi.hoisted(() => ({ current: new Map<string, string>() }));
 vi.mock('@/server/db/repos/pages-repo', () => ({
   getAllPages: vi.fn(() => [
     { subjectId: 's1', slug: 'a', title: 'A' },
     { subjectId: 's1', slug: 'b', title: 'B 的标题' },
   ]),
+  // 真实实现把 page_aliases 的 oldSlug → newSlug 也塞进这张表。
+  getTitleToSlugMap: vi.fn(() => new Map([
+    ['A', 'a'],
+    ['B 的标题', 'b'],
+    ...aliasMap.current,
+  ])),
 }));
 vi.mock('@/server/db/repos/settings-repo', () => ({
   getWikiLanguage: vi.fn(() => 'Chinese'),
@@ -100,6 +107,7 @@ describe('recheckFixSemanticPostconditions', () => {
   beforeEach(() => {
     generateMock.mockReset();
     wikiMock.scanWikiPages.mockClear();
+    aliasMap.current = new Map();
     setPages([
       { slug: 'a', content: '# A\nCurrent A content 提到 b 但没有链接。' },
       { slug: 'b', content: '# B\nCurrent B content.' },
@@ -183,6 +191,45 @@ describe('recheckFixSemanticPostconditions', () => {
       expect(result.residualFindings).toHaveLength(1);
     });
 
+    // 判据 = 链接匹配 ∘ 标题解析。解析器只共用一半就仍会漂移：页面改名后源页留着
+    // [[old-slug]]，discovery 经 page_aliases 解析得出（不报 finding），复检若解析不出
+    // 就判 residual —— 旧快照里那条 finding 又变成永远清不掉的了。
+    it('改名前的旧 slug 经 page_aliases 解析后算已解决', async () => {
+      aliasMap.current = new Map([['legacy-b', 'b']]);
+      setPages([
+        { slug: 'a', content: '# A\n见 [[legacy-b]]。' },
+        { slug: 'b', content: '# B' },
+      ]);
+      const item = crossrefFinding();
+
+      const result = await recheckFixSemanticPostconditions({
+        subject,
+        scope,
+        findings: [item],
+        shouldCancel: () => false,
+      });
+
+      expect(result.resolvedFindingIds).toEqual([item.id]);
+    });
+
+    it('alias 指向的目标页已不存在时不算已解决', async () => {
+      aliasMap.current = new Map([['legacy-gone', 'deleted-page']]);
+      setPages([
+        { slug: 'a', content: '# A\n见 [[legacy-gone]]。' },
+        { slug: 'b', content: '# B' },
+      ]);
+
+      const result = await recheckFixSemanticPostconditions({
+        subject,
+        scope,
+        findings: [crossrefFinding()],
+        shouldCancel: () => false,
+      });
+
+      expect(result.resolvedFindingIds).toEqual([]);
+      expect(result.residualFindings).toHaveLength(1);
+    });
+
     it('标题形式的链接经页面标题解析后算已解决', async () => {
       setPages([
         { slug: 'a', content: '# A\n见 [[B 的标题]]。' },
@@ -229,7 +276,30 @@ describe('recheckFixSemanticPostconditions', () => {
           description: expect.stringContaining('仍然冲突'),
         }),
       ]);
-      expect(result.resolvedFindingIds).toEqual([resolved.id]);
+      // 模型判 resolved 只意味着「不进 residual」——它**不得**进 resolvedFindingIds。
+      // 那条通道被消费端无条件短路成 fixed，会越过触达与 blockedWrite 两道判据，
+      // 等于让模型对一条本轮没被触达、甚至写入被挡下的 contradiction 说一句话就判已修好
+      // （2026-07-30「被门控挡住不得渲染成『无需更改』」的静默回退）。
+      expect(result.resolvedFindingIds).toEqual([]);
+    });
+
+    it('模型判 resolved 的 contradiction 即便未被触达也不会越过归因链', async () => {
+      const item = finding('contradiction', 'b', 'b 与 c 冲突');
+      generateMock.mockResolvedValue({
+        decisions: [{ findingId: semanticFindingId(item), status: 'resolved', reason: '已一致' }],
+      });
+
+      const result = await recheckFixSemanticPostconditions({
+        subject,
+        // 本轮只写了 a，b 页压根没被触达
+        scope: { ...scope, touchedSlugs: ['a'], updatedSlugs: ['a'] },
+        findings: [item],
+        shouldCancel: () => false,
+      });
+
+      expect(result.status).toBe('clean');
+      expect(result.residualFindings).toEqual([]);
+      expect(result.resolvedFindingIds).toEqual([]);
     });
 
     it('送进模型的 finding 里没有 missing-crossref', async () => {
@@ -393,7 +463,9 @@ describe('recheckFixSemanticPostconditions', () => {
       expect(payload.pages[0].truncated).toBe(true);
     });
 
-    it('异常长 Subject 描述也不能突破最终 prompt 字符硬上限', async () => {
+    // 名字刻意收窄到实际覆盖面：收敛循环只削/弹 pages，findings 段（最多 40 条 × 2000 字）
+    // 不受它约束，所以这不是「prompt 永不超限」的结构性保证。
+    it('异常长 Subject 描述不会把 pages 段撑破最终 prompt 字符上限', async () => {
       const item = contradictionFinding();
       generateMock.mockResolvedValue({
         decisions: [{ findingId: semanticFindingId(item), status: 'resolved', reason: 'ok' }],
@@ -457,7 +529,7 @@ describe('recheckFixSemanticPostconditions', () => {
       warn.mockRestore();
     });
 
-    it('原因里的凭证被遮蔽，且不带模型原始输出', async () => {
+    it('原因里的凭证被遮蔽，且 err.text 上的模型原始输出不进落库文案', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       const error = Object.assign(
         new Error('rejected: Authorization: Bearer sk-abcdefgh12345678'),
@@ -475,6 +547,32 @@ describe('recheckFixSemanticPostconditions', () => {
       expect(result.error).not.toContain('sk-abcdefgh12345678');
       expect(result.error).toContain('***');
       expect(result.error).not.toContain('整页 wiki 正文');
+      warn.mockRestore();
+    });
+
+    // `includeRawText: false` 只挡 `err.text` 这一条路。AI SDK 的 JSONParseError 会把模型
+    // 原文内嵌在 `cause.message` 里，那条路仍会进来，真正的兜底只有 sanitizeHead 的
+    // 300 字截断。如实锁住当前行为，别让上一条用例读起来像「完全不写」的保证。
+    it('内嵌在 cause.message 里的模型原文只被截断，不是完全不写', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const leaked = `JSON parsing failed: Text: ${'模'.repeat(2_000)}`;
+      generateMock.mockRejectedValue(
+        Object.assign(new Error('structured output invalid'), {
+          cause: new Error(leaked),
+        }),
+      );
+
+      const result = await recheckFixSemanticPostconditions({
+        subject,
+        scope,
+        findings: [contradictionFinding()],
+        shouldCancel: () => false,
+      });
+
+      expect(result.error).toContain('JSON parsing failed');
+      // 300 字 HEAD_LIMIT + 前缀 + 省略号，远小于 2000 字原文
+      expect(result.error!.length).toBeLessThan(400);
+      expect(result.error).toContain('…');
       warn.mockRestore();
     });
 

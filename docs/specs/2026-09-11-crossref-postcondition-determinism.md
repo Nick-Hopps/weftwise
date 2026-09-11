@@ -127,7 +127,19 @@ commit `04b76a78`（修复 Lint 结构化输出偶发校验失败）当时没覆
 
 ## 七、评审处置
 
-（合并前由干净上下文子代理基于 commit 范围评审后回填）
+干净上下文子代理基于 `dd4c304f..aa09eebd` 评审（只给 spec 与 diff）。逐条对照代码库验证后：
+
+| 编号 | 结论 | 处置 |
+|------|------|------|
+| **C1**（Critical）| **属实，采纳**。`mapDecisions` 把模型判 resolved 的 contradiction 也推进了 `resolvedFindingIds`，而消费端对该数组无条件短路成 `fixed`——等于让模型的自由心证越过触达与 `blockedWrite` 两道判据，是 2026-07-30「被门控挡住不得渲染成『无需更改』」的静默回退，也与本轮「验的是问题本身没了而不是模型自由心证」的立论相反；`contracts.ts` 里我自己写的「当前只有 missing-crossref 会进来」当时是假话 | `mapDecisions` 恢复成只返回 residual，`resolvedFindingIds` 只收确定性结论。补用例锁住「模型判 resolved 的 contradiction 即便未被触达也不会越过归因链」，并把原先反向锁死该行为的断言改成 `toEqual([])` |
+| **I1**（Important）| **属实，采纳**。判据 = 链接匹配 ∘ 标题解析，只共用了前一半。`getTitleToSlugMap`（`pages-repo.ts:260-268`）含 `page_aliases` 的 `oldSlug → newSlug`，lint 侧吃这份、复检侧没有。真实卡死形态：页面改名后源页留着 `[[old-slug]]`，discovery 经 alias 认为链接已在（不报），复检解析不出 → 永远 residual —— 正是本轮要根治的那一类 | `loadVaultSnapshot` 按 `buildPageResolver` 同样的顺序与守卫并入 `getTitleToSlugMap`。补两条用例：alias 命中判 resolved、alias 目标页已不存在时不算 |
+| **I2**（Important）| **属实，部分采纳**。端到端真实 Fix job 与失败路径的事件可见性确实没有本轮跑出的输出 | 端到端需要 worker 跑新代码（重启用户的 `dev:all`），留到合并后与「合并结果上重跑完整验证」一并执行，见第八节「尚未验证」 |
+| **M1**（Minor）| **属实，采纳**。`verificationError` 此前只到 job result JSON，UI 上仍是静态文案，二.4 承诺的「用户能看见」没兑现 | `buildPostconditionNotice` 的 failed 分支带出原因行。**初版用字面量 `split('原因：')` 实现，自查后重做**——那正是本轮在治的「两处各写一份必然漂移」：改了服务端文案，UI 会静默停止显示且两边测试都不红。改为共享常量 `VERIFICATION_ERROR_REASON_MARKER`（`lib/contracts.ts`），并补一条用同一常量拼串的接合用例 |
+| **M2**（Minor）| **属实，采纳**。`includeRawText:false` 只挡 `err.text`；AI SDK 的 `JSONParseError` 会把模型原文内嵌在 `cause.message` 里，真正兜底只有 `sanitizeHead` 的 300 字截断。原用例断言打在已关闭的那条路上 | 补用例如实锁住当前行为（截断而非完全不写），并在原用例名里点明它覆盖的是 `err.text` 那条路 |
+| **M3**（Minor）| **属实，采纳**。`loadVaultSnapshot` 无条件全量扫盘，而「只剩 contradiction 且零写入」是用户反复点 Fix 时的常态（D7 明示会持续发生），每次白扫一遍整个 subject 的 md | 加前置守卫，该形态直接短路返回 clean，不读盘 |
+| **M4**（Minor）| **属实，采纳**。收敛循环只削/弹 `pages`，findings 段不受约束，测试名暗示了并不存在的结构性保证 | 测试名收窄到实际覆盖面，并注明这不是「prompt 永不超限」的保证。findings 段的收敛留作已知形状（改动前即如此，非本轮回归） |
+
+评审另确认无发现的项：契约兼容（新增可选字段不会让历史 job result fail-closed）、去掉零 operation 早退后 curate 与「fix 无语义 finding」路径逐字段不变、T1 重构等价性、预算分配无超发/死循环、`sanitizeHead` 导出合理、spec 第八节「已知边界」与代码实际行为一致。
 
 ## 八、实现偏差与验证记录
 
@@ -146,7 +158,7 @@ commit `04b76a78`（修复 Lint 结构化输出偶发校验失败）当时没覆
 ### 本轮验证输出
 
 - `npx tsc --noEmit -p tsconfig.json` → exit 0。
-- `npx vitest run` → **369 文件 / 3391 用例全过**（T5 完成后；T3 完成时为 368/3373）。
+- `npx vitest run` → **369 文件 / 3399 用例全过**（评审处置后；T5 完成时 3391，T3 完成时 368/3373）。
 - **红-绿留痕**：T1 8 条（`hasSameSubjectLinkTo is not a function`）→ 绿；T2 10 条（模块不存在）
   → 绿；T3 recheck 13 条 + postcondition-service 5 条 + fix-service 2 条失败 → 绿；
   T4 纯函数 12 条（模块不存在）→ 绿；T5 3 条失败 → 绿。

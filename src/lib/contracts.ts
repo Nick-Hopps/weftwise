@@ -753,6 +753,15 @@ export type PostconditionSemanticStatus =
   | 'residual'
   | 'failed';
 
+/**
+ * `PostconditionReport.verificationError` 里「固定文案」与「脱敏后的真实原因」的分隔标记。
+ *
+ * 放 lib 是因为写入侧（`server/services/fix-semantic-postcondition`）与展示侧
+ * （`components/health/postcondition-summary`）必须共用同一把尺子：各写一份字面量，
+ * 改了任一边都会让 UI 静默停止显示原因，且两边的测试都不会红。
+ */
+export const VERIFICATION_ERROR_REASON_MARKER = '原因：';
+
 export interface PostconditionReport {
   status: 'clean' | 'residual';
   checkedAt: string;

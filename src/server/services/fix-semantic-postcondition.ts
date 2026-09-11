@@ -12,12 +12,13 @@
  */
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import type {
-  EnrichedLintFinding,
-  LintFinding,
-  PostconditionFinding,
-  PostconditionScope,
-  Subject,
+import {
+  VERIFICATION_ERROR_REASON_MARKER,
+  type EnrichedLintFinding,
+  type LintFinding,
+  type PostconditionFinding,
+  type PostconditionScope,
+  type Subject,
 } from '@/lib/contracts';
 import * as pagesRepo from '../db/repos/pages-repo';
 import { getWikiLanguage } from '../db/repos/settings-repo';
@@ -95,7 +96,7 @@ function describeRecheckFailure(error: unknown): string {
   const reason = summary.detail
     ?? (error instanceof Error ? error.message : undefined);
   if (!reason) return RECHECK_FAILED_PREFIX;
-  return `${RECHECK_FAILED_PREFIX}原因：${sanitizeHead(reason)}`;
+  return `${RECHECK_FAILED_PREFIX}${VERIFICATION_ERROR_REASON_MARKER}${sanitizeHead(reason)}`;
 }
 
 function failedResult(
@@ -119,15 +120,28 @@ interface VaultSnapshot {
   resolveTitle: (title: string) => string | undefined;
 }
 
+/**
+ * 标题解析器必须与 lint discovery 的 `buildPageResolver` 同构（同样的 map、同样的填充
+ * 顺序），否则「判据同源」只做到了链接匹配那一半：判据 = 链接匹配 ∘ 标题解析。
+ *
+ * `getTitleToSlugMap` 里含 `page_aliases` 的 `oldSlug → newSlug`——少了它，页面改名后源页
+ * 留着的 `[[old-slug]]` 在 discovery 侧解析得出（不报 finding）、在复检侧解析不出（判
+ * residual），旧快照里的那条 finding 就又变成永远清不掉的了，正是本轮要根治的那一类。
+ */
 function loadVaultSnapshot(subject: Subject): VaultSnapshot {
   const files = scanWikiPages(subject.slug);
   const fileBySlug = new Map(files.map((file) => [file.slug, file]));
   const pages = pagesRepo.getAllPages(subject.id);
+  const knownSlugs = new Set(pages.map((page) => page.slug));
 
   const slugByName = new Map<string, string>();
   for (const page of pages) {
     slugByName.set(normalizeSlug(page.slug), page.slug);
     slugByName.set(normalizeSlug(page.title), page.slug);
+  }
+  // 与 buildPageResolver 一致：knownNames 后填充（可覆盖），且只认仍存在的目标页。
+  for (const [name, slug] of pagesRepo.getTitleToSlugMap(subject.id)) {
+    if (knownSlugs.has(slug)) slugByName.set(normalizeSlug(name), slug);
   }
 
   return {
@@ -251,11 +265,22 @@ function buildPrompt(input: {
   return { prompt: JSON.stringify(basePayload), requested: finalRequested };
 }
 
+/**
+ * 模型判词只决定「进不进 residual」，**不进 `resolvedFindingIds`**。
+ *
+ * 那条通道是给确定性判据的：消费端 `buildPerFindingOutcomes` 对它无条件短路成 `fixed`，
+ * 越过触达与 `blockedWrite` 两道判据。把模型的自由心证放进去，等于让它对一条本轮压根
+ * 没被触达、甚至写入被写白名单挡下的 contradiction 说一句 resolved 就判定已修好——
+ * 那是 2026-07-30「被门控挡住不得渲染成『无需更改』」的静默回退，也与本轮
+ * 「验的是问题本身没了，而不是模型自由心证」的立论相反。
+ *
+ * 模型说 resolved 的 contradiction 因此照旧落回原有判据链：触达且无残留才是 fixed。
+ */
 function mapDecisions(
-  findings: EnrichedLintFinding[],
+  findings: LintFinding[],
   requested: LintFinding[],
   decisions: SemanticDecision[],
-): { resolvedFindingIds: string[]; residualFindings: PostconditionFinding[] } {
+): PostconditionFinding[] {
   const requestedIds = new Set(requested.map((finding) => semanticFindingId(finding)));
   const decisionsById = new Map<string, SemanticDecision[]>();
   for (const decision of decisions) {
@@ -265,7 +290,6 @@ function mapDecisions(
     decisionsById.set(decision.findingId, current);
   }
 
-  const resolvedFindingIds: string[] = [];
   const residualFindings: PostconditionFinding[] = [];
   for (const finding of findings) {
     const id = semanticFindingId(finding);
@@ -280,11 +304,9 @@ function mapDecisions(
     }
     if (matches[0].status === 'residual') {
       residualFindings.push(toResidualFinding(finding, matches[0].reason));
-      continue;
     }
-    resolvedFindingIds.push(finding.id);
   }
-  return { resolvedFindingIds, residualFindings };
+  return residualFindings;
 }
 
 /** Fix 写后仅复检原语义 finding；任何不确定性都保守保留为 residual。 */
@@ -300,7 +322,12 @@ export async function recheckFixSemanticPostconditions(input: {
   const contradictionFindings = input.findings.filter(
     (finding) => finding.type === 'contradiction',
   );
-  if (crossrefFindings.length === 0 && contradictionFindings.length === 0) {
+  // 两种什么都不用做的形态一起短路：没有语义 finding；或只剩 contradiction 且本轮零写入
+  // （D7 那条路只会记 skipped）。后者是用户反复点 Fix 时的常态，不该每次白扫一遍整个
+  // subject 的 md 文件。
+  const needsVault = crossrefFindings.length > 0
+    || (contradictionFindings.length > 0 && input.scope.operationIds.length > 0);
+  if (!needsVault) {
     return {
       status: 'clean',
       residualFindings: [],
@@ -380,18 +407,15 @@ export async function recheckFixSemanticPostconditions(input: {
       return failedResult([...crossrefFindings, ...contradictionFindings]);
     }
 
-    const contradiction = mapDecisions(contradictionFindings, requested, decisions);
     const residualFindings = [
       ...crossref.residualFindings,
-      ...contradiction.residualFindings,
+      ...mapDecisions(contradictionFindings, requested, decisions),
     ];
     return {
       status: residualFindings.length === 0 ? 'clean' : 'residual',
       residualFindings,
-      resolvedFindingIds: [
-        ...crossref.resolvedFindingIds,
-        ...contradiction.resolvedFindingIds,
-      ],
+      // 只有确定性结论进这条通道，见 mapDecisions 上方的说明。
+      resolvedFindingIds: crossref.resolvedFindingIds,
       error: null,
     };
   } catch (error) {
