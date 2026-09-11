@@ -321,6 +321,78 @@ describe('recheckFixSemanticPostconditions', () => {
       ]);
     });
 
+    // 旧实现按固定 8000 字从头截断，9718 字的页面尾部（修复落点）永远进不了 prompt。
+    it('9718 字的页面在 120k 总预算下整页进入 prompt，且不标截断', async () => {
+      const body = `${'推导行列式的几何意义。'.repeat(880)}结尾句。`;
+      expect(body.length).toBeGreaterThan(8_000);
+      expect(body.length).toBeLessThan(12_000);
+      setPages([{ slug: 'a', content: body }, { slug: 'b', content: '# B' }]);
+      const item = contradictionFinding();
+      generateMock.mockResolvedValue({
+        decisions: [{ findingId: semanticFindingId(item), status: 'resolved', reason: 'ok' }],
+      });
+
+      await recheckFixSemanticPostconditions({
+        subject,
+        scope,
+        findings: [item],
+        shouldCancel: () => false,
+      });
+
+      const payload = JSON.parse(String(generateMock.mock.calls[0][3]));
+      const pageA = payload.pages.find((page: { slug: string }) => page.slug === 'a');
+      expect(pageA.content).toBe(body);
+      expect(pageA.truncated).toBeUndefined();
+    });
+
+    it('多页争抢预算时后面的页也拿得到正文，不被第一页吃光', async () => {
+      setPages([
+        { slug: 'a', content: 'A'.repeat(90_000) },
+        { slug: 'b', content: 'B'.repeat(90_000) },
+      ]);
+      const item = finding('contradiction', 'a', 'a 与 b 冲突', {
+        evidence: [{ pageSlug: 'a', quote: 'AAA' }, { pageSlug: 'b', quote: 'BBB' }],
+      });
+      generateMock.mockResolvedValue({
+        decisions: [{ findingId: semanticFindingId(item), status: 'resolved', reason: 'ok' }],
+      });
+
+      await recheckFixSemanticPostconditions({
+        subject,
+        scope: { ...scope, touchedSlugs: ['a', 'b'], updatedSlugs: ['a', 'b'] },
+        findings: [item],
+        shouldCancel: () => false,
+      });
+
+      const payload = JSON.parse(String(generateMock.mock.calls[0][3]));
+      const lengths = payload.pages.map((page: { content: string }) => page.content.length);
+      expect(payload.pages).toHaveLength(2);
+      expect(Math.min(...lengths)).toBeGreaterThan(10_000);
+      expect(payload.pages.every((page: { truncated?: boolean }) => page.truncated)).toBe(true);
+    });
+
+    it('页面装不下时以证据引文为中心开窗', async () => {
+      const body = `${'前'.repeat(80_000)}【冲突句】${'后'.repeat(80_000)}`;
+      setPages([{ slug: 'a', content: body }]);
+      const item = finding('contradiction', 'a', 'a 自相矛盾', {
+        evidence: [{ pageSlug: 'a', quote: '【冲突句】' }],
+      });
+      generateMock.mockResolvedValue({
+        decisions: [{ findingId: semanticFindingId(item), status: 'resolved', reason: 'ok' }],
+      });
+
+      await recheckFixSemanticPostconditions({
+        subject,
+        scope,
+        findings: [item],
+        shouldCancel: () => false,
+      });
+
+      const payload = JSON.parse(String(generateMock.mock.calls[0][3]));
+      expect(payload.pages[0].content).toContain('【冲突句】');
+      expect(payload.pages[0].truncated).toBe(true);
+    });
+
     it('异常长 Subject 描述也不能突破最终 prompt 字符硬上限', async () => {
       const item = contradictionFinding();
       generateMock.mockResolvedValue({

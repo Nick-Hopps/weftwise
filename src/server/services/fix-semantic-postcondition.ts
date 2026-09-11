@@ -25,6 +25,10 @@ import { generateStructuredOutput } from '../llm/provider-registry';
 import { normalizeSlug } from '../wiki/page-identity';
 import { scanWikiPages } from '../wiki/wiki-store';
 import { recheckCrossrefFindings } from './fix-crossref-postcondition';
+import {
+  allocatePageBudgets,
+  windowAroundQuote,
+} from './fix-semantic-prompt-budget';
 
 const SemanticDecisionSchema = z.object({
   decisions: z.array(
@@ -40,11 +44,11 @@ type SemanticDecision = z.infer<typeof SemanticDecisionSchema>['decisions'][numb
 
 export const MAX_SEMANTIC_RECHECK_FINDINGS = 40;
 export const MAX_SEMANTIC_RECHECK_PAGES = 24;
-export const MAX_SEMANTIC_PAGE_CHARS = 8_000;
 export const MAX_SEMANTIC_PROMPT_CHARS = 120_000;
 
 const FIX_POSTCONDITION_SYSTEM_PROMPT = `你是 Wiki 修复结果复检器。只判断输入中的原始 finding 在当前页面内容中是否已经解决。
-不得提出新 finding，不得执行工具，不得把证据不足判断为 resolved。证据不足时返回 residual。`;
+不得提出新 finding，不得执行工具，不得把证据不足判断为 resolved。证据不足时返回 residual。
+页面对象带 "truncated": true 表示只给了正文片段而非全文：缺少判定所需内容时一律返回 residual，不得据残缺正文推断已解决。`;
 
 export interface FixSemanticPostconditionResult {
   status: 'clean' | 'residual' | 'failed';
@@ -146,24 +150,45 @@ function buildPrompt(input: {
       description: input.subject.description.slice(0, 2_000),
     },
     findings: findingPayload,
-    pages: [] as Array<{ slug: string; content: string }>,
+    pages: [] as Array<{ slug: string; content: string; truncated?: true }>,
   };
-  let remainingChars = Math.max(
+  const remainingChars = Math.max(
     0,
     MAX_SEMANTIC_PROMPT_CHARS - JSON.stringify(basePayload).length,
   );
 
-  for (const slug of orderedSlugs) {
-    if (basePayload.pages.length >= MAX_SEMANTIC_RECHECK_PAGES) break;
-    const file = fileBySlug.get(slug);
-    if (!file || remainingChars <= 0) continue;
-    const content = file.content.slice(
-      0,
-      Math.min(MAX_SEMANTIC_PAGE_CHARS, remainingChars),
-    );
-    basePayload.pages.push({ slug, content });
-    remainingChars -= content.length;
+  // 先定下入选页，再在剩余预算里 max-min 公平分配——贪心先到先得会让第一页吃光预算，
+  // 后面的页一个字都拿不到（contradiction 天生跨两页，另一侧拿不到正文就必然误判 residual）。
+  const selectedFiles = [...orderedSlugs]
+    .map((slug) => fileBySlug.get(slug))
+    .filter((file): file is NonNullable<typeof file> => file !== undefined)
+    .slice(0, MAX_SEMANTIC_RECHECK_PAGES);
+  const budgets = allocatePageBudgets(
+    selectedFiles.map((file) => file.content.length),
+    remainingChars,
+  );
+  /** 该页在本轮 finding 证据里的首条引文，作开窗中心。 */
+  const quoteBySlug = new Map<string, string>();
+  for (const finding of cappedFindings) {
+    for (const item of finding.evidence ?? []) {
+      if (!quoteBySlug.has(item.pageSlug)) quoteBySlug.set(item.pageSlug, item.quote);
+    }
   }
+
+  selectedFiles.forEach((file, index) => {
+    const budget = budgets[index];
+    if (budget <= 0) return;
+    const window = windowAroundQuote(
+      file.content,
+      quoteBySlug.get(file.slug),
+      budget,
+    );
+    basePayload.pages.push(
+      window.truncated
+        ? { slug: file.slug, content: window.text, truncated: true }
+        : { slug: file.slug, content: window.text },
+    );
+  });
 
   const selectedPageSlugs = new Set(basePayload.pages.map((page) => page.slug));
   const requested = cappedFindings.filter((finding) =>
@@ -182,6 +207,8 @@ function buildPrompt(input: {
     if (lastPage.content.length <= excess) {
       basePayload.pages.pop();
     } else {
+      // JSON 转义带来的溢出：这里再削一刀，页面就不再是全文了。
+      lastPage.truncated = true;
       lastPage.content = lastPage.content.slice(0, lastPage.content.length - excess);
     }
     prompt = JSON.stringify(basePayload);
