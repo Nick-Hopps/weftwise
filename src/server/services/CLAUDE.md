@@ -115,7 +115,7 @@ job retry，完整提交成功后删除。凭证本身不进入事件、job resu
 
 语义阶段的模型输出必须携带 `targetSlug + evidence[{ pageSlug, quote }]`，并由 `lint-semantic-validation.ts` 对当前 vault 做第二次事实校验：逐条 quote 必须是页面原文字面片段；missing-crossref 的 source/target 必须存在且当前确实没有同 Subject wikilink；coverage-gap 的目标页必须不存在且至少有两个独立证据页；contradiction 必须有两个不同页面的精确引文。无法证明的模型输出直接丢弃。调用点固定 `temperature: 0` 降低同输入漂移，但真实性只由上述服务端校验决定。
 
-手动 Health check 使用 `discovery`，执行确定性扫描与开放式语义发现。Fix/Curate 完成后不再创建 lint job：任务内 `verifyJobPostconditions` 已产出 `perFindingOutcomes`，`remediation-status.ts` 在读取原 lint 快照时把 baseline 之后已完成验证且**确实修好**（fixed）的关联 finding 移除并重算 severity，真实结果保留在近期摘要；**未解决的 skipped / failed 留在列表并标注**（见下方状态恢复段）。Research 等 provenance run 到达验证终态后执行同样投影。若用户之后手动 discovery 又发现同一 finding，较新的 lint 结果优先并重新展示。`/api/lint` 的显式 `verification` 模式与 `lint-verification.ts` 暂留作旧客户端兼容，不再由 Health UI 调用。
+手动 Health check 使用 `discovery`，执行确定性扫描与开放式语义发现。Fix/Curate 完成后不再创建 lint job：任务内 `verifyJobPostconditions` 已产出 `perFindingOutcomes`，`remediation-status.ts` 在读取原 lint 快照时把 baseline 之后已完成验证且**确实修好**（fixed）的关联 finding 移除并重算 severity，真实结果保留在近期摘要；**未解决的 skipped / failed 留在列表并标注**（见下方状态恢复段）。Research 等 provenance run 到达验证终态后执行同样投影。若用户之后手动 discovery 又发现同一 finding，较新的 lint 结果优先并重新展示。lint 只有 discovery 一种模式：`/api/lint` 不再识别任何验证参数，残留字段按未知字段忽略（不报错，照常入队一次 discovery），job result 只返回 `findings`。
 
 > 默认 **subject-scoped**（`params.subjectId` 必填）；`{ allSubjects: true }` 显式触发全量。deterministic 与 semantic 两阶段都按 subjectId 扫描。
 
@@ -213,7 +213,7 @@ Health 前端刷新时按 subject 读取 active jobs，并可从 queued 或 awai
 
 **事件**：`fix:start` / `fix:deterministic`（阶段1 commit）/ `fix:agent:start`（进入阶段2 工具循环前，报 finding 数/受影响页数）/ `fix:tool`（每次工具调用，`toolActivityLine` 渲染成可读一行，经 `generateTextWithTools` 的 `onToolCall` 回调触发）/ `fix:page`（单页阶段2 工具循环修复，仅有值的 success）/ `fix:create`（create 工具成功）/ `fix:skip`（工具拒绝 / LLM 无可修）/ `fix:verify:start` / `fix:verify:complete` / `fix:complete`。
 
-完成后 UI 自动入队 verification lint（`health-view` 在 job completed 事件后携带原 lint 与 remediation job ID 触发），只刷新确定性结果并协调原语义 findings，不重新做开放式发现；用户手动重跑 Health check 才执行 discovery。该验证仍不替代当前 Fix Job 的定向 postcondition。
+完成后 UI 不入队任何 lint：`health-view` 只失效 Health 快照查询，由 `remediation-status.ts` 按本 job 的 `perFindingOutcomes` 投影（fixed 移除、skipped/failed 留列表标注）；用户手动重跑 Health check 才执行一次 discovery。
 
 ### `reenrich-service.ts` 🆕 — 任务类型 `'re-enrich'`
 
@@ -314,7 +314,6 @@ src/server/services/
 ├── pending-action-maintenance.ts # TTL/崩溃恢复/finalizer 重试/GC
 ├── conversation-title.ts # 确定性会话标题派生纯函数
 ├── lint-service.ts      # 全库 lint 扫描
-├── lint-verification.ts # 修后验证：校验 baseline/remediation 关联并单调协调 findings
 ├── curate-service.ts    # 🆕 agent 策展（curate 任务：tool-loop 驱动，generateTextWithTools + buildCurateToolContext + CurateGuard）
 ├── curate-tools.ts      # worker 侧 ToolContext：evidence reader + 写能力经 guard 把守
 ├── fix-service.ts       # 🆕 一键修复 lint findings（fix 任务：确定性阶段1 + LLM 阶段2 tool-loop）
@@ -331,6 +330,7 @@ src/server/services/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-11 | Lint verification 模式退役：删 `lint-verification.ts` 与 `lint-service` 的验证编排、`lint:verification:done` 事件、job result 的 `mode`；修后判定仍由处置自身 postcondition 经 `remediation-status.ts` 投影，lint 只剩 discovery 一种模式。同步修正本文档中「完成后 UI 自动入队 verification lint」的陈旧描述（2026-07-15 晚起即已不成立） |
 | 2026-09-07 | 主题研究改为提示词弹窗 + 候选统一多源采集：新增 `research-brief-service`（同步生成简报）、`prompt-ingest-service`（简报作 prompt source 入队）；`ingest-service` 支持 `params.sources[]` 多源（正文取自 reader text、`attributePagesToSources` 按 planner sourceRefs 归属 page_sources 与 `result.pagesBySource`）与 prompt source 的简报展开指令；`research-import-service` 改为取文阶段 + `awaiting-ingest`；`research-approval-service` 新增 `refetchResearchCandidates` / `startResearchIngest`；`remediation-service` 的 research 动作改 400；`pending-action-service` 研究预览把生成的 brief/webSearch 写进 payload，批准接受 `payloadOverride`（重算 hash 落回记录），不勾联网时 `enqueuePromptIngest` + `finalizeWorkflowStartActionWithJob`。spec/plan 见 `docs/{specs,plans}/2026-09-07-research-brief-dialog.md` |
 | 2026-09-05 | 采集失败不落库：`ingest-service` 的 `loadSourceForIngest` catch 分支拆成三条路——401/403 照旧发 `ingest:auth-required` 并保留 source（url-auth 重试要靠它）；Research child 不动（`sourceId` 是 delivery lineage 的锚）；**worker 还有自动重试额度的瞬时错误**也不动（按真实 `decideJobFailureAction(error, job.attemptCount, MAX_RETRIES)` 判定，删了会让下一次尝试死在「Source not found」并覆盖回滚标记）；其余取原文失败调 `sources/source-rollback::rollbackUnfetchedUrlSource` 回滚链接型 source，成功回滚则 emit `ingest:source-rolled-back` 并给抛出的错误挂 `sourceRolledBack`（`jobs-repo::failJob` 持久化进 `result_json.error`，供 `POST /api/jobs/[id]/retry` 区分「回滚掉的」与「用户在 Health 页主动删的」）。取原文之后的 LLM 阶段失败一律不回滚——原文已到手，重试不必重抓。spec/plan 见 `docs/{specs,plans}/2026-09-05-failed-url-ingest-no-source-row.md` |
 | 2026-09-04 | 并入正文收尾：`explain-card-service.mergeExplainCardIntoPage` 改为「例图转存 vault + 删卡」——`stripCardAssetImages` 由 `rewriteCardAssetImages` 取代（DB 资产 URL 改写为 `/api/assets/<subject>/card-<id>.<ext>`，映射缺失才剥引用），资产随 `updatePageInSubject` 的新 `assets` 入参进**同一 changeset**，只写并入正文真正引用到的图；写成功后 `deleteCard`（失败则卡片原样存活）。`card-image` job 去掉 merged 分支，改为落资产前复核卡片是否还在。spec/plan 见 `docs/{specs,plans}/2026-09-04-explain-card-merge-cleanup.md` |

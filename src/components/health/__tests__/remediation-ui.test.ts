@@ -844,7 +844,6 @@ describe('Health remediation UI helper', () => {
       jobId: 'fix-1',
       source: 'remediation',
     });
-    expect(selected.fix?.[0]).not.toHaveProperty('baselineLintJobId');
   });
 
   it('active manual Research 恢复 research workflow busy', () => {
