@@ -64,7 +64,7 @@ RemediationPlan { findingId, workflow, status, actions, reason, jobId? }
 HealthSnapshot { ...LintLatestResult, remediations: Record<findingId,RemediationPlan>, recentOutcomes: Record<string,RemediationStatus> }
 PostconditionScope { jobId, subjectId, createdSlugs, updatedSlugs, deletedSlugs, touchedSlugs, operationIds }
 PostconditionFinding { type, severity, pageSlug|null, description, relatedSlugs? }
-PostconditionReport { status: 'clean'|'residual', checkedAt, scope, residualFindings, semanticStatus, verificationError }
+PostconditionReport { status: 'clean'|'residual', checkedAt, scope, residualFindings, semanticStatus, resolvedFindingIds?, verificationError }
 ChangesetEntry { action: 'create'|'update'|'delete', path, content, contentEncoding?, auxiliary?, assetFor?, attachments? }
 Changeset      { id, jobId, subjectId, subjectSlug, entries, preHead, postHead,
                  status: 'pending'|'applied'|'rolled-back' }
@@ -180,6 +180,7 @@ src/lib/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-12 | `contracts.ts::PostconditionReport` 新增**可选** `resolvedFindingIds?: string[]`（确定性复检判为已解决的 finding 稳定 ID）。刻意可选：早于该机制的历史 job result 里没有这个字段，而 `remediation-status::readCompletedWriteOutcome` 对历史 result 有严格形状校验，必填会让旧记录整条解析失败。spec 见 `docs/specs/2026-09-11-crossref-postcondition-determinism.md` |
 | 2026-09-07 | 研究提示词流程：`contracts.ts` 的 `ResearchRunStatus` + `awaiting-ingest`、`ResearchCandidateIngestStatus` + `fetched/auth-required/skipped`、`IngestResult.pagesBySource`、`WorkflowResearchStartInput` + `brief/webSearch`、`PendingActionPreview.research`、`PendingActionResearchOverride`；`research-plan.ts` 新增 `MAX_RESEARCH_BRIEF_LENGTH=4000`（route/service/弹窗共用）；新增 `research-brief-storage.ts`。spec/plan 见 `docs/{specs,plans}/2026-09-07-research-brief-dialog.md` |
 | 2026-09-03 | `markdown-client.ts` 新增 `normalizeMathDelimiters`：`math:true` **且未开 `selectionBlocks`** 时在源码字符串层把 LLM 常吐的 `\[…\]` / `\(…\)` 归一成 remark-math 唯一认得的 `$$…$$` / `$…$`（覆盖解释卡片、Chat；阅读页正文因 `selectionBlocks` 依赖原文 offset 而**刻意不归一**，归一会改变字符串长度让选区错位）。单趟扫描：替换产物不二次扫描、无正则回溯；`\[…\]` 独占成行才出块级 `$$`，行内保持行内以免撕裂列表/引用/表格；围栏/行内代码、已有 `$` 公式、`\\` 转义对原样拷贝；未闭合定界符起原样保留（流式）。评审处置与取舍见 `docs/specs/2026-09-03-math-delimiter-normalization.md` |
 | 2026-09-03 | 新增 `subject-follow.ts`：页面自报 subject 的纯决策。第二个根因：无 `?s=` 的 URL 服务端按 cookie 判 subject，cookie 只反映最后一次切换，Back / 刷新回到历史 URL 就落到「位于另一个主题」提示页；而 `useSwitchSubject` 离开时按 **store** 记忆页会在 store 与页面不一致时把 A 的页记到 B 名下，恢复时再撞同一提示页。修法：阅读页/来源页渲染 `PageSubjectSync` 自报 subject → store/cookie/记忆页跟随；服务端 `page-subject-fallback.ts` 在 cookie subject 缺页且唯一命中时直接渲染；store 迁移 v7 清空旧记忆。spec/plan 见 `docs/{specs,plans}/2026-09-03-page-declared-subject.md` |

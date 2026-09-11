@@ -1,4 +1,7 @@
-import type { PostconditionReport } from '@/lib/contracts';
+import {
+  VERIFICATION_ERROR_REASON_MARKER,
+  type PostconditionReport,
+} from '@/lib/contracts';
 import type { JobStreamEvent } from '@/hooks/use-job-stream';
 import type { TranslationFunction } from '@/lib/i18n/translator';
 
@@ -57,11 +60,17 @@ export function buildPostconditionNotice(
   t: TranslationFunction,
 ): PostconditionNotice {
   if (report.semanticStatus === 'failed') {
+    // 服务端在固定文案后附了脱敏的真实报错，分隔标记是共享常量。只展示原因那一段：
+    // 固定文案本身已由 semanticDetail 表达，重复一遍只会挤掉真正有信息量的那行。
+    const reason = report.verificationError
+      ?.split(VERIFICATION_ERROR_REASON_MARKER)[1]
+      ?.trim();
     return {
       tone: 'warning',
       title: t('health.postcondition.semanticTitle'),
       details: [
         t('health.postcondition.semanticDetail'),
+        ...(reason ? [boundedDetail(reason)] : []),
         ...report.residualFindings
           .slice(0, 2)
           .map((finding) => boundedDetail(finding.description)),

@@ -3,6 +3,7 @@ import {
   extractWikiLinks,
   resolveWikiLinkTarget,
   normalizeWikiLink,
+  hasSameSubjectLinkTo,
   type ExtractedLink,
 } from '../wikilinks';
 
@@ -264,5 +265,82 @@ describe('normalizeWikiLink', () => {
     expect(normalizeWikiLink('other:Page Title#Sec|alias')).toBe('page-title');
     expect(normalizeWikiLink('Simple Title')).toBe('simple-title');
     expect(normalizeWikiLink('中文 标题')).toBe('中文-标题');
+  });
+});
+
+// missing-crossref 判据的单一真实源：lint discovery（lint-semantic-validation）与
+// Fix 写后复检共用它，两边不得各写一份——否则「发现时说缺链接、复检时说不缺」
+// 这类相反结论会再次出现。
+describe('hasSameSubjectLinkTo', () => {
+  const SUBJECT = 'linear-algebra';
+  const TARGET = 'eigenvalues-and-eigenvectors';
+
+  it('直链命中', () => {
+    expect(hasSameSubjectLinkTo(
+      `前文……详见 [[${TARGET}]]。`,
+      TARGET,
+      SUBJECT,
+    )).toBe(true);
+  });
+
+  it('别名链命中', () => {
+    expect(hasSameSubjectLinkTo(
+      `与[[${TARGET}|特征值]]时反复被调用的基础图像。`,
+      TARGET,
+      SUBJECT,
+    )).toBe(true);
+  });
+
+  it('带锚点的链接命中', () => {
+    expect(hasSameSubjectLinkTo(
+      `见 [[${TARGET}#定义|定义一节]]`,
+      TARGET,
+      SUBJECT,
+    )).toBe(true);
+  });
+
+  it('标题形式的链接经 resolveTitle 命中', () => {
+    expect(hasSameSubjectLinkTo(
+      '见 [[特征值与特征向量]]',
+      TARGET,
+      SUBJECT,
+      (title) => (title === '特征值与特征向量' ? TARGET : undefined),
+    )).toBe(true);
+  });
+
+  it('跨主题链接不算命中', () => {
+    expect(hasSameSubjectLinkTo(
+      `见 [[other-subject:${TARGET}]]`,
+      TARGET,
+      SUBJECT,
+    )).toBe(false);
+  });
+
+  it('resolveTitle 只作用于同 subject，跨主题标题不得被解析成本主题的 slug', () => {
+    expect(hasSameSubjectLinkTo(
+      '见 [[other-subject:特征值与特征向量]]',
+      TARGET,
+      SUBJECT,
+      () => TARGET,
+    )).toBe(false);
+  });
+
+  it('链到别的页、没有链接、空正文都不算命中', () => {
+    expect(hasSameSubjectLinkTo('见 [[determinant]]', TARGET, SUBJECT)).toBe(false);
+    expect(hasSameSubjectLinkTo('这里只提到特征值三个字', TARGET, SUBJECT)).toBe(false);
+    expect(hasSameSubjectLinkTo('', TARGET, SUBJECT)).toBe(false);
+  });
+
+  it('代码块与行内 code 里的链接不算命中（复用 extractWikiLinks 的 mask 语义）', () => {
+    expect(hasSameSubjectLinkTo(
+      ['```', `[[${TARGET}]]`, '```'].join('\n'),
+      TARGET,
+      SUBJECT,
+    )).toBe(false);
+    expect(hasSameSubjectLinkTo(
+      `行内 \`[[${TARGET}]]\` 示例`,
+      TARGET,
+      SUBJECT,
+    )).toBe(false);
   });
 });

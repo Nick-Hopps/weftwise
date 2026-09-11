@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
+  EnrichedLintFinding,
   Job,
-  LintFinding,
   PostconditionFinding,
   PostconditionScope,
   Subject,
@@ -69,12 +69,15 @@ const semanticResidual: PostconditionFinding = {
   pageSlug: 'a',
   description: 'a still contradicts b',
 };
-const originalContradiction: LintFinding = {
+const originalContradiction: EnrichedLintFinding = {
+  id: 'c'.repeat(64),
   type: 'contradiction',
   severity: 'critical',
   pageSlug: 'a',
   description: 'a contradicts b',
   suggestedFix: null,
+  subjectId: 's1',
+  subjectSlug: 'general',
 };
 
 describe('verifyJobPostconditions', () => {
@@ -87,6 +90,7 @@ describe('verifyJobPostconditions', () => {
     semanticMock.mockResolvedValue({
       status: 'clean',
       residualFindings: [],
+      resolvedFindingIds: [],
       error: null,
     });
   });
@@ -96,6 +100,7 @@ describe('verifyJobPostconditions', () => {
     semanticMock.mockResolvedValue({
       status: 'residual',
       residualFindings: [semanticResidual],
+      resolvedFindingIds: [],
       error: null,
     });
     const emit = vi.fn();
@@ -115,6 +120,7 @@ describe('verifyJobPostconditions', () => {
       scope: appliedScope,
       residualFindings: [brokenLink, semanticResidual],
       semanticStatus: 'residual',
+      resolvedFindingIds: [],
       verificationError: null,
     });
     expect(emit).toHaveBeenNthCalledWith(
@@ -136,20 +142,71 @@ describe('verifyJobPostconditions', () => {
     );
   });
 
-  it('空 scope 直接 clean，不加载确定性快照或调用语义模型', async () => {
+  // D4：crossref 的确定性判据不依赖本轮写入范围，所以空 scope 也必须进语义复检
+  // ——旧实现在这里直接早退，导致「链接上一轮已补好、这一轮零写入」永远判不出 fixed。
+  it('Fix 的空 scope 仍执行语义复检', async () => {
     collectMock.mockReturnValue(emptyScope);
-    const emit = vi.fn();
+    semanticMock.mockResolvedValue({
+      status: 'clean',
+      residualFindings: [],
+      resolvedFindingIds: ['d'.repeat(64)],
+      error: null,
+    });
 
     const report = await verifyJobPostconditions({
       kind: 'fix',
       job,
       subject,
       semanticFindings: [originalContradiction],
-      emit,
+      emit: vi.fn(),
       now: () => NOW,
     });
 
-    expect(deterministicMock).not.toHaveBeenCalled();
+    expect(semanticMock).toHaveBeenCalledOnce();
+    expect(semanticMock.mock.calls[0][0]).toMatchObject({ scope: emptyScope });
+    expect(report).toMatchObject({
+      status: 'clean',
+      scope: emptyScope,
+      residualFindings: [],
+      semanticStatus: 'clean',
+      resolvedFindingIds: ['d'.repeat(64)],
+      verificationError: null,
+    });
+  });
+
+  it('Fix 的空 scope 且无语义 finding 时维持 not-needed', async () => {
+    collectMock.mockReturnValue(emptyScope);
+
+    const report = await verifyJobPostconditions({
+      kind: 'fix',
+      job,
+      subject,
+      semanticFindings: [],
+      emit: vi.fn(),
+      now: () => NOW,
+    });
+
+    expect(semanticMock).not.toHaveBeenCalled();
+    expect(report).toMatchObject({
+      status: 'clean',
+      semanticStatus: 'not-needed',
+      resolvedFindingIds: [],
+      verificationError: null,
+    });
+  });
+
+  it('Curate 的空 scope 行为不变：clean + not-needed，不调用语义复检', async () => {
+    collectMock.mockReturnValue(emptyScope);
+
+    const report = await verifyJobPostconditions({
+      kind: 'curate',
+      job: { ...job, type: 'curate' } as Job,
+      subject,
+      semanticFindings: [originalContradiction],
+      emit: vi.fn(),
+      now: () => NOW,
+    });
+
     expect(semanticMock).not.toHaveBeenCalled();
     expect(report).toMatchObject({
       status: 'clean',
@@ -235,6 +292,7 @@ describe('verifyJobPostconditions', () => {
     semanticMock.mockResolvedValue({
       status: 'failed',
       residualFindings: [semanticResidual],
+      resolvedFindingIds: ['e'.repeat(64)],
       error: 'Fix 语义后置复检未完成。',
     });
 
@@ -251,5 +309,25 @@ describe('verifyJobPostconditions', () => {
     expect(report.semanticStatus).toBe('failed');
     expect(report.verificationError).toBe('Fix 语义后置复检未完成。');
     expect(report.residualFindings).toEqual([brokenLink, semanticResidual]);
+    // D3：模型失败不得抹掉同一轮里已经确定性判定为已解决的 crossref。
+    expect(report.resolvedFindingIds).toEqual(['e'.repeat(64)]);
+  });
+
+  it('collector 异常时 resolvedFindingIds 为空数组而非缺字段', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    collectMock.mockImplementation(() => {
+      throw new Error('boom');
+    });
+
+    const report = await verifyJobPostconditions({
+      kind: 'fix',
+      job,
+      subject,
+      emit: vi.fn(),
+      now: () => NOW,
+    });
+
+    expect(report.resolvedFindingIds).toEqual([]);
+    warn.mockRestore();
   });
 });

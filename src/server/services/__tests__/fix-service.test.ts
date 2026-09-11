@@ -523,6 +523,108 @@ describe('runFixJob (tool-loop)', () => {
     });
   });
 
+  // 确定性判据（missing-crossref）验的是「问题现在还在不在」，比「本轮写没写到」
+  // 和「模型复检跑没跑通」都强，因此归因链里必须排在最前面。
+  describe('resolvedFindingIds 优先于触达与模型复检结论', () => {
+    const crossref = () => identified({
+      ...finding('missing-crossref', 'a', 'a 提到 b 但没有 wikilink'),
+      targetSlug: 'b',
+    });
+
+    it('本轮零写入，但页面里链接已在 → fixed（旧实现记 skipped）', async () => {
+      const item = crossref();
+      queueMock.get.mockReturnValueOnce(lintJob());
+      latestMock.selectLatestFindings.mockReturnValueOnce(snapshot([item]));
+      lintMock.runDeterministicChecksForSubject.mockReturnValueOnce([]);
+      postconditionMock.verifyJobPostconditions.mockResolvedValueOnce({
+        ...cleanReport,
+        resolvedFindingIds: [item.id],
+      });
+
+      const result = await runFixJob(job({
+        subjectId: 's1',
+        remediationContext: context([item.id]),
+      }), vi.fn());
+
+      expect(result.perFindingOutcomes).toEqual({ [item.id]: 'fixed' });
+    });
+
+    it('模型复检失败（verificationError）不污染确定性结论', async () => {
+      const item = crossref();
+      const contradiction = identified(finding('contradiction', 'b', 'B 与 C 冲突'));
+      queueMock.get.mockReturnValueOnce(lintJob());
+      latestMock.selectLatestFindings.mockReturnValueOnce(snapshot([item, contradiction]));
+      lintMock.runDeterministicChecksForSubject.mockReturnValueOnce([]);
+      postconditionMock.verifyJobPostconditions.mockResolvedValueOnce({
+        ...cleanReport,
+        status: 'residual',
+        scope: { ...cleanReport.scope, updatedSlugs: ['a'], touchedSlugs: ['a'] },
+        semanticStatus: 'failed',
+        resolvedFindingIds: [item.id],
+        verificationError: 'Fix 语义后置复检未完成。',
+      });
+
+      const result = await runFixJob(job({
+        subjectId: 's1',
+        remediationContext: context([item.id, contradiction.id]),
+      }), vi.fn());
+
+      expect(result.perFindingOutcomes).toEqual({
+        [item.id]: 'fixed',
+        [contradiction.id]: 'failed',
+      });
+    });
+
+    it('同批里别的 finding 残留，不影响已解决的那条', async () => {
+      const item = crossref();
+      const other = identified({
+        ...finding('missing-crossref', 'b', 'b 提到 c 但没有 wikilink'),
+        targetSlug: 'c',
+      });
+      queueMock.get.mockReturnValueOnce(lintJob());
+      latestMock.selectLatestFindings.mockReturnValueOnce(snapshot([item, other]));
+      lintMock.runDeterministicChecksForSubject.mockReturnValueOnce([]);
+      postconditionMock.verifyJobPostconditions.mockResolvedValueOnce({
+        ...cleanReport,
+        status: 'residual',
+        scope: { ...cleanReport.scope, updatedSlugs: ['a'], touchedSlugs: ['a'] },
+        residualFindings: [{
+          type: 'missing-crossref',
+          severity: 'warning',
+          pageSlug: 'b',
+          description: 'b 仍然没有指向 c 的链接',
+        }],
+        semanticStatus: 'residual',
+        resolvedFindingIds: [item.id],
+      });
+
+      const result = await runFixJob(job({
+        subjectId: 's1',
+        remediationContext: context([item.id, other.id]),
+      }), vi.fn());
+
+      expect(result.perFindingOutcomes).toEqual({
+        [item.id]: 'fixed',
+        [other.id]: 'failed',
+      });
+    });
+
+    it('缺少 resolvedFindingIds 的历史报告按原有判据归因', async () => {
+      const item = crossref();
+      queueMock.get.mockReturnValueOnce(lintJob());
+      latestMock.selectLatestFindings.mockReturnValueOnce(snapshot([item]));
+      lintMock.runDeterministicChecksForSubject.mockReturnValueOnce([]);
+      postconditionMock.verifyJobPostconditions.mockResolvedValueOnce(cleanReport);
+
+      const result = await runFixJob(job({
+        subjectId: 's1',
+        remediationContext: context([item.id]),
+      }), vi.fn());
+
+      expect(result.perFindingOutcomes).toEqual({ [item.id]: 'skipped' });
+    });
+  });
+
   it('remediation context 只处理指定且属于 Fix 的 finding ID', async () => {
     const brokenARaw = finding('broken-link', 'a', 'A 中的坏链');
     const brokenBRaw = finding('broken-link', 'b', 'B 中的坏链');

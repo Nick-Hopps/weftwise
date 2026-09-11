@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { PostconditionReport } from '@/lib/contracts';
+import {
+  VERIFICATION_ERROR_REASON_MARKER,
+  type PostconditionReport,
+} from '@/lib/contracts';
 import {
   buildPostconditionNotice,
   extractPostconditionReport,
@@ -106,5 +109,52 @@ describe('buildPostconditionNotice', () => {
     expect(notice.tone).toBe('warning');
     expect(notice.title).toBe('语义复检未完成');
     expect(notice.details.join(' ')).toContain('结构校验已完成');
+  });
+
+  // 服务端已把脱敏后的真实原因写进 verificationError（≤300 字、凭证已遮蔽）。
+  // 不上屏的话「为什么没验成」就只有翻 worker 终端才知道，等于没修可见性。
+  it('semantic failed 时把脱敏后的真实原因一并展示', () => {
+    const notice = buildPostconditionNotice({
+      ...residualReport,
+      semanticStatus: 'failed',
+      verificationError: 'Fix 语义后置复检未完成。原因：gateway 524 timeout',
+    }, t);
+
+    expect(notice.details.join(' ')).toContain('gateway 524 timeout');
+  });
+
+  it('只有固定文案（无真实原因）时不重复展示', () => {
+    const notice = buildPostconditionNotice({
+      ...residualReport,
+      semanticStatus: 'failed',
+      verificationError: 'Fix 语义后置复检未完成。',
+    }, t);
+
+    expect(notice.details.filter((line) => line.includes('复检未完成'))).toHaveLength(0);
+  });
+
+  // 把两侧真正接起来：断言用的不是手写字面量，而是与服务端同一个共享常量拼出的串。
+  // 任一边改掉标记，这条会红。
+  it('服务端按共享标记拼出的文案能被解析出原因', () => {
+    const notice = buildPostconditionNotice({
+      ...residualReport,
+      semanticStatus: 'failed',
+      verificationError:
+        `Fix 语义后置复检未完成。${VERIFICATION_ERROR_REASON_MARKER}gateway 524 timeout`,
+    }, t);
+
+    expect(notice.details).toContain('gateway 524 timeout');
+  });
+
+  it('过长的真实原因按同一有界规则截断', () => {
+    const notice = buildPostconditionNotice({
+      ...residualReport,
+      semanticStatus: 'failed',
+      verificationError: `Fix 语义后置复检未完成。原因：${'很长的报错'.repeat(60)}`,
+    }, t);
+
+    const reasonLine = notice.details.find((line) => line.includes('很长的报错'));
+    expect(reasonLine).toBeDefined();
+    expect(reasonLine!.length).toBeLessThanOrEqual(180);
   });
 });

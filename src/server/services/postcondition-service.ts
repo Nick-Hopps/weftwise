@@ -1,6 +1,6 @@
 import type {
+  EnrichedLintFinding,
   Job,
-  LintFinding,
   PostconditionFinding,
   PostconditionReport,
   PostconditionScope,
@@ -70,7 +70,8 @@ export async function verifyJobPostconditions(input: {
   kind: PostconditionKind;
   job: Job;
   subject: Subject;
-  semanticFindings?: LintFinding[];
+  /** 稳定 ID 是逐 finding 归因的锚，故这里要的是 enriched 形态而非裸 LintFinding。 */
+  semanticFindings?: EnrichedLintFinding[];
   emit: Emit;
   now?: () => Date;
 }): Promise<PostconditionReport> {
@@ -84,25 +85,17 @@ export async function verifyJobPostconditions(input: {
   let scope: PostconditionScope | null = null;
   try {
     scope = collectPostconditionScope(input.job.id, input.subject);
-    if (scope.operationIds.length === 0) {
-      const report: PostconditionReport = {
-        status: 'clean',
-        checkedAt: now().toISOString(),
-        scope,
-        residualFindings: [],
-        semanticStatus: 'not-needed',
-        verificationError: null,
-      };
-      emitComplete(input.kind, input.emit, report);
-      return report;
-    }
 
+    // 本轮零写入时 `verifyDeterministicPostconditions` 自身就返回空且不读库，
+    // 因此这里**不再早退** —— missing-crossref 的确定性复检不依赖写入范围，
+    // 早退会让「链接上一轮已补好、这一轮无事可做」永远判不出 fixed（D4）。
     const deterministicFindings = verifyDeterministicPostconditions(
       input.subject,
       scope,
     );
     let semanticStatus: PostconditionReport['semanticStatus'] = 'not-needed';
     let semanticFindings: PostconditionFinding[] = [];
+    let resolvedFindingIds: string[] = [];
     let verificationError: string | null = null;
 
     if (
@@ -118,6 +111,7 @@ export async function verifyJobPostconditions(input: {
       });
       semanticStatus = semantic.status;
       semanticFindings = semantic.residualFindings;
+      resolvedFindingIds = semantic.resolvedFindingIds;
       verificationError = semantic.error;
     }
 
@@ -134,6 +128,7 @@ export async function verifyJobPostconditions(input: {
       scope,
       residualFindings,
       semanticStatus,
+      resolvedFindingIds,
       verificationError,
     };
     emitComplete(input.kind, input.emit, report);
@@ -153,6 +148,7 @@ export async function verifyJobPostconditions(input: {
         },
       ],
       semanticStatus: 'not-needed',
+      resolvedFindingIds: [],
       verificationError: '后置校验未能完整执行。',
     };
     emitComplete(input.kind, input.emit, report);
