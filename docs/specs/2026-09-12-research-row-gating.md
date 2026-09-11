@@ -66,7 +66,7 @@ Nick：「已经进入研究的主题按钮应该不可用，显示正在 ingest
 
 ## 验证
 
-本轮跑出：`npx vitest run` → 369 files / 3408 tests 全通过，退出码 0；`npx tsc --noEmit` → 0；`npm run lint` → 0。
+本轮跑出：`npx vitest run` → 369 files / 3412 tests 全通过，退出码 0；`npx tsc --noEmit` → 0；`npm run lint` → 0。
 
 复现测试（先失败后通过，均在基线 `d26bfe78` 上确认会失败）：
 
