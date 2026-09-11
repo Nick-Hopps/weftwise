@@ -5,6 +5,8 @@ import type { AgentContext, SkillTemplate } from '../../types';
 const mocks = vi.hoisted(() => ({
   streamObject: vi.fn(),
   streamText: vi.fn(),
+  // 默认 undefined＝改动前行为；断言注入的用例各自 mockReturnValue 哨兵值。
+  withProviderDefaults: vi.fn(() => undefined as unknown),
   tool: vi.fn((definition) => definition),
   // 可实例化的 InvalidToolInputError 替身：isInstance 走 instanceof，
   // 让组合路径的「finish 入参校验失败」分支在测试里能被识别（带 toolName）。
@@ -66,7 +68,7 @@ vi.mock('../../../llm/task-router', () => ({
 
 vi.mock('../../../llm/provider-registry', () => ({
   resolveModel: mocks.resolveModel,
-  withAnthropicStructuredOutputDefault: () => undefined,
+  withProviderDefaults: mocks.withProviderDefaults,
   schemaRetrySystemPrompt: (system: string, detail?: string) => `${system}\n=== STRUCTURED OUTPUT RETRY ===\n${detail ?? ''}`,
 }));
 
@@ -582,5 +584,69 @@ describe('runAgentLoop structured output schema retry', () => {
 
     await expect(runAgentLoop({ skill: writerSkill(), ctx, input: { slug: 'x' } })).rejects.toBeInstanceOf(AgentCancelled);
     expect(mocks.streamObject).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('runAgentLoop 工具循环路径注入 providerOptions', () => {
+  // 本次故障的落点：两条 streamText 路径此前**完全没传** providerOptions，
+  // 导致 provider 级默认（openai 的 store:false）无处注入，第二轮回填工具结果时
+  // SDK 发出 item_reference，被不落库的 Responses 代理整单 400。
+  // 见 docs/specs/2026-09-11-provider-defaults-openai-stateless-tools.md
+  const SENTINEL = { openai: { store: false } };
+
+  it('文本路径（无 outputSchema + tools）把 withProviderDefaults 结果传给 streamText', async () => {
+    mocks.streamText.mockReset();
+    mocks.withProviderDefaults.mockReset();
+    mocks.withProviderDefaults.mockReturnValue(SENTINEL);
+    mocks.streamText.mockReturnValueOnce(streamTextResultStub({
+      text: 'done',
+      usage: { inputTokens: 1, outputTokens: 2 },
+    }));
+
+    const ctx = ctxStub();
+    (ctx.toolRegistry.resolve as ReturnType<typeof vi.fn>).mockReturnValue([toolDefStub('wiki.read')]);
+    await runAgentLoop({ skill: reviewerSkill(), ctx, input: {} });
+
+    const arg = mocks.streamText.mock.calls[0][0] as { providerOptions?: unknown };
+    expect(arg.providerOptions).toBe(SENTINEL);
+    // structured 必须为 false：SDK 层是纯文本调用，判成 true 会把 anthropic 的
+    // structured-outputs beta header 漏到这条路径上。
+    expect(mocks.withProviderDefaults).toHaveBeenCalledWith(
+      expect.anything(),
+      { structured: false },
+    );
+  });
+
+  it('组合路径（outputSchema + tools）同样注入，且 structured 仍为 false', async () => {
+    mocks.streamText.mockReset();
+    mocks.streamObject.mockReset();
+    mocks.withProviderDefaults.mockReset();
+    mocks.withProviderDefaults.mockReturnValue(SENTINEL);
+    mocks.streamText.mockImplementationOnce((opts: Record<string, unknown>) => {
+      const tools = opts.tools as Record<string, { execute: (args: unknown) => Promise<unknown> }>;
+      return streamTextResultStub({
+        drive: async () => { await tools.finish.execute({ title: 'Page', body: 'B' }); },
+        text: '',
+        usage: { inputTokens: 5, outputTokens: 7 },
+        providerMetadata: {},
+      });
+    });
+
+    const skill: SkillTemplate = {
+      id: 'writer', name: 'Writer', description: '', version: 1,
+      tools: ['wiki.read'], canDispatch: [], systemPrompt: 'sys',
+      outputSchema: z.object({ title: z.string(), body: z.string() }),
+    };
+    const ctx = ctxStub();
+    (ctx.toolRegistry.resolve as ReturnType<typeof vi.fn>).mockReturnValue([toolDefStub('wiki.read')]);
+    await runAgentLoop({ skill, ctx, input: { slug: 'page' } });
+
+    const arg = mocks.streamText.mock.calls[0][0] as { providerOptions?: unknown };
+    expect(arg.providerOptions).toBe(SENTINEL);
+    // runCombinedAttempt 业务上产出结构化结果，但对 SDK 是纯文本 streamText 调用。
+    expect(mocks.withProviderDefaults).toHaveBeenCalledWith(
+      expect.anything(),
+      { structured: false },
+    );
   });
 });

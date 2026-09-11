@@ -72,20 +72,57 @@ export function resolveModel(route: ResolvedTaskRoute): LanguageModel {
 }
 
 /**
- * anthropic 结构化输出默认走 `structuredOutputMode: 'auto'`（支持时用原生 output_format）。
- * SDK 默认的 jsonTool 模式会以 tool_choice 强制自定义 'json' 工具，被 Claude Code 系中转
- *（code.taluna.ai 等）整单拒绝；llm-config 里显式配置的 providerOptions 优先于此默认。
+ * providerOptions 的 provider 级默认注入——**所有**调用点的唯一真实源。
+ * llm-config 里显式配置的 providerOptions 永远优先于这里的默认。
+ *
+ * `structured` 的判据是「**SDK 层是否带 `responseFormat: json`**」，不是「业务上是否产出
+ * 结构化结果」：`agent-loop.ts::runCombinedAttempt` 靠合成 finish 工具产出结构化结果，但
+ * 对 SDK 而言是纯文本 streamText 调用，故传 `false`。判错会让下面 anthropic 那条默认
+ * 漏到纯文本路径上去。
+ *
+ * - **anthropic / 仅结构化**：`structuredOutputMode: 'auto'`（支持时用原生 output_format）。
+ *   SDK 默认的 jsonTool 模式会以 tool_choice 强制自定义 'json' 工具，被 Claude Code 系中转
+ *   （code.taluna.ai 等）整单拒绝。之所以不无差别注入：它会连带
+ *   `betas.add("structured-outputs-2025-11-13")`（@ai-sdk/anthropic dist:2534，该分支**不受**
+ *   responseFormat 约束），实测 claude-sonnet-5 下纯文本调用会凭空多出
+ *   `anthropic-beta: structured-outputs-2025-11-13` 请求头——给现在正常的 query / curate /
+ *   fix / explain:card 加一个中转未必认的 header，是白送的回归风险。
+ *
+ * - **openai / 无条件**：`store: false`。Responses API 的 store 默认 true 时，SDK 在工具循环
+ *   第二轮不内联 function_call，而是换成 `{ type: 'item_reference', id }`（dist:2374，reasoning
+ *   同理 dist:2436），依赖服务端存住上一轮条目。第三方 Responses 代理（Codex 反代）在 HTTP
+ *   路径上不落库，解析不出与 function_call_output 配对的 call_id，整单 400：
+ *   `function_call_output requires item_reference ids matching each call_id on HTTP requests`。
+ *   `store: false` 让 SDK 改回内联形状（并自动补 `include: ["reasoning.encrypted_content"]`），
+ *   两者真实代理均已验证返 200。见 `docs/specs/2026-09-11-provider-defaults-openai-stateless-tools.md`。
+ *   不含 `openai-compatible`：它走 `p.chatModel(id)` → Chat Completions，无状态且无
+ *   item_reference 概念，其 providerOptions namespace 也是自定义 name 而非 'openai'。
  */
-export function withAnthropicStructuredOutputDefault(
+export function withProviderDefaults(
   route: ResolvedTaskRoute,
+  { structured }: { structured: boolean },
 ): ResolvedTaskRoute['providerOptions'] {
-  if (route.provider.provider !== 'anthropic') return route.providerOptions;
-  const anthropic = route.providerOptions?.anthropic ?? {};
-  if (anthropic.structuredOutputMode !== undefined) return route.providerOptions;
-  return {
-    ...route.providerOptions,
-    anthropic: { ...anthropic, structuredOutputMode: 'auto' },
-  };
+  switch (route.provider.provider) {
+    case 'anthropic': {
+      if (!structured) return route.providerOptions;
+      const anthropic = route.providerOptions?.anthropic ?? {};
+      if (anthropic.structuredOutputMode !== undefined) return route.providerOptions;
+      return {
+        ...route.providerOptions,
+        anthropic: { ...anthropic, structuredOutputMode: 'auto' },
+      };
+    }
+    case 'openai': {
+      const openai = route.providerOptions?.openai ?? {};
+      if (openai.store !== undefined) return route.providerOptions;
+      return {
+        ...route.providerOptions,
+        openai: { ...openai, store: false },
+      };
+    }
+    default:
+      return route.providerOptions;
+  }
 }
 
 export interface StructuredOutputOptions {
@@ -154,7 +191,7 @@ export async function generateStructuredOutput<T>(
           seed: route.seed,
           maxRetries: route.maxRetries,
           headers: route.headers,
-          providerOptions: withAnthropicStructuredOutputDefault(route),
+          providerOptions: withProviderDefaults(route, { structured: true }),
           abortSignal: controller.signal,
         }));
 
@@ -250,7 +287,7 @@ export function streamTextResponse(
     seed: route.seed,
     maxRetries: route.maxRetries,
     headers: route.headers,
-    providerOptions: route.providerOptions,
+    providerOptions: withProviderDefaults(route, { structured: false }),
     abortSignal: mergedSignal,
     onFinish: ({ usage, totalUsage }) => {
       recordCallUsage(route, totalUsage ?? usage, usageSubjectId);
@@ -310,7 +347,7 @@ export function streamTextWithTools(
     seed: route.seed,
     maxRetries: route.maxRetries,
     headers: route.headers,
-    providerOptions: route.providerOptions,
+    providerOptions: withProviderDefaults(route, { structured: false }),
     abortSignal: mergedSignal,
     onFinish: ({ usage, totalUsage }) => {
       recordCallUsage(route, totalUsage ?? usage, opts.usageSubjectId);
@@ -363,7 +400,7 @@ export async function generateTextWithTools(
       seed: route.seed,
       maxRetries: route.maxRetries,
       headers: route.headers,
-      providerOptions: route.providerOptions,
+      providerOptions: withProviderDefaults(route, { structured: false }),
       onStepFinish: opts.onToolCall
         ? (step) => {
             for (const tc of step.toolCalls) {

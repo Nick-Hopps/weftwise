@@ -14,7 +14,15 @@ vi.mock('ai', () => ({
 }));
 
 vi.mock('../task-router', () => ({
-  resolveTask: vi.fn(() => ({ task: 'fix', logLabel: 'test-model', timeoutMs: 60_000, maxRetries: 0 })),
+  // provider 是 ResolvedTaskRoute 的必填字段（resolveTask 保证）：
+  // withProviderDefaults 按它分派 provider 级默认。
+  resolveTask: vi.fn(() => ({
+    task: 'fix',
+    logLabel: 'test-model',
+    provider: { provider: 'anthropic' },
+    timeoutMs: 60_000,
+    maxRetries: 0,
+  })),
 }));
 
 vi.mock('../provider-factory', () => ({
