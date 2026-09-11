@@ -28,11 +28,21 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function setup(urls = ['https://example.com/a']) {
+/** findings 发起的 run：真实 research job + remediationContext，用于校验下游 job 的继承。 */
+interface RemediationOriginOptions {
+  lintJobId: string;
+  findingIds?: string[];
+}
+
+async function setup(
+  urls = ['https://example.com/a'],
+  remediation?: RemediationOriginOptions,
+) {
   const subjectsRepo = await import('../../db/repos/subjects-repo');
   const provenance = await import('../research-provenance');
   const repo = await import('../../db/repos/research-provenance-repo');
   const queue = await import('../../jobs/queue');
+  const findingIdentity = await import('../finding-identity');
   const subject = subjectsRepo.getBySlug('general')!;
   const candidates = provenance.prepareResearchCandidates(urls.map((url, index) => ({
     url,
@@ -41,15 +51,34 @@ async function setup(urls = ['https://example.com/a']) {
     score: 3 as const,
     reason: null,
   })));
+  const snapshot = {
+    type: 'coverage-gap' as const,
+    severity: 'warning' as const,
+    pageSlug: 'coverage-gap-page',
+    description: 'Needs sources',
+    suggestedFix: null,
+    subjectSlug: subject.slug,
+  };
+  const findingId = findingIdentity.findingId({ ...snapshot, subjectId: subject.id });
+  const remediationContext = remediation
+    ? {
+        lintJobId: remediation.lintJobId,
+        findingIds: remediation.findingIds ?? [findingId],
+        action: 'research' as const,
+      }
+    : undefined;
+  const researchJobId = remediationContext
+    ? queue.enqueue('research', { subjectId: subject.id, remediationContext }, subject.id).id
+    : 'research-job';
   const stored = repo.persistResearchRun({
     subjectId: subject.id,
-    researchJobId: 'research-job',
-    origin: 'topic',
-    lintJobId: null,
-    topic: 'topic',
+    researchJobId,
+    origin: remediationContext ? 'findings' : 'topic',
+    lintJobId: remediation?.lintJobId ?? null,
+    topic: remediationContext ? null : 'topic',
     topics: ['topic'],
     queries: ['query'],
-    findings: [],
+    findings: remediationContext ? [{ findingId, snapshot }] : [],
     candidates,
   });
   const approved = repo.approveResearchRunAtomic({
@@ -60,7 +89,16 @@ async function setup(urls = ['https://example.com/a']) {
     idempotencyKey: 'approve-import',
   });
   const coordinator = queue.get(approved.coordinatorJobId)!;
-  return { subject, repo, queue, stored: approved.stored, coordinator };
+  return {
+    subject,
+    repo,
+    queue,
+    stored: approved.stored,
+    coordinator,
+    researchJobId,
+    findingId,
+    ...(remediationContext ? { remediationContext } : {}),
+  };
 }
 
 function htmlFetch(failUrls: string[] = []) {
@@ -285,8 +323,11 @@ describe('runResearchImportJob（取文阶段）', () => {
 });
 
 describe('startResearchIngest：确认后入队一个多源 ingest job', () => {
-  async function fetchedRun(urls = ['https://example.com/a', 'https://example.com/b', 'https://example.com/bad']) {
-    const ctx = await setup(urls);
+  async function fetchedRun(
+    urls = ['https://example.com/a', 'https://example.com/b', 'https://example.com/bad'],
+    remediation?: RemediationOriginOptions,
+  ) {
+    const ctx = await setup(urls, remediation);
     const service = await import('../research-import-service');
     await service.runResearchImportJob(ctx.coordinator, vi.fn(), { fetchUrlSource: htmlFetch(['https://example.com/bad']) });
     const run = ctx.repo.findResearchRunById(ctx.stored.run.id, ctx.subject.id)!;
@@ -343,6 +384,40 @@ describe('startResearchIngest：确认后入队一个多源 ingest job', () => {
     expect(queued).toHaveLength(2);
     expect(new Set(queued.map((delivery) => delivery.ingestJobId))).toEqual(new Set([result.ingestJobId]));
     expect(JSON.parse((await import('../../jobs/queue')).get(result.ingestJobId)!.paramsJson).sources).toHaveLength(2);
+  });
+
+  it('findings 发起的 run：多源 ingest job 继承 research job 的 remediationContext，Health 行才跟得住', async () => {
+    const { subject, repo, queue, run, remediationContext } = await fetchedRun(
+      ['https://example.com/a'],
+      { lintJobId: 'lint-current' },
+    );
+    const [a] = run.deliveries;
+
+    const result = repo.enqueueResearchIngestAtomic({
+      runId: run.run.id,
+      subjectId: subject.id,
+      candidateIds: [a!.candidateId],
+      expectedVersion: run.run.version,
+      idempotencyKey: 'ingest-remediation',
+    });
+
+    // 没有这份 context，采集在途时 Health 行既禁用不了「研究主题」也 Stop 不掉这个 job。
+    expect(JSON.parse(queue.get(result.ingestJobId)!.paramsJson).remediationContext)
+      .toEqual(remediationContext);
+  });
+
+  it('topic 发起的 run：research job 没有 remediationContext，多源 ingest job 也不凭空捏造', async () => {
+    const { subject, repo, queue, run } = await fetchedRun(['https://example.com/a']);
+    const result = repo.enqueueResearchIngestAtomic({
+      runId: run.run.id,
+      subjectId: subject.id,
+      candidateIds: [run.deliveries[0]!.candidateId],
+      expectedVersion: run.run.version,
+      idempotencyKey: 'ingest-topic',
+    });
+
+    expect(JSON.parse(queue.get(result.ingestJobId)!.paramsJson))
+      .not.toHaveProperty('remediationContext');
   });
 
   it('选中 failed 候选 → 拒绝且零 job；同 idempotencyKey 重放 → 同一 job；不同 key 再来 → run 已 importing 拒绝', async () => {

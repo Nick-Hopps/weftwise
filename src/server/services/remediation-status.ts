@@ -51,6 +51,13 @@ export function buildHealthSnapshot(
   const researchRunsByJob = new Map<string, ResearchRunView>();
   for (const run of options.researchRuns ?? []) {
     researchRunsByJob.set(researchJobKey(run.subjectId, run.researchJobId), run);
+    // 采集阶段的多源 / 提示词 ingest job 继承同一份 remediationContext，会顶掉 research job
+    // 成为该 finding 的最新 context job。不按它反查 run，采集成功也会掉进
+    // `researchOutcome`（结果里没有 candidates）被判成 failed。
+    for (const candidate of run.candidates) {
+      const ingestJobId = candidate.delivery?.ingestJobId;
+      if (ingestJobId) researchRunsByJob.set(researchJobKey(run.subjectId, ingestJobId), run);
+    }
   }
 
   for (const contextJob of contextJobs) {
@@ -149,15 +156,16 @@ function applyCurrentJob(
 ): RemediationPlan {
   let status: RemediationStatus;
   // 只在确实读到持久化 run 时透出，供行内审批入口直接取数；缺失时不猜测。
-  let runId: string | undefined;
+  const run = context.action === 'research'
+    ? researchRunsByJob.get(researchJobKey(job.subjectId!, job.id))
+    : undefined;
+  const runId: string | undefined = run?.id;
 
   if (job.status === 'pending' || job.status === 'running') {
     status = 'queued';
   } else if (job.status === 'failed') {
     status = 'failed';
   } else if (context.action === 'research') {
-    const run = researchRunsByJob.get(researchJobKey(job.subjectId!, job.id));
-    runId = run?.id;
     status = run
       ? researchRunOutcome(run, findingId)
       : researchOutcome(job.resultJson);

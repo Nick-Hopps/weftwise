@@ -1704,6 +1704,29 @@ function researchDeliveryCounts(
  * 同一事务内所选 delivery 置 queued 共用 ingest_job_id、未选的 fetched 置 skipped、run CAS 回 importing。
  * 幂等：同 idempotencyKey 且 run 已进入 importing、所选集合与已入队集合一致 → 返回同一 job。
  */
+/**
+ * 读取某个 job 的 `remediationContext` 原样返回（不解释语义，交给消费方按需校验）。
+ * 找不到 job、参数损坏或不是对象时返回 null。
+ */
+function readJobRemediationContext(
+  sqlite: RawDb,
+  jobId: string,
+): Record<string, unknown> | null {
+  const row = sqlite.prepare('SELECT params_json FROM jobs WHERE id = ?')
+    .get(jobId) as { params_json: string } | undefined;
+  if (!row) return null;
+  try {
+    const params: unknown = JSON.parse(row.params_json);
+    if (typeof params !== 'object' || params === null) return null;
+    const context = (params as { remediationContext?: unknown }).remediationContext;
+    return typeof context === 'object' && context !== null && !Array.isArray(context)
+      ? context as Record<string, unknown>
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function enqueueResearchIngestAtomic(
   input: EnqueueResearchIngestInput,
 ): EnqueueResearchIngestResult {
@@ -1775,6 +1798,10 @@ export function enqueueResearchIngestAtomic(
 
     const nowIso = (input.now ?? new Date()).toISOString();
     const ingestJobId = randomUUID();
+    // findings 发起的 run：采集是同一次处置的后半段，必须继承发起 research job 的
+    // remediationContext，Health 行才能在采集在途时继续禁用「研究主题」并 Stop 到这个
+    // job。topic 发起的 run 没有 context，这里也不凭空捏造。
+    const remediationContext = readJobRemediationContext(sqlite, stored.run.researchJobId);
     sqlite.prepare(`
       INSERT INTO jobs (
         id, type, status, subject_id, params_json, result_json, created_at,
@@ -1794,6 +1821,7 @@ export function enqueueResearchIngestAtomic(
           candidateIds,
           idempotencyKey: input.idempotencyKey,
         },
+        ...(remediationContext ? { remediationContext } : {}),
       }),
       nowIso,
     );
