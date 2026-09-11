@@ -115,7 +115,7 @@ job retry，完整提交成功后删除。凭证本身不进入事件、job resu
 
 语义阶段的模型输出必须携带 `targetSlug + evidence[{ pageSlug, quote }]`，并由 `lint-semantic-validation.ts` 对当前 vault 做第二次事实校验：逐条 quote 必须是页面原文字面片段；missing-crossref 的 source/target 必须存在且当前确实没有同 Subject wikilink；coverage-gap 的目标页必须不存在且至少有两个独立证据页；contradiction 必须有两个不同页面的精确引文。无法证明的模型输出直接丢弃。调用点固定 `temperature: 0` 降低同输入漂移，但真实性只由上述服务端校验决定。
 
-手动 Health check 使用 `discovery`，执行确定性扫描与开放式语义发现。Fix/Curate 完成后不再创建 lint job：任务内 `verifyJobPostconditions` 已产出 `perFindingOutcomes`，`remediation-status.ts` 在读取原 lint 快照时把 baseline 之后已完成验证且**确实修好**（fixed）的关联 finding 移除并重算 severity，真实结果保留在近期摘要；**未解决的 skipped / failed 留在列表并标注**（见下方状态恢复段）。Research 等 provenance run 到达验证终态后执行同样投影。若用户之后手动 discovery 又发现同一 finding，较新的 lint 结果优先并重新展示。lint 只有 discovery 一种模式：`/api/lint` 不接受任何验证参数，job result 只返回 `findings`。
+手动 Health check 使用 `discovery`，执行确定性扫描与开放式语义发现。Fix/Curate 完成后不再创建 lint job：任务内 `verifyJobPostconditions` 已产出 `perFindingOutcomes`，`remediation-status.ts` 在读取原 lint 快照时把 baseline 之后已完成验证且**确实修好**（fixed）的关联 finding 移除并重算 severity，真实结果保留在近期摘要；**未解决的 skipped / failed 留在列表并标注**（见下方状态恢复段）。Research 等 provenance run 到达验证终态后执行同样投影。若用户之后手动 discovery 又发现同一 finding，较新的 lint 结果优先并重新展示。lint 只有 discovery 一种模式：`/api/lint` 不再识别任何验证参数，残留字段按未知字段忽略（不报错，照常入队一次 discovery），job result 只返回 `findings`。
 
 > 默认 **subject-scoped**（`params.subjectId` 必填）；`{ allSubjects: true }` 显式触发全量。deterministic 与 semantic 两阶段都按 subjectId 扫描。
 

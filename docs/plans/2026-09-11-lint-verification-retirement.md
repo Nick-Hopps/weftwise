@@ -29,7 +29,7 @@ Spec：`docs/specs/2026-09-11-lint-verification-retirement.md`
 - `src/server/services/CLAUDE.md`：第 118 行段落改为单一口径；修正第 216 行「完成后 UI 自动入队 verification lint」的陈旧描述；模块树删 `lint-verification.ts`；变更记录追加行。
 - `src/components/CLAUDE.md`：变更记录追加行（正文已正确）。
 - `CHANGELOG.md`：追加一行说明 `/api/lint` 契约变化与死路径清理。
-- 复核：`grep -rn "LintVerification\|baselineLintJobId\|lint:verification" src/` 零命中（Research 的 `verificationLintJobId` 属不同命名，确认不误删）。
+- 复核：`grep -rn "LintVerification\|baselineLintJobId\|lint:verification" src/` 只剩 spec 成功标准 #1 列出的预期命中（Research 的 `verificationLintJobId` 属不同命名，确认不误删）。
 
 ## T5 全量验证
 

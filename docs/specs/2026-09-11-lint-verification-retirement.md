@@ -62,7 +62,7 @@ Health 的 lint 一度有两种模式：
 
 ## 成功标准
 
-1. `grep -rn "LintVerification\|baselineLintJobId\|lint:verification" src/` 只剩三类预期命中：`remediation-status.ts::completedAfterSnapshot` 的同名参数（现行投影机制，非本模式）、各 `CLAUDE.md` 的变更记录行、`route.test.ts` 中钉住「废弃字段被忽略」的用例 body。
+1. `grep -rn "LintVerification\|baselineLintJobId\|lint:verification" src/` 只剩四类预期命中：`remediation-status.ts::completedAfterSnapshot` 的同名参数（现行投影机制，非本模式）、各 `CLAUDE.md` 的变更记录行、`route.test.ts` 与 `lint-service.test.ts` 中钉住「废弃字段被忽略 / 不再发 verification 事件」的用例 body。
 2. `npx tsc --noEmit` 通过；`npm run lint` 通过。
 3. 全量 `npx vitest run` 绿，且 lint 相关测试（`route.test.ts` / lint-service 系列 / remediation-status / health 组件）无用例净损失以外的失败。
 4. 手动 Run check 仍能正常入队并返回 `{ jobId, subjectId, subjectSlug }`；Fix/Curate 完成后 Health 列表仍按 postcondition 投影收敛（行为不变）。
@@ -71,6 +71,7 @@ Health 的 lint 一度有两种模式：
 ## 代价与回退
 
 - **代价**：`use-job-stream` 白名单去掉 `lint:verification:done` 后，历史 verification lint job（若本地库里有）的详情页不再展示该事件行。历史 job 的 findings 仍可正常读取，仅事件展示退化，可接受。
+- **历史 job 重试的成本变化**：本地库若存有 queued / failed 的历史 verification lint job，被 worker 取走或用户重试时将跑一次完整的开放式发现（含一次语义 LLM 调用），而非原先的轻量确定性复核。这是「不特判废弃字段」的必然结果，且严格优于改前——改前 `resolveLintVerificationContext` 会因 baseline/remediation job 已被 GC 或状态不符直接抛 `LintVerificationError`，job 必然失败。
 - **回退路径**：若将来 postcondition 判定被证明不可靠、需要回到「修后复扫」，完整实现可从 `git show 464dd527` 取回（含前端接线与三份测试）。
 
 ## 实现记录（2026-09-11 回填）
@@ -82,6 +83,17 @@ Health 的 lint 一度有两种模式：
 
 **变异验证**：把 `runLintJob` 的返回改回 `{ findings, mode: 'discovery' }`，新测试 2 failed | 1 passed；还原后 3 passed——`Object.keys(result)` 断言确有判别力。
 
-**本轮验证输出**：`npx tsc --noEmit` → exit 0；`npm run lint` → exit 0（0 个 Error，既有 warning 均在 `src/server/wiki/`，与本次无关）；`npx vitest run` 全量 → exit 0，367 files / 3342 tests passed（含新增 `lint-service.test.ts` 3 用例，净删 verification 专项 2 文件 / 10 用例）。
+**本轮验证输出**：`npx tsc --noEmit` → exit 0；`npm run lint` → exit 0（0 个 Error，既有 warning 均在 `src/server/wiki/`，与本次无关）；`npx vitest run` 全量 → exit 0，367 files / 3342 tests passed（基线 3346）。用例账：删 verification 专项 2 文件共 6 用例（`lint-verification.test.ts` 4 + `lint-service-verification.test.ts` 2），`route.test.ts` 4 → 3（删 3 个 verification 用例、补 1 个此前缺失的 allSubjects 正向用例），新增 `lint-service.test.ts` 3 用例，净 −4。
 
 **未实跑说明**：未起 `dev:all` 手动跑 Health Run check。替代证据是契约两端的单测覆盖——入队形状由 `api/lint/route.test.ts` 钉住，job result 形状由新 `lint-service.test.ts` 钉住，读取侧 `lint-latest.test.ts`（14 用例）只读 `findings` 字段，不依赖被删的 `mode`。
+
+## 评审处置（2026-09-11）
+
+干净上下文子代理评审（只给本 spec + 本次 commit 范围 diff）：**0 Critical / 0 Important / 5 Minor**。评审独立复跑 tsc / lint / 全量 vitest，结果与上方一致，并逐用例对照被删文件的历史版本，验证了「只有脱敏诊断一条与 verification 无关」的说法成立。
+
+- **M1（采纳）**：`src/server/services/CLAUDE.md` 原写「`/api/lint` 不接受任何验证参数」，易被读成「传了会被拒」，与本次「静默忽略」的决策相反。已改为「不再识别任何验证参数，残留字段按未知字段忽略（不报错，照常入队一次 discovery）」。
+- **M2（采纳）**：成功标准 #1 的预期命中清单漏了新建 `lint-service.test.ts` 的两处用例 body，已补为四类。
+- **M3（采纳）**：实现记录原写「净删 2 文件 / 10 用例」无法从 diff 复现。实测 4 + 2 = 6 用例，加 `route.test.ts` 的 4 → 3，净 −4（3346 → 3342）。已按实际重写用例账。
+- **M4（采纳）**：plan T4 的复核口径仍写「零命中」，与本 spec 冲突，照它复核会误判失败。已改为「只剩成功标准 #1 列出的预期命中」。
+- **M5（不采纳，技术性异议）**：评审提出三份 CLAUDE.md 里 2026-07-15 的历史变更记录行仍把 verification 描述为现行能力。变更记录是按日期的历史流水，各自上方均已有 2026-09-11 的退役行；回改历史行会破坏审计线，且与仓库既有惯例不符。保持原样。
+- **信息性说明（已采纳入「代价与回退」）**：历史 queued / failed 的 verification lint job 若被重试，现在会跑一次完整开放式发现而非轻量复核；改前该场景必然抛 `LintVerificationError` 失败，故此变化严格优于改前。
