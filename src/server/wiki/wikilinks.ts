@@ -175,3 +175,32 @@ export function resolveWikiLinkTarget(
 export function normalizeWikiLink(raw: string): string {
   return resolveWikiLinkTarget(raw).slug;
 }
+
+/**
+ * 正文里是否已经存在一条指向本 subject 内 `targetSlug` 的 wikilink。
+ *
+ * missing-crossref 的判据单一真实源：lint discovery
+ * （`services/lint-semantic-validation.ts`）与 Fix 写后复检
+ * （`services/fix-crossref-postcondition.ts`）共用它。两边各写一份就会漂移成
+ * 「发现时说缺链接、复检时说不缺」的相反结论。
+ *
+ * `resolveTitle` 把原始标题映射为 slug（未命中返回 `undefined` 以回落
+ * `normalizeSlug`）；**只在同 subject 的链接上生效** —— 跨主题 `[[other:Title]]`
+ * 的标题必须由对方 subject 解析，拿本 subject 的映射去解会串线。
+ */
+export function hasSameSubjectLinkTo(
+  content: string,
+  targetSlug: string,
+  subjectSlug: string,
+  resolveTitle?: (title: string) => string | undefined,
+): boolean {
+  const links = extractWikiLinks(content, {
+    currentSubjectSlug: subjectSlug,
+    titleResolver: (title, targetSubjectSlug) => (
+      targetSubjectSlug === subjectSlug ? resolveTitle?.(title) : undefined
+    ),
+  });
+  return links.some((link) => (
+    link.targetSubjectSlug === subjectSlug && link.target === targetSlug
+  ));
+}

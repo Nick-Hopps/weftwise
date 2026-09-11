@@ -1,7 +1,7 @@
 import type { LintFinding, LintFindingEvidence } from '@/lib/contracts';
 import type { LintResult } from '../llm/prompts/lint-prompt';
 import { normalizeSlug } from '../wiki/page-identity';
-import { extractWikiLinks } from '../wiki/wikilinks';
+import { hasSameSubjectLinkTo } from '../wiki/wikilinks';
 
 export interface SemanticValidationPage {
   slug: string;
@@ -76,15 +76,8 @@ export function validateSemanticFindings(
 
       const source = bySlug.get(pageSlug);
       if (!source) continue;
-      const links = extractWikiLinks(source.content, {
-        currentSubjectSlug: subjectSlug,
-        titleResolver: (title, targetSubjectSlug) => (
-          targetSubjectSlug === subjectSlug ? resolve(title) : undefined
-        ),
-      });
-      if (links.some((link) => (
-        link.targetSubjectSlug === subjectSlug && link.target === targetSlug
-      ))) continue;
+      // 判据与 Fix 写后复检共用同一实现，见 wikilinks.ts::hasSameSubjectLinkTo。
+      if (hasSameSubjectLinkTo(source.content, targetSlug, subjectSlug, resolve)) continue;
 
       validated.push({
         ...finding,
