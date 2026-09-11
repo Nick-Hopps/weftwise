@@ -21,7 +21,9 @@ import type {
 } from '@/lib/contracts';
 import * as pagesRepo from '../db/repos/pages-repo';
 import { getWikiLanguage } from '../db/repos/settings-repo';
+import { summarizeGenerationError } from '../llm/generation-error';
 import { generateStructuredOutput } from '../llm/provider-registry';
+import { sanitizeHead } from '../llm/stream-aggregate';
 import { normalizeSlug } from '../wiki/page-identity';
 import { scanWikiPages } from '../wiki/wiki-store';
 import { recheckCrossrefFindings } from './fix-crossref-postcondition';
@@ -80,12 +82,33 @@ function toResidualFinding(
   };
 }
 
-function failedResult(findings: LintFinding[]): FixSemanticPostconditionResult {
+const RECHECK_FAILED_PREFIX = 'Fix 语义后置复检未完成。';
+
+/**
+ * 把真实失败原因带进落库文案。原实现恒是一句固定话、真因只 `console.warn` 进 worker
+ * 终端，用户在 Health 上只能看到「没验成」而看不到为什么（本轮排查这条缺陷时，只能靠
+ * 本地复现才拿到报错）。脱敏复用 `stream-aggregate::sanitizeHead`（遮蔽内联凭证 + 截断），
+ * 并固定 `includeRawText: false` —— 模型原始输出可能整页 wiki 正文，不进 job result。
+ */
+function describeRecheckFailure(error: unknown): string {
+  const summary = summarizeGenerationError(error, { includeRawText: false });
+  const reason = summary.detail
+    ?? (error instanceof Error ? error.message : undefined);
+  if (!reason) return RECHECK_FAILED_PREFIX;
+  return `${RECHECK_FAILED_PREFIX}原因：${sanitizeHead(reason)}`;
+}
+
+function failedResult(
+  findings: LintFinding[],
+  error?: unknown,
+): FixSemanticPostconditionResult {
   return {
     status: 'failed',
     residualFindings: findings.map((finding) => toResidualFinding(finding)),
     resolvedFindingIds: [],
-    error: 'Fix 语义后置复检未完成。',
+    error: error === undefined
+      ? RECHECK_FAILED_PREFIX
+      : describeRecheckFailure(error),
   };
 }
 
@@ -338,13 +361,15 @@ export async function recheckFixSemanticPostconditions(input: {
         FIX_POSTCONDITION_SYSTEM_PROMPT,
         prompt,
         {},
-        { usageSubjectId: input.subject.id },
+        // 与 lint-semantic 同一条 lint 路由、同一档重试：代理侧结构化输出偶发漂移时
+        // 零重试会把一次抖动直接判成复检失败（commit 04b76a78 漏了这个调用点）。
+        { usageSubjectId: input.subject.id, schemaRetries: 1 },
       );
       decisions = result.decisions;
     } catch (error) {
       // D3：模型调用失败只污染 contradiction，crossref 的确定性结论照常生效。
       console.warn('[fix-postcondition] 语义复检失败', error);
-      const failed = failedResult(contradictionFindings);
+      const failed = failedResult(contradictionFindings, error);
       return {
         ...failed,
         residualFindings: [...crossref.residualFindings, ...failed.residualFindings],
@@ -371,6 +396,6 @@ export async function recheckFixSemanticPostconditions(input: {
     };
   } catch (error) {
     console.warn('[fix-postcondition] 语义复检失败', error);
-    return failedResult([...crossrefFindings, ...contradictionFindings]);
+    return failedResult([...crossrefFindings, ...contradictionFindings], error);
   }
 }

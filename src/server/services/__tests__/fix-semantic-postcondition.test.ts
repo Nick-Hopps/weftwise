@@ -422,7 +422,7 @@ describe('recheckFixSemanticPostconditions', () => {
       ]);
       const contradiction = contradictionFinding();
       const crossref = crossrefFinding();
-      generateMock.mockRejectedValue(new Error('/private/vault secret failure'));
+      generateMock.mockRejectedValue(new Error('gateway 524 timeout'));
 
       const result = await recheckFixSemanticPostconditions({
         subject,
@@ -432,13 +432,72 @@ describe('recheckFixSemanticPostconditions', () => {
       });
 
       expect(result.status).toBe('failed');
-      expect(result.error).not.toContain('/private/vault');
       expect(result.resolvedFindingIds).toEqual([crossref.id]);
       expect(result.residualFindings).toEqual([
         expect.objectContaining({ type: 'contradiction' }),
       ]);
       expect(warn).toHaveBeenCalledOnce();
       warn.mockRestore();
+    });
+
+    // 原实现只把真因 console.warn 进 worker 终端，落库的恒是一句固定文案，
+    // 用户和排障者在 UI 上永远看不到「到底为什么没验成」。
+    it('落库的 error 带上脱敏后的真实原因，而不是固定文案', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      generateMock.mockRejectedValue(new Error('gateway 524 timeout'));
+
+      const result = await recheckFixSemanticPostconditions({
+        subject,
+        scope,
+        findings: [contradictionFinding()],
+        shouldCancel: () => false,
+      });
+
+      expect(result.error).toContain('gateway 524 timeout');
+      warn.mockRestore();
+    });
+
+    it('原因里的凭证被遮蔽，且不带模型原始输出', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const error = Object.assign(
+        new Error('rejected: Authorization: Bearer sk-abcdefgh12345678'),
+        { text: '模型吐出来的整页 wiki 正文' },
+      );
+      generateMock.mockRejectedValue(error);
+
+      const result = await recheckFixSemanticPostconditions({
+        subject,
+        scope,
+        findings: [contradictionFinding()],
+        shouldCancel: () => false,
+      });
+
+      expect(result.error).not.toContain('sk-abcdefgh12345678');
+      expect(result.error).toContain('***');
+      expect(result.error).not.toContain('整页 wiki 正文');
+      warn.mockRestore();
+    });
+
+    // 同一条 lint 路由上，lint-semantic / query-intent / research-brief 都带了
+    // schemaRetries，唯独这个调用点没带（commit 04b76a78 漏掉），代理侧结构化输出
+    // 偶发漂移时零重试直接判失败。
+    it('结构化输出带 1 次 schema 重试，与 lint-semantic 对齐', async () => {
+      const item = contradictionFinding();
+      generateMock.mockResolvedValue({
+        decisions: [{ findingId: semanticFindingId(item), status: 'resolved', reason: 'ok' }],
+      });
+
+      await recheckFixSemanticPostconditions({
+        subject,
+        scope,
+        findings: [item],
+        shouldCancel: () => false,
+      });
+
+      expect(generateMock.mock.calls[0][5]).toEqual({
+        usageSubjectId: subject.id,
+        schemaRetries: 1,
+      });
     });
 
     it('调用前或调用后取消都返回 failed，不把任何 finding 判为已解决', async () => {

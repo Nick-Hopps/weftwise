@@ -57,8 +57,13 @@ function isUsageTokenField(key: string, value: unknown): boolean {
 const INLINE_CREDENTIAL_PATTERN =
   /\b(Bearer\s+\S+|Basic\s+\S+|sk-[A-Za-z0-9_-]{8,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)/gi;
 
-/** 主文案脱敏 + 截断。凭证回显最常见的落点恰恰是文案本身，不能只管序列化片段。 */
-function sanitizeHead(text: string): string {
+/**
+ * 主文案脱敏 + 截断。凭证回显最常见的落点恰恰是文案本身，不能只管序列化片段。
+ *
+ * 导出供「把真实报错落进 job 事件 / result」的调用点复用（如 fix 语义复检）——
+ * 凭证遮蔽的正则只能有一份，各写一份必然漏。
+ */
+export function sanitizeHead(text: string): string {
   const masked = text.replace(INLINE_CREDENTIAL_PATTERN, '***');
   return masked.length > HEAD_LIMIT ? `${masked.slice(0, HEAD_LIMIT)}…` : masked;
 }
