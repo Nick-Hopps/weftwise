@@ -1,7 +1,7 @@
 # Spec：已进入研究的主题不再能重复触发
 
 日期：2026-09-12
-状态：实现完成，评审已处置（Important 3 待 Nick 定口径）
+状态：实现完成，评审已全部处置
 
 ## 触发
 
@@ -42,7 +42,8 @@ Nick：「已经进入研究的主题按钮应该不可用，显示正在 ingest
 - `src/server/services/research-import-service.ts`：`OPTIONAL_PARAM_KEYS` 放行 `remediationContext`
   ——coordinator 参数是**严格白名单**，不放行会让 findings 发起的取文当场抛 `unknown field`。
 - `src/server/services/remediation-status.ts`：run 额外按 delivery 的 `ingestJobId` 建索引；
-  `runId` 改为只要读到 run 就透出。
+  `runId` 改为只要读到 run 就透出；research context 的 ingest job 在**没有 run** 时（＝提示词采集）改按
+  `promptIngestOutcome` 结算写入结果，不再掉进只认 `candidates` 的 `researchOutcome`。
 - `src/components/health/health-view.tsx`：`cancelHealthAction` 对**没有 SSE 观察头**的目标，在 active jobs
   落地后自清 cancelling。
 
@@ -52,7 +53,7 @@ Nick：「已经进入研究的主题按钮应该不可用，显示正在 ingest
 |----|------|------|
 | Critical 1 | 取文阶段（`research-import` coordinator）完全没被门控，同一条 finding 仍能重复进入研究 | **采纳并修复**。核实属实；同时发现评审建议若直接照做会踩严格白名单，故一并放行 `remediationContext` |
 | Important 2 | 行内 Stop 后 `cancelling` 永不清，下一个在途 job 的 Stop 渲染成 loading+disabled | **采纳并修复**。核实属实，且为既有缺陷（逐条 research job 的 Stop 早就这样），本次让它更易触发 |
-| Important 3 | 不勾联网那条路采集**成功**后，行内被判成 `failed`（`researchOutcome` 读 ingest 结果没有 `candidates`） | 核实属实，为既有缺陷。修法涉及「无验证的采集算不算 fixed」这一口径，**待 Nick 定**；在此之前文档不得声称路径一只缺客户端判据 |
+| Important 3 | 不勾联网那条路采集**成功**后，行内被判成 `failed`（`researchOutcome` 读 ingest 结果没有 `candidates`） | **采纳并修复**。核实属实，为既有缺陷。口径由 Nick 定：**采集写出了页（新建或更新）→ `fixed`**，与 `re-ingest` 同档证据标准（两者都没有独立验证）；零产出或结果损坏 → `failed` 且**留在列表**可重试，不当作已处理 |
 | Minor 4 | 新 helper 插在 `enqueueResearchIngestAtomic` 的 JSDoc 与函数体之间 | **采纳并修复**（确为本次引入） |
 | Minor 5 | `readResearchRuns` 只从 `type='research'` 的 job 收 runId，而 `listRecent` 取最近 200 条；research job 比它的 ingest job 更老，极忙的 subject 里可能先出窗，反查索引静默失效 | **记录不修**：概率低且属既有窗口语义；若日后出现「采集成功仍判失败」，先查这里 |
 | Minor 6 | 采集 job 终态后左侧状态文案短暂停在 Queued（这类 job 没有观察头，快照靠 5 秒轮询） | **记录不修**：既有行为 |
@@ -73,6 +74,7 @@ Nick：「已经进入研究的主题按钮应该不可用，显示正在 ingest
 - `health-view-brief.test.tsx`：采集在途时行内渲染 Stop 而非可点的「研究主题」；行内 Stop 后下一个在途 job 的 Stop 仍可点。
 - `research-import-service.test.ts`：coordinator 与多源 ingest job 继承 context 且 handler 仍接受该参数形状；
   topic 发起不捏造；research job 的 context 损坏时下游不带该字段。
-- `remediation-status.test.ts`：多源 ingest job 成为最新 context job 时状态仍按 run 派生，不退化成 failed。
+- `remediation-status.test.ts`：多源 ingest job 成为最新 context job 时状态仍按 run 派生，不退化成 failed；
+  提示词采集有产出 → fixed 并移除、零产出/损坏 → failed 留列表。
 
 未做真实环境走查（需要真实 web search 与 LLM 采集）。
