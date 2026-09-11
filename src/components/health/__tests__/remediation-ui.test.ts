@@ -553,6 +553,35 @@ describe('Health remediation UI helper', () => {
     expect(coveredFindingIds([plainIngest], 're-ingest').size).toBe(0);
   });
 
+  it('coveredFindingIds / findFindingJob 把带 research context 的 ingest job 归到 research', () => {
+    // 「研究主题」确认后落地的既可能是 research job（勾联网），也可能是 ingest job：
+    // 不联网的提示词采集直接建 ingest job，联网那条在候选确认后也建多源 ingest job。
+    // 只认 type === 'research' 会让这两种在途状态漏判，行内按钮重新变成可点。
+    const promptIngest = job('prompt-ingest', 'ingest', {
+      remediationContext: {
+        lintJobId: 'lint-1',
+        findingIds: ['finding-gap'],
+        action: 'research',
+      },
+    }, '2026-09-12T00:00:00.000Z');
+
+    expect(coveredFindingIds([promptIngest], 'research').has('finding-gap')).toBe(true);
+    expect(findFindingJob([promptIngest], 'research', 'finding-gap')).toEqual({
+      jobId: 'prompt-ingest',
+      status: 'running',
+    });
+    // action 仍是唯一判据：research context 的 ingest job 不该被算成 re-ingest。
+    expect(coveredFindingIds([promptIngest], 're-ingest').size).toBe(0);
+    const reingest = job('reingest', 'ingest', {
+      remediationContext: {
+        lintJobId: 'lint-1',
+        findingIds: ['finding-source'],
+        action: 're-ingest',
+      },
+    }, '2026-09-12T00:01:00.000Z');
+    expect(coveredFindingIds([reingest], 'research').size).toBe(0);
+  });
+
   it('rowActionDisabled 只看本行是否被覆盖，hydration 门仍整类禁用', () => {
     const covered = new Set(['finding-a']);
     const idle = new Set<ExecutableRemediationAction>();

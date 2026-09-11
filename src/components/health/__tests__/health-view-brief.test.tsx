@@ -53,12 +53,37 @@ function json(body: unknown): Response {
 }
 
 let briefCalls = 0;
+/** `/api/jobs?status=pending` 的返回；默认无在途 job。 */
+let pendingJobs: unknown[] = [];
+
+function researchIngestJob(): Record<string, unknown> {
+  return {
+    id: 'ingest-1',
+    type: 'ingest',
+    status: 'pending',
+    subjectId: SUBJECT_ID,
+    paramsJson: JSON.stringify({
+      subjectId: SUBJECT_ID,
+      remediationContext: { lintJobId: 'lint-1', findingIds: [gap.id], action: 'research' },
+    }),
+    resultJson: null,
+    createdAt: '2026-09-11T00:01:00.000Z',
+    startedAt: null,
+    completedAt: null,
+    leaseExpiresAt: null,
+    heartbeatAt: null,
+    attemptCount: 0,
+  };
+}
 
 function installFetch(): void {
   briefCalls = 0;
+  pendingJobs = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = typeof input === 'string' ? input : String(input);
-    if (url.startsWith('/api/jobs')) return json([]);
+    if (url.startsWith('/api/jobs')) {
+      return json(url.includes('status=pending') ? pendingJobs : []);
+    }
     if (url.startsWith('/api/research-backlog')) return json({ entries: [] });
     if (url.startsWith('/api/settings')) return json({ webSearchApiKey: '' });
     if (url.startsWith('/api/research/brief')) {
@@ -113,6 +138,17 @@ describe('Health 逐条研究：弹窗取消后行内入口', () => {
     const reopened = await screen.findByRole('textbox', { name: /brief/i });
     expect((reopened as HTMLTextAreaElement).value).toContain('tokio');
     expect(briefCalls).toBe(1);
+  });
+
+  it('采集在途（research context 的 ingest job）：行内不再渲染可点的「研究主题」，原位切成 Stop', async () => {
+    // 已经进入研究的主题不该能再点一次：不勾联网的提示词采集和联网候选确认后的多源采集
+    // 都是 ingest job，只认 type === 'research' 会让这段时间的行内门控整个落空。
+    pendingJobs = [researchIngestJob()];
+    mount();
+
+    const stop = await screen.findByRole('button', { name: 'Stop job' });
+    expect((stop as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByRole('button', { name: 'Research topic' })).toBeNull();
   });
 
   it('提示词弹窗经 portal 挂到 body：不当 WorkspacePage 的 space-y 子元素（否则 fixed 遮罩被 margin-top 顶偏、盖不住页头）', async () => {
