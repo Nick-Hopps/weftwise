@@ -53,6 +53,7 @@ function json(body: unknown): Response {
 }
 
 let briefCalls = 0;
+let cancelCalls = 0;
 /** `/api/jobs?status=pending` 的返回；默认无在途 job。 */
 let pendingJobs: unknown[] = [];
 
@@ -78,9 +79,14 @@ function researchIngestJob(): Record<string, unknown> {
 
 function installFetch(): void {
   briefCalls = 0;
+  cancelCalls = 0;
   pendingJobs = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = typeof input === 'string' ? input : String(input);
+    if (url.startsWith('/api/jobs/') && url.endsWith('/cancel')) {
+      cancelCalls += 1;
+      return json({ id: 'ingest-1', status: 'failed' });
+    }
     if (url.startsWith('/api/jobs')) {
       return json(url.includes('status=pending') ? pendingJobs : []);
     }
@@ -149,6 +155,24 @@ describe('Health 逐条研究：弹窗取消后行内入口', () => {
     const stop = await screen.findByRole('button', { name: 'Stop job' });
     expect((stop as HTMLButtonElement).disabled).toBe(false);
     expect(screen.queryByRole('button', { name: 'Research topic' })).toBeNull();
+  });
+
+  it('行内 Stop 掉采集 job 后：cancelling 不留残留，下一个在途 job 的 Stop 仍可点', async () => {
+    // 研究类 job 不占 SSE 观察头（状态由服务端在途事实驱动），settleActionJob 永远不会
+    // 为这一行清 cancelling —— 不在取消路径上自己清，这条 finding 之后的 Stop 会永久
+    // 渲染成 loading + disabled，新任务既停不掉也没法再操作。
+    pendingJobs = [researchIngestJob()];
+    mount();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop job' }));
+    await waitFor(() => expect(cancelCalls).toBe(1));
+
+    // 取消落地后换成下一个在途 job（例如用户又发起了一次研究）
+    pendingJobs = [{ ...researchIngestJob(), id: 'research-2', type: 'research' }];
+    await waitFor(async () => {
+      const next = await screen.findByRole('button', { name: 'Stop job' });
+      expect((next as HTMLButtonElement).disabled).toBe(false);
+    });
   });
 
   it('提示词弹窗经 portal 挂到 body：不当 WorkspacePage 的 space-y 子元素（否则 fixed 遮罩被 margin-top 顶偏、盖不住页头）', async () => {

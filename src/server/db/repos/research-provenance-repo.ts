@@ -479,6 +479,8 @@ export function approveResearchRunAtomic(
       approvalId,
       runId: input.runId,
       subjectId: input.subjectId,
+      // 取文同属这次 Health 处置：继承后 finding 行在取文窗口内才认得出「正在研究」。
+      ...spreadRemediationContext(sqlite, stored.run.researchJobId),
     };
     sqlite.prepare(`
       INSERT INTO jobs (
@@ -793,6 +795,7 @@ export function refetchResearchDeliveriesAtomic(
         subjectId: input.subjectId,
         candidateIds,
         ...(input.sourceAuthGrantId ? { sourceAuthGrantId: input.sourceAuthGrantId } : {}),
+        ...spreadRemediationContext(sqlite, stored.run.researchJobId),
       }),
       nowIso,
     );
@@ -1216,6 +1219,7 @@ export function retryResearchRunImportAtomic(
         approvalId: stored.approval.id,
         runId: input.runId,
         subjectId: input.subjectId,
+        ...spreadRemediationContext(sqlite, stored.run.researchJobId),
       }),
       nowIso,
     );
@@ -1700,14 +1704,20 @@ function researchDeliveryCounts(
 }
 
 /**
- * 用户在候选弹窗确认后：所选 `fetched` 候选交给**一个**多源 ingest job（params.sources[]），
- * 同一事务内所选 delivery 置 queued 共用 ingest_job_id、未选的 fetched 置 skipped、run CAS 回 importing。
- * 幂等：同 idempotencyKey 且 run 已进入 importing、所选集合与已入队集合一致 → 返回同一 job。
- */
-/**
  * 读取某个 job 的 `remediationContext` 原样返回（不解释语义，交给消费方按需校验）。
  * 找不到 job、参数损坏或不是对象时返回 null。
+ *
+ * 用途：一次 Health 处置的后续 job（取文 coordinator、采集 ingest）都要继承发起 research job
+ * 的这份上下文，否则 finding 行按 finding 找在途 job 的门控在这些窗口内整个落空。
  */
+function spreadRemediationContext(
+  sqlite: RawDb,
+  researchJobId: string,
+): { remediationContext?: Record<string, unknown> } {
+  const context = readJobRemediationContext(sqlite, researchJobId);
+  return context ? { remediationContext: context } : {};
+}
+
 function readJobRemediationContext(
   sqlite: RawDb,
   jobId: string,
@@ -1727,6 +1737,11 @@ function readJobRemediationContext(
   }
 }
 
+/**
+ * 用户在候选弹窗确认后：所选 `fetched` 候选交给**一个**多源 ingest job（params.sources[]），
+ * 同一事务内所选 delivery 置 queued 共用 ingest_job_id、未选的 fetched 置 skipped、run CAS 回 importing。
+ * 幂等：同 idempotencyKey 且 run 已进入 importing、所选集合与已入队集合一致 → 返回同一 job。
+ */
 export function enqueueResearchIngestAtomic(
   input: EnqueueResearchIngestInput,
 ): EnqueueResearchIngestResult {
@@ -1801,7 +1816,7 @@ export function enqueueResearchIngestAtomic(
     // findings 发起的 run：采集是同一次处置的后半段，必须继承发起 research job 的
     // remediationContext，Health 行才能在采集在途时继续禁用「研究主题」并 Stop 到这个
     // job。topic 发起的 run 没有 context，这里也不凭空捏造。
-    const remediationContext = readJobRemediationContext(sqlite, stored.run.researchJobId);
+    const inheritedContext = spreadRemediationContext(sqlite, stored.run.researchJobId);
     sqlite.prepare(`
       INSERT INTO jobs (
         id, type, status, subject_id, params_json, result_json, created_at,
@@ -1821,7 +1836,7 @@ export function enqueueResearchIngestAtomic(
           candidateIds,
           idempotencyKey: input.idempotencyKey,
         },
-        ...(remediationContext ? { remediationContext } : {}),
+        ...inheritedContext,
       }),
       nowIso,
     );

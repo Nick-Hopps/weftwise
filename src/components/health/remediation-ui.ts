@@ -95,17 +95,18 @@ export function remediationButtonDisabled(input: {
 /**
  * 每个可执行动作可能落成的 job type。
  *
- * 一个动作不止一种 job type：`re-ingest` 复用 `ingest` job，`research` 除了自己的
- * research job，**采集阶段同样是 ingest job**——不勾联网的提示词采集直接建 ingest job，
- * 勾了联网的那条在候选确认后建多源 ingest job。只认同名 type 会让采集在途的那段时间
- * 判成「无人处置」，行内按钮重新可点、Stop 也找不到 job（2026-09-12）。
+ * 一个动作不止一种 job type：`re-ingest` 复用 `ingest` job，`research` 则横跨三段——
+ * 检索的 `research` job、取文的 `research-import` coordinator、采集的 `ingest` job
+ * （不勾联网的提示词采集直接建 ingest job，勾了联网的那条在候选确认后建多源 ingest job）。
+ * 只认同名 type 会让后两段在途的那段时间判成「无人处置」，行内按钮重新可点、Stop 也
+ * 找不到 job；取文窗口尤其久（逐篇联网抓取解析），再点一次就是凭空多一个 run（2026-09-12）。
  *
  * 三类 job 之间不会串味：`context.action` 才是判据，type 只是候选集合。
  */
 const JOB_TYPES_BY_ACTION: Record<ExecutableRemediationAction, readonly string[]> = {
   fix: ['fix'],
   curate: ['curate'],
-  research: ['research', 'ingest'],
+  research: ['research', 'research-import', 'ingest'],
   're-ingest': ['ingest'],
 };
 

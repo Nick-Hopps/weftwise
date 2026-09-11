@@ -322,6 +322,31 @@ describe('runResearchImportJob（取文阶段）', () => {
   });
 });
 
+describe('取文 coordinator 的处置上下文继承', () => {
+  it('findings 发起：approve 建的 coordinator 继承 remediationContext，且 handler 仍接受该参数形状', async () => {
+    const { subject, repo, queue, coordinator, remediationContext, stored } = await setup(
+      ['https://example.com/a'],
+      { lintJobId: 'lint-current' },
+    );
+    const service = await import('../research-import-service');
+
+    // 取文窗口内行内门控要靠它认出「这条 finding 正在研究」。
+    expect(JSON.parse(coordinator.paramsJson).remediationContext).toEqual(remediationContext);
+
+    // coordinator 参数是严格白名单：多带一个未知字段会让整个取文阶段当场抛错。
+    await service.runResearchImportJob(coordinator, vi.fn(), { fetchUrlSource: htmlFetch() });
+    const run = repo.findResearchRunById(stored.run.id, subject.id)!;
+    expect(run.run.status).toBe('awaiting-ingest');
+    expect(run.deliveries.map((delivery) => delivery.status)).toEqual(['fetched']);
+    expect(queue.get(coordinator.id)!.type).toBe('research-import');
+  });
+
+  it('topic 发起：coordinator 不带 remediationContext', async () => {
+    const { coordinator } = await setup(['https://example.com/a']);
+    expect(JSON.parse(coordinator.paramsJson)).not.toHaveProperty('remediationContext');
+  });
+});
+
 describe('startResearchIngest：确认后入队一个多源 ingest job', () => {
   async function fetchedRun(
     urls = ['https://example.com/a', 'https://example.com/b', 'https://example.com/bad'],
@@ -404,6 +429,27 @@ describe('startResearchIngest：确认后入队一个多源 ingest job', () => {
     // 没有这份 context，采集在途时 Health 行既禁用不了「研究主题」也 Stop 不掉这个 job。
     expect(JSON.parse(queue.get(result.ingestJobId)!.paramsJson).remediationContext)
       .toEqual(remediationContext);
+  });
+
+  it('research job 的 context 损坏或不是对象时，下游 job 一律不带该字段', async () => {
+    const { subject, repo, queue, run, researchJobId } = await fetchedRun(
+      ['https://example.com/a'],
+      { lintJobId: 'lint-current' },
+    );
+    const { getRawDb } = await import('../../db/client');
+    getRawDb().prepare('UPDATE jobs SET params_json = ? WHERE id = ?')
+      .run(JSON.stringify({ remediationContext: 'not-an-object' }), researchJobId);
+
+    const result = repo.enqueueResearchIngestAtomic({
+      runId: run.run.id,
+      subjectId: subject.id,
+      candidateIds: [run.deliveries[0]!.candidateId],
+      expectedVersion: run.run.version,
+      idempotencyKey: 'ingest-broken-context',
+    });
+
+    expect(JSON.parse(queue.get(result.ingestJobId)!.paramsJson))
+      .not.toHaveProperty('remediationContext');
   });
 
   it('topic 发起的 run：research job 没有 remediationContext，多源 ingest job 也不凭空捏造', async () => {

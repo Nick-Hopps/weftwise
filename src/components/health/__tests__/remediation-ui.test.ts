@@ -565,6 +565,16 @@ describe('Health remediation UI helper', () => {
       },
     }, '2026-09-12T00:00:00.000Z');
 
+    // 取文阶段的 coordinator（research-import）同样属于「这条 finding 正在研究」。
+    const coordinator = job('coordinator', 'research-import', {
+      remediationContext: {
+        lintJobId: 'lint-1',
+        findingIds: ['finding-gap'],
+        action: 'research',
+      },
+    }, '2026-09-12T00:00:30.000Z');
+    expect(coveredFindingIds([coordinator], 'research').has('finding-gap')).toBe(true);
+
     expect(coveredFindingIds([promptIngest], 'research').has('finding-gap')).toBe(true);
     expect(findFindingJob([promptIngest], 'research', 'finding-gap')).toEqual({
       jobId: 'prompt-ingest',
