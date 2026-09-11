@@ -39,7 +39,7 @@ vi.mock('../../../llm/task-router', () => ({
 
 vi.mock('../../../llm/provider-registry', () => ({
   resolveModel: mocks.resolveModel,
-  withAnthropicStructuredOutputDefault: () => undefined,
+  withProviderDefaults: () => undefined,
 }));
 
 vi.mock('../../../db/repos/settings-repo', () => ({

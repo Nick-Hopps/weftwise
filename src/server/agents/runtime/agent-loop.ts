@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { ZodSchema } from 'zod';
 import type { AgentContext, SkillTemplate } from '../types';
 import { resolveTask } from '../../llm/task-router';
-import { resolveModel, withAnthropicStructuredOutputDefault, schemaRetrySystemPrompt } from '../../llm/provider-registry';
+import { resolveModel, withProviderDefaults, schemaRetrySystemPrompt } from '../../llm/provider-registry';
 import { annotateLlmError, summarizeGenerationError } from '../../llm/generation-error';
 import { getAgentTaskRouterMode } from '../../db/repos/settings-repo';
 import { recordUsage } from '../../db/repos/usage-repo';
@@ -227,7 +227,7 @@ async function generateStructuredResult(
         messages: currentMessages,
         maxOutputTokens: skill.model?.maxTokens ?? route.maxTokens,
         temperature: skill.model?.temperature ?? route.temperature,
-        providerOptions: withAnthropicStructuredOutputDefault(route),
+        providerOptions: withProviderDefaults(route, { structured: true }),
       }));
       return {
         output: result.object,
@@ -310,6 +310,9 @@ async function generateTextResult(
     messages,
     maxOutputTokens: skill.model?.maxTokens ?? route.maxTokens,
     temperature: skill.model?.temperature ?? route.temperature,
+    // structured: false —— 这是 SDK 层的纯文本调用（无 responseFormat json）。
+    // 不传则 openai 的 store:false 无处注入，工具循环第二轮会发 item_reference。
+    providerOptions: withProviderDefaults(route, { structured: false }),
     // SDK maxSteps 是第一道防线（静默截断工具轮次）；runSteps 是纵深防御——
     // generateObject 路径的唯一步数防线，也是全路径的步数遥测来源。
     // 两者同值是有意的，不要为让 runSteps 先触发而改成 N-1。
@@ -414,6 +417,10 @@ async function runCombinedAttempt(
     messages,
     maxOutputTokens: skill.model?.maxTokens ?? route.maxTokens,
     temperature: skill.model?.temperature ?? route.temperature,
+    // structured: false —— 本路径靠合成 finish 工具产出结构化结果，但对 SDK 而言
+    // 是纯文本 streamText 调用（无 responseFormat json）。判成 true 会把 anthropic 的
+    // structured-outputs beta header 漏到这条路径上。
+    providerOptions: withProviderDefaults(route, { structured: false }),
     stopWhen: stepCountIs(ctx.budgetSnapshot.maxSteps),
     // 末步只留 finish 工具，杜绝"只读不交"：到达倒数第二步且尚未 finish 时用 activeTools
     // 收窄工具集（不用 tool_choice 强制——Claude Code 系中转会整单拒绝强制自定义工具；
