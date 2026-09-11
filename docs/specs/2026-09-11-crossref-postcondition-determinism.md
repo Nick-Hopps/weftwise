@@ -131,4 +131,35 @@ commit `04b76a78`（修复 Lint 结构化输出偶发校验失败）当时没覆
 
 ## 八、实现偏差与验证记录
 
-（实现过程中回填）
+### 与 plan 的偏差
+
+1. **T4 的纯函数落在独立文件**（`fix-semantic-prompt-budget.ts`）而非 plan 写的「在
+   `fix-semantic-postcondition.ts` 里抽出」。原因：后者顶层 import 了 `pagesRepo` / `wiki-store` /
+   `provider-registry`，单测它必须连带 mock 三个重 I/O 模块，与「预算分配必须是可单测纯函数」
+   的约束相抵。独立文件零 I/O import，12 条单测直跑。
+2. **`mapDecisions` 顺带改了返回形状**（`PostconditionFinding[]` → `{ resolvedFindingIds,
+   residualFindings }`）。初版按 `pageSlug` 反推哪些 contradiction 算已解决，同页多条时会串；
+   让它在遍历时直接产出两侧是精确的。
+3. **`semanticFindings` 的类型从 `LintFinding[]` 收紧为 `EnrichedLintFinding[]`**（plan 只提到
+   复检函数，没提 `verifyJobPostconditions` 的入参）。稳定 `id` 是归因的锚，没有它 T3 落不了地。
+
+### 本轮验证输出
+
+- `npx tsc --noEmit -p tsconfig.json` → exit 0。
+- `npx vitest run` → **369 文件 / 3391 用例全过**（T5 完成后；T3 完成时为 368/3373）。
+- **红-绿留痕**：T1 8 条（`hasSameSubjectLinkTo is not a function`）→ 绿；T2 10 条（模块不存在）
+  → 绿；T3 recheck 13 条 + postcondition-service 5 条 + fix-service 2 条失败 → 绿；
+  T4 纯函数 12 条（模块不存在）→ 绿；T5 3 条失败 → 绿。
+  T4 的三条接线断言是实现后补的，另行把 `MAX_SEMANTIC_PROMPT_CHARS` 临时压回 `8_000` 复跑，
+  其中 2 条如期失败（第 3 条锁的是开窗行为，其红-绿留痕在 `windowAroundQuote` 的单测里）。
+- **真实数据验收**（指向生产 vault/DB 跑新的复检路径，非 mock）：
+  - 卡住的那条 finding `28fdf000…`，在 `operationIds: []`（即用户反复点 Fix 的真实形态）下
+    判 `status: clean`、`resolvedFindingIds` 命中该 ID，**零 LLM 调用**（`llm_usage` 无新增行）。
+  - 反向对照：同一页换成当前确实没有出链的 `linear-algebra-overview` → `residual`，
+    理由为「页面正文中仍没有指向 `linear-algebra-overview` 的同主题 wikilink」。
+
+### 尚未验证
+
+- 端到端真实 Fix job（需 worker 跑新代码）留到合并后，与「合并结果上重跑完整验证」一并执行。
+- 根因二那次偶发网关报错的上游成因未追（spec 六已声明不做）；`schemaRetries` 的实际生效
+  只由单测锁定「选项已传」，真实重试行为依赖 provider-registry 既有实现与其自身测试。
