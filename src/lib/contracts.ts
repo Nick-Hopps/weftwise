@@ -759,6 +759,14 @@ export interface PostconditionReport {
   scope: PostconditionScope;
   residualFindings: PostconditionFinding[];
   semanticStatus: PostconditionSemanticStatus;
+  /**
+   * 复检**确定性判定为已解决**的 finding 稳定 ID（当前只有 missing-crossref 会进来）。
+   * 逐 finding 归因优先采信它：判据验的是「问题现在还在不在」，与本轮是否写入、
+   * 模型复检是否跑通都无关。
+   *
+   * 可选字段：早于本机制的历史 job result 没有它，读取侧必须容忍缺失。
+   */
+  resolvedFindingIds?: string[];
   verificationError: string | null;
 }
 

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
-  LintFinding,
+  EnrichedLintFinding,
   PostconditionScope,
   Subject,
 } from '@/lib/contracts';
@@ -10,30 +10,24 @@ vi.mock('@/server/llm/provider-registry', () => ({
   generateStructuredOutput: generateMock,
 }));
 
+const wikiFiles = vi.hoisted(() => ({
+  current: [] as Array<{ slug: string; content: string }>,
+}));
 const wikiMock = vi.hoisted(() => ({
-  scanWikiPages: vi.fn(() => [
-    {
-      subjectSlug: 'general',
-      slug: 'a',
-      relativePath: 'wiki/general/a.md',
-      path: '/vault/wiki/general/a.md',
-      content: '# A\nCurrent A content.',
-    },
-    {
-      subjectSlug: 'general',
-      slug: 'b',
-      relativePath: 'wiki/general/b.md',
-      path: '/vault/wiki/general/b.md',
-      content: '# B\nCurrent B content.',
-    },
-  ]),
+  scanWikiPages: vi.fn(() => wikiFiles.current.map((file) => ({
+    subjectSlug: 'general',
+    slug: file.slug,
+    relativePath: `wiki/general/${file.slug}.md`,
+    path: `/vault/wiki/general/${file.slug}.md`,
+    content: file.content,
+  }))),
 }));
 vi.mock('@/server/wiki/wiki-store', () => wikiMock);
 
 vi.mock('@/server/db/repos/pages-repo', () => ({
   getAllPages: vi.fn(() => [
     { subjectId: 's1', slug: 'a', title: 'A' },
-    { subjectId: 's1', slug: 'b', title: 'B' },
+    { subjectId: 's1', slug: 'b', title: 'B 的标题' },
   ]),
 }));
 vi.mock('@/server/db/repos/settings-repo', () => ({
@@ -66,134 +60,354 @@ const scope: PostconditionScope = {
   touchedSlugs: ['a'],
   operationIds: ['op-1'],
 };
+const emptyScope: PostconditionScope = { ...scope, touchedSlugs: [], updatedSlugs: [], operationIds: [] };
 
+let nextId = 0;
 function finding(
-  type: LintFinding['type'],
+  type: EnrichedLintFinding['type'],
   pageSlug: string,
   description: string,
-): LintFinding {
+  extra: Partial<EnrichedLintFinding> = {},
+): EnrichedLintFinding {
+  nextId += 1;
   return {
+    id: String(nextId).padStart(64, '0'),
     type,
     severity: 'warning',
     pageSlug,
     description,
     suggestedFix: null,
+    subjectId: 's1',
+    subjectSlug: 'general',
+    ...extra,
   };
 }
 
-const contradiction = finding('contradiction', 'a', 'A 与 b 中的说法冲突');
-const missingLink = finding('missing-crossref', 'a', 'a 提到 b 但没有 wikilink');
+function contradictionFinding() {
+  return finding('contradiction', 'a', 'A 与 b 中的说法冲突');
+}
+
+function crossrefFinding(targetSlug: string | undefined = 'b') {
+  return finding('missing-crossref', 'a', 'a 提到 b 但没有 wikilink', { targetSlug });
+}
+
+/** 默认：a 页没有指向 b 的链接（即 crossref 仍未修好）。 */
+function setPages(files: Array<{ slug: string; content: string }>) {
+  wikiFiles.current = files;
+}
 
 describe('recheckFixSemanticPostconditions', () => {
   beforeEach(() => {
     generateMock.mockReset();
     wikiMock.scanWikiPages.mockClear();
+    setPages([
+      { slug: 'a', content: '# A\nCurrent A content 提到 b 但没有链接。' },
+      { slug: 'b', content: '# B\nCurrent B content.' },
+    ]);
   });
 
-  it('只调用一次 lint 结构化复检并映射 resolved / residual', async () => {
-    generateMock.mockResolvedValue({
-      decisions: [
-        {
-          findingId: semanticFindingId(contradiction),
-          status: 'resolved',
-          reason: '两页现已一致',
-        },
-        {
-          findingId: semanticFindingId(missingLink),
-          status: 'residual',
-          reason: '仍是纯文本提及',
-        },
-      ],
+  describe('missing-crossref：确定性判据，不进模型', () => {
+    it('页面已有链接 → resolved，且一次模型都不调用', async () => {
+      setPages([
+        { slug: 'a', content: '# A\n见 [[b]] 一节。' },
+        { slug: 'b', content: '# B' },
+      ]);
+      const item = crossrefFinding();
+
+      const result = await recheckFixSemanticPostconditions({
+        subject,
+        scope,
+        findings: [item],
+        shouldCancel: () => false,
+      });
+
+      expect(generateMock).not.toHaveBeenCalled();
+      expect(result).toEqual({
+        status: 'clean',
+        residualFindings: [],
+        resolvedFindingIds: [item.id],
+        error: null,
+      });
     });
 
-    const result = await recheckFixSemanticPostconditions({
-      subject,
-      scope,
-      findings: [contradiction, missingLink],
-      shouldCancel: () => false,
+    it('页面仍无链接 → residual，且一次模型都不调用', async () => {
+      const item = crossrefFinding();
+
+      const result = await recheckFixSemanticPostconditions({
+        subject,
+        scope,
+        findings: [item],
+        shouldCancel: () => false,
+      });
+
+      expect(generateMock).not.toHaveBeenCalled();
+      expect(result.status).toBe('residual');
+      expect(result.resolvedFindingIds).toEqual([]);
+      expect(result.residualFindings).toEqual([
+        expect.objectContaining({ type: 'missing-crossref', pageSlug: 'a' }),
+      ]);
     });
 
-    expect(generateMock).toHaveBeenCalledTimes(1);
-    expect(generateMock.mock.calls[0][0]).toBe('lint');
-    expect(generateMock.mock.calls[0]).toHaveLength(6);
-    expect(generateMock.mock.calls[0][5]).toEqual({ usageSubjectId: subject.id });
-    expect(result).toEqual({
-      status: 'residual',
-      residualFindings: [
+    // D4：判据独立于本轮写入范围。链接是上一轮 Fix 或人工补的同样算已解决，
+    // 否则「零写入 → 未触达 → skipped」会让该 finding 永远留在 Health 列表。
+    it('本轮零写入（operationIds 为空）时仍然判定，已有链接照样 resolved', async () => {
+      setPages([
+        { slug: 'a', content: '# A\n见 [[b]] 一节。' },
+        { slug: 'b', content: '# B' },
+      ]);
+      const item = crossrefFinding();
+
+      const result = await recheckFixSemanticPostconditions({
+        subject,
+        scope: emptyScope,
+        findings: [item],
+        shouldCancel: () => false,
+      });
+
+      expect(generateMock).not.toHaveBeenCalled();
+      expect(result.status).toBe('clean');
+      expect(result.resolvedFindingIds).toEqual([item.id]);
+    });
+
+    it('本轮零写入且链接仍缺失 → residual', async () => {
+      const item = crossrefFinding();
+
+      const result = await recheckFixSemanticPostconditions({
+        subject,
+        scope: emptyScope,
+        findings: [item],
+        shouldCancel: () => false,
+      });
+
+      expect(result.status).toBe('residual');
+      expect(result.residualFindings).toHaveLength(1);
+    });
+
+    it('标题形式的链接经页面标题解析后算已解决', async () => {
+      setPages([
+        { slug: 'a', content: '# A\n见 [[B 的标题]]。' },
+        { slug: 'b', content: '# B' },
+      ]);
+      const item = crossrefFinding();
+
+      const result = await recheckFixSemanticPostconditions({
+        subject,
+        scope,
+        findings: [item],
+        shouldCancel: () => false,
+      });
+
+      expect(result.resolvedFindingIds).toEqual([item.id]);
+    });
+  });
+
+  describe('contradiction：保留单次无工具 LLM 复检', () => {
+    it('映射 resolved / residual，只调用一次', async () => {
+      const resolved = contradictionFinding();
+      const residual = finding('contradiction', 'b', 'b 与 a 中的说法冲突');
+      generateMock.mockResolvedValue({
+        decisions: [
+          { findingId: semanticFindingId(resolved), status: 'resolved', reason: '两页现已一致' },
+          { findingId: semanticFindingId(residual), status: 'residual', reason: '仍然冲突' },
+        ],
+      });
+
+      const result = await recheckFixSemanticPostconditions({
+        subject,
+        scope,
+        findings: [resolved, residual],
+        shouldCancel: () => false,
+      });
+
+      expect(generateMock).toHaveBeenCalledTimes(1);
+      expect(generateMock.mock.calls[0][0]).toBe('lint');
+      expect(result.status).toBe('residual');
+      expect(result.residualFindings).toEqual([
         expect.objectContaining({
-          type: 'missing-crossref',
-          pageSlug: 'a',
-          description: expect.stringContaining('仍是纯文本提及'),
+          type: 'contradiction',
+          pageSlug: 'b',
+          description: expect.stringContaining('仍然冲突'),
         }),
-      ],
-      error: null,
+      ]);
+      expect(result.resolvedFindingIds).toEqual([resolved.id]);
+    });
+
+    it('送进模型的 finding 里没有 missing-crossref', async () => {
+      const contradiction = contradictionFinding();
+      const crossref = crossrefFinding();
+      generateMock.mockResolvedValue({
+        decisions: [
+          { findingId: semanticFindingId(contradiction), status: 'resolved', reason: 'ok' },
+        ],
+      });
+
+      await recheckFixSemanticPostconditions({
+        subject,
+        scope,
+        findings: [contradiction, crossref],
+        shouldCancel: () => false,
+      });
+
+      const payload = JSON.parse(String(generateMock.mock.calls[0][3]));
+      expect(payload.findings).toHaveLength(1);
+      expect(payload.findings[0].type).toBe('contradiction');
+    });
+
+    // D7：零写入时 contradiction 没有确定性判据可用，不为此付一次模型调用；
+    // 它会在 fix-service 侧落到 skipped。
+    it('本轮零写入时不跑模型', async () => {
+      const result = await recheckFixSemanticPostconditions({
+        subject,
+        scope: emptyScope,
+        findings: [contradictionFinding()],
+        shouldCancel: () => false,
+      });
+
+      expect(generateMock).not.toHaveBeenCalled();
+      expect(result).toEqual({
+        status: 'clean',
+        residualFindings: [],
+        resolvedFindingIds: [],
+        error: null,
+      });
+    });
+
+    it('缺失、重复与未知 decision 都保守保留原 finding', async () => {
+      const first = contradictionFinding();
+      const second = finding('contradiction', 'b', '另一处冲突');
+      generateMock.mockResolvedValue({
+        decisions: [
+          { findingId: semanticFindingId(first), status: 'resolved', reason: 'resolved once' },
+          { findingId: semanticFindingId(first), status: 'resolved', reason: 'duplicate' },
+          { findingId: 'f'.repeat(64), status: 'resolved', reason: 'unknown' },
+        ],
+      });
+
+      const result = await recheckFixSemanticPostconditions({
+        subject,
+        scope,
+        findings: [first, second],
+        shouldCancel: () => false,
+      });
+
+      expect(result.status).toBe('residual');
+      expect(result.residualFindings).toHaveLength(2);
+      expect(result.resolvedFindingIds).toEqual([]);
+    });
+
+    it('超过单次 finding 上限的条目不进入模型且保守 residual', async () => {
+      const findings = Array.from(
+        { length: MAX_SEMANTIC_RECHECK_FINDINGS + 1 },
+        (_, index) => finding('contradiction', 'a', `conflict ${index}`),
+      );
+      generateMock.mockResolvedValue({
+        decisions: findings.slice(0, MAX_SEMANTIC_RECHECK_FINDINGS).map((item) => ({
+          findingId: semanticFindingId(item),
+          status: 'resolved',
+          reason: 'resolved',
+        })),
+      });
+
+      const result = await recheckFixSemanticPostconditions({
+        subject,
+        scope,
+        findings,
+        shouldCancel: () => false,
+      });
+
+      expect(result.status).toBe('residual');
+      expect(result.residualFindings).toEqual([
+        expect.objectContaining({ description: expect.stringContaining('conflict 40') }),
+      ]);
+    });
+
+    it('异常长 Subject 描述也不能突破最终 prompt 字符硬上限', async () => {
+      const item = contradictionFinding();
+      generateMock.mockResolvedValue({
+        decisions: [{ findingId: semanticFindingId(item), status: 'resolved', reason: 'ok' }],
+      });
+
+      await recheckFixSemanticPostconditions({
+        subject: { ...subject, description: 'x'.repeat(200_000) },
+        scope,
+        findings: [item],
+        shouldCancel: () => false,
+      });
+
+      expect(String(generateMock.mock.calls[0][3]).length).toBeLessThanOrEqual(
+        MAX_SEMANTIC_PROMPT_CHARS,
+      );
+    });
+  });
+
+  describe('失败与取消', () => {
+    // D3：复检调用失败只污染 contradiction —— missing-crossref 的确定性结论与模型无关。
+    it('模型异常时 crossref 的确定性结论不受污染', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      setPages([
+        { slug: 'a', content: '# A\n见 [[b]] 一节。' },
+        { slug: 'b', content: '# B' },
+      ]);
+      const contradiction = contradictionFinding();
+      const crossref = crossrefFinding();
+      generateMock.mockRejectedValue(new Error('/private/vault secret failure'));
+
+      const result = await recheckFixSemanticPostconditions({
+        subject,
+        scope,
+        findings: [contradiction, crossref],
+        shouldCancel: () => false,
+      });
+
+      expect(result.status).toBe('failed');
+      expect(result.error).not.toContain('/private/vault');
+      expect(result.resolvedFindingIds).toEqual([crossref.id]);
+      expect(result.residualFindings).toEqual([
+        expect.objectContaining({ type: 'contradiction' }),
+      ]);
+      expect(warn).toHaveBeenCalledOnce();
+      warn.mockRestore();
+    });
+
+    it('调用前或调用后取消都返回 failed，不把任何 finding 判为已解决', async () => {
+      setPages([
+        { slug: 'a', content: '# A\n见 [[b]] 一节。' },
+        { slug: 'b', content: '# B' },
+      ]);
+      const before = await recheckFixSemanticPostconditions({
+        subject,
+        scope,
+        findings: [contradictionFinding(), crossrefFinding()],
+        shouldCancel: () => true,
+      });
+      expect(generateMock).not.toHaveBeenCalled();
+      expect(before.status).toBe('failed');
+      expect(before.resolvedFindingIds).toEqual([]);
+      expect(before.residualFindings).toHaveLength(2);
+
+      const item = contradictionFinding();
+      generateMock.mockResolvedValue({
+        decisions: [{ findingId: semanticFindingId(item), status: 'resolved', reason: 'ok' }],
+      });
+      let checks = 0;
+      const after = await recheckFixSemanticPostconditions({
+        subject,
+        scope,
+        findings: [item],
+        shouldCancel: () => ++checks > 1,
+      });
+
+      expect(generateMock).toHaveBeenCalledOnce();
+      expect(after.status).toBe('failed');
+      expect(after.resolvedFindingIds).toEqual([]);
+      expect(after.residualFindings).toHaveLength(1);
     });
   });
 
   it.each([
-    ['空 finding', [], scope],
-    ['纯确定性 finding', [finding('broken-link', 'a', 'broken')], scope],
-    ['空 operation scope', [contradiction], { ...scope, operationIds: [] }],
-  ])('%s 不调用模型并返回 clean', async (_name, findings, currentScope) => {
-    const result = await recheckFixSemanticPostconditions({
-      subject,
-      scope: currentScope,
-      findings,
-      shouldCancel: () => false,
-    });
-
-    expect(generateMock).not.toHaveBeenCalled();
-    expect(result).toEqual({ status: 'clean', residualFindings: [], error: null });
-  });
-
-  it('缺失、重复与未知 decision 都保守保留原 finding', async () => {
-    generateMock.mockResolvedValue({
-      decisions: [
-        {
-          findingId: semanticFindingId(contradiction),
-          status: 'resolved',
-          reason: 'resolved once',
-        },
-        {
-          findingId: semanticFindingId(contradiction),
-          status: 'resolved',
-          reason: 'duplicate',
-        },
-        {
-          findingId: 'f'.repeat(64),
-          status: 'resolved',
-          reason: 'unknown',
-        },
-      ],
-    });
-
-    const result = await recheckFixSemanticPostconditions({
-      subject,
-      scope,
-      findings: [contradiction, missingLink],
-      shouldCancel: () => false,
-    });
-
-    expect(result.status).toBe('residual');
-    expect(result.residualFindings.map((item) => item.type).sort()).toEqual([
-      'contradiction',
-      'missing-crossref',
-    ]);
-  });
-
-  it('超过单次 finding 上限的条目不进入模型且保守 residual', async () => {
-    const findings = Array.from(
-      { length: MAX_SEMANTIC_RECHECK_FINDINGS + 1 },
-      (_, index) => finding('missing-crossref', 'a', `missing ${index}`),
-    );
-    generateMock.mockResolvedValue({
-      decisions: findings.slice(0, MAX_SEMANTIC_RECHECK_FINDINGS).map((item) => ({
-        findingId: semanticFindingId(item),
-        status: 'resolved',
-        reason: 'resolved',
-      })),
-    });
-
+    ['空 finding', [] as EnrichedLintFinding[]],
+    ['纯确定性 finding', [finding('broken-link', 'a', 'broken')]],
+  ])('%s 不调用模型并返回 clean', async (_name, findings) => {
     const result = await recheckFixSemanticPostconditions({
       subject,
       scope,
@@ -201,83 +415,12 @@ describe('recheckFixSemanticPostconditions', () => {
       shouldCancel: () => false,
     });
 
-    expect(result.status).toBe('residual');
-    expect(result.residualFindings).toEqual([
-      expect.objectContaining({ description: expect.stringContaining('missing 40') }),
-    ]);
-  });
-
-  it('异常长 Subject 描述也不能突破最终 prompt 字符硬上限', async () => {
-    generateMock.mockResolvedValue({
-      decisions: [
-        {
-          findingId: semanticFindingId(contradiction),
-          status: 'resolved',
-          reason: 'resolved',
-        },
-      ],
-    });
-
-    await recheckFixSemanticPostconditions({
-      subject: { ...subject, description: 'x'.repeat(200_000) },
-      scope,
-      findings: [contradiction],
-      shouldCancel: () => false,
-    });
-
-    expect(String(generateMock.mock.calls[0][3]).length).toBeLessThanOrEqual(
-      MAX_SEMANTIC_PROMPT_CHARS,
-    );
-  });
-
-  it('模型异常时返回 failed，并用安全文案保留全部原 finding', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    generateMock.mockRejectedValue(new Error('/private/vault secret failure'));
-
-    const result = await recheckFixSemanticPostconditions({
-      subject,
-      scope,
-      findings: [contradiction, missingLink],
-      shouldCancel: () => false,
-    });
-
-    expect(result.status).toBe('failed');
-    expect(result.error).toBe('Fix 语义后置复检未完成。');
-    expect(result.error).not.toContain('/private/vault');
-    expect(result.residualFindings).toHaveLength(2);
-    expect(warn).toHaveBeenCalledOnce();
-    warn.mockRestore();
-  });
-
-  it('调用前或调用后取消都返回 failed，不把 finding 判为已解决', async () => {
-    const before = await recheckFixSemanticPostconditions({
-      subject,
-      scope,
-      findings: [contradiction],
-      shouldCancel: () => true,
-    });
     expect(generateMock).not.toHaveBeenCalled();
-    expect(before.status).toBe('failed');
-
-    generateMock.mockResolvedValue({
-      decisions: [
-        {
-          findingId: semanticFindingId(contradiction),
-          status: 'resolved',
-          reason: 'resolved',
-        },
-      ],
+    expect(result).toEqual({
+      status: 'clean',
+      residualFindings: [],
+      resolvedFindingIds: [],
+      error: null,
     });
-    let checks = 0;
-    const after = await recheckFixSemanticPostconditions({
-      subject,
-      scope,
-      findings: [contradiction],
-      shouldCancel: () => ++checks > 1,
-    });
-
-    expect(generateMock).toHaveBeenCalledOnce();
-    expect(after.status).toBe('failed');
-    expect(after.residualFindings).toHaveLength(1);
   });
 });

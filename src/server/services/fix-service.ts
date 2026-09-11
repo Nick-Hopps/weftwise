@@ -86,6 +86,11 @@ function hasOwn(record: Record<string, unknown>, key: string): boolean {
  * finding 的可写集里，无法反查「为哪条 finding 而拒」，因此**逐条处置时精确，批量处置时偏
  * 保守**（同批里模型主动留着的 LLM 类 finding 也会被记为 failed）。宁可多报一次失败让用户
  * 能重试，也不再把「改不了」静默成「无需更改」。
+ *
+ * `postcondition.resolvedFindingIds` 排在**所有**判据之前：它来自确定性复检，验的是
+ * 「问题现在还在不在」，比「本轮写没写到」和「模型复检跑没跑通」都强。放在后面会重演两个
+ * 已知缺陷——上一轮补好的链接因本轮零写入被记 skipped（永远清不掉），以及一次网关抖动
+ * 把已修好的交叉引用记成 failed。
  */
 function buildPerFindingOutcomes(
   worklist: EnrichedLintFinding[],
@@ -104,9 +109,14 @@ function buildPerFindingOutcomes(
       ...postcondition.scope.updatedSlugs,
       ...postcondition.scope.deletedSlugs,
     ]);
+  const resolvedFindingIds = new Set(postcondition.resolvedFindingIds ?? []);
   const outcomes: Record<string, FixFindingOutcome> = {};
 
   for (const finding of worklist) {
+    if (resolvedFindingIds.has(finding.id)) {
+      outcomes[finding.id] = 'fixed';
+      continue;
+    }
     const hasMatchingResidual = residualKeys.has(
       JSON.stringify([finding.type, finding.pageSlug]),
     );
