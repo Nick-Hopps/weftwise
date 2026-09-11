@@ -1256,6 +1256,15 @@ export function HealthView() {
       if (failure?.status === 'rejected') throw failure.reason;
       accepted = true;
       if (isCurrentOrigin(origin)) invalidateWorkflowLifecycle(origin);
+      // 没有 SSE 观察头的目标（研究三段 job 都由服务端在途事实驱动，不占观察头）永远等不到
+      // `settleActionJob`，cancelling 会残留到下一次 origin 失效——那时这条 finding 的**新** job
+      // 会被渲染成 loading + disabled 的 Stop，既停不掉也没法再操作。等 active jobs 落地后自己清。
+      if (meta?.jobId !== jobIdToCancel) {
+        await queryClient.invalidateQueries({
+          queryKey: ['health-active-jobs', origin.subjectId],
+        });
+        if (isCurrentOrigin(origin)) setActionCancelling(action, target, false);
+      }
     } catch (error) {
       if (isCurrentOrigin(origin)) {
         setRemediationError(

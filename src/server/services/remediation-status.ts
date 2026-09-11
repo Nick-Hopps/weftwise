@@ -51,6 +51,13 @@ export function buildHealthSnapshot(
   const researchRunsByJob = new Map<string, ResearchRunView>();
   for (const run of options.researchRuns ?? []) {
     researchRunsByJob.set(researchJobKey(run.subjectId, run.researchJobId), run);
+    // 采集阶段的多源 / 提示词 ingest job 继承同一份 remediationContext，会顶掉 research job
+    // 成为该 finding 的最新 context job。不按它反查 run，采集成功也会掉进
+    // `researchOutcome`（结果里没有 candidates）被判成 failed。
+    for (const candidate of run.candidates) {
+      const ingestJobId = candidate.delivery?.ingestJobId;
+      if (ingestJobId) researchRunsByJob.set(researchJobKey(run.subjectId, ingestJobId), run);
+    }
   }
 
   for (const contextJob of contextJobs) {
@@ -149,18 +156,19 @@ function applyCurrentJob(
 ): RemediationPlan {
   let status: RemediationStatus;
   // 只在确实读到持久化 run 时透出，供行内审批入口直接取数；缺失时不猜测。
-  let runId: string | undefined;
+  const run = context.action === 'research'
+    ? researchRunsByJob.get(researchJobKey(job.subjectId!, job.id))
+    : undefined;
+  const runId: string | undefined = run?.id;
 
   if (job.status === 'pending' || job.status === 'running') {
     status = 'queued';
   } else if (job.status === 'failed') {
     status = 'failed';
   } else if (context.action === 'research') {
-    const run = researchRunsByJob.get(researchJobKey(job.subjectId!, job.id));
-    runId = run?.id;
     status = run
       ? researchRunOutcome(run, findingId)
-      : researchOutcome(job.resultJson);
+      : researchJobOutcome(job);
   } else if (context.action === 'fix' || context.action === 'curate') {
     if (lintRanAt === null || job.completedAt === null) {
       status = 'queued';
@@ -198,7 +206,8 @@ function readRecentOutcome(
   if (job.status === 'pending' || job.status === 'running') return null;
   if (context.action === 'research') {
     const run = researchRunsByJob.get(researchJobKey(job.subjectId!, job.id));
-    if (!run) return null;
+    // 提示词采集没有 run，按自己的写入结果结算（fixed / failed 都进近期摘要）。
+    if (!run) return isPromptIngestJob(job) ? promptIngestOutcome(job.resultJson) : null;
     if (researchRunImportFailed(run)) return null;
     const outcome = researchRunOutcome(run, findingId);
     return outcome === 'fixed' || outcome === 'failed' || outcome === 'skipped'
@@ -263,6 +272,10 @@ function readHandledOutcome(
   const run = researchRunsByJob.get(researchJobKey(job.subjectId!, job.id));
   if (!run) {
     if (!completedAfterSnapshot(job.completedAt, context.lintJobId, lint)) return null;
+    // 提示词采集零产出记 failed，但**不当作已处理**：问题还在原地，行要留在列表可重试。
+    if (isPromptIngestJob(job)) {
+      return promptIngestOutcome(job.resultJson) === 'fixed' ? 'fixed' : null;
+    }
     return researchOutcome(job.resultJson) === 'skipped' ? 'skipped' : null;
   }
   if (researchRunImportFailed(run)) return null;
@@ -335,6 +348,33 @@ function readCompletedWriteOutcome(resultJson: string | null): RemediationStatus
   return semanticStatus === 'not-needed' || semanticStatus === 'clean'
     ? 'fixed'
     : 'failed';
+}
+
+/**
+ * research context 的**非** research job，只可能是「提示词采集」那条路建的 prompt ingest job
+ * （不勾联网时确认提示词直接入队）：它没有 research run，也没有 `candidates`，按 job 自己的
+ * 写入结果结算。多源采集 job 走不到这里——它有 run，由 `researchRunOutcome` 负责。
+ */
+function isPromptIngestJob(job: Job): boolean {
+  return job.type === 'ingest';
+}
+
+function researchJobOutcome(job: Job): RemediationStatus {
+  return isPromptIngestJob(job)
+    ? promptIngestOutcome(job.resultJson)
+    : researchOutcome(job.resultJson);
+}
+
+/**
+ * 采集写出了页（新建或更新）就算已处置——与 `re-ingest` 同档的证据标准（两者都没有独立验证）。
+ * 零产出或结果损坏记 `failed`：问题还在原地，留在列表可重试，不谎报已处理。
+ */
+function promptIngestOutcome(resultJson: string | null): 'fixed' | 'failed' {
+  const result = parseRecord(resultJson);
+  const created = result?.pagesCreated;
+  const updated = result?.pagesUpdated;
+  if (!Array.isArray(created) || !Array.isArray(updated)) return 'failed';
+  return created.length + updated.length > 0 ? 'fixed' : 'failed';
 }
 
 function researchOutcome(

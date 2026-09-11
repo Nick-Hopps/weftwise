@@ -503,6 +503,97 @@ describe('buildHealthSnapshot', () => {
     }
   });
 
+  it.each([
+    ['有页面产出', JSON.stringify({ pagesCreated: ['rust-async'], pagesUpdated: [], linksAdded: 2, commitSha: 'sha' }), 'fixed'],
+    ['只更新既有页', JSON.stringify({ pagesCreated: [], pagesUpdated: ['rust-async'], linksAdded: 1, commitSha: 'sha' }), 'fixed'],
+    ['零产出', JSON.stringify({ pagesCreated: [], pagesUpdated: [], linksAdded: 0, commitSha: 'sha' }), 'failed'],
+    ['结果损坏', '{', 'failed'],
+  ] as const)('提示词采集（research context 的 ingest job，无 run）%s → %s', (_name, resultJson, expected) => {
+    // 不勾联网那条路没有 research run，此前一律掉进 researchOutcome（结果里没有 candidates）判 failed，
+    // 采集成功也显示「失败」。判据改为 ingest 自己的写入结果：写出了页就算已处置。
+    const current = lint([finding('finding-1', { type: 'coverage-gap' })]);
+    const promptIngest = remediationJob('prompt-ingest', ['finding-1'], {
+      action: 'research',
+      type: 'ingest',
+      status: 'completed',
+      createdAt: AFTER_LINT,
+      completedAt: AFTER_LINT,
+      resultJson,
+    });
+
+    const snapshot = buildHealthSnapshot(current, [promptIngest], { researchRuns: [] });
+
+    if (expected === 'fixed') {
+      // fixed 才移除并进近期摘要
+      expect(snapshot.findings).toEqual([]);
+      expect(snapshot.recentOutcomes).toEqual({ 'finding-1': 'fixed' });
+    } else {
+      // 零产出/损坏结果留在列表可重试，不谎报已处理
+      expect(snapshot.findings.map((item) => item.id)).toEqual(['finding-1']);
+      expect(snapshot.remediations['finding-1']).toMatchObject({ status: 'failed', jobId: 'prompt-ingest' });
+      expect(snapshot.recentOutcomes).toEqual({});
+    }
+  });
+
+  it('多源 ingest job 成为最新 context job：状态仍按 run 派生，不退化成 failed', () => {
+    // 候选确认后建的多源 ingest job 继承了同一份 remediationContext，会顶掉 research job
+    // 成为该 finding 的最新 context job；run 必须能按 ingest job id 反查到，否则
+    // 采集成功也会被 researchOutcome（无 candidates）判成失败。
+    const current = lint([finding('finding-1', { type: 'coverage-gap' })]);
+    const researchJob = remediationJob('job-1', ['finding-1'], {
+      action: 'research',
+      status: 'completed',
+      createdAt: BEFORE_LINT,
+      completedAt: BEFORE_LINT,
+      resultJson: JSON.stringify({ runId: 'run-1' }),
+    });
+    const ingestJob = remediationJob('ingest-1', ['finding-1'], {
+      action: 'research',
+      type: 'ingest',
+      status: 'pending',
+      createdAt: AFTER_LINT,
+      resultJson: null,
+    });
+    const runWithIngest = (status: ResearchRunView['status']) => researchRun(status, {
+      candidates: [{
+        id: 'candidate-1',
+        url: 'https://example.com/a',
+        normalizedUrl: 'https://example.com/a',
+        rank: 0,
+        title: 'Candidate',
+        snippet: 'snippet',
+        score: 3,
+        reason: null,
+        decision: 'approved',
+        delivery: {
+          status: status === 'importing' ? 'running' : 'completed',
+          sourceId: 'source-1',
+          ingestJobId: 'ingest-1',
+          operationIds: [],
+          touchedPages: [],
+          commitSha: null,
+          attemptCount: 1,
+          completedAt: status === 'importing' ? null : AFTER_LINT,
+          error: null,
+        },
+      }],
+    });
+
+    const importing = buildHealthSnapshot(current, [researchJob, ingestJob], {
+      researchRuns: [runWithIngest('importing')],
+    });
+    expect(importing.remediations['finding-1'])
+      .toMatchObject({ status: 'queued', jobId: 'ingest-1', runId: 'run-1' });
+
+    const done = buildHealthSnapshot(
+      current,
+      [researchJob, { ...ingestJob, status: 'completed' as const, completedAt: AFTER_LINT, resultJson: JSON.stringify({ pagesCreated: ['page-a'] }) }],
+      { researchRuns: [runWithIngest('completed')] },
+    );
+    expect(done.findings).toEqual([]);
+    expect(done.recentOutcomes).toEqual({ 'finding-1': 'fixed' });
+  });
+
   it('awaiting-approval 的 research plan 直接携带 runId，供行内审批入口取数', () => {
     const current = lint([finding('finding-1', { type: 'coverage-gap' })]);
     const related = remediationJob('job-1', ['finding-1'], {

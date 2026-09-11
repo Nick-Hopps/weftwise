@@ -263,6 +263,7 @@ src/server/db/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-12 | Research 的后续 job 统一继承发起 research job（`run.research_job_id`）`params_json` 里的 `remediationContext`：四个创建点分别是 approve / refetch / retry-import 三处 `research-import` coordinator 与 `enqueueResearchIngestAtomic` 的多源 ingest job，共用 `spreadRemediationContext`。取文与采集都是同一次 Health 处置的后半段，缺了这份 context，行内按 finding 找在途 job 的门控在这两个窗口内整个落空。读取只做「是对象就原样带走」的防御式解析，不在 repo 层解释语义；topic 发起的 run 没有 context，不写该字段 |
 | 2026-09-02 | 定期维护（成熟度阶梯 + sweep）整体退役：`page_maturity` 启动期 DROP、maintenance settings key 清理、sweep/成熟度回写/邻居唤醒全链删除；re-enrich 手动/对话触发保留。spec/plan 见 `docs/{specs,plans}/2026-09-02-maintenance-retirement.md` |
 | 2026-09-01 | P3 reshape 退役：`page_renditions` / `page_rendition_assets` 两表启动期 DROP，`renditions-repo` 删除；`page_evidence_style_idx` DROP、`listStyleEvidence` 删除；`user_profiles` 表与 profiles-repo 保留（`backgroundSummary` 仍是 reenrich 探针活依赖，`style_prefs` 列保留历史数据但不再学习/消费）。见 `docs/plans/2026-09-01-reshape-retirement-p3.md` |
 | 2026-09-04 | 深入解释卡片**并入即删卡**：`ExplainCardStatus` 去掉 `merged`（状态机现为 generating/ready/failed），`explain-cards-repo` 新增 `listAssets(cardId)` 供并入时把例图转存进 vault；存量 merged 行已一次性清理，此后无写入方。spec 见 `docs/specs/2026-09-04-explain-card-merge-cleanup.md` |
