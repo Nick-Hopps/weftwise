@@ -117,4 +117,8 @@ Anthropic Messages API 侧结构性免疫：`@ai-sdk/anthropic` 永远内联 `to
 
 - **`store: false` 对 prompt cache 的影响不可观测**：`llm_usage` 表没有 cache 字段，`readCacheHitTokens` 读出的值只进 budget 不落库。OpenAI 官方 Responses API 的 prompt caching 文档上与 `store` 无关，但经第三方代理的实际行为本轮无法确证。若后续发现 input token 异常上涨，此处是第一嫌疑。
 - **`store: false` 会波及官方 endpoint**：若 openai profile 哪天指回官方，响应将不再留存于 OpenAI 后台（dashboard 不可见），reasoning 模型改走 `encrypted_content` 透传。两者均为官方支持的等价路径，且方向上更保守（数据不留存）；代价明示于此，不做额外开关。
+
+- **影响面是 12 个任务而非只有工具循环那几个**（评审补充，2026-09-11）：`llm-config.json` 里走 openai profile 的有 lint / merge / split / curate / fix / ingest:planner / ingest:writer / ingest:enricher / ingest:verifier-apply / reenrich:supplement / ingest:writer-outline / ingest:writer-section 共 12 个，全部被无条件注入。而 `@ai-sdk/openai` 的 `isReasoningModel` 判据是「不以 gpt-3 / gpt-4 / chatgpt-4o / gpt-5-chat 开头」（dist:46），`gpt-5.6-terra` 与 `gpt-6-astra` 都判 true，于是 dist:3458 会给这些请求统统加上 `include: ["reasoning.encrypted_content"]`。本 spec 的代理实测只覆盖 gpt-6-astra 的 streamText 路径；**唯一有 41 次成功生产历史的 `lint`（gpt-5.6-terra + streamObject + `responseFormat: json`）既未实测也无测试覆盖**。
+
+- **多轮 reasoning 上下文可能被静默丢弃**：`store: false` 时 SDK 会把没有 `encrypted_content` 的 reasoning part **直接过滤掉**并塞一条 warning（`@ai-sdk/openai` dist:2544）。若中转不回传 `encrypted_content`，多轮工具循环里模型自己的 reasoning 上下文会逐轮丢失——本轮对代理的探测显示它 round1 返回的 reasoning item 数为 0，故当前路径上无可丢；但换一个会回传 reasoning 的中转时，这是行为差异的第一嫌疑。
 - 代理行为会随时间变：本 spec 的所有代理结论时效为 2026-09-11。
