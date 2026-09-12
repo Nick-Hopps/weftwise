@@ -186,33 +186,45 @@ describe('buildLinkEnsureEdit link —— 锚点约束', () => {
 
   it.each([
     ['中文句号', '他走了。我留下'],
-    ['英文句号', 'He left. I stayed'],
-    ['问号', '这是什么？那个'],
-    ['分号', '前段；后段'],
+    ['中文问号', '这是什么？那个'],
+    ['中文分号', '前段；后段'],
+    ['英文问号', 'What? Nothing'],
+    ['英文分号', 'first; second'],
     ['换行', '第一行\n第二行'],
   ])('跨句锚点被拒：%s（短也不行）', (_label, anchor) => {
     expect(anchor.length).toBeLessThanOrEqual(40);
+    // 断言收紧到这条检查独有的文案：`concept name` 同时出现在长度超限的错误里，
+    // 用它做断言的话，长度检查抢先触发也照样绿。
     expect(() => edit(`前 ${anchor} 后`, {
       mode: 'link', targetSlug: 'target', oldString: anchor,
-    })).toThrow(/sentence|句|concept name/i);
+    })).toThrow(/sentence boundary/i);
   });
 
   it.each([
     ['Node.js', 'Node.js 运行时'],
     ['小数', '3.14 的近似'],
     ['点分技术名', 'ASP.NET Core'],
-    ['缩写后无空格', 'e.g.前置条件'],
-  ])('词内英文句点不算跨句：%s', (_label, anchor) => {
-    // 判据是「句末」而不是「出现过这个字符」：英文标点后跟空白或位于末尾才算。
+    ['版本号', 'v1.2.3 发布'],
+    ['地名缩写', 'St. Petersburg paradox'],
+    ['学位缩写', 'Ph.D. 学位'],
+    ['国名缩写', 'U.S. 宪法'],
+    ['编号缩写', 'No. 1 principle'],
+    ['引用缩写', 'et al. 引用'],
+    ['对照缩写', 'vs. 对照组'],
+  ])('英文句点一律不参与跨句判定：%s', (_label, anchor) => {
+    // 「句末的点」与「缩写的点」在无上下文的片段里区分不了：`St. Petersburg paradox`
+    // 是概率论的标准词条名，和 `He left. I stayed` 长得一样。误杀一整类词条名的代价
+    // 远大于放过一种短跨句写法，故英文句点不参与判定。
     expect(edit(`前 ${anchor} 后`, {
       mode: 'link', targetSlug: 'target', oldString: anchor,
     })).toBe(`前 [[target|${anchor}]] 后`);
   });
 
-  it('锚点以句号结尾算跨句（它把整句的收尾也吞进了链接）', () => {
-    expect(() => edit('前 the whole thing. 后', {
-      mode: 'link', targetSlug: 'target', oldString: 'the whole thing.',
-    })).toThrow(/sentence|句|concept name/i);
+  it('已知代价：英文句号不参与判定，故这种短跨句写法会被放行', () => {
+    // 刻意钉住这个取舍，不是遗漏。长句仍由 40 字上限兜底。
+    expect(edit('前 He left. I stayed 后', {
+      mode: 'link', targetSlug: 'target', oldString: 'He left. I stayed',
+    })).toBe('前 [[target|He left. I stayed]] 后');
   });
 
   it.each([
@@ -220,9 +232,10 @@ describe('buildLinkEnsureEdit link —— 锚点约束', () => {
     ['右方括号', '向量 a,b] 的范数'],
     ['竖线', 'A | B 的关系'],
   ])('会破坏 token 语法的字符被拒：%s', (_label, anchor) => {
+    // 同样收紧：原来的 `/\|/` 分支几乎匹配任何含竖线的文案，判别性太弱。
     expect(() => edit(`前 ${anchor} 后`, {
       mode: 'link', targetSlug: 'target', oldString: anchor,
-    })).toThrow(/bracket|方括号|\[|\||syntax/i);
+    })).toThrow(/must not contain/i);
   });
 
   it('显式 displayText 同样受约束（不是只管默认锚点）', () => {

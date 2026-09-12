@@ -35,7 +35,9 @@ export const wikiLinkEnsureTool: ToolDef<
   description:
     'Maintain exactly one wikilink in one EXISTING source page using an existing, uniquely matched visible anchor. This CHANGES only the source page. ' +
     'Use mode link to wrap existing prose, unlink to remove one matching token, or retarget to preserve its display text while changing the verified target. ' +
-    'In mode link the anchor must be a concept name, not a sentence: at most 40 characters, no sentence-ending punctuation or line break, and none of "[", "]", "|". ' +
+    'In mode link the anchor must be a concept name, not a sentence: at most 40 characters, no line break, ' +
+    'no CJK sentence punctuation (。！？；), no "!" "?" ";" that is followed by a space or ends the anchor, and none of "[", "]", "|". ' +
+    'A period is fine — "Node.js" and "St. Petersburg paradox" are valid anchors. ' +
     'When the quoted prose is longer than that, pass displayText with the shortest phrase inside it that names the target. ' +
     'Do not rewrite surrounding prose, append Related sections, create targets, or use guessed anchor text.',
   inputSchema: InputSchema,

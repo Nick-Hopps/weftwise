@@ -29,10 +29,17 @@ export const MAX_LINK_ANCHOR_LENGTH = 40;
  * 句末标点与换行。长度上限单独用不够：真实案例里那条 60+ 字的锚点一个句末标点都没有
  * （全是破折号和顿号），而「他走了。我留下」短却跨了两句。
  *
- * 中文标点自带句末语义，出现即算；**英文标点必须后跟空白或位于锚点末尾才算**——
- * 否则 `Node.js` / `3.14` / `ASP.NET` 这类合法概念名会被误判成跨句。
+ * **英文句点 `.` 刻意不参与判定**。它在词内太常见，而「句末的点」与「缩写的点」在一个
+ * 无上下文的片段里无法可靠区分——`St. Petersburg paradox`（概率论标准词条）与
+ * `He left. I stayed` 在语法上长得一样。判「点后跟空白」会连同 `Ph.D. 学位` / `U.S. 宪法` /
+ * `et al. 引用` / `No. 1 principle` 一起误杀，而这类专名正是知识库会写的东西；判「点后无空白」
+ * 又只救得回 `Node.js` / `3.14` / `ASP.NET Core` 这半边。两害相权：**放过** `He left. I stayed`
+ * 这种短跨句写法（短、罕见、仍然可读），不误杀一整类词条名。长句由 40 字上限兜底。
+ *
+ * 中文 `。！？；` 自带句末语义，出现即算；英文 `!?;` 在词内几乎不出现，按「后跟空白或
+ * 位于末尾」判定。
  */
-const ANCHOR_SENTENCE_BREAK_RE = /[。！？；]|[.!?;](?=\s|$)|[\n\r]/;
+const ANCHOR_SENTENCE_BREAK_RE = /[。！？；]|[!?;](?=\s|$)|[\n\r]/;
 
 /**
  * 进了 `[[…]]` 会改变或破坏 token 语法的字符。这条是**正确性**而非口味：
@@ -250,27 +257,6 @@ export function buildLinkEnsureEdit(
       throw new Error(`displayText matches ${anchorMatches} locations in oldString`);
     }
 
-    // 锚点形态的三条约束。只管 link —— unlink / retarget 的 displayText 必须与**既有**
-    // 链接逐字相等，在那里设限等于把已经写成长锚点的页面锁死，连解链都做不了。
-    if (anchor.length > MAX_LINK_ANCHOR_LENGTH) {
-      throw new Error(
-        `link anchor must be a concept name, not a sentence: ${anchor.length} chars exceeds the `
-        + `${MAX_LINK_ANCHOR_LENGTH}-char limit — pass displayText with the shortest phrase that names the target`,
-      );
-    }
-    if (ANCHOR_SENTENCE_BREAK_RE.test(anchor)) {
-      throw new Error(
-        'link anchor must not span a sentence boundary — pass displayText with the shortest '
-        + 'phrase that names the target',
-      );
-    }
-    if (ANCHOR_UNSAFE_CHAR_RE.test(anchor)) {
-      throw new Error(
-        'link anchor must not contain "[", "]" or "|" — those characters break the wikilink '
-        + 'token, and a link written with them resolves nowhere',
-      );
-    }
-
     const anchorStart = oldStringStart + input.oldString.indexOf(anchor);
     const anchorRange = { start: anchorStart, end: anchorStart + anchor.length };
     const markdownRanges = collectMarkdownRanges(body);
@@ -285,6 +271,29 @@ export function buildLinkEnsureEdit(
     if (markdownRanges.sourceEscapes.some((range) => overlaps(range, anchorRange))) {
       throw new Error(
         'link anchor must not overlap a CommonMark character reference or backslash source escape',
+      );
+    }
+
+    // 锚点形态的三条约束。刻意排在位置类检查**之后**：锚点压在字符实体上时（`&amp; 符号`
+    // 的 `;` 后跟空格），真正的问题是那个实体而不是「跨句」，先报形态会把模型引向错误的修法。
+    // 三条都**只管 link** —— unlink / retarget 的 displayText 必须与**既有**链接逐字相等，
+    // 在那里设限等于把已经写成长锚点的页面锁死，连解链都做不了。
+    if (anchor.length > MAX_LINK_ANCHOR_LENGTH) {
+      throw new Error(
+        `link anchor must be a concept name, not a sentence: ${anchor.length} chars exceeds the `
+        + `${MAX_LINK_ANCHOR_LENGTH}-char limit — pass displayText with the shortest phrase that names the target`,
+      );
+    }
+    if (ANCHOR_SENTENCE_BREAK_RE.test(anchor)) {
+      throw new Error(
+        'link anchor must not span a sentence boundary — pass displayText with the shortest '
+        + 'phrase that names the target',
+      );
+    }
+    if (ANCHOR_UNSAFE_CHAR_RE.test(anchor)) {
+      throw new Error(
+        'link anchor must not contain "[", "]" or "|": brackets make the wikilink token '
+        + 'unparseable, and "|" blurs the alias boundary and adds spurious cells inside a table row',
       );
     }
 
