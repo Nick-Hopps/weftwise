@@ -1,7 +1,7 @@
 # Spec：别名内含行内结构的 wikilink 不再断裂
 
 日期：2026-09-12
-状态：待实现
+状态：渲染层实现完成并走查通过，待评审；vault 内容修复（T6）待合并后执行
 
 ## 触发
 
@@ -91,3 +91,23 @@ math=false: <p>…。<a href="/wiki/linear-equation-systems">它的核心问题�
 2. 上表全部不变量有测试钉住，`npx vitest run` 全绿。
 3. `linear-algebra-overview.md:15` 的整段锚点缩成短锚点，语义不变。
 4. 阅读页实机走查该页，链接可点、peek 正常、公式排版正常。
+
+## 实现偏差（相对设计的两处补充）
+
+1. **不成链的 token 改为原样保留**。旧实现里 `target` 解析为空（`[[|别名]]`）时，正则已消费掉整个
+   token 却不产出任何节点——那段字从正文里凭空消失。新实现对所有不成链的情形（未闭合、跨块、
+   target 被切碎、target 为空）一律吐回原文。用户写错了要看得见，静默吞字最难排查。已加测试钉住。
+2. `linkifySiblings` 里 `const value: string` 的显式标注不可省：`rest` 在循环中被赋成
+   `buildWikiLink(value, …)` 的结果，推断链绕回 `value` 自身，TS 会判 TS7022。
+
+## 验证记录（2026-09-12 本轮实跑）
+
+| 项 | 命令 | 结果 |
+|----|------|------|
+| 全量单测 | `npx vitest run` | 370 files / 3428 tests passed |
+| 类型 | `npx tsc --noEmit` | exit 0，无输出 |
+| Lint | `npm run lint` | 无 Error；`markdown-client.ts` 无告警（其余告警为既有） |
+| 实机走查 | 数据副本 + `next dev -p 3100`，开 `linear-algebra-overview` | 正文零 `[[` / `]]`；那条链接 `href=/wiki/linear-equation-systems`、`hasKatex: true`（公式在链接**内部**）；截图见会话 |
+
+走查刻意在 vault 内容修复**之前**做：内容一改触发场景就没了，渲染层的实机证据也就取不到。
+主工作区当时已有 dev 占用 3000 端口，故复制一份 vault + DB 到 scratchpad 起独立实例，零干扰。
