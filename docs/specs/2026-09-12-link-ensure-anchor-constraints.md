@@ -1,7 +1,7 @@
 # Spec：link.ensure 的锚点约束收口
 
 日期：2026-09-12
-状态：待实现
+状态：实现完成，待评审
 
 ## 触发
 
@@ -75,3 +75,24 @@ ingest job `f8fea9fc`，创建页面时一次性产出）。writer / enricher �
 要覆盖那条路径得约束 writer 的 prompt 纪律或加产出后校验，属于另一棵决策树。
 
 同样不在本次范围：新增「别名畸形」lint finding、存量内容回改。
+
+## 实现记录
+
+除 spec 预定的三条检查外，实现时另有两处：
+
+1. **工具描述同步**（`agents/tools/builtin/wiki-link-ensure.ts`）：约束写进 tool description 与
+   `displayText` 的 `.describe()`。模型看不到这些限制的话，收口只是把一次成功换成一次失败重试。
+2. **4 条既有测试改判到新错误信息**。含方括号的 `displayText` 此前由
+   `assertCompleteStableWikiLink` 兜底（报「构不成完整 token」），现在被更早、更具体的字符检查
+   拦下。**行为没有退化**——仍然拒绝，只是理由从晦涩变成「哪个字符、该怎么改」；这些测试的意图
+   是「必须拒绝」而非「必须抛这句文案」。同时补一条用例证明旧防线**未成死代码**：
+   `displayText` 不传时锚点是**未 trim** 的 `oldString`，` foo ` 构造出的
+   `[[target| foo ]]` 解析回来别名被 trim 成 `foo`，仍由 `assertCompleteStableWikiLink` 拦下。
+
+## 验证记录（2026-09-12 本轮实跑）
+
+| 项 | 命令 | 结果 |
+|----|------|------|
+| 目标测试 | `npx vitest run src/server/wiki/__tests__/narrow-write-link.test.ts` | 先红 11 条，实现后 38 passed |
+| 全量单测 | `npx vitest run` | 370 files / 3462 tests passed |
+| 类型 | `npx tsc --noEmit` | exit 0，无输出 |

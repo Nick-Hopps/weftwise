@@ -7,7 +7,14 @@ const InputSchema = z.object({
   targetSubjectSlug: z.string().trim().min(1).optional(),
   targetSlug: z.string().trim().min(1),
   oldString: z.string().min(1),
-  displayText: z.string().optional(),
+  displayText: z
+    .string()
+    .optional()
+    .describe(
+      'Display text for the link, quoted verbatim from oldString. Omit only when oldString itself '
+      + 'already is a concept-name-sized anchor: when omitted the whole oldString becomes the anchor '
+      + 'and must itself satisfy the mode-link anchor limits.',
+    ),
   mode: ModeSchema,
 }).strict();
 const OutputSchema = z.object({
@@ -28,6 +35,8 @@ export const wikiLinkEnsureTool: ToolDef<
   description:
     'Maintain exactly one wikilink in one EXISTING source page using an existing, uniquely matched visible anchor. This CHANGES only the source page. ' +
     'Use mode link to wrap existing prose, unlink to remove one matching token, or retarget to preserve its display text while changing the verified target. ' +
+    'In mode link the anchor must be a concept name, not a sentence: at most 40 characters, no sentence-ending punctuation or line break, and none of "[", "]", "|". ' +
+    'When the quoted prose is longer than that, pass displayText with the shortest phrase inside it that names the target. ' +
     'Do not rewrite surrounding prose, append Related sections, create targets, or use guessed anchor text.',
   inputSchema: InputSchema,
   outputSchema: OutputSchema,

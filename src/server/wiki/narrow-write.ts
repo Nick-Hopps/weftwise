@@ -17,6 +17,27 @@ export const MAX_METADATA_TAG_LENGTH = 64;
 export const MAX_METADATA_ALIASES = 32;
 export const MAX_METADATA_ALIAS_LENGTH = 200;
 
+/**
+ * `link` 模式锚点的字符上限。锚点是**概念名**，不是句子——`displayText` 不传时它默认
+ * 就是整个 `oldString`，不设限就会把一整段 prose 包成链接文本。
+ * 40 足够放下最长的中英文概念名。spec 见
+ * `docs/specs/2026-09-12-link-ensure-anchor-constraints.md`。
+ */
+export const MAX_LINK_ANCHOR_LENGTH = 40;
+
+/**
+ * 句末标点（中英文）与换行。长度上限单独用不够：真实案例里那条 60+ 字的锚点
+ * 一个句末标点都没有（全是破折号和顿号），而「他走了。我留下」短却跨了两句。
+ */
+const ANCHOR_SENTENCE_BREAK_RE = /[。！？；.!?;\n\r]/;
+
+/**
+ * 进了 `[[…]]` 会改变或破坏 token 语法的字符。这条是**正确性**而非口味：
+ * 提取侧 `wikilinks.ts` 的 `[^\[\]]+?` 拒绝 token 内任何方括号（渲染侧已对齐），
+ * 带方括号的锚点写进去也解析不成链接；`|` 会让别名语义模糊，在表格行里还会多切出列。
+ */
+const ANCHOR_UNSAFE_CHAR_RE = /[[\]|]/;
+
 const METADATA_FIELDS = ['title', 'summary', 'tags', 'aliases'] as const;
 
 export interface MetadataPageIdentity {
@@ -224,6 +245,27 @@ export function buildLinkEnsureEdit(
     }
     if (anchorMatches > 1) {
       throw new Error(`displayText matches ${anchorMatches} locations in oldString`);
+    }
+
+    // 锚点形态的三条约束。只管 link —— unlink / retarget 的 displayText 必须与**既有**
+    // 链接逐字相等，在那里设限等于把已经写成长锚点的页面锁死，连解链都做不了。
+    if (anchor.length > MAX_LINK_ANCHOR_LENGTH) {
+      throw new Error(
+        `link anchor must be a concept name, not a sentence: ${anchor.length} chars exceeds the `
+        + `${MAX_LINK_ANCHOR_LENGTH}-char limit — pass displayText with the shortest phrase that names the target`,
+      );
+    }
+    if (ANCHOR_SENTENCE_BREAK_RE.test(anchor)) {
+      throw new Error(
+        'link anchor must not span a sentence boundary — pass displayText with the shortest '
+        + 'phrase that names the target',
+      );
+    }
+    if (ANCHOR_UNSAFE_CHAR_RE.test(anchor)) {
+      throw new Error(
+        'link anchor must not contain "[", "]" or "|" — those characters break the wikilink '
+        + 'token, and a link written with them resolves nowhere',
+      );
     }
 
     const anchorStart = oldStringStart + input.oldString.indexOf(anchor);
