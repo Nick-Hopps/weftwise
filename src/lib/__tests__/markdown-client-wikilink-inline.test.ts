@@ -12,6 +12,7 @@ vi.mock('@/components/wiki/wiki-link', async () => {
 });
 
 import { renderMarkdown } from '../markdown-client';
+import { extractWikiLinks } from '@/server/wiki/wikilinks';
 
 const toHtml = (el: ReactElement) => renderToStaticMarkup(el);
 
@@ -75,6 +76,41 @@ describe('现状锚定 —— 改动不得打破的既有行为', () => {
     expect(html).toContain('href="/wiki/limit?s=calculus"');
     expect(html).toContain('>极限</a>');
   });
+});
+
+/**
+ * 真正要防的风险是**单向**的：渲染侧成的链，提取侧必须都认。
+ *
+ * 链接图（lint 的 broken-link、backlinks）只按提取侧 `extractWikiLinks` 建。渲染侧一旦
+ * 更宽松，页面上就会出现图里不存在的可点链接——目标不存在也永远不会被健康检查发现。
+ * 反方向（提取侧认、渲染侧不认）不要求相等：`[[**matrix**|矩阵]]` 这类 target 被切碎的
+ * 写法提取侧认而渲染侧不认，那是改动前就有的偏差，且方向安全（页面照显原文）。
+ */
+describe('渲染侧成的链必须是提取侧的子集', () => {
+  const CASES: Array<[string, string]> = [
+    ['别名含 markdown 链接', '见 [[page|参见 [论文](https://example.com) 的推导]] 收尾'],
+    ['别名含图片', '见 [[page|见 ![alt](x.png) 图]] 收尾'],
+    ['别名含单个 ]', '见 [[page|见 [附录]]] 一句'],
+    ['token 内单个 ]', '见 [[a]b]] 一句'],
+    ['未闭合吞后续链接', '见 [[a|含 $x$ 未闭合 然后 [[b]] 收尾'],
+    ['target 被切碎', '见 [[**matrix**|矩阵]] 一页'],
+    ['别名含方括号数组', '见 [[matrix|向量 [a,b] 的范数]] 一页'],
+    ['别名含公式（设计目标）', '见 [[matrix|含 $A=B$ 的别名]] 一页'],
+    ['别名含粗体（设计目标）', '见 [[matrix|**可逆**矩阵]] 一页'],
+    ['正常链接', '见 [[matrix|矩阵]] 与 [[calculus:limit]] 两页'],
+  ];
+
+  for (const [name, src] of CASES) {
+    it(name, () => {
+      const html = toHtml(renderMarkdown(src, undefined, { math: true }));
+      const rendered = [...html.matchAll(/href="\/wiki\/([^"?]+)/g)].map((m) => m[1]);
+      const extracted = new Set(
+        extractWikiLinks(src, { currentSubjectSlug: 'x' }).map((l) => l.target),
+      );
+      const strays = rendered.filter((slug) => !extracted.has(slug));
+      expect(strays).toEqual([]);
+    });
+  }
 });
 
 describe('别名内含行内结构的 wikilink', () => {
@@ -154,6 +190,57 @@ describe('别名内含行内结构的 wikilink', () => {
         renderMarkdown('见 [[**matrix**|矩阵]] 一页', undefined, { math: true }),
       );
       expect(html).not.toContain('data-wiki-link');
+    });
+
+    it('token 内出现裸方括号时不成链（对齐提取侧正则）', () => {
+      const html = toHtml(renderMarkdown('见 [[a]b]] 一句', undefined, { math: true }));
+      expect(html).not.toContain('data-wiki-link');
+      expect(html).not.toContain('/wiki/ab');
+    });
+
+    it('别名里含裸方括号时不成链', () => {
+      const html = toHtml(
+        renderMarkdown('见 [[matrix|向量 [a,b] 的范数]] 一页', undefined, { math: true }),
+      );
+      expect(html).not.toContain('href="/wiki/matrix"');
+    });
+
+    it('target 段含裸方括号时不成链（跨节点路径的守卫）', () => {
+      // 刻意让别名跨节点（`$x$` 切开 text），才能走到跨节点分支的 targetPart 检查；
+      // `[[**matrix**|矩阵]]` 走不到那里——它在 pipeIdx === -1 就返回了。
+      const html = toHtml(
+        renderMarkdown('见 [[a[b|含 $x$ 的别名]] 收尾', undefined, { math: true }),
+      );
+      expect(html).not.toContain('data-wiki-link');
+      expect(html).not.toContain('/wiki/ab');
+    });
+
+    it('未闭合的 [[ 不吞掉它后面那条合法链接', () => {
+      const html = toHtml(
+        renderMarkdown('见 [[a|含 $x$ 未闭合 然后 [[b]] 收尾', undefined, { math: true }),
+      );
+      expect(html).not.toContain('href="/wiki/a"');
+      expect(html).toContain('href="/wiki/b"');
+    });
+
+    it('别名含 markdown 链接时不成链，不渲染出嵌套的 <a>', () => {
+      const html = toHtml(
+        renderMarkdown(
+          '见 [[page|参见 [论文](https://example.com) 的推导]] 收尾',
+          undefined,
+          { math: true },
+        ),
+      );
+      expect(html).not.toContain('href="/wiki/page"');
+      // 外链本身照常渲染，只是不再被裹进 wikilink
+      expect(html).toContain('href="https://example.com"');
+    });
+
+    it('别名含图片时不成链', () => {
+      const html = toHtml(
+        renderMarkdown('见 [[page|见 ![alt](x.png) 图]] 收尾', undefined, { math: true }),
+      );
+      expect(html).not.toContain('href="/wiki/page"');
     });
 
     it('target 解析为空时保留原文，不再静默吞掉整个 token', () => {

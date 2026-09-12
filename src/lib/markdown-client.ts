@@ -129,6 +129,43 @@ function isParent(node: MdastNode): node is MdastParent {
   return 'children' in node && Array.isArray((node as MdastParent).children);
 }
 
+/**
+ * token 内出现裸方括号 → 提取侧不认这条链接，渲染侧也不许认。
+ *
+ * 服务端 `server/wiki/wikilinks.ts` 的 `\[\[([^\[\]]+?)\]\]` 拒绝 token 内**任何**
+ * `[` 或 `]`，而链接图（lint 的 broken-link、backlinks）只按提取侧建。渲染侧一旦更宽松，
+ * 就会在页面上造出图里根本不存在的链接：`[[a]b]]` 会成为一条指向 `/wiki/ab` 的可点链接，
+ * 目标不存在也永远不会被健康检查发现。
+ */
+const BRACKET_RE = /[[\]]/;
+
+/**
+ * 别名里不能出现的节点类型：它们的源码必然带方括号，提取侧因此一条都不认。
+ * `link` / `linkReference` 还会渲染成非法的嵌套 `<a>`（SSR 出的 HTML 被浏览器
+ * 自动闭合，与 React 虚拟 DOM 不一致 → hydration mismatch）。
+ */
+const ALIAS_FORBIDDEN_TYPES = new Set([
+  'link',
+  'linkReference',
+  'image',
+  'imageReference',
+  'footnoteReference',
+]);
+
+/**
+ * 别名节点是否可以进链接。判据对齐提取侧的正则：裸方括号一律拒绝，**行内代码除外**
+ * —— 提取侧先 mask 掉 `` `…` `` 再匹配，那里的方括号它根本看不见，拒绝反而制造反向漂移。
+ * 拿不准一律判不安全：少成一条链接只是原文照显，多成一条则是凭空捏造链接图外的目标。
+ */
+function isSafeAliasNode(node: MdastNode): boolean {
+  if (ALIAS_FORBIDDEN_TYPES.has(node.type)) return false;
+  if (node.type === 'inlineCode' || node.type === 'code') return true;
+  const value = (node as MdastText).value;
+  if (typeof value === 'string') return !BRACKET_RE.test(value);
+  if (isParent(node)) return node.children.every(isSafeAliasNode);
+  return true;
+}
+
 /** 一条 wikilink 消费到哪里为止。 */
 interface BuiltWikiLink {
   node: MdastNode;
@@ -214,7 +251,7 @@ function buildWikiLink(
   const closeIdx = afterOpen.indexOf(']]');
   if (closeIdx !== -1) {
     const inner = afterOpen.slice(0, closeIdx);
-    if (inner.includes('[[')) return null;
+    if (BRACKET_RE.test(inner)) return null;
     const node = createWikiLinkNode(parseWikiLinkInner(inner), resolver, null);
     if (!node) return null;
     return { node, endIndex: index, rest: afterOpen.slice(closeIdx + 2) };
@@ -223,15 +260,17 @@ function buildWikiLink(
   const pipeIdx = afterOpen.indexOf('|');
   if (pipeIdx === -1) return null;
   const targetPart = afterOpen.slice(0, pipeIdx);
-  if (targetPart.includes('[[')) return null;
+  if (BRACKET_RE.test(targetPart)) return null;
 
   const aliasNodes: MdastNode[] = [];
   const aliasHead = afterOpen.slice(pipeIdx + 1);
+  if (BRACKET_RE.test(aliasHead)) return null;
   if (aliasHead) aliasNodes.push({ type: 'text', value: aliasHead } as MdastText);
 
   for (let cursor = index + 1; cursor < children.length; cursor += 1) {
     const sibling = children[cursor];
     if (sibling.type !== 'text') {
+      if (!isSafeAliasNode(sibling)) return null;
       aliasNodes.push(sibling);
       continue;
     }
@@ -239,11 +278,13 @@ function buildWikiLink(
     const siblingValue = (sibling as MdastText).value;
     const siblingClose = siblingValue.indexOf(']]');
     if (siblingClose === -1) {
+      if (BRACKET_RE.test(siblingValue)) return null;
       aliasNodes.push(sibling);
       continue;
     }
 
     const aliasTail = siblingValue.slice(0, siblingClose);
+    if (BRACKET_RE.test(aliasTail)) return null;
     if (aliasTail) aliasNodes.push({ type: 'text', value: aliasTail } as MdastText);
 
     const node = createWikiLinkNode(parseWikiLinkInner(targetPart), resolver, aliasNodes);
