@@ -198,6 +198,24 @@ describe('buildLinkEnsureEdit link —— 锚点约束', () => {
   });
 
   it.each([
+    ['Node.js', 'Node.js 运行时'],
+    ['小数', '3.14 的近似'],
+    ['点分技术名', 'ASP.NET Core'],
+    ['缩写后无空格', 'e.g.前置条件'],
+  ])('词内英文句点不算跨句：%s', (_label, anchor) => {
+    // 判据是「句末」而不是「出现过这个字符」：英文标点后跟空白或位于末尾才算。
+    expect(edit(`前 ${anchor} 后`, {
+      mode: 'link', targetSlug: 'target', oldString: anchor,
+    })).toBe(`前 [[target|${anchor}]] 后`);
+  });
+
+  it('锚点以句号结尾算跨句（它把整句的收尾也吞进了链接）', () => {
+    expect(() => edit('前 the whole thing. 后', {
+      mode: 'link', targetSlug: 'target', oldString: 'the whole thing.',
+    })).toThrow(/sentence|句|concept name/i);
+  });
+
+  it.each([
     ['左方括号', '向量 [a,b 的范数'],
     ['右方括号', '向量 a,b] 的范数'],
     ['竖线', 'A | B 的关系'],

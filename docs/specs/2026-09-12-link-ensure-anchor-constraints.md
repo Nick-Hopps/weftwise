@@ -46,7 +46,7 @@ Nick：「把 link.ensure 的锚点约束也收了」
 | 判据 | 拒绝理由 |
 |------|----------|
 | 长度 > 40 字符 | 锚点是概念名不是句子 |
-| 含句末标点 `。！？；` / `.!?;` 或换行 | 同上；跨句锚点必然把整句变成链接文本 |
+| 含句末标点或换行 | 同上；跨句锚点必然把整句变成链接文本。中文 `。！？；` 出现即算；**英文 `.!?;` 必须后跟空白或位于锚点末尾才算**——实现时发现只判字符会误杀 `Node.js` / `3.14` / `ASP.NET` 这类合法概念名，而这个知识库里就有 game-development 主题 |
 | 含 `[` / `]` / `\|` | **正确性**，非口味：方括号会让这条链接在渲染侧与提取侧双双不成立（提取侧正则 `[^\[\]]+?` 拒绝 token 内任何方括号，渲染侧已对齐）；`\|` 进 token 会让别名语义模糊，在表格行里还会多切出两列 |
 
 只作用于 `mode: 'link'`。`unlink` / `retarget` 不动——那两个模式的 `displayText` 必须与
@@ -78,7 +78,13 @@ ingest job `f8fea9fc`，创建页面时一次性产出）。writer / enricher �
 
 ## 实现记录
 
-除 spec 预定的三条检查外，实现时另有两处：
+除 spec 预定的三条检查外，实现时另有三处：
+
+0. **句末判据改成「句末」而不是「出现过该字符」**。初版 `/[。！？；.!?;\n\r]/` 会把
+   `Node.js`、`3.14`、`ASP.NET Core` 判成跨句——英文句点在词内极常见。改为
+   `/[。！？；]|[.!?;](?=\s|$)|[\n\r]/`：中文标点自带句末语义出现即算，英文标点后跟空白
+   或位于末尾才算。锚点以 `.` 结尾仍算跨句（它把整句的收尾也吞进了链接）。已补 5 条测试。
+
 
 1. **工具描述同步**（`agents/tools/builtin/wiki-link-ensure.ts`）：约束写进 tool description 与
    `displayText` 的 `.describe()`。模型看不到这些限制的话，收口只是把一次成功换成一次失败重试。
@@ -93,6 +99,6 @@ ingest job `f8fea9fc`，创建页面时一次性产出）。writer / enricher �
 
 | 项 | 命令 | 结果 |
 |----|------|------|
-| 目标测试 | `npx vitest run src/server/wiki/__tests__/narrow-write-link.test.ts` | 先红 11 条，实现后 38 passed |
-| 全量单测 | `npx vitest run` | 370 files / 3462 tests passed |
+| 目标测试 | `npx vitest run src/server/wiki/__tests__/narrow-write-link.test.ts` | 先红 11 条，实现后 43 passed |
+| 全量单测 | `npx vitest run` | 370 files / 3467 tests passed |
 | 类型 | `npx tsc --noEmit` | exit 0，无输出 |
