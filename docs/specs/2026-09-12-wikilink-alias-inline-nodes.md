@@ -104,10 +104,34 @@ math=false: <p>…。<a href="/wiki/linear-equation-systems">它的核心问题�
 
 | 项 | 命令 | 结果 |
 |----|------|------|
-| 全量单测 | `npx vitest run` | 370 files / 3428 tests passed |
+| 全量单测 | `npx vitest run` | 370 files / 3428 tests passed（评审修复后重跑：3444 passed） |
 | 类型 | `npx tsc --noEmit` | exit 0，无输出 |
 | Lint | `npm run lint` | 无 Error；`markdown-client.ts` 无告警（其余告警为既有） |
 | 实机走查 | 数据副本 + `next dev -p 3100`，开 `linear-algebra-overview` | 正文零 `[[` / `]]`；那条链接 `href=/wiki/linear-equation-systems`、`hasKatex: true`（公式在链接**内部**）；截图见会话 |
 
 走查刻意在 vault 内容修复**之前**做：内容一改触发场景就没了，渲染层的实机证据也就取不到。
 主工作区当时已有 dev 占用 3000 端口，故复制一份 vault + DB 到 scratchpad 起独立实例，零干扰。
+
+## 评审处置（干净上下文子代理，只给 spec 与 commit 范围 diff）
+
+评审方自行做了两项验证，值得记下：把实现换回改动前版本跑新测试（`5 failed | 9 passed`，
+证明 `8b692b46` 确系改动前的真实 quiz hash）、以及删掉 `collectPlainText` 的
+`wikiLink` 保护做变异测试（两条 quiz 测试同时转红，证明不是永真断言）。
+
+| 档 | 结论 | 处置 |
+|----|------|------|
+| Critical | 无 | — |
+| Important 1 | 别名含 markdown 链接时被整个搬进 children，渲染出**嵌套 `<a>`**（hydration mismatch），且提取侧一条都不认 | **采纳并修复**。实跑复现：`见 [[page\|参见 [论文](url) 的推导]]` → `<a href=/wiki/page>…<a href=url>论文</a>…</a>`，`extractWikiLinks` 返回 `[]`。属本次引入的回归（改动前这里是无害的字面文本） |
+| Important 2 | 扫描器只挡 `[[`，而提取侧正则拒绝 token 内**任何**方括号，渲染侧因此凭空造出链接图里不存在的目标 | **采纳并修复**。实跑复现：`[[a]b]]` → 一条指向 `/wiki/ab` 的可点链接、提取侧 `[]`；目标不存在也永远不会被 broken-link 发现。我另补出评审未列的同源用例：`[[matrix\|向量 [a,b] 的范数]]` 同样成链而提取侧不认 |
+| Minor 3 | 「未闭合 `[[` 不吞后文」这条不变量实际不成立——会一路吞到本块内任意后续 `]]`，把一条合法的 `[[b]]` 吃掉 | **采纳并修复**。实跑复现：`见 [[a\|含 $x$ 未闭合 然后 [[b]] 收尾` → 渲染给出 `/wiki/a`，提取侧给的是 `b`。由 Important 2 的方括号判据一并治掉 |
+| Minor 4 | `targetPart` 的守卫没有被任何测试覆盖——`[[**matrix**\|矩阵]]` 在 `pipeIdx === -1` 就返回了，根本走不到那一行 | **采纳并补测**。核实属实：删掉该行测试依然全绿。补 `见 [[a[b\|含 $x$ 的别名]] 收尾`，它能真正走到跨节点分支的 target 检查 |
+
+修法收敛成**一条判据**而不是逐条打补丁：token 内不得出现裸方括号，别名节点按类型递归判定
+（`link` / `linkReference` / `image` / `imageReference` / `footnoteReference` 一律拒绝；
+**行内代码放行**——提取侧先 mask 掉 `` `…` `` 再匹配，那里的方括号它看不见，拒绝反而制造反向漂移）。
+
+同时新增一条**单向**不变量测试「渲染侧成的链必须是提取侧的子集」。刻意不要求双向相等：
+`[[**matrix**|矩阵]]` 这类 target 被切碎的写法提取侧认而渲染侧不认，那是改动前就有的偏差，
+且方向安全（页面照显原文，不会捏造目标）。本次不扩大范围去动它。
+
+变异验证（本轮实跑）：移除 `isSafeAliasNode` 守卫 → 4 条测试转红，确认新守卫钉得住。
