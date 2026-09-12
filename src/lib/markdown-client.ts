@@ -28,10 +28,16 @@ interface WikiLinkNode {
   target: string;
   targetSubjectSlug: string | null;
   alias: string | null;
+  /**
+   * 显示内容。**不用 `data.hChildren`**：别名里可能含公式 / 粗体 / 行内代码，
+   * 这些已经是 mdast 节点，写死成纯文本就等于把它们降级成源码字面。
+   * `mdast-util-to-hast` 对未知节点走 `state.all()` 递归转换 children，
+   * 再由 `applyData` 用 `hName` 改标签、合并 `hProperties`。
+   */
+  children: MdastNode[];
   data?: {
     hName?: string;
     hProperties?: Record<string, string>;
-    hChildren?: Array<{ type: string; value: string }>;
   };
 }
 
@@ -41,7 +47,10 @@ import { fnv1a } from '@/lib/stable-hash';
 // ---------------------------------------------------------------------------
 // remarkWikiLinks plugin
 // ---------------------------------------------------------------------------
-// Scans all Text nodes and replaces `[[...]]` spans with WikiLinkNode nodes.
+// Scans each parent's child sequence and replaces `[[...]]` spans with WikiLinkNode
+// nodes. The scan spans sibling nodes: an alias may contain inline constructs that
+// earlier plugins (remark-math in particular) have already split into their own
+// nodes, leaving `[[` and `]]` in different Text nodes.
 //
 // Mirror of src/server/wiki/wikilinks.ts. Recognises:
 //   [[Page]]                        — same subject as the page being rendered
@@ -51,8 +60,6 @@ import { fnv1a } from '@/lib/stable-hash';
 //   [[other-subject:Page|Alias]]    — cross-subject with alias
 // The `subject:` prefix only activates when the prefix matches a kebab-case
 // slug; otherwise the entire token is treated as a page title.
-
-const WIKILINK_RE = /\[\[([^\[\]]+?)\]\]/g;
 
 type SlugResolver = (title: string) => string | undefined;
 
@@ -106,84 +113,183 @@ function createRemarkWikiLinks(resolver?: SlugResolver): Plugin<[], MdastRoot> {
 }
 
 function visitMdast(node: MdastNode, resolver?: SlugResolver): void {
-  if (isParent(node)) {
-    const nextChildren: MdastNode[] = [];
-    for (const child of node.children) {
-      if (child.type === 'text') {
-        const textNode = child as MdastText;
-        const replacements = splitTextForWikiLinks(textNode.value, resolver);
-        nextChildren.push(...replacements);
-      } else {
-        visitMdast(child, resolver);
-        nextChildren.push(child);
-      }
-    }
-    (node as MdastParent).children = nextChildren as MdastParent['children'];
+  if (!isParent(node)) return;
+  // 先把非 text 子节点各自处理干净，本层再做跨兄弟扫描：中间节点被收进链接的
+  // children 时已是最终形态，不必也不该二次进入。
+  for (const child of node.children) {
+    if (child.type !== 'text') visitMdast(child, resolver);
   }
+  (node as MdastParent).children = linkifySiblings(
+    node.children as MdastNode[],
+    resolver,
+  ) as MdastParent['children'];
 }
 
 function isParent(node: MdastNode): node is MdastParent {
   return 'children' in node && Array.isArray((node as MdastParent).children);
 }
 
+/** 一条 wikilink 消费到哪里为止。 */
+interface BuiltWikiLink {
+  node: MdastNode;
+  /** 消费结束时所在的兄弟下标 */
+  endIndex: number;
+  /** 结束节点里 `]]` 之后尚未处理的尾巴 */
+  rest: string;
+}
+
 /**
- * Split a plain text string into an array of MdastText and WikiLinkNode nodes.
+ * 在**同一 parent 的兄弟序列**上扫描 wikilink。
+ *
+ * 为什么要跨节点：remark-math 刻意排在本插件之前（好让公式内部的 `[[` 碰不到扫描器），
+ * 于是别名里一旦出现 `$…$` / `**…**` / `` `…` ``，`[[` 与 `]]` 就落进两个不同的 text
+ * 节点。只看单个 text 节点的扫描器会整条漏掉，token 连同 `|` 字面漏进正文
+ * （实例：`linear-algebra-overview.md:15`）。见
+ * `docs/specs/2026-09-12-wikilink-alias-inline-nodes.md`。
  */
-function splitTextForWikiLinks(text: string, resolver?: SlugResolver): MdastNode[] {
-  const result: MdastNode[] = [];
-  let lastIndex = 0;
-  WIKILINK_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
+function linkifySiblings(children: MdastNode[], resolver?: SlugResolver): MdastNode[] {
+  const out: MdastNode[] = [];
+  const pushText = (value: string): void => {
+    if (value) out.push({ type: 'text', value } as MdastText);
+  };
 
-  while ((match = WIKILINK_RE.exec(text)) !== null) {
-    const before = text.slice(lastIndex, match.index);
-    if (before) {
-      result.push({ type: 'text', value: before } as MdastText);
+  let index = 0;
+  /** 当前 text 节点里尚未处理的尾巴；null 表示该取节点自身的 value */
+  let rest: string | null = null;
+
+  while (index < children.length) {
+    const child = children[index];
+    if (child.type !== 'text') {
+      out.push(child);
+      index += 1;
+      continue;
     }
 
-    const inner = match[1];
-    const { targetSubjectSlug, pagePart, rawTitle, alias } =
-      parseWikiLinkInner(inner);
-    const target = resolver?.(rawTitle) ?? normalizeSlug(rawTitle);
-
-    if (target) {
-      const href = buildWikiLinkHref(target, targetSubjectSlug);
-      const hProperties: Record<string, string> = {
-        href,
-        'data-wiki-link': target,
-      };
-      if (targetSubjectSlug) {
-        hProperties['data-wiki-subject'] = targetSubjectSlug;
-      }
-
-      const wikiLinkNode: WikiLinkNode = {
-        type: 'wikiLink',
-        target,
-        targetSubjectSlug,
-        alias,
-        data: {
-          hName: 'a',
-          hProperties,
-          hChildren: [
-            {
-              type: 'text',
-              value: alias ?? (pagePart.trim() || target),
-            },
-          ],
-        },
-      };
-      result.push(wikiLinkNode as unknown as MdastNode);
+    // 显式标注不可省：`rest` 在循环里被赋成 `buildWikiLink(value, …)` 的结果，
+    // 推断链绕回 `value` 自身，TS 会判 TS7022（隐式 any）。
+    const value: string = rest ?? (child as MdastText).value;
+    const openIdx = value.indexOf('[[');
+    if (openIdx === -1) {
+      pushText(value);
+      rest = null;
+      index += 1;
+      continue;
     }
 
-    lastIndex = match.index + match[0].length;
+    const built = buildWikiLink(value, openIdx, children, index, resolver);
+    if (!built) {
+      // 不成链就原样留着：吐到 `[[` 为止，再从其后继续扫同一节点。
+      // 刻意不吞——未闭合 / target 被切碎 / target 解析为空都是用户写的字，
+      // 让它可见远比静默消失好排查。
+      pushText(value.slice(0, openIdx + 2));
+      rest = value.slice(openIdx + 2);
+      continue;
+    }
+
+    pushText(value.slice(0, openIdx));
+    out.push(built.node);
+    index = built.endIndex;
+    rest = built.rest;
   }
 
-  const tail = text.slice(lastIndex);
-  if (tail) {
-    result.push({ type: 'text', value: tail } as MdastText);
+  return out;
+}
+
+/**
+ * 从 `value` 的 `openIdx`（一个 `[[`）起尝试建链，失败返回 null。
+ *
+ * 两条路径：`]]` 与 `[[` 同节点时走原来的单节点逻辑；跨节点时要求
+ * **target 段（`|` 之前）完整落在起始节点内**——target 自己都被切碎了
+ * （如 `[[**page**|x]]`）说明这不是一条链接，不为畸形写法造语义。
+ */
+function buildWikiLink(
+  value: string,
+  openIdx: number,
+  children: MdastNode[],
+  index: number,
+  resolver?: SlugResolver,
+): BuiltWikiLink | null {
+  const afterOpen = value.slice(openIdx + 2);
+
+  const closeIdx = afterOpen.indexOf(']]');
+  if (closeIdx !== -1) {
+    const inner = afterOpen.slice(0, closeIdx);
+    if (inner.includes('[[')) return null;
+    const node = createWikiLinkNode(parseWikiLinkInner(inner), resolver, null);
+    if (!node) return null;
+    return { node, endIndex: index, rest: afterOpen.slice(closeIdx + 2) };
   }
 
-  return result;
+  const pipeIdx = afterOpen.indexOf('|');
+  if (pipeIdx === -1) return null;
+  const targetPart = afterOpen.slice(0, pipeIdx);
+  if (targetPart.includes('[[')) return null;
+
+  const aliasNodes: MdastNode[] = [];
+  const aliasHead = afterOpen.slice(pipeIdx + 1);
+  if (aliasHead) aliasNodes.push({ type: 'text', value: aliasHead } as MdastText);
+
+  for (let cursor = index + 1; cursor < children.length; cursor += 1) {
+    const sibling = children[cursor];
+    if (sibling.type !== 'text') {
+      aliasNodes.push(sibling);
+      continue;
+    }
+
+    const siblingValue = (sibling as MdastText).value;
+    const siblingClose = siblingValue.indexOf(']]');
+    if (siblingClose === -1) {
+      aliasNodes.push(sibling);
+      continue;
+    }
+
+    const aliasTail = siblingValue.slice(0, siblingClose);
+    if (aliasTail) aliasNodes.push({ type: 'text', value: aliasTail } as MdastText);
+
+    const node = createWikiLinkNode(parseWikiLinkInner(targetPart), resolver, aliasNodes);
+    if (!node) return null;
+    return { node, endIndex: cursor, rest: siblingValue.slice(siblingClose + 2) };
+  }
+
+  // 兄弟序列走完也没等到 `]]`：未闭合，或 `]]` 在另一个块里。
+  return null;
+}
+
+/**
+ * `aliasNodes` 为 null 时走单节点路径（显示文本是纯文本，与改动前逐字节一致）；
+ * 非 null 时是跨节点收集到的行内节点，原样搬进链接 children，公式/粗体/行内代码
+ * 因此仍由各自的插件渲染。
+ */
+function createWikiLinkNode(
+  parsed: ParsedWikiLinkInner,
+  resolver: SlugResolver | undefined,
+  aliasNodes: MdastNode[] | null,
+): MdastNode | null {
+  const { targetSubjectSlug, pagePart, rawTitle, alias } = parsed;
+  const target = resolver?.(rawTitle) ?? normalizeSlug(rawTitle);
+  if (!target) return null;
+
+  const hProperties: Record<string, string> = {
+    href: buildWikiLinkHref(target, targetSubjectSlug),
+    'data-wiki-link': target,
+  };
+  if (targetSubjectSlug) {
+    hProperties['data-wiki-subject'] = targetSubjectSlug;
+  }
+
+  const fallbackText = alias ?? (pagePart.trim() || target);
+  const wikiLinkNode: WikiLinkNode = {
+    type: 'wikiLink',
+    target,
+    targetSubjectSlug,
+    alias,
+    children:
+      aliasNodes && aliasNodes.length > 0
+        ? aliasNodes
+        : [{ type: 'text', value: fallbackText } as MdastText],
+    data: { hName: 'a', hProperties },
+  };
+  return wikiLinkNode as unknown as MdastNode;
 }
 
 // ---------------------------------------------------------------------------
@@ -373,6 +479,10 @@ function splitQuizCallout(bq: MdastParent & MdastNodeWithData): void {
 function collectPlainText(nodes: readonly MdastNode[]): string {
   const parts: string[] = [];
   const walk = (node: MdastNode): void => {
+    // wikilink 的显示文本**不计入**。`data-quiz-id` 是存量 `page_evidence` 的归档键，
+    // 把链接文本纳进来会让所有含链接的题目换个身份，用户答对过的记录集体失配。
+    // 改动前 wikiLink 节点没有 children、天然收不到；现在它有了，必须显式挡住。
+    if (node.type === 'wikiLink') return;
     if (node.type === 'text' || node.type === 'inlineCode' || node.type === 'code') {
       parts.push((node as MdastText).value);
       return;
