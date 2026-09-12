@@ -1,7 +1,7 @@
 # Spec：别名内含行内结构的 wikilink 不再断裂
 
 日期：2026-09-12
-状态：渲染层实现完成并走查通过，待评审；vault 内容修复（T6）待合并后执行
+状态：渲染层实现完成、走查通过、评审已全部处置；vault 内容修复（T6）待合并后执行
 
 ## 触发
 
@@ -104,7 +104,7 @@ math=false: <p>…。<a href="/wiki/linear-equation-systems">它的核心问题�
 
 | 项 | 命令 | 结果 |
 |----|------|------|
-| 全量单测 | `npx vitest run` | 370 files / 3428 tests passed（评审修复后重跑：3444 passed） |
+| 全量单测 | `npx vitest run` | 370 files / 3428 tests passed；评审处置后重跑 **3449 passed** |
 | 类型 | `npx tsc --noEmit` | exit 0，无输出 |
 | Lint | `npm run lint` | 无 Error；`markdown-client.ts` 无告警（其余告警为既有） |
 | 实机走查 | 数据副本 + `next dev -p 3100`，开 `linear-algebra-overview` | 正文零 `[[` / `]]`；那条链接 `href=/wiki/linear-equation-systems`、`hasKatex: true`（公式在链接**内部**）；截图见会话 |
@@ -125,6 +125,10 @@ math=false: <p>…。<a href="/wiki/linear-equation-systems">它的核心问题�
 | Important 2 | 扫描器只挡 `[[`，而提取侧正则拒绝 token 内**任何**方括号，渲染侧因此凭空造出链接图里不存在的目标 | **采纳并修复**。实跑复现：`[[a]b]]` → 一条指向 `/wiki/ab` 的可点链接、提取侧 `[]`；目标不存在也永远不会被 broken-link 发现。我另补出评审未列的同源用例：`[[matrix\|向量 [a,b] 的范数]]` 同样成链而提取侧不认 |
 | Minor 3 | 「未闭合 `[[` 不吞后文」这条不变量实际不成立——会一路吞到本块内任意后续 `]]`，把一条合法的 `[[b]]` 吃掉 | **采纳并修复**。实跑复现：`见 [[a\|含 $x$ 未闭合 然后 [[b]] 收尾` → 渲染给出 `/wiki/a`，提取侧给的是 `b`。由 Important 2 的方括号判据一并治掉 |
 | Minor 4 | `targetPart` 的守卫没有被任何测试覆盖——`[[**matrix**\|矩阵]]` 在 `pipeIdx === -1` 就返回了，根本走不到那一行 | **采纳并补测**。核实属实：删掉该行测试依然全绿。补 `见 [[a[b\|含 $x$ 的别名]] 收尾`，它能真正走到跨节点分支的 target 检查 |
+| Minor 5 | 多条链接 / 相邻链接 / 成链后 `rest` 承接没有测试（评审实跑确认行为正确，但没钉住） | **采纳并补测**。补 4 条：同行两条、紧挨两条、跨节点链接后紧跟一条（覆盖 `endIndex` 跳转 + `rest` 承接）、`[[a\|b\|c]]` 的别名归属（与提取侧 `splitOnFirst` 对齐） |
+| Minor 6 | `linkifySiblings` 的非 text 分支没有重置 `rest`，目前不可达但依赖 `buildWikiLink` 的返回值约定 | **技术性异议，只加注释不加代码**。评审自己也判定不可达（`endIndex` 只会指向 text 节点），而补一句 `rest = null` 在约定真被破坏时是**静默丢字**，比让尾巴串进下一个 text 节点更难排查——丢了的字没人看得见，串了的字一眼能发现。改为把不变量、保证者、以及「宁可串字不可丢字」的取舍写进注释 |
+| Minor 7 | quiz hash 对比测试可能空对空（`quizId` 匹配不到返回 `null`，两边都 null 也算过） | **采纳并修复**。加 `expect(idWithout).not.toBeNull()` 先证明对照组真渲染出了 quiz |
+| Minor 8 | 成功标准 3（缩短那页锚点）不在这批提交里 | **非遗漏，按 plan 的 T6 执行**：`data/` 在 worktree 里不存在，且走查必须先于内容修复。合并后在主工作区做 |
 
 修法收敛成**一条判据**而不是逐条打补丁：token 内不得出现裸方括号，别名节点按类型递归判定
 （`link` / `linkReference` / `image` / `imageReference` / `footnoteReference` 一律拒绝；

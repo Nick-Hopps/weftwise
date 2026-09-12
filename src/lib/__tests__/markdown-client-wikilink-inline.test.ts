@@ -46,9 +46,11 @@ describe('现状锚定 —— 改动不得打破的既有行为', () => {
       '[[linear-equation-systems|线性方程组]]',
       '',
     );
-    expect(quizId(toHtml(renderMarkdown(QUIZ_WITH_LINK)))).toBe(
-      quizId(toHtml(renderMarkdown(withoutLinkText))),
-    );
+    const idWithout = quizId(toHtml(renderMarkdown(withoutLinkText)));
+    // 先证明对照组真的渲染出了 quiz：`quizId` 匹配不到时返回 null，
+    // 少了这行，quiz 切分一旦失效两边都是 null，这条断言会静默变成永真。
+    expect(idWithout).not.toBeNull();
+    expect(quizId(toHtml(renderMarkdown(QUIZ_WITH_LINK)))).toBe(idWithout);
   });
 
   it('公式内部的 [[ 不成链', () => {
@@ -166,6 +168,42 @@ describe('别名内含行内结构的 wikilink', () => {
     expect(html).toContain('href="/wiki/linear-equation-systems"');
   });
 
+  describe('一行多条链接 —— 扫描游标的推进', () => {
+    const hrefs = (html: string): string[] =>
+      [...html.matchAll(/href="(\/wiki\/[^"]+)"/g)].map((m) => m[1]);
+
+    it('同一行两条普通链接', () => {
+      const html = toHtml(
+        renderMarkdown('见 [[a]] 与 [[b|别名]] 收尾', undefined, { math: true }),
+      );
+      expect(hrefs(html)).toEqual(['/wiki/a', '/wiki/b']);
+      expect(html).not.toContain('[[');
+    });
+
+    it('两条链接紧挨着', () => {
+      const html = toHtml(renderMarkdown('[[a]][[b]]', undefined, { math: true }));
+      expect(hrefs(html)).toEqual(['/wiki/a', '/wiki/b']);
+    });
+
+    it('跨节点链接之后紧跟一条普通链接（endIndex 跳转与 rest 承接）', () => {
+      const html = toHtml(
+        renderMarkdown('[[a|含 $x$ 的]] 然后 [[b]] 收尾', undefined, { math: true }),
+      );
+      expect(hrefs(html)).toEqual(['/wiki/a', '/wiki/b']);
+      expect(html).not.toContain('[[');
+      expect(html).toContain('收尾');
+    });
+
+    it('别名里的 | 归别名所有（与提取侧 splitOnFirst 一致）', () => {
+      const html = toHtml(renderMarkdown('见 [[a|b|c]] 收尾', undefined, { math: true }));
+      const anchor = /<a [^>]*href="\/wiki\/a"[^>]*>([\s\S]*?)<\/a>/.exec(html);
+      expect(anchor).not.toBeNull();
+      expect(anchor![1]).toBe('b|c');
+      expect(extractWikiLinks('见 [[a|b|c]] 收尾', { currentSubjectSlug: 'x' })[0].alias)
+        .toBe('b|c');
+    });
+  });
+
   describe('不成链的边界 —— 不为畸形写法造语义', () => {
     it('未闭合的 [[ 原样保留，不吞后文', () => {
       const html = toHtml(
@@ -203,6 +241,15 @@ describe('别名内含行内结构的 wikilink', () => {
         renderMarkdown('见 [[matrix|向量 [a,b] 的范数]] 一页', undefined, { math: true }),
       );
       expect(html).not.toContain('href="/wiki/matrix"');
+    });
+
+    it('target 段含 [[ 时从第二个 [[ 重扫成链', () => {
+      // 不成链不等于放弃后面的字：吐回 `[[` 后从其后继续扫，第二个 `[[` 照常起链。
+      const html = toHtml(
+        renderMarkdown('见 [[a[[b|含 $x$ 的别名]] 收尾', undefined, { math: true }),
+      );
+      expect(html).toContain('href="/wiki/b"');
+      expect(html).not.toContain('href="/wiki/a"');
     });
 
     it('target 段含裸方括号时不成链（跨节点路径的守卫）', () => {

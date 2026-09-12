@@ -197,6 +197,11 @@ function linkifySiblings(children: MdastNode[], resolver?: SlugResolver): MdastN
   while (index < children.length) {
     const child = children[index];
     if (child.type !== 'text') {
+      // 走到这里时 `rest` 必然是 null，不必（也不该）在此清它：`buildWikiLink` 返回的
+      // `endIndex` 只会指向 text 节点——单节点路径是 `index` 自身，跨节点路径是那个
+      // 找到 `]]` 的 text 兄弟——所以 `rest !== null` 时当前节点一定是 text。
+      // 这个不变量由 `buildWikiLink` 的返回值约定保证；若将来它被破坏，这里**宁可
+      // 让尾巴串进下一个 text 节点也不要静默 `rest = null`**：丢字比串字更难排查。
       out.push(child);
       index += 1;
       continue;
