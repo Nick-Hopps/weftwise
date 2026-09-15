@@ -917,7 +917,7 @@ describe('orchestrator.runPipeline: quiz 答案分隔符护栏', () => {
     await runPipeline({
       steps: [
         { kind: 'sequence', skillId: 'planner', carryThrough: ['subjectSlug'] },
-        { kind: 'fanout', skillId: 'enricher', fromOutput: 'plan.pages', quizSeparatorGuard: guard },
+        { kind: 'fanout', skillId: 'enricher', fromOutput: 'plan.pages', calloutGuards: guard },
       ],
       resolveSkill: stubSkill,
       ctx,

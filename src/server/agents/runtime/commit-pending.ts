@@ -8,6 +8,7 @@ import {
 } from '../../wiki/wiki-transaction';
 import { stampSystemFrontmatter } from '../../wiki/frontmatter';
 import { findQuizSeparatorViolations } from '../../wiki/quiz-separator';
+import { findBareCalloutViolations } from '../../wiki/bare-callout';
 import * as pagesRepo from '../../db/repos/pages-repo';
 import * as sourcesRepo from '../../db/repos/sources-repo';
 import { updateSourcePageLinks } from '../../sources/source-store';
@@ -26,6 +27,25 @@ function slugFromPath(path: string): string | null {
  * skill 要求 verbatim 复现，实测 30/30 分隔符都活着穿过了它，所以没给它加重写面；但这条
  * 日志是「万一它真吃掉了」时唯一的凭据——护栏之后仍在终审报警，就说明责任在 verify。
  */
+/**
+ * callout 形状的**终审**：与 quiz 分隔符终审同规格——只观测、不改内容、不阻断，零 LLM 调用。
+ *
+ * enricher 那道护栏（`bare-callout-guard.ts`）之后还有 verify 阶段会整页重写。这条日志是
+ * 「万一它把 `>` 吃掉了」时唯一的凭据——护栏之后仍在终审报警，就说明责任在 verify。
+ */
+function auditBareCallouts(ctx: AgentContext, entries: ChangesetEntry[]): void {
+  for (const entry of entries) {
+    if (entry.auxiliary || entry.action === 'delete' || typeof entry.content !== 'string') continue;
+    const violations = findBareCalloutViolations(entry.content);
+    if (violations.length === 0) continue;
+    ctx.emit(
+      'ingest:warn',
+      `Callouts missing blockquote markers at commit time in ${entry.path} — they will render as literal text`,
+      { path: entry.path, violations },
+    );
+  }
+}
+
 function auditQuizSeparators(ctx: AgentContext, entries: ChangesetEntry[]): void {
   for (const entry of entries) {
     if (entry.auxiliary || entry.action === 'delete' || typeof entry.content !== 'string') continue;
@@ -72,6 +92,8 @@ export async function commitPending(
     throw new Error('commitPending: nothing to commit (no staged or supplied entries)');
   }
 
+  // 顺序同护栏：先形状、后分隔符（裸 callout 时 quiz 探测器是瞎的）。
+  auditBareCallouts(ctx, mergedEntries);
   auditQuizSeparators(ctx, mergedEntries);
 
   const now = new Date().toISOString();
