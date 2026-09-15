@@ -1,0 +1,198 @@
+/**
+ * 数学定界符归一 —— 唯一真实源。
+ *
+ * **本模块必须保持零依赖**（连类型依赖都不要）。它同时被客户端渲染管线
+ * （`markdown-client.ts`，`'use client'`）与服务端落库链路（Saga `createChangeset`、
+ * Subject ZIP 导入、repair 脚本）import；后者跑在 worker / Route Handler 这类
+ * Node 进程里，从 `markdown-client.ts` 取这个函数会顺带拉进整棵 React 组件树
+ * （WikiLink / QuizBlock / MermaidDiagram …）。抽离的唯一目的就是切断那条依赖边。
+ */
+
+/**
+ * 把 LaTeX 原生定界符 `\[…\]` / `\(…\)` 归一成 remark-math 唯一认得的 `$$…$$` / `$…$`。
+ *
+ * - 为什么在源码字符串层做：Markdown 会把 `\[` 当转义解析成 `[`，到 mdast 阶段反斜杠已丢失。
+ * - 为什么单趟扫描而非正则替换：替换产生的 `$$…$$` 不得再被行内扫描二次改写
+ *   （`\[ a \(b\) c \]` 否则会变成 `$$ a $b$ c $$` 触发 KaTeX 报错）；同时避免正则回溯的
+ *   二次方开销。
+ * - 保护区原样拷贝：围栏 / 行内代码、已有 `$…$` / `$$…$$`、`\\` 转义对
+ *   （`\\[1em]` 是换行加间距）。
+ *
+ *   **保护已有公式区不是保守，是必需**：`\text{第 \(m\) 行}` 里的 `\(` 是数学模式下
+ *   返回内联数学的合法写法，KaTeX 对它与 `\text{第 $m$ 行}` 产出完全相同的 MathML/HTML
+ *   （2026-09-15 实测）。为了「消灭残留 `\(`」而放宽保护区，只会把本来渲染正确的公式改坏。
+ * - `\[…\]` 独占成行才输出块级 `$$` 段；嵌在行内输出行内 `$$…$$`，否则会撕裂列表 / 引用 /
+ *   表格 / 标题的容器块。
+ * - 未闭合的定界符：其后内容原样保留（流式半截内容不能被撕坏）。
+ *
+ * **不得**与 `selectionBlocks` 同用——它改变字符串长度，会让透传到 DOM 的块级 offset 与
+ * 服务端切片的原始正文错位；`renderMarkdown` 已按此约束门控。阅读页正文因此**不靠渲染端
+ * 兜底**，由落库侧保证 vault 内不存在这类定界符，见
+ * `docs/specs/2026-09-15-math-delimiter-write-side-normalization.md`。
+ */
+export function normalizeMathDelimiters(source: string): string {
+  return normalizeMathDelimitersWithStats(source).text;
+}
+
+export interface MathDelimiterStats {
+  /** 归一后的源码。 */
+  text: string;
+  /** 被改写的定界符对数（`\(…\)` 与 `\[…\]` 各算一处）。 */
+  replacements: number;
+  /**
+   * 因容器前缀不一致而**拒绝归一、原样保留**的 `\[…\]` 对数。
+   *
+   * 这些位置仍会以字面文本渲染（即仍是坏的），但拒绝比猜着铺前缀安全——猜错会把公式
+   * 内容整段吞掉。调用方应当把它报出来交人工处理：静默拒绝与静默改坏是同一类错误。
+   */
+  skipped: number;
+}
+
+/**
+ * `normalizeMathDelimiters` 的带计数版本 —— 同一趟扫描，报告改了多少处。
+ *
+ * 之所以是同一个扫描器而不是另写一个探测函数：任何「哪些 `\(` 该算数」的第二份实现
+ * 都会与归一逻辑漂移（尤其是保护区那几条），于是报告和实际改动对不上。
+ */
+export function normalizeMathDelimitersWithStats(source: string): MathDelimiterStats {
+  const n = source.length;
+  let out = '';
+  let i = 0;
+  let replacements = 0;
+  let skipped = 0;
+
+  /** 从 from 起找 needle，且要求其前一字符不是 `\`；找不到返回 -1。 */
+  const findUnescaped = (needle: string, from: number): number => {
+    let k = source.indexOf(needle, from);
+    while (k !== -1 && k > 0 && source[k - 1] === '\\') k = source.indexOf(needle, k + 1);
+    return k;
+  };
+  const isBlankTo = (from: number, to: number) => /^[ \t]*$/.test(source.slice(from, to));
+  const lineStart = (pos: number) => source.lastIndexOf('\n', pos - 1) + 1;
+  const lineEnd = (pos: number) => { const e = source.indexOf('\n', pos); return e === -1 ? n : e; };
+
+  while (i < n) {
+    const ch = source[i];
+    const two = source.slice(i, i + 2);
+
+    // 围栏代码块：拷到闭合围栏行末，未闭合则拷到结尾。
+    if ((two === '``' || two === '~~') && source[i + 2] === ch && i === lineStart(i)) {
+      const fence = ch.repeat(3);
+      const close = source.indexOf('\n' + fence, i + 3);
+      const stop = close === -1 ? n : lineEnd(close + 1);
+      out += source.slice(i, stop); i = stop; continue;
+    }
+    // 行内代码：同一行内闭合才算；否则反引号是字面。
+    if (ch === '`') {
+      const close = source.indexOf('`', i + 1);
+      const stop = close !== -1 && close < lineEnd(i) ? close + 1 : i + 1;
+      out += source.slice(i, stop); i = stop; continue;
+    }
+    // 已有公式：$$…$$ 跨行；$…$ 同行闭合。
+    if (two === '$$') {
+      const close = source.indexOf('$$', i + 2);
+      const stop = close === -1 ? n : close + 2;
+      out += source.slice(i, stop); i = stop; continue;
+    }
+    if (ch === '$') {
+      const close = source.indexOf('$', i + 1);
+      const stop = close !== -1 && close < lineEnd(i) ? close + 1 : i + 1;
+      out += source.slice(i, stop); i = stop; continue;
+    }
+    // `\\` 转义对（含 LaTeX 换行 `\\[1em]`）：整对拷贝，不让下一个字符参与定界符判断。
+    if (two === '\\\\') { out += two; i += 2; continue; }
+
+    if (two === '\\[' || two === '\\(') {
+      const isDisplay = two === '\\[';
+      const closeNeedle = isDisplay ? '\\]' : '\\)';
+      const close = findUnescaped(closeNeedle, i + 2);
+      if (close === -1) { out += source.slice(i); break; }
+      const after = close + 2;
+
+      if (!isDisplay) {
+        // 行内 \(…\) 永远是单行、永远不含容器前缀，直接换定界符。
+        out += `$${source.slice(i + 2, close).trim()}$`;
+        replacements += 1;
+        i = after; continue;
+      }
+
+      // `\[` 所在行、它之前的那一段。容器块（列表缩进 / blockquote）就藏在这里：
+      // 后续各行都会重复这个前缀，若不剥掉再重铺，前缀会被当成公式内容。
+      const prefix = source.slice(lineStart(i), i);
+      const laid = layoutDisplay(source.slice(i + 2, close), prefix, isBlankTo(after, lineEnd(after)));
+      if (laid === null) {
+        // 前缀不一致 → 整对原样保留。混合缩进下怎么铺都是猜，保持字面至少不丢内容；
+        // 计入 skipped 让 repair 脚本报出来，静默拒绝与静默改坏是同一类错误。
+        out += source.slice(i, after);
+        skipped += 1;
+        i = after; continue;
+      }
+      out += laid;
+      replacements += 1;
+      i = after; continue;
+    }
+
+    out += ch; i += 1;
+  }
+  return { text: out, replacements, skipped };
+}
+
+/** 纯空白，或「blockquote 标记 + 空白」——即真正的容器前缀，而非行首正文。 */
+function isContainerPrefix(prefix: string): boolean {
+  return /^[ \t]*(?:>[ \t]*)*$/.test(prefix);
+}
+
+/**
+ * 把 `\[…\]` 之间的原始文本铺成块级 `$$` 段，**逐行重铺容器前缀**；铺不了返回 null。
+ *
+ * 为什么必须重铺而不是照搬：`\[` 所在行的前缀（列表缩进、`> `、`> ` + 缩进）会在后续
+ * 每一行重复出现。原实现直接 `slice().trim()` 当公式体，于是：
+ * - 列表里：首行缩进被 trim 吃掉、闭合 `$$` 顶格 → 容器撕开，后续正文被未闭合 math 吞掉；
+ * - blockquote 里：`isBlankTo` 判 false 落到行内分支，内部行的 `> ` 被拼进 `$$…$$`。
+ *   remark-math 的 flow math 把开栏 `$$` 同行的余文当 **meta 丢弃**，`>$$` 随即闭合 →
+ *   **空 math 节点，公式内容整段消失**（2026-09-15 实测：`[!diagram]` 与 `[!quiz]` 里各中一处，
+ *   渲染结果里公式一个字符都不剩，而 `.katex` 节点数、`katex-error` 数、字面残留三项检查全部「通过」）。
+ *
+ * @param raw           两个定界符之间的**原始**文本（未 trim，前缀还在）
+ * @param prefix        `\[` 所在行、它之前的那一段
+ * @param closesLineEnd `\]` 之后本行是否只剩空白
+ */
+function layoutDisplay(raw: string, prefix: string, closesLineEnd: boolean): string | null {
+  const segs = raw.split('\n');
+
+  // 与 `\[` 同行的那段没有前缀；后续各行都带前缀。
+  const stripPrefix = (line: string): string | null => {
+    if (line.startsWith(prefix)) return line.slice(prefix.length);
+    // `> ` 前缀下的空行在源里写作 `>`，短一个字符；纯空白行同理。
+    if (line.trimEnd() === prefix.trimEnd() || line.trim() === '') return '';
+    return null;
+  };
+
+  let first = 0;
+  let last = segs.length - 1;
+  // `\[` 独占行尾 / `\]` 独占行首时，那两段只是前缀残渣，不是公式内容。
+  if (segs.length > 1 && segs[0].trim() === '') first = 1;
+  if (last > first && stripPrefix(segs[last]) === '') last -= 1;
+  if (first > last) return null;
+
+  const lines: string[] = [];
+  for (let k = first; k <= last; k += 1) {
+    const stripped = k === 0 ? segs[k] : stripPrefix(segs[k]);
+    if (stripped === null) return null;
+    lines.push(stripped);
+  }
+  lines[0] = lines[0].replace(/^[ \t]+/, '');
+  lines[lines.length - 1] = lines[lines.length - 1].replace(/[ \t]+$/, '');
+  if (lines.join('').trim() === '') return null;
+
+  // 前缀是行首正文（`见 \[…\]`）时没有容器可维持：单行照旧走行内 `$$…$$`，
+  // 多行没有安全铺法，拒绝。
+  if (!isContainerPrefix(prefix)) {
+    return lines.length === 1 ? `$$${lines[0]}$$` : null;
+  }
+  // 容器前缀 + `\]` 后本行还有正文 → 保持行内，否则会把该行切断。
+  if (!closesLineEnd) {
+    return lines.length === 1 ? `$$${lines[0]}$$` : null;
+  }
+  return `$$\n${lines.map((line) => `${prefix}${line}`).join('\n')}\n${prefix}$$`;
+}

@@ -138,6 +138,7 @@ src/server/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-15 | 落库侧接管数学定界符归一：`wiki/wiki-transaction.ts::createChangeset` 与 `subjects/subject-archive.ts` 导入落盘前把页面正文的 `\(…\)` / `\[…\]` 归一成 `$…$` / `$$…$$`（共用 `lib/math-delimiters.ts`）。渲染端**刻意不兜底**（阅读页正文 `selectionBlocks: true`，归一会错位选区 offset），故不变量只能由写入侧提供；这两处正是「所有正文写入」的全集。存量走一次性 `npm run vault:repair-math-delimiters`。spec 见 `docs/specs/2026-09-15-math-delimiter-write-side-normalization.md` |
 | 2026-09-02 | 定期维护（成熟度阶梯 + sweep）整体退役：`page_maturity` 启动期 DROP、maintenance settings key 清理、sweep/成熟度回写/邻居唤醒全链删除；re-enrich 手动/对话触发保留。spec/plan 见 `docs/{specs,plans}/2026-09-02-maintenance-retirement.md` |
 | 2026-09-01 | P3 reshape/个性化退役：删除 `profile/{concept-map,concept-map-io,signal-reducer,rendition-hash}.ts`、`services/{reshape,style-learning}` 与 renditions 数据层；`profile/` 只剩 mastery / difficulty / style(类型) / profiles 消费面，reenrich 探针改难点表驱动。见 `docs/plans/2026-09-01-reshape-retirement-p3.md` |
 | 2026-09-01 | P2 深入解释卡片：`explain_cards`/`explain_card_assets` 两表 + repo、`profile/difficulty-io.ts::buildPageDifficulties`（难点后验派生的首个生产消费者，D-4 接线兑现）、`explain:card` 流式生成 API、`card-image` job、卡片并入正文直接 Saga。spec/plan 见 `docs/{specs,plans}/2026-09-01-*.md` |

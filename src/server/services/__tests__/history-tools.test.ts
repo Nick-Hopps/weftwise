@@ -119,6 +119,30 @@ describe('History 回滚 plan/apply', () => {
     expect(transactionMocks.applyChangeset).not.toHaveBeenCalled();
   });
 
+  it('diff 预览展示的是 createChangeset 归一后的内容，与实际写入一致', async () => {
+    // createChangeset 会把正文的 `\(…\)` 归一成 `$…$`（落库侧不变量，见
+    // docs/specs/2026-09-15-math-delimiter-write-side-normalization.md）。
+    // 预览若读归一前的 entries，用户看到的 diff 就不是真正写下去的内容。
+    gitMocks.getFileAtCommit.mockImplementation(async (path: string, sha: string) => {
+      if (sha === 'before-2') return '秩 \\(r\\) 满足';
+      if (sha === 'current-head') return `current:${path}`;
+      throw new Error('missing');
+    });
+    transactionMocks.createChangeset.mockImplementation((jobId, scopedSubject, entries, epoch) => ({
+      id: 'revert-cs', jobId, subjectId: scopedSubject.id, subjectSlug: scopedSubject.slug,
+      mutationEpoch: epoch,
+      entries: (entries as Array<{ content: string | null }>).map((entry) => ({
+        ...entry,
+        content: entry.content === null ? null : entry.content.replace('\\(r\\)', '$r$'),
+      })),
+    }));
+
+    const plan = await planHistoryRevert(subject, 'op-2');
+    expect(plan.changeset.entries[0].content).toBe('秩 $r$ 满足');
+    expect(plan.diff).toContain('+秩 $r$ 满足');
+    expect(plan.diff).not.toContain('\\(r\\)');
+  });
+
   it.each([
     [{ ...rows[0], status: 'reverted' }, /already reverted/i],
     [{ ...rows[0], subjectId: 's2' }, /not found/i],

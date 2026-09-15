@@ -32,11 +32,59 @@ import {
   collectPageIdentityMoves,
   migratePageIdentityCaches,
 } from './page-identity-migration';
+import { normalizeMathDelimiters } from '@/lib/math-delimiters';
+import { createLogger } from '../logging';
 import type { Changeset, ChangesetEntry, Subject } from '@/lib/contracts';
+
+const log = createLogger('wiki-transaction');
+
+/**
+ * 页面正文的数学定界符归一 —— **落库侧不变量的唯一执行点**。
+ *
+ * 为什么在这里：阅读页正文走 `selectionBlocks: true`，归一会让透传到 DOM 的块级 offset
+ * 与服务端切片的原始正文错位，所以渲染端刻意**不**兜底（`markdown-client.ts` 的门控是
+ * `math && !selectionBlocks`）。那条路封死之后，「vault 里不存在渲染管线认不出的定界符」
+ * 就只能由写入侧保证，而 `createChangeset` 是 ingest / fix / curate / image-insert /
+ * commit-pending / narrow-write / page-ops / history-revert / 手工编辑保存这 13 个写入
+ * 调用点的唯一漏斗。绕过它的正文写入只有 Subject ZIP 导入，那条在 `subject-archive.ts`
+ * 单独接。真实事故见 `docs/specs/2026-09-15-math-delimiter-write-side-normalization.md`。
+ *
+ * 归一发生在 `validateChangeset` 之前，故「校验过的」「diff 预览的」「写下去的」是同一份内容。
+ *
+ * 判据刻意复用 `validateChangeset` 对 entry 的同一套分类（`auxiliary` 标志），而不是自己
+ * 正则匹配路径——否则「什么算页面」会有两份定义、各自漂移：
+ * - `auxiliary` = source sidecar（JSON，`\(` 在其中是合法转义序列，归一会破坏 `JSON.parse`）
+ *   或图片资产，一律不碰；
+ * - `delete` 无 content；
+ * - `base64` 是二进制资产，双保险。
+ */
+export function normalizeWikiMarkdownEntries(entries: ChangesetEntry[]): ChangesetEntry[] {
+  let changed = false;
+  const next = entries.map((entry) => {
+    if (
+      entry.auxiliary
+      || entry.action === 'delete'
+      || typeof entry.content !== 'string'
+      || entry.contentEncoding === 'base64'
+    ) {
+      return entry;
+    }
+    const content = normalizeMathDelimiters(entry.content);
+    if (content === entry.content) return entry;
+    changed = true;
+    // 可观测性：这一行是 prompt 加固效果的唯一反馈——模型又吐 `\(…\)` 时能在 job 日志里看见。
+    log.warn(`normalized LaTeX math delimiters on write: ${entry.path}`);
+    return { ...entry, content };
+  });
+  return changed ? next : entries;
+}
 
 /**
  * Build an in-memory Changeset object from a list of entries.
  * Does not touch the filesystem or database — use `applyChangeset` for that.
+ *
+ * 唯一的例外是 `normalizeWikiMarkdownEntries`：entry 内容在这里被归一成 canonical 形态，
+ * 之后 validate / diff / apply 看到的都是同一份最终内容。调用方传入的数组与对象不被改写。
  */
 export function createChangeset(
   jobId: string,
@@ -50,7 +98,7 @@ export function createChangeset(
     subjectId: subject.id,
     subjectSlug: subject.slug,
     mutationEpoch,
-    entries,
+    entries: normalizeWikiMarkdownEntries(entries),
     preHead: '',
     postHead: null,
     status: 'pending',

@@ -33,6 +33,7 @@ Divide the provided page into 2+ coherent, self-contained pages, each readable o
 - Output ONLY each page's markdown body. Do NOT include YAML frontmatter (no \`---\` block, no title/tags/sources lines).
 - Preserve every existing [[wikilink]] BYTE-FOR-BYTE — including \`|alias\`, \`#section\`, and \`subject:\` prefixes. Do NOT invent new wikilinks, do NOT delete existing ones, do NOT translate link targets or slugs.
 - Keep code blocks and inline \`code\` verbatim.
+- Math delimiters MUST be \`$…$\` (inline) or \`$$…$$\` on their own lines (display); never \`\\(…\\)\` or \`\\[…\\]\` — the renderer does not recognise the LaTeX-native forms and the formula shows up as literal text.
 - Mark EXACTLY ONE page with isPrimary=true: the page that best inherits the links that previously pointed to the original page.
 
 ## Output

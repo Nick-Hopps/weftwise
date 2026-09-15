@@ -18,6 +18,8 @@ import { indexTouchedPages } from '../wiki/indexer';
 import { scanWikiPages } from '../wiki/wiki-store';
 import { commitVaultChanges } from '../git/git-service';
 import { acquireVaultLock } from '../wiki/vault-mutex';
+import { normalizeMathDelimiters } from '@/lib/math-delimiters';
+import { createLogger } from '../logging';
 import type { Source, Subject } from '@/lib/contracts';
 import {
   ArchiveError,
@@ -28,6 +30,8 @@ import {
   validateEntryPath,
   type ArchiveDir,
 } from './subject-archive-core';
+
+const log = createLogger('subject-archive');
 
 /** 归档目录 → 该 subject 的 vault 绝对目录 */
 function subjectVaultDirs(slug: string): Record<ArchiveDir, string> {
@@ -106,6 +110,26 @@ function restoreSourcesForSubject(subject: Subject): number {
   return restored;
 }
 
+/**
+ * 导入落盘前的内容归一。
+ *
+ * ZIP 导入是唯一绕过 Saga `createChangeset` 的正文写入路径，落库侧「vault 里不存在渲染
+ * 管线认不出的数学定界符」这条不变量因此要在这里单独接一次（阅读页正文走
+ * `selectionBlocks: true`，渲染端刻意不兜底）。
+ * 见 `docs/specs/2026-09-15-math-delimiter-write-side-normalization.md`。
+ *
+ * 只作用于 `wiki/<subject>/**.md`：`raw/` 是用户原稿、`assets/` 是二进制、
+ * `.llm-wiki/sources/` 是 JSON 侧车（`\(` 在其中是合法转义序列），三者都必须逐字节保留。
+ */
+function normalizeImportedFile(rel: string, subjectSlug: string, data: Buffer): Buffer {
+  if (!rel.startsWith(`wiki/${subjectSlug}/`) || !rel.endsWith('.md')) return data;
+  const text = data.toString('utf-8');
+  const normalized = normalizeMathDelimiters(text);
+  if (normalized === text) return data;
+  log.warn(`normalized LaTeX math delimiters on import: ${rel}`);
+  return Buffer.from(normalized, 'utf-8');
+}
+
 export interface ImportOptions {
   /** 覆盖 manifest 中的 slug（冲突换名用） */
   slugOverride?: string;
@@ -168,7 +192,7 @@ export async function importSubjectArchive(
       if (rel.startsWith(`assets/${subject.slug}/`)) assets++;
       const abs = vaultPath(...rel.split('/'));
       fs.mkdirSync(path.dirname(abs), { recursive: true });
-      fs.writeFileSync(abs, entry.getData());
+      fs.writeFileSync(abs, normalizeImportedFile(rel, subject.slug, entry.getData()));
     }
 
     const pages = scanWikiPages(subject.slug);

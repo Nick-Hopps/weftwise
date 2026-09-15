@@ -63,6 +63,7 @@
 | 默认 Subject 的形态 | `general` 是**零 project 时的自动兜底**，不是受保护的特例 | 任何 project（含 `general`、含当前 active）都可删；不变量是「**至少有一个 project**」，由 `subjectsRepo.ensureDefaultSubject()` 在**删除路径尾部**与**启动期**（`db/client.ts::ensureSubjectsAndGeneral` 判据＝零 project 才建）两处维护。判据必须是「零 project」而非「没有 general」——后者会让用户删掉的 `general` 在下次启动原地复活。`general` 缺失是合法状态，读路径统一走 `subjectsRepo.getFallbackSubject()`（general → 第一个 project → null）**只读不补建**。唯一仍要求具体 general 的是全局 `/api/reset`（保留它的行、重建 stub 页、拿它的 id 当 vault staging marker），故另有 `ensureGeneralSubject()` |
 | Subject 解析 | `src/server/middleware/subject.ts::resolveSubjectFromRequest()`（先取 ID：`?subjectId ?? body.subjectId`；ID 候选为空再取 slug：`?s ?? body.subjectSlug ?? cookie wiki_subject`；缺省 general → 第一个 project）| 服务端唯一真实源；ID 候选先于 slug，故 body ID 优先于 `?s=`；未知 ID 返回 404。前端通过 store + cookie 同步 |
 | 逐页掌握度 | append-only `page_evidence` 证据流 + 读时纯函数派生（`server/profile/mastery.ts`），**不建物化表** | 判定规则一定会迭代，物化就要全量重算；衰减天然按 `now` 计算无需调度；**证据即解释**——任何结论都能回溯到原始条目与时间戳 |
+| 数学定界符归一的落点 | **落库侧**（Saga `createChangeset` + Subject ZIP 导入），渲染侧刻意不兜底 | 渲染管线的 remark-math 只认 `$…$` / `$$…$$`，而 LLM 有概率吐 LaTeX 原生的 `\(…\)` / `\[…\]`。归一函数（`lib/math-delimiters.ts`）会改变字符串长度，与阅读页正文的 `selectionBlocks` 互斥——透传到 DOM 的块级 offset 会与服务端切片的原文错位，整页选区失效。既然渲染端这条路封死，不变量就只能是「**vault 里不存在渲染管线认不出的定界符**」，由写入侧保证。`createChangeset` 是 13 个正文写入点的唯一漏斗，ZIP 导入是唯一绕过它的一条，两处合起来就是全集；归一排在 `validateChangeset` 之前，「校验过的 / diff 预览的 / 写下去的」因此是同一份内容。**prompt 禁令是第二道防线不是第一道**：同一批采集里 prompt 一字不差，18:33 那轮产出 `$`、21:52 那轮产出 `\(`，纯模型抖动。**公式体内的 `\(` 不在治理范围**——`\text{第 \(m\) 行}` 是 KaTeX 合法写法（实测与 `$m$` 产出相同 MathML），既有的「已有公式区原样拷贝」是必需而非保守。存量走 `npm run vault:repair-math-delimiters` |
 | 正文交互能力 | 由最外层知道语境的调用方**显式授予**（`renderMarkdown(..., { interactive })`），中间层与展示层不得推断 | `renderMarkdown` 有 6 个消费方，其中 4 个没有页面身份；让 `PageRenderer` 自行构造，编辑器预览会立刻长出判分按钮 |
 | Health 处置的写范围与归因 | 都按**该 finding 的处置落点**（`fixWritableSlugs` / `pageHasInboundLinks` 等按类型的判据），**不按 `finding.pageSlug`** | `pageSlug` 只是 lint 的挂载点，不等于修复要写哪一页：orphan 的补链写在**源页**上（7-29），contradiction 的错常常在**对侧页**上（7-30）。按 pageSlug 开写白名单会让模型判对了也写不进去，按 pageSlug 判 `touchedSlugs` 会让修好了也记成 `skipped`——两次真实缺陷同一个根因 |
 | 处置未解决时的可见性 | `fixed` 才从 Health 列表移除；`skipped`/`failed` 留在列表标注真实状态并可重试（`isUnresolvedOutcome`） | 隐藏未解决的 finding 等于谎报已处理：用户看到问题消失、下次 discovery 又原样发现同一稳定 ID。零写入必须能区分「被门控挡住」（failed）与「模型主动留着」（skipped），否则「改不了」会被渲染成「无需更改」 |
@@ -175,6 +176,7 @@ LLM 配置存放于 `llm-config.json`（参考 `llm-config.example.json`），�
 | `npm test` / `npm run test:watch` | Vitest 全量运行 / 监听 |
 | `npm run test:report` | 运行 Vitest 并生成按功能聚合的 HTML 报告 |
 | `npm run mastery:report` | 逐页掌握度与证据报告（参数见脚本 Usage） |
+| `npm run vault:repair-math-delimiters` | 存量 LaTeX 原生定界符归一（`\(…\)` / `\[…\]` → `$…$` / `$$…$$`）；**默认 dry-run 只打印报告**，`-- --apply` 才持锁落盘并按 subject reindex（不 commit）|
 | `npm run db:seed-mastery-evidence` | 掌握度验证用的证据播种（会写 DB，参数见脚本 Usage） |
 | `npm run vault:repair-quiz-separator` | 存量 quiz 分隔符修复；先用 `-- --dry-run` 检查 |
 | `npm run db:generate` | drizzle-kit 生成迁移 |

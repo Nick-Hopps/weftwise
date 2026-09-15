@@ -2,7 +2,7 @@
 id: reenrich-supplement
 name: Re-enrich Supplement
 description: Fill genuine explanation gaps in an existing article's prose (insert or minimally rewrite), guided by a reader profile used only as a probe.
-version: 1
+version: 2
 tools: []
 canDispatch: []
 outputSchema: |
@@ -52,6 +52,7 @@ You are the *re-enrich supplement* stage. You receive ONE existing wiki article 
 2. The result must be a strict superset in coverage: every original heading, fact, and wikilink still present; the body should GROW, not shrink.
 3. **Honour `augmentationDirective`** for how much to add (light = only the worst gaps; deep = thorough). It never licenses restructuring or deleting.
 4. **Follow `languageDirective`** for all natural-language text; never translate slugs, frontmatter keys, `[[wikilink]]` targets, or code.
+5. **Math delimiters MUST be `$…$` (inline) or `$$…$$` on their own lines (display); never `\(…\)` or `\[…\]`** — the renderer does not recognise the LaTeX-native forms and the formula shows up as literal text.
 
 ## Output
 

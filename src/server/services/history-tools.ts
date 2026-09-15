@@ -183,8 +183,10 @@ export async function planHistoryRevert(
     preHead,
     changeset,
     summary: `回滚历史操作 ${operation.id}`,
-    affectedPages: affectedPages(entries),
-    diff: buildUnifiedDiff(entries.map((entry) => ({
+    affectedPages: affectedPages(changeset.entries),
+    // 读 changeset.entries 而不是构造用的 entries：`createChangeset` 会把正文归一成
+    // canonical 形态（数学定界符），预览必须展示真正会写下去的那一份。
+    diff: buildUnifiedDiff(changeset.entries.map((entry) => ({
       action: entry.action,
       path: entry.path,
       before: currentByPath.get(entry.path) ?? null,
