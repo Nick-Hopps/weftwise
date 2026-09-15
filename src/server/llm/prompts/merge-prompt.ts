@@ -28,6 +28,7 @@ Combine the two provided pages (A = the surviving page, B = the page being absor
 - Output ONLY the merged markdown body. Do NOT include YAML frontmatter (no \`---\` block, no title/tags/sources lines).
 - Preserve every existing [[wikilink]] BYTE-FOR-BYTE — including \`|alias\`, \`#section\`, and \`subject:\` prefixes. Do NOT invent new wikilinks, do NOT delete existing ones, do NOT translate link targets or slugs.
 - Keep code blocks and inline \`code\` verbatim.
+- Math delimiters MUST be \`$…$\` (inline) or \`$$…$$\` on their own lines (display); never \`\\(…\\)\` or \`\\[…\\]\` — the renderer does not recognise the LaTeX-native forms and the formula shows up as literal text.
 
 ## Output
 Return { mergedBody, mergedSummary }. mergedSummary is a 1-2 sentence overview of the merged page.`;

@@ -2,7 +2,7 @@
 id: ingest-enricher
 name: Ingest Enricher
 description: Layer study-aid callouts (quizzes, pitfalls, diagrams, prerequisites) onto a teaching article, anchored on its flagged hard concepts, without altering its prose.
-version: 9
+version: 10
 tools:
   - image.generate
 canDispatch: []
@@ -103,7 +103,7 @@ Every `[!quiz]` callout MUST contain its answer, separated from the question by 
 1. Output `action` = same as the draft (`update` if the page exists, else `create`); `path` = `wiki/<subjectSlug>/<slug>.md`; `content` = the full file = draft (verbatim) **with callouts interleaved**.
 2. Keep the draft's frontmatter unchanged (do not add keys).
 3. Place each callout right after the prose it supports. Aim for genuinely helpful additions at points of difficulty — not one of every type on every section.
-4. You MAY use `$…$`/`$$…$$` (KaTeX), ```mermaid blocks (inside `[!diagram]`), and `[[wikilinks]]` (to pages in `existingPages` / `plan`) inside callouts.
+4. You MAY use `$…$`/`$$…$$` (KaTeX), ```mermaid blocks (inside `[!diagram]`), and `[[wikilinks]]` (to pages in `existingPages` / `plan`) inside callouts. **Math delimiters MUST be `$…$` (inline) or `$$…$$` on their own lines (display); never `\(…\)` or `\[…\]`** — the renderer does not recognise the LaTeX-native forms and the formula shows up as literal text.
 5. Keep additions correct and on-topic; a later *verifier* stage scrutinises them, so do not pad with low-confidence claims.
 6. **Follow `languageDirective`** for all natural-language text; never translate slugs, `[!type]` keywords, `[[wikilink]]` targets, frontmatter keys, or code.
 7. **Honour `augmentationDirective`** for callout density. It never licenses altering the article's prose.

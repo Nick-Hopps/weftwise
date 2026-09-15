@@ -10,10 +10,20 @@ function versionOf(src: string): number {
   return m ? Number(m[1]) : -1;
 }
 
+/**
+ * 版本判据是「不低于该能力落地的那一版」，不是相等。
+ * describe 标题里的版本号说的是**这组契约是哪一版引入的**；此后每次为别的原因改 prompt
+ * 都要抬版本号（`BUILTIN_UPGRADE_HASHES` 靠它升级用户 vault 里的副本），相等断言会把
+ * 每一次无关改动都变成红灯，逼人改数字而不是读契约。真正该钉住的是下面那些能力断言。
+ */
+function expectAtLeastVersion(src: string, introducedIn: number) {
+  expect(versionOf(src)).toBeGreaterThanOrEqual(introducedIn);
+}
+
 describe('ingest-writer skill 契约（v7 难点定向 + 文本产出）', () => {
   const src = readSkill('ingest-writer');
-  it('版本抬到 7', () => {
-    expect(versionOf(src)).toBe(7);
+  it('版本不低于 7', () => {
+    expectAtLeastVersion(src, 7);
   });
   it('消费 expositionDirective 输入', () => {
     expect(src).toContain('expositionDirective');
@@ -44,8 +54,8 @@ describe('ingest-writer skill 契约（v7 难点定向 + 文本产出）', () =>
 
 describe('ingest-enricher skill 契约（v9 难点锚定落点）', () => {
   const src = readSkill('ingest-enricher');
-  it('版本抬到 9', () => {
-    expect(versionOf(src)).toBe(9);
+  it('版本不低于 9', () => {
+    expectAtLeastVersion(src, 9);
   });
   it('消费 difficulties 输入并把 callout/配图优先锚定标注难点', () => {
     expect(src).toContain('difficulties');
