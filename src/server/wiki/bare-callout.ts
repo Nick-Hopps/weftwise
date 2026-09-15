@@ -15,11 +15,13 @@
  * 判定与渲染必须用**同一套解析**，否则护栏与渲染各说各话——故这里镜像
  * `markdown-client.ts` 的 remark 插件集（parse + frontmatter + gfm + math）。
  *
- * **已知盲区**（判据是「段落**首行行首**的 `[!type]`」，下面几种都检测不到，不要误以为全覆盖）：
+ * **已知盲区与边界**（别误以为「行首 `[!type]`」是全覆盖的）：
  * - **marker 紧贴上一段、中间没有空行**：CommonMark 下它是上一段的第二行，`head` 取到的是
- *   上一段首行。这里不做处理——归属本就有歧义，自动修复要猜「这一段从哪里开始」。
- * - **blockquote 内部非首位的 `[!type]`**：见下面 `bareBlocks` 的注释。
- * - **列表项内的裸 callout**：判定得到，但 `repairable: false`，只报告不修复（C6）。
+ *   上一段首行，检测不到。不做处理——归属本就有歧义，自动修复要猜「这一段从哪里开始」。
+ * - **blockquote 内部非首位的 `[!type]`**：检测不到，见下面 `bareBlocks` 的注释。
+ * - **列表项 / 脚注定义内的裸 callout**：判定得到，但 `repairable: false`，只报告不修复（C6/C9）。
+ * - **marker 被吞进 setext 标题**（`[!quiz] 自测` / `题面？` / `---` 连写）：**已覆盖**，
+ *   见 `locateMarker` 的 heading 分支（C10）。
  */
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
@@ -107,39 +109,108 @@ function bareBlocks(markdown: string): BareBlock[] {
   const found: BareBlock[] = [];
   const sourceLines = markdown.split('\n');
 
-  const walk = (node: MdastNode, inList: boolean): void => {
+  /**
+   * `repairable` 用**白名单**而不是黑名单：只有 root 的直接子节点可以逐行加 `> `。
+   *
+   * 能走到这里、且持有 paragraph 子节点的 parent 只有 root / listItem / footnoteDefinition
+   * 三种（blockquote 在上面提前 return，tableCell 只持 phrasing 内容）。在后两者里逐行加
+   * `> ` 都会把容器吃掉：列表被劈成两段、脚注定义被吞使正文的 `[^1]` 引用悬空，而产出的
+   * blockquote 首个子节点不是「以 `[!type]` 开头的 paragraph」，渲染侧照样拿不到
+   * `data-callout` —— 结构破坏 + 依然不渲染 + 判定器从此报「干净」。
+   *
+   * 白名单比黑名单稳：将来 remark 插件再引入新的块容器（directive 等），默认落在不可修一侧。
+   */
+  const walk = (node: MdastNode): void => {
     if (!isParent(node)) return;
-    if (node.type === 'blockquote') return; // 合规形态，整棵跳过
-    const nowInList = inList || node.type === 'list' || node.type === 'listItem';
+    if (node.type === 'blockquote') return; // 不在本轮范围，见上文
+    const repairable = node.type === 'root';
     const children = node.children;
     for (let index = 0; index < children.length; index += 1) {
       const child = children[index];
-      if (child.type === 'paragraph') {
-        const head = plainText(child).split('\n')[0];
-        const m = CALLOUT_RE.exec(head);
-        const startLine = child.position?.start.line;
-        if (m && startLine !== undefined) {
-          const { endIndex, endLine } = extend(children, index, m[1].toLowerCase(), sourceLines);
-          found.push({
-            line: startLine,
-            type: m[1].toLowerCase(),
-            head,
-            index,
-            endIndex,
-            startLine,
-            endLine,
-            repairable: !nowInList,
-          });
-          index = endIndex; // 已吸收的兄弟节点不再单独扫描
-          continue;
-        }
+      const located = locateMarker(child, sourceLines);
+      if (located) {
+        const { endIndex, endLine } = extend(
+          children, index, located.type, sourceLines, located.absorbNextParagraph,
+        );
+        found.push({
+          line: located.startLine,
+          type: located.type,
+          head: located.head,
+          index,
+          endIndex,
+          startLine: located.startLine,
+          endLine,
+          // 空 callout 必然是错的（marker 自成一段又没吸收到任何正文）：与其修出一个空框、
+          // 让四个判定点此后集体归零，不如只报不修。这是结构确定性，不是语义猜测。
+          repairable: repairable && !(located.emptyWithoutBody && endIndex === index),
+        });
+        index = endIndex; // 已吸收的兄弟节点不再单独扫描
+        continue;
       }
-      walk(child, nowInList);
+      walk(child);
     }
   };
 
-  walk(parse(markdown), false);
+  walk(parse(markdown));
   return found;
+}
+
+interface LocatedMarker {
+  type: string;
+  head: string;
+  startLine: number;
+  /** callout 正文是**独立的下一段**，需要额外吸收它 */
+  absorbNextParagraph: boolean;
+  /** 若最终一段都没吸到，这个 callout 就是空框（只有 marker 行），修了比不修更差 */
+  emptyWithoutBody: boolean;
+}
+
+/**
+ * 这个块级节点是不是一个裸 callout 的起点？
+ *
+ * 两种形态：
+ * - **paragraph**：常规形态，首行行首是 `[!type]`。
+ * - **heading**：`[!quiz] 自测` / `题面？` / `---` 连写时，`---` 前没有空行，CommonMark 把
+ *   marker 与题面一起吞进一个 **setext 标题**，`child.type` 于是是 `heading` 而不是 `paragraph`。
+ *   这是裸 quiz 最自然的写法，不认它就完全检测不到（整块渲染成 `<h2>`、答案照常剧透，
+ *   四个判定点全哑）。判据：起始行匹配 `CALLOUT_RE` 且结束行是分隔符行形状。
+ */
+function locateMarker(node: MdastNode, sourceLines: readonly string[]): LocatedMarker | null {
+  const startLine = node.position?.start.line;
+  if (startLine === undefined) return null;
+
+  if (node.type === 'paragraph') {
+    const text = plainText(node);
+    const head = text.split('\n')[0];
+    const m = CALLOUT_RE.exec(head);
+    if (!m) return null;
+    const markerOnly = !text.includes('\n');
+    return {
+      type: m[1].toLowerCase(),
+      head,
+      startLine,
+      absorbNextParagraph: markerOnly,
+      emptyWithoutBody: markerOnly,
+    };
+  }
+
+  if (node.type === 'heading') {
+    const head = sourceLines[startLine - 1];
+    if (head === undefined) return null;
+    const m = CALLOUT_RE.exec(head);
+    if (!m || !isEatenSeparator(node, sourceLines)) return null;
+    // marker、题面与分隔符都已在 heading 的行范围内；紧随其后的那一段是答案，要吸收进来。
+    // 这里不会是空框（题面就在 heading 里），故 emptyWithoutBody 为 false。
+    return {
+      type: m[1].toLowerCase(),
+      head,
+      startLine,
+      absorbNextParagraph: true,
+      emptyWithoutBody: false,
+    };
+  }
+
+  return null;
 }
 
 /**
@@ -160,11 +231,23 @@ function extend(
   index: number,
   type: string,
   sourceLines: readonly string[],
+  absorbNextParagraph: boolean,
 ): { endIndex: number; endLine: number } {
   let end = index;
   const lineOf = (i: number) => children[i].position?.end.line ?? 0;
+  let from = index + 1;
 
-  for (let i = index + 1; i < children.length; i += 1) {
+  // marker 自成一段（`[!pitfall] 标题` 后面隔了个空行才是正文）时，正文是**独立的下一段**。
+  // 不吸收它，修复就只包住 marker 那一行，产出一个空 callout、正文全留在外面，而两个判定器
+  // 此后都报「干净」——与 C7 是同一种失效，只是触发条件从「没有空行」变成「有空行」。
+  // 「callout 不能是空的」是结构确定性，与 C3 拒绝猜测尾随段落归属并不矛盾：那里是在
+  // 「已经有正文」之后多要一段，这里是连正文都没有。
+  if (absorbNextParagraph && children[from]?.type === 'paragraph') {
+    end = from;
+    from += 1;
+  }
+
+  for (let i = from; i < children.length; i += 1) {
     const node = children[i];
     if (node.type === 'code' || node.type === 'math') {
       end = i;

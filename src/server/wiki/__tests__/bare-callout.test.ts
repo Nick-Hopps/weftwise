@@ -167,4 +167,66 @@ describe('repairBareCallouts', () => {
     expect(out.content).toContain('## 真标题');
     expect(out.content).not.toContain('> ## 真标题');
   });
+
+  // 第二轮评审 C-A：marker 自成一段（后面隔了空行才是正文）时，原实现只包住 marker 那一行，
+  // 产出一个**空 callout**、正文全留在外面，而两个判定器此后都报「干净」——与 C7 同一种失效，
+  // 触发条件从「没有空行」变成「有空行」。
+  it('C-A：marker 自成一段时吸收下一段当正文，不产出空 callout', () => {
+    const src = lines('[!pitfall] ⚠ 常见误区', '', '正文。', '', '后文。');
+    expect(repairBareCallouts(src).content).toBe(
+      lines('> [!pitfall] ⚠ 常见误区', '>', '> 正文。', '', '后文。'),
+    );
+  });
+
+  it('C-A：marker 自成一段的 quiz，题面/---/答案都被吸收', () => {
+    const src = lines('[!quiz] 自测', '', '题面？', '', '---', '', '答案：x');
+    const out = repairBareCallouts(src);
+    expect(out.content).toBe(
+      lines('> [!quiz] 自测', '>', '> 题面？', '>', '> ---', '>', '> 答案：x'),
+    );
+    expect(findBareCalloutViolations(out.content)).toEqual([]);
+  });
+
+  it('C-A：连正文都吸不到（marker 后直接是另一个 callout）→ 判不可修复，不修出空框', () => {
+    const src = lines('[!pitfall] 只有标题', '', '## 小节');
+    const violations = findBareCalloutViolations(src);
+    expect(violations[0].repairable).toBe(false);
+    expect(repairBareCallouts(src).content).toBe(src);
+  });
+
+  // 第二轮评审 C-B：脚注定义与列表项同一形状——逐行加 `> ` 会吞掉容器，
+  // 正文里的 `[^1]` 引用悬空，产出的引用块首节点不是 `[!type]` 段落、依然拿不到 data-callout。
+  it('C-B：脚注定义里的裸 callout 判不可修复', () => {
+    const src = lines('正文[^1]。', '', '[^1]: [!note] 脚注里的 callout');
+    const violations = findBareCalloutViolations(src);
+    expect(violations).toHaveLength(1);
+    expect(violations[0].repairable).toBe(false);
+    expect(repairBareCallouts(src).content).toBe(src);
+  });
+
+  // 第二轮评审 I-A：`[!quiz] 自测` / `题面？` / `---` 连写时 marker 被吞进 setext 标题，
+  // `child.type` 是 heading 不是 paragraph，原实现完全检测不到（整块渲染成 <h2>、答案照常剧透）。
+  it('I-A：marker 被吞进 setext 标题时仍能判定并修复', () => {
+    const src = lines('[!quiz] 自测', '题面？', '---', '答案：x');
+    const violations = findBareCalloutViolations(src);
+    expect(violations).toHaveLength(1);
+    expect(violations[0].type).toBe('quiz');
+
+    const out = repairBareCallouts(src);
+    expect(out.content).toBe(lines('> [!quiz] 自测', '> 题面？', '> ---', '> 答案：x'));
+  });
+
+  it('I-A：修复后 quiz 护栏认出 setext 陷阱，链路继续往下走', async () => {
+    const { findQuizSeparatorViolations } = await import('../quiz-separator');
+    const src = lines('[!quiz] 自测', '题面？', '---', '答案：x');
+    const v = findQuizSeparatorViolations(repairBareCallouts(src).content);
+    expect(v).toHaveLength(1);
+    expect(v[0].reason).toBe('setext-separator');
+  });
+
+  it('I-A：普通 setext 标题（首行不是 [!type]）不受影响', () => {
+    const src = lines('真标题', '---', '正文。');
+    expect(findBareCalloutViolations(src)).toEqual([]);
+    expect(repairBareCallouts(src).content).toBe(src);
+  });
 });

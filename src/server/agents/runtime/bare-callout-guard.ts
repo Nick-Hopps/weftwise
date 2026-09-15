@@ -37,10 +37,21 @@ export async function reconcileBareCallouts(opts: {
   if (findBareCalloutViolations(secondContent).length === 0) return second;
 
   const repair = repairBareCallouts(secondContent);
+  // 日志必须分岔：整页 callout 都在列表项/脚注里时一个字节都包不了，这时还说
+  // `wrapped deterministically` 就是假证据——而 `skipped` 又不在那条 payload 里，
+  // 真相要等 `finalizeCalloutShape` 才另报一条。
+  if (repair.repaired.length === 0) {
+    emit(
+      'ingest:warn',
+      `Callouts in "${slug ?? '?'}" cannot be auto-wrapped (inside list items or footnotes) — they will render as literal text`,
+      { slug: slug ?? null, skipped: repair.skipped },
+    );
+    return second;
+  }
   emit(
     'ingest:warn',
     `Callouts missing blockquote markers in "${slug ?? '?'}" after retry — wrapped deterministically`,
-    { slug: slug ?? null, repaired: repair.repaired },
+    { slug: slug ?? null, repaired: repair.repaired, skipped: repair.skipped },
   );
   return { ...second, output: withContent(second.output, repair.content) };
 }

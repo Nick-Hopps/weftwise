@@ -127,4 +127,37 @@ describe('finalizeCalloutShape —— 护栏组的确定性收口', () => {
     const twice = finalizeCalloutShape(once, vi.fn(), 'p');
     expect(twice).toBe(once);
   });
+
+  // 第二轮评审 I-B：整页 callout 都在列表项/脚注里时一个字节都包不了，
+  // 原实现仍 emit `wrapped deterministically` 且 payload 里 `repaired: []` —— 假证据。
+  it('I-B：一个都包不了时换措辞并带上 skipped，不谎称已包裹', async () => {
+    const inList = ['- 步骤', '- [!pitfall] 误区', '  别这么写。'].join('\n');
+    const emit = vi.fn();
+    const out = await reconcileBareCallouts({
+      first: result(inList),
+      rerun: async () => result(inList),
+      emit,
+      slug: 'p',
+    });
+    expect((out.output as { content: string }).content).toBe(inList);
+    const [, message, data] = emit.mock.calls[0] as [string, string, { skipped: unknown[] }];
+    expect(message).toContain('cannot be auto-wrapped');
+    expect(message).not.toContain('wrapped deterministically');
+    expect(data.skipped).toHaveLength(1);
+  });
+
+  it('I-B：确实包了东西时仍报 wrapped，并一并带上 skipped', async () => {
+    const mixed = ['[!pitfall] 顶层', '可以修。', '', '- 列表', '- [!quiz] 列表内', '  题面？'].join('\n');
+    const emit = vi.fn();
+    await reconcileBareCallouts({
+      first: result(mixed),
+      rerun: async () => result(mixed),
+      emit,
+      slug: 'p',
+    });
+    const [, message, data] = emit.mock.calls[0] as [string, string, { repaired: unknown[]; skipped: unknown[] }];
+    expect(message).toContain('wrapped deterministically');
+    expect(data.repaired).toHaveLength(1);
+    expect(data.skipped).toHaveLength(1);
+  });
 });

@@ -37,6 +37,7 @@
 - **C6（评审 C-2 逼出）列表项内的裸 callout 只报告、不修复**。逐行加 `> ` 这个手法在列表上下文里**结构上就是错的**：`- [!pitfall] …` 变成 `> - [!pitfall] …`，列表被劈成两段，产出的 blockquote 首子节点是 `list` 而非 `paragraph`，渲染侧 `tagCalloutBlockquote` 因此**拿不到 `data-callout`**（实测修复前后 callout 数都是 0）。更糟的是修完之后 `findBareCalloutViolations` 返回 `[]`（blockquote 子树整棵跳过），护栏复验、commit 前终审、脚本 `--apply` 后复验**三处全部报「已修好」**——静默损坏，比不修更差。
 
   故 `BareCalloutViolation` 带 `repairable` 标志：判定照报（报出来有价值），`repairBareCallouts` 跳过并计入 `skipped`，由 guard 的 emit 与脚本报告交人工。**判定不受影响**，所以三处复验不会误报干净（复验只对 `repairable` 的那些断言归零）。
+- **C8 / C9 / C10（第二轮评审逼出）**：空 callout 不修（marker 自成一段时先吸收下一段当正文，吸不到则只报不修）、`repairable` 改白名单（只有 root 直接子节点可修，覆盖脚注定义等容器）、marker 被吞进 setext 标题时也要认出来。三条的完整论据见下方「第二轮评审」。
 - **C7（评审 I-1 逼出）被吃成 setext 标题的分隔符要认出来**。`---` 前若没有空行，CommonMark 把它吃成 setext H2。不认它，修复就只包住 marker 那一段、产出一个**空 callout**，题面降级成 `<h2>`、答案继续剧透，而两个判定器此后都报「干净」——四个判定点集体沉默。按**原文行形状**（复用 `quiz-separator.ts::BREAK_LINE_RE`）认出这个 heading，连同答案一起包进引用块，后面的 quiz 护栏就能走既有的 `setext-separator` 分支补空 `>` 行。这正是 2026-07-28 那份 spec 记过的「第二种失效」在裸形态下的回归。
 
 ## 方案
@@ -66,7 +67,7 @@ C3 的保守边界起初把裸 quiz 的答案段落也留在了外面——`[!qu
 
 ### 验证
 
-- `npm test`：376 文件 / 3546 用例全绿；`npx tsc --noEmit` 退出码 0；`next lint` 无新增警告。
+- `npm test`：376 文件 / 3561 用例全绿；`npx tsc --noEmit` 退出码 0；`next lint` 无新增警告。
 - 纯函数对真实页面：`vector-spaces.md` 违规 16 → 0，类型分布 `background 1 / pitfall 6 / quiz 5 / diagram 4`，与事前人工分类完全一致；
   修复后 quiz 分隔符违规 0（这一页的 quiz 本来就都写了 `---`）。
 - C4：`matrix` / `matrix-rank` / `eigenvalues-and-eigenvectors` / `linear-transformations` 四个合规页面逐字节不变。
@@ -111,6 +112,15 @@ C3 的保守边界起初把裸 quiz 的答案段落也留在了外面——`[!qu
 
 `AGENTS.md` 要求改动 writer / enricher 的 prompt 时附 `npm run eval:comprehensibility` 前后对比分。本次改动是**纯格式约束**（callout 的每一行都要 `> `），不触碰 exposition / augmentation 指令，对五维 rubric（难点展开 / 案例走通 / 推理连贯 / 术语先定义 / 结构）没有可测影响；前两轮同类改动（2026-07-28 quiz 分隔符 v8、2026-09-15 数学定界符 v10）也都没跑，属既成惯例。**结论：格式类约束不触发该纪律**——这条写在这里，免得它一直悬着。
 
-### 未评审的范围
+### 第二轮评审（基于完整 commit 范围，含前一轮的全部修复）
 
-评审明确声明其范围是 HEAD（`8153fb01`）的已提交状态，**C-1 / C-2 / C-7 的修复与本节列出的这批改动都未经评审**。合并前应基于完整 commit 范围再派一轮。
+| 级别 | 意见 | 处置 |
+|---|---|---|
+| Critical | **C-A** marker 自成一段（后面隔空行才是正文）时只包住 marker 行，产出**空 callout**、正文全留外面，四个判定点此后集体归零 | 采纳 → **C8**。`extend` 在 marker 段落无正文时先吸收紧随的恰好一个段落当正文；若连一段都吸不到则判 `repairable: false`（空 callout 必然是错的，属结构确定性，与 C3 拒绝猜测尾随段落不矛盾——那里是「已有正文之后多要一段」，这里是连正文都没有）|
+| Critical | **C-B** `footnoteDefinition` 内的裸 callout 被判可修，修复吞掉脚注定义使正文 `[^1]` 悬空，且此后报「干净」——与上一轮 C-2 完全同形 | 采纳 → **C9**。`repairable` 改用**白名单**：只有 root 的直接子节点可修。能持有 paragraph 的 parent 只有 root / listItem / footnoteDefinition 三种，白名单对将来新增容器类型（directive 等）天然安全，比继续往黑名单加类型稳 |
+| Important | **I-A** `[!quiz] 自测` / `题面？` / `---` 连写时 marker 被吞进 setext 标题，`child.type` 是 heading 不是 paragraph，**完全检测不到**；C7 只覆盖了「marker 段 / 空行 / 题面---」这一种窄形态 | 采纳 → **C10**。`locateMarker` 一并考察 heading 节点（起始行匹配 `CALLOUT_RE` 且结束行是分隔符形状），并吸收其后的答案段落 |
+| Important | **I-B** 只有不可修复违规的页面：白烧一次模型重跑，然后 emit 一条 `wrapped deterministically` 但 `repaired: []` 的**假成功日志** | 采纳。emit 分岔——包不动时换措辞并带 `skipped`；包得动时也一并带上 `skipped` |
+
+评审同时实测确认了两件我拿不准的事：setext heading 的 `position.end.line` **指向下划线那一行**（故 `isEatenSeparator` 判据成立、不是恒假），以及 ATX `## 标题` 与 `===` 形式的 setext H1 都不会被误判。
+
+第二轮报告在 Minor 第 1 条被截断，后续 Minor 未取回。
