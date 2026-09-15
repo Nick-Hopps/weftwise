@@ -212,6 +212,8 @@ async function main(): Promise<void> {
     }
     summarize(repairs);
 
+    // 这个过滤不是恒等：`repaired === 0 && skipped > 0` 的文件（callout 全在列表项里）
+    // 也会进 repairs，但 after === before，不该落盘、也不该进 reindex。
     const toWrite = repairs.filter((file) => file.after !== file.before);
     for (const file of toWrite) writeFileSync(file.absPath, file.after, 'utf8');
     console.log(`已写入 ${toWrite.length} 个文件。`);

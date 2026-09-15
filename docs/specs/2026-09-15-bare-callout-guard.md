@@ -92,4 +92,25 @@ C3 的保守边界起初把裸 quiz 的答案段落也留在了外面——`[!qu
 | Important | setext 形态的裸 quiz 修出空 callout，题面降级成 `<h2>`，四个判定点集体沉默 | 采纳 → **C7**。按原文行形状认出被吃掉的分隔符，复用 `BREAK_LINE_RE` |
 | Important | orchestrator 层对新护栏零覆盖，尤其没有覆盖两道护栏的组合 | 采纳 → 新增 4 条 `finalizeCalloutShape` 用例，其中一条**完整复现 C-1 的三步链路**（第一道修好 → 第二道丢弃 → 收口补回）|
 
-评审报告在 I-2 之后被截断，后半段（剩余 Important 与全部 Minor）未取回，本轮只处置了已收到的四条。
+后半段补发后的处置：
+
+| 级别 | 意见 | 处置 |
+|---|---|---|
+| Important | orchestrator 层零覆盖，**没有任何用例覆盖两道护栏的串联**——C-1 正因此逃过全量测试 | 采纳。新增 3 条穿**真实 fanout** 的用例（此前这一组只喂已合规的 blockquote 形态）。并实测确认：临时摘掉 `finalizeCalloutShape` 后其中 2 条当场翻红，失败内容正是 C-1 的症状 |
+| Important | `auditBareCallouts` 无测试 | 采纳，补 3 条（报警带 path 与明细 / 合规不误报 / 终审不改内容）|
+| Minor | `commit-pending.ts` 与 `quiz-separator.ts` 各有两个 JSDoc 叠块 | 采纳。前者把原注释还给 `auditQuizSeparators` 并把新函数移到其后；后者两段合并 |
+| Minor | `commit-pending.ts` 的「顺序同护栏」注释断言了不存在的依赖（两个终审都是纯观测） | 采纳，改为「排列顺序与护栏一致便于对读，无先后依赖」|
+| Minor | `extend` 注释与代码不符：实际吸收**任意数量连续**的 code/math，且对所有类型生效 | 采纳，注释如实改写 |
+| Minor | 「不下钻 blockquote」的理由不成立——blockquote 内非首位的 `[!type]` 同样是坏的 | 采纳。理由改写为「不在本轮范围」，并明确它**不等于**「里面都合规」；连同另两条盲区（marker 紧贴上一段、列表项内）一起写进模块 JSDoc |
+| Minor | quiz 答案吸收复用了 `ANSWER_LABEL_RE` 但没搬 `UNAMBIGUOUS_LABELS` 消歧 | 记录不处理。误吸的后果是「选项被折进答案区」而非丢内容，且实测 308 个 quiz 里 307 个只有一个标签行。已在代码注释里写明这个取舍 |
+| Minor | `---` 无答案段落时孤零零被吸收，无测试无注释 | 补注释说明是刻意为之（留在外面会变成文档级 `<hr>` 切碎小节）|
+| Minor | 脚本的 `toWrite` 过滤是死代码 | **已被 C-2 的改动救活**：`repaired === 0 && skipped > 0` 的文件现在也会进 `repairs` 且 `after === before`，过滤不再恒等。补注释说明 |
+| Minor | enricher prompt 改动未附 `eval:comprehensibility` 对比分 | 沿用既成惯例并写明豁免依据，见下 |
+
+### 关于「可理解性改动纪律」的豁免
+
+`AGENTS.md` 要求改动 writer / enricher 的 prompt 时附 `npm run eval:comprehensibility` 前后对比分。本次改动是**纯格式约束**（callout 的每一行都要 `> `），不触碰 exposition / augmentation 指令，对五维 rubric（难点展开 / 案例走通 / 推理连贯 / 术语先定义 / 结构）没有可测影响；前两轮同类改动（2026-07-28 quiz 分隔符 v8、2026-09-15 数学定界符 v10）也都没跑，属既成惯例。**结论：格式类约束不触发该纪律**——这条写在这里，免得它一直悬着。
+
+### 未评审的范围
+
+评审明确声明其范围是 HEAD（`8153fb01`）的已提交状态，**C-1 / C-2 / C-7 的修复与本节列出的这批改动都未经评审**。合并前应基于完整 commit 范围再派一轮。

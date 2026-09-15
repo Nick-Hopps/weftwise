@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentContext } from '../../types';
+import type { ChangesetEntry } from '@/lib/contracts';
 
 const txMocks = vi.hoisted(() => ({
   createChangeset: vi.fn((_jobId: string, subject: { id: string; slug: string }, entries: unknown[]) => ({
@@ -138,6 +139,50 @@ describe('commitPending — quiz 分隔符终审（零成本、只观测）', ()
       (c) => c[0] === 'ingest:warn' && String(c[1]).includes('Quiz answer separator'),
     );
   }
+
+  function bareWarns(ctx: AgentContext): unknown[][] {
+    return (ctx.emit as ReturnType<typeof vi.fn>).mock.calls.filter(
+      (c) => c[0] === 'ingest:warn' && String(c[1]).includes('Callouts missing blockquote markers'),
+    );
+  }
+
+  const BARE = '---\ntitle: A\n---\n\n[!pitfall] ⚠ 常见误区\n别这么写。\n';
+
+  it('最终内容仍有裸 callout → emit warn 带 path 与违规明细', async () => {
+    const ctx = makeCtx({
+      pending: { entries: [{ action: 'create', path: 'wiki/general/page-a.md', content: BARE }] },
+    });
+    await commitPending(ctx, []);
+
+    const warns = bareWarns(ctx);
+    expect(warns).toHaveLength(1);
+    expect(String(warns[0][1])).toContain('wiki/general/page-a.md');
+    const data = warns[0][2] as { path: string; violations: Array<{ type: string }> };
+    expect(data.path).toBe('wiki/general/page-a.md');
+    expect(data.violations.map((v) => v.type)).toEqual(['pitfall']);
+  });
+
+  it('合规 callout → 终审不 emit（终审只观测，不得误报）', async () => {
+    const ctx = makeCtx({
+      pending: { entries: [{ action: 'create', path: 'wiki/general/page-a.md', content: OK }] },
+    });
+    await commitPending(ctx, []);
+    expect(bareWarns(ctx)).toHaveLength(0);
+  });
+
+  // 终审只观测：它不得把裸 callout 包起来（那是护栏的活，终审在 commit 边界上改内容
+  // 会让「这一页到底是谁改的」无从追溯）。frontmatter 由 stampSystemFrontmatter 盖时间戳，
+  // 故只断言正文逐字保留。
+  it('终审不改内容：裸 callout 原样进 changeset', async () => {
+    const ctx = makeCtx({
+      pending: { entries: [{ action: 'create', path: 'wiki/general/page-a.md', content: BARE }] },
+    });
+    await commitPending(ctx, []);
+    const entries = txMocks.createChangeset.mock.calls[0][2] as ChangesetEntry[];
+    const written = entries.find((e) => e.path === 'wiki/general/page-a.md')?.content ?? '';
+    expect(written).toContain('\n[!pitfall] ⚠ 常见误区\n别这么写。');
+    expect(written).not.toContain('> [!pitfall]');
+  });
 
   it('最终内容仍有受损 quiz → emit warn 带 path 与违规明细', async () => {
     const ctx = makeCtx({

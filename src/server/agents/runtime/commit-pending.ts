@@ -27,6 +27,19 @@ function slugFromPath(path: string): string | null {
  * skill 要求 verbatim 复现，实测 30/30 分隔符都活着穿过了它，所以没给它加重写面；但这条
  * 日志是「万一它真吃掉了」时唯一的凭据——护栏之后仍在终审报警，就说明责任在 verify。
  */
+function auditQuizSeparators(ctx: AgentContext, entries: ChangesetEntry[]): void {
+  for (const entry of entries) {
+    if (entry.auxiliary || entry.action === 'delete' || typeof entry.content !== 'string') continue;
+    const violations = findQuizSeparatorViolations(entry.content);
+    if (violations.length === 0) continue;
+    ctx.emit(
+      'ingest:warn',
+      `Quiz answer separator missing at commit time in ${entry.path} — answers will not fold`,
+      { path: entry.path, violations },
+    );
+  }
+}
+
 /**
  * callout 形状的**终审**：与 quiz 分隔符终审同规格——只观测、不改内容、不阻断，零 LLM 调用。
  *
@@ -41,19 +54,6 @@ function auditBareCallouts(ctx: AgentContext, entries: ChangesetEntry[]): void {
     ctx.emit(
       'ingest:warn',
       `Callouts missing blockquote markers at commit time in ${entry.path} — they will render as literal text`,
-      { path: entry.path, violations },
-    );
-  }
-}
-
-function auditQuizSeparators(ctx: AgentContext, entries: ChangesetEntry[]): void {
-  for (const entry of entries) {
-    if (entry.auxiliary || entry.action === 'delete' || typeof entry.content !== 'string') continue;
-    const violations = findQuizSeparatorViolations(entry.content);
-    if (violations.length === 0) continue;
-    ctx.emit(
-      'ingest:warn',
-      `Quiz answer separator missing at commit time in ${entry.path} — answers will not fold`,
       { path: entry.path, violations },
     );
   }
@@ -92,7 +92,7 @@ export async function commitPending(
     throw new Error('commitPending: nothing to commit (no staged or supplied entries)');
   }
 
-  // 顺序同护栏：先形状、后分隔符（裸 callout 时 quiz 探测器是瞎的）。
+  // 排列顺序与护栏保持一致便于对读；两者都是纯观测、不改 mergedEntries，无先后依赖。
   auditBareCallouts(ctx, mergedEntries);
   auditQuizSeparators(ctx, mergedEntries);
 

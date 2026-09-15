@@ -1,6 +1,7 @@
 // src/server/agents/runtime/__tests__/orchestrator.test.ts
 import { describe, expect, it, vi } from 'vitest';
 import { runPipeline, WriterConflictError } from '../orchestrator';
+import { findBareCalloutViolations } from '@/server/wiki/bare-callout';
 import { BudgetExceededError, createBudgetTracker } from '../budget';
 import type { AgentContext, SkillTemplate, StoredChunk, IngestCheckpoint } from '../../types';
 import type { ChangesetEntry } from '@/lib/contracts';
@@ -897,7 +898,7 @@ describe('orchestrator.runPipeline: ingest merge-update 保真护栏（T1.4）',
   });
 });
 
-describe('orchestrator.runPipeline: quiz 答案分隔符护栏', () => {
+describe('orchestrator.runPipeline: callout 护栏组', () => {
   const SPOILED = '> [!quiz] 检验理解\n> 问：为什么？\n> 答：因为忽里勒台。\n';
   /** SPOILED 被确定性修复后的形态（标题逐字保留，只插入分隔符与空行） */
   const SPOILED_REPAIRED = '> [!quiz] 检验理解\n> 问：为什么？\n>\n> ---\n>\n> 答：因为忽里勒台。\n';
@@ -954,6 +955,33 @@ describe('orchestrator.runPipeline: quiz 答案分隔符护栏', () => {
     const ctx = await runEnricher(false, [SPOILED]);
     expect(mockRun).toHaveBeenCalledTimes(2);
     expect(ctx.pending.entries.find((e) => e.path === 'wiki/general/a.md')?.content).toBe(SPOILED);
+  });
+
+  // 以下三条穿的是**真实 fanout**，不是护栏单体。C-1 那个 bug（第二道护栏的 rerun 把第一道的
+  // 确定性修复整个换掉、且它对裸页判 0 违规当合规放行）之所以能逃过全量测试，正是因为此前
+  // 这一组只喂已经合规的 blockquote 形态、且没有任何用例覆盖两道护栏的**串联**。
+  const BARE = '[!quiz] 检验理解\n问：为什么？\n\n答：因为忽里勒台。\n';
+
+  it('裸 callout 走完整条 fanout：落进 pending 的必须是合规 blockquote', async () => {
+    const ctx = await runEnricher(true, [BARE, BARE, BARE, BARE]);
+    const content = ctx.pending.entries.find((e) => e.path === 'wiki/general/a.md')?.content ?? '';
+    expect(findBareCalloutViolations(content)).toEqual([]);
+    expect(content.startsWith('> [!quiz]')).toBe(true);
+  });
+
+  it('C-1 回归：两道护栏串联后，第一道的修复不得被第二道丢弃', async () => {
+    // 模型每次都吐同一份裸页：形状护栏修好 → 分隔符护栏发现缺 `---` 去重跑 → 又拿到裸页，
+    // 而它对裸页判 0 违规、原样放行。没有收口的话，落库的就是这份全裸内容。
+    const ctx = await runEnricher(true, [BARE, BARE, BARE, BARE]);
+    const content = ctx.pending.entries.find((e) => e.path === 'wiki/general/a.md')?.content ?? '';
+    expect(content).not.toContain('\n[!quiz]');
+    expect(content).toContain('> ---');   // 答案已被折进去，不再剧透
+  });
+
+  it('形状违规时把 bareCalloutViolations 拼回重写输入', async () => {
+    await runEnricher(true, [BARE, OK]);
+    const retryInput = mockRun.mock.calls[2][0].input as Record<string, unknown>;
+    expect(retryInput.bareCalloutViolations).toBeDefined();
   });
 });
 
