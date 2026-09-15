@@ -8,6 +8,7 @@ import {
 } from '../../wiki/wiki-transaction';
 import { stampSystemFrontmatter } from '../../wiki/frontmatter';
 import { findQuizSeparatorViolations } from '../../wiki/quiz-separator';
+import { findBareCalloutViolations } from '../../wiki/bare-callout';
 import * as pagesRepo from '../../db/repos/pages-repo';
 import * as sourcesRepo from '../../db/repos/sources-repo';
 import { updateSourcePageLinks } from '../../sources/source-store';
@@ -34,6 +35,25 @@ function auditQuizSeparators(ctx: AgentContext, entries: ChangesetEntry[]): void
     ctx.emit(
       'ingest:warn',
       `Quiz answer separator missing at commit time in ${entry.path} — answers will not fold`,
+      { path: entry.path, violations },
+    );
+  }
+}
+
+/**
+ * callout 形状的**终审**：与 quiz 分隔符终审同规格——只观测、不改内容、不阻断，零 LLM 调用。
+ *
+ * enricher 那道护栏（`bare-callout-guard.ts`）之后还有 verify 阶段会整页重写。这条日志是
+ * 「万一它把 `>` 吃掉了」时唯一的凭据——护栏之后仍在终审报警，就说明责任在 verify。
+ */
+function auditBareCallouts(ctx: AgentContext, entries: ChangesetEntry[]): void {
+  for (const entry of entries) {
+    if (entry.auxiliary || entry.action === 'delete' || typeof entry.content !== 'string') continue;
+    const violations = findBareCalloutViolations(entry.content);
+    if (violations.length === 0) continue;
+    ctx.emit(
+      'ingest:warn',
+      `Callouts missing blockquote markers at commit time in ${entry.path} — they will render as literal text`,
       { path: entry.path, violations },
     );
   }
@@ -72,6 +92,8 @@ export async function commitPending(
     throw new Error('commitPending: nothing to commit (no staged or supplied entries)');
   }
 
+  // 排列顺序与护栏保持一致便于对读；两者都是纯观测、不改 mergedEntries，无先后依赖。
+  auditBareCallouts(ctx, mergedEntries);
   auditQuizSeparators(ctx, mergedEntries);
 
   const now = new Date().toISOString();

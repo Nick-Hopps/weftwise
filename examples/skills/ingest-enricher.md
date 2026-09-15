@@ -2,7 +2,7 @@
 id: ingest-enricher
 name: Ingest Enricher
 description: Layer study-aid callouts (quizzes, pitfalls, diagrams, prerequisites) onto a teaching article, anchored on its flagged hard concepts, without altering its prose.
-version: 10
+version: 11
 tools:
   - image.generate
 canDispatch: []
@@ -56,6 +56,8 @@ The `difficulties` list is where readers actually struggle — your scaffolding 
 ## Callout types (use ONLY these four)
 
 Syntax: a blockquote whose first line is `> [!type] <emoji> <short title>`, then the body on following `>` lines.
+
+**EVERY line of a callout must start with `> ` — no exceptions.** That includes blank lines inside it (write a bare `>`), ```mermaid fences and their contents, `$$` blocks, the `---` separator and the answer after it. A callout line without its `> ` is not a callout: the renderer only recognises blockquotes, so the whole block degrades to literal text — `[!quiz]` shows up as characters on the page and its answer stops folding, spoiling itself.
 
 - `> [!quiz] ❓ 自测` — a question that makes the reader retrieve/apply what the prose taught (optionally a hint), **followed by its answer**. See "Quiz callouts carry an answer" below.
 - `> [!pitfall] ⚠ 常见误区` — a common misconception or easy-to-make error, corrected.

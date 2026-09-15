@@ -36,8 +36,11 @@ export interface QuizSeparatorViolation {
 /**
  * 答案标签行。只匹配行首——正文中间出现「答：」不算。容错两种实测写法：
  * `**` / `*` / `_` 强调包裹（`> **答：**`）与列表项前缀（`> - 答案：`）。
+ *
+ * 导出给 `bare-callout.ts` 复用：裸 `[!quiz]` 修复时要判断「下一段是不是答案」，
+ * 好把它一起包进引用块。这条语言标记启发式的脆弱性只该存在一份。
  */
-const ANSWER_LABEL_RE = /^\s*(?:[-*+]|\d+[.)])?\s*(?:[*_]{1,2})?\s*(参考答案|答案|答|Answer|A)\s*(?:[*_]{1,2})?\s*[:：]/i;
+export const ANSWER_LABEL_RE = /^\s*(?:[-*+]|\d+[.)])?\s*(?:[*_]{1,2})?\s*(参考答案|答案|答|Answer|A)\s*(?:[*_]{1,2})?\s*[:：]/i;
 
 /**
  * 只可能是答案、不可能是选项的标签。
@@ -48,8 +51,13 @@ const ANSWER_LABEL_RE = /^\s*(?:[-*+]|\d+[.)])?\s*(?:[*_]{1,2})?\s*(参考答案
  */
 const UNAMBIGUOUS_LABELS = new Set(['参考答案', '答案', 'answer']);
 
-/** 独占一行的 thematicBreak 写法（CommonMark 允许 `-`/`*`/`_` 三种，可含空格）。 */
-const BREAK_LINE_RE = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+/**
+ * 独占一行的 thematicBreak 写法（CommonMark 允许 `-`/`*`/`_` 三种，可含空格）。
+ *
+ * 导出给 `bare-callout.ts`：裸 quiz 里 `---` 前若无空行会被吃成 setext 标题，
+ * 需要按原文行形状认出「这个 heading 其实是被吃掉的分隔符」。这条判据只该存在一份。
+ */
+export const BREAK_LINE_RE = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 
 interface QuizBlock {
   /** blockquote 起始行（1-based） */

@@ -4,6 +4,7 @@ import { runPageVerification } from './verify-page';
 import { runPageSupplement } from './supplement-page';
 import { reconcileMergeUpdateFidelity } from './merge-update-fidelity';
 import { reconcileQuizSeparator } from './quiz-separator-guard';
+import { reconcileBareCallouts, finalizeCalloutShape } from './bare-callout-guard';
 import { assembleWriterPage, type WriterPlanItem } from './assemble-writer-page';
 import { runSectionedWriterPage, isSectionedDeepDiveItem } from './sectioned-writer';
 
@@ -18,7 +19,7 @@ export const EXISTING_PAGES_FANOUT_TOP_K = 20;
 
 export type PipelineStep =
   | { kind: 'sequence'; skillId: string; carryThrough?: string[]; omitFromInput?: string[]; checkpointAs?: 'plan' }
-  | { kind: 'fanout'; skillId: string; fromOutput: string; checkpointAs?: 'writer-page' | 'enricher-page' | 'verifier-page'; injectPriorPageAs?: string; injectExistingPageForUpdate?: boolean; quizSeparatorGuard?: boolean; assemblePageFromText?: boolean; sectionedDeepDive?: boolean }
+  | { kind: 'fanout'; skillId: string; fromOutput: string; checkpointAs?: 'writer-page' | 'enricher-page' | 'verifier-page'; injectPriorPageAs?: string; injectExistingPageForUpdate?: boolean; calloutGuards?: boolean; assemblePageFromText?: boolean; sectionedDeepDive?: boolean }
   | { kind: 'supplement'; skillId: string; fromOutput: string; checkpointAs?: 'supplement-page'; injectPriorPageAs?: string }
   | { kind: 'verify'; fromOutput: string; checkpointAs?: 'verifier-page'; injectPriorPageAs?: string }
   | { kind: 'map'; skillId: string; fromOutput: string; intoOutput: string; checkpointAs?: 'chunk-summary' };
@@ -251,16 +252,31 @@ export async function runPipeline(opts: {
                 slug,
               });
             }
-            // quiz 答案分隔符护栏：只有产出 callout 的 enricher step 打开这个 flag。
+            // callout 护栏组：只有产出 callout 的 enricher step 打开这个 flag。
             // 用 step flag 而不是按 skillId 硬编码——「哪个阶段需要哪道护栏」属于 service
             // 的流水线声明（与 injectExistingPageForUpdate 同一范式）。
-            if (step.quizSeparatorGuard) {
+            //
+            // **顺序不可换**：先形状、后分隔符。裸 callout 状态下 quiz 护栏的探测器只遍历
+            // blockquote，什么都发现不了（`vector-spaces.md` 整页脱模时它一声不吭）；
+            // 形状修对之后，「有答案没分隔符」才暴露得出来。
+            // 见 `docs/specs/2026-09-15-bare-callout-guard.md` 的 C2。
+            if (step.calloutGuards) {
+              r = await reconcileBareCallouts({
+                first: r,
+                rerun: (extra) => runOnce(extra),
+                emit: opts.ctx.emit,
+                slug,
+              });
               r = await reconcileQuizSeparator({
                 first: r,
                 rerun: (extra) => runOnce(extra),
                 emit: opts.ctx.emit,
                 slug,
               });
+              // 收口：两道护栏的 rerun 都从原始 input 重跑模型，**不携带**上一道的确定性修复，
+              // 所以第二道的重写可能把第一道修好的内容整个换掉（且它对裸页是瞎的，会当合规放行）。
+              // 这一步零 token、幂等，合规内容逐字节不变。
+              r = finalizeCalloutShape(r, opts.ctx.emit, slug);
             }
             }
           }

@@ -45,6 +45,8 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '581e2fbbdf933dfc1e4c347ce89c768f88e6df45ca7a6d763c28e2e081679dee',
     // v9 原版（v10 起明令数学定界符只用 `$…$` / `$$…$$`，2026-09-15）
     '3baeed97ade3f4f5b63ac33aedcac83977e0d92a370974b42aed031f8da402f5',
+    // v10 原版（v11 起明令 callout 的每一行都要 `> `，含空行/围栏/分隔符/答案，2026-09-15）
+    '3960b0bc4d9097971b47cb0cb8ed5402b432cb1f9fdd507218ebc4bed6b5b47e',
   ],
   'reenrich-supplement': [
     // v1 原版（v2 起明令数学定界符只用 `$…$` / `$$…$$`，2026-09-15）
