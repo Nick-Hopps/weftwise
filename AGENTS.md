@@ -176,6 +176,7 @@ LLM 配置存放于 `llm-config.json`（参考 `llm-config.example.json`），�
 | `npm test` / `npm run test:watch` | Vitest 全量运行 / 监听 |
 | `npm run test:report` | 运行 Vitest 并生成按功能聚合的 HTML 报告 |
 | `npm run mastery:report` | 逐页掌握度与证据报告（参数见脚本 Usage） |
+| `npm run vault:repair-bare-callouts` | 给缺 `> ` 引用标记的存量 callout 补引用块；**默认 dry-run**，`-- --apply` 才持锁落盘并 reindex（不 commit）。`[!diagram]` 的尾随段落不吸收，落盘后需人工核对归属 |
 | `npm run vault:repair-math-delimiters` | 存量 LaTeX 原生定界符归一（`\(…\)` / `\[…\]` → `$…$` / `$$…$$`）；**默认 dry-run 只打印报告**，`-- --apply` 才持锁落盘并按 subject reindex（不 commit）|
 | `npm run db:seed-mastery-evidence` | 掌握度验证用的证据播种（会写 DB，参数见脚本 Usage） |
 | `npm run vault:repair-quiz-separator` | 存量 quiz 分隔符修复；先用 `-- --dry-run` 检查 |
