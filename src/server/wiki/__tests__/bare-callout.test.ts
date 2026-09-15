@@ -10,7 +10,7 @@ const lines = (...xs: string[]) => xs.join('\n');
 describe('findBareCalloutViolations', () => {
   it('行首 [!type] 且不在引用块内 → 违规', () => {
     const v = findBareCalloutViolations(lines('正文。', '', '[!pitfall] ⚠ 常见误区', '别这么写。'));
-    expect(v).toEqual([{ line: 3, type: 'pitfall', head: '[!pitfall] ⚠ 常见误区' }]);
+    expect(v).toEqual([{ line: 3, type: 'pitfall', head: '[!pitfall] ⚠ 常见误区', repairable: true }]);
   });
 
   it('合规的 > [!type] 不算违规', () => {
@@ -93,6 +93,7 @@ describe('repairBareCallouts', () => {
     const out = repairBareCallouts(src);
     expect(out.content).toBe(src);
     expect(out.repaired).toEqual([]);
+    expect(out.skipped).toEqual([]);
   });
 
   it('幂等：修复产物再跑一次零改动', () => {
@@ -110,5 +111,60 @@ describe('repairBareCallouts', () => {
     expect(findQuizSeparatorViolations(bare)).toEqual([]);
     // 形状修好之后，缺分隔符这件事才暴露出来
     expect(findQuizSeparatorViolations(repairBareCallouts(bare).content).length).toBeGreaterThan(0);
+  });
+
+  // 评审 C-2：逐行加 `> ` 这个手法在列表上下文里结构上就是错的。
+  // `- [!pitfall] …` 会变成 `> - [!pitfall] …`：列表被劈成两段，blockquote 首子节点是
+  // list 而非 paragraph，渲染侧 tagCalloutBlockquote 因此拿不到 data-callout——
+  // 修了等于结构破坏 + 依然不渲染 + 判定器从此报「干净」，比不修更差。
+  it('C-2：列表项内的裸 callout 判定为违规但**拒绝修复**', () => {
+    const src = lines('- 步骤一', '- [!pitfall] 误区', '  别这么写。', '- 步骤三');
+    const violations = findBareCalloutViolations(src);
+    expect(violations).toHaveLength(1);
+    expect(violations[0].repairable).toBe(false);
+
+    const out = repairBareCallouts(src);
+    expect(out.content).toBe(src);      // 逐字节不动
+    expect(out.repaired).toEqual([]);
+    expect(out.skipped).toHaveLength(1);
+  });
+
+  it('C-2：拒绝修复后判定仍报违规（否则三处复验会集体误报「已修好」）', () => {
+    const src = lines('- 步骤一', '- [!quiz] 自测', '  题面？');
+    expect(findBareCalloutViolations(repairBareCallouts(src).content)).toHaveLength(1);
+  });
+
+  it('C-2：顶层 callout 与列表内 callout 并存时，只修前者', () => {
+    const src = lines('[!pitfall] 顶层', '可以修。', '', '- 列表', '- [!pitfall] 列表内', '  不能修。');
+    const out = repairBareCallouts(src);
+    expect(out.repaired).toHaveLength(1);
+    expect(out.skipped).toHaveLength(1);
+    expect(out.content).toContain('> [!pitfall] 顶层');
+    expect(out.content).toContain('- [!pitfall] 列表内');
+    expect(out.content).not.toContain('> - [!pitfall] 列表内');
+  });
+
+  // 评审 I-1：`---` 前无空行时 CommonMark 把它吃成 setext 标题。不认它，修复就只包住
+  // marker 那一段、产出一个**空 callout**，题面降级成 <h2>、答案继续剧透，而两个判定器
+  // 此后都报「干净」——四个判定点集体沉默。
+  it('I-1：被吃成 setext 标题的分隔符连同答案一起吸收，不产出空 callout', () => {
+    const src = lines('[!quiz] 自测', '', '题面？', '---', '答案：就是这样。');
+    const out = repairBareCallouts(src);
+    expect(out.content).toBe(lines('> [!quiz] 自测', '>', '> 题面？', '> ---', '> 答案：就是这样。'));
+  });
+
+  it('I-1：吸收之后，quiz 护栏能认出这是 setext 陷阱并给出可修复的违规', async () => {
+    const { findQuizSeparatorViolations } = await import('../quiz-separator');
+    const src = lines('[!quiz] 自测', '', '题面？', '---', '答案：就是这样。');
+    const violations = findQuizSeparatorViolations(repairBareCallouts(src).content);
+    expect(violations).toHaveLength(1);
+    expect(violations[0].reason).toBe('setext-separator');
+  });
+
+  it('I-1：普通标题不会被误当成分隔符吸收', () => {
+    const src = lines('[!pitfall] 误区', '正文。', '', '## 真标题', '', '后文。');
+    const out = repairBareCallouts(src);
+    expect(out.content).toContain('## 真标题');
+    expect(out.content).not.toContain('> ## 真标题');
   });
 });

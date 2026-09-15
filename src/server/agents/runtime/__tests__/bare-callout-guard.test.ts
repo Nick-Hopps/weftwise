@@ -3,7 +3,8 @@
  * 见 `docs/specs/2026-09-15-bare-callout-guard.md`。
  */
 import { describe, expect, it, vi } from 'vitest';
-import { reconcileBareCallouts } from '../bare-callout-guard';
+import { reconcileBareCallouts, finalizeCalloutShape } from '../bare-callout-guard';
+import { findBareCalloutViolations } from '@/server/wiki/bare-callout';
 import type { AgentRunResult } from '../agent-loop';
 
 const result = (content: unknown): AgentRunResult =>
@@ -34,7 +35,7 @@ describe('reconcileBareCallouts', () => {
     const rerun = vi.fn(async () => result(OK));
     await reconcileBareCallouts({ first: result(BARE), rerun, emit: vi.fn(), slug: 'p' });
     expect(rerun).toHaveBeenCalledWith({
-      bareCalloutViolations: [{ line: 3, type: 'pitfall', head: '[!pitfall] ⚠ 常见误区' }],
+      bareCalloutViolations: [{ line: 3, type: 'pitfall', head: '[!pitfall] ⚠ 常见误区', repairable: true }],
     });
   });
 
@@ -55,5 +56,75 @@ describe('reconcileBareCallouts', () => {
     const rerun = vi.fn();
     expect(await reconcileBareCallouts({ first, rerun, emit: vi.fn(), slug: 'p' })).toBe(first);
     expect(rerun).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * 评审 C-1：两道护栏的 `rerun` 都是**从原始 input 重跑模型**，不携带上一道的确定性修复。
+ * 于是存在这条真实路径——形状护栏确定性包好了引用块，分隔符护栏发现「有答案没分隔符」
+ * 又去重跑，模型再次整页脱模返回裸页，而 `findQuizSeparatorViolations(裸页)` **等于 0**
+ * （它只遍历 blockquote，对裸页是瞎的），于是裸页被当合规产物落库，第一道的修复整个丢失。
+ */
+describe('finalizeCalloutShape —— 护栏组的确定性收口', () => {
+  const BARE_QUIZ = ['[!quiz] 自测', '题面？', '', '答案：就是这样。'].join('\n');
+
+  it('复现 C-1：第二道护栏返回裸页时，收口把形状补回来', async () => {
+    const { reconcileQuizSeparator } = await import('../quiz-separator-guard');
+
+    // 第一道：模型两次都脱模 → 确定性包好
+    let r = await reconcileBareCallouts({
+      first: result(BARE_QUIZ),
+      rerun: async () => result(BARE_QUIZ),
+      emit: vi.fn(),
+      slug: 'p',
+    });
+    expect(findBareCalloutViolations((r.output as { content: string }).content)).toEqual([]);
+
+    // 第二道：发现缺分隔符 → 重跑 → 模型又吐裸页 → 它对裸页判 0 违规，原样放行
+    r = await reconcileQuizSeparator({
+      first: r,
+      rerun: async () => result(BARE_QUIZ),
+      emit: vi.fn(),
+      slug: 'p',
+    });
+    expect(findBareCalloutViolations((r.output as { content: string }).content)).toHaveLength(1);
+
+    // 收口：形状被补回，且答案已被分隔符折进去
+    const emit = vi.fn();
+    const out = finalizeCalloutShape(r, emit, 'p');
+    const content = (out.output as { content: string }).content;
+    expect(findBareCalloutViolations(content)).toEqual([]);
+    expect(content).toContain('> ---');
+    expect(emit).toHaveBeenCalledWith(
+      'ingest:warn',
+      expect.stringContaining('still broken after guards'),
+      expect.objectContaining({ slug: 'p' }),
+    );
+  });
+
+  it('合规内容逐字节不变、不 emit（C4）', () => {
+    const ok = ['> [!quiz] 自测', '> 题面？', '>', '> ---', '>', '> 答案。'].join('\n');
+    const first = result(ok);
+    const emit = vi.fn();
+    expect(finalizeCalloutShape(first, emit, 'p')).toBe(first);
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it('列表内的裸 callout 不修但必须报出来，否则就是静默放行', () => {
+    const src = ['- 步骤', '- [!pitfall] 误区', '  别这么写。'].join('\n');
+    const emit = vi.fn();
+    const out = finalizeCalloutShape(result(src), emit, 'p');
+    expect((out.output as { content: string }).content).toBe(src);
+    expect(emit).toHaveBeenCalledWith(
+      'ingest:warn',
+      expect.stringContaining('inside list items'),
+      expect.objectContaining({ slug: 'p' }),
+    );
+  });
+
+  it('幂等：对收口产物再收口一次零改动', () => {
+    const once = finalizeCalloutShape(result(BARE_QUIZ), vi.fn(), 'p');
+    const twice = finalizeCalloutShape(once, vi.fn(), 'p');
+    expect(twice).toBe(once);
   });
 });

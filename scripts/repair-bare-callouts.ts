@@ -65,6 +65,8 @@ export interface FileRepair {
   repaired: number;
   /** 各 callout 的类型，供报告 */
   types: string[];
+  /** 判定为违规但**拒绝修复**的（列表项内）；仍以字面文本渲染，需人工处理 */
+  skipped: number;
   before: string;
   after: string;
   /** 挂在这一页正文渲染结果上、会因补引用标记而失配的派生物行数；DB 里查不到该 subject 时为 null */
@@ -91,7 +93,9 @@ function collectRepairs(): FileRepair[] {
   // 复用 scanWikiPages 而不是自己 glob：「哪些文件算 wiki 页」只该有一个判定处
   for (const page of scanWikiPages()) {
     const out = repairBareCallouts(page.content);
-    if (out.repaired.length === 0) continue;
+    // skipped 也要进清单：那些位置仍然是坏的，只是逐行加 `> ` 在列表上下文里结构上就是错的。
+    // 只按 repaired 过滤会让「整页 callout 都在列表里」的文件从报告里彻底消失。
+    if (out.repaired.length === 0 && out.skipped.length === 0) continue;
     repairs.push({
       subjectSlug: page.subjectSlug,
       slug: page.slug,
@@ -99,6 +103,7 @@ function collectRepairs(): FileRepair[] {
       absPath: page.path,
       repaired: out.repaired.length,
       types: out.repaired.map((v) => v.type),
+      skipped: out.skipped.length,
       before: page.content,
       after: out.content,
       derived: readDerived(subjectIdBySlug, page.subjectSlug, page.slug),
@@ -122,11 +127,20 @@ function summarize(repairs: FileRepair[]): void {
       a[t] = (a[t] ?? 0) + 1; return a;
     }, {});
     const detail = Object.entries(byType).map(([t, n]) => `${t} ${n}`).join(' / ');
-    console.log(`  ${file.relativePath} —— ${file.repaired} 个 callout（${detail}）${renderDerived(file.derived)}`);
+    const skip = file.skipped > 0 ? `，${file.skipped} 个拒绝修复` : '';
+    console.log(`  ${file.relativePath} —— ${file.repaired} 个 callout（${detail}）${skip}${renderDerived(file.derived)}`);
   }
   const total = repairs.reduce((sum, f) => sum + f.repaired, 0);
+  const totalSkipped = repairs.reduce((sum, f) => sum + f.skipped, 0);
   console.log('');
-  console.log(`裸 callout ${total} 个，分布在 ${repairs.length} 个文件。`);
+  console.log(`可修复的裸 callout ${total} 个，分布在 ${repairs.filter((f) => f.repaired > 0).length} 个文件。`);
+
+  if (totalSkipped > 0) {
+    console.log('');
+    console.log(`⚠️  另有 ${totalSkipped} 个**拒绝修复**（在列表项内）。逐行加 \`> \` 会把列表劈开，`);
+    console.log('    且产出的引用块首子节点是 list、渲染侧依然拿不到 callout 标记——修了比不修更差。');
+    console.log('    这些位置仍以字面文本渲染，需人工把 callout 移出列表后重跑。');
+  }
 
   if (repairs.some((f) => f.types.includes('diagram'))) {
     console.log('');
@@ -205,10 +219,12 @@ async function main(): Promise<void> {
     reindex(toWrite);
 
     // 落盘后复验：用同一套判定确认归零，而不是"应该修好了"
+    // 拒绝项不参与复验——它们本来就原样保留，重跑还是同样的 skipped。
     const leftover = repairs
       .map((file) => ({
         path: file.relativePath,
-        left: findBareCalloutViolations(readFileSync(file.absPath, 'utf8')).length,
+        left: findBareCalloutViolations(readFileSync(file.absPath, 'utf8'))
+          .filter((v) => v.repairable).length,
       }))
       .filter((r) => r.left > 0);
     if (leftover.length > 0) {
@@ -218,7 +234,7 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    console.log('复验通过：被改动文件内已无裸 callout。');
+    console.log('复验通过：被改动文件内已无可修复的裸 callout。');
     console.log('未执行 git 操作 —— 请尽快 `git -C <vault> diff` 审阅并提交（未提交的修复会被 Saga 回滚丢弃）。');
   } finally {
     await release();

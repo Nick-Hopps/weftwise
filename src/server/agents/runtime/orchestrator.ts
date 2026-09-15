@@ -4,7 +4,7 @@ import { runPageVerification } from './verify-page';
 import { runPageSupplement } from './supplement-page';
 import { reconcileMergeUpdateFidelity } from './merge-update-fidelity';
 import { reconcileQuizSeparator } from './quiz-separator-guard';
-import { reconcileBareCallouts } from './bare-callout-guard';
+import { reconcileBareCallouts, finalizeCalloutShape } from './bare-callout-guard';
 import { assembleWriterPage, type WriterPlanItem } from './assemble-writer-page';
 import { runSectionedWriterPage, isSectionedDeepDiveItem } from './sectioned-writer';
 
@@ -273,6 +273,10 @@ export async function runPipeline(opts: {
                 emit: opts.ctx.emit,
                 slug,
               });
+              // 收口：两道护栏的 rerun 都从原始 input 重跑模型，**不携带**上一道的确定性修复，
+              // 所以第二道的重写可能把第一道修好的内容整个换掉（且它对裸页是瞎的，会当合规放行）。
+              // 这一步零 token、幂等，合规内容逐字节不变。
+              r = finalizeCalloutShape(r, opts.ctx.emit, slug);
             }
             }
           }

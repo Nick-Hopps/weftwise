@@ -52,8 +52,13 @@ export const ANSWER_LABEL_RE = /^\s*(?:[-*+]|\d+[.)])?\s*(?:[*_]{1,2})?\s*(参�
  */
 const UNAMBIGUOUS_LABELS = new Set(['参考答案', '答案', 'answer']);
 
-/** 独占一行的 thematicBreak 写法（CommonMark 允许 `-`/`*`/`_` 三种，可含空格）。 */
-const BREAK_LINE_RE = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+/**
+ * 独占一行的 thematicBreak 写法（CommonMark 允许 `-`/`*`/`_` 三种，可含空格）。
+ *
+ * 导出给 `bare-callout.ts`：裸 quiz 里 `---` 前若无空行会被吃成 setext 标题，
+ * 需要按原文行形状认出「这个 heading 其实是被吃掉的分隔符」。这条判据只该存在一份。
+ */
+export const BREAK_LINE_RE = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 
 interface QuizBlock {
   /** blockquote 起始行（1-based） */

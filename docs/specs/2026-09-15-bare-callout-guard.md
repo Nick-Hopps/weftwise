@@ -31,6 +31,13 @@
 
   停在这里的产物是**一个形状正确的 callout**，只是尾随图注留在了正文——可读、不丢内容，比猜错边界强。尾随段落的归属交人工。
 - **C4 合规产物逐字节不动**。护栏不得改动守约页面的任何一个字节（同 `quiz-separator-guard` 的既有约束）。
+- **C5（评审 C-1 逼出）护栏组末尾必须有确定性收口**。两道护栏的 `rerun` 都是**从原始 input 重跑模型**，不携带上一道的确定性修复。于是存在这条真实路径：形状护栏确定性包好引用块 → 分隔符护栏发现「有答案没分隔符」又去重跑 → 模型再次整页脱模返回裸页 → `findQuizSeparatorViolations(裸页)` **等于 0**（只遍历 blockquote，对裸页是瞎的）→ 裸页被当合规产物落库，**第一道的修复整个丢失**，而日志里那条 `wrapped deterministically` 反而成了假证据。
+
+  换句话说：**quiz 护栏对裸页的「盲」，在第一道是前置条件（C2），在第二道就变成了静默放行条件**。修法是在 `calloutGuards` 分支末尾加 `finalizeCalloutShape`——对最终 content 按「先形状后分隔符」再跑一遍确定性修复，零 token、幂等、合规内容逐字节不变。
+- **C6（评审 C-2 逼出）列表项内的裸 callout 只报告、不修复**。逐行加 `> ` 这个手法在列表上下文里**结构上就是错的**：`- [!pitfall] …` 变成 `> - [!pitfall] …`，列表被劈成两段，产出的 blockquote 首子节点是 `list` 而非 `paragraph`，渲染侧 `tagCalloutBlockquote` 因此**拿不到 `data-callout`**（实测修复前后 callout 数都是 0）。更糟的是修完之后 `findBareCalloutViolations` 返回 `[]`（blockquote 子树整棵跳过），护栏复验、commit 前终审、脚本 `--apply` 后复验**三处全部报「已修好」**——静默损坏，比不修更差。
+
+  故 `BareCalloutViolation` 带 `repairable` 标志：判定照报（报出来有价值），`repairBareCallouts` 跳过并计入 `skipped`，由 guard 的 emit 与脚本报告交人工。**判定不受影响**，所以三处复验不会误报干净（复验只对 `repairable` 的那些断言归零）。
+- **C7（评审 I-1 逼出）被吃成 setext 标题的分隔符要认出来**。`---` 前若没有空行，CommonMark 把它吃成 setext H2。不认它，修复就只包住 marker 那一段、产出一个**空 callout**，题面降级成 `<h2>`、答案继续剧透，而两个判定器此后都报「干净」——四个判定点集体沉默。按**原文行形状**（复用 `quiz-separator.ts::BREAK_LINE_RE`）认出这个 heading，连同答案一起包进引用块，后面的 quiz 护栏就能走既有的 `setext-separator` 分支补空 `>` 行。这正是 2026-07-28 那份 spec 记过的「第二种失效」在裸形态下的回归。
 
 ## 方案
 
@@ -59,7 +66,7 @@ C3 的保守边界起初把裸 quiz 的答案段落也留在了外面——`[!qu
 
 ### 验证
 
-- `npm test`：376 文件 / 3536 用例全绿；`npx tsc --noEmit` 退出码 0。
+- `npm test`：376 文件 / 3546 用例全绿；`npx tsc --noEmit` 退出码 0；`next lint` 无新增警告。
 - 纯函数对真实页面：`vector-spaces.md` 违规 16 → 0，类型分布 `background 1 / pitfall 6 / quiz 5 / diagram 4`，与事前人工分类完全一致；
   修复后 quiz 分隔符违规 0（这一页的 quiz 本来就都写了 `---`）。
 - C4：`matrix` / `matrix-rank` / `eigenvalues-and-eigenvectors` / `linear-transformations` 四个合规页面逐字节不变。
@@ -76,4 +83,13 @@ C3 的保守边界起初把裸 quiz 的答案段落也留在了外面——`[!qu
 
 ## 评审处置
 
-（待合并前由干净上下文子代理基于 commit 范围评审后回填）
+合并前由干净上下文子代理基于 commit 范围（`d55287e9..HEAD`）独立评审，只给 spec 与 diff。
+
+| 级别 | 意见 | 处置 |
+|---|---|---|
+| Critical | 两道护栏串联时，第二道的 rerun 会把第一道的确定性修复整个丢掉，且它对裸页判 0 违规、静默放行 | 采纳 → **C5**。取评审「最小修法」：分支末尾加 `finalizeCalloutShape` 确定性收口（幂等、零 token、合规内容逐字节不变），而非把两道合成一个 reconciler——后者要改 `reconcileQuizSeparator` 的回落语义，而它的既有契约与测试是对的，不值得为此翻修 |
+| Critical | 列表项内的裸 callout：修复产物既不是 callout、还把列表切碎，而三处复验都报「干净」 | 采纳 → **C6**。判定保留（报出来有价值），修复跳过并计入 `skipped`；复验只对 `repairable` 的断言归零，故不会误报 |
+| Important | setext 形态的裸 quiz 修出空 callout，题面降级成 `<h2>`，四个判定点集体沉默 | 采纳 → **C7**。按原文行形状认出被吃掉的分隔符，复用 `BREAK_LINE_RE` |
+| Important | orchestrator 层对新护栏零覆盖，尤其没有覆盖两道护栏的组合 | 采纳 → 新增 4 条 `finalizeCalloutShape` 用例，其中一条**完整复现 C-1 的三步链路**（第一道修好 → 第二道丢弃 → 收口补回）|
+
+评审报告在 I-2 之后被截断，后半段（剩余 Important 与全部 Minor）未取回，本轮只处置了已收到的四条。

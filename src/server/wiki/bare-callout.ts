@@ -21,7 +21,7 @@ import remarkFrontmatter from 'remark-frontmatter';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import type { Node as MdastNode, Parent as MdastParent, Root as MdastRoot } from 'mdast';
-import { ANSWER_LABEL_RE } from './quiz-separator';
+import { ANSWER_LABEL_RE, BREAK_LINE_RE } from './quiz-separator';
 
 /**
  * 镜像 `markdown-client.ts::CALLOUT_RE`。刻意**不**另立「四种合法类型」白名单：
@@ -37,11 +37,22 @@ export interface BareCalloutViolation {
   type: string;
   /** marker 行文本，便于人读 */
   head: string;
+  /**
+   * 能否确定性修复。**列表项内的裸 callout 为 false**：逐行加 `> ` 这个手法在列表上下文里
+   * 结构上就是错的——`- [!pitfall] …` 会变成 `> - [!pitfall] …`，把列表劈成两段，
+   * 且产出的 blockquote 首子节点是 list 而非 paragraph，渲染侧 `tagCalloutBlockquote`
+   * 因此**拿不到 `data-callout`**（实测修复前后 callout 数都是 0）。修了等于结构破坏 +
+   * 依然不渲染 + 判定器从此报「干净」，比不修更差。故只报告、不改写，交人工。
+   */
+  repairable: boolean;
 }
 
 export interface BareCalloutRepair {
   content: string;
+  /** 已确定性包进引用块的 */
   repaired: BareCalloutViolation[];
+  /** 判定为违规但**拒绝修复**的（列表项内），仍以字面文本渲染，需人工处理 */
+  skipped: BareCalloutViolation[];
 }
 
 function isParent(node: MdastNode): node is MdastParent {
@@ -83,10 +94,12 @@ interface BareBlock extends BareCalloutViolation {
  */
 function bareBlocks(markdown: string): BareBlock[] {
   const found: BareBlock[] = [];
+  const sourceLines = markdown.split('\n');
 
-  const walk = (node: MdastNode): void => {
+  const walk = (node: MdastNode, inList: boolean): void => {
     if (!isParent(node)) return;
     if (node.type === 'blockquote') return; // 合规形态，整棵跳过
+    const nowInList = inList || node.type === 'list' || node.type === 'listItem';
     const children = node.children;
     for (let index = 0; index < children.length; index += 1) {
       const child = children[index];
@@ -95,7 +108,7 @@ function bareBlocks(markdown: string): BareBlock[] {
         const m = CALLOUT_RE.exec(head);
         const startLine = child.position?.start.line;
         if (m && startLine !== undefined) {
-          const { endIndex, endLine } = extend(children, index, m[1].toLowerCase());
+          const { endIndex, endLine } = extend(children, index, m[1].toLowerCase(), sourceLines);
           found.push({
             line: startLine,
             type: m[1].toLowerCase(),
@@ -104,16 +117,17 @@ function bareBlocks(markdown: string): BareBlock[] {
             endIndex,
             startLine,
             endLine,
+            repairable: !nowInList,
           });
           index = endIndex; // 已吸收的兄弟节点不再单独扫描
           continue;
         }
       }
-      walk(child);
+      walk(child, nowInList);
     }
   };
 
-  walk(parse(markdown));
+  walk(parse(markdown), false);
   return found;
 }
 
@@ -133,6 +147,7 @@ function extend(
   children: readonly MdastNode[],
   index: number,
   type: string,
+  sourceLines: readonly string[],
 ): { endIndex: number; endLine: number } {
   let end = index;
   const lineOf = (i: number) => children[i].position?.end.line ?? 0;
@@ -161,15 +176,39 @@ function extend(
       end = i;
       continue;
     }
+    // `---` 前若没有空行，CommonMark 把它吃成 setext 标题（题面成了 `<h2>`）。不认它，
+    // 修复就只包住 marker 那一段、产出一个**空 callout**，题面降级成标题、答案继续剧透，
+    // 而两个判定器此后都报「干净」。按**原文行形状**认出它，连同答案一起包进去，
+    // 后面的 quiz 护栏就能走既有的 `setext-separator` 分支补空 `>` 行。
+    if (type === 'quiz' && node.type === 'heading' && isEatenSeparator(node, sourceLines)) {
+      const answer = children[i + 1];
+      end = answer && answer.type === 'paragraph' ? i + 1 : i;
+      if (answer && answer.type === 'paragraph') i += 1;
+      continue;
+    }
     break;
   }
 
   return { endIndex: end, endLine: lineOf(end) };
 }
 
+
+/**
+ * 这个 heading 其实是被 CommonMark 吃掉的 `---` 分隔符吗？
+ *
+ * 判据看**原文那一行的形状**（复用 `quiz-separator.ts::BREAK_LINE_RE`，同一条判据只存在一份），
+ * 而不是 heading 的文本——setext 标题的文本是它上面那一段，`---` 本身在 mdast 里已经不见了。
+ */
+function isEatenSeparator(node: MdastNode, sourceLines: readonly string[]): boolean {
+  const end = node.position?.end.line;
+  if (end === undefined) return false;
+  const line = sourceLines[end - 1];
+  return line !== undefined && BREAK_LINE_RE.test(line);
+}
+
 /** 判定裸 callout，按文档顺序返回。 */
 export function findBareCalloutViolations(markdown: string): BareCalloutViolation[] {
-  return bareBlocks(markdown).map(({ line, type, head }) => ({ line, type, head }));
+  return bareBlocks(markdown).map(({ line, type, head, repairable }) => ({ line, type, head, repairable }));
 }
 
 /**
@@ -180,10 +219,14 @@ export function findBareCalloutViolations(markdown: string): BareCalloutViolatio
  */
 export function repairBareCallouts(markdown: string): BareCalloutRepair {
   const blocks = bareBlocks(markdown);
-  if (blocks.length === 0) return { content: markdown, repaired: [] };
+  const strip = ({ line, type, head, repairable }: BareBlock): BareCalloutViolation =>
+    ({ line, type, head, repairable });
+  const fixable = blocks.filter((b) => b.repairable);
+  const skipped = blocks.filter((b) => !b.repairable).map(strip);
+  if (fixable.length === 0) return { content: markdown, repaired: [], skipped };
 
   const lines = markdown.split('\n');
-  for (const block of blocks) {
+  for (const block of fixable) {
     for (let n = block.startLine; n <= block.endLine; n += 1) {
       const line = lines[n - 1];
       if (line === undefined) continue;
@@ -191,8 +234,5 @@ export function repairBareCallouts(markdown: string): BareCalloutRepair {
     }
   }
 
-  return {
-    content: lines.join('\n'),
-    repaired: blocks.map(({ line, type, head }) => ({ line, type, head })),
-  };
+  return { content: lines.join('\n'), repaired: fixable.map(strip), skipped };
 }
