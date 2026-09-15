@@ -30,7 +30,30 @@ import { indexTouchedPages } from '../src/server/wiki/indexer';
 import { acquireVaultLock } from '../src/server/wiki/vault-mutex';
 import { buildUnifiedDiff } from '../src/server/wiki/unified-diff';
 import { listSubjects } from '../src/server/db/repos/subjects-repo';
+import * as highlightsRepo from '../src/server/db/repos/highlights-repo';
+import * as explainCardsRepo from '../src/server/db/repos/explain-cards-repo';
+import * as evidenceRepo from '../src/server/db/repos/evidence-repo';
+import { LOCAL_USER_ID } from '../src/server/middleware/user';
 import { normalizeMathDelimitersWithStats } from '../src/lib/math-delimiters';
+
+/**
+ * 归一会改变正文，而有三类派生物挂在正文的**渲染结果**上，会因此失配：
+ *
+ * - `page_highlights` / `explain_cards`：`anchor_json` 里的块锚点先比 `(offset, 块原文相等)`，
+ *   失败再回落到块原文全文唯一出现（`lib/block-anchor-resolve.ts`）。归一改了块原文，
+ *   两级都落空 → 降级为「未锚定」，用户看到高亮 / 卡片消失（不是静默数据损坏，但也不好受）。
+ * - quiz 类 `page_evidence`：`data-quiz-id = fnv1a(collectPlainText(题面))`，而
+ *   `collectPlainText` 只收 `text`/`inlineCode`/`code`。`\(x\)` 被 Markdown 当转义、以 `(x)` 计入哈希；
+ *   归一成 `$x$` 后变成 `inlineMath` 节点，**不计入** → id 改变，按旧 id 归档的「答对过」失配。
+ *   **只影响题面含公式的 quiz**（实测：含公式 `67365321`→`a83a320a`；不含公式哈希不变）。
+ *
+ * 脚本不替用户做取舍，只把附带损伤在 `--apply` 之前摆出来。
+ */
+interface DerivedArtifacts {
+  highlights: number;
+  explainCards: number;
+  quizEvidence: number;
+}
 
 export interface FileRepair {
   subjectSlug: string;
@@ -40,24 +63,50 @@ export interface FileRepair {
   absPath: string;
   /** 被改写的定界符对数 */
   replacements: number;
+  /** 因容器前缀不一致而拒绝归一、仍以字面文本渲染的对数（需人工处理） */
+  skipped: number;
   before: string;
   after: string;
+  /** 挂在这一页正文渲染结果上、会因归一失配的派生物行数；DB 里查不到该 subject 时为 null */
+  derived: DerivedArtifacts | null;
+}
+
+/** 该页挂了多少条会因归一失配的派生物；subject 不在 DB 里（vault 有文件但没索引）返回 null。 */
+function readDerived(
+  subjectIdBySlug: Map<string, string>,
+  subjectSlug: string,
+  slug: string,
+): DerivedArtifacts | null {
+  const subjectId = subjectIdBySlug.get(subjectSlug);
+  if (!subjectId) return null;
+  return {
+    highlights: highlightsRepo.listForPage(subjectId, slug).length,
+    explainCards: explainCardsRepo.listForPage(subjectId, slug).length,
+    quizEvidence: evidenceRepo
+      .listForPage(LOCAL_USER_ID, subjectId, slug)
+      .filter((row) => row.kind === 'quiz-correct' || row.kind === 'quiz-wrong').length,
+  };
 }
 
 function collectRepairs(): FileRepair[] {
   const repairs: FileRepair[] = [];
+  const subjectIdBySlug = new Map(listSubjects().map((s) => [s.slug, s.id]));
   // 复用 scanWikiPages 而不是自己 glob：「哪些文件算 wiki 页」只该有一个判定处
   for (const page of scanWikiPages()) {
-    const { text, replacements } = normalizeMathDelimitersWithStats(page.content);
-    if (replacements === 0) continue;
+    const { text, replacements, skipped } = normalizeMathDelimitersWithStats(page.content);
+    // skipped 也要进清单：那些位置仍然是坏的，只是脚本不敢替用户猜怎么铺前缀。
+    // 只按 replacements 过滤会让「整页全是拒绝项」的文件从报告里彻底消失。
+    if (replacements === 0 && skipped === 0) continue;
     repairs.push({
       subjectSlug: page.subjectSlug,
       slug: page.slug,
       relativePath: page.relativePath,
       absPath: page.path,
       replacements,
+      skipped,
       before: page.content,
       after: text,
+      derived: readDerived(subjectIdBySlug, page.subjectSlug, page.slug),
     });
   }
   return repairs.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
@@ -74,11 +123,39 @@ function summarize(repairs: FileRepair[]): void {
   }))));
 
   for (const file of repairs) {
-    console.log(`  ${file.relativePath} —— ${file.replacements} 处`);
+    const skip = file.skipped > 0 ? `，${file.skipped} 处拒绝归一` : '';
+    console.log(`  ${file.relativePath} —— ${file.replacements} 处${skip}${renderDerived(file.derived)}`);
   }
   const total = repairs.reduce((sum, f) => sum + f.replacements, 0);
+  const totalSkipped = repairs.reduce((sum, f) => sum + f.skipped, 0);
   console.log('');
-  console.log(`LaTeX 原生定界符 ${total} 处，分布在 ${repairs.length} 个文件。`);
+  console.log(`可归一的 LaTeX 原生定界符 ${total} 处，分布在 ${repairs.filter((f) => f.replacements > 0).length} 个文件。`);
+
+  if (totalSkipped > 0) {
+    console.log('');
+    console.log(`⚠️  另有 ${totalSkipped} 处**拒绝归一**（容器前缀与 \\[ 那行不一致，自动重铺会猜错并吞掉公式内容）。`);
+    console.log('    这些位置仍以字面文本渲染，需人工把公式各行的缩进 / `>` 前缀对齐后重跑。');
+  }
+
+  const hit = repairs.filter((f) => f.derived && (
+    f.derived.highlights > 0 || f.derived.explainCards > 0 || f.derived.quizEvidence > 0
+  ));
+  if (hit.length > 0) {
+    console.log('');
+    console.log(`⚠️  ${hit.length} 个文件挂着依赖正文渲染结果的派生物，归一后会失配：`);
+    console.log('    高亮 / 解释卡片的块锚点定位不到 → 降级为「未锚定」（消失）；');
+    console.log('    题面含公式的 quiz 其 data-quiz-id 会变 → 按旧 id 归档的「答对过」失配。');
+    console.log('    这些都不可逆（DB 主存，db:rebuild 不可重建）。请先确认可以接受再 --apply。');
+  }
+}
+
+function renderDerived(d: DerivedArtifacts | null): string {
+  if (!d) return '（该 subject 不在 DB 索引里）';
+  const parts: string[] = [];
+  if (d.highlights > 0) parts.push(`高亮 ${d.highlights}`);
+  if (d.explainCards > 0) parts.push(`解释卡片 ${d.explainCards}`);
+  if (d.quizEvidence > 0) parts.push(`quiz 证据 ${d.quizEvidence}`);
+  return parts.length > 0 ? `，⚠️ 派生物：${parts.join(' / ')}` : '';
 }
 
 function reindex(repairs: FileRepair[]): void {
@@ -126,12 +203,14 @@ async function main(): Promise<void> {
     }
     summarize(repairs);
 
-    for (const file of repairs) writeFileSync(file.absPath, file.after, 'utf8');
-    console.log(`已写入 ${repairs.length} 个文件。`);
+    const toWrite = repairs.filter((file) => file.after !== file.before);
+    for (const file of toWrite) writeFileSync(file.absPath, file.after, 'utf8');
+    console.log(`已写入 ${toWrite.length} 个文件。`);
 
-    reindex(repairs);
+    reindex(toWrite);
 
-    // 落盘后复验：用同一套判定确认归零，而不是"应该修好了"
+    // 落盘后复验：用同一套判定确认**可归一项**归零，而不是"应该修好了"。
+    // 拒绝项不参与复验——它们本来就原样保留，重跑还是同样的 skipped。
     const leftover = repairs
       .map((file) => ({
         path: file.relativePath,

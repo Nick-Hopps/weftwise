@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { EXPLAIN_CARD_SYSTEM_PROMPT } from '../explain-card-prompt';
 import { MERGE_SYSTEM_PROMPT } from '../merge-prompt';
 import { SPLIT_SYSTEM_PROMPT } from '../split-prompt';
+import { CURATE_AGENTIC_SYSTEM_PROMPT } from '../curate-prompt';
 import { buildFixAgenticSystemPrompt } from '../fix-prompt';
 
 const SKILLS_DIR = join(__dirname, '../../../../..', 'examples/skills');
@@ -40,6 +41,8 @@ describe('写正文的 prompt 必须禁用 LaTeX 原生定界符', () => {
     ['explain-card', EXPLAIN_CARD_SYSTEM_PROMPT],
     ['merge', MERGE_SYSTEM_PROMPT],
     ['split', SPLIT_SYSTEM_PROMPT],
+    // curate 自己不重写整页，但它持有 `wiki_patch`——补链时会往正文写一句新 prose。
+    ['curate', CURATE_AGENTIC_SYSTEM_PROMPT],
   ])('prompt %s', (label, text) => {
     assertRule(label, text);
   });

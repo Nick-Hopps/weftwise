@@ -64,6 +64,16 @@ describe('createChangeset —— 数学定界符归一', () => {
     expect(entry.content).not.toMatch(/\\[[(]/);
   });
 
+  it('列表项内缩进的独占行公式：归一后缩进保留，容器块不被撕开', () => {
+    // 归一产物会落进 vault 并 commit——顶格输出是**持久化内容损坏**（公式退回字面文本、
+    // 后续正文被未闭合的 math 节点吞掉），事后修渲染端也救不回来。
+    const content = '1. 第一步\n\n   \\[ E=mc^2 \\]\n\n   第一步结束。\n';
+    const [entry] = build([
+      { action: 'update', path: 'wiki/linear-algebra/matrix.md', content },
+    ]);
+    expect(entry.content).toBe('1. 第一步\n\n   $$\n   E=mc^2\n   $$\n\n   第一步结束。\n');
+  });
+
   it('update 语义同样归一', () => {
     const [entry] = build([
       { action: 'update', path: 'wiki/linear-algebra/matrix.md', content: '秩 \\(r\\) 满足' },

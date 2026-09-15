@@ -39,6 +39,13 @@ export interface MathDelimiterStats {
   text: string;
   /** 被改写的定界符对数（`\(…\)` 与 `\[…\]` 各算一处）。 */
   replacements: number;
+  /**
+   * 因容器前缀不一致而**拒绝归一、原样保留**的 `\[…\]` 对数。
+   *
+   * 这些位置仍会以字面文本渲染（即仍是坏的），但拒绝比猜着铺前缀安全——猜错会把公式
+   * 内容整段吞掉。调用方应当把它报出来交人工处理：静默拒绝与静默改坏是同一类错误。
+   */
+  skipped: number;
 }
 
 /**
@@ -52,6 +59,7 @@ export function normalizeMathDelimitersWithStats(source: string): MathDelimiterS
   let out = '';
   let i = 0;
   let replacements = 0;
+  let skipped = 0;
 
   /** 从 from 起找 needle，且要求其前一字符不是 `\`；找不到返回 -1。 */
   const findUnescaped = (needle: string, from: number): number => {
@@ -99,18 +107,92 @@ export function normalizeMathDelimitersWithStats(source: string): MathDelimiterS
       const closeNeedle = isDisplay ? '\\]' : '\\)';
       const close = findUnescaped(closeNeedle, i + 2);
       if (close === -1) { out += source.slice(i); break; }
-      const body = source.slice(i + 2, close).trim();
       const after = close + 2;
-      if (isDisplay && isBlankTo(lineStart(i), i) && isBlankTo(after, lineEnd(after))) {
-        out += `$$\n${body}\n$$`;
-      } else {
-        out += isDisplay ? `$$${body}$$` : `$${body}$`;
+
+      if (!isDisplay) {
+        // 行内 \(…\) 永远是单行、永远不含容器前缀，直接换定界符。
+        out += `$${source.slice(i + 2, close).trim()}$`;
+        replacements += 1;
+        i = after; continue;
       }
+
+      // `\[` 所在行、它之前的那一段。容器块（列表缩进 / blockquote）就藏在这里：
+      // 后续各行都会重复这个前缀，若不剥掉再重铺，前缀会被当成公式内容。
+      const prefix = source.slice(lineStart(i), i);
+      const laid = layoutDisplay(source.slice(i + 2, close), prefix, isBlankTo(after, lineEnd(after)));
+      if (laid === null) {
+        // 前缀不一致 → 整对原样保留。混合缩进下怎么铺都是猜，保持字面至少不丢内容；
+        // 计入 skipped 让 repair 脚本报出来，静默拒绝与静默改坏是同一类错误。
+        out += source.slice(i, after);
+        skipped += 1;
+        i = after; continue;
+      }
+      out += laid;
       replacements += 1;
       i = after; continue;
     }
 
     out += ch; i += 1;
   }
-  return { text: out, replacements };
+  return { text: out, replacements, skipped };
+}
+
+/** 纯空白，或「blockquote 标记 + 空白」——即真正的容器前缀，而非行首正文。 */
+function isContainerPrefix(prefix: string): boolean {
+  return /^[ \t]*(?:>[ \t]*)*$/.test(prefix);
+}
+
+/**
+ * 把 `\[…\]` 之间的原始文本铺成块级 `$$` 段，**逐行重铺容器前缀**；铺不了返回 null。
+ *
+ * 为什么必须重铺而不是照搬：`\[` 所在行的前缀（列表缩进、`> `、`> ` + 缩进）会在后续
+ * 每一行重复出现。原实现直接 `slice().trim()` 当公式体，于是：
+ * - 列表里：首行缩进被 trim 吃掉、闭合 `$$` 顶格 → 容器撕开，后续正文被未闭合 math 吞掉；
+ * - blockquote 里：`isBlankTo` 判 false 落到行内分支，内部行的 `> ` 被拼进 `$$…$$`。
+ *   remark-math 的 flow math 把开栏 `$$` 同行的余文当 **meta 丢弃**，`>$$` 随即闭合 →
+ *   **空 math 节点，公式内容整段消失**（2026-09-15 实测：`[!diagram]` 与 `[!quiz]` 里各中一处，
+ *   渲染结果里公式一个字符都不剩，而 `.katex` 节点数、`katex-error` 数、字面残留三项检查全部「通过」）。
+ *
+ * @param raw           两个定界符之间的**原始**文本（未 trim，前缀还在）
+ * @param prefix        `\[` 所在行、它之前的那一段
+ * @param closesLineEnd `\]` 之后本行是否只剩空白
+ */
+function layoutDisplay(raw: string, prefix: string, closesLineEnd: boolean): string | null {
+  const segs = raw.split('\n');
+
+  // 与 `\[` 同行的那段没有前缀；后续各行都带前缀。
+  const stripPrefix = (line: string): string | null => {
+    if (line.startsWith(prefix)) return line.slice(prefix.length);
+    // `> ` 前缀下的空行在源里写作 `>`，短一个字符；纯空白行同理。
+    if (line.trimEnd() === prefix.trimEnd() || line.trim() === '') return '';
+    return null;
+  };
+
+  let first = 0;
+  let last = segs.length - 1;
+  // `\[` 独占行尾 / `\]` 独占行首时，那两段只是前缀残渣，不是公式内容。
+  if (segs.length > 1 && segs[0].trim() === '') first = 1;
+  if (last > first && stripPrefix(segs[last]) === '') last -= 1;
+  if (first > last) return null;
+
+  const lines: string[] = [];
+  for (let k = first; k <= last; k += 1) {
+    const stripped = k === 0 ? segs[k] : stripPrefix(segs[k]);
+    if (stripped === null) return null;
+    lines.push(stripped);
+  }
+  lines[0] = lines[0].replace(/^[ \t]+/, '');
+  lines[lines.length - 1] = lines[lines.length - 1].replace(/[ \t]+$/, '');
+  if (lines.join('').trim() === '') return null;
+
+  // 前缀是行首正文（`见 \[…\]`）时没有容器可维持：单行照旧走行内 `$$…$$`，
+  // 多行没有安全铺法，拒绝。
+  if (!isContainerPrefix(prefix)) {
+    return lines.length === 1 ? `$$${lines[0]}$$` : null;
+  }
+  // 容器前缀 + `\]` 后本行还有正文 → 保持行内，否则会把该行切断。
+  if (!closesLineEnd) {
+    return lines.length === 1 ? `$$${lines[0]}$$` : null;
+  }
+  return `$$\n${lines.map((line) => `${prefix}${line}`).join('\n')}\n${prefix}$$`;
 }
