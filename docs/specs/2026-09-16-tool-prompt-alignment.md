@@ -122,4 +122,20 @@ export interface ToolProfile {
 
 ## 验证记录
 
-（合并前 / 合并后回填）
+**合并前（分支 `fix/tool-prompt-alignment` 头 `b04d38e7`，worktree 内）**
+
+| 命令 | 结果 |
+|------|------|
+| `npm test` | 377 文件 / 3616 用例全部通过 |
+| `npx tsc --noEmit` | 退出码 0 |
+| `npm run lint` | 退出码 0；告警文件 22 个，与本分支改动文件零交集（全部为 main 上既有的 unused-vars） |
+
+**合并后（main `c75638f1`，`--no-ff` 合并结果上重跑）**
+
+| 命令 | 结果 |
+|------|------|
+| `npm test` | 377 文件 / 3616 用例全部通过，退出码 0 |
+| `npx tsc --noEmit` | 退出码 0 |
+| `npm run lint` | 退出码 0；31 条告警均为存量 |
+
+未做真实 LLM 实跑：本轮只改模型可见文本与暴露面（C1），行为差异需在下一次 ingest / Ask AI / Fix 运行中观察——重点看 planner 是否还会调用不存在的工具名、Fix 处理 contradiction 时是否开始调用 `source_search`。
