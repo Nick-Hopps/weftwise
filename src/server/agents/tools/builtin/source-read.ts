@@ -22,7 +22,11 @@ export const sourceReadTool: ToolDef<
 > = {
   name: 'source.read',
   source: 'builtin',
-  description: 'Read a bounded parsed source chunk or window in the current subject.',
+  description:
+    'Read the parsed text of one raw source in the current subject. Pass a chunkId (from source.search) to read that chunk, '
+    + 'or omit it to read the whole source text through an offset/limit window (8000 characters by default, 20000 at most). '
+    + 'When truncated is true, continue from nextOffset. Use it to check what the original material actually says '
+    + 'before correcting a page or deciding which side of a contradiction is right.',
   inputSchema: InputSchema,
   outputSchema: OutputSchema,
   sideEffect: 'none',

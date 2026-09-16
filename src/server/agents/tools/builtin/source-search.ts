@@ -24,7 +24,11 @@ export const sourceSearchTool: ToolDef<
 > = {
   name: 'source.search',
   source: 'builtin',
-  description: 'Search parsed source chunks in the current subject and return bounded excerpts.',
+  description:
+    'Search the parsed text of the raw sources ingested into the current subject (the original documents, not the wiki pages). '
+    + 'Deterministic term matching, not a semantic search: use short, distinctive terms. '
+    + 'Returns up to 5 (max 10) chunk excerpts with sourceId and chunkId for source.read. '
+    + 'pageSlug restricts the search to the sources linked to that page; sourceIds restricts it to explicit sources (e.g. from wiki.inspect).',
   inputSchema: InputSchema,
   outputSchema: OutputSchema,
   sideEffect: 'none',

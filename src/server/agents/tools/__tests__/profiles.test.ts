@@ -38,10 +38,10 @@ describe('resolveToolProfile', () => {
       'workflow.reenrich.start',
       'workflow.research.start',
       'workflow.cancel',
-      'wiki.reenrich',
       'wiki.move',
       'wiki.image.insert',
     ]);
+    expect(propose).not.toContain('wiki.reenrich');
     for (const writeTool of [
       'wiki.create', 'wiki.update', 'wiki.patch', 'wiki.delete',
       'wiki.metadata.patch', 'wiki.link.ensure', 'image.generate',
@@ -169,6 +169,30 @@ describe('resolveToolProfile', () => {
       'ingest:planner', 'ingest:writer', 'ingest:enricher',
     ] as const) {
       expect(resolveToolProfile(profileId).tools).not.toContain('wiki.image.insert');
+    }
+  });
+
+  it('descriptionOverrides 的键都在各自 profile 的 tools 内（否则是死配置）', () => {
+    const ids = [
+      'query:read', 'query:propose', 'fix:links', 'fix:contradiction',
+      'curate:auto', 'curate:manual', 'ingest:planner', 'ingest:writer', 'ingest:enricher',
+    ] as const;
+    for (const id of ids) {
+      const profile = resolveToolProfile(id, { webSearchConfigured: true });
+      for (const key of Object.keys(profile.descriptionOverrides ?? {})) {
+        expect(profile.tools, `${id} overrides ${key}`).toContain(key);
+      }
+    }
+  });
+
+  it('只有 ingest planner/writer 覆盖 wiki.search 描述：子串匹配、用短词', () => {
+    for (const id of ['ingest:planner', 'ingest:writer'] as const) {
+      const override = resolveToolProfile(id).descriptionOverrides?.['wiki.search'];
+      expect(override, id).toMatch(/substring/i);
+      expect(override, id).toMatch(/short/i);
+    }
+    for (const id of ['query:read', 'query:propose', 'fix:links', 'curate:auto'] as const) {
+      expect(resolveToolProfile(id).descriptionOverrides?.['wiki.search']).toBeUndefined();
     }
   });
 

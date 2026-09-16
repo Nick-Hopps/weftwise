@@ -128,7 +128,7 @@ graph TD
 |------|------------|----------|
 | `src/app/` | Next.js App Router，包含页面（含 `(app)/subjects` 管理页）与 `/api/*` Route Handlers（含 `/api/subjects`） | [查看](./src/app/CLAUDE.md) |
 | `src/server/` | 所有后端业务代码（"server-only"），分层为数据/事务/任务/LLM/服务/中间件 | [查看](./src/server/CLAUDE.md) |
-| `src/server/agents/` | Ingest multi-agent runtime + 全 runner 共用的 30 个 builtin tool、9 个 ToolProfile 与执行策略 | [查看](./src/server/agents/CLAUDE.md) |
+| `src/server/agents/` | Ingest multi-agent runtime + 全 runner 共用的 29 个 builtin tool、9 个 ToolProfile 与执行策略 | [查看](./src/server/agents/CLAUDE.md) |
 | `src/server/db/` | Drizzle schema、SQLite 单例、subjects/pages/jobs/sources/embeddings repos + FTS5 | [查看](./src/server/db/CLAUDE.md) |
 | `src/server/wiki/` | Saga 事务核心 + page plan/apply + metadata/link 窄写内核（subject-aware） | [查看](./src/server/wiki/CLAUDE.md) |
 | `src/server/search/` | 向量语义检索：vector-math / semantic-search / hybrid-retrieval（⑧） | N/A |
@@ -193,7 +193,7 @@ LLM 配置存放于 `llm-config.json`（参考 `llm-config.example.json`），�
 ## 六、测试策略
 
 > vitest 已配置（`vitest.config.ts`），测试文件分布在各模块 `__tests__/` 目录；当前测试数量与通过状态以本轮 `npm test` 或 `npm run test:report` 输出为准。默认环境 `node`；组件级测试用 `.test.tsx` + 文件头 `// @vitest-environment jsdom` + `@testing-library/react`（首例 `src/components/__tests__/subjects-bootstrap.test.tsx`）。**坑**：Node ≥22 自带实验性 `globalThis.localStorage`（无 `--localstorage-file` 时为 `undefined`），vitest 的 jsdom 环境不覆盖已存在的全局键，zustand persist 会拿到 `undefined` storage——在所有 `@/stores/*` import **之前** `import '@/test/local-storage-shim'`（ESM 按源顺序求值）；`rerender` 必须传**新建**的 JSX 元素，复用同一对象 React 会按引用相等 bail-out。
-> 已覆盖：既有 Wiki/Saga/agents/ingest/DB/search/lint/Health 全链路，以及 30 个 builtin 的 registry/Profile/compile policy、跨 Subject 只读/复合引用、History list/diff/revert 审批、workflow status/start/cancel 审批、Ask AI canonical 完整块选区配图审批/原子 job/页面+资产 Saga、`wiki.move` 页面身份迁移（alias/旧 URL/跨 Subject 链接/source sidecar/派生缓存/回滚）、frontmatter emoji/fenced code/CRLF 往返与跨 Subject 同名 title resolver、metadata/link 窄写纯函数与 plan/apply、Fix/Curate 串行 Guard、Query PendingAction preview/approve/stale、Research run 原子批准/候选租约/Ingest lineage/验证对账/Health 恢复、URL Source 引用持久化/worker 临时抓取/网页标题描述/远程沙箱预览、逐跳 SSRF 防护、旧 CHECK 原子迁移和 job/embedding + applied 原子最终化；worker 心跳生命周期、双进程 job claim、到期租约、Saga 失败终态/事件顺序、job_events 同毫秒续播、pages 复合 PK/path unique 与手动 FTS update/delete 一致性也已由真实 SQLite/WAL 测试锁定。
+> 已覆盖：既有 Wiki/Saga/agents/ingest/DB/search/lint/Health 全链路，以及 29 个 builtin 的 registry/Profile/compile policy、跨 Subject 只读/复合引用、History list/diff/revert 审批、workflow status/start/cancel 审批、Ask AI canonical 完整块选区配图审批/原子 job/页面+资产 Saga、`wiki.move` 页面身份迁移（alias/旧 URL/跨 Subject 链接/source sidecar/派生缓存/回滚）、frontmatter emoji/fenced code/CRLF 往返与跨 Subject 同名 title resolver、metadata/link 窄写纯函数与 plan/apply、Fix/Curate 串行 Guard、Query PendingAction preview/approve/stale、Research run 原子批准/候选租约/Ingest lineage/验证对账/Health 恢复、URL Source 引用持久化/worker 临时抓取/网页标题描述/远程沙箱预览、逐跳 SSRF 防护、旧 CHECK 原子迁移和 job/embedding + applied 原子最终化；worker 心跳生命周期、双进程 job claim、到期租约、Saga 失败终态/事件顺序、job_events 同毫秒续播、pages 复合 PK/path unique 与手动 FTS update/delete 一致性也已由真实 SQLite/WAL 测试锁定。
 
 ---
 

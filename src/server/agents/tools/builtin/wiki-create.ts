@@ -21,7 +21,7 @@ export const wikiCreateTool: ToolDef<z.infer<typeof InputSchema>, z.infer<typeof
   description:
     'Create a NEW wiki page in the current subject from a title and markdown body. This CHANGES the wiki. ' +
     'The slug is derived from the title automatically (a numeric suffix is added on conflict). ' +
-    'Use [[Page Title]] wikilinks only to pages that already exist; broken links are rejected.',
+    'Write wikilinks as [[page-slug]] with the exact slug of a page that already exists (title and alias forms also resolve, but the slug is the stable form); a broken link causes the creation to be REJECTED.',
   inputSchema: InputSchema,
   outputSchema: OutputSchema,
   sideEffect: 'create',

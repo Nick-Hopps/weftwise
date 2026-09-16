@@ -67,7 +67,7 @@ export function compileToolSet(
     const providerName = toProviderToolName(t.name, used);
     used.add(providerName);
     toolSet[providerName] = tool({
-      description: t.description,
+      description: profile.descriptionOverrides?.[t.name] ?? t.description,
       inputSchema: t.inputSchema,
       execute: async (args: unknown) => {
         const start = Date.now();

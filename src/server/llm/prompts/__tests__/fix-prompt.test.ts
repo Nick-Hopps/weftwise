@@ -88,6 +88,21 @@ describe('FIX_AGENTIC_SYSTEM_PROMPT — 窄链接修复纪律', () => {
   });
 });
 
+describe('FIX_AGENTIC_SYSTEM_PROMPT — 来源证据', () => {
+  it('两个 profile 都说明 source_search / source_read，contradiction 条目要求先查原始资料再裁决', () => {
+    for (const allowGeneralEdits of [true, false]) {
+      const prompt = buildFixAgenticSystemPrompt(allowGeneralEdits);
+      expect(prompt).toContain('source_search');
+      expect(prompt).toContain('source_read');
+      expect(prompt).toMatch(/\*\*contradiction\*\*[\s\S]*source_search/);
+    }
+  });
+
+  it('只读工具报错（不可用 / 越界）与 ok:false 一样停止该动作', () => {
+    expect(buildFixAgenticSystemPrompt(true)).toMatch(/read-only tool[\s\S]*(throws|error)/i);
+  });
+});
+
 describe('buildFixAgenticSystemPrompt', () => {
   it('links profile 不暴露 wiki_update/wiki_patch 文案', () => {
     const prompt = buildFixAgenticSystemPrompt(false);

@@ -24,7 +24,7 @@ export const wikiUpdateTool: ToolDef<z.infer<typeof InputSchema>, z.infer<typeof
     'Replace the title and/or body (and optionally summary/tags) of an EXISTING wiki page in the current subject. This CHANGES the wiki. ' +
     'Provide the FULL corrected body, without a frontmatter block — not a diff or excerpt. ' +
     'Preserve information you have not been asked to remove; do not drop unrelated content. ' +
-    'Only use [[Page Title]] wikilinks to pages that already exist; a broken or unresolved link causes the edit to be REJECTED (not applied). ' +
+    'Write wikilinks as [[page-slug]] with the exact slug of a page that already exists (title and alias forms also resolve, but the slug is the stable form); a broken or unresolved link causes the edit to be REJECTED (not applied). ' +
     'If you change the title, every wikilink elsewhere in this subject that references the OLD title is automatically rewritten to the new title.',
   inputSchema: InputSchema,
   outputSchema: OutputSchema,

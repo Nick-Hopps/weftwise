@@ -3,7 +3,6 @@ import type { ToolRegistry, ToolDef } from '../../types';
 import { wikiReadTool } from './wiki-read';
 import { wikiSearchTool } from './wiki-search';
 import { wikiListTool } from './wiki-list';
-import { wikiReenrichTool } from './wiki-reenrich';
 import { wikiDeleteTool } from './wiki-delete';
 import { wikiCreateTool } from './wiki-create';
 import { wikiUpdateTool } from './wiki-update';
@@ -58,7 +57,6 @@ export function createBuiltinToolRegistry(): ToolRegistry {
   r.register(workflowReenrichStartTool as ToolDef);
   r.register(workflowResearchStartTool as ToolDef);
   r.register(workflowCancelTool as ToolDef);
-  r.register(wikiReenrichTool as ToolDef);
   r.register(wikiMoveTool as ToolDef);
   r.register(wikiMetadataPatchTool as ToolDef);
   r.register(wikiLinkEnsureTool as ToolDef);

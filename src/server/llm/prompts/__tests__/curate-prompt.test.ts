@@ -16,6 +16,11 @@ describe('CURATE_AGENTIC_SYSTEM_PROMPT', () => {
     expect(CURATE_AGENTIC_SYSTEM_PROMPT).not.toContain('wiki_list');
   });
 
+  it('说明 wiki_inspect：结构操作前看出入链，不返回正文', () => {
+    expect(CURATE_AGENTIC_SYSTEM_PROMPT).toContain('wiki_inspect');
+    expect(CURATE_AGENTIC_SYSTEM_PROMPT).toMatch(/wiki_inspect[\s\S]*backlinks/i);
+  });
+
   it('窄写要求先读、唯一自然锚点、target 只验证且禁止 Related 段', () => {
     expect(CURATE_AGENTIC_SYSTEM_PROMPT).toMatch(/wiki_read[\s\S]*(unique|uniquely)[\s\S]*natural anchor/i);
     expect(CURATE_AGENTIC_SYSTEM_PROMPT).toMatch(/target[\s\S]*(validation|verify|verified)[\s\S]*source page/i);

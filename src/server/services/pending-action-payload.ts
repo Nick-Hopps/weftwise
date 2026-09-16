@@ -139,14 +139,17 @@ const PreviewChangeToolPayloadSchema = z.object({
   slug: z.string().optional().describe('update / patch / delete / reenrich / metadata-patch / move'),
   newSlug: z.string().optional().describe('move only: the new canonical slug'),
   title: z.string().optional().describe('create / update / metadata-patch'),
-  body: z.string().optional().describe('create / update: the full page markdown body'),
+  body: z.string().optional().describe('create / update: the FULL page markdown body WITHOUT a frontmatter block — not a diff or excerpt'),
   summary: z.string().optional().describe('create / update / metadata-patch'),
   tags: z.array(z.string()).optional().describe('create / update / metadata-patch'),
   aliases: z.array(z.string()).optional().describe('metadata-patch only'),
   edits: z.array(z.object({
     oldString: z.string(),
     newString: z.string(),
-  }).strict()).optional().describe('patch only: exact unique old_string/new_string replacements'),
+  }).strict()).optional().describe(
+    'patch only: oldString/newString replacements applied in order. Each oldString must be quoted verbatim '
+    + 'from the current page body and match exactly once; ALL edits must match or NONE is applied.',
+  ),
   sourceSlug: z.string().optional().describe('link-ensure only: the page whose body is edited'),
   targetSlug: z.string().optional().describe('link-ensure only: the link target page'),
   targetSubjectSlug: z.string().optional().describe('link-ensure only: cross-subject target'),

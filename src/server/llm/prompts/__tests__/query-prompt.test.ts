@@ -79,6 +79,23 @@ describe('QUERY_AGENTIC_SYSTEM_PROMPT', () => {
     expect(prompt).toMatch(/other subject/i);
   });
 
+  it('说明三个证据工具，并要求 wiki_list 跟 nextCursor 翻到底', () => {
+    expect(prompt).toContain('wiki_inspect');
+    expect(prompt).toContain('source_search');
+    expect(prompt).toContain('source_read');
+    expect(prompt).toMatch(/wiki_list[\s\S]*nextCursor/);
+    expect(prompt).not.toMatch(/list every page/i);
+    // 「citation」在本提示词里专指 wikilink；措辞不能被读成禁止 web 的 [title](url) 链接
+    expect(prompt).toMatch(/never cite it with a wikilink/i);
+    expect(prompt).not.toMatch(/never a citation: citations point/i);
+  });
+
+  it('propose 模式不再介绍弃用别名 wiki_reenrich，只讲 workflow_reenrich_start', () => {
+    const propose = buildQueryAgenticSystemPrompt({ mode: 'propose' });
+    expect(propose).toContain('workflow_reenrich_start');
+    expect(propose).not.toContain('wiki_reenrich');
+  });
+
   it('明确跨主题列出、搜索、读取与带前缀引用纪律', () => {
     expect(prompt).toContain('subject_list');
     expect(prompt).toContain('wiki_search_cross_subject');

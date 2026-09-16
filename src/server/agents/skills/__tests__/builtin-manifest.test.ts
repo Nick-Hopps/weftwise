@@ -26,6 +26,11 @@ describe('BUILTIN_UPGRADE_HASHES', () => {
     expect(BUILTIN_UPGRADE_HASHES['ingest-planner']).toContain(V3_HASH);
   });
 
+  it('ingest-planner 白名单含 v4 原版哈希（v5 起工具名改回 wiki.*，2026-09-16）', () => {
+    const V4_HASH = 'dfc224b74361866e15a39b12621979e4403b72553d8e3376f117ec95d539aa77';
+    expect(BUILTIN_UPGRADE_HASHES['ingest-planner']).toContain(V4_HASH);
+  });
+
   it('ingest-writer 白名单含 v6 原版哈希（v7 起文本产出 + 难点定向）', () => {
     const V6_HASH = '61b83f548a11bc7460f9822bf9835fc0c1084829a380550a4c354d68cbb2fc94';
     expect(BUILTIN_UPGRADE_HASHES['ingest-writer']).toContain(V6_HASH);

@@ -46,6 +46,19 @@ describe('pending-action payload', () => {
     expect(Object.keys(toolJson.properties.payload.properties).sort()).toEqual(union.payloadKeys);
   });
 
+  it('工具 schema 的 edits / body 字段描述携带与 wiki.patch / wiki.update 相同的约束', async () => {
+    const toolJson = await zodSchema(PreviewChangeToolInputSchema).jsonSchema as {
+      properties: { payload: { properties: Record<string, { description?: string }> } };
+    };
+    const { edits, body } = toolJson.properties.payload.properties;
+    expect(edits.description).toContain('oldString');
+    expect(edits.description).not.toContain('old_string');
+    expect(edits.description).toMatch(/verbatim/i);
+    expect(edits.description).toMatch(/exactly once/i);
+    expect(edits.description).toMatch(/all[\s\S]*(none|nothing)/i);
+    expect(body.description).toMatch(/without[\s\S]*frontmatter/i);
+  });
+
   it('工具 schema 放宽的只是形状，operation 与 payload 的配对仍由 normalize 判定', () => {
     const wrongPair = { operation: 'delete', payload: { slug: 'a', title: 'nope' } };
     expect(() => PreviewChangeToolInputSchema.parse(wrongPair)).not.toThrow();
