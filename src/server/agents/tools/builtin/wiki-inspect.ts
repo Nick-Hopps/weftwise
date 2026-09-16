@@ -49,7 +49,11 @@ export const wikiInspectTool: ToolDef<
 > = {
   name: 'wiki.inspect',
   source: 'builtin',
-  description: 'Inspect page metadata, links, backlinks, sources, and health without returning page body.',
+  description:
+    'Inspect one page in the current subject without returning its body: metadata, outgoing wikilinks '
+    + '(with a resolved flag, so unresolved ones are its broken links), backlinks, the raw sources it was built from '
+    + '(id = the sourceId accepted by source.search / source.read, plus a stale flag), and health counters. '
+    + 'include defaults to all four sections (links, backlinks, sources, health); pass a subset to keep output small.',
   inputSchema: InputSchema,
   outputSchema: OutputSchema,
   sideEffect: 'none',

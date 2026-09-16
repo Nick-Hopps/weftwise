@@ -24,7 +24,7 @@ export const wikiPatchTool: ToolDef<z.infer<typeof InputSchema>, z.infer<typeof 
     'Prefer this over wiki.update for small corrections — you only provide the fragments to change, so untouched content cannot be altered. ' +
     'Each oldString must be quoted verbatim from the page (read it first) and match exactly once. ' +
     'Cannot change the title, tags or summary — use wiki.update for those, or for full rewrites. ' +
-    'Only use [[Page Title]] wikilinks to pages that already exist; a broken link causes the WHOLE batch to be REJECTED (nothing applied).',
+    'Write wikilinks as [[page-slug]] with the exact slug of a page that already exists (title and alias forms also resolve, but the slug is the stable form); a broken link causes the WHOLE batch to be REJECTED (nothing applied).',
   inputSchema: InputSchema,
   outputSchema: OutputSchema,
   sideEffect: 'update',
