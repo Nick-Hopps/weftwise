@@ -11,6 +11,7 @@ import {
   FileWarning,
   FileX,
   Link2,
+  Sigma,
   Square,
   Trash2,
   Unlink,
@@ -43,6 +44,7 @@ const TYPE_ICON: Record<LintFinding['type'], LucideIcon> = {
   'coverage-gap': CircleDashed,
   'orphan-source': FileX,
   'thin-page': FileMinus,
+  'malformed-math': Sigma,
 };
 
 const TYPE_LABEL: Record<LintFinding['type'], MessageKey> = {
@@ -55,6 +57,7 @@ const TYPE_LABEL: Record<LintFinding['type'], MessageKey> = {
   'coverage-gap': 'health.finding.coverageGap',
   'orphan-source': 'health.finding.orphanSource',
   'thin-page': 'health.finding.thinPage',
+  'malformed-math': 'health.finding.malformedMath',
 };
 
 const STATUS_LABEL: Record<RemediationStatus, MessageKey> = {

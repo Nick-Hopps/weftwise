@@ -15,6 +15,7 @@ const LINT_FINDING_TYPES = new Set([
   'coverage-gap',
   'orphan-source',
   'thin-page',
+  'malformed-math',
 ]);
 
 const LINT_FINDING_SEVERITIES = new Set(['critical', 'warning', 'info']);

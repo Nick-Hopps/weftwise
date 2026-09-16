@@ -748,6 +748,7 @@ export const zhCN = {
   'health.finding.coverageGap': '覆盖缺口',
   'health.finding.orphanSource': '孤立来源',
   'health.finding.thinPage': '内容单薄页面',
+  'health.finding.malformedMath': '公式定界符异常',
   'health.remediation.awaitingApproval': '需要处理',
   'health.remediation.queued': '处理中',
   'health.remediation.fixed': '已解决',

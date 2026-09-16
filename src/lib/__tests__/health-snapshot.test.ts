@@ -56,6 +56,14 @@ describe('parseHealthSnapshot', () => {
     expect(parseHealthSnapshot(fullSnapshot)).toEqual(fullSnapshot);
   });
 
+  it('malformed-math 是合法 finding 类型', () => {
+    const snapshot = {
+      ...legacySnapshot,
+      findings: [{ ...finding, type: 'malformed-math' }],
+    };
+    expect(parseHealthSnapshot(snapshot).findings[0].type).toBe('malformed-math');
+  });
+
   it.each([
     ['只有 remediations', {
       ...legacySnapshot,
