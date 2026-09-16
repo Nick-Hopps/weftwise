@@ -1,0 +1,118 @@
+# 跨行 `$$` 围栏重铺 + Health 可见性（malformed-math）
+
+## 目的
+
+2026-09-16，`/wiki/cramers-rule-and-adjugate`（linear-algebra）从「数值验算」小节起**后半篇整段以原文形式露出**，最后两个 `## ` 小节标题消失。
+
+直接原因：文中三处 `$$\begin{aligned} … \end{aligned}$$` 的首尾 `$$` 与公式内容同行。remark-math（micromark-extension-math）的块级公式规则是：
+
+- 开头 `$$` 之后**同行**的文字是 meta，**静默丢弃**；
+- 闭合 `$$` 必须**独占一行**，否则块不闭合，一直吞到文末。
+
+于是 `\begin{aligned}` 被丢、块开到 EOF，后半篇全部进了一个 `katex-error` span。同页另有第 238 / 250 行两块同形态、以及一条带 `\tag{$\ast$}` 的单行 `$$…$$`——前两块被大块吞着看不见，修好 aligned 后即轮到它们出错，故 6 处一并手修（vault `1abcff3`）。
+
+**根因**：写入侧不变量「vault 里不存在渲染管线认不出的定界符」（`docs/specs/2026-09-15-math-delimiter-write-side-normalization.md`）只覆盖了 `\(…\)` / `\[…\]`。`$$…$$` 在归一函数里是**保护区原样拷贝**，坏形态藏在保护区里；prompt 已写明「`$$…$$` on their own lines」，模型照旧抖动，与上一版 spec 的判断一致：**确定性归一才是第一道防线**。
+
+同时确认：现有 Health 对此**零感知**。确定性 lint 只有 broken-link / missing-frontmatter / orphan / orphan-source / stale-source / thin-page 六类，没有任何渲染可解析性检查；语义 lint 走 LLM 看内容一致性。用户看到半篇文章消失，Health 面板全绿。
+
+## 目标不变量
+
+> **vault 里的 wiki markdown 正文中，跨行的 `$$` 块首尾围栏必须独占一行；违反不变量的页在 Health 里可见、可一键确定性修复。**
+
+## 术语
+
+- **形态 A（本轮治理）**：跨行 `$$` 块，开头行 `$$X`（X 非空）或闭合行 `Y$$`（Y 非空）任一成立。三个子形态：
+  1. 开头带内容 + 闭合带内容 → 开头内容丢失 **且** 块开到文末（本次事故）；
+  2. 开头带内容 + 闭合独占行 → 开头内容被当 meta **静默丢失**，块正常闭合；
+  3. 开头独占行 + 闭合带内容 → 块开到文末。
+- **形态 B（本轮不治，记已知边界）**：独占一段的单行 `$$…$$`。此管线按 `inlineMath` 渲染（无 `katex-display`），内容完整但不居中；`\tag` 等 display 专用命令报错。全 vault 77 处 / 4 文件，正确围栏形态 363 块。
+
+## 约束
+
+- **C1（沿用）渲染侧不改**：阅读页正文仍 `selectionBlocks: true` 且不归一。
+- **C2（沿用）单一真实源**：重铺逻辑进 `lib/math-delimiters.ts::normalizeMathDelimitersWithStats` 的 `$$` 保护区分支，不另起函数。`createChangeset`、ZIP 导入、repair 脚本三处调用方**零新接线**自动获得。
+- **C3（沿用）归一先于 validate**。
+- **C4 只治形态 A**（Nick 2026-09-16 决策）。形态 B 内容完整、77 处存量改写会动块原文触发派生物失锚，且会改变大量公式排版；不动。
+- **C5 三个子形态一律重铺**。子形态 2 虽不吞后文，但开头内容静默丢失是内容损失（`$$\begin{aligned}` 丢了环境声明后 KaTeX 必报错），与子形态 1/3 同治。
+- **C6 闭合点与 remark-math 一致**：闭合取开头之后的**下一个** `$$`（现有保护区扫描已如此）。块内单个 `$`（如 `\tag{$\ast$}`）不参与闭合判断。全篇无闭合 → 沿用「未闭合原样保留」，不猜。
+- **C7 容器前缀按 C8（2026-09-15）处理**：复用 `layoutDisplay` 的「逐行剥前缀 → 重铺前缀」；任一行前缀不一致整块拒绝、原样保留、计入 `skipped`。顶格时逐字节等价于「首尾各拆一行」。
+- **C8 计数分离**：新增 `reflowed`（重铺的块数），与 `replacements`（换定界符）分开。落库 warn 日志与 repair 报告都区分两者——否则「模型又吐 `\(`」和「模型又把 `$$` 贴内容」两种抖动混在一条日志里，prompt 加固各自的效果无从观察。
+- **C9 归一幂等**：重铺输出再过一遍归一必须零改动；已是围栏形态的 363 块逐字节不变。
+- **C10 finding ID 稳定**：`malformed-math` 的 `description` **不含计数**（计数放 `evidence.quote`），否则页内多一处坏块就换 ID，Health 里同一问题反复「新出现」。
+- **C11 验收看公式内容不看节点计数**（沿用 2026-09-15 C9）：比对 KaTeX `annotation[encoding="application/x-tex"]` 内容集合，空公式数为 0。
+- **C12 单模块零依赖**（沿用）：`lib/math-delimiters.ts` 继续不 import 任何东西。
+
+## 方案
+
+### 1. 归一函数：`$$` 保护区分支加重铺
+
+现状（`math-delimiters.ts`）：
+
+```ts
+if (two === '$$') {
+  const close = source.indexOf('$$', i + 2);
+  const stop = close === -1 ? n : close + 2;
+  out += source.slice(i, stop); i = stop; continue;
+}
+```
+
+改为：找到 `close` 后，若 `source.slice(i+2, close)` **含换行**（跨行块），判定形态 A：
+
+- `openRest = 开头行 $$ 之后到行尾`，`closeRest = 闭合行行首到 $$ 之前`（去掉容器前缀后）；
+- `openRest.trim() !== '' || closeRest.trim() !== ''` → 形态 A；
+- 取 `prefix = source.slice(lineStart(i), i)`，内容 = `[openRest, 中间各行, closeRest]` 过滤掉空的首尾段，交 `layoutDisplay(raw, prefix, closesLineEnd)` 铺成围栏；`null` → 原样保留 + `skipped += 1`；否则输出 + `reflowed += 1`。
+- 单行 `$$…$$`（无换行）、已合规的跨行块：原样拷贝，不计数。
+
+`MathDelimiterStats` 加 `reflowed: number`。
+
+### 2. 落库侧
+
+`wiki-transaction.ts::normalizeEntries` 改用 `WithStats` 版本，warn 日志按 `replacements` / `reflowed` 分别打（同一页两者都有则各一行）。ZIP 导入同理。无其它接线。
+
+### 3. lint 规则 `malformed-math`
+
+- `lib/contracts.ts::LintFinding['type']` 加 `'malformed-math'`；`lint-latest.ts::LINT_FINDING_TYPES`、`health-snapshot.ts`、`finding-row.tsx`、`remediation-router.ts` 各加一项。
+- `lint-deterministic.ts::checkMalformedMath(subject)`：对每页 `normalizeMathDelimitersWithStats(file.content)`，`replacements + reflowed + skipped > 0` 报一条：
+  - `severity: 'warning'`
+  - `description`：固定文案「页面含渲染管线无法正确解析的数学定界符」（无计数，C10）
+  - `evidence: [{ pageSlug, quote: 'replaced N / reflowed M / skipped K' }]`
+  - `suggestedFix`：skipped 为 0 → 「Fix 会确定性重写」；skipped > 0 → 「N 处需人工处理（容器前缀不一致）」。
+- 纳入 `runDeterministicChecksForSubject`。
+
+### 4. fix 处置：确定性 pre-pass
+
+- `fix-deterministic.ts::DETERMINISTIC_FIX_TYPES` 加 `'malformed-math'`。
+- `fix-service.ts` pre-pass：对 `malformed-math` finding，`entries.push({ action: 'update', path, content: doc 原文 })`——**不在 fix 里调归一**，归一由 `createChangeset` 漏斗完成（C2/C3）。与 missing-frontmatter 合并为同一个 Saga commit。
+- 归一后仍 `skipped > 0` 的页：`createChangeset` 产出内容与原文相等 → 视为「零写入」，按现有 `isUnresolvedOutcome` 语义标 `failed` 留在列表、可重试，不隐藏。
+- `emit('fix:deterministic', …)` 文案区分 frontmatter 数与 malformed-math 数。
+
+### 5. prompt 加固（第二道防线）
+
+- `examples/skills/ingest-writer.md` / `ingest-writer-outline.md` / `ingest-writer-section.md` / `ingest-enricher.md`：在既有定界符条款后补反例：
+  > Display math fences must be **alone on their line**: write `$$` ⏎ `\begin{aligned}…\end{aligned}` ⏎ `$$`. Never `$$\begin{aligned}` or `\end{aligned}$$` on the same line — the renderer drops the first line and swallows everything after the block.
+- 各 `version` +1；`builtin-manifest.ts::BUILTIN_UPGRADE_HASHES` 追加**当前** examples 副本的 sha256（否则 vault 里 `.llm-wiki/skills/` 的旧副本不升级）。vault 现有副本（writer v7、enricher v9）是应用早先自动升级留下、未 commit 的旧版，非手工编辑，无冲突。
+- `llm/prompts/{fix,curate,merge,split}-prompt.ts` 各补半句。
+
+### 6. 存量
+
+全 vault 扫描（2026-09-16）：形态 A 仅本篇 6 处，已手修并 commit。`npm run vault:repair-math-delimiters` dry-run 预期 `reflowed` 全 0，作为幂等性与判据一致性的验证（脚本报告加 `reflowed` 列）。
+
+## 成功标准
+
+1. 单元：形态 A 三子形态 × {顶格, 列表缩进, `> ` blockquote} 全部重铺为合规围栏；混合前缀 → `skipped`；单行 `$$…$$` 与既有围栏块逐字节不变；`\tag{$\ast$}` 块内单 `$` 不影响闭合判定；幂等（C9）。
+2. 回归 fixture：本篇**修复前**原文经 `renderAsStored()`（先归一再按阅读页配置渲染）得到 5 个 `h2`、0 `katex-error`、6 个 `katex-display`、`\ast` tag 出现在 annotation 集合中、空公式 0（C11）。
+3. `createChangeset` 送入形态 A 内容 → 落盘为围栏形态，日志含 `reflowed`。
+4. 对一个注入形态 A 的页跑 lint → 出现 `malformed-math` finding，ID 在再次注入第二处后不变（C10）；跑 fix → 页面重写、finding 消失、`fix:deterministic` 计数正确；注入混合前缀页 → fix 后 finding 留存标 `failed`。
+5. skill 哈希看门测试覆盖新版本；prompt 看门测试覆盖新增文案。
+6. `npm test` 全绿、`npx tsc --noEmit` 退出码 0。
+7. 浏览器实测 `/wiki/cramers-rule-and-adjugate` 与 Health 面板（对注入页）。
+
+## 已知边界
+
+- **形态 B（单行 `$$…$$` 按行内渲染）不在本轮**。后果：不居中；`\tag`、`\begin{aligned}` 等 display 专用写法在其中报错。存量 77 处 / 4 文件。若将来治理，改写会动块原文，需按 repair 脚本的派生物报告逐页取舍。
+- **经 Saga 的「无辜连带页」**（沿用 2026-09-15 已知边界）：本轮新增的重铺同样会随标签重命名等操作连带改写存量页；本次存量为 0，风险当下为空。
+- **`skipped` 的人工处理路径**仍是编辑器手改；Health 只保证它可见、不消失。
+
+## 评审处置
+
+（合并前由干净上下文子代理基于 commit 范围独立评审后填写。）
