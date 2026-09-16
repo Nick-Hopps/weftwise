@@ -299,6 +299,51 @@ describe('runFixJob (tool-loop)', () => {
       expect(emit).toHaveBeenCalledWith('fix:deterministic', expect.any(String), expect.objectContaining({ fixed: 2, frontmatter: 1, math: 1 }));
     });
 
+    it('同一页同时有 missing-frontmatter 与 malformed-math → 只推一条 entry（补 frontmatter 的那条，漏斗顺带归一），两条 finding 都 fixed（评审 Important 2）', async () => {
+      const missingRaw = finding('missing-frontmatter', 'a', 'missing title');
+      const mathRaw = finding('malformed-math', 'a', 'Malformed math: "a"');
+      const missing = identified(missingRaw);
+      const math = identified(mathRaw);
+      queueMock.get.mockReturnValueOnce(lintJob());
+      latestMock.selectLatestFindings.mockReturnValueOnce(snapshot([missing, math]));
+      lintMock.runDeterministicChecksForSubject.mockReturnValueOnce([missingRaw, mathRaw]);
+      postconditionMock.verifyJobPostconditions.mockResolvedValueOnce({
+        ...cleanReport,
+        scope: { ...cleanReport.scope, updatedSlugs: ['a'], touchedSlugs: ['a'] },
+      });
+
+      const result = await runFixJob(job({
+        subjectId: 's1',
+        remediationContext: context([missing.id, math.id]),
+      }), vi.fn());
+
+      expect(txMock.createChangeset).toHaveBeenCalledOnce();
+      const entries = txMock.createChangeset.mock.calls[0]![2] as Array<{ path: string; content: string }>;
+      expect(entries).toHaveLength(1);
+      expect(entries[0].content).not.toBe(MALFORMED);
+      expect(result).toMatchObject({
+        writes: 1,
+        perFindingOutcomes: { [missing.id]: 'fixed', [math.id]: 'fixed' },
+      });
+    });
+
+    it('页面文件已不存在 → 零写入，finding 记 failed（评审 Minor 5）', async () => {
+      storeMock.readPageRawInSubject.mockReturnValue(null);
+      const raw = finding('malformed-math', 'gone', 'Malformed math: "gone"');
+      const enriched = identified(raw);
+      queueMock.get.mockReturnValueOnce(lintJob());
+      latestMock.selectLatestFindings.mockReturnValueOnce(snapshot([enriched]));
+      lintMock.runDeterministicChecksForSubject.mockReturnValueOnce([raw]);
+
+      const result = await runFixJob(job({
+        subjectId: 's1',
+        remediationContext: context([enriched.id]),
+      }), vi.fn());
+
+      expect(txMock.applyChangeset).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ perFindingOutcomes: { [enriched.id]: 'failed' } });
+    });
+
     it('归一会拒绝的页（混合前缀）→ 零写入，finding 记 failed 而非 skipped，不隐藏', async () => {
       storeMock.readPageRawInSubject.mockReturnValue(UNFIXABLE);
       const raw = finding('malformed-math', 'a', 'Malformed math: "a"');

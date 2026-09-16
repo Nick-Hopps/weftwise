@@ -21,10 +21,11 @@
 
 ## 术语
 
-- **形态 A（本轮治理）**：跨行 `$$` 块，开头行 `$$X`（X 非空）或闭合行 `Y$$`（Y 非空）任一成立。三个子形态：
+- **形态 A（本轮治理）**：跨行 `$$` 块，开头行 `$$X`（X 非空）、闭合行 `Y$$`（Y 非空）或闭合行 `$$Z`（Z 非空，即闭合 `$$` 之后同行还有正文）任一成立。子形态：
   1. 开头带内容 + 闭合带内容 → 开头内容丢失 **且** 块开到文末（本次事故）；
   2. 开头带内容 + 闭合独占行 → 开头内容被当 meta **静默丢失**，块正常闭合；
-  3. 开头独占行 + 闭合带内容 → 块开到文末。
+  3. 开头独占行 + 闭合带内容 → 块开到文末；
+  4. 闭合 `$$` 之后同行带正文（`$$ tail`，评审 Important 1 补入）→ 块开到文末。块内只有一行时收成行内 `$$x$$ tail`（内容不丢、可渲染）；多行无安全铺法 → 原样保留计 `skipped`，Health 可见。
 - **形态 B（本轮不治，记已知边界）**：独占一段的单行 `$$…$$`。此管线按 `inlineMath` 渲染（无 `katex-display`），内容完整但不居中；`\tag` 等 display 专用命令报错。全 vault 77 处 / 4 文件，正确围栏形态 363 块。
 
 ## 约束
@@ -74,7 +75,7 @@ if (two === '$$') {
 - `lib/contracts.ts::LintFinding['type']` 加 `'malformed-math'`；`lint-latest.ts::LINT_FINDING_TYPES`、`health-snapshot.ts`、`finding-row.tsx`、`remediation-router.ts` 各加一项。
 - `lint-deterministic.ts::checkMalformedMath(subject)`：对每页 `normalizeMathDelimitersWithStats(file.content)`，`replacements + reflowed + skipped > 0` 报一条：
   - `severity: 'warning'`
-  - `description`：固定文案「页面含渲染管线无法正确解析的数学定界符」（无计数，C10）
+  - `description`：与其它确定性 finding 同风格的英文句，含 slug 与 subject（`Malformed math: "<slug>" (subject: <subject>) contains math delimiters the renderer cannot parse …`），**不含计数**（C10）
   - `evidence: [{ pageSlug, quote: 'replaced N / reflowed M / skipped K' }]`
   - `suggestedFix`：skipped 为 0 → 「Fix 会确定性重写」；skipped > 0 → 「N 处需人工处理（容器前缀不一致）」。
 - 纳入 `runDeterministicChecksForSubject`。
@@ -100,7 +101,7 @@ if (two === '$$') {
 ## 成功标准
 
 1. 单元：形态 A 三子形态 × {顶格, 列表缩进, `> ` blockquote} 全部重铺为合规围栏；混合前缀 → `skipped`；单行 `$$…$$` 与既有围栏块逐字节不变；`\tag{$\ast$}` 块内单 `$` 不影响闭合判定；幂等（C9）。
-2. 回归 fixture：本篇**修复前**原文经 `renderAsStored()`（先归一再按阅读页配置渲染）得到 5 个 `h2`、0 `katex-error`、6 个 `katex-display`、`\ast` tag 出现在 annotation 集合中、空公式 0（C11）。
+2. 回归 fixture：本篇**修复前**原文经 `renderAsStored()`（先归一再按阅读页配置渲染）得到 5 个 `h2`、文末段落完整、≥5 个 `katex-display`、三块 `aligned` 的 annotation 内容完整、空公式 0（C11）；**唯一残留的 `katex-error` 必须是形态 B 那条单行 `\tag`**——初版此处写「0 katex-error、`\ast` 进 annotation」，与 C4「形态 B 不治」自相矛盾（评审 Important 3 逼出），按 C4 收窄。
 3. `createChangeset` 送入形态 A 内容 → 落盘为围栏形态，日志含 `reflowed`。
 4. 对一个注入形态 A 的页跑 lint → 出现 `malformed-math` finding，ID 在再次注入第二处后不变（C10）；跑 fix → 页面重写、finding 消失、`fix:deterministic` 计数正确；注入混合前缀页 → fix 后 finding 留存标 `failed`。
 5. skill 哈希看门测试覆盖新版本；prompt 看门测试覆盖新增文案。
@@ -112,6 +113,8 @@ if (two === '$$') {
 - **形态 B（单行 `$$…$$` 按行内渲染）不在本轮**。后果：不居中；`\tag`、`\begin{aligned}` 等 display 专用写法在其中报错。存量 77 处 / 4 文件。若将来治理，改写会动块原文，需按 repair 脚本的派生物报告逐页取舍。
 - **经 Saga 的「无辜连带页」**（沿用 2026-09-15 已知边界）：本轮新增的重铺同样会随标签重命名等操作连带改写存量页；本次存量为 0，风险当下为空。
 - **`skipped` 的人工处理路径**仍是编辑器手改；Health 只保证它可见、不消失。
+- **列表标记行直接开栏的块**（`- $$x\n  y\n  $$`）：前缀 `- ` 不是容器前缀，被当行内公式原样拷贝；remark 实测解析为 `listItem > math` 且 `x` 当 meta 丢失。与 `\[` 分支既有 C8 规则一致，本轮不治、不可见（评审 Minor 4）。
+- **引用块 / 列表内的围栏代码**（`> ```…`）不被识别为保护区：围栏判定要求顶格，其中若出现跨行 `$$` 会被重铺。`\[` 分支同样如此，既有边界（评审 Minor 7）。
 
 ## 实现偏差
 
@@ -119,7 +122,9 @@ if (two === '$$') {
 - **`describeMathStats` 落在 `lib/math-delimiters.ts`** 而非 `wiki-transaction.ts`：ZIP 导入与 repair 脚本都要同一措辞，放 Saga 模块会让 `subject-archive.ts` 反向依赖 Saga。
 - **Fix pre-pass 的「零写入」判定**用 `normalizeMathDelimitersWithStats(raw).text === raw` 干跑一次而非「交给漏斗后比对」：skipped-only 的页若仍入 changeset，会作为一次无内容变化的 update 被 Saga 提交，`touchedSlugs` 含它 → 归因误判 `fixed`。干跑与漏斗是同一函数，判据不会漂移。
 - **归因用新增可选参数 `unresolvedDeterministicIds`** 而非复用 `blockedWrite`：后者语义是「写白名单挡下」，只对 LLM 类 finding 生效；语义不同不硬塞。
-- **T1 的失败测试与实现在同一轮落下**，但按「先写测试 → 跑出 12 条失败 → 实现 → 全绿」的顺序执行，留有失败输出；T3 是先写测试再实现但两者同一批提交，失败输出仅覆盖 T3 修正后的那条（`description` 跨页比较写错，改为同页比较）。
+- **T1 的失败测试与实现在同一轮落下**，但按「先写测试 → 跑出 12 条失败 → 实现 → 全绿」的顺序执行，留有失败输出；T3 是先写测试再实现但两者同一批提交，失败输出仅覆盖 T3 修正后的那条（C10 测试初版把两页的 description 直接相等比较，两页 slug 不同必然不等，改为「除 slug 外逐字相同且不含计数」的跨页比较）。
+- **Fix pre-pass 同页双 finding 去重**（评审 Important 2）：先推 missing-frontmatter 的 entry，malformed-math 跳过已占用的 path——补好 frontmatter 的内容同样经漏斗归一，一条 entry 两个问题一起解决，归因由 `touchedSlugs` 判 fixed。页面文件不存在也计入 `unresolvedDeterministicIds`（评审 Minor 5）。
+- **一条既有用例的断言按意图改写**：`markdown-client-math-delimiters.test.ts` 的「已有 `$$…$$` 内部不改写」用的输入是 `$$\n…\n$$ 与 $…$`——闭合后同行带正文，正是子形态 4；旧断言「逐字节不变」固化了一个会吞页的形态。改为断言「公式体内一个字节不动 + 单行内容收成行内」，并另加围栏合规输入逐字节不变的断言。
 
 ## 验证记录
 
@@ -130,4 +135,17 @@ if (two === '$$') {
 
 ## 评审处置
 
-（合并前由干净上下文子代理基于 commit 范围独立评审后填写。）
+合并前由干净上下文子代理基于 `main..HEAD` 的 diff 与本 spec 独立评审（2026-09-16）。逐条对照代码库核实后处置：
+
+| 级别 | 意见 | 处置 |
+|---|---|---|
+| Important | 闭合 `$$` 之后同行带正文（`$$ tail`）被判「已合规」逐字节拷贝，块照旧开到文末且 Health 不可见；spec「目的」与「术语」自相矛盾 | **采纳**。用本仓库 remark-math 复现（`$$\nx\n$$ tail\n\npara` → 单个 math 节点到文末）。合规判定加 `closesLineEnd`；多行 → `skipped`、单行 → 行内。术语补子形态 4。一条既有用例因此改断言（见实现偏差） |
+| Important | 同页同时有 missing-frontmatter 与 malformed-math → 同 path 两条 update，送原文的那条缺 frontmatter 让 `validateChangeset` 整批拒绝；若通过则后者覆盖前者 | **采纳**。pre-pass 先推 frontmatter entry，malformed-math 跳过已占用 path；补同页双 finding 测试断言只有一条 entry 且两条都 fixed |
+| Important | 成功标准 2 的渲染级回归（`renderAsStored`）缺失 | **采纳并修正 spec 自身矛盾**：补渲染回归测试；初版标准写「0 katex-error、`\ast` 进 annotation」与 C4「形态 B 不治」冲突——那条 `\tag` 是单行 `$$`，本轮刻意不动，必然仍报 `\tag works only in display`。标准改为「唯一残留错误必须就是那条」 |
+| Minor | 列表标记行直接开栏的块不治且不可见 | 记入已知边界 |
+| Minor | `readPageRawInSubject` 返回 null 时归因落 `skipped` | 采纳，与归一拒绝同路记 `failed`，补测试 |
+| Minor | 实现偏差里对 C10 测试的记述与实际相反 | 采纳，改正 |
+| Minor | 引用块 / 列表内围栏代码不作保护区 | 记入已知边界（既有） |
+| Minor | §3 description 文案与实现不同 | 采纳，spec 改成实际文案 |
+| Minor | `research-provenance.ts` zod 枚举未加新类型 | 评审自行核实入口被 `RESEARCH_FINDING_TYPES` 门控，无需改动；不动 |
+| — | 五个 skill 升级哈希、全部按类型穷举的接线点、归一函数其它边界、finding ID、零写入 `failed` 链路 | 评审核实无问题 |

@@ -1,4 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactElement } from 'react';
 
@@ -42,8 +44,13 @@ describe('normalizeMathDelimiters — 纯函数', () => {
   });
 
   it('已有 $…$ / $$…$$ 内部不改写（\\\\[1em] 是换行间距）', () => {
+    // 2026-09-16 起：闭合 `$$` 之后同行带正文属于形态 A（remark-math 会让块开到文末），
+    // 单行内容收成行内 `$$…$$`；本用例守的是「公式体内的 \\[1em] 与 \(x\) 一个字节不动」。
     const src = '$$\na \\\\[1em] b\n$$ 与 $\\\\(x\\\\)$';
-    expect(normalizeMathDelimiters(src)).toBe(src);
+    expect(normalizeMathDelimiters(src)).toBe('$$a \\\\[1em] b$$ 与 $\\\\(x\\\\)$');
+    // 围栏合规时逐字节不变
+    const fenced = '$$\na \\\\[1em] b\n$$\n\n与 $\\\\(x\\\\)$';
+    expect(normalizeMathDelimiters(fenced)).toBe(fenced);
   });
 
   it('裸 \\\\[x\\] 是 LaTeX 换行加普通括号，不改写', () => {
@@ -165,6 +172,22 @@ describe('renderMarkdown — LaTeX 定界符归一化', () => {
         selectionBlocks: true,
       }),
     );
+
+  it('真实回归：cramers-rule 修复前原文按阅读页配置渲染——5 个 h2、后文完整、≥5 display、空公式 0；唯一残留错误是形态 B 的 \\tag（spec 成功标准 2 / C4）', () => {
+    const before = readFileSync(join(__dirname, 'fixtures/cramers-rule-before.md'), 'utf8');
+    const html = renderAsStored(before);
+    expect([...html.matchAll(/<h2[^>]*>/g)]).toHaveLength(5);
+    expect(html).toContain('转而使用高斯消元及其变体');
+    expect((html.match(/katex-display/g) ?? []).length).toBeGreaterThanOrEqual(5);
+    // 形态 A 的三块 aligned 都渲染成了内容完整的 display 公式
+    const tex = texOf(html);
+    expect(tex.filter((t) => t.includes('\\begin{aligned}'))).toHaveLength(3);
+    expect(tex.filter((t) => t.trim() === '')).toEqual([]);
+    // 形态 B（单行 `$$…$$` 按行内渲染）本轮刻意不治：唯一残留的 katex-error 必须就是那条 `\tag`
+    const errors = [...html.matchAll(/katex-error" title="([^"]*)"/g)].map((m) => m[1]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('\\tag works only in display equations');
+  });
 
   it('引用块内的多行公式：渲染出的 KaTeX 必须带着公式内容，且 callout 结构完好', () => {
     const html = renderAsStored('> [!note] 提示\n> \\[\n> \\ker(A)=\\{0\\}\n> \\]\n> 收尾说明。\n');

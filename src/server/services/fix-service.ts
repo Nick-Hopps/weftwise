@@ -358,25 +358,34 @@ export async function runFixJob(
     const entries: ChangesetEntry[] = [];
     let frontmatterCount = 0;
     let mathCount = 0;
+    // 同一页可能同时有 missing-frontmatter 与 malformed-math：补 frontmatter 的 entry 同样经漏斗归一，
+    // 一条 entry 两个问题一起解决。先处理 frontmatter，再让 malformed-math 跳过已占用的 path——
+    // 否则同 path 两条 update 里送原文的那条缺 frontmatter，validateChangeset 会把整批拒掉。
+    const mathFindings = frontmatter.filter((f) => f.type === 'malformed-math');
+    const claimedPaths = new Set<string>();
     for (const finding of frontmatter) {
+      if (finding.type === 'malformed-math') continue;
       const path = buildWikiPath(subject.slug, finding.pageSlug);
-      if (finding.type === 'malformed-math') {
-        // 原文原样送 Saga：归一是 createChangeset 漏斗的职责（C2/C3），fix 不自己改内容。
-        // 这里只干跑一次判断「漏斗能不能改动它」，否则一条 skipped-only 的页会被当成无谓 update 提交。
-        const raw = readPageRawInSubject(subject.slug, finding.pageSlug);
-        if (raw === null) continue;
-        if (normalizeMathDelimitersWithStats(raw).text === raw) {
-          unresolvedDeterministicIds.add(finding.id);
-          continue;
-        }
-        entries.push({ action: 'update', path, content: raw });
-        mathCount += 1;
-        continue;
-      }
       const doc = readPageInSubject(subject.slug, finding.pageSlug);
       if (!doc) continue;
       entries.push({ action: 'update', path, content: fixMissingFrontmatter(finding.pageSlug, doc, now) });
+      claimedPaths.add(path);
       frontmatterCount += 1;
+    }
+    for (const finding of mathFindings) {
+      const path = buildWikiPath(subject.slug, finding.pageSlug);
+      if (claimedPaths.has(path)) continue; // 归因交给 touchedSlugs：该页被写到即 fixed
+      // 原文原样送 Saga：归一是 createChangeset 漏斗的职责（C2/C3），fix 不自己改内容。
+      // 这里只干跑一次判断「漏斗能不能改动它」，否则一条 skipped-only 的页会被当成无谓 update 提交。
+      const raw = readPageRawInSubject(subject.slug, finding.pageSlug);
+      if (raw === null || normalizeMathDelimitersWithStats(raw).text === raw) {
+        // 页面已不存在，或归一拒绝（混合前缀）：零写入但问题仍在 → failed，不能记成「无需更改」。
+        unresolvedDeterministicIds.add(finding.id);
+        continue;
+      }
+      entries.push({ action: 'update', path, content: raw });
+      claimedPaths.add(path);
+      mathCount += 1;
     }
     if (entries.length > 0) {
       const changeset = createChangeset(job.id, subject, entries);

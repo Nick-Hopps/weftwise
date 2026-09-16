@@ -132,6 +132,21 @@ describe('normalizeMathDelimitersWithStats — 跨行 $$ 围栏重铺（形态 A
     expect(out.reflowed).toBe(1);
   });
 
+  it('闭合 $$ 之后同行还有正文（`$$ tail`）：多行块无安全铺法 → 原样保留、计 skipped（评审 Important 1）', () => {
+    // remark-math 实测：`$$\nx\n$$ tail\n\npara` 解析为一个 math 节点，value 一直到文末——与本次事故同一失败类别。
+    const src = '$$\nx\ny\n$$ tail\n\n后文';
+    const out = runStats(src);
+    expect(out.text).toBe(src);
+    expect(out.skipped).toBe(1);
+    expect(out.reflowed).toBe(0);
+  });
+
+  it('闭合 $$ 之后带正文但块内只有一行：收成行内 `$$x$$ tail`，内容不丢', () => {
+    const out = runStats('$$\nx\n$$ tail\n\n后文');
+    expect(out.text).toBe('$$x$$ tail\n\n后文');
+    expect(out.reflowed).toBe(1);
+  });
+
   it('全篇无闭合 $$：原样保留、零计数', () => {
     const src = '$$\\begin{aligned}\na&=1\n后文一直没有闭合';
     const out = runStats(src);

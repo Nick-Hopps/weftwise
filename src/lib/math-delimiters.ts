@@ -130,14 +130,17 @@ export function normalizeMathDelimitersWithStats(source: string): MathDelimiterS
       const openRest = inner.slice(0, inner.indexOf('\n'));
       const closeLine = inner.slice(inner.lastIndexOf('\n') + 1);
       const closeClean = closeLine.trim() === '' || closeLine.trimEnd() === prefix.trimEnd();
-      if (openRest.trim() === '' && closeClean) {
+      // 闭合 `$$` 之后同行还有正文（`$$ tail`）同样让块开到文末——闭合围栏必须**整行**只有 `$$`。
+      const closesLineEnd = isBlankTo(close + 2, lineEnd(close + 2));
+      if (openRest.trim() === '' && closeClean && closesLineEnd) {
         // 已合规的围栏块：逐字节拷贝。
         out += source.slice(i, close + 2); i = close + 2; continue;
       }
       // 形态 A：重铺为首尾独占行的围栏，容器前缀逐行剥掉再铺回（同 `\[…\]` 的 C8 规则）。
-      const laid = layoutDisplay(inner, prefix, isBlankTo(close + 2, lineEnd(close + 2)));
-      if (laid === null || !laid.startsWith('$$\n')) {
-        // 前缀不一致（或闭合后同行还有正文）→ 原样保留、计 skipped，交人工处理。
+      // 闭合后带正文时 layoutDisplay 只对单行内容给出行内形态，多行返回 null → skipped 交人工。
+      const laid = layoutDisplay(inner, prefix, closesLineEnd);
+      if (laid === null) {
+        // 前缀不一致 / 多行且闭合后同行还有正文 → 原样保留、计 skipped，交人工处理。
         out += source.slice(i, close + 2); skipped += 1; i = close + 2; continue;
       }
       out += laid; reflowed += 1; i = close + 2; continue;
