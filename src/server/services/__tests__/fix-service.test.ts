@@ -22,7 +22,7 @@ const pagesMock = vi.hoisted(() => ({
 vi.mock('@/server/db/repos/pages-repo', () => pagesMock);
 const storeMock = vi.hoisted(() => ({
   readPageInSubject: vi.fn(() => ({ frontmatter: { title: 'A', created: '', updated: '', tags: [], sources: [] }, body: 'body' })),
-  readPageRawInSubject: vi.fn((_subjectSlug: string, _slug: string): string | null => null),
+  readPageRawInSubject: vi.fn((): string | null => null),
 }));
 vi.mock('@/server/wiki/wiki-store', () => storeMock);
 vi.mock('@/server/db/repos/settings-repo', () => ({ getWikiLanguage: vi.fn(() => 'English') }));
