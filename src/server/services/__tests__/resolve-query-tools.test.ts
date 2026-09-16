@@ -52,7 +52,6 @@ describe('resolveQueryTools', () => {
       'workflow.reenrich.start',
       'workflow.research.start',
       'workflow.cancel',
-      'wiki.reenrich',
       'wiki.move',
     ]);
     expect(propose).not.toEqual(expect.arrayContaining([
@@ -76,7 +75,6 @@ describe('resolveQueryTools', () => {
       'workflow.reenrich.start',
       'workflow.research.start',
       'workflow.cancel',
-      'wiki.reenrich',
       'wiki.move',
     ]));
   });

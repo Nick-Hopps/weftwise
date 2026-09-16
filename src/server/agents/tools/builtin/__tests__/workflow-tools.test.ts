@@ -40,17 +40,4 @@ describe('Phase 3C workflow builtin', () => {
     expect(ctx[callback]).toHaveBeenCalledWith(expected);
     expect(ctx.onPendingAction).toHaveBeenCalledWith(result);
   });
-
-  it('wiki.reenrich 委托新审批语义并记录弃用日志', async () => {
-    const ctx = context();
-    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const result = await createBuiltinToolRegistry().get('wiki.reenrich')!.handler(
-      { slug: 'page-a' },
-      ctx as never,
-    );
-    expect(ctx.previewWorkflowReenrich).toHaveBeenCalledWith('page-a');
-    expect(ctx.onPendingAction).toHaveBeenCalledWith(result);
-    expect(warning).toHaveBeenCalledWith(expect.stringContaining('wiki.reenrich'));
-    warning.mockRestore();
-  });
 });

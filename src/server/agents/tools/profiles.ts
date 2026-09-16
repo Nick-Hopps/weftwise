@@ -105,7 +105,6 @@ const PROFILES: Record<ToolProfileId, ToolProfile> = {
       'workflow.reenrich.start',
       'workflow.research.start',
       'workflow.cancel',
-      'wiki.reenrich',
       'wiki.move',
       'wiki.image.insert',
     ],

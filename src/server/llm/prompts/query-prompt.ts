@@ -221,8 +221,7 @@ const QUERY_PROPOSE_TOOL_PROMPT = `- \`wiki_preview_change\`: create an approval
 - \`workflow_reenrich_start\`: create a PendingAction preview for re-enriching one active-subject page. It does not enqueue the job.
 - \`workflow_research_start\`: create a PendingAction preview for researching one topic. Research candidates still require a later separate approval before import.
 - \`workflow_cancel\`: create a PendingAction preview for cancelling one active-subject non-terminal job. It does not cancel the job.
-- \`wiki_move\`: create a PendingAction preview for changing one active-subject page's canonical slug/path. It does not change the title and never moves across subjects.
-- \`wiki_reenrich\`: deprecated alias of \`workflow_reenrich_start\`; prefer the workflow command.`;
+- \`wiki_move\`: create a PendingAction preview for changing one active-subject page's canonical slug/path. It does not change the title and never moves across subjects.`;
 
 const QUERY_IMAGE_INSERT_TOOL_PROMPT = `- \`wiki_image_insert\`: propose generating one explanatory image below the trusted canonical selection attached to this request. It does not call the image model or modify the page before approval.`;
 

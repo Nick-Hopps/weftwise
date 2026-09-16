@@ -87,6 +87,12 @@ describe('QUERY_AGENTIC_SYSTEM_PROMPT', () => {
     expect(prompt).not.toMatch(/list every page/i);
   });
 
+  it('propose 模式不再介绍弃用别名 wiki_reenrich，只讲 workflow_reenrich_start', () => {
+    const propose = buildQueryAgenticSystemPrompt({ mode: 'propose' });
+    expect(propose).toContain('workflow_reenrich_start');
+    expect(propose).not.toContain('wiki_reenrich');
+  });
+
   it('明确跨主题列出、搜索、读取与带前缀引用纪律', () => {
     expect(prompt).toContain('subject_list');
     expect(prompt).toContain('wiki_search_cross_subject');

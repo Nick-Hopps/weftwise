@@ -8,10 +8,14 @@ describe('createBuiltinToolRegistry', () => {
     expect(registry.get('commit_changeset')).toBeUndefined();
   });
 
+  it('不再注册 workflow.reenrich.start 的弃用别名 wiki.reenrich', () => {
+    expect(createBuiltinToolRegistry().get('wiki.reenrich')).toBeUndefined();
+  });
+
   it('共享写工具描述不包含 Query 专属的口头确认授权', () => {
     const registry = createBuiltinToolRegistry();
     for (const name of [
-      'wiki.reenrich', 'wiki.create', 'wiki.update', 'wiki.patch', 'wiki.delete',
+      'wiki.create', 'wiki.update', 'wiki.patch', 'wiki.delete',
       'wiki.metadata.patch', 'wiki.link.ensure',
     ]) {
       expect(registry.get(name)?.description).not.toMatch(/confirm|prior turn/i);
@@ -51,12 +55,11 @@ describe('createBuiltinToolRegistry', () => {
 
   it('注册 Phase 3C 工作流控制工具并保持启动取消为提案副作用', () => {
     const registry = createBuiltinToolRegistry();
-    expect(registry.resolve(['*'])).toHaveLength(30);
+    expect(registry.resolve(['*'])).toHaveLength(29);
     expect(registry.get('workflow.status')).toMatchObject({ sideEffect: 'none' });
     expect(registry.get('workflow.reenrich.start')).toMatchObject({ sideEffect: 'propose' });
     expect(registry.get('workflow.research.start')).toMatchObject({ sideEffect: 'propose' });
     expect(registry.get('workflow.cancel')).toMatchObject({ sideEffect: 'propose' });
-    expect(registry.get('wiki.reenrich')).toMatchObject({ sideEffect: 'propose' });
   });
 
   it('注册 enrich 专用图片生图工具且不产生写副作用', () => {

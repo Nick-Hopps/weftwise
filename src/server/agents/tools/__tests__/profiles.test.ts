@@ -38,10 +38,10 @@ describe('resolveToolProfile', () => {
       'workflow.reenrich.start',
       'workflow.research.start',
       'workflow.cancel',
-      'wiki.reenrich',
       'wiki.move',
       'wiki.image.insert',
     ]);
+    expect(propose).not.toContain('wiki.reenrich');
     for (const writeTool of [
       'wiki.create', 'wiki.update', 'wiki.patch', 'wiki.delete',
       'wiki.metadata.patch', 'wiki.link.ensure', 'image.generate',
