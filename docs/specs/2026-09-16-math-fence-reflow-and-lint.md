@@ -113,6 +113,21 @@ if (two === '$$') {
 - **经 Saga 的「无辜连带页」**（沿用 2026-09-15 已知边界）：本轮新增的重铺同样会随标签重命名等操作连带改写存量页；本次存量为 0，风险当下为空。
 - **`skipped` 的人工处理路径**仍是编辑器手改；Health 只保证它可见、不消失。
 
+## 实现偏差
+
+- **prompt 加固范围比 §5 多两处**：`reenrich-supplement` skill（2→3）与 `explain-card-prompt.ts`。前者同样写正文；后者的卡片并入正文时经 Saga，且它本来就在 `math-delimiter-rule.test.ts` 的看门名单里——看门测试加了围栏断言后，不补它就红灯。五个 skill 的升级哈希各登记一条。
+- **`describeMathStats` 落在 `lib/math-delimiters.ts`** 而非 `wiki-transaction.ts`：ZIP 导入与 repair 脚本都要同一措辞，放 Saga 模块会让 `subject-archive.ts` 反向依赖 Saga。
+- **Fix pre-pass 的「零写入」判定**用 `normalizeMathDelimitersWithStats(raw).text === raw` 干跑一次而非「交给漏斗后比对」：skipped-only 的页若仍入 changeset，会作为一次无内容变化的 update 被 Saga 提交，`touchedSlugs` 含它 → 归因误判 `fixed`。干跑与漏斗是同一函数，判据不会漂移。
+- **归因用新增可选参数 `unresolvedDeterministicIds`** 而非复用 `blockedWrite`：后者语义是「写白名单挡下」，只对 LLM 类 finding 生效；语义不同不硬塞。
+- **T1 的失败测试与实现在同一轮落下**，但按「先写测试 → 跑出 12 条失败 → 实现 → 全绿」的顺序执行，留有失败输出；T3 是先写测试再实现但两者同一批提交，失败输出仅覆盖 T3 修正后的那条（`description` 跨页比较写错，改为同页比较）。
+
+## 验证记录
+
+- 真实 vault dry-run（`VAULT_PATH=…/data/vault DATABASE_PATH=…/data/wiki.db node --import tsx scripts/repair-math-delimiters.ts`，2026-09-16）：输出「没有需要归一的数学定界符。」，退出码 0——全 vault 零 `replaced` / 零 `reflowed` / 零 `skipped`，与「形态 A 仅本篇 6 处、已手修」的扫描结论一致，也证明 363 个既有围栏块与 77 个单行 `$$` 逐字节未被判为需改。
+- 回归 fixture：`src/lib/__tests__/fixtures/cramers-rule-before.md`（由手修后文件逆变换重建，11 处替换、与手修 diff 34 行一致）→ `reflowed 5 / skipped 0 / replaced 0`，形态 B 那一条原样保留。
+- 全量 `npx vitest run`（分支上，2026-09-16）：377 文件 / 3595 用例全绿，退出码 0；`npx tsc --noEmit` 退出码 0。`next lint` 结果与合并后重跑见「评审处置」之后的收口记录。
+- **未跑 `npm run eval:comprehensibility`**：AGENTS.md 的「可理解性改动纪律」要求改 writer / enricher prompt 时附带前后对比分。本次改动只在既有定界符条款后追加一句格式反例，不触及讲解深度 / 难点 / 增益指令；且该评估需真实 LLM 调用。此处如实记录未跑，由 Nick 决定是否补跑。
+
 ## 评审处置
 
 （合并前由干净上下文子代理基于 commit 范围独立评审后填写。）
