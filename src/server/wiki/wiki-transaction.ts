@@ -32,7 +32,7 @@ import {
   collectPageIdentityMoves,
   migratePageIdentityCaches,
 } from './page-identity-migration';
-import { normalizeMathDelimiters } from '@/lib/math-delimiters';
+import { describeMathStats, normalizeMathDelimitersWithStats } from '@/lib/math-delimiters';
 import { createLogger } from '../logging';
 import type { Changeset, ChangesetEntry, Subject } from '@/lib/contracts';
 
@@ -69,12 +69,13 @@ export function normalizeWikiMarkdownEntries(entries: ChangesetEntry[]): Changes
     ) {
       return entry;
     }
-    const content = normalizeMathDelimiters(entry.content);
-    if (content === entry.content) return entry;
+    const stats = normalizeMathDelimitersWithStats(entry.content);
+    if (stats.text === entry.content) return entry;
     changed = true;
-    // 可观测性：这一行是 prompt 加固效果的唯一反馈——模型又吐 `\(…\)` 时能在 job 日志里看见。
-    log.warn(`normalized LaTeX math delimiters on write: ${entry.path}`);
-    return { ...entry, content };
+    // 可观测性：这一行是 prompt 加固效果的唯一反馈——模型又吐 `\(…\)` 或又把 `$$` 贴在内容上时
+    // 能在 job 日志里看见。两种抖动分开计，各自的 prompt 加固效果才可观察。
+    log.warn(`normalized math delimiters on write: ${entry.path} (${describeMathStats(stats)})`);
+    return { ...entry, content: stats.text };
   });
   return changed ? next : entries;
 }

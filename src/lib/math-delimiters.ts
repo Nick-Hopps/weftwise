@@ -63,6 +63,18 @@ export interface MathDelimiterStats {
 }
 
 /**
+ * 计数的日志 / 报告片段：只列非零项，形如 `replaced 2, reflowed 1`。
+ * 落库 warn 日志、ZIP 导入日志与 repair 报告共用，三处措辞不漂移。
+ */
+export function describeMathStats(stats: MathDelimiterStats): string {
+  const parts: string[] = [];
+  if (stats.replacements > 0) parts.push(`replaced ${stats.replacements}`);
+  if (stats.reflowed > 0) parts.push(`reflowed ${stats.reflowed}`);
+  if (stats.skipped > 0) parts.push(`skipped ${stats.skipped}`);
+  return parts.join(', ');
+}
+
+/**
  * `normalizeMathDelimiters` 的带计数版本 —— 同一趟扫描，报告改了多少处。
  *
  * 之所以是同一个扫描器而不是另写一个探测函数：任何「哪些 `\(` 该算数」的第二份实现

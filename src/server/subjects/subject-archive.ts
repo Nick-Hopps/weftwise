@@ -18,7 +18,7 @@ import { indexTouchedPages } from '../wiki/indexer';
 import { scanWikiPages } from '../wiki/wiki-store';
 import { commitVaultChanges } from '../git/git-service';
 import { acquireVaultLock } from '../wiki/vault-mutex';
-import { normalizeMathDelimiters } from '@/lib/math-delimiters';
+import { describeMathStats, normalizeMathDelimitersWithStats } from '@/lib/math-delimiters';
 import { createLogger } from '../logging';
 import type { Source, Subject } from '@/lib/contracts';
 import {
@@ -124,10 +124,10 @@ function restoreSourcesForSubject(subject: Subject): number {
 function normalizeImportedFile(rel: string, subjectSlug: string, data: Buffer): Buffer {
   if (!rel.startsWith(`wiki/${subjectSlug}/`) || !rel.endsWith('.md')) return data;
   const text = data.toString('utf-8');
-  const normalized = normalizeMathDelimiters(text);
-  if (normalized === text) return data;
-  log.warn(`normalized LaTeX math delimiters on import: ${rel}`);
-  return Buffer.from(normalized, 'utf-8');
+  const stats = normalizeMathDelimitersWithStats(text);
+  if (stats.text === text) return data;
+  log.warn(`normalized math delimiters on import: ${rel} (${describeMathStats(stats)})`);
+  return Buffer.from(stats.text, 'utf-8');
 }
 
 export interface ImportOptions {
