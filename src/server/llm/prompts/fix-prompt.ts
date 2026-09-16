@@ -29,7 +29,7 @@ ${generalTools}
 - Only emit [[wikilinks]] to pages that exist; a broken or unresolved link causes the edit to be rejected.
 - Never create or append a \`Related\` section or list.
 - If you cannot find an existing unique natural anchor in the source body, skip that cross-reference.${bypassRule}
-- Math delimiters MUST be \`$…$\` (inline) or \`$$…$$\` on their own lines (display); never \`\\(…\\)\` or \`\\[…\\]\` — the renderer does not recognise the LaTeX-native forms and the formula shows up as literal text.
+- Math delimiters MUST be \`$…$\` (inline) or \`$$…$$\` on their own lines (display); never \`\\(…\\)\` or \`\\[…\\]\` — the renderer does not recognise the LaTeX-native forms and the formula shows up as literal text. Display \`$$\` fences must sit alone on their own line (\`$$\` ⏎ formula ⏎ \`$$\`); never \`$$\\begin{aligned}\` or \`\\end{aligned}$$\` on one line — the renderer drops the opening line and swallows the rest of the page.
 - Never touch the \`index\` or \`log\` pages. Do not translate slugs, titles, wikilink targets, or code.
 - Edits are capped; when a tool returns ok:false (limit reached / protected / would leave a broken link), stop attempting that action.
 

@@ -19,11 +19,18 @@ import { buildFixAgenticSystemPrompt } from '../fix-prompt';
 
 const SKILLS_DIR = join(__dirname, '../../../../..', 'examples/skills');
 
-/** 条款的两个不可缺半边：正面指定 `$`，反面点名 `\(` / `\[`。 */
+/**
+ * 条款的不可缺半边：正面指定 `$`，反面点名 `\(` / `\[`；
+ * 以及 2026-09-16 补的围栏独占行要求——必须带 `$$\begin{aligned}` 这个具体反例，
+ * 「on their own lines」这几个字模型已经视而不见过一次（cramers-rule 后半篇因此消失）。
+ * 见 `docs/specs/2026-09-16-math-fence-reflow-and-lint.md`。
+ */
 function assertRule(label: string, text: string) {
   expect(text, `${label} 缺少 $ 定界符的正面要求`).toMatch(/\$…\$/);
   expect(text, `${label} 缺少对 \\( / \\[ 的点名禁止`).toMatch(/\\\(…\\\)/);
   expect(text, `${label} 缺少对 \\[ 的点名禁止`).toMatch(/\\\[…\\\]/);
+  expect(text, `${label} 缺少「$$ 围栏独占一行」的要求`).toMatch(/alone on (?:its|their) own line/);
+  expect(text, `${label} 缺少 $$\\begin{aligned} 同行的具体反例`).toMatch(/\$\$\\begin\{aligned\}/);
 }
 
 describe('写正文的 prompt 必须禁用 LaTeX 原生定界符', () => {
