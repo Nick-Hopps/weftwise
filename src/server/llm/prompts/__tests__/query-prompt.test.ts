@@ -79,6 +79,14 @@ describe('QUERY_AGENTIC_SYSTEM_PROMPT', () => {
     expect(prompt).toMatch(/other subject/i);
   });
 
+  it('说明三个证据工具，并要求 wiki_list 跟 nextCursor 翻到底', () => {
+    expect(prompt).toContain('wiki_inspect');
+    expect(prompt).toContain('source_search');
+    expect(prompt).toContain('source_read');
+    expect(prompt).toMatch(/wiki_list[\s\S]*nextCursor/);
+    expect(prompt).not.toMatch(/list every page/i);
+  });
+
   it('明确跨主题列出、搜索、读取与带前缀引用纪律', () => {
     expect(prompt).toContain('subject_list');
     expect(prompt).toContain('wiki_search_cross_subject');

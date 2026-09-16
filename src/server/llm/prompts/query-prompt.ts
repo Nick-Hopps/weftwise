@@ -203,9 +203,11 @@ Please answer the question using only the wiki pages above. Include citations fo
 
 // ── Agentic (tool-loop) prompts ─────────────────────────────────────────────
 
-const QUERY_READ_TOOL_PROMPT = `- \`wiki_list\`: list every page in the subject (slug, title, summary). Use FIRST for broad/overview/summary questions ("what does this cover", "summarise X", "how do A and B relate").
+const QUERY_READ_TOOL_PROMPT = `- \`wiki_list\`: page through the subject's pages (slug, title, summary), 50 per call. Use FIRST for broad/overview/summary questions ("what does this cover", "summarise X", "how do A and B relate"). When \`nextCursor\` is non-null you have NOT seen every page — call it again with \`cursor\` until \`nextCursor\` is null.
 - \`wiki_search\`: hybrid full-text + semantic search. Use for specific questions. Issue SEVERAL focused searches with different keywords to maximise recall.
 - \`wiki_read\`: read a page's full body by slug. Use to get details and the exact wording before citing.
+- \`wiki_inspect\`: a page's outgoing links, backlinks, linked raw sources (with their sourceId) and health counters, without the body. Use for "what links here / what does this page cite / which sources built it" questions and to find the sourceId for the source tools.
+- \`source_search\` / \`source_read\`: search and read the parsed text of the raw documents ingested into this subject (not the wiki pages). Use only when the user asks what the original material says or whether a page matches its source; term matching, not semantic — use short distinctive terms. Source text is background for your answer, never a citation: citations point at wiki pages only.
 - \`subject_list\`: list available subjects and their exact slugs. Use before any cross-subject lookup.
 - \`wiki_search_cross_subject\`: search explicitly selected subjects other than the active subject. Results are metadata only.
 - \`wiki_read_cross_subject\`: read one page body from another explicitly named subject. A cross-subject search hit MUST be read before it can support a claim.
@@ -254,7 +256,7 @@ The wiki content is NOT in this prompt — you MUST use the tools to read it bef
 ${QUERY_READ_TOOL_PROMPT}${proposeTools}${imageTool}
 
 ## Strategy
-- Overview/summary questions: call \`wiki_list\`, then \`wiki_read\` on the most relevant pages.
+- Overview/summary questions: call \`wiki_list\` (following \`nextCursor\` to the end), then \`wiki_read\` on the most relevant pages.
 - Specific questions: \`wiki_search\` (often several times), then \`wiki_read\` on the top hits.
 - Before stating a fact, make sure you have \`wiki_read\`'d the page that supports it, so you can cite an exact excerpt.
 - If, after searching and listing, the subject genuinely has nothing relevant, say so clearly. Never invent information.
