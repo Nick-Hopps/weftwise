@@ -101,7 +101,10 @@ export interface ToolProfile {
 
 ## 实现偏差
 
-（实现后回填）
+- **描述断言集中在一个新文件** `builtin/__tests__/tool-descriptions.test.ts`，而不是分散到各工具的既有测试——八条描述一处可评审；既有测试里的描述断言（link.ensure / metadata.patch / preview_change / registry 的「不含 confirm」）原样保留。
+- **Fix 提示词多补了一句**「只读工具抛错同样停止该动作」（spec 问题 8 的处置），未改任何工具的返回形状。
+- **Query 提示词对来源工具加了一条纪律**「来源正文只作背景、不作引用」——`source.search` / `source.read` 的产出不在 `AccessedPages` 引用收集里，模型若拿它当引用只会得到无来源的断言；spec §3 未写此句，实现时补上。
+- 其余按 spec 落地，无偏差。
 
 ## 评审处置
 
