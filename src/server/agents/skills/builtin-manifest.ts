@@ -23,16 +23,22 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '61b83f548a11bc7460f9822bf9835fc0c1084829a380550a4c354d68cbb2fc94',
     // v7 原版（v8 起明令数学定界符只用 `$…$` / `$$…$$`，2026-09-15）
     '9f130b2451ebcaf74d03a47eea9aff99c922ce1b029834db4c67478ac9342983',
+    // v8 原版（v9 起要求 `$$` 围栏独占一行，点名 `$$\begin{aligned}` 反例，2026-09-16）
+    '6b9cbb59e69798b257da6619b66c812d8dee1d793e7f86b0d32b3c920dbd7641',
   ],
   'ingest-writer-outline': [
     // v1 原版（v2 起 runningExample 由 type union 改为 string+空串语义——anthropic strict schema 拒绝数组式 type，P4 S1 补跑发现）
     'ac2205643df5c99c9f143ac5656574cfc2a59b96c140259bcf52edcf27d888d4',
     // v2 原版（v3 起明令数学定界符只用 `$…$` / `$$…$$`，2026-09-15）
     'b47e55ea3d6204d8c1c50012c5e94560c600a414a471c8a2226a55ec3ee0af34',
+    // v3 原版（v4 起要求 `$$` 围栏独占一行，2026-09-16）
+    '83fafb587004e9bb681be06fd7d52860374df5ece412c17c2fe03344e871059b',
   ],
   'ingest-writer-section': [
     // v1 原版（v2 起明令数学定界符只用 `$…$` / `$$…$$`，2026-09-15）
     '1aa043399cde7c8140b0d24cfc6c29c8ed62574d685e2f6266e73730f4d0010c',
+    // v2 原版（v3 起要求 `$$` 围栏独占一行，2026-09-16）
+    '2d92737c7a6d9d583db1a852271de95734d3aee4fbc7d5d5f7fcc8547082627c',
   ],
   'ingest-enricher': [
     '4285ea81232e1bf7b2a1c98671f200e6c4cfa09d6a8876dda676bf56d327a318',
@@ -47,10 +53,14 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '3baeed97ade3f4f5b63ac33aedcac83977e0d92a370974b42aed031f8da402f5',
     // v10 原版（v11 起明令 callout 的每一行都要 `> `，含空行/围栏/分隔符/答案，2026-09-15）
     '3960b0bc4d9097971b47cb0cb8ed5402b432cb1f9fdd507218ebc4bed6b5b47e',
+    // v11 原版（v12 起要求 `$$` 围栏独占一行，2026-09-16）
+    'fe5db8249ec600e5bbd55e9b4a63d441a6785b116392aef08d3efdd3c0c038fe',
   ],
   'reenrich-supplement': [
     // v1 原版（v2 起明令数学定界符只用 `$…$` / `$$…$$`，2026-09-15）
     '4989be77c717ab1f776cc2de28011764b174638e185558066185d4ac482d3c64',
+    // v2 原版（v3 起要求 `$$` 围栏独占一行，2026-09-16）
+    'c6f12a8cdaa0964d90616ce37cb06076f1af619e7a4aa1c94f5a86a388dcbb0d',
   ],
 };
 

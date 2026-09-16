@@ -19,6 +19,17 @@ const base: IdentityInput = {
 };
 
 describe('findingId', () => {
+  it('malformed-math 的 ID 不随 evidence 计数变化（同页多一处坏块仍是同一 finding）', () => {
+    const one: IdentityInput = {
+      ...base,
+      type: 'malformed-math',
+      description: 'Malformed math: "start"',
+      evidence: [{ pageSlug: 'start', quote: 'reflowed 1' }],
+    };
+    const two: IdentityInput = { ...one, evidence: [{ pageSlug: 'start', quote: 'reflowed 2, skipped 1' }] };
+    expect(findingId(one)).toBe(findingId(two));
+  });
+
   it('遵循固定 canonical 协议生成 golden digest', () => {
     const goldenInput: IdentityInput = {
       type: 'stale-source',

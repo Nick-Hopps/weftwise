@@ -93,6 +93,18 @@ describe('selectLatestFindings', () => {
     expect(res.bySeverity).toEqual({ critical: 0, warning: 0, info: 0 });
   });
 
+  it('malformed-math 是合法类型：历史快照里的该类 finding 被保留', () => {
+    const res = selectLatestFindings([
+      job({
+        resultJson: JSON.stringify({
+          findings: [{ ...finding('warning'), type: 'malformed-math' }],
+        }),
+      }),
+    ]);
+    expect(res.findings).toHaveLength(1);
+    expect(res.findings[0].type).toBe('malformed-math');
+  });
+
   it('重新计算旧快照 finding ID，覆盖伪造 ID 并按规范 ID 去重', () => {
     const original = finding('warning');
     const legacy = job({

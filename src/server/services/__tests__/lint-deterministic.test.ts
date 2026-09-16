@@ -353,3 +353,90 @@ describe('checkThinPages', () => {
     expect(all.some((f) => f.type === 'thin-page' && f.pageSlug === 'stub')).toBe(true);
   });
 });
+
+/**
+ * malformed-math：页面含渲染管线无法正确解析的数学定界符（`\(…\)` / `\[…\]`，或跨行 `$$`
+ * 围栏与内容同行）。判据直接复用归一函数的干跑计数——另写探测器必与归一规则漂移。
+ * 见 `docs/specs/2026-09-16-math-fence-reflow-and-lint.md`。
+ */
+describe('checkMalformedMath', () => {
+  const FM = [
+    '---',
+    'title: T',
+    "created: '2026-01-01T00:00:00.000Z'",
+    "updated: '2026-01-01T00:00:00.000Z'",
+    'tags: []',
+    'sources: []',
+    '---',
+    '',
+  ].join('\n');
+
+  async function setupMath() {
+    const { mkdirSync, writeFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const subjectsRepo = await import('@/server/db/repos/subjects-repo');
+    const s = subjectsRepo.create({ slug: 's-math', name: 'S' });
+    const wikiDir = join(process.env.VAULT_PATH!, 'wiki', 's-math');
+    mkdirSync(wikiDir, { recursive: true });
+    const write = (slug: string, body: string) =>
+      writeFileSync(join(wikiDir, `${slug}.md`), `${FM}${body}\n`);
+
+    write('reflow', '验算\n\n$$\\begin{aligned}\na&=1\n\\end{aligned}$$\n\n后文');
+    write('reflow-two', '$$x\ny$$\n\n$$\\begin{aligned}\na&=1\n\\end{aligned}$$');
+    write('latex-native', '一个 \\(m\\times n\\) 矩阵');
+    write('mixed-prefix', '  $$\\begin{aligned}\na&=1\n  \\end{aligned}$$');
+    write('clean', '正常 $x$ 与\n\n$$\n\\begin{aligned}\na&=1\n\\end{aligned}\n$$\n\n单行 $$y$$ 也合法');
+
+    const { checkMalformedMath, runDeterministicChecksForSubject } = await import(
+      '@/server/services/lint-deterministic'
+    );
+    return { s, checkMalformedMath, runDeterministicChecksForSubject };
+  }
+
+  it('形态 A 页 → 一条 warning，evidence 带 reflowed 计数', async () => {
+    const { s, checkMalformedMath } = await setupMath();
+    const f = checkMalformedMath(s).find((x) => x.pageSlug === 'reflow');
+    expect(f).toBeDefined();
+    expect(f!.type).toBe('malformed-math');
+    expect(f!.severity).toBe('warning');
+    expect(f!.evidence?.[0]?.quote).toContain('reflowed 1');
+  });
+
+  it('同页多处坏块仍只报一条，且 description 不随计数变化（finding ID 稳定）', async () => {
+    const { s, checkMalformedMath } = await setupMath();
+    const all = checkMalformedMath(s);
+    const one = all.find((x) => x.pageSlug === 'reflow')!;
+    const two = all.filter((x) => x.pageSlug === 'reflow-two');
+    expect(two).toHaveLength(1);
+    // 除 slug 外逐字相同：计数只进 evidence，不进 description
+    expect(two[0].description).toBe(one.description.replace('"reflow"', '"reflow-two"'));
+    expect(two[0].description).not.toMatch(/reflowed|replaced|skipped|\d/);
+    expect(two[0].evidence?.[0]?.quote).toContain('reflowed 2');
+  });
+
+  it('LaTeX 原生定界符页也报（replaced 计数）', async () => {
+    const { s, checkMalformedMath } = await setupMath();
+    const f = checkMalformedMath(s).find((x) => x.pageSlug === 'latex-native');
+    expect(f).toBeDefined();
+    expect(f!.evidence?.[0]?.quote).toContain('replaced 1');
+  });
+
+  it('混合前缀（归一会拒绝）→ 报且 suggestedFix 指明需人工处理', async () => {
+    const { s, checkMalformedMath } = await setupMath();
+    const f = checkMalformedMath(s).find((x) => x.pageSlug === 'mixed-prefix');
+    expect(f).toBeDefined();
+    expect(f!.evidence?.[0]?.quote).toContain('skipped 1');
+    expect(f!.suggestedFix).toMatch(/人工|manual/i);
+  });
+
+  it('合规页零 finding', async () => {
+    const { s, checkMalformedMath } = await setupMath();
+    expect(checkMalformedMath(s).map((f) => f.pageSlug)).not.toContain('clean');
+  });
+
+  it('并入 runDeterministicChecksForSubject 输出', async () => {
+    const { s, runDeterministicChecksForSubject } = await setupMath();
+    const all = runDeterministicChecksForSubject(s);
+    expect(all.some((f) => f.type === 'malformed-math' && f.pageSlug === 'reflow')).toBe(true);
+  });
+});

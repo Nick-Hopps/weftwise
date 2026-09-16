@@ -31,6 +31,20 @@ describe('BUILTIN_UPGRADE_HASHES', () => {
     expect(BUILTIN_UPGRADE_HASHES['ingest-writer']).toContain(V6_HASH);
   });
 
+  it('2026-09-16 围栏独占行反例：五个写正文 skill 的改动前原版哈希都在白名单', () => {
+    // 漏任一条，停在该版本的既有 vault 副本就不会自动升级，prompt 加固等于没做。
+    const BEFORE = {
+      'ingest-writer': '6b9cbb59e69798b257da6619b66c812d8dee1d793e7f86b0d32b3c920dbd7641', // v8
+      'ingest-writer-outline': '83fafb587004e9bb681be06fd7d52860374df5ece412c17c2fe03344e871059b', // v3
+      'ingest-writer-section': '2d92737c7a6d9d583db1a852271de95734d3aee4fbc7d5d5f7fcc8547082627c', // v2
+      'ingest-enricher': 'fe5db8249ec600e5bbd55e9b4a63d441a6785b116392aef08d3efdd3c0c038fe', // v11
+      'reenrich-supplement': 'c6f12a8cdaa0964d90616ce37cb06076f1af619e7a4aa1c94f5a86a388dcbb0d', // v2
+    } as const;
+    for (const [skillId, hash] of Object.entries(BEFORE)) {
+      expect(BUILTIN_UPGRADE_HASHES[skillId as keyof typeof BEFORE], skillId).toContain(hash);
+    }
+  });
+
   it('当前模板自身的哈希不得出现在升级白名单里（否则每次启动都自我替换）', () => {
     for (const [skillId, filename] of Object.entries(BUILTIN_SKILLS)) {
       const current = fileSha256(join(EXAMPLES_DIR, filename));

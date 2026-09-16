@@ -78,9 +78,11 @@ describe('partitionFindings', () => {
       f('orphan', 'e'),
       f('stale-source', 'g'),
       f('coverage-gap', 'h'),
+      f('malformed-math', 'm'),
     ];
     const { frontmatter, llm, ignored } = partitionFindings(findings);
-    expect(frontmatter.map((x) => x.pageSlug)).toEqual(['a']);
+    // malformed-math 与 missing-frontmatter 同走确定性 pre-pass（原文送 Saga，归一在漏斗完成）
+    expect(frontmatter.map((x) => x.pageSlug)).toEqual(['a', 'm']);
     expect(llm.map((x) => x.type).sort()).toEqual(['broken-link', 'contradiction', 'missing-crossref']);
     expect(ignored.map((x) => x.type).sort()).toEqual(['coverage-gap', 'orphan', 'stale-source']);
   });

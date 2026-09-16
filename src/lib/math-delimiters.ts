@@ -24,6 +24,10 @@
  * - `\[…\]` 独占成行才输出块级 `$$` 段；嵌在行内输出行内 `$$…$$`，否则会撕裂列表 / 引用 /
  *   表格 / 标题的容器块。
  * - 未闭合的定界符：其后内容原样保留（流式半截内容不能被撕坏）。
+ * - 跨行 `$$` 块的围栏必须独占一行（形态 A 重铺）：remark-math 把开栏 `$$` 同行的文字当 meta
+ *   丢弃、闭合 `$$` 不独占行则块开到文末。`$$\begin{aligned}…\end{aligned}$$` 因此被重铺成
+ *   `$$` ⏎ 内容 ⏎ `$$`，容器前缀按 `layoutDisplay` 逐行剥/铺；单行 `$$…$$` 与行首带正文的
+ *   跨行 `$$…$$` 是合法行内公式，不动。见 `docs/specs/2026-09-16-math-fence-reflow-and-lint.md`。
  *
  * **不得**与 `selectionBlocks` 同用——它改变字符串长度，会让透传到 DOM 的块级 offset 与
  * 服务端切片的原始正文错位；`renderMarkdown` 已按此约束门控。阅读页正文因此**不靠渲染端
@@ -46,6 +50,28 @@ export interface MathDelimiterStats {
    * 内容整段吞掉。调用方应当把它报出来交人工处理：静默拒绝与静默改坏是同一类错误。
    */
   skipped: number;
+  /**
+   * 被**重铺**的跨行 `$$` 块数（形态 A：开头 `$$` 同行带内容，或闭合 `$$` 不独占行）。
+   *
+   * remark-math 的块级公式把开栏 `$$` 同行的文字当 **meta 丢弃**，闭合 `$$` 不独占行则块
+   * 一直开到文末——`$$\begin{aligned}…\end{aligned}$$` 会让 `\begin{aligned}` 消失、后半篇
+   * 正文整段被吞进一个 katex-error（2026-09-16 实测）。与 `replacements` 分开计，落库日志与
+   * repair 报告才能区分「模型又吐 `\(`」和「模型又把 `$$` 贴在内容上」两种抖动。
+   * 单行 `$$…$$` 是行内公式，不属于此类，不计不改。
+   */
+  reflowed: number;
+}
+
+/**
+ * 计数的日志 / 报告片段：只列非零项，形如 `replaced 2, reflowed 1`。
+ * 落库 warn 日志、ZIP 导入日志与 repair 报告共用，三处措辞不漂移。
+ */
+export function describeMathStats(stats: MathDelimiterStats): string {
+  const parts: string[] = [];
+  if (stats.replacements > 0) parts.push(`replaced ${stats.replacements}`);
+  if (stats.reflowed > 0) parts.push(`reflowed ${stats.reflowed}`);
+  if (stats.skipped > 0) parts.push(`skipped ${stats.skipped}`);
+  return parts.join(', ');
 }
 
 /**
@@ -60,6 +86,7 @@ export function normalizeMathDelimitersWithStats(source: string): MathDelimiterS
   let i = 0;
   let replacements = 0;
   let skipped = 0;
+  let reflowed = 0;
 
   /** 从 from 起找 needle，且要求其前一字符不是 `\`；找不到返回 -1。 */
   const findUnescaped = (needle: string, from: number): number => {
@@ -91,8 +118,32 @@ export function normalizeMathDelimitersWithStats(source: string): MathDelimiterS
     // 已有公式：$$…$$ 跨行；$…$ 同行闭合。
     if (two === '$$') {
       const close = source.indexOf('$$', i + 2);
-      const stop = close === -1 ? n : close + 2;
-      out += source.slice(i, stop); i = stop; continue;
+      // 未闭合：其后全部原样保留（流式半截内容不能被撕坏）。
+      if (close === -1) { out += source.slice(i); break; }
+      const inner = source.slice(i + 2, close);
+      const prefix = source.slice(lineStart(i), i);
+      // 单行 `$$…$$` 是行内公式（形态 B，不治）；行首有正文的跨行 `$$` 也是合法的行内公式。
+      // 只有「容器前缀 + 跨行」才是 remark-math 眼里的块级公式，才有围栏独占行的要求。
+      if (!inner.includes('\n') || !isContainerPrefix(prefix)) {
+        out += source.slice(i, close + 2); i = close + 2; continue;
+      }
+      const openRest = inner.slice(0, inner.indexOf('\n'));
+      const closeLine = inner.slice(inner.lastIndexOf('\n') + 1);
+      const closeClean = closeLine.trim() === '' || closeLine.trimEnd() === prefix.trimEnd();
+      // 闭合 `$$` 之后同行还有正文（`$$ tail`）同样让块开到文末——闭合围栏必须**整行**只有 `$$`。
+      const closesLineEnd = isBlankTo(close + 2, lineEnd(close + 2));
+      if (openRest.trim() === '' && closeClean && closesLineEnd) {
+        // 已合规的围栏块：逐字节拷贝。
+        out += source.slice(i, close + 2); i = close + 2; continue;
+      }
+      // 形态 A：重铺为首尾独占行的围栏，容器前缀逐行剥掉再铺回（同 `\[…\]` 的 C8 规则）。
+      // 闭合后带正文时 layoutDisplay 只对单行内容给出行内形态，多行返回 null → skipped 交人工。
+      const laid = layoutDisplay(inner, prefix, closesLineEnd);
+      if (laid === null) {
+        // 前缀不一致 / 多行且闭合后同行还有正文 → 原样保留、计 skipped，交人工处理。
+        out += source.slice(i, close + 2); skipped += 1; i = close + 2; continue;
+      }
+      out += laid; reflowed += 1; i = close + 2; continue;
     }
     if (ch === '$') {
       const close = source.indexOf('$', i + 1);
@@ -134,7 +185,7 @@ export function normalizeMathDelimitersWithStats(source: string): MathDelimiterS
 
     out += ch; i += 1;
   }
-  return { text: out, replacements, skipped };
+  return { text: out, replacements, skipped, reflowed };
 }
 
 /** 纯空白，或「blockquote 标记 + 空白」——即真正的容器前缀，而非行首正文。 */

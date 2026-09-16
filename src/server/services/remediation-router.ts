@@ -132,6 +132,15 @@ export function routeFinding(
         reason: 'This zero-source thin page needs confirmed research before its content is expanded.',
       };
       break;
+    case 'malformed-math':
+      plan = {
+        findingId: finding.id,
+        workflow: 'fix',
+        status: 'awaiting-approval',
+        actions: [action('fix', 'Fix issue')],
+        reason: 'The fix workflow rewrites the math delimiters deterministically (no LLM) after approval.',
+      };
+      break;
     default:
       return assertNever(finding.type);
   }

@@ -759,6 +759,7 @@ export const en = {
   'health.finding.coverageGap': 'Coverage gap',
   'health.finding.orphanSource': 'Orphan source',
   'health.finding.thinPage': 'Thin page',
+  'health.finding.malformedMath': 'Malformed math',
   'health.remediation.awaitingApproval': 'Needs action',
   'health.remediation.queued': 'In progress',
   'health.remediation.fixed': 'Resolved',

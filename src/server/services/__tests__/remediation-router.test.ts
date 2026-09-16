@@ -64,6 +64,11 @@ const EXPECTED_ROUTES = {
     status: 'awaiting-approval',
     action: 'research',
   },
+  'malformed-math': {
+    workflow: 'fix',
+    status: 'awaiting-approval',
+    action: 'fix',
+  },
 } satisfies Record<LintFinding['type'], ExpectedRoute>;
 
 function finding(
@@ -187,6 +192,13 @@ describe('routeFinding', () => {
       status: 'skipped',
       actions: [],
     });
+  });
+
+  it('malformed-math 走 fix（确定性重写），不暴露 research / curate', () => {
+    const plan = routeFinding(finding('malformed-math'));
+
+    expect(plan.workflow).toBe('fix');
+    expect(plan.actions.map((action) => action.type)).toEqual(['fix']);
   });
 
   it('thin-page 只提供 research，不暴露 re-enrich', () => {

@@ -633,7 +633,7 @@ export interface ResearchBacklogEntry {
 }
 
 export interface LintFinding {
-  type: 'broken-link' | 'orphan' | 'missing-frontmatter' | 'stale-source' | 'contradiction' | 'missing-crossref' | 'coverage-gap' | 'orphan-source' | 'thin-page';
+  type: 'broken-link' | 'orphan' | 'missing-frontmatter' | 'stale-source' | 'contradiction' | 'missing-crossref' | 'coverage-gap' | 'orphan-source' | 'thin-page' | 'malformed-math';
   severity: 'critical' | 'warning' | 'info';
   pageSlug: string;
   description: string;

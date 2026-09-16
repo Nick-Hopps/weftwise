@@ -108,8 +108,10 @@ job retry，完整提交成功后删除。凭证本身不进入事件、job resu
 
 ### `lint-service.ts` — 任务类型 `'lint'`
 
-扫 pages + links → 调 LLM 产出 `LintFinding[]`，补 subject 上下文与稳定 ID 后写回 `result_json` 供前端展示。九类 finding：
-`broken-link` / `orphan` / `missing-frontmatter` / `stale-source` / `contradiction` / `missing-crossref` / `coverage-gap` / `orphan-source` / `thin-page`（见 `contracts.ts`）。
+扫 pages + links → 调 LLM 产出 `LintFinding[]`，补 subject 上下文与稳定 ID 后写回 `result_json` 供前端展示。十类 finding：
+`broken-link` / `orphan` / `missing-frontmatter` / `stale-source` / `contradiction` / `missing-crossref` / `coverage-gap` / `orphan-source` / `thin-page` / `malformed-math`（见 `contracts.ts`）。
+
+`malformed-math`（2026-09-16，确定性）：页面含渲染管线无法正确解析的数学定界符——LaTeX 原生 `\(…\)` / `\[…\]`，或跨行 `$$` 围栏与内容同行。**判据就是 `lib/math-delimiters::normalizeMathDelimitersWithStats` 的干跑计数**（`replaced + reflowed + skipped > 0`），不另写探测器——第二份「哪些定界符算坏」的实现必与归一的保护区规则漂移，报出来的和修的对不上。`description` 刻意不含计数（finding ID 由 description 哈希，含计数会让同页多一处坏块就换 ID），计数放 `evidence[0].quote`。
 
 `orphan` 只在主题**至少有两篇非 meta 内容页**时判定：meta 页（index/log）出链不计入链，单篇内容页的「无入链」是必然状态而非缺陷，`checkOrphanPages` 直接返回空（2026-09-08）。
 
@@ -127,7 +129,7 @@ job retry，完整提交成功后删除。凭证本身不进入事件、job resu
 
 **稳定身份（`finding-identity.ts`）**：确定性 finding 与缺少新字段的历史快照继续使用 `lint-finding:v1 / subjectId / type / pageSlug / sourceId|sourceFilename / 规范化 description`；经验证的新语义 finding 使用 `lint-finding:v2`：missing-crossref 由 source+target、coverage-gap 由 target、contradiction 由排序后的 `pageSlug+quote` 证据确定，不再因 description 改写产生新 ID。tuple 做 SHA-256 后产出 64 位小写 hex。`identifyFindings()` 按计算 ID 去重并保留首次顺序；新旧快照读取都重算身份，不信任持久化 JSON 内的 ID。
 
-**九类纯路由（`remediation-router.ts::routeFinding`）**：router 不读 DB、不入队、不写 Vault，只返回服务端 `RemediationPlan`；新增 finding type 会在穷尽 switch 的 `assertNever` 处暴露遗漏。
+**十类纯路由（`remediation-router.ts::routeFinding`）**：router 不读 DB、不入队、不写 Vault，只返回服务端 `RemediationPlan`；新增 finding type 会在穷尽 switch 的 `assertNever` 处暴露遗漏。
 
 | Finding | Workflow | Action / 安全边界 |
 |------|------|------|
@@ -140,6 +142,7 @@ job retry，完整提交成功后删除。凭证本身不进入事件、job resu
 | `coverage-gap` | `research` | `research`，候选仍需用户确认 |
 | `orphan-source` | `re-ingest` | 有 `sourceId` 时提供 `re-ingest`；删除不进入通用 action，仍需专用二次确认 |
 | `thin-page` | `research` | 当前零来源薄页走 `research` |
+| `malformed-math` | `fix` | `fix`，确定性重写定界符（原文送 `createChangeset`，归一在漏斗完成，零 LLM） |
 
 **统一执行（`remediation-service.ts::remediate`）**：只接受 `fix | curate | research | re-ingest`，在创建任务前通过 `queue.listLatestCompletedLint(subjectId)` 单行读取最新 lint，完成 auth/CSRF 后的 CAS 校验、1–100 个稳定 ID 格式与存在性校验、router action 校验及批量全有或全无校验；`POST /api/research` 的 finding 分支复用同一单行读取边界。规范化 `RemediationContext { lintJobId, action, sorted(unique(findingIds)) }` 既是任务 provenance，也是 `subjectId + context` 幂等键；Fix/Curate/Research 的原子 get-or-create 只把同 subject/type 的 pending/running，或 `lintRanAt` 后完成（兼容时间戳缺失）的候选交给 matcher 做精确 context 匹配，不扫描整个 subject 历史。Re-ingest 通过原子 requeue/create helper 保留 failed ingest checkpoint 并合并 context；同一事务先借助受 `json_valid` 保护的 `sourceId + status` 表达式索引读取全部 pending/running，优先复用 exact-context job，否则任取一条 active 阻止新建；只有不存在 active 时才用 `sourceId + createdAt/id` 索引读取最新 terminal，防止新 terminal 遮蔽旧在途任务。
 
@@ -197,13 +200,13 @@ Health 前端刷新时按 subject 读取 active jobs，并可从 queued 或 awai
 一键修复 lint findings。`params { subjectId }`。**Spec 3 阶段2 改造为 tool-loop**。
 
 **工作清单构建**（`buildFixWorklist`，纯函数 `fix-deterministic.ts`）：
-- **确定性 findings**：调 `runDeterministicChecksForSubject(subjectId)`（新鲜重扫，不依赖快照），取 `missing-frontmatter` + `broken-link` 类型。
+- **确定性 findings**：调 `runDeterministicChecksForSubject(subjectId)`（新鲜重扫，不依赖快照），取 `missing-frontmatter` + `broken-link` + `malformed-math` 类型。
 - **语义 findings**：调 `selectLatestFindings(subjectId)`（最近 completed lint 快照），取 `missing-crossref` + `contradiction` 类型。
 - `orphan` / `stale-source` / `coverage-gap` 不在修复范围。
 
 **流程（两阶段）**：
 
-1. **阶段1（确定性补 frontmatter）**：`fixMissingFrontmatter(slug, doc, now)` 纯函数批量填补缺失 frontmatter 字段（title/summary/tags/created），一次 Saga commit 提交所有受影响页（1 commit）。broken-link 在此阶段跳过（需 LLM 判断语义意图）。
+1. **阶段1（确定性 pre-pass）**：`fixMissingFrontmatter(slug, doc, now)` 纯函数批量填补缺失 frontmatter 字段（title/summary/tags/created）；`malformed-math` 的页经 `readPageRawInSubject` 逐字节读出**原样**放进同一 changeset——fix 不自己改内容，定界符归一是 `createChangeset` 漏斗的职责（同一份判据、同一处实现）。两类合并为一次 Saga commit。归一会拒绝的页（`normalizeMathDelimitersWithStats(raw).text === raw`，即只有混合前缀的 `skipped` 项）不入 changeset，记进 `unresolvedDeterministicIds` 让归因标 `failed`——「修不了」与「无需更改」在 UI 上必须分得开。broken-link 在此阶段跳过（需 LLM 判断语义意图）。
 2. **阶段2（LLM 工具循环修复）**：对剩余 findings 按页分组→按 `buildSubjectReportLines` 格式组装诊断清单，调 `generateTextWithTools('fix', { system: FIX_AGENTIC_SYSTEM_PROMPT, messages, tools, maxSteps: FIX_MAX_STEPS (60) })`：
    - 工具集按 finding 选择最小 profile：只有 broken-link/missing-crossref 时使用 `fix:links`（read/search/inspect、source.search/read、`wiki.link.ensure`）；含 contradiction 时使用 `fix:contradiction`，额外开放 patch/update。两者都无 list/create/metadata patch，页面 roster 已直接注入 Prompt。
    - `createFixGuard({ caps: { writes: Math.max(20, 本轮 loop 内不同 pageSlug 数 × 2) } })`（硬护栏）：写次数 cap + 保护页（index/log）+ 忠实度 `checkRewriteFidelity(…, FIDELITY_PROFILES.fix)`（`wiki/rewrite-fidelity.ts`，需现有正文，护栏不读盘；floor 0.8）。
@@ -337,6 +340,7 @@ src/server/services/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-16 | **Health 此前对「公式定界符坏了」零感知**（`cramers-rule-and-adjugate` 后半篇被未闭合 `$$` 块吞进 katex-error，面板全绿）：新增确定性 lint `malformed-math`（`lint-deterministic::checkMalformedMath`，判据直接复用 `lib/math-delimiters` 归一干跑计数，description 不含计数保 ID 稳定、计数进 evidence），`remediation-router` 路由到 `fix`，`fix-deterministic::DETERMINISTIC_FIX_TYPES` 收入该类型，`fix-service` pre-pass 把页面原文原样送 `createChangeset`（归一在漏斗完成，零 LLM）、与 missing-frontmatter 合并一个 commit；`buildPerFindingOutcomes` 新增可选 `unresolvedDeterministicIds`，归一拒绝的页零写入记 `failed` 而非 `skipped`。`fix:deterministic` 事件 data 新增 `frontmatter` / `math` 分计。spec 见 `docs/specs/2026-09-16-math-fence-reflow-and-lint.md` |
 | 2026-09-12 | **修好的 missing-crossref 此前结构性清不掉**（真实 info 级：`linear-algebra` 的 `determinant-geometry` → `eigenvalues-and-eigenvectors`，job `63d65090` 已用 `wiki_link_ensure` 写成功、链接在 vault 与 `wiki_links` 里都在，却记 `failed`）：写后复检把 9718 字的页面按 `MAX_SEMANTIC_PAGE_CHARS=8000` **从头截断**送模型，修复落点在 offset 9669 根本没进 prompt，模型按「证据不足返 residual」判未解决；用户再点，链接已在、tool-loop 零写入 → `!touchedAnyWritablePage` → `skipped`，两条路都清不掉。对照实测：同一条 finding，8000 字上限判 residual（模型明说「内容在文档中途截断」），给全文判 clean。三处改动：(1) 抽出 `wikilinks::hasSameSubjectLinkTo` 作判据单一真实源，`lint-semantic-validation` 与新的 `fix-crossref-postcondition` 共用；(2) crossref 复检改确定性且**独立于写入范围**，`PostconditionReport` 新增可选 `resolvedFindingIds`，`buildPerFindingOutcomes` 把它排在**所有**判据之前；`postcondition-service` 去掉零 operation 的早退（`verifyDeterministicPostconditions` 本就对空 scope 返回空且不读库，curate 路径行为不变）；(3) contradiction 的正文改按剩余预算 max-min 公平分配 + 证据引文开窗（`fix-semantic-prompt-budget.ts`），并补 `schemaRetries: 1`、把脱敏后的真实报错落进 `verificationError`。**已知边界（spec D7）**：contradiction 无确定性判据，零写入时仍记 skipped，清除仍靠重跑 Health check——本轮不解、不假装解决。真实数据验收：零写入 + 链接已在 → `resolvedFindingIds` 命中且零 LLM 调用；换成当前确实没链的 target → residual。spec/plan 见 `docs/{specs,plans}/2026-09-11-crossref-postcondition-determinism.md` |
 | 2026-09-12 | 研究的**取文与采集两段**此前在 Health 行内完全无痕：`research-import` coordinator 与 `enqueueResearchIngestAtomic` 建的多源 ingest job 都只带 provenance、没有 `remediationContext`，行内按 finding 找在途 job 因此找不到它们，「研究主题」按钮在这两段全程可点、可重复提交同一主题。现在四个创建点（approve / refetch / retry-import 三处 coordinator + 多源 ingest job）统一继承发起 research job 的 context，`parseResearchImportParams` 的白名单同步放行该字段；`buildHealthSnapshot` 相应把 run 也按 delivery 的 `ingestJobId` 建索引，否则继承后这个更晚创建的 job 成为最新 context job，采集成功会被 `researchOutcome`（结果里没有 candidates）判成 failed。同时修掉一个同源既有缺陷：不勾联网那条路的 prompt ingest job **没有 run**，此前一律掉进只认 `candidates` 的 `researchOutcome` 判 `failed`，采集成功也显示失败；现改按 job 自己的写入结果结算（有页面新建/更新 → `fixed` 并移除，与 `re-ingest` 同档证据标准；零产出或结果损坏 → `failed` 且留在列表可重试）。spec 见 `docs/specs/2026-09-12-research-row-gating.md` |
 | 2026-09-11 | Lint verification 模式退役：删 `lint-verification.ts` 与 `lint-service` 的验证编排、`lint:verification:done` 事件、job result 的 `mode`；修后判定仍由处置自身 postcondition 经 `remediation-status.ts` 投影，lint 只剩 discovery 一种模式。同步修正本文档中「完成后 UI 自动入队 verification lint」的陈旧描述（2026-07-15 晚起即已不成立） |

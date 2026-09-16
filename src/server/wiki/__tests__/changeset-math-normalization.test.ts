@@ -142,6 +142,38 @@ describe('createChangeset —— 数学定界符归一', () => {
     expect(entries[0].content).toBe('秩 \\(r\\) 满足');
   });
 
+  it('跨行 $$ 围栏与内容同行（形态 A）→ 落盘为首尾独占行的围栏', () => {
+    // 2026-09-16 真实事故：`$$\begin{aligned}` 让 remark-math 把环境声明当 meta 丢弃、
+    // `\end{aligned}$$` 不独占行让块开到文末，后半篇正文被吞进一个 katex-error。
+    const content = '验算：\n\n$$\\begin{aligned}\n(1,1):&=1\\\\\n(1,2):&=0\n\\end{aligned}$$\n\n后文。';
+    const [entry] = build([
+      { action: 'update', path: 'wiki/linear-algebra/cramers.md', content },
+    ]);
+    expect(entry.content).toBe('验算：\n\n$$\n\\begin{aligned}\n(1,1):&=1\\\\\n(1,2):&=0\n\\end{aligned}\n$$\n\n后文。');
+  });
+
+  it('日志按类型分计：重铺围栏打 reflowed，换定界符打 replaced，互不混淆', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      build([
+        { action: 'update', path: 'wiki/linear-algebra/a.md', content: '$$x\ny$$' },
+      ]);
+      const reflowLogs = warn.mock.calls.map((c) => String(c[0]));
+      expect(reflowLogs.some((m) => /reflowed 1/.test(m) && /a\.md/.test(m))).toBe(true);
+      expect(reflowLogs.some((m) => /replaced/.test(m))).toBe(false);
+
+      warn.mockClear();
+      build([
+        { action: 'update', path: 'wiki/linear-algebra/b.md', content: '秩 \\(r\\)' },
+      ]);
+      const replaceLogs = warn.mock.calls.map((c) => String(c[0]));
+      expect(replaceLogs.some((m) => /replaced 1/.test(m) && /b\.md/.test(m))).toBe(true);
+      expect(replaceLogs.some((m) => /reflowed/.test(m))).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('movedFromPath 等 entry 元数据在归一后保留', () => {
     const [entry] = build([
       {

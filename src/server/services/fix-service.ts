@@ -1,8 +1,9 @@
 /**
  * Fix service — 任务类型 'fix'：一键修复 Health lint findings。
- * 工作清单 = 新鲜重扫确定性（missing-frontmatter / broken-link）∪ 最近 lint 快照语义
+ * 工作清单 = 新鲜重扫确定性（missing-frontmatter / broken-link / malformed-math）∪ 最近 lint 快照语义
  *   （missing-crossref / contradiction）。
- * 阶段1（pre-pass，确定性）：所有 missing-frontmatter 合并为一个 Saga commit。
+ * 阶段1（pre-pass，确定性）：所有 missing-frontmatter 与 malformed-math 合并为一个 Saga commit
+ * （后者原文原样送 `createChangeset`，定界符归一在漏斗里完成，fix 不自己改内容）。
  * 阶段2（tool-loop）：generateTextWithTools('fix') 驱动，模型自驱读页 + wiki.update 修复
  *   （不提供 wiki.create——断链只允许重链/解链，禁止补建占位 stub 页）；
  *   写能力经 FixGuard（写 cap + 保护页）+ 忠实度护栏把守，坏链/残链由内核确定性拒绝。每写一次一个 commit。
@@ -28,7 +29,8 @@ import {
 } from './fix-deterministic';
 import { normalizeRemediationContext } from './remediation-context';
 import { buildFixToolContext } from './fix-tools';
-import { readPageInSubject } from '../wiki/wiki-store';
+import { readPageInSubject, readPageRawInSubject } from '../wiki/wiki-store';
+import { normalizeMathDelimitersWithStats } from '@/lib/math-delimiters';
 import { buildWikiPath } from '../wiki/page-identity';
 import { createChangeset, validateChangeset, applyChangeset } from '../wiki/wiki-transaction';
 import { createBuiltinToolRegistry } from '@/server/agents/tools/builtin';
@@ -96,6 +98,8 @@ function buildPerFindingOutcomes(
   worklist: EnrichedLintFinding[],
   postcondition: PostconditionReport,
   blockedWrite: boolean,
+  /** 确定性 pre-pass 判定「改不动」的 finding（如归一拒绝的混合前缀页）：零写入但问题仍在 → failed。 */
+  unresolvedDeterministicIds: ReadonlySet<string> = EMPTY_SLUGS,
 ): Record<string, FixFindingOutcome> {
   const residualKeys = new Set(
     postcondition.residualFindings.map(
@@ -125,6 +129,7 @@ function buildPerFindingOutcomes(
     if (
       postcondition.verificationError !== null
       || hasMatchingResidual
+      || unresolvedDeterministicIds.has(finding.id)
     ) {
       outcomes[finding.id] = 'failed';
     } else if (!touchedAnyWritablePage) {
@@ -320,7 +325,9 @@ export async function runFixJob(
   const freshDeterministic = identifyFindings(
     runDeterministicChecksForSubject(subject)
       .filter((finding) => (
-        finding.type === 'missing-frontmatter' || finding.type === 'broken-link'
+        finding.type === 'missing-frontmatter'
+        || finding.type === 'broken-link'
+        || finding.type === 'malformed-math'
       ))
       .map((finding) => ({
         ...finding,
@@ -341,15 +348,44 @@ export async function runFixJob(
     semantic: loop.length,
   });
 
-  // 2. pre-pass：确定性补 frontmatter —— 合并为一个 commit
+  // 2. pre-pass：确定性修复（补 frontmatter + 数学定界符归一）—— 合并为一个 commit
   let deterministicFixed = 0;
+  // 归一会拒绝的页（容器前缀不一致 → `skipped`）：零写入，但问题还在原地。
+  // 记下来让归因标 failed 而不是 skipped——「修不了」和「无需更改」在 UI 上必须分得开。
+  const unresolvedDeterministicIds = new Set<string>();
   if (frontmatter.length > 0) {
     const now = new Date().toISOString();
     const entries: ChangesetEntry[] = [];
+    let frontmatterCount = 0;
+    let mathCount = 0;
+    // 同一页可能同时有 missing-frontmatter 与 malformed-math：补 frontmatter 的 entry 同样经漏斗归一，
+    // 一条 entry 两个问题一起解决。先处理 frontmatter，再让 malformed-math 跳过已占用的 path——
+    // 否则同 path 两条 update 里送原文的那条缺 frontmatter，validateChangeset 会把整批拒掉。
+    const mathFindings = frontmatter.filter((f) => f.type === 'malformed-math');
+    const claimedPaths = new Set<string>();
     for (const finding of frontmatter) {
+      if (finding.type === 'malformed-math') continue;
+      const path = buildWikiPath(subject.slug, finding.pageSlug);
       const doc = readPageInSubject(subject.slug, finding.pageSlug);
       if (!doc) continue;
-      entries.push({ action: 'update', path: buildWikiPath(subject.slug, finding.pageSlug), content: fixMissingFrontmatter(finding.pageSlug, doc, now) });
+      entries.push({ action: 'update', path, content: fixMissingFrontmatter(finding.pageSlug, doc, now) });
+      claimedPaths.add(path);
+      frontmatterCount += 1;
+    }
+    for (const finding of mathFindings) {
+      const path = buildWikiPath(subject.slug, finding.pageSlug);
+      if (claimedPaths.has(path)) continue; // 归因交给 touchedSlugs：该页被写到即 fixed
+      // 原文原样送 Saga：归一是 createChangeset 漏斗的职责（C2/C3），fix 不自己改内容。
+      // 这里只干跑一次判断「漏斗能不能改动它」，否则一条 skipped-only 的页会被当成无谓 update 提交。
+      const raw = readPageRawInSubject(subject.slug, finding.pageSlug);
+      if (raw === null || normalizeMathDelimitersWithStats(raw).text === raw) {
+        // 页面已不存在，或归一拒绝（混合前缀）：零写入但问题仍在 → failed，不能记成「无需更改」。
+        unresolvedDeterministicIds.add(finding.id);
+        continue;
+      }
+      entries.push({ action: 'update', path, content: raw });
+      claimedPaths.add(path);
+      mathCount += 1;
     }
     if (entries.length > 0) {
       const changeset = createChangeset(job.id, subject, entries);
@@ -357,9 +393,16 @@ export async function runFixJob(
       if (validation.valid) {
         await applyChangeset(changeset);
         deterministicFixed = entries.length;
-        emit('fix:deterministic', `Fixed ${entries.length} frontmatter issue(s).`, { fixed: entries.length });
+        const parts: string[] = [];
+        if (frontmatterCount > 0) parts.push(`${frontmatterCount} frontmatter issue(s)`);
+        if (mathCount > 0) parts.push(`${mathCount} page(s) with malformed math delimiters`);
+        emit('fix:deterministic', `Fixed ${parts.join(' and ')}.`, {
+          fixed: entries.length,
+          frontmatter: frontmatterCount,
+          math: mathCount,
+        });
       } else {
-        emit('fix:warn', `Frontmatter fixes failed validation: ${validation.errors.join('; ')}`, { errors: validation.errors });
+        emit('fix:warn', `Deterministic fixes failed validation: ${validation.errors.join('; ')}`, { errors: validation.errors });
       }
     }
   }
@@ -436,6 +479,7 @@ export async function runFixJob(
     worklist,
     postcondition,
     blockedWriteSlugs.size > 0,
+    unresolvedDeterministicIds,
   );
   if (remediationContext) {
     for (const findingId of remediationContext.findingIds) {

@@ -52,6 +52,10 @@ const MATH_PAGE = [
   '\\]',
   '',
   '其中 \\(i\\) 是行下标。',
+  '',
+  '$$\\begin{aligned}',
+  'a&=1',
+  '\\end{aligned}$$',
 ].join('\n');
 
 /** 原始 raw 文档：不是 wiki 正文，导入必须逐字节保留。 */
@@ -91,6 +95,16 @@ describe('importSubjectArchive —— 数学定界符归一', () => {
     expect(written).toContain('$$\nA=(a_{ij})\n$$');
     expect(written).toContain('其中 $i$ 是行下标。');
     expect(written).not.toMatch(/\\[[(]/);
+  });
+
+  it('跨行 $$ 围栏与内容同行（形态 A）落盘前重铺为独占行', async () => {
+    const { importSubjectArchive } = await setup();
+    const { subject } = await importSubjectArchive(buildArchive());
+
+    const written = readFileSync(join(vaultDir, 'wiki', subject.slug, 'matrix.md'), 'utf8');
+    expect(written).toContain('$$\n\\begin{aligned}\na&=1\n\\end{aligned}\n$$');
+    expect(written).not.toContain('$$\\begin');
+    expect(written).not.toContain('\\end{aligned}$$');
   });
 
   it('raw/ 下的原始文档逐字节不动', async () => {

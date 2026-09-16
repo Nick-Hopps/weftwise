@@ -14,6 +14,7 @@ import { parseFrontmatter, validateFrontmatter } from '../wiki/frontmatter';
 import type { LintFinding, Subject, WikiPage, WikiLink } from '@/lib/contracts';
 import { META_PAGE_SLUGS } from '../wiki/page-identity';
 import { isSourceStale } from '../sources/source-staleness';
+import { describeMathStats, normalizeMathDelimitersWithStats } from '@/lib/math-delimiters';
 
 export function runDeterministicChecksForSubject(subject: Subject): LintFinding[] {
   // 一次性取数后传给各 check，避免重复全表扫描：
@@ -31,6 +32,41 @@ export function runDeterministicChecksForSubject(subject: Subject): LintFinding[
   findings.push(...checkStaleSources(subject, allPages));
   findings.push(...checkOrphanSources(subject));
   findings.push(...checkThinPages(subject));
+  findings.push(...checkMalformedMath(subject));
+  return findings;
+}
+
+/**
+ * malformed-math 检测：页面含渲染管线无法正确解析的数学定界符——LaTeX 原生 `\(…\)` / `\[…\]`，
+ * 或跨行 `$$` 围栏与内容同行（remark-math 把开栏同行文字当 meta 丢弃、闭合不独占行则块开到文末，
+ * 后半篇正文整段消失）。
+ *
+ * 判据**就是归一函数的干跑计数**（`normalizeMathDelimitersWithStats`），不另写探测器：
+ * 第二份「哪些定界符算坏」的实现必与归一的保护区规则漂移，报出来的和修的对不上。
+ * 处置走确定性 fix pre-pass：原文送 `createChangeset`，归一在漏斗里完成。
+ *
+ * `description` 刻意**不含计数**：finding ID 由 type + pageSlug + description 哈希，
+ * 含计数会让同页多一处坏块就换 ID，Health 里同一问题反复「新出现」。计数放 evidence。
+ * 见 `docs/specs/2026-09-16-math-fence-reflow-and-lint.md`。
+ */
+export function checkMalformedMath(subject: Subject): LintFinding[] {
+  const findings: LintFinding[] = [];
+  for (const file of scanWikiPages(subject.slug)) {
+    if (META_PAGE_SLUGS.has(file.slug)) continue;
+    const stats = normalizeMathDelimitersWithStats(file.content);
+    if (stats.replacements + stats.reflowed + stats.skipped === 0) continue;
+    const manual = stats.skipped > 0;
+    findings.push({
+      type: 'malformed-math',
+      severity: 'warning',
+      pageSlug: file.slug,
+      description: `Malformed math: "${file.slug}" (subject: ${subject.slug}) contains math delimiters the renderer cannot parse — formulas render as literal text or swallow the rest of the page.`,
+      suggestedFix: manual
+        ? `Fix can rewrite the recognisable delimiters automatically, but ${stats.skipped} block(s) with inconsistent container indentation need manual editing (人工处理).`
+        : 'Run Fix: the delimiters are rewritten deterministically (no LLM) into the canonical $…$ / $$ fence form.',
+      evidence: [{ pageSlug: file.slug, quote: describeMathStats(stats) }],
+    });
+  }
   return findings;
 }
 

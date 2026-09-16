@@ -16,6 +16,7 @@ const FINDING_TYPES = new Set<EnrichedLintFinding['type']>([
   'coverage-gap',
   'orphan-source',
   'thin-page',
+  'malformed-math',
 ]);
 const FINDING_SEVERITIES = new Set<EnrichedLintFinding['severity']>([
   'critical',
