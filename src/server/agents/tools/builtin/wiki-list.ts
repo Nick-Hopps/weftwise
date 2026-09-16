@@ -21,7 +21,8 @@ export const wikiListTool: ToolDef<z.infer<typeof InputSchema>, z.infer<typeof O
   description:
     'List pages in the current subject as slug/title/summary/tags/updatedAt, one page of results at a time: '
     + '50 per call by default, 100 at most. When nextCursor is non-null the list is NOT complete — '
-    + 'call again with cursor set to it until nextCursor is null. Optional tag filter; sort by title (default) or updated.',
+    + 'call again with cursor set to it until nextCursor is null, keeping the same tag and sort while paging. '
+    + 'Optional tag filter; sort by title (default) or updated.',
   inputSchema: InputSchema,
   outputSchema: OutputSchema,
   sideEffect: 'none',

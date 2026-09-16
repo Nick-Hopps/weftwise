@@ -85,6 +85,9 @@ describe('QUERY_AGENTIC_SYSTEM_PROMPT', () => {
     expect(prompt).toContain('source_read');
     expect(prompt).toMatch(/wiki_list[\s\S]*nextCursor/);
     expect(prompt).not.toMatch(/list every page/i);
+    // 「citation」在本提示词里专指 wikilink；措辞不能被读成禁止 web 的 [title](url) 链接
+    expect(prompt).toMatch(/never cite it with a wikilink/i);
+    expect(prompt).not.toMatch(/never a citation: citations point/i);
   });
 
   it('propose 模式不再介绍弃用别名 wiki_reenrich，只讲 workflow_reenrich_start', () => {

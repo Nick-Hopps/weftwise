@@ -29,6 +29,7 @@ describe('builtin tool descriptions 与实现对齐', () => {
     expect(d).toContain('100');
     expect(d).toContain('nextCursor');
     expect(d).toContain('cursor');
+    expect(d).toMatch(/same tag and sort/i);
     expect(d).not.toMatch(/keyset/i);
   });
 
@@ -36,6 +37,7 @@ describe('builtin tool descriptions 与实现对齐', () => {
     const d = wikiInspectTool.description;
     expect(d).toMatch(/without[\s\S]*body/i);
     expect(d).toMatch(/all four sections|defaults to all/i);
+    expect(d).toMatch(/only meaningful when health is included/i);
     expect(d).toContain('sourceId');
     expect(d).toMatch(/source\.search|source\.read/);
   });

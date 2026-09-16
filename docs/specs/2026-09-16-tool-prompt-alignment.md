@@ -108,7 +108,17 @@ export interface ToolProfile {
 
 ## 评审处置
 
-（评审后回填）
+干净上下文子代理基于 `main..HEAD` 评审（只给 spec 与 diff），结论：无 Critical / Important，可合并；5 条 Minor，逐条对照代码库核实后全部采纳（均为本轮新写文案的措辞，修正成本为一句话）：
+
+| 级别 | 意见 | 核实 | 处置 |
+|------|------|------|------|
+| Minor 1 | Query 提示词「Source text … never a citation: citations point at wiki pages only」与 web 规则（web 断言必须附 `[title](url)`）措辞相冲 | 本提示词里 citation 专指 wikilink，但句子确实可被读成禁止 web 链接 | 改为「never cite it with a wikilink — wikilink citations point at wiki pages only」，测试钉住 |
+| Minor 2 | Fix 提示词「只读工具抛错就不要换参数重试」偏宽：`source.read` 错 chunkId、`wiki_read` 错 slug 属可纠正错误 | 属实，`SOURCE_CONTENT_UNAVAILABLE` 与 not found 都是可纠正的 | 限定为「不可用 / 越界 → 不重试该调用；其余错误可纠正一次」 |
+| Minor 3 | `wiki.inspect` 描述「pass a subset」未提 health 未 include 时四计数器返回 0，模型可能把 0 当「无断链」 | `evidence-reader.ts` 缺省分支全 0，属实 | 描述补「health counters are only meaningful when health is included (they read 0 otherwise)」 |
+| Minor 4 | `wiki.list` 翻页时 cursor 与首次调用的 sort / tag 不一致会抛错，描述未提 | `decodeCursor` 校验 `cursor.sort !== sort || cursor.tag !== tag` 即抛，属实 | 描述补「keeping the same tag and sort while paging」，测试钉住 |
+| Minor 5 | Query 提示词写 `wiki_inspect` 来源「with their sourceId」，而输出字段名是 `id` | 属实（工具描述已注明 id = sourceId） | 改为「their id is the sourceId for the source tools」 |
+
+评审另确认：八条描述的默认值 / 上限 / 后端语义与实现逐一相符；`compileToolSet` 覆盖按 policy 的 profile 生效且键均在 tools 内；`wiki.reenrich` 在 `src/` 下无残留（仅 `tool-activity` 映射按 C6 保留）；planner v4 原版哈希与 `git show main:examples/skills/ingest-planner.md` 一致；contradiction 场景下 `source_search` 的 `pageSlug` 不会被 `scopeToolContext` 误拒（对侧页在 `fixWritableSlugs` 内）。
 
 ## 验证记录
 
