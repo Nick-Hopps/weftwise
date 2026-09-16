@@ -13,6 +13,7 @@ import { wikiListTool } from '../builtin/wiki-list';
 import { wikiLinkEnsureTool as actualLinkEnsureTool } from '../builtin/wiki-link-ensure';
 import { wikiMetadataPatchTool as actualMetadataPatchTool } from '../builtin/wiki-metadata-patch';
 import { wikiReadCrossSubjectTool } from '../builtin/wiki-read-cross-subject';
+import { wikiSearchTool } from '../builtin/wiki-search';
 import { emptyWikiInspection } from '../evidence-results';
 
 const ctx = { subject: { id: 's', slug: 'general' } } as ToolContext;
@@ -90,6 +91,20 @@ describe('compileToolSet', () => {
     const out = await (set.wiki_read as any).execute({ slug: 'a' });
     expect(out).toEqual({ ok: true });
     expect(chargeStep).toHaveBeenCalledOnce();
+  });
+
+  it('按 runner 覆盖 description：ingest 下 wiki.search 是子串匹配文案，Query 下是 ToolDef 原文', () => {
+    const ingest = compileToolSet([wikiSearchTool as ToolDef], ctx, {
+      policy: createToolExecutionPolicy(resolveToolProfile('ingest:planner'), 's'),
+    });
+    const query = compileToolSet([wikiSearchTool as ToolDef], ctx, {
+      policy: createToolExecutionPolicy(resolveToolProfile('query:read'), 's'),
+    });
+    const ingestDescription = (ingest.wiki_search as { description: string }).description;
+    const queryDescription = (query.wiki_search as { description: string }).description;
+    expect(ingestDescription).toMatch(/substring/i);
+    expect(ingestDescription).not.toBe(wikiSearchTool.description);
+    expect(queryDescription).toBe(wikiSearchTool.description);
   });
 
   it('过滤 profile allowlist 外工具', () => {

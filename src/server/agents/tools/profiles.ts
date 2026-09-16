@@ -17,6 +17,11 @@ export interface ToolProfile {
   tools: readonly string[];
   allowedSideEffects: readonly ToolSideEffect[];
   requiresApproval: boolean;
+  /**
+   * 同一工具在此 runner 下的行为与 ToolDef 默认描述不符时，替换模型看到的 description。
+   * 键为内部工具名（`wiki.search`），必须在本 profile 的 `tools` 内。ToolDef 本体不动。
+   */
+  descriptionOverrides?: Readonly<Record<string, string>>;
 }
 
 export interface ToolExecutionPolicy {
@@ -68,6 +73,21 @@ const CURATE_AUTO_TOOLS = [
   // 补一句真实相关的话是唯一出路。写侧仍受 allowedSet + update cap + 忠实度护栏三重约束。
   'wiki.patch',
 ] as const;
+
+/**
+ * ingest 流水线的 `ToolContext.search` 是 `overlay-vault.ts::search`——对 slug/title/summary/body
+ * 做小写子串 `includes()`，不是 Query/Fix/Curate 侧的混合检索。多词短语不逐字出现就零命中，
+ * 所以要明说「用短词」。见 docs/specs/2026-09-16-tool-prompt-alignment.md。
+ */
+const INGEST_SEARCH_DESCRIPTION =
+  'Find existing wiki pages in the current subject whose slug, title, summary, or body contains the query '
+  + 'as a case-insensitive substring. This is plain substring matching, not semantic search: pass one short, '
+  + 'distinctive term (a word from the expected title), never a sentence. Returns up to 8 (max 20) matches '
+  + 'as slug/title/summary only; call wiki.read on a hit to see its content.';
+
+const INGEST_DESCRIPTION_OVERRIDES: Readonly<Record<string, string>> = {
+  'wiki.search': INGEST_SEARCH_DESCRIPTION,
+};
 
 const PROFILES: Record<ToolProfileId, ToolProfile> = {
   'query:read': {
@@ -121,12 +141,14 @@ const PROFILES: Record<ToolProfileId, ToolProfile> = {
     tools: ['wiki.read', 'wiki.search'],
     allowedSideEffects: ['none'],
     requiresApproval: false,
+    descriptionOverrides: INGEST_DESCRIPTION_OVERRIDES,
   },
   'ingest:writer': {
     id: 'ingest:writer',
     tools: ['wiki.read', 'wiki.search'],
     allowedSideEffects: ['none'],
     requiresApproval: false,
+    descriptionOverrides: INGEST_DESCRIPTION_OVERRIDES,
   },
   'ingest:enricher': {
     id: 'ingest:enricher',
