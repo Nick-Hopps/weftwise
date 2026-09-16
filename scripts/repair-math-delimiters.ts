@@ -1,5 +1,7 @@
 /**
- * CLI script — 把存量 wiki 页面里的 LaTeX 原生定界符 `\(…\)` / `\[…\]` 归一成 `$…$` / `$$…$$`。
+ * CLI script — 把存量 wiki 页面里的 LaTeX 原生定界符 `\(…\)` / `\[…\]` 归一成 `$…$` / `$$…$$`，
+ * 并把跨行 `$$` 围栏与内容同行的块（形态 A，`$$\begin{aligned}…\end{aligned}$$`）重铺为首尾独占行
+ * （2026-09-16，见 `docs/specs/2026-09-16-math-fence-reflow-and-lint.md`）。
  *
  * Usage:
  *   npm run vault:repair-math-delimiters              # dry-run，只打印报告
@@ -34,7 +36,7 @@ import * as highlightsRepo from '../src/server/db/repos/highlights-repo';
 import * as explainCardsRepo from '../src/server/db/repos/explain-cards-repo';
 import * as evidenceRepo from '../src/server/db/repos/evidence-repo';
 import { LOCAL_USER_ID } from '../src/server/middleware/user';
-import { normalizeMathDelimitersWithStats } from '../src/lib/math-delimiters';
+import { normalizeMathDelimitersWithStats, type MathDelimiterStats } from '../src/lib/math-delimiters';
 
 /**
  * 归一会改变正文，而有三类派生物挂在正文的**渲染结果**上，会因此失配：
@@ -63,6 +65,8 @@ export interface FileRepair {
   absPath: string;
   /** 被改写的定界符对数 */
   replacements: number;
+  /** 被重铺的跨行 `$$` 块数（形态 A：围栏与内容同行，2026-09-16） */
+  reflowed: number;
   /** 因容器前缀不一致而拒绝归一、仍以字面文本渲染的对数（需人工处理） */
   skipped: number;
   before: string;
@@ -88,21 +92,48 @@ function readDerived(
   };
 }
 
+type RepairCounts = Pick<MathDelimiterStats, 'replacements' | 'reflowed' | 'skipped'>;
+
+/**
+ * 这一页要不要进报告：三类计数任一非零。
+ * skipped 也要进清单——那些位置仍然是坏的，只是脚本不敢替用户猜怎么铺前缀；
+ * 只按 replacements 过滤会让「整页全是拒绝项」或「整页只有 `$$\begin{aligned}`」的文件从报告里彻底消失。
+ */
+export function hasRepairWork(stats: RepairCounts): boolean {
+  return stats.replacements + stats.reflowed + stats.skipped > 0;
+}
+
+/** 落盘后复验的判据：只计**可自动归一**的两类；拒绝项本来就原样保留，重跑还是同样的 skipped。 */
+export function remainingRepairWork(stats: RepairCounts): number {
+  return stats.replacements + stats.reflowed;
+}
+
+/** 逐文件报告行：换定界符 / 重铺围栏 / 拒绝项分别列出，零项不出现。 */
+export function repairSummaryLine(
+  file: Pick<FileRepair, 'relativePath' | 'replacements' | 'reflowed' | 'skipped' | 'derived'>,
+): string {
+  const parts: string[] = [];
+  if (file.replacements > 0) parts.push(`换定界符 ${file.replacements} 处`);
+  if (file.reflowed > 0) parts.push(`重铺围栏 ${file.reflowed} 处`);
+  if (file.skipped > 0) parts.push(`${file.skipped} 处拒绝归一`);
+  return `  ${file.relativePath} —— ${parts.join('，')}${renderDerived(file.derived)}`;
+}
+
 function collectRepairs(): FileRepair[] {
   const repairs: FileRepair[] = [];
   const subjectIdBySlug = new Map(listSubjects().map((s) => [s.slug, s.id]));
   // 复用 scanWikiPages 而不是自己 glob：「哪些文件算 wiki 页」只该有一个判定处
   for (const page of scanWikiPages()) {
-    const { text, replacements, skipped } = normalizeMathDelimitersWithStats(page.content);
-    // skipped 也要进清单：那些位置仍然是坏的，只是脚本不敢替用户猜怎么铺前缀。
-    // 只按 replacements 过滤会让「整页全是拒绝项」的文件从报告里彻底消失。
-    if (replacements === 0 && skipped === 0) continue;
+    const stats = normalizeMathDelimitersWithStats(page.content);
+    if (!hasRepairWork(stats)) continue;
+    const { text, replacements, reflowed, skipped } = stats;
     repairs.push({
       subjectSlug: page.subjectSlug,
       slug: page.slug,
       relativePath: page.relativePath,
       absPath: page.path,
       replacements,
+      reflowed,
       skipped,
       before: page.content,
       after: text,
@@ -122,14 +153,13 @@ function summarize(repairs: FileRepair[]): void {
     after: file.after,
   }))));
 
-  for (const file of repairs) {
-    const skip = file.skipped > 0 ? `，${file.skipped} 处拒绝归一` : '';
-    console.log(`  ${file.relativePath} —— ${file.replacements} 处${skip}${renderDerived(file.derived)}`);
-  }
+  for (const file of repairs) console.log(repairSummaryLine(file));
   const total = repairs.reduce((sum, f) => sum + f.replacements, 0);
+  const totalReflowed = repairs.reduce((sum, f) => sum + f.reflowed, 0);
   const totalSkipped = repairs.reduce((sum, f) => sum + f.skipped, 0);
   console.log('');
   console.log(`可归一的 LaTeX 原生定界符 ${total} 处，分布在 ${repairs.filter((f) => f.replacements > 0).length} 个文件。`);
+  console.log(`可重铺的跨行 \`$$\` 围栏（形态 A）${totalReflowed} 处，分布在 ${repairs.filter((f) => f.reflowed > 0).length} 个文件。`);
 
   if (totalSkipped > 0) {
     console.log('');
@@ -214,7 +244,7 @@ async function main(): Promise<void> {
     const leftover = repairs
       .map((file) => ({
         path: file.relativePath,
-        left: normalizeMathDelimitersWithStats(readFileSync(file.absPath, 'utf8')).replacements,
+        left: remainingRepairWork(normalizeMathDelimitersWithStats(readFileSync(file.absPath, 'utf8'))),
       }))
       .filter((r) => r.left > 0);
     if (leftover.length > 0) {
@@ -224,7 +254,7 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    console.log('复验通过：被改动文件内已无可归一的 LaTeX 原生定界符。');
+    console.log('复验通过：被改动文件内已无可归一的定界符或可重铺的 `$$` 围栏。');
     console.log('未执行 git 操作 —— 请尽快 `git -C <vault> diff` 审阅并提交（未提交的修复会被 Saga 回滚丢弃）。');
   } finally {
     await release();
