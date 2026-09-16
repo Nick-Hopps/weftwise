@@ -130,7 +130,9 @@ if (two === '$$') {
 
 - 真实 vault dry-run（`VAULT_PATH=…/data/vault DATABASE_PATH=…/data/wiki.db node --import tsx scripts/repair-math-delimiters.ts`，2026-09-16）：输出「没有需要归一的数学定界符。」，退出码 0——全 vault 零 `replaced` / 零 `reflowed` / 零 `skipped`，与「形态 A 仅本篇 6 处、已手修」的扫描结论一致，也证明 363 个既有围栏块与 77 个单行 `$$` 逐字节未被判为需改。
 - 回归 fixture：`src/lib/__tests__/fixtures/cramers-rule-before.md`（由手修后文件逆变换重建，11 处替换、与手修 diff 34 行一致）→ `reflowed 5 / skipped 0 / replaced 0`，形态 B 那一条原样保留。
-- 全量 `npx vitest run`（分支上，2026-09-16）：377 文件 / 3595 用例全绿，退出码 0；`npx tsc --noEmit` 退出码 0。`next lint` 结果与合并后重跑见「评审处置」之后的收口记录。
+- 全量 `npx vitest run`（分支上，2026-09-16）：377 文件 / 3595 用例全绿；评审处置后 377 / 3600 全绿；`npx tsc --noEmit` 退出码 0。
+- **合并后（main `4d329c0e`）重跑**：`npx vitest run` 377 文件 / 3600 用例全绿、退出码 0；`tsc` 退出码 0；`next lint` 警告 31 条（合并前 main 基线 34，本分支零新增、修掉 3 条既有）；真实 vault `repair-math-delimiters` dry-run 仍报「没有需要归一的数学定界符」。
+- **未做浏览器 / Health 面板实测**：lint 与 fix 跑在独立 worker 进程里，验证 Health 出现 `malformed-math` 需要重启 worker 加载新代码并往 vault 注入一页坏公式，两者都是改运行状态的动作，留给 Nick 决定时机；代码路径由 `lint-deterministic` / `fix-service` 的集成测试覆盖。
 - **未跑 `npm run eval:comprehensibility`**：AGENTS.md 的「可理解性改动纪律」要求改 writer / enricher prompt 时附带前后对比分。本次改动只在既有定界符条款后追加一句格式反例，不触及讲解深度 / 难点 / 增益指令；且该评估需真实 LLM 调用。此处如实记录未跑，由 Nick 决定是否补跑。
 
 ## 评审处置
