@@ -8,12 +8,17 @@
  * 调用点见 `fix-tools.ts`，不在本文件重复实现。
  * broken-link / missing-crossref / contradiction 交给 **fix tool-loop** 修复（非逐页结构化输出）。
  * orphan / stale-source / coverage-gap / orphan-source / thin-page 不修（ignored 桶）。
+ * malformed-math 与 missing-frontmatter 同走确定性 pre-pass：页面原文原样送 `createChangeset`，
+ * 数学定界符归一在漏斗里完成（`docs/specs/2026-09-16-math-fence-reflow-and-lint.md` §4）。
  */
 import { serializeFrontmatter, stampSystemFrontmatter } from '../wiki/frontmatter';
 import { META_PAGE_SLUGS } from '../wiki/page-identity';
 import type { LintFinding, WikiDocument, WikiFrontmatter } from '@/lib/contracts';
 
-export const DETERMINISTIC_FIX_TYPES: ReadonlySet<LintFinding['type']> = new Set(['missing-frontmatter']);
+export const DETERMINISTIC_FIX_TYPES: ReadonlySet<LintFinding['type']> = new Set([
+  'missing-frontmatter',
+  'malformed-math',
+]);
 export const LLM_FIX_TYPES: ReadonlySet<LintFinding['type']> = new Set([
   'broken-link',
   'missing-crossref',

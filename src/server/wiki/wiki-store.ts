@@ -63,6 +63,19 @@ export function readPageInSubject(
 }
 
 /**
+ * 读页面**原始文本**（含 frontmatter，逐字节）。
+ *
+ * 供 Fix 的 malformed-math 确定性 pre-pass 使用：它要把页面原样送进 `createChangeset`，
+ * 由漏斗里的归一完成重写。走 `readPageInSubject` 再 `serializeWikiDocument` 会经一次
+ * frontmatter 往返，键序 / 引号形态可能漂移，diff 里就会混进与修复无关的噪声。
+ */
+export function readPageRawInSubject(subjectSlug: string, slug: string): string | null {
+  const filePath = vaultPath('wiki', subjectSlug, `${slug}.md`);
+  if (!fs.existsSync(filePath)) return null;
+  return fs.readFileSync(filePath, 'utf-8');
+}
+
+/**
  * Legacy: read a page using a flat slug that already encodes the subject prefix.
  *
  * `slug = "general/foo"` → `vault/wiki/general/foo.md`
