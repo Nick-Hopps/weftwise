@@ -120,6 +120,21 @@ describe('ingest-verifier triage/apply 契约（核查正文 + apply mermaid 兜
   });
 });
 
+describe('ingest-planner skill 契约（v5 工具名与注册表一致）', () => {
+  const src = readSkill('ingest-planner');
+  it('版本不低于 5', () => {
+    expectAtLeastVersion(src, 5);
+  });
+  it('正文引用的工具名与 tools: 列表一致，不再是 2026-06-25 重命名前的 vault.*', () => {
+    expect(src).not.toMatch(/vault\.(search|read)/);
+    expect(src).toMatch(/`wiki\.search`[\s\S]*`wiki\.read`/);
+  });
+  it('告知 ingest 侧 wiki.search 是子串匹配，要用短词查', () => {
+    expect(src).toMatch(/substring/i);
+    expect(src).toMatch(/short/i);
+  });
+});
+
 describe('ingest-writer-outline outputSchema 的 provider 兼容性（S1 补跑发现）', () => {
   it('schema 中不得出现数组式 type（anthropic strict schema 拒绝 type union）', () => {
     const raw = readSkill('ingest-writer-outline');

@@ -17,6 +17,8 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
   'ingest-planner': [
     // v3 原版（v4 起每页标注概念难点 difficulties，难点锚定重构 P1）
     '6496990fb016a53113e1305a1a611176547dc2b6b84e9c00a968a803df4c3234',
+    // v4 原版（v5 起规则 2 的工具名从重命名前的 vault.* 改回 wiki.*，并注明 ingest 侧是子串匹配，2026-09-16）
+    'dfc224b74361866e15a39b12621979e4403b72553d8e3376f117ec95d539aa77',
   ],
   'ingest-writer': [
     // v6 原版（v7 起文本产出 + 难点定向讲解，entry 由 orchestrator 组装，P1）
