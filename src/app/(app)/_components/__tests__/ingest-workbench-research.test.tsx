@@ -12,9 +12,10 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/ingest',
 }));
 
-// 任务详情视图订阅 SSE；jsdom 没有 EventSource，这里只需要它渲染出来
+// 任务详情视图订阅 SSE；jsdom 没有 EventSource，这里只需要它按给定状态渲染出来
+const stream = vi.hoisted(() => ({ status: 'pending' as 'pending' | 'completed' }));
 vi.mock('@/hooks/use-job-stream', () => ({
-  useJobStream: () => ({ events: [], status: 'pending', latestMessage: null, reset: () => undefined }),
+  useJobStream: () => ({ events: [], status: stream.status, latestMessage: null, reset: () => undefined }),
 }));
 
 import { I18nProvider } from '@/components/i18n-provider';
@@ -59,6 +60,7 @@ function mount() {
 
 describe('采集页「研究主题」Tab', () => {
   beforeEach(() => {
+    stream.status = 'pending';
     installFetch();
     useUIStore.getState().setCurrentSubject({ id: SUBJECT_ID, slug: 'general' });
   });
@@ -112,4 +114,44 @@ describe('采集页「研究主题」Tab', () => {
     expect((screen.getByRole('textbox', { name: '研究主题' }) as HTMLInputElement).value).toBe('Rust 异步运行时');
     expect(ingestBodies).toHaveLength(0);
   });
+  it('主题框回车即提交；IME 组词中的回车（isComposing 或 Safari 的 keyCode 229）不提交', async () => {
+    mount();
+    fireEvent.click(screen.getByRole('tab', { name: '研究主题' }));
+    const input = screen.getByRole('textbox', { name: '研究主题' });
+    fireEvent.change(input, { target: { value: 'Rust 异步运行时' } });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(briefCalls).toBe(0);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await screen.findByRole('dialog');
+    expect(briefCalls).toBe(1);
+  });
+
+  it('空白主题回车：显示「请输入研究主题」告警，不弹窗', () => {
+    mount();
+    fireEvent.click(screen.getByRole('tab', { name: '研究主题' }));
+    const input = screen.getByRole('textbox', { name: '研究主题' });
+    fireEvent.change(input, { target: { value: '   ' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(screen.getByRole('alert').textContent).toContain('请输入研究主题');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(briefCalls).toBe(0);
+  });
+
+  it('入队后点「继续采集」：回到「文件」Tab，主题已清空', async () => {
+    stream.status = 'completed';
+    mount();
+    fireEvent.click(screen.getByRole('tab', { name: '研究主题' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '研究主题' }), { target: { value: 'Rust 异步运行时' } });
+    fireEvent.click(screen.getByRole('button', { name: /开始采集/ }));
+    await screen.findByDisplayValue('聚焦 tokio 与 async-std 的调度模型对比');
+    fireEvent.click(screen.getByRole('button', { name: '按提示词采集' }));
+    await waitFor(() => expect(ingestBodies).toHaveLength(1));
+    fireEvent.click(await screen.findByRole('button', { name: /继续采集/ }));
+    expect(screen.getByRole('tab', { name: '文件', selected: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: '研究主题' }));
+    expect((screen.getByRole('textbox', { name: '研究主题' }) as HTMLInputElement).value).toBe('');
+  });
+
 });

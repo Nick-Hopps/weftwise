@@ -92,6 +92,8 @@ describe('POST /api/ingest', () => {
     expect((await POST(jsonRequest({ prompt: '讲调度模型', subjectId: subject.id }))).status).toBe(400);
     expect((await POST(jsonRequest({ prompt: '   ', topic: 'Rust', subjectId: subject.id }))).status).toBe(400);
     expect((await POST(jsonRequest({ prompt: 'x', topic: 'Rust', text: 'y', filename: 'y.md' }))).status).toBe(400);
+    // 主题上限 500（与客户端 Input 的 maxLength 同源 MAX_PROMPT_TOPIC_LENGTH）
+    expect((await POST(jsonRequest({ prompt: 'x', topic: 'r'.repeat(501), subjectId: subject.id }))).status).toBe(400);
 
     const response = await POST(jsonRequest({
       prompt: '重点讲 Tokio 调度模型。',

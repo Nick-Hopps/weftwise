@@ -85,7 +85,16 @@
 
 ## 评审处置
 
-（评审后回填）
+干净上下文子代理基于 `main..HEAD` 的 diff 与本 spec 独立评审（2026-09-17）：无 Critical，1 Important，5 Minor。逐条对照代码库验证后处置如下：
+
+| 档 | 发现 | 处置 |
+|----|------|------|
+| Important | 主题框回车只判 `isComposing`，未复用 `lib/keyboard.ts::isImeComposing`（Safari 在 compositionend 后仍派发 `isComposing=false`、`keyCode=229` 的 Enter），中文用户选词按 Enter 会误弹窗并发 brief 请求 | **已修**：改用 `isImeComposing(e)`，与 chat-interface / save-to-wiki-button / settings-rows 同源；补测试锁定 keyCode 229 与 isComposing 两种 Enter 都不提交 |
+| Minor | `allowWebSearch=false` 时 `webSearch` / `onWebSearchChange` / `webSearchConfigured` 仍必填，采集页要传三个哑值 | **已修**：三项改为可选并给默认值，Health 调用处不变 |
+| Minor | 工作台测试缺口：回车提交与 IME、`reset()` 回「文件」Tab 且主题清空、空白主题回车的 `topicRequired` 告警 | **已补**三条用例；SSE mock 状态改为可控以覆盖任务完成后的「继续采集」 |
+| Minor | `research-plan.test.ts` 断言常量等于 500 是纯实现细节测试 | **已删**；改在 `api/ingest` 路由测试补「501 字主题 → 400」的行为断言（`workflow-tools.test.ts` 已有同上限的聊天路径断言） |
+| Minor | hook 确认成功但生成代数已变（仅组件卸载能触发——`confirming` 期间关闭 / 取消 / 遮罩点击都被禁用且无 Escape）时结果整体丢弃，job 已入队却不派发 `dispatchJobStarted`，JobsPanel 只能靠轮询迟到看到 | **记录为已知边界**，不改：触发条件是确认请求在途时导航离开采集页；JobsPanel 的 active-jobs 轮询会兜住，且 `onQueued` 里的 `setTasks` 在已卸载组件上调用没有意义。若日后要精确，应把 `dispatchJobStarted` 从 `onQueued` 拆出在 hook 内无条件派发 |
+| Minor | 切换 Tab 时 `error` 不清空，研究 Tab 报 `topicRequired` 后切到「文本」错误仍挂着 | **记录**：与文件 / URL Tab 既有行为一致，不属本次回归；单独议题 |
 
 ## 验证记录
 

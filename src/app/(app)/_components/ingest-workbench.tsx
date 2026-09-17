@@ -41,6 +41,7 @@ import { useResearchBriefDraft } from './use-research-brief-draft';
 import { ResearchBriefDialog } from '@/components/health/research-brief-dialog';
 import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { MAX_PROMPT_TOPIC_LENGTH } from '@/lib/research-plan';
+import { isImeComposing } from '@/lib/keyboard';
 import type { CheckpointProgress, Job } from '@/lib/contracts';
 import { dispatchJobStarted } from '@/lib/job-started-event';
 import { useI18n } from '@/components/i18n-provider';
@@ -772,7 +773,7 @@ export function IngestWorkbench() {
                   value={topicInput}
                   onChange={(e) => setTopicInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    if (e.key === 'Enter' && !isImeComposing(e)) {
                       e.preventDefault();
                       void handleStart();
                     }
@@ -892,9 +893,6 @@ export function IngestWorkbench() {
               onBriefChange={briefDraft.setBrief}
               generating={briefDraft.draft.generating}
               generationError={briefDraft.draft.generationError}
-              webSearch={false}
-              onWebSearchChange={() => undefined}
-              webSearchConfigured={null}
               allowWebSearch={false}
               confirming={briefDraft.draft.confirming}
               confirmError={briefDraft.draft.confirmError}

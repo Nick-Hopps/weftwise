@@ -13,10 +13,11 @@ export interface ResearchBriefDialogProps {
   generating: boolean;
   /** 生成失败的提示（不阻塞：用户可手写后确认）。 */
   generationError: string | null;
-  webSearch: boolean;
-  onWebSearchChange: (value: boolean) => void;
+  /** 以下三项仅在 allowWebSearch 时有意义；采集页入口不传。 */
+  webSearch?: boolean;
+  onWebSearchChange?: (value: boolean) => void;
   /** null = 配置状态未知（设置尚未加载），不禁用。false 时勾选框禁用并提示。 */
-  webSearchConfigured: boolean | null;
+  webSearchConfigured?: boolean | null;
   confirming: boolean;
   /** 确认请求失败的文案；非空时弹窗保持打开并以 alert 呈现。 */
   confirmError?: string | null;
@@ -35,9 +36,9 @@ export function ResearchBriefDialog({
   onBriefChange,
   generating,
   generationError,
-  webSearch,
+  webSearch = false,
   onWebSearchChange,
-  webSearchConfigured,
+  webSearchConfigured = null,
   confirming,
   confirmError = null,
   allowWebSearch = true,
@@ -118,7 +119,7 @@ export function ResearchBriefDialog({
                 type="checkbox"
                 className="mt-0.5"
                 checked={effectiveWebSearch}
-                onChange={(event) => onWebSearchChange(event.target.checked)}
+                onChange={(event) => onWebSearchChange?.(event.target.checked)}
                 disabled={webSearchDisabled || confirming}
               />
               <span className="min-w-0 flex-1">
