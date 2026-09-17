@@ -37,6 +37,10 @@ import {
 import { IngestLiveView } from './ingest-live-view';
 import { IngestAuthDialog } from './ingest-auth-dialog';
 import { IngestTaskSwitcher } from './ingest-task-switcher';
+import { useResearchBriefDraft } from './use-research-brief-draft';
+import { ResearchBriefDialog } from '@/components/health/research-brief-dialog';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
+import { MAX_PROMPT_TOPIC_LENGTH } from '@/lib/research-plan';
 import type { CheckpointProgress, Job } from '@/lib/contracts';
 import { dispatchJobStarted } from '@/lib/job-started-event';
 import { useI18n } from '@/components/i18n-provider';
@@ -250,12 +254,14 @@ function IngestTaskDetail({
  * setup → live progress → completion. The job keeps running in the background
  * if the user navigates away; returning here reflects its current state.
  */
+type IngestMode = 'file' | 'text' | 'url' | 'research';
+
 export function IngestWorkbench() {
   const { t } = useI18n();
   const router = useRouter();
   const { slug: subjectSlug } = useCurrentSubject();
 
-  const [mode, setMode] = useState<'file' | 'text' | 'url'>('file');
+  const [mode, setMode] = useState<IngestMode>('file');
   const [urlInput, setUrlInput] = useState('');
   const [urlResults, setUrlResults] = useState<
     Array<{ url: string; jobId?: string; sourceId?: string; error?: string }> | null
@@ -271,6 +277,7 @@ export function IngestWorkbench() {
   >(null);
   const [textInput, setTextInput] = useState('');
   const [filenameInput, setFilenameInput] = useState('');
+  const [topicInput, setTopicInput] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
   const reset = useCallback(() => {
@@ -283,6 +290,7 @@ export function IngestWorkbench() {
     setFilenameInput('');
     setUrlInput('');
     setUrlResults(null);
+    setTopicInput('');
     setMode('file');
     if (fileRef.current) fileRef.current.value = '';
   }, []);
@@ -315,6 +323,15 @@ export function IngestWorkbench() {
     },
     [selectedTaskId, tasks],
   );
+
+  // 「研究主题」Tab：提示词弹窗确认后入队一个 prompt ingest job，呈现与文本模式一致
+  const handlePromptQueued = useCallback(({ jobId, topic }: { jobId: string; topic: string }) => {
+    const task = queuedTask(jobId, topic);
+    setTasks([task]);
+    setSelectedTaskId(task.id);
+    dispatchJobStarted({ jobId, type: 'ingest', label: topic, queueStatus: 'pending' });
+  }, []);
+  const briefDraft = useResearchBriefDraft({ onQueued: handlePromptQueued });
 
   // A file handed off from the dashboard "Choose a file" hero takes precedence:
   // start its upload immediately and watch it live here. The ref guard keeps
@@ -485,6 +502,16 @@ export function IngestWorkbench() {
       }
       return;
     }
+    if (mode === 'research') {
+      const topic = topicInput.trim();
+      if (!topic) {
+        setError(t('ingest.error.topicRequired'));
+        return;
+      }
+      setError(null);
+      briefDraft.open(topic);
+      return;
+    }
     if (mode === 'url') {
       const { urls, invalid } = parseUrlLines(urlInput);
       if (invalid.length > 0) {
@@ -626,7 +653,9 @@ export function IngestWorkbench() {
       ? selectedFiles.length > 0
       : mode === 'url'
         ? !!urlInput.trim()
-        : !!textInput.trim();
+        : mode === 'research'
+          ? !!topicInput.trim()
+          : !!textInput.trim();
 
   return (
     <div className="h-full overflow-y-auto">
@@ -663,11 +692,12 @@ export function IngestWorkbench() {
         <div className="overflow-hidden rounded-lg border border-border bg-surface shadow-sm">
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
             <span className="text-sm font-semibold text-foreground">{t('ingest.new')}</span>
-            <Tabs value={mode} onValueChange={(v) => setMode(v as 'file' | 'text' | 'url')}>
+            <Tabs value={mode} onValueChange={(v) => setMode(v as IngestMode)}>
               <TabsList>
                 <TabsTrigger value="file">{t('ingest.file')}</TabsTrigger>
                 <TabsTrigger value="text">{t('ingest.text')}</TabsTrigger>
                 <TabsTrigger value="url">{t('ingest.url')}</TabsTrigger>
+                <TabsTrigger value="research">{t('ingest.research')}</TabsTrigger>
               </TabsList>
             </Tabs>
           </div>
@@ -730,6 +760,27 @@ export function IngestWorkbench() {
                 />
                 <span className="font-mono text-xs text-foreground-tertiary">
                   {t('ingest.urlLimits')}
+                </span>
+              </div>
+            ) : mode === 'research' ? (
+              <div className="flex flex-col gap-3">
+                <Input
+                  type="text"
+                  autoFocus
+                  maxLength={MAX_PROMPT_TOPIC_LENGTH}
+                  placeholder={t('ingest.researchTopicPlaceholder')}
+                  value={topicInput}
+                  onChange={(e) => setTopicInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void handleStart();
+                    }
+                  }}
+                  aria-label={t('ingest.researchTopicLabel')}
+                />
+                <span className="text-xs text-foreground-tertiary">
+                  {t('ingest.researchHint')}
                 </span>
               </div>
             ) : (
@@ -833,6 +884,25 @@ export function IngestWorkbench() {
             </div>
           </div>
         </div>
+
+        {briefDraft.draft && (
+          <OverlayPortal>
+            <ResearchBriefDialog
+              brief={briefDraft.draft.brief}
+              onBriefChange={briefDraft.setBrief}
+              generating={briefDraft.draft.generating}
+              generationError={briefDraft.draft.generationError}
+              webSearch={false}
+              onWebSearchChange={() => undefined}
+              webSearchConfigured={null}
+              allowWebSearch={false}
+              confirming={briefDraft.draft.confirming}
+              confirmError={briefDraft.draft.confirmError}
+              onConfirm={() => void briefDraft.confirm()}
+              onClose={briefDraft.close}
+            />
+          </OverlayPortal>
+        )}
 
         {/* pipeline preview */}
         <div className="flex flex-wrap gap-2">

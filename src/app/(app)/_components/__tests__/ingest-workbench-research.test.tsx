@@ -1,0 +1,115 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import '@/test/local-storage-shim';
+import { useUIStore } from '@/stores/ui-store';
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ refresh: () => undefined, push: () => undefined }),
+  useSearchParams: () => new URLSearchParams(),
+  usePathname: () => '/ingest',
+}));
+
+// 任务详情视图订阅 SSE；jsdom 没有 EventSource，这里只需要它渲染出来
+vi.mock('@/hooks/use-job-stream', () => ({
+  useJobStream: () => ({ events: [], status: 'pending', latestMessage: null, reset: () => undefined }),
+}));
+
+import { I18nProvider } from '@/components/i18n-provider';
+import { IngestWorkbench } from '../ingest-workbench';
+
+const SUBJECT_ID = 'subject-1';
+let ingestBodies: unknown[] = [];
+let briefCalls = 0;
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+function installFetch(): void {
+  ingestBodies = [];
+  briefCalls = 0;
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : String(input);
+    if (url.startsWith('/api/jobs')) return json([]);
+    if (url.startsWith('/api/research/brief')) {
+      briefCalls += 1;
+      return json({ briefs: ['聚焦 tokio 与 async-std 的调度模型对比'] });
+    }
+    if (url === '/api/ingest') {
+      ingestBodies.push(JSON.parse(init?.body as string));
+      return json({ jobId: 'job-prompt-1', sourceId: 'src-1' }, 202);
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  }));
+}
+
+function mount() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <I18nProvider initialLocale="zh-CN">
+        <IngestWorkbench />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+}
+
+describe('采集页「研究主题」Tab', () => {
+  beforeEach(() => {
+    installFetch();
+    useUIStore.getState().setCurrentSubject({ id: SUBJECT_ID, slug: 'general' });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('Tab 栏含「研究主题」；切换后显示主题输入框与说明，主题为空时「开始采集」禁用', () => {
+    mount();
+    fireEvent.click(screen.getByRole('tab', { name: '研究主题' }));
+    const input = screen.getByRole('textbox', { name: '研究主题' });
+    expect(input.getAttribute('maxlength')).toBe('500');
+    expect(screen.getByText(/先针对主题生成一段可编辑的提示词/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: /开始采集/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(input, { target: { value: 'Rust 异步运行时' } });
+    expect((screen.getByRole('button', { name: /开始采集/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('点「开始采集」弹出提示词弹窗：调用 brief 接口、无「联网搜索」勾选框；确认后入队并切到任务详情', async () => {
+    mount();
+    fireEvent.click(screen.getByRole('tab', { name: '研究主题' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '研究主题' }), { target: { value: 'Rust 异步运行时' } });
+    fireEvent.click(screen.getByRole('button', { name: /开始采集/ }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(briefCalls).toBe(1);
+    expect(dialog.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(ingestBodies).toHaveLength(0);
+
+    const textarea = await screen.findByDisplayValue('聚焦 tokio 与 async-std 的调度模型对比');
+    fireEvent.change(textarea, { target: { value: '改过的简报' } });
+    fireEvent.click(screen.getByRole('button', { name: '按提示词采集' }));
+
+    await waitFor(() => expect(ingestBodies).toHaveLength(1));
+    expect(ingestBodies[0]).toEqual({ subjectId: SUBJECT_ID, prompt: '改过的简报', topic: 'Rust 异步运行时' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // 任务详情视图（切换条 + 详情头）：任务名即主题
+    expect((await screen.findAllByText('Rust 异步运行时')).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('tab', { name: '研究主题' })).toBeNull();
+  });
+
+  it('关闭弹窗回到表单，主题保留可再次提交', async () => {
+    mount();
+    fireEvent.click(screen.getByRole('tab', { name: '研究主题' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '研究主题' }), { target: { value: 'Rust 异步运行时' } });
+    fireEvent.click(screen.getByRole('button', { name: /开始采集/ }));
+    await screen.findByRole('dialog');
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect((screen.getByRole('textbox', { name: '研究主题' }) as HTMLInputElement).value).toBe('Rust 异步运行时');
+    expect(ingestBodies).toHaveLength(0);
+  });
+});
