@@ -5,7 +5,6 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
   CheckCircle2,
-  ChevronDown,
   ListFilter,
   RefreshCw,
   Search,
@@ -19,7 +18,6 @@ import { useJobStream } from '@/hooks/use-job-stream';
 import { useLintSummary } from '@/hooks/use-lint-summary';
 import { useI18n } from '@/components/i18n-provider';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import {
   WorkspaceMetric,
@@ -46,7 +44,6 @@ import {
 import { apiFetch as rawApiFetch } from '@/lib/api-fetch';
 import type { UrlAuthChallenge, UrlAuthSubmissionResult } from '@/lib/ingest-auth';
 import { dispatchJobStarted } from '@/lib/job-started-event';
-import { blockImeEnterSubmit } from '@/lib/keyboard';
 import {
   isMatchingResearchRunUpdate,
   RESEARCH_RUN_UPDATED_EVENT,
@@ -575,8 +572,6 @@ export function HealthView() {
   const [researchJobId, setResearchJobId] = useState<string | null>(null);
   const [researchError, setResearchError] = useState<string | null>(null);
   const [candidateResult, setCandidateResult] = useState<CandidateResult | null>(null);
-  const [topicInput, setTopicInput] = useState('');
-  const [researchComposerOpen, setResearchComposerOpen] = useState(false);
   const [researchActing, setResearchActing] = useState(false);
   const [briefDialog, setBriefDialog] = useState<BriefDialogState | null>(null);
   /** 批量研究：各 finding 的提示词生成状态；ready/failed 从 sessionStorage 恢复，generating 只在本次会话。 */
@@ -1686,8 +1681,6 @@ export function HealthView() {
     setCandidateResult(null);
     setResearchActing(false);
     setResearchError(null);
-    setResearchComposerOpen(false);
-    setTopicInput('');
     setRemediationError(null);
     setSubmittingTargets(new Set());
     cancellingTargetsRef.current.clear();
@@ -1917,18 +1910,6 @@ export function HealthView() {
           {!allSubjects && (
             <div className="flex flex-wrap items-center gap-2">
               <Button
-                intent="ghost"
-                onClick={() => setResearchComposerOpen((current) => !current)}
-                aria-expanded={researchComposerOpen}
-              >
-                <Search className="h-3.5 w-3.5" />
-                {t('health.customResearch')}
-                <ChevronDown
-                  className={'h-3.5 w-3.5 transition-transform ' + (researchComposerOpen ? 'rotate-180' : '')}
-                />
-              </Button>
-              <span className="hidden h-5 w-px bg-border lg:block" aria-hidden />
-              <Button
                 intent={curateButtonState === 'running' || curateButtonState === 'cancelling' ? 'danger' : 'outline'}
                 onClick={() => curateJobId && curateButtonState !== 'idle'
                   ? void cancelHealthAction('curate', curateJobId, BATCH_TARGET)
@@ -2009,37 +1990,6 @@ export function HealthView() {
           )}
         </div>
 
-        {!allSubjects && researchComposerOpen && (
-          <form
-            className="mt-3 flex animate-slide-down items-center gap-2 border-t border-border-subtle pt-3"
-            onKeyDown={blockImeEnterSubmit}
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (batchBusyActions.has('research')) return;
-              const topic = topicInput.trim();
-              if (!topic) return;
-              void openBriefDialog({ topic, source: 'manual' });
-              setTopicInput('');
-            }}
-          >
-            <Input
-              value={topicInput}
-              onChange={(event) => setTopicInput(event.target.value)}
-              placeholder={t('health.topicPlaceholder')}
-              aria-label={t('health.researchTopic')}
-              className="max-w-md"
-            />
-            <Button
-              intent="secondary"
-              type="submit"
-              loading={researching}
-              disabled={batchBusyActions.has('research') || !topicInput.trim()}
-            >
-              {!researching && <Search className="h-3.5 w-3.5" />}
-              {t('health.action.startResearch')}
-            </Button>
-          </form>
-        )}
       </WorkspaceToolbar>
 
       <div className="mt-5 space-y-2">
