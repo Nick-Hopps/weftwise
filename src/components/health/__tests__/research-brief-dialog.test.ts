@@ -99,4 +99,22 @@ describe('ResearchBriefDialog', () => {
     expect(html).toContain('按提示词采集');
     expect(html).toContain('尚未配置联网搜索');
   });
+  it('allowWebSearch=false：不渲染联网勾选框与提示，确认文案固定为「按提示词采集」', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ResearchBriefDialog, props({ allowWebSearch: false, webSearch: true })),
+    );
+    expect(html).not.toContain('type="checkbox"');
+    expect(html).not.toContain('Web search');
+    expect(html).toContain('Ingest from brief');
+    expect(html).not.toContain('Research on the web');
+  });
+
+  it('confirmError 非空：以 alert 渲染错误文案', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ResearchBriefDialog, props({ confirmError: 'Submission failed (400)' })),
+    );
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('Submission failed (400)');
+  });
+
 });
