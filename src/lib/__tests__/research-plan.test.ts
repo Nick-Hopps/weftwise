@@ -9,6 +9,7 @@ import {
   MAX_QUERIES,
   MAX_CANDIDATES,
   MAX_RESULTS,
+  MAX_PROMPT_TOPIC_LENGTH,
 } from '../research-plan';
 
 describe('dedupeQueries', () => {
@@ -112,5 +113,11 @@ describe('defaultChecked', () => {
     expect(defaultChecked({ url: '', title: '', snippet: '', score: 3, reason: null })).toBe(true);
     expect(defaultChecked({ url: '', title: '', snippet: '', score: 2, reason: null })).toBe(false);
     expect(defaultChecked({ url: '', title: '', snippet: '', score: null, reason: null })).toBe(false);
+  });
+});
+
+describe('MAX_PROMPT_TOPIC_LENGTH', () => {
+  it('提示词采集的主题上限 500，定义在 lib 供客户端 Input 与服务端校验共用', () => {
+    expect(MAX_PROMPT_TOPIC_LENGTH).toBe(500);
   });
 });

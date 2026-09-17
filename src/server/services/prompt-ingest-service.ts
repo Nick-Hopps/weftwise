@@ -3,13 +3,13 @@
  * 供 `POST /api/ingest` 的 prompt 分支与聊天 PendingAction 批准路径共用；两处都不得透传客户端 provenance。
  */
 import type { Job, RemediationContext, Subject } from '@/lib/contracts';
-import { MAX_RESEARCH_BRIEF_LENGTH } from '@/lib/research-plan';
+import { MAX_PROMPT_TOPIC_LENGTH, MAX_RESEARCH_BRIEF_LENGTH } from '@/lib/research-plan';
 import {
   acquireSubjectWriteLease,
   persistSourceAndEnqueueIngest,
 } from '../sources/source-ingest-transaction';
 
-export const MAX_PROMPT_TOPIC_LENGTH = 500;
+export { MAX_PROMPT_TOPIC_LENGTH };
 
 export interface PromptIngestInput {
   prompt: string;
