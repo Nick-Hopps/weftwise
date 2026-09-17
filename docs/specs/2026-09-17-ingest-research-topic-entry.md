@@ -78,7 +78,10 @@
 
 ## 实现偏差记录
 
-（实现后回填）
+- `MAX_PROMPT_TOPIC_LENGTH` 按 spec 下沉到 `src/lib/research-plan.ts`，`prompt-ingest-service.ts` 改为 re-export 同名常量，服务端调用方零改动。
+- hook 落点与命名同 spec（`src/app/(app)/_components/use-research-brief-draft.ts`）；额外处理了「确认请求期间弹窗被关闭 / 重开」——按生成代数判定，过期的确认结果不再写回状态、也不回调 `onQueued`。
+- 主题输入框支持回车提交（IME 组合中不触发），spec 未提；与文本 / URL Tab 底部按钮的语义一致。
+- Health 侧未新增 `manual` 分支的死代码清理之外的改动；`startPromptIngest` / `startResearch` 仍接受 `source: 'manual'`，由 backlog 与 run 恢复路径使用。
 
 ## 评审处置
 
