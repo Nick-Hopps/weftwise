@@ -19,7 +19,7 @@
 | `(app)/page.tsx` | Dashboard 首页（按 `currentSubject` 过滤，空态 / 有内容两种布局） |
 | `(app)/wiki/[...slug]/page.tsx` | 动态 wiki 页面（SSR）：`locatePage` 统一定位（`generateMetadata` 与页面共用）——`?s=<slug>` 优先于 cookie；当前 subject 缺页时依次：alias 永久重定向 → **`?s=` 未显式生效且恰有一个其他 subject 拥有该 slug 则直接渲染那一页**（`server/wiki/page-subject-fallback.ts`；cookie 只反映最后一次切换，历史里无 `?s=` 的 URL 切换后都会失效，Back / 刷新不该落到提示页）→ 多 subject 同名（`index`/`log`）渲染「位于另一个主题」提示 → 404。正常渲染分支挂 `PageSubjectSync` 自报 subject，客户端 store / cookie / 记忆页跟随。spec 见 `docs/specs/2026-09-03-page-declared-subject.md` |
 | `(app)/subjects/page.tsx` | 🔀 Subject 管理页：可点卡片网格（点主体=切换并进入工作区，右上 gear=打开统一编辑弹窗）+ 友好空态；创建/编辑/删除收敛到全局 `SubjectDialog`（不再有内联表单/`window.confirm`/`?new=1`）|
-| `(app)/health/page.tsx` | 🆕 知识库体检工作台：触发 lint（当前 subject / 全量）+ 摘要带 + 类型筛选 + 按严重度分组的紧凑 findings 列表 + 逐条/批量处置（含可折叠的自定义 Research 与页面底部 Research backlog）|
+| `(app)/health/page.tsx` | 🆕 知识库体检工作台：触发 lint（当前 subject / 全量）+ 摘要带 + 类型筛选 + 按严重度分组的紧凑 findings 列表 + 逐条/批量处置（页面底部含 Research backlog；「自定义研究」入口已于 2026-09-17 迁到采集页）|
 | `(app)/history/page.tsx` | 🆕 操作时间线：当前 subject 写操作倒序（类型/受影响页/时间戳，仿 /health /tags），单次操作可展开查看 unified diff + 回滚按钮（前向 Saga 还原） |
 | `(app)/wiki/edit/[...slug]/page.tsx` | 🆕 页面在线编辑：`@uiw/react-md-editor` 编辑整文件 markdown，保存走 `PUT /api/pages/[...slug]`（Saga 重索引）后跳回读页 |
 | `(app)/tags/page.tsx` | 标签工作台：当前 Subject 标签覆盖统计、可搜索/排序目录和 Review 治理（Rename/Merge/Delete 服务端预览审批）|
@@ -142,7 +142,8 @@ src/app/
 │   ├── tags/[tag]/page.tsx              # 🆕 单标签页
 │   └── _components/
 │       ├── dashboard-hero.tsx
-│       ├── ingest-workbench.tsx          # Ingest 提交 + 多任务恢复/选择
+│       ├── ingest-workbench.tsx          # Ingest 提交（文件 / 文本 / URL / 研究主题 四个 Tab）+ 多任务恢复/选择
+│       ├── use-research-brief-draft.ts   # 「研究主题」Tab 的提示词弹窗状态（生成 → 编辑 → 确认即 prompt ingest）
 │       ├── ingest-task-switcher.tsx      # 并行 Ingest 任务切换条
 │       └── ingest-live-view.tsx          # 单任务实时进度详情
 └── api/
@@ -188,6 +189,7 @@ src/app/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-17 | 「自定义研究」入口从 Health 迁到采集页：`ingest-workbench` 新增第四个 Tab「研究主题」，输入主题 → 复用 `ResearchBriefDialog`（`allowWebSearch=false`，无联网选项）→ 确认即 `POST /api/ingest` 的 prompt 分支，与文本模式一样切到任务详情；状态在新 hook `use-research-brief-draft.ts`（刻意不与 health-view 的 `openBriefDialog` 共用）。零 API 改动。spec/plan 见 `docs/{specs,plans}/2026-09-17-ingest-research-topic-entry.md` |
 | 2026-09-11 | `/api/lint` 删除 verification 模式与响应 `mode` 字段：请求只区分 subject-scoped 与 `allSubjects`，带 `verification` 的请求按未知字段忽略而非报错 |
 | 2026-09-07 | 主题研究提示词弹窗：新增 `POST /api/research/brief`、`POST /api/research-runs/[id]/refetch`、`POST /api/research-runs/[id]/ingest`；`/api/research` 可选 `brief`；`/api/ingest` 新增 `{ prompt, topic }` 分支；`/api/health/remediations` 的 research 动作改 400；`/api/pending-actions/[id]/approve` 接受研究卡 `payloadOverride`。spec/plan 见 `docs/{specs,plans}/2026-09-07-research-brief-dialog.md` |
 | 2026-09-02 | 定期维护（成熟度阶梯 + sweep）整体退役：`page_maturity` 启动期 DROP、maintenance settings key 清理、sweep/成熟度回写/邻居唤醒全链删除；re-enrich 手动/对话触发保留。spec/plan 见 `docs/{specs,plans}/2026-09-02-maintenance-retirement.md` |

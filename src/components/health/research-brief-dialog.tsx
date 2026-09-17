@@ -13,11 +13,16 @@ export interface ResearchBriefDialogProps {
   generating: boolean;
   /** 生成失败的提示（不阻塞：用户可手写后确认）。 */
   generationError: string | null;
-  webSearch: boolean;
-  onWebSearchChange: (value: boolean) => void;
+  /** 以下三项仅在 allowWebSearch 时有意义；采集页入口不传。 */
+  webSearch?: boolean;
+  onWebSearchChange?: (value: boolean) => void;
   /** null = 配置状态未知（设置尚未加载），不禁用。false 时勾选框禁用并提示。 */
-  webSearchConfigured: boolean | null;
+  webSearchConfigured?: boolean | null;
   confirming: boolean;
+  /** 确认请求失败的文案；非空时弹窗保持打开并以 alert 呈现。 */
+  confirmError?: string | null;
+  /** false = 不提供「联网搜索」（采集页入口）：不渲染勾选框，确认文案固定为「按提示词采集」。默认 true。 */
+  allowWebSearch?: boolean;
   onConfirm: () => void;
   onClose: () => void;
 }
@@ -31,17 +36,19 @@ export function ResearchBriefDialog({
   onBriefChange,
   generating,
   generationError,
-  webSearch,
+  webSearch = false,
   onWebSearchChange,
-  webSearchConfigured,
+  webSearchConfigured = null,
   confirming,
+  confirmError = null,
+  allowWebSearch = true,
   onConfirm,
   onClose,
 }: ResearchBriefDialogProps) {
   const { t } = useI18n();
   const busy = generating || confirming;
   const webSearchDisabled = webSearchConfigured === false;
-  const effectiveWebSearch = webSearch && !webSearchDisabled;
+  const effectiveWebSearch = allowWebSearch && webSearch && !webSearchDisabled;
   const canConfirm = !busy && brief.trim().length > 0;
 
   return (
@@ -100,26 +107,34 @@ export function ResearchBriefDialog({
             <span>{t('health.brief.length', { count: brief.length, max: MAX_RESEARCH_BRIEF_LENGTH })}</span>
           </div>
 
-          <label className={`flex items-start gap-2 rounded-md border border-border px-3 py-2 ${webSearchDisabled ? 'opacity-70' : ''}`}>
-            <input
-              type="checkbox"
-              className="mt-0.5"
-              checked={effectiveWebSearch}
-              onChange={(event) => onWebSearchChange(event.target.checked)}
-              disabled={webSearchDisabled || confirming}
-            />
-            <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-1.5 text-sm text-foreground">
-                <Globe className="h-3.5 w-3.5 text-foreground-tertiary" aria-hidden />
-                {t('health.brief.webSearch')}
+          {confirmError && (
+            <p className="rounded-md border border-danger/40 bg-danger-bg px-3 py-2 text-xs text-danger" role="alert">
+              {confirmError}
+            </p>
+          )}
+
+          {allowWebSearch && (
+            <label className={`flex items-start gap-2 rounded-md border border-border px-3 py-2 ${webSearchDisabled ? 'opacity-70' : ''}`}>
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={effectiveWebSearch}
+                onChange={(event) => onWebSearchChange?.(event.target.checked)}
+                disabled={webSearchDisabled || confirming}
+              />
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-1.5 text-sm text-foreground">
+                  <Globe className="h-3.5 w-3.5 text-foreground-tertiary" aria-hidden />
+                  {t('health.brief.webSearch')}
+                </span>
+                <span className="block text-xs text-foreground-tertiary">
+                  {webSearchDisabled
+                    ? t('health.brief.webSearchNotConfigured')
+                    : t('health.brief.webSearchHint')}
+                </span>
               </span>
-              <span className="block text-xs text-foreground-tertiary">
-                {webSearchDisabled
-                  ? t('health.brief.webSearchNotConfigured')
-                  : t('health.brief.webSearchHint')}
-              </span>
-            </span>
-          </label>
+            </label>
+          )}
         </div>
 
         <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-border">

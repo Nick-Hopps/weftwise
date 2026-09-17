@@ -142,6 +142,13 @@ describe('Health 逐条研究：弹窗取消后行内入口', () => {
     vi.unstubAllGlobals();
   });
 
+  it('工具栏不再有「自定义研究」入口：主动研究已迁到采集页的「研究主题」Tab，逐条「研究主题」仍在', async () => {
+    mount();
+    await screen.findByRole('button', { name: 'Research topic' });
+    expect(screen.queryByRole('button', { name: 'Custom research' })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Research topic' })).toBeNull();
+  });
+
   it('手动点开「研究主题」生成提示词后取消：行内改显示「查看提示词」，再点开不重新生成', async () => {
     mount();
 
