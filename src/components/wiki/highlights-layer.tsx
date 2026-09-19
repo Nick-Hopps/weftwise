@@ -78,10 +78,12 @@ export function HighlightsLayer({
     // callout / 表头）挡住；而 ReadingProgress(z-10) 与选区浮层(z-overlay) 有更
     // 高层级，仍压在色带之上。色带自身是半透明的，文字透过来可读。
     //
-    // 尺寸随**内容**而非视口：分栏模式下容器自身滚动，`inset:0` 的绝对定位包含块
+    // 高度随**内容**而非视口：分栏模式下容器自身滚动，`inset:0` 的绝对定位包含块
     // 只有 clientHeight 高、且随内容滚走，配 overflow:hidden 会把第一屏之外的色带
-    // 全部裁掉（评审 C-1，实测证实）。故不设 overflow，并在 paint 里按 scrollWidth
-    // / scrollHeight 撑满整个内容区。
+    // 全部裁掉（评审 C-1，实测证实）。故不设 overflow，并在 paint 里按 scrollHeight
+    // 撑满整个内容区。宽度则只取 clientWidth：容器从不合法地横向滚动（代码块 / 宽表
+    // 格 / katex-display 各自是横向滚动器），若照抄 scrollWidth，任何瞬时的横向溢出
+    // （如气泡伪元素伸出 6px）都会被覆盖层固化成真实盒子，去掉源头也滚不回去。
     container.appendChild(overlay);
 
     const paint = () => {
@@ -94,7 +96,7 @@ export function HighlightsLayer({
       const containerRect = container.getBoundingClientRect();
       const scroll = { x: container.scrollLeft, y: container.scrollTop };
       const border = { top: container.clientTop, left: container.clientLeft };
-      overlay.style.width = `${container.scrollWidth}px`;
+      overlay.style.width = `${container.clientWidth}px`;
       overlay.style.height = `${container.scrollHeight}px`;
 
       const placed: PlacedBand[] = [];
