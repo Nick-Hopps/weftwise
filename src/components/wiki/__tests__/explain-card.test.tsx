@@ -92,3 +92,16 @@ describe('ExplainCardView 展开/收起过渡', () => {
     expect(screen.getByRole('button', { expanded: true })).toBeDefined();
   });
 });
+
+describe('ExplainCardView 头部在窄容器内不撑宽页面', () => {
+  // flex 子项默认 min-width:auto，引文 span 的 truncate 只在按钮允许收缩时才生效；
+  // 否则 390 宽视口下头部整行顶出正文（实测 main 横向溢出 83px）。
+  it('折叠按钮与引文都允许收缩', () => {
+    renderCard({ ...baseCard, quote: '一段足够长的引文'.repeat(8) });
+    const toggle = screen.getByRole('button', { expanded: true });
+    expect(toggle.className).toContain('min-w-0');
+    const quote = toggle.querySelector('span.truncate');
+    expect(quote).not.toBeNull();
+    expect(quote!.className).toContain('min-w-0');
+  });
+});

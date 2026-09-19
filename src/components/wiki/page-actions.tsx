@@ -22,6 +22,10 @@ export function PageActions({
   onToggleSplit,
 }: PageActionsProps) {
   const { t } = useI18n();
+  const hasSources = sourceCount > 0;
+  // 动作条贴着正文右缘：`.tip::after` 气泡虽透明仍占滚动宽度，最右侧控件的居中气泡
+  // 会伸出正文右内边距，让 main 可横滚 6px。最右侧一律用向左生长的 tip-br。
+  const editTip = hasSources ? 'tip tip-b' : 'tip tip-br';
 
   return (
     <div className="flex shrink-0 items-center gap-1 self-start">
@@ -29,19 +33,19 @@ export function PageActions({
         href={editHref}
         data-tip={t('wiki.actions.edit')}
         aria-label={t('wiki.actions.editLabel')}
-        className={cn(iconButtonVariants({ intent: 'outline', size: 'base' }), 'tip tip-b')}
+        className={cn(iconButtonVariants({ intent: 'outline', size: 'base' }), editTip)}
       >
         <Pencil aria-hidden />
       </Link>
 
-      {sourceCount > 0 && (
+      {hasSources && (
         <IconButton
           intent={splitOn ? 'primary' : 'outline'}
           size="base"
           onClick={onToggleSplit}
           data-tip={splitOn ? t('wiki.actions.hideSources') : t('wiki.actions.showSources', { count: sourceCount })}
           aria-label={splitOn ? t('wiki.actions.hideSourceDocuments') : t('wiki.actions.showSourceDocuments', { count: sourceCount })}
-          className="tip tip-b"
+          className="tip tip-br"
         >
           <FileStack aria-hidden />
         </IconButton>

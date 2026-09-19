@@ -115,6 +115,22 @@ afterEach(() => {
 });
 
 describe('HighlightsLayer 覆盖层', () => {
+  it('覆盖层宽度跟随容器可见宽度，不把瞬时横向溢出固化成真实盒子', async () => {
+    render(<Harness highlights={[highlight]} />);
+    const container = document.querySelector<HTMLElement>('[data-testid="article"]')!;
+    // 模拟正文里某个元素（如气泡伪元素）让 scrollWidth 暂时比 clientWidth 多 6px：
+    // 覆盖层若照抄 scrollWidth，这 6px 就被它固化成永久的横向溢出（实测 1024 宽复现）。
+    Object.defineProperty(container, 'clientWidth', { configurable: true, value: 756 });
+    Object.defineProperty(container, 'scrollWidth', { configurable: true, value: 762 });
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 3000 });
+    // 触发重画：容器内一次无关的 DOM 变更 + 一帧。
+    container.appendChild(document.createElement('span'));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const overlay = document.querySelector<HTMLElement>('[data-highlight-overlay]')!;
+    expect(overlay.style.height).toBe('3000px');
+    expect(overlay.style.width).toBe('756px');
+  });
+
   it('为高亮绘制色带，带上颜色与身份标记', () => {
     render(<Harness highlights={[highlight]} />);
     const drawn = bands();

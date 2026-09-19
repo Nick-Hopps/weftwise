@@ -41,4 +41,16 @@ describe('PageRenderer 正文图片排版', () => {
     expect(html).toContain('leading-[1.75]');
     expect(html).not.toContain('text-[16px] leading-7');
   });
+
+  it('callout 内嵌套的代码块也能横向滚动，长词允许折行，不撑宽页面', () => {
+    const html = renderToStaticMarkup(React.createElement(PageRenderer, {
+      content: '> [!diagram]\n> 图示\n>\n> ```\n> ' + '─'.repeat(120) + '\n> ```',
+      slug: 'example',
+    })).replaceAll('&amp;', '&');
+
+    // ASCII 图落在 .callout > pre，不是正文的直接子元素，`[&>pre]` 命中不到它
+    expect(html).toMatch(/<div class="callout callout-diagram"[^>]*>(?:(?!<\/div>).)*<pre>/s);
+    expect(html).toContain('[&_pre]:overflow-x-auto');
+    expect(html).toContain('break-words');
+  });
 });

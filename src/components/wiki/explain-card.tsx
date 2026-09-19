@@ -84,7 +84,8 @@ export function ExplainCardView({
       <div className="flex items-center gap-2 px-3 py-2 text-xs text-foreground-secondary">
         <button
           type="button"
-          className="inline-flex items-center gap-1.5 font-medium text-foreground focus-ring rounded"
+          // min-w-0：flex 子项默认不收缩，引文的 truncate 要靠它才生效，否则窄屏头部顶出正文
+          className="inline-flex min-w-0 items-center gap-1.5 font-medium text-foreground focus-ring rounded"
           onClick={() => !isStreaming && onPatch(card.id, { collapsed: !card.collapsed })}
           aria-expanded={!collapsed}
         >
@@ -96,7 +97,7 @@ export function ExplainCardView({
           />
           <Sparkles className="h-3.5 w-3.5 text-accent" />
           {t('explainCard.title')}
-          <span className="truncate max-w-[16rem] font-normal text-foreground-secondary">· {card.quote}</span>
+          <span className="min-w-0 truncate max-w-[16rem] font-normal text-foreground-secondary">· {card.quote}</span>
         </button>
         {isStreaming && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
         {card.status === 'failed' && <span className="text-danger">{t('explainCard.failed')}</span>}
