@@ -128,7 +128,7 @@ describe('HighlightsLayer 覆盖层', () => {
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     const overlay = document.querySelector<HTMLElement>('[data-highlight-overlay]')!;
     expect(overlay.style.height).toBe('3000px');
-    expect(overlay.style.width).not.toBe('762px');
+    expect(overlay.style.width).toBe('756px');
   });
 
   it('为高亮绘制色带，带上颜色与身份标记', () => {

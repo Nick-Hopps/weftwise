@@ -49,6 +49,7 @@ describe('PageRenderer 正文图片排版', () => {
     })).replaceAll('&amp;', '&');
 
     // ASCII 图落在 .callout > pre，不是正文的直接子元素，`[&>pre]` 命中不到它
+    expect(html).toMatch(/<div class="callout callout-diagram"[^>]*>(?:(?!<\/div>).)*<pre>/s);
     expect(html).toContain('[&_pre]:overflow-x-auto');
     expect(html).toContain('break-words');
   });
