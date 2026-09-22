@@ -40,6 +40,9 @@ export function extensionForMediaType(mediaType: string): 'png' | 'jpg' | 'webp'
 
 export type ImageBackend = 'image-model' | 'gemini-text';
 
+/** Imagen 模型 ID，容忍 `models/` 前缀（Google ListModels 返回的全名形态）。 */
+const IMAGEN_MODEL_ID = /(^|\/)imagen-/;
+
 /**
  * 按 route 决定生图后端：
  * - google 且模型不是 `imagen-*`（即 Gemini image 系列）→ `generateText` + IMAGE 模态老路径；
@@ -48,7 +51,7 @@ export type ImageBackend = 'image-model' | 'gemini-text';
  */
 export function resolveImageBackend(route: Pick<ResolvedTaskRoute, 'provider' | 'model'>): ImageBackend {
   const provider = route.provider.provider;
-  if (provider === 'google' && !route.model.startsWith('imagen-')) return 'gemini-text';
+  if (provider === 'google' && !IMAGEN_MODEL_ID.test(route.model)) return 'gemini-text';
   if ((IMAGE_MODEL_PROVIDERS as readonly string[]).includes(provider)) return 'image-model';
   throw new Error(
     `Task "ingest:image" must resolve to an image-capable profile; got ${provider}:${route.model}. ` +

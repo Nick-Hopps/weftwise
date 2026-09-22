@@ -51,6 +51,7 @@ describe('resolveImageBackend', () => {
     expect(resolveImageBackend(route('xai', 'grok-2-image'))).toBe('image-model');
     expect(resolveImageBackend(route('openai-compatible', 'flux-pro'))).toBe('image-model');
     expect(resolveImageBackend(route('google', 'imagen-4.0-fast-generate-001'))).toBe('image-model');
+    expect(resolveImageBackend(route('google', 'models/imagen-4.0-generate-001'))).toBe('image-model');
   });
 
   it('google 非 imagen 模型（Gemini image）→ gemini-text 老路径', () => {
@@ -139,7 +140,7 @@ describe('image.generate', () => {
     expect(mocks.generateImage.mock.calls.every((c) => c[0].aspectRatio === undefined)).toBe(true);
   });
 
-  it('google Imagen：走图片模型，aspectRatio 原样透传，无 usage 记 0', async () => {
+  it('google Imagen：走图片模型，aspectRatio 原样透传；无 usage 时回调 undefined、落库由 normalizeTokens 归 0', async () => {
     mocks.resolveTask.mockReturnValue(route('google', 'imagen-4.0-fast-generate-001'));
     mocks.generateImage.mockResolvedValue(imageResult(new Uint8Array([1]), 'image/png', { google: {} }));
     const usage = vi.fn();
