@@ -1,4 +1,4 @@
-import { generateText } from 'ai';
+import { experimental_generateImage as generateImage } from 'ai';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { ToolDef } from '../../types';
@@ -7,7 +7,7 @@ import {
   ImageGenerateInputSchema,
   type ImageGenerateInput,
 } from '@/lib/contracts';
-import { getLanguageModel } from '@/server/llm/provider-factory';
+import { getImageModel } from '@/server/llm/provider-factory';
 import { resolveTask } from '@/server/llm/task-router';
 import { recordUsage } from '@/server/db/repos/usage-repo';
 
@@ -34,6 +34,31 @@ export function extensionForMediaType(mediaType: string): 'png' | 'jpg' | 'webp'
   return 'jpg';
 }
 
+/**
+ * gpt-image 系列不支持 aspectRatio，只认三档 size；按横 / 竖 / 方归并，
+ * 未指定时交给模型默认（auto）。
+ */
+function sizeForAspectRatio(aspectRatio: ImageGenerateInput['aspectRatio']): `${number}x${number}` | undefined {
+  switch (aspectRatio) {
+    case '1:1': return '1024x1024';
+    case '4:3':
+    case '16:9': return '1536x1024';
+    case '3:4':
+    case '9:16': return '1024x1536';
+    default: return undefined;
+  }
+}
+
+/** OpenAI 图片响应的 token 用量不在 result.usage，而在 providerMetadata.openai.images[i]。 */
+function usageFromProviderMetadata(
+  metadata: Record<string, unknown> | undefined,
+): { inputTokens?: number; outputTokens?: number } {
+  const openai = metadata?.openai as { images?: Array<Record<string, unknown>> } | undefined;
+  const first = openai?.images?.[0];
+  const pick = (key: string) => (typeof first?.[key] === 'number' ? (first[key] as number) : undefined);
+  return { inputTokens: pick('inputTokens'), outputTokens: pick('outputTokens') };
+}
+
 export async function generateImageAsset(
   input: ImageGenerateInput,
   subjectSlug: string,
@@ -42,48 +67,44 @@ export async function generateImageAsset(
   subjectId?: string,
 ): Promise<{ output: ImageGenerateOutput; asset: { path: string; content: string; mediaType: string } }> {
   const route = resolveTask('ingest:image');
-  if (route.provider.provider !== 'google') {
+  if (route.provider.provider !== 'openai') {
     throw new Error(
-      `Task "ingest:image" must resolve to a Google image model; got ${route.provider.provider}:${route.model}. ` +
+      `Task "ingest:image" must resolve to an OpenAI image model; got ${route.provider.provider}:${route.model}. ` +
       'Configure an explicit ingest:image route in llm-config.json.',
     );
   }
-  const googleOptions = route.providerOptions?.google ?? {};
-  const result = await generateText({
-    model: getLanguageModel(route),
+  const timeout = AbortSignal.timeout(route.timeoutMs);
+  const result = await generateImage({
+    model: getImageModel(route),
     prompt: [
       'Create one educational illustration for a knowledge-base article.',
       'The image must explain the requested concept visually, contain no illegible text, logos, watermarks, or invented labels.',
       `Request: ${input.prompt}`,
       input.style ? `Visual style: ${input.style}` : '',
-      input.aspectRatio ? `Aspect ratio: ${input.aspectRatio}` : '',
     ].filter(Boolean).join('\n'),
-    maxOutputTokens: route.maxTokens,
-    temperature: route.temperature,
+    n: 1,
+    size: sizeForAspectRatio(input.aspectRatio),
     maxRetries: route.maxRetries,
-    abortSignal: abortSignal
-      ? AbortSignal.any([abortSignal, AbortSignal.timeout(route.timeoutMs ?? 8 * 60 * 1000)])
-      : AbortSignal.timeout(route.timeoutMs ?? 8 * 60 * 1000),
-    providerOptions: {
-      ...route.providerOptions,
-      google: { ...googleOptions, responseModalities: ['IMAGE'] },
-    },
+    headers: route.headers,
+    abortSignal: abortSignal ? AbortSignal.any([abortSignal, timeout]) : timeout,
+    providerOptions: route.providerOptions,
   });
 
-  onUsage?.(result.usage ?? {});
+  const usage = usageFromProviderMetadata(result.providerMetadata);
+  onUsage?.(usage);
   try {
     recordUsage({
       task: route.task,
       model: route.model,
-      inputTokens: result.usage?.inputTokens,
-      outputTokens: result.usage?.outputTokens,
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
       ...(subjectId ? { subjectId } : {}),
     });
   } catch (err) {
     console.warn('[usage] image generation record failed (ignored)', err);
   }
 
-  const file = result.files.find((candidate) => IMAGE_MEDIA_TYPES.has(candidate.mediaType));
+  const file = result.images.find((candidate) => IMAGE_MEDIA_TYPES.has(candidate.mediaType));
   if (!file) throw new Error('image.generate did not return a PNG, JPEG, or WebP image');
   if (file.uint8Array.byteLength > ASSET_MAX_BYTES) throw new Error('image.generate returned an image over 8 MiB');
 
