@@ -73,26 +73,57 @@ export function getEmbeddingModel(route: ResolvedTaskRoute): EmbeddingModel<stri
   }
 }
 
+/** 支持 `generateImage` 路径的 provider（Gemini image 走 generateText 老路径，不在此列）。 */
+export const IMAGE_MODEL_PROVIDERS = ['openai', 'google', 'xai', 'openai-compatible'] as const;
+
 /**
- * 取图片生成模型（`generateImage` → `/images/generations`）。仅 `openai` profile 支持；
- * 其余 provider 抛错（`ingest:image` 应配到 openai profile，例如独立的 `openai-image`）。
+ * 取图片生成模型（`generateImage` 路径）。openai / openai-compatible → `/images/generations`
+ * （带 gpt-image 剥 `response_format` 的 fetch 补丁）；google → Imagen predict 接口；
+ * xai → grok image。其余 provider 抛错并列出四家。
  * 不走 factoryCache：缓存里存的是 LanguageModel 工厂，图片模型与之形状不同，且只有
  * 一个调用点，无需复用。
  */
 export function getImageModel(route: ResolvedTaskRoute): Exclude<ImageModel, string> {
   const profile = route.provider;
-  if (profile.provider !== 'openai') {
-    throw new LLMProviderError(
-      `Provider "${profile.provider}" (profile "${route.profileName}") does not support image generation; ` +
-        'configure tasks["ingest:image"] to an openai profile (e.g. gpt-image-2.5)',
-    );
+  switch (profile.provider) {
+    case 'openai': {
+      const p = createOpenAI({
+        apiKey: requireApiKey(route.profileName, profile.apiKeyEnv),
+        baseURL: profile.baseURL,
+        fetch: createOpenAIImageCompatFetch(),
+      });
+      return p.image(route.model);
+    }
+    case 'google': {
+      const p = createGoogleGenerativeAI({
+        apiKey: requireApiKey(route.profileName, profile.apiKeyEnv),
+        baseURL: profile.baseURL,
+      });
+      return p.image(route.model);
+    }
+    case 'xai': {
+      const p = createXai({
+        apiKey: requireApiKey(route.profileName, profile.apiKeyEnv),
+        baseURL: profile.baseURL,
+      });
+      return p.image(route.model);
+    }
+    case 'openai-compatible': {
+      const p = createOpenAICompatible({
+        name: profile.name,
+        apiKey: optionalApiKey(profile.apiKeyEnv),
+        baseURL: profile.baseURL,
+        headers: profile.headers,
+        fetch: createOpenAIImageCompatFetch(),
+      });
+      return p.imageModel(route.model);
+    }
+    default:
+      throw new LLMProviderError(
+        `Provider "${profile.provider}" (profile "${route.profileName}") does not support image generation; ` +
+          `configure tasks["ingest:image"] to one of: ${IMAGE_MODEL_PROVIDERS.join(', ')}`,
+      );
   }
-  const p = createOpenAI({
-    apiKey: requireApiKey(route.profileName, profile.apiKeyEnv),
-    baseURL: profile.baseURL,
-    fetch: createOpenAIImageCompatFetch(),
-  });
-  return p.image(route.model);
 }
 
 // ---------------------------------------------------------------------------

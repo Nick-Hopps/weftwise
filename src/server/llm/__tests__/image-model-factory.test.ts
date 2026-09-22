@@ -20,6 +20,8 @@ function route(overrides: Partial<ResolvedTaskRoute> = {}): ResolvedTaskRoute {
 afterEach(() => {
   resetProviderFactoryCache();
   delete process.env.OPENAI_API_IMAGE_KEY;
+  delete process.env.GOOGLE_API_KEY;
+  delete process.env.XAI_API_KEY;
 });
 
 describe('getImageModel', () => {
@@ -30,12 +32,44 @@ describe('getImageModel', () => {
     expect(model.provider).toMatch(/openai/);
   });
 
-  it('非 openai profile → 抛错并指出应配置到 openai profile', () => {
-    expect(() => getImageModel(route({
+  it('google profile → Imagen 图片模型', () => {
+    process.env.GOOGLE_API_KEY = 'test-key';
+    const model = getImageModel(route({
       profileName: 'google',
       provider: { provider: 'google', apiKeyEnv: 'GOOGLE_API_KEY' },
-      model: 'gemini-3.1-flash-image',
-    }))).toThrow(/does not support image generation/i);
+      model: 'imagen-4.0-fast-generate-001',
+    }));
+    expect(model.modelId).toBe('imagen-4.0-fast-generate-001');
+    expect(model.provider).toMatch(/google/);
+  });
+
+  it('xai profile → grok 图片模型', () => {
+    process.env.XAI_API_KEY = 'test-key';
+    const model = getImageModel(route({
+      profileName: 'xai',
+      provider: { provider: 'xai', apiKeyEnv: 'XAI_API_KEY' },
+      model: 'grok-2-image',
+    }));
+    expect(model.modelId).toBe('grok-2-image');
+    expect(model.provider).toMatch(/xai/);
+  });
+
+  it('openai-compatible profile → 中转图片模型', () => {
+    const model = getImageModel(route({
+      profileName: 'relay',
+      provider: { provider: 'openai-compatible', name: 'relay', baseURL: 'https://relay.example.com/v1' },
+      model: 'flux-pro',
+    }));
+    expect(model.modelId).toBe('flux-pro');
+    expect(model.provider).toMatch(/relay/);
+  });
+
+  it('不支持生图的 profile → 抛错并列出四家', () => {
+    expect(() => getImageModel(route({
+      profileName: 'deepseek',
+      provider: { provider: 'deepseek', apiKeyEnv: 'DEEPSEEK_API_KEY' },
+      model: 'deepseek-flash',
+    }))).toThrow(/does not support image generation.*openai.*google.*xai.*openai-compatible/i);
   });
 
   it('缺 API key 时按既有 requireApiKey 语义报错', () => {

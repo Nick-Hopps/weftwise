@@ -32,7 +32,7 @@
 | 阶段 | `ingest:writer-outline` | Ingest：深挖页大纲（结构化，P4）|
 | 阶段 | `ingest:writer-section` | Ingest：深挖页单节正文（文本，P4）|
 | 阶段 | `ingest:enricher` | ingest：叠加 callout 增益层 |
-| 阶段 | `ingest:image` | ingest enrich、解释卡片例图与已批准选区配图：经 `generateImage`（OpenAI `/images/generations`）生成 PNG/JPEG/WebP；**只接受 openai profile**（默认 `gpt-image-2.5`，独立 openai profile（示例名 `openai-image-default`）读 `OPENAI_API_IMAGE_KEY`） |
+| 阶段 | `ingest:image` | ingest enrich、解释卡片例图与已批准选区配图：生成 PNG/JPEG/WebP。**支持四家 profile**：openai（dall-e / gpt-image 全系）、google（`imagen-*` 走 image 接口；`gemini-*-image` 走 generateText+IMAGE 模态）、xai（grok-2-image）、openai-compatible（任意 `/images/generations` 中转）。示例默认 openai `gpt-image-2.5`，独立 profile（示例名 `openai-image-default`）读 `OPENAI_API_IMAGE_KEY`；切换 = 改 `profile` + `model` 并重启 worker |
 | 阶段 | `ingest:verifier` | ingest：参数化自检（联网核查降级回落） |
 | 阶段 | `ingest:verifier-triage` | ingest：联网核查 triage（挑存疑断言+query） |
 | 阶段 | `ingest:verifier-apply` | ingest：联网核查 apply（证据驱动改 callout） |
@@ -102,12 +102,12 @@ getLanguageModel(route: ResolvedTaskRoute) → LanguageModel
 
 getEmbeddingModel(route: ResolvedTaskRoute) → LanguageModel  // ⑧ 向量模型工厂
 
-getImageModel(route: ResolvedTaskRoute) → ImageModel  // 生图模型工厂（仅 openai profile）
+getImageModel(route: ResolvedTaskRoute) → ImageModel  // 生图模型工厂（openai / google Imagen / xai / openai-compatible）
 ```
 
 `ResolvedTaskRoute` 同时包含 AI SDK 的 调用配置（`maxTokens` / `temperature` / `topP` / ...，进入 AI SDK 时映射为其实际字段）和应用级字段（`timeoutMs` / `logLabel`）。
 `getEmbeddingModel` 路由 embedding task 到相应 provider 的向量模型（openai / openai-compatible / ollama；其余 provider 直接抛错）。
-`getImageModel` 只接受 openai profile，返回 `createOpenAI(...).image(model)`；自带请求侧 fetch 补丁 `stripImageResponseFormat`——`@ai-sdk/openai` 只对它内置清单里的 gpt-image 型号省略 `response_format`，清单外的新型号（gpt-image-2.5）SDK 仍会补 `response_format: "b64_json"`，而 gpt-image 系列的 `/images/generations` 会以 Unknown parameter 拒绝；dall-e 系列需要该字段，原样透传。
+`getImageModel` 按 profile 分派 `generateImage` 路径的图片模型：openai / openai-compatible → `.image()` / `.imageModel()`（`/images/generations`，带请求侧 fetch 补丁 `stripImageResponseFormat`——`@ai-sdk/openai` 只对内置清单里的 gpt-image 型号省略 `response_format`，清单外的新型号（gpt-image-2.5）SDK 仍会补 `response_format: "b64_json"`，而 gpt-image 系列端点会以 Unknown parameter 拒绝；dall-e 需要该字段，原样透传）；google → Imagen `.image()`；xai → grok image；其余 provider 抛错并列出 `IMAGE_MODEL_PROVIDERS` 四家。Gemini image 系列没有独立图片端点，**不经此函数**——由 `agents/tools/builtin/image-generate.ts::resolveImageBackend` 按 google + 非 `imagen-` 前缀判定后走 `getLanguageModel` + generateText。
 
 ### `config-schema.ts`
 
@@ -165,6 +165,22 @@ getImageModel(route: ResolvedTaskRoute) → ImageModel  // 生图模型工厂（
 - `llm-config.json` 入 `.gitignore`（含 API key 引用时避免泄漏）。
 - 必须提供 `defaults.profile` + `defaults.model`，否则 `resolveTask` 抛 `LLMConfigError`。
 - ⑧ `tasks.embedding` 可选（不配置则向量检索 no-op，query 回落纯 FTS）；仅 openai / openai-compatible / ollama 支持（需配置 `textEmbeddingModel`）。
+- `tasks["ingest:image"]` 四家可直接替换的片段（profile 名对应 `llm-config.example.json`；改完重启 worker）：
+
+```jsonc
+// OpenAI gpt-image（示例默认；中转变体如 gpt-image-2.5-flare 同样可用）
+"ingest:image": { "profile": "openai-image-default", "model": "gpt-image-2.5",
+  "providerOptions": { "openai": { "quality": "medium", "outputFormat": "png" } } }
+// Google Imagen 4（走 image 接口，aspectRatio 原样透传）
+"ingest:image": { "profile": "google-default", "model": "imagen-4.0-fast-generate-001" }
+// Google Gemini image（走 generateText + IMAGE 模态，需要 maxTokens）
+"ingest:image": { "profile": "google-default", "model": "gemini-3.1-flash-image", "maxTokens": 4096,
+  "providerOptions": { "google": { "imageConfig": { "imageSize": "1K" } } } }
+// xAI grok image（不支持 size / aspectRatio）
+"ingest:image": { "profile": "xai-default", "model": "grok-2-image" }
+// 任意兼容 /images/generations 的中转（providerOptions namespace 用 profile 的 name）
+"ingest:image": { "profile": "custom-compatible", "model": "flux-pro" }
+```
 
 ## `PromptContext` & wikiLanguage 注入
 
@@ -219,7 +235,7 @@ src/server/llm/
 ├── config-schema.ts           # Zod schema（providers / tasks / overrides）
 ├── errors.ts                  # LLMConfigError
 ├── generation-error.ts        # 结构化输出错误的稳定摘要与可选脱敏
-├── provider-factory.ts        # ResolvedTaskRoute → LanguageModel + getEmbeddingModel（⑧）+ getImageModel（生图，仅 openai）
+├── provider-factory.ts        # ResolvedTaskRoute → LanguageModel + getEmbeddingModel（⑧）+ getImageModel（生图：openai / google Imagen / xai / openai-compatible）
 ├── provider-registry.ts       # generateStructuredOutput / streamTextResponse + generateEmbeddings/isEmbeddingConfigured/embeddingModelId（⑧）
 ├── task-router.ts             # defaults ← task ← overrides 合并
 └── prompts/
@@ -237,6 +253,7 @@ src/server/llm/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-22 | **多供应商生图**：`getImageModel` 从只认 openai 扩到 openai / google（Imagen）/ xai / openai-compatible 四家（`IMAGE_MODEL_PROVIDERS`），openai-compatible 同样挂 `stripImageResponseFormat` fetch 补丁；`image-generate.ts` 新增 `resolveImageBackend(route)`（google + 非 `imagen-` 前缀 → 恢复 generateText+IMAGE 老路径，其余四家 → `generateImage`，不支持的 provider fail-fast 列出四家）与 `imageSizing(provider, aspectRatio)`（openai / openai-compatible 三档 size、Imagen 透传 aspectRatio、xai 不传）；usage 改为从 providerMetadata 任一 namespace 的 `images[0]` 取（只有 openai 给 token 数）。工具契约与三个调用方零改动。配置示例见上文「配置文件」段；切换 = 改 profile + model 并重启。spec/plan 见 `docs/{specs,plans}/2026-09-22-multi-provider-image-generation.md` |
 | 2026-09-22 | `ingest:image` 从 Google（`generateText` + `responseModalities: ['IMAGE']`）切到 **OpenAI gpt-image-2.5**：新增 `provider-factory.ts::getImageModel(route)`（仅 openai profile，`createOpenAI(...).image(model)`），`image-generate.ts` 改走 `experimental_generateImage`；`aspectRatio` 映射为 gpt-image 三档 `size`（横 1536x1024 / 竖 1024x1536 / 方 1024x1024），token 用量从 `providerMetadata.openai.images[0]` 取（`generateImage` 无 `result.usage`）；请求侧 fetch 剥 `response_format`（SDK 清单外型号会被补上、gpt-image 端点拒收）。配置：独立 profile `openai-image` 读 `OPENAI_API_IMAGE_KEY`（与文本 `OPENAI_API_KEY` 分离），`llm-config.example.json` / `.env.example` / schema 描述同步。`withProviderDefaults` 的 openai `store:false` 不涉及生图路径（Images API 无 store）。已知语义微变（评审 Minor）：mediaType 由 `ai` 按字节魔数推断、识别不出回退 `image/png`（旧 Google 路径用 provider 声明的 MIME），GIF 等可识别格式仍被白名单拒绝；配置 `outputFormat: png` 下现实风险低 |
 | 2026-09-16 | 三条 tool-loop 系统提示词补齐早已暴露却从未介绍的证据工具：`query-prompt` 的 `QUERY_READ_TOOL_PROMPT` 新增 `wiki_inspect` 与 `source_search` / `source_read`（来源正文只作背景、不作引用），`wiki_list` 改为「分页、`nextCursor` 非 null 必须续翻」（此前写「list every page」，页数过百即假话），propose 段删掉弃用别名 `wiki_reenrich`；`fix-prompt` Tools 段新增来源两工具，**contradiction 条目改为先 `source_search`（按 `pageSlug`）/ `source_read` 查原始资料再裁决**，原文也定不了才跳过，并补一句「只读工具抛错同样停止该动作」；`curate-prompt` 新增 `wiki_inspect`（merge / split / delete 前看出入链）。三个测试文件各加断言。spec 见 `docs/specs/2026-09-16-tool-prompt-alignment.md` |
 | 2026-09-16 | 写正文的 prompt 补 `$$` 围栏独占行要求与具体反例：`merge` / `split` / `fix` / `curate` / `explain-card` 五条 TS prompt 与 `examples/skills/` 五个 skill 各加一句「Display fences must sit alone on their own line … never `$$\begin{aligned}` or `\end{aligned}$$` on one line」；`prompts/__tests__/math-delimiter-rule.test.ts` 的 `assertRule` 增加两条断言（独占行措辞 + `$$\begin{aligned}` 反例）把它钉住。上一轮的「on their own lines」已被模型视而不见过一次。spec 见 `docs/specs/2026-09-16-math-fence-reflow-and-lint.md` |

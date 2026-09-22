@@ -34,7 +34,7 @@
 - 工具对外契约不变：输入 schema、输出 `{type,path,url,alt}`、asset base64/mediaType、usage 回调与 `recordUsage`、abort 传递、8 MiB 上限、PNG/JPEG/WebP 白名单。三个调用方零改动。
 - 供应商分派集中在 `provider-factory.ts::getImageModel` + `image-generate.ts` 一个分派函数内，不散落到调用方。
 - usage：`generateImage` 路径取 `providerMetadata.<provider>.images[0]`（仅 openai 提供 token 数，其它供应商为空则记 0）；Gemini 老路径取 `result.usage`。
-- `llm-config.example.json` 给出四家各一个可直接复制的 `ingest:image` 片段（注释形式或多余 profile），默认仍指向 openai。
+- 四家各一个可直接复制的 `ingest:image` 片段落在 `src/server/llm/CLAUDE.md`「配置文件」段（`llm-config.schema.json` 顶层 `additionalProperties: false`，example json 放不下备选片段）；example json 默认仍指向 openai，四家 profile 已齐。
 
 ## 成功标准
 
@@ -46,6 +46,25 @@
 
 - 新增依赖的供应商；热重载；UI 选模型；多图 `n>1`；图生图 / 编辑接口。
 
-## 评审记录
+## 验证记录（2026-09-22）
 
-（合并前由干净上下文子代理评审，Minor 记于此。）
+- 单测 / tsc / lint：`npx vitest run` 3658 通过，`tsc --noEmit` 0 错，`next lint` 0 错。
+- 真实冒烟（走生产路径 `generateImageAsset`，`aspectRatio: '16:9'`）：
+
+| 供应商 / 模型 | 结果 |
+|---|---|
+| openai（中转 `103.85.25.158:8080`）`gpt-image-2.5-flare` | ✅ PNG 1.07 MB，usage 60/343，20.7s |
+| google `gemini-3.1-flash-image`（generateText+IMAGE 老路径） | ✅ JPEG 342 KB，usage 67/1419，10.8s |
+| google `imagen-4.0-fast-generate-001` | ❌ **未验证**：本机 key 的项目未开放任何 Imagen 模型（ListModels 只有 6 个 `gemini-*-image`），端点返回 NOT_FOUND；代码路径只由单测锁参数形状 |
+| xai `grok-2-image` | ❌ **未验证**：本机无 `XAI_API_KEY`；只由单测锁参数形状 |
+| openai-compatible | ❌ **未验证**：无独立中转可测；与 openai 共用 SDK 请求形状与 fetch 补丁 |
+
+## 评审记录（2026-09-22，干净上下文子代理）
+
+无 Critical / Important。Minor 5 条处置：
+
+- M1 spec「约束」段写 example json 给片段，实际落在 CLAUDE.md → 已改约束措辞。
+- M2 Imagen 路径每次调用必产生一条 SDK `unsupported-setting: size` warning：`@ai-sdk/google@2.0.78` 的 Imagen `doGenerate` 给 `size` 默认值后无条件告警，与本项目代码无关、调用侧无法规避，只是日志噪音，**不是 bug**。
+- M3 `imagen-` 前缀判定是硬字符串，`models/imagen-…` 全名会被误判成 Gemini 路径 → 已改为 `/(^|\/)imagen-/` 并加断言。
+- M4 Gemini 老路径的 aspectRatio 只写进 prompt；`@ai-sdk/google` 语言模型已支持 `providerOptions.google.imageConfig.aspectRatio` → 本轮保持原语义，记为后续项。
+- M5 测试标题「无 usage 记 0」与断言层级不符 → 已改标题。
