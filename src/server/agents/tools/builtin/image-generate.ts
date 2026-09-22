@@ -1,4 +1,4 @@
-import { experimental_generateImage as generateImage } from 'ai';
+import { experimental_generateImage as generateImage, generateText } from 'ai';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { ToolDef } from '../../types';
@@ -7,7 +7,8 @@ import {
   ImageGenerateInputSchema,
   type ImageGenerateInput,
 } from '@/lib/contracts';
-import { getImageModel } from '@/server/llm/provider-factory';
+import { getImageModel, getLanguageModel, IMAGE_MODEL_PROVIDERS } from '@/server/llm/provider-factory';
+import type { ResolvedTaskRoute } from '@/server/llm/config-schema';
 import { resolveTask } from '@/server/llm/task-router';
 import { recordUsage } from '@/server/db/repos/usage-repo';
 
@@ -27,6 +28,9 @@ export const ImageGenerateOutputSchema = z.object({
 
 export type ImageGenerateOutput = z.infer<typeof ImageGenerateOutputSchema>;
 
+type ImageUsage = { inputTokens?: number; outputTokens?: number };
+type GeneratedImageFile = { mediaType: string; base64: string; uint8Array: Uint8Array };
+
 /** 只对 `IMAGE_MEDIA_TYPES` 内的 media type 有意义：其余一律先被白名单挡掉。 */
 export function extensionForMediaType(mediaType: string): 'png' | 'jpg' | 'webp' {
   if (mediaType === 'image/png') return 'png';
@@ -34,63 +38,128 @@ export function extensionForMediaType(mediaType: string): 'png' | 'jpg' | 'webp'
   return 'jpg';
 }
 
+export type ImageBackend = 'image-model' | 'gemini-text';
+
 /**
- * gpt-image 系列不支持 aspectRatio，只认三档 size；按横 / 竖 / 方归并，
- * 未指定时交给模型默认（auto）。
+ * 按 route 决定生图后端：
+ * - google 且模型不是 `imagen-*`（即 Gemini image 系列）→ `generateText` + IMAGE 模态老路径；
+ * - openai / google Imagen / xai / openai-compatible → `generateImage` 图片模型路径；
+ * - 其余 provider 不支持生图，fail-fast 并列出四家。
  */
-function sizeForAspectRatio(aspectRatio: ImageGenerateInput['aspectRatio']): `${number}x${number}` | undefined {
-  switch (aspectRatio) {
-    case '1:1': return '1024x1024';
-    case '4:3':
-    case '16:9': return '1536x1024';
-    case '3:4':
-    case '9:16': return '1024x1536';
-    default: return undefined;
+export function resolveImageBackend(route: Pick<ResolvedTaskRoute, 'provider' | 'model'>): ImageBackend {
+  const provider = route.provider.provider;
+  if (provider === 'google' && !route.model.startsWith('imagen-')) return 'gemini-text';
+  if ((IMAGE_MODEL_PROVIDERS as readonly string[]).includes(provider)) return 'image-model';
+  throw new Error(
+    `Task "ingest:image" must resolve to an image-capable profile; got ${provider}:${route.model}. ` +
+    `Supported providers: ${IMAGE_MODEL_PROVIDERS.join(', ')}. Configure an explicit ingest:image route in llm-config.json.`,
+  );
+}
+
+/**
+ * 按供应商把 `aspectRatio` 翻译成 SDK 参数：
+ * - openai / openai-compatible：gpt-image 系列不支持 aspectRatio，只认三档 size（横 / 竖 / 方）；
+ * - google Imagen：原生支持 aspectRatio，原样透传；
+ * - xai：两者都不支持，传了只会产生 warning，一律不传。
+ */
+export function imageSizing(
+  provider: string,
+  aspectRatio: ImageGenerateInput['aspectRatio'],
+): { size?: `${number}x${number}`; aspectRatio?: `${number}:${number}` } {
+  if (!aspectRatio) return {};
+  switch (provider) {
+    case 'openai':
+    case 'openai-compatible':
+      switch (aspectRatio) {
+        case '1:1': return { size: '1024x1024' };
+        case '4:3':
+        case '16:9': return { size: '1536x1024' };
+        case '3:4':
+        case '9:16': return { size: '1024x1536' };
+        default: return {};
+      }
+    case 'google':
+      return { aspectRatio };
+    default:
+      return {};
   }
 }
 
-/** OpenAI 图片响应的 token 用量不在 result.usage，而在 providerMetadata.openai.images[i]。 */
-function usageFromProviderMetadata(
-  metadata: Record<string, unknown> | undefined,
-): { inputTokens?: number; outputTokens?: number } {
-  const openai = metadata?.openai as { images?: Array<Record<string, unknown>> } | undefined;
-  const first = openai?.images?.[0];
+/** OpenAI 图片响应的 token 用量不在 result.usage，而在 providerMetadata.<provider>.images[i]；其它供应商通常为空。 */
+function usageFromProviderMetadata(metadata: Record<string, unknown> | undefined): ImageUsage {
+  const first = Object.values(metadata ?? {})
+    .map((ns) => (ns as { images?: Array<Record<string, unknown>> } | undefined)?.images?.[0])
+    .find((img) => img !== undefined);
   const pick = (key: string) => (typeof first?.[key] === 'number' ? (first[key] as number) : undefined);
   return { inputTokens: pick('inputTokens'), outputTokens: pick('outputTokens') };
+}
+
+function buildPrompt(input: ImageGenerateInput, includeAspectRatio: boolean): string {
+  return [
+    'Create one educational illustration for a knowledge-base article.',
+    'The image must explain the requested concept visually, contain no illegible text, logos, watermarks, or invented labels.',
+    `Request: ${input.prompt}`,
+    input.style ? `Visual style: ${input.style}` : '',
+    includeAspectRatio && input.aspectRatio ? `Aspect ratio: ${input.aspectRatio}` : '',
+  ].filter(Boolean).join('\n');
+}
+
+async function generateViaImageModel(
+  route: ResolvedTaskRoute,
+  input: ImageGenerateInput,
+  abortSignal: AbortSignal,
+): Promise<{ files: GeneratedImageFile[]; usage: ImageUsage }> {
+  const result = await generateImage({
+    model: getImageModel(route),
+    prompt: buildPrompt(input, false),
+    n: 1,
+    ...imageSizing(route.provider.provider, input.aspectRatio),
+    maxRetries: route.maxRetries,
+    headers: route.headers,
+    abortSignal,
+    providerOptions: route.providerOptions,
+  });
+  return { files: result.images, usage: usageFromProviderMetadata(result.providerMetadata) };
+}
+
+/** Gemini image 系列没有独立图片端点：走 generateText 并要求 IMAGE 模态，位图从 result.files 取。 */
+async function generateViaGeminiText(
+  route: ResolvedTaskRoute,
+  input: ImageGenerateInput,
+  abortSignal: AbortSignal,
+): Promise<{ files: GeneratedImageFile[]; usage: ImageUsage }> {
+  const googleOptions = route.providerOptions?.google ?? {};
+  const result = await generateText({
+    model: getLanguageModel(route),
+    prompt: buildPrompt(input, true),
+    maxOutputTokens: route.maxTokens,
+    temperature: route.temperature,
+    maxRetries: route.maxRetries,
+    headers: route.headers,
+    abortSignal,
+    providerOptions: {
+      ...route.providerOptions,
+      google: { ...googleOptions, responseModalities: ['IMAGE'] },
+    },
+  });
+  return { files: result.files, usage: result.usage ?? {} };
 }
 
 export async function generateImageAsset(
   input: ImageGenerateInput,
   subjectSlug: string,
-  onUsage?: (usage: { inputTokens?: number; outputTokens?: number }) => void,
+  onUsage?: (usage: ImageUsage) => void,
   abortSignal?: AbortSignal,
   subjectId?: string,
 ): Promise<{ output: ImageGenerateOutput; asset: { path: string; content: string; mediaType: string } }> {
   const route = resolveTask('ingest:image');
-  if (route.provider.provider !== 'openai') {
-    throw new Error(
-      `Task "ingest:image" must resolve to an OpenAI image model; got ${route.provider.provider}:${route.model}. ` +
-      'Configure an explicit ingest:image route in llm-config.json.',
-    );
-  }
+  const backend = resolveImageBackend(route);
   const timeout = AbortSignal.timeout(route.timeoutMs);
-  const result = await generateImage({
-    model: getImageModel(route),
-    prompt: [
-      'Create one educational illustration for a knowledge-base article.',
-      'The image must explain the requested concept visually, contain no illegible text, logos, watermarks, or invented labels.',
-      `Request: ${input.prompt}`,
-      input.style ? `Visual style: ${input.style}` : '',
-    ].filter(Boolean).join('\n'),
-    n: 1,
-    size: sizeForAspectRatio(input.aspectRatio),
-    maxRetries: route.maxRetries,
-    headers: route.headers,
-    abortSignal: abortSignal ? AbortSignal.any([abortSignal, timeout]) : timeout,
-    providerOptions: route.providerOptions,
-  });
+  const signal = abortSignal ? AbortSignal.any([abortSignal, timeout]) : timeout;
+  const { files, usage } = backend === 'gemini-text'
+    ? await generateViaGeminiText(route, input, signal)
+    : await generateViaImageModel(route, input, signal);
 
-  const usage = usageFromProviderMetadata(result.providerMetadata);
   onUsage?.(usage);
   try {
     recordUsage({
@@ -104,7 +173,7 @@ export async function generateImageAsset(
     console.warn('[usage] image generation record failed (ignored)', err);
   }
 
-  const file = result.images.find((candidate) => IMAGE_MEDIA_TYPES.has(candidate.mediaType));
+  const file = files.find((candidate) => IMAGE_MEDIA_TYPES.has(candidate.mediaType));
   if (!file) throw new Error('image.generate did not return a PNG, JPEG, or WebP image');
   if (file.uint8Array.byteLength > ASSET_MAX_BYTES) throw new Error('image.generate returned an image over 8 MiB');
 
