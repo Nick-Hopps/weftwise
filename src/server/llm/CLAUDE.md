@@ -32,7 +32,7 @@
 | 阶段 | `ingest:writer-outline` | Ingest：深挖页大纲（结构化，P4）|
 | 阶段 | `ingest:writer-section` | Ingest：深挖页单节正文（文本，P4）|
 | 阶段 | `ingest:enricher` | ingest：叠加 callout 增益层 |
-| 阶段 | `ingest:image` | ingest enrich 与已批准选区配图：使用 image-capable 模型生成 PNG/JPEG/WebP |
+| 阶段 | `ingest:image` | ingest enrich、解释卡片例图与已批准选区配图：经 `generateImage`（OpenAI `/images/generations`）生成 PNG/JPEG/WebP；**只接受 openai profile**（默认 `gpt-image-2.5`，独立 openai profile（示例名 `openai-image-default`）读 `OPENAI_API_IMAGE_KEY`） |
 | 阶段 | `ingest:verifier` | ingest：参数化自检（联网核查降级回落） |
 | 阶段 | `ingest:verifier-triage` | ingest：联网核查 triage（挑存疑断言+query） |
 | 阶段 | `ingest:verifier-apply` | ingest：联网核查 apply（证据驱动改 callout） |
@@ -101,10 +101,13 @@ resolveTask(task, overrides?) → ResolvedTaskRoute
 getLanguageModel(route: ResolvedTaskRoute) → LanguageModel
 
 getEmbeddingModel(route: ResolvedTaskRoute) → LanguageModel  // ⑧ 向量模型工厂
+
+getImageModel(route: ResolvedTaskRoute) → ImageModel  // 生图模型工厂（仅 openai profile）
 ```
 
 `ResolvedTaskRoute` 同时包含 AI SDK 的 调用配置（`maxTokens` / `temperature` / `topP` / ...，进入 AI SDK 时映射为其实际字段）和应用级字段（`timeoutMs` / `logLabel`）。
 `getEmbeddingModel` 路由 embedding task 到相应 provider 的向量模型（openai / openai-compatible / ollama；其余 provider 直接抛错）。
+`getImageModel` 只接受 openai profile，返回 `createOpenAI(...).image(model)`；自带请求侧 fetch 补丁 `stripImageResponseFormat`——`@ai-sdk/openai` 只对它内置清单里的 gpt-image 型号省略 `response_format`，清单外的新型号（gpt-image-2.5）SDK 仍会补 `response_format: "b64_json"`，而 gpt-image 系列的 `/images/generations` 会以 Unknown parameter 拒绝；dall-e 系列需要该字段，原样透传。
 
 ### `config-schema.ts`
 
@@ -216,7 +219,7 @@ src/server/llm/
 ├── config-schema.ts           # Zod schema（providers / tasks / overrides）
 ├── errors.ts                  # LLMConfigError
 ├── generation-error.ts        # 结构化输出错误的稳定摘要与可选脱敏
-├── provider-factory.ts        # ResolvedTaskRoute → LanguageModel + getEmbeddingModel（⑧）
+├── provider-factory.ts        # ResolvedTaskRoute → LanguageModel + getEmbeddingModel（⑧）+ getImageModel（生图，仅 openai）
 ├── provider-registry.ts       # generateStructuredOutput / streamTextResponse + generateEmbeddings/isEmbeddingConfigured/embeddingModelId（⑧）
 ├── task-router.ts             # defaults ← task ← overrides 合并
 └── prompts/
@@ -234,6 +237,7 @@ src/server/llm/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-22 | `ingest:image` 从 Google（`generateText` + `responseModalities: ['IMAGE']`）切到 **OpenAI gpt-image-2.5**：新增 `provider-factory.ts::getImageModel(route)`（仅 openai profile，`createOpenAI(...).image(model)`），`image-generate.ts` 改走 `experimental_generateImage`；`aspectRatio` 映射为 gpt-image 三档 `size`（横 1536x1024 / 竖 1024x1536 / 方 1024x1024），token 用量从 `providerMetadata.openai.images[0]` 取（`generateImage` 无 `result.usage`）；请求侧 fetch 剥 `response_format`（SDK 清单外型号会被补上、gpt-image 端点拒收）。配置：独立 profile `openai-image` 读 `OPENAI_API_IMAGE_KEY`（与文本 `OPENAI_API_KEY` 分离），`llm-config.example.json` / `.env.example` / schema 描述同步。`withProviderDefaults` 的 openai `store:false` 不涉及生图路径（Images API 无 store）。已知语义微变（评审 Minor）：mediaType 由 `ai` 按字节魔数推断、识别不出回退 `image/png`（旧 Google 路径用 provider 声明的 MIME），GIF 等可识别格式仍被白名单拒绝；配置 `outputFormat: png` 下现实风险低 |
 | 2026-09-16 | 三条 tool-loop 系统提示词补齐早已暴露却从未介绍的证据工具：`query-prompt` 的 `QUERY_READ_TOOL_PROMPT` 新增 `wiki_inspect` 与 `source_search` / `source_read`（来源正文只作背景、不作引用），`wiki_list` 改为「分页、`nextCursor` 非 null 必须续翻」（此前写「list every page」，页数过百即假话），propose 段删掉弃用别名 `wiki_reenrich`；`fix-prompt` Tools 段新增来源两工具，**contradiction 条目改为先 `source_search`（按 `pageSlug`）/ `source_read` 查原始资料再裁决**，原文也定不了才跳过，并补一句「只读工具抛错同样停止该动作」；`curate-prompt` 新增 `wiki_inspect`（merge / split / delete 前看出入链）。三个测试文件各加断言。spec 见 `docs/specs/2026-09-16-tool-prompt-alignment.md` |
 | 2026-09-16 | 写正文的 prompt 补 `$$` 围栏独占行要求与具体反例：`merge` / `split` / `fix` / `curate` / `explain-card` 五条 TS prompt 与 `examples/skills/` 五个 skill 各加一句「Display fences must sit alone on their own line … never `$$\begin{aligned}` or `\end{aligned}$$` on one line」；`prompts/__tests__/math-delimiter-rule.test.ts` 的 `assertRule` 增加两条断言（独占行措辞 + `$$\begin{aligned}` 反例）把它钉住。上一轮的「on their own lines」已被模型视而不见过一次。spec 见 `docs/specs/2026-09-16-math-fence-reflow-and-lint.md` |
 | 2026-09-15 | 六条会写回 vault 正文的 prompt 补上数学定界符禁令（只用 `$…$` / `$$…$$`，点名禁 `\(…\)` / `\[…\]`）：`merge-prompt` / `split-prompt` / `fix-prompt` 三条 TS prompt，以及 `examples/skills/` 的 `ingest-writer{,-outline,-section}` / `ingest-enricher` / `reenrich-supplement` 五个 skill（版本各 +1，`BUILTIN_UPGRADE_HASHES` 登记改动前哈希以升级用户 vault 里的副本）。2026-09-03 的归一 spec 有一条「P1 prompt 加固」，但只写进了 `explain-card-prompt.ts`，真正写正文的这六条全被漏掉——linear-algebra 那批页面因此整页公式渲染失败。新增 `prompts/__tests__/math-delimiter-rule.test.ts` 作看门测试。**prompt 是第二道防线不是第一道**：同一批采集里 prompt 一字不差却一轮产出 `$`、一轮产出 `\(`，确定性归一在落库侧（见 `server/CLAUDE.md` 同日条目）。spec 见 `docs/specs/2026-09-15-math-delimiter-write-side-normalization.md` |

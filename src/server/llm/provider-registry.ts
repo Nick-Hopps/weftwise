@@ -75,8 +75,9 @@ export function resolveModel(route: ResolvedTaskRoute): LanguageModel {
  * providerOptions 的 provider 级默认注入——所有 **provider 可变**调用点的唯一真实源。
  * llm-config 里显式配置的 providerOptions 永远优先于这里的默认。
  *
- * 唯一不经此函数的传递点是 `agents/tools/builtin/image-generate.ts`：它在入口硬卡
- * `route.provider.provider !== 'google'` 抛错，provider 恒定，走到这儿必然是 no-op。
+ * 唯一不经此函数的传递点是 `agents/tools/builtin/image-generate.ts`：它走 `generateImage`
+ * （`/images/generations`，非 Responses API，无 `store` 概念），入口硬卡
+ * `route.provider.provider !== 'openai'` 抛错，providerOptions 原样透传。
  *
  * `structured` 的判据是「**SDK 层是否带 `responseFormat: json`**」，不是「业务上是否产出
  * 结构化结果」：`agent-loop.ts::runCombinedAttempt` 靠合成 finish 工具产出结构化结果，但

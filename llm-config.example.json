@@ -89,14 +89,12 @@
       "maxTokens": 65536
     },
     "ingest:image": {
-      "profile": "google-default",
-      "model": "gemini-3.1-flash-image",
-      "maxTokens": 4096,
-      "temperature": 0.2,
+      "profile": "openai-image-default",
+      "model": "gpt-image-2.5",
       "providerOptions": {
-        "google": {
-          "responseModalities": ["IMAGE"],
-          "imageConfig": { "imageSize": "1K" }
+        "openai": {
+          "quality": "medium",
+          "outputFormat": "png"
         }
       }
     },
@@ -160,6 +158,10 @@
       "name": "custom",
       "apiKeyEnv": "CUSTOM_LLM_API_KEY",
       "baseURL": "https://api.example.com/v1"
+    },
+    "openai-image-default": {
+      "provider": "openai",
+      "apiKeyEnv": "OPENAI_API_IMAGE_KEY"
     }
   }
 }

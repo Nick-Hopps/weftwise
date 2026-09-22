@@ -5,7 +5,7 @@ import { createMistral } from '@ai-sdk/mistral';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createXai } from '@ai-sdk/xai';
-import type { EmbeddingModel, LanguageModel } from 'ai';
+import type { EmbeddingModel, ImageModel, LanguageModel } from 'ai';
 import type { LLMProviderProfile, ResolvedTaskRoute } from './config-schema';
 import { LLMConfigError, LLMProviderError } from './errors';
 
@@ -71,6 +71,28 @@ export function getEmbeddingModel(route: ResolvedTaskRoute): EmbeddingModel<stri
         `Provider "${profile.provider}" does not support embeddings; configure tasks.embedding to an openai / openai-compatible / ollama profile`,
       );
   }
+}
+
+/**
+ * 取图片生成模型（`generateImage` → `/images/generations`）。仅 `openai` profile 支持；
+ * 其余 provider 抛错（`ingest:image` 应配到 openai profile，例如独立的 `openai-image`）。
+ * 不走 factoryCache：缓存里存的是 LanguageModel 工厂，图片模型与之形状不同，且只有
+ * 一个调用点，无需复用。
+ */
+export function getImageModel(route: ResolvedTaskRoute): Exclude<ImageModel, string> {
+  const profile = route.provider;
+  if (profile.provider !== 'openai') {
+    throw new LLMProviderError(
+      `Provider "${profile.provider}" (profile "${route.profileName}") does not support image generation; ` +
+        'configure tasks["ingest:image"] to an openai profile (e.g. gpt-image-2.5)',
+    );
+  }
+  const p = createOpenAI({
+    apiKey: requireApiKey(route.profileName, profile.apiKeyEnv),
+    baseURL: profile.baseURL,
+    fetch: createOpenAIImageCompatFetch(),
+  });
+  return p.image(route.model);
 }
 
 // ---------------------------------------------------------------------------
@@ -221,6 +243,40 @@ function createAnthropicCompatRepairFetch(baseFetch: typeof fetch = fetch): type
     if (!injectMissingThinkingSignatures(body)) return res;
     return rebuildJsonResponse(JSON.stringify(body), res);
   };
+}
+
+/**
+ * OpenAI 图片端点兼容：@ai-sdk/openai 只对它内置清单里的 gpt-image-* 型号省略
+ * `response_format`（该系列固定返回 b64_json，收到这个字段会报 Unknown parameter）；
+ * 清单之外的新型号（如 gpt-image-2.5）SDK 仍会补 `response_format: "b64_json"`。
+ * 这里在请求侧按型号前缀剥掉它；dall-e 系列需要该字段，原样透传。
+ */
+function createOpenAIImageCompatFetch(baseFetch: typeof fetch = fetch): typeof fetch {
+  return async (input, init) => {
+    if (init && typeof init.body === 'string') {
+      const patched = stripImageResponseFormat(init.body);
+      if (patched !== null) init = { ...init, body: patched };
+    }
+    return baseFetch(input, init);
+  };
+}
+
+/**
+ * gpt-image-* 请求体带 `response_format` 时剥掉并返回改写后的 body 文本；
+ * 其他型号、无该字段或 body 不是 JSON 对象时返回 null（不改写）。
+ */
+export function stripImageResponseFormat(bodyText: string): string | null {
+  let body: unknown;
+  try {
+    body = JSON.parse(bodyText);
+  } catch {
+    return null;
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const { model, response_format: responseFormat, ...rest } = body as Record<string, unknown>;
+  if (typeof model !== 'string' || !model.startsWith('gpt-image-')) return null;
+  if (responseFormat === undefined) return null;
+  return JSON.stringify({ model, ...rest });
 }
 
 /**
