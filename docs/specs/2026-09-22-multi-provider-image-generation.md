@@ -46,6 +46,19 @@
 
 - 新增依赖的供应商；热重载；UI 选模型；多图 `n>1`；图生图 / 编辑接口。
 
+## 验证记录（2026-09-22）
+
+- 单测 / tsc / lint：`npx vitest run` 3658 通过，`tsc --noEmit` 0 错，`next lint` 0 错。
+- 真实冒烟（走生产路径 `generateImageAsset`，`aspectRatio: '16:9'`）：
+
+| 供应商 / 模型 | 结果 |
+|---|---|
+| openai（中转 `103.85.25.158:8080`）`gpt-image-2.5-flare` | ✅ PNG 1.07 MB，usage 60/343，20.7s |
+| google `gemini-3.1-flash-image`（generateText+IMAGE 老路径） | ✅ JPEG 342 KB，usage 67/1419，10.8s |
+| google `imagen-4.0-fast-generate-001` | ❌ **未验证**：本机 key 的项目未开放任何 Imagen 模型（ListModels 只有 6 个 `gemini-*-image`），端点返回 NOT_FOUND；代码路径只由单测锁参数形状 |
+| xai `grok-2-image` | ❌ **未验证**：本机无 `XAI_API_KEY`；只由单测锁参数形状 |
+| openai-compatible | ❌ **未验证**：无独立中转可测；与 openai 共用 SDK 请求形状与 fetch 补丁 |
+
 ## 评审记录
 
 （合并前由干净上下文子代理评审，Minor 记于此。）
