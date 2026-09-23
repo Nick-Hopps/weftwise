@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const git = vi.hoisted(() => ({
   commit: vi.fn(async () => 'sha-after'),
+  head: vi.fn(async () => 'sha-before'),
 }));
 
 vi.mock('@/server/git/git-service', () => ({
-  getVaultHead: vi.fn(async () => 'sha-before'),
+  getVaultHead: () => git.head(),
   commitVaultChanges: (...args: unknown[]) => git.commit(...(args as [])),
   restoreToHead: vi.fn(async () => {}),
   cleanUntrackedPaths: vi.fn(async () => {}),
@@ -27,6 +28,7 @@ beforeEach(() => {
   process.env.VAULT_PATH = join(dir, 'vault');
   vi.resetModules();
   git.commit.mockClear();
+  git.head.mockReset().mockResolvedValue('sha-before');
 });
 
 afterEach(() => {
@@ -67,6 +69,49 @@ describe('syncSubjectMetaTitles', () => {
     expect(pagesRepo.getPageBySlug(subject.id, 'index')?.title).toBe('基础乐理 — 索引');
     expect(pagesRepo.getPageBySlug(subject.id, 'log')?.title).toBe('基础乐理 — 变更日志');
     expect(git.commit).toHaveBeenCalledTimes(1);
+  });
+
+  it('读取后 vault 被并发提交（如 ingest 收尾）改写：不得用旧快照覆盖，重读后再换名', async () => {
+    const { subject, wikiDir } = await seedSubjectWithMeta('race', 'race');
+    const subjectsRepo = await import('@/server/db/repos/subjects-repo');
+    const renamed = subjectsRepo.rename(subject.id, { name: '新名' });
+    const { renderIndexPage } = await import('@/server/wiki/meta-pages');
+    const { stampSystemFrontmatter } = await import('@/server/wiki/frontmatter');
+    const concurrentIndex = stampSystemFrontmatter(
+      renderIndexPage(
+        [{ slug: 'fresh-page', title: 'Fresh Page', tags: [] }],
+        { subjectSlug: 'race', subjectName: 'race', language: 'zh' },
+      ),
+      { now: '2026-09-02T00:00:00.000Z' },
+    );
+    let concurrentCommitted = false;
+    // 模拟：同步在锁外读完旧快照、等锁期间，另一进程的 ingest 写入新 index 并推进 HEAD。
+    // 首次在持锁状态（锁文件存在）下读 HEAD 时，这次并发提交已经落地。
+    git.head.mockImplementation(async () => {
+      if (!concurrentCommitted && existsSync(join(dir, '.vault.lock'))) {
+        writeFileSync(join(wikiDir, 'index.md'), concurrentIndex);
+        concurrentCommitted = true;
+      }
+      return concurrentCommitted ? 'sha-ingest' : 'sha-before';
+    });
+    const { syncSubjectMetaTitles } = await import('../subject-meta-sync');
+
+    await syncSubjectMetaTitles(renamed);
+
+    const index = readFileSync(join(wikiDir, 'index.md'), 'utf-8');
+    expect(index).toContain('[[fresh-page|Fresh Page]]');
+    expect(index).toContain('title: 新名 — 索引');
+  });
+
+  it('调用方传入的名字已过期（并发改名）时以 DB 当前名为准', async () => {
+    const { subject, wikiDir } = await seedSubjectWithMeta('stale', 'stale');
+    const subjectsRepo = await import('@/server/db/repos/subjects-repo');
+    subjectsRepo.rename(subject.id, { name: '最新名' });
+    const { syncSubjectMetaTitles } = await import('../subject-meta-sync');
+
+    await syncSubjectMetaTitles({ ...subject, name: '过期名' });
+
+    expect(readFileSync(join(wikiDir, 'index.md'), 'utf-8')).toContain('title: 最新名 — 索引');
   });
 
   it('已是当前名时零写入、不提交', async () => {
