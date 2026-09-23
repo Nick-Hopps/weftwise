@@ -16,7 +16,7 @@
 - **D2 执行位置**：PATCH 内同步走 Saga（`createChangeset` → `validateChangeset` → `applyChangeset`，自带 vault 锁、SQLite 重索引与 git commit），不新增 job 类型。
 - **D3 重写方式**：按模板结构定点替换的纯函数，不整篇重渲染。
   - title 以已知后缀（`— 索引` / `— Index` / `— 变更日志` / `— Change Log`）结尾 → 换为「新名 + 原后缀」，保持页面原有模板语言；
-  - index 正文中匹配 zh/en intro 模板的整行 → 换名，保持原语言；
+  - index 正文中 `# 索引` / `# Index` 标题下**首个非空行**匹配 zh/en intro 模板 → 换名，保持原语言（只看这一行，页面条目行即使含 intro 字样也不动）；
   - 其余正文逐字节不动；frontmatter `updated` 刷新为当前时间（与所有写入一致），`created` 保留；
   - 不依赖旧名，故已漂移的存量也能被纠正；不符合模板的 title / 行原样跳过；两篇都无变化则零写入、零 commit。
 - **D4 失败语义**：先改 DB 名（主意图），再尽力同步；同步抛错不回滚改名，响应仍 200，附 `metaPagesSynced: false` 并打 warn 日志。成功（含无需改动）为 `true`。
@@ -40,6 +40,17 @@
 
 - 路由测试的失败场景用真实的「subject 维护中」（`maintenance_state = 'resetting'`）触发，不 mock 服务模块：`vi.mock` + `importOriginal` 拿到的是首条用例的 DB 单例，`resetModules` 后串用例。
 - 响应 `metaPagesSynced` 前端暂不展示（仅日志 + 字段），与 D4 一致。
+
+## 评审处置（独立子代理，范围 `4d52b198..3f5bdf8e`）
+
+- **I1 采纳（Important）**：同步在锁外读 raw、apply 未校验 HEAD，与 ingest 收尾交错时会用旧快照整篇覆盖——index 丢新条目、log 丢本次条目（log 续写自正文，永久丢失），且仍报 `true`。已按 `history-tools` 既有写法修：读前 `getVaultHead`、`applyChangeset(..., { expectedPreHead })`，`ActionStalePreviewError` 重读重试一次，仍失败抛错由路由记 `false`。先写复现测试（持锁时模拟并发提交），红在「并发新增条目丢失」，修后绿。
+- **M1 采纳**：同步改为现读 DB 名，两次改名串行交错时以最后落库的名字为准（与 D6 对称）；有对应测试。
+- **M7 采纳**：`services/CLAUDE.md` 的步骤顺序与 spec D3 的 intro 判据表述已与代码对齐。
+- **M2 记录（已知边界）**：`/api/reset` 生成的 stub index 正文是 `# <项目名>`、无 intro 行，不符合模板；改名只换 title，H1 旧名留到下次 ingest。
+- **M3 记录**：`PatchSubjectSchema` 允许名字含换行；含换行的名字会让 intro 渲染成多行，再改名时残留一行旧文案。可在 schema 拒绝控制字符，另议。
+- **M4 记录**：同步等 vault 锁，worker 长时间持锁时 PATCH 会一直挂起（DB 名已改）。目前可接受，未加超时。
+- **M5 记录**：路由测试未断言 DB `pages.title`，该项由服务层测试覆盖。
+- **M6 记录**：缺少「zh title + en intro」混用用例；实现是分别识别两者的语言。
 
 ## 验证记录（2026-09-23，分支 feat/subject-rename-meta-titles）
 
