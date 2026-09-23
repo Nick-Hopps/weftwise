@@ -212,6 +212,7 @@ src/components/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-23 | `subject-dialog.tsx` 编辑保存成功后额外 invalidate `['pages']`：改名会在服务端同步 index/log 元页面标题，导航树需立即显示新标题。spec 见 `docs/specs/2026-09-23-subject-rename-meta-titles.md` |
 | 2026-09-19 | 阅读页横向溢出归零：`page-actions` 最右侧控件（有来源时是 Sources，否则 Edit）改 `tip-br`——`.tip::after` 气泡透明但计入滚动宽度，居中气泡伸出正文右内边距 6px 让 `main`（`overflow-y:auto` ⇒ `overflow-x` 也是 auto）可横滚；`highlights-layer` 覆盖层宽度改取 `clientWidth`（容器从不合法横滚，照抄 `scrollWidth` 会把瞬时溢出固化成真实盒子，与气泡叠加后各自去掉都不复原）；`page-renderer` prose 加 `break-words` + `[&_pre]:overflow-x-auto`（callout 内 ASCII 图 `pre` 不是直接子元素，`[&>pre]` 命中不到，390 宽溢出 403px）；`explain-card` 头部折叠按钮与引文 span 加 `min-w-0`。四处各有类名断言测试锁住 |
 | 2026-09-16 | `health/finding-row.tsx` 新增 finding 类型 `malformed-math` 的图标（`Sigma`）与文案键 `health.finding.malformedMath`（en「Malformed math」/ zh-CN「公式定界符异常」）；行为完全由服务端 plan 驱动（路由到 fix），前端无类型专属逻辑。spec 见 `docs/specs/2026-09-16-math-fence-reflow-and-lint.md` |
 | 2026-09-11 | `use-job-stream` 事件白名单删除 `lint:verification:done`：Health 修后不再有 verification lint job，历史该类 job 的这条事件不再展示 |

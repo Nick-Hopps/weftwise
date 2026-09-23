@@ -36,6 +36,15 @@
 3. ingest 收尾用 DB 当前名（单测）。
 4. `npm run typecheck` / `npm run lint` / `npx vitest run` 全绿。
 
-## 验证记录
+## 实现偏差
 
-（实现后回填）
+- 路由测试的失败场景用真实的「subject 维护中」（`maintenance_state = 'resetting'`）触发，不 mock 服务模块：`vi.mock` + `importOriginal` 拿到的是首条用例的 DB 单例，`resetModules` 后串用例。
+- 响应 `metaPagesSynced` 前端暂不展示（仅日志 + 字段），与 D4 一致。
+
+## 验证记录（2026-09-23，分支 feat/subject-rename-meta-titles）
+
+- 各任务先红后绿：T1 7 条（`is not a function`）、T2 4 条（模块不存在）、T3 4 条、T4 1 条（title 仍为旧名）、T5 1 条（未 invalidate `['pages']`）。
+- 真实存量干跑：`data/vault/wiki/music-theory-guitar/{index,log}.md` 以「基础乐理」跑 `retitleMetaPage`，diff 仅 title / updated / intro 三行。
+- `npx tsc --noEmit -p tsconfig.json` → exit 0。
+- `npm run lint` → exit 0（唯一 warning 为既有的 `indexer.ts` 未用导入，非本次改动）。
+- `npx vitest run` → 384 files / 3676 tests passed，exit 0。

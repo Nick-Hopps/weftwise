@@ -31,7 +31,7 @@
 | 路由 | 方法 | 说明 |
 |------|------|------|
 | `/api/subjects` | GET / POST | 🆕 列出 subjects / 创建（`{ slug, name, description? }`，slug `^[a-z0-9][a-z0-9-]*$`，冲突 409） |
-| `/api/subjects/[id]` | GET / PATCH / DELETE | 🆕 详情 / 重命名（仅 name & description）/ 删除（级联清理 DB+vault；有 active job / 有入站跨主题引用 → 409；**`general` 与当前 active 都可删**）。删完为零时仍在 vault 锁内经 `ensureDefaultSubject()` 补一个空 `general`，响应体附 `replacement`（仅新建时才有）供前端切换 |
+| `/api/subjects/[id]` | GET / PATCH / DELETE | 🆕 详情 / 重命名（仅 name & description；带 `name` 时经 Saga 同步 index/log 元页面标题，响应附 `metaPagesSynced`，失败为 `false` 但不回滚改名）/ 删除（级联清理 DB+vault；有 active job / 有入站跨主题引用 → 409；**`general` 与当前 active 都可删**）。删完为零时仍在 vault 锁内经 `ensureDefaultSubject()` 补一个空 `general`，响应体附 `replacement`（仅新建时才有）供前端切换 |
 | `/api/sources` | GET | 无 `slug` 时返回左侧 Sources 轻量列表：任何 Source 优先使用已持久化的展示元数据（`readSourcePresentation`）——URL Source 由 worker 抓取写回，Ingest 联网核查导入的网页快照在 finalize 写入；缺失时 URL Source 回退 hostname，普通文件回退 filename；带 `slug` 时返回页面 Sources 分栏文档 DTO，URL Source 同时携带有界本地阅读正文与截断状态 |
 | `/api/usage` | GET | app 级 LLM 用量统计；`window=7d\|30d\|all` 控制时间范围，可选 `subjectId` 精确筛选项目；未知项目返回 400，缺省项目包含历史/全局未归因记录 |
 | `/api/ingest` | POST | JSON `{ prompt, topic, findingIds?, lintJobId? }` 提示词分支：简报作 `prompt` 类 source 入队单源 ingest job（带 finding 时服务端规范化 `remediationContext`，lint 过期 409）；接受 multipart/form-data（`subjectId` + `text` + `filename`），存原始源到 `vault/raw/<subject>/` + 入队 `ingest` 任务；返回 `{ jobId, sourceId }`；或 JSON `{ urls: string[], subjectId }` 批量 URL（≤20），只持久化规范化网页链接与 source sidecar，不下载 raw HTML；每 URL 独立 ingest job，worker 执行时临时抓取并解析；202 部分成功 `{ results: [{url, jobId?, sourceId?, error?}], subjectId, subjectSlug }` 或 422 全失败 `{ error, results }` |
@@ -189,6 +189,7 @@ src/app/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-23 | `PATCH /api/subjects/[id]` 带 `name` 时在改名后调 `services/subject-meta-sync::syncSubjectMetaTitles`，把 index/log 元页面标题同步为新名（幂等，同名零写入）；响应附 `metaPagesSynced`，同步失败（如 subject 维护中）记 `false` 并 warn，改名本身不回滚。spec 见 `docs/specs/2026-09-23-subject-rename-meta-titles.md` |
 | 2026-09-17 | 「自定义研究」入口从 Health 迁到采集页：`ingest-workbench` 新增第四个 Tab「研究主题」，输入主题 → 复用 `ResearchBriefDialog`（`allowWebSearch=false`，无联网选项）→ 确认即 `POST /api/ingest` 的 prompt 分支，与文本模式一样切到任务详情；状态在新 hook `use-research-brief-draft.ts`（刻意不与 health-view 的 `openBriefDialog` 共用）。零 API 改动。spec/plan 见 `docs/{specs,plans}/2026-09-17-ingest-research-topic-entry.md` |
 | 2026-09-11 | `/api/lint` 删除 verification 模式与响应 `mode` 字段：请求只区分 subject-scoped 与 `allSubjects`，带 `verification` 的请求按未知字段忽略而非报错 |
 | 2026-09-07 | 主题研究提示词弹窗：新增 `POST /api/research/brief`、`POST /api/research-runs/[id]/refetch`、`POST /api/research-runs/[id]/ingest`；`/api/research` 可选 `brief`；`/api/ingest` 新增 `{ prompt, topic }` 分支；`/api/health/remediations` 的 research 动作改 400；`/api/pending-actions/[id]/approve` 接受研究卡 `payloadOverride`。spec/plan 见 `docs/{specs,plans}/2026-09-07-research-brief-dialog.md` |
