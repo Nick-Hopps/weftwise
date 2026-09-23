@@ -281,6 +281,8 @@ function EditSubjectBody({
     mutationFn: patchSubject,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: SUBJECTS_QUERY_KEY });
+      // 改名会同步 index/log 元页面标题（服务端），刷新页面列表让导航树立即显示新标题。
+      queryClient.invalidateQueries({ queryKey: ['pages'] });
       if (subjectId === currentSubjectId) router.refresh();
       onClose();
     },

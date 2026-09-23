@@ -5,10 +5,11 @@ import {
   parseLogEntries,
   buildIngestLogEntry,
   resolveTemplateLang,
+  retitleMetaPage,
   MAX_LOG_ENTRIES,
   type IndexPageEntry,
 } from '../meta-pages';
-import { parseFrontmatter } from '../frontmatter';
+import { parseFrontmatter, serializeFrontmatter } from '../frontmatter';
 
 describe('resolveTemplateLang', () => {
   it('detects Chinese from common wikiLanguage values', () => {
@@ -129,5 +130,85 @@ describe('parseLogEntries + buildIngestLogEntry + renderLogPage', () => {
     expect(lines).toHaveLength(MAX_LOG_ENTRIES);
     expect(lines[0]).toContain('entry 0');
     expect(lines[MAX_LOG_ENTRIES - 1]).toContain(`entry ${MAX_LOG_ENTRIES - 1}`);
+  });
+});
+
+describe('retitleMetaPage', () => {
+  const NOW = '2026-09-23T00:00:00.000Z';
+  const pages: IndexPageEntry[] = [
+    { slug: 'a-page', title: 'A Page', summary: 'about a', tags: ['alpha'] },
+  ];
+
+  function stamp(md: string): string {
+    const { data, body } = parseFrontmatter(md);
+    return serializeFrontmatter(
+      { ...data, created: '2026-01-01T00:00:00.000Z', updated: '2026-01-02T00:00:00.000Z' },
+      body,
+    );
+  }
+
+  it('zh index：title 与首句换成新名，其余正文逐字节不动，updated 刷新、created 保留', () => {
+    const before = stamp(renderIndexPage(pages, { subjectSlug: 's', subjectName: '旧名', language: 'zh' }));
+    const after = retitleMetaPage('index', before, '新名', NOW)!;
+    const { data, body } = parseFrontmatter(after);
+    expect(data.title).toBe('新名 — 索引');
+    expect(data.created).toBe('2026-01-01T00:00:00.000Z');
+    expect(data.updated).toBe(NOW);
+    const expected = parseFrontmatter(
+      renderIndexPage(pages, { subjectSlug: 's', subjectName: '新名', language: 'zh' }),
+    ).body;
+    expect(body).toBe(expected);
+  });
+
+  it('en index：保持英文模板换名', () => {
+    const before = renderIndexPage(pages, { subjectSlug: 's', subjectName: 'Old', language: 'en' });
+    const after = retitleMetaPage('index', before, 'New', NOW)!;
+    const { data, body } = parseFrontmatter(after);
+    expect(data.title).toBe('New — Index');
+    expect(body).toContain('A grouped index of every page in the "New" subject.');
+    expect(body).not.toContain('"Old"');
+  });
+
+  it('log：zh/en 只换 title，正文不动', () => {
+    for (const language of ['zh', 'en'] as const) {
+      const before = renderLogPage(['ingested "x.md": 1 page(s)'], { subjectSlug: 's', subjectName: 'Old', language });
+      const after = retitleMetaPage('log', before, 'New', NOW)!;
+      const suffix = language === 'zh' ? '— 变更日志' : '— Change Log';
+      expect(parseFrontmatter(after).data.title).toBe(`New ${suffix}`);
+      expect(parseFrontmatter(after).body).toBe(parseFrontmatter(before).body);
+    }
+  });
+
+  it('已是当前名时返回 null（零写入）', () => {
+    const idx = renderIndexPage(pages, { subjectSlug: 's', subjectName: '同名', language: 'zh' });
+    const log = renderLogPage([], { subjectSlug: 's', subjectName: '同名', language: 'zh' });
+    expect(retitleMetaPage('index', idx, '同名', NOW)).toBeNull();
+    expect(retitleMetaPage('log', log, '同名', NOW)).toBeNull();
+  });
+
+  it('漂移存量（title 里是 slug）不依赖旧名也能纠正', () => {
+    const before = renderIndexPage(pages, {
+      subjectSlug: 'music-theory-guitar', subjectName: 'music-theory-guitar', language: 'zh',
+    });
+    const after = retitleMetaPage('index', before, '基础乐理', NOW)!;
+    expect(parseFrontmatter(after).data.title).toBe('基础乐理 — 索引');
+    expect(parseFrontmatter(after).body).toContain('基础乐理 主题下所有页面的分组索引。');
+  });
+
+  it('不符合模板的 title 与正文行原样跳过', () => {
+    const custom = serializeFrontmatter(
+      { title: '自定义标题', created: '', updated: '', tags: ['meta'], sources: [] },
+      '# 索引\n\n手写说明。\n\n- [[x|X 主题下所有页面的分组索引。]]\n',
+    );
+    expect(retitleMetaPage('index', custom, '新名', NOW)).toBeNull();
+  });
+
+  it('index 页面条目行即使含 intro 字样也不被替换', () => {
+    const tricky: IndexPageEntry[] = [
+      { slug: 'b', title: 'B', summary: 'X 主题下所有页面的分组索引。', tags: [] },
+    ];
+    const before = renderIndexPage(tricky, { subjectSlug: 's', subjectName: '旧名', language: 'zh' });
+    const after = retitleMetaPage('index', before, '新名', NOW)!;
+    expect(parseFrontmatter(after).body).toContain('- [[b|B]] — X 主题下所有页面的分组索引。');
   });
 });

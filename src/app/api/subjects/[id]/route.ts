@@ -5,6 +5,7 @@ import { SubjectError } from '@/server/db/repos/subjects-repo';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 import { vaultPath } from '@/server/config/env';
 import { commitVaultChanges } from '@/server/git/git-service';
+import { syncSubjectMetaTitles } from '@/server/services/subject-meta-sync';
 import { AugmentationLevelSchema, type Subject } from '@/lib/contracts';
 import { acquireVaultLock } from '@/server/wiki/vault-mutex';
 import {
@@ -73,7 +74,17 @@ export async function PATCH(request: NextRequest, { params }: SubjectRouteContex
     if (augmentationLevel !== undefined) {
       subject = subjectsRepo.setAugmentationLevel(id, augmentationLevel);
     }
-    return NextResponse.json(subject);
+    if (renameFields.name === undefined) return NextResponse.json(subject);
+
+    // 改名是主意图，元页面标题是派生数据：同步失败不回滚改名，但如实回报、不静默。
+    let metaPagesSynced = true;
+    try {
+      await syncSubjectMetaTitles(subject);
+    } catch (err) {
+      metaPagesSynced = false;
+      console.warn(`[subjects] meta page retitle failed for ${subject.slug}`, err);
+    }
+    return NextResponse.json({ ...subject, metaPagesSynced });
   } catch (err) {
     if (err instanceof SubjectError) {
       const status = err.code === 'not-found' ? 404 : 400;
