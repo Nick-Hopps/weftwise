@@ -129,6 +129,53 @@ export function renderIndexPage(pages: IndexPageEntry[], opts: RenderIndexOption
   return serializeFrontmatter(buildFrontmatter(title), `${lines.join('\n')}\n`);
 }
 
+const TEMPLATE_LANGS: readonly TemplateLang[] = ['zh', 'en'];
+
+const INTRO_PATTERNS: Record<TemplateLang, RegExp> = {
+  zh: /^.+ 主题下所有页面的分组索引。$/,
+  en: /^A grouped index of every page in the ".+" subject\.$/,
+};
+
+/**
+ * project 改名时把既有元页面换成新名：只动 frontmatter `title`（识别 zh/en 模板后缀）与
+ * index 标题下方的首句（识别 zh/en intro 模板），保持页面原有模板语言，其余正文逐字节不动。
+ * 判据是模板结构而非旧名，故已漂移的存量（如 title 里残留 slug）也会被纠正；
+ * 不符合模板的部分原样跳过。无任何改动返回 null，调用方据此零写入。
+ */
+export function retitleMetaPage(
+  kind: 'index' | 'log',
+  markdown: string,
+  subjectName: string,
+  now: string,
+): string | null {
+  const { data, body } = parseFrontmatter(markdown);
+  const strings = kind === 'index' ? INDEX_STRINGS : LOG_STRINGS;
+
+  let title = data.title;
+  const titleLang = TEMPLATE_LANGS.find((lang) => title.endsWith(` ${strings[lang].titleSuffix}`));
+  if (titleLang) title = `${subjectName} ${strings[titleLang].titleSuffix}`;
+
+  let nextBody = body;
+  if (kind === 'index') {
+    const lines = body.split('\n');
+    const headingAt = lines.findIndex((line) =>
+      TEMPLATE_LANGS.some((lang) => line === INDEX_STRINGS[lang].heading));
+    const introAt = headingAt === -1
+      ? -1
+      : lines.findIndex((line, i) => i > headingAt && line.trim() !== '');
+    const introLang = introAt === -1
+      ? undefined
+      : TEMPLATE_LANGS.find((lang) => INTRO_PATTERNS[lang].test(lines[introAt]));
+    if (introLang) {
+      lines[introAt] = INDEX_STRINGS[introLang].intro(subjectName);
+      nextBody = lines.join('\n');
+    }
+  }
+
+  if (title === data.title && nextBody === body) return null;
+  return serializeFrontmatter({ ...data, title, updated: now }, nextBody);
+}
+
 /**
  * 从既有 log.md 全文解析出条目列表（正文中以 `- ` 开头的行，按原文顺序、去掉前缀）。
  * 不存在（首建）或无可解析条目时返回 `[]`。纯字符串解析，不理解 markdown 语义之外的结构，
