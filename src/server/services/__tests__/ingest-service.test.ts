@@ -2,8 +2,9 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IngestResult } from '@/lib/contracts';
 import { UrlAuthenticationRequiredError } from '../../sources/url-fetcher';
 
+const mockSubjectState = vi.hoisted(() => ({ name: 'General' }));
 vi.mock('../../db/repos/subjects-repo', () => ({
-  getById: () => ({ id: 's1', slug: 'general', name: 'General', description: '', createdAt: '', updatedAt: '' }),
+  getById: () => ({ id: 's1', slug: 'general', name: mockSubjectState.name, description: '', createdAt: '', updatedAt: '' }),
 }));
 
 vi.mock('../../db/repos/pages-repo', () => ({
@@ -199,6 +200,35 @@ describe('ingest-service', () => {
     mockReadSourceAuthGrant.mockReset().mockReturnValue(null);
     mockDeleteSourceAuthGrant.mockReset();
     mockRollback.mockReset().mockResolvedValue(true);
+  });
+
+  it('运行期间项目被改名：收尾渲染 index/log 用 DB 当前名，而非 job 启动时的旧名', async () => {
+    mockCleanText = '这是一段短内容。';
+    mockMaxTokens = 100_000;
+    mockSubjectState.name = '旧名';
+    mockRunPipeline.mockImplementationOnce(async () => {
+      mockSubjectState.name = '新名';
+      return {
+        plan: { pages: [{ slug: 'a', title: 'A', summary: 'sum a' }] },
+        subjectSlug: 'general',
+        languageDirective: 'x',
+        sources: [{ sourceId: 'src1', filename: 'doc.txt' }],
+        writerOutputs: [],
+      };
+    });
+    mockCommitPending.mockClear();
+    try {
+      await handlers.get('ingest')!(makeJob(), vi.fn());
+    } finally {
+      mockSubjectState.name = 'General';
+    }
+
+    const supplied = (mockCommitPending.mock.calls[0] as unknown as unknown[])[1] as Array<{ path: string; content: string }>;
+    const index = supplied.find((e) => e.path === 'wiki/general/index.md')!.content;
+    const log = supplied.find((e) => e.path === 'wiki/general/log.md')!.content;
+    expect(index).toContain('title: 新名 — 索引');
+    expect(index).toContain('新名 主题下所有页面的分组索引。');
+    expect(log).toContain('title: 新名 — 变更日志');
   });
 
   it('plan 携带 difficulties 时 commit 后落难点先验并 emit ingest:difficulties（P1 T2 wiring）', async () => {

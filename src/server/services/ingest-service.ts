@@ -581,7 +581,9 @@ async function finalizeIngest(
   const existingLog = (await ctx.overlay.readPage(ctx.subject.slug, 'log'))?.markdown ?? null;
 
   const language = resolveTemplateLang(args.wikiLanguage);
-  const renderOpts = { subjectSlug: ctx.subject.slug, subjectName: args.subjectName, language };
+  // 现读当前名：运行期间若被改名，job 启动时捕获的旧名会把改名同步好的元页面标题盖回去。
+  const subjectName = subjectsRepo.getById(ctx.subject.id)?.name ?? args.subjectName;
+  const renderOpts = { subjectSlug: ctx.subject.slug, subjectName, language };
 
   const indexMd = renderIndexPage(args.pages, renderOpts);
 
