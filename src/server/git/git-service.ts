@@ -71,14 +71,15 @@ export async function getVaultHead(): Promise<string> {
  */
 async function filterStageablePaths(files: string[]): Promise<string[]> {
   const vaultRoot = getConfig().vaultPath;
-  const missing = files.filter((file) => !fs.existsSync(path.join(vaultRoot, file)));
-  if (missing.length === 0) return files;
+  // 与 ls-files 的输出同一形态（vault 相对、无 ./ 前缀、无尾部 /），前缀比较才成立
+  const normalized = [...new Set(files.map((file) =>
+    path.posix.normalize(file.replace(/\\/g, '/')).replace(/\/+$/, '')))];
+  const missing = normalized.filter((file) => !fs.existsSync(path.join(vaultRoot, file)));
+  if (missing.length === 0) return normalized;
   const tracked = await listTrackedVaultFiles(missing);
-  const isTracked = (file: string) => {
-    const normalized = file.replace(/\/+$/, '');
-    return tracked.some((t) => t === normalized || t.startsWith(`${normalized}/`));
-  };
-  return files.filter((file) => !missing.includes(file) || isTracked(file));
+  const isTracked = (file: string) =>
+    tracked.some((t) => t === file || t.startsWith(`${file}/`));
+  return normalized.filter((file) => !missing.includes(file) || isTracked(file));
 }
 
 /**
@@ -124,11 +125,15 @@ export async function commitStagedVaultChanges(message: string): Promise<string>
   return result.commit || (await getVaultHead());
 }
 
-/** 返回给定 vault-relative 路径中已进入 Git index 的子集。 */
+/**
+ * 返回给定 vault-relative 路径中已进入 Git index 的子集。
+ * 用 `-z`：默认 `core.quotePath` 会把非 ASCII 与 `"` 转义成带引号的八进制（中文 slug 很常见），
+ * 与调用方手里的原始路径对不上。
+ */
 export async function listTrackedVaultFiles(files: string[]): Promise<string[]> {
   if (files.length === 0) return [];
-  const raw = await getVaultGit().raw(['ls-files', '--', ...files]);
-  return raw.split('\n').map((file) => file.trim()).filter(Boolean);
+  const raw = await getVaultGit().raw(['ls-files', '-z', '--', ...files]);
+  return raw.split('\0').filter(Boolean);
 }
 
 /** 读取当前 Git index 中已 staged 的 vault-relative 路径。 */

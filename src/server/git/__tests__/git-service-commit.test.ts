@@ -18,7 +18,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  process.env.VAULT_PATH = previousVaultPath;
+  if (previousVaultPath === undefined) delete process.env.VAULT_PATH;
+  else process.env.VAULT_PATH = previousVaultPath;
   rmSync(vaultDir, { recursive: true, force: true });
 });
 
@@ -45,6 +46,38 @@ describe('commitVaultChanges', () => {
     const changed = await git.getVaultGit().raw(['show', '--name-status', '--format=', after]);
     expect(changed).toContain('D\twiki/s/old.md');
     expect(changed).toContain('A\tassets/s/new.png');
+    expect((await git.getVaultGit().status()).isClean()).toBe(true);
+  });
+
+  it('已删除的非 ASCII / 含引号文件名照常提交删除（ls-files 默认 quotePath 转义不得导致误判）', async () => {
+    const git = await setup();
+    const names = ['中文页.md', 'q"x.md'];
+    for (const name of names) writeFileSync(join(vaultDir, 'wiki', 's', name), 'x');
+    await git.commitVaultChanges('seed cjk', names.map((n) => `wiki/s/${n}`));
+    for (const name of names) rmSync(join(vaultDir, 'wiki', 's', name));
+
+    const after = await git.commitVaultChanges('delete cjk', [...names.map((n) => `wiki/s/${n}`), 'raw/never']);
+
+    const changed = await git.getVaultGit().raw(['show', '-z', '--name-status', '--format=', after]);
+    expect(changed.split('\0')).toEqual(expect.arrayContaining(['wiki/s/中文页.md', 'wiki/s/q"x.md']));
+    expect((await git.getVaultGit().status()).isClean()).toBe(true);
+  });
+
+  it('已删除目录下只有非 ASCII 文件名时，目录删除照常提交', async () => {
+    const git = await setup();
+    mkdirSync(join(vaultDir, 'raw', 's'), { recursive: true });
+    writeFileSync(join(vaultDir, 'raw', 's', '讲义.md'), 'x');
+    await git.commitVaultChanges('seed raw', ['raw/s']);
+    rmSync(join(vaultDir, 'raw', 's'), { recursive: true });
+
+    await git.commitVaultChanges('delete raw', ['raw/s', '.llm-wiki/sources/s']);
+    expect((await git.getVaultGit().status()).isClean()).toBe(true);
+  });
+
+  it('入参带 ./ 前缀的已删除路径照常提交', async () => {
+    const git = await setup();
+    rmSync(join(vaultDir, 'wiki', 's', 'old.md'));
+    await git.commitVaultChanges('delete dotted', ['./wiki/s/old.md']);
     expect((await git.getVaultGit().status()).isClean()).toBe(true);
   });
 
