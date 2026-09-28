@@ -161,6 +161,26 @@ describe('POST /api/reset', () => {
     expect(existsSync(join(dir, '.vault.lock'))).toBe(false);
   });
 
+  it('单 subject 与全局 reset 都清掉学习路线清单并纳入 commit', async () => {
+    const subjectsRepo = await import('@/server/db/repos/subjects-repo');
+    const subject = subjectsRepo.getBySlug('general')!;
+    const orderDir = join(dir, 'vault', '.llm-wiki', 'reading-path', 'general');
+    mkdirSync(orderDir, { recursive: true });
+    writeFileSync(join(orderDir, 'order.json'), '{"version":1,"order":["a"]}');
+    mocks.resolveSubject.mockReturnValue({ subject, error: null });
+    const { POST } = await import('../route');
+
+    expect((await POST(request({ subjectId: subject.id }))).status).toBe(200);
+    expect(existsSync(orderDir)).toBe(false);
+    expect(mocks.commit.mock.lastCall![1]).toContain('.llm-wiki/reading-path/general');
+
+    mkdirSync(orderDir, { recursive: true });
+    writeFileSync(join(orderDir, 'order.json'), '{"version":1,"order":["a"]}');
+    expect((await POST(request({ allSubjects: true }))).status).toBe(200);
+    expect(existsSync(join(dir, 'vault', '.llm-wiki', 'reading-path'))).toBe(false);
+    expect(mocks.commit.mock.lastCall![1]).toContain('.llm-wiki/reading-path');
+  });
+
   it('general 已被用户删除时全局 reset 先补回它，不再空指针', async () => {
     const subjectsRepo = await import('@/server/db/repos/subjects-repo');
     const { getRawDb } = await import('@/server/db/client');

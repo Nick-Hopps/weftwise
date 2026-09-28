@@ -103,6 +103,9 @@ describe('mapEntryToVaultRelPath', () => {
     expect(mapEntryToVaultRelPath('sources/s.json', 'phys')).toBe(
       '.llm-wiki/sources/phys/s.json',
     );
+    expect(mapEntryToVaultRelPath('reading-path/order.json', 'phys')).toBe(
+      '.llm-wiki/reading-path/phys/order.json',
+    );
   });
 
   it('returns null for manifest.json and unknown dirs', () => {

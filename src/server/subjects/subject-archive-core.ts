@@ -9,7 +9,7 @@ import type { Subject } from '@/lib/contracts';
 export const SUBJECT_ARCHIVE_FORMAT_VERSION = 1;
 
 /** 归档内的白名单目录（subject 相对布局，与原 slug 解耦） */
-export const ARCHIVE_DIRS = ['wiki', 'raw', 'assets', 'sources'] as const;
+export const ARCHIVE_DIRS = ['wiki', 'raw', 'assets', 'sources', 'reading-path'] as const;
 export type ArchiveDir = (typeof ARCHIVE_DIRS)[number];
 
 export const MANIFEST_FILENAME = 'manifest.json';
@@ -110,7 +110,7 @@ export function validateEntryPath(entryName: string): string | null {
 
 /**
  * 把归档内路径映射为目标 subject 的 vault 相对路径。
- * `sources/` 映射到 `.llm-wiki/sources/<slug>/`，其余目录插入 slug 段。
+ * `sources/` / `reading-path/` 映射到 `.llm-wiki/<dir>/<slug>/`，其余目录插入 slug 段。
  * manifest.json 或未知目录返回 null。
  */
 export function mapEntryToVaultRelPath(entryName: string, slug: string): string | null {
@@ -119,6 +119,6 @@ export function mapEntryToVaultRelPath(entryName: string, slug: string): string 
   const idx = safe.indexOf('/');
   const dir = safe.slice(0, idx) as ArchiveDir;
   const rest = safe.slice(idx + 1);
-  if (dir === 'sources') return `.llm-wiki/sources/${slug}/${rest}`;
+  if (dir === 'sources' || dir === 'reading-path') return `.llm-wiki/${dir}/${slug}/${rest}`;
   return `${dir}/${slug}/${rest}`;
 }

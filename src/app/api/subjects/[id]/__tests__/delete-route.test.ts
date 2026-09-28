@@ -97,6 +97,26 @@ describe('DELETE /api/subjects/[id]', () => {
     );
   });
 
+  it('学习路线清单随 subject 一并删除并进入同一 commit；不存在时不进 commit（git add 未知路径会 fatal）', async () => {
+    const subjectsRepo = await import('@/server/db/repos/subjects-repo');
+    const withPath = subjectsRepo.create({ slug: 'rp-yes', name: 'RP Yes' });
+    const orderDir = join(dir, 'vault', '.llm-wiki', 'reading-path', withPath.slug);
+    mkdirSync(orderDir, { recursive: true });
+    writeFileSync(join(orderDir, 'order.json'), '{"version":1,"order":[]}');
+    const withoutPath = subjectsRepo.create({ slug: 'rp-no', name: 'RP No' });
+    const { DELETE } = await import('../route');
+
+    expect((await DELETE(request(withPath.id), { params: Promise.resolve({ id: withPath.id }) })).status).toBe(200);
+    expect(existsSync(orderDir)).toBe(false);
+    expect(mocks.commit).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.arrayContaining(['.llm-wiki/reading-path/rp-yes']),
+    );
+
+    expect((await DELETE(request(withoutPath.id), { params: Promise.resolve({ id: withoutPath.id }) })).status).toBe(200);
+    expect(mocks.commit.mock.lastCall![1]).not.toContain('.llm-wiki/reading-path/rp-no');
+  });
+
   it('删非最后一个 project 时不补 general，响应不带 replacement', async () => {
     const subjectsRepo = await import('@/server/db/repos/subjects-repo');
     const target = subjectsRepo.create({ slug: 'physics', name: 'Physics' });

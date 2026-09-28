@@ -143,10 +143,13 @@ export async function POST(request: NextRequest) {
     const subjectWikiDir = vaultPath('wiki', subject.slug);
     const subjectRawDir = vaultPath('raw', subject.slug);
     const subjectSidecarDir = vaultPath('.llm-wiki', 'sources', subject.slug);
+    const subjectReadingPathDir = vaultPath('.llm-wiki', 'reading-path', subject.slug);
+    // 只在存在时进 commit：从未存在过的路径会让暂存整体失败。
+    const hadReadingPath = fs.existsSync(subjectReadingPathDir);
     const marker = sqlite.prepare(`
       SELECT mutation_epoch FROM subjects WHERE id = ?
     `).get(subject.id) as { mutation_epoch: number };
-    staged = stageVaultPaths([subjectWikiDir, subjectRawDir, subjectSidecarDir], {
+    staged = stageVaultPaths([subjectWikiDir, subjectRawDir, subjectSidecarDir, subjectReadingPathDir], {
       markerSubjectId: subject.id,
       expectedEpoch: marker.mutation_epoch,
       subjectIds: [subject.id],
@@ -172,6 +175,7 @@ export async function POST(request: NextRequest) {
           `wiki/${subject.slug}`,
           `raw/${subject.slug}`,
           `.llm-wiki/sources/${subject.slug}`,
+          ...(hadReadingPath ? [`.llm-wiki/reading-path/${subject.slug}`] : []),
         ],
       );
     } catch {
@@ -288,7 +292,9 @@ async function resetAllSubjects(now: string): Promise<NextResponse> {
     const wikiDir = vaultPath('wiki');
     const rawDir = vaultPath('raw');
     const sourcesDir = vaultPath('.llm-wiki', 'sources');
-    staged = stageVaultPaths([wikiDir, rawDir, sourcesDir], {
+    const readingPathRoot = vaultPath('.llm-wiki', 'reading-path');
+    const hadReadingPathRoot = fs.existsSync(readingPathRoot);
+    staged = stageVaultPaths([wikiDir, rawDir, sourcesDir, readingPathRoot], {
       markerSubjectId: generalMarker.id,
       expectedEpoch: generalMarker.mutation_epoch,
       subjectIds: markers.map((marker) => marker.id),
@@ -311,7 +317,7 @@ async function resetAllSubjects(now: string): Promise<NextResponse> {
     try {
       await commitVaultChanges(
         'Reset wiki: cleared all subjects and ingested data',
-        ['wiki', 'raw', '.llm-wiki/sources'],
+        ['wiki', 'raw', '.llm-wiki/sources', ...(hadReadingPathRoot ? ['.llm-wiki/reading-path'] : [])],
       );
     } catch {
       // git failure is non-fatal
