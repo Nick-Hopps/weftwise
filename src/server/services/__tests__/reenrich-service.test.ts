@@ -69,7 +69,9 @@ vi.mock('../../agents/runtime/checkpoint', () => ({
   }),
 }));
 
-const mockCommitPending = vi.fn(async (_ctx: AgentContext, _supplied: unknown[]) => ({
+const mockCommitPending = vi.fn<(ctx: AgentContext, supplied: unknown[]) => Promise<{
+  pagesCreated: string[]; pagesUpdated: string[]; linksAdded: number; commitSha: string;
+}>>(async () => ({
   pagesCreated: [],
   pagesUpdated: ['small-page'],
   linksAdded: 0,
