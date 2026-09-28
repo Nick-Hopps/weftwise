@@ -46,8 +46,14 @@ import { createBudgetTracker } from '../agents/runtime/budget';
 import { createOverlayVault } from '../agents/runtime/overlay-vault';
 import { loadCheckpoint } from '../agents/runtime/checkpoint';
 import { commitPending } from '../agents/runtime/commit-pending';
-import { buildWikiPath, parseWikiPath } from '../wiki/page-identity';
+import { buildWikiPath, META_PAGE_SLUGS, parseWikiPath } from '../wiki/page-identity';
 import { parseFrontmatter } from '../wiki/frontmatter';
+import { AgentCancelled } from '../agents/runtime/errors';
+import { buildReadingPathEntry, readReadingPath } from '../reading-path/store';
+import { repairOrder } from '../reading-path/order';
+import { computeReadingPath, type ReadingPathPage } from './reading-path-service';
+import { refreshPendingPathSummaries, withCancelSignal } from './reading-path-pending';
+import { tryEnqueueReadingPath } from './reading-path-enqueue';
 import {
   renderIndexPage,
   renderLogPage,
@@ -585,7 +591,8 @@ async function finalizeIngest(
   const subjectName = subjectsRepo.getById(ctx.subject.id)?.name ?? args.subjectName;
   const renderOpts = { subjectSlug: ctx.subject.slug, subjectName, language };
 
-  const indexMd = renderIndexPage(args.pages, renderOpts);
+  const readingPath = await resolveIngestReadingPath(ctx, args.pages, args.wikiLanguage);
+  const indexMd = renderIndexPage(args.pages, { ...renderOpts, order: readingPath.order });
 
   // 本次实际写入的内容页数（ctx.pending，不含 index/log）——用于 log 行的 "N page(s)"。
   const touchedPageCount = ctx.pending.entries.filter((e) => e.action !== 'delete').length;
@@ -596,6 +603,9 @@ async function finalizeIngest(
     { action: existingIndex ? 'update' : 'create', path: buildWikiPath(ctx.subject.slug, 'index'), content: indexMd },
     { action: existingLog ? 'update' : 'create', path: buildWikiPath(ctx.subject.slug, 'log'), content: logMd },
   ];
+  if (readingPath.changed) {
+    metaEntries.push(buildReadingPathEntry(ctx.subject.slug, readingPath.order, readingPath.existed));
+  }
 
   // ⑨：把核查累积的网页引用源导入为 source（按需抓正文，extract 失败回落 snippet），
   // 经扩展后的 commitPending 随同一次 ingest commit 落地（raw/sidecar 文件 + page_sources）。
@@ -628,7 +638,68 @@ async function finalizeIngest(
   const linkOps = sourceLinks.length > 0
     ? { links: [...sourceLinks, ...(webSources?.links ?? [])], extraStagePaths: webSources?.extraStagePaths ?? [] }
     : webSources;
-  return commitPending(ctx, metaEntries, linkOps);
+  const result = await commitPending(ctx, metaEntries, linkOps);
+
+  // 同 subject 的并发 ingest 可能在本次读清单之后提交了新页：本次提交的清单与 index 会漏掉它们。
+  // 提交后比对页面集合，有漏页就入队 reading-path job 补排（它会把不在清单的页当新页排进去并重渲染 index）。
+  const inOrder = new Set(readingPath.order);
+  const missed = pagesRepo
+    .getAllPages(ctx.subject.id)
+    .some((p) => !META_PAGE_SLUGS.has(p.slug) && !inOrder.has(p.slug));
+  if (missed) tryEnqueueReadingPath(ctx.subject.id);
+  return result;
+}
+
+/**
+ * 学习路线收尾（docs/specs/2026-09-28-reading-path.md D4 / D7 / D8）：
+ * 1. 从 ctx.pending 的最终正文为本批页生成 pathSummary 并回写 frontmatter；
+ * 2. 读旧清单 → computeReadingPath；排序失败不阻断 ingest，保留旧序、新页按标题追加末尾。
+ * 老页缺 pathSummary 时由排序服务兜底，本路径不为老页补摘要（成本只随本批页数增长）。
+ */
+async function resolveIngestReadingPath(
+  ctx: AgentContext,
+  pages: IndexPage[],
+  wikiLanguage: string,
+): Promise<{ order: string[]; changed: boolean; existed: boolean }> {
+  const warn = (message: string) => ctx.emit('ingest:warn', message);
+  const { summaries, batchSlugs, createdSlugs } = await refreshPendingPathSummaries(ctx, wikiLanguage);
+
+  const pathPages: ReadingPathPage[] = [];
+  for (const page of pages) {
+    let pathSummary = summaries.get(page.slug);
+    if (!pathSummary && !batchSlugs.has(page.slug)) {
+      const existing = await ctx.overlay.readPage(ctx.subject.slug, page.slug);
+      pathSummary = existing ? parseFrontmatter(existing.markdown).data.pathSummary : undefined;
+    }
+    pathPages.push({ slug: page.slug, title: page.title, summary: page.summary, ...(pathSummary ? { pathSummary } : {}) });
+  }
+
+  const previous = readReadingPath(ctx.subject.slug);
+  let order: string[];
+  try {
+    const result = await withCancelSignal(ctx.cancelled, (signal) =>
+      computeReadingPath({
+        subject: ctx.subject,
+        language: wikiLanguage,
+        pages: pathPages,
+        previousOrder: previous.order,
+        newSlugs: createdSlugs,
+        abortSignal: signal,
+      }),
+    );
+    for (const w of result.warnings) warn(w);
+    order = result.order;
+  } catch (err) {
+    if (err instanceof AgentCancelled) throw err;
+    const message = err instanceof Error ? err.message : String(err);
+    ctx.emit('ingest:warn', `Reading path ordering failed; kept the previous order: ${message}`, { error: message });
+    const titleOf = new Map(pages.map((p) => [p.slug, p.title]));
+    order = repairOrder(previous.order, pages.map((p) => p.slug), previous.order, (slug) => titleOf.get(slug) ?? slug);
+  }
+
+  const changed = !previous.exists || order.length !== previous.order.length
+    || order.some((slug, i) => slug !== previous.order[i]);
+  return { order, changed, existed: previous.exists };
 }
 
 /** 从 URL 派生安全的 .md 文件名（host + 末段 + 短 hash）。 */

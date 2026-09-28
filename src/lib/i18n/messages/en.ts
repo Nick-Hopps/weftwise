@@ -412,6 +412,7 @@ export const en = {
   'jobs.activity.researchImport': 'Importing research',
   'jobs.activity.imageInsert': 'Illustrating',
   'jobs.activity.cardImage': 'Illustrating card',
+  'jobs.activity.readingPath': 'Ordering reading path',
   'jobs.activity.processing': 'Processing',
   'errorBoundary.title': 'Something went wrong',
   'errorBoundary.retry': 'Try again',

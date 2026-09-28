@@ -28,6 +28,7 @@ import {
 import { readPageInSubject } from '../wiki/wiki-store';
 import { checkRewriteFidelity, collectMissingLinkTargets, FIDELITY_PROFILES } from '../wiki/rewrite-fidelity';
 import { enqueueEmbedIndex } from './embedding-service';
+import { tryEnqueueReadingPath } from './reading-path-enqueue';
 import { META_PAGE_SLUGS, normalizeSlug } from '../wiki/page-identity';
 import * as subjectsRepo from '../db/repos/subjects-repo';
 import type {
@@ -117,6 +118,7 @@ export async function createPageInSubject(
     body: input.body ?? '',
   });
   enqueueEmbedIndex(subject.id);
+  tryEnqueueReadingPath(subject.id);
   return result;
 }
 

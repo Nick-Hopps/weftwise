@@ -122,6 +122,10 @@ export const LLMRouteConfigSchema = z.object({
 
   // --- App-level settings ---
   timeoutMs: z.number().int().positive().optional(),
+  /** 模型输入上下文窗口（token）。AI SDK 不暴露该元数据，由配置声明；仅用于预算推算，不进 SDK 调用。 */
+  contextWindow: z.number().int().positive().optional(),
+  /** 学习路线整体重排的篇数质量上限（仅 `reading-path:order` 消费）。 */
+  fullRerankLimit: z.number().int().positive().optional(),
 });
 
 export const LLMDefaultRouteConfigSchema = LLMRouteConfigSchema.extend({
@@ -197,6 +201,8 @@ export interface ResolvedTaskRoute {
 
   // App-level
   timeoutMs: number;
+  contextWindow?: number;
+  fullRerankLimit?: number;
   /** Human-readable label for logging, e.g. "anthropic:claude-sonnet-4-6" */
   logLabel: string;
 }

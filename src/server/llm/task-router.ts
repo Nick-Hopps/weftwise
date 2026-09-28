@@ -74,6 +74,8 @@ export function resolveTask(
 
     // App-level
     timeoutMs: merged.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    contextWindow: merged.contextWindow,
+    fullRerankLimit: merged.fullRerankLimit,
     logLabel,
   };
 }

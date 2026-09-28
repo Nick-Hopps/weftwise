@@ -113,6 +113,12 @@ describe('requestTrackedJobCancel', () => {
   });
 });
 
+describe('reading-path presentation', () => {
+  it('任务面板显示学习路线排序文案', () => {
+    expect(jobTypeVerb('reading-path')).toBe('jobs.activity.readingPath');
+  });
+});
+
 describe('image-insert presentation', () => {
   it('Tasks 使用 Illustrating，并只在该 job 成功完成时刷新页面', () => {
     expect(jobTypeVerb('image-insert')).toBe('jobs.activity.imageInsert');

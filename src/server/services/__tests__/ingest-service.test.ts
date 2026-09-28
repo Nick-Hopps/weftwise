@@ -7,9 +7,14 @@ vi.mock('../../db/repos/subjects-repo', () => ({
   getById: () => ({ id: 's1', slug: 'general', name: mockSubjectState.name, description: '', createdAt: '', updatedAt: '' }),
 }));
 
+const pagesState = vi.hoisted(() => ({
+  extraAfterCommit: [] as Array<{ slug: string; title: string; summary: string; tags?: string[] }>,
+  committed: false,
+}));
 vi.mock('../../db/repos/pages-repo', () => ({
   getAllPages: () => [
     { slug: 'existing-a', title: 'Existing A', summary: 'sum A' },
+    ...(pagesState.committed ? pagesState.extraAfterCommit : []),
   ],
 }));
 
@@ -87,6 +92,7 @@ vi.mock('../../db/repos/difficulty-repo', async (importOriginal) => ({
 
 vi.mock('../../jobs/queue', () => ({
   enqueue: vi.fn(),
+  isCancelRequested: () => false,
 }));
 
 // runPipeline 现在返回内容阶段的 carry（含 plan/subjectSlug/sources/languageDirective），
@@ -103,12 +109,15 @@ vi.mock('../../agents/runtime/orchestrator', () => ({
   WriterConflictError: class extends Error {},
 }));
 
-const mockCommitPending = vi.fn(async (): Promise<IngestResult> => ({
+const mockCommitPending = vi.fn(async (): Promise<IngestResult> => {
+  pagesState.committed = true;
+  return {
   pagesCreated: ['a', 'index', 'log'],
   pagesUpdated: [],
   linksAdded: 0,
   commitSha: 'sha-1',
-}));
+  };
+});
 vi.mock('../../agents/runtime/commit-pending', () => ({
   commitPending: (...args: unknown[]) => mockCommitPending(...args as []),
 }));
@@ -167,6 +176,25 @@ vi.mock('../../search/web-search', () => ({
   webSearch: vi.fn(async () => []),
 }));
 
+// 学习路线：LLM 调用与 vault 清单读取全部替换，避免测试触发真实模型或读真实 vault。
+const readingPath = vi.hoisted(() => ({
+  generatePathSummaries: vi.fn(async () => new Map<string, string>()),
+  computeReadingPath: vi.fn(async (input: { previousOrder: readonly string[] }) => ({
+    order: [...input.previousOrder], mode: 'none', warnings: [] as string[],
+  })),
+  readReadingPath: vi.fn(() => ({ order: [] as string[], exists: false })),
+}));
+vi.mock('../reading-path-service', () => ({
+  generatePathSummaries: readingPath.generatePathSummaries,
+  computeReadingPath: readingPath.computeReadingPath,
+}));
+const enqueueMocks = vi.hoisted(() => ({ tryEnqueueReadingPath: vi.fn() }));
+vi.mock('../reading-path-enqueue', () => enqueueMocks);
+vi.mock('../../reading-path/store', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  readReadingPath: readingPath.readReadingPath,
+}));
+
 function makeJob() {
   return {
     id: 'j1',
@@ -200,6 +228,11 @@ describe('ingest-service', () => {
     mockReadSourceAuthGrant.mockReset().mockReturnValue(null);
     mockDeleteSourceAuthGrant.mockReset();
     mockRollback.mockReset().mockResolvedValue(true);
+    readingPath.generatePathSummaries.mockReset().mockResolvedValue(new Map());
+    readingPath.computeReadingPath.mockReset().mockImplementation(async (input) => ({
+      order: [...input.previousOrder], mode: 'none', warnings: [],
+    }));
+    readingPath.readReadingPath.mockReset().mockReturnValue({ order: [], exists: false });
   });
 
   it('运行期间项目被改名：收尾渲染 index/log 用 DB 当前名，而非 job 启动时的旧名', async () => {
@@ -227,8 +260,149 @@ describe('ingest-service', () => {
     const index = supplied.find((e) => e.path === 'wiki/general/index.md')!.content;
     const log = supplied.find((e) => e.path === 'wiki/general/log.md')!.content;
     expect(index).toContain('title: 新名 — 索引');
-    expect(index).toContain('新名 主题下所有页面的分组索引。');
+    expect(index).toContain('新名 主题下的页面，按推荐学习顺序排列。');
     expect(log).toContain('title: 新名 — 变更日志');
+  });
+
+  describe('学习路线收尾', () => {
+    const PAGE_A = ['---', 'title: A', 'summary: sum a', 'tags: []', '---', '', 'A 的正文', ''].join('\n');
+
+    function pipelineWritingPageA() {
+      mockRunPipeline.mockImplementationOnce((async (args: { ctx: { pending: { entries: unknown[] } } }) => {
+        args.ctx.pending.entries.push({ action: 'create', path: 'wiki/general/a.md', content: PAGE_A });
+        return {
+          plan: { pages: [{ slug: 'a', title: 'A', summary: 'sum a' }] },
+          subjectSlug: 'general',
+          languageDirective: 'x',
+          sources: [{ sourceId: 'src1', filename: 'doc.txt' }],
+          writerOutputs: [],
+        };
+      }) as never);
+    }
+
+    beforeEach(() => {
+      mockCleanText = '这是一段短内容。';
+      mockMaxTokens = 100_000;
+      mockCommitPending.mockClear();
+      readingPath.generatePathSummaries.mockResolvedValue(new Map([['a', '讲 A 的路线摘要']]));
+      readingPath.readReadingPath.mockReturnValue({ order: ['existing-a'], exists: true });
+      pagesState.committed = false;
+      pagesState.extraAfterCommit = [];
+      enqueueMocks.tryEnqueueReadingPath.mockClear();
+    });
+
+    it('I1：并发 ingest 在本次读清单后提交了新页 → 提交后发现清单漏页，入队 reading-path 补排', async () => {
+      readingPath.computeReadingPath.mockResolvedValue({ order: ['a', 'existing-a'], mode: 'full', warnings: [] });
+      pagesState.extraAfterCommit = [{ slug: 'concurrent', title: 'Concurrent', summary: '' }];
+      pipelineWritingPageA();
+      await handlers.get('ingest')!(makeJob(), vi.fn());
+      expect(enqueueMocks.tryEnqueueReadingPath).toHaveBeenCalledWith('s1');
+    });
+
+    it('I1：提交后页面集合与清单一致时不入队', async () => {
+      readingPath.computeReadingPath.mockResolvedValue({ order: ['a', 'existing-a'], mode: 'full', warnings: [] });
+      pipelineWritingPageA();
+      await handlers.get('ingest')!(makeJob(), vi.fn());
+      expect(enqueueMocks.tryEnqueueReadingPath).not.toHaveBeenCalled();
+    });
+
+    it('M1：本批页摘要生成失败时，用 pending 内容里已有的 pathSummary 参与排序', async () => {
+      readingPath.generatePathSummaries.mockResolvedValue(new Map());
+      readingPath.computeReadingPath.mockResolvedValue({ order: ['a', 'existing-a'], mode: 'full', warnings: [] });
+      mockRunPipeline.mockImplementationOnce((async (args: { ctx: { pending: { entries: unknown[] } } }) => {
+        args.ctx.pending.entries.push({
+          action: 'update', path: 'wiki/general/a.md', content: PAGE_A.replace('tags: []', 'tags: []\npathSummary: 旧摘要'),
+        });
+        return {
+          plan: { pages: [{ slug: 'a', title: 'A', summary: 'sum a' }] },
+          subjectSlug: 'general', languageDirective: 'x',
+          sources: [{ sourceId: 'src1', filename: 'doc.txt' }], writerOutputs: [],
+        };
+      }) as never);
+      await handlers.get('ingest')!(makeJob(), vi.fn());
+      expect(readingPath.computeReadingPath).toHaveBeenCalledWith(expect.objectContaining({
+        pages: expect.arrayContaining([expect.objectContaining({ slug: 'a', pathSummary: '旧摘要' })]),
+      }));
+    });
+
+    it('为本批页生成 pathSummary 写回 frontmatter，按清单渲染 index，清单随同一 commit 提交', async () => {
+      readingPath.computeReadingPath.mockResolvedValue({ order: ['a', 'existing-a'], mode: 'full', warnings: [] });
+      pipelineWritingPageA();
+      await handlers.get('ingest')!(makeJob(), vi.fn());
+
+      expect(readingPath.generatePathSummaries).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 's1' }),
+        [{ slug: 'a', title: 'A', body: expect.stringContaining('A 的正文') }],
+        expect.objectContaining({ language: 'Chinese' }),
+      );
+      expect(readingPath.computeReadingPath).toHaveBeenCalledWith(expect.objectContaining({
+        previousOrder: ['existing-a'],
+        newSlugs: ['a'],
+        pages: expect.arrayContaining([
+          expect.objectContaining({ slug: 'a', pathSummary: '讲 A 的路线摘要' }),
+          expect.objectContaining({ slug: 'existing-a' }),
+        ]),
+      }));
+
+      const [ctx, supplied] = mockCommitPending.mock.calls[0] as unknown as [
+        { pending: { entries: Array<{ path: string; content: string }> } },
+        Array<{ path: string; content: string; auxiliaryKind?: string }>,
+      ];
+      const pageA = ctx.pending.entries.find((e) => e.path === 'wiki/general/a.md')!;
+      expect(pageA.content).toContain('pathSummary: 讲 A 的路线摘要');
+      expect(pageA.content).toContain('A 的正文');
+
+      const index = supplied.find((e) => e.path === 'wiki/general/index.md')!.content;
+      expect(index.indexOf('[[a|A]]')).toBeLessThan(index.indexOf('[[existing-a|Existing A]]'));
+      const orderFile = supplied.find((e) => e.path === '.llm-wiki/reading-path/general/order.json')!;
+      expect(orderFile.auxiliaryKind).toBe('reading-path');
+      expect(JSON.parse(orderFile.content).order).toEqual(['a', 'existing-a']);
+    });
+
+    it('排序抛错时 ingest 照常提交：旧序保留、新页追加末尾、emit ingest:warn', async () => {
+      readingPath.computeReadingPath.mockRejectedValue(new Error('order boom'));
+      pipelineWritingPageA();
+      const emit = vi.fn();
+      await handlers.get('ingest')!(makeJob(), emit);
+
+      expect(mockCommitPending).toHaveBeenCalledTimes(1);
+      const supplied = (mockCommitPending.mock.calls[0] as unknown as unknown[])[1] as Array<{ path: string; content: string }>;
+      const orderFile = supplied.find((e) => e.path === '.llm-wiki/reading-path/general/order.json')!;
+      expect(JSON.parse(orderFile.content).order).toEqual(['existing-a', 'a']);
+      expect(emit).toHaveBeenCalledWith('ingest:warn', expect.stringContaining('order boom'), expect.anything());
+    });
+
+    it('取消穿透：排序阶段抛 AgentCancelled 时不提交', async () => {
+      const { AgentCancelled } = await import('../../agents/runtime/errors');
+      readingPath.computeReadingPath.mockRejectedValue(new AgentCancelled());
+      pipelineWritingPageA();
+      await expect(handlers.get('ingest')!(makeJob(), vi.fn())).rejects.toThrow('Agent cancelled');
+      expect(mockCommitPending).not.toHaveBeenCalled();
+    });
+
+    it('清单无变化时不提交清单文件', async () => {
+      readingPath.readReadingPath.mockReturnValue({ order: ['a', 'existing-a'], exists: true });
+      readingPath.computeReadingPath.mockResolvedValue({ order: ['a', 'existing-a'], mode: 'full', warnings: [] });
+      pipelineWritingPageA();
+      await handlers.get('ingest')!(makeJob(), vi.fn());
+      const supplied = (mockCommitPending.mock.calls[0] as unknown as unknown[])[1] as Array<{ path: string }>;
+      expect(supplied.some((e) => e.path.startsWith('.llm-wiki/reading-path/'))).toBe(false);
+    });
+
+    it('摘要生成的告警转发为 ingest:warn', async () => {
+      readingPath.generatePathSummaries.mockImplementation((async (
+        _s: unknown, _p: unknown, opts: { onWarning?: (m: string) => void },
+      ) => {
+        opts.onWarning?.('summary failed for a');
+        return new Map();
+      }) as never);
+      readingPath.computeReadingPath.mockResolvedValue({ order: ['existing-a', 'a'], mode: 'full', warnings: ['w1'] });
+      pipelineWritingPageA();
+      const emit = vi.fn();
+      await handlers.get('ingest')!(makeJob(), emit);
+      expect(emit).toHaveBeenCalledWith('ingest:warn', 'summary failed for a');
+      expect(emit).toHaveBeenCalledWith('ingest:warn', 'w1');
+    });
   });
 
   it('plan 携带 difficulties 时 commit 后落难点先验并 emit ingest:difficulties（P1 T2 wiring）', async () => {
@@ -301,8 +475,9 @@ describe('ingest-service', () => {
     // finalize（T2.1）：index/log 由确定性渲染产出（不再走 LLM），再用 commitPending 收口提交
     expect(mockCommitPending).toHaveBeenCalledTimes(1);
     const supplied = (mockCommitPending.mock.calls[0] as unknown as unknown[])[1] as Array<{ path: string; content: string }>;
+    // 首次 ingest 尚无学习路线清单文件 → 与 index/log 同一次提交建立
     expect(supplied.map((e) => e.path).sort()).toEqual([
-      'wiki/general/index.md', 'wiki/general/log.md',
+      '.llm-wiki/reading-path/general/order.json', 'wiki/general/index.md', 'wiki/general/log.md',
     ]);
     const indexEntry = supplied.find((e) => e.path === 'wiki/general/index.md')!;
     // 索引须覆盖「现有页 ∪ 本次 plan 页」的并集（不只本次新页）

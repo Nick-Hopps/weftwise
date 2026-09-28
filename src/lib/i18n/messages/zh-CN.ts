@@ -402,6 +402,7 @@ export const zhCN = {
   'jobs.activity.researchImport': '正在导入研究',
   'jobs.activity.imageInsert': '正在配图',
   'jobs.activity.cardImage': '正在为卡片配图',
+  'jobs.activity.readingPath': '正在排列学习路线',
   'jobs.activity.processing': '正在处理',
   'errorBoundary.title': '出现了问题',
   'errorBoundary.retry': '重试',

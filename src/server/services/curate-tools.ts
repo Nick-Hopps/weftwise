@@ -22,6 +22,7 @@ import type { CurateGuard } from '../wiki/curate-plan';
 import type { Subject } from '@/lib/contracts';
 import type { ToolContext } from '@/server/agents/tools/tool-context';
 import { createSubjectEvidenceReader } from '@/server/agents/tools/evidence-reader';
+import { tryEnqueueReadingPath } from './reading-path-enqueue';
 
 const SEARCH_LIMIT_DEFAULT = 8;
 
@@ -96,6 +97,7 @@ export function buildCurateToolContext(
         emit('curate:split', `Splitting "${slug}"…`, { sourceSlug: slug });
         const res = await executePageSplit(jobId, subject, { sourceSlug: slug, hint });
         guard.record('split');
+        tryEnqueueReadingPath(subject.id);
         return { primarySlug: res.primarySlug, pageSlugs: res.pageSlugs, referencesRepointed: res.referencesRepointed };
       });
     },
@@ -115,6 +117,7 @@ export function buildCurateToolContext(
         if (!d.ok) { emit('curate:skip', `Skip create "${input.title}": ${d.reason}`, { title: input.title, reason: d.reason }); throw new Error(d.reason); }
         const res = await executePageCreate(jobId, subject, input);
         guard.record('create');
+        tryEnqueueReadingPath(subject.id);
         emit('curate:create', `Created "${res.createdSlug}".`, { slug: res.createdSlug });
         return res;
       });

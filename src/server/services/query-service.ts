@@ -56,6 +56,7 @@ import * as researchBacklogRepo from '../db/repos/research-backlog-repo';
 import type { QueryMode } from './query-intent';
 import { createPageInSubject } from './page-write';
 import { enqueueEmbedIndex } from './embedding-enqueue';
+import { tryEnqueueReadingPath } from './reading-path-enqueue';
 import { citationWikiLink } from '@/lib/wiki-citation';
 
 export const NO_QUERY_CONTEXT_ANSWER =
@@ -313,6 +314,7 @@ export async function saveQueryAsPage(
 
     // 页面已提交但 job 尚未收口时，重试只补派生索引，绝不能再创建后缀重复页。
     enqueueEmbedIndex(subject.id);
+    tryEnqueueReadingPath(subject.id);
     return parsed.slug;
   }
 

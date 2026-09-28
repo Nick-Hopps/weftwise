@@ -42,6 +42,7 @@ describe('llm-config.example.json', () => {
       'ingest:writer-section', 'ingest:enricher', 'ingest:image',
       'ingest:verifier', 'ingest:verifier-triage', 'ingest:verifier-apply',
       'reenrich:supplement', 'explain:card',
+      'reading-path:summary', 'reading-path:order',
     ];
 
     expect(new Set(Object.keys(example.tasks))).toEqual(new Set(expected));
@@ -61,6 +62,16 @@ describe('llm-config.example.json', () => {
     expect(jsonSchemaText).toContain('"effort"');
     expect(jsonSchemaText).toContain('"research:queries"');
     expect(jsonSchemaText).toContain('"ingest:image"');
+    expect(jsonSchemaText).toContain('"reading-path:summary"');
+    expect(jsonSchemaText).toContain('"reading-path:order"');
+  });
+
+  it('编辑器 JSON Schema 声明学习路线预算字段（taskRoute 为 additionalProperties: false）', () => {
+    const schema = JSON.parse(jsonSchemaText) as {
+      $defs: { taskRoute: { properties: Record<string, unknown> } };
+    };
+    expect(schema.$defs.taskRoute.properties).toHaveProperty('contextWindow');
+    expect(schema.$defs.taskRoute.properties).toHaveProperty('fullRerankLimit');
   });
 
   it('ingest:verifier-triage 的输出预算能容纳 reasoning 模型的思考量', () => {
@@ -71,5 +82,19 @@ describe('llm-config.example.json', () => {
     // 刻意只锁 triage 这一条、不遍历全 task：哪个 task 跑 reasoning 模型由用户配置决定，
     // 测试无从判断，写成通用规则只会变成误报源。
     expect(example.tasks['ingest:verifier-triage'].maxTokens).toBeGreaterThanOrEqual(32768);
+  });
+
+  it('reading-path:order 按实测给出推理档位与输出预算', () => {
+    // 2026-09-28 副本实测（deepseek-flash，见 docs/specs/2026-09-28-reading-path.md 验证记录）：
+    // 默认思考 8192 被吃光；关闭思考快 50× 但独立分支乱飘；low 档最稳，单次输出峰值 9745。
+    // 16384 在默认 32k 窗口下仍留约 15k 输入预算，不会触发零预算兜底。
+    const route = example.tasks['reading-path:order'] as {
+      maxTokens: number;
+      providerOptions?: { deepseek?: { reasoningEffort?: string } };
+    };
+    expect(route.maxTokens).toBeGreaterThanOrEqual(16384);
+    // 上限同样要锁：示例未配 contextWindow（按 32k 计），maxTokens 过大会让输入预算归零、整条路线退化为按标题排
+    expect(route.maxTokens).toBeLessThanOrEqual(16384);
+    expect(route.providerOptions?.deepseek?.reasoningEffort).toBe('low');
   });
 });

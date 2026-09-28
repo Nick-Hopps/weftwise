@@ -41,6 +41,7 @@ export function jobTypeVerb(type: string): MessageKey {
     case 'research-import': return 'jobs.activity.researchImport';
     case 'image-insert': return 'jobs.activity.imageInsert';
     case 'card-image': return 'jobs.activity.cardImage';
+    case 'reading-path': return 'jobs.activity.readingPath';
     default: return 'jobs.activity.processing';
   }
 }

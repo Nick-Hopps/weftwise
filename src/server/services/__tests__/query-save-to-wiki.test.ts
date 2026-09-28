@@ -5,6 +5,10 @@ const mocks = vi.hoisted(() => ({
   listAppliedForJob: vi.fn(),
   readPageInSubject: vi.fn(),
   enqueueEmbedIndex: vi.fn(),
+  tryEnqueueReadingPath: vi.fn(),
+}));
+vi.mock('../reading-path-enqueue', () => ({
+  tryEnqueueReadingPath: mocks.tryEnqueueReadingPath,
 }));
 
 vi.mock('../page-write', () => ({
@@ -137,6 +141,8 @@ describe('saveQueryAsPage', () => {
     expect(mocks.createPageInSubject).not.toHaveBeenCalled();
     expect(mocks.readPageInSubject).toHaveBeenCalledWith('general', 'answer-page-2');
     expect(mocks.enqueueEmbedIndex).toHaveBeenCalledWith(subject.id);
+    // 恢复分支同样补学习路线重排：崩溃窗口里页面已提交但 job 未收口
+    expect(mocks.tryEnqueueReadingPath).toHaveBeenCalledWith(subject.id);
   });
 
   it.each([

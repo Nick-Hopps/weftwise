@@ -51,6 +51,11 @@ const finalizerMocks = vi.hoisted(() => ({
 vi.mock('../pending-action-finalizer', () => finalizerMocks);
 const promptIngestMocks = vi.hoisted(() => ({ enqueuePromptIngest: vi.fn() }));
 vi.mock('../prompt-ingest-service', () => promptIngestMocks);
+const readingPathMocks = vi.hoisted(() => ({ tryEnqueueReadingPath: vi.fn() }));
+vi.mock('../reading-path-enqueue', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  tryEnqueueReadingPath: readingPathMocks.tryEnqueueReadingPath,
+}));
 
 import {
   approvePendingAction, maintainPendingActions, rejectPendingAction, recoverPendingActions,
@@ -546,6 +551,32 @@ describe('approvePendingAction', () => {
 
     expect(applyMocks.applyPlannedPageOperation).toHaveBeenCalledWith(plan);
     expect(finalizerMocks.finalizeAppliedPageAction).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['create 新页', [{ slug: 'new-page', action: 'create' }], true],
+    ['move 出新 slug', [{ slug: 'page-a', action: 'delete' }, { slug: 'page-b', action: 'create' }], true],
+    ['update 不新建页', [{ slug: 'page-a', action: 'update' }], false],
+  ] as const)('%s：批准落地后按是否新建页决定入队学习路线重排', async (_label, affectedPages, expected) => {
+    const actionPayload = { slug: 'page-a', body: 'Body', effectiveAt: payload.effectiveAt };
+    const pending = record('pending', {
+      operation: 'update',
+      payloadJson: canonicalJson(actionPayload),
+      payloadHash: hashPendingActionPayload({
+        conversationId: 'c1', subjectId: 's1', operation: 'update', payload: actionPayload,
+      }),
+    });
+    repoMocks.getScoped.mockReturnValueOnce(pending).mockReturnValueOnce({
+      ...pending, status: 'applied', operationId: 'op-1', appliedAt: now.toISOString(),
+    });
+    repoMocks.claimApproval.mockReturnValue({ ...pending, status: 'approved' });
+    pageMocks.planUpdatePageInSubject.mockResolvedValue({ ...pagePlan, operation: 'update', affectedPages });
+    readingPathMocks.tryEnqueueReadingPath.mockClear();
+
+    await approvePendingAction({ id: 'a1', subject, now });
+
+    if (expected) expect(readingPathMocks.tryEnqueueReadingPath).toHaveBeenCalledWith('s1');
+    else expect(readingPathMocks.tryEnqueueReadingPath).not.toHaveBeenCalled();
   });
 
   it.each([

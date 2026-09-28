@@ -116,6 +116,37 @@ describe('export → import round-trip', () => {
     expect(pagesRepo.searchPages(subject.id, 'Alpha').length).toBeGreaterThan(0);
   });
 
+  it('学习路线清单随归档往返，落到新 slug 路径并进入导入 commit', async () => {
+    const { subjectsRepo, indexTouchedPages, exportSubjectArchive, importSubjectArchive } = await setup();
+    const original = subjectsRepo.create({ slug: 'rp-origin', name: 'RP Origin' });
+    seedVault('rp-origin');
+    const orderDir = join(vaultDir, '.llm-wiki', 'reading-path', 'rp-origin');
+    mkdirSync(orderDir, { recursive: true });
+    writeFileSync(join(orderDir, 'order.json'), '{"version":1,"order":["alpha","index"]}');
+    indexTouchedPages(original.id, ['index', 'alpha']);
+
+    const buffer = exportSubjectArchive(original);
+    expect(new AdmZip(buffer).getEntries().map((e) => e.entryName)).toContain('reading-path/order.json');
+
+    await importSubjectArchive(buffer, { slugOverride: 'rp-copy' });
+    const imported = join(vaultDir, '.llm-wiki', 'reading-path', 'rp-copy', 'order.json');
+    expect(readFileSync(imported, 'utf8')).toBe('{"version":1,"order":["alpha","index"]}');
+    const { simpleGit } = await import('simple-git');
+    const tracked = await simpleGit(vaultDir).raw(['ls-files', '.llm-wiki/reading-path/rp-copy']);
+    expect(tracked.trim()).toBe('.llm-wiki/reading-path/rp-copy/order.json');
+  });
+
+  it('归档不含学习路线清单时导入 commit 照常成功（不把不存在的路径交给暂存）', async () => {
+    const { subjectsRepo, indexTouchedPages, exportSubjectArchive, importSubjectArchive } = await setup();
+    const original = subjectsRepo.create({ slug: 'no-rp', name: 'No RP' });
+    seedVault('no-rp');
+    indexTouchedPages(original.id, ['index', 'alpha']);
+    await importSubjectArchive(exportSubjectArchive(original), { slugOverride: 'no-rp-copy' });
+    const { simpleGit } = await import('simple-git');
+    const tracked = await simpleGit(vaultDir).raw(['ls-files', 'wiki/no-rp-copy']);
+    expect(tracked).toContain('wiki/no-rp-copy/alpha.md');
+  });
+
   it('slug 冲突抛 SubjectError 且零落盘', async () => {
     const { subjectsRepo, exportSubjectArchive, importSubjectArchive } = await setup();
     const original = subjectsRepo.create({ slug: 'origin', name: 'Origin' });

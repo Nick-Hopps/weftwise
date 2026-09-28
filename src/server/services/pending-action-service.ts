@@ -43,6 +43,7 @@ import {
   finalizeWorkflowCancelAction,
   finalizeWorkflowStartAction,
 } from './pending-action-finalizer';
+import { planCreatesPages, tryEnqueueReadingPath } from './reading-path-enqueue';
 import {
   applyPlannedHistoryRevert,
   planHistoryRevert,
@@ -804,6 +805,10 @@ export async function approvePendingAction(input: {
         'Wiki change was applied; background finalization will be retried.',
         409,
       );
+    }
+    // 新建页（create / move 新 slug / 回滚恢复已删页）→ 学习路线重排；best-effort，漏掉由下次重排补上
+    if (planCreatesPages(replanned.historyPlan ?? replanned.pagePlan!)) {
+      tryEnqueueReadingPath(input.subject.id);
     }
   } else if (replanned.workflowInput) {
     try {

@@ -23,6 +23,7 @@ import { createBudgetTracker } from '../agents/runtime/budget';
 import { createOverlayVault } from '../agents/runtime/overlay-vault';
 import { loadCheckpoint } from '../agents/runtime/checkpoint';
 import { commitPending } from '../agents/runtime/commit-pending';
+import { refreshPendingPathSummaries } from './reading-path-pending';
 import {
   getAgentMaxSteps,
   getAgentMaxTokensPerJob,
@@ -214,6 +215,9 @@ registerHandler('re-enrich', async (job: Job, emit): Promise<Record<string, unkn
       profileHint,
     }),
   });
+
+  // 正文已被改写：从最终正文重生成排序摘要（不触发重排——页面集合没变）。
+  await refreshPendingPathSummaries(ctx, getWikiLanguage(), 'reenrich:warn');
 
   // 流水线把核查后页 upsert 进 ctx.pending；commitPending 提交（无 index/log meta）。
   const result = await commitPending(ctx, []);

@@ -10,6 +10,7 @@
 
 import { parseFrontmatter, serializeFrontmatter } from './frontmatter';
 import type { WikiFrontmatter } from '@/lib/contracts';
+import { sortByReadingPath } from '../reading-path/sort';
 
 export interface IndexPageEntry {
   slug: string;
@@ -24,6 +25,8 @@ export interface RenderIndexOptions {
   subjectSlug: string;
   subjectName: string;
   language: TemplateLang;
+  /** 主题学习路线清单（slug 序列）；缺省按标题排序 */
+  order?: readonly string[];
 }
 
 export interface RenderLogOptions {
@@ -35,19 +38,17 @@ export interface RenderLogOptions {
 /** log.md 保留的最近条目数（新条目在前，超出的旧条目被截断丢弃）。 */
 export const MAX_LOG_ENTRIES = 50;
 
-const UNCATEGORIZED = { zh: '未分类', en: 'Uncategorized' } as const;
-
 const INDEX_STRINGS = {
   zh: {
     titleSuffix: '— 索引',
     heading: '# 索引',
-    intro: (name: string) => `${name} 主题下所有页面的分组索引。`,
+    intro: (name: string) => `${name} 主题下的页面，按推荐学习顺序排列。`,
     empty: '本主题暂无页面。',
   },
   en: {
     titleSuffix: '— Index',
     heading: '# Index',
-    intro: (name: string) => `A grouped index of every page in the "${name}" subject.`,
+    intro: (name: string) => `Pages in the "${name}" subject, in recommended reading order.`,
     empty: 'This subject has no pages yet.',
   },
 } as const;
@@ -81,44 +82,20 @@ function buildFrontmatter(title: string): WikiFrontmatter {
   };
 }
 
-/** 稳定排序：按标题（locale-aware）比较，标题相同按 slug 决胜，保证输出确定性。 */
-function compareByTitle(a: IndexPageEntry, b: IndexPageEntry): number {
-  const t = a.title.localeCompare(b.title);
-  return t !== 0 ? t : a.slug.localeCompare(b.slug);
-}
-
 /**
- * 渲染 index.md：按每页的第一个 tag 分组（无 tag 归"未分类"/"Uncategorized"，永远排在
- * 最后一组），组名按字典序排序，组内页面按标题排序。每个条目为 `[[slug|Title]]`，
- * 有摘要则追加 `— <summary>`。wikilink 用 slug 作 target（同 subject 内可解析、不产生坏链）。
+ * 渲染 index.md：按主题学习路线清单（`opts.order`）排列的扁平列表，不分组、不编号；
+ * 不在清单中的页按标题追加末尾（见 docs/specs/2026-09-28-reading-path.md D9）。
+ * 每个条目为 `[[slug|Title]]`，有摘要则追加 `— <summary>`。wikilink 用 slug 作 target。
  */
 export function renderIndexPage(pages: IndexPageEntry[], opts: RenderIndexOptions): string {
   const strings = INDEX_STRINGS[opts.language];
-  const uncategorized = UNCATEGORIZED[opts.language];
-
-  const groups = new Map<string, IndexPageEntry[]>();
-  for (const page of pages) {
-    const key = page.tags && page.tags.length > 0 ? page.tags[0] : uncategorized;
-    const bucket = groups.get(key);
-    if (bucket) bucket.push(page);
-    else groups.set(key, [page]);
-  }
-
-  const groupNames = [...groups.keys()]
-    .filter((name) => name !== uncategorized)
-    .sort((a, b) => a.localeCompare(b));
-  if (groups.has(uncategorized)) groupNames.push(uncategorized);
-
   const lines: string[] = [strings.heading, '', strings.intro(opts.subjectName)];
 
   if (pages.length === 0) {
     lines.push('', strings.empty);
-  }
-
-  for (const groupName of groupNames) {
-    const entries = [...(groups.get(groupName) ?? [])].sort(compareByTitle);
-    lines.push('', `## ${groupName}`, '');
-    for (const entry of entries) {
+  } else {
+    lines.push('');
+    for (const entry of sortByReadingPath(pages, opts.order ?? [])) {
       const link = `[[${entry.slug}|${entry.title}]]`;
       const tail = entry.summary && entry.summary.trim() ? ` — ${entry.summary.trim()}` : '';
       lines.push(`- ${link}${tail}`);
@@ -131,9 +108,22 @@ export function renderIndexPage(pages: IndexPageEntry[], opts: RenderIndexOption
 
 const TEMPLATE_LANGS: readonly TemplateLang[] = ['zh', 'en'];
 
-const INTRO_PATTERNS: Record<TemplateLang, RegExp> = {
-  zh: /^.+ 主题下所有页面的分组索引。$/,
-  en: /^A grouped index of every page in the ".+" subject\.$/,
+/**
+ * index intro 的可识别模板（按语言）。旧版「分组索引」文案保留识别，改名时沿用旧文案换名，
+ * 以免给仍是分组结构的存量 index 换上「按推荐学习顺序」的说法。
+ */
+const INTRO_TEMPLATES: Record<TemplateLang, { pattern: RegExp; render: (name: string) => string }[]> = {
+  zh: [
+    { pattern: /^.+ 主题下的页面，按推荐学习顺序排列。$/, render: INDEX_STRINGS.zh.intro },
+    { pattern: /^.+ 主题下所有页面的分组索引。$/, render: (name) => `${name} 主题下所有页面的分组索引。` },
+  ],
+  en: [
+    { pattern: /^Pages in the ".+" subject, in recommended reading order\.$/, render: INDEX_STRINGS.en.intro },
+    {
+      pattern: /^A grouped index of every page in the ".+" subject\.$/,
+      render: (name) => `A grouped index of every page in the "${name}" subject.`,
+    },
+  ],
 };
 
 /**
@@ -163,11 +153,11 @@ export function retitleMetaPage(
     const introAt = headingAt === -1
       ? -1
       : lines.findIndex((line, i) => i > headingAt && line.trim() !== '');
-    const introLang = introAt === -1
+    const template = introAt === -1
       ? undefined
-      : TEMPLATE_LANGS.find((lang) => INTRO_PATTERNS[lang].test(lines[introAt]));
-    if (introLang) {
-      lines[introAt] = INDEX_STRINGS[introLang].intro(subjectName);
+      : TEMPLATE_LANGS.flatMap((lang) => INTRO_TEMPLATES[lang]).find((t) => t.pattern.test(lines[introAt]));
+    if (template) {
+      lines[introAt] = template.render(subjectName);
       nextBody = lines.join('\n');
     }
   }

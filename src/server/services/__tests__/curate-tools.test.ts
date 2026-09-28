@@ -38,6 +38,8 @@ vi.mock('@/server/wiki/page-ops', () => opsMocks);
 vi.mock('@/server/db/repos/pages-repo', () => pagesMocks);
 vi.mock('@/server/search/hybrid-retrieval', () => ({ hybridRankSlugs: searchMock }));
 vi.mock('@/server/wiki/wiki-store', () => ({ readPageInSubject: readMock }));
+const readingPathMock = vi.hoisted(() => vi.fn());
+vi.mock('../reading-path-enqueue', () => ({ tryEnqueueReadingPath: readingPathMock }));
 
 import { buildCurateToolContext } from '../curate-tools';
 import { createCurateGuard } from '@/server/wiki/curate-plan';
@@ -51,7 +53,17 @@ function ctxWith(seedSet: Set<string> | null, allowedSet = new Set(['a', 'b', 'x
 }
 
 describe('buildCurateToolContext write capabilities', () => {
-  beforeEach(() => { Object.values(opsMocks).forEach((m) => m.mockClear()); });
+  beforeEach(() => { Object.values(opsMocks).forEach((m) => m.mockClear()); readingPathMock.mockClear(); });
+  it('新建页（create / split）成功后入队学习路线重排；merge 不入队', async () => {
+    const { ctx } = ctxWith(null);
+    await ctx.createPage!({ title: 'X', body: 'y' });
+    expect(readingPathMock).toHaveBeenCalledTimes(1);
+    await ctx.splitPage!('a', 'hint');
+    expect(readingPathMock).toHaveBeenCalledTimes(2);
+    expect(readingPathMock).toHaveBeenCalledWith('s1');
+    await ctx.mergePages!('a', 'b');
+    expect(readingPathMock).toHaveBeenCalledTimes(2);
+  });
   it('mergePages 通过 guard → 执行 + emit curate:merge', async () => {
     const { ctx, emit } = ctxWith(null);
     const res = await ctx.mergePages!('a', 'b');

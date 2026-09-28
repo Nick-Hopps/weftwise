@@ -25,6 +25,7 @@ import { cn } from '@/lib/cn';
 import { Tag } from '@/components/ui/tag';
 import { useLintSummary } from '@/hooks/use-lint-summary';
 import { useI18n } from '@/components/i18n-provider';
+import { groupPagesInOrder } from './sidebar-order';
 
 interface PageItem {
   slug: string;
@@ -113,27 +114,15 @@ export function Sidebar({ onNavigate }: SidebarProps = {}) {
     enabled: !!subjectId,
   });
 
-  const visiblePages = useMemo(() => {
-    return allPages
-      .filter((p) => !isMetaPage(p))
-      .sort((a, b) => a.title.localeCompare(b.title));
-  }, [allPages]);
+  // `/api/pages` 已按主题学习路线排序，这里保持服务端顺序，不按标题重排
+  const visiblePages = useMemo(() => allPages.filter((p) => !isMetaPage(p)), [allPages]);
 
   const metaPages = useMemo(
     () => sortMetaPages(allPages.filter(isMetaPage)),
     [allPages],
   );
 
-  const groups = useMemo(() => {
-    const map = new Map<string, PageItem[]>();
-    for (const page of visiblePages) {
-      const key = groupKeyFor(page);
-      const arr = map.get(key) ?? [];
-      arr.push(page);
-      map.set(key, arr);
-    }
-    return [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [visiblePages]);
+  const groups = useMemo(() => groupPagesInOrder(visiblePages, groupKeyFor), [visiblePages]);
 
   const totalAll = allPages.filter((p) => !(p.tags ?? []).includes('meta')).length;
   const isActive = (slug: string) => pathname === `/wiki/${slug}`;

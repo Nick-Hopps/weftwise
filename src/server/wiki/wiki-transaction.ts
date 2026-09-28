@@ -173,6 +173,15 @@ export function validateChangeset(
         }
         continue;
       }
+      if (entry.auxiliaryKind === 'reading-path') {
+        if (entry.path !== `.llm-wiki/reading-path/${subject.slug}/order.json`) {
+          errors.push(`[${entry.path}] Auxiliary reading-path path is invalid`);
+        }
+        if (entry.movedFromPath) {
+          errors.push(`[${entry.path}] Auxiliary entry cannot carry movedFromPath`);
+        }
+        continue;
+      }
       const sidecarPattern = new RegExp(
         `^\\.llm-wiki/sources/${escapedSubject}/[A-Za-z0-9_-]+\\.json$`,
       );
@@ -220,7 +229,7 @@ export function validateChangeset(
         try {
           JSON.parse(entry.content);
         } catch {
-          errors.push(`[${entry.path}] Auxiliary source sidecar must contain valid JSON`);
+          errors.push(`[${entry.path}] Auxiliary ${entry.auxiliaryKind === 'reading-path' ? 'reading-path file' : 'source sidecar'} must contain valid JSON`);
         }
       }
       continue;

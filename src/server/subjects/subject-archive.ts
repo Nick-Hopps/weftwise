@@ -40,6 +40,7 @@ function subjectVaultDirs(slug: string): Record<ArchiveDir, string> {
     raw: vaultPath('raw', slug),
     assets: vaultPath('assets', slug),
     sources: vaultPath('.llm-wiki', 'sources', slug),
+    'reading-path': vaultPath('.llm-wiki', 'reading-path', slug),
   };
 }
 
@@ -207,6 +208,8 @@ export async function importSubjectArchive(
           `raw/${subject.slug}`,
           `assets/${subject.slug}`,
           `.llm-wiki/sources/${subject.slug}`,
+          // 清单是后加的可选目录：只在确实写入时才交给暂存，从未存在过的路径会让整个提交失败。
+          ...(fs.existsSync(dirs['reading-path']) ? [`.llm-wiki/reading-path/${subject.slug}`] : []),
         ],
       );
     } catch {

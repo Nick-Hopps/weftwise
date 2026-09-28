@@ -36,6 +36,8 @@
         "fix": { "$ref": "#/$defs/taskRoute", "description": "Health fix: repair lint findings page by page." },
         "embedding": { "$ref": "#/$defs/taskRoute", "description": "Vector embeddings for semantic search. Only openai / openai-compatible / ollama providers are supported." },
         "research:brief": { "$ref": "#/$defs/taskRoute", "description": "Research: write an editable brief per topic before searching or ingesting." },
+        "reading-path:summary": { "$ref": "#/$defs/taskRoute", "description": "Reading path: write the hidden one-sentence routing note (frontmatter pathSummary) of a page from its final body." },
+        "reading-path:order": { "$ref": "#/$defs/taskRoute", "description": "Reading path: order a subject's pages into a recommended learning sequence. Uses contextWindow / fullRerankLimit to size full reranks." },
         "research:queries": { "$ref": "#/$defs/taskRoute", "description": "Research: generate web search queries." },
         "research:triage": { "$ref": "#/$defs/taskRoute", "description": "Research: score and select candidate evidence." },
         "ingest:planner": { "$ref": "#/$defs/taskRoute", "description": "Ingest: plan page structure." },
@@ -157,6 +159,16 @@
           "type": "integer",
           "minimum": 1,
           "description": "App-level timeout in milliseconds before aborting the request. Not an AI SDK CallSettings field. Default in this project: 480000 (8 minutes)."
+        },
+        "contextWindow": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "App-level: the model's input context window in tokens, used only for budget estimation (the AI SDK does not expose it). Not sent to the provider. Reading-path ordering assumes 32000 when unset."
+        },
+        "fullRerankLimit": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "App-level, consumed only by 'reading-path:order': maximum page count for a full-list rerank; larger subjects switch to incremental insertion. Default: 80."
         }
       }
     },

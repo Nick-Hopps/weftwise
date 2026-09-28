@@ -69,13 +69,19 @@ vi.mock('../../agents/runtime/checkpoint', () => ({
   }),
 }));
 
+const mockCommitPending = vi.fn(async (_ctx: AgentContext, _supplied: unknown[]) => ({
+  pagesCreated: [],
+  pagesUpdated: ['small-page'],
+  linksAdded: 0,
+  commitSha: 'sha-1',
+}));
 vi.mock('../../agents/runtime/commit-pending', () => ({
-  commitPending: async () => ({
-    pagesCreated: [],
-    pagesUpdated: ['small-page'],
-    linksAdded: 0,
-    commitSha: 'sha-1',
-  }),
+  commitPending: (ctx: AgentContext, supplied: unknown[]) => mockCommitPending(ctx, supplied),
+}));
+
+const mockGeneratePathSummaries = vi.hoisted(() => vi.fn(async () => new Map<string, string>()));
+vi.mock('../reading-path-service', () => ({
+  generatePathSummaries: mockGeneratePathSummaries,
 }));
 
 vi.mock('../../worker-runtime', () => ({
@@ -151,6 +157,28 @@ describe('re-enrich service 预算', () => {
       expect.stringContaining(String(estimatedCost)),
       { slug: 'small-page', pageTokens, estimatedCost },
     );
+  });
+
+  it('提交前为被改写页重新生成 pathSummary；不触发学习路线重排', async () => {
+    const page = ['---', 'title: Small page', 'pathSummary: 旧摘要', 'tags: []', '---', '', '改写后的正文', ''].join('\n');
+    mockRunPipeline.mockImplementationOnce(async (opts: { ctx: AgentContext }) => {
+      opts.ctx.pending.entries.push({ action: 'update', path: 'wiki/general/small-page.md', content: page });
+      return undefined;
+    });
+    mockGeneratePathSummaries.mockResolvedValueOnce(new Map([['small-page', '新的路线摘要']]));
+    mockCommitPending.mockClear();
+
+    await handlers.get('re-enrich')!(makeJob(), vi.fn());
+
+    expect(mockGeneratePathSummaries).toHaveBeenCalledWith(
+      expect.anything(),
+      [{ slug: 'small-page', title: 'Small page', body: expect.stringContaining('改写后的正文') }],
+      expect.objectContaining({ language: expect.any(String) }),
+    );
+    const [ctx, supplied] = mockCommitPending.mock.calls[0];
+    expect(ctx.pending.entries[0].content).toContain('pathSummary: 新的路线摘要');
+    expect(ctx.pending.entries[0].content).not.toContain('旧摘要');
+    expect(supplied).toEqual([]);
   });
 
   it('估算总成本超过 job 预算时在流水线启动前失败', async () => {
