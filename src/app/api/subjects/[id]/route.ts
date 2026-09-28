@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import * as subjectsRepo from '@/server/db/repos/subjects-repo';
@@ -113,13 +112,10 @@ export async function DELETE(request: NextRequest, { params }: SubjectRouteConte
   let recoveryPending = false;
   // 删完为零时自动补出的接任 project（仅新建时才有值），交给前端切过去。
   let replacement: Subject | null = null;
-  // 学习路线清单目录只在删除前确实存在时才进 commit：从未存在过的路径会让暂存整体失败。
-  let hadReadingPath = false;
   try {
     // 先在 DB 内检查 active jobs / 入站引用并领取维护权，再移动任何目录。
     claim = subjectsRepo.beginDeleteMaintenance(id);
     const readingPathDir = vaultPath('.llm-wiki', 'reading-path', claim.slug);
-    hadReadingPath = existsSync(readingPathDir);
     const targets = [
       vaultPath('wiki', claim.slug),
       vaultPath('raw', claim.slug),
@@ -169,7 +165,7 @@ export async function DELETE(request: NextRequest, { params }: SubjectRouteConte
         `wiki/${claim!.slug}`,
         `raw/${claim!.slug}`,
         `.llm-wiki/sources/${claim!.slug}`,
-        ...(hadReadingPath ? [`.llm-wiki/reading-path/${claim!.slug}`] : []),
+        `.llm-wiki/reading-path/${claim!.slug}`,
       ],
     );
   } catch {

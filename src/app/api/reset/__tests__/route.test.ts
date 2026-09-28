@@ -179,6 +179,12 @@ describe('POST /api/reset', () => {
     expect((await POST(request({ allSubjects: true }))).status).toBe(200);
     expect(existsSync(join(dir, 'vault', '.llm-wiki', 'reading-path'))).toBe(false);
     expect(mocks.commit.mock.lastCall![1]).toContain('.llm-wiki/reading-path');
+
+    // 清单目录已不存在时仍固定进提交路径：不存在的路径由 commitVaultChanges 统一跳过
+    expect((await POST(request({ subjectId: subject.id }))).status).toBe(200);
+    expect(mocks.commit.mock.lastCall![1]).toContain('.llm-wiki/reading-path/general');
+    expect((await POST(request({ allSubjects: true }))).status).toBe(200);
+    expect(mocks.commit.mock.lastCall![1]).toContain('.llm-wiki/reading-path');
   });
 
   it('general 已被用户删除时全局 reset 先补回它，不再空指针', async () => {

@@ -93,11 +93,12 @@ describe('DELETE /api/subjects/[id]', () => {
         'wiki/delete-ok',
         'raw/delete-ok',
         '.llm-wiki/sources/delete-ok',
+        '.llm-wiki/reading-path/delete-ok',
       ],
     );
   });
 
-  it('学习路线清单随 subject 一并删除并进入同一 commit；不存在时不进 commit（git add 未知路径会 fatal）', async () => {
+  it('学习路线清单随 subject 一并删除；清单目录与其他目录一样固定进提交路径（不存在的路径由 commitVaultChanges 统一跳过）', async () => {
     const subjectsRepo = await import('@/server/db/repos/subjects-repo');
     const withPath = subjectsRepo.create({ slug: 'rp-yes', name: 'RP Yes' });
     const orderDir = join(dir, 'vault', '.llm-wiki', 'reading-path', withPath.slug);
@@ -114,7 +115,7 @@ describe('DELETE /api/subjects/[id]', () => {
     );
 
     expect((await DELETE(request(withoutPath.id), { params: Promise.resolve({ id: withoutPath.id }) })).status).toBe(200);
-    expect(mocks.commit.mock.lastCall![1]).not.toContain('.llm-wiki/reading-path/rp-no');
+    expect(mocks.commit.mock.lastCall![1]).toContain('.llm-wiki/reading-path/rp-no');
   });
 
   it('删非最后一个 project 时不补 general，响应不带 replacement', async () => {
