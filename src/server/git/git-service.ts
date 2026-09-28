@@ -65,9 +65,27 @@ export async function getVaultHead(): Promise<string> {
 }
 
 /**
+ * 只保留 `git add` 能匹配的路径：磁盘上存在，或 Git index 中有该路径（或其下）的文件。
+ * 从未存在过的 pathspec 会让整次 `git add` fatal，连带其余真实改动都提交不了
+ * （见 docs/specs/2026-09-28-vault-commit-missing-paths.md）。
+ */
+async function filterStageablePaths(files: string[]): Promise<string[]> {
+  const vaultRoot = getConfig().vaultPath;
+  const missing = files.filter((file) => !fs.existsSync(path.join(vaultRoot, file)));
+  if (missing.length === 0) return files;
+  const tracked = await listTrackedVaultFiles(missing);
+  const isTracked = (file: string) => {
+    const normalized = file.replace(/\/+$/, '');
+    return tracked.some((t) => t === normalized || t.startsWith(`${normalized}/`));
+  };
+  return files.filter((file) => !missing.includes(file) || isTracked(file));
+}
+
+/**
  * Stage specified files (or all files if not specified), commit with the given
  * message, and return the resulting commit SHA.
  * If there is nothing to commit, the current HEAD SHA is returned instead.
+ * 指定 files 时，从未存在过（磁盘与 index 都没有）的路径会被跳过而非让暂存失败。
  */
 export async function commitVaultChanges(
   message: string,
@@ -77,7 +95,8 @@ export async function commitVaultChanges(
 
   // Stage files
   if (files && files.length > 0) {
-    await git.add(files);
+    const stageable = await filterStageablePaths(files);
+    if (stageable.length > 0) await git.add(stageable);
   } else {
     await git.add('.');
   }
