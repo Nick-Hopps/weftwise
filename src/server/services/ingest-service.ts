@@ -47,11 +47,12 @@ import { createOverlayVault } from '../agents/runtime/overlay-vault';
 import { loadCheckpoint } from '../agents/runtime/checkpoint';
 import { commitPending } from '../agents/runtime/commit-pending';
 import { buildWikiPath, parseWikiPath } from '../wiki/page-identity';
-import { parseFrontmatter, serializeFrontmatter } from '../wiki/frontmatter';
+import { parseFrontmatter } from '../wiki/frontmatter';
 import { AgentCancelled } from '../agents/runtime/errors';
 import { buildReadingPathEntry, readReadingPath } from '../reading-path/store';
 import { repairOrder } from '../reading-path/order';
-import { computeReadingPath, generatePathSummaries, type ReadingPathPage } from './reading-path-service';
+import { computeReadingPath, type ReadingPathPage } from './reading-path-service';
+import { refreshPendingPathSummaries, withCancelSignal } from './reading-path-pending';
 import {
   renderIndexPage,
   renderLogPage,
@@ -639,24 +640,6 @@ async function finalizeIngest(
   return commitPending(ctx, metaEntries, linkOps);
 }
 
-/** 在 ctx.cancelled() 变真时中止 LLM 调用；结束后若已取消抛 AgentCancelled。 */
-async function withCancelSignal<T>(ctx: AgentContext, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const controller = new AbortController();
-  const timer = setInterval(() => {
-    if (ctx.cancelled()) controller.abort();
-  }, 2000);
-  try {
-    const result = await fn(controller.signal);
-    if (ctx.cancelled()) throw new AgentCancelled();
-    return result;
-  } catch (err) {
-    if (ctx.cancelled()) throw new AgentCancelled();
-    throw err;
-  } finally {
-    clearInterval(timer);
-  }
-}
-
 /**
  * 学习路线收尾（docs/specs/2026-09-28-reading-path.md D4 / D7 / D8）：
  * 1. 从 ctx.pending 的最终正文为本批页生成 pathSummary 并回写 frontmatter；
@@ -668,33 +651,9 @@ async function resolveIngestReadingPath(
   pages: IndexPage[],
   wikiLanguage: string,
 ): Promise<{ order: string[]; changed: boolean; existed: boolean }> {
-  const batch: Array<{ entry: ChangesetEntry; slug: string; title: string; body: string }> = [];
-  const createdSlugs: string[] = [];
-  for (const entry of ctx.pending.entries) {
-    if (entry.action === 'delete' || entry.auxiliary || entry.content == null) continue;
-    const parts = parseWikiPath(entry.path);
-    if (!parts || parts.subjectSlug !== ctx.subject.slug) continue;
-    const { data, body } = parseFrontmatter(entry.content);
-    batch.push({ entry, slug: parts.slug, title: data.title || parts.slug, body });
-    if (entry.action === 'create') createdSlugs.push(parts.slug);
-  }
-
   const warn = (message: string) => ctx.emit('ingest:warn', message);
-  const summaries = await withCancelSignal(ctx, (signal) =>
-    generatePathSummaries(
-      ctx.subject,
-      batch.map(({ slug, title, body }) => ({ slug, title, body })),
-      { language: wikiLanguage, abortSignal: signal, onWarning: warn },
-    ),
-  );
-  for (const item of batch) {
-    const note = summaries.get(item.slug);
-    if (!note || item.entry.content == null) continue;
-    const { data, body } = parseFrontmatter(item.entry.content);
-    item.entry.content = serializeFrontmatter({ ...data, pathSummary: note }, body);
-  }
+  const { summaries, batchSlugs, createdSlugs } = await refreshPendingPathSummaries(ctx, wikiLanguage);
 
-  const batchSlugs = new Set(batch.map((b) => b.slug));
   const pathPages: ReadingPathPage[] = [];
   for (const page of pages) {
     let pathSummary = summaries.get(page.slug);
@@ -708,7 +667,7 @@ async function resolveIngestReadingPath(
   const previous = readReadingPath(ctx.subject.slug);
   let order: string[];
   try {
-    const result = await withCancelSignal(ctx, (signal) =>
+    const result = await withCancelSignal(ctx.cancelled, (signal) =>
       computeReadingPath({
         subject: ctx.subject,
         language: wikiLanguage,
