@@ -109,6 +109,16 @@
   - 未给 `reading-path:order` 配路由时继承 defaults 的 `maxTokens: 8192`，deepseek-flash 线代一次排序思考即耗尽 8192（`reasoningTokens: 8192`，可见输出为空）→ job 可见失败、零写入（符合 D8）。实测该次成功排序输出 9985 token。
   - 把 `maxTokens` 提到 32768 而不配 `contextWindow` 时，默认 32k 窗口扣掉输出预留后预算为零 → 按 I2 修正走确定性兜底并告警（全新主题会按标题排）。评估时为继续测质量，在 worktree 的配置副本里设了 `contextWindow: 131072`（评估假设，非模型事实）。
 
+- **推理档位对比（Nick 追问「能否区分 thinking 与 content」后补测，同一副本、deepseek-flash）**：计数上可区分（usage 单列 `reasoningTokens`），预算上不可——`maxTokens` 是思考 + 正文合计上限；单独限制思考靠各 provider 参数（Anthropic `thinking.budgetTokens`、Google `thinkingBudget` 为精确预算；OpenAI `reasoningEffort`、DeepSeek `thinking.type` / `reasoningEffort` 只有档位）。
+
+  | `reading-path:order` 配置 | 单次耗时 | 输出 token | 从零重排 τ（乐理 / 线代） | +1 新页老序不变 | 乐理新页落点（原 4） |
+  |---|---|---|---|---|---|
+  | 默认思考 | 46–55s | ≈5–10k | 0.78–0.89 / 0.78–0.91 | 6/6 | 4、3、3 |
+  | `thinking.type: disabled` | 0.7–1s | 59–87 | 0.67–0.89 / 0.91–1.00 | 5/6 | 3、0、8 |
+  | `reasoningEffort: low` | 5–43s | 1.0–9.7k | 1.00 ×3 / 0.87–1.00 | 6/6 | 4、3、3 |
+
+  结论：思考对独立分支的定位有用但不需要多，推荐 `reasoningEffort: low` + `maxTokens: 16384`（low 档输出峰值 9745，8192 不够）。16384 在默认 32k 窗口下仍留约 15k 输入预算，整体重排容量由质量上限 80 决定——**D3 的 32k 默认值维持不变**（此前「改 128k」的提议撤回：零预算兜底只在评估时把 `maxTokens` 提到 32768 才出现）。示例配置与 `config-example.test.ts` 已按此锁定；思考耗尽预算时排序调用改抛可操作报错（`explainReasoningExhaustion`）。
+
 ## 后续事项
 
 - 手动「重新排序」入口与拖拽调整（D11）。

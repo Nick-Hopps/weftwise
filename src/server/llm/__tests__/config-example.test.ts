@@ -83,4 +83,18 @@ describe('llm-config.example.json', () => {
     // 测试无从判断，写成通用规则只会变成误报源。
     expect(example.tasks['ingest:verifier-triage'].maxTokens).toBeGreaterThanOrEqual(32768);
   });
+
+  it('reading-path:order 按实测给出推理档位与输出预算', () => {
+    // 2026-09-28 副本实测（deepseek-flash，见 docs/specs/2026-09-28-reading-path.md 验证记录）：
+    // 默认思考 8192 被吃光；关闭思考快 50× 但独立分支乱飘；low 档最稳，单次输出峰值 9745。
+    // 16384 在默认 32k 窗口下仍留约 15k 输入预算，不会触发零预算兜底。
+    const route = example.tasks['reading-path:order'] as {
+      maxTokens: number;
+      providerOptions?: { deepseek?: { reasoningEffort?: string } };
+    };
+    expect(route.maxTokens).toBeGreaterThanOrEqual(16384);
+    // 上限同样要锁：示例未配 contextWindow（按 32k 计），maxTokens 过大会让输入预算归零、整条路线退化为按标题排
+    expect(route.maxTokens).toBeLessThanOrEqual(16384);
+    expect(route.providerOptions?.deepseek?.reasoningEffort).toBe('low');
+  });
 });

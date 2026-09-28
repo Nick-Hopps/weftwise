@@ -57,7 +57,10 @@
       "profile": "deepseek-default",
       "model": "deepseek-v4-flash",
       "maxTokens": 16384,
-      "fullRerankLimit": 80
+      "fullRerankLimit": 80,
+      "providerOptions": {
+        "deepseek": { "reasoningEffort": "low" }
+      }
     },
     "research:queries": {
       "profile": "deepseek-default",
