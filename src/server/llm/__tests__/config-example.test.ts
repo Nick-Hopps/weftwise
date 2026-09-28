@@ -63,6 +63,14 @@ describe('llm-config.example.json', () => {
     expect(jsonSchemaText).toContain('"ingest:image"');
   });
 
+  it('编辑器 JSON Schema 声明学习路线预算字段（taskRoute 为 additionalProperties: false）', () => {
+    const schema = JSON.parse(jsonSchemaText) as {
+      $defs: { taskRoute: { properties: Record<string, unknown> } };
+    };
+    expect(schema.$defs.taskRoute.properties).toHaveProperty('contextWindow');
+    expect(schema.$defs.taskRoute.properties).toHaveProperty('fullRerankLimit');
+  });
+
   it('ingest:verifier-triage 的输出预算能容纳 reasoning 模型的思考量', () => {
     // maxOutputTokens 对 reasoning 模型是「reasoning + 可见内容」的合计上限。实测
     // deepseek-v4-flash 在该 skill 上思考量 2.2k~13.5k（cel-shading 一页就要 13469），

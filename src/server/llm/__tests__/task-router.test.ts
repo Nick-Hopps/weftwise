@@ -6,7 +6,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LLMConfigFile } from '../config-schema';
-import { LLMTaskSchema } from '../config-schema';
+import { LLMRouteConfigSchema, LLMTaskSchema } from '../config-schema';
 
 const loaderMocks = vi.hoisted(() => ({
   getLLMConfig: vi.fn(),
@@ -159,5 +159,34 @@ describe('LLMTaskSchema', () => {
   });
   it('拒绝已移除的 ingest（无冒号、非 builtin）', () => {
     expect(LLMTaskSchema.safeParse('ingest').success).toBe(false);
+  });
+});
+
+describe('学习路线预算字段 contextWindow / fullRerankLimit', () => {
+  it('未配置时为 undefined（由调用方套默认值）', () => {
+    const route = resolveTask('reading-path:order');
+    expect(route.contextWindow).toBeUndefined();
+    expect(route.fullRerankLimit).toBeUndefined();
+  });
+
+  it('task 层配置可解析，override 覆盖 task 层', () => {
+    loaderMocks.getLLMConfig.mockReturnValue(
+      makeConfig({
+        tasks: { 'reading-path:order': { contextWindow: 200_000, fullRerankLimit: 120 } },
+      } as Partial<LLMConfigFile>),
+    );
+    const route = resolveTask('reading-path:order');
+    expect(route.contextWindow).toBe(200_000);
+    expect(route.fullRerankLimit).toBe(120);
+    expect(resolveTask('reading-path:order', { fullRerankLimit: 40 }).fullRerankLimit).toBe(40);
+  });
+
+  it('schema 保留两个字段并拒绝非正整数', () => {
+    expect(LLMRouteConfigSchema.parse({ contextWindow: 32_000, fullRerankLimit: 80 })).toEqual({
+      contextWindow: 32_000,
+      fullRerankLimit: 80,
+    });
+    expect(LLMRouteConfigSchema.safeParse({ contextWindow: 0 }).success).toBe(false);
+    expect(LLMRouteConfigSchema.safeParse({ fullRerankLimit: 1.5 }).success).toBe(false);
   });
 });
