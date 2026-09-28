@@ -63,7 +63,7 @@ describe('syncSubjectMetaTitles', () => {
 
     expect(result.updatedSlugs.sort()).toEqual(['index', 'log']);
     expect(readFileSync(join(wikiDir, 'index.md'), 'utf-8')).toContain('title: 基础乐理 — 索引');
-    expect(readFileSync(join(wikiDir, 'index.md'), 'utf-8')).toContain('基础乐理 主题下所有页面的分组索引。');
+    expect(readFileSync(join(wikiDir, 'index.md'), 'utf-8')).toContain('基础乐理 主题下的页面，按推荐学习顺序排列。');
     expect(readFileSync(join(wikiDir, 'log.md'), 'utf-8')).toContain('title: 基础乐理 — 变更日志');
     const pagesRepo = await import('@/server/db/repos/pages-repo');
     expect(pagesRepo.getPageBySlug(subject.id, 'index')?.title).toBe('基础乐理 — 索引');

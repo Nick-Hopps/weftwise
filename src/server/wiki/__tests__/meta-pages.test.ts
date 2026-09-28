@@ -28,34 +28,42 @@ describe('resolveTemplateLang', () => {
 describe('renderIndexPage', () => {
   const subjectSlug = 'general';
 
-  it('groups pages by first tag, sorts groups and entries, tags-less pages fall into Uncategorized', () => {
+  it('按学习路线清单渲染扁平列表：无分组、无编号，未入清单的页按标题追加末尾', () => {
     const pages: IndexPageEntry[] = [
       { slug: 'b-page', title: 'B Page', summary: 'about b', tags: ['alpha'] },
       { slug: 'a-page', title: 'A Page', summary: 'about a', tags: ['alpha'] },
       { slug: 'z-page', title: 'Z Page', summary: '', tags: [] },
       { slug: 'c-page', title: 'C Page', summary: 'about c', tags: ['beta'] },
     ];
-    const md = renderIndexPage(pages, { subjectSlug, subjectName: 'General', language: 'en' });
+    const md = renderIndexPage(pages, {
+      subjectSlug, subjectName: 'General', language: 'en', order: ['c-page', 'gone', 'b-page'],
+    });
     const { data, body } = parseFrontmatter(md);
     expect(data.title).toContain('Index');
     expect(data.tags).toEqual(['meta']);
+    expect(body).toContain('Pages in the "General" subject, in recommended reading order.');
+    expect(body).not.toMatch(/^## /m);
+    expect(body).not.toMatch(/^\s*\d+\. /m);
 
-    // group order: alpha, beta, then Uncategorized last
-    const alphaIdx = body.indexOf('## alpha');
-    const betaIdx = body.indexOf('## beta');
-    const uncatIdx = body.indexOf('## Uncategorized');
-    expect(alphaIdx).toBeGreaterThanOrEqual(0);
-    expect(betaIdx).toBeGreaterThan(alphaIdx);
-    expect(uncatIdx).toBeGreaterThan(betaIdx);
+    const entries = body.split('\n').filter((l) => l.startsWith('- '));
+    expect(entries).toEqual([
+      '- [[c-page|C Page]] — about c',
+      '- [[b-page|B Page]] — about b',
+      '- [[a-page|A Page]] — about a',
+      '- [[z-page|Z Page]]',
+    ]);
+  });
 
-    // within alpha group, A Page before B Page (sorted by title)
-    const aIdx = body.indexOf('[[a-page|A Page]]');
-    const bIdx = body.indexOf('[[b-page|B Page]]');
-    expect(aIdx).toBeGreaterThanOrEqual(0);
-    expect(bIdx).toBeGreaterThan(aIdx);
-
-    expect(body).toContain('[[a-page|A Page]] — about a');
-    expect(body).toContain('[[z-page|Z Page]]');
+  it('无清单时按标题排序', () => {
+    const md = renderIndexPage(
+      [
+        { slug: 'b', title: 'B', summary: '' },
+        { slug: 'a', title: 'A', summary: '' },
+      ],
+      { subjectSlug, subjectName: 'General', language: 'en' },
+    );
+    const entries = parseFrontmatter(md).body.split('\n').filter((l) => l.startsWith('- '));
+    expect(entries).toEqual(['- [[a|A]]', '- [[b|B]]']);
   });
 
   it('renders an empty-but-valid index page for a subject with no pages', () => {
@@ -71,7 +79,8 @@ describe('renderIndexPage', () => {
       { subjectSlug, subjectName: 'General', language: 'zh' },
     );
     const { body } = parseFrontmatter(md);
-    expect(body).toContain('未分类');
+    expect(body).toContain('General 主题下的页面，按推荐学习顺序排列。');
+    expect(body).not.toContain('未分类');
   });
 
   it('never produces duplicate slugs and preserves all input pages', () => {
@@ -165,7 +174,7 @@ describe('retitleMetaPage', () => {
     const after = retitleMetaPage('index', before, 'New', NOW)!;
     const { data, body } = parseFrontmatter(after);
     expect(data.title).toBe('New — Index');
-    expect(body).toContain('A grouped index of every page in the "New" subject.');
+    expect(body).toContain('Pages in the "New" subject, in recommended reading order.');
     expect(body).not.toContain('"Old"');
   });
 
@@ -192,7 +201,22 @@ describe('retitleMetaPage', () => {
     });
     const after = retitleMetaPage('index', before, '基础乐理', NOW)!;
     expect(parseFrontmatter(after).data.title).toBe('基础乐理 — 索引');
-    expect(parseFrontmatter(after).body).toContain('基础乐理 主题下所有页面的分组索引。');
+    expect(parseFrontmatter(after).body).toContain('基础乐理 主题下的页面，按推荐学习顺序排列。');
+  });
+
+  it('旧版分组索引的 intro 仍被识别，并保持旧版文案换名', () => {
+    for (const [intro, expected] of [
+      ['旧名 主题下所有页面的分组索引。', '新名 主题下所有页面的分组索引。'],
+      ['A grouped index of every page in the "旧名" subject.', 'A grouped index of every page in the "新名" subject.'],
+    ] as const) {
+      const legacy = serializeFrontmatter(
+        { title: '旧名 — 索引', created: '', updated: '', tags: ['meta'], sources: [] },
+        `# 索引\n\n${intro}\n\n## alpha\n\n- [[a|A]]\n`,
+      );
+      const after = retitleMetaPage('index', legacy, '新名', NOW)!;
+      expect(parseFrontmatter(after).body).toContain(expected);
+      expect(parseFrontmatter(after).body).toContain('## alpha');
+    }
   });
 
   it('不符合模板的 title 与正文行原样跳过', () => {

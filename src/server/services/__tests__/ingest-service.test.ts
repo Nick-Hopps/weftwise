@@ -227,7 +227,7 @@ describe('ingest-service', () => {
     const index = supplied.find((e) => e.path === 'wiki/general/index.md')!.content;
     const log = supplied.find((e) => e.path === 'wiki/general/log.md')!.content;
     expect(index).toContain('title: 新名 — 索引');
-    expect(index).toContain('新名 主题下所有页面的分组索引。');
+    expect(index).toContain('新名 主题下的页面，按推荐学习顺序排列。');
     expect(log).toContain('title: 新名 — 变更日志');
   });
 
