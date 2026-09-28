@@ -179,6 +179,28 @@ describe('computeReadingPath 评审修正（I2 / I3 / M2 / M5）', () => {
     expect(result.warnings.join('\n')).toMatch(/repaired/);
   });
 
+  it('思考耗尽 maxTokens（finishReason=length 且输出几乎全是 reasoning）→ 抛出可操作的明确错误', async () => {
+    const { NoObjectGeneratedError } = await import('ai');
+    llm.generateStructuredOutput.mockRejectedValue(new NoObjectGeneratedError({
+      message: 'No object generated: could not parse the response.',
+      text: '',
+      response: { id: 'r1', timestamp: new Date(), modelId: 'deepseek-flash' },
+      usage: { inputTokens: 1171, outputTokens: 8192, totalTokens: 9363, reasoningTokens: 8192 },
+      finishReason: 'length',
+    }));
+    await expect(computeReadingPath({
+      subject, language: 'zh', pages: [page('a'), page('b')], previousOrder: ['a'], newSlugs: ['b'],
+    })).rejects.toThrow(/8192\/8192 output tokens on reasoning.*raise maxTokens of reading-path:order/);
+  });
+
+  it('其他失败原样上抛，不被改写', async () => {
+    const original = new Error('network down');
+    llm.generateStructuredOutput.mockRejectedValue(original);
+    await expect(computeReadingPath({
+      subject, language: 'zh', pages: [page('a'), page('b')], previousOrder: ['a'], newSlugs: ['b'],
+    })).rejects.toBe(original);
+  });
+
   it('M5：只有一篇页面时不调 LLM', async () => {
     const result = await computeReadingPath({
       subject, language: 'zh', pages: [page('only')], previousOrder: [], newSlugs: ['only'],

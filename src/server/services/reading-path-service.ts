@@ -9,6 +9,7 @@
  * - 预算为零（maxTokens 挤占整个窗口）：不调 LLM，确定性追加并告警。
  * 所有 LLM 输出都经 order.ts 确定性修复。见 docs/specs/2026-09-28-reading-path.md。
  */
+import { NoObjectGeneratedError } from 'ai';
 import type { Subject } from '@/lib/contracts';
 import { generateStructuredOutput } from '@/server/llm/provider-registry';
 import { resolveTask } from '@/server/llm/task-router';
@@ -71,6 +72,33 @@ function routingText(page: ReadingPathPage): string {
   if (note) return note;
   const summary = page.summary.trim().slice(0, FALLBACK_SUMMARY_CHARS);
   return summary ? `${page.title}: ${summary}` : page.title;
+}
+
+/** 输出里 reasoning 占比达到该阈值即视为「思考耗尽了预算」 */
+const REASONING_EXHAUSTED_SHARE = 0.9;
+
+/**
+ * 推理模型的思考 token 计入 maxOutputTokens：思考吃光预算时可见输出为空，AI SDK 只报 JSON 解析失败。
+ * 识别这种情况并改写成可操作的错误（原错误挂 cause）；其他错误原样返回。
+ */
+export function explainReasoningExhaustion(err: unknown, task: string): unknown {
+  if (!NoObjectGeneratedError.isInstance(err) || err.finishReason !== 'length') return err;
+  const output = err.usage?.outputTokens ?? 0;
+  const reasoning = err.usage?.reasoningTokens ?? 0;
+  if (output === 0 || reasoning < output * REASONING_EXHAUSTED_SHARE) return err;
+  return new Error(
+    `${task}: the model spent ${reasoning}/${output} output tokens on reasoning and returned no usable answer; ` +
+      `raise maxTokens of ${task} or lower its reasoning effort via providerOptions (e.g. deepseek.reasoningEffort: "low")`,
+    { cause: err },
+  );
+}
+
+async function callOrderModel<T>(...args: Parameters<typeof generateStructuredOutput<T>>): Promise<T> {
+  try {
+    return await generateStructuredOutput<T>(...args);
+  } catch (err) {
+    throw explainReasoningExhaustion(err, ORDER_TASK);
+  }
 }
 
 /**
@@ -137,7 +165,7 @@ export async function computeReadingPath(input: ComputeReadingPathInput): Promis
   const warnings: string[] = [];
 
   const fullRerank = async (slugs: readonly string[], currentOrder: readonly string[], fresh: readonly string[]) => {
-    const result = await generateStructuredOutput(
+    const result = await callOrderModel(
       ORDER_TASK,
       FullOrderSchema,
       FULL_ORDER_SYSTEM_PROMPT,
@@ -208,7 +236,7 @@ export async function computeReadingPath(input: ComputeReadingPathInput): Promis
 
     const batchSet = new Set(batch);
     const anchorSet = new Set(anchors);
-    const result = await generateStructuredOutput(
+    const result = await callOrderModel(
       ORDER_TASK,
       PlacementSchema,
       PLACEMENT_SYSTEM_PROMPT,
@@ -309,8 +337,9 @@ export async function generatePathSummaries(
         if (note) out.set(page.slug, note);
       } catch (err) {
         if (options.abortSignal?.aborted) throw err;
+        const explained = explainReasoningExhaustion(err, SUMMARY_TASK);
         options.onWarning?.(
-          `reading-path: failed to generate path summary for "${page.slug}": ${err instanceof Error ? err.message : String(err)}`,
+          `reading-path: failed to generate path summary for "${page.slug}": ${explained instanceof Error ? explained.message : String(explained)}`,
         );
       }
     }
