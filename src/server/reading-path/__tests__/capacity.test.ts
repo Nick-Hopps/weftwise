@@ -24,6 +24,9 @@ describe('computeCapacity', () => {
     // 标题全景无质量上限：22808/20 → 1140；输出不约束 placements
     expect(cap.nTitle).toBe(1140);
     expect(cap.k).toBe(RETRIEVAL_CANDIDATE_CAP);
+    expect(cap.inputBudget).toBe(22808);
+    // 输出 8192*0.8/30 → 218，封顶 40
+    expect(cap.placementCap).toBe(40);
   });
 
   it('输入预算成为瓶颈', () => {
@@ -44,7 +47,7 @@ describe('computeCapacity', () => {
 
   it('contextWindow 不足以容纳输出与固定指令时全部为 0', () => {
     const cap = computeCapacity({ ...base, contextWindow: 9000 });
-    expect(cap).toEqual({ n: 0, nTitle: 0, k: 0 });
+    expect(cap).toEqual({ n: 0, nTitle: 0, k: 0, inputBudget: 0, placementCap: 0 });
   });
 
   it('空条目时按 1 token/篇兜底，不除零', () => {

@@ -35,7 +35,16 @@ export interface Capacity {
   nTitle: number;
   /** 检索兜底的候选锚点数 */
   k: number;
+  /** 条目可用的输入 token 预算（窗口 − 输出预留 − 固定指令），≤0 时为 0 */
+  inputBudget: number;
+  /** 单次锚点插入最多容纳的新页数（每条 placement 的输出开销约束） */
+  placementCap: number;
 }
+
+/** 每条 placement 输出（`{"slug":…,"after":…}`）的保守 token 估计 */
+const PLACEMENT_OUTPUT_TOKENS = 30;
+/** 单次锚点插入的新页上限：批量太大时模型容易漏答、前向引用也更多 */
+export const PLACEMENT_BATCH_CAP = 40;
 
 function average(values: readonly number[]): number {
   if (values.length === 0) return 1;
@@ -48,15 +57,18 @@ export function computeCapacity(input: CapacityInput): Capacity {
   const fullRerankLimit = input.fullRerankLimit ?? DEFAULT_FULL_RERANK_LIMIT;
 
   const inputBudget = contextWindow - input.maxTokens - input.fixedPromptTokens;
-  if (inputBudget <= 0) return { n: 0, nTitle: 0, k: 0 };
+  if (inputBudget <= 0) return { n: 0, nTitle: 0, k: 0, inputBudget: 0, placementCap: 0 };
 
+  const outputBudget = input.maxTokens * OUTPUT_BUDGET_SHARE;
   const nInput = Math.floor(inputBudget / average(input.fullItemTokens));
-  const nOutput = Math.floor((input.maxTokens * OUTPUT_BUDGET_SHARE) / average(input.slugTokens));
+  const nOutput = Math.floor(outputBudget / average(input.slugTokens));
   const nTitle = Math.floor(inputBudget / average(input.titleItemTokens));
 
   return {
     n: Math.max(0, Math.min(nInput, nOutput, fullRerankLimit)),
     nTitle: Math.max(0, nTitle),
     k: Math.max(0, Math.min(RETRIEVAL_CANDIDATE_CAP, nTitle)),
+    inputBudget,
+    placementCap: Math.max(0, Math.min(PLACEMENT_BATCH_CAP, Math.floor(outputBudget / PLACEMENT_OUTPUT_TOKENS))),
   };
 }

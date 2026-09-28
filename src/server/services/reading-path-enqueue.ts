@@ -14,8 +14,9 @@ export function enqueueReadingPath(subjectId: string): Job {
     type: 'reading-path',
     params: { subjectId },
     subjectId,
-    // null 时候选集会含已完成 job，由 matcher 只认 pending
-    lintRanAt: null,
+    // 传当前时间：候选查询只保留 completed_at 晚于此刻的 completed job（即没有），
+    // 避免每次入队都把该 subject 全部历史 reading-path job 读出来；matcher 仍只认 pending
+    lintRanAt: new Date().toISOString(),
     matcher: (jobs) => jobs.find((job) => job.type === 'reading-path' && job.status === 'pending') ?? null,
   }).job;
 }

@@ -111,6 +111,83 @@ describe('computeReadingPath', () => {
   });
 });
 
+describe('computeReadingPath 评审修正（I2 / I3 / M2 / M5）', () => {
+  it('I2：预算算出为零（maxTokens 挤占整个窗口）→ 不调 LLM，新页按标题追加末尾并告警', async () => {
+    router.resolveTask.mockReturnValue({ maxTokens: 40_000 });
+    const result = await computeReadingPath({
+      subject, language: 'zh', pages: [page('a'), page('c'), page('b')], previousOrder: ['a'], newSlugs: ['c', 'b'],
+    });
+    expect(llm.generateStructuredOutput).not.toHaveBeenCalled();
+    expect(result.order).toEqual(['a', 'b', 'c']);
+    expect(result.mode).toBe('fallback');
+    expect(result.warnings.join('\n')).toMatch(/contextWindow|maxTokens/);
+  });
+
+  it('I3：全部是新页且超过 n → 先对前 n 篇整体重排播种，其余分批插入，结果完整', async () => {
+    router.resolveTask.mockReturnValue({ maxTokens: 8192, fullRerankLimit: 3 });
+    const all = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'];
+    llm.generateStructuredOutput.mockImplementation(async (_t, _schema, system: string, user: string) => {
+      if (system.includes('maintain the recommended reading order')) {
+        const seeded = all.filter((s) => user.includes(`- ${s} [NEW]`));
+        return { order: [...seeded].reverse() };
+      }
+      const fresh = all.filter((s) => user.includes(`- ${s} | ${s.toUpperCase()} |`));
+      return { placements: fresh.map((slug) => ({ slug, after: null })) };
+    });
+    const result = await computeReadingPath({
+      subject, language: 'zh', pages: all.map((s) => page(s)), previousOrder: [], newSlugs: all,
+    });
+    const firstUser = llm.generateStructuredOutput.mock.calls[0][3] as string;
+    expect(firstUser.match(/\[NEW\]/g)).toHaveLength(3);
+    expect(llm.generateStructuredOutput.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(result.order)).toEqual(new Set(all));
+    expect(result.order).toHaveLength(7);
+  });
+
+  it('I3：新页的 token 开销计入预算，一次放不下时分批，每批 prompt 不超出输入预算', async () => {
+    router.resolveTask.mockReturnValue({ maxTokens: 500, contextWindow: 2500, fullRerankLimit: 1 });
+    const old = Array.from({ length: 5 }, (_, i) => page(`o${i}`));
+    const fresh = Array.from({ length: 30 }, (_, i) => page(`n${i}`, `新页 ${i} 讲一个依赖前面内容的概念，为后续章节铺路`));
+    llm.generateStructuredOutput.mockImplementation(async (_t, _s, _sys, user: string) => ({
+      placements: fresh.filter((p) => user.includes(`- ${p.slug} |`)).map((p) => ({ slug: p.slug, after: 'o0' })),
+    }));
+    const result = await computeReadingPath({
+      subject, language: 'zh', pages: [...old, ...fresh], previousOrder: old.map((p) => p.slug), newSlugs: fresh.map((p) => p.slug),
+    });
+    const { countTokens } = await import('@/server/sources/source-chunker');
+    expect(llm.generateStructuredOutput.mock.calls.length).toBeGreaterThan(1);
+    for (const call of llm.generateStructuredOutput.mock.calls) {
+      expect(countTokens(call[2] as string) + countTokens(call[3] as string)).toBeLessThanOrEqual(2500 - 500);
+    }
+    expect(result.order).toHaveLength(35);
+  });
+
+  it('M2：模型回显展示格式（"c [NEW]"）时按真实 slug 识别，不当未知丢弃', async () => {
+    llm.generateStructuredOutput.mockResolvedValue({ order: ['c [NEW]', ' a ', 'b'] });
+    const result = await computeReadingPath({
+      subject, language: 'zh', pages: [page('a'), page('b'), page('c')], previousOrder: ['a', 'b'], newSlugs: ['c'],
+    });
+    expect(result.order).toEqual(['c', 'a', 'b']);
+  });
+
+  it('M2：整体重排修复了大量缺失时给出告警', async () => {
+    llm.generateStructuredOutput.mockResolvedValue({ order: ['x', 'y'] });
+    const result = await computeReadingPath({
+      subject, language: 'zh', pages: [page('a'), page('b'), page('c')], previousOrder: ['a', 'b'], newSlugs: ['c'],
+    });
+    expect(result.order).toEqual(['a', 'b', 'c']);
+    expect(result.warnings.join('\n')).toMatch(/repaired/);
+  });
+
+  it('M5：只有一篇页面时不调 LLM', async () => {
+    const result = await computeReadingPath({
+      subject, language: 'zh', pages: [page('only')], previousOrder: [], newSlugs: ['only'],
+    });
+    expect(result.order).toEqual(['only']);
+    expect(llm.generateStructuredOutput).not.toHaveBeenCalled();
+  });
+});
+
 describe('generatePathSummaries', () => {
   it('逐页调用 reading-path:summary，单页失败跳过并告警', async () => {
     llm.generateStructuredOutput.mockImplementation(async (_t, _s, _sys, user: string) => {

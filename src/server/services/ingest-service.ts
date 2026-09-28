@@ -46,13 +46,14 @@ import { createBudgetTracker } from '../agents/runtime/budget';
 import { createOverlayVault } from '../agents/runtime/overlay-vault';
 import { loadCheckpoint } from '../agents/runtime/checkpoint';
 import { commitPending } from '../agents/runtime/commit-pending';
-import { buildWikiPath, parseWikiPath } from '../wiki/page-identity';
+import { buildWikiPath, META_PAGE_SLUGS, parseWikiPath } from '../wiki/page-identity';
 import { parseFrontmatter } from '../wiki/frontmatter';
 import { AgentCancelled } from '../agents/runtime/errors';
 import { buildReadingPathEntry, readReadingPath } from '../reading-path/store';
 import { repairOrder } from '../reading-path/order';
 import { computeReadingPath, type ReadingPathPage } from './reading-path-service';
 import { refreshPendingPathSummaries, withCancelSignal } from './reading-path-pending';
+import { tryEnqueueReadingPath } from './reading-path-enqueue';
 import {
   renderIndexPage,
   renderLogPage,
@@ -637,7 +638,16 @@ async function finalizeIngest(
   const linkOps = sourceLinks.length > 0
     ? { links: [...sourceLinks, ...(webSources?.links ?? [])], extraStagePaths: webSources?.extraStagePaths ?? [] }
     : webSources;
-  return commitPending(ctx, metaEntries, linkOps);
+  const result = await commitPending(ctx, metaEntries, linkOps);
+
+  // 同 subject 的并发 ingest 可能在本次读清单之后提交了新页：本次提交的清单与 index 会漏掉它们。
+  // 提交后比对页面集合，有漏页就入队 reading-path job 补排（它会把不在清单的页当新页排进去并重渲染 index）。
+  const inOrder = new Set(readingPath.order);
+  const missed = pagesRepo
+    .getAllPages(ctx.subject.id)
+    .some((p) => !META_PAGE_SLUGS.has(p.slug) && !inOrder.has(p.slug));
+  if (missed) tryEnqueueReadingPath(ctx.subject.id);
+  return result;
 }
 
 /**

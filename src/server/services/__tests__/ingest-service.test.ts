@@ -7,9 +7,14 @@ vi.mock('../../db/repos/subjects-repo', () => ({
   getById: () => ({ id: 's1', slug: 'general', name: mockSubjectState.name, description: '', createdAt: '', updatedAt: '' }),
 }));
 
+const pagesState = vi.hoisted(() => ({
+  extraAfterCommit: [] as Array<{ slug: string; title: string; summary: string; tags?: string[] }>,
+  committed: false,
+}));
 vi.mock('../../db/repos/pages-repo', () => ({
   getAllPages: () => [
     { slug: 'existing-a', title: 'Existing A', summary: 'sum A' },
+    ...(pagesState.committed ? pagesState.extraAfterCommit : []),
   ],
 }));
 
@@ -104,12 +109,15 @@ vi.mock('../../agents/runtime/orchestrator', () => ({
   WriterConflictError: class extends Error {},
 }));
 
-const mockCommitPending = vi.fn(async (): Promise<IngestResult> => ({
+const mockCommitPending = vi.fn(async (): Promise<IngestResult> => {
+  pagesState.committed = true;
+  return {
   pagesCreated: ['a', 'index', 'log'],
   pagesUpdated: [],
   linksAdded: 0,
   commitSha: 'sha-1',
-}));
+  };
+});
 vi.mock('../../agents/runtime/commit-pending', () => ({
   commitPending: (...args: unknown[]) => mockCommitPending(...args as []),
 }));
@@ -180,6 +188,8 @@ vi.mock('../reading-path-service', () => ({
   generatePathSummaries: readingPath.generatePathSummaries,
   computeReadingPath: readingPath.computeReadingPath,
 }));
+const enqueueMocks = vi.hoisted(() => ({ tryEnqueueReadingPath: vi.fn() }));
+vi.mock('../reading-path-enqueue', () => enqueueMocks);
 vi.mock('../../reading-path/store', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   readReadingPath: readingPath.readReadingPath,
@@ -276,6 +286,43 @@ describe('ingest-service', () => {
       mockCommitPending.mockClear();
       readingPath.generatePathSummaries.mockResolvedValue(new Map([['a', '讲 A 的路线摘要']]));
       readingPath.readReadingPath.mockReturnValue({ order: ['existing-a'], exists: true });
+      pagesState.committed = false;
+      pagesState.extraAfterCommit = [];
+      enqueueMocks.tryEnqueueReadingPath.mockClear();
+    });
+
+    it('I1：并发 ingest 在本次读清单后提交了新页 → 提交后发现清单漏页，入队 reading-path 补排', async () => {
+      readingPath.computeReadingPath.mockResolvedValue({ order: ['a', 'existing-a'], mode: 'full', warnings: [] });
+      pagesState.extraAfterCommit = [{ slug: 'concurrent', title: 'Concurrent', summary: '' }];
+      pipelineWritingPageA();
+      await handlers.get('ingest')!(makeJob(), vi.fn());
+      expect(enqueueMocks.tryEnqueueReadingPath).toHaveBeenCalledWith('s1');
+    });
+
+    it('I1：提交后页面集合与清单一致时不入队', async () => {
+      readingPath.computeReadingPath.mockResolvedValue({ order: ['a', 'existing-a'], mode: 'full', warnings: [] });
+      pipelineWritingPageA();
+      await handlers.get('ingest')!(makeJob(), vi.fn());
+      expect(enqueueMocks.tryEnqueueReadingPath).not.toHaveBeenCalled();
+    });
+
+    it('M1：本批页摘要生成失败时，用 pending 内容里已有的 pathSummary 参与排序', async () => {
+      readingPath.generatePathSummaries.mockResolvedValue(new Map());
+      readingPath.computeReadingPath.mockResolvedValue({ order: ['a', 'existing-a'], mode: 'full', warnings: [] });
+      mockRunPipeline.mockImplementationOnce((async (args: { ctx: { pending: { entries: unknown[] } } }) => {
+        args.ctx.pending.entries.push({
+          action: 'update', path: 'wiki/general/a.md', content: PAGE_A.replace('tags: []', 'tags: []\npathSummary: 旧摘要'),
+        });
+        return {
+          plan: { pages: [{ slug: 'a', title: 'A', summary: 'sum a' }] },
+          subjectSlug: 'general', languageDirective: 'x',
+          sources: [{ sourceId: 'src1', filename: 'doc.txt' }], writerOutputs: [],
+        };
+      }) as never);
+      await handlers.get('ingest')!(makeJob(), vi.fn());
+      expect(readingPath.computeReadingPath).toHaveBeenCalledWith(expect.objectContaining({
+        pages: expect.arrayContaining([expect.objectContaining({ slug: 'a', pathSummary: '旧摘要' })]),
+      }));
     });
 
     it('为本批页生成 pathSummary 写回 frontmatter，按清单渲染 index，清单随同一 commit 提交', async () => {

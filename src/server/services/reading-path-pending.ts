@@ -32,7 +32,7 @@ export async function withCancelSignal<T>(
 }
 
 export interface PendingPathSummaries {
-  /** 本次生成成功的 slug → pathSummary */
+  /** 本批页的有效 slug → pathSummary（新生成的；生成失败时为 pending 内容里的旧值） */
   summaries: Map<string, string>;
   /** 本批（ctx.pending 中）的页 slug */
   batchSlugs: Set<string>;
@@ -64,10 +64,15 @@ export async function refreshPendingPathSummaries(
     ),
   );
   for (const item of batch) {
-    const note = summaries.get(item.slug);
-    if (!note || item.entry.content == null) continue;
+    if (item.entry.content == null) continue;
     const { data, body } = parseFrontmatter(item.entry.content);
-    item.entry.content = serializeFrontmatter({ ...data, pathSummary: note }, body);
+    const note = summaries.get(item.slug);
+    if (note) {
+      item.entry.content = serializeFrontmatter({ ...data, pathSummary: note }, body);
+    } else if (data.pathSummary?.trim()) {
+      // 生成失败的更新页：沿用 pending 内容里保留下来的旧摘要参与排序（不改写 entry）
+      summaries.set(item.slug, data.pathSummary.trim());
+    }
   }
 
   return { summaries, batchSlugs: new Set(batch.map((b) => b.slug)), createdSlugs };
