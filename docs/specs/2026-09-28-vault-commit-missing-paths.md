@@ -30,3 +30,17 @@ subject 删除（`DELETE /api/subjects/[id]`）、`/api/reset`（单 subject 与
 2. 全部路径都从未存在时不抛错、不产生提交、返回当前 HEAD。
 3. 删除 / reset / 导入的既有测试通过（清单目录断言改为「始终在提交路径中」也不再导致失败）。
 4. `npx tsc --noEmit -p tsconfig.json` / `npm run lint`（不新增告警）/ `npx vitest run` 全绿。
+
+## 评审处置（独立子代理，范围 `7c23600f..dc4be9c7`）
+
+- **C1 采纳（Critical）**：`listTrackedVaultFiles` 用默认 `git ls-files`，`core.quotePath=true` 把非 ASCII 与 `"` 转义成带引号八进制（实测 `wiki/s/中文.md` → `"wiki/s/\344\270\255\346\226\207.md"`），与原始路径对不上 → 已跟踪的中文路径删除被判为「从未存在」而过滤掉。项目 slug 保留 CJK，Saga 删除 / 改名中文页会漏提交删除（operation 仍标 applied），属本次修复引入的回归。修法：`ls-files -z` + `split('\0')`（顺带让 `source-rollback` 等既有调用方拿到原样路径）。先写中文单文件、仅含中文文件的目录、含引号文件名三条真实 git 用例跑红再修。
+- **M1 采纳**：入参统一 `path.posix.normalize` 并去尾部 `/`（`./wiki/...` 此前会被误滤）；有对应用例。当前调用方均传规范相对路径，属防御。
+- **M2 记录（语义变化，可接受）**：Saga 中一个从未存在页面的 `delete` 条目以前 git fatal → 回滚抛错，现在被跳过；若它是唯一条目，changeset 以零提交的 `applied` 结束。create/update 空内容在校验阶段已被拒，只有删除是幂等放行。
+- **M3 采纳**：测试恢复 `VAULT_PATH` 时原值为 undefined 改用 `delete`，不写入字符串 `"undefined"`。
+- **M4 采纳**：见 C1 / M1 新增用例，覆盖单文件相等分支与非 ASCII。
+
+## 验证记录（2026-09-28，分支 fix/vault-commit-missing-paths）
+
+- T1 复现测试先红（`fatal: pathspec 'raw/s' did not match any files`）后绿；评审 C1 / M1 三条新增用例先红后绿。
+- 真实 git 探针：从未存在路径 `git add` 退出码 128；已删除且已跟踪路径正常暂存。
+- 评审修正后：`npx vitest run` 396 文件 / 3782 用例通过（exit 0）；`npx tsc --noEmit -p tsconfig.json` exit 0；`npm run lint` exit 0。
