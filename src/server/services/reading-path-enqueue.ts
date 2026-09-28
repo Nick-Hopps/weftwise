@@ -1,5 +1,8 @@
 import type { Job } from '@/lib/contracts';
 import * as queue from '@/server/jobs/queue';
+import { createLogger } from '@/server/logging';
+
+const log = createLogger('reading-path');
 
 /**
  * 入队学习路线重排（`reading-path` job）；不注册 worker handler，便于在审批 finalizer
@@ -15,4 +18,21 @@ export function enqueueReadingPath(subjectId: string): Job {
     lintRanAt: null,
     matcher: (jobs) => jobs.find((job) => job.type === 'reading-path' && job.status === 'pending') ?? null,
   }).job;
+}
+
+/**
+ * 写入已提交之后的派生重排：入队失败只记日志，绝不让已落地的写入报错。
+ * 漏掉的页不会丢——下一次重排会把不在清单中的页当新页排进去。
+ */
+export function tryEnqueueReadingPath(subjectId: string): void {
+  try {
+    enqueueReadingPath(subjectId);
+  } catch (err) {
+    log.warn(`failed to enqueue reading-path job for subject ${subjectId}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+/** 该写入计划是否新建了页面（create / move 的新 slug / 回滚恢复已删页） */
+export function planCreatesPages(plan: { affectedPages?: ReadonlyArray<{ action: string }> }): boolean {
+  return (plan.affectedPages ?? []).some((page) => page.action === 'create');
 }

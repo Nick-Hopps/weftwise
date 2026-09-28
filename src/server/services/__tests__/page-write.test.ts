@@ -18,6 +18,9 @@ vi.mock('@/server/wiki/wiki-store', () => storeMocks);
 const embedMocks = vi.hoisted(() => ({ enqueueEmbedIndex: vi.fn() }));
 vi.mock('../embedding-service', () => embedMocks);
 
+const readingPathMocks = vi.hoisted(() => ({ tryEnqueueReadingPath: vi.fn() }));
+vi.mock('../reading-path-enqueue', () => readingPathMocks);
+
 import { validateDeleteTarget, deletePageInSubject, createPageInSubject, updatePageInSubject } from '../page-write';
 
 const subject = { id: 's1', slug: 'general', name: 'General', description: '', createdAt: '', updatedAt: '' } as never;
@@ -68,6 +71,7 @@ describe('createPageInSubject', () => {
   beforeEach(() => {
     opsMocks.executePageCreate.mockClear();
     embedMocks.enqueueEmbedIndex.mockClear();
+    readingPathMocks.tryEnqueueReadingPath.mockClear();
   });
   it('正常 → 执行创建 + enqueue embed', async () => {
     opsMocks.executePageCreate.mockResolvedValue({ createdSlug: 'foo' });
@@ -79,6 +83,7 @@ describe('createPageInSubject', () => {
       { title: 'Foo', body: 'x' },
     );
     expect(embedMocks.enqueueEmbedIndex).toHaveBeenCalledWith('s1');
+    expect(readingPathMocks.tryEnqueueReadingPath).toHaveBeenCalledWith('s1');
     expect(out).toEqual({ createdSlug: 'foo' });
   });
   it('显式 jobId → 原样关联 operation，并规范化 title/body', async () => {
@@ -108,6 +113,7 @@ describe('createPageInSubject', () => {
     )).rejects.toThrow('apply failed');
 
     expect(embedMocks.enqueueEmbedIndex).not.toHaveBeenCalled();
+    expect(readingPathMocks.tryEnqueueReadingPath).not.toHaveBeenCalled();
   });
   it('空标题 → 抛错，不执行', async () => {
     await expect(createPageInSubject(subject, { title: '  ', body: 'x' })).rejects.toThrow(/title/);
@@ -119,6 +125,7 @@ describe('updatePageInSubject', () => {
   beforeEach(() => {
     opsMocks.executePageUpdate.mockClear();
     embedMocks.enqueueEmbedIndex.mockClear();
+    readingPathMocks.tryEnqueueReadingPath.mockClear();
     storeMocks.readPageInSubject.mockClear();
     storeMocks.readPageInSubject.mockReturnValue({ frontmatter: { title: 'Eigen' }, body: LONG });
   });
@@ -128,6 +135,7 @@ describe('updatePageInSubject', () => {
     const out = await updatePageInSubject(subject, { slug: 'eigen', title: 'Eigen Value', body: `${LONG}, edited` });
     expect(opsMocks.executePageUpdate).toHaveBeenCalledOnce();
     expect(embedMocks.enqueueEmbedIndex).toHaveBeenCalledWith('s1');
+    expect(readingPathMocks.tryEnqueueReadingPath).not.toHaveBeenCalled();
     expect(out).toEqual({ updatedSlug: 'eigen', referencesUpdated: 3 });
   });
 

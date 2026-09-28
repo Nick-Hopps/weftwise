@@ -7,6 +7,7 @@ import {
   HistoryOperationError,
   planHistoryRevert,
 } from '@/server/services/history-tools';
+import { planCreatesPages, tryEnqueueReadingPath } from '@/server/services/reading-path-enqueue';
 
 export const runtime = 'nodejs';
 
@@ -33,6 +34,8 @@ export async function POST(
     const plan = await planHistoryRevert(subject, id);
     const applied = await applyPlannedHistoryRevert(plan);
     operationsRepo.markReverted(applied.originalOperationId);
+    // 回滚恢复了已删页 → 学习路线重排（best-effort）
+    if (planCreatesPages(plan)) tryEnqueueReadingPath(subject.id);
     return NextResponse.json({
       revertedOperationId: applied.originalOperationId,
       newCommitSha: applied.newCommitSha,

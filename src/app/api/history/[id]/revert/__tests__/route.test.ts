@@ -5,6 +5,7 @@ const mockResolve = vi.fn();
 const mockPlan = vi.fn();
 const mockApply = vi.fn();
 const mockMarkReverted = vi.fn();
+const mockTryEnqueueReadingPath = vi.fn();
 
 vi.mock('@/server/middleware/auth', () => ({ requireAuth: () => null, requireCsrf: () => null }));
 vi.mock('@/server/middleware/subject', () => ({
@@ -13,6 +14,12 @@ vi.mock('@/server/middleware/subject', () => ({
 vi.mock('@/server/db/repos/operations-repo', () => ({
   markReverted: (id: unknown) => mockMarkReverted(id),
 }));
+vi.mock('@/server/services/reading-path-enqueue', async () => {
+  const actual = await vi.importActual<typeof import('@/server/services/reading-path-enqueue')>(
+    '@/server/services/reading-path-enqueue',
+  );
+  return { ...actual, tryEnqueueReadingPath: (id: unknown) => mockTryEnqueueReadingPath(id) };
+});
 vi.mock('@/server/services/history-tools', async () => {
   const actual = await vi.importActual<typeof import('@/server/services/history-tools')>(
     '@/server/services/history-tools',
@@ -83,5 +90,15 @@ describe('POST /api/history/[id]/revert', () => {
     expect(mockPlan).toHaveBeenCalledWith(expect.objectContaining({ id: 's1' }), 'opA');
     expect(mockApply).toHaveBeenCalledOnce();
     expect(mockMarkReverted).toHaveBeenCalledWith('opA');
+    expect(mockTryEnqueueReadingPath).not.toHaveBeenCalled();
+  });
+
+  it('回滚恢复了已删页（inverse 含 create）→ 入队学习路线重排', async () => {
+    mockPlan.mockResolvedValue({
+      originalOperationId: 'opA', preHead: 'head-1',
+      affectedPages: [{ slug: 'a', action: 'create' }],
+    });
+    expect((await call('opA')).status).toBe(200);
+    expect(mockTryEnqueueReadingPath).toHaveBeenCalledWith('s1');
   });
 });
