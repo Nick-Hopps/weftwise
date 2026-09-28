@@ -73,7 +73,29 @@
 7. **frontmatter 往返**：`pathSummary` 经 parse → serialize 不丢失（单测）。
 8. `npx tsc --noEmit -p tsconfig.json` / `npm run lint` / `npx vitest run` 全绿。
 
+## 实现偏差
+
+- **D7 触发路径补充**：Curate 的 `splitPage` 同样会新建页，与 `createPage` 一并入队；审批路径按 `planCreatesPages`（affectedPages 含 create）判定，覆盖 create、move 出的新 slug 与回滚恢复已删页。入队均为 best-effort（`tryEnqueueReadingPath` 失败只记日志），漏排由下一次重排把不在清单的页当新页补上。
+- **reading-path job 不刷新 `updated`**：补 `pathSummary` 只是排序元数据，页面内容未变。
+- **删除 / reset / ZIP 导入的清单目录只在存在时才进提交路径**：实测暂存从未存在过的路径会整体失败（fatal），而这几处的提交失败被吞掉。既有的 `raw/`、`.llm-wiki/sources/`、`assets/` 路径有同样隐患，未在本次处理。
+- **示例配置不写 `contextWindow`**：示例默认模型的窗口没有可靠来源，不虚构；两个 task 的 `maxTokens` 按示例默认的推理模型给足（摘要 4096、排序 16384）。
+- **已知限制**：推理模型的思考 token 计入 `maxOutputTokens`，输出侧容量推算（按 slug 数）会偏乐观；`reading-path:summary` / `order` 的直接调用不计入 ingest 的 `ctx.budget`。
+
+## 评审处置（独立子代理，范围 `243ef028..3103440f`）
+
+- **I1 采纳（Important）**：同 subject 的 ingest 可并发（`decideClaim` 只按类型限流），后提交者用启动时的页面集合写清单与 index，会漏掉并发 ingest 刚提交的页。修法：`finalizeIngest` 提交后比对 DB 页面集合与本次清单，有漏页即 `tryEnqueueReadingPath`，由 job 补排并重渲染完整 index（D8 不阻断 ingest 的前提下恢复完整性）。先写测试（提交后出现并发页 → 入队；一致时不入队）。
+- **I2 采纳（Important）**：`maxTokens` 挤占整个窗口时容量为零，旧实现仍以空锚点调 LLM、新页全落到最前且无告警。修法：预算为零直接走确定性追加（mode `fallback`）并告警提示检查 `contextWindow` / `maxTokens`，零 LLM 调用。
+- **I3 采纳（Important）**：锚点插入只按旧页标题开销判容量，新页条目开销与输出开销未计入；全新大主题（回填）会把全部摘要塞进一次调用。修法：`computeCapacity` 输出 `inputBudget` / `placementCap`；插入按「锚点开销 + 新页开销 ≤ 输入预算、条数 ≤ placementCap」分批；全部是新页且超过 n 时先对前 n 篇整体重排播种，其余分批插入。测试断言每批 prompt 不超出输入预算。
+- **M1 采纳**：本批更新页摘要生成失败时，沿用 pending 内容里保留的旧 `pathSummary` 参与排序。
+- **M2 采纳**：规整模型回显的 `slug [NEW]` 与空白；整体重排发生修复时给出告警。
+- **M4 采纳（前半）**：入队去重的候选查询传当前时间，SQL 层即排除已完成 job。
+- **M5 采纳**：只有一篇页面时不调 LLM。
+- **M3 记录**：页面 move 后新 slug 不在清单里，由 job 重新定位（多一次 LLM 调用、位置可能变）；可在 move 时确定性地原位替换 slug，另议。
+- **M4 记录（后半）**：审批 finalizer 抛「稍后重试」的 409 时本次不入队，由下一次重排自愈。
+
 ## 后续事项
 
 - 手动「重新排序」入口与拖拽调整（D11）。
 - `fullRerankLimit` 默认值按 eval 实测校准。
+- move 时清单内原位替换 slug（M3）。
+- 删除 / reset / ZIP 导入的既有提交路径隐患（见「实现偏差」）。
