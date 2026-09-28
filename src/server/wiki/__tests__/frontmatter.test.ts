@@ -196,3 +196,37 @@ describe('frontmatter 语义往返边界', () => {
     expect(second).toEqual(first);
   });
 });
+
+describe('frontmatter pathSummary 往返（学习路线排序摘要）', () => {
+  const withPathSummary = [
+    '---',
+    'title: 音程',
+    'created: 2026-09-28T00:00:00.000Z',
+    'updated: 2026-09-28T00:00:00.000Z',
+    'tags: []',
+    'sources: []',
+    'pathSummary: 讲两音距离的度数与性质，依赖音名与半音，为音阶与和弦铺路。',
+    '---',
+    '',
+    '正文',
+    '',
+  ].join('\n');
+
+  it('parse → serialize 保留 pathSummary', () => {
+    const { data, body } = parseFrontmatter(withPathSummary);
+    expect(data.pathSummary).toBe('讲两音距离的度数与性质，依赖音名与半音，为音阶与和弦铺路。');
+    const reparsed = parseFrontmatter(serializeFrontmatter(data, body));
+    expect(reparsed.data.pathSummary).toBe(data.pathSummary);
+  });
+
+  it('无 pathSummary 时不写出该键', () => {
+    const { data, body } = parseFrontmatter(WRITER_CONTENT);
+    expect(data.pathSummary).toBeUndefined();
+    expect(serializeFrontmatter(data, body)).not.toContain('pathSummary');
+  });
+
+  it('非字符串值被 String 化', () => {
+    const { data } = parseFrontmatter(['---', 'title: x', 'pathSummary: 42', '---', ''].join('\n'));
+    expect(data.pathSummary).toBe('42');
+  });
+});

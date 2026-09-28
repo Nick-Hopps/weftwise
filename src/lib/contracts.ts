@@ -76,6 +76,8 @@ export interface WikiFrontmatter {
   sources: string[];
   summary?: string;
   aliases?: string[];
+  /** 学习路线排序摘要：由最终正文生成，只供排序、不渲染 */
+  pathSummary?: string;
 }
 
 /** 从 markdown 中提取出的一条 wikilink（提取逻辑单一真实源在 server/wiki/wikilinks.ts） */

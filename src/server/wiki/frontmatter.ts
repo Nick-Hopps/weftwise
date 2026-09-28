@@ -57,6 +57,10 @@ export function parseFrontmatter(content: string): {
         ? (raw['aliases'] as unknown[]).map(String)
         : [],
     }),
+    ...(raw['pathSummary'] !== undefined && {
+      pathSummary:
+        typeof raw['pathSummary'] === 'string' ? raw['pathSummary'] : String(raw['pathSummary']),
+    }),
   };
 
   return { data, body: result.content };
@@ -102,6 +106,9 @@ export function serializeFrontmatter(data: WikiFrontmatter, body: string): strin
   }
   if (data.aliases !== undefined) {
     frontmatterObj['aliases'] = data.aliases;
+  }
+  if (data.pathSummary !== undefined) {
+    frontmatterObj['pathSummary'] = data.pathSummary;
   }
 
   return matter.stringify(body, frontmatterObj);
