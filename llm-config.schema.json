@@ -36,6 +36,8 @@
         "fix": { "$ref": "#/$defs/taskRoute", "description": "Health fix: repair lint findings page by page." },
         "embedding": { "$ref": "#/$defs/taskRoute", "description": "Vector embeddings for semantic search. Only openai / openai-compatible / ollama providers are supported." },
         "research:brief": { "$ref": "#/$defs/taskRoute", "description": "Research: write an editable brief per topic before searching or ingesting." },
+        "reading-path:summary": { "$ref": "#/$defs/taskRoute", "description": "Reading path: write the hidden one-sentence routing note (frontmatter pathSummary) of a page from its final body." },
+        "reading-path:order": { "$ref": "#/$defs/taskRoute", "description": "Reading path: order a subject's pages into a recommended learning sequence. Uses contextWindow / fullRerankLimit to size full reranks." },
         "research:queries": { "$ref": "#/$defs/taskRoute", "description": "Research: generate web search queries." },
         "research:triage": { "$ref": "#/$defs/taskRoute", "description": "Research: score and select candidate evidence." },
         "ingest:planner": { "$ref": "#/$defs/taskRoute", "description": "Ingest: plan page structure." },

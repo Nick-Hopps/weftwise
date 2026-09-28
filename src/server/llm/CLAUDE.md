@@ -39,6 +39,8 @@
 | 阶段 | `reenrich:supplement` | Re-enrich：补充现有页面正文缺口 |
 | 阶段 | `explain:card` | 选区深入解释卡片正文（Web SSE）；卡片例图复用 `ingest:image` |
 | 阶段 | `eval:rubric` | 可理解性五维评分；缺省继承 defaults |
+| 阶段 | `reading-path:summary` | 学习路线：从最终正文生成一句不渲染的排序摘要（frontmatter `pathSummary`）；ingest 收尾 / re-enrich / `reading-path` job 共用 |
+| 阶段 | `reading-path:order` | 学习路线：整体重排或为新页选插入锚点；读本路由的 `maxTokens` / `contextWindow` / `fullRerankLimit` 推算整体重排容量。**只作 `generateStructuredOutput` 的 task 名，不做成 skill**——`skillTaskKey` 只换首个连字符，skill id `reading-path-order` 会路由成 `reading:path-order` |
 
 > **没有 `ingest` 这个整体 task**——multi-agent 重构后流水线按 `ingest:<stage>` 逐阶段路由（由 `agent-loop::skillTaskKey(skill.id)` 把 skill id `ingest-<stage>` 的首个连字符换冒号派生；id/文件名仍用连字符，冒号只在路由 key）。`<pipeline>:<stage>` 是**开放命名空间**（schema 正则 `^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$`），上表 10 个 ingest 路由是 `examples/skills/` 与 enrich 生图工具使用的路由。每个阶段的 task 配置**可选**：缺省则继承 `defaults`，skill frontmatter 可再覆盖（合并序 `defaults < tasks['<pipeline>:<stage>'] < frontmatter`）。`llm-config.example.json` 把这些 ingest 路由列出作参考，并演示按阶段分层路由（机械阶段如 summarizer / triage 走便宜模型，重推理阶段走强模型）。
 
@@ -105,7 +107,9 @@ getEmbeddingModel(route: ResolvedTaskRoute) → LanguageModel  // ⑧ 向量模�
 getImageModel(route: ResolvedTaskRoute) → ImageModel  // 生图模型工厂（openai / google Imagen / xai / openai-compatible）
 ```
 
-`ResolvedTaskRoute` 同时包含 AI SDK 的 调用配置（`maxTokens` / `temperature` / `topP` / ...，进入 AI SDK 时映射为其实际字段）和应用级字段（`timeoutMs` / `logLabel`）。
+`ResolvedTaskRoute` 同时包含 AI SDK 的 调用配置（`maxTokens` / `temperature` / `topP` / ...，进入 AI SDK 时映射为其实际字段）和应用级字段（`timeoutMs` / `logLabel` / `contextWindow` / `fullRerankLimit`）。
+
+`contextWindow`（可选，2026-09-28）：模型输入上下文窗口 token 数，**仅用于预算推算、不进 SDK 调用**——AI SDK 的 `LanguageModelV2` 只暴露 `provider` / `modelId` / `supportedUrls`，`@ai-sdk/*` 与 gateway 类型都没有窗口字段，三方 OpenAI-compatible 代理的 `/v1/models` 也不可靠，故由配置声明，未填时调用方按 32k 计。`fullRerankLimit`（可选）只由 `reading-path:order` 消费。`LLMRouteConfigSchema` 不是 `.strict()`，**新增路由字段必须三处同步**：zod schema、`resolveTask` 的显式拷贝、手维护的 `llm-config.schema.json`（`taskRoute` 为 `additionalProperties: false`），漏一处就会被静默剥离或被编辑器标红。
 `getEmbeddingModel` 路由 embedding task 到相应 provider 的向量模型（openai / openai-compatible / ollama；其余 provider 直接抛错）。
 `getImageModel` 按 profile 分派 `generateImage` 路径的图片模型：openai / openai-compatible → `.image()` / `.imageModel()`（`/images/generations`，带请求侧 fetch 补丁 `stripImageResponseFormat`——`@ai-sdk/openai` 只对内置清单里的 gpt-image 型号省略 `response_format`，清单外的新型号（gpt-image-2.5）SDK 仍会补 `response_format: "b64_json"`，而 gpt-image 系列端点会以 Unknown parameter 拒绝；dall-e 需要该字段，原样透传）；google → Imagen `.image()`；xai → grok image；其余 provider 抛错并列出 `IMAGE_MODEL_PROVIDERS` 四家。Gemini image 系列没有独立图片端点，**不经此函数**——由 `agents/tools/builtin/image-generate.ts::resolveImageBackend` 按 google + 非 `imagen-` 前缀判定后走 `getLanguageModel` + generateText。
 
@@ -253,6 +257,7 @@ src/server/llm/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-28 | 学习路线：新增 `prompts/reading-path-prompt.ts`（`PathSummarySchema` / `FullOrderSchema` / `PlacementSchema` 三组 system + builder，整体重排要求「只在必要时移动旧页」、三组均禁止编号）与开放路由 `reading-path:summary` / `reading-path:order`（`llm-config.example.json` 与 JSON schema 已列出）；路由配置新增应用级可选字段 `contextWindow` / `fullRerankLimit`（zod、`resolveTask`、JSON schema 三处同步，不进 SDK 调用参数）。spec 见 `docs/specs/2026-09-28-reading-path.md` |
 | 2026-09-22 | **多供应商生图**：`getImageModel` 从只认 openai 扩到 openai / google（Imagen）/ xai / openai-compatible 四家（`IMAGE_MODEL_PROVIDERS`），openai-compatible 同样挂 `stripImageResponseFormat` fetch 补丁；`image-generate.ts` 新增 `resolveImageBackend(route)`（google + 非 `imagen-` 前缀 → 恢复 generateText+IMAGE 老路径，其余四家 → `generateImage`，不支持的 provider fail-fast 列出四家）与 `imageSizing(provider, aspectRatio)`（openai / openai-compatible 三档 size、Imagen 透传 aspectRatio、xai 不传）；usage 改为从 providerMetadata 任一 namespace 的 `images[0]` 取（只有 openai 给 token 数）。工具契约与三个调用方零改动。配置示例见上文「配置文件」段；切换 = 改 profile + model 并重启。spec/plan 见 `docs/{specs,plans}/2026-09-22-multi-provider-image-generation.md` |
 | 2026-09-22 | `ingest:image` 从 Google（`generateText` + `responseModalities: ['IMAGE']`）切到 **OpenAI gpt-image-2.5**：新增 `provider-factory.ts::getImageModel(route)`（仅 openai profile，`createOpenAI(...).image(model)`），`image-generate.ts` 改走 `experimental_generateImage`；`aspectRatio` 映射为 gpt-image 三档 `size`（横 1536x1024 / 竖 1024x1536 / 方 1024x1024），token 用量从 `providerMetadata.openai.images[0]` 取（`generateImage` 无 `result.usage`）；请求侧 fetch 剥 `response_format`（SDK 清单外型号会被补上、gpt-image 端点拒收）。配置：独立 profile `openai-image` 读 `OPENAI_API_IMAGE_KEY`（与文本 `OPENAI_API_KEY` 分离），`llm-config.example.json` / `.env.example` / schema 描述同步。`withProviderDefaults` 的 openai `store:false` 不涉及生图路径（Images API 无 store）。已知语义微变（评审 Minor）：mediaType 由 `ai` 按字节魔数推断、识别不出回退 `image/png`（旧 Google 路径用 provider 声明的 MIME），GIF 等可识别格式仍被白名单拒绝；配置 `outputFormat: png` 下现实风险低 |
 | 2026-09-16 | 三条 tool-loop 系统提示词补齐早已暴露却从未介绍的证据工具：`query-prompt` 的 `QUERY_READ_TOOL_PROMPT` 新增 `wiki_inspect` 与 `source_search` / `source_read`（来源正文只作背景、不作引用），`wiki_list` 改为「分页、`nextCursor` 非 null 必须续翻」（此前写「list every page」，页数过百即假话），propose 段删掉弃用别名 `wiki_reenrich`；`fix-prompt` Tools 段新增来源两工具，**contradiction 条目改为先 `source_search`（按 `pageSlug`）/ `source_read` 查原始资料再裁决**，原文也定不了才跳过，并补一句「只读工具抛错同样停止该动作」；`curate-prompt` 新增 `wiki_inspect`（merge / split / delete 前看出入链）。三个测试文件各加断言。spec 见 `docs/specs/2026-09-16-tool-prompt-alignment.md` |

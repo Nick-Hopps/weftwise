@@ -65,7 +65,7 @@
 | `/api/jobs` | GET | 列出任务（支持 `status` / `type` / `subjectId` filter） |
 | `/api/jobs/[id]` | GET | 取单个任务详情 |
 | `/api/jobs/[id]/events` | GET (SSE) | Server-Sent Events 流，供前端实时追踪任务进度；支持 `Last-Event-Id` 续播 |
-| `/api/pages` | GET | 列出 wiki 页面（按 `?subjectId` 过滤，排除 `meta` tag） |
+| `/api/pages` | GET | 列出当前 subject 的 wiki 页面：内容页按主题学习路线清单（`reading-path/store` + `sortByReadingPath`）排列、不在清单的按标题追加，meta 页（index/log）排在最后（此前文档写「排除 meta」与实现不符，实现一直是全量返回） |
 | `/api/pages/[...slug]` | GET | 读取单个页面（含 frontmatter、body、backlinks）；404 时返回 `otherSubjects: [{subjectId, slug, title}]` 提示；响应含整文件 raw 字段（供编辑器加载）|
 | `/api/pages/[...slug]` | DELETE | 删除单个页面；DRY 复用 `services/page-write.ts::validateDeleteTarget`（守卫：`index`/`log` 系统页及 meta-tag 页禁删，404 不存在）+ `executePageDelete`（Saga 事务 + embed 回填 enqueue）；响应附 `brokenBacklinks: number`（原来指向被删页的同-subject 链接数，供调用方提示用户清理）|
 | `/api/pages/[...slug]` | PUT | 改整文件 markdown（Saga 重索引）。若 frontmatter 标题变化且 `refreshReferences`(默认 true)，同事务把本 subject 内以旧标题书写的 `[[Old Title]]` 引用重写为新标题（排除自引用页），返回 `referencesUpdated` 计数；slug/URL/文件不动 |
@@ -189,6 +189,7 @@ src/app/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-28 | 学习路线：`GET /api/pages` 按主题路线清单排序（meta 页置后）；`DELETE /api/subjects/[id]` 与 `/api/reset` 一并清理 `.llm-wiki/reading-path/<slug>`，且**只在目录确实存在时才进 commit 路径**（从未存在的路径会让暂存整体失败——既有的 `raw/`、`.llm-wiki/sources/` 路径同样有此隐患，未在本次处理）；`POST /api/history/[id]/revert` 在逆操作恢复了已删页时入队 `reading-path` job。spec 见 `docs/specs/2026-09-28-reading-path.md` |
 | 2026-09-23 | `PATCH /api/subjects/[id]` 带 `name` 时在改名后调 `services/subject-meta-sync::syncSubjectMetaTitles`，把 index/log 元页面标题同步为新名（幂等，同名零写入）；响应附 `metaPagesSynced`，同步失败（如 subject 维护中）记 `false` 并 warn，改名本身不回滚。spec 见 `docs/specs/2026-09-23-subject-rename-meta-titles.md` |
 | 2026-09-17 | 「自定义研究」入口从 Health 迁到采集页：`ingest-workbench` 新增第四个 Tab「研究主题」，输入主题 → 复用 `ResearchBriefDialog`（`allowWebSearch=false`，无联网选项）→ 确认即 `POST /api/ingest` 的 prompt 分支，与文本模式一样切到任务详情；状态在新 hook `use-research-brief-draft.ts`（刻意不与 health-view 的 `openBriefDialog` 共用）。零 API 改动。spec/plan 见 `docs/{specs,plans}/2026-09-17-ingest-research-topic-entry.md` |
 | 2026-09-11 | `/api/lint` 删除 verification 模式与响应 `mode` 字段：请求只区分 subject-scoped 与 `allSubjects`，带 `verification` 的请求按未知字段忽略而非报错 |

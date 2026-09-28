@@ -42,6 +42,7 @@ describe('llm-config.example.json', () => {
       'ingest:writer-section', 'ingest:enricher', 'ingest:image',
       'ingest:verifier', 'ingest:verifier-triage', 'ingest:verifier-apply',
       'reenrich:supplement', 'explain:card',
+      'reading-path:summary', 'reading-path:order',
     ];
 
     expect(new Set(Object.keys(example.tasks))).toEqual(new Set(expected));
@@ -61,6 +62,8 @@ describe('llm-config.example.json', () => {
     expect(jsonSchemaText).toContain('"effort"');
     expect(jsonSchemaText).toContain('"research:queries"');
     expect(jsonSchemaText).toContain('"ingest:image"');
+    expect(jsonSchemaText).toContain('"reading-path:summary"');
+    expect(jsonSchemaText).toContain('"reading-path:order"');
   });
 
   it('编辑器 JSON Schema 声明学习路线预算字段（taskRoute 为 additionalProperties: false）', () => {

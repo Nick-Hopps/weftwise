@@ -48,6 +48,17 @@
       "model": "deepseek-v4-flash",
       "maxTokens": 4096
     },
+    "reading-path:summary": {
+      "profile": "deepseek-default",
+      "model": "deepseek-v4-flash",
+      "maxTokens": 4096
+    },
+    "reading-path:order": {
+      "profile": "deepseek-default",
+      "model": "deepseek-v4-flash",
+      "maxTokens": 16384,
+      "fullRerankLimit": 80
+    },
     "research:queries": {
       "profile": "deepseek-default",
       "model": "deepseek-v4-flash",

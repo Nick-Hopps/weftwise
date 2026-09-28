@@ -17,7 +17,7 @@
 |------|------|
 | `shell.tsx` | 主 Shell，含 Header + Sidebar + 主内容 + 可伸缩 ContextPanel（`pointer` 事件实现拖拽宽度）|
 | `header.tsx` | 顶栏：logo、`<SubjectSwitcher />`、面包屑、命令面板触发、dark mode toggle、context panel toggle |
-| `sidebar.tsx` | 左侧目录树（按 `currentSubjectId` 过滤的 wiki pages + 最近访问）；Sources 对 URL Source 展示 worker 已持久化的网页标题与描述，普通文件也优先使用持久化展示元数据，缺失时回退 filename |
+| `sidebar.tsx` | 左侧目录树（按 `currentSubjectId` 过滤的 wiki pages + 最近访问）；页面**保持 `/api/pages` 返回的学习路线顺序、不按标题重排**，分组经 `sidebar-order.ts::groupPagesInOrder`（组内保序、组间按首篇位置）；Sources 对 URL Source 展示 worker 已持久化的网页标题与描述，普通文件也优先使用持久化展示元数据，缺失时回退 filename |
 | `subject-switcher.tsx` | 🔀 cmdk + 自定义浮层；显示 subjects 列表；⌘O 唤起；切换时写 store + cookie + 失效相关 query 缓存（范围由 `useSwitchSubject` 统一维护） + `router.refresh()`；"New subject…" 改调 openSubjectDialog（删 ?new=1），切换复用 useSwitchSubject |
 | `context-panel.tsx` | 右侧页面 Context 检查器（backlinks / frontmatter / mini-graph） |
 | `context-panel-sheet.tsx` | Context 的移动端右侧抽屉版本 |
@@ -212,6 +212,7 @@ src/components/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-09-28 | 侧边栏改为保持 `/api/pages` 的学习路线顺序：删去 `visiblePages` 的 `title.localeCompare` 与组名字典序，新增纯函数 `layout/sidebar-order.ts::groupPagesInOrder`；任务面板新增 `reading-path` job 文案（`jobs.activity.readingPath`），完成时沿用「任一 job 完成即失效 `['pages']`」刷新导航树。spec 见 `docs/specs/2026-09-28-reading-path.md` |
 | 2026-09-23 | `subject-dialog.tsx` 编辑保存成功后额外 invalidate `['pages']`：改名会在服务端同步 index/log 元页面标题，导航树需立即显示新标题。spec 见 `docs/specs/2026-09-23-subject-rename-meta-titles.md` |
 | 2026-09-19 | 阅读页横向溢出归零：`page-actions` 最右侧控件（有来源时是 Sources，否则 Edit）改 `tip-br`——`.tip::after` 气泡透明但计入滚动宽度，居中气泡伸出正文右内边距 6px 让 `main`（`overflow-y:auto` ⇒ `overflow-x` 也是 auto）可横滚；`highlights-layer` 覆盖层宽度改取 `clientWidth`（容器从不合法横滚，照抄 `scrollWidth` 会把瞬时溢出固化成真实盒子，与气泡叠加后各自去掉都不复原）；`page-renderer` prose 加 `break-words` + `[&_pre]:overflow-x-auto`（callout 内 ASCII 图 `pre` 不是直接子元素，`[&>pre]` 命中不到，390 宽溢出 403px）；`explain-card` 头部折叠按钮与引文 span 加 `min-w-0`。四处各有类名断言测试锁住 |
 | 2026-09-16 | `health/finding-row.tsx` 新增 finding 类型 `malformed-math` 的图标（`Sigma`）与文案键 `health.finding.malformedMath`（en「Malformed math」/ zh-CN「公式定界符异常」）；行为完全由服务端 plan 驱动（路由到 fix），前端无类型专属逻辑。spec 见 `docs/specs/2026-09-16-math-fence-reflow-and-lint.md` |
