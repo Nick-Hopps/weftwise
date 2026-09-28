@@ -34,7 +34,7 @@ Write exactly one sentence (about 50 Chinese characters, or 30 English words, at
 - which prerequisite ideas it depends on (if any);
 - what later topics it prepares the reader for (if evident).
 
-Base it on the page as written. No markdown, no quotes, no list, no numbering.`;
+Base it on the page as written. Plain text only: no markdown, no [[wikilinks]] (name related topics in words), no quotes, no list, no numbering.`;
 
 export function buildPathSummaryUserPrompt(page: { title: string; body: string }, ctx: PromptContext): string {
   const truncated = page.body.length > PATH_SUMMARY_BODY_CHAR_LIMIT;

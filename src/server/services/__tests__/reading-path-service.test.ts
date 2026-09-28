@@ -206,6 +206,14 @@ describe('generatePathSummaries', () => {
     expect(warnings).toHaveLength(1);
   });
 
+  it('摘要里的 [[wikilink]] 确定性还原为纯文本（实测模型会从正文抄链接进来）', async () => {
+    llm.generateStructuredOutput.mockResolvedValue({
+      pathSummary: '依托 [[major-scales|大调音阶]] 与 [[triads]]，为 [[other:transposition]] 打基础。',
+    });
+    const out = await generatePathSummaries(subject, [{ slug: 'a', title: 'A', body: 'x' }], { language: 'zh' });
+    expect(out.get('a')).toBe('依托 大调音阶 与 triads，为 transposition 打基础。');
+  });
+
   it('已中止时上抛而非吞掉', async () => {
     const controller = new AbortController();
     controller.abort();

@@ -73,6 +73,18 @@ function routingText(page: ReadingPathPage): string {
   return summary ? `${page.title}: ${summary}` : page.title;
 }
 
+/**
+ * 摘要只作排序元数据：模型偶尔从正文抄 `[[target|alias]]` 进来（实测），确定性还原为纯文本——
+ * 有别名取别名，否则取去掉 subject 前缀与锚点的 target。
+ */
+function stripWikiLinks(text: string): string {
+  return text.replace(/\[\[([^\]|]+?)(?:\|([^\]]+?))?\]\]/g, (_m, target: string, alias?: string) => {
+    if (alias?.trim()) return alias.trim();
+    const page = target.split('#')[0];
+    return page.slice(page.lastIndexOf(':') + 1).trim();
+  });
+}
+
 /** 模型可能回显展示格式（`slug [NEW]`）或多余空白：规整回真实 slug */
 function normalizeSlug(raw: string): string {
   return raw.trim().replace(/\s*\[NEW\]$/i, '').trim();
@@ -293,7 +305,7 @@ export async function generatePathSummaries(
           {},
           { usageSubjectId: subject.id, abortSignal: options.abortSignal, schemaRetries: 2 },
         );
-        const note = result.pathSummary.trim();
+        const note = stripWikiLinks(result.pathSummary).trim();
         if (note) out.set(page.slug, note);
       } catch (err) {
         if (options.abortSignal?.aborted) throw err;

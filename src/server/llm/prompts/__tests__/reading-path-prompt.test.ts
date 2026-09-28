@@ -23,6 +23,7 @@ describe('pathSummary prompt', () => {
     expect(prompt).toContain('两音之间的距离');
     expect(PATH_SUMMARY_SYSTEM_PROMPT).toMatch(/one sentence/i);
     expect(PATH_SUMMARY_SYSTEM_PROMPT).toMatch(/prerequisite|depends on/i);
+    expect(PATH_SUMMARY_SYSTEM_PROMPT).toMatch(/\[\[wikilinks\]\]/);
   });
 
   it('正文超长时截断并注明', () => {
