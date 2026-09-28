@@ -802,9 +802,9 @@ export interface ChangesetEntry {
   contentEncoding?: ChangesetContentEncoding;
   /** 新 canonical 页面由哪个旧路径迁移而来；仅允许出现在 wiki create entry。 */
   movedFromPath?: string;
-  /** 受 Saga 管理但不属于页面索引的 vault 辅助文件（当前仅 source sidecar）。 */
+  /** 受 Saga 管理但不属于页面索引的 vault 辅助文件（source sidecar / 资产 / 学习路线清单）。 */
   auxiliary?: boolean;
-  auxiliaryKind?: 'source-sidecar' | 'asset';
+  auxiliaryKind?: 'source-sidecar' | 'asset' | 'reading-path';
   assetFor?: string;
   /** Enricher page checkpoint carries generated assets for crash recovery. */
   attachments?: ChangesetAssetEntry[];

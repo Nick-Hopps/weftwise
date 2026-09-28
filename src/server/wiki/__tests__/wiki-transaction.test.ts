@@ -143,6 +143,25 @@ describe('validateChangeset', () => {
     ]);
   });
 
+  it('学习路线清单：只允许当前 Subject 的 order.json，且须为合法 JSON', () => {
+    const entry = (path: string, content = '{"version":1,"order":["a"]}'): ChangesetEntry => ({
+      action: 'update', path, content, auxiliary: true, auxiliaryKind: 'reading-path',
+    });
+    expect(validateChangeset(makeChangeset([entry('.llm-wiki/reading-path/general/order.json')])))
+      .toEqual({ valid: true, errors: [], warnings: [] });
+
+    expect(validateChangeset(makeChangeset([entry('.llm-wiki/reading-path/other/order.json')])).errors)
+      .toEqual([expect.stringContaining('Auxiliary reading-path path is invalid')]);
+    expect(validateChangeset(makeChangeset([entry('.llm-wiki/reading-path/general/x.json')])).errors)
+      .toEqual([expect.stringContaining('Auxiliary reading-path path is invalid')]);
+    // 未声明 kind 的 auxiliary 仍按 source sidecar 判，不得借道写清单
+    expect(validateChangeset(makeChangeset([{
+      action: 'update', path: '.llm-wiki/reading-path/general/order.json', content: '{}', auxiliary: true,
+    }])).errors).toEqual([expect.stringContaining('not an allowed source sidecar')]);
+    expect(validateChangeset(makeChangeset([entry('.llm-wiki/reading-path/general/order.json', '{bad')])).errors)
+      .toEqual([expect.stringContaining('valid JSON')]);
+  });
+
   it('图片资产允许关联规范化的 Unicode 页面 slug', () => {
     const cs = makeChangeset([{
       action: 'create',
@@ -464,6 +483,27 @@ describe('applyChangeset', () => {
       expect.any(String),
       ['wiki/general/new.md', 'wiki/general/old.md', sidecarPath],
     );
+  });
+
+  it('学习路线清单与页面同一次写盘、同一个 commit，且不进页面索引', async () => {
+    const orderPath = '.llm-wiki/reading-path/general/order.json';
+    const cs = makeChangeset([
+      { action: 'create', path: 'wiki/general/a.md', content: VALID_CONTENT },
+      {
+        action: 'create', path: orderPath, content: '{"version":1,"order":["a"]}',
+        auxiliary: true, auxiliaryKind: 'reading-path',
+      },
+    ]);
+    await applyChangeset(cs);
+    expect(storeMocks.writeVaultFiles).toHaveBeenCalledWith([
+      { path: 'wiki/general/a.md', content: VALID_CONTENT },
+      { path: orderPath, content: '{"version":1,"order":["a"]}' },
+    ]);
+    expect(gitMocks.commitVaultChanges).toHaveBeenCalledWith(
+      expect.any(String),
+      ['wiki/general/a.md', orderPath],
+    );
+    expect(indexerMocks.indexTouchedPages).toHaveBeenCalledWith('s1', ['a']);
   });
 
   it('锁内发现 Subject 已删除时拒绝写入并释放 vault 锁', async () => {
