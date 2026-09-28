@@ -26,18 +26,18 @@
   - 质量上限：`fullRerankLimit`，默认 80，可在 task 配置覆盖——「装得下」不等于「排得好」（lost in the middle），初值为先验，待成功标准 1/2 实测后调整。
   - 不做上下文窗口自动探测：`LanguageModelV2` 只暴露 `provider`/`modelId`/`supportedUrls`，`@ai-sdk/*` 与 gateway 类型均无窗口字段；供应商原生接口只有 Gemini / Ollama 可查，主路径的 OpenAI-compatible 三方代理不可靠；「超长报错再缩」受代理错误体不透明所限不可行。也不维护内置「模型 → 窗口」表（代理别名对不上、随模型更新过期）。
 - **D4 排序摘要 `pathSummary`。**
-  - 从**最终正文**生成（现有 `summary` 来自 planner、先于正文写就且之后不更新，且偏长），一句话（中文约 50 字内），说明本页讲什么、依赖什么基础、为什么内容铺路；语言跟随 subject 的 languageDirective。
+  - 从**最终正文**生成（现有 `summary` 来自 planner、先于正文写就且之后不更新，且偏长），一句话（中文约 50 字内），说明本页讲什么、依赖什么基础、为什么内容铺路；语言跟随全局 wiki 语言（`getWikiLanguage()` → `renderLanguageDirective`，项目无 per-subject 语言）。
+  - 生成位置（2026-09-28 落点核查后修订，原定「verifier 之后加逐页 pipeline step」不可行：augmentation `off` 时 `buildIngestSteps` 去掉 enricher/verify；fanout 输出必须是整页 `ChangesetEntry`，小结构接不进 frontmatter）：在 `finalizeIngest` 内对 `ctx.pending` 中本批页的最终正文逐页直接调用 `generateStructuredOutput('reading-path:summary', …)`，改写 entry frontmatter 后再 `commitPending`（读最终内容的先例：`pendingPageTags`）。已知代价：直接调用不经 `ctx.budget` 记账（与 `research:brief` 等一致），每页输出仅一句话。
   - 存 frontmatter 新字段 `pathSummary`，**必须**同步加入 `WikiFrontmatter` 类型、`parseFrontmatter`、`serializeFrontmatter` 白名单——否则所有 parse → serialize 写入路径会静默丢弃。正文不渲染。
   - 刷新时机：ingest 新建/更新页时生成；re-enrich 时重生成；Fix / Curate / 手动编辑等局部改动不重算（已知代价：可能轻微过时）。
-- **D5 两个共用 task**（`<pipeline>:<stage>` 开放命名空间，无需改 task schema）：
+- **D5 两个共用 task**（`<pipeline>:<stage>` 开放命名空间，无需改 task schema；仅作 `generateStructuredOutput` 的 task 名，**不做成 skill**——`skillTaskKey` 只替换首个连字符，skill id `reading-path-summary` 会路由成 `reading:path-summary`）：
   - `reading-path:summary`——逐页生成 `pathSummary`（可路由便宜模型）；
   - `reading-path:order`——整体重排与局部插入。
-- **D6 局部插入（> N）。**
-  - 候选：复用 `search/hybrid-retrieval.ts::hybridRankSlugs`（FTS + 向量 RRF，未配 embedding 自动退纯 FTS），查询文本 = 新页「标题 + `pathSummary`」；
-  - K 与 N 同口径由预算推算，上限 20；
-  - 同批多个新页一次调用，候选取并集，LLM 同时决定新页间相对顺序；并集超预算则拆批；
-  - 输出每个新页的 `after: <slug> | null`（null = 插到最前）；锚点不在候选集 → 确定性追加末尾并告警；
-  - 召回为零时用清单末尾若干篇补足候选。实现时先确认 `pagesRepo.searchPages` 对长查询的匹配语义（AND/OR），据此决定截短或拆关键词。
+- **D6 局部插入（> N）：标题级全景为主，检索候选为末级兜底。**（2026-09-28 修订：原定以 `hybridRankSlugs` 检索 K 个候选为主。核查发现当前环境未配 `tasks.embedding`、`page_embeddings` 为空，只剩纯 FTS；FTS 表用默认 `unicode61` 分词，连续中文成单一 token，`sanitizeFtsQuery` 为引号词隐式 AND——中文主题下「标题 + pathSummary」查询基本零召回，局部插入会恒退兜底。）
+  - **标题级全景**：LLM 看**全部**页的 slug + 标题（按当前顺序、不带摘要）+ 新页 `pathSummary`，输出每个新页的 `after: <slug> | null`（null = 插到最前）；同批多个新页一次调用，LLM 同时决定新页间相对顺序。不依赖 embedding / FTS，且看得到路线全局。
+  - 标题全景容量 `N_title` 与 D3 同一预算公式（每篇仅 slug + 标题）推算，不设质量上限（只选锚点）。
+  - **末级兜底**（页数 > `N_title`）：复用 `hybridRankSlugs`（配了 embedding 走向量，否则 FTS），查询文本 = 新页标题 + `pathSummary`，K 与预算同口径、上限 20；召回不足时用清单末尾若干篇补足，并告警。
+  - 锚点不在给定集合 → 确定性追加末尾并告警。
 - **D7 触发路径：一个核心函数，两种接法。**
   - **Ingest（含 Research 批量话题）**：`finalizeIngest` 内联——为本批页生成摘要 → 重排 → 以新顺序渲染 index.md，同一 Saga 一次提交（不另起 job，避免先提交「新页堆末尾」的 index 再提交重排版的双提交与错序窗口）。
   - **其他新建路径**（Save-to-Wiki / Query 建页提案 `createPageInSubject`、Curate `createPage`、History 回滚恢复）：入队新 job 类型 `reading-path`；同 subject 已有排队中的同类 job 则不重复入队。job 补齐缺失 `pathSummary` → 重排 → 写清单 → 重渲染 index.md。顺带补上「非 ingest 建页后 index.md 不更新」的既有缺口。
@@ -52,12 +52,14 @@
 
 ## 约束
 
-- **清单存储**：`vault/.llm-wiki/reading-path/<subject-slug>.json`，内容 `{ version, order: [slug...], updatedAt }`。subject 改名不改 slug，路径稳定。
-- **经 Saga 提交**：与 index.md 同一次 changeset / git commit。`wiki-transaction.ts` 的 auxiliary 路径白名单目前只允许资产与 `.llm-wiki/sources/<subject>/*.json`，需新增本文件路径。
+- **清单存储**：`vault/.llm-wiki/reading-path/<subject-slug>/order.json`，内容 `{ version, order: [slug...], updatedAt }`。subject 改名不改 slug，路径稳定。采用「每 subject 一目录」形态，使删除 / reset / ZIP（条目须 ≥2 段、按目录映射）沿用既有逻辑。
+- **经 Saga 提交**：与 index.md 同一次 changeset / git commit，作为 auxiliary entry（新 `auxiliaryKind: 'reading-path'`）。`wiki-transaction.ts` 的 auxiliary 路径白名单目前只允许资产与 `.llm-wiki/sources/<subject>/*.json`，需新增本文件路径。
 - **清单校验（确定性修复）**：LLM 输出须为页面集合的一个排列——未知 / 重复 slug 丢弃；缺失页按旧清单中的相对位置补回；旧清单也没有的追加末尾。
 - **排序生效点**：`/api/pages` 服务端按清单排序返回；侧边栏不再按标题排序；不在清单中的页按标题追加末尾。
 - **生命周期**：Subject ZIP 导出 / 导入包含清单文件（`subject-archive-core.ts` 路径映射同步扩展，`slugOverride` 时落到新 slug 路径）；删除 subject 与 `/api/reset` 一并清理；`db:rebuild` 不受影响（文件即真实源）。
-- **配置字段**：路由配置 schema 新增可选 `contextWindow`；`reading-path:order` 新增可选 `fullRerankLimit`。
+- **排序生效点的波及**：`/api/pages` 的其他消费方（header、编辑器页面列表、tag 视图）随之变为路线顺序，属预期。
+- **配置字段**：`LLMRouteConfigSchema` 新增可选 `contextWindow` 与 `fullRerankLimit`（后者仅 `reading-path:order` 消费）。schema 非 `.strict()`，未声明的键会被 zod 静默剥离，故须三处同步：zod schema、`task-router.ts::resolveTask` 的显式拷贝、手维护的 `llm-config.schema.json`（`additionalProperties: false`）；`llm-config.example.json` 若列出新 task，同步 `config-example.test.ts` 的 key 清单。
+- **job 去重**：`reading-path` 入队用 `queue.getOrCreateJobAtomic`，matcher 只认同 subject 的 `pending` job（`lintRanAt: null` 时候选含已完成 job，须在 matcher 过滤）。
 - **并发**：`reading-path` job 属非 Ingest job，遵循 worker 既有「非 Ingest 独占」调度；写入受 vault 锁保护，读清单 → 提交之间按 `expectedPreHead` 防并发覆盖（参照改名同步 I1 的处置）。
 
 ## 成功标准
@@ -65,7 +67,7 @@
 1. **顺序合理**：回填后「基础乐理」顺序符合研究提示词的教学脉络（音名半音 → 指板 → 音程 → 音阶调号 → 和弦 → 级数），「线性代数概览」排在前列。人工审阅，结论记入本文。
 2. **重复稳定**：页面集合不变时连续整体重排 3 次，顺序完全相同或 Kendall τ ≥ 0.95。
 3. **无序号**：index.md 与侧边栏不出现编号；frontmatter / slug 不含序号字段或前缀。
-4. **N 计算**：`maxTokens` / `contextWindow` / `fullRerankLimit` 三者取最小，缺省值与边界情况有单测。
+4. **N 计算**：`maxTokens` / `contextWindow` / `fullRerankLimit` 三者取最小；`N_title` 同口径（无质量上限）；缺省值与边界情况有单测。
 5. **清单校验**：未知 / 重复 / 缺失 slug 的确定性修复有单测；渲染结果完整性有单测。
 6. **失败不阻断**：排序抛错时 ingest 完成、旧顺序保留、新页追加末尾、有 `ingest:warn`（单测）。
 7. **frontmatter 往返**：`pathSummary` 经 parse → serialize 不丢失（单测）。
