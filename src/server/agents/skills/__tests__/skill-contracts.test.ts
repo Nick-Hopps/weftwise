@@ -101,8 +101,9 @@ describe('reenrich-supplement 图位契约（spec 2026-12-01-reenrich-figure-slo
   };
 
   it('版本不低于 v4', () => expectAtLeastVersion(src, 4));
-  it('可以把模拟空间结构的文字块换成图位 + 表格或列表', () => {
-    expect(src).toMatch(/Replace a block that simulates spatial structure/i);
+  it('必须处理每一个模拟空间结构的文字块：换成图位 + 表格或列表（T3 验收：只写「可以」时模型只换了 1/4）', () => {
+    expect(src).toMatch(/Replace every block that simulates spatial structure/i);
+    expect(src).toMatch(/must not remain/i);
     expect(src).toMatch(/table or list/i);
   });
   it('事实保留是硬性条件', () => {
