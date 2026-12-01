@@ -79,6 +79,8 @@ describe('agentToolContext', () => {
       action: 'create', path: 'assets/general/id.webp', content: 'aW1hZ2U=', contentEncoding: 'base64',
       auxiliary: true, auxiliaryKind: 'asset', assetFor: '3d图形学基础',
     });
+    const events = vi.mocked(agent.emit).mock.calls.filter(([type]) => type === 'ingest:figure');
+    expect(events.at(-1)?.[2]).toMatchObject({ outcome: 'passed', items: FIGURE.items });
   });
 
   it('核查不通过：返回失败结果（不抛错），不暂存资产，事件带上原因', async () => {
@@ -88,7 +90,7 @@ describe('agentToolContext', () => {
     await expect(ctx.generateImage?.(FIGURE)).resolves.toEqual({ type: 'failed', reason: 'check-failed', problems: ['1. x — 画错了'] });
     expect(agent.pending.entries).toEqual([]);
     const events = vi.mocked(agent.emit).mock.calls.filter(([type]) => type === 'ingest:figure');
-    expect(events.at(-1)?.[2]).toMatchObject({ slug: 'p', source: 'enricher-tool', caption: '坐标变换示意图', outcome: 'degraded', reason: 'check-failed' });
+    expect(events.at(-1)?.[2]).toMatchObject({ slug: 'p', source: 'enricher-tool', caption: '坐标变换示意图', items: FIGURE.items, outcome: 'degraded', reason: 'check-failed' });
   });
 
   it('生图与核查的用量都计入任务 token 预算（评审 I-2）', async () => {

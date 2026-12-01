@@ -66,7 +66,7 @@ describe('resolveFigureSlotsForPage', () => {
       { action: 'create', path: 'assets/music/八度形状.webp', content: 'QUJD', contentEncoding: 'base64', auxiliary: true, auxiliaryKind: 'asset', assetFor: 'fretboard' },
     ]);
     expect(figureEvents(ctx)).toEqual([
-      { slug: 'fretboard', caption: '八度形状', style: 'diagram', why: '需要同时看到 八度形状', outcome: 'passed', generations: 1 },
+      { slug: 'fretboard', caption: '八度形状', style: 'diagram', why: '需要同时看到 八度形状', items: ['八度形状 的第一条。'], outcome: 'passed', generations: 1 },
     ]);
   });
 
@@ -77,7 +77,7 @@ describe('resolveFigureSlotsForPage', () => {
     expect(out).toContain('> [!diagram] 📊 时间轴\n> - 时间轴 的第一条。');
     expect(ctx.pending.entries).toEqual([]);
     expect(figureEvents(ctx)).toEqual([
-      { slug: 'p', caption: '时间轴', style: 'diagram', why: '需要同时看到 时间轴', outcome: 'degraded', reason: 'check-failed', problems: ['1. x — 画错了'], generations: 3 },
+      { slug: 'p', caption: '时间轴', style: 'diagram', why: '需要同时看到 时间轴', items: ['时间轴 的第一条。'], outcome: 'degraded', reason: 'check-failed', problems: ['1. x — 画错了'], generations: 3 },
     ]);
   });
 

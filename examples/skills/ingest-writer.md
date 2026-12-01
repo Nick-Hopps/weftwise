@@ -2,7 +2,7 @@
 id: ingest-writer
 name: Ingest Writer
 description: Write a thorough, self-contained teaching article for a single planned wiki page, spending explanatory budget on its flagged hard concepts.
-version: 11
+version: 12
 tools:
   - wiki.read
   - wiki.search
@@ -64,19 +64,27 @@ Writing the specification:
 
 Keep each figure sparse — a picture with many precise marks rarely comes out right, and one wrong mark rejects the whole picture:
 
-- **At most 5 items**, of which one describes the base (e.g. how many strings and frets).
+- **At most 5 items**, of which one describes the base: the object, its counted parts, their labels and the position convention all go in that one item. Marks of the same kind share an item, and their total count goes with them.
 - **One idea per figure**: about 6 marks in total (dots, crosses, arrows) at most. If you need to show two things, use two slots or put the lesser one in prose.
 - **Short labels only**: a note name inside a dot, a short label such as 「+2品」 beside an arrow. No fingering instructions or sentences as labels, and no parenthetical notes inside a label (not 「+3品（跨G–B补偿+1品）」).
 - **Explanation belongs in the prose**, before or after the slot — why it works, what the rule is. The figure only shows where things are.
 - **Draw only the range the explanation needs** (frets 3–8, not 1–12).
+- **Start from the real thing, then count its parts.** Name the object and the view the way the field normally draws it, then give its parts as numbers: how many lines, dividers, rows or columns are drawn in total ("exactly one horizontal line", "exactly six vertical lines"). Do not identify a line by an ordinal name alone — "the sixth line" can be drawn as six lines. Give every line that carries a mark a quoted label placed outside the drawing.
+- **One position convention for the whole figure.** Say whether marks sit in the spaces between dividing lines or on the lines, and place the scale labels the same way — all under the spaces, or all under the lines. Never label a line and a space along the same edge.
+- **Point at a line or space twice.** Identify it by its label in the picture and by its count from an edge ("the vertical line labelled 「B」, the second from the left").
+- **One label per spot.** Scale labels go once along an edge; names go on the marks. Never ask for two labels at the same spot.
+- **Quote only text that must appear.** Directions and orientation (left to right, towards the top) are written without quotes and are not labels.
+- **Say what is there, and count one kind of mark.** Write "exactly two solid dots in the whole picture", not "no dots on the middle row" and not "show only the part from … to …". Never count something as broad as "numbers" or "labels": another label may contain one.
+- **Leave out incidental attributes.** Line thickness, exact centring, decoration: each is one more way for a correct picture to be rejected. State one only when the explanation depends on it.
+- **Keep the span short.** If the points to show are far apart, put them in a table or prose instead of one long figure.
 
 - Write it in the `languageDirective` language and make it readable on its own — if the image fails its check, these lines become the text the reader sees.
 - Describe only what is in the picture, where, and with what labels — no drawing style, colours-for-decoration or rendering instructions; style is handled elsewhere.
-- Give positions explicitly (string 5, fret 3; cell B2; the third node from the left). Quote every text string that must appear in the picture exactly, e.g. 「1弦」, and keep such strings short.
-- Write only the facts the reader needs. Do not pin down incidental numbers ("several clearly separated shading bands", not "two to three bands") — every item is checked literally, and an over-precise item rejects a correct picture.
+- Give positions explicitly (the line labelled 「B」, the second from the left; cell B2; the third node from the left). Quote every text string that must appear in the picture exactly, e.g. 「1弦」, and keep such strings short.
+- Write only the facts the reader needs. Do not pin down incidental numbers ("several clearly separated shading bands", not "two to three bands") — every item is checked literally, and an over-precise item rejects a correct picture. Counts of the object's parts and of the marks are not incidental.
 - Never leave a slot for precise geographic shapes (borders, coastlines, territories): they cannot be drawn or checked reliably — describe them in prose.
 
-Never simulate spatial structure with code blocks or character art (aligned columns of letters, `|`/`-` grids, arrows drawn with text). Tables and lists are fine for data that is genuinely tabular or sequential (e.g. "string 6 E → string 5 A: 5 semitones"). Pure flow, relation, sequence or formula diagrams are left to a later stage that draws Mermaid / KaTeX — do not slot them.
+Never simulate spatial structure with code blocks or character art (aligned columns of letters, `|`/`-` grids, arrows drawn with text). Tables and lists are fine for data that is genuinely tabular or sequential (e.g. "string 6 E → string 5 A: 5 semitones"). Pure flow, relation, sequence or formula diagrams are left to a later stage that draws Mermaid / KaTeX — do not slot them. An established plain-text notation that people in the field already read as text — music tablature, a chess move list, a chemical formula written on one line, a directory tree — is not character art: keep it in a code block and do not slot it.
 
 In faithful mode (`expositionDirective` says FAITHFUL MODE) do not leave figure slots.
 
