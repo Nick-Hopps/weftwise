@@ -75,6 +75,8 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '4989be77c717ab1f776cc2de28011764b174638e185558066185d4ac482d3c64',
     // v2 原版（v3 起要求 `$$` 围栏独占一行，2026-09-16）
     'c6f12a8cdaa0964d90616ce37cb06076f1af619e7a4aa1c94f5a86a388dcbb0d',
+    // v3 原版（v4 起可把模拟空间结构的文字块换成图位 + 表格并新增图位，2026-12-01）
+    'db5e1fcc1e4780acd7c7f17dd2ff160e0f7dbb380ff813784c47ca63d15f209e',
   ],
 };
 
