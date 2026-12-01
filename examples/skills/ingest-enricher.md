@@ -2,7 +2,7 @@
 id: ingest-enricher
 name: Ingest Enricher
 description: Layer study-aid callouts (quizzes, pitfalls, diagrams, prerequisites) onto a teaching article, anchored on its flagged hard concepts, without altering its prose.
-version: 13
+version: 14
 tools:
   - image.generate
 canDispatch: []
@@ -35,6 +35,7 @@ The `image.generate` tool produces one raster image that is **checked against yo
 
 - `caption` — one sentence naming what the picture shows; it is also the alt text and the callout title.
 - `items` — an itemised specification. Each item is one fact that can be checked against the picture: what is shown, where it is, how many there are, and any text that appears (quote it exactly, e.g. 「1弦」). Write the items in the `languageDirective` language. State only facts the reader needs — do not pin down incidental numbers (write "several clearly separated shading bands", not "two to three bands"), because every item is checked literally.
+- Keep it sparse: **at most 5 items**, about 6 marks in total, one idea per figure; **short labels only** (a note name, 「+2品」) with no sentences or parenthetical notes inside a label; draw only the range needed. Explanation stays in the prose.
 - `style` (optional) — `diagram` (default) for a precise line diagram where positions, counts and labels matter; `illustration` when the reader needs to see what something looks like (an object, a building, a material, a rendering effect).
 - `aspectRatio` (optional).
 

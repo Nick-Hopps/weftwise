@@ -2,7 +2,7 @@
 id: ingest-writer-section
 name: Ingest Writer Section
 description: Write one section of a deep-dive wiki page as plain markdown body text, following the page outline, terminology conventions, and the tail of the previous section.
-version: 4
+version: 5
 tools:
   - wiki.read
   - wiki.search
@@ -56,9 +56,17 @@ aspect: 16:9
 
 Writing the specification:
 
+Keep each figure sparse — a picture with many precise marks rarely comes out right, and one wrong mark rejects the whole picture:
+
+- **At most 5 items**, of which one describes the base (e.g. how many strings and frets).
+- **One idea per figure**: about 6 marks in total (dots, crosses, arrows) at most. If you need to show two things, use two slots or put the lesser one in prose.
+- **Short labels only**: a note name inside a dot, a short label such as 「+2品」 beside an arrow. No fingering instructions or sentences as labels, and no parenthetical notes inside a label (not 「+3品（跨G–B补偿+1品）」).
+- **Explanation belongs in the prose**, before or after the slot — why it works, what the rule is. The figure only shows where things are.
+- **Draw only the range the explanation needs** (frets 3–8, not 1–12).
+
 - Write it in the `languageDirective` language and make it readable on its own — if the image fails its check, these lines become the text the reader sees.
 - Describe only what is in the picture, where, and with what labels — no drawing style, colours-for-decoration or rendering instructions; style is handled elsewhere.
-- Give positions explicitly (string 5, fret 3; cell B2; the third node from the left). Quote every text string that must appear in the picture exactly, e.g. 「1弦」.
+- Give positions explicitly (string 5, fret 3; cell B2; the third node from the left). Quote every text string that must appear in the picture exactly, e.g. 「1弦」, and keep such strings short.
 - Write only the facts the reader needs. Do not pin down incidental numbers ("several clearly separated shading bands", not "two to three bands") — every item is checked literally, and an over-precise item rejects a correct picture.
 - Never leave a slot for precise geographic shapes (borders, coastlines, territories): they cannot be drawn or checked reliably — describe them in prose.
 

@@ -3,7 +3,7 @@ import { z } from 'zod';
 /**
  * 生成图片的核查：让能看图的模型对照逐项规格判定一张图（spec 2026-12-01-figure-slots「核查」）。
  *
- * 一套判据，示意图与插画共用。提问文字是 T0b 实测定稿的：32 张真实位图（六个题材，
+ * 一套判据，示意图与插画共用。T9 验收后放宽了一处：全角/半角标点与各种短横线视为同一字符（实测这类差异单独拒掉过正确的图）。提问文字是 T0b 实测定稿的：32 张真实位图（六个题材，
  * 其中 12 张是故意画错的）上与人工标注全部一致——放行的错图 0、误拒的对图 0。
  * 改动这里的措辞前先重跑那组实测，「在线上」那条尤其敏感：要求圆心正好在线上时，
  * 正确的指板图 4 张里有 3 张被拒。
@@ -17,7 +17,7 @@ export const FIGURE_CHECK_SYSTEM_PROMPT = [
   "- In a cell, space or region: satisfied only if the element's centre is clearly inside that one cell. If the centre sits on a boundary line between two cells, or you cannot tell which cell it is in, NOT satisfied.",
   '- On a line: satisfied if that line passes through the body of the element; its centre does not have to be exactly on the line. If the element lies wholly between two lines, NOT satisfied.',
   '- Arrangement: left/right, above/below, order and similar relations must match the item.',
-  '- Text: every quoted string must appear exactly as written. Missing, extra or wrong characters mean NOT satisfied.',
+  '- Text: every quoted string must appear exactly as written. Missing, extra or wrong characters mean NOT satisfied. Treat full-width and half-width forms of the same punctuation (（ and (, ： and :) and hyphen, en dash and em dash as the same character, and ignore differences in spacing.',
   '- Attributes such as colour, material, shape and lighting must match in substance.',
   '- Absence: an item saying something is not present (people, text, outlines, other items) is NOT satisfied if that thing is visible anywhere.',
   '- Do not fail an item over drawing or artistic style, level of detail, small spacing differences, cells that are only slightly unequal, or background scenery that the specification does not forbid.',

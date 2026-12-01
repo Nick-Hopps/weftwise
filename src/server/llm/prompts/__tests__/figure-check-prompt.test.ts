@@ -25,6 +25,7 @@ describe('FIGURE_CHECK_SYSTEM_PROMPT —— T0b 定稿的合并判据', () => {
     'centre is clearly inside that one cell',
     'that line passes through the body of the element',
     'every quoted string must appear exactly as written',
+    'Treat full-width and half-width forms of the same punctuation',
     'is NOT satisfied if that thing is visible anywhere',
     'pass is true only if every item is satisfied',
   ])('包含判据：%s', (phrase) => {

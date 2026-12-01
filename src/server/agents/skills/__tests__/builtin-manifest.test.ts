@@ -61,6 +61,17 @@ describe('BUILTIN_UPGRADE_HASHES', () => {
     }
   });
 
+  it('2026-12-01 规格密度规则：改动前原版哈希都在白名单', () => {
+    const BEFORE = {
+      'ingest-writer': '12bd3a316003bd8b797663bfa08f0f2a75a9d0d504c657bc381cb3694212ced8', // v10
+      'ingest-writer-section': 'eba6ee42ee1a1fc80b12ff7742a26e964d1db1fc62e53cc2fa984ceb5e2f8929', // v4
+      'ingest-enricher': '6c8e70fc79638649e714940c01f9fb265a5acd966bc5be787942711e5417ce72', // v13
+    } as const;
+    for (const [skillId, hash] of Object.entries(BEFORE)) {
+      expect(BUILTIN_UPGRADE_HASHES[skillId as keyof typeof BEFORE], skillId).toContain(hash);
+    }
+  });
+
   it('当前模板自身的哈希不得出现在升级白名单里（否则每次启动都自我替换）', () => {
     for (const [skillId, filename] of Object.entries(BUILTIN_SKILLS)) {
       const current = fileSha256(join(EXAMPLES_DIR, filename));

@@ -80,6 +80,15 @@ describe.each([
     expect(src).toMatch(/geographic/i);
     expect(src).toMatch(/faithful/i);
   });
+  it('规格密度规则（T9 验收后补）：条数、标记数、短标签、解释回正文、只画需要的范围', () => {
+    expect(src).toMatch(/at most 5 items/i);
+    expect(src).toMatch(/one idea per figure/i);
+    expect(src).toMatch(/about 6 marks/i);
+    expect(src).toMatch(/short label/i);
+    expect(src).toMatch(/no parenthe/i);
+    expect(src).toMatch(/explanation.*prose/i);
+    expect(src).toMatch(/only the range/i);
+  });
 });
 
 describe('ingest-enricher skill 契约（v9 难点锚定落点）', () => {
@@ -129,6 +138,10 @@ describe('ingest-enricher skill 契约（v9 难点锚定落点）', () => {
     expect(src).toMatch(/`illustration`/);
     expect(src).toMatch(/type: 'failed'|"failed"|`failed`/);
     expect(src).toMatch(/do not insert any image/i);
+  });
+  it('v14：生图规格同样遵守密度规则', () => {
+    expect(src).toMatch(/at most 5 items/i);
+    expect(src).toMatch(/short label/i);
   });
   it('v13：已有图（含早先阶段留下的图示说明）不重复，缺图才生成；流程关系仍优先 Mermaid', () => {
     expect(src).not.toMatch(/MUST call `image\.generate` at least once/);
