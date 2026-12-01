@@ -72,6 +72,12 @@ describe('BUILTIN_UPGRADE_HASHES', () => {
     }
   });
 
+  it('2026-12-01 存量页图位：reenrich-supplement v3 原版哈希在白名单', () => {
+    expect(BUILTIN_UPGRADE_HASHES['reenrich-supplement']).toContain(
+      'db5e1fcc1e4780acd7c7f17dd2ff160e0f7dbb380ff813784c47ca63d15f209e',
+    );
+  });
+
   it('当前模板自身的哈希不得出现在升级白名单里（否则每次启动都自我替换）', () => {
     for (const [skillId, filename] of Object.entries(BUILTIN_SKILLS)) {
       const current = fileSha256(join(EXAMPLES_DIR, filename));

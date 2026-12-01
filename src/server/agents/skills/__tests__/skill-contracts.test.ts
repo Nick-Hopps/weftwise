@@ -91,6 +91,42 @@ describe.each([
   });
 });
 
+describe('reenrich-supplement 图位契约（spec 2026-12-01-reenrich-figure-slots）', () => {
+  const src = readSkill('reenrich-supplement');
+  const section = (text: string) => {
+    const start = text.indexOf('## Figure slots');
+    const rest = text.slice(start + 1);
+    const next = rest.search(/\n## /);
+    return start < 0 ? '' : text.slice(start, next < 0 ? undefined : start + 1 + next).trim();
+  };
+
+  it('版本不低于 v4', () => expectAtLeastVersion(src, 4));
+  it('必须处理每一个模拟空间结构的文字块：换成图位 + 表格或列表（T3 验收：只写「可以」时模型只换了 1/4）', () => {
+    expect(src).toMatch(/Replace every block that simulates spatial structure/i);
+    expect(src).toMatch(/must not remain/i);
+    expect(src).toMatch(/table or list/i);
+  });
+  it('事实保留是硬性条件', () => {
+    expect(src).toMatch(/every fact in a replaced block must appear/i);
+  });
+  it('只有模拟空间结构的文字块可被替换；表格、列表、真实代码、序列不动', () => {
+    expect(src).toMatch(/Only blocks that simulate spatial structure may be replaced/i);
+    expect(src).toMatch(/sequences/i);
+  });
+  it('可以新增图位', () => {
+    expect(src).toMatch(/Add a figure slot/i);
+  });
+  it('仍不新增 [!type] callout，但图位不是 callout', () => {
+    expect(src).toContain('Do NOT add `[!type]` callouts');
+    expect(src).toMatch(/figure slot is not a callout/i);
+  });
+  it('「Figure slots」一节与 ingest-writer 逐字一致', () => {
+    const mine = section(src);
+    expect(mine.length).toBeGreaterThan(500);
+    expect(mine).toBe(section(readSkill('ingest-writer')));
+  });
+});
+
 describe('ingest-enricher skill 契约（v9 难点锚定落点）', () => {
   const src = readSkill('ingest-enricher');
   it('版本不低于 9', () => {
