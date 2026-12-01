@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { computeNextVersion } from './compute-next-version';
+import { syncLockfileVersion } from './sync-lockfile-version';
 
 function git(...args: string[]): string {
   return execFileSync('git', args, { encoding: 'utf8', env: process.env }).trim();
@@ -23,10 +24,10 @@ function versionOf(gitRef: string): string | null {
 
 function indexOrPackageJsonDirty(): boolean {
   try {
-    // index 与 HEAD 不一致（partial commit 的遗留暂存）或 package.json 有未暂存改动时，
+    // index 与 HEAD 不一致（partial commit 的遗留暂存）或 package.json / lockfile 有未暂存改动时，
     // amend 会卷入不属于本提交的内容，跳过自增
     git('diff', '--cached', '--quiet');
-    git('diff', '--quiet', '--', 'package.json');
+    git('diff', '--quiet', '--', 'package.json', 'package-lock.json');
     return false;
   } catch {
     return true;
@@ -56,11 +57,23 @@ function main(): void {
     return;
   }
 
-  const packageJsonPath = path.join(git('rev-parse', '--show-toplevel'), 'package.json');
+  const repoRoot = git('rev-parse', '--show-toplevel');
+  const packageJsonPath = path.join(repoRoot, 'package.json');
   const pkg = JSON.parse(readFileSync(packageJsonPath, 'utf8')) as Record<string, unknown>;
   pkg.version = nextVersion;
   writeFileSync(packageJsonPath, `${JSON.stringify(pkg, null, 2)}\n`);
   git('add', packageJsonPath);
+
+  // lockfile 顶部版本号随之同步，否则下次 npm install 会留下一处无关的未提交改动；
+  // 解析失败时只跳过 lockfile，package.json 照常自增
+  const lockPath = path.join(repoRoot, 'package-lock.json');
+  if (existsSync(lockPath)) {
+    const synced = syncLockfileVersion(readFileSync(lockPath, 'utf8'), nextVersion);
+    if (synced !== null) {
+      writeFileSync(lockPath, synced);
+      git('add', lockPath);
+    }
+  }
   execFileSync('git', ['commit', '--amend', '--no-edit', '--no-verify', '--quiet'], {
     encoding: 'utf8',
     env: { ...process.env, SKIP_VERSION_BUMP: '1' },
