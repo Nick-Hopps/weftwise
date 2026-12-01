@@ -97,6 +97,14 @@ describe('assembleWriterPage', () => {
     expect(raw).not.toMatch(/\ntags: \[\]\n/);
   });
 
+  it('图位原样保留，包括正文以图位开头或结尾（spec 2026-12-01-figure-slots）', () => {
+    const slot = ['```figure', 'caption: 八度形状', 'why: 位置关系', '---', '- 三个圆点。', '```'].join('\n');
+    for (const body of [`${slot}\n\n正文。`, `正文。\n\n${slot}`, `${slot}\n\n中间。\n\n${slot}`]) {
+      const entry = assembleWriterPage({ item, bodyText: body, subjectSlug: 'linear-algebra', existingPageContent: undefined });
+      expect(parseFrontmatter(entry.content!).body.trim()).toBe(body);
+    }
+  });
+
   it('首尾围栏属于两个真实码块时不误剥（带语言标注 / 裸围栏两种形态）', () => {
     for (const body of [
       '```glsl\nvec3 n;\n```\n\n中间散文。\n\n```glsl\nvec3 t;\n```',

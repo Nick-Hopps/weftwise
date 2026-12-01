@@ -27,6 +27,8 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '9f130b2451ebcaf74d03a47eea9aff99c922ce1b029834db4c67478ac9342983',
     // v8 原版（v9 起要求 `$$` 围栏独占一行，点名 `$$\begin{aligned}` 反例，2026-09-16）
     '6b9cbb59e69798b257da6619b66c812d8dee1d793e7f86b0d32b3c920dbd7641',
+    // v9 原版（v10 起由 writer 逐处留图位并写逐项规格，禁止字符画模拟空间结构，2026-12-01）
+    'ce3db93ef181e2e39eca8cdccf6970d6c1a2d151a1a7bd120dfd31ce4b1042b6',
   ],
   'ingest-writer-outline': [
     // v1 原版（v2 起 runningExample 由 type union 改为 string+空串语义——anthropic strict schema 拒绝数组式 type，P4 S1 补跑发现）
@@ -41,6 +43,8 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '1aa043399cde7c8140b0d24cfc6c29c8ed62574d685e2f6266e73730f4d0010c',
     // v2 原版（v3 起要求 `$$` 围栏独占一行，2026-09-16）
     '2d92737c7a6d9d583db1a852271de95734d3aee4fbc7d5d5f7fcc8547082627c',
+    // v3 原版（v4 起由节 writer 在本节范围内留图位，2026-12-01）
+    '5a0f3a68d464196326c435a8a592aae636ee34bb0968517d3452faf194875237',
   ],
   'ingest-enricher': [
     '4285ea81232e1bf7b2a1c98671f200e6c4cfa09d6a8876dda676bf56d327a318',

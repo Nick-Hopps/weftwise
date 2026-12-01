@@ -52,6 +52,36 @@ describe('ingest-writer skill 契约（v7 难点定向 + 文本产出）', () =>
   });
 });
 
+describe.each([
+  ['ingest-writer', 10],
+  ['ingest-writer-section', 4],
+])('%s 图位契约（spec 2026-12-01-figure-slots）', (id, introducedIn) => {
+  const src = readSkill(id);
+  it('版本不低于图位落地的那一版', () => expectAtLeastVersion(src, introducedIn));
+  it('给出图位格式：figure 围栏与四个键', () => {
+    expect(src).toContain('```figure');
+    for (const key of ['caption:', 'why:', 'style:', 'aspect:']) expect(src).toContain(key);
+    expect(src).toMatch(/`illustration`/);
+  });
+  it('由 writer 逐处判断，没有按页面类型的配额', () => {
+    expect(src).toMatch(/no quota|not a quota|no per-page quota/i);
+  });
+  it('禁止用代码块或字符画模拟空间结构，但表格与列表不受限', () => {
+    expect(src).toMatch(/Never simulate spatial structure/i);
+    expect(src).toMatch(/tables? (and|or) lists?/i);
+  });
+  it('规格写法：页面语言、只写必需的事实、引号文字逐字、不写画风', () => {
+    expect(src).toMatch(/languageDirective/);
+    expect(src).toMatch(/only the facts the reader needs/i);
+    expect(src).toMatch(/quote/i);
+    expect(src).toMatch(/not .*drawing style|no drawing style/i);
+  });
+  it('不为精确地理形状留图位；faithful 档不留图位', () => {
+    expect(src).toMatch(/geographic/i);
+    expect(src).toMatch(/faithful/i);
+  });
+});
+
 describe('ingest-enricher skill 契约（v9 难点锚定落点）', () => {
   const src = readSkill('ingest-enricher');
   it('版本不低于 9', () => {

@@ -53,6 +53,8 @@ describe('BUILTIN_UPGRADE_HASHES', () => {
   it('2026-12-01 图位与核查：改动前原版哈希都在白名单', () => {
     const BEFORE = {
       'ingest-enricher': 'dc519c11b974b1265afb2837377a08cd382b9ab590d6a129da3021ea38053577', // v12
+      'ingest-writer': 'ce3db93ef181e2e39eca8cdccf6970d6c1a2d151a1a7bd120dfd31ce4b1042b6', // v9
+      'ingest-writer-section': '5a0f3a68d464196326c435a8a592aae636ee34bb0968517d3452faf194875237', // v3
     } as const;
     for (const [skillId, hash] of Object.entries(BEFORE)) {
       expect(BUILTIN_UPGRADE_HASHES[skillId as keyof typeof BEFORE], skillId).toContain(hash);
