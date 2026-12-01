@@ -8,6 +8,7 @@
   1. *planner 给页面分 `text` / `mixed` / `visual` 三档并按档设图位上限*。强制分档丢失灵活性：被判为 `text` 的页面（如历史类）同样可能需要多张图。
   2. *去掉 enricher 的生图工具，另加一个只属于 ingest 的填图步骤*。enricher 由 ingest 与 re-enrich 共用，生图与核查应作为公共能力提供，不能从公共阶段里拿掉。
 - **第二稿**：plan 阶段不判断配图，由 writer 逐处决定；「生成 → 核查 → 重画」做成生图服务层的公共能力，两个调用方都在共用的 enrich 阶段里。
+- **第二稿修订（2026-12-01）**：图位增加 `style` 键（`diagram` / `illustration`），用来切换生图的包装语；先做了外观类实测（T0b）。实测同时表明核查不需要按类型分两套，定稿为一套合并判据。
 
 ## 目的
 
@@ -44,19 +45,23 @@
 
 生图服务层新增一个函数，建在 `generateImageAsset` 之上：
 
-- **输入**：图注、逐项规格（字符串数组）、可选的宽高比。
+- **输入**：图注、逐项规格（字符串数组）、可选的图类型（`diagram` / `illustration`，缺省 `diagram`）、可选的宽高比。
 - **过程**：生成 → 核查 → 不合格则重画，最多共 3 张。重画时把上一张未满足的条目附在规格后面。
 - **输出**：通过时返回图片资产与地址；全部不合格时返回失败与未满足的条目。不抛错。
 
 `generateImageAsset` 本身不改。卡片例图、选区配图继续直接调它，行为与提示词不变；以后想给它们加核查，接上这个函数即可。
 
-生图用独立的一份包装语，不动现有 `buildPrompt`。要点：准确优先于美观；严格按规格画，不添加规格没列的元素；写明「位于某格或某区域内」的元素必须明确落在内部，不得压在边界线上；文字逐字照写；白底、无标题、无水印。
+生图用独立的包装语，不动现有 `buildPrompt`。按图类型分两份，全文见「T0 实测」「T0b 实测」：
+
+- `diagram`：线条示意图。准确优先于美观；严格按规格画，不添加规格没列的元素；「位于某格或某区域内」的元素必须明确落在内部，不得压在边界线上；文字逐字照写；白底、无标题、无水印。
+- `illustration`：表现外观的插画。对象要画得准确、易辨认；不添加规格没列的对象、人物、符号；数量与左右上下的排布必须与规格一致，且每个被计数的部分都要看得见；除非条目给出带引号的文字，否则不出现任何文字。
 
 ### 核查
 
 - 新路由 `ingest:image-check`（命名跟随已被三处共用的 `ingest:image`），**必须显式配置**，不继承 `defaults`；本机配 `openai` / `gpt-6.2-sol`。
 - 输入：规格 + 图片。输出（结构化）：每条规格一项 `{ index, satisfied, note }`，外加总判定。全部满足才算通过。
-- 提问要点：位置类要求按「明确落在内部」判，压线或越界算不满足；图中文字与规格不一致算不满足；出现规格没提到的多余元素算不满足。
+- **一套判据，不按图类型区分**。实测一份合并的提问在示意图和插画上都不放行错图、也不误拒（见「T0b 实测」），所以 `style` 只影响生图，不影响核查。
+- 提问要点：对象必须是条目所说的东西；「恰好 N 个」按可见数量判，被遮挡数不清算不满足；落在某格内要求中心明确在格内，压线算不满足；在某条线上只要求线穿过元素本体；左右上下与顺序必须一致；带引号的文字逐字核对；条目说「没有」的东西只要出现就算不满足；不因画风、细节多少、未被禁止的背景而判不满足。
 - 核查调用自身出错（网络、解析失败）重试 1 次，仍失败按「未通过」处理。
 - 路由未配置时，公共能力直接返回失败并说明原因。宁可没图，也不放没核查过的图。
 
@@ -70,6 +75,7 @@
 ```figure
 caption: 八度形状：跨两弦加两品，跨越第三、二弦时加三品
 why: 三个位置的相对关系要同时看到，文字只能逐个描述
+style: diagram
 aspect: 16:9
 ---
 - 一张横向的吉他指板示意图，显示 1–8 品，左端是琴枕。
@@ -82,8 +88,11 @@ aspect: 16:9
 
 - `caption` 必填：一句话图注，同时用作图片 alt。
 - `why` 必填：一句话说明这里为什么文字或表格讲不清。它不进入页面，作用是让 writer 每留一个图位都过一遍「这张图是否必要」。
+- `style` 可选：`diagram`（缺省）或 `illustration`。位置、数量、文字要精确的示意图用前者；要让读者看到某样东西长什么样（器物、建筑、实物、渲染效果对比）用后者。
 - `aspect` 可选：取值同 `ImageGenerateInputSchema.aspectRatio`，缺省 `4:3`。
 - `---` 之后是逐项规格：Markdown 列表，每条是一件可以对着图核对的事实。
+
+键只有这四个。评估过但没有加的：对应哪个难点（图位填完就被替换，键留不下来）、单独的替代文本（图注已用作 alt）、图中必须出现的文字清单（条目里带引号的文字已被逐字核查）、不要画什么（包装语已要求不添加规格以外的元素）、供正文引用的编号（图就在引用它的那段话后面）。
 
 writer 的判据与写法（写进 skill）：
 
@@ -91,6 +100,8 @@ writer 的判据与写法（写进 skill）：
 - **不许做的**：用代码块或字符画模拟空间结构。
 - **不受限制的**：并列数据（如「6 弦 E → 5 弦 A：5 个半音」）继续用表格或列表；流程、关系、公式留给 enricher 的 Mermaid / KaTeX。
 - **规格怎么写**：用页面的语言，保证规格本身可读——它在核查失败时会原样变成正文；只写「图里有什么、在哪、标什么字」，不写画风；位置用明确的序号或坐标；图中要出现的文字逐字给出。
+- **只写理解所必需的事实**：不是必需的数量不要写死。T0b 里「分成两到三个色阶」这一条让三张正确的图全部被拒——图是三个色阶加一块高光，核查按字面数出了四个区域；改成「分成几个界线清晰的色阶」后全部通过。
+- **不为精确的地理形状留图位**：疆域、海岸线这类形状生图模型画不准，核查也无从逐项对照。
 - 难点的 `explainForms` 含 `diagram` 时，按上面的判据决定用图位还是文字铺垫。
 
 涉及的 skill：
@@ -131,7 +142,7 @@ callout 标题直接用 `caption`，不需要按 wiki 语言翻译固定文案�
 ### 调用方二：enricher 的生图工具
 
 - `image.generate` 保留，ingest 与 re-enrich 里都可用。
-- **入参契约改变**：从「一句请求 + alt」改为「图注 + 逐项规格 + 可选宽高比」，写法要求与图位的规格相同。
+- **入参契约改变**：从「一句请求 + alt」改为「图注 + 逐项规格 + 可选图类型 + 可选宽高比」，写法要求与图位的规格相同。
 - 工具内部调用公共能力。通过则返回图片地址；失败则返回失败结果（附未满足的条目），不抛错。
 - enricher skill 相应修改：
   - 删掉「只给 concise visual request」。
@@ -201,7 +212,9 @@ callout 标题直接用 `caption`，不需要按 wiki 语言翻译固定文案�
 
 ## 风险与未验证项
 
-- **核查只在线条示意图上测过**。T0 的 18 张真实位图覆盖指板、棋盘、时间轴三个题材，都是线条图；外观类的图（实物样子、材质、构图）怎么写规格、核查是否可靠没有测过。每张图也只核查了一次，没有测同一张图多次核查的稳定性。
+- **核查的样本仍然有限**。两次实测共 32 张、六个题材：示意图是指板、棋盘、时间轴，外观类是青铜鼎、木塔、着色对比。多对象的复杂场景没有测；每张图在每套判据下只核查了一次，没有测同一张图多次核查的稳定性。
+- **外观是否符合事实没有人把关**。核查只对照规格条目；器物纹饰、建筑形制这类细节是否符合史实取决于生图模型。
+- **规格写得过细会让正确的图被拒**。见 T0b 的色阶一例；靠 writer 规则里「只写理解所必需的事实」来约束，没有代码能兜住。
 - **「不得压在边界线上」这句包装语是否有效无法下结论**。T0 的 4 张指板图没有再出现圆点压品丝（此前是 3/10），样本太小。
 - **writer 自行判断会不会留太多或太少图位**没测过。控制手段是判据、`why` 和安全上限；验收第 1、2 项就是在查这一点。
 - **续传时的重复生图**。填图发生在 enricher 步骤内部，若 enricher 在填图之后失败，续传会重新生图。需要给填图结果单独做检查点；资产的恢复方式沿用 enricher 现有机制，plan 阶段先确认该机制。
@@ -237,25 +250,62 @@ Specification:
 1. …
 ```
 
-**定稿的核查提问**（system；user 消息是带序号的规格加图片）：
-
-```text
-You verify a generated diagram against its specification. You receive the specification as a numbered list and the image.
-Read the image carefully first and work out where things actually are. Do NOT assume the image matches the specification.
-Then judge EACH numbered item from the image alone:
-- In a cell, space or region: satisfied only if the element's centre is clearly inside that one cell. If the centre sits on a boundary line between two cells, or you cannot tell which cell it is in, NOT satisfied.
-- On a line: satisfied if that line passes through the body of the element; its centre does not have to be exactly on the line. If the element lies wholly between two lines, NOT satisfied.
-- Count: "exactly N" means exactly N of the named things. Outer borders of a board or grid are not counted as extra items.
-- Text: every quoted string must appear exactly as written. Missing, extra or wrong characters mean NOT satisfied.
-- Do not fail an item over drawing style, small spacing differences, or cells that are only slightly unequal.
-For each item: satisfied true/false; note = what you actually see when NOT satisfied, otherwise an empty string.
-extras: elements or text that add information the specification does not contain. Borders, label boxes and leader lines are not extras.
-pass is true only if every item is satisfied.
-```
+第二轮用的核查提问只含位置、数量、文字三类判据；它已被「T0b 实测」里的合并判据取代，定稿全文见那一节。
 
 输出结构：`{ items: [{ index, satisfied, note }], extras: string[], pass }`。代码侧的通过条件是 `pass` 为真、条目数与规格一致、且每条 `satisfied` 为真。
 
 **由此定下的两个实现细节**：核查前把图片缩到长边 1024 的 JPEG 再发送（落库的仍是原图）；「在线上」用放宽后的判据，否则指板这类图 4 张里只有 1 张能过，三次全败的概率约四成。
+
+## T0b 实测：外观类位图与合并判据（2026-12-01）
+
+**样本**：三份外观类规格（西周青铜圆鼎、三层楼阁式木塔、平滑着色与卡通着色的两个球体对比），用下面的插画包装语各生成 3 张；另用 5 份故意改错的规格各生成 1 张作反例（方腹四足的鼎、带人物和文字的鼎、五层的塔、左右对调的球、一红一蓝且都平滑的球）。共 14 张，每张对照**原始规格**人工标注。
+
+**生成质量**：9 张正常图人工标注全部符合规格，三足、双耳、三层、檐角、塔刹这些可数的特征都画对了。
+
+**核查**（`gpt-6.2-sol`，每张一次，图片缩到长边 1024）：
+
+| 判据 | 样本 | 放行的错图 | 误拒的对图 | 说明 |
+|---|---|---|---|---|
+| 外观类专用判据 | T0b 14 张 | 0 / 5 | 3 / 9 | 误拒的三张都是着色对比图，原因在规格：「分成两到三个色阶」被按字面数出四个区域 |
+| 合并判据（定稿），着色那条规格放宽 | T0b 14 张 | 0 / 5 | 0 / 9 | 耗时中位数 11 秒，最长 27 秒 |
+| 合并判据（定稿） | T0 的 18 张示意图 | 0 / 7 | 0 / 11 | 耗时中位数 9 秒，最长 25 秒 |
+
+合并判据在两类图上共 32 张与人工标注全部一致，所以核查只用一套提问，`style` 只切换生图的包装语。
+
+**定稿的插画包装语**（`style: illustration`；规格条目按序号接在后面）：
+
+```text
+Create one clear educational illustration for a textbook. It shows what something looks like, so the depicted objects must be accurate and easy to read; keep the picture uncluttered.
+Follow the specification below exactly. Every numbered item is a requirement about what must be visible. Do not add objects, people, symbols or decoration that the specification does not list.
+Counts and left/right or above/below arrangements stated in the specification must be exactly as written, and every counted part must be clearly visible.
+Do not render any text, labels, captions or watermarks unless an item gives a quoted string to show.
+
+Subject (context only, do not render this sentence): <caption>
+Specification:
+1. …
+```
+
+**定稿的核查提问**（system；user 消息是带序号的规格加图片；两种图类型共用）：
+
+```text
+You verify a generated picture against its specification. You receive the specification as a numbered list and the image.
+Look at the image carefully first and work out what it actually shows and where things are. Do NOT assume the image matches the specification.
+Then judge EACH numbered item from the image alone:
+- Identity: a named object or feature must be clearly visible and must be what the item says it is.
+- Count: "exactly N" means exactly N of the named things are visible. If parts are hidden so the count cannot be confirmed, NOT satisfied. Outer borders of a board or grid are not counted as extra items.
+- In a cell, space or region: satisfied only if the element's centre is clearly inside that one cell. If the centre sits on a boundary line between two cells, or you cannot tell which cell it is in, NOT satisfied.
+- On a line: satisfied if that line passes through the body of the element; its centre does not have to be exactly on the line. If the element lies wholly between two lines, NOT satisfied.
+- Arrangement: left/right, above/below, order and similar relations must match the item.
+- Text: every quoted string must appear exactly as written. Missing, extra or wrong characters mean NOT satisfied.
+- Attributes such as colour, material, shape and lighting must match in substance.
+- Absence: an item saying something is not present (people, text, outlines, other items) is NOT satisfied if that thing is visible anywhere.
+- Do not fail an item over drawing or artistic style, level of detail, small spacing differences, cells that are only slightly unequal, or background scenery that the specification does not forbid.
+For each item: satisfied true/false; note = what you actually see when NOT satisfied, otherwise an empty string.
+extras: prominent objects, people or text that add content the specification does not contain. Borders, label boxes, leader lines and neutral background scenery are not extras.
+pass is true only if every item is satisfied.
+```
+
+**局限**：外观类只测了三个题材，对象都比较简单、特征可数。多对象的复杂场景没有测。核查只对照规格条目，不判断样子是否符合史实——比如鼎的纹饰是不是西周的样式，取决于生图模型，没有任何一步在把关。
 
 ## 实测记录（2026-12-01，写 spec 之前）
 

@@ -20,9 +20,13 @@ spec：`docs/specs/2026-12-01-figure-slots.md` · 分支 `feat/figure-slots`（w
 - 不达标就改提问方式重跑，至多 3 轮；3 轮仍不达标则停下，带着数据回去找 Nick（铁律 2）。
 - 产出：包装语与核查提问的定稿文字、结构化输出的 schema，连同数据记入 spec「实测记录」。脚本放 scratchpad，不入库。
 
+## T0b 实测：外观类位图（无生产代码）
+
+**状态：已完成（2026-12-01）。** 图位加 `style` 键之前先做。14 张外观类真实位图 + T0 的 18 张示意图，用一套合并判据核查：放行的错图 0 / 12，误拒的对图 0 / 20。结论：`style` 只切换生图包装语，核查用同一套提问。定稿文字与数据见 spec「T0b 实测」。
+
 ## T1 图位纯函数
 
-**状态：已完成（2026-12-01，`4be57b2b`）。** 实现用 remark 解析取 offset，与 `bare-callout.ts` 同一手法。
+**状态：已完成（2026-12-01，`4be57b2b`，随后补了 `style` 键）。** 实现用 remark 解析取 offset，与 `bare-callout.ts` 同一手法。头部认四个键：`caption` / `why` / `style` / `aspect`。
 
 - 文件：`src/server/wiki/figure-slot.ts`、`__tests__/figure-slot.test.ts`（与 `bare-callout.ts`、`quiz-separator.ts` 同处，都是正文结构的确定性处理）。
 - `parseFigureSlots(markdown)`：找出顶层的 `figure` 围栏块，解析 `caption` / `why` / `aspect` 与 `---` 之后的条目；返回每个图位在正文里的起止位置。blockquote 内的、其他语言标记的围栏块不碰。
@@ -36,7 +40,7 @@ spec：`docs/specs/2026-12-01-figure-slots.md` · 分支 `feat/figure-slots`（w
 
 - 文件：`src/server/llm/provider-registry.ts`（结构化输出入口支持附带图片）、新文件 `src/server/llm/prompts/figure-check-prompt.ts`、对应测试。
 - `generateStructuredOutput` 的 `options` 增加可选 `images`；有图时改用 `messages` 形态发送，无图时请求体逐字节不变（测试锁住）。
-- `figure-check-prompt.ts`：T0 定稿的 system 文字、user builder、`FigureCheckSchema`（每条 `{ index, satisfied, note }` + 总判定）。
+- `figure-check-prompt.ts`：T0b 定稿的合并判据 system 文字（两种图类型共用一份）、user builder、`FigureCheckSchema`（每条 `{ index, satisfied, note }` + `extras` + 总判定）。发送前把图片缩到长边 1024 的 JPEG。
 - 路由 `ingest:image-check` 的显式配置判定：未在 `tasks` 里配置即视为不可用，不继承 `defaults`。先看 `ingest:image` 现有的显式路由预检是怎么做的，沿用同一手法。
 - 测试：捕获式 fetch + 真实 openai provider model，断言请求体里带图片且 `store: false` 仍在；未配置路由时返回「不可用」而不是落到默认模型。
 
@@ -44,8 +48,8 @@ spec：`docs/specs/2026-12-01-figure-slots.md` · 分支 `feat/figure-slots`（w
 
 - 文件：`src/server/services/checked-figure.ts`、`__tests__/checked-figure.test.ts`；`image-generate.ts` 小改。
 - `generateImageAsset` 增加一个可选参数用于替换包装语，缺省行为不变（测试锁住卡片例图、选区配图走的提示词逐字节不变）。
-- `buildFigurePrompt(caption, items, feedback?)`：T0 定稿的图位包装语；重画时附上一张未满足的条目。
-- `generateCheckedFigure({ caption, items, aspectRatio, subjectSlug, … })`：生成 → 核查 → 重画，最多共 3 张；核查调用出错重试 1 次，仍失败按未通过；核查路由不可用时直接返回失败。返回 `{ ok: true, output, asset }` 或 `{ ok: false, reason, problems }`，不抛错。
+- `buildFigurePrompt(style, caption, items, feedback?)`：按 `style` 选包装语——`diagram` 用 T0 定稿、`illustration` 用 T0b 定稿；重画时附上一张未满足的条目。
+- `generateCheckedFigure({ caption, items, style, aspectRatio, subjectSlug, … })`：生成 → 核查 → 重画，最多共 3 张；核查调用出错重试 1 次，仍失败按未通过；核查路由不可用时直接返回失败。返回 `{ ok: true, output, asset }` 或 `{ ok: false, reason, problems }`，不抛错。
 - 生图与核查通过参数注入，测试用假实现覆盖五条路径：一次通过、重画后通过、三次全败、核查报错、核查路由未配置。断言失败路径不返回任何资产。
 - 用量记录与预算扣减：两类调用分别记在 `ingest:image` 与 `ingest:image-check`。
 
@@ -69,7 +73,7 @@ spec：`docs/specs/2026-12-01-figure-slots.md` · 分支 `feat/figure-slots`（w
 ## T6 切换一：enricher 生图工具换契约
 
 - 文件：`src/lib/contracts.ts`、`src/server/agents/tools/builtin/image-generate.ts`、`src/server/agents/tools/tool-context.ts`、`examples/skills/ingest-enricher.md`、`src/server/agents/skills/builtin-manifest.ts`、对应测试。
-- 工具入参改为 `{ caption, items: string[], aspectRatio? }`；`ImageGenerateInputSchema` 保留给卡片例图、选区配图。
+- 工具入参改为 `{ caption, items: string[], style?, aspectRatio? }`；`ImageGenerateInputSchema` 保留给卡片例图、选区配图。
 - `tool-context.ts` 里绑定到当前页的 `generateImage` 改为调用 `generateCheckedFigure`。通过返回 `{ type: 'image', … }`，失败返回 `{ type: 'failed', problems }`。
 - 额度：每页调用至多 10 次；通过后若页面位图总数（正文里已有的 + 本次任务已暂存的）会超过 10，则直接返回失败。
 - `ingest-enricher` skill 升 v13：按 spec「调用方二」改写生图相关段落；改动前哈希登记进 `BUILTIN_UPGRADE_HASHES`。
@@ -79,7 +83,7 @@ spec：`docs/specs/2026-12-01-figure-slots.md` · 分支 `feat/figure-slots`（w
 ## T7 切换二：writer 开始写图位
 
 - 文件：`examples/skills/ingest-writer.md`（v10）、`examples/skills/ingest-writer-section.md`（v4）、`builtin-manifest.ts`、对应测试。
-- 两个 skill 加入 spec「调用方一」的判据与写法：何时留图位、禁止用文字块模拟空间结构、表格与列表不受限、规格怎么写、`why` 必填、`off` 档不留图位。`ingest-writer-outline` 与 `ingest-planner` 不改。
+- 两个 skill 加入 spec「调用方一」的判据与写法：何时留图位、禁止用文字块模拟空间结构、表格与列表不受限、四个键各自的含义（含 `style` 何时用 `illustration`）、规格怎么写、只写理解所必需的事实、不为精确地理形状留图位、`off` 档不留图位。`ingest-writer-outline` 与 `ingest-planner` 不改。
 - 确认图位能原样穿过 writer 之后的确定性处理：`assembleWriterPage`、逐节拼装、更新已有页的合并保真护栏。各加一条「正文带图位，产物里图位逐字节保留」的测试；哪一处会破坏图位就在这里修。
 - skill 文本看门测试：两份 skill 都包含图位格式与「不得用代码块模拟」的禁令。
 - 必须排在 T4、T5 之后：保证图位一出现就有人填、有人兜底。
