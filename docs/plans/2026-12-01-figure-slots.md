@@ -59,8 +59,8 @@ spec：`docs/specs/2026-12-01-figure-slots.md` · 分支 `feat/figure-slots`（w
 - fanout 步骤新增声明式开关 `resolveFigureSlots`（与 `calloutGuards` 同一范式），ingest 和 re-enrich 的 enricher 步骤都打开。
 - 开关打开时，每页在跑 enricher 之前：取到该页的上一阶段正文 → `parseFigureSlots` → 超过 10 个的直接退化 → 其余调用 `generateCheckedFigure`（同页并行上限 3）→ `replaceFigureSlots` → 通过的图片资产按 `assetFor` 暂存进 `pending` → 把处理后的正文作为 enricher 的 `draftContent`。
 - 新检查点种类 `figure-page`：填图完成即落盘，连同图片附件（沿用页级检查点已有的 `attachments` 机制）。续传时命中 `figure-page` 就跳过填图并恢复附件，避免重复生图。
-- 任务事件 `ingest:figure`：生成、核查未通过（附条目）、通过、退化。
-- 测试（假的公共能力）：无图位时正文与事件都不变；有图位时 enricher 收到的是替换后的正文；失败的图位变成文字说明且没有资产进 `pending`；第 11 个图位不触发生成；续传命中检查点时公共能力调用次数为 0。
+- 任务事件 `ingest:figure`：生成、核查未通过（附条目）、通过、退化。事件数据带该图位的 `caption`、`style`、`why`。
+- 测试（假的公共能力）：事件里能读到图位的 `why`；无图位时正文与事件都不变；有图位时 enricher 收到的是替换后的正文；失败的图位变成文字说明且没有资产进 `pending`；第 11 个图位不触发生成；续传命中检查点时公共能力调用次数为 0。
 - 这一步合入后生产行为不变：还没有任何阶段会写图位。
 
 ## T5 落库前兜底
@@ -100,7 +100,7 @@ spec：`docs/specs/2026-12-01-figure-slots.md` · 分支 `feat/figure-slots`（w
 1. 把 `guitar-fretboard-and-octaves` 关联的原始来源重新采集进克隆环境的一个新主题。
 2. 取一份历史主题的现有来源，同样采集一次。
 3. 在克隆环境里对一页存量页跑一次 re-enrich。
-4. 按 spec「成功标准」四项逐项检查，所有图逐张人工对照规格。结果、未通过核查的图的情况、耗时与用量记入 spec「验证记录」。
+4. 按 spec「成功标准」四项逐项检查，所有图逐张人工对照规格。判断每张图是否必要时，对照任务事件里 writer 写的 `why`，并统计两页各留了多少图位。结果、未通过核查的图的情况、耗时与用量记入 spec「验证记录」。
 
 第 3 项标准不达标则回到 T0 的提问方式迭代，不进入 T10。
 
