@@ -112,6 +112,11 @@
         }
       }
     },
+    "ingest:image-check": {
+      "profile": "openai-default",
+      "model": "gpt-5.6-terra",
+      "maxTokens": 8192
+    },
     "ingest:verifier-triage": {
       "profile": "deepseek-default",
       "model": "deepseek-v4-flash",
