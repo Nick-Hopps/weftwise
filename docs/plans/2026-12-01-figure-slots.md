@@ -50,14 +50,16 @@ spec：`docs/specs/2026-12-01-figure-slots.md` · 分支 `feat/figure-slots`（w
 - `generateImageAsset` 增加一个可选参数用于替换包装语，缺省行为不变（测试锁住卡片例图、选区配图走的提示词逐字节不变）。
 - `buildFigurePrompt(style, caption, items, feedback?)`：按 `style` 选包装语——`diagram` 用 T0 定稿、`illustration` 用 T0b 定稿；重画时附上一张未满足的条目。
 - `generateCheckedFigure({ caption, items, style, aspectRatio, subjectSlug, … })`：生成 → 核查 → 重画，最多共 3 张；核查调用出错重试 1 次，仍失败按未通过；核查路由不可用时直接返回失败。返回 `{ ok: true, output, asset }` 或 `{ ok: false, reason, problems }`，不抛错。
-- 生图与核查通过参数注入，测试用假实现覆盖五条路径：一次通过、重画后通过、三次全败、核查报错、核查路由未配置。断言失败路径不返回任何资产。
+- **依赖**：`sharp` 加进 `package.json`（与主仓库 `node_modules` 里已有的 0.34.x 同一主版本线）。两处使用：核查前把图缩到长边 1024 的 JPEG；通过后把原始 PNG 转成 WebP（质量 90）再作为资产返回，资产路径扩展名 `.webp`。
+- **单次任务的生图尝试上限 30**：计数器挂在任务上下文上，图位与 enricher 工具共用；每次调用生图前先扣减，扣不动就直接返回失败（原因注明「任务生图额度用完」）。
+- 生图与核查通过参数注入，测试用假实现覆盖：一次通过、重画后通过、三次全败、核查报错、核查路由未配置、任务额度用完（含重画到一半用完）。断言失败路径不返回任何资产，通过路径返回的资产是 WebP。
 - 用量记录与预算扣减：两类调用分别记在 `ingest:image` 与 `ingest:image-check`。
 
 ## T4 enrich 阶段的填图前置处理
 
 - 文件：`src/server/agents/runtime/orchestrator.ts`、新文件 `src/server/agents/runtime/figure-slot-resolver.ts`、`checkpoint.ts`、对应测试；`ingest-service.ts::buildIngestSteps` 与 `reenrich-service.ts::reenrichSteps`。
 - fanout 步骤新增声明式开关 `resolveFigureSlots`（与 `calloutGuards` 同一范式），ingest 和 re-enrich 的 enricher 步骤都打开。
-- 开关打开时，每页在跑 enricher 之前：取到该页的上一阶段正文 → `parseFigureSlots` → 超过 10 个的直接退化 → 其余调用 `generateCheckedFigure`（同页并行上限 3）→ `replaceFigureSlots` → 通过的图片资产按 `assetFor` 暂存进 `pending` → 把处理后的正文作为 enricher 的 `draftContent`。
+- 开关打开时，每页在跑 enricher 之前：取到该页的上一阶段正文 → `parseFigureSlots` → 超过 10 个的直接退化 → 其余调用 `generateCheckedFigure`（同页并行上限 3；共用任务级的 30 次生图额度，额度用完的图位直接退化）→ `replaceFigureSlots` → 通过的图片资产按 `assetFor` 暂存进 `pending` → 把处理后的正文作为 enricher 的 `draftContent`。
 - 新检查点种类 `figure-page`：填图完成即落盘，连同图片附件（沿用页级检查点已有的 `attachments` 机制）。续传时命中 `figure-page` 就跳过填图并恢复附件，避免重复生图。
 - 任务事件 `ingest:figure`：生成、核查未通过（附条目）、通过、退化。事件数据带该图位的 `caption`、`style`、`why`。
 - 测试（假的公共能力）：事件里能读到图位的 `why`；无图位时正文与事件都不变；有图位时 enricher 收到的是替换后的正文；失败的图位变成文字说明且没有资产进 `pending`；第 11 个图位不触发生成；续传命中检查点时公共能力调用次数为 0。
@@ -75,7 +77,7 @@ spec：`docs/specs/2026-12-01-figure-slots.md` · 分支 `feat/figure-slots`（w
 - 文件：`src/lib/contracts.ts`、`src/server/agents/tools/builtin/image-generate.ts`、`src/server/agents/tools/tool-context.ts`、`examples/skills/ingest-enricher.md`、`src/server/agents/skills/builtin-manifest.ts`、对应测试。
 - 工具入参改为 `{ caption, items: string[], style?, aspectRatio? }`；`ImageGenerateInputSchema` 保留给卡片例图、选区配图。
 - `tool-context.ts` 里绑定到当前页的 `generateImage` 改为调用 `generateCheckedFigure`。通过返回 `{ type: 'image', … }`，失败返回 `{ type: 'failed', problems }`。
-- 额度：每页调用至多 10 次；通过后若页面位图总数（正文里已有的 + 本次任务已暂存的）会超过 10，则直接返回失败。
+- 额度：每页调用至多 10 次；通过后若页面位图总数（正文里已有的 + 本次任务已暂存的）会超过 10，则直接返回失败；任务级的 30 次生图额度与图位共用。
 - `ingest-enricher` skill 升 v13：按 spec「调用方二」改写生图相关段落；改动前哈希登记进 `BUILTIN_UPGRADE_HASHES`。
 - 工具契约与 skill 文字必须在同一个提交里切换，否则旧 skill 会按旧入参调新工具。
 - 测试：新入参校验、失败结果不抛错、两条额度、skill 文本看门测试（不再出现 `concise visual request`，出现逐项规格的要求）。
