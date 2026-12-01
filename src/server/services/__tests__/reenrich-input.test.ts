@@ -72,6 +72,14 @@ describe('reenrichSteps 的 enricher 步骤', () => {
   });
 });
 
+describe('reenrichSteps 的图片行守卫', () => {
+  it('enricher 与核查步骤都打开', () => {
+    const steps = reenrichSteps();
+    expect(steps.find((s) => 'skillId' in s && s.skillId === 'ingest-enricher')).toMatchObject({ protectAssetImages: true });
+    expect(steps.find((s) => s.kind === 'verify')).toMatchObject({ protectAssetImages: true, injectPriorPageAs: 'content' });
+  });
+});
+
 describe('buildReenrichInitialInput 携带 profileHint', () => {
   it('把 profileHint 写进 initialInput（供 orchestrator 转发给 supplement）', () => {
     const input = buildReenrichInitialInput({

@@ -148,8 +148,8 @@ export function buildIngestSteps(opts: {
     level === 'off'
       ? []
       : [
-          { kind: 'fanout', skillId: 'ingest-enricher', fromOutput: 'plan.pages', injectPriorPageAs: 'draftContent', checkpointAs: 'enricher-page', calloutGuards: true, resolveFigureSlots: true },
-          { kind: 'verify', fromOutput: 'plan.pages', injectPriorPageAs: 'content', checkpointAs: 'verifier-page' },
+          { kind: 'fanout', skillId: 'ingest-enricher', fromOutput: 'plan.pages', injectPriorPageAs: 'draftContent', checkpointAs: 'enricher-page', calloutGuards: true, resolveFigureSlots: true, protectAssetImages: true },
+          { kind: 'verify', fromOutput: 'plan.pages', injectPriorPageAs: 'content', checkpointAs: 'verifier-page', protectAssetImages: true },
         ];
   return [
     ...(inline
