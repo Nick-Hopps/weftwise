@@ -201,14 +201,63 @@ callout 标题直接用 `caption`，不需要按 wiki 语言翻译固定文案�
 
 ## 风险与未验证项
 
-- **核查在真实位图上的效果没测过**。今天的 5/5 是合成图，提问也是针对指板写的。plan 的第一个任务应是一次小规模实测：用 2–3 份规格（含非吉他题材）生成真实位图，人工标注后跑通用核查提问，再决定提问方式。
-- **「不得压在边界线上」这句包装语能否降低偏半格**没测过。
+- **核查只在线条示意图上测过**。T0 的 18 张真实位图覆盖指板、棋盘、时间轴三个题材，都是线条图；外观类的图（实物样子、材质、构图）怎么写规格、核查是否可靠没有测过。每张图也只核查了一次，没有测同一张图多次核查的稳定性。
+- **「不得压在边界线上」这句包装语是否有效无法下结论**。T0 的 4 张指板图没有再出现圆点压品丝（此前是 3/10），样本太小。
 - **writer 自行判断会不会留太多或太少图位**没测过。控制手段是判据、`why` 和安全上限；验收第 1、2 项就是在查这一点。
 - **续传时的重复生图**。填图发生在 enricher 步骤内部，若 enricher 在填图之后失败，续传会重新生图。需要给填图结果单独做检查点；资产的恢复方式沿用 enricher 现有机制，plan 阶段先确认该机制。
 - **未配置核查路由的安装会失去位图**。这是「宁可没图」的直接后果，示例配置里会带上该路由。
-- **耗时**：每张图生成约 25 秒，核查 3–4 秒，按七成通过率平均每个图位生成约 1.4 张。一页 6 个图位在并行 3 的情况下约增加 1–2 分钟。
+- **耗时**：每张图生成约 20–30 秒；核查在真实位图上是 6–24 秒（多数在 10 秒内），不是合成图测出的 3–4 秒。一页 6 个图位在并行 3 的情况下约增加 1–2 分钟。
 
-## 实测记录（2026-12-01）
+## T0 实测：真实位图上的包装语与核查（2026-12-01）
+
+**样本**：三份逐项规格（吉他指板八度形状、井字棋局面、秦到唐的朝代时间轴），用下面的图位包装语经 `ingest:image`（`gpt-image-2.6-flare`，medium）各生成 4 张；另用 6 份故意改错的规格各生成 1 张作反例（圆点压品丝、圆点错弦、棋子错格、底部文字不同、年份不同、朝代顺序对调）。共 18 张，每张都对照**原始规格**人工标注，指板组另用像素测量核对圆点所在品格。
+
+**生成质量**（12 张正常图，人工标注）：井字棋 4/4、时间轴 4/4、指板 3/4。指板错的那张把弦画成了行，标签和圆点都落在线与线之间。
+
+**核查**（`gpt-6.2-sol`，通用提问，不含任何题材说明，每张一次）：
+
+| 轮次 | 放行的错图 | 误拒的对图 | 每张耗时 | 说明 |
+|---|---|---|---|---|
+| 第一轮 | 0 / 7 | 2 / 11 | 19–50 秒 | 误拒的两张都是指板图：核查要求圆心正好在弦线上 |
+| 第二轮（定稿） | 0 / 7 | 0 / 11 | 6–24 秒，18 张里 14 张在 12 秒内 | 「在线上」放宽为线穿过元素本体即可；图片缩到长边 1024 再发送；只描述未满足的条目 |
+
+第二轮输入约 1400–1800 token，输出约 160–480 token。
+
+**定稿的图位包装语**（规格条目按序号接在后面）：
+
+```text
+Draw one clean, flat, technical diagram for a textbook. Accuracy matters more than style.
+Follow the specification below exactly. Every numbered item is a requirement. Do not add any element, label or decoration that the specification does not list.
+An element described as being inside a cell, space or region must sit clearly inside it, never on a boundary line between two cells.
+Render every quoted text string exactly as written, character for character.
+White background, dark lines, no title, no caption, no watermark.
+
+Subject (context only, do not render this sentence): <caption>
+Specification:
+1. …
+```
+
+**定稿的核查提问**（system；user 消息是带序号的规格加图片）：
+
+```text
+You verify a generated diagram against its specification. You receive the specification as a numbered list and the image.
+Read the image carefully first and work out where things actually are. Do NOT assume the image matches the specification.
+Then judge EACH numbered item from the image alone:
+- In a cell, space or region: satisfied only if the element's centre is clearly inside that one cell. If the centre sits on a boundary line between two cells, or you cannot tell which cell it is in, NOT satisfied.
+- On a line: satisfied if that line passes through the body of the element; its centre does not have to be exactly on the line. If the element lies wholly between two lines, NOT satisfied.
+- Count: "exactly N" means exactly N of the named things. Outer borders of a board or grid are not counted as extra items.
+- Text: every quoted string must appear exactly as written. Missing, extra or wrong characters mean NOT satisfied.
+- Do not fail an item over drawing style, small spacing differences, or cells that are only slightly unequal.
+For each item: satisfied true/false; note = what you actually see when NOT satisfied, otherwise an empty string.
+extras: elements or text that add information the specification does not contain. Borders, label boxes and leader lines are not extras.
+pass is true only if every item is satisfied.
+```
+
+输出结构：`{ items: [{ index, satisfied, note }], extras: string[], pass }`。代码侧的通过条件是 `pass` 为真、条目数与规格一致、且每条 `satisfied` 为真。
+
+**由此定下的两个实现细节**：核查前把图片缩到长边 1024 的 JPEG 再发送（落库的仍是原图）；「在线上」用放宽后的判据，否则指板这类图 4 张里只有 1 张能过，三次全败的概率约四成。
+
+## 实测记录（2026-12-01，写 spec 之前）
 
 位图生成，`gpt-image-2.6-flare`，同一份逐项规格（八度形状图），medium / high 各 5 张，圆点位置用像素测量判定：
 
