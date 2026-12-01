@@ -898,6 +898,19 @@ export const ImageGenerateInputSchema = z.object({
 
 export type ImageGenerateInput = z.infer<typeof ImageGenerateInputSchema>;
 
+/**
+ * enricher 的 `image.generate` 工具入参：图注 + 逐项规格（spec 2026-12-01-figure-slots）。
+ * 生成后由核查模型对照每一条判定，不合格重画；卡片例图、选区配图仍用 `ImageGenerateInputSchema`。
+ */
+export const FigureToolInputSchema = z.object({
+  caption: z.string().trim().min(1).max(240),
+  items: z.array(z.string().trim().min(1).max(600)).min(1).max(30),
+  style: z.enum(['diagram', 'illustration']).optional(),
+  aspectRatio: z.enum(['1:1', '4:3', '3:4', '16:9', '9:16']).optional(),
+}).strict();
+
+export type FigureToolInput = z.infer<typeof FigureToolInputSchema>;
+
 /** 块锚点的字段形状；`.refine` 后的 schema 不可 extend，故基础 object 单列。 */
 const markdownBlockAnchorFields = {
   start: z.number().int().nonnegative(),

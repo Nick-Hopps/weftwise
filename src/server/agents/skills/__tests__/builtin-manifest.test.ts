@@ -50,6 +50,15 @@ describe('BUILTIN_UPGRADE_HASHES', () => {
     }
   });
 
+  it('2026-12-01 图位与核查：改动前原版哈希都在白名单', () => {
+    const BEFORE = {
+      'ingest-enricher': 'dc519c11b974b1265afb2837377a08cd382b9ab590d6a129da3021ea38053577', // v12
+    } as const;
+    for (const [skillId, hash] of Object.entries(BEFORE)) {
+      expect(BUILTIN_UPGRADE_HASHES[skillId as keyof typeof BEFORE], skillId).toContain(hash);
+    }
+  });
+
   it('当前模板自身的哈希不得出现在升级白名单里（否则每次启动都自我替换）', () => {
     for (const [skillId, filename] of Object.entries(BUILTIN_SKILLS)) {
       const current = fileSha256(join(EXAMPLES_DIR, filename));

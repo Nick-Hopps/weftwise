@@ -116,6 +116,13 @@ export function parseFigureSlots(markdown: string): FigureSlot[] {
   return slots;
 }
 
+const RASTER_IMAGE_RE = /!\[[^\]]*\]\([^)\s]+[^)]*\)/g;
+
+/** 正文里已有的 Markdown 位图数：每页位图上限把旧图与新图一起算。 */
+export function countRasterImages(markdown: string): number {
+  return markdown.match(RASTER_IMAGE_RE)?.length ?? 0;
+}
+
 /** 镜像 `image-insert-service.ts::escapeMarkdownAlt`：alt 里的 `]` 会提前结束图片语法。 */
 function escapeAlt(text: string): string {
   return oneLine(text).replaceAll('\\', '\\\\').replaceAll(']', '\\]');

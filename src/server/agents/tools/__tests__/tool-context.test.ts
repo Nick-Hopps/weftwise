@@ -7,14 +7,21 @@ const repoMocks = vi.hoisted(() => ({
   ]),
   isMetaPage: vi.fn((p: { tags?: string[] }) => (p.tags ?? []).includes('meta')),
 }));
-const imageMocks = vi.hoisted(() => ({
-  generateImageAsset: vi.fn(async () => ({
-    output: { type: 'image', path: 'assets/general/id.png', url: '/api/assets/general/id.png', alt: '示意图' },
-    asset: { path: 'assets/general/id.png', content: 'aW1hZ2U=' },
-  })),
+const figureMocks = vi.hoisted(() => ({
+  generateCheckedFigure: vi.fn(),
+  createCheckedFigureDeps: vi.fn(() => ({})),
+  createFigureAttemptBudget: vi.fn(() => ({ tryConsume: () => true, used: 0, limit: 30 })),
 }));
 vi.mock('../../../db/repos/pages-repo', () => repoMocks);
-vi.mock('../builtin/image-generate', () => imageMocks);
+vi.mock('../builtin/checked-figure', () => figureMocks);
+
+const PASSED = {
+  ok: true,
+  output: { type: 'image', path: 'assets/general/id.webp', url: '/api/assets/general/id.webp', alt: '坐标变换示意图' },
+  asset: { path: 'assets/general/id.webp', content: 'aW1hZ2U=', mediaType: 'image/webp' },
+  generations: 1,
+};
+const FIGURE = { caption: '坐标变换示意图', items: ['一个直角坐标系。', '一个向量从原点指向 (2, 1)。'] };
 
 import { agentToolContext } from '../tool-context';
 import type { AgentContext } from '../../types';
@@ -58,16 +65,55 @@ describe('agentToolContext', () => {
     expect(ctx.onAccess).toBeUndefined();
   });
 
-  it('用运行时 Unicode slug 绑定图片资产，不让模型提供页面身份', async () => {
+  it('用运行时 Unicode slug 绑定图片资产，不让模型提供页面身份；走核查过的公共能力', async () => {
+    figureMocks.generateCheckedFigure.mockReset().mockResolvedValue(PASSED);
     const agent = fakeAgent();
     const ctx = agentToolContext(agent, '3d图形学基础');
 
-    await expect(ctx.generateImage?.({ prompt: '展示坐标变换', alt: '坐标变换示意图' }))
-      .resolves.toMatchObject({ type: 'image' });
-    expect(agent.pending.entries).toContainEqual(expect.objectContaining({
-      path: 'assets/general/id.png',
-      assetFor: '3d图形学基础',
-    }));
+    await expect(ctx.generateImage?.({ ...FIGURE, style: 'diagram', aspectRatio: '16:9' }))
+      .resolves.toEqual({ type: 'image', path: 'assets/general/id.webp', url: '/api/assets/general/id.webp', alt: '坐标变换示意图' });
+    expect(figureMocks.generateCheckedFigure.mock.calls[0][0]).toMatchObject({
+      caption: '坐标变换示意图', items: FIGURE.items, style: 'diagram', aspectRatio: '16:9', subjectSlug: 'general',
+    });
+    expect(agent.pending.entries).toContainEqual({
+      action: 'create', path: 'assets/general/id.webp', content: 'aW1hZ2U=', contentEncoding: 'base64',
+      auxiliary: true, auxiliaryKind: 'asset', assetFor: '3d图形学基础',
+    });
+  });
+
+  it('核查不通过：返回失败结果（不抛错），不暂存资产，事件带上原因', async () => {
+    figureMocks.generateCheckedFigure.mockReset().mockResolvedValue({ ok: false, reason: 'check-failed', problems: ['1. x — 画错了'], generations: 3 });
+    const agent = fakeAgent();
+    const ctx = agentToolContext(agent, 'p');
+    await expect(ctx.generateImage?.(FIGURE)).resolves.toEqual({ type: 'failed', reason: 'check-failed', problems: ['1. x — 画错了'] });
+    expect(agent.pending.entries).toEqual([]);
+    const events = vi.mocked(agent.emit).mock.calls.filter(([type]) => type === 'ingest:figure');
+    expect(events.at(-1)?.[2]).toMatchObject({ slug: 'p', source: 'enricher-tool', caption: '坐标变换示意图', outcome: 'degraded', reason: 'check-failed' });
+  });
+
+  it('共用任务级的生图额度', async () => {
+    figureMocks.generateCheckedFigure.mockReset().mockResolvedValue(PASSED);
+    const agent = fakeAgent();
+    const budget = { tryConsume: () => true, used: 0, limit: 30 };
+    (agent as { figureBudget?: unknown }).figureBudget = budget;
+    await agentToolContext(agent, 'p').generateImage?.(FIGURE);
+    expect(figureMocks.generateCheckedFigure.mock.calls[0][0].budget).toBe(budget);
+  });
+
+  it('每页至多调用 10 次：第 11 次直接返回失败，不生图', async () => {
+    figureMocks.generateCheckedFigure.mockReset().mockResolvedValue({ ok: false, reason: 'check-failed', problems: [], generations: 3 });
+    const ctx = agentToolContext(fakeAgent(), 'p');
+    for (let i = 0; i < 10; i += 1) await ctx.generateImage?.(FIGURE);
+    await expect(ctx.generateImage?.(FIGURE)).resolves.toMatchObject({ type: 'failed', reason: 'page-call-limit' });
+    expect(figureMocks.generateCheckedFigure).toHaveBeenCalledTimes(10);
+  });
+
+  it('页面位图总数不超过 10：正文已有的位图计入', async () => {
+    figureMocks.generateCheckedFigure.mockReset().mockResolvedValue(PASSED);
+    const ctx = agentToolContext(fakeAgent(), 'p', { existingRasterCount: 9 });
+    await expect(ctx.generateImage?.(FIGURE)).resolves.toMatchObject({ type: 'image' });
+    await expect(ctx.generateImage?.(FIGURE)).resolves.toMatchObject({ type: 'failed', reason: 'page-image-limit' });
+    expect(figureMocks.generateCheckedFigure).toHaveBeenCalledTimes(1);
   });
 
   it('没有当前页面身份时不注入图片能力', () => {

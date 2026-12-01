@@ -95,13 +95,15 @@ describe('image.generate', () => {
     mocks.getImageModel.mockImplementation((r: { model: string }) => ({ modelId: r.model }));
   });
 
-  it('接受图片生成输入，不再把 Mermaid 当作唯一输出类型', () => {
-    expect(imageGenerateTool.inputSchema.safeParse({
-      prompt: 'show the geometric intuition', alt: 'Geometric intuition',
-    }).success).toBe(true);
-    expect(imageGenerateTool.inputSchema.safeParse({
-      pageSlug: 'linear-algebra', prompt: 'show the geometric intuition', alt: 'Geometric intuition',
-    }).success).toBe(false);
+  it('工具入参是图注 + 逐项规格（spec 2026-12-01-figure-slots），页面身份不由模型提供', () => {
+    const ok = { caption: '坐标变换', items: ['一个直角坐标系。', '一个向量从原点指向 (2, 1)。'] };
+    expect(imageGenerateTool.inputSchema.safeParse(ok).success).toBe(true);
+    expect(imageGenerateTool.inputSchema.safeParse({ ...ok, style: 'illustration', aspectRatio: '16:9' }).success).toBe(true);
+    // 旧契约（一句请求 + alt）不再接受
+    expect(imageGenerateTool.inputSchema.safeParse({ prompt: 'show the geometric intuition', alt: 'x' }).success).toBe(false);
+    expect(imageGenerateTool.inputSchema.safeParse({ ...ok, pageSlug: 'linear-algebra' }).success).toBe(false);
+    expect(imageGenerateTool.inputSchema.safeParse({ ...ok, items: [] }).success).toBe(false);
+    expect(imageGenerateTool.inputSchema.safeParse({ ...ok, style: 'photo' }).success).toBe(false);
   });
 
   it('openai：走图片模型并返回可嵌入页面的 asset URL；usage 取自 providerMetadata', async () => {
@@ -221,7 +223,7 @@ describe('image.generate', () => {
   });
 
   it('未注入 enrich 能力时明确拒绝', async () => {
-    await expect(imageGenerateTool.handler({ prompt: 'x', alt: 'x' }, ctx())).rejects.toThrow(/only available/i);
+    await expect(imageGenerateTool.handler({ caption: 'x', items: ['y'] }, ctx())).rejects.toThrow(/only available/i);
   });
 
   it('拒绝把图片任务回退到文本模型', async () => {

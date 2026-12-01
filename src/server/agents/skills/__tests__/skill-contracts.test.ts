@@ -89,14 +89,22 @@ describe('ingest-enricher skill 契约（v9 难点锚定落点）', () => {
   });
   it('声明图片生图工具且页面身份由运行时注入', () => {
     expect(src).toContain('image.generate');
-    expect(src).toMatch(/as many times|多次/i);
     expect(src).toContain('Markdown image');
     expect(src).not.toContain('Provide the current `pageSlug`');
   });
-  it('视觉主题无位图时必须生成，已有位图不重复，流程关系仍优先 Mermaid', () => {
+  it('v13：生图工具要逐项规格并会被核查；失败不插图（spec 2026-12-01-figure-slots）', () => {
+    expect(src).not.toMatch(/concise visual request/i);
+    expect(src).toMatch(/`items`/);
+    expect(src).toMatch(/checked against/i);
+    expect(src).toMatch(/`illustration`/);
+    expect(src).toMatch(/type: 'failed'|"failed"|`failed`/);
+    expect(src).toMatch(/do not insert any image/i);
+  });
+  it('v13：已有图（含早先阶段留下的图示说明）不重复，缺图才生成；流程关系仍优先 Mermaid', () => {
+    expect(src).not.toMatch(/MUST call `image\.generate` at least once/);
+    expect(src).toMatch(/already contains.*(image|figure)/i);
+    expect(src).toMatch(/text description/i);
     expect(src).toMatch(/spatial|visual appearance/i);
-    expect(src).toMatch(/MUST call `image\.generate` at least once/);
-    expect(src).toMatch(/already contains.*raster image/i);
     expect(src).toMatch(/flow|relation/i);
   });
 });

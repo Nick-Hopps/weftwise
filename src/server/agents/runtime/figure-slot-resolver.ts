@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import type { ChangesetAssetEntry } from '@/lib/contracts';
 import {
   DEFAULT_FIGURE_STYLE,
+  countRasterImages,
   parseFigureSlots,
   renderFigureFallback,
   renderFigureImage,
@@ -30,13 +31,6 @@ import { AgentCancelled } from './errors';
 export const FIGURE_SLOTS_PER_PAGE = 10;
 /** 同一页图位的并行上限。 */
 export const FIGURE_SLOT_CONCURRENCY = 3;
-
-const RASTER_IMAGE_RE = /!\[[^\]]*\]\([^)\s]+[^)]*\)/g;
-
-/** 正文里已有的位图数：更新已有页时，旧图与新图位共用每页上限。 */
-export function countRasterImages(markdown: string): number {
-  return markdown.match(RASTER_IMAGE_RE)?.length ?? 0;
-}
 
 const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex');
 

@@ -57,6 +57,8 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '3960b0bc4d9097971b47cb0cb8ed5402b432cb1f9fdd507218ebc4bed6b5b47e',
     // v11 原版（v12 起要求 `$$` 围栏独占一行，2026-09-16）
     'fe5db8249ec600e5bbd55e9b4a63d441a6785b116392aef08d3efdd3c0c038fe',
+    // v12 原版（v13 起生图工具改为图注 + 逐项规格并经核查，失败不插图，2026-12-01）
+    'dc519c11b974b1265afb2837377a08cd382b9ab590d6a129da3021ea38053577',
   ],
   'reenrich-supplement': [
     // v1 原版（v2 起明令数学定界符只用 `$…$` / `$$…$$`，2026-09-15）

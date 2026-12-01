@@ -4,7 +4,8 @@ import { z } from 'zod';
 import type { ToolDef } from '../../types';
 import type { ToolContext } from '../tool-context';
 import {
-  ImageGenerateInputSchema,
+  FigureToolInputSchema,
+  type FigureToolInput,
   type ImageGenerateInput,
 } from '@/lib/contracts';
 import { getImageModel, getLanguageModel, IMAGE_MODEL_PROVIDERS } from '@/server/llm/provider-factory';
@@ -27,6 +28,13 @@ export const ImageGenerateOutputSchema = z.object({
 });
 
 export type ImageGenerateOutput = z.infer<typeof ImageGenerateOutputSchema>;
+
+/** enricher 工具的返回：通过核查返回图片，否则返回失败原因（不抛错，模型据此不插图）。 */
+export const FigureToolOutputSchema = z.union([
+  ImageGenerateOutputSchema,
+  z.object({ type: z.literal('failed'), reason: z.string(), problems: z.array(z.string()) }),
+]);
+export type FigureToolOutput = z.infer<typeof FigureToolOutputSchema>;
 
 export type ImageUsage = { inputTokens?: number; outputTokens?: number };
 type GeneratedImageFile = { mediaType: string; base64: string; uint8Array: Uint8Array };
@@ -223,12 +231,17 @@ export async function generateImageAsset(
   };
 }
 
-export const imageGenerateTool: ToolDef<ImageGenerateInput, ImageGenerateOutput> = {
+export const imageGenerateTool: ToolDef<FigureToolInput, FigureToolOutput> = {
   name: 'image.generate',
   source: 'builtin',
-  description: 'Generate one explanatory raster image for the current enrich page and return a Markdown-ready asset URL.',
-  inputSchema: ImageGenerateInputSchema,
-  outputSchema: ImageGenerateOutputSchema,
+  description:
+    'Generate one explanatory raster image for the current page. Give a one-sentence caption (also the alt text) and an itemised '
+    + 'specification: each item is one fact that can be checked against the picture (what is shown, where it is, any quoted text). '
+    + 'style "diagram" (default) is a precise line diagram; "illustration" shows what something looks like. The image is checked '
+    + 'against every item and regenerated if it does not match. Returns { type: "image", url } to embed, or { type: "failed" } — '
+    + 'then insert no image.',
+  inputSchema: FigureToolInputSchema,
+  outputSchema: FigureToolOutputSchema,
   sideEffect: 'none',
   async handler(input, ctx: ToolContext) {
     if (!ctx.generateImage) throw new Error('image.generate is only available during page enrichment');

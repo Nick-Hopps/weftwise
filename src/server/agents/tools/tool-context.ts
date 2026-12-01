@@ -28,11 +28,14 @@ import type {
 import type { AgentContext } from '../types';
 import { parseFrontmatter } from '@/server/wiki/frontmatter';
 import { createSubjectEvidenceReader } from './evidence-reader';
+import type { ImageGenerateInput } from './builtin/image-generate';
+import type { FigureToolInput } from '@/lib/contracts';
+import type { FigureToolOutput } from './builtin/image-generate';
 import {
-  generateImageAsset,
-  type ImageGenerateInput,
-  type ImageGenerateOutput,
-} from './builtin/image-generate';
+  createCheckedFigureDeps,
+  createFigureAttemptBudget,
+  generateCheckedFigure,
+} from './builtin/checked-figure';
 
 /**
  * 工具执行上下文（DI 接缝）：工具只声明 schema + 记录访问，数据源由 ctx 注入。
@@ -103,12 +106,23 @@ export interface ToolContext {
   linkEnsure?(input: LinkEnsureInput): Promise<LinkEnsureResult>;
   /** query 侧只读联网检索（Tavily）；工具集只在 web search 已配置时才含 web.search，未配置时不会被调用。 */
   webSearch?(query: string): Promise<Array<{ title: string; url: string; snippet: string }>>;
-  /** ingest / re-enrich 的 enricher 专用生图能力；图片会暂存到当前 changeset。 */
-  generateImage?(input: ImageGenerateInput): Promise<ImageGenerateOutput>;
+  /**
+   * ingest / re-enrich 的 enricher 专用生图能力：生成 → 核查 → 重画，通过的图暂存到当前 changeset。
+   * 失败返回 `{ type: 'failed' }` 而不抛错。
+   */
+  generateImage?(input: FigureToolInput): Promise<FigureToolOutput>;
 }
 
+/** enricher 生图工具每页的调用上限，以及页面位图总数上限（spec 2026-12-01-figure-slots「安全上限」）。 */
+export const ENRICHER_IMAGE_CALLS_PER_PAGE = 10;
+export const PAGE_IMAGE_LIMIT = 10;
+
 /** 从 AgentContext 构造流水线 ToolContext：读/搜走 overlay，生图仅在传入可信当前页时注入。 */
-export function agentToolContext(agentCtx: AgentContext, currentPageSlug?: string): ToolContext {
+export function agentToolContext(
+  agentCtx: AgentContext,
+  currentPageSlug?: string,
+  pageOpts: { existingRasterCount?: number } = {},
+): ToolContext {
   const subjectSlug = agentCtx.subject.slug;
   const evidence = createSubjectEvidenceReader(agentCtx.subject);
   const context: ToolContext = {
@@ -129,23 +143,63 @@ export function agentToolContext(agentCtx: AgentContext, currentPageSlug?: strin
     emit: (type, message, data) => agentCtx.emit(type, message, data),
   };
   if (currentPageSlug) {
+    const pageSlug = currentPageSlug;
+    let calls = 0;
+    let rasterCount = pageOpts.existingRasterCount ?? 0;
+    const budget = agentCtx.figureBudget ?? createFigureAttemptBudget();
+    const deps = createCheckedFigureDeps({
+      subjectId: agentCtx.subject.id,
+      onImageUsage: (usage) => agentCtx.budget?.chargeTokens((usage.inputTokens ?? 0) + (usage.outputTokens ?? 0)),
+    });
+    const emitFigure = (input: FigureToolInput, data: Record<string, unknown>) => {
+      agentCtx.emit('ingest:figure', `Figure "${input.caption}" on "${pageSlug}" (enricher tool): ${String(data.outcome)}`, {
+        slug: pageSlug,
+        source: 'enricher-tool',
+        caption: input.caption,
+        style: input.style ?? 'diagram',
+        ...data,
+      });
+    };
     context.generateImage = async (input) => {
-      const { output, asset } = await generateImageAsset(input, subjectSlug, (usage) => {
-        agentCtx.budget?.chargeTokens((usage.inputTokens ?? 0) + (usage.outputTokens ?? 0));
-      }, undefined, agentCtx.subject.id);
+      if (calls >= ENRICHER_IMAGE_CALLS_PER_PAGE) {
+        emitFigure(input, { outcome: 'degraded', reason: 'page-call-limit', problems: [] });
+        return { type: 'failed', reason: 'page-call-limit', problems: [] };
+      }
+      if (rasterCount >= PAGE_IMAGE_LIMIT) {
+        emitFigure(input, { outcome: 'degraded', reason: 'page-image-limit', problems: [] });
+        return { type: 'failed', reason: 'page-image-limit', problems: [] };
+      }
+      calls += 1;
+      const result = await generateCheckedFigure({
+        caption: input.caption,
+        items: input.items,
+        style: input.style,
+        aspectRatio: input.aspectRatio,
+        subjectSlug,
+        budget,
+        onEvent: (event) => {
+          if (event.phase !== 'passed') emitFigure(input, { outcome: event.phase, generation: event.generation, problems: event.problems });
+        },
+      }, deps);
+      if (!result.ok) {
+        emitFigure(input, { outcome: 'degraded', reason: result.reason, problems: result.problems, generations: result.generations });
+        return { type: 'failed', reason: result.reason, problems: result.problems };
+      }
+      rasterCount += 1;
       const assetEntry = {
         action: 'create' as const,
-        path: asset.path,
-        content: asset.content,
+        path: result.asset.path,
+        content: result.asset.content,
         contentEncoding: 'base64' as const,
         auxiliary: true as const,
         auxiliaryKind: 'asset' as const,
-        assetFor: currentPageSlug,
+        assetFor: pageSlug,
       };
       const existing = agentCtx.pending.entries.findIndex((entry) => entry.path === assetEntry.path);
       if (existing >= 0) agentCtx.pending.entries[existing] = assetEntry;
       else agentCtx.pending.entries.push(assetEntry);
-      return output;
+      emitFigure(input, { outcome: 'passed', generations: result.generations });
+      return result.output;
     };
   }
   return context;
