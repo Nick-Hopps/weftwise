@@ -39,7 +39,7 @@ describe('llm-config.example.json', () => {
       'query', 'lint', 'merge', 'split', 'curate', 'fix', 'embedding',
       'research:brief', 'research:queries', 'research:triage',
       'ingest:planner', 'ingest:chunk-summarizer', 'ingest:writer', 'ingest:writer-outline',
-      'ingest:writer-section', 'ingest:enricher', 'ingest:image',
+      'ingest:writer-section', 'ingest:enricher', 'ingest:image', 'ingest:image-check',
       'ingest:verifier', 'ingest:verifier-triage', 'ingest:verifier-apply',
       'reenrich:supplement', 'explain:card',
       'reading-path:summary', 'reading-path:order',

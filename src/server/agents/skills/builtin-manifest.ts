@@ -27,6 +27,10 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '9f130b2451ebcaf74d03a47eea9aff99c922ce1b029834db4c67478ac9342983',
     // v8 原版（v9 起要求 `$$` 围栏独占一行，点名 `$$\begin{aligned}` 反例，2026-09-16）
     '6b9cbb59e69798b257da6619b66c812d8dee1d793e7f86b0d32b3c920dbd7641',
+    // v9 原版（v10 起由 writer 逐处留图位并写逐项规格，禁止字符画模拟空间结构，2026-12-01）
+    'ce3db93ef181e2e39eca8cdccf6970d6c1a2d151a1a7bd120dfd31ce4b1042b6',
+    // v10 原版（v11 起图位加规格密度规则：≤5 条、≈6 个标记、短标签、解释回正文，2026-12-01）
+    '12bd3a316003bd8b797663bfa08f0f2a75a9d0d504c657bc381cb3694212ced8',
   ],
   'ingest-writer-outline': [
     // v1 原版（v2 起 runningExample 由 type union 改为 string+空串语义——anthropic strict schema 拒绝数组式 type，P4 S1 补跑发现）
@@ -41,6 +45,10 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '1aa043399cde7c8140b0d24cfc6c29c8ed62574d685e2f6266e73730f4d0010c',
     // v2 原版（v3 起要求 `$$` 围栏独占一行，2026-09-16）
     '2d92737c7a6d9d583db1a852271de95734d3aee4fbc7d5d5f7fcc8547082627c',
+    // v3 原版（v4 起由节 writer 在本节范围内留图位，2026-12-01）
+    '5a0f3a68d464196326c435a8a592aae636ee34bb0968517d3452faf194875237',
+    // v4 原版（v5 起图位加规格密度规则，2026-12-01）
+    'eba6ee42ee1a1fc80b12ff7742a26e964d1db1fc62e53cc2fa984ceb5e2f8929',
   ],
   'ingest-enricher': [
     '4285ea81232e1bf7b2a1c98671f200e6c4cfa09d6a8876dda676bf56d327a318',
@@ -57,6 +65,10 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '3960b0bc4d9097971b47cb0cb8ed5402b432cb1f9fdd507218ebc4bed6b5b47e',
     // v11 原版（v12 起要求 `$$` 围栏独占一行，2026-09-16）
     'fe5db8249ec600e5bbd55e9b4a63d441a6785b116392aef08d3efdd3c0c038fe',
+    // v12 原版（v13 起生图工具改为图注 + 逐项规格并经核查，失败不插图，2026-12-01）
+    'dc519c11b974b1265afb2837377a08cd382b9ab590d6a129da3021ea38053577',
+    // v13 原版（v14 起生图规格同样遵守密度规则，2026-12-01）
+    '6c8e70fc79638649e714940c01f9fb265a5acd966bc5be787942711e5417ce72',
   ],
   'reenrich-supplement': [
     // v1 原版（v2 起明令数学定界符只用 `$…$` / `$$…$$`，2026-09-15）

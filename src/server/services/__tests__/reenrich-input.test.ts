@@ -65,6 +65,13 @@ describe('reenrichSteps 三阶段', () => {
   });
 });
 
+describe('reenrichSteps 的 enricher 步骤', () => {
+  it('与 ingest 一样打开填图：公共能力在两条流水线里都生效', () => {
+    const enricher = reenrichSteps().find((s) => 'skillId' in s && s.skillId === 'ingest-enricher');
+    expect(enricher).toMatchObject({ resolveFigureSlots: true, injectPriorPageAs: 'draftContent', calloutGuards: true });
+  });
+});
+
 describe('buildReenrichInitialInput 携带 profileHint', () => {
   it('把 profileHint 写进 initialInput（供 orchestrator 转发给 supplement）', () => {
     const input = buildReenrichInitialInput({

@@ -15,6 +15,11 @@ describe('buildIngestSteps', () => {
     expect(steps.some((s) => 'skillId' in s && s.skillId === 'ingest-enricher')).toBe(false);
     expect(steps.some((s) => s.kind === 'verify')).toBe(false);
   });
+  it('enricher 步骤打开填图：writer 留的图位在它开头被填好（spec 2026-12-01-figure-slots）', () => {
+    const steps = buildIngestSteps({ inline: true, level: 'standard', carryKeys });
+    const enricher = steps.find((s) => 'skillId' in s && s.skillId === 'ingest-enricher');
+    expect(enricher).toMatchObject({ resolveFigureSlots: true, injectPriorPageAs: 'draftContent', calloutGuards: true });
+  });
   it('inline=false：含 chunk-summarizer map 头', () => {
     const steps = buildIngestSteps({ inline: false, level: 'standard', carryKeys });
     expect(steps[0].kind).toBe('map');

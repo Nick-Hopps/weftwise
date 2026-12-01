@@ -1,0 +1,193 @@
+import { describe, it, expect, vi } from 'vitest';
+import { FIGURE_SLOTS_PER_PAGE, resolveFigureSlotsForPage } from '../figure-slot-resolver';
+import { AgentCancelled } from '../errors';
+import { createFigureAttemptBudget, type CheckedFigureInput, type CheckedFigureResult } from '../../tools/builtin/checked-figure';
+import type { AgentContext, FigurePageCheckpoint, IngestCheckpoint } from '../../types';
+import { parseFigureSlots } from '@/server/wiki/figure-slot';
+
+/**
+ * enrich 阶段开头的填图（spec 2026-12-01-figure-slots「调用方一」）。公共能力用假实现注入，
+ * 这里锁的是：哪些图位会送去生成、结果怎么落进正文与暂存区、事件里带什么、续传时不重复生图。
+ */
+
+const slot = (caption: string, extra = '') =>
+  ['```figure', `caption: ${caption}`, `why: 需要同时看到 ${caption}`, extra, '---', `- ${caption} 的第一条。`, '```'].filter(Boolean).join('\n');
+
+const page = (...blocks: string[]) => ['---', 'title: T', '---', '', '开头。', '', ...blocks.flatMap((b) => [b, '']), '结尾。', ''].join('\n');
+
+const pass = (input: CheckedFigureInput, n = 1): CheckedFigureResult => ({
+  ok: true,
+  output: { type: 'image', path: `assets/music/${input.caption}.webp`, url: `/api/assets/music/${input.caption}.webp`, alt: input.caption },
+  asset: { path: `assets/music/${input.caption}.webp`, content: 'QUJD', mediaType: 'image/webp' },
+  generations: n,
+});
+
+function ctxStub(checkpoint?: Partial<IngestCheckpoint>): AgentContext {
+  return {
+    subject: { id: 's1', slug: 'music' },
+    emit: vi.fn(),
+    pending: { entries: [] },
+    cancelled: () => false,
+    budget: { chargeTokens: vi.fn() },
+    figureBudget: createFigureAttemptBudget(),
+    checkpoint,
+  } as unknown as AgentContext;
+}
+
+const figureEvents = (ctx: AgentContext) =>
+  vi.mocked(ctx.emit).mock.calls.filter(([type]) => type === 'ingest:figure').map(([, , data]) => data as Record<string, unknown>);
+
+describe('resolveFigureSlotsForPage', () => {
+  it('没有图位：正文原样返回，不生图、不发事件、不写检查点', async () => {
+    const put = vi.fn();
+    const ctx = ctxStub({ getFigurePage: () => undefined, putFigurePage: put });
+    const generate = vi.fn();
+    const draft = page('普通段落。');
+    expect(await resolveFigureSlotsForPage({ slug: 'p', draft, ctx, generate })).toBe(draft);
+    expect(generate).not.toHaveBeenCalled();
+    expect(ctx.emit).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('通过核查：图位换成带图的 callout，资产按当前页暂存，事件带 why', async () => {
+    const ctx = ctxStub();
+    const generate = vi.fn(async (input: CheckedFigureInput) => pass(input));
+    const out = await resolveFigureSlotsForPage({ slug: 'fretboard', draft: page(slot('八度形状', 'style: diagram\naspect: 16:9')), ctx, generate });
+
+    expect(out).toContain('> [!diagram] 📊 八度形状\n> ![八度形状](/api/assets/music/八度形状.webp)');
+    expect(parseFigureSlots(out)).toEqual([]);
+    expect(out.startsWith('---\ntitle: T\n---\n\n开头。')).toBe(true);
+    expect(out.endsWith('结尾。\n')).toBe(true);
+
+    expect(generate.mock.calls[0][0]).toMatchObject({
+      caption: '八度形状', items: ['八度形状 的第一条。'], style: 'diagram', aspectRatio: '16:9', subjectSlug: 'music', budget: ctx.figureBudget,
+    });
+    expect(ctx.pending.entries).toEqual([
+      { action: 'create', path: 'assets/music/八度形状.webp', content: 'QUJD', contentEncoding: 'base64', auxiliary: true, auxiliaryKind: 'asset', assetFor: 'fretboard' },
+    ]);
+    expect(figureEvents(ctx)).toEqual([
+      { slug: 'fretboard', caption: '八度形状', style: 'diagram', why: '需要同时看到 八度形状', outcome: 'passed', generations: 1 },
+    ]);
+  });
+
+  it('全部不合格：图位退化成文字说明，没有资产，事件带原因与问题', async () => {
+    const ctx = ctxStub();
+    const generate = vi.fn(async (): Promise<CheckedFigureResult> => ({ ok: false, reason: 'check-failed', problems: ['1. x — 画错了'], generations: 3 }));
+    const out = await resolveFigureSlotsForPage({ slug: 'p', draft: page(slot('时间轴')), ctx, generate });
+    expect(out).toContain('> [!diagram] 📊 时间轴\n> - 时间轴 的第一条。');
+    expect(ctx.pending.entries).toEqual([]);
+    expect(figureEvents(ctx)).toEqual([
+      { slug: 'p', caption: '时间轴', style: 'diagram', why: '需要同时看到 时间轴', outcome: 'degraded', reason: 'check-failed', problems: ['1. x — 画错了'], generations: 3 },
+    ]);
+  });
+
+  it('逐次的核查未通过也记事件（由公共能力的 onEvent 转发）', async () => {
+    const ctx = ctxStub();
+    const generate = vi.fn(async (input: CheckedFigureInput) => {
+      input.onEvent?.({ phase: 'check-failed', generation: 1, problems: ['少了一个点'] });
+      return pass(input, 2);
+    });
+    await resolveFigureSlotsForPage({ slug: 'p', draft: page(slot('A')), ctx, generate });
+    expect(figureEvents(ctx).map((e) => [e.outcome, e.generation ?? e.generations])).toEqual([['check-failed', 1], ['passed', 2]]);
+  });
+
+  it('残缺图位不送去生成，直接退化', async () => {
+    const ctx = ctxStub();
+    const generate = vi.fn();
+    const broken = ['```figure', 'why: 没有图注', '---', '- 只有条目', '```'].join('\n');
+    const out = await resolveFigureSlotsForPage({ slug: 'p', draft: page(broken), ctx, generate });
+    expect(generate).not.toHaveBeenCalled();
+    expect(out).toContain('> [!diagram] 📊\n> - 只有条目');
+    expect(figureEvents(ctx)[0]).toMatchObject({ outcome: 'degraded', reason: 'malformed', problems: ['missing-caption'] });
+  });
+
+  it(`每页至多 ${FIGURE_SLOTS_PER_PAGE} 张：超出的图位按出现顺序直接退化，不生成`, async () => {
+    const ctx = ctxStub();
+    const generate = vi.fn(async (input: CheckedFigureInput) => pass(input));
+    const draft = page(...Array.from({ length: 12 }, (_, i) => slot(`图${i + 1}`)));
+    const out = await resolveFigureSlotsForPage({ slug: 'p', draft, ctx, generate });
+    expect(generate).toHaveBeenCalledTimes(10);
+    expect(generate.mock.calls.map(([input]) => input.caption).sort()).toEqual(Array.from({ length: 10 }, (_, i) => `图${i + 1}`).sort());
+    expect(out).toContain('> [!diagram] 📊 图11\n> - 图11 的第一条。');
+    expect(figureEvents(ctx).filter((e) => e.reason === 'page-limit').map((e) => e.caption)).toEqual(['图11', '图12']);
+  });
+
+  it('正文里已有的位图计入每页上限', async () => {
+    const ctx = ctxStub();
+    const generate = vi.fn(async (input: CheckedFigureInput) => pass(input));
+    const existing = Array.from({ length: 9 }, (_, i) => `> [!diagram] 📊 旧图\n> ![旧图](/api/assets/music/old-${i}.png)`);
+    const out = await resolveFigureSlotsForPage({ slug: 'p', draft: page(...existing, slot('新图1'), slot('新图2')), ctx, generate });
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(out).toContain('![新图1](/api/assets/music/新图1.webp)');
+    expect(out).toContain('> [!diagram] 📊 新图2\n> - 新图2 的第一条。');
+  });
+
+  it('同一页并行不超过 3', async () => {
+    const ctx = ctxStub();
+    let inFlight = 0; let peak = 0;
+    const generate = vi.fn(async (input: CheckedFigureInput) => {
+      inFlight += 1; peak = Math.max(peak, inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight -= 1;
+      return pass(input);
+    });
+    await resolveFigureSlotsForPage({ slug: 'p', draft: page(...Array.from({ length: 7 }, (_, i) => slot(`图${i}`))), ctx, generate });
+    expect(peak).toBe(3);
+  });
+
+  it('单个图位意外抛错：只退化它自己，其余照常', async () => {
+    const ctx = ctxStub();
+    const generate = vi.fn(async (input: CheckedFigureInput) => {
+      if (input.caption === '坏') throw new Error('sharp exploded');
+      return pass(input);
+    });
+    const out = await resolveFigureSlotsForPage({ slug: 'p', draft: page(slot('好'), slot('坏')), ctx, generate });
+    expect(out).toContain('![好](/api/assets/music/好.webp)');
+    expect(out).toContain('> [!diagram] 📊 坏\n> - 坏 的第一条。');
+    expect(figureEvents(ctx).find((e) => e.caption === '坏')).toMatchObject({ outcome: 'degraded', reason: 'error', problems: ['sharp exploded'] });
+  });
+
+  it('任务已取消：抛 AgentCancelled，不生图', async () => {
+    const ctx = { ...ctxStub(), cancelled: () => true } as AgentContext;
+    const generate = vi.fn();
+    await expect(resolveFigureSlotsForPage({ slug: 'p', draft: page(slot('A')), ctx, generate })).rejects.toBeInstanceOf(AgentCancelled);
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  describe('检查点', () => {
+    function memoryCheckpoint() {
+      const store = new Map<string, FigurePageCheckpoint>();
+      return {
+        store,
+        api: {
+          getFigurePage: (slug: string) => store.get(slug),
+          putFigurePage: (slug: string, data: FigurePageCheckpoint) => { store.set(slug, data); },
+        },
+      };
+    }
+
+    it('填完即落盘（含图片附件）；同一份正文续传时不再生图，并恢复暂存的资产', async () => {
+      const { store, api } = memoryCheckpoint();
+      const draft = page(slot('A'));
+      const generate = vi.fn(async (input: CheckedFigureInput) => pass(input));
+
+      const first = await resolveFigureSlotsForPage({ slug: 'p', draft, ctx: ctxStub(api), generate });
+      expect(store.get('p')?.content).toBe(first);
+      expect(store.get('p')?.attachments).toHaveLength(1);
+
+      const ctx2 = ctxStub(api);
+      const second = await resolveFigureSlotsForPage({ slug: 'p', draft, ctx: ctx2, generate });
+      expect(second).toBe(first);
+      expect(generate).toHaveBeenCalledTimes(1);
+      expect(ctx2.pending.entries.map((e) => e.path)).toEqual(['assets/music/A.webp']);
+    });
+
+    it('上游正文变了：检查点作废，重新生图', async () => {
+      const { api } = memoryCheckpoint();
+      const generate = vi.fn(async (input: CheckedFigureInput) => pass(input));
+      await resolveFigureSlotsForPage({ slug: 'p', draft: page(slot('A')), ctx: ctxStub(api), generate });
+      await resolveFigureSlotsForPage({ slug: 'p', draft: page(slot('A'), '多了一段。'), ctx: ctxStub(api), generate });
+      expect(generate).toHaveBeenCalledTimes(2);
+    });
+  });
+});

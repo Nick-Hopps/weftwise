@@ -47,6 +47,7 @@
         "ingest:writer-section": { "$ref": "#/$defs/taskRoute", "description": "Ingest: write one section of a deep-dive page." },
         "ingest:enricher": { "$ref": "#/$defs/taskRoute", "description": "Ingest: add the augmentation layer." },
         "ingest:image": { "$ref": "#/$defs/taskRoute", "description": "Ingest enrich / explain-card / image-insert: generate a raster illustration. Supported profiles: openai (dall-e / gpt-image), google (imagen-* via image API; gemini-*-image via text+IMAGE modality), xai (grok-2-image), openai-compatible (any /images/generations relay)." },
+        "ingest:image-check": { "$ref": "#/$defs/taskRoute", "description": "Check a generated figure against its itemised specification (vision model; structured output). Must be configured explicitly — it never falls back to defaults; without it, figures degrade to text descriptions." },
         "ingest:verifier": { "$ref": "#/$defs/taskRoute", "description": "Ingest: verify generated pages." },
         "ingest:verifier-triage": { "$ref": "#/$defs/taskRoute", "description": "Ingest: select claims that need web verification." },
         "ingest:verifier-apply": { "$ref": "#/$defs/taskRoute", "description": "Ingest: apply evidence-driven verification edits." },

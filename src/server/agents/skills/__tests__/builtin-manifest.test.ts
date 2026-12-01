@@ -50,6 +50,28 @@ describe('BUILTIN_UPGRADE_HASHES', () => {
     }
   });
 
+  it('2026-12-01 图位与核查：改动前原版哈希都在白名单', () => {
+    const BEFORE = {
+      'ingest-enricher': 'dc519c11b974b1265afb2837377a08cd382b9ab590d6a129da3021ea38053577', // v12
+      'ingest-writer': 'ce3db93ef181e2e39eca8cdccf6970d6c1a2d151a1a7bd120dfd31ce4b1042b6', // v9
+      'ingest-writer-section': '5a0f3a68d464196326c435a8a592aae636ee34bb0968517d3452faf194875237', // v3
+    } as const;
+    for (const [skillId, hash] of Object.entries(BEFORE)) {
+      expect(BUILTIN_UPGRADE_HASHES[skillId as keyof typeof BEFORE], skillId).toContain(hash);
+    }
+  });
+
+  it('2026-12-01 规格密度规则：改动前原版哈希都在白名单', () => {
+    const BEFORE = {
+      'ingest-writer': '12bd3a316003bd8b797663bfa08f0f2a75a9d0d504c657bc381cb3694212ced8', // v10
+      'ingest-writer-section': 'eba6ee42ee1a1fc80b12ff7742a26e964d1db1fc62e53cc2fa984ceb5e2f8929', // v4
+      'ingest-enricher': '6c8e70fc79638649e714940c01f9fb265a5acd966bc5be787942711e5417ce72', // v13
+    } as const;
+    for (const [skillId, hash] of Object.entries(BEFORE)) {
+      expect(BUILTIN_UPGRADE_HASHES[skillId as keyof typeof BEFORE], skillId).toContain(hash);
+    }
+  });
+
   it('当前模板自身的哈希不得出现在升级白名单里（否则每次启动都自我替换）', () => {
     for (const [skillId, filename] of Object.entries(BUILTIN_SKILLS)) {
       const current = fileSha256(join(EXAMPLES_DIR, filename));

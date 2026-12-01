@@ -13,6 +13,7 @@ import { getAgentTaskRouterMode } from '../../db/repos/settings-repo';
 import { recordUsage } from '../../db/repos/usage-repo';
 import { createRunStepTracker } from './budget';
 import { agentToolContext } from '../tools/tool-context';
+import { countRasterImages } from '@/server/wiki/figure-slot';
 import { compileToolSet, synthesizeFinishTool, FINISH_TOOL_NAME } from '../tools/compile';
 import {
   createToolExecutionPolicy,
@@ -57,7 +58,10 @@ export async function runAgentLoop(opts: {
   const { model, route } = resolveSkillModel(skill);
   const toolDefs = ctx.toolRegistry.resolve(skill.tools);
   const currentPageSlug = currentPageSlugForSkill(skill.id, input);
-  const toolCtx = agentToolContext(ctx, currentPageSlug);
+  const draftContent = currentPageSlug ? readStringProperty(input, 'draftContent') : undefined;
+  const toolCtx = agentToolContext(ctx, currentPageSlug, {
+    existingRasterCount: draftContent ? countRasterImages(draftContent) : 0,
+  });
   const profile = resolveToolProfile(profileForIngestSkill(skill.id));
   const toolSet = compileToolSet(toolDefs, toolCtx, {
     policy: createToolExecutionPolicy(profile, ctx.subject.id, {

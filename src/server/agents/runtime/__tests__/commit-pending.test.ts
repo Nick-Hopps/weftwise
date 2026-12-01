@@ -227,3 +227,63 @@ describe('commitPending — quiz 分隔符终审（零成本、只观测）', ()
     expect(quizWarns(ctx)).toHaveLength(0);
   });
 });
+
+describe('commitPending — 没被填上的图位兜底（spec 2026-12-01-figure-slots）', () => {
+  const SLOT = ['```figure', 'caption: 八度形状', 'why: 位置关系要同时看到', '---', '- 三个圆点，圆点内写「C」。', '```'].join('\n');
+  const WITH_SLOT = `---\ntitle: A\n---\n\n开头。\n\n${SLOT}\n\n结尾。\n`;
+
+  beforeEach(() => {
+    txMocks.createChangeset.mockClear();
+    txMocks.applyChangeset.mockClear();
+  });
+
+  const committedContent = (path: string): string => {
+    const entries = txMocks.createChangeset.mock.calls[0][2] as ChangesetEntry[];
+    return String(entries.find((entry) => entry.path === path)?.content);
+  };
+  const slotWarns = (ctx: AgentContext): unknown[][] =>
+    (ctx.emit as ReturnType<typeof vi.fn>).mock.calls.filter((c) => c[0] === 'ingest:warn' && String(c[1]).includes('figure slot'));
+
+  it('原始图位不进 vault：提交前退化成文字说明，并告警', async () => {
+    const ctx = makeCtx({ pending: { entries: [{ action: 'create', path: 'wiki/general/page-a.md', content: WITH_SLOT }] } });
+    await commitPending(ctx, []);
+
+    const content = committedContent('wiki/general/page-a.md');
+    expect(content).not.toContain('```figure');
+    expect(content).toContain('> [!diagram] 📊 八度形状\n> - 三个圆点，圆点内写「C」。');
+    expect(content).toContain('开头。');
+    expect(content).toContain('结尾。');
+    expect(slotWarns(ctx)).toHaveLength(1);
+    expect(slotWarns(ctx)[0][2]).toMatchObject({ path: 'wiki/general/page-a.md', degraded: 1 });
+  });
+
+  it('退化出来的 callout 形状合规，不触发形状终审的告警', async () => {
+    const ctx = makeCtx({ pending: { entries: [{ action: 'create', path: 'wiki/general/page-a.md', content: WITH_SLOT }] } });
+    await commitPending(ctx, []);
+    const bare = (ctx.emit as ReturnType<typeof vi.fn>).mock.calls.filter((c) => String(c[1]).includes('Callouts missing blockquote markers'));
+    expect(bare).toHaveLength(0);
+  });
+
+  it('没有图位的页面内容不被改动，也不告警', async () => {
+    const plain = '---\ntitle: A\n---\n\n正文。\n\n```ts\nconst a = 1;\n```\n';
+    const ctx = makeCtx({ pending: { entries: [{ action: 'create', path: 'wiki/general/page-a.md', content: plain }] } });
+    await commitPending(ctx, []);
+    expect(parseFrontmatter(committedContent('wiki/general/page-a.md')).body.trim()).toBe('正文。\n\n```ts\nconst a = 1;\n```');
+    expect(slotWarns(ctx)).toHaveLength(0);
+  });
+
+  it('资产与 delete 条目不参与', async () => {
+    const ctx = makeCtx({
+      pending: {
+        entries: [
+          { action: 'create', path: 'wiki/general/page-a.md', content: '---\ntitle: A\n---\n\n正文。\n' },
+          { action: 'create', path: 'assets/general/x.webp', content: 'QUJD', contentEncoding: 'base64', auxiliary: true, auxiliaryKind: 'asset', assetFor: 'page-a' },
+          { action: 'delete', path: 'wiki/general/old.md', content: null },
+        ],
+      },
+    });
+    await commitPending(ctx, []);
+    expect(committedContent('assets/general/x.webp')).toBe('QUJD');
+    expect(slotWarns(ctx)).toHaveLength(0);
+  });
+});

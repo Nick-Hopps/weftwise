@@ -9,6 +9,7 @@ import {
 import { stampSystemFrontmatter } from '../../wiki/frontmatter';
 import { findQuizSeparatorViolations } from '../../wiki/quiz-separator';
 import { findBareCalloutViolations } from '../../wiki/bare-callout';
+import { degradeAllFigureSlots } from '../../wiki/figure-slot';
 import * as pagesRepo from '../../db/repos/pages-repo';
 import * as sourcesRepo from '../../db/repos/sources-repo';
 import { updateSourcePageLinks } from '../../sources/source-store';
@@ -59,6 +60,28 @@ function auditBareCallouts(ctx: AgentContext, entries: ChangesetEntry[]): void {
   }
 }
 
+/**
+ * 没被填上的图位的**兜底**：提交前把残留的 `figure` 围栏块确定性地退化成文字说明。
+ *
+ * 正常情况下图位在 enrich 阶段开头就被填掉了；会漏到这里的是 `off` 档（没有 enrich 阶段）
+ * 以及任何没走那道处理的路径。原始的图位块不得进入 vault——它在阅读页上只是一段代码。
+ * 这是本文件里唯一会改内容的处理（另外两道终审只观测），所以排在它们前面，
+ * 让它产出的 callout 也被终审看到。
+ */
+function degradeUnfilledFigureSlots(ctx: AgentContext, entries: ChangesetEntry[]): ChangesetEntry[] {
+  return entries.map((entry) => {
+    if (entry.auxiliary || entry.action === 'delete' || typeof entry.content !== 'string') return entry;
+    const { content, degraded } = degradeAllFigureSlots(entry.content);
+    if (degraded === 0) return entry;
+    ctx.emit(
+      'ingest:warn',
+      `Unfilled figure slot(s) at commit time in ${entry.path} — degraded to text descriptions`,
+      { path: entry.path, degraded },
+    );
+    return { ...entry, content };
+  });
+}
+
 /** 合并暂存条目与调用方补充条目；同 path 由调用方补充版本覆盖。 */
 function mergeEntriesByPath(staged: ChangesetEntry[], supplied: ChangesetEntry[]): ChangesetEntry[] {
   const byPath = new Map<string, ChangesetEntry>();
@@ -87,10 +110,11 @@ export async function commitPending(
     throw new Error('commitPending already invoked in this run');
   }
 
-  const mergedEntries = mergeEntriesByPath(ctx.pending.entries, supplied);
-  if (mergedEntries.length === 0) {
+  const stagedEntries = mergeEntriesByPath(ctx.pending.entries, supplied);
+  if (stagedEntries.length === 0) {
     throw new Error('commitPending: nothing to commit (no staged or supplied entries)');
   }
+  const mergedEntries = degradeUnfilledFigureSlots(ctx, stagedEntries);
 
   // 排列顺序与护栏保持一致便于对读；两者都是纯观测、不改 mergedEntries，无先后依赖。
   auditBareCallouts(ctx, mergedEntries);

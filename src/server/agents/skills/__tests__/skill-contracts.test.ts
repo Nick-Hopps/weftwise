@@ -52,6 +52,45 @@ describe('ingest-writer skill 契约（v7 难点定向 + 文本产出）', () =>
   });
 });
 
+describe.each([
+  ['ingest-writer', 10],
+  ['ingest-writer-section', 4],
+])('%s 图位契约（spec 2026-12-01-figure-slots）', (id, introducedIn) => {
+  const src = readSkill(id);
+  it('版本不低于图位落地的那一版', () => expectAtLeastVersion(src, introducedIn));
+  it('给出图位格式：figure 围栏与四个键', () => {
+    expect(src).toContain('```figure');
+    for (const key of ['caption:', 'why:', 'style:', 'aspect:']) expect(src).toContain(key);
+    expect(src).toMatch(/`illustration`/);
+  });
+  it('由 writer 逐处判断，没有按页面类型的配额', () => {
+    expect(src).toMatch(/no quota|not a quota|no per-page quota/i);
+  });
+  it('禁止用代码块或字符画模拟空间结构，但表格与列表不受限', () => {
+    expect(src).toMatch(/Never simulate spatial structure/i);
+    expect(src).toMatch(/tables? (and|or) lists?/i);
+  });
+  it('规格写法：页面语言、只写必需的事实、引号文字逐字、不写画风', () => {
+    expect(src).toMatch(/languageDirective/);
+    expect(src).toMatch(/only the facts the reader needs/i);
+    expect(src).toMatch(/quote/i);
+    expect(src).toMatch(/not .*drawing style|no drawing style/i);
+  });
+  it('不为精确地理形状留图位；faithful 档不留图位', () => {
+    expect(src).toMatch(/geographic/i);
+    expect(src).toMatch(/faithful/i);
+  });
+  it('规格密度规则（T9 验收后补）：条数、标记数、短标签、解释回正文、只画需要的范围', () => {
+    expect(src).toMatch(/at most 5 items/i);
+    expect(src).toMatch(/one idea per figure/i);
+    expect(src).toMatch(/about 6 marks/i);
+    expect(src).toMatch(/short label/i);
+    expect(src).toMatch(/no parenthe/i);
+    expect(src).toMatch(/explanation.*prose/i);
+    expect(src).toMatch(/only the range/i);
+  });
+});
+
 describe('ingest-enricher skill 契约（v9 难点锚定落点）', () => {
   const src = readSkill('ingest-enricher');
   it('版本不低于 9', () => {
@@ -89,14 +128,26 @@ describe('ingest-enricher skill 契约（v9 难点锚定落点）', () => {
   });
   it('声明图片生图工具且页面身份由运行时注入', () => {
     expect(src).toContain('image.generate');
-    expect(src).toMatch(/as many times|多次/i);
     expect(src).toContain('Markdown image');
     expect(src).not.toContain('Provide the current `pageSlug`');
   });
-  it('视觉主题无位图时必须生成，已有位图不重复，流程关系仍优先 Mermaid', () => {
+  it('v13：生图工具要逐项规格并会被核查；失败不插图（spec 2026-12-01-figure-slots）', () => {
+    expect(src).not.toMatch(/concise visual request/i);
+    expect(src).toMatch(/`items`/);
+    expect(src).toMatch(/checked against/i);
+    expect(src).toMatch(/`illustration`/);
+    expect(src).toMatch(/type: 'failed'|"failed"|`failed`/);
+    expect(src).toMatch(/do not insert any image/i);
+  });
+  it('v14：生图规格同样遵守密度规则', () => {
+    expect(src).toMatch(/at most 5 items/i);
+    expect(src).toMatch(/short label/i);
+  });
+  it('v13：已有图（含早先阶段留下的图示说明）不重复，缺图才生成；流程关系仍优先 Mermaid', () => {
+    expect(src).not.toMatch(/MUST call `image\.generate` at least once/);
+    expect(src).toMatch(/already contains.*(image|figure)/i);
+    expect(src).toMatch(/text description/i);
     expect(src).toMatch(/spatial|visual appearance/i);
-    expect(src).toMatch(/MUST call `image\.generate` at least once/);
-    expect(src).toMatch(/already contains.*raster image/i);
     expect(src).toMatch(/flow|relation/i);
   });
 });

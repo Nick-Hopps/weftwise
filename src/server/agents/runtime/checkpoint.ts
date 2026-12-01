@@ -1,6 +1,6 @@
 import * as checkpointsRepo from '../../db/repos/checkpoints-repo';
 import type { ChangesetEntry, CheckpointProgress } from '@/lib/contracts';
-import type { IngestCheckpoint, CitedSource } from '../types';
+import type { IngestCheckpoint, CitedSource, FigurePageCheckpoint } from '../types';
 
 /**
  * 从 DB 载入某 job 的检查点到内存索引，并对外暴露 get/put（put 同步双写内存 + DB）。
@@ -12,6 +12,7 @@ export function loadCheckpoint(jobId: string): IngestCheckpoint {
   const enricherPages = new Map<string, ChangesetEntry>();
   const verifierPages = new Map<string, ChangesetEntry>();
   const supplementPages = new Map<string, ChangesetEntry>();
+  const figurePages = new Map<string, FigurePageCheckpoint>();
   // P4 逐节深挖档：大纲按 slug 存；节按 `${idx}::${slug}` 存（idx 在前，slug 含 "::" 也无歧义）。
   const writerOutlines = new Map<string, unknown>();
   const writerSections = new Map<string, string>();
@@ -33,6 +34,8 @@ export function loadCheckpoint(jobId: string): IngestCheckpoint {
       verifierPages.set(row.key, row.data as ChangesetEntry);
     } else if (row.kind === 'supplement-page') {
       supplementPages.set(row.key, row.data as ChangesetEntry);
+    } else if (row.kind === 'figure-page') {
+      figurePages.set(row.key, row.data as FigurePageCheckpoint);
     } else if (row.kind === 'writer-outline') {
       writerOutlines.set(row.key, row.data);
     } else if (row.kind === 'writer-section') {
@@ -117,6 +120,11 @@ export function loadCheckpoint(jobId: string): IngestCheckpoint {
       checkpointsRepo.putCheckpoint(jobId, 'supplement-page', slug, entry);
       supplementPages.set(slug, entry);
     },
+    getFigurePage: (slug) => figurePages.get(slug),
+    putFigurePage: (slug, data) => {
+      checkpointsRepo.putCheckpoint(jobId, 'figure-page', slug, data);
+      figurePages.set(slug, data);
+    },
     // T1.6：WriterConflict 场景撤销单条检查点条目，DB 与内存索引同步清除。
     deleteStagePage: (kind, slug) => {
       checkpointsRepo.deleteCheckpoint(jobId, kind, slug);
@@ -132,7 +140,7 @@ export function loadCheckpoint(jobId: string): IngestCheckpoint {
       checkpointsRepo.putCheckpoint(jobId, 'cited-sources', '', { list });
       citedSources = list;
     },
-    hasAny: () => summaries.size > 0 || plan !== undefined || pages.size > 0 || enricherPages.size > 0 || verifierPages.size > 0 || supplementPages.size > 0 || writerOutlines.size > 0 || writerSections.size > 0 || citedSources.length > 0,
+    hasAny: () => summaries.size > 0 || plan !== undefined || pages.size > 0 || enricherPages.size > 0 || verifierPages.size > 0 || supplementPages.size > 0 || figurePages.size > 0 || writerOutlines.size > 0 || writerSections.size > 0 || citedSources.length > 0,
     progress,
     clear: () => {
       writerOutlines.clear();
@@ -142,6 +150,7 @@ export function loadCheckpoint(jobId: string): IngestCheckpoint {
       enricherPages.clear();
       verifierPages.clear();
       supplementPages.clear();
+      figurePages.clear();
       plan = undefined;
       citedSources = [];
       checkpointsRepo.deleteCheckpoints(jobId);
