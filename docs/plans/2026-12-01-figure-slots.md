@@ -22,6 +22,8 @@ spec：`docs/specs/2026-12-01-figure-slots.md` · 分支 `feat/figure-slots`（w
 
 ## T1 图位纯函数
 
+**状态：已完成（2026-12-01，`4be57b2b`）。** 实现用 remark 解析取 offset，与 `bare-callout.ts` 同一手法。
+
 - 文件：`src/server/wiki/figure-slot.ts`、`__tests__/figure-slot.test.ts`（与 `bare-callout.ts`、`quiz-separator.ts` 同处，都是正文结构的确定性处理）。
 - `parseFigureSlots(markdown)`：找出顶层的 `figure` 围栏块，解析 `caption` / `why` / `aspect` 与 `---` 之后的条目；返回每个图位在正文里的起止位置。blockquote 内的、其他语言标记的围栏块不碰。
 - `renderFigureImage(slot, url)`、`renderFigureFallback(slot)`：spec 里的两种 callout 形态。
@@ -85,7 +87,7 @@ spec：`docs/specs/2026-12-01-figure-slots.md` · 分支 `feat/figure-slots`（w
 ## T8 配置与文档
 
 - `llm-config.example.json` 增加 `ingest:image-check`；`config-example.test.ts` 若有相关校验则同步。
-- `src/server/llm/CLAUDE.md`（task 表 + 变更记录）、`src/server/agents/CLAUDE.md`、`src/server/services/CLAUDE.md`、`CHANGELOG.md`；`package.json` 版本号按仓库惯例递增。
+- `src/server/llm/CLAUDE.md`（task 表 + 变更记录）、`src/server/agents/CLAUDE.md`、`src/server/services/CLAUDE.md`、`CHANGELOG.md`。版本号不手动改：`.githooks/post-commit` 会按提交类型自动递增（`feat` 升 minor、`fix` 升 patch，其余不动）。
 
 ## T9 真实验收
 
