@@ -8,6 +8,7 @@ import { reconcileBareCallouts, finalizeCalloutShape } from './bare-callout-guar
 import { assembleWriterPage, type WriterPlanItem } from './assemble-writer-page';
 import { runSectionedWriterPage, isSectionedDeepDiveItem } from './sectioned-writer';
 import { resolveFigureSlotsForPage } from './figure-slot-resolver';
+import { restoreAssetImages } from './asset-image-guard';
 import { createFigureAttemptBudget } from '../tools/builtin/checked-figure';
 
 /** P4：sectioned 深挖页（大纲 + 多节调用）的 fanout 预留放大系数（C6）。 */
@@ -21,9 +22,9 @@ export const EXISTING_PAGES_FANOUT_TOP_K = 20;
 
 export type PipelineStep =
   | { kind: 'sequence'; skillId: string; carryThrough?: string[]; omitFromInput?: string[]; checkpointAs?: 'plan' }
-  | { kind: 'fanout'; skillId: string; fromOutput: string; checkpointAs?: 'writer-page' | 'enricher-page' | 'verifier-page'; injectPriorPageAs?: string; injectExistingPageForUpdate?: boolean; calloutGuards?: boolean; assemblePageFromText?: boolean; sectionedDeepDive?: boolean; resolveFigureSlots?: boolean }
+  | { kind: 'fanout'; skillId: string; fromOutput: string; checkpointAs?: 'writer-page' | 'enricher-page' | 'verifier-page'; injectPriorPageAs?: string; injectExistingPageForUpdate?: boolean; calloutGuards?: boolean; assemblePageFromText?: boolean; sectionedDeepDive?: boolean; resolveFigureSlots?: boolean; protectAssetImages?: boolean }
   | { kind: 'supplement'; skillId: string; fromOutput: string; checkpointAs?: 'supplement-page'; injectPriorPageAs?: string }
-  | { kind: 'verify'; fromOutput: string; checkpointAs?: 'verifier-page'; injectPriorPageAs?: string }
+  | { kind: 'verify'; fromOutput: string; checkpointAs?: 'verifier-page'; injectPriorPageAs?: string; protectAssetImages?: boolean }
   | { kind: 'map'; skillId: string; fromOutput: string; intoOutput: string; checkpointAs?: 'chunk-summary' };
 
 export class WriterConflictError extends Error {
@@ -292,6 +293,15 @@ export async function runPipeline(opts: {
               // 这一步零 token、幂等，合规内容逐字节不变。
               r = finalizeCalloutShape(r, opts.ctx.emit, slug);
             }
+            }
+          }
+          // 图片行守卫：以本步骤的输入正文为基准，把产物里被改坏或删掉的图片行还原。
+          // 排在 callout 护栏之后（它们可能触发模型重写），且在落检查点之前——修好的内容
+          // 进检查点，续传后仍然是好的。见 `docs/specs/2026-12-02-asset-image-line-guard.md`。
+          if ((step.kind === 'fanout' || step.kind === 'verify') && step.protectAssetImages && step.injectPriorPageAs && isPlainObject(input)) {
+            const baseline = input[step.injectPriorPageAs];
+            if (typeof baseline === 'string') {
+              r = restoreAssetImages({ result: r, baseline, emit: opts.ctx.emit, slug });
             }
           }
         } finally {

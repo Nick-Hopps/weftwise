@@ -20,6 +20,11 @@ describe('buildIngestSteps', () => {
     const enricher = steps.find((s) => 'skillId' in s && s.skillId === 'ingest-enricher');
     expect(enricher).toMatchObject({ resolveFigureSlots: true, injectPriorPageAs: 'draftContent', calloutGuards: true });
   });
+  it('enricher 与核查步骤都打开图片行守卫（spec 2026-12-02-asset-image-line-guard）', () => {
+    const steps = buildIngestSteps({ inline: true, level: 'standard', carryKeys });
+    expect(steps.find((s) => 'skillId' in s && s.skillId === 'ingest-enricher')).toMatchObject({ protectAssetImages: true });
+    expect(steps.find((s) => s.kind === 'verify')).toMatchObject({ protectAssetImages: true, injectPriorPageAs: 'content' });
+  });
   it('inline=false：含 chunk-summarizer map 头', () => {
     const steps = buildIngestSteps({ inline: false, level: 'standard', carryKeys });
     expect(steps[0].kind).toBe('map');
