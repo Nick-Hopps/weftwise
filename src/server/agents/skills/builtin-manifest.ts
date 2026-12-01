@@ -31,6 +31,8 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     'ce3db93ef181e2e39eca8cdccf6970d6c1a2d151a1a7bd120dfd31ce4b1042b6',
     // v10 原版（v11 起图位加规格密度规则：≤5 条、≈6 个标记、短标签、解释回正文，2026-12-01）
     '12bd3a316003bd8b797663bfa08f0f2a75a9d0d504c657bc381cb3694212ced8',
+    // v11 原版（v12 起规格写法规则：实物画法 + 数量、一种定位约定、只数一种标记；成熟文本记法不换图，2026-12-02）
+    '3d119b914a0ad1bff2101769e6f21c467eb9d22c25d2e3d02f8d73acba901742',
   ],
   'ingest-writer-outline': [
     // v1 原版（v2 起 runningExample 由 type union 改为 string+空串语义——anthropic strict schema 拒绝数组式 type，P4 S1 补跑发现）
@@ -49,6 +51,8 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '5a0f3a68d464196326c435a8a592aae636ee34bb0968517d3452faf194875237',
     // v4 原版（v5 起图位加规格密度规则，2026-12-01）
     'eba6ee42ee1a1fc80b12ff7742a26e964d1db1fc62e53cc2fa984ceb5e2f8929',
+    // v5 原版（v6 起规格写法规则：实物画法 + 数量、一种定位约定、只数一种标记；成熟文本记法不换图，2026-12-02）
+    'd84f8881395a1898e7aca724dbafb8a50e47cd9e501e60915c86b3ad79e9fc3e',
   ],
   'ingest-enricher': [
     '4285ea81232e1bf7b2a1c98671f200e6c4cfa09d6a8876dda676bf56d327a318',
@@ -69,6 +73,8 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     'dc519c11b974b1265afb2837377a08cd382b9ab590d6a129da3021ea38053577',
     // v13 原版（v14 起生图规格同样遵守密度规则，2026-12-01）
     '6c8e70fc79638649e714940c01f9fb265a5acd966bc5be787942711e5417ce72',
+    // v14 原版（v15 起生图规格同步精简版规格写法规则，2026-12-02）
+    'c7810c6c615ec8eb972ef2ecde2ed74582ed85895e2ce3db3876d5e46b16a689',
   ],
   'reenrich-supplement': [
     // v1 原版（v2 起明令数学定界符只用 `$…$` / `$$…$$`，2026-09-15）
@@ -77,6 +83,8 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     'c6f12a8cdaa0964d90616ce37cb06076f1af619e7a4aa1c94f5a86a388dcbb0d',
     // v3 原版（v4 起可把模拟空间结构的文字块换成图位 + 表格并新增图位，2026-12-01）
     'db5e1fcc1e4780acd7c7f17dd2ff160e0f7dbb380ff813784c47ca63d15f209e',
+    // v4 原版（v5 起规格写法规则：实物画法 + 数量、一种定位约定、只数一种标记；成熟文本记法不换图，2026-12-02）
+    'ac5844c0bd6de60dcb59e45d4b6ff31d764e04cb3caa8d7fbe8b91d1d1c8a676',
   ],
 };
 

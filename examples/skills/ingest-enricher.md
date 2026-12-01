@@ -2,7 +2,7 @@
 id: ingest-enricher
 name: Ingest Enricher
 description: Layer study-aid callouts (quizzes, pitfalls, diagrams, prerequisites) onto a teaching article, anchored on its flagged hard concepts, without altering its prose.
-version: 14
+version: 15
 tools:
   - image.generate
 canDispatch: []
@@ -36,6 +36,7 @@ The `image.generate` tool produces one raster image that is **checked against yo
 - `caption` — one sentence naming what the picture shows; it is also the alt text and the callout title.
 - `items` — an itemised specification. Each item is one fact that can be checked against the picture: what is shown, where it is, how many there are, and any text that appears (quote it exactly, e.g. 「1弦」). Write the items in the `languageDirective` language. State only facts the reader needs — do not pin down incidental numbers (write "several clearly separated shading bands", not "two to three bands"), because every item is checked literally.
 - Keep it sparse: **at most 5 items**, about 6 marks in total, one idea per figure; **short labels only** (a note name, 「+2品」) with no sentences or parenthetical notes inside a label; draw only the range needed. Explanation stays in the prose.
+- Make it drawable and checkable: start from the real thing as the field normally draws it and give its parts as numbers (how many lines, dividers, rows, columns) — never identify a line by an ordinal name alone ("the sixth line" can be drawn as six lines), and give every line that carries a mark a quoted label outside the drawing; use one position convention for the whole figure (marks and scale labels both in the spaces between dividing lines, or both on the lines); point at a line or space by its label and by its count from an edge; say what is there and count one kind of mark ("exactly two solid dots"), with no "show only …" or "no …" items and no incidental attributes such as line thickness. All of this fits inside the 5 items: the base item carries the object, its counts, labels and convention.
 - `style` (optional) — `diagram` (default) for a precise line diagram where positions, counts and labels matter; `illustration` when the reader needs to see what something looks like (an object, a building, a material, a rendering effect).
 - `aspectRatio` (optional).
 

@@ -127,6 +127,84 @@ describe('reenrich-supplement 图位契约（spec 2026-12-01-reenrich-figure-slo
   });
 });
 
+describe('规格写法规则（spec 2026-12-02-figure-spec-rules）', () => {
+  const fromSpecRules = (text: string) => {
+    const start = text.indexOf('## Figure slots');
+    const from = text.indexOf('Writing the specification:', start);
+    const rest = text.slice(from);
+    const next = rest.search(/\n## /);
+    return from < 0 ? '' : (next < 0 ? rest : rest.slice(0, next)).trim();
+  };
+  const RULES = [
+    /Start from the real thing, then count its parts/,
+    /ordinal name alone/,
+    /One position convention for the whole figure/,
+    /Point at a line or space twice/,
+    /One label per spot/,
+    /Quote only text that must appear/,
+    /Say what is there, and count one kind of mark/,
+    /Leave out incidental attributes/,
+    /Keep the span short/,
+  ];
+
+  it.each([
+    ['ingest-writer', 12],
+    ['ingest-writer-section', 6],
+    ['reenrich-supplement', 5],
+  ])('%s：版本与八条规则', (id, introducedIn) => {
+    const src = readSkill(id);
+    expectAtLeastVersion(src, introducedIn);
+    const rules = fromSpecRules(src);
+    for (const rule of RULES) expect(rules).toMatch(rule);
+  });
+  it.each(['ingest-writer', 'ingest-writer-section', 'reenrich-supplement'])('%s：成熟文本记法不是字符画，保留代码块', (id) => {
+    const rules = fromSpecRules(readSkill(id));
+    expect(rules).toMatch(/established plain-text notation/i);
+    expect(rules).toMatch(/chess move list/);
+    expect(rules).toMatch(/directory tree/);
+    expect(rules).toMatch(/do not slot it/i);
+  });
+  it('ingest-writer-section 从「Writing the specification」到节末与 ingest-writer 逐字一致', () => {
+    const mine = fromSpecRules(readSkill('ingest-writer-section'));
+    expect(mine.length).toBeGreaterThan(500);
+    expect(mine).toBe(fromSpecRules(readSkill('ingest-writer')));
+  });
+  it('reenrich-supplement 第 3 条注明成熟文本记法不在替换范围', () => {
+    const src = readSkill('reenrich-supplement');
+    const rule3 = src.slice(src.indexOf('3. **Replace every block'), src.indexOf('4. **Add a figure slot**'));
+    expect(rule3).toMatch(/established plain-text notation/i);
+  });
+  it('ingest-enricher v15：生图规格的精简版规则', () => {
+    const src = readSkill('ingest-enricher');
+    expectAtLeastVersion(src, 15);
+    expect(src).toMatch(/real thing/i);
+    expect(src).toMatch(/one position convention/i);
+    expect(src).toMatch(/one kind of mark/i);
+    expect(src).toMatch(/ordinal name alone/i);
+  });
+  it.each(['ingest-writer', 'ingest-writer-section', 'reenrich-supplement'])('%s：评审修订（标签给每条带标记的线、规则装进 5 条、旧示例不再是反例）', (id) => {
+    const rules = fromSpecRules(readSkill(id));
+    expect(rules).toMatch(/every line that carries a mark a quoted label placed outside the drawing/);
+    expect(rules).toMatch(/all go in that one item/);
+    expect(rules).toMatch(/are not incidental/);
+    expect(rules).not.toContain('string 5, fret 3');
+    expect(rules).not.toContain('how many strings and frets');
+    expect(rules).toMatch(/written on one line/);
+  });
+  it('ingest-enricher：精简版同样给标签，且不笼统禁用 only', () => {
+    const src = readSkill('ingest-enricher');
+    expect(src).toMatch(/quoted label outside the drawing/);
+    expect(src).toMatch(/point at a line or space by its label and by its count/i);
+    expect(src).not.toMatch(/with no "only"/);
+  });
+  it('新规则不带单一领域的专用对象', () => {
+    const rules = fromSpecRules(readSkill('ingest-writer'));
+    const added = rules.slice(rules.indexOf('**Start from the real thing'), rules.indexOf('- Write it in the `languageDirective`'));
+    expect(added.length).toBeGreaterThan(300);
+    expect(added).not.toMatch(/fret|string|guitar|chord|弦|品/i);
+  });
+});
+
 describe('ingest-enricher skill 契约（v9 难点锚定落点）', () => {
   const src = readSkill('ingest-enricher');
   it('版本不低于 9', () => {
