@@ -209,3 +209,29 @@ describe('writer-outline / writer-section 检查点（P4 逐节深挖档）', ()
     expect(loadCheckpoint('j-sect').getWriterSection('a', 0)).toBeUndefined();
   });
 });
+
+describe('IngestCheckpoint — figure page', () => {
+  it('填图结果（含图片附件）双写并按 slug 读回，clear 后清空', async () => {
+    const { loadCheckpoint } = await import('../checkpoint');
+    const jobId = `ckpt-figure-${Math.random().toString(36).slice(2)}`;
+    const ckpt = loadCheckpoint(jobId);
+    const data = {
+      draftHash: 'abc',
+      content: '> [!diagram] 📊 图\n> ![图](/api/assets/general/x.webp)',
+      attachments: [{
+        action: 'create' as const, path: 'assets/general/x.webp', content: 'QUJD', contentEncoding: 'base64' as const,
+        auxiliary: true as const, auxiliaryKind: 'asset' as const, assetFor: 'a',
+      }],
+    };
+    ckpt.putFigurePage?.('a', data);
+    expect(ckpt.getFigurePage?.('a')).toEqual(data);
+    expect(ckpt.hasAny()).toBe(true);
+
+    // 重新载入能从 DB 读回：续传时不重复生图靠的就是这一步
+    expect(loadCheckpoint(jobId).getFigurePage?.('a')).toEqual(data);
+
+    ckpt.clear();
+    expect(ckpt.getFigurePage?.('a')).toBeUndefined();
+    expect(loadCheckpoint(jobId).getFigurePage?.('a')).toBeUndefined();
+  });
+});

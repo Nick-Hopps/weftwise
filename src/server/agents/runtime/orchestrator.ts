@@ -7,6 +7,8 @@ import { reconcileQuizSeparator } from './quiz-separator-guard';
 import { reconcileBareCallouts, finalizeCalloutShape } from './bare-callout-guard';
 import { assembleWriterPage, type WriterPlanItem } from './assemble-writer-page';
 import { runSectionedWriterPage, isSectionedDeepDiveItem } from './sectioned-writer';
+import { resolveFigureSlotsForPage } from './figure-slot-resolver';
+import { createFigureAttemptBudget } from '../tools/builtin/checked-figure';
 
 /** P4：sectioned 深挖页（大纲 + 多节调用）的 fanout 预留放大系数（C6）。 */
 const SECTIONED_RESERVE_FACTOR = 3;
@@ -19,7 +21,7 @@ export const EXISTING_PAGES_FANOUT_TOP_K = 20;
 
 export type PipelineStep =
   | { kind: 'sequence'; skillId: string; carryThrough?: string[]; omitFromInput?: string[]; checkpointAs?: 'plan' }
-  | { kind: 'fanout'; skillId: string; fromOutput: string; checkpointAs?: 'writer-page' | 'enricher-page' | 'verifier-page'; injectPriorPageAs?: string; injectExistingPageForUpdate?: boolean; calloutGuards?: boolean; assemblePageFromText?: boolean; sectionedDeepDive?: boolean }
+  | { kind: 'fanout'; skillId: string; fromOutput: string; checkpointAs?: 'writer-page' | 'enricher-page' | 'verifier-page'; injectPriorPageAs?: string; injectExistingPageForUpdate?: boolean; calloutGuards?: boolean; assemblePageFromText?: boolean; sectionedDeepDive?: boolean; resolveFigureSlots?: boolean }
   | { kind: 'supplement'; skillId: string; fromOutput: string; checkpointAs?: 'supplement-page'; injectPriorPageAs?: string }
   | { kind: 'verify'; fromOutput: string; checkpointAs?: 'verifier-page'; injectPriorPageAs?: string }
   | { kind: 'map'; skillId: string; fromOutput: string; intoOutput: string; checkpointAs?: 'chunk-summary' };
@@ -46,6 +48,8 @@ export async function runPipeline(opts: {
   initialInput: unknown;
 }): Promise<unknown> {
   let carry: unknown = opts.initialInput;
+  // 单次任务的生图尝试额度：图位填充与 enricher 的生图工具共用同一个对象（子上下文经展开共享）。
+  opts.ctx.figureBudget ??= createFigureAttemptBudget();
   for (const step of opts.steps) {
     if (step.kind === 'sequence') {
       const skill = opts.resolveSkill(step.skillId);
@@ -190,7 +194,17 @@ export async function runPipeline(opts: {
             overlay: baseOverlay.snapshot(),
             parentRunId: opts.ctx.rootRunId,
           };
-          const input = inputEarly;
+          let input = inputEarly;
+          // 填图：把上一阶段正文里的图位换成带图的 callout（或文字说明），再交给 skill。
+          // 与 calloutGuards 同一范式——哪个步骤带这道处理由 service 的流水线声明决定；
+          // ingest 与 re-enrich 的 enricher 步骤都打开，所以两边自动一致。
+          if (step.kind === 'fanout' && step.resolveFigureSlots && step.injectPriorPageAs && slug && isPlainObject(input)) {
+            const draft = input[step.injectPriorPageAs];
+            if (typeof draft === 'string') {
+              const resolved = await resolveFigureSlotsForPage({ slug, draft, ctx: childCtx });
+              if (resolved !== draft) input = { ...input, [step.injectPriorPageAs]: resolved };
+            }
+          }
           if (step.kind === 'verify') {
             r = await runPageVerification({ resolveSkill: opts.resolveSkill, ctx: childCtx, input });
           } else if (step.kind === 'supplement') {

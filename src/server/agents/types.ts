@@ -1,6 +1,7 @@
 import type { ZodSchema } from 'zod';
-import type { Job, Subject, ChangesetEntry, CheckpointProgress } from '@/lib/contracts';
+import type { Job, Subject, ChangesetAssetEntry, ChangesetEntry, CheckpointProgress } from '@/lib/contracts';
 import type { ToolContext } from './tools/tool-context';
+import type { FigureAttemptBudget } from './tools/builtin/checked-figure';
 
 export interface AgentBudget {
   maxSteps: number;
@@ -81,6 +82,12 @@ export interface IngestCheckpoint {
   putVerifierPage(slug: string, entry: ChangesetEntry): void;
   getSupplementPage(slug: string): ChangesetEntry | undefined;
   putSupplementPage(slug: string, entry: ChangesetEntry): void;
+  /**
+   * enrich 阶段开头的填图结果（图位 → 带图 callout 或文字说明）。填图发生在 enricher 步骤内部，
+   * 单独落盘是为了 enricher 失败后续传时不重复生图。可选：未实现时填图照常进行，只是不续传。
+   */
+  getFigurePage?(slug: string): FigurePageCheckpoint | undefined;
+  putFigurePage?(slug: string, data: FigurePageCheckpoint): void;
   /** P4 逐节深挖档：大纲与节级检查点；页级 writer-page 落盘后由 deleteWriterStage 清理。 */
   getWriterOutline(slug: string): unknown | undefined;
   putWriterOutline(slug: string, outline: unknown): void;
@@ -96,6 +103,13 @@ export interface IngestCheckpoint {
   hasAny(): boolean;
   progress(): CheckpointProgress;
   clear(): void;
+}
+
+/** 填图检查点：`draftHash` 是填图前正文的摘要，上游正文变了就作废。 */
+export interface FigurePageCheckpoint {
+  draftHash: string;
+  content: string;
+  attachments: ChangesetAssetEntry[];
 }
 
 /** chunkStore 中的块全文（全文唯一存放处，绝不进 carry/prompt）。 */
@@ -158,6 +172,11 @@ export interface AgentContext {
    * `search/hybrid-retrieval.ts::hybridRankSlugs`（FTS+向量 RRF，未配置嵌入自动回落纯 FTS）。
    */
   retrieveRelevantPages?: (subjectId: string, query: string, topN: number) => Promise<string[]>;
+  /**
+   * 单次任务的生图尝试额度（缺省 30 次），图位填充与 enricher 的生图工具共用。
+   * `runPipeline` 开始时若未注入会补上一个；子上下文经展开共享同一个对象。
+   */
+  figureBudget?: FigureAttemptBudget;
 }
 
 /** reserve() 返回的预留句柄；settle() 用它退回对应额度。 */
