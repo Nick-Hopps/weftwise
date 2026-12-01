@@ -1,6 +1,6 @@
 {
   "name": "weftwise",
-  "version": "0.137.2",
+  "version": "0.137.3",
   "private": true,
   "engines": {
     "node": ">=22.22.0"
@@ -32,7 +32,7 @@
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^2.0.85",
-    "@ai-sdk/deepseek": "^1.0.45",
+    "@ai-sdk/deepseek": "^1.0.71",
     "@ai-sdk/google": "^2.0.78",
     "@ai-sdk/mistral": "^2.0.36",
     "@ai-sdk/openai": "^2.0.110",
