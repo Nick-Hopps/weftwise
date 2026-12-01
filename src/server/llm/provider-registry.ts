@@ -136,6 +136,40 @@ export interface StructuredOutputOptions {
   usageSubjectId?: string;
   /** 调用方生命周期取消；与 task route timeout 共同终止当前 generateObject。 */
   abortSignal?: AbortSignal;
+  /**
+   * 随 user 消息一并发送的图片。非空时请求从 `prompt` 改为 `messages` 形态（文字在前、图片在后）；
+   * 缺省或空数组时请求逐字段不变。调用方须确认所用路由的模型与 provider 真的能看图。
+   */
+  images?: StructuredOutputImage[];
+}
+
+export interface StructuredOutputImage {
+  data: Uint8Array;
+  mediaType: string;
+}
+
+/** 带图片的结构化调用所用的 user 消息：文字在前、图片在后。 */
+export function buildStructuredUserMessages(userPrompt: string, images: StructuredOutputImage[]): ModelMessage[] {
+  return [
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: userPrompt },
+        ...images.map((image) => ({ type: 'image' as const, image: image.data, mediaType: image.mediaType })),
+      ],
+    },
+  ];
+}
+
+/** 生成图片的核查路由。 */
+export const IMAGE_CHECK_TASK = 'ingest:image-check' satisfies LLMTask;
+
+/**
+ * 核查路由是否**显式**配置。刻意不继承 defaults：继承等于把「对照规格看图」交给一个不确定
+ * 能不能看图的模型——provider 丢掉图片时请求照常成功，模型会照着提示词里的规格回答「相符」。
+ */
+export function isImageCheckConfigured(): boolean {
+  return getLLMConfig().tasks?.[IMAGE_CHECK_TASK] !== undefined;
 }
 
 export function schemaRetrySystemPrompt(systemPrompt: string, detail: string | undefined): string {
@@ -185,7 +219,9 @@ export async function generateStructuredOutput<T>(
           model: getLanguageModel(route),
           schema,
           system: currentSystemPrompt,
-          prompt: userPrompt,
+          ...(options.images && options.images.length > 0
+            ? { messages: buildStructuredUserMessages(userPrompt, options.images) }
+            : { prompt: userPrompt }),
           maxOutputTokens: route.maxTokens,
           temperature: route.temperature,
           topP: route.topP,
