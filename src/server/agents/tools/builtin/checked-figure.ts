@@ -123,6 +123,8 @@ export interface CheckedFigureDeps {
 export function createCheckedFigureDeps(opts: {
   subjectId?: string;
   onImageUsage?: (usage: ImageUsage) => void;
+  /** 核查调用的用量；ingest 用它把视觉核查的 token 计入任务预算。 */
+  onCheckUsage?: (usage: ImageUsage) => void;
 } = {}): CheckedFigureDeps {
   return {
     isCheckConfigured: isImageCheckConfigured,
@@ -140,7 +142,7 @@ export function createCheckedFigureDeps(opts: {
         FIGURE_CHECK_SYSTEM_PROMPT,
         buildFigureCheckUserPrompt(items),
         {},
-        { images: [image], abortSignal, usageSubjectId: opts.subjectId },
+        { images: [image], abortSignal, usageSubjectId: opts.subjectId, onUsage: opts.onCheckUsage },
       );
       return figureCheckVerdict(result, items);
     },

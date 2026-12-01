@@ -150,6 +150,7 @@ export function agentToolContext(
     const deps = createCheckedFigureDeps({
       subjectId: agentCtx.subject.id,
       onImageUsage: (usage) => agentCtx.budget?.chargeTokens((usage.inputTokens ?? 0) + (usage.outputTokens ?? 0)),
+      onCheckUsage: (usage) => agentCtx.budget?.chargeTokens((usage.inputTokens ?? 0) + (usage.outputTokens ?? 0)),
     });
     const emitFigure = (input: FigureToolInput, data: Record<string, unknown>) => {
       agentCtx.emit('ingest:figure', `Figure "${input.caption}" on "${pageSlug}" (enricher tool): ${String(data.outcome)}`, {

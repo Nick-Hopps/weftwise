@@ -8,6 +8,8 @@ import {
   replaceFigureSlots,
 } from '../figure-slot';
 import { findBareCalloutViolations } from '../bare-callout';
+import { unified } from 'unified';
+import remarkParse from 'remark-parse';
 
 const SLOT = [
   '```figure',
@@ -134,6 +136,41 @@ describe('两种替换形态', () => {
     expect(renderFigureFallback(onlyCaption)).toBe('> [!diagram] 📊 只有图注');
     const empty = parseFigureSlots(['```figure', '```'].join('\n'))[0];
     expect(renderFigureFallback(empty)).toBe('');
+  });
+});
+
+describe('替换后的块边界（评审 I-1 / I-4）', () => {
+  const tree = (md: string) => unified().use(remarkParse).parse(md).children.map((n) => n.type);
+
+  it('图位紧贴前后正文（没有空行）时，替换后正文不会被并进 callout', () => {
+    const md = `前一段。\n${SLOT}\n后一段。`;
+    const [slot] = parseFigureSlots(md);
+    for (const text of [renderFigureFallback(slot), renderFigureImage(slot, '/u.webp')]) {
+      const out = replaceFigureSlots(md, [{ slot, text }]);
+      expect(tree(out)).toEqual(['paragraph', 'blockquote', 'paragraph']);
+      expect(out).toContain('前一段。');
+      expect(out).toContain('后一段。');
+    }
+  });
+
+  it('已有空行时不重复补空行', () => {
+    const md = `前一段。\n\n${SLOT}\n\n后一段。`;
+    const [slot] = parseFigureSlots(md);
+    expect(replaceFigureSlots(md, [{ slot, text: 'X' }])).toBe('前一段。\n\nX\n\n后一段。');
+  });
+
+  it('未闭合的 figure 围栏：标为残缺，不把后面的正文当规格', () => {
+    const md = ['```figure', 'caption: 图', '---', '- a', '', '## 标题', '', '更多正文。'].join('\n');
+    const [slot] = parseFigureSlots(md);
+    expect(slot.problems).toContain('unclosed');
+  });
+
+  it('未闭合围栏退化时保留原文（只把语言标记换掉），不压平后面的标题与正文，也不会再被识别为图位', () => {
+    const md = ['前文。', '', '```figure', 'caption: 图', '---', '- a', '', '## 标题', '', '更多正文。'].join('\n');
+    const { content, degraded } = degradeAllFigureSlots(md);
+    expect(degraded).toBe(1);
+    expect(content).toBe(md.replace('```figure', '```text'));
+    expect(parseFigureSlots(content)).toEqual([]);
   });
 });
 

@@ -11,6 +11,7 @@ import type { ChangesetAssetEntry } from '@/lib/contracts';
 import {
   DEFAULT_FIGURE_STYLE,
   countRasterImages,
+  figureFallbackText,
   parseFigureSlots,
   renderFigureFallback,
   renderFigureImage,
@@ -62,6 +63,7 @@ export async function resolveFigureSlotsForPage(opts: {
   const generate: Generate = opts.generate ?? ((input) => generateCheckedFigure(input, createCheckedFigureDeps({
     subjectId: ctx.subject.id,
     onImageUsage: (usage) => ctx.budget.chargeTokens((usage.inputTokens ?? 0) + (usage.outputTokens ?? 0)),
+    onCheckUsage: (usage) => ctx.budget.chargeTokens((usage.inputTokens ?? 0) + (usage.outputTokens ?? 0)),
   })));
 
   const emit = (slot: FigureSlot, data: Record<string, unknown>) => {
@@ -83,7 +85,7 @@ export async function resolveFigureSlotsForPage(opts: {
   for (const slot of slots) {
     if (slot.problems.length > 0) {
       emit(slot, { outcome: 'degraded', reason: 'malformed', problems: slot.problems });
-      replacements.push({ slot, text: renderFigureFallback(slot) });
+      replacements.push({ slot, text: figureFallbackText(draft, slot) });
     } else if (quota <= 0) {
       emit(slot, { outcome: 'degraded', reason: 'page-limit', problems: [] });
       replacements.push({ slot, text: renderFigureFallback(slot) });

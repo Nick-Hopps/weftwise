@@ -33,7 +33,7 @@ export const FIGURE_STYLES = ['diagram', 'illustration'] as const;
 export type FigureStyle = (typeof FIGURE_STYLES)[number];
 export const DEFAULT_FIGURE_STYLE: FigureStyle = 'diagram';
 
-export type FigureSlotProblem = 'missing-caption' | 'no-items' | 'spec-too-long';
+export type FigureSlotProblem = 'missing-caption' | 'no-items' | 'spec-too-long' | 'unclosed';
 
 export interface FigureSlot {
   /** 图位在原文里的起止 offset，`markdown.slice(start, end)` 即整个围栏块。 */
@@ -108,6 +108,8 @@ export function parseFigureSlots(markdown: string): FigureSlot[] {
     if (start === undefined || end === undefined) continue;
     const parsed = parseBody((node as MdastCode).value);
     const problems: FigureSlotProblem[] = [];
+    // 没有闭合的围栏会一直延伸到文末，把后面的正文都当成规格。
+    if (!isClosedFence(markdown.slice(start, end))) problems.push('unclosed');
     if (!parsed.caption) problems.push('missing-caption');
     if (parsed.items.length === 0) problems.push('no-items');
     if (parsed.items.join('\n').length > FIGURE_SPEC_MAX_CHARS) problems.push('spec-too-long');
@@ -121,6 +123,25 @@ const RASTER_IMAGE_RE = /!\[[^\]]*\]\([^)\s]+[^)]*\)/g;
 /** 正文里已有的 Markdown 位图数：每页位图上限把旧图与新图一起算。 */
 export function countRasterImages(markdown: string): number {
   return markdown.match(RASTER_IMAGE_RE)?.length ?? 0;
+}
+
+function isClosedFence(block: string): boolean {
+  const lines = block.split(/\r?\n/);
+  if (lines.length < 2) return false;
+  const open = /^(`{3,}|~{3,})/.exec(lines[0].trim());
+  const last = lines[lines.length - 1].trim();
+  return open !== null && last.startsWith(open[1][0].repeat(open[1].length)) && /^(`{3,}|~{3,})$/.test(last);
+}
+
+/**
+ * 某个图位退化时的替换文本。未闭合的图位保留原文、只把语言标记换成 `text`——
+ * 那段内容到底哪里是规格哪里是正文已无法判断，压平成 bullet 会把后面的标题与正文毁掉。
+ */
+export function figureFallbackText(markdown: string, slot: FigureSlot): string {
+  if (slot.problems.includes('unclosed')) {
+    return markdown.slice(slot.start, slot.end).replace(/^(\s*(?:`{3,}|~{3,})\s*)figure\b/, '$1text');
+  }
+  return renderFigureFallback(slot);
 }
 
 /** 镜像 `image-insert-service.ts::escapeMarkdownAlt`：alt 里的 `]` 会提前结束图片语法。 */
@@ -155,7 +176,17 @@ export function replaceFigureSlots(
   let out = markdown;
   // 从后往前换，前面的 offset 不受影响。
   for (const { slot, text } of [...replacements].sort((a, b) => b.slot.start - a.slot.start)) {
-    out = out.slice(0, slot.start) + text + out.slice(slot.end);
+    let before = out.slice(0, slot.start);
+    let after = out.slice(slot.end);
+    // callout 是引用块：前后紧贴的正文行会被 CommonMark 当成惰性续行并进去。
+    // 替换文本前后各保证一个空行（已有就不补）。
+    if (text !== '') {
+      if (before !== '' && !before.endsWith('\n\n')) before += before.endsWith('\n') ? '\n' : '\n\n';
+      if (after !== '' && !after.startsWith('\n\n')) {
+        after = after.startsWith('\n') ? (after.length > 1 ? `\n${after}` : after) : `\n\n${after}`;
+      }
+    }
+    out = before + text + after;
   }
   return out;
 }
@@ -165,7 +196,7 @@ export function degradeAllFigureSlots(markdown: string): { content: string; degr
   const slots = parseFigureSlots(markdown);
   if (slots.length === 0) return { content: markdown, degraded: 0 };
   return {
-    content: replaceFigureSlots(markdown, slots.map((slot) => ({ slot, text: renderFigureFallback(slot) }))),
+    content: replaceFigureSlots(markdown, slots.map((slot) => ({ slot, text: figureFallbackText(markdown, slot) }))),
     degraded: slots.length,
   };
 }

@@ -91,6 +91,18 @@ describe('agentToolContext', () => {
     expect(events.at(-1)?.[2]).toMatchObject({ slug: 'p', source: 'enricher-tool', caption: '坐标变换示意图', outcome: 'degraded', reason: 'check-failed' });
   });
 
+  it('生图与核查的用量都计入任务 token 预算（评审 I-2）', async () => {
+    figureMocks.createCheckedFigureDeps.mockClear();
+    const agent = fakeAgent();
+    agentToolContext(agent, 'p');
+    const opts = (figureMocks.createCheckedFigureDeps.mock.calls as unknown as Array<[{
+      onImageUsage: (u: object) => void; onCheckUsage: (u: object) => void;
+    }]>).at(-1)![0];
+    opts.onImageUsage({ inputTokens: 10, outputTokens: 5 });
+    opts.onCheckUsage({ inputTokens: 1600, outputTokens: 300 });
+    expect(vi.mocked(agent.budget.chargeTokens).mock.calls).toEqual([[15], [1900]]);
+  });
+
   it('共用任务级的生图额度', async () => {
     figureMocks.generateCheckedFigure.mockReset().mockResolvedValue(PASSED);
     const agent = fakeAgent();

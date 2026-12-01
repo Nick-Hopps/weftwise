@@ -93,6 +93,15 @@ describe('generateStructuredOutput 附带图片', () => {
   });
 });
 
+describe('generateStructuredOutput 的 onUsage（评审 I-2：核查 token 计入任务预算）', () => {
+  it('成功后把本次用量交给 onUsage', async () => {
+    mocks.streamObject.mockReturnValue(streamObjectResultStub({ object: { ok: true }, usage: { inputTokens: 1500, outputTokens: 200 } }));
+    const onUsage = vi.fn();
+    await generateStructuredOutput('lint', Schema, 'sys', 'u', {}, { onUsage });
+    expect(onUsage).toHaveBeenCalledWith({ inputTokens: 1500, outputTokens: 200 });
+  });
+});
+
 describe('isImageCheckConfigured —— 核查路由必须显式配置', () => {
   it('tasks 里没有该路由时为 false（即使 defaults 能解析出模型）', () => {
     expect(isImageCheckConfigured()).toBe(false);

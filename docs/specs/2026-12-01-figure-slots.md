@@ -377,3 +377,20 @@ medium 与 high 看不出差别（3/5 对 4/5）。
 writer 本轮按密度规则写规格（每图 3–5 条、短标签、无括号注释），但精简规格的单张通过率本就约三分之一，吉他类密集指板图每页大约能出一张。
 
 吉他采集本轮又因 Google 代理失败一次（enricher「Upstream rejected the request」）；重试后填图结果从 `figure-page` 检查点恢复，`ingest:figure` 事件数不变（13），确认续传不重复生图。第二轮吉他页正文为繁体中文（第一轮简体，资料相同），原因未查，判断与本改动无关。
+
+## 独立评审处置（2026-12-01）
+
+干净上下文子代理基于本 spec 与 `main...feat/figure-slots` diff 评审。无 Critical。
+
+| # | 级别 | 问题 | 处置 |
+|---|---|---|---|
+| 1 | Important | 图位前后紧贴正文（无空行）时，替换出的 callout 会把相邻正文当惰性续行并进去 | 已修：`replaceFigureSlots` 在替换文本前后各保证一个空行（已有不补），补测试 |
+| 2 | Important | 视觉核查调用的 token 没计入任务预算（spec「事件与用量」要求计入） | 已修：`generateStructuredOutput` 增加 `onUsage`，`createCheckedFigureDeps` 增加 `onCheckUsage`，图位填充与 enricher 工具两处都接到 `chargeTokens`，补测试 |
+| 4 | Minor → 按 Important 修 | 未闭合的 `figure` 围栏会把后面整页正文当规格，退化时压平成 bullet，标题与正文丢失 | 已修：解析时检查围栏是否闭合，未闭合记 `unclosed`；退化时保留原文、只把语言标记换成 `text`。升级理由：会造成正文不可逆丢失 |
+| 3 | Minor | enricher 每页 10 次调用计数在 callout 护栏重跑时清零；被重跑丢弃的那轮已通过的图会成为无引用资产 | 记录，未修。任务级 30 次额度仍兜底；孤儿资产问题改动前已存在 |
+| 5 | Minor | `countRasterImages` 漏数 alt 里含转义 `\]` 的图片，每页上限偏松 | 记录，未修 |
+| 6 | Minor | `toCheckImage` 在 try 之外，转码失败会让 `generateCheckedFigure` 抛错（图位路径由 resolver 兜住，enricher 工具路径变成一次工具异常） | 记录，未修 |
+| 7 | Minor | 改过 enricher skill 的用户（v9–v12 定制副本不自动升级）会按旧入参调用新工具被 schema 拒绝；版本门仍是 9 | 记录，未修；合并说明里提示 |
+| 8 | Minor | 任务级 30 次额度在续传后重置（未持久化） | 记录，未修 |
+| 9 | Minor | 提交前兜底发的是 `ingest:warn`，不是带 caption/style/why 的 `ingest:figure`；提示词来源在 `off` 档下没有 FAITHFUL MODE 文案，writer 仍可能留图位，由兜底退化 | 记录，未修 |
+| 10 | Minor | `figureCheckVerdict` 不校验 index 是否覆盖全部条目（`[1,1,3]` 全满足会放行） | 记录，未修 |

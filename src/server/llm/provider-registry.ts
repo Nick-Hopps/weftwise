@@ -141,6 +141,8 @@ export interface StructuredOutputOptions {
    * 缺省或空数组时请求逐字段不变。调用方须确认所用路由的模型与 provider 真的能看图。
    */
   images?: StructuredOutputImage[];
+  /** 成功后收到本次调用的 token 用量；供调用方计入自己的预算（如 ingest 任务的 token 预算）。 */
+  onUsage?: (usage: { inputTokens?: number; outputTokens?: number }) => void;
 }
 
 export interface StructuredOutputImage {
@@ -240,6 +242,7 @@ export async function generateStructuredOutput<T>(
           `${prefix} done in ${elapsed}s | tokens: in=${result.usage?.inputTokens ?? 'n/a'} out=${result.usage?.outputTokens ?? 'n/a'}`,
         );
         recordCallUsage(route, result.usage, options.usageSubjectId);
+        options.onUsage?.({ inputTokens: result.usage?.inputTokens, outputTokens: result.usage?.outputTokens });
         return result.object;
       } catch (err) {
         if (attempt >= schemaRetries || !NoObjectGeneratedError.isInstance(err)) throw err;
