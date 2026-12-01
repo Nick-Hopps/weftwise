@@ -73,6 +73,8 @@ export async function resolveFigureSlotsForPage(opts: {
       caption: slot.caption,
       style: slot.style ?? DEFAULT_FIGURE_STYLE,
       why: slot.why,
+      // 规格原文：检查点在任务完成后清掉，事后复盘只能靠事件
+      items: slot.items,
       ...data,
     });
   };

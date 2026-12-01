@@ -158,6 +158,7 @@ export function agentToolContext(
         source: 'enricher-tool',
         caption: input.caption,
         style: input.style ?? 'diagram',
+        items: input.items,
         ...data,
       });
     };
