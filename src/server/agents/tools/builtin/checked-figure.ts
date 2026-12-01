@@ -1,0 +1,268 @@
+/**
+ * 公共能力：核查过的图。「生成 → 核查 → 不合格重画」，通过后转成 WebP 交给调用方入库。
+ *
+ * 两个调用方都在 ingest 与 re-enrich 共用的 enrich 阶段里：代码填 writer 留下的图位，
+ * 以及 enricher 的 `image.generate` 工具。卡片例图、选区配图不走这里，仍直接用
+ * `generateImageAsset`。设计稿见 `docs/specs/2026-12-01-figure-slots.md`。
+ *
+ * 失败不抛错而是返回结果：一张图画不出来只影响它自己，不应让整页或整单失败。
+ * 唯一的例外是调用方取消——那是控制流，原样抛出。
+ */
+import { randomUUID } from 'node:crypto';
+import sharp from 'sharp';
+import { generateImageBytes, type ImageGenerateOutput, type ImageUsage } from './image-generate';
+import {
+  IMAGE_CHECK_TASK,
+  generateStructuredOutput,
+  isImageCheckConfigured,
+  type StructuredOutputImage,
+} from '@/server/llm/provider-registry';
+import {
+  FIGURE_CHECK_SYSTEM_PROMPT,
+  FigureCheckSchema,
+  buildFigureCheckUserPrompt,
+  figureCheckVerdict,
+  type FigureCheckVerdict,
+} from '@/server/llm/prompts/figure-check-prompt';
+import { DEFAULT_FIGURE_ASPECT, DEFAULT_FIGURE_STYLE, type FigureAspect, type FigureStyle } from '@/server/wiki/figure-slot';
+
+/** 一张图最多生成几次（含重画）。 */
+export const FIGURE_MAX_GENERATIONS = 3;
+/** 单次任务的生图尝试上限：图位与 enricher 工具共用。图片通道不返回用量，token 预算看不到这笔开销。 */
+export const FIGURE_ATTEMPTS_PER_JOB = 30;
+/** 核查前把图缩到的长边像素。 */
+export const FIGURE_CHECK_IMAGE_EDGE = 1024;
+/** 入库 WebP 的质量。 */
+export const FIGURE_WEBP_QUALITY = 90;
+
+export interface FigureAttemptBudget {
+  /** 还有额度则扣一次并返回 true；用完返回 false。 */
+  tryConsume(): boolean;
+  readonly used: number;
+  readonly limit: number;
+}
+
+export function createFigureAttemptBudget(limit: number = FIGURE_ATTEMPTS_PER_JOB): FigureAttemptBudget {
+  let used = 0;
+  return {
+    tryConsume() {
+      if (used >= limit) return false;
+      used += 1;
+      return true;
+    },
+    get used() { return used; },
+    limit,
+  };
+}
+
+// 两份包装语是 T0 / T0b 实测定稿的文字（见 spec 实测记录），改动前先重跑实测。
+const DIAGRAM_WRAPPER = [
+  'Draw one clean, flat, technical diagram for a textbook. Accuracy matters more than style.',
+  'Follow the specification below exactly. Every numbered item is a requirement. Do not add any element, label or decoration that the specification does not list.',
+  'An element described as being inside a cell, space or region must sit clearly inside it, never on a boundary line between two cells.',
+  'Render every quoted text string exactly as written, character for character.',
+  'White background, dark lines, no title, no caption, no watermark.',
+];
+const ILLUSTRATION_WRAPPER = [
+  'Create one clear educational illustration for a textbook. It shows what something looks like, so the depicted objects must be accurate and easy to read; keep the picture uncluttered.',
+  'Follow the specification below exactly. Every numbered item is a requirement about what must be visible. Do not add objects, people, symbols or decoration that the specification does not list.',
+  'Counts and left/right or above/below arrangements stated in the specification must be exactly as written, and every counted part must be clearly visible.',
+  'Do not render any text, labels, captions or watermarks unless an item gives a quoted string to show.',
+];
+
+export function buildFigurePrompt(input: {
+  style?: FigureStyle;
+  caption: string;
+  items: readonly string[];
+  /** 上一张未满足的条目；重画时附上。 */
+  feedback?: readonly string[];
+  /** 仅当生图后端不接受尺寸参数时传入，比例写进提示词。 */
+  aspectRatio?: FigureAspect;
+}): string {
+  const wrapper = (input.style ?? DEFAULT_FIGURE_STYLE) === 'illustration' ? ILLUSTRATION_WRAPPER : DIAGRAM_WRAPPER;
+  return [
+    ...wrapper,
+    '',
+    `Subject (context only, do not render this sentence): ${input.caption}`,
+    'Specification:',
+    ...input.items.map((item, index) => `${index + 1}. ${item}`),
+    ...(input.feedback && input.feedback.length > 0
+      ? ['', 'The previous attempt was rejected. Fix these problems in particular:', ...input.feedback.map((problem) => `- ${problem}`)]
+      : []),
+    ...(input.aspectRatio ? ['', `Aspect ratio: ${input.aspectRatio}`] : []),
+  ].join('\n');
+}
+
+/** 核查用图：缩到长边 1024 的 JPEG（不放大）。只影响发给核查模型的那份，入库的图另算。 */
+export async function toCheckImage(bytes: Uint8Array): Promise<StructuredOutputImage> {
+  const data = await sharp(bytes)
+    .resize({ width: FIGURE_CHECK_IMAGE_EDGE, height: FIGURE_CHECK_IMAGE_EDGE, fit: 'inside', withoutEnlargement: true })
+    .jpeg({ quality: 90 })
+    .toBuffer();
+  return { data: new Uint8Array(data), mediaType: 'image/jpeg' };
+}
+
+/** 入库用图：原尺寸转 WebP。生图通道返回的 PNG 每张 1–2.5MB，且不理会输出格式参数。 */
+export async function toStoredImage(bytes: Uint8Array): Promise<Uint8Array> {
+  return new Uint8Array(await sharp(bytes).webp({ quality: FIGURE_WEBP_QUALITY }).toBuffer());
+}
+
+export interface CheckedFigureDeps {
+  isCheckConfigured(): boolean;
+  generate(args: {
+    buildPrompt: (includeAspectRatio: boolean) => string;
+    aspectRatio: FigureAspect;
+    abortSignal?: AbortSignal;
+  }): Promise<{ bytes: Uint8Array }>;
+  check(args: { items: readonly string[]; image: StructuredOutputImage; abortSignal?: AbortSignal }): Promise<FigureCheckVerdict>;
+  toCheckImage(bytes: Uint8Array): Promise<StructuredOutputImage>;
+  toStoredImage(bytes: Uint8Array): Promise<Uint8Array>;
+}
+
+/** 生产依赖：`ingest:image` 生图、`ingest:image-check` 核查、sharp 转码。 */
+export function createCheckedFigureDeps(opts: {
+  subjectId?: string;
+  onImageUsage?: (usage: ImageUsage) => void;
+} = {}): CheckedFigureDeps {
+  return {
+    isCheckConfigured: isImageCheckConfigured,
+    generate: ({ buildPrompt, aspectRatio, abortSignal }) => generateImageBytes({
+      buildPrompt,
+      aspectRatio,
+      abortSignal,
+      onUsage: opts.onImageUsage,
+      subjectId: opts.subjectId,
+    }),
+    async check({ items, image, abortSignal }) {
+      const result = await generateStructuredOutput(
+        IMAGE_CHECK_TASK,
+        FigureCheckSchema,
+        FIGURE_CHECK_SYSTEM_PROMPT,
+        buildFigureCheckUserPrompt(items),
+        {},
+        { images: [image], abortSignal, usageSubjectId: opts.subjectId },
+      );
+      return figureCheckVerdict(result, items);
+    },
+    toCheckImage,
+    toStoredImage,
+  };
+}
+
+export type CheckedFigureFailure =
+  | 'check-not-configured'
+  | 'job-budget-exhausted'
+  | 'check-failed'
+  | 'generation-failed';
+
+export type CheckedFigureResult =
+  | {
+      ok: true;
+      output: ImageGenerateOutput;
+      asset: { path: string; content: string; mediaType: string };
+      generations: number;
+    }
+  | { ok: false; reason: CheckedFigureFailure; problems: string[]; generations: number };
+
+export type CheckedFigureEvent =
+  | { phase: 'check-failed' | 'generation-failed'; generation: number; problems: string[] }
+  | { phase: 'passed'; generation: number };
+
+export interface CheckedFigureInput {
+  caption: string;
+  items: readonly string[];
+  style?: FigureStyle;
+  aspectRatio?: FigureAspect;
+  subjectSlug: string;
+  /** 任务级的生图尝试额度，图位与 enricher 工具共用同一个。 */
+  budget: FigureAttemptBudget;
+  abortSignal?: AbortSignal;
+  onEvent?: (event: CheckedFigureEvent) => void;
+}
+
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+export async function generateCheckedFigure(
+  input: CheckedFigureInput,
+  deps: CheckedFigureDeps = createCheckedFigureDeps(),
+): Promise<CheckedFigureResult> {
+  // 宁可没图，也不放没核查过的图。
+  if (!deps.isCheckConfigured()) return { ok: false, reason: 'check-not-configured', problems: [], generations: 0 };
+
+  const aspectRatio = input.aspectRatio ?? DEFAULT_FIGURE_ASPECT;
+  const rethrowIfCancelled = (err: unknown) => {
+    if (input.abortSignal?.aborted) throw input.abortSignal.reason ?? err;
+  };
+
+  let generations = 0;
+  let checked = 0;
+  let feedback: string[] = [];
+  let problems: string[] = [];
+
+  while (generations < FIGURE_MAX_GENERATIONS) {
+    input.abortSignal?.throwIfAborted();
+    if (!input.budget.tryConsume()) return { ok: false, reason: 'job-budget-exhausted', problems, generations };
+    generations += 1;
+
+    let bytes: Uint8Array;
+    try {
+      ({ bytes } = await deps.generate({
+        buildPrompt: (includeAspectRatio) => buildFigurePrompt({
+          style: input.style,
+          caption: input.caption,
+          items: input.items,
+          feedback,
+          aspectRatio: includeAspectRatio ? aspectRatio : undefined,
+        }),
+        aspectRatio,
+        abortSignal: input.abortSignal,
+      }));
+    } catch (err) {
+      rethrowIfCancelled(err);
+      problems = [`生图失败：${errorText(err)}`];
+      input.onEvent?.({ phase: 'generation-failed', generation: generations, problems });
+      continue;
+    }
+
+    checked += 1;
+    const verdict = await checkWithRetry(deps, input, bytes, rethrowIfCancelled);
+    if (verdict.ok) {
+      const stored = await deps.toStoredImage(bytes);
+      const filename = `${randomUUID()}.webp`;
+      const path = `assets/${input.subjectSlug}/${filename}`;
+      input.onEvent?.({ phase: 'passed', generation: generations });
+      return {
+        ok: true,
+        output: { type: 'image', path, url: `/api/assets/${input.subjectSlug}/${filename}`, alt: input.caption },
+        asset: { path, content: Buffer.from(stored).toString('base64'), mediaType: 'image/webp' },
+        generations,
+      };
+    }
+    problems = verdict.problems;
+    // 核查调用本身失败不是图的问题，不写进重画提示词。
+    feedback = verdict.fromCheckError ? [] : verdict.problems;
+    input.onEvent?.({ phase: 'check-failed', generation: generations, problems });
+  }
+
+  return { ok: false, reason: checked > 0 ? 'check-failed' : 'generation-failed', problems, generations };
+}
+
+/** 核查调用出错（网络、解析失败）时对同一张图重试一次；仍失败按未通过处理。 */
+async function checkWithRetry(
+  deps: CheckedFigureDeps,
+  input: CheckedFigureInput,
+  bytes: Uint8Array,
+  rethrowIfCancelled: (err: unknown) => void,
+): Promise<FigureCheckVerdict & { fromCheckError?: boolean }> {
+  const image = await deps.toCheckImage(bytes);
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return await deps.check({ items: input.items, image, abortSignal: input.abortSignal });
+    } catch (err) {
+      rethrowIfCancelled(err);
+      lastError = err;
+    }
+  }
+  return { ok: false, problems: [`核查调用失败：${errorText(lastError)}`], fromCheckError: true };
+}

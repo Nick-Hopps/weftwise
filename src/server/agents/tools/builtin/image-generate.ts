@@ -28,7 +28,7 @@ export const ImageGenerateOutputSchema = z.object({
 
 export type ImageGenerateOutput = z.infer<typeof ImageGenerateOutputSchema>;
 
-type ImageUsage = { inputTokens?: number; outputTokens?: number };
+export type ImageUsage = { inputTokens?: number; outputTokens?: number };
 type GeneratedImageFile = { mediaType: string; base64: string; uint8Array: Uint8Array };
 
 /** 只对 `IMAGE_MEDIA_TYPES` 内的 media type 有意义：其余一律先被白名单挡掉。 */
@@ -109,14 +109,15 @@ function buildPrompt(input: ImageGenerateInput, includeAspectRatio: boolean): st
 
 async function generateViaImageModel(
   route: ResolvedTaskRoute,
-  input: ImageGenerateInput,
+  prompt: string,
+  aspectRatio: ImageGenerateInput['aspectRatio'],
   abortSignal: AbortSignal,
 ): Promise<{ files: GeneratedImageFile[]; usage: ImageUsage }> {
   const result = await generateImage({
     model: getImageModel(route),
-    prompt: buildPrompt(input, false),
+    prompt,
     n: 1,
-    ...imageSizing(route.provider.provider, input.aspectRatio),
+    ...imageSizing(route.provider.provider, aspectRatio),
     maxRetries: route.maxRetries,
     headers: route.headers,
     abortSignal,
@@ -128,13 +129,13 @@ async function generateViaImageModel(
 /** Gemini image 系列没有独立图片端点：走 generateText 并要求 IMAGE 模态，位图从 result.files 取。 */
 async function generateViaGeminiText(
   route: ResolvedTaskRoute,
-  input: ImageGenerateInput,
+  prompt: string,
   abortSignal: AbortSignal,
 ): Promise<{ files: GeneratedImageFile[]; usage: ImageUsage }> {
   const googleOptions = route.providerOptions?.google ?? {};
   const result = await generateText({
     model: getLanguageModel(route),
-    prompt: buildPrompt(input, true),
+    prompt,
     maxOutputTokens: route.maxTokens,
     temperature: route.temperature,
     maxRetries: route.maxRetries,
@@ -148,29 +149,40 @@ async function generateViaGeminiText(
   return { files: result.files, usage: result.usage ?? {} };
 }
 
-export async function generateImageAsset(
-  input: ImageGenerateInput,
-  subjectSlug: string,
-  onUsage?: (usage: ImageUsage) => void,
-  abortSignal?: AbortSignal,
-  subjectId?: string,
-): Promise<{ output: ImageGenerateOutput; asset: { path: string; content: string; mediaType: string } }> {
+export interface GeneratedImageBytes {
+  bytes: Uint8Array;
+  base64: string;
+  mediaType: string;
+}
+
+/**
+ * 生图的公共底层：按 `ingest:image` 路由出一张图并返回字节。提示词由调用方给出——
+ * `includeAspectRatio` 为真表示当前后端（Gemini image 老路径）不接受尺寸参数，比例须写进提示词。
+ * 用量记录、媒体类型白名单与 8 MiB 上限都在这里，调用方不必重复。
+ */
+export async function generateImageBytes(opts: {
+  buildPrompt: (includeAspectRatio: boolean) => string;
+  aspectRatio?: ImageGenerateInput['aspectRatio'];
+  onUsage?: (usage: ImageUsage) => void;
+  abortSignal?: AbortSignal;
+  subjectId?: string;
+}): Promise<GeneratedImageBytes> {
   const route = resolveTask('ingest:image');
   const backend = resolveImageBackend(route);
   const timeout = AbortSignal.timeout(route.timeoutMs);
-  const signal = abortSignal ? AbortSignal.any([abortSignal, timeout]) : timeout;
+  const signal = opts.abortSignal ? AbortSignal.any([opts.abortSignal, timeout]) : timeout;
   const { files, usage } = backend === 'gemini-text'
-    ? await generateViaGeminiText(route, input, signal)
-    : await generateViaImageModel(route, input, signal);
+    ? await generateViaGeminiText(route, opts.buildPrompt(true), signal)
+    : await generateViaImageModel(route, opts.buildPrompt(false), opts.aspectRatio, signal);
 
-  onUsage?.(usage);
+  opts.onUsage?.(usage);
   try {
     recordUsage({
       task: route.task,
       model: route.model,
       inputTokens: usage.inputTokens,
       outputTokens: usage.outputTokens,
-      ...(subjectId ? { subjectId } : {}),
+      ...(opts.subjectId ? { subjectId: opts.subjectId } : {}),
     });
   } catch (err) {
     console.warn('[usage] image generation record failed (ignored)', err);
@@ -179,6 +191,23 @@ export async function generateImageAsset(
   const file = files.find((candidate) => IMAGE_MEDIA_TYPES.has(candidate.mediaType));
   if (!file) throw new Error('image.generate did not return a PNG, JPEG, or WebP image');
   if (file.uint8Array.byteLength > ASSET_MAX_BYTES) throw new Error('image.generate returned an image over 8 MiB');
+  return { bytes: file.uint8Array, base64: file.base64, mediaType: file.mediaType };
+}
+
+export async function generateImageAsset(
+  input: ImageGenerateInput,
+  subjectSlug: string,
+  onUsage?: (usage: ImageUsage) => void,
+  abortSignal?: AbortSignal,
+  subjectId?: string,
+): Promise<{ output: ImageGenerateOutput; asset: { path: string; content: string; mediaType: string } }> {
+  const file = await generateImageBytes({
+    buildPrompt: (includeAspectRatio) => buildPrompt(input, includeAspectRatio),
+    aspectRatio: input.aspectRatio,
+    onUsage,
+    abortSignal,
+    subjectId,
+  });
 
   const extension = extensionForMediaType(file.mediaType);
   const filename = `${randomUUID()}.${extension}`;
