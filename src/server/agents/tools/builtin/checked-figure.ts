@@ -24,6 +24,7 @@ import {
   figureCheckVerdict,
   type FigureCheckVerdict,
 } from '@/server/llm/prompts/figure-check-prompt';
+import { cropFigureWhitespace } from '@/server/wiki/figure-trim';
 import { DEFAULT_FIGURE_ASPECT, DEFAULT_FIGURE_STYLE, type FigureAspect, type FigureStyle } from '@/server/wiki/figure-slot';
 
 /** 一张图最多生成几次（含重画）。 */
@@ -102,9 +103,14 @@ export async function toCheckImage(bytes: Uint8Array): Promise<StructuredOutputI
   return { data: new Uint8Array(data), mediaType: 'image/jpeg' };
 }
 
-/** 入库用图：原尺寸转 WebP。生图通道返回的 PNG 每张 1–2.5MB，且不理会输出格式参数。 */
-export async function toStoredImage(bytes: Uint8Array): Promise<Uint8Array> {
-  return new Uint8Array(await sharp(bytes).webp({ quality: FIGURE_WEBP_QUALITY }).toBuffer());
+/**
+ * 入库用图：转 WebP，不缩放。生图通道返回的 PNG 每张 1–2.5MB，且不理会输出格式参数。
+ * `diagram` 先裁掉四周留白：画布固定而内容常只占中间一条，不裁的话图在正文里占掉大半屏。
+ * `illustration` 是满幅画面、包装语不要求白底，原样入库。核查看的是裁之前的整张图。
+ */
+export async function toStoredImage(bytes: Uint8Array, style: FigureStyle = DEFAULT_FIGURE_STYLE): Promise<Uint8Array> {
+  const image = style === 'diagram' ? (await cropFigureWhitespace(bytes)).image : sharp(bytes);
+  return new Uint8Array(await image.webp({ quality: FIGURE_WEBP_QUALITY }).toBuffer());
 }
 
 export interface CheckedFigureDeps {
@@ -116,7 +122,7 @@ export interface CheckedFigureDeps {
   }): Promise<{ bytes: Uint8Array }>;
   check(args: { items: readonly string[]; image: StructuredOutputImage; abortSignal?: AbortSignal }): Promise<FigureCheckVerdict>;
   toCheckImage(bytes: Uint8Array): Promise<StructuredOutputImage>;
-  toStoredImage(bytes: Uint8Array): Promise<Uint8Array>;
+  toStoredImage(bytes: Uint8Array, style?: FigureStyle): Promise<Uint8Array>;
 }
 
 /** 生产依赖：`ingest:image` 生图、`ingest:image-check` 核查、sharp 转码。 */
@@ -229,7 +235,7 @@ export async function generateCheckedFigure(
     checked += 1;
     const verdict = await checkWithRetry(deps, input, bytes, rethrowIfCancelled);
     if (verdict.ok) {
-      const stored = await deps.toStoredImage(bytes);
+      const stored = await deps.toStoredImage(bytes, input.style);
       const filename = `${randomUUID()}.webp`;
       const path = `assets/${input.subjectSlug}/${filename}`;
       input.onEvent?.({ phase: 'passed', generation: generations });

@@ -27,7 +27,7 @@ describe('PageRenderer 正文图片排版', () => {
     expect(html).toContain('[&_img]:h-auto');
     expect(html).toContain('[&_img]:w-auto');
     expect(html).toContain('[&_img]:max-w-full');
-    expect(html).toContain('[&_img]:max-h-[min(32rem,70vh)]');
+    expect(html).toContain('[&_img]:max-h-[min(24rem,60vh)]');
     expect(html).toContain('[&_img]:object-contain');
   });
 

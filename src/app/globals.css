@@ -701,6 +701,16 @@
   line-height: 20px;
   padding-left: 24px;
 }
+/*
+ * 位图与图注同在首段里：正文通用的上下 32px 在这里叠上图注间距和分隔线内边距会显得很空，
+ * 收紧到贴着图注。首段有 24px 左内边距（给图标让位），图跟着偏右，往回挪一半让它相对分隔线居中。
+ */
+.callout-diagram > p > img {
+  margin-block: 12px 4px;
+}
+.callout-diagram > p:first-of-type > img {
+  transform: translateX(-12px);
+}
 .callout-diagram > p:last-of-type:not(:first-of-type) {
   margin: 12px 0 0 !important;
   padding-top: 12px;
