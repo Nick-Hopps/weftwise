@@ -81,7 +81,13 @@ describe('generateCheckedFigure', () => {
     expect(prompts[1]).toContain('previous attempt');
     expect(prompts[1]).toContain('只有两个圆点');
     // 存下来的是通过核查的那一张，而不是第一张
-    expect(vi.mocked(deps.toStoredImage).mock.calls).toEqual([[new Uint8Array([2])]]);
+    expect(vi.mocked(deps.toStoredImage).mock.calls).toEqual([[new Uint8Array([2]), undefined]]);
+  });
+
+  it('把调用方的 style 传给入库转码', async () => {
+    const { deps } = fakeDeps({});
+    await run(deps, { style: 'illustration' });
+    expect(vi.mocked(deps.toStoredImage).mock.calls[0][1]).toBe('illustration');
   });
 
   it(`连续 ${FIGURE_MAX_GENERATIONS} 张都不合格：失败，带最后一次的问题，不返回资产`, async () => {
@@ -230,5 +236,21 @@ describe('图片转码（真实 sharp）', () => {
     const meta = await sharp(await toStoredImage(new Uint8Array(await png()))).metadata();
     expect(meta.format).toBe('webp');
     expect([meta.width, meta.height]).toEqual([2000, 1000]);
+  });
+
+  it('入库用图：四周留白被裁掉，只留内容和一圈边距', async () => {
+    const content = await sharp({ create: { width: 900, height: 200, channels: 3, background: '#111' } }).png().toBuffer();
+    const padded = await sharp({ create: { width: 1536, height: 1024, channels: 3, background: '#fff' } })
+      .composite([{ input: content, left: 300, top: 400 }])
+      .png()
+      .toBuffer();
+
+    const meta = await sharp(await toStoredImage(new Uint8Array(padded))).metadata();
+    expect(meta.format).toBe('webp');
+    expect([meta.width, meta.height]).toEqual([954, 254]);
+
+    // 插画是满幅画面，包装语不要求白底：原尺寸入库，不裁
+    const illustration = await sharp(await toStoredImage(new Uint8Array(padded), 'illustration')).metadata();
+    expect([illustration.width, illustration.height]).toEqual([1536, 1024]);
   });
 });
