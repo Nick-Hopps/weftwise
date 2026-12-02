@@ -56,13 +56,17 @@ export function createFigureAttemptBudget(limit: number = FIGURE_ATTEMPTS_PER_JO
   };
 }
 
-// 两份包装语是 T0 / T0b 实测定稿的文字（见 spec 实测记录），改动前先重跑实测。
+// 两份包装语都是实测定稿的文字，改动前先重跑实测。illustration 是 T0b 定稿（docs/specs/2026-12-01-figure-slots.md）。
+// diagram 的首尾两句 2026-12-02 改为「按实物本来的样子画」（docs/specs/2026-12-02-figure-realistic-wrapper.md）：
+// 旧文字要求白底深色线，画出来多是黑白线稿、偶尔上色，风格不稳定。没有实物可言的图（坐标图、乐谱）在新文字下仍是线稿。
+// 白底必须留着：入库前按白底裁留白（toStoredImage）。
+// 第二句原先还禁「decoration」，与「按实物本色画」相互拉扯，按 Nick 的意见去掉（最终文字的实测见 spec 第三轮）。
 const DIAGRAM_WRAPPER = [
-  'Draw one clean, flat, technical diagram for a textbook. Accuracy matters more than style.',
-  'Follow the specification below exactly. Every numbered item is a requirement. Do not add any element, label or decoration that the specification does not list.',
+  'Draw one clean technical diagram for a textbook, showing the object the way it really looks. Accuracy matters more than style.',
+  'Follow the specification below exactly. Every numbered item is a requirement. Do not add any element or label that the specification does not list.',
   'An element described as being inside a cell, space or region must sit clearly inside it, never on a boundary line between two cells.',
   'Render every quoted text string exactly as written, character for character.',
-  'White background, dark lines, no title, no caption, no watermark.',
+  'White background. Give the object its natural colours and simple, flat shading so it is recognisable as the real thing; keep marks, lines and text crisp and high-contrast against it. No title, no caption, no watermark.',
 ];
 const ILLUSTRATION_WRAPPER = [
   'Create one clear educational illustration for a textbook. It shows what something looks like, so the depicted objects must be accurate and easy to read; keep the picture uncluttered.',

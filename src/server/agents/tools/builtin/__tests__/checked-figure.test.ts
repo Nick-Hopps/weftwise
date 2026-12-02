@@ -192,15 +192,27 @@ describe('createFigureAttemptBudget', () => {
 });
 
 describe('buildFigurePrompt', () => {
-  it('diagram（缺省）：线条示意图包装语 + 带序号的规格', () => {
+  it('diagram（缺省）：按实物本来的样子画的包装语 + 带序号的规格', () => {
     const prompt = buildFigurePrompt({ caption: '八度形状', items: ITEMS });
-    expect(prompt).toContain('clean, flat, technical diagram');
+    // 包装语是实测定稿的文字，首句与末句整句锁住；白底要留着，入库前按白底裁留白。
+    expect(prompt).toContain(
+      'Draw one clean technical diagram for a textbook, showing the object the way it really looks. Accuracy matters more than style.\n',
+    );
+    expect(prompt).toContain(
+      '\nWhite background. Give the object its natural colours and simple, flat shading so it is recognisable as the real thing; keep marks, lines and text crisp and high-contrast against it. No title, no caption, no watermark.\n',
+    );
+    // 旧包装语的两处「只画深色线稿」要求已去掉（2026-12-02 实测，见 spec）。
+    expect(prompt).not.toContain('dark lines');
+    expect(prompt).not.toContain('flat, technical diagram');
+    // 仍禁止多画元素和标签，但不再禁「装饰」：它和「按实物本色画」那句相互拉扯。
+    expect(prompt).toContain('Do not add any element or label that the specification does not list.');
+    expect(prompt.split('\nSubject (context only')[0]).not.toContain('decoration');
     expect(prompt).toContain('never on a boundary line between two cells');
     expect(prompt).toContain('Subject (context only, do not render this sentence): 八度形状');
     expect(prompt).toContain('1. 一张横向的吉他指板示意图。\n2. 三个实心圆点，圆点内写「C」。');
   });
 
-  it('illustration：插画包装语，不带示意图那套白底线条要求', () => {
+  it('illustration：插画包装语，不带示意图那套白底与实物本色的要求', () => {
     const prompt = buildFigurePrompt({ style: 'illustration', caption: '青铜鼎', items: ['一件青铜鼎。'] });
     expect(prompt).toContain('educational illustration');
     expect(prompt).toContain('every counted part must be clearly visible');
