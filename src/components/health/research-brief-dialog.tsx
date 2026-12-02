@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Globe, Loader2, X } from 'lucide-react';
+import { Globe, Loader2, RefreshCw, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/components/i18n-provider';
 import { MAX_RESEARCH_BRIEF_LENGTH } from '@/lib/research-plan';
@@ -23,6 +23,8 @@ export interface ResearchBriefDialogProps {
   confirmError?: string | null;
   /** false = 不提供「联网搜索」（采集页入口）：不渲染勾选框，确认文案固定为「按提示词采集」。默认 true。 */
   allowWebSearch?: boolean;
+  /** 传了才渲染「重新生成」（采集页入口：提示词按主题暂存，重开不会自动重新生成）。 */
+  onRegenerate?: () => void;
   onConfirm: () => void;
   onClose: () => void;
 }
@@ -42,6 +44,7 @@ export function ResearchBriefDialog({
   confirming,
   confirmError = null,
   allowWebSearch = true,
+  onRegenerate,
   onConfirm,
   onClose,
 }: ResearchBriefDialogProps) {
@@ -105,6 +108,12 @@ export function ResearchBriefDialog({
           />
           <div className="flex items-center justify-between gap-3 text-xs text-foreground-tertiary">
             <span>{t('health.brief.length', { count: brief.length, max: MAX_RESEARCH_BRIEF_LENGTH })}</span>
+            {onRegenerate && (
+              <Button intent="ghost" size="sm" onClick={onRegenerate} disabled={busy}>
+                <RefreshCw className="h-3 w-3" aria-hidden />
+                {t('health.brief.regenerate')}
+              </Button>
+            )}
           </div>
 
           {confirmError && (

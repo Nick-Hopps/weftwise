@@ -117,4 +117,18 @@ describe('ResearchBriefDialog', () => {
     expect(html).toContain('Submission failed (400)');
   });
 
+
+  it('onRegenerate：不传不渲染「重新生成」；传了渲染，生成中 / 确认中禁用', () => {
+    testLocale.value = 'zh-CN';
+    const render = (overrides: Partial<ResearchBriefDialogProps>) =>
+      renderToStaticMarkup(React.createElement(ResearchBriefDialog, props(overrides)));
+    expect(render({})).not.toContain('重新生成');
+    const idle = render({ onRegenerate: vi.fn() });
+    expect(idle).toMatch(/<button[^>]*>[^<]*(<svg[\s\S]*?<\/svg>)?重新生成<\/button>/);
+    expect(idle).not.toMatch(/<button[^>]*disabled=""[^>]*>[^<]*(<svg[\s\S]*?<\/svg>)?重新生成/);
+    for (const busy of [{ generating: true }, { confirming: true }]) {
+      expect(render({ onRegenerate: vi.fn(), ...busy }))
+        .toMatch(/<button[^>]*disabled=""[^>]*>[^<]*(<svg[\s\S]*?<\/svg>)?重新生成/);
+    }
+  });
 });

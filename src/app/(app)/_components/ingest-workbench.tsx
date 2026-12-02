@@ -37,7 +37,8 @@ import {
 import { IngestLiveView } from './ingest-live-view';
 import { IngestAuthDialog } from './ingest-auth-dialog';
 import { IngestTaskSwitcher } from './ingest-task-switcher';
-import { useResearchBriefDraft } from './use-research-brief-draft';
+import { briefStorageScope, useResearchBriefDraft } from './use-research-brief-draft';
+import { readPendingTopic } from '@/lib/research-brief-storage';
 import { ResearchBriefDialog } from '@/components/health/research-brief-dialog';
 import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { MAX_PROMPT_TOPIC_LENGTH } from '@/lib/research-plan';
@@ -333,6 +334,14 @@ export function IngestWorkbench() {
     dispatchJobStarted({ jobId, type: 'ingest', label: topic, queueStatus: 'pending' });
   }, []);
   const briefDraft = useResearchBriefDraft({ onQueued: handlePromptQueued });
+
+  // 主题输入框只在内存里：挂载与切 subject 时填回最近一个未提交的主题，暂存的提示词才找得回来。
+  // 只在输入框为空时填，不覆盖用户正在输入的内容。
+  const currentSubjectId = useUIStore((state) => state.currentSubjectId);
+  useEffect(() => {
+    const pending = readPendingTopic(briefStorageScope(currentSubjectId));
+    if (pending) setTopicInput((current) => current || pending);
+  }, [currentSubjectId]);
 
   // A file handed off from the dashboard "Choose a file" hero takes precedence:
   // start its upload immediately and watch it live here. The ref guard keeps
@@ -896,6 +905,7 @@ export function IngestWorkbench() {
               allowWebSearch={false}
               confirming={briefDraft.draft.confirming}
               confirmError={briefDraft.draft.confirmError}
+              onRegenerate={briefDraft.regenerate}
               onConfirm={() => void briefDraft.confirm()}
               onClose={briefDraft.close}
             />
