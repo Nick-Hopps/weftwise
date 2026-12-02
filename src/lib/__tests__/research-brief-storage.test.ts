@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   briefStorageKey,
+  clearPendingTopic,
   clearStoredBrief,
+  readPendingTopic,
   readStoredBrief,
   readStoredBriefStates,
+  writePendingTopic,
   writeStoredBrief,
   type BriefStorage,
 } from '../research-brief-storage';
@@ -61,5 +64,20 @@ describe('research-brief-storage', () => {
     writeStoredBrief('s1', { kind: 'finding', findingId: a }, { brief: '简报', generatedAt: 'now' }, storage);
     writeStoredBrief('s1', { kind: 'finding', findingId: b }, { brief: '', generatedAt: 'now', failed: true }, storage);
     expect(readStoredBriefStates('s1', [a, b, c], storage)).toEqual({ [a]: 'ready', [b]: 'failed' });
+  });
+
+  it('最近未提交的主题：按 subject 各存一份，写入后读回，clear 后为 null；空白主题不写', () => {
+    const storage = memoryStorage();
+    expect(readPendingTopic('s1', storage)).toBeNull();
+    writePendingTopic('s1', '  Rust 异步运行时 ', storage);
+    writePendingTopic('s2', '另一个主题', storage);
+    expect(readPendingTopic('s1', storage)).toBe('Rust 异步运行时');
+    expect(readPendingTopic('s2', storage)).toBe('另一个主题');
+    writePendingTopic('s1', '   ', storage);
+    expect(readPendingTopic('s1', storage)).toBe('Rust 异步运行时');
+    clearPendingTopic('s1', storage);
+    expect(readPendingTopic('s1', storage)).toBeNull();
+    expect(readPendingTopic('s2', storage)).toBe('另一个主题');
+    expect(readPendingTopic('s1', null)).toBeNull();
   });
 });

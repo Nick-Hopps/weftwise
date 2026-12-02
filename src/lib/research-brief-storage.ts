@@ -103,3 +103,50 @@ export function readStoredBriefStates(
   }
   return states;
 }
+
+/**
+ * 采集页「研究主题」Tab 最近一个未提交的主题（按 subject 一份）：输入框本身只在内存里，
+ * 切页面 / 刷新后靠它填回，用户才找得到按主题暂存的那份提示词。
+ */
+function pendingTopicKey(subjectId: string): string {
+  return `research-brief-topic:${subjectId}`;
+}
+
+export function readPendingTopic(
+  subjectId: string,
+  storage: BriefStorage | null = defaultStorage(),
+): string | null {
+  if (!storage) return null;
+  try {
+    const topic = storage.getItem(pendingTopicKey(subjectId))?.trim();
+    return topic ? topic : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writePendingTopic(
+  subjectId: string,
+  topic: string,
+  storage: BriefStorage | null = defaultStorage(),
+): void {
+  const trimmed = topic.trim();
+  if (!storage || !trimmed) return;
+  try {
+    storage.setItem(pendingTopicKey(subjectId), trimmed);
+  } catch {
+    // 存储不可用：本次会话丢失可接受
+  }
+}
+
+export function clearPendingTopic(
+  subjectId: string,
+  storage: BriefStorage | null = defaultStorage(),
+): void {
+  if (!storage) return;
+  try {
+    storage.removeItem(pendingTopicKey(subjectId));
+  } catch {
+    // ignore
+  }
+}
