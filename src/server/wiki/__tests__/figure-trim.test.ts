@@ -6,7 +6,9 @@ import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import {
   FIGURE_TRIM_MARGIN_RATIO,
-  cropFigureWhitespace,
+  FIGURE_DIAGRAM_MAX_EDGE,
+  fitDiagramForStorage,
+  isWhiteBackgroundFigure,
   findFigureCrop,
 } from '../figure-trim';
 
@@ -116,43 +118,59 @@ describe('findFigureCrop', () => {
   });
 });
 
-describe('cropFigureWhitespace', () => {
-  it('返回裁好的 sharp 管线，尺寸等于裁剪框', async () => {
-    const bytes = await canvas(1536, 1024, [{ left: 300, top: 400, width: 900, height: 200 }]);
-    const margin = Math.round(900 * FIGURE_TRIM_MARGIN_RATIO);
-
-    const { image, cropped } = await cropFigureWhitespace(bytes);
+describe('fitDiagramForStorage', () => {
+  const size = async (image: sharp.Sharp) => {
     const meta = await sharp(await image.png().toBuffer()).metadata();
+    return [meta.width, meta.height];
+  };
 
-    expect(cropped).toBe(true);
-    expect(meta.width).toBe(900 + margin * 2);
-    expect(meta.height).toBe(200 + margin * 2);
-  });
-
-  it('幂等：裁过的图经有损转码后再裁一次不再变化', async () => {
+  it('先裁留白，再把长边缩到上限', async () => {
     const bytes = await canvas(1536, 1024, [{ left: 300, top: 400, width: 900, height: 200 }]);
-    const first = await cropFigureWhitespace(bytes);
-    const stored = new Uint8Array(await first.image.webp({ quality: 90 }).toBuffer());
+    const fit = await fitDiagramForStorage(bytes);
 
-    const second = await cropFigureWhitespace(stored);
-    expect(second.cropped).toBe(false);
+    expect(fit.changed).toBe(true);
+    expect(fit.size).toEqual({ width: FIGURE_DIAGRAM_MAX_EDGE, height: 170 });
+    expect(await size(fit.image)).toEqual([FIGURE_DIAGRAM_MAX_EDGE, 170]);
   });
 
-  it('幂等：小内容大画布（裁后长边大幅变短）也只裁一次', async () => {
-    const bytes = await canvas(1536, 1024, [{ left: 700, top: 450, width: 120, height: 100 }]);
-    const first = await cropFigureWhitespace(bytes);
-    const stored = new Uint8Array(await first.image.webp({ quality: 90 }).toBuffer());
-
-    expect(first.cropped).toBe(true);
-    expect((await cropFigureWhitespace(stored)).cropped).toBe(false);
-  });
-
-  it('不需要裁时原样返回', async () => {
+  it('不用裁但太大的图只缩小', async () => {
     const bytes = await canvas(1536, 1024, [{ left: 30, top: 20, width: 1480, height: 990 }]);
-    const { image, cropped } = await cropFigureWhitespace(bytes);
-    const meta = await sharp(await image.png().toBuffer()).metadata();
+    const fit = await fitDiagramForStorage(bytes);
 
-    expect(cropped).toBe(false);
-    expect([meta.width, meta.height]).toEqual([1536, 1024]);
+    expect(fit.changed).toBe(true);
+    expect(await size(fit.image)).toEqual([FIGURE_DIAGRAM_MAX_EDGE, 427]);
+  });
+
+  it('竖图按高度缩', async () => {
+    const bytes = await canvas(1024, 1536, [{ left: 20, top: 30, width: 990, height: 1480 }]);
+    expect((await fitDiagramForStorage(bytes)).size).toEqual({ width: 427, height: FIGURE_DIAGRAM_MAX_EDGE });
+  });
+
+  it('已经够小的图不放大也不改动', async () => {
+    const bytes = await canvas(600, 300, [{ left: 10, top: 10, width: 580, height: 280 }]);
+    const fit = await fitDiagramForStorage(bytes);
+
+    expect(fit.changed).toBe(false);
+    expect(await size(fit.image)).toEqual([600, 300]);
+  });
+
+  it('幂等：处理过的图经有损转码后再处理一次不再变化', async () => {
+    const bytes = await canvas(1536, 1024, [{ left: 300, top: 400, width: 900, height: 200 }]);
+    const first = await fitDiagramForStorage(bytes);
+    const stored = new Uint8Array(await first.image.webp({ quality: 90 }).toBuffer());
+
+    expect((await fitDiagramForStorage(stored)).changed).toBe(false);
+  });
+});
+
+describe('isWhiteBackgroundFigure', () => {
+  it('四角都接近白色才算白底', async () => {
+    expect(await isWhiteBackgroundFigure(await canvas(800, 600, [{ left: 100, top: 100, width: 200, height: 200 }]))).toBe(true);
+    expect(await isWhiteBackgroundFigure(await canvas(800, 600, [], { r: 58, g: 110, b: 165 }))).toBe(false);
+    expect(await isWhiteBackgroundFigure(await canvas(800, 600, [{ left: 0, top: 500, width: 800, height: 100 }]))).toBe(false);
+  });
+
+  it('不是图片的字节按非白底处理，不抛错', async () => {
+    expect(await isWhiteBackgroundFigure(new Uint8Array([1, 2, 3]))).toBe(false);
   });
 });

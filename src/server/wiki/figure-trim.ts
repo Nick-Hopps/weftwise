@@ -89,10 +89,52 @@ export async function findFigureCrop(bytes: Uint8Array): Promise<FigureCrop | nu
   }
 }
 
-/** 返回可继续接编码的 sharp 管线；`cropped` 表示是否真的裁了。 */
-export async function cropFigureWhitespace(bytes: Uint8Array): Promise<{ image: sharp.Sharp; cropped: boolean }> {
+/**
+ * 这张图是不是白底（四角都接近白色）。文件里没存图的风格，修复脚本靠它把满幅的插画挡在外面：
+ * 插画按原尺寸入库，不能被当成示意图缩小。白底的插画区分不了。解码失败按非白底处理。
+ */
+export async function isWhiteBackgroundFigure(bytes: Uint8Array): Promise<boolean> {
+  try {
+    const meta = await sharp(bytes).metadata();
+    if (!meta.width || !meta.height) return false;
+    return await hasWhiteCorners(bytes, meta.width, meta.height);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 示意图入库的长边上限（像素）。阅读页把资产图按像素的一半显示（`srcSet` 的 `2x`），
+ * 所以示意图最宽约 320 CSS 像素。示意图是稀疏线稿，实测 28 张的笔画粗 7–12px（1536 宽画布），
+ * 按正文栏宽显示时图里的数字是正文字号的两倍多；缩到这个尺寸后与正文相称。
+ */
+export const FIGURE_DIAGRAM_MAX_EDGE = 640;
+
+/** 示意图入库前的整形：裁留白，再把长边缩到上限（不放大）。`changed` 为 false 时图原样。 */
+export async function fitDiagramForStorage(bytes: Uint8Array): Promise<{
+  image: sharp.Sharp;
+  changed: boolean;
+  size: { width: number; height: number };
+}> {
   const crop = await findFigureCrop(bytes);
-  return crop
-    ? { image: sharp(bytes).extract(crop), cropped: true }
-    : { image: sharp(bytes), cropped: false };
+  let width: number;
+  let height: number;
+  if (crop) {
+    ({ width, height } = crop);
+  } else {
+    const meta = await sharp(bytes).metadata();
+    width = meta.width ?? 0;
+    height = meta.height ?? 0;
+  }
+
+  const longEdge = Math.max(width, height);
+  const shrink = longEdge > FIGURE_DIAGRAM_MAX_EDGE;
+  let image = crop ? sharp(bytes).extract(crop) : sharp(bytes);
+  if (shrink) {
+    const scale = FIGURE_DIAGRAM_MAX_EDGE / longEdge;
+    width = Math.max(1, Math.round(width * scale));
+    height = Math.max(1, Math.round(height * scale));
+    image = image.resize({ width, height, fit: 'fill' });
+  }
+  return { image, changed: Boolean(crop) || shrink, size: { width, height } };
 }

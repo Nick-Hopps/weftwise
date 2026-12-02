@@ -46,7 +46,7 @@
 
 ### `wiki/` — wiki 页面渲染
 
-- `page-renderer.tsx` / `callout-icon.tsx` —— 把 markdown + frontmatter + titleSlugMap → React；callout 类型统一渲染 Lucide 语义图标并兼容历史标题 emoji；正文消费根变量 `--wiki-body-font-size`（默认 16px，相对行高 1.75），位图按原比例居中并受正文宽度与 `min(32rem, 70vh)` 高度双重约束；标题行 `actions` 与 `headerExtra` 插槽保持不变
+- `page-renderer.tsx` / `callout-icon.tsx` —— 把 markdown + frontmatter + titleSlugMap → React；callout 类型统一渲染 Lucide 语义图标并兼容历史标题 emoji；正文消费根变量 `--wiki-body-font-size`（默认 16px，相对行高 1.75），位图按原比例居中并受正文宽度与 `min(24rem, 60vh)` 高度双重约束，vault 资产图另按像素的一半显示（`lib/markdown-client.ts` 的 `img` 覆盖，示意图因此约 320 宽）；标题行 `actions` 与 `headerExtra` 插槽保持不变
 - `page-actions.tsx` —— 阅读页统一图标动作条：Edit / Sources 两控件（Reshape 状态行随 reshape 退役删除）
 - `reading-progress.tsx` —— 阅读页顶部细进度条；普通模式监听 `#main-content`，Sources 分栏模式监听左侧正文容器，尺寸变化时重新计算并限制在 0–100%
 - `article-toc.tsx` —— 阅读页固定目录：宽内容区显示右侧 sticky 目录轨道，窄内容区收敛为 sticky 入口/浮层；跟踪普通主滚动区与 Sources 左栏的当前章节并复用稳定 heading anchors
@@ -212,6 +212,7 @@ src/components/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-02 | 正文配图：最大高度降到 `min(24rem,60vh)`，`[!diagram]` 内图片间距收紧并相对分隔线居中（`globals.css`）；vault 资产图只输出 `srcSet="… 2x"`、按像素的一半显示（`lib/markdown-client.ts`，所有 `renderMarkdown` 消费方生效）。示意图入库时已缩到长边 640，所以显示约 320 宽。spec 见 `docs/specs/2026-12-02-figure-trim-whitespace.md` |
 | 2026-09-28 | 侧边栏改为保持 `/api/pages` 的学习路线顺序：删去 `visiblePages` 的 `title.localeCompare` 与组名字典序，新增纯函数 `layout/sidebar-order.ts::groupPagesInOrder`；任务面板新增 `reading-path` job 文案（`jobs.activity.readingPath`），完成时沿用「任一 job 完成即失效 `['pages']`」刷新导航树。spec 见 `docs/specs/2026-09-28-reading-path.md` |
 | 2026-09-23 | `subject-dialog.tsx` 编辑保存成功后额外 invalidate `['pages']`：改名会在服务端同步 index/log 元页面标题，导航树需立即显示新标题。spec 见 `docs/specs/2026-09-23-subject-rename-meta-titles.md` |
 | 2026-09-19 | 阅读页横向溢出归零：`page-actions` 最右侧控件（有来源时是 Sources，否则 Edit）改 `tip-br`——`.tip::after` 气泡透明但计入滚动宽度，居中气泡伸出正文右内边距 6px 让 `main`（`overflow-y:auto` ⇒ `overflow-x` 也是 auto）可横滚；`highlights-layer` 覆盖层宽度改取 `clientWidth`（容器从不合法横滚，照抄 `scrollWidth` 会把瞬时溢出固化成真实盒子，与气泡叠加后各自去掉都不复原）；`page-renderer` prose 加 `break-words` + `[&_pre]:overflow-x-auto`（callout 内 ASCII 图 `pre` 不是直接子元素，`[&>pre]` 命中不到，390 宽溢出 403px）；`explain-card` 头部折叠按钮与引文 span 加 `min-w-0`。四处各有类名断言测试锁住 |
