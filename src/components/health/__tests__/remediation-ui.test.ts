@@ -627,6 +627,53 @@ describe('Health remediation UI helper', () => {
     })).toBe(true);
   });
 
+  it('Fix 判为 skipped（无需更改）的行：修复按钮禁用，批量修复不计入', () => {
+    const skipped = finding('skipped', 'contradiction');
+    const withSkipped: HealthSnapshot = {
+      ...snapshot,
+      findings: [broken, skipped],
+      remediations: {
+        ...snapshot.remediations,
+        [skipped.id]: {
+          ...plan(skipped.id, [{ type: 'fix', label: 'Fix', destructive: false }]),
+          status: 'skipped',
+        },
+      },
+    };
+    const idle = new Set<ExecutableRemediationAction>();
+    const none = new Set<string>();
+
+    expect(actionFindingIds(withSkipped, 'fix', withSkipped.findings)).toEqual([broken.id]);
+    expect(rowActionDisabled({
+      findingId: skipped.id,
+      action: 'fix',
+      coveredIds: none,
+      hydrationBusy: idle,
+      plan: withSkipped.remediations[skipped.id],
+    })).toBe(true);
+    // 其他状态（含 failed）仍可重试。
+    expect(rowActionDisabled({
+      findingId: broken.id,
+      action: 'fix',
+      coveredIds: none,
+      hydrationBusy: idle,
+      plan: { ...withSkipped.remediations[broken.id], status: 'failed' },
+    })).toBe(false);
+    // 只针对 fix：research 的 skipped 来自 dismissed / empty run，不受影响。
+    const skippedResearch = {
+      ...plan(gap.id, [{ type: 'research' as const, label: 'Research', destructive: false }]),
+      status: 'skipped' as const,
+    };
+    expect(rowActionDisabled({
+      findingId: gap.id, action: 'research', coveredIds: none, hydrationBusy: idle, plan: skippedResearch,
+    })).toBe(false);
+    expect(actionFindingIds(
+      { ...snapshot, remediations: { ...snapshot.remediations, [gap.id]: skippedResearch } },
+      'research',
+      [gap],
+    )).toEqual([gap.id]);
+  });
+
   it('Delete 在途时禁用同一行的 Re-ingest action', () => {
     const orphanSource = {
       ...finding('source', 'orphan-source'),

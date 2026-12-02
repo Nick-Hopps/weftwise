@@ -4,6 +4,7 @@ import type {
   Job,
   RemediationAction,
   RemediationActionType,
+  RemediationPlan,
   ResearchRunView,
 } from '@/lib/contracts';
 import type { TranslationFunction } from '@/lib/i18n/translator';
@@ -181,9 +182,24 @@ export function rowActionDisabled(input: {
   action: ExecutableRemediationAction;
   coveredIds: ReadonlySet<string>;
   hydrationBusy: ReadonlySet<ExecutableRemediationAction>;
+  plan?: Pick<RemediationPlan, 'status' | 'workflow'>;
 }): boolean {
   return input.hydrationBusy.has(input.action)
-    || input.coveredIds.has(input.findingId);
+    || input.coveredIds.has(input.findingId)
+    || fixSkipped(input.plan, input.action);
+}
+
+/**
+ * Fix 已跑过且模型主动不改（`skipped` →「无需更改」）的 finding：再点只会得到同一个结论
+ * （同一快照内服务端还会去重到那个已完成的 job，根本不建新任务），所以行内修复按钮置灰、
+ * 批量修复也不计入。只针对 fix——research 的 skipped 来自 dismissed / empty run，
+ * `failed` 则仍可重试。
+ */
+export function fixSkipped(
+  plan: Pick<RemediationPlan, 'status' | 'workflow'> | undefined,
+  action: RemediationActionType,
+): boolean {
+  return action === 'fix' && plan?.workflow === 'fix' && plan.status === 'skipped';
 }
 
 export function blockingRecoverableActions(
@@ -566,7 +582,8 @@ export function actionFindingIds(
   findings: readonly Pick<EnrichedLintFinding, 'id'>[],
 ): string[] {
   return findings
-    .filter((finding) => actionForFinding(snapshot, finding.id, action) !== null)
+    .filter((finding) => actionForFinding(snapshot, finding.id, action) !== null
+      && !fixSkipped(snapshot.remediations[finding.id], action))
     .map((finding) => finding.id);
 }
 
