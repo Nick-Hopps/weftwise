@@ -232,8 +232,8 @@ describe('图片转码（真实 sharp）', () => {
     expect([meta.width, meta.height]).toEqual([300, 200]);
   });
 
-  it('入库用图：原尺寸的 WebP', async () => {
-    const meta = await sharp(await toStoredImage(new Uint8Array(await png()))).metadata();
+  it('入库用图：插画是原尺寸的 WebP', async () => {
+    const meta = await sharp(await toStoredImage(new Uint8Array(await png()), 'illustration')).metadata();
     expect(meta.format).toBe('webp');
     expect([meta.width, meta.height]).toEqual([2000, 1000]);
   });
@@ -247,7 +247,8 @@ describe('图片转码（真实 sharp）', () => {
 
     const meta = await sharp(await toStoredImage(new Uint8Array(padded))).metadata();
     expect(meta.format).toBe('webp');
-    expect([meta.width, meta.height]).toEqual([954, 254]);
+    // 裁到 954×254 后再把长边缩到 640
+    expect([meta.width, meta.height]).toEqual([640, 170]);
 
     // 插画是满幅画面，包装语不要求白底：原尺寸入库，不裁
     const illustration = await sharp(await toStoredImage(new Uint8Array(padded), 'illustration')).metadata();

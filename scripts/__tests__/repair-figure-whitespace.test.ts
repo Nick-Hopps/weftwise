@@ -26,7 +26,7 @@ describe('planFigureRepair', () => {
     const plan = await planFigureRepair(await webp(1536, 1024, PADDED));
     expect(plan).not.toBeNull();
     expect(plan!.before).toEqual({ width: 1536, height: 1024 });
-    expect(plan!.after.height).toBeLessThan(300);
+    expect(plan!.after).toEqual({ width: 640, height: 170 });
 
     const meta = await sharp(plan!.bytes).metadata();
     expect(meta.format).toBe('webp');
@@ -38,8 +38,24 @@ describe('planFigureRepair', () => {
     expect(await planFigureRepair(plan!.bytes)).toBeNull();
   });
 
-  it('内容铺满的图不需要处理', async () => {
-    expect(await planFigureRepair(await webp(1536, 1024, { left: 20, top: 20, width: 1500, height: 990 }))).toBeNull();
+  it('裁过但还是大图的（上一轮只裁没缩）：只缩小', async () => {
+    const plan = await planFigureRepair(await webp(1536, 1024, { left: 20, top: 20, width: 1500, height: 990 }));
+    expect(plan!.after).toEqual({ width: 640, height: 427 });
+  });
+
+  it('满幅非白底的大图（插画）不处理：插画按原尺寸入库，脚本不能把它缩成示意图大小（评审 I1）', async () => {
+    const illustration = new Uint8Array(
+      await sharp({ create: { width: 1536, height: 1024, channels: 3, background: '#3a6ea5' } }).webp({ quality: 90 }).toBuffer(),
+    );
+    expect(await planFigureRepair(illustration)).toBeNull();
+  });
+
+  it('坏文件不处理也不抛错，不让整次扫描中断', async () => {
+    expect(await planFigureRepair(new Uint8Array([1, 2, 3]))).toBeNull();
+  });
+
+  it('内容铺满的小图不需要处理', async () => {
+    expect(await planFigureRepair(await webp(600, 400, { left: 10, top: 10, width: 580, height: 380 }))).toBeNull();
   });
 });
 
@@ -56,7 +72,7 @@ describe('collectFigureRepairs', () => {
     mkdirSync(join(root, 'chess'), { recursive: true });
     const padded = await webp(1536, 1024, PADDED);
     writeFileSync(join(root, 'music', 'b.webp'), padded);
-    writeFileSync(join(root, 'music', 'full.webp'), await webp(1536, 1024, { left: 20, top: 20, width: 1500, height: 990 }));
+    writeFileSync(join(root, 'music', 'full.webp'), await webp(600, 400, { left: 10, top: 10, width: 580, height: 380 }));
     writeFileSync(join(root, 'chess', 'a.webp'), padded);
     // 卡片例图、选区配图走另一条入库路径，不在本脚本范围
     writeFileSync(join(root, 'music', 'card.jpg'), await sharp(Buffer.from(padded)).jpeg().toBuffer());
@@ -84,6 +100,5 @@ describe('figureRepairLine', () => {
     expect(line).toContain('assets/music/b.webp');
     expect(line).toContain('1536×1024');
     expect(line).toContain('1500×512');
-    expect(line).toContain('50%');
   });
 });

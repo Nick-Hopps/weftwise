@@ -24,7 +24,7 @@ import {
   figureCheckVerdict,
   type FigureCheckVerdict,
 } from '@/server/llm/prompts/figure-check-prompt';
-import { cropFigureWhitespace } from '@/server/wiki/figure-trim';
+import { fitDiagramForStorage } from '@/server/wiki/figure-trim';
 import { DEFAULT_FIGURE_ASPECT, DEFAULT_FIGURE_STYLE, type FigureAspect, type FigureStyle } from '@/server/wiki/figure-slot';
 
 /** 一张图最多生成几次（含重画）。 */
@@ -104,12 +104,13 @@ export async function toCheckImage(bytes: Uint8Array): Promise<StructuredOutputI
 }
 
 /**
- * 入库用图：转 WebP，不缩放。生图通道返回的 PNG 每张 1–2.5MB，且不理会输出格式参数。
- * `diagram` 先裁掉四周留白：画布固定而内容常只占中间一条，不裁的话图在正文里占掉大半屏。
+ * 入库用图：转 WebP。生图通道返回的 PNG 每张 1–2.5MB，且不理会输出格式参数。
+ * `diagram` 先裁掉四周留白、再把长边缩到 640：画布固定而内容常只占中间一条，线稿又画得很稀，
+ * 原样入库的话图在正文里占掉大半屏、图里的字是正文的两倍多（阅读页按像素的一半显示资产图）。
  * `illustration` 是满幅画面、包装语不要求白底，原样入库。核查看的是裁之前的整张图。
  */
 export async function toStoredImage(bytes: Uint8Array, style: FigureStyle = DEFAULT_FIGURE_STYLE): Promise<Uint8Array> {
-  const image = style === 'diagram' ? (await cropFigureWhitespace(bytes)).image : sharp(bytes);
+  const image = style === 'diagram' ? (await fitDiagramForStorage(bytes)).image : sharp(bytes);
   return new Uint8Array(await image.webp({ quality: FIGURE_WEBP_QUALITY }).toBuffer());
 }
 
