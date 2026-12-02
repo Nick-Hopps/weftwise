@@ -37,7 +37,7 @@ function installFetch(): void {
     if (url.startsWith('/api/jobs')) return json([]);
     if (url.startsWith('/api/research/brief')) {
       briefCalls += 1;
-      return json({ briefs: ['聚焦 tokio 与 async-std 的调度模型对比'] });
+      return json({ briefs: [briefCalls === 1 ? '聚焦 tokio 与 async-std 的调度模型对比' : '第二份提示词'] });
     }
     if (url === '/api/ingest') {
       ingestBodies.push(JSON.parse(init?.body as string));
@@ -63,6 +63,7 @@ describe('采集页「研究主题」Tab', () => {
     stream.status = 'pending';
     installFetch();
     useUIStore.getState().setCurrentSubject({ id: SUBJECT_ID, slug: 'general' });
+    window.sessionStorage.clear();
   });
   afterEach(() => {
     cleanup();
@@ -154,4 +155,58 @@ describe('采集页「研究主题」Tab', () => {
     expect((screen.getByRole('textbox', { name: '研究主题' }) as HTMLInputElement).value).toBe('');
   });
 
+
+  it('关闭弹窗后同一主题再点「开始采集」：显示修改过的提示词，不再请求 brief', async () => {
+    mount();
+    fireEvent.click(screen.getByRole('tab', { name: '研究主题' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '研究主题' }), { target: { value: 'Rust 异步运行时' } });
+    fireEvent.click(screen.getByRole('button', { name: /开始采集/ }));
+    const textarea = await screen.findByRole('textbox', { name: '研究提示词' }) as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.value).toContain('tokio'));
+    fireEvent.change(textarea, { target: { value: '我改过的提示词' } });
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: /开始采集/ }));
+    const reopened = await screen.findByRole('textbox', { name: '研究提示词' }) as HTMLTextAreaElement;
+    expect(reopened.value).toBe('我改过的提示词');
+    expect(briefCalls).toBe(1);
+  });
+
+  it('弹窗有「重新生成」：点击后再次请求 brief 并换成新的一份', async () => {
+    mount();
+    fireEvent.click(screen.getByRole('tab', { name: '研究主题' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '研究主题' }), { target: { value: 'Rust 异步运行时' } });
+    fireEvent.click(screen.getByRole('button', { name: /开始采集/ }));
+    const textarea = await screen.findByRole('textbox', { name: '研究提示词' }) as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.value).toContain('tokio'));
+    fireEvent.change(textarea, { target: { value: '我改过的提示词' } });
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }));
+    await waitFor(() => expect(textarea.value).toBe('第二份提示词'));
+    expect(briefCalls).toBe(2);
+  });
+
+  it('重新挂载（切页 / 刷新）后主题输入框填回最近未提交的主题；确认采集后不再填回', async () => {
+    const first = mount();
+    fireEvent.click(screen.getByRole('tab', { name: '研究主题' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '研究主题' }), { target: { value: 'Rust 异步运行时' } });
+    fireEvent.click(screen.getByRole('button', { name: /开始采集/ }));
+    await waitFor(() => expect((screen.getByRole('textbox', { name: '研究提示词' }) as HTMLTextAreaElement).value).toContain('tokio'));
+    first.unmount();
+
+    const second = mount();
+    fireEvent.click(screen.getByRole('tab', { name: '研究主题' }));
+    await waitFor(() => expect((screen.getByRole('textbox', { name: '研究主题' }) as HTMLInputElement).value).toBe('Rust 异步运行时'));
+    fireEvent.click(screen.getByRole('button', { name: /开始采集/ }));
+    await screen.findByRole('dialog');
+    expect(briefCalls).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: '按提示词采集' }));
+    await waitFor(() => expect(ingestBodies).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    second.unmount();
+
+    mount();
+    fireEvent.click(screen.getByRole('tab', { name: '研究主题' }));
+    expect((screen.getByRole('textbox', { name: '研究主题' }) as HTMLInputElement).value).toBe('');
+  });
 });

@@ -866,6 +866,7 @@ export const en = {
   'health.brief.webSearchHint': 'Search the web for candidate sources first, then approve and confirm fetched pages before ingesting. Leave unticked to have the model write from the brief directly.',
   'health.brief.webSearchNotConfigured': 'Web search is not configured. Add a search API key in Settings first.',
   'health.brief.confirmIngest': 'Ingest from brief',
+  'health.brief.regenerate': 'Regenerate',
   'health.brief.confirmResearch': 'Research on the web',
   'health.error.briefConfirm': 'Could not submit. Please retry.',
   'health.error.briefBatch': 'Could not generate the briefs. Please retry.',

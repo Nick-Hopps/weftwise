@@ -855,6 +855,7 @@ export const zhCN = {
   'health.brief.webSearchHint': '勾选后先联网检索候选来源，审批、取文确认后再采集；不勾选则直接按提示词由模型撰写。',
   'health.brief.webSearchNotConfigured': '尚未配置联网搜索，请先到设置里填写搜索服务密钥。',
   'health.brief.confirmIngest': '按提示词采集',
+  'health.brief.regenerate': '重新生成',
   'health.brief.confirmResearch': '联网研究',
   'health.error.briefConfirm': '提交失败，请重试。',
   'health.error.briefBatch': '批量生成提示词失败，请重试。',

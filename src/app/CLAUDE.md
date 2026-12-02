@@ -143,7 +143,7 @@ src/app/
 │   └── _components/
 │       ├── dashboard-hero.tsx
 │       ├── ingest-workbench.tsx          # Ingest 提交（文件 / 文本 / URL / 研究主题 四个 Tab）+ 多任务恢复/选择
-│       ├── use-research-brief-draft.ts   # 「研究主题」Tab 的提示词弹窗状态（生成 → 编辑 → 确认即 prompt ingest）
+│       ├── use-research-brief-draft.ts   # 「研究主题」Tab 的提示词弹窗状态（生成 → 编辑 → 确认即 prompt ingest；提示词按 subject + 主题暂存 sessionStorage）
 │       ├── ingest-task-switcher.tsx      # 并行 Ingest 任务切换条
 │       └── ingest-live-view.tsx          # 单任务实时进度详情
 └── api/
@@ -189,6 +189,7 @@ src/app/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-02 | 采集页「研究主题」提示词暂存：`use-research-brief-draft` 把生成 / 编辑过的提示词按 subject + 主题写 sessionStorage（复用 `lib/research-brief-storage` 的 topic 键），同主题再 `open` 直接取回不调模型；**暂存与界面代数解耦**——`generationRef` 只决定响应写不写回弹窗，生成中关闭 / 组件卸载后到的结果照样暂存；同主题在途请求用模块级 `inflightBriefs` 去重（关了立刻重开不发第二次，否则弹窗与暂存可能各是一份）；新增 `regenerate`（成功才覆盖，失败保留原文）；确认入队后清提示词与「最近未提交主题」，后者供 `ingest-workbench` 挂载 / 切 subject 时填回输入框。spec/plan 见 `docs/{specs,plans}/2026-12-02-ingest-research-brief-persist.md` |
 | 2026-09-28 | 修复 subject 删除、`/api/reset` 与 ZIP 导入在提交路径含从未存在目录时整次提交静默失败：过滤收口到 `git-service::commitVaultChanges`，下一行学习路线条目里「清单目录只在存在时才进 commit」的判断随之删除，清单目录与 `raw/`、`.llm-wiki/sources/` 一样固定进提交路径。spec 见 `docs/specs/2026-09-28-vault-commit-missing-paths.md` |
 | 2026-09-28 | 学习路线：`GET /api/pages` 按主题路线清单排序（meta 页置后）；`DELETE /api/subjects/[id]` 与 `/api/reset` 一并清理 `.llm-wiki/reading-path/<slug>`，且**只在目录确实存在时才进 commit 路径**（从未存在的路径会让暂存整体失败——既有的 `raw/`、`.llm-wiki/sources/` 路径同样有此隐患，未在本次处理）；`POST /api/history/[id]/revert` 在逆操作恢复了已删页时入队 `reading-path` job。spec 见 `docs/specs/2026-09-28-reading-path.md` |
 | 2026-09-23 | `PATCH /api/subjects/[id]` 带 `name` 时在改名后调 `services/subject-meta-sync::syncSubjectMetaTitles`，把 index/log 元页面标题同步为新名（幂等，同名零写入）；响应附 `metaPagesSynced`，同步失败（如 subject 维护中）记 `false` 并 warn，改名本身不回滚。spec 见 `docs/specs/2026-09-23-subject-rename-meta-titles.md` |
