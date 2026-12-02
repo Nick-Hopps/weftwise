@@ -220,7 +220,13 @@ export function FindingRow({
               )}
             </div>
 
-            <p className="mt-1 line-clamp-2 text-sm leading-5 text-foreground-secondary">
+            {/* 折叠时限两行；展开详情后描述也要完整可读（长描述是 contradiction 等类型的常态）。 */}
+            <p
+              className={cn(
+                'mt-1 text-sm leading-5 text-foreground-secondary',
+                detailsOpen ? 'whitespace-pre-wrap break-words' : 'line-clamp-2',
+              )}
+            >
               {finding.description}
             </p>
           </div>
@@ -325,23 +331,22 @@ export function FindingRow({
               ),
             )}
 
-            {hasDetails && (
-              <Button
-                type="button"
-                intent="ghost"
-                size="sm"
-                className="w-6 px-0"
-                aria-label={detailsOpen ? t('health.hideDetails') : t('health.showDetails')}
-                aria-expanded={detailsOpen}
-                title={detailsOpen ? t('health.hideDetails') : t('health.showDetails')}
-                onClick={() => setDetailsOpen((current) => !current)}
-              >
-                <ChevronDown
-                  className={cn('h-3.5 w-3.5 transition-transform duration-base', detailsOpen && 'rotate-180')}
-                  aria-hidden
-                />
-              </Button>
-            )}
+            {/* 始终渲染：没有建议 / 原因的条目也要能展开看全描述。 */}
+            <Button
+              type="button"
+              intent="ghost"
+              size="sm"
+              className="w-6 px-0"
+              aria-label={detailsOpen ? t('health.hideDetails') : t('health.showDetails')}
+              aria-expanded={detailsOpen}
+              title={detailsOpen ? t('health.hideDetails') : t('health.showDetails')}
+              onClick={() => setDetailsOpen((current) => !current)}
+            >
+              <ChevronDown
+                className={cn('h-3.5 w-3.5 transition-transform duration-base', detailsOpen && 'rotate-180')}
+                aria-hidden
+              />
+            </Button>
           </div>
         </div>
       </div>
