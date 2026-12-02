@@ -2171,13 +2171,14 @@ export function HealthView() {
                             (action) => submittingTargets.has(targetKey(action, finding.id)),
                           ),
                         );
-                        // 禁用只看本行：被在途 job 覆盖，或 hydration 未就绪，或正在提交。
+                        // 禁用只看本行：被在途 job 覆盖，或 hydration 未就绪，或正在提交，或 Fix 已判无需更改。
                         const rowDisabled = new Set(
                           EXECUTABLE_ACTIONS.filter((action) => rowActionDisabled({
                             findingId: finding.id,
                             action,
                             coveredIds: coveredByAction.get(action) ?? EMPTY_COVERED,
                             hydrationBusy: hydrationBusyActions,
+                            plan,
                           }) || submittingTargets.has(targetKey(action, finding.id))),
                         );
                         // 本行是否有在途 job（含 pending，排队中也要能 Stop）。

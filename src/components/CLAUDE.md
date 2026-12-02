@@ -212,6 +212,7 @@ src/components/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-02 | Health：Fix 判为 `skipped`（无需更改）的行，修复按钮置灰且不计入批量「修复」数量（`remediation-ui::fixSkipped`，接入 `rowActionDisabled` 与 `actionFindingIds`）。同一快照内再点只会被服务端去重到已完成的 job、不建新任务，按钮可点是假入口。只针对 fix；`failed` 仍可重试，research 的 skipped 不受影响 |
 | 2026-12-02 | 正文配图：最大高度降到 `min(24rem,60vh)`，`[!diagram]` 内图片间距收紧并相对分隔线居中（`globals.css`）；vault 资产图只输出 `srcSet="… 2x"`、按像素的一半显示（`lib/markdown-client.ts`，所有 `renderMarkdown` 消费方生效）。示意图入库时已缩到长边 640，所以显示约 320 宽。spec 见 `docs/specs/2026-12-02-figure-trim-whitespace.md` |
 | 2026-09-28 | 侧边栏改为保持 `/api/pages` 的学习路线顺序：删去 `visiblePages` 的 `title.localeCompare` 与组名字典序，新增纯函数 `layout/sidebar-order.ts::groupPagesInOrder`；任务面板新增 `reading-path` job 文案（`jobs.activity.readingPath`），完成时沿用「任一 job 完成即失效 `['pages']`」刷新导航树。spec 见 `docs/specs/2026-09-28-reading-path.md` |
 | 2026-09-23 | `subject-dialog.tsx` 编辑保存成功后额外 invalidate `['pages']`：改名会在服务端同步 index/log 元页面标题，导航树需立即显示新标题。spec 见 `docs/specs/2026-09-23-subject-rename-meta-titles.md` |
