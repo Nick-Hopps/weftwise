@@ -24,7 +24,7 @@ const jetbrainsMono = JetBrains_Mono({
   display: 'swap',
 });
 
-// Display face — used for the brand wordmark only (kept off body/prose).
+// 标志与一级标题使用展示字体，正文使用独立的阅读字体。
 const spaceGrotesk = Space_Grotesk({
   subsets: ['latin'],
   variable: '--font-space-grotesk',

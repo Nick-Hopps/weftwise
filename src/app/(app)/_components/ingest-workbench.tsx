@@ -15,6 +15,7 @@ import {
   Sparkles,
   UploadCloud,
   Wand2,
+  X,
   type LucideIcon,
 } from 'lucide-react';
 import { useJobStream } from '@/hooks/use-job-stream';
@@ -23,10 +24,12 @@ import { takePendingIngestFile } from '@/lib/pending-ingest-file';
 import { parseUrlLines } from '@/lib/url-list';
 import { currentUrlAuthChallenge, jobResultRequiresUrlAuth } from '@/lib/ingest-auth';
 import { useUIStore } from '@/stores/ui-store';
-import { useCurrentSubject } from '@/hooks/use-current-subject';
+import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { WorkspacePageHeader } from '@/components/ui/workspace-page';
+import { IconButton } from '@/components/ui/icon-button';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/cn';
 import {
   ingestTaskFromJob,
@@ -261,7 +264,7 @@ type IngestMode = 'file' | 'text' | 'url' | 'research';
 export function IngestWorkbench() {
   const { t } = useI18n();
   const router = useRouter();
-  const { slug: subjectSlug } = useCurrentSubject();
+  const { name: subjectName } = useSubjectDirectory();
 
   const [mode, setMode] = useState<IngestMode>('file');
   const [urlInput, setUrlInput] = useState('');
@@ -627,13 +630,15 @@ export function IngestWorkbench() {
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
+    if (uploading) return;
     const files = Array.from(e.dataTransfer.files);
     if (files.length > 0) {
       setMode('file');
       setSelectedFiles(files);
+      setFileResults(null);
       setError(null);
     }
-  }, []);
+  }, [uploading]);
 
   // ── Live / done / failed: the unified progress surface ──────────────────────
   const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
@@ -669,53 +674,57 @@ export function IngestWorkbench() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto flex max-w-[760px] flex-col gap-6 px-6 pb-16 pt-12">
+      <div className="mx-auto flex max-w-[840px] flex-col gap-6 px-4 pb-16 pt-6 sm:px-8 sm:pt-10">
         <input
           ref={fileRef}
           type="file"
           accept={ACCEPT}
           multiple
-          className="sr-only"
+          disabled={uploading}
+          className="hidden"
           onChange={(e) => {
             const files = Array.from(e.target.files ?? []);
+            e.target.value = '';
             if (files.length > 0) {
               setSelectedFiles(files);
+              setFileResults(null);
               setError(null);
             }
           }}
         />
 
-        {/* header */}
-        <header className="flex flex-col gap-2">
-          <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-accent/12 text-accent">
-              <UploadCloud className="h-[18px] w-[18px]" aria-hidden />
-            </span>
-            <h1 className="text-[22px] font-semibold tracking-tight text-foreground">{t('ingest.title')}</h1>
-          </div>
-          <p className="max-w-[560px] text-sm leading-relaxed text-foreground-secondary">
-            {t('ingest.description')}
-          </p>
-        </header>
+        <WorkspacePageHeader
+          icon={<UploadCloud aria-hidden />}
+          title={t('ingest.title')}
+          description={t('ingest.description')}
+        />
 
-        {/* card */}
-        <div className="overflow-hidden rounded-lg border border-border bg-surface shadow-sm">
-          <div className="flex items-center justify-between border-b border-border px-4 py-3">
-            <span className="text-sm font-semibold text-foreground">{t('ingest.new')}</span>
-            <Tabs value={mode} onValueChange={(v) => setMode(v as IngestMode)}>
-              <TabsList>
-                <TabsTrigger value="file">{t('ingest.file')}</TabsTrigger>
-                <TabsTrigger value="text">{t('ingest.text')}</TabsTrigger>
-                <TabsTrigger value="url">{t('ingest.url')}</TabsTrigger>
-                <TabsTrigger value="research">{t('ingest.research')}</TabsTrigger>
-              </TabsList>
-            </Tabs>
-          </div>
+        <Tabs
+          value={mode}
+          onValueChange={(value) => setMode(value as IngestMode)}
+          className="rounded-xl border border-border bg-surface p-4 shadow-sm sm:p-6"
+        >
+          <TabsList
+            aria-label={t('ingest.new')}
+            className="grid h-auto w-full grid-cols-4 gap-1 rounded-lg p-1 max-[410px]:grid-cols-2"
+          >
+            {(['file', 'text', 'url', 'research'] as const).map((key) => (
+              <TabsTrigger
+                key={key}
+                value={key}
+                disabled={uploading}
+                className="h-10 rounded-md px-1 text-[13px] data-[state=active]:text-accent-strong sm:text-sm"
+              >
+                {t(`ingest.${key}`)}
+              </TabsTrigger>
+            ))}
+          </TabsList>
 
-          <div className="flex flex-col gap-4 p-4">
+          <TabsContent value={mode} className="mt-5 flex flex-col gap-4">
             {mode === 'file' ? (
               <button
                 type="button"
+                disabled={uploading}
                 onClick={() => fileRef.current?.click()}
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -724,7 +733,7 @@ export function IngestWorkbench() {
                 onDragLeave={() => setIsDragging(false)}
                 onDrop={handleDrop}
                 className={cn(
-                  'flex w-full flex-col items-center gap-2 rounded-lg border-[1.5px] border-dashed px-4 py-8 text-center transition-colors duration-fast ease-standard focus-ring',
+                  'flex w-full flex-col items-center gap-3 rounded-xl border-[1.5px] border-dashed px-4 py-10 sm:py-14 text-center transition-colors duration-fast ease-standard focus-ring',
                   isDragging
                     ? 'border-accent bg-accent/[0.04]'
                     : selectedFiles.length > 0
@@ -736,11 +745,7 @@ export function IngestWorkbench() {
                   <>
                     <span className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
                       <FileUp className="h-5 w-5 text-accent" aria-hidden />
-                      <span className="font-mono">
-                        {selectedFiles.length === 1
-                          ? selectedFiles[0].name
-                          : t('ingest.filesSelected', { count: selectedFiles.length })}
-                      </span>
+                      {t('ingest.filesSelected', { count: selectedFiles.length })}
                     </span>
                     <span className="font-mono text-xs text-foreground-tertiary">
                       {t('ingest.chooseAgain', { size: formatBytes(selectedFiles.reduce((sum, f) => sum + f.size, 0)) })}
@@ -748,7 +753,7 @@ export function IngestWorkbench() {
                   </>
                 ) : (
                   <>
-                    <FileUp className="h-6 w-6 text-foreground-tertiary" aria-hidden />
+                    <FileUp className="h-12 w-12 rounded-xl bg-accent-subtle p-3 text-accent" aria-hidden />
                     <span className="text-sm font-medium text-foreground">
                       {t('ingest.drop')}
                     </span>
@@ -805,11 +810,34 @@ export function IngestWorkbench() {
                 <Textarea
                   rows={7}
                   autoFocus
+                  aria-label={t('ingest.bodyLabel')}
                   placeholder={t('ingest.textPlaceholder')}
                   value={textInput}
                   onChange={(e) => setTextInput(e.target.value)}
                 />
               </div>
+            )}
+
+            {mode === 'file' && selectedFiles.length > 0 && (
+              <ul className="max-h-56 divide-y divide-border-subtle overflow-y-auto rounded-lg border border-border">
+                {selectedFiles.map((file, index) => (
+                  <li key={`${file.name}-${index}`} className="flex items-center gap-3 px-3 py-1.5 text-sm">
+                    <FileUp aria-hidden className="h-4 w-4 shrink-0 text-accent" />
+                    <span className="flex-1 truncate" title={file.name}>{file.name}</span>
+                    <span className="shrink-0 text-xs tabular-nums text-foreground-secondary">{formatBytes(file.size)}</span>
+                    <IconButton
+                      aria-label={t('ingest.removeFile', { name: file.name })}
+                      disabled={uploading}
+                      onClick={() => {
+                        setSelectedFiles((files) => files.filter((_, i) => i !== index));
+                        setError(null);
+                      }}
+                    >
+                      <X />
+                    </IconButton>
+                  </li>
+                ))}
+              </ul>
             )}
 
             {error && (
@@ -877,10 +905,10 @@ export function IngestWorkbench() {
               </div>
             )}
 
-            <div className="flex items-center justify-between gap-3 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <span className="flex items-center gap-1.5 text-xs text-foreground-tertiary">
                 <Layers className="h-3.5 w-3.5" /> {t('ingest.filingInto')}{' '}
-                <span className="font-mono text-foreground-secondary">{subjectSlug}</span>
+                <span className="break-all font-medium text-foreground-secondary">{subjectName}</span>
               </span>
               <Button
                 intent="primary"
@@ -892,8 +920,8 @@ export function IngestWorkbench() {
                 <Sparkles className="h-3.5 w-3.5" /> {t('ingest.start')}
               </Button>
             </div>
-          </div>
-        </div>
+          </TabsContent>
+        </Tabs>
 
         {briefDraft.draft && (
           <OverlayPortal>
@@ -913,13 +941,13 @@ export function IngestWorkbench() {
         )}
 
         {/* pipeline preview */}
-        <div className="flex flex-wrap gap-2">
+        <div className="grid grid-cols-3 gap-y-4 sm:grid-cols-6">
           {PIPELINE.map(({ labelKey, Icon }) => (
             <span
               key={labelKey}
-              className="flex items-center gap-1.5 rounded-full border border-border-subtle bg-surface px-2.5 py-1 text-xs text-foreground-tertiary"
+              className="flex flex-col items-center gap-2 px-1 text-center text-xs font-medium text-foreground-secondary"
             >
-              <Icon className="h-3 w-3" aria-hidden /> {t(labelKey)}
+              <Icon className="h-5 w-5 text-accent" aria-hidden /> {t(labelKey)}
             </span>
           ))}
         </div>

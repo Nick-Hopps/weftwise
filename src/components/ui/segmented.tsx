@@ -29,7 +29,7 @@ export function Segmented<T extends string>({
     <div
       role="radiogroup"
       aria-label={ariaLabel}
-      className={cn(columns ? 'grid gap-2' : 'inline-flex gap-1.5')}
+      className={cn(columns ? 'grid gap-2' : 'inline-flex max-w-full flex-wrap gap-1.5')}
       style={columns ? { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` } : undefined}
     >
       {options.map((opt) => {
@@ -43,8 +43,8 @@ export function Segmented<T extends string>({
             disabled={disabled}
             onClick={() => onChange(opt.value)}
             className={cn(
-              'flex flex-col items-start gap-0.5 rounded-md border text-left transition-colors focus-ring',
-              opt.helper ? 'px-3 py-2' : 'px-2.5 py-1',
+              'flex min-w-0 flex-col items-start justify-center gap-1 rounded-md border text-left transition-colors focus-ring',
+              opt.helper ? 'px-3 py-2.5' : 'min-h-9 px-2.5 py-1.5',
               'disabled:opacity-50 disabled:pointer-events-none',
               active
                 ? 'border-accent bg-accent-subtle'
@@ -53,7 +53,7 @@ export function Segmented<T extends string>({
           >
             <span className="text-xs font-medium text-foreground">{opt.label}</span>
             {opt.helper && (
-              <span className="text-[11px] text-foreground-tertiary">{opt.helper}</span>
+              <span className="text-xs leading-5 text-foreground-secondary">{opt.helper}</span>
             )}
           </button>
         );

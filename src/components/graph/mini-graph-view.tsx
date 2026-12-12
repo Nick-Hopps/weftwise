@@ -23,16 +23,17 @@ import { prefersReducedMotion } from './graph-layout';
 import { useWikiGraph } from './use-wiki-graph';
 import { FullscreenGraph } from './fullscreen-graph';
 import { useI18n } from '@/components/i18n-provider';
-import { EmptyGraphState } from './empty-graph-state';
+import { EmptyGraphState, GraphErrorState } from './empty-graph-state';
 
 interface MiniGraphViewProps {
   /** Slug of the page currently being viewed; highlighted and centered when present. */
   currentSlug?: string;
+  onNavigate?: () => void;
   /** When true, the graph fills its parent (h-full) instead of using the default h-60. */
   fill?: boolean;
 }
 
-export function MiniGraphView({ currentSlug, fill = false }: MiniGraphViewProps) {
+export function MiniGraphView({ currentSlug, fill = false, onNavigate }: MiniGraphViewProps) {
   const { t } = useI18n();
   const compactRef = useRef<HTMLDivElement | null>(null);
   const fullscreenRef = useRef<HTMLDivElement | null>(null);
@@ -42,13 +43,16 @@ export function MiniGraphView({ currentSlug, fill = false }: MiniGraphViewProps)
   // accumulated drift on repeated toggles.
   const preFullscreenZoomRef = useRef<number | null>(null);
 
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const {
-    cyRef, simRef, isLoading, isEmpty, stats,
+    cyRef, simRef, isLoading, isEmpty, loadFailed, retry, stats,
     mode, setMode, resetMode, masteryDist, masteryError,
     selectedSlug, setSelectedSlug,
-  } = useWikiGraph(compactRef, currentSlug);
+  } = useWikiGraph(compactRef, currentSlug, 'page', () => {
+    setIsFullscreen(false);
+    onNavigate?.();
+  });
 
-  const [isFullscreen, setIsFullscreen] = useState(false);
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -116,16 +120,6 @@ export function MiniGraphView({ currentSlug, fill = false }: MiniGraphViewProps)
       { duration: 240, easing: 'ease-out' },
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isFullscreen]);
-
-  // Esc to exit fullscreen
-  useEffect(() => {
-    if (!isFullscreen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { resetMode(); setIsFullscreen(false); }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
   }, [isFullscreen]);
 
   const openFullscreen = useCallback(() => setIsFullscreen(true), []);
@@ -202,11 +196,14 @@ export function MiniGraphView({ currentSlug, fill = false }: MiniGraphViewProps)
           </div>
         )}
 
+        {loadFailed && <GraphErrorState onRetry={retry} />}
+
         {!isLoading && isEmpty && (
           <EmptyGraphState />
         )}
 
-        {!isLoading && !isEmpty && !isFullscreen && (
+        {/* 全屏期间保留入口，使弹层关闭时能恢复键盘焦点。 */}
+        {!isLoading && !loadFailed && !isEmpty && (
           <>
             {/* Stats badge — top-left, compact */}
             <span className="pointer-events-none absolute top-2 left-2 z-10 text-[10px] font-medium uppercase tracking-wider text-foreground-tertiary tabular-nums">
@@ -242,6 +239,7 @@ export function MiniGraphView({ currentSlug, fill = false }: MiniGraphViewProps)
         createPortal(
           <FullscreenGraph
             fullscreenRef={fullscreenRef}
+            graphRef={cyRef}
             stats={stats}
             hasCurrent={!!currentSlug}
             onRecenter={recenter}

@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Layers, Plus, Settings, Upload } from 'lucide-react';
+import { AlertTriangle, Layers, Plus, Settings, Upload } from 'lucide-react';
 import type { AugmentationLevel, SubjectListEntry } from '@/lib/contracts';
 import { useUIStore } from '@/stores/ui-store';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
@@ -12,6 +12,7 @@ import {
   importSubject,
   ImportSubjectError,
 } from '@/components/subjects/subjects-api';
+import { WorkspacePage, WorkspacePageHeader, WorkspaceState } from '@/components/ui/workspace-page';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Tag } from '@/components/ui/tag';
@@ -34,7 +35,7 @@ export default function SubjectsPage() {
   const openSubjectDialog = useUIStore((s) => s.openSubjectDialog);
   const switchSubject = useSwitchSubject();
 
-  const { data: subjects = [], isLoading } = useQuery({
+  const { data: subjects = [], isLoading, isError, refetch } = useQuery({
     queryKey: SUBJECTS_QUERY_KEY,
     queryFn: fetchSubjects,
     staleTime: 10_000,
@@ -46,38 +47,41 @@ export default function SubjectsPage() {
   );
 
   return (
-    <div className="max-w-4xl mx-auto w-full space-y-6 px-6 py-8">
-      <header className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="flex items-center gap-2 text-xl font-semibold text-foreground">
-            <Layers className="h-5 w-5 text-foreground-tertiary" />
-            {t('subjects.page.title')}
-          </h1>
-          <p className="mt-1 text-sm text-foreground-secondary">
-            {t('subjects.page.description')}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <ImportSubjectButton />
-          <Button intent="primary" onClick={() => openSubjectDialog({ mode: 'create' })}>
-            <Plus className="h-3.5 w-3.5" />
-            {t('subjects.new')}
-          </Button>
-        </div>
-      </header>
+    <WorkspacePage>
+      <WorkspacePageHeader
+        icon={<Layers aria-hidden />}
+        title={t('subjects.page.title')}
+        description={t('subjects.page.description')}
+        actions={
+          <>
+            <ImportSubjectButton />
+            <Button intent="primary" onClick={() => openSubjectDialog({ mode: 'create' })}>
+              <Plus className="h-4 w-4" />
+              {t('subjects.new')}
+            </Button>
+          </>
+        }
+      />
 
       {isLoading ? (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {[1, 2, 3].map((i) => (
-            <div key={i} className="h-28 animate-pulse rounded-md border border-border bg-subtle" />
+            <div key={i} className="h-36 animate-pulse rounded-xl border border-border bg-subtle" />
           ))}
         </div>
+      ) : isError ? (
+        <WorkspaceState
+          role="alert"
+          title={t('subjects.loadFailed')}
+          icon={<AlertTriangle className="text-warning" aria-hidden />}
+          action={<Button intent="outline" onClick={() => void refetch()}>{t('common.retry')}</Button>}
+        />
       ) : sortedSubjects.length === 0 ? (
         <EmptyState onCreate={() => openSubjectDialog({ mode: 'create' })} />
       ) : (
-        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className="grid gap-x-4 gap-y-7 pt-2 sm:grid-cols-2 xl:grid-cols-3">
           {sortedSubjects.map((subject) => (
-            <li key={subject.id}>
+            <li key={subject.id} className="min-w-0">
               <SubjectCard
                 subject={subject}
                 isActive={subject.id === currentSubjectId}
@@ -90,7 +94,7 @@ export default function SubjectsPage() {
           ))}
         </ul>
       )}
-    </div>
+    </WorkspacePage>
   );
 }
 
@@ -125,7 +129,7 @@ function ImportSubjectButton() {
   });
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex max-w-full flex-wrap items-center gap-2">
       {error && <p className="max-w-60 truncate text-xs text-danger" title={error}>{error}</p>}
       <input
         ref={inputRef}
@@ -183,21 +187,21 @@ function SubjectCard({
   return (
     <div
       className={cn(
-        'group relative h-full rounded-md border transition-colors',
+        'subject-folder group relative h-full rounded-xl border shadow-xs transition-colors',
         isActive
-          ? 'border-accent/40 bg-accent-subtle/30'
-          : 'border-border bg-surface hover:border-border-strong hover:bg-subtle',
+          ? 'subject-folder-current border-accent/60 bg-accent-subtle/50'
+          : 'border-border bg-surface hover:border-accent/50 hover:bg-canvas',
       )}
     >
       {/* gear：编辑入口，浮于卡片之上，阻止冒泡到主体按钮。*/}
       <IconButton
-        size="sm"
+        size="base"
         aria-label={t('subjects.settingsFor', { name: subject.name })}
         onClick={(e) => {
           e.stopPropagation();
           onSettings();
         }}
-        className="absolute right-2 top-2 z-10 text-foreground-tertiary"
+        className="absolute right-3 top-3 z-10 text-foreground-tertiary"
       >
         <Settings />
       </IconButton>
@@ -206,11 +210,11 @@ function SubjectCard({
       <button
         type="button"
         onClick={onOpen}
-        className="flex h-full w-full flex-col gap-2 rounded-md p-4 pr-10 text-left focus-ring"
+        className="flex h-full w-full min-w-0 flex-col gap-3 rounded-xl p-5 text-left focus-ring"
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <Layers className="h-3.5 w-3.5 shrink-0 text-foreground-tertiary" />
-          <span className="truncate text-sm font-semibold text-foreground">{subject.name}</span>
+        <div className="flex w-full min-w-0 items-center gap-2 pr-7">
+          <Layers className="h-5 w-5 shrink-0 text-accent" />
+          <span className="truncate text-base font-semibold text-foreground">{subject.name}</span>
           {isActive && (
             <Tag tone="accent" size="sm">
               {t('subjects.active')}
@@ -218,7 +222,7 @@ function SubjectCard({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 text-[11px] text-foreground-tertiary">
+        <div className="flex flex-wrap items-center gap-2 text-[13px] text-foreground-secondary">
           <span className="tabular-nums">
             {t('subjects.pages', { count: subject.pageCount })}
           </span>
@@ -226,10 +230,10 @@ function SubjectCard({
           <span>{t(AUGMENTATION_LABEL_KEYS[subject.augmentationLevel])}</span>
         </div>
 
-        <code className="truncate font-mono text-xs text-foreground-secondary">{subject.slug}</code>
+        <code className="max-w-full truncate rounded-sm bg-subtle px-2 py-1 font-mono text-xs text-foreground-secondary">{subject.slug}</code>
 
         {subject.description && (
-          <p className="line-clamp-2 text-sm text-foreground-secondary">{subject.description}</p>
+          <p className="line-clamp-2 break-words text-sm leading-relaxed text-foreground-secondary">{subject.description}</p>
         )}
       </button>
     </div>

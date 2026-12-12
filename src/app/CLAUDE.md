@@ -16,15 +16,17 @@
 | `layout.tsx`（根）| 应用根 layout，注入全局 `<html>` / `<body>` / providers |
 | `(app)/layout.tsx` | 带 `Shell` + `ErrorBoundary` 的主应用布局 |
 | `(app)/loading.tsx` | (app) 段导航过渡态：复用 `PageSkeleton`，切换 subject / 页面时 RSC 往返期间显示骨架屏，而非原地保留旧页与已切换的侧栏并存。Next 15 的 `router.refresh()` 在 reducer 内等数据再写 cache，**不会**触发它；Next 16 segment-cache 路由器把 refresh 改成 pending，升级后 `page-editor` / `revert-button` / `subject-dialog` / `wiki-reading-view` 里的 `router.refresh()` 会整页闪骨架，需重新评估 |
-| `(app)/page.tsx` | Dashboard 首页（按 `currentSubject` 过滤，空态 / 有内容两种布局） |
+| `(app)/page.tsx` | 探索首页。用 `getSubjectGraph` 构造当前主题的局部图、预览、复习和更新。首页和空主题都用 `PageSubjectSync` 同步主题。空主题显示首份采集和跨主题搜索 |
 | `(app)/wiki/[...slug]/page.tsx` | 动态 wiki 页面（SSR）：`locatePage` 统一定位（`generateMetadata` 与页面共用）——`?s=<slug>` 优先于 cookie；当前 subject 缺页时依次：alias 永久重定向 → **`?s=` 未显式生效且恰有一个其他 subject 拥有该 slug 则直接渲染那一页**（`server/wiki/page-subject-fallback.ts`；cookie 只反映最后一次切换，历史里无 `?s=` 的 URL 切换后都会失效，Back / 刷新不该落到提示页）→ 多 subject 同名（`index`/`log`）渲染「位于另一个主题」提示 → 404。正常渲染分支挂 `PageSubjectSync` 自报 subject，客户端 store / cookie / 记忆页跟随。spec 见 `docs/specs/2026-09-03-page-declared-subject.md` |
-| `(app)/subjects/page.tsx` | 🔀 Subject 管理页：可点卡片网格（点主体=切换并进入工作区，右上 gear=打开统一编辑弹窗）+ 友好空态；创建/编辑/删除收敛到全局 `SubjectDialog`（不再有内联表单/`window.confirm`/`?new=1`）|
+| `(app)/ingest/page.tsx` | 四种采集方式、文件队列和任务详情。提交前显示归档主题名称，多文件可单独移除 |
+| `(app)/sources/[id]/page.tsx` | 来源原文，标题换行，Markdown 与纯文本使用纸面阅读样式 |
+| `(app)/subjects/page.tsx` | 以文件夹形式展示主题。点击主体切换并进入工作区，齿轮打开全局 `SubjectDialog`。支持导入、导出和加载失败后重试 |
 | `(app)/health/page.tsx` | 🆕 知识库体检工作台：触发 lint（当前 subject / 全量）+ 摘要带 + 类型筛选 + 按严重度分组的紧凑 findings 列表 + 逐条/批量处置（页面底部含 Research backlog；「自定义研究」入口已于 2026-09-17 迁到采集页）|
 | `(app)/history/page.tsx` | 🆕 操作时间线：当前 subject 写操作倒序（类型/受影响页/时间戳，仿 /health /tags），单次操作可展开查看 unified diff + 回滚按钮（前向 Saga 还原） |
 | `(app)/wiki/edit/[...slug]/page.tsx` | 🆕 页面在线编辑：`@uiw/react-md-editor` 编辑整文件 markdown，保存走 `PUT /api/pages/[...slug]`（Saga 重索引）后跳回读页 |
 | `(app)/tags/page.tsx` | 标签工作台：当前 Subject 标签覆盖统计、可搜索/排序目录和 Review 治理（Rename/Merge/Delete 服务端预览审批）|
 | `(app)/tags/[tag]/page.tsx` | 标签组合浏览：页面摘要列表、相关标签叠加、AND/OR、搜索与排序 |
-| `globals.css` | Tailwind + 自定义 CSS 变量（设计 token） |
+| `globals.css` | Tailwind 与浅深色令牌。图谱按容器宽度排布，纸面、标签孔和当前位置书签由 CSS 绘制 |
 
 ## 对外接口 —— `src/app/api/*`
 
@@ -70,8 +72,8 @@
 | `/api/pages/[...slug]` | DELETE | 删除单个页面；DRY 复用 `services/page-write.ts::validateDeleteTarget`（守卫：`index`/`log` 系统页及 meta-tag 页禁删，404 不存在）+ `executePageDelete`（Saga 事务 + embed 回填 enqueue）；响应附 `brokenBacklinks: number`（原来指向被删页的同-subject 链接数，供调用方提示用户清理）|
 | `/api/pages/[...slug]` | PUT | 改整文件 markdown（Saga 重索引）。若 frontmatter 标题变化且 `refreshReferences`(默认 true)，同事务把本 subject 内以旧标题书写的 `[[Old Title]]` 引用重写为新标题（排除自引用页），返回 `referencesUpdated` 计数；slug/URL/文件不动 |
 | `/api/assets/[...path]` | GET | 读取 enrich 生成的 subject-scoped PNG/JPEG/WebP 图片；只允许 `assets/<subject>/<filename>` 安全路径 |
-| `/api/search` | GET | FTS5 全文搜索（`?q=...&subjectId=...`） |
-| `/api/graph` | GET | 返回图视图需要的节点 + 边数据（`?subjectId=...`） |
+| `/api/search` | GET | 已鉴权的页面搜索。`q` 为查询词，默认仅当前主题。界面初始显式传 `scope=all`，可切为 `scope=current`。传入的当前主题仍需解析成功。标题片段与全文结果按页面身份去重，最多 50 项，附 `subjectSlug` 和 `subjectName` |
+| `/api/graph` | GET | `getSubjectGraph` 只读当前主题。`linkCount` 为有效入链数。剔除元页面、自环、跨主题和缺失页面，按有向边去重 |
 | `/api/conversations` | GET | 🆕 列出当前 subject 会话（`updated_at DESC, rowid DESC`）|
 | `/api/conversations/[id]` | GET / PATCH / DELETE | 🆕 读单个会话含 messages / 重命名（仅 title）/ 删除（跨 subject→404，PATCH 空 title→400）|
 | `/api/query` | POST | 默认流式分支扩展：body 加 `conversationId?`（无/跨 subject 静默当新会话防泄漏）与 `messageReferences?`（最多 40 条，非空时要求 `pageSlug`）→ 载末 8 条历史注入 prompt → 流末 best-effort 落库 role-aware 消息证据 → done 回传 `{subjectId, conversationId}`；save-as-page/save-to-wiki 模式不持久化 |
@@ -113,7 +115,7 @@
 
 - 所有 Route Handler 文件必须显式 `export const runtime = 'nodejs'`（better-sqlite3 不兼容 Edge）。
 - 使用 `@/server/...` 调用后端逻辑；**禁止**在客户端组件中直接 import `@/server/*`。
-- `(app)/page.tsx` 是 **Server Component**，通过 `pagesRepo.getAllPages()` 同步读 SQLite；首次渲染即完成。
+- `(app)/page.tsx` 是 **Server Component**。依次选取有效的 `?s=`、主题 cookie 和默认主题，通过 `pagesRepo.getSubjectGraph()` 同步读取当前主题，首次渲染即有局部图。
 
 ## 扩展指南
 
@@ -133,7 +135,10 @@ src/app/
 ├── globals.css
 ├── (app)/
 │   ├── layout.tsx
-│   ├── page.tsx                         # Dashboard（按 currentSubject 过滤）
+│   ├── page.tsx                         # 探索或空主题引导
+│   ├── ingest/page.tsx                  # 资料采集
+│   ├── sources/[id]/page.tsx            # 原文阅读
+│   ├── wiki/edit/[...slug]/page.tsx     # 编辑与预览
 │   ├── wiki/[...slug]/page.tsx          # Wiki 渲染（?s= 优先）
 │   ├── subjects/page.tsx                # 🆕 Subject 管理页
 │   ├── health/page.tsx                  # 🆕 知识库体检中心
@@ -141,7 +146,9 @@ src/app/
 │   ├── tags/page.tsx                    # 🆕 标签索引
 │   ├── tags/[tag]/page.tsx              # 🆕 单标签页
 │   └── _components/
-│       ├── dashboard-hero.tsx
+│       ├── dashboard-hero.tsx           # 空主题引导
+│       ├── dashboard-ingest-hero.tsx    # 快速选文件与采集进度
+│       ├── source-viewer.tsx            # 按来源格式展示
 │       ├── ingest-workbench.tsx          # Ingest 提交（文件 / 文本 / URL / 研究主题 四个 Tab）+ 多任务恢复/选择
 │       ├── use-research-brief-draft.ts   # 「研究主题」Tab 的提示词弹窗状态（生成 → 编辑 → 确认即 prompt ingest；提示词按 subject + 主题暂存 sessionStorage）
 │       ├── ingest-task-switcher.tsx      # 并行 Ingest 任务切换条
@@ -170,8 +177,8 @@ src/app/
     ├── jobs/[id]/url-auth/route.ts      # 🆕 POST URL 登录态授权并重排同一 job
     ├── pages/route.ts
     ├── pages/[...slug]/route.ts
-    ├── search/route.ts
-    ├── graph/route.ts
+    ├── search/route.ts                  # 当前主题或显式全部主题搜索
+    ├── graph/route.ts                   # 当前主题的有效页面与有向边
     ├── evidence/route.ts                 # 🆕 POST 追加掌握度证据（写前存在性校验）
     ├── mastery/route.ts                  # 🆕 GET 全量 lite / 单页完整 verdict
     ├── session/route.ts
@@ -189,6 +196,7 @@ src/app/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-12 | 首页改为知识探索，来源、采集、管理页统一布局。增加跨主题搜索选项，统一首页与全图的主题解析、查询及统计。 |
 | 2026-12-02 | 采集页「研究主题」提示词暂存：`use-research-brief-draft` 把生成 / 编辑过的提示词按 subject + 主题写 sessionStorage（复用 `lib/research-brief-storage` 的 topic 键），同主题再 `open` 直接取回不调模型；**暂存与界面代数解耦**——`generationRef` 只决定响应写不写回弹窗，生成中关闭 / 组件卸载后到的结果照样暂存；同主题在途请求用模块级 `inflightBriefs` 去重（关了立刻重开不发第二次，否则弹窗与暂存可能各是一份）；新增 `regenerate`（成功才覆盖，失败保留原文）；确认入队后清提示词与「最近未提交主题」，后者供 `ingest-workbench` 挂载 / 切 subject 时填回输入框。spec/plan 见 `docs/{specs,plans}/2026-12-02-ingest-research-brief-persist.md` |
 | 2026-09-28 | 修复 subject 删除、`/api/reset` 与 ZIP 导入在提交路径含从未存在目录时整次提交静默失败：过滤收口到 `git-service::commitVaultChanges`，下一行学习路线条目里「清单目录只在存在时才进 commit」的判断随之删除，清单目录与 `raw/`、`.llm-wiki/sources/` 一样固定进提交路径。spec 见 `docs/specs/2026-09-28-vault-commit-missing-paths.md` |
 | 2026-09-28 | 学习路线：`GET /api/pages` 按主题路线清单排序（meta 页置后）；`DELETE /api/subjects/[id]` 与 `/api/reset` 一并清理 `.llm-wiki/reading-path/<slug>`，且**只在目录确实存在时才进 commit 路径**（从未存在的路径会让暂存整体失败——既有的 `raw/`、`.llm-wiki/sources/` 路径同样有此隐患，未在本次处理）；`POST /api/history/[id]/revert` 在逆操作恢复了已删页时入队 `reading-path` job。spec 见 `docs/specs/2026-09-28-reading-path.md` |

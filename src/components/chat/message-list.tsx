@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import React, { useEffect, useRef, useState, memo, useMemo } from 'react';
-import { ChevronDown, Globe, MessageCircleQuestion, TextQuote } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, Globe, MessageCircleQuestion, TextQuote } from 'lucide-react';
 import { renderMarkdown } from '@/lib/markdown-client';
 import { cn } from '@/lib/cn';
 import { toolActivityVerb } from '@/lib/tool-activity';
@@ -21,6 +21,7 @@ import { useI18n } from '@/components/i18n-provider';
 export type { ChatMessage, Citation } from './chat-message';
 
 interface MessageListProps {
+  hasPage?: boolean;
   messages: ChatMessage[];
   isStreaming?: boolean;
   onSuggestionClick?: (suggestion: string) => void;
@@ -83,7 +84,7 @@ export const MessageCitations = memo(function MessageCitations({
         type="button"
         onClick={() => setExpanded((e) => !e)}
         aria-expanded={expanded}
-        className="w-full flex items-center justify-between h-6 rounded-md text-[10px] font-medium uppercase tracking-wider text-foreground-tertiary hover:text-foreground transition-colors focus-ring"
+        className="w-full flex items-center justify-between h-6 rounded-md text-xs font-medium text-foreground-tertiary hover:text-foreground transition-colors focus-ring"
       >
         <span className="flex items-center gap-1.5">
           <ChevronDown className={cn('h-3 w-3 transition-transform', !expanded && '-rotate-90')} />
@@ -199,8 +200,8 @@ const MessageRow = memo(function MessageRow({
         {message.role === 'user' ? t('chat.you') : t('chat.wiki')}
       </span>
       <div className={cn(
-        'min-w-0 border-l-2 py-0.5 pl-3',
-        message.role === 'user' ? 'border-border-strong' : 'border-accent',
+        'min-w-0 break-words text-sm leading-relaxed',
+        message.role === 'user' ? 'rounded-xl bg-canvas px-3.5 py-2.5' : 'pl-0.5',
       )}>
         {message.role === 'user' ? (
           <>
@@ -244,12 +245,16 @@ const MessageRow = memo(function MessageRow({
   );
 });
 
-export function MessageList({ messages, isStreaming = false, onSuggestionClick }: MessageListProps) {
+export function MessageList({ messages, isStreaming = false, hasPage = false, onSuggestionClick }: MessageListProps) {
   const { t } = useI18n();
-  const suggestions = [
+  const suggestions = hasPage ? [
     t('chat.suggestion.summarize'),
     t('chat.suggestion.related'),
     t('chat.suggestion.takeaways'),
+  ] : [
+    t('chat.suggestion.start'),
+    t('chat.suggestion.core'),
+    t('chat.suggestion.map'),
   ];
   const listRef = useRef<HTMLDivElement>(null);
   const scrollFollowStateRef = useRef({
@@ -289,22 +294,23 @@ export function MessageList({ messages, isStreaming = false, onSuggestionClick }
 
   if (messages.length === 0) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
-        <div className="h-10 w-10 rounded-full bg-accent-subtle flex items-center justify-center mb-3">
-          <MessageCircleQuestion className="h-5 w-5 text-accent" aria-hidden />
+      <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto overscroll-contain p-5 text-center">
+        <div className="mb-3 mt-auto flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-accent-subtle">
+          <MessageCircleQuestion className="h-6 w-6 text-accent" aria-hidden />
         </div>
-        <p className="text-sm font-medium text-foreground mb-1">{t('chat.title')}</p>
-        <p className="text-xs text-foreground-secondary mb-5 max-w-[240px] leading-relaxed">
+        <p className="mb-1 text-base font-semibold text-foreground">{t('chat.title')}</p>
+        <p className="mb-5 max-w-[300px] text-sm leading-relaxed text-foreground-secondary">
           {t('chat.description')}
         </p>
-        <div className="flex flex-col gap-1.5 w-full max-w-[280px]">
+        <div className="mb-auto flex w-full max-w-[332px] flex-col gap-2">
           {suggestions.map((suggestion) => (
             <button
               key={suggestion}
               onClick={() => onSuggestionClick?.(suggestion)}
-              className="text-xs py-2 px-3 border border-border rounded-md text-foreground-secondary hover:bg-subtle hover:text-foreground transition-colors text-left focus-ring"
+              className="flex min-h-11 items-center justify-between gap-2 rounded-lg border border-border px-3.5 py-2.5 text-left text-sm leading-snug text-foreground-secondary transition-colors hover:border-accent/30 hover:bg-accent-subtle hover:text-accent-strong focus-ring"
             >
               {suggestion}
+              <ArrowUpRight className="h-4 w-4 shrink-0 text-accent" aria-hidden />
             </button>
           ))}
         </div>
@@ -316,7 +322,7 @@ export function MessageList({ messages, isStreaming = false, onSuggestionClick }
     <div
       ref={listRef}
       data-ask-ai-message-list
-      className="min-w-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3"
+      className="min-w-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4"
       onWheel={(event) => {
         if (shouldPauseMessageFollowForWheel(event.deltaY)) {
           scrollFollowStateRef.current.followsBottom = false;

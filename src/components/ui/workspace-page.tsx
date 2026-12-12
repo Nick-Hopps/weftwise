@@ -8,7 +8,7 @@ export function WorkspacePage({
   return (
     <div
       className={cn(
-        'mx-auto w-full max-w-[1080px] space-y-7 px-5 py-8 sm:px-8 sm:py-10',
+        'mx-auto w-full max-w-[1080px] space-y-6 px-4 py-6 sm:space-y-7 sm:px-8 sm:py-10',
         className,
       )}
       {...props}
@@ -34,21 +34,25 @@ export function WorkspacePageHeader({
   return (
     <header
       className={cn(
-        'flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between',
+        'flex flex-wrap items-center justify-between gap-x-6 gap-y-4',
         className,
       )}
     >
-      <div className="min-w-0">
-        <h1 className="flex items-center gap-2 text-xl font-semibold text-foreground">
-          {icon}
+      <div className="min-w-0 flex-[1_1_340px]">
+        <h1 className="flex items-center gap-3 font-display text-[24px] font-semibold leading-tight tracking-tight text-foreground sm:text-[28px]">
+          {icon && (
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-accent-subtle text-accent [&>svg]:h-5 [&>svg]:w-5 [&>svg]:text-accent">
+              {icon}
+            </span>
+          )}
           {title}
         </h1>
         {description && (
-          <p className="mt-1 text-sm text-foreground-secondary">{description}</p>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed [overflow-wrap:anywhere] text-foreground-secondary">{description}</p>
         )}
       </div>
       {(meta || actions) && (
-        <div className="flex shrink-0 flex-wrap items-center gap-3 sm:justify-end">
+        <div className="flex max-w-full flex-wrap items-center gap-2 sm:justify-end">
           {meta && (
             <div className="text-xs tabular-nums text-foreground-tertiary">{meta}</div>
           )}
@@ -66,7 +70,7 @@ export function WorkspaceSummary({
   return (
     <dl
       className={cn(
-        'grid overflow-hidden border-y border-border-subtle bg-surface',
+        'grid overflow-hidden rounded-xl border-x border-y border-border bg-surface shadow-xs',
         className,
       )}
       {...props}
@@ -96,9 +100,9 @@ export function WorkspaceMetric({
   className?: string;
 }) {
   return (
-    <div className={cn('min-w-0 px-4 py-3.5', className)}>
-      <dt className="truncate text-xs font-medium text-foreground-tertiary">{label}</dt>
-      <dd className={cn('mt-1 text-xl font-semibold tabular-nums', METRIC_TONE[tone])}>
+    <div className={cn('min-w-0 px-4 py-4 sm:px-5', className)}>
+      <dt className="text-xs font-medium text-foreground-secondary">{label}</dt>
+      <dd className={cn('mt-1.5 break-words text-xl font-semibold leading-tight tabular-nums sm:text-2xl', METRIC_TONE[tone])}>
         {value}
       </dd>
       {detail && <dd className="mt-1 text-xs text-foreground-tertiary">{detail}</dd>}
@@ -113,7 +117,7 @@ export function WorkspaceToolbar({
   return (
     <div
       className={cn(
-        'sticky top-0 z-10 -mx-2 border-y border-border-subtle bg-canvas/95 px-2 py-3 backdrop-blur-sm',
+        'sticky top-0 z-10 border-b border-border-subtle bg-surface/95 pb-3 pt-2 backdrop-blur-md',
         className,
       )}
       {...props}
@@ -140,14 +144,14 @@ export function WorkspaceState({
     <div
       role={role}
       className={cn(
-        'flex min-h-48 flex-col items-center justify-center border-y border-border-subtle px-4 py-10 text-center',
+        'flex min-h-48 flex-col items-center justify-center rounded-xl bg-canvas px-5 py-12 text-center [&>svg]:h-7 [&>svg]:w-7',
         className,
       )}
     >
       {icon}
-      <p className={cn('text-sm font-medium text-foreground', icon && 'mt-3')}>{title}</p>
+      <p className={cn('text-base font-semibold text-foreground', icon && 'mt-4')}>{title}</p>
       {description && (
-        <p className="mt-1 max-w-md text-sm text-foreground-secondary">{description}</p>
+        <p className="mt-1.5 max-w-md text-sm leading-relaxed text-foreground-secondary">{description}</p>
       )}
       {action && <div className="mt-4">{action}</div>}
     </div>

@@ -1,110 +1,47 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { Search, Sparkles } from 'lucide-react';
+import { FileText, Globe, NotebookPen, Search } from 'lucide-react';
 import { useUIStore } from '@/stores/ui-store';
-import { Button } from '@/components/ui/button';
-import { Kbd } from '@/components/ui/kbd';
+import { WeftwiseMark } from '@/components/shared/weftwise-mark';
 import { useI18n } from '@/components/i18n-provider';
-import type { TranslationFunction } from '@/lib/i18n/translator';
+import { Button } from '@/components/ui/button';
+import { DashboardIngestHero } from './dashboard-ingest-hero';
 
-interface DashboardHeroProps {
-  pageCount: number;
-  /** compact: left-aligned single-row layout for the dashboard split view */
-  compact?: boolean;
-}
-
-function timeGreeting(t: TranslationFunction): string {
-  const h = new Date().getHours();
-  if (h < 5) return t('dashboard.greeting.late');
-  if (h < 12) return t('dashboard.greeting.morning');
-  if (h < 18) return t('dashboard.greeting.afternoon');
-  return t('dashboard.greeting.evening');
-}
-
-// Greeting depends on the local clock — render a neutral fallback on the
-// server and replace it after hydration so SSR output matches the initial
-// client render.
-function useGreeting(t: TranslationFunction) {
-  const [greeting, setGreeting] = useState(t('dashboard.greeting.welcome'));
-  useEffect(() => {
-    setGreeting(timeGreeting(t));
-  }, [t]);
-  return greeting;
-}
-
-export function DashboardHero({ pageCount, compact = false }: DashboardHeroProps) {
+export function DashboardHero() {
   const { t } = useI18n();
-  const openAskAi = useUIStore((s) => s.openAskAi);
-  const toggleCommandPalette = useUIStore((s) => s.toggleCommandPalette);
-  const greeting = useGreeting(t);
-
-  const subtitle =
-    pageCount === 0
-      ? t('dashboard.emptySubtitle')
-      : t('dashboard.subtitle');
-
-  if (compact) {
-    return (
-      <section className="max-w-[560px] space-y-4">
-        <div className="space-y-1.5">
-          <h1 className="font-display text-3xl font-semibold tracking-normal text-foreground">
-            {greeting}.
-          </h1>
-          <p className="text-sm leading-6 text-foreground-secondary">
-            {subtitle}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            intent="primary"
-            size="base"
-            onClick={() => openAskAi()}
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>{t('dashboard.ask')}</span>
-            <Kbd className="ml-1 bg-accent-hover/40 text-accent-fg border-transparent">⌘J</Kbd>
-          </Button>
-
-          <Button intent="outline" size="base" onClick={toggleCommandPalette}>
-            <Search className="h-3.5 w-3.5" />
-            <span>{t('dashboard.search')}</span>
-            <Kbd className="ml-1">⌘K</Kbd>
-          </Button>
-        </div>
-      </section>
-    );
-  }
+  const search = useUIStore((s) => s.toggleCommandPalette);
 
   return (
-    <section className="space-y-5 py-4">
-      <div className="space-y-1.5">
-        <h1 className="font-display text-3xl font-semibold tracking-normal text-foreground">
-          {greeting}.
-        </h1>
-        <p className="text-sm leading-6 text-foreground-secondary">
-          {subtitle}
-        </p>
+    <section className="mx-auto flex min-h-full max-w-3xl flex-col items-center justify-center px-6 py-12 text-center">
+      <div className="map-illustration relative mb-6 aspect-[2/1] w-full max-w-[440px]" aria-hidden>
+        <svg viewBox="0 0 440 220" className="absolute inset-0 h-full w-full" fill="none">
+          <ellipse cx="220" cy="110" rx="188" ry="94" stroke="rgb(var(--color-border-strong))" strokeDasharray="3 6" />
+          <ellipse cx="220" cy="110" rx="128" ry="66" stroke="rgb(var(--color-border-strong))" />
+          <path d="M75 53Q174 38 220 110T378 81M220 110Q151 107 120 183" stroke="rgb(var(--color-accent-primary) / .5)" strokeWidth="1.5"/>
+          <circle cx="32" cy="110" r="5" fill="rgb(var(--map-in))"/>
+          <circle cx="275" cy="200" r="5" fill="rgb(var(--map-out))"/>
+          <circle cx="297" cy="57" r="4" fill="rgb(var(--map-both))"/>
+          <circle cx="337" cy="137" r="4" fill="rgb(var(--map-in))"/>
+        </svg>
+        {[
+          { Icon: FileText, x: 17, y: 24, direction: 'out' },
+          { Icon: Globe, x: 86, y: 37, direction: 'in' },
+          { Icon: NotebookPen, x: 27, y: 83, direction: 'both' },
+        ].map(({ Icon, x, y, direction }) => (
+          <span key={direction} className="absolute grid h-11 w-11 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-xl border border-border bg-surface text-[rgb(var(--node-color))] shadow-sm" data-direction={direction} style={{ left: x + '%', top: y + '%' }}>
+            <Icon className="h-5 w-5" />
+          </span>
+        ))}
+        <span className="absolute left-1/2 top-1/2 grid h-[74px] w-[74px] -translate-x-1/2 -translate-y-1/2 place-items-center rounded-[22px] border border-border bg-surface shadow-md">
+          <WeftwiseMark size={49} />
+        </span>
       </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          intent="primary"
-          size="lg"
-          onClick={() => openAskAi()}
-        >
-          <Sparkles className="h-4 w-4" />
-          <span>{t('dashboard.ask')}</span>
-          <Kbd className="ml-1 bg-accent-hover/40 text-accent-fg border-transparent">⌘J</Kbd>
-        </Button>
-
-        <Button intent="outline" size="lg" onClick={toggleCommandPalette}>
-          <Search className="h-4 w-4" />
-          <span>{t('dashboard.searchPages')}</span>
-          <Kbd className="ml-1">⌘K</Kbd>
-        </Button>
-      </div>
+      <h1 className="text-balance font-display text-3xl font-semibold tracking-tight sm:text-4xl">{t('explore.empty')}</h1>
+      <p className="mb-7 mt-4 max-w-md text-sm leading-7 text-foreground-secondary sm:text-base">{t('explore.emptyBody')}</p>
+      <DashboardIngestHero />
+      <Button intent="ghost" className="mt-4 text-accent" onClick={search}>
+        <Search className="h-4 w-4" />{t('explore.searchOthers')}
+      </Button>
     </section>
   );
 }

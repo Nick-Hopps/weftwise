@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import * as pagesRepo from '@/server/db/repos/pages-repo';
+import { listSubjects } from '@/server/db/repos/subjects-repo';
 import { requireAuth } from '@/server/middleware/auth';
 import { resolveSubjectFromRequest } from '@/server/middleware/subject';
 
@@ -7,7 +8,7 @@ export const runtime = 'nodejs';
 
 /**
  * GET /api/search?q=search+term
- * Subject-scoped FTS5 search. Resolves subject from query / cookie.
+ * 省略范围时只查当前主题。命令面板默认显式传 scope=all，覆盖全部主题。
  */
 export async function GET(request: NextRequest) {
   const authError = requireAuth(request);
@@ -21,6 +22,14 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ results: [] });
   }
 
-  const results = pagesRepo.searchPages(resolution.subject.id, q.trim());
+  const all = request.nextUrl.searchParams.get('scope') === 'all';
+  const subjects = new Map((all ? listSubjects() : [resolution.subject]).map((s) => [s.id, s]));
+  const hits = pagesRepo.searchWorkspacePages(
+    all ? { all: true } : { subjectId: resolution.subject.id }, q,
+  );
+  const results = hits.flatMap((hit) => {
+    const subject = subjects.get(hit.page.subjectId);
+    return subject ? [{ ...hit, subjectSlug: subject.slug, subjectName: subject.name }] : [];
+  });
   return NextResponse.json({ results });
 }

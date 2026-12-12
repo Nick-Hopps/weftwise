@@ -2,10 +2,14 @@
 
 /**
  * 全屏图浮层外壳 —— 顶栏、画布宿主、图例与操作提示。
- * cy 实例由 MiniGraphView 持有并通过 fullscreenRef 迁移挂载到这里。
+ * 首页在打开时首次创建图，阅读页复用上下文中的图。两种入口共用缩放与退出逻辑。
  */
 
-import { Compass, Minimize2, Target } from 'lucide-react';
+import { useEffect } from 'react';
+import type cytoscape from 'cytoscape';
+import { useCurrentSubject } from '@/hooks/use-current-subject';
+import { Compass, Minus, Minimize2, Plus, Target } from 'lucide-react';
+import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { IconButton } from '@/components/ui/icon-button';
 import { Kbd } from '@/components/ui/kbd';
 import { Segmented } from '@/components/ui/segmented';
@@ -17,6 +21,8 @@ import type { MasteryDistribution } from './mastery-layer';
 
 interface FullscreenGraphProps {
   fullscreenRef: React.RefObject<HTMLDivElement | null>;
+  graphRef: React.RefObject<cytoscape.Core | null>;
+  children?: React.ReactNode;
   stats: { nodes: number; edges: number; orphans: number };
   hasCurrent: boolean;
   onRecenter: () => void;
@@ -31,6 +37,8 @@ interface FullscreenGraphProps {
 
 export function FullscreenGraph({
   fullscreenRef,
+  graphRef,
+  children,
   stats,
   hasCurrent,
   onRecenter,
@@ -44,24 +52,58 @@ export function FullscreenGraph({
 }: FullscreenGraphProps) {
   const { t } = useI18n();
   const mastery = mode === 'mastery';
+  const dialog = useDialogFocus(true);
+  const { slug: subjectSlug } = useCurrentSubject();
+  useEffect(() => {
+    const fit = () => {
+      const cy = graphRef.current;
+      if (!cy) return;
+      cy.resize();
+      cy.fit(undefined, 36);
+    };
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [graphRef]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      const active = document.activeElement?.closest('[role="dialog"]');
+      if (active && active !== dialog.current) return;
+      if (selectedSlug) onCloseInspector();
+      else onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [dialog, selectedSlug, onCloseInspector, onClose]);
+
+  const zoomBy = (factor: number) => {
+    const cy = graphRef.current;
+    if (!cy) return;
+    cy.zoom({
+      level: Math.min(cy.maxZoom(), Math.max(cy.minZoom(), cy.zoom() * factor)),
+      renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 },
+    });
+  };
   return (
     <div
+      ref={dialog}
       role="dialog"
       aria-modal="true"
       aria-label={t('graph.fullscreen')}
-      className="theme-graph fixed inset-0 z-overlay flex flex-col bg-canvas animate-fade-in"
+      className="theme-graph fixed inset-0 z-sheet flex flex-col bg-canvas animate-fade-in"
       style={{
         backgroundImage:
           'radial-gradient(1100px 560px at 50% -10%, rgb(var(--color-accent-subtle) / 0.55) 0%, transparent 55%)',
       }}
     >
       {/* Top bar */}
-      <header className="relative z-10 flex items-center justify-between gap-4 px-5 h-12 border-b border-border/60 bg-surface/40 backdrop-blur-[1px]">
-        <div className="flex items-baseline gap-3 min-w-0">
-          <h2 className="text-sm font-semibold text-foreground tracking-tight">
+      <header className="relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-border bg-surface/90 px-4 py-3 backdrop-blur sm:px-6">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h2 className="text-base font-semibold tracking-tight text-foreground">
             {t('graph.title')}
           </h2>
-          <span className="text-xs text-foreground-tertiary tabular-nums whitespace-nowrap">
+          <span className="text-xs tabular-nums leading-5 text-foreground-secondary">
             {mastery && masteryDist ? (
               // 数字不印在节点上（label 已是标题，再叠数字会挤爆；且四态本就不是标量分数，
               // 印一个「72」是假精度）。分布放这里，明细放证据面板。
@@ -89,10 +131,10 @@ export function FullscreenGraph({
             )}
           </span>
           {masteryError && (
-            <span className="text-xs text-danger whitespace-nowrap">{t('graph.mastery.loadFailed')}</span>
+            <span className="text-xs text-danger">{t('graph.mastery.loadFailed')}</span>
           )}
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="ml-auto flex max-w-full items-center gap-1.5 max-sm:w-full max-sm:[&>div]:mr-auto [&>button]:shrink-0">
           {/* 切换入口**只在这里**——掌握度是一次主动的审计动作，不是常驻视图状态，
               退出全屏即重置（F1b）。 */}
           <Segmented<GraphMode>
@@ -115,6 +157,7 @@ export function FullscreenGraph({
           </IconButton>
           <IconButton
             size="base"
+            data-initial-focus
             onClick={onClose}
             aria-label={t('graph.closeFullscreen')}
             data-tip={t('graph.exitFullscreen')}
@@ -126,11 +169,20 @@ export function FullscreenGraph({
       </header>
 
       {/* Canvas */}
-      <div ref={fullscreenRef} className="flex-1 min-w-0 min-h-0 relative" />
+      <div className="relative min-h-0 min-w-0 flex-1">
+        <div ref={fullscreenRef} className="absolute inset-0" />
+        {stats.nodes > 0 && (
+          <div className="absolute left-3 top-3 flex flex-col gap-1 rounded-lg border border-border bg-surface/95 p-1 shadow-sm lg:left-5 lg:top-5">
+            <IconButton onClick={() => zoomBy(1.4)} aria-label={t('wiki.diagram.zoomIn')} title={t('wiki.diagram.zoomIn')}><Plus /></IconButton>
+            <IconButton onClick={() => zoomBy(1 / 1.4)} aria-label={t('wiki.diagram.zoomOut')} title={t('wiki.diagram.zoomOut')}><Minus /></IconButton>
+          </div>
+        )}
+        {children}
+      </div>
 
       {/* Floating legend — top-right of canvas area (avoids dev overlay + profile badge) */}
-      <div className="pointer-events-none absolute top-16 right-5 z-10 flex flex-col gap-1.5 px-3 py-2 rounded-md bg-surface/90 ring-1 ring-border/60 shadow-sm text-[11px]">
-        <span className="text-[9px] uppercase tracking-wider font-medium text-foreground-tertiary">{t('graph.legend')}</span>
+      <div className="pointer-events-none z-10 flex flex-wrap justify-center gap-x-4 gap-y-2 border-t border-border bg-surface/95 px-4 py-3 text-xs lg:absolute lg:right-5 lg:top-20 lg:flex-col lg:rounded-lg lg:border lg:shadow-sm">
+        <span className="hidden text-[11px] font-medium text-foreground-tertiary lg:block">{t('graph.legend')}</span>
         {mastery ? (
           <>
             <LegendRow color="var(--color-graph-mastery-mastered)" label={t('graph.mastery.mastered')} />
@@ -148,11 +200,11 @@ export function FullscreenGraph({
       </div>
 
       {mastery && selectedSlug && (
-        <MasteryInspector slug={selectedSlug} onClose={onCloseInspector} />
+        <MasteryInspector slug={selectedSlug} subjectSlug={subjectSlug} onNavigate={onClose} onClose={onCloseInspector} />
       )}
 
       {/* Operation hint — bottom-right */}
-      <div className="pointer-events-none absolute bottom-4 right-5 z-10 flex items-center gap-3 text-[11px] text-foreground-tertiary">
+      <div className="pointer-events-none absolute bottom-4 right-5 z-10 hidden items-center lg:flex gap-3 text-[11px] text-foreground-tertiary">
         <HintChip>
           <Kbd>{t('graph.input.drag')}</Kbd>
           <span>{t('graph.drag')}</span>

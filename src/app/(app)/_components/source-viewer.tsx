@@ -73,20 +73,20 @@ export function SourceViewer({
   return (
     <div className="flex h-full flex-col bg-canvas">
       {/* header */}
-      <div className="flex shrink-0 items-center gap-3 border-b border-border bg-surface px-4 py-3 sm:px-6">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2.5 border-b border-border bg-surface px-3 py-3 sm:gap-3 sm:px-6 sm:py-4">
         <Link
           href="/"
           aria-label={t('source.back')}
           data-tip={t('source.back')}
-          className="tip tip-b inline-flex h-8 w-8 items-center justify-center rounded-md text-foreground-secondary hover:bg-subtle hover:text-foreground transition-colors focus-ring"
+          className="tip tip-b inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-foreground-secondary hover:bg-subtle hover:text-foreground transition-colors focus-ring"
         >
           <ArrowLeft className="h-4 w-4" />
         </Link>
-        <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-accent/12 text-accent">
+        <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent-subtle text-accent sm:inline-flex">
           <FileText className="h-4 w-4" aria-hidden />
         </span>
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <span className="truncate font-mono text-sm font-semibold text-foreground">{filename}</span>
+        <div className="flex min-w-0 flex-1 flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-2">
+          <span className="line-clamp-2 max-w-full break-all text-sm font-semibold text-foreground sm:truncate sm:text-base" title={filename}>{filename}</span>
           <Tag tone="neutral">
             {sourceUrl ? t('source.web') : isPromptSource ? t('source.prompt') : t(FORMAT_LABEL[format])}
           </Tag>
@@ -95,7 +95,7 @@ export function SourceViewer({
           href={viewUrl}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs text-foreground-secondary hover:bg-subtle transition-colors focus-ring"
+          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium sm:text-sm text-foreground-secondary hover:bg-subtle transition-colors focus-ring"
         >
           <ExternalLink className="h-3.5 w-3.5" />
           {sourceUrl ? t('source.openOriginal') : t('source.openRaw')}
@@ -123,11 +123,11 @@ export function SourceViewer({
         />
       ) : format === 'markdown' ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <article className={cn(PROSE_CLASS, 'mx-auto max-w-[760px] px-6 py-8')}>{rendered}</article>
+          <article className={cn(PROSE_CLASS, 'source-paper mx-auto max-w-[var(--reading-max-width)] break-words bg-surface px-5 py-4 text-[length:var(--wiki-body-font-size)] leading-[1.75] sm:my-7 sm:rounded-xl sm:border sm:border-border sm:px-9 sm:pb-9 sm:shadow-xs')}>{rendered}</article>
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <pre className="mx-auto max-w-[860px] whitespace-pre-wrap px-6 py-8 font-mono text-[13px] leading-6 text-foreground">
+          <pre className="mx-auto max-w-[860px] whitespace-pre-wrap break-words px-5 py-6 font-mono text-[13px] leading-6 text-foreground">
             {content ?? t('source.noContent')}
           </pre>
         </div>

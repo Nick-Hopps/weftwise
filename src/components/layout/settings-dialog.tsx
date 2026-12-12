@@ -7,6 +7,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { X } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api-fetch';
@@ -38,6 +39,7 @@ export function SettingsDialog() {
   const isOpen = useUIStore((s) => s.settingsDialogOpen);
   const close = useUIStore((s) => s.closeSettingsDialog);
 
+  const focusRef = useDialogFocus(isOpen);
   const queryClient = useQueryClient();
 
   const settingsQuery = useQuery<AppSettings>({
@@ -95,19 +97,20 @@ export function SettingsDialog() {
       className="fixed inset-0 z-command flex items-center justify-center bg-overlay/40 p-2 backdrop-blur-sm animate-fade-in sm:items-start sm:p-0 sm:pt-[10vh]"
     >
       <div
+        ref={focusRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-dialog-title"
         className={
-          'flex h-[calc(100dvh-1rem)] w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-border bg-surface shadow-lg animate-slide-down ' +
-          'sm:mx-4 sm:h-[78vh] sm:max-h-[680px]'
+          'flex h-[calc(100dvh-1rem)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-lg animate-slide-down ' +
+          'sm:mx-4 sm:h-[80dvh] sm:max-h-[740px]'
         }
       >
-        <div className="flex items-center justify-between h-12 shrink-0 px-4 border-b border-border">
-          <h2 id="settings-dialog-title" className="text-sm font-semibold text-foreground">
+        <div className="flex items-center justify-between h-14 shrink-0 px-5 border-b border-border">
+          <h2 id="settings-dialog-title" className="text-base font-semibold text-foreground">
             {t('settings.title')}
           </h2>
-          <IconButton size="sm" onClick={close} aria-label={t('settings.close')}>
+          <IconButton data-initial-focus size="base" onClick={close} aria-label={t('settings.close')}>
             <X />
           </IconButton>
         </div>

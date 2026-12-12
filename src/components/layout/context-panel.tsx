@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useUIStore } from '@/stores/ui-store';
 import { IconButton } from '@/components/ui/icon-button';
 import { cn } from '@/lib/cn';
+import { wikiSlugFromPath } from '@/lib/route-params';
 import { ContextPanelContextTab } from './context-panel-context-tab';
 import { useI18n } from '@/components/i18n-provider';
 
@@ -17,26 +18,30 @@ export function ContextPanel({ variant = 'docked' }: ContextPanelProps) {
   const { t } = useI18n();
   const closeContextPanel = useUIStore((state) => state.closeContextPanel);
   const pathname = usePathname();
-  const slug = pathname?.match(/^\/wiki\/(.+)$/)?.[1] ?? '';
+  const slug = wikiSlugFromPath(pathname);
 
   return (
     <aside
       className={cn(
-        'flex h-full w-full min-w-0 flex-col bg-surface',
+        'flex h-full w-full min-w-0 flex-col bg-canvas',
         variant === 'docked' && 'border-l border-border',
       )}
       aria-label={t('context.panel')}
+      onClick={(event) => {
+        if (variant !== 'sheet' || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        if (event.target instanceof Element && event.target.closest('a[href]')) closeContextPanel();
+      }}
     >
-      <header className="flex h-header shrink-0 items-center justify-between border-b border-border px-3">
-        <p className="text-xs font-semibold uppercase tracking-wider text-foreground-tertiary">
+      <header className="flex h-14 shrink-0 items-center justify-between border-b border-border-subtle px-5">
+        <p className="text-sm font-semibold text-foreground">
           {t('nav.context')}
         </p>
-        <IconButton size="sm" aria-label={t('context.close')} onClick={closeContextPanel}>
+        <IconButton data-initial-focus size="base" aria-label={t('context.close')} onClick={closeContextPanel}>
           <X />
         </IconButton>
       </header>
       <div className="min-h-0 flex-1">
-        <ContextPanelContextTab slug={slug} />
+        <ContextPanelContextTab slug={slug} onNavigate={variant === 'sheet' ? closeContextPanel : undefined} />
       </div>
     </aside>
   );

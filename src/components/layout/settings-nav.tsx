@@ -18,30 +18,30 @@ export function SettingsNav({ active, onSelect }: SettingsNavProps) {
     <nav
       aria-label={t('settings.categories.label')}
       className={cn(
-        'flex shrink-0 flex-col border-b border-border bg-subtle/40 px-2 py-1.5',
-        'md:w-48 md:border-b-0 md:border-r md:p-3',
+        'flex shrink-0 flex-col border-b border-border bg-canvas px-2 py-2',
+        'md:w-52 md:border-b-0 md:border-r md:p-3',
       )}
     >
-      <ul className="flex gap-0.5 overflow-x-auto md:block md:space-y-1 md:overflow-visible">
+      <ul className="flex flex-wrap gap-0.5 max-md:justify-evenly md:block md:space-y-1">
         {categories.map((category) => {
           const Icon = category.icon;
           const isActive = category.id === active;
           return (
-            <li key={category.id} className="shrink-0 md:w-full">
+            <li key={category.id} className="flex shrink-0 justify-center max-[364px]:[&:lang(en)]:min-w-[29%] md:w-full">
               <button
                 type="button"
                 onClick={() => onSelect(category.id)}
                 aria-current={isActive ? 'page' : undefined}
                 className={cn(
-                  'group flex min-h-9 items-center gap-2 rounded-md px-2 text-left focus-ring',
+                  'group flex min-h-10 items-center gap-2 rounded-md px-1 text-left focus-ring',
                   'transition-colors duration-fast ease-standard md:w-full md:px-2.5',
                   isActive
-                    ? 'bg-accent-subtle text-accent-strong'
+                    ? 'bg-accent-subtle text-accent-strong [&>span]:font-semibold'
                     : 'text-foreground-secondary hover:bg-subtle hover:text-foreground',
                 )}
               >
                 <Icon className="hidden h-4 w-4 shrink-0 md:block" aria-hidden />
-                <span className="block text-sm font-medium">{category.label}</span>
+                <span className="block text-xs font-medium sm:text-sm">{category.label}</span>
               </button>
             </li>
           );

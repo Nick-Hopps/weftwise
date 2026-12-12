@@ -49,7 +49,7 @@ export function SettingRow({
   className,
 }: SettingRowProps) {
   return (
-    <div className={cn('px-4 py-3', className)}>
+    <div className={cn('px-4 py-4', className)}>
       <div
         className={cn(
           'flex flex-col items-stretch gap-2',
@@ -62,7 +62,7 @@ export function SettingRow({
             {indicator}
           </div>
           {description && (
-            <div className="mt-0.5 text-xs text-foreground-tertiary">{description}</div>
+            <div className="mt-1 text-xs leading-5 text-foreground-tertiary">{description}</div>
           )}
         </div>
         <div
@@ -304,7 +304,7 @@ export function NumberRow(props: {
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !isImeComposing(e)) e.currentTarget.blur();
         }}
-        className={cn('h-7 w-24 px-2 text-xs text-right', invalid && 'border-danger')}
+        className={cn('h-9 w-24 px-2.5 text-right', invalid && 'border-danger')}
       />
     </SettingRow>
   );
@@ -349,7 +349,7 @@ export function TextRow(props: {
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !isImeComposing(e)) e.currentTarget.blur();
         }}
-        className="h-7 w-56 max-w-full px-2 text-xs"
+        className="h-9 w-56 max-w-full px-2.5"
       />
     </SettingRow>
   );

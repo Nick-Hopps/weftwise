@@ -2,12 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
 import { Command } from 'cmdk';
-import { Check, Layers, Plus, Settings } from 'lucide-react';
-import { apiFetch } from '@/lib/api-fetch';
+import { Check, ChevronDown, Layers, Plus, Settings } from 'lucide-react';
 import type { SubjectListEntry } from '@/lib/contracts';
-import { useCurrentSubject } from '@/hooks/use-current-subject';
+import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
 import { useSwitchSubject } from '@/hooks/use-switch-subject';
 import { useUIStore } from '@/stores/ui-store';
 import { Kbd } from '@/components/ui/kbd';
@@ -15,32 +13,16 @@ import { Separator } from '@/components/ui/separator';
 import { cn } from '@/lib/cn';
 import { useI18n } from '@/components/i18n-provider';
 
-async function fetchSubjects(): Promise<SubjectListEntry[]> {
-  const res = await apiFetch('/api/subjects');
-  if (!res.ok) return [];
-  return res.json();
-}
-
 export function SubjectSwitcher() {
   const { t } = useI18n();
   const router = useRouter();
   const switchSubject = useSwitchSubject();
   const openSubjectDialog = useUIStore((s) => s.openSubjectDialog);
-  const { id: currentSubjectId, slug: currentSubjectSlug } = useCurrentSubject();
+  const { id: currentSubjectId, name: currentName, subjects } = useSubjectDirectory();
 
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
-
-  const { data: subjects = [] } = useQuery({
-    queryKey: ['subjects'],
-    queryFn: fetchSubjects,
-    staleTime: 30_000,
-  });
-
-  const currentName =
-    subjects.find((s) => s.id === currentSubjectId)?.name ??
-    currentSubjectSlug.charAt(0).toUpperCase() + currentSubjectSlug.slice(1);
 
   // ⌘O / Ctrl+O global hotkey to toggle the popover.
   useEffect(() => {
@@ -83,7 +65,7 @@ export function SubjectSwitcher() {
   );
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} className="relative min-w-0">
       <button
         ref={triggerRef}
         type="button"
@@ -92,16 +74,17 @@ export function SubjectSwitcher() {
         aria-expanded={open}
         aria-label={t('subjects.switch', { name: currentName })}
         className={cn(
-          'inline-flex items-center gap-2 h-8 px-2.5 rounded-md text-xs',
-          'bg-canvas border border-border text-foreground',
+          'flex max-w-full items-center gap-1.5 h-10 px-2 rounded-md text-sm',
+          'text-foreground hover:bg-subtle',
           'hover:bg-subtle hover:border-border-strong transition-colors focus-ring',
         )}
       >
-        <Layers className="h-3.5 w-3.5 text-foreground-tertiary" />
-        <span className="hidden sm:inline font-medium max-w-[160px] truncate">
+        <Layers className="h-4 w-4 shrink-0 text-accent" />
+        <span className="font-semibold max-w-[180px] truncate">
           {currentName}
         </span>
-        <Kbd>⌘O</Kbd>
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-foreground-tertiary" aria-hidden />
+        <Kbd className="ml-1 hidden xl:inline-flex">⌘O</Kbd>
       </button>
 
       {open && (
@@ -109,20 +92,20 @@ export function SubjectSwitcher() {
           role="dialog"
           aria-label={t('subjects.label')}
           className={cn(
-            'absolute left-0 top-full mt-1.5 z-tooltip w-72',
-            'bg-surface border border-border rounded-md shadow-lg overflow-hidden',
+            'fixed left-3 top-header z-tooltip w-[min(320px,calc(100vw-24px))] sm:absolute sm:left-0 sm:top-full sm:mt-1',
+            'bg-surface border border-border rounded-xl shadow-lg overflow-hidden',
             'animate-fade-in',
           )}
         >
           <Command label={t('subjects.label')} shouldFilter>
-            <div className="px-3 h-10 flex items-center border-b border-border">
+            <div className="px-4 h-12 flex items-center border-b border-border-subtle">
               <Command.Input
                 autoFocus
                 placeholder={t('subjects.search')}
-                className="flex-1 bg-transparent text-sm text-foreground placeholder:text-foreground-tertiary focus:outline-none"
+                className="min-w-0 flex-1 bg-transparent text-base sm:text-sm text-foreground placeholder:text-foreground-tertiary focus:outline-none"
               />
             </div>
-            <Command.List className="max-h-72 overflow-y-auto py-1">
+            <Command.List className="max-h-[min(64dvh,360px)] overflow-y-auto py-1">
               <Command.Empty className="px-3 py-6 text-center text-xs text-foreground-tertiary">
                 {t('subjects.emptyShort')}
               </Command.Empty>
@@ -132,8 +115,8 @@ export function SubjectSwitcher() {
                   value={`subject ${subject.slug} ${subject.name}`}
                   onSelect={() => handleSelect(subject)}
                   className={cn(
-                    'flex items-center gap-2 px-3 h-9 mx-1 rounded-md cursor-pointer',
-                    'aria-selected:bg-subtle text-sm text-foreground',
+                    'flex items-center gap-2.5 px-3 h-10 mx-1.5 rounded-md cursor-pointer',
+                    'aria-selected:bg-accent-subtle text-sm text-foreground',
                   )}
                 >
                   <Layers className="h-3.5 w-3.5 text-foreground-tertiary shrink-0" />
@@ -153,7 +136,7 @@ export function SubjectSwitcher() {
                   setOpen(false);
                   openSubjectDialog({ mode: 'create' });
                 }}
-                className="flex items-center gap-2 px-3 h-9 mx-1 rounded-md cursor-pointer aria-selected:bg-subtle text-sm text-foreground-secondary"
+                className="flex items-center gap-2.5 px-3 h-10 mx-1.5 rounded-md cursor-pointer aria-selected:bg-subtle text-sm text-foreground-secondary"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span className="flex-1">{t('subjects.newEllipsis')}</span>
@@ -164,7 +147,7 @@ export function SubjectSwitcher() {
                   setOpen(false);
                   router.push('/subjects');
                 }}
-                className="flex items-center gap-2 px-3 h-9 mx-1 rounded-md cursor-pointer aria-selected:bg-subtle text-sm text-foreground-secondary"
+                className="flex items-center gap-2.5 px-3 h-10 mx-1.5 rounded-md cursor-pointer aria-selected:bg-subtle text-sm text-foreground-secondary"
               >
                 <Settings className="h-3.5 w-3.5" />
                 <span className="flex-1">{t('subjects.manage')}</span>

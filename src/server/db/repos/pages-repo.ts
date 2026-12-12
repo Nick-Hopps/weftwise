@@ -1,4 +1,4 @@
-import { eq, and, asc, min } from 'drizzle-orm';
+import { eq, and, asc, min, sql } from 'drizzle-orm';
 import { getDb, getRawDb } from '../client';
 import { pages, pageAliases, wikiLinks } from '../schema';
 import type { WikiPage, WikiLink, SubjectId } from '@/lib/contracts';
@@ -161,6 +161,43 @@ function sanitizeFtsQuery(input: string): string {
 }
 
 export function searchPages(subjectId: SubjectId, query: string): SearchResult[] {
+  return searchIndexedPages({ subjectId }, query);
+}
+
+type SearchScope = { subjectId: SubjectId } | { all: true };
+
+/** 命令面板额外匹配标题片段。全文检索、向量检索和问答的入口仍只查当前主题。 */
+export function searchWorkspacePages(scope: SearchScope, query: string): SearchResult[] {
+  const text = query.trim();
+  if (!text) return [];
+  const indexed = searchIndexedPages(scope, text, true);
+  const titles = getDb().select().from(pages)
+    .where(and(
+      'subjectId' in scope ? eq(pages.subjectId, scope.subjectId) : undefined,
+      sql`instr(lower(${pages.title}), lower(${text})) > 0`,
+      sql`NOT EXISTS (
+        SELECT 1 FROM json_each(CASE WHEN json_valid(${pages.tags}) THEN ${pages.tags} ELSE '[]' END)
+        WHERE value = 'meta'
+      )`,
+    ))
+    .orderBy(sql`length(${pages.title})`, asc(pages.title), asc(pages.subjectId))
+    .limit(50)
+    .all()
+    .map(rowToWikiPage)
+    .filter((page) => !isMetaPage(page));
+
+  // 标题精确命中排在片段和正文前。同页也命中 FTS 时保留带高亮的正文。
+  const byPage = new Map(indexed.map((hit) => [metaKey(hit.page.subjectId, hit.page.slug), hit]));
+  const results = titles.map((page) => {
+    const key = metaKey(page.subjectId, page.slug);
+    const hit = byPage.get(key);
+    byPage.delete(key);
+    return hit ?? { page, snippet: page.summary, rank: 0 };
+  });
+  return [...results, ...byPage.values()].slice(0, 50);
+}
+
+function searchIndexedPages(scope: SearchScope, query: string, excludeMetaBeforeLimit = false): SearchResult[] {
   const sanitized = sanitizeFtsQuery(query);
   if (!sanitized) return [];
 
@@ -183,12 +220,17 @@ export function searchPages(subjectId: SubjectId, query: string): SearchResult[]
       ON p.subject_id = pages_fts.subject_id
      AND p.slug       = pages_fts.slug
     WHERE pages_fts MATCH ?
-      AND pages_fts.subject_id = ?
+      ${'subjectId' in scope ? 'AND pages_fts.subject_id = ?' : ''}
+      ${excludeMetaBeforeLimit ? `AND NOT EXISTS (
+        SELECT 1 FROM json_each(CASE WHEN json_valid(p.tags) THEN p.tags ELSE '[]' END)
+        WHERE value = 'meta'
+      )` : ''}
     ORDER BY rank
     LIMIT 50
   `);
 
-  const rows = stmt.all(sanitized, subjectId) as Array<{
+  const args = 'subjectId' in scope ? [sanitized, scope.subjectId] : [sanitized];
+  const rows = stmt.all(...args) as Array<{
     subject_id: string;
     slug: string;
     title: string;
@@ -315,6 +357,24 @@ export function deletePageAliases(subjectId: SubjectId, canonicalSlug: string): 
   getRawDb().prepare(
     `DELETE FROM page_aliases WHERE subject_id = ? AND new_slug = ?`,
   ).run(subjectId, canonicalSlug);
+}
+
+/** 探索首页与全图只需要当前主题可见的有向边，不加载其他主题页面和引用原文。 */
+export function getSubjectGraph(subjectId: SubjectId) {
+  const visible = getAllPages(subjectId).filter((page) => !isMetaPage(page));
+  const ids = new Set(visible.map((page) => page.slug));
+  const links = getDb().select({
+    subjectId: wikiLinks.subjectId,
+    sourceSlug: wikiLinks.sourceSlug,
+    targetSubjectId: wikiLinks.targetSubjectId,
+    targetSlug: wikiLinks.targetSlug,
+  }).from(wikiLinks)
+    .where(and(eq(wikiLinks.subjectId, subjectId), eq(wikiLinks.targetSubjectId, subjectId)))
+    .groupBy(wikiLinks.sourceSlug, wikiLinks.targetSlug)
+    .all()
+    .filter(({ sourceSlug, targetSlug }) =>
+      sourceSlug !== targetSlug && ids.has(sourceSlug) && ids.has(targetSlug));
+  return { pages: visible, links };
 }
 
 export function getAllLinks(

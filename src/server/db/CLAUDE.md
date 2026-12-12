@@ -38,7 +38,9 @@
 - `upsertPage(page: WikiPage) / deletePage(subjectId, slug)`
 - `getPageBySlug(subjectId, slug): WikiPage | null`
 - `getAllPages(subjectId): WikiPage[]`
-- `getAllLinks(subjectId?): WikiLink[]`（不传时全量，用于 graph 全景图）
+- `getAllLinks(subjectId?, metaKeys?): WikiLink[]`（不传主题时返回全量）
+- `getSubjectGraph(subjectId)` 只查当前主题可见页面和主题内部的边。按源和目标去重，排除自环、元页面和失效链接，省去引用上下文。供首页和 `/api/graph` 共用
+- `searchWorkspacePages(scope, query)` 服务于界面，传 `{ subjectId }` 或显式 `{ all: true }`。标题按字面片段匹配，结合受控 FTS5 结果，保留正文高亮。两条查询都在 LIMIT 前过滤含 `meta` 标签的元页面，按主题与 slug 去重后最多返回 50 条
 - `searchPages(subjectId, query): { page, snippet, rank }[]`（FTS5 + `subject_id` filter；snippet 固定取正文列并携带受控 `<mark>` 命中标记）
 - `getBacklinks(subjectId, slug): WikiPage[]`
 - `getMetaPageKeys(subjectId): Set<string>`（复合键 `<subjectId>:<slug>` 防跨主题误命中）
@@ -246,7 +248,7 @@ src/server/db/
 ├── schema.ts          # Drizzle schema（subjects / pages 复合 PK / target_subject_id）
 └── repos/
     ├── subjects-repo.ts       # 主题 CRUD + countPages + deleteWithContents/listInboundReferences
-    ├── pages-repo.ts          # 全部强制 subjectId
+    ├── pages-repo.ts          # 主题内读写和图谱，跨主题定位与搜索需显式调用
     ├── jobs-repo.ts           # 写入/查询带 subject_id
     ├── sources-repo.ts        # subject-scoped
     ├── settings-repo.ts       # 全局 key/value 设置（wikiLanguage + 4 个 agent 配置 key + agentAutoCurate）
@@ -263,6 +265,7 @@ src/server/db/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-12 | 首页与全图采用主题内去重查询。界面新增标题片段搜索和显式全局范围，在截取结果之前过滤元页，问答沿用主题级 searchPages，表结构不变。 |
 | 2026-09-12 | Research 的后续 job 统一继承发起 research job（`run.research_job_id`）`params_json` 里的 `remediationContext`：四个创建点分别是 approve / refetch / retry-import 三处 `research-import` coordinator 与 `enqueueResearchIngestAtomic` 的多源 ingest job，共用 `spreadRemediationContext`。取文与采集都是同一次 Health 处置的后半段，缺了这份 context，行内按 finding 找在途 job 的门控在这两个窗口内整个落空。读取只做「是对象就原样带走」的防御式解析，不在 repo 层解释语义；topic 发起的 run 没有 context，不写该字段 |
 | 2026-09-02 | 定期维护（成熟度阶梯 + sweep）整体退役：`page_maturity` 启动期 DROP、maintenance settings key 清理、sweep/成熟度回写/邻居唤醒全链删除；re-enrich 手动/对话触发保留。spec/plan 见 `docs/{specs,plans}/2026-09-02-maintenance-retirement.md` |
 | 2026-09-01 | P3 reshape 退役：`page_renditions` / `page_rendition_assets` 两表启动期 DROP，`renditions-repo` 删除；`page_evidence_style_idx` DROP、`listStyleEvidence` 删除；`user_profiles` 表与 profiles-repo 保留（`backgroundSummary` 仍是 reenrich 探针活依赖，`style_prefs` 列保留历史数据但不再学习/消费）。见 `docs/plans/2026-09-01-reshape-retirement-p3.md` |

@@ -3,17 +3,19 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { Menu, Moon, PanelRight, Search, Sun, Sparkles } from 'lucide-react';
+import { Menu, Moon, PanelLeftClose, PanelLeftOpen, PanelRight, Search, Sun, Sparkles } from 'lucide-react';
 import { useUIStore } from '@/stores/ui-store';
 import { IconButton } from '@/components/ui/icon-button';
 import { Kbd } from '@/components/ui/kbd';
 import { useApiFetch } from '@/lib/api-fetch';
+import { withSubjectParam } from '@/lib/subject-nav';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
 import { SubjectSwitcher } from './subject-switcher';
 import { IngestPill } from './ingest-pill';
 import { WeftwiseMark } from '@/components/shared/weftwise-mark';
 import { cn } from '@/lib/cn';
 import { displayTitleForSlug } from '@/lib/path-display';
+import { wikiSlugFromPath, decodeRouteSegment } from '@/lib/route-params';
 import { useI18n } from '@/components/i18n-provider';
 
 interface PageLite {
@@ -24,7 +26,7 @@ interface PageLite {
 function Breadcrumb({ pathname }: { pathname: string }) {
   const { t } = useI18n();
   const apiFetch = useApiFetch();
-  const { id: subjectId } = useCurrentSubject();
+  const { id: subjectId, slug: subjectSlug } = useCurrentSubject();
   const { data: pages } = useQuery({
     queryKey: ['pages', subjectId],
     queryFn: async () => {
@@ -38,13 +40,20 @@ function Breadcrumb({ pathname }: { pathname: string }) {
 
   const segments: Array<{ label: string; href?: string }> = [];
   if (pathname === '/' || pathname === '') {
-    segments.push({ label: t('nav.dashboard') });
+    segments.push({ label: t('nav.explore') });
   } else if (pathname.startsWith('/wiki/')) {
-    const slug = pathname.replace(/^\/wiki\//, '');
-    segments.push({ label: t('nav.wiki'), href: '/' });
+    const slug = wikiSlugFromPath(pathname) ?? '';
+    segments.push({ label: pathname.startsWith('/wiki/edit/') ? t('wiki.editor.editing') : t('nav.wiki'), href: withSubjectParam('/', subjectSlug) });
     segments.push({ label: displayTitleForSlug(slug, pages) });
+  } else if (pathname.startsWith('/tags/')) {
+    segments.push({ label: t('nav.tags'), href: '/tags' });
+    segments.push({ label: decodeRouteSegment(pathname.slice(6)) });
   } else {
-    segments.push({ label: pathname.replace(/^\/+/, ''), href: pathname });
+    const labels: Record<string, string> = {
+      ingest: t('ingest.title'), tags: t('nav.tags'), subjects: t('subjects.label'),
+      sources: t('nav.sources'), health: t('nav.health'), history: t('nav.history'),
+    };
+    segments.push({ label: labels[pathname.split('/')[1]] ?? t('nav.wiki') });
   }
 
   return (
@@ -80,10 +89,15 @@ function Breadcrumb({ pathname }: { pathname: string }) {
   );
 }
 
-export function Header() {
+export function Header({ collapsed, sidebarWidth, onCollapse }: {
+  collapsed: boolean;
+  sidebarWidth: number;
+  onCollapse: () => void;
+}) {
   const { t } = useI18n();
   const pathname = usePathname() ?? '/';
   const {
+    currentSubjectSlug,
     toggleSidebar,
     toggleCommandPalette,
     toggleDarkMode,
@@ -96,99 +110,61 @@ export function Header() {
   const isWikiRoute = pathname.startsWith('/wiki/');
 
   return (
-    <header className="z-header flex h-header shrink-0 items-center gap-3 border-b border-border-subtle bg-surface/95 px-3 backdrop-blur-md sm:px-4">
-      {/* Left: logo + breadcrumb. The sidebar is resizable but not collapsible
-          on desktop (per design); only a mobile hamburger remains. */}
-      <div className="flex items-center gap-2 min-w-0 flex-1">
-        <IconButton
-          size="base"
-          onClick={toggleSidebar}
-          aria-label={t('nav.openNavigation')}
-          data-tip={t('nav.openNavigation')}
-          className="tip tip-b lg:hidden"
-        >
-          <Menu />
-        </IconButton>
-
-        <Link
-          href="/"
-          aria-label={t('nav.home')}
-          className="flex items-center gap-2 rounded-sm px-1 focus-ring"
-        >
-          <WeftwiseMark size={26} />
-          <span className="hidden font-display text-[16px] font-semibold tracking-normal text-foreground sm:inline">
-            weftwise
-          </span>
-          <span lang="zh-Hans" className="hidden text-[11px] tracking-[0.18em] text-foreground-tertiary lg:inline">
-            织识
-          </span>
+    <header className="relative z-header flex h-header shrink-0 items-center gap-1 border-b border-border-subtle bg-surface px-2 sm:gap-3 sm:px-4 lg:pl-0 lg:pr-6">
+      <div className={cn('hidden h-full shrink-0 items-center justify-between gap-1 lg:flex',
+        collapsed ? 'pl-5' : 'border-r border-border-subtle bg-canvas pl-5 pr-3')}
+        style={collapsed ? undefined : { width: sidebarWidth }}>
+        <Link href={withSubjectParam('/', currentSubjectSlug)} aria-label={t('nav.home')} className="flex min-w-0 items-center gap-2 rounded-sm focus-ring">
+          <WeftwiseMark size={32} />
+          {!collapsed && <span className="truncate font-display text-[19px] font-bold tracking-tight">weftwise</span>}
+          {!collapsed && sidebarWidth >= 244 && <span lang="zh-Hans" className="text-xs text-foreground-tertiary">织识</span>}
         </Link>
-
+        <IconButton onClick={onCollapse} aria-label={t(collapsed ? 'nav.expand' : 'nav.collapse')}
+          aria-expanded={!collapsed} className="tip tip-b" data-tip={t(collapsed ? 'nav.expand' : 'nav.collapse')}>
+          {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+        </IconButton>
+      </div>
+      <IconButton onClick={toggleSidebar} aria-label={t('nav.openNavigation')} className="lg:hidden">
+        <Menu />
+      </IconButton>
+      <div className="flex min-w-0 flex-1 items-center gap-3">
         <SubjectSwitcher />
-
-        <span aria-hidden className="hidden md:inline text-xs text-foreground-tertiary mx-1">/</span>
-        <div className="hidden md:flex min-w-0">
+        <span aria-hidden className="hidden text-sm text-border-strong lg:inline">/</span>
+        <div className="hidden min-w-0 lg:flex">
           <Breadcrumb pathname={pathname} />
         </div>
       </div>
-
-      {/* Center: search trigger */}
       <button
-        type="button"
-        onClick={toggleCommandPalette}
-        aria-label={t('nav.openSearch')}
-        className="hidden h-8 w-[300px] max-w-[34vw] items-center gap-2 rounded-md border border-border bg-canvas/80 px-3 text-xs text-foreground-tertiary shadow-xs transition-colors hover:border-border-strong hover:bg-subtle focus-ring sm:flex"
+        type="button" onClick={toggleCommandPalette} aria-label={t('nav.openSearch')} aria-describedby="search-default-scope"
+        className="hidden h-9 w-[clamp(192px,26vw,420px)] items-center gap-2.5 rounded-md border border-border bg-canvas px-3 text-sm text-foreground-tertiary transition-colors hover:border-border-strong hover:bg-subtle focus-ring sm:flex"
       >
-        <Search className="h-3.5 w-3.5" />
-        <span className="flex-1 text-left">{t('nav.searchPrompt')}</span>
-        <Kbd>⌘K</Kbd>
+        <Search className="h-4 w-4" aria-hidden />
+        <span className="min-w-0 flex-1 truncate text-left">{t('nav.searchPrompt')}</span>
+        <span id="search-default-scope" className="hidden shrink-0 text-xs text-foreground-secondary lg:inline">{t('search.all')}</span>
+        <Kbd className="bg-surface">⌘K</Kbd>
       </button>
-
-      {/* Background-ingest progress (visible while an ingest runs in the background) */}
       <IngestPill />
-
-      {/* Right: icon actions */}
-      <div className="flex items-center gap-1 shrink-0">
-        <IconButton
-          size="base"
-          onClick={toggleCommandPalette}
-          aria-label={t('nav.search')}
-          data-tip={t('nav.search')}
-          className="tip tip-b sm:hidden"
-        >
+      <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+        <IconButton onClick={toggleCommandPalette} aria-label={t('nav.search')} aria-describedby="search-default-scope" className="sm:hidden">
           <Search />
         </IconButton>
-
-        <IconButton
-          size="base"
-          onClick={() => openAskAi()}
-          aria-label={t('nav.askWikiShortcut')}
-          data-tip={t('nav.askWiki')}
-          className="tip tip-b text-accent hover:text-accent-hover"
-        >
-          <Sparkles />
-        </IconButton>
-
-        <IconButton
-          size="base"
-          onClick={toggleDarkMode}
-          aria-label={darkMode ? t('nav.lightMode') : t('nav.darkMode')}
-          data-tip={darkMode ? t('nav.lightMode') : t('nav.darkMode')}
-          className="tip tip-b"
-        >
+        <button type="button" onClick={() => openAskAi()} aria-label={t('nav.askWikiShortcut')}
+          data-tip={t('nav.askWikiShortcut')} className="tip tip-b inline-flex h-9 items-center gap-2 rounded-md bg-accent px-2.5 text-sm font-medium text-accent-fg transition-colors hover:bg-accent-hover focus-ring sm:mr-2 sm:px-4">
+          <Sparkles className="h-4 w-4" aria-hidden />
+          <span className="hidden sm:inline">{t('nav.ask')}</span>
+        </button>
+        <IconButton onClick={toggleDarkMode} aria-label={darkMode ? t('nav.lightMode') : t('nav.darkMode')}
+          data-tip={darkMode ? t('nav.lightMode') : t('nav.darkMode')} className="tip tip-br">
           {darkMode ? <Sun /> : <Moon />}
         </IconButton>
-
         {isWikiRoute && (
           <IconButton
-            size="base"
-            onClick={toggleContextPanel}
+            onClick={toggleContextPanel} aria-pressed={contextPanelOpen}
             aria-label={contextPanelOpen ? t('nav.closeContext') : t('nav.openContext')}
             data-tip={contextPanelOpen ? t('nav.hideContext') : t('nav.showContext')}
-            className={cn('tip tip-b', contextPanelOpen && 'bg-subtle text-foreground')}
+            className={cn('tip tip-br', contextPanelOpen && 'bg-accent-subtle text-accent-strong')}
           >
             <PanelRight />
-            <span className="sr-only">{t('nav.context')}</span>
           </IconButton>
         )}
       </div>

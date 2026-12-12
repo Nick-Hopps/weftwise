@@ -27,3 +27,9 @@ export function decodeRouteSegment(segment: string): string {
 export function decodeRouteSegments(segments: string[]): string {
   return segments.map(decodeRouteSegment).join('/');
 }
+
+/** 顶栏、导航和上下文检查器共享同一份阅读或编辑页身份。 */
+export function wikiSlugFromPath(path: string): string | null {
+  if (!path.startsWith('/wiki/')) return null;
+  return decodeRouteSegments(path.replace(/^\/wiki\/(?:edit\/)?/, '').split('/'));
+}

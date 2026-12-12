@@ -20,6 +20,18 @@ function declaration(block: string, token: string): string {
   return match[1].trim().replace(/\s+/g, ' ');
 }
 
+function relativeLuminance(rgb: string) {
+  const [r, g, b] = rgb.split(' ').map((value) => Number(value) / 255)
+    .map((x) => x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(fg: string, bg: string) {
+  const a = relativeLuminance(fg);
+  const b = relativeLuminance(bg);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
 describe('theme token semantic contract', () => {
   const root = cssBlock(':root');
   const dark = cssBlock('.dark');
@@ -42,12 +54,25 @@ describe('theme token semantic contract', () => {
     expect(declaration(dark, '--color-accent-primary')).toBe('var(--base-warp-400)');
     expect(declaration(dark, '--color-accent-primary-hover')).toBe('var(--base-warp-200)');
     expect(declaration(dark, '--color-accent-primary-active')).toBe('var(--base-warp-500)');
-    expect(declaration(dark, '--color-accent-subtle')).toBe('31 35 47');
+    expect(declaration(dark, '--color-accent-subtle')).toBe('var(--base-warp-900)');
+    expect(declaration(root, '--base-warp-900')).toBe('42 52 90');
     expect(declaration(dark, '--color-accent-strong-fg')).toBe('var(--base-warp-200)');
     expect(declaration(dark, '--color-input-border-focus')).toBe('var(--base-warp-400)');
     expect(declaration(dark, '--color-focus-ring')).toBe('var(--base-warp-400)');
     expect(declaration(dark, '--color-selection-bg')).toBe('var(--color-accent-subtle)');
     expect(declaration(dark, '--color-graph-active')).toBe('var(--base-warp-400)');
+  });
+
+  it('明暗纸签与选中结果的次级文字保留足够对比度', () => {
+    for (const theme of [root, dark]) {
+      const color = (token: string) => {
+        const value = declaration(theme, token);
+        const base = /^var\((--[\w-]+)\)$/.exec(value);
+        return base ? declaration(root, base[1]) : value;
+      };
+      expect(contrast(color('--paper-ink'), color('--paper-tag'))).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(color('--color-fg-tertiary'), color('--color-accent-subtle'))).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it('keeps brand weft and danger red independent from normal interaction colors', () => {

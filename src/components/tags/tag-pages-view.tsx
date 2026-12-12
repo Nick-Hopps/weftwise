@@ -11,6 +11,7 @@ import {
   relatedTags,
   type TagMatchMode,
 } from '@/lib/tags';
+import { WorkspacePage, WorkspacePageHeader, WorkspaceToolbar } from '@/components/ui/workspace-page';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Segmented } from '@/components/ui/segmented';
@@ -84,8 +85,8 @@ export function TagPagesView({ tag }: { tag: string }) {
   const allTagsHref = `/tags${subjectSlug ? `?s=${encodeURIComponent(subjectSlug)}` : ''}`;
 
   return (
-    <div className="mx-auto w-full max-w-[1080px] space-y-7 px-5 py-8 sm:px-8 sm:py-10">
-      <header className="space-y-4">
+    <WorkspacePage>
+      <div className="space-y-4">
         <Link
           href={allTagsHref}
           className="inline-flex items-center gap-1.5 text-xs text-foreground-tertiary transition-colors hover:text-foreground focus-ring"
@@ -93,21 +94,15 @@ export function TagPagesView({ tag }: { tag: string }) {
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
           {t('tags.allTags')}
         </Link>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div className="min-w-0">
-            <h1 className="flex min-w-0 items-center gap-2 text-xl font-semibold text-foreground">
-              <Hash className="h-5 w-5 shrink-0 text-foreground-tertiary" aria-hidden />
-              <span className="truncate">{tag}</span>
-            </h1>
-            <p className="mt-1 text-sm text-foreground-secondary">
-              {isLoading
-                ? t('tags.loadingPages')
-                : t(matched.length === 1 ? 'tags.matchingPage.one' : 'tags.matchingPage.many', {
-                    count: matched.length,
-                  })}
-            </p>
-          </div>
-          {extraTags.length > 0 && (
+        <WorkspacePageHeader
+          icon={<Hash aria-hidden />}
+          title={<span className="truncate" title={tag}>{tag}</span>}
+          description={isLoading
+            ? t('tags.loadingPages')
+            : t(matched.length === 1 ? 'tags.matchingPage.one' : 'tags.matchingPage.many', {
+                count: matched.length,
+              })}
+          actions={extraTags.length > 0 && (
             <Segmented
               value={mode}
               options={modeOptions}
@@ -115,18 +110,18 @@ export function TagPagesView({ tag }: { tag: string }) {
               aria-label={t('tags.matchMode')}
             />
           )}
-        </div>
-      </header>
+        />
+      </div>
 
       <div className="flex flex-wrap items-center gap-2 border-y border-border-subtle py-3">
         <Tag tone="accent" size="base">{tag}</Tag>
         {extraTags.map((extraTag) => (
-          <span key={extraTag} className="inline-flex h-6 items-center gap-1 rounded-sm bg-subtle pl-2 pr-1 text-xs font-medium text-foreground-secondary">
+          <span key={extraTag} className="inline-flex min-h-8 max-w-full items-center gap-1 break-all rounded-md bg-subtle pl-2.5 pr-1 text-xs font-medium text-foreground-secondary">
             {extraTag}
             <button
               type="button"
               onClick={() => removeTag(extraTag)}
-              className="rounded-sm p-0.5 transition-colors hover:bg-border hover:text-foreground focus-ring"
+              className="shrink-0 rounded-sm p-1.5 transition-colors hover:bg-border hover:text-foreground focus-ring"
               aria-label={t('tags.removeFilter', { tag: extraTag })}
               title={t('tags.removeTag', { tag: extraTag })}
             >
@@ -145,15 +140,15 @@ export function TagPagesView({ tag }: { tag: string }) {
         )}
       </div>
 
-      <div className="sticky top-0 z-10 -mx-2 flex flex-col gap-3 border-y border-border-subtle bg-canvas/95 px-2 py-3 backdrop-blur sm:flex-row sm:items-center">
-        <label className="relative min-w-0 flex-1">
+      <WorkspaceToolbar className="flex flex-wrap items-center gap-3">
+        <label className="relative min-w-0 flex-[1_1_180px]">
           <span className="sr-only">{t('tags.searchMatching')}</span>
-          <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-foreground-tertiary" aria-hidden />
+          <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-foreground-tertiary" aria-hidden />
           <Input
             value={query}
             onChange={(event) => updateQuery(event.target.value)}
             placeholder={t('tags.searchMatchingPlaceholder')}
-            className="pl-8"
+            className="pl-9"
           />
         </label>
         <Select
@@ -162,12 +157,12 @@ export function TagPagesView({ tag }: { tag: string }) {
             sort: event.target.value === 'recent' ? null : event.target.value,
           })}
           aria-label={t('tags.sortMatching')}
-          className="h-8 self-end sm:self-auto"
+          className="h-10"
         >
           <option value="recent">{t('tags.recent')}</option>
           <option value="title">{t('tags.titleSort')}</option>
         </Select>
-      </div>
+      </WorkspaceToolbar>
 
       {!subjectId || isLoading ? (
         <div className="divide-y divide-border-subtle border-y border-border-subtle">
@@ -212,7 +207,7 @@ export function TagPagesView({ tag }: { tag: string }) {
                 {matched.map((page) => {
                   const otherTags = (page.tags ?? []).filter((pageTag) => !selectedTags.includes(pageTag) && pageTag !== 'meta');
                   return (
-                    <li key={`${page.subjectId}:${page.slug}`} className="group px-2 py-3 transition-colors hover:bg-subtle">
+                    <li key={`${page.subjectId}:${page.slug}`} className="group rounded-md px-2 py-4 transition-colors hover:bg-subtle">
                       <div className="flex items-start gap-3">
                         <ArrowUpRight className="mt-1 h-3.5 w-3.5 shrink-0 text-foreground-tertiary transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-accent" aria-hidden />
                         <div className="min-w-0 flex-1">
@@ -228,7 +223,7 @@ export function TagPagesView({ tag }: { tag: string }) {
                             </time>
                           </div>
                           {page.summary && (
-                            <p className="mt-1 line-clamp-2 text-xs leading-5 text-foreground-secondary">{page.summary}</p>
+                            <p className="mt-1.5 line-clamp-2 break-words text-sm leading-6 text-foreground-secondary">{page.summary}</p>
                           )}
                           {otherTags.length > 0 && (
                             <div className="mt-2 flex flex-wrap gap-1">
@@ -282,6 +277,6 @@ export function TagPagesView({ tag }: { tag: string }) {
           </aside>
         </div>
       )}
-    </div>
+    </WorkspacePage>
   );
 }

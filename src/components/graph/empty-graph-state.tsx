@@ -1,9 +1,18 @@
 'use client';
 
+import { Button } from '@/components/ui/button';
 import { Network } from 'lucide-react';
 import { useI18n } from '@/components/i18n-provider';
 
-// ── Empty state — teaches the interface rather than just says "nothing" ──────
+export function GraphErrorState({ onRetry }: { onRetry: () => void }) {
+  const { t } = useI18n();
+  return (
+    <div role="alert" className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 text-sm">
+      <p>{t('graph.loadFailed')}</p>
+      <Button intent="outline" onClick={onRetry}>{t('common.retry')}</Button>
+    </div>
+  );
+}
 
 export function EmptyGraphState() {
   const { t } = useI18n();

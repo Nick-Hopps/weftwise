@@ -5,7 +5,10 @@ import Link from 'next/link';
 import { Link2, FileText } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useApiFetch } from '@/lib/api-fetch';
-import { useCurrentSubject } from '@/hooks/use-current-subject';
+import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
+import { withSubjectParam } from '@/lib/subject-nav';
+import { Button } from '@/components/ui/button';
+import { WorkspaceState } from '@/components/ui/workspace-page';
 import { SectionLabel } from '@/components/ui/panel';
 import { TagLink } from '@/components/wiki/tag-link';
 import { useI18n } from '@/components/i18n-provider';
@@ -38,23 +41,24 @@ interface PageDetail {
     tags: string[];
     sources: string[];
   } | null;
-  backlinks: { slug: string; title: string }[];
+  backlinks: { subjectId: string; slug: string; title: string }[];
 }
 
 interface ContextTabProps {
   slug: string | null;
+  onNavigate?: () => void;
 }
 
-export function ContextPanelContextTab({ slug }: ContextTabProps) {
+export function ContextPanelContextTab({ slug, onNavigate }: ContextTabProps) {
   const { t, formatDate } = useI18n();
   const apiFetch = useApiFetch();
-  const { id: subjectId, slug: subjectSlug } = useCurrentSubject();
-  const { data: pageDetail, isLoading } = useQuery({
+  const { id: subjectId, slug: subjectSlug, byId } = useSubjectDirectory();
+  const { data: pageDetail, isLoading, isError, refetch } = useQuery({
     queryKey: ['page-detail', subjectId, slug],
     queryFn: async () => {
       if (!slug) return null;
       const res = await apiFetch(`/api/pages/${slug}`);
-      if (!res.ok) return null;
+      if (!res.ok) throw new Error('Page ' + res.status);
       return (await res.json()) as PageDetail;
     },
     enabled: !!slug && !!subjectId,
@@ -73,15 +77,22 @@ export function ContextPanelContextTab({ slug }: ContextTabProps) {
     );
   }
 
+  if (isError) {
+    return (
+      <WorkspaceState role="alert" title={t('context.loadFailed')}
+        action={<Button intent="outline" onClick={() => void refetch()}>{t('common.retry')}</Button>} />
+    );
+  }
+
   const fm = pageDetail?.frontmatter;
   const backlinks = pageDetail?.backlinks ?? [];
-  const wordCount = pageDetail?.content
-    ? pageDetail.content.split(/\s+/).filter(Boolean).length
-    : 0;
+  // 中文按汉字计数，其他部分按字词计数，忽略 Markdown 标点和空白。
+  const wordCount = pageDetail?.content.replace(/(\p{Script=Han})/gu, ' $1 ')
+    .match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0;
 
   return (
     <div className="flex flex-col h-full overflow-y-auto">
-      <div className="px-4 py-4 space-y-6">
+      <div className="space-y-6 p-5">
         {/* Metadata as property list */}
         <section aria-labelledby="ctx-meta">
           <SectionLabel id="ctx-meta" className="mb-2">
@@ -94,17 +105,17 @@ export function ContextPanelContextTab({ slug }: ContextTabProps) {
               ))}
             </div>
           ) : (
-            <dl className="grid grid-cols-[88px_1fr] gap-y-1.5 text-sm">
+            <dl className="grid grid-cols-[86px_minmax(0,1fr)] items-baseline gap-y-2.5 text-[13px]">
               <dt className="text-foreground-secondary">{t('context.created')}</dt>
-              <dd className="font-mono text-xs text-foreground">
+              <dd className="text-xs text-foreground">
                 {fm?.created ? formatDate(fm.created, { year: 'numeric', month: 'short', day: 'numeric' }) : '—'}
               </dd>
               <dt className="text-foreground-secondary">{t('context.updated')}</dt>
-              <dd className="font-mono text-xs text-foreground">
+              <dd className="text-xs text-foreground">
                 {fm?.updated ? formatDate(fm.updated, { year: 'numeric', month: 'short', day: 'numeric' }) : '—'}
               </dd>
               <dt className="text-foreground-secondary">{t('context.words')}</dt>
-              <dd className="font-mono text-xs text-foreground tabular-nums">{wordCount}</dd>
+              <dd className="text-xs text-foreground tabular-nums">{wordCount}</dd>
               {fm?.tags && fm.tags.filter((t) => t !== 'meta').length > 0 && (
                 <>
                   <dt className="text-foreground-secondary pt-0.5">{t('context.tags')}</dt>
@@ -128,17 +139,29 @@ export function ContextPanelContextTab({ slug }: ContextTabProps) {
             <p className="text-xs text-foreground-tertiary italic">{t('context.noBacklinks')}</p>
           ) : (
             <ul className="space-y-0.5">
-              {backlinks.map((link) => (
-                <li key={link.slug} className="min-w-0">
-                  <Link
-                    href={`/wiki/${link.slug}`}
-                    className="flex items-center gap-2 h-8 px-2 rounded-md text-sm text-foreground hover:bg-subtle transition-colors focus-ring min-w-0 w-full"
-                  >
-                    <Link2 className="h-3.5 w-3.5 shrink-0 text-foreground-tertiary" aria-hidden />
-                    <span className="truncate min-w-0 flex-1">{link.title}</span>
-                  </Link>
-                </li>
-              ))}
+              {backlinks.map((link) => {
+                const local = link.subjectId === subjectId;
+                const project = byId.get(link.subjectId);
+                const target = local ? subjectSlug : project?.slug;
+                return (
+                  <li key={link.subjectId + ':' + link.slug} className="min-w-0">
+                    {target ? (
+                      <Link
+                        href={withSubjectParam('/wiki/' + link.slug, target)}
+                        className="flex min-h-10 w-full min-w-0 items-center gap-2.5 rounded-md px-2 text-sm hover:bg-accent-subtle focus-ring"
+                      >
+                        <Link2 className="h-4 w-4 shrink-0 text-accent" aria-hidden />
+                        <span className="min-w-0 flex-1 truncate" title={link.title}>{link.title}</span>
+                        {!local && <span className="max-w-[44%] truncate rounded border border-border bg-surface px-1.5 py-0.5 text-xs text-foreground-secondary" title={project?.name}>{project?.name}</span>}
+                      </Link>
+                    ) : (
+                      <div className="flex min-h-10 items-center justify-between gap-2 px-2 text-sm text-foreground-tertiary">
+                        <span className="truncate">{link.title}</span><span className="text-xs">{t('common.unavailable')}</span>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>
@@ -148,7 +171,7 @@ export function ContextPanelContextTab({ slug }: ContextTabProps) {
           <div className="mb-2 flex items-baseline justify-between">
             <SectionLabel id="ctx-graph">{t('context.graph')}</SectionLabel>
           </div>
-          <MiniGraphView key={subjectId ?? 'no-subject'} currentSlug={slug} />
+          <MiniGraphView key={subjectId ?? 'no-subject'} currentSlug={slug} onNavigate={onNavigate} />
         </section>
       </div>
     </div>

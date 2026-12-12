@@ -2,27 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import {
-  FileUp,
-  GitCommitHorizontal,
-  ListChecks,
-  Loader2,
-  Maximize2,
-  PenLine,
-  ScanText,
-  ShieldCheck,
-  Sparkles,
-  UploadCloud,
-  Wand2,
-  type LucideIcon,
-} from 'lucide-react';
+import { FileUp, Loader2, Maximize2 } from 'lucide-react';
 import { useJobStream, type JobStreamEvent } from '@/hooks/use-job-stream';
 import { apiFetch } from '@/lib/api-fetch';
 import { setPendingIngestFile } from '@/lib/pending-ingest-file';
 import { useUIStore } from '@/stores/ui-store';
+import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/button';
 import { Kbd } from '@/components/ui/kbd';
-import { cn } from '@/lib/cn';
 import {
   isIngestJobStarted,
   JOB_STARTED_EVENT,
@@ -32,13 +19,13 @@ import { useI18n } from '@/components/i18n-provider';
 import type { MessageKey } from '@/lib/i18n/messages';
 
 /** The real ingest pipeline's six phases, in order. */
-const PHASES: ReadonlyArray<{ labelKey: MessageKey; verbKey: MessageKey; Icon: LucideIcon }> = [
-  { labelKey: 'jobs.phase.parse', verbKey: 'ingest.phase.parsing', Icon: ScanText },
-  { labelKey: 'jobs.phase.plan', verbKey: 'ingest.phase.planning', Icon: ListChecks },
-  { labelKey: 'jobs.phase.write', verbKey: 'ingest.phase.writing', Icon: PenLine },
-  { labelKey: 'jobs.phase.enrich', verbKey: 'ingest.phase.enriching', Icon: Wand2 },
-  { labelKey: 'jobs.phase.verify', verbKey: 'ingest.phase.verifying', Icon: ShieldCheck },
-  { labelKey: 'jobs.phase.commit', verbKey: 'ingest.phase.committing', Icon: GitCommitHorizontal },
+const PHASES: ReadonlyArray<{ labelKey: MessageKey; verbKey: MessageKey }> = [
+  { labelKey: 'jobs.phase.parse', verbKey: 'ingest.phase.parsing' },
+  { labelKey: 'jobs.phase.plan', verbKey: 'ingest.phase.planning' },
+  { labelKey: 'jobs.phase.write', verbKey: 'ingest.phase.writing' },
+  { labelKey: 'jobs.phase.enrich', verbKey: 'ingest.phase.enriching' },
+  { labelKey: 'jobs.phase.verify', verbKey: 'ingest.phase.verifying' },
+  { labelKey: 'jobs.phase.commit', verbKey: 'ingest.phase.committing' },
 ];
 
 /** Accepted source file types — mirrors the ingest workbench. */
@@ -90,13 +77,8 @@ function currentPhase(events: JobStreamEvent[]): number {
   return max;
 }
 
-/**
- * Dashboard ingest hero — the dashboard's primary call to action. It does not
- * run the ingest itself (that lives on the dedicated `/ingest` workspace); it
- * invites the user there, and reflects a background ingest's progress when one
- * is running.
- */
-export function DashboardIngestHero() {
+/** 空主题显示采集入口，有内容时收为工具按钮。实际上传与处理由 /ingest 接手。 */
+export function DashboardIngestHero({ compact = false }: { compact?: boolean }) {
   const { t } = useI18n();
   const router = useRouter();
   const [jobId, setJobId] = useState<string | null>(null);
@@ -176,7 +158,7 @@ export function DashboardIngestHero() {
         type="button"
         onClick={() => router.push('/ingest')}
         aria-label={t('ingest.openRunning')}
-        className="ig-sheen group relative w-full overflow-hidden rounded-lg border border-accent/35 bg-surface p-5 text-left shadow-sm transition-colors hover:bg-subtle/40 focus-ring"
+        className="ig-sheen group relative w-full max-w-lg overflow-hidden rounded-lg border border-accent/35 bg-surface p-5 text-left shadow-sm transition-colors hover:bg-subtle/40 focus-ring"
       >
         <div className="relative z-[1] flex items-center gap-3">
           <Loader2 className="h-5 w-5 shrink-0 animate-spin text-accent" aria-hidden />
@@ -217,74 +199,26 @@ export function DashboardIngestHero() {
     );
   }
 
-  // ── Idle launcher ─────────────────────────────────────────────────────────────
   return (
-    <section
-      aria-labelledby="dashboard-ingest-title"
-      className={cn(
-        'relative grid items-center gap-7 overflow-hidden rounded-lg border border-border bg-surface p-5 shadow-xs sm:p-7',
-        'transition-colors duration-fast ease-standard hover:border-border-strong',
-        'md:grid-cols-[minmax(0,1fr)_320px]',
-      )}
-    >
+    <div className="flex flex-wrap items-center justify-center gap-2">
       <input
         ref={fileRef}
         type="file"
         accept={ACCEPT}
-        className="sr-only"
-        // 阻止程序触发的 input click 冒泡到周边交互区域；文件选择仍走原生默认行为。
-        onClick={(e) => e.stopPropagation()}
-        onChange={(e) => {
-          const file = e.target.files?.[0];
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
           if (file) onPickFile(file);
         }}
       />
-
-      {/* invitation */}
-      <div className="flex min-w-0 flex-col gap-3.5">
-        <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-normal text-accent-strong">
-          <Sparkles className="h-3 w-3" /> {t('ingest.startHere')}
-        </span>
-        <div className="flex items-center gap-3.5">
-          <span className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-accent/12 text-accent">
-            <UploadCloud className="h-6 w-6" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <h2 id="dashboard-ingest-title" className="text-[20px] font-semibold tracking-normal text-foreground">{t('ingest.title')}</h2>
-            <p className="mt-0.5 text-sm leading-relaxed text-foreground-secondary text-pretty">
-              {t('ingest.dashboardDescription')}
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <Button intent="primary" size="lg" onClick={() => fileRef.current?.click()}>
-            <FileUp className="h-[15px] w-[15px]" /> {t('ingest.chooseFile')}
-          </Button>
-          <Button intent="ghost" size="lg" onClick={() => router.push('/ingest')}>
-            <Maximize2 className="h-[15px] w-[15px]" /> {t('ingest.openWorkspace')}
-            <Kbd className="ml-1">⌘I</Kbd>
-          </Button>
-        </div>
-      </div>
-
-      {/* pipeline preview */}
-      <div className="flex flex-col gap-1 border-l border-border-subtle pl-5">
-        <span className="mb-1 text-[11px] font-medium uppercase tracking-normal text-foreground-tertiary">
-          {t('ingest.whatAgentDoes')}
-        </span>
-        {PHASES.map(({ labelKey, Icon }, i) => (
-          <div key={labelKey} className="flex h-[26px] items-center gap-2.5">
-            <span className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-accent/10 text-accent">
-              <Icon className="h-3 w-3" aria-hidden />
-            </span>
-            <span className="text-xs font-medium text-foreground-secondary">{t(labelKey)}</span>
-            <span className="flex-1" />
-            <span className="font-mono text-[11px] text-foreground-tertiary/70">
-              {String(i + 1).padStart(2, '0')}
-            </span>
-          </div>
-        ))}
-      </div>
-    </section>
+      <Button intent={compact ? 'outline' : 'primary'} size={compact ? 'base' : 'lg'} onClick={() => fileRef.current?.click()}>
+        <FileUp className="h-4 w-4" aria-hidden />{t('ingest.chooseFile')}
+      </Button>
+      {!compact && (
+        <Button intent="outline" size="lg" onClick={() => router.push('/ingest')} aria-label={t('explore.other')}>
+          {t('explore.other')}<Kbd className="hidden sm:inline-flex">⌘I</Kbd>
+        </Button>
+      )}
+    </div>
   );
 }

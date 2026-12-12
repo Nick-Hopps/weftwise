@@ -129,7 +129,7 @@ function JobRow({
 
   return (
     <>
-      <li className="flex flex-col gap-1 px-3 py-2">
+      <li className="flex flex-col gap-1.5 px-4 py-3">
         <div className="flex items-center gap-2">
           <RowStatusIcon status={status} queueStatus={job.queueStatus} />
           <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
@@ -307,7 +307,7 @@ export function JobsPanel({
         aria-live="polite"
         inert={collapsed}
         className={cn(
-          'mr-4 w-80 rounded-lg border border-border bg-surface shadow-lg transition-all duration-base ease-standard',
+          'mr-3 w-[min(360px,calc(100vw-1.5rem))] rounded-xl sm:mr-4 border border-border bg-surface shadow-lg transition-all duration-base ease-standard',
           collapsed
             ? 'pointer-events-none translate-x-[calc(100%+1rem)] opacity-0'
             : visible
@@ -315,7 +315,7 @@ export function JobsPanel({
               : 'pointer-events-none translate-y-4 opacity-0',
         )}
       >
-        <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+        <div className="flex items-center gap-2 border-b border-border px-4 py-2.5">
           <span className="flex-1 text-sm font-medium text-foreground">
             {t('jobs.tasks')}
             <span className="ml-1.5 font-mono text-xs text-foreground-tertiary">
@@ -343,7 +343,7 @@ export function JobsPanel({
             <ChevronRight />
           </IconButton>
         </div>
-        <ul className="max-h-72 divide-y divide-border-subtle overflow-y-auto">
+        <ul className="max-h-[min(360px,55dvh)] divide-y divide-border-subtle overflow-y-auto overscroll-contain">
           {jobs.map((job) => (
             <JobRow
               key={job.id}

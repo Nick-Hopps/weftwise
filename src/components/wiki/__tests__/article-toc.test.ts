@@ -17,6 +17,17 @@ describe('getActiveHeadingId', () => {
     expect(getActiveHeadingId(positions, 1200)).toBe('third');
   });
 
+  it('到达页尾时标记最后一节，目录跳到无法贴顶的小节时保留该小节', () => {
+    expect(getActiveHeadingId(positions, 160, { scrolled: true, anchor: '' })).toBe('third');
+    expect(getActiveHeadingId(positions, 160, { scrolled: true, anchor: 'second' })).toBe('second');
+    expect(getActiveHeadingId(positions, 260, { scrolled: true, anchor: 'first' })).toBe('third');
+  });
+
+  it('短文无需滚动时默认第一节，仍可通过目录选择其他章节', () => {
+    expect(getActiveHeadingId(positions, 80, { scrolled: false, anchor: '' })).toBe('first');
+    expect(getActiveHeadingId(positions, 80, { scrolled: false, anchor: 'third' })).toBe('third');
+  });
+
   it('没有标题时返回 null', () => {
     expect(getActiveHeadingId([], 80)).toBeNull();
   });

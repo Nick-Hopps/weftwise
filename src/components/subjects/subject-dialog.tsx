@@ -12,6 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { X, Trash2, ChevronRight, Download } from 'lucide-react';
 import { normalizeSubjectSlug, sanitizeSubjectSlugInput } from '@/lib/slug';
 import { DEFAULT_AUGMENTATION_LEVEL, type AugmentationLevel, type SubjectListEntry } from '@/lib/contracts';
+import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { useUIStore } from '@/stores/ui-store';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
 import { useSwitchSubject } from '@/hooks/use-switch-subject';
@@ -33,6 +34,7 @@ const SUBJECTS_QUERY_KEY = ['subjects'] as const;
 
 export function SubjectDialog() {
   const dialog = useUIStore((s) => s.subjectDialog);
+  const focusRef = useDialogFocus(dialog.open);
   const close = useUIStore((s) => s.closeSubjectDialog);
 
   useEffect(() => {
@@ -52,13 +54,14 @@ export function SubjectDialog() {
       onClick={(e) => {
         if (e.target === e.currentTarget) close();
       }}
-      className="fixed inset-0 z-command flex items-start justify-center pt-[12vh] bg-overlay/40 backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-command flex items-center justify-center bg-overlay/40 backdrop-blur-sm animate-fade-in"
     >
       <div
+        ref={focusRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="subject-dialog-title"
-        className="w-full max-w-md mx-4 flex flex-col bg-surface rounded-lg shadow-lg border border-border overflow-hidden animate-slide-down"
+        className="w-full max-w-lg max-h-[92dvh] mx-3 flex flex-col bg-surface rounded-2xl shadow-lg border border-border overflow-y-auto overscroll-contain animate-slide-down"
       >
         {dialog.mode === 'create' ? (
           <CreateSubjectBody onClose={close} />
@@ -73,11 +76,11 @@ export function SubjectDialog() {
 function DialogHeader({ title, onClose }: { title: string; onClose: () => void }) {
   const { t } = useI18n();
   return (
-    <div className="flex items-center justify-between h-12 shrink-0 px-4 border-b border-border">
-      <h2 id="subject-dialog-title" className="text-sm font-semibold text-foreground">
+    <div className="flex items-center justify-between h-14 shrink-0 px-5 border-b border-border">
+      <h2 id="subject-dialog-title" className="text-base font-semibold text-foreground">
         {title}
       </h2>
-      <IconButton size="sm" onClick={onClose} aria-label={t('subjects.dialog.close')}>
+      <IconButton size="base" onClick={onClose} aria-label={t('subjects.dialog.close')}>
         <X />
       </IconButton>
     </div>
@@ -95,7 +98,7 @@ function Field({
 }) {
   return (
     <div>
-      <label className="block text-xs font-medium text-foreground-secondary mb-1">
+      <label className="block text-sm font-medium text-foreground mb-1.5">
         {label}
         {hint && <span className="ml-1 font-normal text-foreground-tertiary">({hint})</span>}
       </label>
@@ -162,10 +165,10 @@ function CreateSubjectBody({ onClose }: { onClose: () => void }) {
   return (
     <>
       <DialogHeader title={t('subjects.dialog.createTitle')} onClose={onClose} />
-      <form onSubmit={handleSubmit} onKeyDown={blockImeEnterSubmit} className="p-4 space-y-4">
+      <form onSubmit={handleSubmit} onKeyDown={blockImeEnterSubmit} className="p-5 space-y-5">
         <Field label={t('subjects.dialog.name')}>
           <Input
-            autoFocus
+            data-initial-focus
             value={name}
             onChange={(e) => {
               setName(e.target.value);
@@ -266,16 +269,20 @@ function EditSubjectBody({
   const [error, setError] = useState<string | null>(null);
   const [confirmArmed, setConfirmArmed] = useState(false);
 
-  // 载入/切换目标 subject 时回填表单。
+  // 只在目标或可编辑字段变化时回填，避免页面数更新覆盖未保存的编辑。
+  const recordId = subject?.id;
+  const initialName = subject?.name;
+  const initialDescription = subject?.description;
+  const initialLevel = subject?.augmentationLevel;
   useEffect(() => {
-    if (subject) {
-      setName(subject.name);
-      setDescription(subject.description ?? '');
-      setAugmentation(subject.augmentationLevel);
+    if (recordId && initialName !== undefined && initialLevel !== undefined) {
+      setName(initialName);
+      setDescription(initialDescription ?? '');
+      setAugmentation(initialLevel);
       setError(null);
       setConfirmArmed(false);
     }
-  }, [subject?.id, subject?.name, subject?.description, subject?.augmentationLevel]);
+  }, [recordId, initialName, initialDescription, initialLevel]);
 
   const patchMutation = useMutation({
     mutationFn: patchSubject,
@@ -342,9 +349,9 @@ function EditSubjectBody({
   return (
     <>
       <DialogHeader title={t('subjects.dialog.settingsTitle')} onClose={onClose} />
-      <form onSubmit={handleSubmit} onKeyDown={blockImeEnterSubmit} className="p-4 space-y-4">
+      <form onSubmit={handleSubmit} onKeyDown={blockImeEnterSubmit} className="p-5 space-y-5">
         <Field label={t('subjects.dialog.name')}>
-          <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+          <Input data-initial-focus value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
 
         <Field label={t('subjects.dialog.slug')}>

@@ -1,0 +1,86 @@
+// @vitest-environment jsdom
+import '@/test/local-storage-shim';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { useUIStore } from '@/stores/ui-store';
+import { MiniGraphView } from '@/components/graph/mini-graph-view';
+import { FullMap } from '../full-map';
+
+const graph = vi.hoisted(() => ({
+  mount: vi.fn(), animate: vi.fn(), elements: vi.fn(), fit: vi.fn(), resize: vi.fn(), use: vi.fn(), zoom: vi.fn(),
+  minZoom: () => 0.25, maxZoom: () => 4, width: () => 360, height: () => 640,
+  selected: null as string | null, select: vi.fn(),
+}));
+vi.mock('@/components/graph/use-wiki-graph', () => ({
+  useWikiGraph: (...args: unknown[]) => {
+    graph.use(...args);
+    return {
+      stats: { nodes: 3, edges: 2, orphans: 0 },
+      cyRef: { current: graph }, simRef: { current: null }, resetMode: vi.fn(), mode: graph.selected ? 'mastery' : 'structure',
+      selectedSlug: graph.selected, setSelectedSlug: graph.select,
+    };
+  },
+}));
+afterEach(() => {
+  cleanup();
+  graph.selected = null;
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+  useUIStore.setState(useUIStore.getInitialState());
+});
+
+it('全图可以按按钮围绕当前视口中心缩放，不越过比例边界', () => {
+  render(<FullMap currentSlug="neural" onClose={vi.fn()} />);
+  graph.zoom.mockReturnValue(3.9);
+  fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+  expect(graph.zoom).toHaveBeenLastCalledWith({ level: 4, renderedPosition: { x: 180, y: 320 } });
+  graph.zoom.mockReturnValue(0.26);
+  fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
+  expect(graph.zoom).toHaveBeenLastCalledWith({ level: 0.25, renderedPosition: { x: 180, y: 320 } });
+});
+
+it('证据链接定位到当前主题，Esc 优先关闭证据再退出全图', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ mastery: null })));
+  graph.selected = 'neural';
+  useUIStore.setState({ currentSubjectId: 'two', currentSubjectSlug: 'cognition' });
+  const onClose = vi.fn();
+  render(<FullMap currentSlug="neural" onClose={onClose} />);
+  const link = screen.getByRole('link', { name: 'Open page' });
+  fireEvent.keyDown(link, { key: 'Escape' });
+  expect(graph.select).toHaveBeenCalledWith(null);
+  expect(onClose).not.toHaveBeenCalled();
+  expect(link.getAttribute('href')).toBe('/wiki/neural?s=cognition');
+  link.addEventListener('click', (event) => event.preventDefault());
+  fireEvent.click(link, { ctrlKey: true });
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.click(link);
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it('从局部图展开时保留当前页，改变窗口尺寸后重新适配，关闭则停止适配', () => {
+  const onClose = vi.fn();
+  const { unmount } = render(<FullMap currentSlug="neural" onClose={onClose} />);
+  expect(graph.use).toHaveBeenCalledWith(expect.anything(), 'neural', 'overview');
+  expect(graph.fit).not.toHaveBeenCalled();
+  fireEvent(window, new Event('resize'));
+  expect(graph.resize).toHaveBeenCalledOnce();
+  expect(graph.fit).toHaveBeenCalledOnce();
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+  expect(onClose).toHaveBeenCalledOnce();
+  unmount();
+  fireEvent(window, new Event('resize'));
+  expect(graph.fit).toHaveBeenCalledOnce();
+});
+
+it('从阅读侧栏展开再退出时焦点回到展开按钮', () => {
+  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
+  graph.zoom.mockReturnValue(1);
+  render(<MiniGraphView currentSlug="a" />);
+  const expand = () => screen.getByRole('button', { name: 'Expand graph to fullscreen' });
+  expand().focus();
+  fireEvent.click(expand());
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close fullscreen (Esc)' }));
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(expand());
+});

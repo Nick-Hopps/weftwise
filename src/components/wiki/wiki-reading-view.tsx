@@ -20,6 +20,7 @@ import { PageActions } from './page-actions';
 import { SelectionAskButton } from './selection-ask-button';
 import { ExplainCardsLayer } from './explain-cards-layer';
 import { HighlightsLayer } from './highlights-layer';
+import { useMatchesMobile } from '@/hooks/use-matches-mobile';
 import { useExplainCards } from '@/hooks/use-explain-cards';
 import { usePageHighlights } from '@/hooks/use-highlights';
 import { ReadingProgress } from './reading-progress';
@@ -123,6 +124,8 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
 
   const canSplit = sourceCount > 0;
   const showSplit = split && canSplit;
+  const isMobile = useMatchesMobile();
+  const scrollInColumn = showSplit && !isMobile;
 
   // Restore the reader's split preference after hydration (avoids SSR mismatch).
   useEffect(() => {
@@ -244,7 +247,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   // ReadingProgress 各渲染一次是因为它是 JSX 节点，hook 不能跟着分支走。
   usePageReadBeacon({
     containerRef: articleRef,
-    useContainerScroll: showSplit,
+    useContainerScroll: scrollInColumn,
     slug,
     subjectSlug: props.subjectSlug,
   });
@@ -263,7 +266,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
       <ArticleToc
         headings={tocHeadings}
         containerRef={articleRef}
-        useContainerScroll={showSplit}
+        useContainerScroll={scrollInColumn}
       />
       <div className="wiki-reading-body min-w-0">
         <PageRenderer
@@ -284,7 +287,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
       <div className="flex flex-col lg:h-[calc(100vh-var(--header-height))]">
         <div className="grid grid-cols-1 lg:grid-cols-2 lg:flex-1 lg:min-h-0">
           <div ref={articleRef} className="wiki-reading-container relative min-w-0 lg:overflow-y-auto">
-            <ReadingProgress containerRef={articleRef} useContainerScroll />
+            <ReadingProgress containerRef={articleRef} useContainerScroll={scrollInColumn} />
             {article}
             <SelectionAskButton
               containerRef={articleRef}
@@ -350,7 +353,7 @@ function Backlinks({ backlinks }: { backlinks: BacklinkItem[] }) {
   if (backlinks.length === 0) return null;
   return (
     <div className="mx-auto w-full max-w-[var(--reading-max-width)] px-5 pb-14 sm:px-8">
-      <div className="border-t border-border-subtle pt-7">
+      <div className="border-t border-border-subtle pt-6">
         <SectionLabel className="mb-2 flex items-center gap-1.5">
           <Link2 className="h-3 w-3" />
           {t('wiki.linkedFrom')}
@@ -360,9 +363,9 @@ function Backlinks({ backlinks }: { backlinks: BacklinkItem[] }) {
             <li key={bl.key}>
               <Link
                 href={bl.href}
-                className="flex min-h-10 w-full items-center gap-2 px-1 py-2 text-sm font-medium text-foreground-secondary transition-colors hover:bg-subtle hover:px-2 hover:text-accent-strong focus-ring"
+                className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2 py-2 text-sm font-medium text-foreground-secondary [overflow-wrap:anywhere] transition-colors hover:bg-accent-subtle hover:text-accent-strong focus-ring"
               >
-                <Link2 className="h-3.5 w-3.5 text-foreground-tertiary" aria-hidden />
+                <Link2 className="h-4 w-4 shrink-0 text-accent" aria-hidden />
                 {bl.title}
               </Link>
             </li>
@@ -443,7 +446,7 @@ function SourcesPane({
       </div>
 
       {/* source meta line */}
-      <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle bg-surface px-4 py-[7px] text-[11.5px] text-foreground-tertiary">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle bg-surface px-4 py-2.5 text-xs text-foreground-tertiary">
         <span className="font-semibold uppercase tracking-wide text-foreground-secondary">
           {src.meta ?? src.format}
         </span>
@@ -493,8 +496,8 @@ function SourceBody({ source }: { source: PageSourceDoc }) {
 
   if (source.format === 'markdown') {
     return (
-      <div className="mx-auto max-w-[62ch] px-7 pb-[72px] pt-7">
-        <div className="font-prose text-md text-prose-body [&_blockquote]:my-4 [&_blockquote]:border-l-2 [&_blockquote]:border-prose-quote [&_blockquote]:pl-4 [&_code]:rounded-sm [&_code]:bg-prose-code-bg [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.875em] [&_h1]:mb-3 [&_h1]:mt-6 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:text-prose-heading [&_h2]:mb-2 [&_h2]:mt-5 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-prose-heading [&_li]:mb-1 [&_ol]:mb-4 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:mb-4 [&_pre]:my-4 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-prose-code-bg [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-sm [&_strong]:font-semibold [&_strong]:text-prose-heading [&_ul]:mb-4 [&_ul]:list-disc [&_ul]:pl-6">
+      <div className="mx-auto max-w-[66ch] break-words px-5 pb-[72px] pt-6 sm:px-7">
+        <div className="font-prose text-[length:var(--wiki-body-font-size)] leading-[1.75] text-prose-body [&_blockquote]:my-4 [&_blockquote]:border-l-2 [&_blockquote]:border-prose-quote [&_blockquote]:pl-4 [&_code]:rounded-sm [&_code]:bg-prose-code-bg [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.875em] [&_h1]:mb-3 [&_h1]:mt-6 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:text-prose-heading [&_h2]:mb-2 [&_h2]:mt-5 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-prose-heading [&_li]:mb-1 [&_ol]:mb-4 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:mb-4 [&_pre]:my-4 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-prose-code-bg [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-sm [&_strong]:font-semibold [&_strong]:text-prose-heading [&_ul]:mb-4 [&_ul]:list-disc [&_ul]:pl-6">
           {renderMarkdown(source.text ?? '')}
         </div>
       </div>

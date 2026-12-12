@@ -5,7 +5,7 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/cn';
 
 export const tagVariants = cva(
-  'inline-flex items-center gap-1 font-medium whitespace-nowrap',
+  'inline-flex max-w-full items-center gap-1 truncate font-medium',
   {
     variants: {
       tone: {
@@ -16,7 +16,7 @@ export const tagVariants = cva(
         danger:  'bg-danger-bg text-danger',
       },
       size: {
-        sm:   'text-xs h-5 px-1.5 rounded-sm',
+        sm:   'text-xs h-[22px] px-2 rounded-sm',
         base: 'text-xs h-6 px-2 rounded-sm',
       },
     },

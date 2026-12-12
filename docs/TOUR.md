@@ -61,6 +61,8 @@ AI SDK 5 底层使用 `streamObject` / `streamText`，一次性结果也先流�
 
 ## 8. 检索与评估
 
+界面搜索从 `components/search/command-palette.tsx` 经 `useWikiSearch` 进入 `GET /api/search` 和 `pages-repo.ts::searchWorkspacePages`。每次打开默认显式传 `scope=all`，切回当前主题后按 `subjectId` 限定。标题片段和 FTS 结果按页面身份合并，跳转带目标主题。问答检索仍限当前主题。
+
 阅读 `search/vector-math.ts`、`semantic-search.ts`、`hybrid-retrieval.ts`、`web-search.ts`、`eval-metrics.ts`。
 
 理解 Float32 向量存储、cosine topK、FTS/向量 RRF 合并，以及未配置 embedding 时退化为 FTS。Web Search 设置实时从 `app_settings` 读取，查询与抓取分别通过统一搜索边界。
@@ -131,7 +133,9 @@ UI 状态放 Zustand，当前 persist v7；全局设置/读者背景由服务器
 
 阅读 [Components 模块说明](../src/components/CLAUDE.md)，再看 `layout/shell.tsx`、`ask-ai-floating-panel.tsx`、`context-panel-context-tab.tsx` 和各工作台组件。
 
-三联布局由导航、阅读区与上下文检查器组成；Ask AI 是独立悬浮工作面。正文选区/空白双击触发问答，Graph 显示结构或掌握度。Subjects 支持创建、切换、删除和 ZIP 迁移，Tags/Health/History 复用工作台布局，Settings 汇集全局参数、读者背景、Web Search 和用量。
+首页用 `getSubjectGraph` 获取当前主题页面与有向边。`dashboard/exploration.ts` 选取相邻页面最多的起点。`explorer.tsx` 提供局部图、关联列表和前一步，打开全图才载入 Cytoscape。窄屏预览移到图下。
+
+阅读布局由可收起的导航、正文与上下文检查器组成。检查器的反向链接可能来自其他主题，`useSubjectDirectory` 用来源主题 ID 查找名称和跳转所需的 slug。Ask AI 是独立悬浮工作面。正文选区/空白双击触发问答，Graph 显示结构或掌握度。Subjects 支持创建、切换、删除和 ZIP 迁移，Tags/Health/History 复用工作台布局，Settings 汇集全局参数、读者背景、Web Search 和用量。
 
 ## 17. 跟踪与验证
 

@@ -25,7 +25,7 @@ export function ChatToolbar({
   return (
     <div
       data-ask-ai-toolbar
-      className="flex h-10 shrink-0 items-center gap-1 border-b border-border-subtle px-2.5"
+      className="flex h-12 shrink-0 items-center gap-1 border-b border-border-subtle bg-canvas/60 px-3"
     >
       <div className="min-w-0 flex-1">{conversationSwitcher}</div>
       <div className="flex shrink-0 items-center gap-0.5 border-l border-border-subtle pl-1.5">
@@ -33,7 +33,7 @@ export function ChatToolbar({
           type="button"
           aria-label={t('chat.newConversation')}
           data-tip={t('chat.newConversation')}
-          className={`${iconButtonVariants({ size: 'sm' })} tip tip-b`}
+          className={`${iconButtonVariants({ size: 'base' })} tip tip-br`}
           onClick={onNewConversation}
         >
           <MessageSquarePlus className="h-3 w-3" />
@@ -42,7 +42,7 @@ export function ChatToolbar({
           type="button"
           aria-label={t('chat.clearConversation')}
           data-tip={t('common.clear')}
-          className={`${iconButtonVariants({ size: 'sm' })} tip tip-b`}
+          className={`${iconButtonVariants({ size: 'base' })} tip tip-br`}
           disabled={!canClear}
           onClick={onClear}
         >

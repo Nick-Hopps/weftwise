@@ -31,9 +31,9 @@ export default function FrontmatterDisplay({
   const hasProps = tags.length > 0 || sources.length > 0 || created || updated;
 
   return (
-    <header className="mb-10 border-b border-border-subtle pb-7">
-      <div className="mb-5 flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
-        <h1 className="min-w-0 font-display text-3xl font-semibold leading-[1.18] tracking-normal text-prose-heading sm:shrink-0 sm:text-[36px]">
+    <header className="mb-6 border-b border-border-subtle pb-5 sm:mb-8 sm:pb-6">
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <h1 className="min-w-0 font-display text-[26px] font-semibold leading-[1.3] tracking-tight text-prose-heading [overflow-wrap:anywhere] sm:text-[34px]">
           {title}
         </h1>
         {actions}
@@ -42,9 +42,9 @@ export default function FrontmatterDisplay({
       {hasProps && (
         <dl className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-foreground-tertiary">
           {tags.filter((t) => t !== 'meta').length > 0 && (
-            <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
+            <div className="flex w-full min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:w-auto">
               <dt className="sr-only">{t('wiki.frontmatter.tags')}</dt>
-              <dd className="flex flex-wrap gap-1.5">
+              <dd className="flex min-w-0 max-w-full flex-wrap gap-1.5">
                 {tags.filter((t) => t !== 'meta').map((t) =>
                   subjectSlug ? (
                     <TagLink key={t} tag={t} subjectSlug={subjectSlug} size="base" />
@@ -57,7 +57,7 @@ export default function FrontmatterDisplay({
           )}
           {sources.length > 0 && (
             <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto">
-              <dt>{t('wiki.frontmatter.sources')}</dt>
+              <dt className="shrink-0">{t('wiki.frontmatter.sources')}</dt>
               <dd className="max-w-[320px] truncate text-foreground-secondary" title={sources.join(', ')}>
                 {sources.join(', ')}
               </dd>
@@ -67,7 +67,7 @@ export default function FrontmatterDisplay({
             <div className="flex items-center gap-1.5">
               <dt>{t('wiki.frontmatter.created')}</dt>
               <dd>
-                <time dateTime={created} className="font-mono text-foreground-secondary">
+                <time dateTime={created} className="tabular-nums text-foreground-secondary">
                   {formatDate(created, { year: 'numeric', month: 'short', day: 'numeric' })}
                 </time>
               </dd>
@@ -77,7 +77,7 @@ export default function FrontmatterDisplay({
             <div className="flex items-center gap-1.5">
               <dt>{t('wiki.frontmatter.updated')}</dt>
               <dd>
-                <time dateTime={updated} className="font-mono text-foreground-secondary">
+                <time dateTime={updated} className="tabular-nums text-foreground-secondary">
                   {formatDate(updated, { year: 'numeric', month: 'short', day: 'numeric' })}
                 </time>
               </dd>

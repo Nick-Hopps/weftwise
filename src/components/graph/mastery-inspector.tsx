@@ -8,6 +8,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ExternalLink, X } from 'lucide-react';
+import { withSubjectParam } from '@/lib/subject-nav';
 import { IconButton } from '@/components/ui/icon-button';
 import { useApiFetch } from '@/lib/api-fetch';
 import { useI18n } from '@/components/i18n-provider';
@@ -17,9 +18,10 @@ interface MasteryInspectorProps {
   slug: string;
   subjectSlug?: string;
   onClose: () => void;
+  onNavigate?: () => void;
 }
 
-export function MasteryInspector({ slug, subjectSlug, onClose }: MasteryInspectorProps) {
+export function MasteryInspector({ slug, subjectSlug, onClose, onNavigate }: MasteryInspectorProps) {
   const { t } = useI18n();
   const apiFetch = useApiFetch();
   const [verdict, setVerdict] = useState<MasteryVerdict | null>(null);
@@ -44,25 +46,28 @@ export function MasteryInspector({ slug, subjectSlug, onClose }: MasteryInspecto
     return () => { cancelled = true; };
   }, [apiFetch, slug]);
 
-  const href = subjectSlug ? `/wiki/${slug}?s=${subjectSlug}` : `/wiki/${slug}`;
+  const href = subjectSlug ? withSubjectParam('/wiki/' + slug, subjectSlug) : '/wiki/' + slug;
 
   return (
     <aside
       aria-label={t('graph.mastery.inspector')}
-      className="absolute bottom-4 left-5 z-10 w-80 max-h-[60%] overflow-y-auto rounded-md bg-surface/95 ring-1 ring-border/60 shadow-md text-xs"
+      className="absolute bottom-3 left-3 z-20 max-h-[60%] w-80 max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-xl bg-surface/95 text-sm shadow-lg ring-1 ring-border lg:bottom-5 lg:left-5"
     >
       <header className="sticky top-0 flex items-center justify-between gap-2 px-3 py-2 border-b border-border-subtle bg-surface/95">
         <span className="font-medium text-foreground truncate">{slug}</span>
         <div className="flex items-center gap-1 shrink-0">
           <Link
             href={href}
+            onClick={(event) => {
+              if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) onNavigate?.();
+            }}
             aria-label={t('graph.mastery.openPage')}
             title={t('graph.mastery.openPage')}
-            className="p-1 text-foreground-tertiary hover:text-link transition-colors duration-fast"
+            className="rounded-md p-2 text-foreground-secondary transition-colors duration-fast hover:text-link focus-ring"
           >
             <ExternalLink className="h-3.5 w-3.5" />
           </Link>
-          <IconButton size="sm" onClick={onClose} aria-label={t('graph.mastery.closeInspector')}>
+          <IconButton size="base" onClick={onClose} aria-label={t('graph.mastery.closeInspector')}>
             <X />
           </IconButton>
         </div>

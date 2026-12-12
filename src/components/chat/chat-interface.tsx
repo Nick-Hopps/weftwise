@@ -30,6 +30,7 @@ import { createSSEParser } from '@/lib/sse-parser';
 import { useUIStore } from '@/stores/ui-store';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
 import { cn } from '@/lib/cn';
+import { wikiSlugFromPath } from '@/lib/route-params';
 import { isImeComposing } from '@/lib/keyboard';
 import { dispatchJobStarted, jobStartedDetailForAction } from '@/lib/job-started-event';
 import { buildUserMessageReferences } from '@/lib/chat-reference';
@@ -107,19 +108,8 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
   const consumePendingChatReference = useUIStore((s) => s.consumePendingChatReference);
   const apiFetchClient = useApiFetch();
 
-  // Derive the currently-open wiki page slug from the route so that questions
-  // typed in the context panel's chat tab are always answered with that page
-  // in context — even when FTS over the raw question returns nothing.
-  const currentPageSlug = useMemo(() => {
-    if (!pathname) return undefined;
-    const match = pathname.match(/^\/wiki\/(.+)$/);
-    if (!match) return undefined;
-    try {
-      return decodeURIComponent(match[1]);
-    } catch {
-      return match[1];
-    }
-  }, [pathname]);
+  // 阅读页和编辑页都引用当前主题中已保存的正文。
+  const currentPageSlug = wikiSlugFromPath(pathname ?? '') ?? undefined;
 
   // Referenceable passages from the open page (context-panel chat only).
   const { id: ctxSubjectId, slug: ctxSubjectSlug } = useCurrentSubject();
@@ -129,7 +119,7 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
     queryFn: async () => {
       if (!currentPageSlug) return null;
       const res = await apiFetchClient(`/api/pages/${currentPageSlug}`);
-      if (!res.ok) return null;
+      if (!res.ok) throw new Error('Page ' + res.status);
       return (await res.json()) as { title: string; content: string };
     },
     enabled: canReference && !!ctxSubjectId,
@@ -146,16 +136,14 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
   const [refs, setRefs] = useState<Passage[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [composerFocused, setComposerFocused] = useState(false);
-  // Drop pinned references when navigating to a different page.
-  // 用 ref 守卫：仅在 slug 真正变化时清空，不在挂载时清——否则（含 React
-  // StrictMode dev 双挂载）会把刚通过选区信箱 pin 进来的引用误清掉。
-  const prevPageSlugRef = useRef(currentPageSlug);
+  // 页面身份包含主题。用 ref 区分切页和初次挂载，保留从选区刚送来的引用。
+  const prevPage = useRef({ subjectId: ctxSubjectId, slug: currentPageSlug });
   useEffect(() => {
-    if (prevPageSlugRef.current === currentPageSlug) return;
-    prevPageSlugRef.current = currentPageSlug;
+    if (prevPage.current.subjectId === ctxSubjectId && prevPage.current.slug === currentPageSlug) return;
+    prevPage.current = { subjectId: ctxSubjectId, slug: currentPageSlug };
     setRefs([]);
     setPickerOpen(false);
-  }, [currentPageSlug]);
+  }, [ctxSubjectId, currentPageSlug]);
 
   // 选中正文文本点「Ask AI」→ ui-store 信箱 → 这里 pin 进引用并聚焦。
   // 仅 embedded（右侧面板）变体消费，避免命令面板等其它实例抢占。
@@ -258,13 +246,12 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
     });
   };
 
-  const performReset = useCallback(async () => {
-    setIsLoading(true);
+  // 确认绑定发问时的主题，绝不能从晚到的响应中重新选择重置目标。
+  const performReset = useCallback(async (subjectId: string | null, signal: AbortSignal) => {
+    const active = () => !signal.aborted && useUIStore.getState().currentSubjectId === subjectId;
+    if (!active()) return;
     try {
-      // Chat reset is always subject-scoped. If the bootstrap hasn't resolved
-      // a subject yet we MUST refuse — sending an empty body to /api/reset
-      // would clear every subject in the database.
-      const subjectId = useUIStore.getState().currentSubjectId;
+      // 缺少主题会触发全局重置，必须拒绝。
       if (!subjectId) {
         throw new Error(t('chat.save.subjectLoading'));
       }
@@ -281,16 +268,16 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
         ['pages', 'page-detail', 'graph', 'search', 'jobs', 'backlinks', 'context', 'frontmatter']
           .map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
       );
+      if (!active()) return;
       router.refresh();
       updateLastAssistant((msg) => ({
         ...msg,
         content: t('chat.reset.completed'),
       }));
     } catch (err) {
+      if (!active()) return;
       const msg = err instanceof Error ? err.message : String(err);
       updateLastAssistant((m) => ({ ...m, content: t('chat.reset.failed', { error: msg }) }));
-    } finally {
-      setIsLoading(false);
     }
   }, [queryClient, router, t]);
 
@@ -370,11 +357,15 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
     setIsLoading(true);
     setMessages((prev) => [...prev, createOutgoingUserMessage(question, userReferences)]);
     setMessages((prev) => [...prev, { role: 'assistant', content: '', citations: [] }]);
-    abortRef.current = new AbortController();
+    const subjectId = useUIStore.getState().currentSubjectId;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    // 即使 fetch 忽略取消，或用户已经回到原主题，旧流也不得写入新会话。
+    const active = () => abortRef.current === controller && !controller.signal.aborted
+      && useUIStore.getState().currentSubjectId === subjectId;
     let streamBatcher: MessageStreamBatcher | null = null;
 
     try {
-      const subjectId = useUIStore.getState().currentSubjectId;
       const queryBody: Record<string, unknown> = {
         question: backendQuestion,
         userQuestion: question,
@@ -398,11 +389,16 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(queryBody),
-        signal: abortRef.current.signal,
+        signal: controller.signal,
       });
+      if (!active()) {
+        await response.body?.cancel();
+        return;
+      }
 
       if (!response.ok || !response.body) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
+        if (!active()) return;
         const errMsg = body.error ?? `Error: HTTP ${response.status}`;
         updateLastAssistant((msg) => ({ ...msg, content: errMsg }));
         return;
@@ -415,13 +411,14 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
       let fullContent = '';
       let shouldResetAfterStream = false;
       streamBatcher = createMessageStreamBatcher((content) => {
-        updateLastAssistant((message) => ({ ...message, content }));
+        if (active()) updateLastAssistant((message) => ({ ...message, content }));
       });
       streamBatcherRef.current = streamBatcher;
 
       try {
         while (true) {
           const { done, value } = await reader.read();
+          if (!active()) return;
           if (done) break;
           const chunk = decoder.decode(value, { stream: true });
           parser.push(chunk, ({ event, data }) => {
@@ -480,12 +477,13 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
         }
       } finally {
         reader.releaseLock();
-        readerRef.current = null;
+        if (readerRef.current === reader) readerRef.current = null;
       }
       streamBatcher.flush();
-      if (shouldResetAfterStream) await performReset();
+      if (shouldResetAfterStream) await performReset(subjectId, controller.signal);
     } catch (err) {
       streamBatcher?.cancel();
+      if (!active()) return;
       if ((err as Error).name === 'AbortError') {
         setMessages((prev) => {
           const last = prev[prev.length - 1];
@@ -498,19 +496,27 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
       updateLastAssistant((msg) => ({ ...msg, content: errMsg }));
     } finally {
       if (streamBatcherRef.current === streamBatcher) streamBatcherRef.current = null;
-      setIsLoading(false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setIsLoading(false);
+      }
     }
   }, [input, isLoading, resetConfirmationState, performReset, currentPageSlug, ctxSubjectSlug, refs, pageContent, setCurrentConversation, queryClient]);
 
-  // Abort any in-flight SSE stream when the component unmounts to avoid
-  // leaking work and stale setState calls after the panel closes.
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
-      readerRef.current?.cancel().catch(() => {});
-      streamBatcherRef.current?.cancel();
-    };
+  const cancelStream = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    readerRef.current?.cancel().catch(() => {});
+    readerRef.current = null;
+    streamBatcherRef.current?.cancel();
+    streamBatcherRef.current = null;
   }, []);
+
+  // 面板隐藏时仍可接收同主题回答，换主题或卸载时才取消。
+  useEffect(() => {
+    setIsLoading(false);
+    return cancelStream;
+  }, [ctxSubjectId, cancelStream]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (isImeComposing(e)) return;
@@ -521,13 +527,13 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
   };
 
   const handleStop = useCallback(() => {
-    streamBatcherRef.current?.cancel();
-    streamBatcherRef.current = null;
-    abortRef.current?.abort();
-    readerRef.current?.cancel();
-    readerRef.current = null;
+    cancelStream();
+    setMessages((prev) => {
+      const last = prev.at(-1);
+      return last?.role === 'assistant' && !last.content ? prev.slice(0, -1) : prev;
+    });
     setIsLoading(false);
-  }, []);
+  }, [cancelStream]);
 
   const handleClear = useCallback(() => {
     if (isLoading) handleStop();
@@ -582,6 +588,7 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
         key={currentConversationId ?? 'none'}
         messages={messages}
         isStreaming={isLoading}
+        hasPage={!!currentPageSlug}
         onSuggestionClick={(s) => {
           setInput(s);
           textareaRef.current?.focus();
@@ -602,7 +609,7 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
         </div>
       )}
 
-      <div className="relative border-t border-border p-3">
+      <div className="relative shrink-0 p-3 pt-2">
         {pickerOpen && canReference && (
           <ReferencePicker
             passages={passages}
@@ -620,9 +627,9 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
             action row, with a focus ring on the whole container. */}
         <div
           className={cn(
-            'overflow-hidden rounded-lg border bg-canvas transition-[border-color,box-shadow] duration-fast ease-standard',
+            'overflow-hidden rounded-xl border bg-canvas transition-[border-color,box-shadow] duration-fast ease-standard',
             composerFocused
-              ? 'border-border-strong ring-[3px] ring-accent/20'
+              ? 'border-accent ring-[3px] ring-accent/10'
               : 'border-border',
           )}
         >
@@ -661,9 +668,11 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
             onKeyDown={handleKeyDown}
             onFocus={() => setComposerFocused(true)}
             onBlur={() => setComposerFocused(false)}
+            data-initial-focus
+            aria-label={t('chat.placeholder')}
             placeholder={t('chat.placeholder')}
             rows={2}
-            className="block w-full resize-none border-0 bg-transparent px-3 pb-1 pt-2.5 text-sm leading-5 text-foreground placeholder:text-input-placeholder focus:outline-none"
+            className="block w-full resize-none border-0 bg-transparent px-3.5 pb-1 pt-3 text-base leading-6 sm:text-sm text-foreground placeholder:text-input-placeholder focus:outline-none"
           />
 
           <div className="flex items-center justify-between px-2 pb-2 pt-0.5">
@@ -673,7 +682,7 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
               disabled={!canRef}
               title={canRef ? undefined : t('chat.referenceUnavailable')}
               className={cn(
-                'inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2 text-xs transition-colors focus-ring',
+                'inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-xs transition-colors focus-ring',
                 canRef
                   ? 'text-foreground-secondary hover:bg-subtle'
                   : 'cursor-not-allowed text-foreground-tertiary opacity-60',

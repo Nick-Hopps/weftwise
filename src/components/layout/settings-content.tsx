@@ -27,10 +27,7 @@ import { fetchSubjects } from '@/components/subjects/subjects-api';
 import { useProfile, useUpdateProfile } from '@/hooks/use-profile';
 import { useI18n } from '@/components/i18n-provider';
 import type { Locale } from '@/lib/i18n/config';
-import type { MessageKey } from '@/lib/i18n/messages';
-import type { I18n } from '@/lib/i18n/translator';
 import {
-  SettingRow,
   SwitchRow,
   SegmentedRow,
   SelectRow,
@@ -93,11 +90,11 @@ export function SettingsContent(props: SettingsContentProps) {
   const sections: readonly SettingsSectionId[] = SETTINGS_SECTIONS[props.active];
 
   return (
-    <div className="flex-1 overflow-y-auto bg-subtle/30">
-      <div key={props.active} className="animate-fade-in p-5 md:p-7">
+    <div className="min-w-0 flex-1 overflow-y-auto overscroll-contain bg-surface">
+      <div key={props.active} className="p-4 motion-safe:animate-fade-in sm:p-6 md:p-7">
         <header className="mb-6">
-          <h3 className="text-base font-semibold text-foreground">{category?.label}</h3>
-          <p className="mt-1 text-xs text-foreground-tertiary">{category?.description}</p>
+          <h3 className="text-xl font-semibold tracking-tight text-foreground">{category?.label}</h3>
+          <p className="mt-1.5 text-sm leading-relaxed text-foreground-secondary">{category?.description}</p>
         </header>
 
         <div className="space-y-6">
@@ -192,7 +189,7 @@ function SettingsSection({
         className={cn(
           'mt-2.5',
           variant === 'card' &&
-            'divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface',
+            'divide-y divide-border-subtle overflow-hidden rounded-xl border border-border bg-surface shadow-xs',
         )}
       >
         {children}

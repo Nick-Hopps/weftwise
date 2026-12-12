@@ -32,7 +32,7 @@ export function buildStylesheet(
         'background-color': theme.node,
         'background-opacity': 0.9,
         label: 'data(label)',
-        'font-size': '10px',
+        'font-size': '12px',
         'font-weight': 500,
         color: theme.label,
         'text-valign': 'bottom',
@@ -41,7 +41,7 @@ export function buildStylesheet(
         'text-outline-color': theme.canvas,
         'text-outline-width': 3,
         'text-outline-opacity': 0.92,
-        'text-opacity': 0.6,
+        'text-opacity': 0.88,
         'text-max-width': '180',
         'text-wrap': 'ellipsis',
         width: 'data(size)',
@@ -60,7 +60,7 @@ export function buildStylesheet(
           style: {
             'background-color': theme.orphan,
             'border-color': theme.orphan,
-            'text-opacity': 0.35,
+            'text-opacity': 0.72,
           },
         } as cytoscape.StylesheetStyle]),
     ...(mastery ? masteryStyles(theme) : []),
@@ -158,15 +158,14 @@ export function buildStylesheet(
 function masteryStyles(theme: ThemeSnapshot): cytoscape.StylesheetStyle[] {
   return [
     {
-      // unknown（无证据）压暗，复用 .dimmed 的 0.22 思路：有证据的子图自然浮出来，
-      // 但整张图的形状仍在——「我的已知区域在整体中占多大」本身就是信息。
+      // 未接触时仅压暗填充，保留标签和轮廓，整张图首次打开也能读清。
       selector: 'node[!mastery]',
       style: {
         'background-color': theme.orphan,
         'background-opacity': 0.22,
         'border-color': theme.orphan,
-        'border-opacity': 0.3,
-        'text-opacity': 0.25,
+        'border-opacity': 0.72,
+        'text-opacity': 0.7,
       },
     },
     {
@@ -207,7 +206,11 @@ function masteryStyles(theme: ThemeSnapshot): cytoscape.StylesheetStyle[] {
  * Apply three-tier highlight classes based on the currently focused slug.
  * Always clears prior classes first so toggling between pages is clean.
  */
-export function applyHighlight(cy: cytoscape.Core, slug?: string): void {
+export function applyHighlight(
+  cy: cytoscape.Core,
+  slug?: string,
+  view: 'overview' | 'page' = 'page',
+): void {
   cy.batch(() => {
     cy.elements().removeClass('focused neighbor incident dimmed');
     if (!slug) return;
@@ -221,6 +224,8 @@ export function applyHighlight(cy: cytoscape.Core, slug?: string): void {
     neighbors.addClass('neighbor');
     incident.addClass('incident');
 
+    // 全图仍需看清其他节点，只有阅读页的上下文图弱化无关节点。
+    if (view === 'overview') return;
     const focusSet = current.union(neighbors);
     cy.nodes().difference(focusSet).addClass('dimmed');
     cy.edges().difference(incident).addClass('dimmed');

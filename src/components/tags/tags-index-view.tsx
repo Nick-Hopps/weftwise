@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { AlertTriangle, ArrowUpRight, Hash, MoreHorizontal, Search } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApiFetch } from '@/lib/api-fetch';
-import { useCurrentSubject } from '@/hooks/use-current-subject';
+import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
 import {
   buildTagReviewQueue,
   filterTagReviewQueue,
@@ -45,7 +45,7 @@ export function TagsIndexView() {
   const apiFetch = useApiFetch();
   const queryClient = useQueryClient();
   const router = useRouter();
-  const { id: subjectId, slug: subjectSlug } = useCurrentSubject();
+  const { id: subjectId, slug: subjectSlug, name: subjectName } = useSubjectDirectory();
   const { searchParams, updateSearchParams } = useTagSearchParams();
   const queryParam = searchParams.get('q') ?? '';
   const sortParam = searchParams.get('sort');
@@ -164,7 +164,7 @@ export function TagsIndexView() {
       <WorkspacePageHeader
         icon={<Hash className="h-5 w-5 text-foreground-tertiary" aria-hidden />}
         title={t('tags.title')}
-        description={t('tags.description', { subject: subjectSlug || t('tags.currentSubject') })}
+        description={t('tags.description', { subject: subjectName || t('tags.currentSubject') })}
         meta={stats.pageCount > 0 ? t('tags.taggedMeta', { tagged: stats.taggedPageCount, total: stats.pageCount }) : undefined}
       />
 
@@ -201,18 +201,18 @@ export function TagsIndexView() {
         </section>
       )}
 
-      <WorkspaceToolbar aria-label={t('tags.directoryControls')} className="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <label className="relative min-w-0 flex-1">
+      <WorkspaceToolbar aria-label={t('tags.directoryControls')} className="flex flex-wrap items-center gap-3">
+        <label className="relative min-w-0 flex-[1_1_210px]">
           <span className="sr-only">{t('tags.search')}</span>
-          <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-foreground-tertiary" aria-hidden />
+          <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-foreground-tertiary" aria-hidden />
           <Input
             value={query}
             onChange={(event) => updateQuery(event.target.value)}
             placeholder={t('tags.searchPlaceholder')}
-            className="pl-8"
+            className="pl-9"
           />
         </label>
-        <div className="flex items-center justify-between gap-2 sm:justify-start">
+        <div className="flex max-w-full flex-wrap items-center justify-between gap-2 sm:justify-start">
           <Segmented
             value={scope}
             options={scopeOptions}
@@ -226,7 +226,7 @@ export function TagsIndexView() {
                 sort: event.target.value === 'count' ? null : event.target.value,
               })}
               aria-label={t('tags.sort')}
-              className="h-8"
+              className="h-9"
             >
               <option value="count">{t('tags.mostUsed')}</option>
               <option value="name">{t('tags.name')}</option>
@@ -314,9 +314,9 @@ export function TagsIndexView() {
                       href={href}
                       className="inline-flex max-w-full items-center gap-1.5 text-sm font-medium text-foreground transition-colors group-hover:text-accent-strong focus-ring"
                     >
-                      <span className="text-foreground-tertiary">#</span>
+                      <span className="grid h-6 w-6 shrink-0 place-items-center rounded-sm bg-accent-subtle text-accent">#</span>
                       <span className="truncate">{summary.tag}</span>
-                      <ArrowUpRight className="h-3.5 w-3.5 shrink-0 opacity-0 transition-all group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:opacity-100" aria-hidden />
+                      <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-foreground-tertiary transition-all group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:opacity-100" aria-hidden />
                     </Link>
                     <p className="mt-1 truncate text-xs text-foreground-tertiary">
                       {summary.pages.slice(0, 3).map((page) => page.title).join(' · ')}

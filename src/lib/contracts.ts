@@ -132,6 +132,14 @@ export interface WikiPage {
   subjectId: SubjectId;
 }
 
+export interface WorkspaceSearchHit {
+  page: Pick<WikiPage, 'subjectId' | 'slug' | 'title'>;
+  subjectSlug: string;
+  subjectName: string;
+  snippet: string;
+  rank: number;
+}
+
 export interface WikiLink {
   sourceSlug: string;
   targetSlug: string;

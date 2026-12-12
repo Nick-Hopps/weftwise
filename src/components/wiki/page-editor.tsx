@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useApiFetch } from '@/lib/api-fetch';
@@ -23,6 +23,7 @@ export function PageEditor({ slug }: { slug: string }) {
   const readHref = `/wiki/${slug}?s=${encodeURIComponent(subjectSlug)}`;
 
   const [value, setValue] = useState<string | null>(null);
+  const draft = useRef<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const { data, isLoading, isError } = useQuery({
@@ -43,12 +44,22 @@ export function PageEditor({ slug }: { slug: string }) {
   const current = value ?? initialRaw;
   const dirty = value !== null && value !== initialRaw;
 
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
   const save = useMutation({
-    mutationFn: async (): Promise<number> => {
+    mutationFn: async (content: string): Promise<number> => {
       const res = await apiFetch(`/api/pages/${slug}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: current, subjectId }),
+        body: JSON.stringify({ content, subjectId }),
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string; details?: unknown };
@@ -58,8 +69,10 @@ export function PageEditor({ slug }: { slug: string }) {
       const body = (await res.json().catch(() => ({}))) as { referencesUpdated?: number };
       return body.referencesUpdated ?? 0;
     },
-    onSuccess: async (referencesUpdated: number) => {
+    onSuccess: async (referencesUpdated, saved) => {
       await Promise.all(INVALIDATE_KEYS.map((k) => queryClient.invalidateQueries({ queryKey: [k] })));
+      // PUT 或缓存刷新期间仍可输入，新草稿不能被上一次保存的跳转带走。
+      if (draft.current !== saved) return;
       if (referencesUpdated > 0) {
         // 跳转前用 sessionStorage 把提示带到阅读页（push 后本组件即卸载）。
         sessionStorage.setItem('wiki:retitle-notice', t('wiki.editor.referencesUpdated', { count: referencesUpdated }));
@@ -97,18 +110,39 @@ export function PageEditor({ slug }: { slug: string }) {
 
   const canSave = current.trim() !== '' && dirty && !save.isPending;
 
+  function submit() {
+    if (!canSave) return;
+    setErrorText(null);
+    save.mutate(current);
+  }
+
   return (
-    <div className="flex flex-col h-full">
-      <header className="shrink-0 flex items-center justify-between gap-3 border-b border-border px-6 py-3">
+    <div
+      className="flex h-full min-w-0 flex-col"
+      onKeyDown={(event) => {
+        if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's'
+          || event.altKey || event.shiftKey || event.nativeEvent.isComposing || event.defaultPrevented) return;
+        event.preventDefault();
+        if (!event.repeat) submit();
+      }}
+    >
+      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-4 py-3 sm:px-6 sm:py-4">
         <div className="min-w-0">
-          <p className="text-xs text-foreground-tertiary">{t('wiki.editor.editing')}</p>
-          <h1 className="text-base font-semibold text-foreground truncate">{data?.title ?? slug}</h1>
+          <p role="status" className="mb-1 truncate text-xs font-medium text-foreground-secondary">
+            {dirty
+              ? <span className="text-warning">{t('wiki.editor.unsaved')}</span>
+              : t('wiki.editor.editing')}
+          </p>
+          <h1 className="truncate text-base font-semibold text-foreground sm:text-xl" title={data?.title ?? slug}>
+            {data?.title ?? slug}
+          </h1>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <Button intent="ghost" onClick={cancel} disabled={save.isPending}>{t('common.cancel')}</Button>
           <Button
             intent="primary"
-            onClick={() => { setErrorText(null); save.mutate(); }}
+            aria-keyshortcuts="Control+s Meta+s"
+            onClick={submit}
             loading={save.isPending}
             disabled={!canSave}
           >
@@ -118,7 +152,7 @@ export function PageEditor({ slug }: { slug: string }) {
       </header>
 
       {errorText && (
-        <div className="shrink-0 border-b border-danger/40 bg-danger-bg px-6 py-2 text-sm text-danger whitespace-pre-wrap">
+        <div role="alert" className="shrink-0 whitespace-pre-wrap break-words border-b border-danger/40 bg-danger-bg px-4 py-3 text-sm text-danger sm:px-6">
           {errorText}
         </div>
       )}
@@ -126,7 +160,10 @@ export function PageEditor({ slug }: { slug: string }) {
       <div className="flex-1 min-h-0 overflow-hidden">
         <MdEditor
           value={current}
-          onChange={setValue}
+          onChange={(next) => {
+            draft.current = next;
+            setValue(next);
+          }}
           previewRenderer={(source) => (
             <DeferredEditorPreview source={source} titleSlugMap={titleSlugMap} slug={slug} />
           )}

@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GripHorizontal, Sparkles, X } from 'lucide-react';
+import { useMatchesMobile } from '@/hooks/use-matches-mobile';
+import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { IconButton } from '@/components/ui/icon-button';
 import { ContextPanelChatTab } from './context-panel-chat-tab';
 import { useI18n } from '@/components/i18n-provider';
@@ -19,25 +21,12 @@ import {
 } from '@/lib/ask-ai-floating-panel';
 import { cn } from '@/lib/cn';
 
-const MOBILE_QUERY = '(max-width: 1023.98px)';
 const DESKTOP_PANEL_SIZE = { width: 440, height: 680 };
 type ResizeAxis = 'width' | 'height' | 'both';
 type AskAiPanelStyle = React.CSSProperties & {
   '--ask-ai-width': string;
   '--ask-ai-height': string;
 };
-
-function useMatchesMobile(): boolean {
-  const [matches, setMatches] = useState(false);
-  useEffect(() => {
-    const mediaQuery = window.matchMedia(MOBILE_QUERY);
-    const update = () => setMatches(mediaQuery.matches);
-    update();
-    mediaQuery.addEventListener('change', update);
-    return () => mediaQuery.removeEventListener('change', update);
-  }, []);
-  return matches;
-}
 
 export function AskAiFloatingPanel() {
   const { t } = useI18n();
@@ -49,11 +38,11 @@ export function AskAiFloatingPanel() {
   const close = useUIStore((state) => state.closeAskAi);
   const setPosition = useUIStore((state) => state.setAskAiPosition);
   const isMobile = useMatchesMobile();
-  const panelRef = useRef<HTMLElement>(null);
   const panelSizeRef = useRef<AskAiSize>(DESKTOP_PANEL_SIZE);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
   const sizeInitializedRef = useRef(false);
   const [everMounted, setEverMounted] = useState(false);
+  const panelRef = useDialogFocus<HTMLElement>(open && everMounted, isMobile);
   const [panelSize, setPanelSize] = useState<AskAiSize>(DESKTOP_PANEL_SIZE);
   const [sheetOffset, setSheetOffset] = useState(0);
   const [sheetDragging, setSheetDragging] = useState(false);
@@ -70,11 +59,14 @@ export function AskAiFloatingPanel() {
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close();
+      if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) {
+        const active = document.activeElement?.closest('[role="dialog"]');
+        if (!active || active === panelRef.current) close();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [close, open]);
+  }, [close, open, panelRef]);
 
   useEffect(() => {
     if (!open || !isMobile) return;
@@ -113,7 +105,7 @@ export function AskAiFloatingPanel() {
       panelRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [anchor, anchorMode, isMobile, open, setPosition]);
+  }, [anchor, anchorMode, isMobile, open, setPosition, panelRef]);
 
   useEffect(() => {
     if (!open || !isMobile) return;
@@ -122,7 +114,7 @@ export function AskAiFloatingPanel() {
       panelRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [isMobile, open]);
+  }, [isMobile, open, panelRef]);
 
   useEffect(() => {
     if (!open || isMobile) return;
@@ -173,7 +165,7 @@ export function AskAiFloatingPanel() {
     window.addEventListener('pointerup', onUp);
     document.body.style.userSelect = 'none';
     document.body.style.cursor = 'grabbing';
-  }, [isMobile, setPosition]);
+  }, [isMobile, setPosition, panelRef]);
 
   const startDesktopResize = useCallback((
     event: React.PointerEvent<HTMLDivElement>,
@@ -285,6 +277,7 @@ export function AskAiFloatingPanel() {
           open && 'pointer-events-auto opacity-100',
         )}
         aria-hidden
+        onClick={close}
       />
 
       <section
@@ -303,7 +296,7 @@ export function AskAiFloatingPanel() {
             }),
         } as AskAiPanelStyle}
         className={cn(
-          'pointer-events-auto absolute bottom-0 left-0 flex h-[88svh] w-full flex-col overflow-hidden rounded-t-xl border border-border bg-surface shadow-lg',
+          'pointer-events-auto absolute bottom-0 left-0 flex h-[90dvh] w-full flex-col overflow-hidden rounded-t-xl border border-border bg-surface shadow-lg',
           'lg:bottom-auto lg:h-[var(--ask-ai-height)] lg:w-[var(--ask-ai-width)] lg:rounded-xl',
           'motion-safe:animate-fade-in',
           !sheetDragging && 'transition-transform duration-base ease-standard',
@@ -323,18 +316,18 @@ export function AskAiFloatingPanel() {
 
         <header
           data-ask-ai-drag-handle
-          className="flex h-11 shrink-0 cursor-default items-center gap-2 border-b border-border-subtle px-3 lg:cursor-grab lg:active:cursor-grabbing"
+          className="flex h-14 shrink-0 cursor-default items-center gap-2.5 border-b border-border-subtle px-4 lg:cursor-grab lg:active:cursor-grabbing"
           onPointerDown={startDesktopDrag}
         >
           <GripHorizontal className="hidden h-4 w-4 text-foreground-tertiary lg:block" aria-hidden />
-          <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-accent-subtle text-accent">
-            <Sparkles className="h-3.5 w-3.5" />
+          <span className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-accent-subtle text-accent">
+            <Sparkles className="h-[17px] w-[17px]" />
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold text-foreground">{t('chat.askAI')}</p>
-            <p className="truncate text-[11px] text-foreground-tertiary">{t('chat.currentContext')}</p>
+            <p className="truncate text-xs text-foreground-tertiary">{t('chat.currentContext')}</p>
           </div>
-          <IconButton size="sm" aria-label={t('chat.closeAI')} onClick={close}>
+          <IconButton size="base" aria-label={t('chat.closeAI')} onClick={close}>
             <X />
           </IconButton>
         </header>

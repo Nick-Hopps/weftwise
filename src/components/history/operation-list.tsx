@@ -4,8 +4,9 @@ import { useState } from 'react';
 import { ChevronDown, History as HistoryIcon } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useApiFetch } from '@/lib/api-fetch';
-import { useCurrentSubject } from '@/hooks/use-current-subject';
+import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
 import { cn } from '@/lib/cn';
+import { Button } from '@/components/ui/button';
 import { Tag } from '@/components/ui/tag';
 import {
   WorkspaceMetric,
@@ -52,7 +53,7 @@ function MobileRow({ entry }: { entry: HistoryEntry }) {
         type="button"
         onClick={() => setOpen((current) => !current)}
         aria-expanded={open}
-        className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-2 py-3 text-left transition-colors hover:bg-subtle"
+        className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-2 py-4 text-left focus-ring transition-colors hover:bg-subtle"
       >
         <span className="min-w-0">
           <span className="flex items-center gap-2">
@@ -105,7 +106,7 @@ function ListItem({
         onClick={onSelect}
         aria-current={selected || undefined}
         className={cn(
-          'w-full border-l-2 px-4 py-3 text-left transition-colors',
+          'w-full border-l-[3px] px-4 py-4 text-left focus-ring transition-colors',
           selected
             ? 'border-accent bg-accent-subtle'
             : 'border-transparent hover:bg-subtle',
@@ -153,7 +154,7 @@ function DetailPane({ entry }: { entry: HistoryEntry }) {
                 {entry.date ? formatDate(entry.date, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
               </time>
             </div>
-            <h2 className="mt-3 text-sm font-semibold text-foreground">{t('history.changeDetails')}</h2>
+            <h2 className="mt-3 text-base font-semibold text-foreground">{t('history.changeDetails')}</h2>
             <p className="mt-1 break-words text-sm leading-5 text-foreground-secondary">
               {entry.message}
             </p>
@@ -181,14 +182,14 @@ function DetailPane({ entry }: { entry: HistoryEntry }) {
 export function OperationList() {
   const { t, formatDate } = useI18n();
   const apiFetch = useApiFetch();
-  const { id: subjectId, slug: subjectSlug } = useCurrentSubject();
+  const { id: subjectId, name: subjectName } = useSubjectDirectory();
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const { data: entries = [], isLoading } = useQuery({
+  const { data: entries = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['history', subjectId],
     queryFn: async () => {
       const res = await apiFetch('/api/history');
-      if (!res.ok) return [] as HistoryEntry[];
+      if (!res.ok) throw new Error('History ' + res.status);
       return (await res.json()) as HistoryEntry[];
     },
     enabled: !!subjectId,
@@ -203,8 +204,8 @@ export function OperationList() {
       <WorkspacePageHeader
         icon={<HistoryIcon className="h-5 w-5 text-foreground-tertiary" aria-hidden />}
         title={t('history.title')}
-        description={t('history.description', { subject: subjectSlug || t('history.currentSubject') })}
-        meta={!isLoading ? t('history.operationCount', { count: entries.length }) : undefined}
+        description={t('history.description', { subject: subjectName || t('history.currentSubject') })}
+        meta={subjectId && !isLoading && !isError ? t('history.operationCount', { count: entries.length }) : undefined}
       />
 
       {!isLoading && entries.length > 0 && (
@@ -233,6 +234,9 @@ export function OperationList() {
             <div key={item} className="h-[72px] animate-pulse bg-subtle/60" />
           ))}
         </div>
+      ) : isError ? (
+        <WorkspaceState role="alert" title={t('history.loadFailed')}
+          action={<Button intent="outline" onClick={() => void refetch()}>{t('common.retry')}</Button>} />
       ) : entries.length === 0 ? (
         <WorkspaceState
           icon={<HistoryIcon className="h-5 w-5 text-foreground-tertiary" aria-hidden />}
@@ -245,8 +249,8 @@ export function OperationList() {
             {entries.map((entry) => <MobileRow key={entry.id} entry={entry} />)}
           </ul>
 
-          <div className="hidden border-y border-border-subtle md:grid md:grid-cols-[320px_minmax(0,1fr)]">
-            <aside className="min-h-0 overflow-y-auto border-r border-border-subtle" aria-label={t('history.operations')}>
+          <div className="hidden overflow-hidden rounded-xl border border-border bg-surface md:grid md:max-h-[max(440px,65dvh)] md:grid-cols-[minmax(240px,32%)_minmax(0,1fr)]">
+            <aside className="min-h-0 overflow-y-auto border-r border-border-subtle bg-canvas/70" aria-label={t('history.operations')}>
               <div className="sticky top-0 z-[1] flex items-center justify-between border-b border-border-subtle bg-surface/95 px-4 py-3 backdrop-blur-sm">
                 <h2 className="text-xs font-semibold text-foreground-secondary">{t('history.operations')}</h2>
                 <span className="text-xs tabular-nums text-foreground-tertiary">{t('history.newestFirst')}</span>

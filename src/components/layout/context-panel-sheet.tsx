@@ -1,46 +1,24 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect } from 'react';
+import { useMatchesMobile } from '@/hooks/use-matches-mobile';
+import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { usePathname } from 'next/navigation';
 import { useUIStore } from '@/stores/ui-store';
 import { ContextPanel } from './context-panel';
 import { useI18n } from '@/components/i18n-provider';
 
-const MOBILE_QUERY = '(max-width: 1023.98px)';
-
-function useMatchesMobile(): boolean {
-  const [matches, setMatches] = useState(false);
-  useEffect(() => {
-    const mql = window.matchMedia(MOBILE_QUERY);
-    const update = () => setMatches(mql.matches);
-    update();
-    mql.addEventListener('change', update);
-    return () => mql.removeEventListener('change', update);
-  }, []);
-  return matches;
-}
-
-/**
- * Mobile/tablet right-slide sheet wrapper around `<ContextPanel>`. Desktop
- * uses the inline docked form via `Shell` and this component no-ops.
- *
- * Handles:
- *  - Body scroll lock while open (mobile only)
- *  - Escape to close (bound inside ContextPanel)
- *  - Backdrop click to close
- *  - Initial focus on first interactive child
- */
+/** 窄屏阅读上下文。桌面端由 Shell 在正文旁停靠。 */
 export function ContextPanelSheet() {
   const { t } = useI18n();
   const open = useUIStore((s) => s.contextPanelOpen);
   const close = useUIStore((s) => s.closeContextPanel);
   const isMobile = useMatchesMobile();
   const pathname = usePathname();
-  const sheetRef = useRef<HTMLDivElement>(null);
 
   const active = open && isMobile && pathname?.startsWith('/wiki/') === true;
 
-  // Body scroll lock — only when the sheet is actually visible.
+  const sheetRef = useDialogFocus(active);
   useEffect(() => {
     if (!active) return;
     const prev = document.body.style.overflow;
@@ -48,15 +26,6 @@ export function ContextPanelSheet() {
     return () => {
       document.body.style.overflow = prev;
     };
-  }, [active]);
-
-  // Focus first interactive element when opened.
-  useEffect(() => {
-    if (!active || !sheetRef.current) return;
-    const focusable = sheetRef.current.querySelector<HTMLElement>(
-      'button, [href], input, textarea, select, [tabindex]:not([tabindex="-1"])',
-    );
-    focusable?.focus();
   }, [active]);
 
   if (!active) return null;
@@ -67,6 +36,13 @@ export function ContextPanelSheet() {
       role="dialog"
       aria-modal="true"
       aria-label={t('context.panel')}
+      onKeyDown={(event) => {
+        if (!event.currentTarget.contains(event.target as Node)) return;
+        if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+          event.stopPropagation();
+          close();
+        }
+      }}
     >
       <button
         type="button"
@@ -77,7 +53,7 @@ export function ContextPanelSheet() {
       />
       <div
         ref={sheetRef}
-        className="relative z-10 flex h-full w-full sm:w-[420px] max-w-full shadow-lg animate-slide-in-right"
+        className="relative z-10 flex h-full w-[min(92vw,420px)] max-w-full shadow-lg animate-slide-in-right"
       >
         <ContextPanel variant="sheet" />
       </div>

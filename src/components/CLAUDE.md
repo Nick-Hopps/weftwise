@@ -15,17 +15,17 @@
 
 | 文件 | 说明 |
 |------|------|
-| `shell.tsx` | 主 Shell，含 Header + Sidebar + 主内容 + 可伸缩 ContextPanel（`pointer` 事件实现拖拽宽度）|
-| `header.tsx` | 顶栏：logo、`<SubjectSwitcher />`、面包屑、命令面板触发、dark mode toggle、context panel toggle |
-| `sidebar.tsx` | 左侧目录树（按 `currentSubjectId` 过滤的 wiki pages + 最近访问）；页面**保持 `/api/pages` 返回的学习路线顺序、不按标题重排**，分组经 `sidebar-order.ts::groupPagesInOrder`（组内保序、组间按首篇位置）；Sources 对 URL Source 展示 worker 已持久化的网页标题与描述，普通文件也优先使用持久化展示元数据，缺失时回退 filename |
+| `shell.tsx` | 左侧导航支持收起、拖拽和键盘调整宽度。移动端使用抽屉。右侧保留阅读上下文，问答独立悬浮 |
+| `header.tsx` | 织识标志、主题、面包屑、全局搜索、提问、明暗模式与阅读上下文。手机保留主题名称 |
+| `sidebar.tsx` | 顶部为探索、主题、采集和标签。底部为体检、历史和设置。中间按 `currentSubjectId` 显示页面与来源。页面**保持 `/api/pages` 返回的学习路线顺序、不按标题重排**，分组经 `sidebar-order.ts::groupPagesInOrder`（组内保序、组间按首篇位置）；Sources 对 URL Source 展示 worker 已持久化的网页标题与描述，普通文件也优先使用持久化展示元数据，缺失时回退 filename |
 | `subject-switcher.tsx` | 🔀 cmdk + 自定义浮层；显示 subjects 列表；⌘O 唤起；切换时写 store + cookie + 失效相关 query 缓存（范围由 `useSwitchSubject` 统一维护） + `router.refresh()`；"New subject…" 改调 openSubjectDialog（删 ?new=1），切换复用 useSwitchSubject |
 | `context-panel.tsx` | 右侧页面 Context 检查器（backlinks / frontmatter / mini-graph） |
 | `context-panel-sheet.tsx` | Context 的移动端右侧抽屉版本 |
-| `context-panel-context-tab.tsx` | Context 内容：backlinks + frontmatter + mini-graph（queryKey 含 subjectId） |
-| `ask-ai-floating-panel.tsx` | Ask AI 响应式容器：桌面 fixed 悬浮拖动 + 右/下/右下 resize（含键盘微调与视口安全边界）；空白双击坐标作为候选左上角，选区保留附近定位，无锚点时复用末位置或居中；触发代次重建聊天实例；移动端 Bottom Sheet 下滑关闭 |
+| `context-panel-context-tab.tsx` | 上下文按主题 ID 和 slug 加载，失败可重试。中文按汉字、其他文本按字词计数。跨主题反向链接显示来源主题并带目标主题跳转，找不到主题时只显示文字。手机跟随链接后收起面板 |
+| `ask-ai-floating-panel.tsx` | Ask AI 响应式容器：桌面 fixed 悬浮拖动 + 右/下/右下 resize（含键盘微调与视口安全边界）；空白双击坐标作为候选左上角，选区保留附近定位，无锚点时复用末位置或居中；触发代次重建聊天实例；移动端 Bottom Sheet 支持下滑和点击遮罩关闭 |
 | `context-panel-chat-tab.tsx` | Ask AI 工作面 memo 边界：尺寸拖动时保持聊天子树稳定，内部复用 `chat-interface`，发问 body 含 subjectId |
 | `settings-dialog.tsx` | 响应式 Settings 弹窗容器（桌面两栏、移动端上下布局）：持有 `GET/PUT /api/settings` query/mutation + `active` 分类 state（开窗重置 `general`）+ Esc/遮罩关闭；正文字号保存成功后即时同步根 CSS 变量 |
-| `settings-nav.tsx` | 四个任务导向入口（General / Personalization / Automation / Usage）；桌面左侧导航，移动端横向导航，About 版本信息收进导航底部 |
+| `settings-nav.tsx` | 四个任务导向入口（General / Personalization / Automation / Usage）；桌面左侧导航，移动端自动换行，About 版本信息收进导航底部 |
 | `settings-content.tsx` | 按一级入口组合设置 section：小标签 + 组描述 + `divide-y` 边框卡片；General 收纳语言与阅读（正文字号）两卡，Personalization 收纳「读者画像」卡（section id `reader-profile`，仅 `backgroundSummary`，走 `/api/profile`），Automation 同页收纳 Agents / Web search 两卡，Usage 为工具栏（时间 segmented + 项目 select）+ 表格卡片 |
 | `settings-categories.ts` | 一级入口与 section 映射单一来源：`SETTINGS_CATEGORIES` + `SETTINGS_SECTIONS` + `DEFAULT_CATEGORY`，避免导航和内容漂移 |
 | `settings-rows.tsx` | 即时保存行原语：SettingRow/SwitchRow/SegmentedRow/SelectRow/NumberRow/TextRow/TextareaRow；行自持 `px-4 py-3` 供卡片 `divide-y` 分组，保存指示内联在行标签旁，textarea 行上下布局全宽；窄屏自动切换为上下布局 |
@@ -41,26 +41,29 @@
 - `separator.tsx`
 - `tabs.tsx`
 - `switch.tsx` / `segmented.tsx` / `select.tsx`
-- `workspace-page.tsx` —— 知识运维页面共享骨架：统一 1080px 页面宽度、页头、无卡片指标带、sticky 工具栏与空/错状态；只承载视觉结构，不读取 Subject 或业务数据
+- `workspace-page.tsx` —— 知识运维页面共享骨架：统一 1080px 页面宽度、页头、可换行指标区、sticky 工具栏与空/错状态；只承载视觉结构，不读取 Subject 或业务数据
 - `overlay-portal.tsx` —— 🆕 全屏遮罩的挂载出口：portal 到 `document.body`（挂载后才 portal，SSR 阶段返回 null）。**写在页面 JSX 里的全屏弹窗必须包它**：`WorkspacePage` 的 `space-y-*`（`> * + * { margin-top }`）同样落在 out-of-flow 子元素上，`fixed inset-0` 的遮罩会整体下移一个间距、盖不住页头（2026-09-11 实测遮罩 `rect.y=28`，视口高 704）；祖先带 `transform`/`filter` 时更会直接劫持 fixed 的包含块。弹窗组件本身不含 portal，才能继续用 `renderToStaticMarkup` 做 SSR 断言
+
+窄屏判断统一使用 `hooks/use-matches-mobile.ts`，与 lg 断点同步。手机来源在正文下方，目录、进度及读完判定跟随主滚动区。桌面分栏时改为跟随正文列。低于或等于 540px 高度时整条侧栏一起滚动。
+设置、主题编辑、移动导航与上下文、搜索、全图、任务详情和问答使用 `hooks/use-dialog-focus.ts`。优先聚焦 `data-initial-focus`，模态面板将 Tab 限制在可见控件中，关闭时恢复入口焦点。桌面问答允许焦点离开。
 
 ### `wiki/` — wiki 页面渲染
 
 - `page-renderer.tsx` / `callout-icon.tsx` —— 把 markdown + frontmatter + titleSlugMap → React；callout 类型统一渲染 Lucide 语义图标并兼容历史标题 emoji；正文消费根变量 `--wiki-body-font-size`（默认 16px，相对行高 1.75），位图按原比例居中并受正文宽度与 `min(24rem, 60vh)` 高度双重约束，vault 资产图另按像素的一半显示（`lib/markdown-client.ts` 的 `img` 覆盖，示意图因此约 320 宽）；标题行 `actions` 与 `headerExtra` 插槽保持不变
 - `page-actions.tsx` —— 阅读页统一图标动作条：Edit / Sources 两控件（Reshape 状态行随 reshape 退役删除）
 - `reading-progress.tsx` —— 阅读页顶部细进度条；普通模式监听 `#main-content`，Sources 分栏模式监听左侧正文容器，尺寸变化时重新计算并限制在 0–100%
-- `article-toc.tsx` —— 阅读页固定目录：宽内容区显示右侧 sticky 目录轨道，窄内容区收敛为 sticky 入口/浮层；跟踪普通主滚动区与 Sources 左栏的当前章节并复用稳定 heading anchors
+- `article-toc.tsx` 提供宽屏目录和窄屏吸顶入口，监听主滚动区或来源分屏的正文栏。书签只标记当前文章和当前位置，不写入收藏。到达文末时优先保留明确选中但无法滚到顶部的章节，否则标记最后一节。
 - `html-source-frame.tsx` —— HTML/网页 Source 的 sandbox iframe：上传 HTML 仍加载同源 raw 路由；链接型 URL Source 直接加载远程地址并设置 `referrerPolicy=no-referrer`，始终不开放 `allow-same-origin`，默认禁用脚本，用户显式点击后只增加 `allow-scripts`
 - `url-source-preview.tsx` —— URL Source 共用双视图：默认实时 sandbox iframe，可显式切到摄入时保存的本地 Markdown 阅读正文；独立 Source 页和 Wiki Sources 分栏复用，正文缺失/截断都有明确状态
 - `mermaid-diagram.tsx` / `mermaid-svg.tsx` / `mermaid-preview.tsx` / `mermaid-theme.ts` —— Mermaid 客户端渲染与主题配置；内联图与全屏预览复用同一 SVG 渲染器，预览支持 50%–200% 缩放、滚动、重置及 Escape/遮罩关闭；使用紧凑 flowchart 参数、浅/深色 palette，并监听根节点主题变化重绘 SVG；Diagram callout 的无卡片图解样式位于 `globals.css`
 - `wiki-link.tsx` / `wiki-link-peek.tsx` —— `[[target]]` / `[[subject:target]]` 的 client 组件 + 抽出的 hover peek 卡片；preview 缓存 key `${effectiveSubjectSlug}:${slug}` 防同名跨主题串显。peek **只能用 `<span>`**（靠 `block` / `line-clamp` 拿回块级排版）——正文 wikilink 永远在 `<p>` 里，`<div>`/`<p>` 会被浏览器截断段落并报 hydration 错
 - `wiki-page-elsewhere.tsx` —— 🆕 当目标 subject 没该 slug 但其他 subject 有时给出"也许在 X 中"提示，链接附 `?s=`
-- `tag-link.tsx` —— 🆕 可点 tag chip（Link 包 Tag，prop 驱动 subjectSlug，链到 /tags/<tag>?s=）
+- `tag-link.tsx` 普通标签使用纸签外观，保留原主题的标签链接。
 - `frontmatter-display.tsx` —— 页头 meta 信息展示；标题行右侧 `actions` 插槽渲染统一动作条（Edit 已移入 `PageActions`，不再有内置 `editHref`/Edit 按钮）
 - `quiz-block.tsx` 🆕 —— `[!quiz]` callout 的渲染形态：答案折叠开关（用 `hidden` 属性，**六个消费方一视同仁**——「不剧透」是内容呈现决定）+ 判分按钮（**仅传入 `interactive` 时**）。兼容有 / 无答案两种形态：存量页没有 `---`，退化为直接自评。`quizEvidenceFor(outcome, hasAnswer)` 纯函数承载决策 5 的 strength 不对称——揭晓后判对 strong、无答案自评答对 weak、判错恒 strong
 - `use-page-read-beacon.ts` 🆕 —— D5 读完埋点：滚动到底（复用 `reading-progress` 已导出的纯函数 `calculateReadingProgress`）**且**可见停留 ≥30s 才发一条 `page-read`，会话内按 `subject:slug` 去重。**不改 `ReadingProgress`**——它是纯展示组件，没有也不该有页面身份
 - `page-skeleton.tsx` —— loading skeleton
-- `page-editor.tsx` —— 🆕 在线编辑容器：根/loading/error **全高 flex 布局**（`flex flex-col h-full`，去掉旧 `max-w-content` 居中收窄）；拉 raw → md-editor → Save(PUT)/Cancel → 失效缓存 + router.refresh + 跳回读页；额外拉 `['pages',subjectId]` 经 `buildTitleSlugMap` 构建 titleSlugMap 传入预览；错误内联、dirty 守卫
+- `page-editor.tsx` 全高编辑容器，从 `page-detail` 获取原文，用 `buildTitleSlugMap` 为预览解析链接。编辑区 Ctrl/⌘ + S 与保存按钮复用 PUT，跳过空白、输入法组合、重复按键和提交中状态。未保存时显示提示，刷新和取消会确认。成功后失效缓存，只有草稿仍等于本次提交内容时才回到阅读页。
 - `md-editor.tsx` —— `@uiw/react-md-editor/nohighlight` 的 `dynamic(ssr:false)` 轻量封装；动态加载有全高 skeleton，默认 `preview="edit"` 且关闭全文 Prism 高亮，用户仍可用内置工具栏按需切换 Live / Preview；`height="100%"` 撑满父高，`components.preview` 接自定义预览，外层 wrapper 类名 `wiki-md-editor`（供 `globals.css` 工具栏/字号增强定位），data-color-mode 跟随 darkMode
 - `editor-preview.tsx` / `deferred-editor-preview.tsx` —— 编辑器按需富预览：后者把连续输入合并为 400ms 停顿后的一次更新，再由前者复用 `PageRenderer`（**不传 title**→跳过 FrontmatterDisplay、仅正文），与阅读页同管线（wikilink/callout/mermaid/数学公式一致），避免逐键执行完整渲染
 - `retitle-notice.tsx` —— 🆕 阅读页一次性 banner：读 sessionStorage `wiki:retitle-notice`（编辑器改标题保存后写入），展示「已同步更新 N 处引用」5s 后消失；`page-editor` 保存 onSuccess 据 PUT 返回的 `referencesUpdated` 写入
@@ -70,7 +73,7 @@
 
 ### `chat/`
 
-- `chat-interface.tsx` —— 对话主界面（统一功能区 + 消息流 + 输入框 + stream handling），发问 body 含 `subjectId`；选区引用场景同时发送带 Passage 的 `question`、未拼接的 `userQuestion` 与有界 `messageReferences`，供服务端统一分类并持久化用户引用；会话加载按 role 恢复 user references / assistant citations；客户端不再用自然语言正则识别重置/确认，而是消费 `reset-confirmation` SSE 并在 pending 状态下发送 `intentContext:'reset-confirmation'`，只有 pending + confirm 才调用 `/api/reset`；会话加载并行恢复 messages 与 pending actions，切换 subject/conversation 时取消旧请求；`answer-delta` 经动画帧批处理后才更新最后一条回答；消费 `pending-action` SSE 后按 actionId upsert，消费 `error` SSE 后把错误写入当前 assistant 消息而非留下空白 loading；批准 workflow 后通过 `job-started-event` 派发真实 job type/label
+- `chat-interface.tsx` 按当前主题和页面提供不同问题建议。编辑页引用已保存的正文。切换主题或页面时清空选区和引用选择。切换主题会取消读取器和流，晚到的回调不能写回新会话。重置确认仅对发问时的主题有效。与阅读共用的页面详情请求在非 2xx 时抛错，以便重试。对话主界面（统一功能区 + 消息流 + 输入框 + stream handling），发问 body 含 `subjectId`；选区引用场景同时发送带 Passage 的 `question`、未拼接的 `userQuestion` 与有界 `messageReferences`，供服务端统一分类并持久化用户引用；会话加载按 role 恢复 user references / assistant citations；客户端不再用自然语言正则识别重置/确认，而是消费 `reset-confirmation` SSE 并在 pending 状态下发送 `intentContext:'reset-confirmation'`，只有 pending + confirm 才调用 `/api/reset`；会话加载并行恢复 messages 与 pending actions，切换 subject/conversation 时取消旧请求；`answer-delta` 经动画帧批处理后才更新最后一条回答；消费 `pending-action` SSE 后按 actionId upsert，消费 `error` SSE 后把错误写入当前 assistant 消息而非留下空白 loading；批准 workflow 后通过 `job-started-event` 派发真实 job type/label
 - `chat-toolbar.tsx` —— Ask AI 稳定功能区：当前会话选择 + New/Clear/Save 图标动作统一排列；无内容/生成中只禁用动作，不移除槽位
 - `message-stream-batcher.ts` / `message-scroll.ts` —— 流式文本动画帧合并与消息贴底阈值纯逻辑；stop/unmount 会 cancel 未提交帧
 - `reset-confirmation-state.ts` —— Chat 重置确认纯状态机：`idle/pending` + `requested/confirm/cancel/unclear` 转换；孤立 confirm 不产生 `shouldReset`，并集中派生 reset intent context
@@ -82,18 +85,28 @@
 
 ### `search/`
 
-- `command-palette.tsx` —— `cmd+k` 全局命令面板，双模式：`/go` FTS 导航、`/ask` LLM 问答；命令包含 `Switch subject` `Manage subjects`；fetch 自动带 subjectId
+- `command-palette.tsx` 用 Ctrl/⌘ + K 打开。默认搜索全部主题，面板内可切回当前主题。结果按 `subjectId` 和 `slug` 标识，显示主题名称，同名主题额外显示 slug，带目标主题跳转。支持上下选择、回车、Esc 和失败重试。
+- `hooks/use-wiki-search.ts` 在 180 ms 防抖前即隔离旧结果。查询词、主题、范围或重试代次改变时取消旧请求。
 
 ### `graph/`
 
-- `mini-graph-view.tsx` —— 基于 cytoscape 的迷你图（仪表盘 + 上下文 Tab 共用）；外层 `<div key={currentSubjectId}>` 强制 cytoscape 重挂载，避免切换 subject 时闪烁
-- `graph-stylesheet.ts` —— `buildStylesheet(theme, mode)` 双模式：`structure` 与改动前逐条一致；`mastery` 下 `unknown → exposed → mastered` 走同色相（warp）明度 ramp，`struggling` 走 danger 描边（「试过并卡住了」不是「更不懂」，塞进 ramp 会误导），`orphan` 填充让位、focus 层级降级为仅描边；`node[!mastery]` 的兜底不能省——`/api/mastery` 只返回有证据的 slug
+- `graph-data.ts` 用有效边建立双向邻接索引。孤立与大小按实际关联页面数计算，单向引用也算关联。
+- `use-wiki-graph.ts` 管理 Cytoscape 和掌握度，区分加载失败和空数据。失败支持重试。阅读上下文弱化未关联页面，全图概览保留所有标签。
+- `mini-graph-view.tsx` 仅挂在阅读上下文，切换主题时重建。展开时复用实例。`fullscreen-graph.tsx` 统一全屏图例、缩放和窗口适配。Esc 先收起证据再退出。打开节点时携带主题。退出后丢弃尚未返回的掌握度结果。
+- `graph-stylesheet.ts` —— `buildStylesheet(theme, mode)` 双模式：`structure` 区分活动、关联和孤立节点；`mastery` 下 `unknown → exposed → mastered` 走同色相（warp）明度 ramp，`struggling` 走 danger 描边（「试过并卡住了」不是「更不懂」，塞进 ramp 会误导），`orphan` 填充让位、focus 层级降级为仅描边；`node[!mastery]` 的兜底不能省——`/api/mastery` 只返回有证据的 slug
 - `mastery-layer.ts` —— 图层纯逻辑：`summarizeMastery`（`unknown` 由节点总数减有证据数推出）/ `applyMasteryData`（**只写 node data，绝不重建元素集**——数据 effect 是 `[]` 一次性，改元素会摧毁 cose 布局与力导向模拟）/ `clearMasteryData`
 - `mastery-inspector.tsx` —— 掌握度模式 tap 节点后的证据面板：state / confidence / 原始证据条目（kind 经 i18n 映射成人话，不上屏原始枚举值）+ 「打开页面」；取数失败只在面板内显示错误行，图本身不受影响
 
 ### `dashboard/`
 
+- `exploration.ts` 按唯一邻居数选起点，同分时取最近更新。只发送标题、摘要、标签、slug、更新时间和有效边。
+- `explorer.tsx` 局部图直接展示最多八个邻居，关联列表保留全部。点选后可继续探索、回退、切页或阅读。窄屏将预览移至下方，切主题按 ID 重挂。
+- `full-map.tsx` 打开完整图谱时才动态加载，突出当前选中的页面。
 - `due-for-review.tsx` 🆕 —— Dashboard「该复习了」清单：`dueAt` 的第一个消费者，React Query `['mastery-due', subjectId]` 拉 `GET /api/mastery?due=1`，列出已到复习期且尚未失效的页。**空 / 失败整体不渲染**（锦上添花的提醒不该给首页添噪，也不该在零证据时占位）。放 Dashboard 而非 Graph 图层：图层是**主动**审计动作（用完即走），承载不了**被动**送达的提醒。导出纯函数 `overdueDays` 便于单测
+
+### `subjects/`
+
+- `use-subject-directory.ts` 复用 `subjects-api.ts::fetchSubjects` 和 `['subjects']` 缓存。顶栏、采集、体检、标签及历史使用同一主题名称，读取未完成时回退到 slug。反向链接按来源主题 ID 查表。
 
 ### `tags/`
 
@@ -122,7 +135,7 @@
 
 ### `history/`
 
-- `operation-list.tsx` —— 操作时间线（rowid DESC）：复用 `workspace-page` 页头与指标带；宽屏在标准内容区内呈现 320px 记录栏 + DetailPane，内容高度随记录自然展开，默认选中最新记录；md 以下退化为分隔列表内联展开；数据 query 一份两套渲染
+- `operation-list.tsx` 按 rowid 倒序展示操作。桌面使用可滚动的记录栏和详情面板，默认选中第一条。窄屏逐行展开。请求失败显示重试入口，只有空结果显示空状态。
 - `operation-diff.tsx` —— 🆕 单次操作 unified diff 渲染（preHead → postHead）
 - `revert-button.tsx` —— 🆕 回滚按钮 + 确认弹窗（前向 Saga 还原，**同步 POST 无 SSE/job**；确认文案告知覆盖式语义；成功后 invalidate `['history']`/`['pages']` + `router.refresh()`）
 
@@ -138,7 +151,7 @@
 
 客户端 providers：TanStack Query 的 `QueryClientProvider`、主题初始化、内置 `<SubjectsBootstrap />`（按 `?s=` URL > 持久化 > general > 列表第一个兜底对齐 `currentSubject*`；决策抽为纯函数 `lib/subject-bootstrap.ts::decideBootstrapSubject`）。`?s=` 读的是 `useSearchParams()` 的**已提交**路由状态而非 `window.location`，且**只在该参数相对上次处理值真正变化时**才当作深链接覆盖——切换 subject 时 store 先变、导航后到，effect 因 store 变化重跑时 URL 仍是旧页的 `?s=<旧 subject>`，无此守卫会把刚切过去的 store 改回来，表现为侧栏目录与正文各显示一个 subject（2026-09-03 修）。`SubjectsBootstrap` 以命名导出暴露**仅供测试**：`__tests__/subjects-bootstrap.test.tsx` 用 jsdom + testing-library 复现「store 先变、URL 后到、Back 回旧 `?s=`」的完整时序（变异验证：把 `lastAppliedUrlSlug` 固定为 `undefined` 即旧行为，该用例必红）。另一半观感问题——正文等 RSC 往返期间原地保留旧页——由 `app/(app)/loading.tsx` 的骨架屏过渡态覆盖。
 
-**`SubjectsBootstrap` 的 `?s=` 推断只是兜底**：页面路由上「当前 subject」的事实源是 `subjects/page-subject-sync.tsx::PageSubjectSync`——阅读页 / 来源页（Server Component，知道自己渲染的是哪个 subject）渲染这个无 UI 组件自报 subject，store / cookie 跟随（相同不写），并**在到达时**以页面自报的 subject 为 key 记「该 subject 上次打开的页」（`useSwitchSubject` 不再在离开时按 store 记账——store 与页面不一致时那会把 A 的页记到 B 名下）。`WikiPageElsewhere`（多 subject 同名的歧义提示）不挂，编辑页不记账。**守卫**：effect 依赖只有页面自报的 `id/slug`，store 当前值在 effect 内 `getState()` 即时读——`useSwitchSubject` 先写 store 再 `router.push`，旧页在 RSC 往返期间仍挂载，若订阅 store 重跑就会用旧页自报值把刚切过去的 store/cookie 改回来，目标 subject 无记忆页时落到不挂本组件的 dashboard 后再无人纠正（评审 C1，`page-subject-sync.test.tsx` 有回归用例）。这与 `SubjectsBootstrap` 的 `lastAppliedUrlSlug` 守的是同一类窗口：**任何在 store 变化时重跑、又拿「旧页残留信息」写回 store 的 effect 都会重演这个 bug**。取代 2026-06-30 的「离开时记账」。见 `docs/specs/2026-09-03-page-declared-subject.md`。
+**`SubjectsBootstrap` 的 `?s=` 推断只是兜底**：页面路由上「当前 subject」的事实源是 `subjects/page-subject-sync.tsx::PageSubjectSync`。探索首页、阅读页和来源页由服务端解析主题，通过这个无 UI 组件同步到 store 和 cookie。只有阅读页和来源页会**在到达时**以页面自报的 subject 为 key 记「该 subject 上次打开的页」（`useSwitchSubject` 不再在离开时按 store 记账——store 与页面不一致时那会把 A 的页记到 B 名下）。`WikiPageElsewhere`（多 subject 同名的歧义提示）不挂，编辑页不记账。**守卫**：effect 依赖只有页面自报的 `id/slug`，store 当前值在 effect 内 `getState()` 即时读——`useSwitchSubject` 先写 store 再 `router.push`，旧页在 RSC 往返期间仍挂载，若订阅 store 重跑就会用旧页自报值把刚切过去的 store/cookie 改回来，影响目标首页的主题解析（评审 C1，`page-subject-sync.test.tsx` 有回归用例）。这与 `SubjectsBootstrap` 的 `lastAppliedUrlSlug` 守的是同一类窗口：**任何在 store 变化时重跑、又拿「旧页残留信息」写回 store 的 effect 都会重演这个 bug**。取代 2026-06-30 的「离开时记账」。见 `docs/specs/2026-09-03-page-declared-subject.md`。
 
 ### Subject ZIP 导入导出
 
@@ -196,22 +209,23 @@ src/components/
 ├── error-boundary.tsx
 ├── ui/           {button, icon-button, input, panel, tag, kbd, separator, tabs, switch, segmented, select, workspace-page}
 ├── layout/       {shell, header, sidebar, subject-switcher, context-panel*, ask-ai-floating-panel, settings-dialog, settings-nav, settings-content, settings-categories, settings-rows}
-├── wiki/         {page-renderer, page-actions, reading-progress, wiki-link, wiki-page-elsewhere, frontmatter-display, page-skeleton, page-editor, md-editor, tag-link, retitle-notice, selection-ask-button}
+├── wiki/         {wiki-reading-view, page-renderer, page-actions, article-toc, reading-progress, wiki-link, wiki-page-elsewhere, frontmatter-display, page-skeleton, page-editor, md-editor, tag-link, retitle-notice, selection-ask-button}
 ├── chat/         {chat-interface, chat-toolbar, chat-message, reset-confirmation-state, conversation-switcher, message-list, message-scroll, message-stream-batcher, save-to-wiki-button}
 ├── search/       {command-palette}
-├── subjects/     {subject-dialog, augmentation-field, subjects-api, page-subject-sync}
+├── subjects/     {subject-dialog, augmentation-field, subjects-api, use-subject-directory, page-subject-sync}
 ├── tags/         {tags-index-view, tag-review-queue, tag-pages-view, tag-governance-dialog, tag-governance-state}
 ├── health/       {health-view, finding-row, remediation-ui, research-backlog-section, research-candidates-dialog, postcondition-summary}
 ├── history/      {operation-list, operation-diff, revert-button}
-├── dashboard/    {due-for-review}
-├── graph/        {mini-graph-view}
-└── shared/       {global-job-tracker, jobs-panel, progress-toast}
+├── dashboard/    {exploration, explorer, full-map, due-for-review}
+├── graph/        {graph-data, use-wiki-graph, mini-graph-view, fullscreen-graph, graph-stylesheet, mastery-layer, mastery-inspector, empty-graph-state}
+└── shared/       {global-job-tracker, jobs-panel, job-detail-dialog, progress-toast}
 ```
 
 ## 变更记录 (Changelog)
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-12 | 新增探索视图与跨主题搜索，更新导航、图层和问答交互。阅读用纸签与章节书签，编辑增加保存快捷键。工作台及浮层共用布局和焦点管理。评审后补齐主题切换时的流取消、保存中草稿保护、窄屏滚动与图谱退出。 |
 | 2026-12-02 | Health：Fix 判为 `skipped`（无需更改）的行，修复按钮置灰且不计入批量「修复」数量（`remediation-ui::fixSkipped`，接入 `rowActionDisabled` 与 `actionFindingIds`）。同一快照内再点只会被服务端去重到已完成的 job、不建新任务，按钮可点是假入口。只针对 fix；`failed` 仍可重试，research 的 skipped 不受影响 |
 | 2026-12-02 | 正文配图：最大高度降到 `min(24rem,60vh)`，`[!diagram]` 内图片间距收紧并相对分隔线居中（`globals.css`）；vault 资产图只输出 `srcSet="… 2x"`、按像素的一半显示（`lib/markdown-client.ts`，所有 `renderMarkdown` 消费方生效）。示意图入库时已缩到长边 640，所以显示约 320 宽。spec 见 `docs/specs/2026-12-02-figure-trim-whitespace.md` |
 | 2026-09-28 | 侧边栏改为保持 `/api/pages` 的学习路线顺序：删去 `visiblePages` 的 `title.localeCompare` 与组名字典序，新增纯函数 `layout/sidebar-order.ts::groupPagesInOrder`；任务面板新增 `reading-path` job 文案（`jobs.activity.readingPath`），完成时沿用「任一 job 完成即失效 `['pages']`」刷新导航树。spec 见 `docs/specs/2026-09-28-reading-path.md` |

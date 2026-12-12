@@ -25,12 +25,12 @@ export const buttonVariants = cva(
         outline:
           'bg-surface text-foreground border border-border hover:bg-subtle hover:border-border-strong',
         danger:
-          'bg-danger text-accent-fg hover:bg-danger-border',
+          'bg-danger text-foreground-inverse hover:brightness-95',
       },
       size: {
-        sm:   'h-6 px-2 text-xs rounded-sm',
-        base: 'h-8 px-3 text-sm rounded-md',
-        lg:   'h-10 px-4 text-base rounded-md',
+        sm:   'h-8 px-2.5 text-xs rounded-md',
+        base: 'h-9 px-3.5 text-sm rounded-md',
+        lg:   'h-11 px-5 text-sm rounded-md',
       },
     },
     defaultVariants: {

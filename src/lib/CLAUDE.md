@@ -14,6 +14,7 @@
 | `cn.ts` | `tailwind-merge + clsx` 合并器（`cn(...)`） |
 | `stable-hash.ts` | 🆕 `fnv1a(text)`：同步、非加密的 32 位 FNV-1a（UTF-8 字节，8 位小写 hex）。用于 quiz 的跨会话身份——`crypto.subtle` 是异步的，而计算发生在 remark 插件的同步 transformer 里 |
 | `slug.ts` | URL-safe slug 工具（与 `server/wiki/page-identity.ts` 配合） |
+| `route-params.ts` | `wikiSlugFromPath` 从阅读和编辑路径逐段解码页面 slug，非 Wiki 路径返回 null |
 | `path-display.ts` | 路径展示纯函数：安全解码 URL slug，并优先匹配页面元数据标题 |
 | `api-fetch.ts` | 客户端 `fetch` 封装 + `useApiFetch()` hook（自动注入 `?subjectId`，POST 由调用方在 body 中显式带） |
 | `math-delimiters.ts` | 🆕 数学定界符归一的**单一真实源**（`normalizeMathDelimiters` / `normalizeMathDelimitersWithStats`）。**必须保持零依赖**：它同时被 `'use client'` 的 `markdown-client.ts` 与服务端落库链路（Saga `createChangeset`、Subject ZIP 导入、repair 脚本）import，而后者跑在 worker / Route Handler 这类 Node 进程里——从 `markdown-client.ts` 取这个函数会顺带拉进整棵 React 组件树。抽离的唯一目的就是切断那条依赖边 |
@@ -29,7 +30,7 @@
 | `subject-follow.ts` | 🆕 `decidePageSubjectSync`（页面自报 subject 与 store 不同才写，避免抖 cookie）/ `isRememberablePagePath`（`isRememberablePath` 基础上排除 `/wiki/edit/`）：`components/subjects/page-subject-sync.tsx` 的纯决策。「当前 subject」的事实源是服务端实际渲染的页面，不是 URL `?s=` 也不是持久化的 store |
 | `job-started-event.ts` | 客户端后台任务启动事件契约：必须携带 `jobId/type/label/queueStatus`；PendingAction workflow 映射真实 job 类型，ingest 专属 UI 用 `isIngestJobStarted` 过滤 |
 | `error-format.ts` | 🆕 `describeErrorMessage(error)`：AI SDK `RetryError` 最后一次尝试自身 message 为空时，补上 `.lastError` 的 message/cause，避免真实原因丢失；`server/jobs/worker.ts` 与 `server/db/repos/jobs-repo.ts::failJob` 共用 |
-| `theme/read-theme-vars.ts` | 从 `document.documentElement` 读 CSS 变量（主题同步） |
+| `theme/read-theme-vars.ts` | 从 `document.documentElement` 读 CSS 变量（主题同步）。`theme-token-contract.test.ts` 检查靛蓝交互与品牌色分离，并核验两套主题的纸签和选中项文本对比度 |
 | `block-anchor-resolve.ts` | 客户端 Markdown 块锚点定位，解释卡片与高亮复用 |
 | `highlight-range.ts` | 可见文本投影及块内 quote/occurrence → DOM Range，跳过 KaTeX 隐藏 MathML |
 | `highlight-geometry.ts` | Range rect 按行合成等高色带、命中判定；高亮覆盖层的纯几何内核 |
@@ -40,6 +41,8 @@
 ## 对外接口（关键类型）
 
 ### `contracts.ts` 导出
+
+`WorkspaceSearchHit` 描述界面搜索结果。通过 `page.subjectId` 和 `page.slug` 区分同名结果，`subjectName` 用于显示，`subjectSlug` 交给 `withSubjectParam` 构造阅读地址。`snippet` 只经 `parseSearchSnippet` 分段渲染。
 
 ```ts
 SubjectId      = string  // uuid 或 'subject-general' / 'subject-<uuid>' legacy 形式
@@ -161,7 +164,8 @@ cn(...classValues) = twMerge(clsx(...))
 
 ```
 src/lib/
-├── contracts.ts            # 领域类型单一真实源
+├── contracts.ts            # 领域契约，含 WorkspaceSearchHit
+├── route-params.ts         # 解码动态路径和阅读或编辑页身份
 ├── cn.ts                   # 类名合并
 ├── slug.ts                 # URL-safe slug
 ├── path-display.ts         # 安全解码路径 slug 并解析页面展示标题
@@ -181,6 +185,7 @@ src/lib/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-12 | 增加界面搜索结果契约与阅读、编辑共用的路径提取，更新探索、采集、阅读、管理和弹层中英文文案。 |
 | 2026-12-02 | `markdown-client.ts` 新增 `img` 覆盖：`/api/assets/` 的图只输出 `srcSet="<地址> 2x"`、**不输出 `src`**（`src` 算一个 1x 候选，1x 屏幕会选它，图就按整像素宽显示），浏览器按像素的一半作为固有尺寸；站外图片不动。示意图入库时已缩到长边 640，靠这条显示成约 320 宽。所有 `renderMarkdown()` 消费方一并生效。见 `docs/specs/2026-12-02-figure-trim-whitespace.md` 第二轮 |
 | 2026-09-16 | `math-delimiters.ts` 的 `$$` 保护区分支新增**形态 A 重铺**：跨行 `$$` 块任一围栏行带内容（`$$\begin{aligned}` / `\end{aligned}$$`）→ 重铺为首尾独占行，容器前缀复用 `layoutDisplay` 剥/铺，混合前缀拒绝计 `skipped`；`MathDelimiterStats` 新增 `reflowed`（与 `replacements` 分计，两种模型抖动各自可观察）；新增 `describeMathStats` 供落库日志 / ZIP 导入 / repair 报告共用同一措辞。根因：remark-math 把开栏 `$$` 同行文字当 meta 丢弃、闭合不独占行则块开到文末——`cramers-rule-and-adjugate` 后半篇因此被吞进一个 katex-error（2026-09-16 实测）。**刻意不动**单行 `$$…$$`（此管线按行内渲染、`\tag` 等 display 专用命令在其中报错，记为已知边界）与行首带正文的跨行 `$$…$$`（合法行内公式）。`contracts.ts::LintFinding['type']` 加 `'malformed-math'`；`health-snapshot.ts` 类型集合同步。spec 见 `docs/specs/2026-09-16-math-fence-reflow-and-lint.md` |
 | 2026-09-15 | `normalizeMathDelimiters` 原样迁到零依赖的 `math-delimiters.ts`（`markdown-client.ts` re-export，既有 import 路径与 16 个既有测试不变），并新增同一趟扫描的计数版 `normalizeMathDelimitersWithStats`——报告「改了多少处」必须来自归一自身那趟扫描，另写探测函数必然与保护区规则漂移。**渲染端一字未改**：`math && !selectionBlocks` 的门控保留，阅读页正文仍不归一（C1 的判断继续有效）；改的是下面那句一直没兑现的承诺——归一改由落库侧（Saga `createChangeset` + ZIP 导入）执行，vault 里因此不再存在渲染管线认不出的定界符。顺带记一条实测结论：`\text{第 \(m\) 行}` 里的 `\(` 是 KaTeX 合法写法（与 `\text{第 $m$ 行}` 产出完全相同的 MathML），既有的「已有公式区原样拷贝」**不是保守而是必需**，不得为消灭残留而放宽。spec 见 `docs/specs/2026-09-15-math-delimiter-write-side-normalization.md` |

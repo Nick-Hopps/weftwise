@@ -14,7 +14,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
     <select
       ref={ref}
       className={cn(
-        'h-7 rounded-md px-2 text-xs',
+        'h-9 min-w-0 max-w-full rounded-md px-2.5 text-sm sm:text-[13px]',
         'bg-input-bg text-foreground',
         'border border-input-border',
         'transition-colors duration-fast ease-standard',

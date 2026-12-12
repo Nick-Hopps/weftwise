@@ -27,40 +27,50 @@
   --base-weft-700: 145  44  27;   /* #912C1B */
 
   /* ─── BASE · Brand warp (经线靛 — 产品交互/连接/结构) ───────────────────── */
-  --base-warp-50:  238 241 247;   /* #EEF1F7 */
-  --base-warp-100: 223 228 240;   /* #DFE4F0 */
-  --base-warp-200: 190 200 223;   /* #BEC8DF */
-  --base-warp-400: 147 163 207;   /* #93A3CF */
-  --base-warp-500:  62  74 109;   /* #3E4A6D · 白底 8.7:1 */
-  --base-warp-600:  50  60  90;   /* #323C5A */
-  --base-warp-700:  40  48  73;   /* #283049 */
+  --base-warp-50:  234 239 255;
+  --base-warp-100: 219 226 255;
+  --base-warp-200: 197 209 255;
+  --base-warp-400: 163 181 255;
+  --base-warp-500:  67  83 198;
+  --base-warp-600:  54  66 174;
+  --base-warp-700:  48  59 151;
+  --base-warp-900:  42  52  90;
+
+  --paper-face: 255 254 250;
+  --paper-edge: 220 222 225;
+  --paper-tag:  246 239 218;
+  --paper-ink:  116  81  29;
+  --ribbon:      73  86 194;
+  --map-out:  86 107 222;
+  --map-in:   15 157 142;
+  --map-both: 154  92 207;
 
   /* ─── BASE · Brand mark (weftwise 织纹标志专用，保持 logo 原色不随 UI 调深) ─ */
   --brand-warp:  62  74 109;   /* #3E4A6D */
   --brand-weft: 217  72  47;   /* #D9482F */
 
-  /* ─── BASE · Neutral (warm gray) ────────────────────────────────────────── */
+  /* ─── BASE · Neutral (cool gray) ────────────────────────────────────────── */
   --base-neutral-0:   255 255 255;
-  --base-neutral-50:  250 250 250;
-  --base-neutral-100: 244 244 245;
-  --base-neutral-150: 236 236 238;
-  --base-neutral-200: 234 234 234;
-  --base-neutral-300: 228 228 231;
-  --base-neutral-400: 212 212 216;
-  --base-neutral-500: 161 161 170;
-  --base-neutral-600: 113 113 122;
-  --base-neutral-700:  82  82  91;
-  --base-neutral-800:  63  63  70;
-  --base-neutral-900:  29  29  31;
-  --base-neutral-950:  17  17  17;
+  --base-neutral-50:  248 249 252;
+  --base-neutral-100: 241 243 249;
+  --base-neutral-150: 231 235 243;
+  --base-neutral-200: 220 225 237;
+  --base-neutral-300: 194 202 220;
+  --base-neutral-400: 207 213 228;
+  --base-neutral-500: 157 168 192;
+  --base-neutral-600:  94 106 132;
+  --base-neutral-700:  68  80 105;
+  --base-neutral-800:  51  61  83;
+  --base-neutral-900:  26  34  56;
+  --base-neutral-950:  15  21  40;
 
   /* ─── BASE · Status ─────────────────────────────────────────────────────── */
   --base-success-50:  236 250 243;
   --base-success-500:  24 160  88;
   --base-success-600:  16 128  70;
-  --base-info-500:      0 122 255;
+  --base-info-500:     25  98 203;
   --base-warning-50:  254 245 228;
-  --base-warning-500: 245 166  35;
+  --base-warning-500: 170  95   6;
   /* danger 偏向绯红，与品牌纬线朱（橙红）拉开色相距离。 */
   --base-danger-50:   253 241 244;
   --base-danger-500:  219  55  79;   /* #DB374F */
@@ -83,17 +93,17 @@
 
   /* ─── BASE · Radii ──────────────────────────────────────────────────────── */
   --radius-none: 0;
-  --radius-sm:   4px;
-  --radius-md:   6px;
-  --radius-lg:   8px;
-  --radius-xl:  10px;
+  --radius-sm:   6px;
+  --radius-md:   9px;
+  --radius-lg:  12px;
+  --radius-xl:  16px;
   --radius-full: 9999px;
 
   /* ─── BASE · Shadows ────────────────────────────────────────────────────── */
   --shadow-xs: 0 1px 1px rgb(0 0 0 / 0.03);
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.04);
+  --shadow-sm: 0 2px 5px rgb(22 38 86 / 0.04), 0 1px 2px rgb(22 38 86 / 0.02);
   --shadow-md: 0 4px 12px rgb(0 0 0 / 0.06), 0 1px 2px rgb(0 0 0 / 0.02);
-  --shadow-lg: 0 12px 32px rgb(0 0 0 / 0.08), 0 4px 12px rgb(0 0 0 / 0.04);
+  --shadow-lg: 0 24px 68px rgb(14 26 66 / 0.15), 0 4px 12px rgb(14 26 66 / 0.06);
 
   /* ─── BASE · Motion ─────────────────────────────────────────────────────── */
   --duration-fast: 120ms;
@@ -102,16 +112,13 @@
   --ease-standard: cubic-bezier(0.16, 1, 0.3, 1);
 
   /* ─── SEMANTIC · Surface / Background ───────────────────────────────────── */
-  --color-bg-canvas:   246 245 242;   /* 品牌纸色 #F6F5F2 */
+  --color-bg-canvas:   246 248 252;
   --color-bg-surface:  var(--base-neutral-0);
   --color-bg-subtle:   var(--base-neutral-100);
   --color-bg-elevated: var(--base-neutral-0);
-  --color-bg-overlay:   15  15  18;
+  --color-bg-overlay:   14  24  49;
 
   /* ─── SEMANTIC · Foreground ─────────────────────────────────────────────── */
-  /* Darkened one step from Linear reference to meet WCAG AA on #FAFAFA:
-   *   secondary: #52525B → 8.1:1  · tertiary: #71717A → 4.6:1
-   * Pre-fix values (600/500) failed AA for tertiary (2.9:1). */
   --color-fg-primary:   var(--base-neutral-900);
   --color-fg-secondary: var(--base-neutral-700);
   --color-fg-tertiary:  var(--base-neutral-600);
@@ -148,7 +155,7 @@
   --color-input-bg:           var(--base-neutral-0);
   --color-input-border:       var(--base-neutral-200);
   --color-input-border-focus: var(--base-warp-500);
-  --color-input-placeholder:  var(--base-neutral-500);
+  --color-input-placeholder:   98 110 134;
   --color-focus-ring:         var(--base-warp-500);
   --color-selection-bg:       var(--base-warp-100);
 
@@ -173,9 +180,9 @@
 
   /* ─── SEMANTIC · Graph (Cytoscape)（节点与交互均归于 warp 结构语义） ───── */
   --color-graph-canvas:      var(--base-neutral-50);
-  --color-graph-node:        var(--base-warp-500);
-  --color-graph-node-border: var(--base-warp-700);
-  --color-graph-orphan:      var(--base-neutral-400);
+  --color-graph-node:         88 148 188;
+  --color-graph-node-border:  50 118 164;
+  --color-graph-orphan:      var(--base-neutral-500);
   --color-graph-edge:        var(--base-neutral-300);
   --color-graph-label:       var(--base-neutral-900);
   --color-graph-active:      var(--base-warp-500);
@@ -193,7 +200,7 @@
   --color-scrollbar-thumb-hover: var(--base-neutral-500);
 
   /* ─── COMPONENT · Shell ─────────────────────────────────────────────────── */
-  --header-height:            52px;
+  --header-height:            62px;
   --sidebar-width:            264px;
   --sidebar-width-collapsed:  0px;
   --context-panel-width:      400px;
@@ -214,22 +221,29 @@
   --brand-warp: 147 163 207;   /* #93A3CF */
   --brand-weft: 255 107  77;   /* #FF6B4D */
 
-  /* 暗色底面带品牌墨色的微弱蓝调（#131315 / #1A1A1D 系）。 */
-  --color-bg-canvas:    19  19  21;
-  --color-bg-surface:   26  26  29;
-  --color-bg-subtle:    34  34  38;
-  --color-bg-elevated:  43  43  48;
+  --paper-face:  27  34  50;
+  --paper-edge:  56  65  84;
+  --paper-tag:   64  54  39;
+  --paper-ink:  246 208 145;
+  --ribbon:     142 161 246;
+  --map-out: 144 165 255;
+  --map-in: 65 203 182;
+  --map-both: 199 147 255;
+  --color-bg-canvas:    15  20  34;
+  --color-bg-surface:   22  29  46;
+  --color-bg-subtle:    33  43  65;
+  --color-bg-elevated:  32  41  64;
   --color-bg-overlay:    0   0   0;
 
   --color-fg-primary:   237 237 237;
-  --color-fg-secondary: var(--base-neutral-400);  /* #D4D4D8 → 10.6:1 on #131315 */
-  --color-fg-tertiary:  var(--base-neutral-500);  /* #A1A1AA → 6.7:1  on #131315 */
+  --color-fg-secondary: var(--base-neutral-400);
+  --color-fg-tertiary:  var(--base-neutral-500);
   --color-fg-disabled:  var(--base-neutral-700);
   --color-fg-inverse:   var(--base-neutral-900);
 
-  --color-border-default:  46  46  52;
-  --color-border-subtle:   36  36  41;
-  --color-border-strong:   60  60  68;
+  --color-border-default:  52  63  85;
+  --color-border-subtle:   40  51  73;
+  --color-border-strong:   74  86 110;
 
   --color-border-accent:         var(--base-warp-400);
 
@@ -237,14 +251,22 @@
   --color-accent-primary:        var(--base-warp-400);
   --color-accent-primary-hover:  var(--base-warp-200);
   --color-accent-primary-active: var(--base-warp-500);
-  --color-accent-subtle:          31  35  47;
+  --color-accent-subtle:         var(--base-warp-900);
   --color-accent-fg:             var(--base-neutral-950);
   --color-accent-strong-fg:      var(--base-warp-200);
 
-  --color-input-bg:          26 26 29;
+  --color-success-fg:       104 222 173;
+  --color-success-bg:        21  54  52;
+  --color-warning-fg:       255 193 106;
+  --color-warning-bg:        60  43  29;
+  --color-danger-fg:        255 142 157;
+  --color-danger-bg:         62  32  47;
+  --color-danger-border:    212  77  99;
+
+  --color-input-bg:          22 29 46;
   --color-input-border:       var(--color-border-default);
   --color-input-border-focus: var(--base-warp-400);
-  --color-input-placeholder:  var(--base-neutral-600);
+  --color-input-placeholder:   159 171 197;
   --color-focus-ring:         var(--base-warp-400);
   --color-selection-bg:       var(--color-accent-subtle);
 
@@ -265,8 +287,8 @@
   --color-quote-border:  var(--color-border-strong);
 
   --color-graph-canvas:      var(--color-bg-canvas);
-  --color-graph-node:        var(--base-warp-400);
-  --color-graph-node-border: var(--base-warp-200);
+  --color-graph-node:         87 185 183;
+  --color-graph-node-border: 140 220 214;
   --color-graph-orphan:      var(--base-neutral-700);
   --color-graph-edge:        var(--color-border-strong);
   --color-graph-label:       var(--color-fg-primary);
@@ -438,7 +460,7 @@
  * ============================================================================= */
 @layer utilities {
   .focus-ring {
-    @apply outline-none focus-visible:ring-2 focus-visible:ring-focus-ring/40 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas;
+    @apply outline-none focus-visible:ring-2 focus-visible:ring-focus-ring/75 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas;
   }
 
   /* 完全隐藏滚动条（仍可滚动）——用于不应出现任何滚动条的容器，如 sources tab 栏。 */
@@ -809,9 +831,91 @@
   animation: wp-rise 0.42s var(--ease-standard) both;
 }
 
+/* 纸张和书签只作视觉定位。保持正文 DOM 和选区偏移不变，窄屏不占用额外阅读宽度。 */
+.wiki-reading-container {
+  background: rgb(var(--paper-face));
+}
+.wiki-reading-body {
+  position: relative;
+  width: 100%;
+  max-width: var(--reading-max-width);
+  margin-inline: auto;
+  background-color: rgb(var(--paper-face));
+}
+.wiki-reading-body::before,
+.wiki-article-toc-rail [aria-current="location"]::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  background-color: rgb(var(--ribbon));
+  background-image: linear-gradient(90deg, rgb(0 0 0 / .09), transparent 14%, rgb(255 255 255 / .1) 60%, transparent 90%, rgb(0 0 0 / .07));
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%);
+}
+.wiki-reading-body::before {
+  display: none;
+  top: -1px;
+  left: 32px;
+  width: 18px;
+  height: 30px;
+}
+.wiki-article-toc-rail [aria-current="location"] {
+  position: relative;
+  padding-right: 26px;
+}
+.wiki-article-toc-rail [aria-current="location"]::after {
+  top: 0;
+  right: 9px;
+  width: 10px;
+  height: 16px;
+}
+.source-paper,
+.explorer-preview,
+.wiki-reading-body {
+  background-color: rgb(var(--paper-face));
+  background-image: linear-gradient(100deg, rgb(var(--paper-ink) / .018), transparent 22%);
+}
+.paper-tag {
+  gap: 6px;
+  padding-inline: 9px 10px;
+  border-radius: 3px 5px 5px 3px;
+  background-color: rgb(var(--paper-tag));
+  color: rgb(var(--paper-ink));
+  clip-path: polygon(7px 0, 100% 0, 100% 100%, 7px 100%, 0 50%);
+  box-shadow: inset 0 -1px rgb(var(--paper-ink) / .11);
+}
+.paper-tag::before {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background-color: rgb(var(--paper-face));
+  box-shadow: inset 0 1px 1px rgb(var(--paper-ink) / .28), 0 0 0 1px rgb(var(--paper-ink) / .18);
+}
+.subject-folder::before {
+  content: "";
+  position: absolute;
+  top: -9px;
+  left: 16px;
+  width: clamp(56px, 29%, 96px);
+  height: 8px;
+  border-radius: 6px 9px 0 0;
+  background: rgb(var(--color-accent-primary) / .22);
+  transform: skewX(26deg);
+  pointer-events: none;
+}
+.subject-folder-current::before {
+  background: rgb(var(--color-accent-primary) / .82);
+}
+
 /* 阅读目录按中央工作区的实际宽度响应，不依赖整个 viewport。 */
 .wiki-reading-container {
   container: wiki-reader / inline-size;
+}
+/* 视口缩小时，在 ResizeObserver 重绘前约束旧色带的横向范围，保留正文全高。 */
+.wiki-reading-container [data-highlight-overlay] {
+  max-width: 100%;
+  overflow-x: clip;
 }
 .wiki-reading-layout {
   width: 100%;
@@ -821,6 +925,25 @@
   display: none;
 }
 
+/* 文章两侧有足够余量时，纸边和第二张纸的投影才出现。 */
+@media (min-width: 690px) {
+  .wiki-reading-container {
+    background: rgb(var(--color-bg-canvas));
+  }
+}
+@container wiki-reader (min-width: 690px) {
+  .wiki-reading-body {
+    width: min(calc(100% - 48px), var(--reading-max-width));
+    margin-block: 24px 40px;
+    border: 1px solid rgb(var(--paper-edge));
+    border-radius: 5px 10px 10px 5px;
+    box-shadow: inset 4px 0 rgb(var(--paper-ink) / .035),
+      inset 5px 0 rgb(var(--paper-edge) / .45),
+      0 3px 0 -1px rgb(var(--paper-face)), 0 3px 0 0 rgb(var(--paper-edge)),
+      0 8px 22px rgb(16 28 54 / .05);
+  }
+  .wiki-reading-body::before { display: block; }
+}
 @container wiki-reader (min-width: 1080px) {
   .wiki-reading-layout {
     display: grid;
@@ -831,6 +954,7 @@
     margin-inline: auto;
   }
   .wiki-reading-body {
+    width: 100%;
     grid-column: 1;
     grid-row: 1;
   }
@@ -898,16 +1022,32 @@
    在线 Markdown 编辑器（@uiw/react-md-editor）样式增强
    作用域限定 .wiki-md-editor，避免影响 hover peek 等其他用到该库的场景。
    --------------------------------------------------------------------------- */
-.wiki-md-editor .w-md-editor-toolbar {
-  padding: 8px 10px;
+.wiki-md-editor .w-md-editor {
+  border-radius: 0;
+  box-shadow: none;
+  background: rgb(var(--color-bg-surface));
+  color: rgb(var(--color-fg-primary));
 }
-
+.wiki-md-editor .w-md-editor-toolbar {
+  padding: 6px 12px;
+  background: rgb(var(--color-bg-canvas));
+  border-color: rgb(var(--color-border-default));
+}
 .wiki-md-editor .w-md-editor-toolbar ul > li > button {
+  color: rgb(var(--color-fg-secondary));
   height: 32px;
   min-width: 32px;
   padding: 0 6px;
   border-radius: 6px;
 }
+.wiki-md-editor .w-md-editor-toolbar ul > li > button:is(:focus-visible, :hover) {
+  color: rgb(var(--color-accent-strong-fg));
+  background: rgb(var(--color-accent-subtle));
+}
+.wiki-md-editor .w-md-editor-content .w-md-editor-text {
+  padding: 18px clamp(16px, 2.5vw, 32px);
+}
+
 
 .wiki-md-editor .w-md-editor-toolbar ul > li > button svg {
   width: 18px;
@@ -921,4 +1061,144 @@
 .wiki-md-editor .w-md-editor-text {
   font-size: 15px !important;
   line-height: 1.7 !important;
+}
+
+@media (max-width: 640px) {
+  .wiki-md-editor .w-md-editor-text-input,
+  .wiki-md-editor .w-md-editor-text-pre,
+  .wiki-md-editor .w-md-editor-text-pre > code,
+  .wiki-md-editor .w-md-editor-text {
+    font-size: 16px !important;
+  }
+}
+
+/* 首页关系图按工作区的可用宽度切换布局，左右栏展开时也能保持标签可读。 */
+.explorer {
+  container-type: inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  overflow: hidden;
+  border: 1px solid rgb(var(--color-border-default));
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm);
+}
+.explorer-map {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 450px;
+  background-color: rgb(var(--color-graph-canvas));
+  background-image: radial-gradient(rgb(var(--color-fg-tertiary) / .14) .8px, transparent .95px);
+  background-size: 18px 18px;
+}
+.explorer-preview {
+  position: relative;
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  border-top: 1px solid rgb(var(--color-border-default));
+}
+/* 列表上下仍有内容时露出阴影。滚到边缘时随内容滚动的纸色渐变遮住阴影。 */
+.connected-pages {
+  background:
+    linear-gradient(rgb(var(--paper-face)) 34%, transparent) center top / 100% 28px local,
+    linear-gradient(transparent, rgb(var(--paper-face)) 66%) center bottom / 100% 28px local,
+    radial-gradient(ellipse farthest-side at 50% 0, rgb(var(--color-fg-primary) / .12), transparent) center top / 100% 9px scroll,
+    radial-gradient(ellipse farthest-side at 50% 100%, rgb(var(--color-fg-primary) / .12), transparent) center bottom / 100% 9px scroll;
+  background-repeat: no-repeat;
+}
+.explorer-preview::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 25px;
+  height: 25px;
+  border-bottom-left-radius: 5px;
+  background: linear-gradient(45deg, rgb(var(--paper-edge)) 48%, rgb(var(--color-bg-canvas)) 51%);
+  filter: drop-shadow(-2px 2px 1px rgb(24 28 54 / .06));
+}
+@container (min-width: 770px) {
+  .explorer-map { height: clamp(480px, 57vh, 610px); }
+  .explorer-preview {
+    flex: 0 0 clamp(290px, 29%, 354px);
+    height: clamp(480px, 57vh, 610px);
+    overflow-y: auto;
+    border-top: 0;
+    border-left: 1px solid rgb(var(--color-border-default));
+  }
+}
+.map-field, .map-illustration {
+  background-image: radial-gradient(ellipse closest-side, rgb(var(--color-accent-primary) / .07), transparent);
+}
+.map-field { min-height: clamp(300px, 56cqw, 370px); }
+:is(.explorer, .map-illustration) [data-direction="out"] { --node-color: var(--map-out); }
+:is(.explorer, .map-illustration) [data-direction="in"] { --node-color: var(--map-in); }
+:is(.explorer, .map-illustration) [data-direction="both"] { --node-color: var(--map-both); }
+.map-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: rgb(var(--node-color)); }
+.map-spoke, .map-arc { fill: none; stroke-linecap: round; }
+.map-spoke { stroke: rgb(var(--node-color) / .6); stroke-width: 1.65; }
+.map-arc { stroke: rgb(var(--color-fg-tertiary) / .4); stroke-width: 1.1; stroke-dasharray: 4 5; }
+.map-node {
+  position: absolute;
+  width: 24%;
+  height: 54px;
+  transform: translate(-50%, -12.5px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border-radius: var(--radius-lg);
+  gap: 5px;
+}
+.map-core {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  background: rgb(var(--node-color));
+  border: 3px solid rgb(var(--color-bg-surface));
+  box-shadow: 0 0 0 5px rgb(var(--node-color) / .12), var(--shadow-sm);
+  transition: transform var(--duration-base) var(--ease-standard);
+}
+.map-label {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 3px 7px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 500;
+  background: rgb(var(--color-graph-canvas) / .94);
+}
+.map-node:is(:hover, :focus-visible) { z-index: 1; }
+.map-node:is(:hover, :focus-visible) .map-core { transform: scale(1.14); }
+.map-node:is(:hover, :focus-visible) .map-label { color: rgb(var(--color-accent-strong-fg)); background: rgb(var(--color-accent-subtle)); }
+.map-center { left: 50%; top: 47%; width: 42%; transform: translate(-50%, -27px); height: 86px; gap: 12px; --node-color: var(--color-accent-primary); }
+.map-center .map-core {
+  width: 54px;
+  height: 54px;
+  color: rgb(var(--color-accent-fg));
+  box-shadow: 0 0 0 8px rgb(var(--node-color) / .13), 0 0 0 17px rgb(var(--node-color) / .06), var(--shadow-md);
+}
+.map-center .map-label { font-weight: 600; font-size: 15px; }
+@container (max-width: 520px) {
+  .map-label { font-size: 12px; padding-inline: 2px; }
+  .map-center .map-label { font-size: 13px; }
+  .map-center .map-core { width: 44px; height: 44px; }
+  .map-center { height: 74px; transform: translate(-50%, -22px); }
+}
+
+/* 横屏手机和低矮窗口让整条导航一起滚动，给页面和来源留出空间。 */
+@media (max-height: 540px) {
+  .workspace-sidebar {
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+  }
+  .workspace-sidebar-pages {
+    flex: none;
+    overflow: visible;
+  }
 }

@@ -1,71 +1,51 @@
 'use client';
-import { useState, useEffect } from 'react';
-import { apiFetch } from '@/lib/api-fetch';
+
+import { useEffect, useState } from 'react';
+import { useApiFetch } from '@/lib/api-fetch';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
+import type { WorkspaceSearchHit } from '@/lib/contracts';
 
-export interface SearchResult {
-  page: {
-    slug: string;
-    title: string;
-    updatedAt?: string;
-  };
-  snippet: string;
-  rank: number;
-}
+export type SearchScope = 'all' | 'current';
 
-interface UseWikiSearchResult {
-  results: SearchResult[];
-  isLoading: boolean;
-}
-
-export function useWikiSearch(
-  query: string,
-  debounceMs: number = 300
-): UseWikiSearchResult {
-  const [results, setResults] = useState<SearchResult[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const { id: subjectId } = useCurrentSubject();
-
+export function useWikiSearch(query: string, scope: SearchScope) {
+  const { id } = useCurrentSubject();
+  const apiFetch = useApiFetch();
+  const [attempt, setAttempt] = useState(0);
+  const [response, setResponse] = useState<{
+    key: string;
+    results: WorkspaceSearchHit[];
+    failed: boolean;
+  }>();
+  const q = query.trim();
+  const key = JSON.stringify([id, q, scope, attempt]);
   useEffect(() => {
-    const trimmed = query.trim();
-
-    if (!trimmed || !subjectId) {
-      setResults([]);
-      setIsLoading(false);
-      return;
-    }
-
-    setIsLoading(true);
+    setResponse(undefined);
+    if (!q || !id) return;
     const controller = new AbortController();
-
+    const { signal } = controller;
     const timer = setTimeout(async () => {
       try {
-        const url =
-          `/api/search?q=${encodeURIComponent(trimmed)}` +
-          `&subjectId=${encodeURIComponent(subjectId)}`;
-        const response = await apiFetch(url, { signal: controller.signal });
-        if (!response.ok) {
-          setResults([]);
-          return;
-        }
-        const data = (await response.json()) as { results: SearchResult[] };
-        setResults(data.results ?? []);
-      } catch (err) {
-        if (!(err instanceof DOMException && err.name === 'AbortError')) {
-          setResults([]);
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setIsLoading(false);
-        }
+        const params = new URLSearchParams({ q, scope });
+        const res = await apiFetch('/api/search?' + params, { signal });
+        if (!res.ok) throw new Error(String(res.status));
+        const { results } = (await res.json()) as { results: WorkspaceSearchHit[] };
+        if (!signal.aborted) setResponse({ key, results, failed: false });
+      } catch {
+        if (!signal.aborted) setResponse({ key, results: [], failed: true });
       }
-    }, debounceMs);
-
+    }, 180);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, debounceMs, subjectId]);
+  }, [q, id, apiFetch, key, scope]);
 
-  return { results, isLoading };
+  // 渲染时就隔离上一轮结果，避免防抖窗口内 Enter 打开旧页。
+  const current = response?.key === key ? response : undefined;
+  return {
+    results: current?.results ?? [],
+    isLoading: !!q && !current,
+    failed: current?.failed,
+    retry: () => setAttempt((value) => value + 1),
+  };
 }

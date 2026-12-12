@@ -34,6 +34,7 @@ function installFetch(): void {
   briefCalls = 0;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : String(input);
+    if (url === '/api/subjects') return json([{ id: SUBJECT_ID, slug: 'general', name: '人工智能基础' }]);
     if (url.startsWith('/api/jobs')) return json([]);
     if (url.startsWith('/api/research/brief')) {
       briefCalls += 1;
@@ -58,7 +59,7 @@ function mount() {
   );
 }
 
-describe('采集页「研究主题」Tab', () => {
+describe('采集页', () => {
   beforeEach(() => {
     stream.status = 'pending';
     installFetch();
@@ -68,6 +69,26 @@ describe('采集页「研究主题」Tab', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it('归档目标显示和顶栏一致的主题名称', async () => {
+    mount();
+    expect(await screen.findByText('人工智能基础')).toBeTruthy();
+  });
+
+  it('本地文件可逐个移出，仅切换方式不清空选择，移除最后一个后禁止提交', () => {
+    const { container } = mount();
+    const input = container.querySelector<HTMLInputElement>('input[type=file]')!;
+    const files = [new File(['one'], 'one.md'), new File(['two'], 'two.txt')];
+    fireEvent.change(input, { target: { files } });
+    fireEvent.click(screen.getByRole('button', { name: '移除 one.md' }));
+    expect(screen.queryByRole('button', { name: '移除 one.md' })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: '文本' }));
+    expect(screen.getByRole('textbox', { name: '正文' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: '文件' }));
+    fireEvent.click(screen.getByRole('button', { name: '移除 two.txt' }));
+    expect((screen.getByRole('button', { name: /开始采集/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(ingestBodies).toEqual([]);
   });
 
   it('Tab 栏含「研究主题」；切换后显示主题输入框与说明，主题为空时「开始采集」禁用', () => {

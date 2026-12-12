@@ -13,7 +13,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useApiFetch } from '@/lib/api-fetch';
-import { useCurrentSubject } from '@/hooks/use-current-subject';
+import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
 import { useJobStream } from '@/hooks/use-job-stream';
 import { useLintSummary } from '@/hooks/use-lint-summary';
 import { useI18n } from '@/components/i18n-provider';
@@ -169,7 +169,7 @@ export function HealthView() {
   const { t, formatDate } = useI18n();
   const apiFetch = useApiFetch();
   const queryClient = useQueryClient();
-  const { id: subjectId, slug: subjectSlug } = useCurrentSubject();
+  const { id: subjectId, name: subjectName } = useSubjectDirectory();
 
   const [scope, setScope] = useState<Scope>('subject');
   const allSubjects = scope === 'all';
@@ -1789,7 +1789,7 @@ export function HealthView() {
         title={t('health.title')}
         description={(
           <span className="block truncate">
-            {allSubjects ? t('health.scope.all') : subjectSlug}
+            {allSubjects ? t('health.scope.all') : subjectName}
             <span className="text-foreground-tertiary">
               {data?.ranAt
                 ? ` · ${t('health.checkedAt', {
@@ -1803,7 +1803,7 @@ export function HealthView() {
           <div
             role="radiogroup"
             aria-label={t('health.scope')}
-            className="inline-flex h-8 rounded-md border border-border bg-surface p-0.5"
+            className="inline-flex h-9 rounded-lg border border-border bg-canvas p-0.5"
           >
             <button
               type="button"
@@ -1882,8 +1882,8 @@ export function HealthView() {
       </WorkspaceSummary>
 
       <WorkspaceToolbar aria-label={t('health.controls')}>
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex max-w-full flex-wrap items-center gap-2">
             <ListFilter className="h-3.5 w-3.5 text-foreground-tertiary" aria-hidden />
             <Select
               aria-label={t('health.filterType')}
@@ -2162,7 +2162,7 @@ export function HealthView() {
                       </h3>
                       <span className="text-xs text-foreground-tertiary">{group.findings.length}</span>
                     </div>
-                    <div className="divide-y divide-border-subtle border-y border-border-subtle bg-surface">
+                    <div className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border bg-surface">
                       {group.findings.map((finding) => {
                         const plan = data?.remediations[finding.id];
                         // 提交中（POST 未回）→ 本行该动作转 loading。
