@@ -85,6 +85,7 @@ beforeEach(() => {
     stream: {
       fullStream: (async function* () {
         yield { type: 'text-delta', text: 'hello' } as const;
+        yield { type: 'finish' } as const;
       })(),
     },
     accessed: { meta: new Map(), bodies: new Map() },
@@ -281,11 +282,26 @@ describe('POST /api/query 流式持久化', () => {
     expect(mockExtractCitations).toHaveBeenCalled();
   });
 
+  it.each(['abort', 'partial-abort', 'truncated'])('未成功结束的流 %s 不落库、不回落', async mode => {
+    mockAgentic.mockReturnValue({
+      stream: { fullStream: (async function* () {
+        if (mode !== 'abort') yield { type: 'text-delta', text: 'half' };
+        if (mode !== 'truncated') yield { type: 'abort' };
+      })() },
+      accessed: {},
+    });
+    const sse = await readSSE(await call({ question: 'test' }));
+    expect(sse).toContain('event: error');
+    expect(sse).not.toMatch(/event: done|NO_CONTEXT/);
+    expect(mockAppend).not.toHaveBeenCalled();
+    expect(mockAssessCoverage).not.toHaveBeenCalled();
+  });
+
   it('正常空流 → 回落 NO_CONTEXT，并按成功终态持久化、发送 done、评估 coverage', async () => {
     mockAgentic.mockReturnValue({
       stream: {
         fullStream: (async function* () {
-          // 无文本且无错误：属于正常空结果。
+          yield { type: 'finish' };
         })(),
       },
       accessed: { meta: new Map(), bodies: new Map() },
@@ -459,6 +475,7 @@ describe('POST /api/query 流式持久化', () => {
         stream: {
           fullStream: (async function* () {
             yield { type: 'text-delta', text: '请审批' } as const;
+            yield { type: 'finish' } as const;
           })(),
         },
         accessed: { meta: new Map(), bodies: new Map() },

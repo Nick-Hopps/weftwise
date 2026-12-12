@@ -13,7 +13,7 @@ import { createFigureAttemptBudget } from '../tools/builtin/checked-figure';
 
 /** P4：sectioned 深挖页（大纲 + 多节调用）的 fanout 预留放大系数（C6）。 */
 const SECTIONED_RESERVE_FACTOR = 3;
-import { BudgetExceededError } from './budget';
+import { BudgetExceededError, withReservation } from './budget';
 import { extractWikiLinks } from '@/server/wiki/wikilinks';
 import type { ChangesetAssetEntry, ChangesetEntry } from '@/lib/contracts';
 
@@ -192,6 +192,7 @@ export async function runPipeline(opts: {
         try {
           const childCtx: AgentContext = {
             ...opts.ctx,
+            budget: withReservation(opts.ctx.budget, reservation),
             overlay: baseOverlay.snapshot(),
             parentRunId: opts.ctx.rootRunId,
           };

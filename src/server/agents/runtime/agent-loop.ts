@@ -6,8 +6,10 @@ import { collectStreamText, collectStreamObject } from '../../llm/stream-aggrega
 import { randomUUID } from 'node:crypto';
 import type { ZodSchema } from 'zod';
 import type { AgentContext, SkillTemplate } from '../types';
+import { createCliRun, safeCliError } from '../../llm/cli-run';
+import { isCliRoute } from '../../llm/config-schema';
 import { resolveTask } from '../../llm/task-router';
-import { resolveModel, withProviderDefaults, schemaRetrySystemPrompt } from '../../llm/provider-registry';
+import { resolveModel, withProviderDefaults, schemaRetrySystemPrompt, startCancelPolling } from '../../llm/provider-registry';
 import { annotateLlmError, summarizeGenerationError } from '../../llm/generation-error';
 import { getAgentTaskRouterMode } from '../../db/repos/settings-repo';
 import { recordUsage } from '../../db/repos/usage-repo';
@@ -55,7 +57,14 @@ export async function runAgentLoop(opts: {
   const startedAt = Date.now();
   const runSteps = createRunStepTracker(ctx.budgetSnapshot.maxSteps);
 
-  const { model, route } = resolveSkillModel(skill);
+  const route = resolveSkillRoute(skill);
+  const cli = createCliRun(route, {
+    subjectId: ctx.subject.id,
+    shouldCancel: () => ctx.cancelled(),
+    beforeStep: () => ctx.budget.assertWithin(),
+    chargeTokens: n => ctx.budget.chargeTokens(n),
+  });
+  const model = resolveModel(route, cli?.hooks);
   const toolDefs = ctx.toolRegistry.resolve(skill.tools);
   const currentPageSlug = currentPageSlugForSkill(skill.id, input);
   const draftContent = currentPageSlug ? readStringProperty(input, 'draftContent') : undefined;
@@ -88,17 +97,23 @@ export async function runAgentLoop(opts: {
   ctx.budget.assertWithin();
 
   const hasTools = skill.tools.length > 0;
+  // 本机 CLI 可能长时间不产生事件，取消时需及时结束整组子进程。
+  const controller = cli ? new AbortController() : undefined;
+  const polling = controller && startCancelPolling(() => ctx.cancelled(), controller);
+  const signal = controller?.signal;
   let generation: GenerationResult;
   try {
     generation =
       skill.outputSchema && hasTools
-        ? await generateCombinedResult(skill, ctx, runId, model, route, messages, toolSet, skill.outputSchema)
+        ? await generateCombinedResult(skill, ctx, runId, model, route, messages, toolSet, skill.outputSchema, signal)
         : skill.outputSchema
-          ? await generateStructuredResult(skill, ctx, runId, runSteps, model, route, messages)
-          : await generateTextResult(skill, ctx, runId, model, route, messages, toolSet);
+          ? await generateStructuredResult(skill, ctx, runId, runSteps, model, route, messages, signal)
+          : await generateTextResult(skill, ctx, runId, model, route, messages, toolSet, signal);
+    if (polling?.cancelledRef.current || (cli && ctx.cancelled())) throw new AgentCancelled();
   } catch (err) {
-    // 结构化输出失败（解析失败 / 不符合 schema，恢复也补不了）：emit 富诊断（原始输出 + 问题路径），
-    // 让"哪页/哪块、模型吐了什么、哪个字段错"在 job_events 与 UI 直接可见，再原样上抛。
+    if (polling?.cancelledRef.current || (cli && ctx.cancelled())) throw new AgentCancelled();
+    // CLI 校验错误包含原始输出，恢复与重试结束后再脱敏，避免影响 SDK 错误分类。
+    if (cli) err = safeCliError(err);
     // agent 路径自行 streamObject/streamText，不经 provider-registry，故任务/模型在此标注。
     annotateLlmError(err, route);
     ctx.emit('agent:error', `${skill.name} generation failed${label ? ` for ${label}` : ''}`, {
@@ -109,25 +124,27 @@ export async function runAgentLoop(opts: {
       ...summarizeGenerationError(err),
     });
     throw err;
+  } finally {
+    polling?.cleanup();
   }
-  const { output, inputTokens, outputTokens, cacheHitTokens } = generation;
+  const { output } = generation;
+  const { inputTokens, outputTokens, cacheHitTokens } = cli?.totals ?? generation;
 
   runSteps.chargeStep(); // final 输出本身计 1 步
-  // 事后登记：token 超限由下一个 run 开始时的 assertWithin 拦截
-  //（结合 ingest 预检 fail-fast，事后防线足够）。
-  ctx.budget.chargeTokens(inputTokens + outputTokens);
-
-  // 用量统计（设置页 Usage 面板）：ingest 各阶段绕过 provider-registry，这里单独记账。
-  try {
-    recordUsage({
-      task: route.task,
-      model: route.model,
-      inputTokens,
-      outputTokens,
-      subjectId: ctx.subject.id,
-    });
-  } catch (err) {
-    console.warn('[usage] record failed (ignored)', err);
+  // CLI 每步在终态记账，API 在本次调用完成时统一结算。
+  if (!cli) {
+    ctx.budget.chargeTokens(inputTokens + outputTokens);
+    try {
+      recordUsage({
+        task: route.task,
+        model: route.model,
+        inputTokens,
+        outputTokens,
+        subjectId: ctx.subject.id,
+      });
+    } catch (err) {
+      console.warn('[usage] record failed (ignored)', err);
+    }
   }
 
   ctx.emit('agent:step', `${skill.name} produced final output${label ? `: ${label}` : ''}`, {
@@ -182,11 +199,10 @@ export function skillTaskKey(id: string): string {
 }
 
 /** 解析 LLM 模型：task-router defaults < tasks['<pipeline>:<stage>'] < frontmatter（视 mode 而定）。 */
-function resolveSkillModel(skill: SkillTemplate): { model: ResolvedModel; route: TaskRoute } {
+function resolveSkillRoute(skill: SkillTemplate): TaskRoute {
   const taskKey = skillTaskKey(skill.id);
   const routerMode = getAgentTaskRouterMode();
-  const route = resolveTask(taskKey, routerMode === 'frontmatter-override' ? skill.model : undefined);
-  return { model: resolveModel(route), route };
+  return resolveTask(taskKey, routerMode === 'frontmatter-override' ? skill.model : undefined);
 }
 
 /** 构造 system + user 消息（非字符串 input 序列化为 JSON）。 */
@@ -219,6 +235,7 @@ async function generateStructuredResult(
   model: ResolvedModel,
   route: TaskRoute,
   messages: ModelMessage[],
+  abortSignal?: AbortSignal,
 ): Promise<GenerationResult> {
   const schema = skill.outputSchema!;
   let currentMessages = messages;
@@ -229,6 +246,7 @@ async function generateStructuredResult(
         model,
         schema,
         messages: currentMessages,
+        abortSignal,
         maxOutputTokens: skill.model?.maxTokens ?? route.maxTokens,
         temperature: skill.model?.temperature ?? route.temperature,
         providerOptions: withProviderDefaults(route, { structured: true }),
@@ -258,14 +276,16 @@ async function generateStructuredResult(
         };
       }
 
-      const summary = summarizeGenerationError(err, { includeRawText: false });
+      const summary = summarizeGenerationError(isCliRoute(route) ? safeCliError(err) : err, { includeRawText: false });
       const retryable =
         attempt < STRUCTURED_SCHEMA_RETRIES &&
         NoObjectGeneratedError.isInstance(err) &&
         summary.finishReason !== 'length';
       if (!retryable) throw err;
 
-      chargeFailedAttempt(ctx, route, readUsageToken(err, 'inputTokens'), readUsageToken(err, 'outputTokens'));
+      if (!isCliRoute(route)) {
+        chargeFailedAttempt(ctx, route, readUsageToken(err, 'inputTokens'), readUsageToken(err, 'outputTokens'));
+      }
       if (ctx.cancelled()) throw new AgentCancelled();
       ctx.budget.assertWithin();
 
@@ -307,11 +327,13 @@ async function generateTextResult(
   route: TaskRoute,
   messages: ModelMessage[],
   toolSet: ToolSet,
+  abortSignal?: AbortSignal,
 ): Promise<GenerationResult> {
   const result = await collectStreamText(streamText({
     model,
     tools: toolSet,
     messages,
+    abortSignal,
     maxOutputTokens: skill.model?.maxTokens ?? route.maxTokens,
     temperature: skill.model?.temperature ?? route.temperature,
     // structured: false —— 这是 SDK 层的纯文本调用（无 responseFormat json）。
@@ -338,16 +360,21 @@ async function generateTextResult(
       return { ...toolCall, input: repaired };
     },
   }));
+  const usage = result.usage;
   return {
     output: result.text,
-    inputTokens: result.usage?.inputTokens ?? 0,
-    outputTokens: result.usage?.outputTokens ?? 0,
+    inputTokens: usage?.inputTokens ?? 0,
+    outputTokens: usage?.outputTokens ?? 0,
     cacheHitTokens: readCacheHitTokens(result.providerMetadata),
   };
 }
 
 /** 组合路径下「未产出可用结构化结果」的可重试信号：模型既没调 finish，文本也无法恢复。 */
-class NoFinishOutputError extends Error {}
+class NoFinishOutputError extends Error {
+  constructor(message: string, readonly usage: { inputTokens?: number; outputTokens?: number }) {
+    super(message);
+  }
+}
 
 /**
  * 「finish 工具入参校验失败」判定：模型偶发以空/不合规入参调 finish（典型 packyapi+Claude：
@@ -377,17 +404,24 @@ async function generateCombinedResult(
   messages: ModelMessage[],
   toolSet: ToolSet,
   schema: ZodSchema,
+  abortSignal?: AbortSignal,
 ): Promise<GenerationResult> {
   const MAX_ATTEMPTS = 3;
   let lastError: unknown;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     try {
-      return await runCombinedAttempt(skill, ctx, model, route, messages, toolSet, schema);
+      return await runCombinedAttempt(skill, ctx, model, route, messages, toolSet, schema, abortSignal);
     } catch (err) {
       lastError = err;
       const retryable = isFinishArgsError(err) || err instanceof NoFinishOutputError;
+      // API 失败尝试可能已报告用量。CLI 各步已经独立结算，不能在这里再扣一次。
+      if (retryable && !isCliRoute(route)) {
+        chargeFailedAttempt(ctx, route, readUsageToken(err, 'inputTokens'), readUsageToken(err, 'outputTokens'));
+      }
       if (attempt >= MAX_ATTEMPTS || !retryable) throw err;
+      if (ctx.cancelled()) throw new AgentCancelled();
+      ctx.budget.assertWithin();
       ctx.emit('agent:step', `${skill.name} retrying structured output (attempt ${attempt}/${MAX_ATTEMPTS - 1})`, {
         runId,
         parentRunId: ctx.parentRunId,
@@ -411,6 +445,7 @@ async function runCombinedAttempt(
   messages: ModelMessage[],
   toolSet: ToolSet,
   schema: ZodSchema,
+  abortSignal?: AbortSignal,
 ): Promise<GenerationResult> {
   let captured: unknown;
   const finishSet = synthesizeFinishTool(schema, (v) => { captured = v; });
@@ -419,13 +454,17 @@ async function runCombinedAttempt(
     model,
     tools,
     messages,
+    abortSignal,
     maxOutputTokens: skill.model?.maxTokens ?? route.maxTokens,
     temperature: skill.model?.temperature ?? route.temperature,
     // structured: false —— 本路径靠合成 finish 工具产出结构化结果，但对 SDK 而言
     // 是纯文本 streamText 调用（无 responseFormat json）。判成 true 会把 anthropic 的
     // structured-outputs beta header 漏到这条路径上。
     providerOptions: withProviderDefaults(route, { structured: false }),
-    stopWhen: stepCountIs(ctx.budgetSnapshot.maxSteps),
+    // CLI 每步发起独立推理。finish 已经校验并捕获结果，不能继续重复提交。
+    stopWhen: isCliRoute(route)
+      ? [stepCountIs(ctx.budgetSnapshot.maxSteps), () => captured !== undefined]
+      : stepCountIs(ctx.budgetSnapshot.maxSteps),
     // 末步只留 finish 工具，杜绝"只读不交"：到达倒数第二步且尚未 finish 时用 activeTools
     // 收窄工具集（不用 tool_choice 强制——Claude Code 系中转会整单拒绝强制自定义工具；
     // 模型若仍以纯文本作答，由下方 recoverStructuredOutput 兜底）。
@@ -442,13 +481,19 @@ async function runCombinedAttempt(
   if (captured === undefined) {
     // 兜底：模型把结构化结果写进了文本而非 finish 调用——尝试从 result.text 恢复。
     const recovered = recoverStructuredOutput({ text: result.text }, schema);
-    if (!recovered) throw new NoFinishOutputError(`${skill.name} did not call finish and text is not valid structured output`);
+    if (!recovered) {
+      throw new NoFinishOutputError(`${skill.name} did not call finish and text is not valid structured output`, {
+        inputTokens: result.totalUsage?.inputTokens ?? result.usage?.inputTokens,
+        outputTokens: result.totalUsage?.outputTokens ?? result.usage?.outputTokens,
+      });
+    }
     captured = recovered.object;
   }
+  const usage = result.usage;
   return {
     output: captured,
-    inputTokens: result.usage?.inputTokens ?? 0,
-    outputTokens: result.usage?.outputTokens ?? 0,
+    inputTokens: usage?.inputTokens ?? 0,
+    outputTokens: usage?.outputTokens ?? 0,
     cacheHitTokens: readCacheHitTokens(result.providerMetadata),
   };
 }

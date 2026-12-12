@@ -13,6 +13,7 @@ import {
   EXPLAIN_CARD_SYSTEM_PROMPT,
   buildExplainCardUserPrompt,
 } from '@/server/llm/prompts/explain-card-prompt';
+import { checkedTextStream } from '@/server/llm/stream-aggregate';
 import { streamTextResponse } from '@/server/llm/provider-registry';
 
 export const runtime = 'nodejs';
@@ -91,12 +92,15 @@ export async function POST(request: NextRequest) {
 
       emit('card-created', { card });
       try {
-        const result = streamTextResponse('explain:card', EXPLAIN_CARD_SYSTEM_PROMPT, userPrompt);
+        const result = streamTextResponse('explain:card', EXPLAIN_CARD_SYSTEM_PROMPT, userPrompt, request.signal);
         let fullText = '';
-        for await (const delta of result.textStream) {
+        for await (const part of checkedTextStream(result.fullStream)) {
+          if (part.type !== 'text-delta') continue;
+          const delta = part.text;
           fullText += delta;
           emit('delta', { delta });
         }
+        request.signal.throwIfAborted();
         if (!fullText.trim()) throw new Error('empty explanation');
         const { imageQueued } = finalizeExplainCard({
           cardId: card.id,

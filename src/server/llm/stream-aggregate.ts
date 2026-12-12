@@ -141,6 +141,25 @@ export function normalizeStreamErrorPayload(payload: unknown): Error {
   return error;
 }
 
+/** SSE 可以立即展示增量，但只能在 SDK 明确成功结束后保存回答。 */
+export async function* checkedTextStream<T extends { type: string; error?: unknown; finishReason?: string }>(
+  stream: AsyncIterable<T>,
+): AsyncGenerator<T> {
+  let finished = false;
+  for await (const part of stream) {
+    if (part.type === 'abort') throw new Error('生成超时或已取消');
+    if (part.type === 'error') {
+      throw part.error instanceof Error ? part.error : normalizeStreamErrorPayload(part.error);
+    }
+    if (part.type === 'finish') {
+      if (part.finishReason === 'error') throw new Error('生成失败');
+      finished = true;
+    }
+    yield part;
+  }
+  if (!finished) throw new Error('生成中断，未收到结束事件');
+}
+
 // 结构化最小类型（而非 Pick<ReturnType<typeof streamText>>）：
 // 只声明聚合层真正消费的字段，避免与 SDK 泛型签名耦合。
 interface StreamTextResultLike {

@@ -104,7 +104,7 @@
         "maxTokens": {
           "type": "integer",
           "minimum": 1,
-          "description": "AI SDK CallSettings.maxTokens: maximum number of output tokens to generate."
+          "description": "API output token limit. For local CLI routes this is a planning budget, not a hard limit."
         },
         "temperature": {
           "type": "number",
@@ -384,8 +384,16 @@
         }
       }
     },
+    "cliProvider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider"],
+      "properties": { "provider": { "enum": ["codex-cli", "claude-code"] } },
+      "description": "调用本机 CLI。model 设为 default 时不传模型参数，认证由客户端管理。"
+    },
     "providerProfile": {
       "oneOf": [
+        { "$ref": "#/$defs/cliProvider" },
         { "$ref": "#/$defs/anthropicProvider" },
         { "$ref": "#/$defs/openaiProvider" },
         { "$ref": "#/$defs/googleProvider" },

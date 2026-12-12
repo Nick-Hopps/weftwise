@@ -1,6 +1,6 @@
 // src/server/agents/runtime/__tests__/budget.test.ts
 import { describe, expect, it } from 'vitest';
-import { createBudgetTracker, createRunStepTracker, BudgetExceededError } from '../budget';
+import { createBudgetTracker, createRunStepTracker, BudgetExceededError, withReservation } from '../budget';
 
 describe('BudgetTracker（job 级，仅 token）', () => {
   it('累加 token', () => {
@@ -28,6 +28,33 @@ describe('BudgetTracker（job 级，仅 token）', () => {
 // 一致，settle 不重复计费）。以下用例按「reserve → chargeTokens(真实消费) → settle(释放)」
 // 的真实调用顺序编排。
 describe('BudgetTracker 预扣（reserve/settle，T1.5）', () => {
+  it('并发任务 A 用完自己的额度后，不能动用 B 尚未结算的预留', async () => {
+    const tracker = createBudgetTracker({ maxSteps: 3, maxTokensPerJob: 100, maxParallelSubAgents: 2 });
+    const a = withReservation(tracker, await tracker.reserve(60));
+    const bHandle = await tracker.reserve(40);
+    const b = withReservation(tracker, bHandle);
+    a.chargeTokens(60);
+    expect(() => a.assertWithin()).toThrow(BudgetExceededError);
+    expect(() => b.assertWithin()).not.toThrow();
+    b.chargeTokens(30);
+    tracker.settle(bHandle, 30);
+    expect(() => a.assertWithin()).not.toThrow();
+  });
+  it('逐轮消耗只抵扣自己的预留，结算不会误退另一个并发任务的额度', async () => {
+    const b = createBudgetTracker({ maxSteps: 3, maxTokensPerJob: 100, maxParallelSubAgents: 2 });
+    const a = await b.reserve(60);
+    const other = await b.reserve(40);
+    b.chargeTokens(20, a);
+    b.chargeTokens(30, a);
+    expect(() => b.assertWithin(a)).not.toThrow();
+    b.settle(a, 50);
+    const ten = await b.reserve(10);
+    b.chargeTokens(1);
+    expect(() => b.assertWithin()).toThrow(BudgetExceededError);
+    b.settle(ten, 0);
+    b.settle(other, 0);
+    expect(b.tokensUsed).toBe(51);
+  });
   it('任意时刻 spent+reserved 不超过 cap：多个并发 reserve 后仍受总量约束', async () => {
     const b = createBudgetTracker({ maxSteps: 100, maxTokensPerJob: 1000, maxParallelSubAgents: 5 });
     const h1 = await b.reserve(300);

@@ -144,6 +144,8 @@
     }
   },
   "providers": {
+    "local-codex": { "provider": "codex-cli" },
+    "local-claude": { "provider": "claude-code" },
     "anthropic-default": {
       "provider": "anthropic",
       "apiKeyEnv": "ANTHROPIC_API_KEY"

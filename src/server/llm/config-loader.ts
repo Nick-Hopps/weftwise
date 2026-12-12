@@ -136,6 +136,7 @@ function validateApiKeysAtBoot(config: LLMConfigFile): void {
     if (!profile) continue;
 
     // Ollama and openai-compatible don't always require API keys
+    if (profile.provider === 'codex-cli' || profile.provider === 'claude-code') continue;
     if (profile.provider === 'ollama') continue;
     if (profile.provider === 'openai-compatible' && !profile.apiKeyEnv) continue;
 

@@ -1,5 +1,5 @@
 // src/server/agents/runtime/budget.ts
-import type { AgentBudget, BudgetTracker, RunStepTracker } from '../types';
+import type { AgentBudget, BudgetReservation, BudgetTracker, RunStepTracker } from '../types';
 
 export class BudgetExceededError extends Error {
   constructor(
@@ -26,8 +26,8 @@ interface Waiter {
  * 占住额度，`settle(handle, actual)` 在实例结束（成功或失败）后释放预留；不变式：
  * 任意时刻 `tokensUsed(已确定消费) + reserved(在飞预留) <= maxTokensPerJob`。
  *
- * settle 的 `actual` 参数目前不会再次写入 tokensUsed——真实消费已经由调用方（agent-loop
- * 的 chargeTokens）计入 tokensUsed，settle 只负责把这笔预留从 reserved 里退回、腾出空间
+ * settle 的 `actual` 参数不会再次写入 tokensUsed。逐步调用 chargeTokens(n, handle) 时
+ * 已把本项预留转成实耗，settle 只负责把剩余预留从 reserved 里退回、腾出空间
  * 给排队者。保留 actual 形参是为了让调用方语义清晰（失败/跳过时显式传 0），并为将来
  * 需要在 tracker 内部直接记账的调用方留出口子。
  */
@@ -35,14 +35,21 @@ export function createBudgetTracker(budget: AgentBudget): BudgetTracker {
   let tokensUsed = 0;
   let reserved = 0;
   const queue: Waiter[] = [];
+  const remaining = new WeakMap<BudgetReservation, number>();
+
+  function allocate(estimated: number): BudgetReservation {
+    const handle = { estimated };
+    remaining.set(handle, estimated);
+    reserved += estimated;
+    return handle;
+  }
 
   function pump(): void {
     while (queue.length > 0) {
       const head = queue[0];
       if (tokensUsed + reserved + head.estimated <= budget.maxTokensPerJob) {
         queue.shift();
-        reserved += head.estimated;
-        head.resolve({ estimated: head.estimated });
+        head.resolve(allocate(head.estimated));
         continue;
       }
       if (reserved === 0) {
@@ -58,9 +65,20 @@ export function createBudgetTracker(budget: AgentBudget): BudgetTracker {
   }
 
   return {
-    chargeTokens(n) { tokensUsed += Math.max(0, n | 0); },
-    assertWithin() {
-      if (tokensUsed + reserved > budget.maxTokensPerJob) {
+    chargeTokens(n, handle) {
+      const actual = Math.max(0, n | 0);
+      tokensUsed += actual;
+      if (!handle) return;
+      const left = remaining.get(handle) ?? 0;
+      const covered = Math.min(left, actual);
+      remaining.set(handle, left - covered);
+      reserved -= covered;
+    },
+    assertWithin(handle) {
+      // 允许用本项预留启动下一步，不得挤占其他页。实际用尽与超限均须停止。
+      const free = budget.maxTokensPerJob - tokensUsed - reserved;
+      const own = handle ? remaining.get(handle) ?? 0 : 0;
+      if (free < 0 || free + own <= 0) {
         throw new BudgetExceededError('maxTokensPerJob', tokensUsed + reserved, budget.maxTokensPerJob);
       }
     },
@@ -72,17 +90,28 @@ export function createBudgetTracker(budget: AgentBudget): BudgetTracker {
         return Promise.reject(new BudgetExceededError('maxTokensPerJob', tokensUsed + amount, budget.maxTokensPerJob));
       }
       if (tokensUsed + reserved + amount <= budget.maxTokensPerJob) {
-        reserved += amount;
-        return Promise.resolve({ estimated: amount });
+        return Promise.resolve(allocate(amount));
       }
       return new Promise((resolve, reject) => {
         queue.push({ estimated: amount, resolve, reject });
       });
     },
-    settle(handle, _actual) {
-      reserved = Math.max(0, reserved - handle.estimated);
+    settle(handle) {
+      reserved -= remaining.get(handle) ?? 0;
+      remaining.delete(handle);
       pump();
     },
+  };
+}
+
+/** 同一页的大纲、逐节、配图等可混用不同模型。统一在子上下文抵扣预留，读取全局实耗。 */
+export function withReservation(budget: BudgetTracker, handle: BudgetReservation): BudgetTracker {
+  return {
+    chargeTokens: (n, reservation = handle) => budget.chargeTokens(n, reservation),
+    assertWithin: (reservation = handle) => budget.assertWithin(reservation),
+    get tokensUsed() { return budget.tokensUsed; },
+    reserve: n => budget.reserve(n),
+    settle: (reservation, actual) => budget.settle(reservation, actual),
   };
 }
 

@@ -59,6 +59,8 @@ Web 负责页面、读接口、同步编辑/审批、应用状态写入、流式
 
 AI SDK 5 底层使用 `streamObject` / `streamText`，一次性结果也先流式调用再聚合。结构化对象用 Zod 校验；Writer 可输出正文文本，由服务端组装 frontmatter/path。工具循环以 `stopWhen: stepCountIs(...)` 限步，组合输出用 `finish` 工具。超时、取消、错误与用量记录在服务端统一处理。
 
+本机 CLI 从 `provider-factory.ts` 进入 `cli-model.ts`，后者把当前可用工具和消息发给隔离的 CLI 子进程。工具调用仍由原 SDK 循环校验和执行，`cli-events.ts` 只解析客户端回复。`cli-run.ts` 按每个终态分别记账，累计返回多轮及重试用量。见 [本机配置](../README.md#复用个人电脑上的-codex-和-claude-code)。
+
 ## 8. 检索与评估
 
 界面搜索从 `components/search/command-palette.tsx` 经 `useWikiSearch` 进入 `GET /api/search` 和 `pages-repo.ts::searchWorkspacePages`。每次打开默认显式传 `scope=all`，切回当前主题后按 `subjectId` 限定。标题片段和 FTS 结果按页面身份合并，跳转带目标主题。问答检索仍限当前主题。

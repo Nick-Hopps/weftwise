@@ -11,12 +11,14 @@ import {
 import { collectStreamText, collectStreamObject } from './stream-aggregate';
 import type { ModelMessage, Tool, LanguageModel } from 'ai';
 import type { ZodType } from 'zod';
-import type { LLMRouteOverride, LLMTask, ResolvedTaskRoute } from './config-schema';
+import { isCliRoute, type LLMRouteOverride, type LLMTask, type ResolvedTaskRoute } from './config-schema';
 import { getLLMConfig } from './config-loader';
 import { getEmbeddingModel, getLanguageModel } from './provider-factory';
 import { resolveTask } from './task-router';
 import { LLMConfigError } from './errors';
 import { AgentCancelled } from '../agents/runtime/errors';
+import { createCliRun, safeCliError } from './cli-run';
+import type { CliHooks } from './cli-model';
 import { recordUsage } from '../db/repos/usage-repo';
 import { annotateLlmError, summarizeGenerationError } from './generation-error';
 
@@ -51,7 +53,7 @@ function recordCallUsage(
  * 未传 shouldCancel 时不创建定时器，行为与改动前完全一致。
  * 返回的 cleanup 必须在所有退出路径（正常完成/异常/取消）调用，定时器已 unref。
  */
-function startCancelPolling(
+export function startCancelPolling(
   shouldCancel: (() => boolean) | undefined,
   controller: AbortController,
 ): { cleanup: () => void; cancelledRef: { current: boolean } } {
@@ -67,8 +69,8 @@ function startCancelPolling(
   return { cleanup: () => clearInterval(timer), cancelledRef };
 }
 
-export function resolveModel(route: ResolvedTaskRoute): LanguageModel {
-  return getLanguageModel(route);
+export function resolveModel(route: ResolvedTaskRoute, hooks?: CliHooks): LanguageModel {
+  return getLanguageModel(route, hooks);
 }
 
 /**
@@ -213,12 +215,13 @@ export async function generateStructuredOutput<T>(
 
   try {
     const schemaRetries = Math.min(2, Math.max(0, Math.trunc(options.schemaRetries ?? 0)));
+    const cli = createCliRun(route, { subjectId: options.usageSubjectId });
     let currentSystemPrompt = systemPrompt;
 
     for (let attempt = 0; attempt <= schemaRetries; attempt += 1) {
       try {
         const result = await collectStreamObject(streamObject({
-          model: getLanguageModel(route),
+          model: getLanguageModel(route, cli?.hooks),
           schema,
           system: currentSystemPrompt,
           ...(options.images && options.images.length > 0
@@ -241,13 +244,17 @@ export async function generateStructuredOutput<T>(
         console.log(
           `${prefix} done in ${elapsed}s | tokens: in=${result.usage?.inputTokens ?? 'n/a'} out=${result.usage?.outputTokens ?? 'n/a'}`,
         );
-        recordCallUsage(route, result.usage, options.usageSubjectId);
-        options.onUsage?.({ inputTokens: result.usage?.inputTokens, outputTokens: result.usage?.outputTokens });
+        // CLI 在每个终态结算，预算回调还需包含本次结构化重试的消耗。
+        if (!cli) recordCallUsage(route, result.usage, options.usageSubjectId);
+        const usage = cli?.totals ?? result.usage;
+        options.onUsage?.({ inputTokens: usage?.inputTokens, outputTokens: usage?.outputTokens });
         return result.object;
       } catch (err) {
-        if (attempt >= schemaRetries || !NoObjectGeneratedError.isInstance(err)) throw err;
+        if (attempt >= schemaRetries || !NoObjectGeneratedError.isInstance(err)) {
+          throw cli ? safeCliError(err) : err;
+        }
 
-        const summary = summarizeGenerationError(err, { includeRawText: false });
+        const summary = summarizeGenerationError(cli ? safeCliError(err) : err, { includeRawText: false });
         console.warn(
           `${prefix} structured output invalid; retrying (${attempt + 1}/${schemaRetries})`,
           summary,
@@ -317,7 +324,7 @@ export function streamTextResponse(
   }
 
   return streamText({
-    model: getLanguageModel(route),
+    model: getLanguageModel(route, createCliRun(route, { subjectId: usageSubjectId })?.hooks),
     system: systemPrompt,
     prompt: userPrompt,
     maxOutputTokens: route.maxTokens,
@@ -333,7 +340,7 @@ export function streamTextResponse(
     providerOptions: withProviderDefaults(route, { structured: false }),
     abortSignal: mergedSignal,
     onFinish: ({ usage, totalUsage }) => {
-      recordCallUsage(route, totalUsage ?? usage, usageSubjectId);
+      if (!isCliRoute(route)) recordCallUsage(route, totalUsage ?? usage, usageSubjectId);
     },
   });
 }
@@ -374,7 +381,7 @@ export function streamTextWithTools(
   }
 
   return streamText({
-    model: getLanguageModel(route),
+    model: getLanguageModel(route, createCliRun(route, { subjectId: opts.usageSubjectId })?.hooks),
     system: opts.system,
     messages: opts.messages,
     tools: opts.tools,
@@ -393,7 +400,7 @@ export function streamTextWithTools(
     providerOptions: withProviderDefaults(route, { structured: false }),
     abortSignal: mergedSignal,
     onFinish: ({ usage, totalUsage }) => {
-      recordCallUsage(route, totalUsage ?? usage, opts.usageSubjectId);
+      if (!isCliRoute(route)) recordCallUsage(route, totalUsage ?? usage, opts.usageSubjectId);
     },
   });
 }
@@ -425,10 +432,11 @@ export async function generateTextWithTools(
     controller.abort();
   }, route.timeoutMs);
   const { cleanup: stopCancelPolling, cancelledRef } = startCancelPolling(opts.shouldCancel, controller);
+  const cli = createCliRun(route, { subjectId: opts.usageSubjectId, shouldCancel: opts.shouldCancel });
 
   try {
     const result = await collectStreamText(streamText({
-      model: getLanguageModel(route),
+      model: getLanguageModel(route, cli?.hooks),
       system: opts.system,
       messages: opts.messages,
       tools: opts.tools,
@@ -458,11 +466,12 @@ export async function generateTextWithTools(
       abortSignal: controller.signal,
     }));
     if (cancelledRef.current) throw new AgentCancelled();
-    recordCallUsage(route, result.totalUsage ?? result.usage, opts.usageSubjectId);
+    if (cli) cli.hooks.checkCancelled?.();
+    else recordCallUsage(route, result.totalUsage ?? result.usage, opts.usageSubjectId);
     return { text: result.text };
   } catch (err) {
-    if (cancelledRef.current) throw new AgentCancelled();
-    throw annotateLlmError(err, route);
+    if (cancelledRef.current || (cli && opts.shouldCancel?.())) throw new AgentCancelled();
+    throw annotateLlmError(cli ? safeCliError(err) : err, route);
   } finally {
     clearTimeout(timeoutId);
     stopCancelPolling();

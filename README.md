@@ -86,7 +86,7 @@ flowchart TB
       Git[("Git repository")]
     end
 
-    Providers["Anthropic · OpenAI · Google<br/>DeepSeek · Mistral · xAI<br/>Ollama · OpenAI-compatible"]
+    Providers["Anthropic · OpenAI · Google<br/>DeepSeek · Mistral · xAI<br/>Ollama · OpenAI-compatible<br/>Codex CLI · Claude Code"]
 
     Browser <-->|"HTTP · SSE"| Pages
     Pages --> Routes
@@ -120,7 +120,7 @@ flowchart TB
 - Node.js 22.22+（最低版本见 `package.json#engines`；`.nvmrc` 选择 Node 22 系列）
 - npm
 - git
-- 至少一个 LLM provider 的 API key，或可访问的 Ollama / OpenAI-compatible 服务
+- 至少一种可用的模型服务，可选本机 Codex CLI / Claude Code、API 密钥或 Ollama / OpenAI-compatible 服务
 
 ### 本地运行
 
@@ -132,8 +132,8 @@ npm install
 cp .env.example .env.local
 cp llm-config.example.json llm-config.json
 
-# 3. 在 .env.local 中填写 API key，
-#    并按需修改 llm-config.json 的 provider / model / task 路由
+# 3. 在 llm-config.json 设置模型和任务路由。使用 API 时在 .env.local 填密钥
+#    只用本机 CLI 时可改用下方的 llm-config.cli.example.json
 
 # 4. 初始化数据库
 npm run db:migrate
@@ -195,6 +195,26 @@ docker compose up --build
 路由合并顺序为 `defaults < task < 调用点 override`。完整示例见 [`llm-config.example.json`](./llm-config.example.json)，字段约束见 [`llm-config.schema.json`](./llm-config.schema.json)。Embedding 未配置时，语义检索会安全降级为 FTS 全文检索。
 
 联网 Research 与事实核查使用独立的 Web Search 设置，可在应用内 **Settings → Automation → Web Search** 配置，设置保存在服务端，保存后实时生效。
+
+### 复用个人电脑上的 Codex 和 Claude Code
+
+先在启动 Web 和 Worker 的系统账户下确认所需的 `codex` 或 `claude` 已能独立工作。两边的 PATH 都要找得到对应命令。浏览器访问远程服务或 Docker 时，调用发生在服务端运行环境，无法直接使用浏览器所在电脑的登录。
+
+新安装可以使用 [纯 CLI 示例](llm-config.cli.example.json) 作为 `llm-config.json`。它将问答交给 Codex，其他文本任务默认使用 Claude Code。已有配置可以仅在 `providers` 增加以下两项，再选择要切换的任务。
+
+```json
+{
+  "local-codex": { "provider": "codex-cli" },
+  "local-claude": { "provider": "claude-code" }
+}
+```
+
+例如，把 `tasks.query` 设为 `{ "profile": "local-codex", "model": "default" }`。要切换撰写，分别设置 `ingest:writer`、`ingest:writer-outline` 与 `ingest:writer-section`。已有任务的显式配置会覆盖 defaults，改完重启 Web 和 Worker。模型填 `default` 时不传模型参数，填具体名称会传给客户端的 `--model`。
+
+- **认证与隔离**　仅在自己控制的本地实例启用。每次推理使用空临时目录和独立会话。Codex 复用保存的登录，为避免启动个人 MCP、插件和钩子，跳过用户 config.toml；其中的默认模型和自定义供应商也不会加载。Claude Code 保留用户级登录、网关和模型别名，启用安全模式并关闭内置工具及 MCP。应用不会把 `OPENAI_API_KEY`、`CODEX_API_KEY` 或 `ANTHROPIC_API_KEY` 注入 CLI。Claude 网关可由用户级设置或 `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN` 指定。
+- **范围与用量**　模型请求仍会发送到对应客户端的服务。导入、问答和工具往返各自消耗额度，每步都带上所需历史。工具仍由 Weftwise 执行。CLI 的模型和采样支持由客户端决定，`maxTokens` 可供应用估算预算，无法硬性限制 CLI 输出。Codex 在最终消息到达后显示正文，Claude Code 可增量显示。登录或额度错误会明确失败。用量页按每次 CLI 报告的终态统计，包含失败后重试的用量。进程在返回终态之前中断时，应用无法确认消耗。
+- **其他能力**　图片生成、图片核查和向量嵌入仍需分别设置支持该能力的 `ingest:image`、`ingest:image-check`、`embedding`。纯 CLI 示例仅覆盖文本。
+- **可选验收**　`node --import tsx scripts/smoke-cli-provider.ts codex-cli object` 会发出一次合成请求。可将 provider 换成 `claude-code`，模式可选 `text`、`object` 或 `tool`（最多两步）。这些命令会消耗客户端额度。
 
 ## 数据目录
 

@@ -186,8 +186,9 @@ export interface BudgetReservation {
 
 // Forward-declared interfaces; concrete classes live in their own files.
 export interface BudgetTracker {
-  chargeTokens(n: number): void;
-  assertWithin(): void;
+  chargeTokens(n: number, reservation?: BudgetReservation): void;
+  /** 启动推理前检查未预留额度和本项剩余额度，不能消费其他页的预留。 */
+  assertWithin(reservation?: BudgetReservation): void;
   readonly tokensUsed: number;
   /**
    * 预扣 `estimated` token 额度（T1.5：fanout 并发派发前调用，避免所有并发实例

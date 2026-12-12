@@ -1,0 +1,17 @@
+{
+  "$schema": "./llm-config.schema.json",
+  "version": 1,
+  "defaults": {
+    "profile": "local-claude",
+    "model": "default",
+    "timeoutMs": 1200000,
+    "maxTokens": 16384
+  },
+  "tasks": {
+    "query": { "profile": "local-codex", "model": "default" }
+  },
+  "providers": {
+    "local-codex": { "provider": "codex-cli" },
+    "local-claude": { "provider": "claude-code" }
+  }
+}

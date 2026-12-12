@@ -1196,6 +1196,29 @@ describe('sectionedDeepDive（P4 逐节深挖档 wiring）', () => {
     expect(skillIds).toEqual(['planner', 'writer']);
   });
 
+  it('逐节混用模型时，大纲与后续各节共享本项预留，按实际消耗顺次结算', async () => {
+    dispatchBySkill();
+    const dispatch = mockRun.getMockImplementation()!;
+    const ctx = ctxStub();
+    ctx.budgetSnapshot.maxTokensPerJob = 35;
+    ctx.budget = createBudgetTracker(ctx.budgetSnapshot);
+    mockRun.mockImplementation(async (opts: { skill: { id: string }; ctx: AgentContext }) => {
+      const budget = opts.ctx.budget;
+      if (opts.skill.id === 'ingest-writer-outline') {
+        // 常规 API / 核查调用只知道自己的实耗。
+        budget.chargeTokens(14);
+      } else if (opts.skill.id === 'ingest-writer-section') {
+        budget.assertWithin();
+        expect(budget.tokensUsed).toBe(ctx.budget.tokensUsed);
+        budget.chargeTokens(5);
+      }
+      return dispatch(opts);
+    });
+    await runPipeline({ steps: STEPS, resolveSkill: stubSkill, ctx, initialInput: { subjectSlug: 'general', existingPages: [] } });
+    expect(ctx.budget.tokensUsed).toBe(29);
+    await expect(ctx.budget.reserve(6)).resolves.toBeDefined();
+  });
+
   it('sectioned 项 fanout 预留按 SECTIONED_RESERVE_FACTOR 放大', async () => {
     dispatchBySkill();
     const ctx = ctxStub();

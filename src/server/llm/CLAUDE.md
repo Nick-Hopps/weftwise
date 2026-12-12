@@ -6,7 +6,7 @@
 
 在 Vercel AI SDK 5 的基础上，提供**按任务路由 + 多供应商 profile** 的统一入口，支持：
 
-- 8 种供应商（Anthropic / OpenAI / Google / DeepSeek / Mistral / xAI / Ollama / OpenAI-compatible）。
+- 10 种 Provider（Anthropic / OpenAI / Google / DeepSeek / Mistral / xAI / Ollama / OpenAI-compatible / Codex CLI / Claude Code）。
 - 内置任务 —— `query` / `lint` / `merge` / `split` / `curate` / `fix` / `embedding` —— 每类可单独指定模型、温度、超时、provider options 等；多阶段流水线（ingest）按 `ingest:<stage>` 逐阶段路由。
 - 结构化输出（`streamObject` + Zod schema + 流后聚合）、流式文本与工具循环（`streamText`）。函数名 `generateStructuredOutput` / `generateTextWithTools` 保留，底层也走流式聚合。
 
@@ -114,10 +114,21 @@ getImageModel(route: ResolvedTaskRoute) → ImageModel  // 生图模型工厂（
 `getEmbeddingModel` 路由 embedding task 到相应 provider 的向量模型（openai / openai-compatible / ollama；其余 provider 直接抛错）。
 `getImageModel` 按 profile 分派 `generateImage` 路径的图片模型：openai / openai-compatible → `.image()` / `.imageModel()`（`/images/generations`，带请求侧 fetch 补丁 `stripImageResponseFormat`——`@ai-sdk/openai` 只对内置清单里的 gpt-image 型号省略 `response_format`，清单外的新型号（gpt-image-2.5）SDK 仍会补 `response_format: "b64_json"`，而 gpt-image 系列端点会以 Unknown parameter 拒绝；dall-e 需要该字段，原样透传）；google → Imagen `.image()`；xai → grok image；其余 provider 抛错并列出 `IMAGE_MODEL_PROVIDERS` 四家。Gemini image 系列没有独立图片端点，**不经此函数**——由 `agents/tools/builtin/image-generate.ts::resolveImageBackend` 按 google + 非 `imagen-` 前缀判定后走 `getLanguageModel` + generateText。
 
+### 本机 CLI 的文本任务
+
+[纯 CLI 示例](../../../llm-config.cli.example.json) 使用 `codex-cli` 和 `claude-code`。严格 profile 只接受 `provider`，模型名填 `default` 则由客户端选。集成设在两个进程共用的 `getLanguageModel`。工厂按 profile 缓存，调用时传入当前模型和 timeoutMs，不缓存会话。
+
+- `cli-process.ts` 固定可执行文件，不经 shell。私有临时目录、stdin、环境变量白名单。Codex 用保存的登录和只读沙盒，跳过 config.toml 以隔离 MCP 和钩子。Claude Code 使用用户级设置和安全模式，不用会跳过订阅凭据的 bare 模式。登录失败或子进程异常时不自动换源。
+- `cli-events.ts` 按 JSONL 解析。Codex 选取终态前最后一条 agent_message，拒绝显式进度消息作为最后答复，成功终态后不再接受新回复，Claude Code 可转发 text_delta，最终结果去重。工具请求必须等成功终态和零退出码。单次标准输出上限 16 MiB，失败不回显原始输出；信号或超时结束进程，在 POSIX 上终止进程组。
+- `cli-model.ts` 实现 LanguageModelV2。结构模式将 schema 随请求传入，最终由 streamObject 校验。工具模式传当前 activeTools 对应的函数、参数模式和消息历史。模型用 WEFTWISE_CALL 提交单个工具，或用 WEFTWISE_TEXT 返回 Markdown。适配器只产生 SDK 事件，仍由 SDK 校验参数和执行原来的 ToolSet。客户端自身不直接读写 vault。
+- CLI 调用忽略 API 采样设置、HTTP headers、providerOptions 和输出 token 硬限制。向量、图片和视觉输入单独配置。工具步骤各自带历史，每次启动都可能计入客户端内置上下文。CLI 的用量按步骤记录，模型名带客户端前缀。
+- `cli-run.ts` 在单次业务调用内累计用量。每个 CLI 终态各记一行，校验失败、重试或工具协议失败也保留已报告用量。未返回终态时无法确认消耗。结构化校验失败在恢复和重试判定后统一脱敏。
+- 离线验证用 `npm test -- src/server/llm/__tests__/cli-provider.test.ts`，PATH 只含临时测试程序。真实验收入口见 [README](../../../README.md#复用个人电脑上的-codex-和-claude-code)，会计入真实用量。
+
 ### `config-schema.ts`
 
 用 zod 定义的：
-- `LLMTaskSchema`（内置 `query|lint|merge|split|curate|fix|embedding` 枚举 + 开放 `<pipeline>:<stage>` 形式）、`LLMProviderKindSchema`（8 种 provider）。
+- `LLMTaskSchema`（内置 `query|lint|merge|split|curate|fix|embedding` 枚举 + 开放 `<pipeline>:<stage>` 形式）、`LLMProviderKindSchema`（10 种 provider）。
 - 每种 provider 的 discriminated union（`AnthropicProfileSchema` / ... / `OpenAICompatibleProfileSchema`）。
 - `LLMRouteOverride`（可在单次调用处覆盖路由）。
 - `tasks` key space 支持 `embedding` 内置任务与 `<pipeline>:<stage>` 阶段任务（⑧ 向量）。
@@ -236,6 +247,10 @@ getImageModel(route: ResolvedTaskRoute) → ImageModel  // 生图模型工厂（
 ```
 src/server/llm/
 ├── client.ts                  # 低层 wrapper
+├── cli-run.ts                 # 单次调用的取消、预算、用量累计与校验错误脱敏
+├── cli-model.ts               # CLI 的 LanguageModelV2 和应用工具协议
+├── cli-process.ts             # 启动、环境、取消和输出限制
+├── cli-events.ts              # 两种 CLI 的终态、流和用量解析
 ├── config-loader.ts           # 读取并缓存 llm-config.json
 ├── config-schema.ts           # Zod schema（providers / tasks / overrides）
 ├── errors.ts                  # LLMConfigError
@@ -258,6 +273,8 @@ src/server/llm/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-12 | Codex 每个进程只接受一轮。允许省略 turn.started，拒绝重复开始或消息之后才开始的事件。 |
+| 2026-12-12 | 两个本机 CLI Provider 接入全部文本任务，沿用现有工具执行和结构校验。CLI 逐步记账。流式消费者通过 `checkedTextStream` 验证结束状态。见 [规格](../../../docs/specs/2026-12-12-local-cli-providers.md)。 |
 | 2026-12-01 | 图位与核查：`generateStructuredOutput` 的 `options` 新增 `images`（非空时改用 `messages` 形态，文字在前图片在后；缺省时请求逐字段不变），导出 `buildStructuredUserMessages`；新增路由 `ingest:image-check` 与 `isImageCheckConfigured()`（只认 `tasks` 里显式配置，不继承 defaults——旧版 deepseek provider 会静默丢图、模型照抄规格回答「相符」）；新增 `prompts/figure-check-prompt.ts`（T0b 实测定稿的合并判据，示意图与插画共用；`figureCheckVerdict` 的通过条件比模型自报的 `pass` 更严）。spec 见 `docs/specs/2026-12-01-figure-slots.md` |
 | 2026-12-01 | **`@ai-sdk/deepseek` 1.0.45 → 1.0.71**（v5 线最新；`ai` 与其余 provider 未动，deepseek 自带嵌套的 `@ai-sdk/provider` 2.0.5 / `provider-utils` 3.0.48）。动机：1.0.45 的 `convertToDeepSeekChatMessages` 对 user 消息只拼文本 part，图片 part 被丢弃且只记 warning，请求照常成功——调用方无从察觉（图片输入自 1.0.51 起以 `image_url` data URL 发出，不按模型 ID 设限）。随版本变化、与本项目相关的三处行为：① V4 判定从 `modelId.includes('deepseek-v4')` 改为「不是 `deepseek-chat` / `deepseek-reasoner` / `v1–v3`」，配置里用的别名 `deepseek-flash` 由此被当作 V4：工具循环后续轮的 assistant 消息会带上一轮的 `reasoning_content`（旧版对该 ID 丢弃）；② 思考开启（V4 默认）时不再发送 `temperature` / `topP`，改发 unsupported-setting warning；`frequencyPenalty` / `presencePenalty` 一律省略；③ `reasoningEffort` 的 `medium` → `high`、`xhigh` → `max` 映射并告警，`low` / `high` / `max` 原样。结构化输出路径不变（`supportsStructuredOutputs` 默认关，仍是 `json_object` + system 里附 schema）。**配置无需改动**：`llm-config.json` / `llm-config.example.json` 只用到 `deepseek.reasoningEffort: "low"`，JSON schema 的 deepseek providerOptions 是开放字典。新增 `__tests__/deepseek-request-shape.test.ts`（真实 provider model + 捕获式 fetch）锁「图片以 `image_url` 发出」与「`reasoningEffort: low` 原样落到 `reasoning_effort`」，前者在 1.0.45 上为红。真实调用验证（经生产路由，`deepseek-flash`）：文本、`generateObject`、`streamObject`、两步与三步工具循环、图片输入、`reading-path:order` 路由均通过且无 warning；共享依赖 `eventsource-parser` 3.1.0 → 3.1.1 后 openai / google 流式冒烟通过 |
 | 2026-09-28 | 学习路线：新增 `prompts/reading-path-prompt.ts`（`PathSummarySchema` / `FullOrderSchema` / `PlacementSchema` 三组 system + builder，整体重排要求「只在必要时移动旧页」、三组均禁止编号）与开放路由 `reading-path:summary` / `reading-path:order`（`llm-config.example.json` 与 JSON schema 已列出）；路由配置新增应用级可选字段 `contextWindow` / `fullRerankLimit`（zod、`resolveTask`、JSON schema 三处同步，不进 SDK 调用参数）。spec 见 `docs/specs/2026-09-28-reading-path.md` |

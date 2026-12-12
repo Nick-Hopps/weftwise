@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { AgentContext, SkillTemplate } from '../../types';
 
 const mocks = vi.hoisted(() => ({
+  recordUsage: vi.fn(() => true),
   streamObject: vi.fn(),
   streamText: vi.fn(),
   // 默认 undefined＝改动前行为；断言注入的用例各自 mockReturnValue 哨兵值。
@@ -75,9 +76,10 @@ vi.mock('../../../llm/provider-registry', () => ({
 vi.mock('../../../db/repos/settings-repo', () => ({
   getAgentTaskRouterMode: mocks.getAgentTaskRouterMode,
 }));
+vi.mock('../../../db/repos/usage-repo', () => ({ recordUsage: mocks.recordUsage }));
 
 import { runAgentLoop, readCacheHitTokens, inputLabel, currentPageSlugForSkill, summarizeGenerationError, repairToolCallArgs, skillTaskKey } from '../agent-loop';
-import { BudgetExceededError } from '../budget';
+import { BudgetExceededError, createBudgetTracker, withReservation } from '../budget';
 import { AgentCancelled } from '../errors';
 import { streamTextResultStub, streamObjectResultStub } from '../../../llm/__tests__/stream-stubs.helper';
 
@@ -392,6 +394,15 @@ describe('runAgentLoop cache-hit telemetry', () => {
 });
 
 describe('runAgentLoop budget propagation', () => {
+  it('本页前一阶段恰好用尽总预算时，下一阶段 API 不启动', async () => {
+    const ctx = ctxStub();
+    const tracker = createBudgetTracker({ ...ctx.budgetSnapshot, maxTokensPerJob: 35 });
+    ctx.budget = withReservation(tracker, await tracker.reserve(35));
+    ctx.budget.chargeTokens(35);
+    mocks.streamObject.mockReset();
+    await expect(runAgentLoop({ skill: writerSkill(), ctx, input: {} })).rejects.toBeInstanceOf(BudgetExceededError);
+    expect(mocks.streamObject).not.toHaveBeenCalled();
+  });
   // token 防线在 run 开始时由 ctx.budget.assertWithin() 执行；
   // 该异常必须原样冒泡给 orchestrator，不能在 agent-loop 内被吞掉。
   it('propagates BudgetExceededError thrown by assertWithin', async () => {
@@ -443,6 +454,34 @@ describe('runAgentLoop 组合路径 finish 入参校验失败重试', () => {
     id: 'writer', name: 'Writer', description: '', version: 1,
     tools: ['wiki.read'], canDispatch: [], systemPrompt: 'sys',
     outputSchema: z.object({ title: z.string(), body: z.string() }),
+  });
+
+  it.each(['missing', 'invalid'])('组合 API 自身失败用尽预算（%s）时先结算再拦截重试', async mode => {
+    const ctx = ctxStub();
+    ctx.budget = createBudgetTracker({ ...ctx.budgetSnapshot, maxTokensPerJob: 35 });
+    (ctx.toolRegistry.resolve as ReturnType<typeof vi.fn>).mockReturnValue([toolDefStub('wiki.read')]);
+    const usage = { inputTokens: 30, outputTokens: 5 };
+    const error = Object.assign(new mocks.InvalidToolInputError({ toolName: 'finish', toolArgs: '' }), { usage });
+    mocks.recordUsage.mockClear();
+    mocks.streamText.mockReset().mockImplementation(() => streamTextResultStub(mode === 'invalid'
+      ? { error } : { text: 'not JSON', usage: { inputTokens: 7, outputTokens: 2 }, totalUsage: usage }));
+    await expect(runAgentLoop({ skill: combinedWriter(), ctx, input: {} })).rejects.toBeInstanceOf(BudgetExceededError);
+    expect(mocks.streamText).toHaveBeenCalledOnce();
+    expect(ctx.budget.tokensUsed).toBe(35);
+    expect(mocks.recordUsage).toHaveBeenCalledOnce();
+    expect(mocks.recordUsage).toHaveBeenCalledWith(expect.objectContaining(usage));
+  });
+
+  it('组合生成失败后若并发任务已用尽额度，不启动重试', async () => {
+    const ctx = ctxStub();
+    ctx.budget = createBudgetTracker({ ...ctx.budgetSnapshot, maxTokensPerJob: 35 });
+    (ctx.toolRegistry.resolve as ReturnType<typeof vi.fn>).mockReturnValue([toolDefStub('wiki.read')]);
+    mocks.streamText.mockReset().mockImplementationOnce(() => {
+      ctx.budget.chargeTokens(35);
+      return streamTextResultStub({ error: new mocks.InvalidToolInputError({ toolName: 'finish', toolArgs: '' }) });
+    });
+    await expect(runAgentLoop({ skill: combinedWriter(), ctx, input: {} })).rejects.toBeInstanceOf(BudgetExceededError);
+    expect(mocks.streamText).toHaveBeenCalledOnce();
   });
 
   it('finish 入参校验失败时有界重试，下一次成功产出结构化结果', async () => {
@@ -502,6 +541,18 @@ describe('runAgentLoop structured output schema retry', () => {
     ...over,
   });
   const good = { entry: { action: 'create', path: 'wiki/general/x.md', content: 'ok' } };
+
+  it('结构校验失败耗尽本页与任务预算后不再重试 API', async () => {
+    mocks.recordUsage.mockClear();
+    const ctx = ctxStub();
+    const tracker = createBudgetTracker({ ...ctx.budgetSnapshot, maxTokensPerJob: 150 });
+    ctx.budget = withReservation(tracker, await tracker.reserve(150));
+    mocks.streamObject.mockReset().mockReturnValueOnce(streamObjectResultStub({ rejectWith: unrecoverable() }));
+    await expect(runAgentLoop({ skill: writerSkill(), ctx, input: {} })).rejects.toBeInstanceOf(BudgetExceededError);
+    expect(mocks.streamObject).toHaveBeenCalledOnce();
+    expect(tracker.tokensUsed).toBe(150);
+    expect(mocks.recordUsage).toHaveBeenCalledWith(expect.objectContaining({ inputTokens: 100, outputTokens: 50 }));
+  });
 
   it('不可恢复的 NoObjectGeneratedError → 带错误反馈重试 1 次并返回第二次结果', async () => {
     mocks.streamObject.mockReset();

@@ -22,6 +22,8 @@ export const LLMProviderKindSchema = z.enum([
   'xai',
   'ollama',
   'openai-compatible',
+  'codex-cli',
+  'claude-code',
 ]);
 
 // ---------------------------------------------------------------------------
@@ -71,6 +73,10 @@ export const OpenAICompatibleProfileSchema = z.object({
   headers: z.record(z.string(), z.string()).optional(),
 });
 
+// CLI 只认固定可执行文件，配置不能拼装命令、覆盖登录或转发请求头。
+export const CodexCliProfileSchema = z.object({ provider: z.literal('codex-cli') }).strict();
+export const ClaudeCodeProfileSchema = z.object({ provider: z.literal('claude-code') }).strict();
+
 export const LLMProviderProfileSchema = z.discriminatedUnion('provider', [
   AnthropicProfileSchema,
   OpenAIProfileSchema,
@@ -80,6 +86,8 @@ export const LLMProviderProfileSchema = z.discriminatedUnion('provider', [
   XAIProfileSchema,
   OllamaProfileSchema,
   OpenAICompatibleProfileSchema,
+  CodexCliProfileSchema,
+  ClaudeCodeProfileSchema,
 ]);
 
 // ---------------------------------------------------------------------------
@@ -171,6 +179,11 @@ export const LLMConfigFileSchema = z
 // ---------------------------------------------------------------------------
 
 export type LLMTask = z.infer<typeof LLMTaskSchema>;
+/** 本机 CLI 的上下文由客户端管理，按每次调用返回的实际用量记账。 */
+export function isCliRoute(route: ResolvedTaskRoute): boolean {
+  return route.provider?.provider === 'codex-cli' || route.provider?.provider === 'claude-code';
+}
+
 export type LLMProviderKind = z.infer<typeof LLMProviderKindSchema>;
 export type LLMProviderProfile = z.infer<typeof LLMProviderProfileSchema>;
 export type LLMRouteOverride = z.infer<typeof LLMRouteConfigSchema>;

@@ -7,13 +7,14 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createXai } from '@ai-sdk/xai';
 import type { EmbeddingModel, ImageModel, LanguageModel } from 'ai';
 import type { LLMProviderProfile, ResolvedTaskRoute } from './config-schema';
+import { createCliModel, type CliHooks } from './cli-model';
 import { LLMConfigError, LLMProviderError } from './errors';
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-type LanguageModelFactory = (modelId: string) => LanguageModel;
+type LanguageModelFactory = (modelId: string, timeoutMs: number, hooks?: CliHooks) => LanguageModel;
 
 // ---------------------------------------------------------------------------
 // Provider instance cache (keyed by profile name)
@@ -30,9 +31,9 @@ export function resetProviderFactoryCache(): void {
 // ---------------------------------------------------------------------------
 
 /** Create (or retrieve cached) LanguageModel for a resolved task route. */
-export function getLanguageModel(route: ResolvedTaskRoute): LanguageModel {
+export function getLanguageModel(route: ResolvedTaskRoute, hooks?: CliHooks): LanguageModel {
   const factory = getOrCreateFactory(route.profileName, route.provider);
-  return factory(route.model);
+  return factory(route.model, route.timeoutMs, hooks);
 }
 
 /**
@@ -148,6 +149,10 @@ function buildFactory(
 ): LanguageModelFactory {
   try {
     switch (profile.provider) {
+      case 'codex-cli':
+      case 'claude-code':
+        return (id, timeoutMs, hooks) => createCliModel(profile.provider, id, timeoutMs, hooks);
+
       case 'anthropic': {
         const p = createAnthropic({
           apiKey: requireApiKey(profileName, profile.apiKeyEnv),

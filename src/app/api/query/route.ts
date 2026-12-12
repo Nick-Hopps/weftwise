@@ -19,7 +19,7 @@ import * as conversationsRepo from '@/server/db/repos/conversations-repo';
 import * as pagesRepo from '@/server/db/repos/pages-repo';
 import { deriveConversationTitle } from '@/server/services/conversation-title';
 import { summarizeToolArgs } from '@/lib/tool-activity';
-import { normalizeStreamErrorPayload } from '@/server/llm/stream-aggregate';
+import { checkedTextStream } from '@/server/llm/stream-aggregate';
 import {
   classifyQueryIntent,
   queryModeForIntent,
@@ -354,7 +354,7 @@ export async function POST(request: NextRequest) {
         });
 
         let fullAnswer = '';
-        for await (const part of answerStream.fullStream) {
+        for await (const part of checkedTextStream(answerStream.fullStream)) {
           if (request.signal.aborted) return;
           if (part.type === 'text-delta') {
             fullAnswer += part.text;
@@ -364,16 +364,9 @@ export async function POST(request: NextRequest) {
               toolName: part.toolName,
               args: summarizeToolArgs(part.toolName, part.input),
             });
-          } else if (part.type === 'error') {
-            // `error` 是本次生成的终态，不得继续走空答案回落、会话持久化与 done。
-            // 统一交给外层 catch 发一次 SSE error，也与 iterator/setup 抛错行为保持一致。
-            // 非 Error 载荷走与 drainFullStream 同一个归一化——此处曾是 `String(part.error)`，
-            // 网关吐裸对象时前端 SSE 只能看到 `[object Object]`。
-            throw part.error instanceof Error
-              ? part.error
-              : normalizeStreamErrorPayload(part.error);
           }
         }
+        if (request.signal.aborted) return;
 
         if (fullAnswer.trim().length === 0) {
           fullAnswer = NO_QUERY_CONTEXT_ANSWER;
