@@ -357,8 +357,8 @@ export function TagsIndexView() {
         </section>
       )}
 
-      {governanceIntent && subjectId && (
-        <OverlayPortal>
+      <OverlayPortal>
+        {governanceIntent && subjectId && (
           <TagGovernanceDialog
             sourceTag={governanceIntent.sourceTag}
             suggestedTarget={governanceIntent.suggestedTarget}
@@ -371,8 +371,8 @@ export function TagsIndexView() {
               void queryClient.invalidateQueries({ queryKey: ['tag-actions', subjectId] });
             }}
           />
-        </OverlayPortal>
-      )}
+        )}
+      </OverlayPortal>
     </WorkspacePage>
   );
 }

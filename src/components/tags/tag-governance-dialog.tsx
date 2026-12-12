@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useId, useState } from 'react';
+import { useOverlayMotion } from '@/components/ui/overlay-portal';
+import { useDialogFocus } from '@/hooks/use-dialog-focus';
+import { useId, useState } from 'react';
 import { Eye, X } from 'lucide-react';
 import { useApiFetch } from '@/lib/api-fetch';
 import { Button } from '@/components/ui/button';
@@ -28,6 +30,7 @@ export function TagGovernanceDialog({
   const { t } = useI18n();
   const apiFetch = useApiFetch();
   const listId = useId();
+  const motion = useOverlayMotion();
   const [action, setAction] = useState<TagBatchAction>(suggestedTarget ? 'merge' : 'rename');
   const [targetTag, setTargetTag] = useState(suggestedTarget ?? '');
   const [busy, setBusy] = useState(false);
@@ -38,13 +41,7 @@ export function TagGovernanceDialog({
     { value: 'delete' as const, label: t('tags.action.delete') },
   ];
 
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !busy) onClose();
-    }
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [busy, onClose]);
+  const focus = useDialogFocus<HTMLElement>(!motion?.inert, true, busy ? undefined : onClose);
 
   async function createPreview() {
     setBusy(true);
@@ -78,16 +75,19 @@ export function TagGovernanceDialog({
 
   return (
     <div
-      className="fixed inset-0 z-command flex items-center justify-center bg-overlay/40 p-4 backdrop-blur-sm animate-fade-in"
+      {...motion}
+      data-motion="dialog"
+      className="fixed inset-0 z-command flex items-center justify-center bg-overlay/40 p-4 backdrop-blur-sm"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !busy) onClose();
       }}
     >
       <section
+        ref={focus}
         role="dialog"
         aria-modal="true"
         aria-labelledby="tag-governance-title"
-        className="w-full max-w-md rounded-lg border border-border bg-surface shadow-lg animate-slide-down"
+        className="w-full max-w-md rounded-lg border border-border bg-surface shadow-lg"
       >
         <header className="flex items-start justify-between gap-4 border-b border-border px-4 py-3">
           <div className="min-w-0">

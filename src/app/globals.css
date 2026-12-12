@@ -814,23 +814,6 @@
   }
 }
 
-/* =============================================================================
- * Reading-view block reveal — a gentle fade + rise applied to the article.
- * ============================================================================= */
-@keyframes wp-rise {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-.wp-rise {
-  animation: wp-rise 0.42s var(--ease-standard) both;
-}
-
 /* 纸张和书签只作视觉定位。保持正文 DOM 和选区偏移不变，窄屏不占用额外阅读宽度。 */
 .wiki-reading-container {
   background: rgb(var(--paper-face));

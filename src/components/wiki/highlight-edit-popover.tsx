@@ -1,5 +1,6 @@
 'use client';
 
+import type { MotionProps } from '@/hooks/use-motion-presence';
 import { useEffect } from 'react';
 import { Trash2 } from 'lucide-react';
 import type { HighlightColor, PageHighlight } from '@/lib/contracts';
@@ -18,12 +19,14 @@ const FLIP_THRESHOLD = 48;
  * 划错重划的成本远低于每次都弹确认（spec D5）。
  */
 export function HighlightEditPopover({
+  motion,
   highlight,
   point,
   onRecolor,
   onDelete,
   onDismiss,
 }: {
+  motion?: MotionProps;
   highlight: PageHighlight;
   point: { x: number; y: number };
   onRecolor: (color: HighlightColor) => void;
@@ -33,6 +36,7 @@ export function HighlightEditPopover({
   const { t } = useI18n();
 
   useEffect(() => {
+    if (motion?.inert) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onDismiss();
     };
@@ -45,11 +49,13 @@ export function HighlightEditPopover({
       window.removeEventListener('scroll', onDismiss, true);
       window.removeEventListener('resize', onDismiss);
     };
-  }, [onDismiss]);
+  }, [onDismiss, motion?.inert]);
 
   const flipBelow = point.y < FLIP_THRESHOLD;
   return (
     <div
+      {...motion}
+      data-motion="popover"
       role="toolbar"
       aria-label={t('highlight.edit')}
       {...{ [POPOVER_ATTR]: '' }}
@@ -59,7 +65,7 @@ export function HighlightEditPopover({
         left: point.x,
         transform: `translate(-50%, ${flipBelow ? '0' : '-100%'})`,
       }}
-      className="z-overlay flex items-center overflow-hidden rounded-md border border-border bg-surface shadow-md animate-fade-in divide-x divide-border"
+      className="z-overlay flex items-center overflow-hidden rounded-md border border-border bg-surface shadow-md divide-x divide-border"
     >
       <HighlightSwatches activeColor={highlight.color} onPick={onRecolor} />
       <button

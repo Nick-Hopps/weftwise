@@ -7,14 +7,7 @@ import type cytoscape from 'cytoscape';
 
 export interface SimulationHandle {
   stop: () => void;
-  /**
-   * Drive alpha to 0 so the tick loop runs but stops applying force/velocity.
-   * Used when the viewport is about to be resized — without this, the gravity
-   * term (which pulls toward cy.extent()'s center) would drag nodes back
-   * toward the new center of the enlarged fullscreen canvas, violating the
-   * "positions must not change when switching views" contract. Natural
-   * reheating via grab/free is preserved, so user interaction still feels alive.
-   */
+  /** 暂停计算并保留节点位置。下一次拖拽可以恢复。 */
   freeze: () => void;
 }
 
@@ -36,14 +29,28 @@ export function startForceSimulation(cy: cytoscape.Core, params: ForceParams): S
   const GRAVITY = 0.005;
   const VELOCITY_DECAY = 0.6;
 
-  cy.on('grab', 'node', (evt) => {
-    grabbedNodeId = evt.target.id();
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const resume = () => {
+    if (reduced?.matches) return;
     alpha = Math.max(alpha, ALPHA_REHEAT);
-  });
-  cy.on('free', 'node', () => {
+    if (rafId === null) rafId = requestAnimationFrame(tick);
+  };
+  const freeze = () => {
+    if (rafId !== null) cancelAnimationFrame(rafId);
+    rafId = null;
+    alpha = 0;
+  };
+  const onGrab = (event: cytoscape.EventObject) => {
+    grabbedNodeId = event.target.id();
+    resume();
+  };
+  const onFree = () => {
     grabbedNodeId = null;
-    alpha = Math.max(alpha, ALPHA_REHEAT);
-  });
+    resume();
+  };
+  cy.on('grab', 'node', onGrab);
+  cy.on('free', 'node', onFree);
+  reduced?.addEventListener?.('change', freeze);
 
   const vel = new Map<string, { vx: number; vy: number }>();
   cy.nodes().forEach((n) => {
@@ -51,10 +58,8 @@ export function startForceSimulation(cy: cytoscape.Core, params: ForceParams): S
   });
 
   function tick() {
-    if (alpha < ALPHA_MIN) {
-      rafId = requestAnimationFrame(tick);
-      return;
-    }
+    rafId = null;
+    if (alpha < ALPHA_MIN || reduced?.matches) return;
     alpha *= 1 - ALPHA_DECAY;
 
     const nodes = cy.nodes();
@@ -119,15 +124,15 @@ export function startForceSimulation(cy: cytoscape.Core, params: ForceParams): S
     rafId = requestAnimationFrame(tick);
   }
 
-  rafId = requestAnimationFrame(tick);
+  resume();
 
   return {
     stop: () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      rafId = null;
+      freeze();
+      cy.off('grab', 'node', onGrab);
+      cy.off('free', 'node', onFree);
+      reduced?.removeEventListener?.('change', freeze);
     },
-    freeze: () => {
-      alpha = 0;
-    },
+    freeze,
   };
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { createPortal } from 'react-dom';
 import { Minus, Plus, RotateCcw, X } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
@@ -118,22 +119,28 @@ export function MermaidPreview({
       if (event.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
-    requestAnimationFrame(() => closeButtonRef.current?.focus());
+    const previous = document.activeElement;
+    const frame = requestAnimationFrame(() => closeButtonRef.current?.focus());
     return () => {
+      cancelAnimationFrame(frame);
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
       window.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = previousOverflow;
     };
   }, [onClose, open]);
 
-  if (!open || typeof document === 'undefined') return null;
+  const { present, props } = useMotionPresence(open);
+  if (!present || typeof document === 'undefined') return null;
 
   return createPortal(
     <div
+      {...props}
+      data-motion="dialog"
       role="presentation"
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-overlay flex items-center justify-center bg-overlay/50 p-3 backdrop-blur-sm animate-fade-in sm:p-5"
+      className="fixed inset-0 z-overlay flex items-center justify-center bg-overlay/50 p-3 backdrop-blur-sm sm:p-5"
     >
       <section
         role="dialog"

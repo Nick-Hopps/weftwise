@@ -7,7 +7,7 @@ import { MiniGraphView } from '@/components/graph/mini-graph-view';
 import { FullMap } from '../full-map';
 
 const graph = vi.hoisted(() => ({
-  mount: vi.fn(), animate: vi.fn(), elements: vi.fn(), fit: vi.fn(), resize: vi.fn(), use: vi.fn(), zoom: vi.fn(),
+  getElementById: vi.fn(), center: vi.fn(), mount: vi.fn(), animate: vi.fn(), elements: vi.fn(), fit: vi.fn(), resize: vi.fn(), use: vi.fn(), zoom: vi.fn(),
   minZoom: () => 0.25, maxZoom: () => 4, width: () => 360, height: () => 640,
   selected: null as string | null, select: vi.fn(),
 }));
@@ -83,4 +83,34 @@ it('从阅读侧栏展开再退出时焦点回到展开按钮', () => {
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(document.activeElement).toBe(expand());
+});
+
+it('退出时画布随外层收回，结束前只还焦点，不提前搬动画布或响应重复 Esc', () => {
+  vi.stubGlobal('TransitionEvent', Event);
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  graph.zoom.mockReturnValue(1);
+  render(<MiniGraphView currentSlug="a" />);
+  const expand = screen.getByRole('button', { name: 'Expand graph to fullscreen' });
+  expand.focus();
+  fireEvent.click(expand);
+  const dialog = screen.getByRole('dialog');
+  const mounts = graph.mount.mock.calls.length;
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  expect(document.activeElement).toBe(expand);
+  expect(dialog.isConnected).toBe(true);
+  expect(dialog.hasAttribute('inert')).toBe(true);
+  expect(graph.mount.mock.calls).toHaveLength(mounts);
+  fireEvent(dialog, Object.assign(new Event('transitionend', { bubbles: true }), { propertyName: 'opacity' }));
+  expect(dialog.isConnected).toBe(false);
+  expect(graph.mount.mock.calls).toHaveLength(mounts + 1);
+});
+
+it('减少动态效果时图谱定位不再播放镜头移动', () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }));
+  graph.getElementById.mockReturnValue({ nonempty: () => true });
+  render(<MiniGraphView currentSlug="a" />);
+  const button = screen.getAllByRole('button')[0];
+  fireEvent.click(button);
+  expect(graph.animate).not.toHaveBeenCalled();
+  expect(graph.center).toHaveBeenCalled();
 });

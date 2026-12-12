@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMotionPresence } from '@/hooks/use-motion-presence';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { ArrowLeft, ArrowUpRight, BookOpen, ChevronDown, ChevronRight, FileText, Focus, Maximize2 } from 'lucide-react';
@@ -22,6 +23,7 @@ export function Explorer({ data, subjectSlug }: { data: Exploration; subjectSlug
   const { t } = useI18n();
   const [trail, setTrail] = useState<string[]>([]);
   const [expanded, setExpanded] = useState(false);
+  const fullMap = useMotionPresence(expanded);
   const graph = useMemo(() => connections(data.edges), [data.edges]);
   const pages = useMemo(() => new Map(data.pages.map((p) => [p.slug, p])), [data.pages]);
   const current = pages.get(trail.at(-1) ?? '') ?? pages.get(data.initial ?? '');
@@ -33,14 +35,17 @@ export function Explorer({ data, subjectSlug }: { data: Exploration; subjectSlug
     if (pendingFocus.current === 'preview') heading.current?.focus();
     pendingFocus.current = null;
   }, [current?.slug]);
+  const neighbors = useMemo(() => {
+    const adjacent = current && graph.get(current.slug);
+    const result: Neighbor[] = [];
+    for (const page of data.pages) {
+      const direction = adjacent?.get(page.slug);
+      if (direction) result.push({ page, direction });
+    }
+    return result;
+  }, [current, graph, data.pages]);
   if (!current) return null;
 
-  const adjacent = graph.get(current.slug);
-  const neighbors: Neighbor[] = [];
-  for (const page of data.pages) {
-    const direction = adjacent?.get(page.slug);
-    if (direction) neighbors.push({ page, direction });
-  }
   const visit = (slug: string) => {
     if (slug !== current.slug) setTrail((steps) => [...steps.slice(-49), slug]);
   };
@@ -98,26 +103,28 @@ export function Explorer({ data, subjectSlug }: { data: Exploration; subjectSlug
 
       <section aria-label={t('explore.preview')} className="explorer-preview min-w-0 bg-surface">
         <div className="p-5 sm:p-6" aria-live="polite">
-          <div className="flex items-center gap-2 text-xs font-medium text-foreground-tertiary">
-            <FileText className="h-4 w-4 text-accent" aria-hidden />{t('explore.preview')}
-          </div>
-          <h2 ref={heading} tabIndex={-1} className="mt-3 scroll-mt-12 outline-none line-clamp-2 break-words text-xl font-semibold leading-snug" title={current.title}>{current.title}</h2>
-          {current.summary && <p className="mt-2 line-clamp-3 break-words text-sm leading-6 text-foreground-secondary">{current.summary}</p>}
-          {!!current.tags.length && (
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {current.tags.slice(0, 3).map((tag) => <TagLink key={tag} tag={tag} subjectSlug={subjectSlug} />)}
+          <div className="motion-content" key={current.slug}>
+            <div className="flex items-center gap-2 text-xs font-medium text-foreground-tertiary">
+              <FileText className="h-4 w-4 text-accent" aria-hidden />{t('explore.preview')}
             </div>
-          )}
-          <Link href={href} className={cn(buttonVariants(), 'mt-5 w-full')}>
-            {t('explore.open')}<ArrowUpRight className="h-4 w-4" aria-hidden />
-          </Link>
+            <h2 ref={heading} tabIndex={-1} className="mt-3 scroll-mt-12 outline-none line-clamp-2 break-words text-xl font-semibold leading-snug" title={current.title}>{current.title}</h2>
+            {current.summary && <p className="mt-2 line-clamp-3 break-words text-sm leading-6 text-foreground-secondary">{current.summary}</p>}
+            {!!current.tags.length && (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {current.tags.slice(0, 3).map((tag) => <TagLink key={tag} tag={tag} subjectSlug={subjectSlug} />)}
+              </div>
+            )}
+            <Link href={href} className={cn(buttonVariants(), 'mt-5 w-full')}>
+              {t('explore.open')}<ArrowUpRight className="h-4 w-4" aria-hidden />
+            </Link>
+          </div>
         </div>
-        <div className="flex min-h-0 flex-1 flex-col border-t border-border-subtle py-4">
+        <div key={'related:' + current.slug} className="motion-content flex min-h-0 flex-1 flex-col border-t border-border-subtle py-4">
           <h3 className="mb-2 flex items-center gap-2 px-5 text-sm font-semibold sm:px-6">
             {t('explore.connected')}<span className="text-xs tabular-nums text-foreground-tertiary">{neighbors.length}</span>
           </h3>
           {neighbors.length ? (
-            <ul key={current.slug} className="connected-pages max-h-60 overflow-y-auto px-3 sm:px-4">
+            <ul className="connected-pages max-h-60 overflow-y-auto px-3 sm:px-4">
               {neighbors.map(({ page, direction }) => (
                 <li key={page.slug}>
                   <button
@@ -140,7 +147,7 @@ export function Explorer({ data, subjectSlug }: { data: Exploration; subjectSlug
           ) : <p className="px-5 text-sm leading-relaxed text-foreground-secondary sm:px-6">{t('explore.islandHint')}</p>}
         </div>
       </section>
-      {expanded && <FullMap currentSlug={current.slug} onClose={() => setExpanded(false)} />}
+      {fullMap.present && <FullMap motion={fullMap.props} currentSlug={current.slug} onClose={() => setExpanded(false)} />}
     </div>
   );
 }
@@ -155,15 +162,18 @@ function Neighborhood({ current, neighbors, href, center, visit, graph }: {
 }) {
   const { t } = useI18n();
   // 一屏最多放八个可读标签。其余邻居从完整列表可达，图中只连真实存在的边。
-  const visible = neighbors.slice(0, 8);
-  const points = visible.map(({ page, direction }, i) => {
-    const angle = (2 * Math.PI * i) / visible.length - (visible.length === 2 ? 0 : Math.PI / 2);
-    return { page, direction, x: 50 + 35 * Math.cos(angle), y: 47 + 36 * Math.sin(angle) };
-  });
+  const points = useMemo(() => {
+    const visible = neighbors.slice(0, 8);
+    return visible.map(({ page, direction }, i) => {
+      const angle = (2 * Math.PI * i) / visible.length - (visible.length === 2 ? 0 : Math.PI / 2);
+      return { page, direction, x: 50 + 35 * Math.cos(angle), y: 47 + 36 * Math.sin(angle) };
+    });
+  }, [neighbors]);
+  const field = useMapMotion(current.slug, points);
 
   return (
-    <div role="group" aria-label={t('explore.connected')} className="map-field relative isolate flex-1">
-      <svg className="absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
+    <div ref={field} role="group" aria-label={t('explore.connected')} className="map-field relative isolate flex-1">
+      <svg key={current.slug} className="absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
         {points.map(({ page, direction, x, y }, index) => (
           <g key={page.slug} data-direction={direction}>
             {points.slice(index + 1).map((other) => graph.get(page.slug)?.has(other.page.slug) && (
@@ -176,13 +186,13 @@ function Neighborhood({ current, neighbors, href, center, visit, graph }: {
           </g>
         ))}
       </svg>
-      <Link ref={center} href={href} aria-label={t('explore.read', { name: current.title })}
+      <Link ref={center} data-node={current.slug} href={href} aria-label={t('explore.read', { name: current.title })}
         className="map-node map-center focus-ring" title={current.title}>
         <span className="map-core"><BookOpen className="h-6 w-6" aria-hidden /></span>
-        <span className="map-label">{current.title}</span>
+        <span key={current.slug} className="map-label">{current.title}</span>
       </Link>
       {points.map(({ page, direction, x, y }) => (
-        <button key={page.slug} type="button" className="map-node focus-ring" data-direction={direction}
+        <button key={page.slug} type="button" data-node={page.slug} className="map-node focus-ring" data-direction={direction}
           style={{ left: x + '%', top: y + '%' }} title={page.title} onClick={(event) => visit(page.slug, event.detail === 0)}
           aria-label={t('explore.focus', { name: page.title })}>
           <span className="map-core" />
@@ -192,4 +202,46 @@ function Neighborhood({ current, neighbors, href, center, visit, graph }: {
       {!points.length && <p className="absolute inset-x-3 top-[73%] text-center text-sm text-foreground-secondary">{t('explore.island')}</p>}
     </div>
   );
+}
+
+type Position = { x: number; y: number };
+
+/** 同一页面的圆点从旧位置过渡到新位置。文字和点击区域始终在目标位置。 */
+function useMapMotion(slug: string, points: Array<Position & { page: Page }>) {
+  const field = useRef<HTMLDivElement>(null);
+  const previous = useRef<{ center: string; positions: Map<string, Position> } | null>(null);
+  useLayoutEffect(() => {
+    const last = previous.current;
+    const positions = new Map<string, Position>(points.map(({ page, x, y }) => [page.slug, { x, y }]));
+    positions.set(slug, { x: 50, y: 47 });
+    previous.current = { center: slug, positions };
+    const root = field.current;
+    if (!root || !last || last.center === slug || !root.animate) return;
+    const media = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    if (media?.matches) return;
+
+    const width = root.clientWidth;
+    const height = root.clientHeight;
+    const animations: Animation[] = [];
+    for (const dot of root.querySelectorAll<HTMLElement>('[data-node] > .map-core')) {
+      const id = dot.parentElement!.dataset.node!;
+      const from = last.positions.get(id);
+      const to = positions.get(id)!;
+      const dx = from ? Math.round((from.x - to.x) * width / 100) : 0;
+      const dy = from ? Math.round((from.y - to.y) * height / 100) : 0;
+      const scale = id === slug ? .5 : id === last.center ? 1.9 : from ? 1 : .72;
+      animations.push(dot.animate([
+        { translate: dx + 'px ' + dy + 'px', scale, opacity: from ? 1 : 0 },
+        { translate: '0px 0px', scale: 1, opacity: 1 },
+      ], { duration: 240, easing: 'cubic-bezier(.2, .8, .2, 1)' }));
+    }
+    const cancel = () => animations.forEach((animation) => animation.cancel());
+    media?.addEventListener?.('change', cancel);
+    return () => {
+      media?.removeEventListener?.('change', cancel);
+      cancel();
+    };
+  }, [slug, points]);
+
+  return field;
 }

@@ -2047,8 +2047,8 @@ export function HealthView() {
         )}
       </div>
 
-      {candidateResult && (
-        <OverlayPortal>
+      <OverlayPortal>
+        {candidateResult && (
           <ResearchCandidatesDialog
             run={candidateResult.run}
             onClose={() => setCandidateResult(null)}
@@ -2061,10 +2061,10 @@ export function HealthView() {
             onLogin={openResearchLogin}
             acting={researchActing}
           />
-        </OverlayPortal>
-      )}
-      {briefDialog && (
-        <OverlayPortal>
+        )}
+      </OverlayPortal>
+      <OverlayPortal>
+        {briefDialog && (
           <ResearchBriefDialog
             brief={briefDialog.brief}
             onBriefChange={(brief) => setBriefDialog((current) => current ? { ...current, brief } : current)}
@@ -2077,10 +2077,10 @@ export function HealthView() {
             onConfirm={() => void confirmBriefDialog()}
             onClose={closeBriefDialog}
           />
-        </OverlayPortal>
-      )}
-      {candidateResult && researchAuthTarget && (
-        <OverlayPortal>
+        )}
+      </OverlayPortal>
+      <OverlayPortal>
+        {candidateResult && researchAuthTarget && (
           <IngestAuthDialog
             open
             jobId={`research-${candidateResult.run.id}`}
@@ -2098,8 +2098,8 @@ export function HealthView() {
             }}
             onAuthenticated={() => setResearchAuthTarget(null)}
           />
-        </OverlayPortal>
-      )}
+        )}
+      </OverlayPortal>
 
       <div className="mt-6">
         {isLoading ? (

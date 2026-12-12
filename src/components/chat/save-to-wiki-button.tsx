@@ -1,5 +1,7 @@
 'use client';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useEffect } from 'react';
+import { useDialogFocus } from '@/hooks/use-dialog-focus';
+import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { Bookmark, Check } from 'lucide-react';
 import { apiFetch } from '@/lib/api-fetch';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
@@ -27,18 +29,13 @@ export function SaveToWikiButton({
 }: SaveToWikiButtonProps) {
   const { t } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
+  const menu = useMotionPresence(isOpen);
   const [title, setTitle] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [savedJobId, setSavedJobId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const panelRef = useDialogFocus(isOpen, false);
   const { id: subjectId } = useCurrentSubject();
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 50);
-    return () => window.clearTimeout(timer);
-  }, [isOpen]);
 
   useEffect(() => {
     setIsOpen(false);
@@ -93,7 +90,6 @@ export function SaveToWikiButton({
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (isImeComposing(e)) return;
     if (e.key === 'Enter') handleSave();
-    if (e.key === 'Escape') setIsOpen(false);
   };
 
   if (savedJobId) {
@@ -125,23 +121,31 @@ export function SaveToWikiButton({
         <Bookmark />
       </IconButton>
 
-      {isOpen && (
+      {menu.present && (
         <>
-          <button
+          {isOpen && <button
             type="button"
             aria-label={t('chat.save.close')}
             tabIndex={-1}
             className="fixed inset-0 z-overlay cursor-default"
             onClick={() => setIsOpen(false)}
-          />
+          />}
           <div
+            {...menu.props}
+            ref={panelRef}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape' || isImeComposing(event)) return;
+              event.preventDefault();
+              setIsOpen(false);
+            }}
+            data-motion="popover"
             role="dialog"
             aria-label={t('chat.save.label')}
             className="absolute right-0 top-full z-command mt-2 flex w-72 flex-col gap-2 rounded-md border border-border bg-surface p-3 shadow-md"
           >
             <p className="text-xs font-medium text-foreground-secondary">{t('chat.save.title')}</p>
             <Input
-              ref={inputRef}
+              data-initial-focus
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}

@@ -6,7 +6,7 @@ import { cn } from '@/lib/cn';
 
 export const iconButtonVariants = cva(
   [
-    'inline-flex items-center justify-center',
+    'motion-icon inline-flex items-center justify-center',
     'transition-colors duration-fast ease-standard',
     'disabled:pointer-events-none disabled:opacity-50',
     'focus-ring',

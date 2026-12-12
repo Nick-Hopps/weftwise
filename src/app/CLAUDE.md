@@ -26,6 +26,7 @@
 | `(app)/wiki/edit/[...slug]/page.tsx` | 🆕 页面在线编辑：`@uiw/react-md-editor` 编辑整文件 markdown，保存走 `PUT /api/pages/[...slug]`（Saga 重索引）后跳回读页 |
 | `(app)/tags/page.tsx` | 标签工作台：当前 Subject 标签覆盖统计、可搜索/排序目录和 Review 治理（Rename/Merge/Delete 服务端预览审批）|
 | `(app)/tags/[tag]/page.tsx` | 标签组合浏览：页面摘要列表、相关标签叠加、AND/OR、搜索与排序 |
+| `motion.css` | 路由内容、图谱、弹窗、抽屉、侧栏、标签页和按钮的过渡。复用 120、180、240 毫秒令牌，跟随系统动效偏好 |
 | `globals.css` | Tailwind 与浅深色令牌。图谱按容器宽度排布，纸面、标签孔和当前位置书签由 CSS 绘制 |
 
 ## 对外接口 —— `src/app/api/*`
@@ -115,6 +116,7 @@
 
 - 所有 Route Handler 文件必须显式 `export const runtime = 'nodejs'`（better-sqlite3 不兼容 Edge）。
 - 使用 `@/server/...` 调用后端逻辑；**禁止**在客户端组件中直接 import `@/server/*`。
+- 根布局在 `globals.css` 后加载 `motion.css`。动效只作用于新挂载的页面内容，保留 `#main-content` 作为滚动区。采集按方式切换内容区，文件与文本仍存放在工作台。方向键切换保留标签焦点，指针切换可直接输入。
 - `(app)/page.tsx` 是 **Server Component**。依次选取有效的 `?s=`、主题 cookie 和默认主题，通过 `pagesRepo.getSubjectGraph()` 同步读取当前主题，首次渲染即有局部图。
 
 ## 扩展指南
@@ -133,6 +135,7 @@
 src/app/
 ├── layout.tsx
 ├── globals.css
+├── motion.css
 ├── (app)/
 │   ├── layout.tsx
 │   ├── page.tsx                         # 探索或空主题引导
@@ -196,6 +199,7 @@ src/app/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-13 | 统一页面与控件动效，复用系统减少动态效果偏好。更新采集切换与认证浮层的退出行为。认证按任务、主题、挑战及来源隔离输入，切换目标后旧响应不得接管新表单。 |
 | 2026-12-12 | 首页改为知识探索，来源、采集、管理页统一布局。增加跨主题搜索选项，统一首页与全图的主题解析、查询及统计。 |
 | 2026-12-02 | 采集页「研究主题」提示词暂存：`use-research-brief-draft` 把生成 / 编辑过的提示词按 subject + 主题写 sessionStorage（复用 `lib/research-brief-storage` 的 topic 键），同主题再 `open` 直接取回不调模型；**暂存与界面代数解耦**——`generationRef` 只决定响应写不写回弹窗，生成中关闭 / 组件卸载后到的结果照样暂存；同主题在途请求用模块级 `inflightBriefs` 去重（关了立刻重开不发第二次，否则弹窗与暂存可能各是一份）；新增 `regenerate`（成功才覆盖，失败保留原文）；确认入队后清提示词与「最近未提交主题」，后者供 `ingest-workbench` 挂载 / 切 subject 时填回输入框。spec/plan 见 `docs/{specs,plans}/2026-12-02-ingest-research-brief-persist.md` |
 | 2026-09-28 | 修复 subject 删除、`/api/reset` 与 ZIP 导入在提交路径含从未存在目录时整次提交静默失败：过滤收口到 `git-service::commitVaultChanges`，下一行学习路线条目里「清单目录只在存在时才进 commit」的判断随之删除，清单目录与 `raw/`、`.llm-wiki/sources/` 一样固定进提交路径。spec 见 `docs/specs/2026-09-28-vault-commit-missing-paths.md` |

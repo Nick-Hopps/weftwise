@@ -91,7 +91,7 @@ export function SettingsContent(props: SettingsContentProps) {
 
   return (
     <div className="min-w-0 flex-1 overflow-y-auto overscroll-contain bg-surface">
-      <div key={props.active} className="p-4 motion-safe:animate-fade-in sm:p-6 md:p-7">
+      <div key={props.active} className="p-4 motion-content sm:p-6 md:p-7">
         <header className="mb-6">
           <h3 className="text-xl font-semibold tracking-tight text-foreground">{category?.label}</h3>
           <p className="mt-1.5 text-sm leading-relaxed text-foreground-secondary">{category?.description}</p>

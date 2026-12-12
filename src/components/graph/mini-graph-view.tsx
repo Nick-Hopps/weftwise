@@ -15,6 +15,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { createPortal } from 'react-dom';
 import { Compass, Maximize2, Target } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
@@ -44,6 +45,8 @@ export function MiniGraphView({ currentSlug, fill = false, onNavigate }: MiniGra
   const preFullscreenZoomRef = useRef<number | null>(null);
 
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const fullscreen = useMotionPresence(isFullscreen);
+  const canvasExpanded = !!fullscreen.present;
   const {
     cyRef, simRef, isLoading, isEmpty, loadFailed, retry, stats,
     mode, setMode, resetMode, masteryDist, masteryError,
@@ -83,7 +86,7 @@ export function MiniGraphView({ currentSlug, fill = false, onNavigate }: MiniGra
   useLayoutEffect(() => {
     const cy = cyRef.current;
     if (!cy) return;
-    const nextHost = isFullscreen ? fullscreenRef.current : compactRef.current;
+    const nextHost = canvasExpanded ? fullscreenRef.current : compactRef.current;
     if (!nextHost) return;
 
     simRef.current?.freeze();
@@ -92,7 +95,7 @@ export function MiniGraphView({ currentSlug, fill = false, onNavigate }: MiniGra
     cy.resize();
 
     let targetZoom: number;
-    if (isFullscreen) {
+    if (canvasExpanded) {
       preFullscreenZoomRef.current = cy.zoom();
       targetZoom = cy.zoom() * 2;
     } else if (preFullscreenZoomRef.current !== null) {
@@ -120,7 +123,7 @@ export function MiniGraphView({ currentSlug, fill = false, onNavigate }: MiniGra
       { duration: 240, easing: 'ease-out' },
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isFullscreen]);
+  }, [canvasExpanded]);
 
   const openFullscreen = useCallback(() => setIsFullscreen(true), []);
   // F1b：模式在退出全屏时重置回 structure。切换入口只在全屏顶栏——若跨全屏持久化，
@@ -136,6 +139,11 @@ export function MiniGraphView({ currentSlug, fill = false, onNavigate }: MiniGra
     if (currentSlug) {
       const target = cy.getElementById(currentSlug);
       if (target.nonempty()) {
+        if (prefersReducedMotion()) {
+          cy.zoom(1.2);
+          cy.center(target);
+          return;
+        }
         cy.animate(
           {
             center: { eles: target },
@@ -145,6 +153,10 @@ export function MiniGraphView({ currentSlug, fill = false, onNavigate }: MiniGra
         );
         return;
       }
+    }
+    if (prefersReducedMotion()) {
+      cy.fit(undefined, 36);
+      return;
     }
     cy.animate({ fit: { eles: cy.elements(), padding: 36 } }, { duration: 240, easing: 'ease-in-out' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -176,9 +188,9 @@ export function MiniGraphView({ currentSlug, fill = false, onNavigate }: MiniGra
         <div
           ref={compactRef}
           className={cn(
-            'w-full h-full relative z-0 motion-safe:transition-opacity motion-safe:duration-300',
+            'w-full h-full relative z-0 motion-safe:transition-opacity motion-safe:duration-slow',
             isLoading ? 'opacity-0' : 'opacity-100',
-            isFullscreen && 'invisible',
+            canvasExpanded && 'invisible',
           )}
         />
 
@@ -235,9 +247,10 @@ export function MiniGraphView({ currentSlug, fill = false, onNavigate }: MiniGra
         )}
       </div>
 
-      {isFullscreen && portalTarget &&
+      {canvasExpanded && portalTarget &&
         createPortal(
           <FullscreenGraph
+            motion={fullscreen.props}
             fullscreenRef={fullscreenRef}
             graphRef={cyRef}
             stats={stats}

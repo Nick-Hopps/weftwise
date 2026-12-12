@@ -111,9 +111,9 @@ export function Header({ collapsed, sidebarWidth, onCollapse }: {
 
   return (
     <header className="relative z-header flex h-header shrink-0 items-center gap-1 border-b border-border-subtle bg-surface px-2 sm:gap-3 sm:px-4 lg:pl-0 lg:pr-6">
-      <div className={cn('hidden h-full shrink-0 items-center justify-between gap-1 lg:flex',
+      <div className={cn('workspace-brand hidden h-full shrink-0 items-center justify-between gap-1 lg:flex',
         collapsed ? 'pl-5' : 'border-r border-border-subtle bg-canvas pl-5 pr-3')}
-        style={collapsed ? undefined : { width: sidebarWidth }}>
+        style={{ width: collapsed ? 92 : sidebarWidth }}>
         <Link href={withSubjectParam('/', currentSubjectSlug)} aria-label={t('nav.home')} className="flex min-w-0 items-center gap-2 rounded-sm focus-ring">
           <WeftwiseMark size={32} />
           {!collapsed && <span className="truncate font-display text-[19px] font-bold tracking-tight">weftwise</span>}

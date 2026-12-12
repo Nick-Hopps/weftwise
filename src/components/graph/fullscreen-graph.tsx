@@ -9,6 +9,7 @@ import { useEffect } from 'react';
 import type cytoscape from 'cytoscape';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
 import { Compass, Minus, Minimize2, Plus, Target } from 'lucide-react';
+import type { MotionProps } from '@/hooks/use-motion-presence';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { IconButton } from '@/components/ui/icon-button';
 import { Kbd } from '@/components/ui/kbd';
@@ -20,6 +21,7 @@ import type { GraphMode } from './graph-stylesheet';
 import type { MasteryDistribution } from './mastery-layer';
 
 interface FullscreenGraphProps {
+  motion?: MotionProps;
   fullscreenRef: React.RefObject<HTMLDivElement | null>;
   graphRef: React.RefObject<cytoscape.Core | null>;
   children?: React.ReactNode;
@@ -36,6 +38,7 @@ interface FullscreenGraphProps {
 }
 
 export function FullscreenGraph({
+  motion,
   fullscreenRef,
   graphRef,
   children,
@@ -52,7 +55,8 @@ export function FullscreenGraph({
 }: FullscreenGraphProps) {
   const { t } = useI18n();
   const mastery = mode === 'mastery';
-  const dialog = useDialogFocus(true);
+  const active = !motion?.inert;
+  const dialog = useDialogFocus(active);
   const { slug: subjectSlug } = useCurrentSubject();
   useEffect(() => {
     const fit = () => {
@@ -66,16 +70,17 @@ export function FullscreenGraph({
   }, [graphRef]);
 
   useEffect(() => {
+    if (!active) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
-      const active = document.activeElement?.closest('[role="dialog"]');
-      if (active && active !== dialog.current) return;
+      const focusedDialog = document.activeElement?.closest('[role="dialog"]');
+      if (focusedDialog && focusedDialog !== dialog.current) return;
       if (selectedSlug) onCloseInspector();
       else onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dialog, selectedSlug, onCloseInspector, onClose]);
+  }, [active, dialog, selectedSlug, onCloseInspector, onClose]);
 
   const zoomBy = (factor: number) => {
     const cy = graphRef.current;
@@ -87,11 +92,13 @@ export function FullscreenGraph({
   };
   return (
     <div
+      {...motion}
+      data-motion="fullscreen"
       ref={dialog}
       role="dialog"
       aria-modal="true"
       aria-label={t('graph.fullscreen')}
-      className="theme-graph fixed inset-0 z-sheet flex flex-col bg-canvas animate-fade-in"
+      className="theme-graph fixed inset-0 z-sheet flex flex-col bg-canvas"
       style={{
         backgroundImage:
           'radial-gradient(1100px 560px at 50% -10%, rgb(var(--color-accent-subtle) / 0.55) 0%, transparent 55%)',

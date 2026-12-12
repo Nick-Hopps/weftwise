@@ -1,8 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { GripHorizontal, Sparkles, X } from 'lucide-react';
+import { usePointerDrag } from '@/hooks/use-pointer-drag';
 import { useMatchesMobile } from '@/hooks/use-matches-mobile';
+import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { IconButton } from '@/components/ui/icon-button';
 import { ContextPanelChatTab } from './context-panel-chat-tab';
@@ -39,9 +41,10 @@ export function AskAiFloatingPanel() {
   const setPosition = useUIStore((state) => state.setAskAiPosition);
   const isMobile = useMatchesMobile();
   const panelSizeRef = useRef<AskAiSize>(DESKTOP_PANEL_SIZE);
-  const resizeCleanupRef = useRef<(() => void) | null>(null);
+  const startGesture = usePointerDrag(open && !isMobile);
   const sizeInitializedRef = useRef(false);
   const [everMounted, setEverMounted] = useState(false);
+  const presence = useMotionPresence(open);
   const panelRef = useDialogFocus<HTMLElement>(open && everMounted, isMobile);
   const [panelSize, setPanelSize] = useState<AskAiSize>(DESKTOP_PANEL_SIZE);
   const [sheetOffset, setSheetOffset] = useState(0);
@@ -77,44 +80,38 @@ export function AskAiFloatingPanel() {
     };
   }, [isMobile, open]);
 
-  useEffect(() => {
+  // 首次可见前完成贴靠，避免先在默认坐标闪现再跳到入口。
+  useLayoutEffect(() => {
     if (!open || isMobile) return;
-    const frame = requestAnimationFrame(() => {
-      const viewport = { width: window.innerWidth, height: window.innerHeight };
-      const requestedSize = sizeInitializedRef.current
-        ? panelSizeRef.current
-        : {
-            width: DESKTOP_PANEL_SIZE.width,
-            height: Math.min(DESKTOP_PANEL_SIZE.height, window.innerHeight - 64),
-          };
-      sizeInitializedRef.current = true;
-      const currentPosition = useUIStore.getState().askAiPosition;
-      const requestedPosition = anchor
-        ? anchorMode === 'selection'
-          ? positionAskAiFromAnchor(anchor, requestedSize, viewport)
-          : positionAskAiAtTrigger(anchor, requestedSize, viewport)
-        : currentPosition
-          ? clampAskAiPosition(currentPosition, requestedSize, viewport)
-          : centerAskAiPosition(requestedSize, viewport);
-      const fitted = fitAskAiRectToViewport(
-        { position: requestedPosition, size: requestedSize },
-        viewport,
-      );
-      setPanelSize(fitted.size);
-      setPosition(fitted.position);
-      panelRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus();
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [anchor, anchorMode, isMobile, open, setPosition, panelRef]);
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const requestedSize = sizeInitializedRef.current
+      ? panelSizeRef.current
+      : {
+          width: DESKTOP_PANEL_SIZE.width,
+          height: Math.min(DESKTOP_PANEL_SIZE.height, window.innerHeight - 64),
+        };
+    sizeInitializedRef.current = true;
+    const currentPosition = useUIStore.getState().askAiPosition;
+    const requestedPosition = anchor
+      ? anchorMode === 'selection'
+        ? positionAskAiFromAnchor(anchor, requestedSize, viewport)
+        : positionAskAiAtTrigger(anchor, requestedSize, viewport)
+      : currentPosition
+        ? clampAskAiPosition(currentPosition, requestedSize, viewport)
+        : centerAskAiPosition(requestedSize, viewport);
+    const fitted = fitAskAiRectToViewport(
+      { position: requestedPosition, size: requestedSize },
+      viewport,
+    );
+    setPanelSize(fitted.size);
+    setPosition(fitted.position);
+  }, [anchor, anchorMode, isMobile, open, setPosition]);
 
-  useEffect(() => {
-    if (!open || !isMobile) return;
-    setSheetOffset(0);
-    const frame = requestAnimationFrame(() => {
-      panelRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus();
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [isMobile, open, panelRef]);
+  useLayoutEffect(() => {
+    sheetDragRef.current = null;
+    setSheetDragging(false);
+    if (open && isMobile) setSheetOffset(0);
+  }, [isMobile, open]);
 
   useEffect(() => {
     if (!open || isMobile) return;
@@ -131,8 +128,6 @@ export function AskAiFloatingPanel() {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, [isMobile, open, setPosition]);
-
-  useEffect(() => () => resizeCleanupRef.current?.(), []);
 
   const startDesktopDrag = useCallback((event: React.PointerEvent<HTMLElement>) => {
     if (isMobile || event.button !== 0) return;
@@ -154,18 +149,8 @@ export function AskAiFloatingPanel() {
         { width: window.innerWidth, height: window.innerHeight },
       ));
     };
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      document.body.style.userSelect = '';
-      document.body.style.cursor = '';
-    };
-
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    document.body.style.userSelect = 'none';
-    document.body.style.cursor = 'grabbing';
-  }, [isMobile, setPosition, panelRef]);
+    startGesture(event.pointerId, 'grabbing', onMove);
+  }, [isMobile, setPosition, panelRef, startGesture]);
 
   const startDesktopResize = useCallback((
     event: React.PointerEvent<HTMLDivElement>,
@@ -174,7 +159,6 @@ export function AskAiFloatingPanel() {
     if (isMobile || event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
-    resizeCleanupRef.current?.();
 
     const start = { x: event.clientX, y: event.clientY };
     const startSize = panelSizeRef.current;
@@ -193,22 +177,8 @@ export function AskAiFloatingPanel() {
         { width: window.innerWidth, height: window.innerHeight },
       ));
     };
-    const cleanup = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', cleanup);
-      window.removeEventListener('pointercancel', cleanup);
-      document.body.style.userSelect = '';
-      document.body.style.cursor = '';
-      resizeCleanupRef.current = null;
-    };
-
-    resizeCleanupRef.current = cleanup;
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', cleanup);
-    window.addEventListener('pointercancel', cleanup);
-    document.body.style.userSelect = 'none';
-    document.body.style.cursor = cursor;
-  }, [isMobile]);
+    startGesture(event.pointerId, cursor, onMove);
+  }, [isMobile, startGesture]);
 
   const resizeWithKeyboard = useCallback((
     event: React.KeyboardEvent<HTMLDivElement>,
@@ -254,7 +224,7 @@ export function AskAiFloatingPanel() {
     const velocity = distance / elapsed;
     sheetDragRef.current = null;
     setSheetDragging(false);
-    if (shouldDismissAskAiSheet(distance, velocity)) {
+    if (event.type === 'pointerup' && shouldDismissAskAiSheet(distance, velocity)) {
       close();
       return;
     }
@@ -265,11 +235,10 @@ export function AskAiFloatingPanel() {
 
   return (
     <div
-      className={cn(
-        'pointer-events-none fixed inset-0 z-command',
-        !open && 'invisible',
-      )}
-      aria-hidden={!open}
+      {...presence.props}
+      data-motion={isMobile ? 'sheet' : 'assistant'}
+      className="pointer-events-none fixed inset-0 z-command"
+      hidden={!presence.present}
     >
       <div
         className={cn(
@@ -282,6 +251,8 @@ export function AskAiFloatingPanel() {
 
       <section
         ref={panelRef}
+        data-motion-panel
+        data-dragging={sheetDragging || undefined}
         role="dialog"
         aria-modal={isMobile ? 'true' : undefined}
         aria-label={t('chat.askAI')}
@@ -298,8 +269,6 @@ export function AskAiFloatingPanel() {
         className={cn(
           'pointer-events-auto absolute bottom-0 left-0 flex h-[90dvh] w-full flex-col overflow-hidden rounded-t-xl border border-border bg-surface shadow-lg',
           'lg:bottom-auto lg:h-[var(--ask-ai-height)] lg:w-[var(--ask-ai-width)] lg:rounded-xl',
-          'motion-safe:animate-fade-in',
-          !sheetDragging && 'transition-transform duration-base ease-standard',
         )}
       >
         <div
@@ -309,6 +278,7 @@ export function AskAiFloatingPanel() {
           onPointerMove={moveSheet}
           onPointerUp={finishSheetDrag}
           onPointerCancel={finishSheetDrag}
+          onLostPointerCapture={finishSheetDrag}
           aria-hidden
         >
           <span className="h-1 w-10 rounded-full bg-border-strong" />

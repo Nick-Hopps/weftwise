@@ -1,5 +1,6 @@
 'use client';
 
+import { MotionDisclosure } from '@/components/ui/motion-disclosure';
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -351,8 +352,8 @@ export function FindingRow({
         </div>
       </div>
 
-      {detailsOpen && hasDetails && (
-        <div className="animate-slide-down border-t border-border-subtle bg-canvas/60 px-4 py-3 pl-16 sm:grid sm:grid-cols-2 sm:gap-8">
+      <MotionDisclosure open={detailsOpen && !!hasDetails}>
+        <div className="border-t border-border-subtle bg-canvas/60 px-4 py-3 pl-16 sm:grid sm:grid-cols-2 sm:gap-8">
           {finding.suggestedFix && (
             <div>
               <h3 className="text-xs font-medium text-foreground">{t('health.recommended')}</h3>
@@ -366,7 +367,7 @@ export function FindingRow({
             </div>
           )}
         </div>
-      )}
+      </MotionDisclosure>
 
       {!plan && (
         <p className="border-t border-border-subtle bg-canvas/60 px-4 py-2 pl-16 text-xs text-foreground-tertiary">

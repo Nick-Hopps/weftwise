@@ -7,6 +7,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { useDialogSession, useMotionPresence } from '@/hooks/use-motion-presence';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { X } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -39,7 +40,9 @@ export function SettingsDialog() {
   const isOpen = useUIStore((s) => s.settingsDialogOpen);
   const close = useUIStore((s) => s.closeSettingsDialog);
 
-  const focusRef = useDialogFocus(isOpen);
+  const session = useDialogSession(isOpen);
+  const focusRef = useDialogFocus(isOpen, true, close);
+  const presence = useMotionPresence(isOpen);
   const queryClient = useQueryClient();
 
   const settingsQuery = useQuery<AppSettings>({
@@ -77,24 +80,17 @@ export function SettingsDialog() {
     },
   });
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, close]);
-
-  if (!isOpen) return null;
+  if (!presence.present) return null;
 
   return (
     <div
+      {...presence.props}
+      data-motion="dialog"
       role="presentation"
       onClick={(e) => {
         if (e.target === e.currentTarget) close();
       }}
-      className="fixed inset-0 z-command flex items-center justify-center bg-overlay/40 p-2 backdrop-blur-sm animate-fade-in sm:items-start sm:p-0 sm:pt-[10vh]"
+      className="fixed inset-0 z-command flex items-center justify-center bg-overlay/40 p-2 backdrop-blur-sm sm:items-start sm:p-0 sm:pt-[10vh]"
     >
       <div
         ref={focusRef}
@@ -102,7 +98,7 @@ export function SettingsDialog() {
         aria-modal="true"
         aria-labelledby="settings-dialog-title"
         className={
-          'flex h-[calc(100dvh-1rem)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-lg animate-slide-down ' +
+          'flex h-[calc(100dvh-1rem)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-lg ' +
           'sm:mx-4 sm:h-[80dvh] sm:max-h-[740px]'
         }
       >
@@ -119,6 +115,7 @@ export function SettingsDialog() {
           <SettingsNav active={active} onSelect={setActive} />
 
           <SettingsContent
+            key={session}
             active={active}
             settings={settingsQuery.data}
             settingsLoading={settingsQuery.isLoading}

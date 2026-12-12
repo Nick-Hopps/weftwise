@@ -30,7 +30,7 @@ import { jobActivityTitle } from '@/lib/tool-activity';
 import { SemanticIcon } from './tool-activity-icon';
 import { useI18n } from '@/components/i18n-provider';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
-import { OverlayPortal } from '@/components/ui/overlay-portal';
+import { OverlayPortal, useOverlayMotion } from '@/components/ui/overlay-portal';
 
 interface JobDetailDialogProps {
   jobId: string;
@@ -54,12 +54,13 @@ function LogEventIcon({ line }: { line: JobLogLine }) {
 
 export function JobDetailDialog(props: JobDetailDialogProps) {
   // 让焦点处理随浮层一起挂载。父层初次渲染时 portal 的 DOM 还不存在。
-  if (!props.open) return null;
-  return <OverlayPortal><JobDetailBody {...props} /></OverlayPortal>;
+  return <OverlayPortal>{props.open && <JobDetailBody {...props} />}</OverlayPortal>;
 }
 
-function JobDetailBody({ jobId, events, status, open, onClose }: JobDetailDialogProps) {
-  const focusRef = useDialogFocus(open);
+function JobDetailBody({ jobId, events, status, onClose }: JobDetailDialogProps) {
+  const motion = useOverlayMotion();
+  const open = !motion?.inert;
+  const focusRef = useDialogFocus(open, true, onClose);
   const { t } = useI18n();
   const logRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
@@ -82,24 +83,12 @@ function JobDetailBody({ jobId, events, status, open, onClose }: JobDetailDialog
 
   const jobError = parseJobError(jobQuery.data?.resultJson);
 
-  // Esc 关闭
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-
   // 新日志到达时自动滚到底（仅当用户当前已在底部，避免打断手动上滚）
   useEffect(() => {
     if (!open) return;
     const el = logRef.current;
     if (el && atBottomRef.current) el.scrollTop = el.scrollHeight;
   }, [lines.length, open]);
-
-  if (!open) return null;
 
   const handleScroll = () => {
     const el = logRef.current;
@@ -125,18 +114,20 @@ function JobDetailBody({ jobId, events, status, open, onClose }: JobDetailDialog
   // 会劫持 position:fixed 的包含块，导致全屏遮罩被钉在右下角小面板内。
   return (
     <div
+      {...motion}
+      data-motion="dialog"
       role="presentation"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-command flex items-center justify-center bg-overlay/40 backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-command flex items-center justify-center bg-overlay/40 backdrop-blur-sm"
     >
       <div
         ref={focusRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={`job-detail-title-${jobId}`}
-        className="mx-3 flex h-[82dvh] max-h-[680px] w-full max-w-2xl flex-col rounded-2xl bg-surface shadow-lg border border-border overflow-hidden animate-slide-down"
+        className="mx-3 flex h-[82dvh] max-h-[680px] w-full max-w-2xl flex-col rounded-2xl bg-surface shadow-lg border border-border overflow-hidden"
       >
         <div className="flex items-center justify-between h-14 shrink-0 px-5 border-b border-border">
           <h2 id={`job-detail-title-${jobId}`} className="text-base font-semibold text-foreground">

@@ -267,6 +267,7 @@ export function IngestWorkbench() {
   const { name: subjectName } = useSubjectDirectory();
 
   const [mode, setMode] = useState<IngestMode>('file');
+  const [focusInput, setFocusInput] = useState(false);
   const [urlInput, setUrlInput] = useState('');
   const [urlResults, setUrlResults] = useState<
     Array<{ url: string; jobId?: string; sourceId?: string; error?: string }> | null
@@ -706,7 +707,9 @@ export function IngestWorkbench() {
         >
           <TabsList
             aria-label={t('ingest.new')}
-            className="grid h-auto w-full grid-cols-4 gap-1 rounded-lg p-1 max-[410px]:grid-cols-2"
+            data-mode={mode}
+            onClickCapture={(event) => setFocusInput(event.detail > 0)}
+            className="ingest-tabs grid h-auto w-full grid-cols-4 gap-1 rounded-lg p-1 max-[410px]:grid-cols-2"
           >
             {(['file', 'text', 'url', 'research'] as const).map((key) => (
               <TabsTrigger
@@ -720,7 +723,7 @@ export function IngestWorkbench() {
             ))}
           </TabsList>
 
-          <TabsContent value={mode} className="mt-5 flex flex-col gap-4">
+          <TabsContent key={mode} value={mode} className="mt-5 flex flex-col gap-4">
             {mode === 'file' ? (
               <button
                 type="button"
@@ -767,7 +770,7 @@ export function IngestWorkbench() {
               <div className="flex flex-col gap-3">
                 <Textarea
                   rows={7}
-                  autoFocus
+                  autoFocus={focusInput}
                   placeholder={t('ingest.urlPlaceholder')}
                   value={urlInput}
                   onChange={(e) => setUrlInput(e.target.value)}
@@ -781,7 +784,7 @@ export function IngestWorkbench() {
               <div className="flex flex-col gap-3">
                 <Input
                   type="text"
-                  autoFocus
+                  autoFocus={focusInput}
                   maxLength={MAX_PROMPT_TOPIC_LENGTH}
                   placeholder={t('ingest.researchTopicPlaceholder')}
                   value={topicInput}
@@ -809,7 +812,7 @@ export function IngestWorkbench() {
                 />
                 <Textarea
                   rows={7}
-                  autoFocus
+                  autoFocus={focusInput}
                   aria-label={t('ingest.bodyLabel')}
                   placeholder={t('ingest.textPlaceholder')}
                   value={textInput}
@@ -923,8 +926,8 @@ export function IngestWorkbench() {
           </TabsContent>
         </Tabs>
 
-        {briefDraft.draft && (
-          <OverlayPortal>
+        <OverlayPortal>
+          {briefDraft.draft && (
             <ResearchBriefDialog
               brief={briefDraft.draft.brief}
               onBriefChange={briefDraft.setBrief}
@@ -937,8 +940,8 @@ export function IngestWorkbench() {
               onConfirm={() => void briefDraft.confirm()}
               onClose={briefDraft.close}
             />
-          </OverlayPortal>
-        )}
+          )}
+        </OverlayPortal>
 
         {/* pipeline preview */}
         <div className="grid grid-cols-3 gap-y-4 sm:grid-cols-6">

@@ -1,7 +1,14 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useDialogSession, useMotionPresence, type MotionProps } from '@/hooks/use-motion-presence';
+
+const OverlayMotion = createContext<MotionProps | undefined>(undefined);
+
+export function useOverlayMotion() {
+  return useContext(OverlayMotion);
+}
 
 /**
  * 全屏遮罩的挂载出口：把 children portal 到 `document.body`。
@@ -19,6 +26,9 @@ export function OverlayPortal({ children }: { children: ReactNode }) {
   // SSR 阶段没有 document；弹窗本就只在交互后出现，挂载后再 portal 不损体验。
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
-  if (!mounted) return null;
-  return createPortal(children, document.body);
+  // 条件放在 Portal 内部，关闭时短暂保留最后一次渲染的表单和遮罩。
+  const { present, props } = useMotionPresence(children);
+  const session = useDialogSession(!!children);
+  if (!mounted || !present) return null;
+  return createPortal(<OverlayMotion.Provider key={session} value={props}>{present}</OverlayMotion.Provider>, document.body);
 }

@@ -1,5 +1,7 @@
 'use client';
 
+import { useDialogFocus } from '@/hooks/use-dialog-focus';
+import { useOverlayMotion } from '@/components/ui/overlay-portal';
 import React, { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import type {
@@ -109,6 +111,8 @@ export function ResearchCandidatesDialog({
   acting: boolean;
 }) {
   const { t } = useI18n();
+  const motion = useOverlayMotion();
+  const focus = useDialogFocus(!motion?.inert, true, acting ? undefined : onClose);
   const ingesting = run.status === 'awaiting-ingest';
   const defaultChecked = ingesting ? defaultIngestCandidateIds : defaultResearchCandidateIds;
   const [checked, setChecked] = useState<Set<string>>(
@@ -144,17 +148,20 @@ export function ResearchCandidatesDialog({
 
   return (
     <div
+      {...motion}
+      data-motion="dialog"
       role="presentation"
       onClick={(event) => {
         if (!acting && event.target === event.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-command flex items-start justify-center pt-[10vh] bg-overlay/40 backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-command flex items-start justify-center pt-[10vh] bg-overlay/40 backdrop-blur-sm"
     >
       <div
+        ref={focus}
         role="dialog"
         aria-modal="true"
         aria-labelledby="research-candidates-title"
-        className="w-full max-w-2xl mx-4 flex flex-col bg-surface rounded-lg shadow-lg border border-border overflow-hidden animate-slide-down max-h-[76vh]"
+        className="w-full max-w-2xl mx-4 flex flex-col bg-surface rounded-lg shadow-lg border border-border overflow-hidden max-h-[76vh]"
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-border">
           <div className="min-w-0">
@@ -165,6 +172,7 @@ export function ResearchCandidatesDialog({
           </div>
           <button
             type="button"
+            data-initial-focus
             onClick={onClose}
             disabled={acting}
             className="text-foreground-tertiary hover:text-foreground"

@@ -307,7 +307,7 @@ export function JobsPanel({
         aria-live="polite"
         inert={collapsed}
         className={cn(
-          'mr-3 w-[min(360px,calc(100vw-1.5rem))] rounded-xl sm:mr-4 border border-border bg-surface shadow-lg transition-all duration-base ease-standard',
+          'mr-3 w-[min(360px,calc(100vw-1.5rem))] rounded-xl sm:mr-4 border border-border bg-surface shadow-lg transition-[transform,opacity] duration-base ease-standard',
           collapsed
             ? 'pointer-events-none translate-x-[calc(100%+1rem)] opacity-0'
             : visible
@@ -364,7 +364,7 @@ export function JobsPanel({
         data-tip={t('jobs.expandTasks')}
         inert={!collapsed}
         className={cn(
-          'tip tip-l !absolute right-0 top-0 flex flex-col items-center gap-1 rounded-l-lg border border-r-0 border-border bg-surface px-1.5 py-2 shadow-lg focus-ring transition-all duration-base ease-standard',
+          'tip tip-l !absolute right-0 top-0 flex flex-col items-center gap-1 rounded-l-lg border border-r-0 border-border bg-surface px-1.5 py-2 shadow-lg focus-ring transition-[transform,opacity] duration-base ease-standard',
           collapsed
             ? 'translate-x-0 opacity-100 pointer-events-auto'
             : 'translate-x-full opacity-0 pointer-events-none',

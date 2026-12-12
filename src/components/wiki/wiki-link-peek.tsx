@@ -1,3 +1,4 @@
+import type { MotionProps } from '@/hooks/use-motion-presence';
 import { cn } from '@/lib/cn';
 
 export interface WikiLinkPeekPreview {
@@ -6,6 +7,7 @@ export interface WikiLinkPeekPreview {
 }
 
 interface WikiLinkPeekProps {
+  motion?: MotionProps;
   loading: boolean;
   preview: WikiLinkPeekPreview | null;
   noPreviewLabel: string;
@@ -19,6 +21,7 @@ interface WikiLinkPeekProps {
  * 拿回块级排版。用 `<div>` / `<p>` 会被浏览器就地截断段落并触发 hydration 报错。
  */
 export default function WikiLinkPeek({
+  motion,
   loading,
   preview,
   noPreviewLabel,
@@ -27,13 +30,15 @@ export default function WikiLinkPeek({
 }: WikiLinkPeekProps) {
   return (
     <span
+      {...motion}
+      data-motion="popover"
       className="block absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 z-tooltip pointer-events-none"
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
     >
       <span className={cn(
         'block pointer-events-auto rounded-lg border border-border',
-        'bg-surface shadow-md p-3 animate-slide-down',
+        'bg-surface shadow-md p-3',
       )}>
         {loading ? (
           <span className="block h-4 w-3/4 rounded bg-subtle animate-pulse" />

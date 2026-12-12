@@ -158,3 +158,23 @@ describe('高亮编辑浮层', () => {
     expect(onDismiss).toHaveBeenCalled();
   });
 });
+
+it('取消选区后工具条先失活再退场，下一次选区使用新坐标', () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  vi.stubGlobal('TransitionEvent', Event);
+  try {
+    const makeView = () => <SelectionAskButton containerRef={containerRef} onHighlight={vi.fn()} />;
+    const tree = render(makeView());
+    const blue = screen.getByRole('button', { name: 'Blue highlight' });
+    mockSelection.current = null;
+    tree.rerender(makeView());
+    expect(blue.isConnected).toBe(true);
+    expect(blue.closest('[inert]')).toBeTruthy();
+    mockSelection.current = selectionInfo({ endRect: { ...rect, left: 30 } });
+    tree.rerender(makeView());
+    expect(screen.getByRole('button', { name: 'Blue highlight' }).closest('[style]')?.getAttribute('style'))
+      .toContain('left: 70px');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

@@ -1,0 +1,214 @@
+[data-motion^="dock-"] { width: var(--dock-width); }
+
+/* 动效只处理视觉状态。关闭的浮层立即停止接收指针及键盘操作。 */
+[data-motion-state="closing"],
+[data-motion-state="closing"] * {
+  pointer-events: none !important;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --ease-enter: cubic-bezier(.2, .8, .2, 1);
+    --ease-leave: cubic-bezier(.38, .04, .78, .44);
+    --ease-release: cubic-bezier(.24, 1.45, .46, 1);
+  }
+
+  /* 路由只动新挂载的内容。主滚动区、导航与页面中的固定浮层保持原位。 */
+  @keyframes page-enter {
+    from { opacity: .38; translate: 0 6px; }
+    to { opacity: 1; translate: 0 0; }
+  }
+  @keyframes content-enter {
+    from { opacity: .35; translate: 0 3px; }
+    to { opacity: 1; translate: 0 0; }
+  }
+  #main-content > :where(div, section, article):not(.fixed, [hidden], .animate-pulse) {
+    animation: page-enter var(--duration-slow) var(--ease-enter);
+  }
+  [role="tabpanel"]:not([hidden]), .motion-content {
+    animation: content-enter var(--duration-base) var(--ease-enter);
+  }
+
+  /* 4 列和 2 × 2 两种采集布局共用一枚滑动选中底，间距与 TabsList 的 gap-1 和 p-1 对齐。 */
+  .ingest-tabs {
+    --column: 0;
+    --row: 0;
+    position: relative;
+    isolation: isolate;
+  }
+  .ingest-tabs[data-mode="text"] { --column: 1; }
+  .ingest-tabs[data-mode="url"] { --column: 2; }
+  .ingest-tabs[data-mode="research"] { --column: 3; }
+  .ingest-tabs [role="tab"][aria-selected="true"] { background: transparent; box-shadow: none; }
+  .ingest-tabs::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: .25rem auto auto .25rem;
+    width: calc((100% - 1.25rem) / 4);
+    height: 2.5rem;
+    border-radius: var(--radius-md);
+    background: rgb(var(--color-bg-surface));
+    box-shadow: var(--shadow-xs);
+    translate: calc(var(--column) * (100% + .25rem)) calc(var(--row) * 2.75rem);
+    transition: translate var(--duration-slow) var(--ease-standard);
+  }
+  @media (max-width: 410px) {
+    .ingest-tabs::before { width: calc((100% - .75rem) / 2); }
+    .ingest-tabs[data-mode="url"] { --column: 0; --row: 1; }
+    .ingest-tabs[data-mode="research"] { --column: 1; --row: 1; }
+  }
+
+  /* 主题切换只让主要纸面和边界换色，不在正文每个文字节点上生成过渡。 */
+  :where(#main-content, .workspace-sidebar, .workspace-brand, header, .wiki-reading-body,
+    .source-paper, .explorer-preview, .explorer-map, .bg-surface, .bg-canvas) {
+    transition: background-color var(--duration-base), border-color var(--duration-base);
+  }
+
+  /* 单独过渡 scale，不覆盖组件的定位和图标旋转。 */
+  :is(button, a.motion-press, .workspace-sidebar a):not(:disabled, [aria-disabled="true"], [tabindex="-1"].absolute, .map-node) {
+    transition-property: background-color, border-color, color, box-shadow, opacity, scale, transform;
+    transition-duration: var(--duration-fast), var(--duration-fast), var(--duration-fast),
+      var(--duration-base), var(--duration-fast), var(--duration-base), var(--duration-base);
+    transition-timing-function: ease, ease, ease, ease, ease, var(--ease-release), var(--ease-enter);
+  }
+  :is(button, a.motion-press, .workspace-sidebar a):not(:disabled, [aria-disabled="true"], [aria-busy="true"], [tabindex="-1"].absolute, .map-node):active {
+    scale: .982;
+    transition-duration: var(--duration-fast);
+    transition-timing-function: var(--ease-standard);
+  }
+  button.motion-icon:enabled:not([aria-disabled=true], [aria-busy=true]):active { scale: .91; }
+  [role="switch"] > span {
+    transition: transform var(--duration-base) var(--ease-release);
+  }
+  :is(input, textarea, select):not(:disabled) {
+    transition: border-color var(--duration-fast), box-shadow var(--duration-base),
+      background-color var(--duration-base), color var(--duration-base);
+  }
+  .map-field > svg, .map-label {
+    animation: content-enter var(--duration-base) var(--ease-enter);
+  }
+  .map-node:active .map-core { transform: scale(.94); }
+  .map-core {
+    transition: transform var(--duration-base) var(--ease-release),
+      background-color var(--duration-base), box-shadow var(--duration-base);
+  }
+  .map-label, [cmdk-item] {
+    transition: color var(--duration-fast), background-color var(--duration-fast), border-color var(--duration-fast);
+  }
+  [cmdk-item] > svg:last-child {
+    transition: translate var(--duration-base) var(--ease-enter);
+  }
+  [cmdk-item][aria-selected="true"] > svg:last-child { translate: 2px 0; }
+  @keyframes bookmark-enter {
+    from { opacity: .4; translate: 0 -4px; scale: 1 .8; }
+    to { opacity: 1; translate: 0 0; scale: 1; }
+  }
+  .wiki-reading-body::before,
+  .wiki-article-toc-rail [aria-current="location"]::after,
+  .workspace-sidebar [aria-current="page"] > .lucide-bookmark {
+    transform-origin: top;
+    animation: bookmark-enter var(--duration-base) var(--ease-release);
+  }
+  .subject-folder {
+    transition: border-color var(--duration-fast), background-color var(--duration-base),
+      box-shadow var(--duration-base), translate var(--duration-base) var(--ease-enter);
+  }
+  .paper-tag {
+    transition: background-color var(--duration-base), translate var(--duration-base) var(--ease-enter);
+  }
+  a:focus-visible .paper-tag { translate: 0 -1px; }
+  @media (hover: hover) {
+    a:hover .paper-tag { translate: 0 -1px; }
+    .subject-folder:hover {
+      translate: 0 -2px;
+      box-shadow: var(--shadow-sm);
+    }
+    .motion-primary:enabled:hover, a.motion-primary:hover {
+      box-shadow: 0 3px 9px rgb(var(--color-accent-primary) / .19);
+    }
+  }
+
+  /* 外层渐隐含遮罩，内层只位移、缩放。@starting-style 允许未结束就反向。 */
+  [data-motion-state] {
+    transition: opacity var(--duration-base) var(--ease-enter);
+  }
+  [data-motion="dialog"] > [role="dialog"],
+  [data-motion-panel],
+  [data-motion="popover"] {
+    --motion-y: 8px;
+    --motion-scale: .976;
+    transition: translate var(--duration-slow) var(--ease-standard),
+      scale var(--duration-slow) var(--ease-standard);
+  }
+  [data-motion="popover"] {
+    --motion-y: -4px;
+    --motion-scale: .985;
+    transform-origin: top;
+    transition: opacity var(--duration-fast) var(--ease-enter), translate var(--duration-base) var(--ease-standard),
+      scale var(--duration-base) var(--ease-standard);
+  }
+  [data-motion^="drawer"] > [data-motion-panel] {
+    --motion-x: -100%;
+    --motion-y: 0px;
+    --motion-scale: 1;
+  }
+  [data-motion="drawer-right"] > [data-motion-panel] { --motion-x: 100%; }
+  [data-motion="drawer-left"], [data-motion="drawer-right"] { --leave-duration: var(--duration-base); }
+  [data-motion="popover"]:is(.bottom-full, [data-highlight-popover]) {
+    --motion-y: 4px;
+    transform-origin: bottom;
+  }
+  [data-motion="assistant"] > [data-motion-panel] { transform-origin: top right; }
+  [data-motion="sheet"] { --leave-duration: var(--duration-base); }
+  [data-motion="sheet"] > [data-motion-panel] {
+    --motion-y: 36px;
+    --motion-scale: 1;
+    transition-property: translate, transform;
+  }
+  [data-motion="sheet"] > [data-dragging] { transition: none; }
+  [data-motion-state="closing"] {
+    opacity: 0;
+    transition-duration: var(--leave-duration, var(--duration-fast));
+    transition-timing-function: var(--ease-leave);
+  }
+  [data-motion-state="closing"][data-motion="dialog"] > [role="dialog"],
+  [data-motion-state="closing"] > [data-motion-panel],
+  [data-motion-state="closing"][data-motion="popover"] {
+    translate: var(--motion-x, 0px) var(--motion-y);
+    scale: var(--motion-scale);
+    transition-duration: var(--leave-duration, var(--duration-fast));
+    transition-timing-function: var(--ease-leave);
+  }
+
+  /* 内层保持展开宽度，避免文字在每一帧重新换行。指针拖拽由手势直接控制。 */
+  [data-workspace-ready] :is(.workspace-brand, [data-motion^="dock-"]) {
+    transition: width var(--duration-slow) var(--ease-standard),
+      opacity var(--duration-base) var(--ease-enter);
+  }
+  [data-resizing][data-workspace-ready] :is(.workspace-brand, #desktop-navigation) { transition: none; }
+  [data-motion^="dock-"][data-motion-state="closing"] {
+    width: 0;
+    overflow: hidden;
+    transition-duration: var(--duration-base);
+    transition-timing-function: var(--ease-enter);
+  }
+  [data-motion="disclosure"] {
+    display: grid;
+    grid-template-rows: 1fr;
+    transition: grid-template-rows var(--duration-base) var(--ease-enter),
+      opacity var(--duration-base) var(--ease-enter);
+  }
+  [data-motion="disclosure"][data-motion-state="closing"] { grid-template-rows: 0fr; }
+  @starting-style {
+    [data-motion="disclosure"]:not([data-initial]) { grid-template-rows: 0fr; }
+    [data-workspace-ready] [data-motion^="dock-"][data-motion-state="open"] { width: 0; opacity: 0; }
+    [data-motion-state="open"]:not([data-motion^="dock-"], [data-initial]) { opacity: 0; }
+    [data-motion="dialog"] > [role="dialog"],
+    [data-motion-panel],
+    [data-motion="popover"] {
+      translate: var(--motion-x, 0px) var(--motion-y);
+      scale: var(--motion-scale);
+    }
+  }
+}

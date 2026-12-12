@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useMotionPresence } from '@/hooks/use-motion-presence';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Command } from 'cmdk';
 import { Check, ChevronDown, Layers, Plus, Settings } from 'lucide-react';
@@ -21,6 +22,14 @@ export function SubjectSwitcher() {
   const { id: currentSubjectId, name: currentName, subjects } = useSubjectDirectory();
 
   const [open, setOpen] = useState(false);
+  const { present, props } = useMotionPresence(open);
+  const [filter, setFilter] = useState('');
+  const field = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    setFilter('');
+    field.current?.focus({ preventScroll: true });
+  }, [open]);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
@@ -83,24 +92,27 @@ export function SubjectSwitcher() {
         <span className="font-semibold max-w-[180px] truncate">
           {currentName}
         </span>
-        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-foreground-tertiary" aria-hidden />
+        <ChevronDown className={cn('h-3.5 w-3.5 shrink-0 text-foreground-tertiary transition-transform duration-base', open && 'rotate-180')} aria-hidden />
         <Kbd className="ml-1 hidden xl:inline-flex">⌘O</Kbd>
       </button>
 
-      {open && (
+      {present && (
         <div
+          {...props}
+          data-motion="popover"
           role="dialog"
           aria-label={t('subjects.label')}
           className={cn(
             'fixed left-3 top-header z-tooltip w-[min(320px,calc(100vw-24px))] sm:absolute sm:left-0 sm:top-full sm:mt-1',
             'bg-surface border border-border rounded-xl shadow-lg overflow-hidden',
-            'animate-fade-in',
           )}
         >
           <Command label={t('subjects.label')} shouldFilter>
             <div className="px-4 h-12 flex items-center border-b border-border-subtle">
               <Command.Input
-                autoFocus
+                ref={field}
+                value={filter}
+                onValueChange={setFilter}
                 placeholder={t('subjects.search')}
                 className="min-w-0 flex-1 bg-transparent text-base sm:text-sm text-foreground placeholder:text-foreground-tertiary focus:outline-none"
               />

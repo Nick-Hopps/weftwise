@@ -1,8 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { usePointerDrag } from '@/hooks/use-pointer-drag';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { useUIStore, CONTEXT_PANEL_WIDTH, SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_DEFAULT } from '@/stores/ui-store';
+import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { Header } from './header';
 import { Sidebar } from './sidebar';
@@ -30,10 +32,21 @@ export function Shell({ children }: ShellProps) {
 
   // Apply panel width only post-hydration to avoid SSR/client mismatch.
   const [hydrated, setHydrated] = useState(false);
-  useEffect(() => setHydrated(true), []);
+  const [ready, setReady] = useState(false);
+  useLayoutEffect(() => setHydrated(true), []);
+  useEffect(() => {
+    if (!hydrated) return;
+    const frame = requestAnimationFrame(() => setReady(true));
+    return () => cancelAnimationFrame(frame);
+  }, [hydrated]);
 
   const [collapsed, setCollapsed] = useState(false);
+  const [resizing, setResizing] = useState(false);
+  const desktop = useMotionPresence(!collapsed);
+  const startResize = usePointerDrag(!collapsed);
+  const context = useMotionPresence(isWikiRoute && contextPanelOpen);
   const drawer = useDialogFocus(sidebarOpen);
+  const drawerMotion = useMotionPresence(sidebarOpen);
   const width = hydrated ? sidebarWidth : SIDEBAR_WIDTH_DEFAULT;
 
   useEffect(() => {
@@ -47,30 +60,19 @@ export function Shell({ children }: ShellProps) {
 
   const handleSidebarResizeStart = useCallback(
     (e: React.PointerEvent) => {
-      e.preventDefault();
+      if (e.button !== 0) return;
+      const actual = e.currentTarget.parentElement?.getBoundingClientRect().width;
+      if (actual && actual < SIDEBAR_WIDTH_MIN) return;
+      const startWidth = actual || useUIStore.getState().sidebarWidth;
       const startX = e.clientX;
-      const startWidth = useUIStore.getState().sidebarWidth;
-
-      const onMove = (ev: PointerEvent) => {
-        const delta = ev.clientX - startX;
-        setSidebarWidth(startWidth + delta);
-      };
-
-      const onUp = () => {
-        document.removeEventListener('pointermove', onMove);
-        document.removeEventListener('pointerup', onUp);
-        document.removeEventListener('pointercancel', onUp);
-        document.body.style.cursor = '';
-        document.body.style.userSelect = '';
-      };
-
-      document.addEventListener('pointermove', onMove);
-      document.addEventListener('pointerup', onUp);
-      document.addEventListener('pointercancel', onUp);
-      document.body.style.cursor = 'col-resize';
-      document.body.style.userSelect = 'none';
+      e.preventDefault();
+      setSidebarWidth(startWidth);
+      setResizing(true);
+      startResize(e.pointerId, 'col-resize', (ev) => {
+        setSidebarWidth(startWidth + ev.clientX - startX);
+      }, () => setResizing(false));
     },
-    [setSidebarWidth],
+    [setSidebarWidth, startResize],
   );
 
   const handleMainDoubleClick = useCallback((event: React.MouseEvent<HTMLElement>) => {
@@ -85,14 +87,18 @@ export function Shell({ children }: ShellProps) {
   }, [openAskAi]);
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-canvas">
+    <div data-resizing={resizing || undefined} data-workspace-ready={ready || undefined}
+      className="flex h-dvh flex-col overflow-hidden bg-canvas">
       <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-command focus:rounded-md focus:bg-surface focus:p-3">{t('nav.skip')}</a>
       <Header collapsed={collapsed} sidebarWidth={width} onCollapse={() => setCollapsed((open) => !open)} />
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {!collapsed && (
-          <div id="desktop-navigation" className="relative hidden shrink-0 lg:flex" style={{ width }}>
-            <Sidebar />
+        {desktop.present && (
+          <div {...desktop.props} data-motion="dock-left" id="desktop-navigation"
+            className="relative hidden shrink-0 lg:flex" style={{ '--dock-width': width + 'px' } as React.CSSProperties}>
+            <div className="flex h-full w-full justify-end overflow-hidden">
+              <div className="h-full shrink-0" style={{ width }}><Sidebar /></div>
+            </div>
             <div
               role="separator"
               tabIndex={0}
@@ -116,13 +122,13 @@ export function Shell({ children }: ShellProps) {
           </div>
         )}
 
-        {sidebarOpen && (
-          <div ref={drawer} role="dialog" aria-label={t('nav.wikiNavigation')} aria-modal="true"
+        {drawerMotion.present && (
+          <div {...drawerMotion.props} data-motion="drawer-left" ref={drawer} role="dialog" aria-label={t('nav.wikiNavigation')} aria-modal="true"
             onKeyDown={(event) => { if (event.key === 'Escape') toggleSidebar(); }}
             className="fixed inset-0 z-sheet flex lg:hidden">
-            <button type="button" className="absolute inset-0 bg-overlay/35 backdrop-blur-[2px] motion-safe:animate-fade-in"
+            <button type="button" className="absolute inset-0 bg-overlay/35 backdrop-blur-[2px]"
               onClick={toggleSidebar} aria-label={t('nav.closeSidebar')} tabIndex={-1} />
-            <div className="relative z-10 flex h-full w-[min(86vw,324px)] shadow-lg motion-safe:animate-slide-left">
+            <div data-motion-panel className="relative z-10 flex h-full w-[min(86vw,324px)] shadow-lg">
               <Sidebar onNavigate={toggleSidebar} />
             </div>
           </div>
@@ -139,12 +145,11 @@ export function Shell({ children }: ShellProps) {
         </main>
 
         {/* Context Panel — desktop docked, fixed width */}
-        {contextPanelOpen && isWikiRoute && (
-          <div
-            className="hidden shrink-0 overflow-hidden motion-safe:animate-slide-left lg:flex"
-            style={{ width: CONTEXT_PANEL_WIDTH, maxWidth: '32vw' }}
-          >
-            <ContextPanel variant="docked" />
+        {context.present && (
+          <div {...context.props} data-motion="dock-right"
+            className="hidden shrink-0 overflow-hidden lg:flex"
+            style={{ '--dock-width': `min(${CONTEXT_PANEL_WIDTH}px, 32vw)` } as React.CSSProperties}>
+            <div className="h-full w-[var(--dock-width)] shrink-0"><ContextPanel variant="docked" /></div>
           </div>
         )}
       </div>

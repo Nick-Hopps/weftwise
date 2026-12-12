@@ -477,8 +477,8 @@ function SourcesPane({
       </div>
 
       {/* document body */}
-      <div className={cn('min-h-0 flex-1 lg:overflow-y-auto', src.format === 'pdf' ? 'bg-canvas' : 'bg-surface')}>
-        <SourceBody key={src.id} source={src} />
+      <div key={src.id} className={cn('motion-content min-h-0 flex-1 lg:overflow-y-auto', src.format === 'pdf' ? 'bg-canvas' : 'bg-surface')}>
+        <SourceBody source={src} />
       </div>
     </div>
   );

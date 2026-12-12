@@ -69,3 +69,47 @@ describe('探索首页', () => {
     expect(screen.queryByRole('link', { name: 'Open page' })).toBeNull();
   });
 });
+
+it('选择时原节点移向中心，返回会取消尚在运动的旧节点，开启减少动态效果时不播放', () => {
+  const media = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal('matchMedia', () => media);
+  const cancel = vi.fn();
+  const animate = vi.fn(() => ({ cancel }));
+  const original = Object.getOwnPropertyDescriptor(Element.prototype, 'animate');
+  Object.defineProperty(Element.prototype, 'animate', { configurable: true, value: animate });
+  try {
+    render(<Explorer data={model()} subjectSlug="ml" />);
+    const field = screen.getByRole('group', { name: 'Connected pages' });
+    Object.defineProperties(field, { clientWidth: { value: 600 }, clientHeight: { value: 400 } });
+    const visit = () => fireEvent.click(within(field).getByRole('button', { name: 'Explore GAMMA' }));
+    expect(animate).not.toHaveBeenCalled();
+    visit();
+    expect(animate).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ translate: '210px 0px' })]),
+      expect.objectContaining({ duration: 240 }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Previous node' }));
+    expect(cancel).toHaveBeenCalled();
+    cancel.mockClear();
+    media.matches = true;
+    media.dispatchEvent(new Event('change'));
+    expect(cancel).toHaveBeenCalled();
+    animate.mockClear();
+    visit();
+    expect(animate).not.toHaveBeenCalled();
+    expect(within(field).getByRole('link', { name: 'Read GAMMA' })).toBe(document.activeElement);
+  } finally {
+    if (original) Object.defineProperty(Element.prototype, 'animate', original);
+    else Reflect.deleteProperty(Element.prototype, 'animate');
+    vi.unstubAllGlobals();
+  }
+});
+
+it('切换节点只替换预览内容，读屏通知区域保持挂载', () => {
+  const tree = render(<Explorer data={model()} subjectSlug="ml" />);
+  const live = tree.container.querySelector('.explorer-preview [aria-live="polite"]')!;
+  const field = screen.getByRole('group', { name: 'Connected pages' });
+  fireEvent.click(within(field).getByRole('button', { name: 'Explore GAMMA' }));
+  expect(live.isConnected).toBe(true);
+  expect(live.textContent).toContain('Description of gamma');
+});

@@ -106,7 +106,7 @@ export function ProgressToast({ jobId, onClose }: ProgressToastProps) {
           aria-live="polite"
           inert={collapsed}
           className={cn(
-            'mr-4 w-80 rounded-lg border bg-surface shadow-lg transition-all duration-base ease-standard',
+            'mr-4 w-80 rounded-lg border bg-surface shadow-lg transition-[transform,opacity] duration-base ease-standard',
             statusBorder,
             collapsed
               ? 'pointer-events-none translate-x-[calc(100%+1rem)] opacity-0'
@@ -225,7 +225,7 @@ export function ProgressToast({ jobId, onClose }: ProgressToastProps) {
           data-tip={t('jobs.expandProgress')}
           inert={!collapsed}
           className={cn(
-            'tip tip-l !absolute right-0 top-0 flex flex-col items-center gap-1 rounded-l-lg border border-r-0 bg-surface px-1.5 py-2 shadow-lg focus-ring transition-all duration-base ease-standard',
+            'tip tip-l !absolute right-0 top-0 flex flex-col items-center gap-1 rounded-l-lg border border-r-0 bg-surface px-1.5 py-2 shadow-lg focus-ring transition-[transform,opacity] duration-base ease-standard',
             statusBorder,
             collapsed
               ? 'translate-x-0 opacity-100 pointer-events-auto'

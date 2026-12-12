@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Command } from 'cmdk';
 import { ArrowRight, FileText, Search, X } from 'lucide-react';
 import { useUIStore } from '@/stores/ui-store';
 import { useWikiSearch, type SearchScope } from '@/hooks/use-wiki-search';
+import { useMotionPresence, type MotionProps } from '@/hooks/use-motion-presence';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { Kbd } from '@/components/ui/kbd';
 import { Button } from '@/components/ui/button';
@@ -30,17 +31,27 @@ export function CommandPalette() {
     return () => window.removeEventListener('keydown', handler);
   }, [toggle]);
 
-  return open ? <PageSearch close={toggle} /> : null;
+  const presence = useMotionPresence(open);
+  return presence.present ? <PageSearch close={toggle} open={open} motion={presence.props} /> : null;
 }
 
-function PageSearch({ close }: { close: () => void }) {
+function PageSearch({ close, open, motion }: {
+  close: () => void;
+  open: boolean;
+  motion: MotionProps;
+}) {
   const { t } = useI18n();
   const router = useRouter();
-  const dialog = useDialogFocus(true);
+  const dialog = useDialogFocus(open);
   const field = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<SearchScope>('all');
-  const { results, isLoading, failed, retry } = useWikiSearch(query, scope);
+  useLayoutEffect(() => {
+    if (!open) return;
+    setQuery('');
+    setScope('all');
+  }, [open]);
+  const { results, isLoading, failed, retry } = useWikiSearch(query, scope, open);
   const names = new Map<string, string>();
   const duplicates = new Set<string>();
   for (const { subjectName, subjectSlug } of results) {
@@ -50,7 +61,9 @@ function PageSearch({ close }: { close: () => void }) {
 
   return (
     <div
-      className="fixed inset-0 z-command flex items-start justify-center bg-overlay/35 px-3 pt-[5dvh] backdrop-blur-sm motion-safe:animate-fade-in sm:pt-[14dvh]"
+      {...motion}
+      data-motion="dialog"
+      className="fixed inset-0 z-command flex items-start justify-center bg-overlay/35 px-3 pt-[5dvh] backdrop-blur-sm sm:pt-[14dvh]"
       onClick={(event) => { if (event.target === event.currentTarget) close(); }}
     >
       <div
@@ -68,7 +81,7 @@ function PageSearch({ close }: { close: () => void }) {
             close();
           }
         }}
-        className="w-full max-w-2xl overflow-hidden rounded-xl border border-border bg-surface shadow-lg motion-safe:animate-slide-down"
+        className="w-full max-w-2xl overflow-hidden rounded-xl border border-border bg-surface shadow-lg"
       >
         <Command label={t('search.dialog')} shouldFilter={false}>
           <div className="flex h-16 items-center gap-3 px-4">

@@ -1,10 +1,10 @@
 'use client';
 
-import { useState, useRef, useCallback } from 'react';
+import { useMotionPresence } from '@/hooks/use-motion-presence';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api-fetch';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
-import { cn } from '@/lib/cn';
 import { useI18n } from '@/components/i18n-provider';
 import WikiLinkPeek, { type WikiLinkPeekPreview } from './wiki-link-peek';
 
@@ -44,6 +44,18 @@ export default function WikiLink({
   const fetchTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const { slug: currentSubjectSlug } = useCurrentSubject();
 
+  const peek = useMotionPresence(showPeek);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setShowPeek(false);
+    setPreview(null);
+    return () => {
+      clearTimeout(fetchTimerRef.current);
+      clearTimeout(hideTimerRef.current);
+      request.current?.abort();
+    };
+  }, [slug, subjectSlug, currentSubjectSlug, broken]);
+
   const fetchPreview = useCallback(async () => {
     if (broken) return;
 
@@ -51,21 +63,29 @@ export default function WikiLink({
     const cacheKey = previewCacheKey(slug, effectiveSubjectSlug);
 
     if (previewCache.has(cacheKey)) {
+      setLoading(false);
       setPreview(previewCache.get(cacheKey) ?? null);
       setShowPeek(true);
       return;
     }
 
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
     setLoading(true);
+    setShowPeek(true);
     try {
       const previewPath =
         `/api/pages/${slug}?s=${encodeURIComponent(effectiveSubjectSlug)}`;
-      const res = await apiFetch(previewPath);
+      const res = await apiFetch(previewPath, { signal });
+      if (signal.aborted) return;
       if (!res.ok) {
         previewCache.set(cacheKey, null);
         setPreview(null);
       } else {
         const data = await res.json();
+        if (signal.aborted) return;
         const p: PagePreview = {
           title: data.title ?? slug,
           summary: data.summary ?? '',
@@ -74,10 +94,15 @@ export default function WikiLink({
         setPreview(p);
       }
     } catch {
+      if (signal.aborted) return;
+      setPreview(null);
       previewCache.set(cacheKey, null);
     } finally {
-      setLoading(false);
-      setShowPeek(true);
+      if (request.current === controller) request.current = null;
+      if (!signal.aborted) {
+        setLoading(false);
+        setShowPeek(true);
+      }
     }
   }, [slug, subjectSlug, currentSubjectSlug, broken]);
 
@@ -88,6 +113,8 @@ export default function WikiLink({
 
   const handleMouseLeave = () => {
     clearTimeout(fetchTimerRef.current);
+    clearTimeout(hideTimerRef.current);
+    request.current?.abort();
     hideTimerRef.current = setTimeout(() => setShowPeek(false), 200);
   };
 
@@ -116,8 +143,9 @@ export default function WikiLink({
         {children}
       </Link>
 
-      {showPeek && (
+      {peek.present && (
         <WikiLinkPeek
+          motion={peek.props}
           loading={loading}
           preview={preview}
           noPreviewLabel={t('wiki.link.noPreview')}

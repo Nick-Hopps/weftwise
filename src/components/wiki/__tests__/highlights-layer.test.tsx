@@ -170,6 +170,21 @@ describe('HighlightsLayer 覆盖层', () => {
     expect(screen.getByRole('toolbar', { name: 'Edit highlight' })).toBeTruthy();
   });
 
+  it('高亮编辑态退场立即失活，按 Esc 不会继续干扰正文', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    vi.stubGlobal('TransitionEvent', Event);
+    try {
+      render(<Harness highlights={[highlight]} />);
+      fireEvent.click(screen.getByTestId('article'), { clientX: 120, clientY: 210 });
+      const bar = screen.getByRole('toolbar', { name: 'Edit highlight' });
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(bar.isConnected).toBe(true);
+      expect(bar.hasAttribute('inert')).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('点击色带外收起编辑态', () => {
     render(<Harness highlights={[highlight]} />);
     const article = screen.getByTestId('article');

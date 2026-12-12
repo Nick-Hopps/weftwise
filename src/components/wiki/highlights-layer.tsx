@@ -12,6 +12,7 @@ import {
   type FlatRect,
 } from '@/lib/highlight-geometry';
 import type { HighlightColor, PageHighlight } from '@/lib/contracts';
+import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { HighlightEditPopover, POPOVER_ATTR } from './highlight-edit-popover';
 
 const OVERLAY_ATTR = 'data-highlight-overlay';
@@ -228,18 +229,20 @@ export function HighlightsLayer({
 
   const close = useCallback(() => setHit(null), []);
 
-  if (!hit) return null;
+  const { present, props } = useMotionPresence(hit);
+  if (!present) return null;
   return (
     <HighlightEditPopover
-      highlight={hit.highlight}
-      point={hit.point}
+      motion={props}
+      highlight={present.highlight}
+      point={present.point}
       onRecolor={async (color) => {
         close();
-        await onRecolor(hit.highlight.id, color);
+        await onRecolor(present.highlight.id, color);
       }}
       onDelete={async () => {
         close();
-        await onRemove(hit.highlight.id);
+        await onRemove(present.highlight.id);
       }}
       onDismiss={close}
     />

@@ -1,5 +1,6 @@
 'use client';
 
+import { MotionDisclosure } from '@/components/ui/motion-disclosure';
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -235,7 +236,7 @@ export function Sidebar({ onNavigate }: SidebarProps = {}) {
                       {items.length}
                     </span>
                   </button>
-                  {!collapsed && (
+                  <MotionDisclosure open={!collapsed}>
                     <nav aria-label={t('nav.groupPages', { group: groupName })} className="mt-0.5">
                       {items.map((page) => (
                         <Link
@@ -258,7 +259,7 @@ export function Sidebar({ onNavigate }: SidebarProps = {}) {
                         </Link>
                       ))}
                     </nav>
-                  )}
+                  </MotionDisclosure>
                 </div>
               );
             })}
@@ -284,7 +285,7 @@ export function Sidebar({ onNavigate }: SidebarProps = {}) {
                 {sources.length}
               </span>
             </button>
-            {sourcesOpen && (
+            <MotionDisclosure open={sourcesOpen}>
               <nav aria-label={t('nav.ingestedSources')} className="mt-0.5">
                 {sources.map((source) => (
                   <Link
@@ -316,7 +317,7 @@ export function Sidebar({ onNavigate }: SidebarProps = {}) {
                   </Link>
                 ))}
               </nav>
-            )}
+            </MotionDisclosure>
           </div>
         )}
       </div>

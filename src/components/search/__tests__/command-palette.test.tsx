@@ -100,3 +100,30 @@ it('同名主题内的同名页在不使用悬停提示时仍能区分', async (
   expect(options[0].textContent).toContain('first');
   expect(options[1].textContent).toContain('second');
 });
+
+it('命令面板快速关开会清空关键词、恢复全范围并聚焦输入框', () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('TransitionEvent', Event);
+  const input = open();
+  fireEvent.click(screen.getByRole('button', { name: 'Current subject' }));
+  const layer = screen.getByRole('dialog').parentElement!;
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect(layer.isConnected).toBe(true);
+  expect(layer.hasAttribute('inert')).toBe(true);
+  fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+  const fresh = screen.getByRole('combobox') as HTMLInputElement;
+  expect(fresh.value).toBe('');
+  expect(document.activeElement).toBe(fresh);
+  expect(screen.getByRole('button', { name: 'All subjects' }).getAttribute('aria-pressed')).toBe('true');
+});
+
+it('面板收起时保留当前结果画面直到遮罩结束，避免瞬间高度塌陷', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('TransitionEvent', Event);
+  fetchPage.mockResolvedValue(response('ml', 'mind'));
+  const input = open();
+  const result = await screen.findByText('mind');
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect(result.isConnected).toBe(true);
+  expect(result.closest('[inert]')).toBeTruthy();
+});

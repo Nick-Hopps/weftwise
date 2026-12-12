@@ -7,7 +7,7 @@ import type { WorkspaceSearchHit } from '@/lib/contracts';
 
 export type SearchScope = 'all' | 'current';
 
-export function useWikiSearch(query: string, scope: SearchScope) {
+export function useWikiSearch(query: string, scope: SearchScope, active = true) {
   const { id } = useCurrentSubject();
   const apiFetch = useApiFetch();
   const [attempt, setAttempt] = useState(0);
@@ -19,6 +19,8 @@ export function useWikiSearch(query: string, scope: SearchScope) {
   const q = query.trim();
   const key = JSON.stringify([id, q, scope, attempt]);
   useEffect(() => {
+    // 退场时取消请求，但保留已显示的结果，避免弹窗在渐隐过程中塌缩。
+    if (!active) return;
     setResponse(undefined);
     if (!q || !id) return;
     const controller = new AbortController();
@@ -38,7 +40,7 @@ export function useWikiSearch(query: string, scope: SearchScope) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [q, id, apiFetch, key, scope]);
+  }, [active, q, id, apiFetch, key, scope]);
 
   // 渲染时就隔离上一轮结果，避免防抖窗口内 Enter 打开旧页。
   const current = response?.key === key ? response : undefined;

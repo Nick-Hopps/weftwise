@@ -42,10 +42,19 @@
 - `tabs.tsx`
 - `switch.tsx` / `segmented.tsx` / `select.tsx`
 - `workspace-page.tsx` —— 知识运维页面共享骨架：统一 1080px 页面宽度、页头、可换行指标区、sticky 工具栏与空/错状态；只承载视觉结构，不读取 Subject 或业务数据
+- `motion-disclosure.tsx` 折叠可变高度内容，适用于导航分组、历史记录、体检与引用。初始已展开的列表保持原有高度。
 - `overlay-portal.tsx` —— 🆕 全屏遮罩的挂载出口：portal 到 `document.body`（挂载后才 portal，SSR 阶段返回 null）。**写在页面 JSX 里的全屏弹窗必须包它**：`WorkspacePage` 的 `space-y-*`（`> * + * { margin-top }`）同样落在 out-of-flow 子元素上，`fixed inset-0` 的遮罩会整体下移一个间距、盖不住页头（2026-09-11 实测遮罩 `rect.y=28`，视口高 704）；祖先带 `transform`/`filter` 时更会直接劫持 fixed 的包含块。弹窗组件本身不含 portal，才能继续用 `renderToStaticMarkup` 做 SSR 断言
 
 窄屏判断统一使用 `hooks/use-matches-mobile.ts`，与 lg 断点同步。手机来源在正文下方，目录、进度及读完判定跟随主滚动区。桌面分栏时改为跟随正文列。低于或等于 540px 高度时整条侧栏一起滚动。
 设置、主题编辑、移动导航与上下文、搜索、全图、任务详情和问答使用 `hooks/use-dialog-focus.ts`。优先聚焦 `data-initial-focus`，模态面板将 Tab 限制在可见控件中，关闭时恢复入口焦点。桌面问答允许焦点离开。
+
+### 打开与收起
+
+`hooks/use-motion-presence.ts` 的 `useMotionPresence` 接收开关或稳定的状态值。按 `present` 决定是否渲染，将 `props` 绑定到过渡的最外层，并用 `data-motion` 指定样式。关闭后立即设置 inert 与 aria-hidden，失去焦点和交互能力。外层 opacity 过渡结束移除，260 毫秒超时兜底。重开会清除旧监听和计时。减少动态效果时直接移除。需要保持问答流时改为隐藏，保留已挂载的聊天实例。
+
+条件式业务弹窗的显示条件放在 `OverlayPortal` 内部，弹窗使用 `useOverlayMotion` 获取退场状态。只按实际开关启用请求、快捷键和焦点管理。`useDialogFocus` 维护模态层级，登录等子层打开时让底层失活，Esc 只由最上层处理。用 `useDialogSession` 区分前后两次打开的表单，避免复用旧草稿或删除确认。认证字段在关闭时立即清空，切换来源或挑战时独立挂载。主题提交的迟到响应只更新相关缓存，不替下一轮表单关闭或跳转。
+
+桌面侧栏和问答的拖动与缩放共用 `hooks/use-pointer-drag.ts`。接手侧栏时读取即时宽度，指针结束、系统取消、失焦、布局切换或卸载时解除监听并还原页面样式。手机问答手势被取消时回到原位。
 
 ### `wiki/` — wiki 页面渲染
 
@@ -85,11 +94,12 @@
 
 ### `search/`
 
-- `command-palette.tsx` 用 Ctrl/⌘ + K 打开。默认搜索全部主题，面板内可切回当前主题。结果按 `subjectId` 和 `slug` 标识，显示主题名称，同名主题额外显示 slug，带目标主题跳转。支持上下选择、回车、Esc 和失败重试。
+- `command-palette.tsx` 用 Ctrl/⌘ + K 打开。默认搜索全部主题，面板内可切回当前主题。结果按 `subjectId` 和 `slug` 标识，显示主题名称，同名主题额外显示 slug，带目标主题跳转。支持上下选择、回车、Esc 和失败重试。关闭时停止搜索请求，保留退出前的结果高度。
 - `hooks/use-wiki-search.ts` 在 180 ms 防抖前即隔离旧结果。查询词、主题、范围或重试代次改变时取消旧请求。
 
 ### `graph/`
 
+- `force-simulation.ts` 在布局冷却、冻结或减少动态效果时停止逐帧计算，拖动可重新启用。阅读侧栏全图在淡出结束后再移动画布。
 - `graph-data.ts` 用有效边建立双向邻接索引。孤立与大小按实际关联页面数计算，单向引用也算关联。
 - `use-wiki-graph.ts` 管理 Cytoscape 和掌握度，区分加载失败和空数据。失败支持重试。阅读上下文弱化未关联页面，全图概览保留所有标签。
 - `mini-graph-view.tsx` 仅挂在阅读上下文，切换主题时重建。展开时复用实例。`fullscreen-graph.tsx` 统一全屏图例、缩放和窗口适配。Esc 先收起证据再退出。打开节点时携带主题。退出后丢弃尚未返回的掌握度结果。
@@ -100,7 +110,7 @@
 ### `dashboard/`
 
 - `exploration.ts` 按唯一邻居数选起点，同分时取最近更新。只发送标题、摘要、标签、slug、更新时间和有效边。
-- `explorer.tsx` 局部图直接展示最多八个邻居，关联列表保留全部。点选后可继续探索、回退、切页或阅读。窄屏将预览移至下方，切主题按 ID 重挂。
+- `explorer.tsx` 局部图直接展示最多八个邻居，关联列表保留全部。点选后可继续探索、回退、切页或阅读。按页面身份衔接圆点位置，保留文字和点击区域在目标位置，连续选择会取消旧动效。窄屏将预览移至下方，切主题按 ID 重挂。
 - `full-map.tsx` 打开完整图谱时才动态加载，突出当前选中的页面。
 - `due-for-review.tsx` 🆕 —— Dashboard「该复习了」清单：`dueAt` 的第一个消费者，React Query `['mastery-due', subjectId]` 拉 `GET /api/mastery?due=1`，列出已到复习期且尚未失效的页。**空 / 失败整体不渲染**（锦上添花的提醒不该给首页添噪，也不该在零证据时占位）。放 Dashboard 而非 Graph 图层：图层是**主动**审计动作（用完即走），承载不了**被动**送达的提醒。导出纯函数 `overdueDays` 便于单测
 
@@ -207,7 +217,7 @@ React 错误边界，包裹 `(app)/layout.tsx` 主内容。
 src/components/
 ├── providers.tsx
 ├── error-boundary.tsx
-├── ui/           {button, icon-button, input, panel, tag, kbd, separator, tabs, switch, segmented, select, workspace-page}
+├── ui/           {button, icon-button, input, panel, tag, kbd, separator, tabs, switch, segmented, select, workspace-page, overlay-portal, motion-disclosure}
 ├── layout/       {shell, header, sidebar, subject-switcher, context-panel*, ask-ai-floating-panel, settings-dialog, settings-nav, settings-content, settings-categories, settings-rows}
 ├── wiki/         {wiki-reading-view, page-renderer, page-actions, article-toc, reading-progress, wiki-link, wiki-page-elsewhere, frontmatter-display, page-skeleton, page-editor, md-editor, tag-link, retitle-notice, selection-ask-button}
 ├── chat/         {chat-interface, chat-toolbar, chat-message, reset-confirmation-state, conversation-switcher, message-list, message-scroll, message-stream-batcher, save-to-wiki-button}
@@ -217,7 +227,7 @@ src/components/
 ├── health/       {health-view, finding-row, remediation-ui, research-backlog-section, research-candidates-dialog, postcondition-summary}
 ├── history/      {operation-list, operation-diff, revert-button}
 ├── dashboard/    {exploration, explorer, full-map, due-for-review}
-├── graph/        {graph-data, use-wiki-graph, mini-graph-view, fullscreen-graph, graph-stylesheet, mastery-layer, mastery-inspector, empty-graph-state}
+├── graph/        {graph-data, force-simulation, use-wiki-graph, mini-graph-view, fullscreen-graph, graph-stylesheet, mastery-layer, mastery-inspector, empty-graph-state}
 └── shared/       {global-job-tracker, jobs-panel, job-detail-dialog, progress-toast}
 ```
 
@@ -225,6 +235,7 @@ src/components/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-13 | 统一浮层退场、开关和抽屉动效。补充模态层级、手势清理与异步表单隔离。处理快速重入、内层快捷键、链接预览请求取消、选区工具、图谱位置和减少动态效果。 |
 | 2026-12-12 | 新增探索视图与跨主题搜索，更新导航、图层和问答交互。阅读用纸签与章节书签，编辑增加保存快捷键。工作台及浮层共用布局和焦点管理。评审后补齐主题切换时的流取消、保存中草稿保护、窄屏滚动与图谱退出。 |
 | 2026-12-02 | Health：Fix 判为 `skipped`（无需更改）的行，修复按钮置灰且不计入批量「修复」数量（`remediation-ui::fixSkipped`，接入 `rowActionDisabled` 与 `actionFindingIds`）。同一快照内再点只会被服务端去重到已完成的 job、不建新任务，按钮可点是假入口。只针对 fix；`failed` 仍可重试，research 的 skipped 不受影响 |
 | 2026-12-02 | 正文配图：最大高度降到 `min(24rem,60vh)`，`[!diagram]` 内图片间距收紧并相对分隔线居中（`globals.css`）；vault 资产图只输出 `srcSet="… 2x"`、按像素的一半显示（`lib/markdown-client.ts`，所有 `renderMarkdown` 消费方生效）。示意图入库时已缩到长边 640，所以显示约 320 宽。spec 见 `docs/specs/2026-12-02-figure-trim-whitespace.md` |

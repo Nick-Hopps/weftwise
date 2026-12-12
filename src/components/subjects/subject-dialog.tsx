@@ -12,9 +12,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { X, Trash2, ChevronRight, Download } from 'lucide-react';
 import { normalizeSubjectSlug, sanitizeSubjectSlugInput } from '@/lib/slug';
 import { DEFAULT_AUGMENTATION_LEVEL, type AugmentationLevel, type SubjectListEntry } from '@/lib/contracts';
+import { useDialogSession, useMotionPresence } from '@/hooks/use-motion-presence';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { useUIStore } from '@/stores/ui-store';
-import { useCurrentSubject } from '@/hooks/use-current-subject';
 import { useSwitchSubject } from '@/hooks/use-switch-subject';
 import {
   fetchSubjects,
@@ -34,39 +34,40 @@ const SUBJECTS_QUERY_KEY = ['subjects'] as const;
 
 export function SubjectDialog() {
   const dialog = useUIStore((s) => s.subjectDialog);
-  const focusRef = useDialogFocus(dialog.open);
+  const session = useDialogSession(dialog.open);
   const close = useUIStore((s) => s.closeSubjectDialog);
+  const focusRef = useDialogFocus(dialog.open, true, close);
 
-  useEffect(() => {
-    if (!dialog.open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [dialog.open, close]);
-
-  if (!dialog.open) return null;
+  const { present, props } = useMotionPresence(dialog.open ? dialog : null);
+  if (!present) return null;
+  // 每次打开都有新的状态对象。旧请求可以更新缓存，但不能关闭新表单或导航。
+  const closeCurrent = () => {
+    if (useUIStore.getState().subjectDialog !== present) return false;
+    close();
+    return true;
+  };
 
   return (
     <div
+      {...props}
+      data-motion="dialog"
       role="presentation"
       onClick={(e) => {
         if (e.target === e.currentTarget) close();
       }}
-      className="fixed inset-0 z-command flex items-center justify-center bg-overlay/40 backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-command flex items-center justify-center bg-overlay/40 backdrop-blur-sm"
     >
       <div
         ref={focusRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="subject-dialog-title"
-        className="w-full max-w-lg max-h-[92dvh] mx-3 flex flex-col bg-surface rounded-2xl shadow-lg border border-border overflow-y-auto overscroll-contain animate-slide-down"
+        className="w-full max-w-lg max-h-[92dvh] mx-3 flex flex-col bg-surface rounded-2xl shadow-lg border border-border overflow-y-auto overscroll-contain"
       >
-        {dialog.mode === 'create' ? (
-          <CreateSubjectBody onClose={close} />
+        {present.mode === 'create' ? (
+          <CreateSubjectBody key={session} onClose={closeCurrent} />
         ) : (
-          <EditSubjectBody subjectId={dialog.subjectId} onClose={close} />
+          <EditSubjectBody key={session + ':' + present.subjectId} subjectId={present.subjectId} onClose={closeCurrent} />
         )}
       </div>
     </div>
@@ -107,7 +108,7 @@ function Field({
   );
 }
 
-function CreateSubjectBody({ onClose }: { onClose: () => void }) {
+function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const switchSubject = useSwitchSubject();
@@ -135,7 +136,7 @@ function CreateSubjectBody({ onClose }: { onClose: () => void }) {
           : [...list, { ...subject, pageCount: 0 }];
       });
       queryClient.invalidateQueries({ queryKey: SUBJECTS_QUERY_KEY });
-      onClose();
+      if (!onClose()) return;
       // 创建后自动切入新 subject 并落到仪表盘（空态 ingest hero 引导加内容）。
       switchSubject({ id: subject.id, slug: subject.slug }, { navigateTo: '/' });
     },
@@ -192,7 +193,7 @@ function CreateSubjectBody({ onClose }: { onClose: () => void }) {
               {t('subjects.dialog.customizeSlug')}
             </button>
           ) : (
-            <div className="mt-2">
+            <div className="motion-content mt-2">
               <Input
                 value={slug}
                 onChange={(e) => {
@@ -245,12 +246,11 @@ function EditSubjectBody({
   onClose,
 }: {
   subjectId: string | null;
-  onClose: () => void;
+  onClose: () => boolean;
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const router = useRouter();
-  const { id: currentSubjectId } = useCurrentSubject();
   const switchSubject = useSwitchSubject();
 
   const { data: subjects = [] } = useQuery({
@@ -290,8 +290,7 @@ function EditSubjectBody({
       queryClient.invalidateQueries({ queryKey: SUBJECTS_QUERY_KEY });
       // 改名会同步 index/log 元页面标题（服务端），刷新页面列表让导航树立即显示新标题。
       queryClient.invalidateQueries({ queryKey: ['pages'] });
-      if (subjectId === currentSubjectId) router.refresh();
-      onClose();
+      if (onClose() && subjectId === useUIStore.getState().currentSubjectId) router.refresh();
     },
     onError: (err: Error) => setError(err.message),
   });
@@ -311,7 +310,7 @@ function EditSubjectBody({
 
       // 删的是当前 active project 时必须显式切走：留着悬空的 currentSubjectId
       // 会让侧栏/图/搜索各自拉空数据。非 active 则维持用户当前所在位置。
-      if (deletedId === currentSubjectId) {
+      if (deletedId === useUIStore.getState().currentSubjectId) {
         const next = replacement ?? nextList[0];
         if (next) switchSubject({ id: next.id, slug: next.slug }, { navigateTo: '/' });
       }
@@ -414,7 +413,7 @@ function EditSubjectBody({
         </p>
         {/* 任何 project 都可删（含 general 与当前 active）：删完为零时服务端补出新 general。 */}
         {confirmArmed && (
-          <p className="mb-2 text-xs text-danger">
+          <p className="motion-content mb-2 text-xs text-danger">
             {t('subjects.dialog.deleteWarning', { name: subject.name, count: subject.pageCount })}
           </p>
         )}

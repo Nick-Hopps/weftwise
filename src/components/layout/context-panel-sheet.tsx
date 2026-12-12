@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { useMatchesMobile } from '@/hooks/use-matches-mobile';
+import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { usePathname } from 'next/navigation';
 import { useUIStore } from '@/stores/ui-store';
@@ -28,10 +29,13 @@ export function ContextPanelSheet() {
     };
   }, [active]);
 
-  if (!active) return null;
+  const { present, props } = useMotionPresence(active);
+  if (!present) return null;
 
   return (
     <div
+      {...props}
+      data-motion="drawer-right"
       className="lg:hidden fixed inset-0 z-sheet flex justify-end"
       role="dialog"
       aria-modal="true"
@@ -53,7 +57,8 @@ export function ContextPanelSheet() {
       />
       <div
         ref={sheetRef}
-        className="relative z-10 flex h-full w-[min(92vw,420px)] max-w-full shadow-lg animate-slide-in-right"
+        data-motion-panel
+        className="relative z-10 flex h-full w-[min(92vw,420px)] max-w-full shadow-lg"
       >
         <ContextPanel variant="sheet" />
       </div>

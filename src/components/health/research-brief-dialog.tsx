@@ -1,5 +1,7 @@
 'use client';
 
+import { useDialogFocus } from '@/hooks/use-dialog-focus';
+import { useOverlayMotion } from '@/components/ui/overlay-portal';
 import React from 'react';
 import { Globe, Loader2, RefreshCw, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -49,6 +51,8 @@ export function ResearchBriefDialog({
   onClose,
 }: ResearchBriefDialogProps) {
   const { t } = useI18n();
+  const motion = useOverlayMotion();
+  const focus = useDialogFocus(!motion?.inert, true, confirming ? undefined : onClose);
   const busy = generating || confirming;
   const webSearchDisabled = webSearchConfigured === false;
   const effectiveWebSearch = allowWebSearch && webSearch && !webSearchDisabled;
@@ -56,17 +60,20 @@ export function ResearchBriefDialog({
 
   return (
     <div
+      {...motion}
+      data-motion="dialog"
       role="presentation"
       onClick={(event) => {
         if (!confirming && event.target === event.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-command flex items-start justify-center pt-[10vh] bg-overlay/40 backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-command flex items-start justify-center pt-[10vh] bg-overlay/40 backdrop-blur-sm"
     >
       <div
+        ref={focus}
         role="dialog"
         aria-modal="true"
         aria-labelledby="research-brief-title"
-        className="w-full max-w-2xl mx-4 flex flex-col bg-surface rounded-lg shadow-lg border border-border overflow-hidden animate-slide-down max-h-[80vh]"
+        className="w-full max-w-2xl mx-4 flex flex-col bg-surface rounded-lg shadow-lg border border-border overflow-hidden max-h-[80vh]"
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-border">
           <h2 id="research-brief-title" className="text-sm font-semibold text-foreground">
@@ -74,6 +81,7 @@ export function ResearchBriefDialog({
           </h2>
           <button
             type="button"
+            data-initial-focus
             onClick={onClose}
             disabled={confirming}
             className="text-foreground-tertiary hover:text-foreground"

@@ -16,6 +16,7 @@ import {
 } from './message-scroll';
 import type { UserMessageReference, WebCitation } from '@/lib/contracts';
 import type { ChatMessage, Citation } from './chat-message';
+import { MotionDisclosure } from '@/components/ui/motion-disclosure';
 import { useI18n } from '@/components/i18n-provider';
 
 export type { ChatMessage, Citation } from './chat-message';
@@ -94,7 +95,7 @@ export const MessageCitations = memo(function MessageCitations({
           {total}
         </span>
       </button>
-      {expanded && (
+      <MotionDisclosure open={expanded}>
         <div className="mt-1.5 space-y-1.5">
           {citations.map((cite, cIdx) => (
             <button
@@ -132,7 +133,7 @@ export const MessageCitations = memo(function MessageCitations({
             </a>
           ))}
         </div>
-      )}
+      </MotionDisclosure>
     </div>
   );
 });

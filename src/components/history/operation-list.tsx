@@ -1,5 +1,6 @@
 'use client';
 
+import { MotionDisclosure } from '@/components/ui/motion-disclosure';
 import { useState } from 'react';
 import { ChevronDown, History as HistoryIcon } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
@@ -77,12 +78,12 @@ function MobileRow({ entry }: { entry: HistoryEntry }) {
           aria-hidden
         />
       </button>
-      {open && (
+      <MotionDisclosure open={open}>
         <div className="space-y-4 border-t border-border-subtle bg-canvas/60 px-2 py-4">
           <OperationDiff operationId={entry.id} />
           <RevertButton entry={entry} />
         </div>
-      )}
+      </MotionDisclosure>
     </li>
   );
 }
@@ -266,7 +267,7 @@ export function OperationList() {
                 ))}
               </ul>
             </aside>
-            <section className="min-w-0 overflow-y-auto px-5 py-5 sm:px-6" aria-label={t('history.operationDetail')}>
+            <section key={selected.id} className="motion-content min-w-0 overflow-y-auto px-5 py-5 sm:px-6" aria-label={t('history.operationDetail')}>
               <DetailPane entry={selected} />
             </section>
           </div>

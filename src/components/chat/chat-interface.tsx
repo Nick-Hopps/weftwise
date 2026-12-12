@@ -28,6 +28,7 @@ import {
 import { apiFetch, useApiFetch } from '@/lib/api-fetch';
 import { createSSEParser } from '@/lib/sse-parser';
 import { useUIStore } from '@/stores/ui-store';
+import { useMotionPresence, type MotionProps } from '@/hooks/use-motion-presence';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
 import { cn } from '@/lib/cn';
 import { wikiSlugFromPath } from '@/lib/route-params';
@@ -135,6 +136,7 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
   const canRef = canReference && passages.length > 0;
   const [refs, setRefs] = useState<Passage[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const picker = useMotionPresence(pickerOpen && canReference);
   const [composerFocused, setComposerFocused] = useState(false);
   // 页面身份包含主题。用 ref 区分切页和初次挂载，保留从选区刚送来的引用。
   const prevPage = useRef({ subjectId: ctxSubjectId, slug: currentPageSlug });
@@ -560,7 +562,12 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
       : 'flex flex-col h-full bg-surface rounded-md border border-border overflow-hidden';
 
   return (
-    <div className={containerClass}>
+    <div className={containerClass} onKeyDown={(event) => {
+      if (!pickerOpen || event.key !== 'Escape' || event.nativeEvent.isComposing || event.defaultPrevented) return;
+      event.preventDefault();
+      setPickerOpen(false);
+      textareaRef.current?.focus();
+    }}>
       {!hideHeader && (
         <div className="flex h-10 shrink-0 items-center px-4 border-b border-border">
           <h2 className="text-sm font-semibold text-foreground">{t('chat.title')}</h2>
@@ -610,8 +617,9 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
       )}
 
       <div className="relative shrink-0 p-3 pt-2">
-        {pickerOpen && canReference && (
+        {picker.present && canReference && (
           <ReferencePicker
+            motion={picker.props}
             passages={passages}
             selected={refs}
             onPick={(p) => {
@@ -678,6 +686,7 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
           <div className="flex items-center justify-between px-2 pb-2 pt-0.5">
             <button
               type="button"
+              aria-expanded={pickerOpen}
               onClick={() => canRef && setPickerOpen((o) => !o)}
               disabled={!canRef}
               title={canRef ? undefined : t('chat.referenceUnavailable')}
@@ -724,11 +733,13 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
 
 /** Popover listing the current page's passages to attach as chat references. */
 function ReferencePicker({
+  motion,
   passages,
   selected,
   onPick,
   onClose,
 }: {
+  motion: MotionProps;
   passages: Passage[];
   selected: Passage[];
   onPick: (p: Passage) => void;
@@ -737,8 +748,8 @@ function ReferencePicker({
   const { t } = useI18n();
   return (
     <>
-      <div onClick={onClose} className="fixed inset-0 z-overlay" aria-hidden />
-      <div className="absolute bottom-[calc(100%-8px)] left-3 right-3 z-sheet animate-slide-down overflow-hidden rounded-lg border border-border bg-surface shadow-md">
+      {!motion.inert && <div onClick={onClose} className="fixed inset-0 z-overlay" aria-hidden />}
+      <div {...motion} data-motion="popover" className="absolute bottom-[calc(100%-8px)] left-3 right-3 z-sheet overflow-hidden rounded-lg border border-border bg-surface shadow-md">
         <div className="border-b border-border px-3 py-2 text-[10px] font-semibold uppercase tracking-wider text-foreground-tertiary">
           {t('chat.referenceFromPage')}
         </div>

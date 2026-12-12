@@ -94,7 +94,7 @@ export default function PageRenderer({
   );
 
   return (
-    <article className="wp-rise mx-auto w-full min-w-0 max-w-[var(--reading-max-width)] px-5 pb-10 pt-5 sm:px-8 sm:pb-12 sm:pt-10">
+    <article className="mx-auto w-full min-w-0 max-w-[var(--reading-max-width)] px-5 pb-10 pt-5 sm:px-8 sm:pb-12 sm:pt-10">
       {title && (
         <FrontmatterDisplay
           title={title}

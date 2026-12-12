@@ -9,6 +9,7 @@ import {
   type MouseEvent,
   type RefObject,
 } from 'react';
+import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { Bookmark, ChevronDown, ListTree } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { decodeRouteSegment } from '@/lib/route-params';
@@ -60,6 +61,7 @@ export function ArticleToc({
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  const menu = useMotionPresence(open);
   const [activeId, setActiveId] = useState(headings[0]?.id ?? '');
 
   useEffect(() => {
@@ -176,11 +178,13 @@ export function ArticleToc({
             />
           </button>
 
-          {open && (
+          {menu.present && (
             <nav
+              {...menu.props}
+              data-motion="popover"
               id={menuId}
               aria-label={t('wiki.toc.label')}
-              className="absolute inset-x-0 top-full mt-1 max-h-[min(55vh,420px)] overflow-y-auto rounded-lg border border-border bg-elevated p-2 shadow-lg animate-fade-in"
+              className="absolute inset-x-0 top-full mt-1 max-h-[min(55vh,420px)] overflow-y-auto rounded-lg border border-border bg-elevated p-2 shadow-lg"
             >
               <TocLinks headings={headings} activeId={activeId} onNavigate={navigate} />
             </nav>

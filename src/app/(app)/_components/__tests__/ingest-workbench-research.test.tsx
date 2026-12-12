@@ -71,6 +71,33 @@ describe('采集页', () => {
     vi.unstubAllGlobals();
   });
 
+  it('鼠标选择文本仍能直接输入，方向键切换则把焦点留给标签栏', () => {
+    mount();
+    const tab = screen.getByRole('tab', { name: '文本' });
+    fireEvent.click(tab, { detail: 1 });
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: '正文' }));
+    tab.focus();
+    fireEvent.keyDown(tab, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'URL' }));
+  });
+
+  it('键盘切换采集方式只替换内容区，返回不丢文本草稿，输入时不重播', () => {
+    mount();
+    const tab = screen.getByRole('tab', { name: '文本' });
+    fireEvent.click(tab);
+    const first = screen.getByRole('tabpanel');
+    fireEvent.change(screen.getByRole('textbox', { name: '正文' }), { target: { value: '正在整理的片段' } });
+    expect(screen.getByRole('tabpanel')).toBe(first);
+    fireEvent.keyDown(tab, { key: 'ArrowRight' });
+    const second = screen.getByRole('tabpanel');
+    expect(second).not.toBe(first);
+    expect(document.activeElement?.getAttribute('aria-controls')).toBe(second.id);
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
+    expect(document.activeElement).toBe(tab);
+    expect(screen.getByDisplayValue('正在整理的片段')).toBeTruthy();
+    expect(ingestBodies).toEqual([]);
+  });
+
   it('归档目标显示和顶栏一致的主题名称', async () => {
     mount();
     expect(await screen.findByText('人工智能基础')).toBeTruthy();

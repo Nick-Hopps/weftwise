@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pencil, Trash2, ChevronDown } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { useApiFetch } from '@/lib/api-fetch';
 import { useUIStore } from '@/stores/ui-store';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
@@ -18,6 +19,7 @@ export function ConversationSwitcher() {
   const currentId = useUIStore((s) => s.currentConversationId);
   const setCurrent = useUIStore((s) => s.setCurrentConversation);
   const [open, setOpen] = useState(false);
+  const menu = useMotionPresence(open);
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -26,13 +28,16 @@ export function ConversationSwitcher() {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      setOpen(false);
+      rootRef.current?.querySelector('button')?.focus();
     };
     document.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown);
     };
   }, [open]);
 
@@ -90,8 +95,10 @@ export function ConversationSwitcher() {
         )} />
       </button>
 
-      {open && (
+      {menu.present && (
         <div
+          {...menu.props}
+          data-motion="popover"
           role="menu"
           className="absolute left-0 top-full z-command mt-1 max-h-72 w-[min(320px,calc(100vw-32px))] overflow-y-auto rounded-md border border-border bg-surface p-1 shadow-lg"
         >

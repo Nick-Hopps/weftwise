@@ -1,5 +1,6 @@
 'use client';
 
+import type { MotionProps } from '@/hooks/use-motion-presence';
 import { useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { FullscreenGraph } from '@/components/graph/fullscreen-graph';
@@ -8,12 +9,17 @@ import { GraphErrorState } from '@/components/graph/empty-graph-state';
 import { useI18n } from '@/components/i18n-provider';
 
 /** 首页局部关系图无需加载 Cytoscape。用户展开全图后才创建完整图实例。 */
-export function FullMap({ currentSlug, onClose }: { currentSlug: string; onClose: () => void }) {
+export function FullMap({ currentSlug, onClose, motion }: {
+  currentSlug: string;
+  onClose: () => void;
+  motion?: MotionProps;
+}) {
   const { t } = useI18n();
   const canvas = useRef<HTMLDivElement>(null);
   const graph = useWikiGraph(canvas, currentSlug, 'overview');
   return createPortal(
     <FullscreenGraph
+      motion={motion}
       fullscreenRef={canvas}
       graphRef={graph.cyRef}
       stats={graph.stats}

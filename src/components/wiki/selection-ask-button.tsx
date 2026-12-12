@@ -2,6 +2,7 @@
 
 import { type RefObject } from 'react';
 import { Sparkles, Lightbulb } from 'lucide-react';
+import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { useTextSelection } from '@/hooks/use-text-selection';
 import { useUIStore } from '@/stores/ui-store';
 import { HIGHLIGHT_QUOTE_MAX, type HighlightCreateInput, type SelectionAnchorInput } from '@/lib/contracts';
@@ -25,7 +26,7 @@ export function SelectionAskButton({
   onHighlight?: (input: HighlightCreateInput) => void;
 }) {
   const { t } = useI18n();
-  const selection = useTextSelection(containerRef);
+  const { present: selection, props: motion } = useMotionPresence(useTextSelection(containerRef));
   const askAboutSelection = useUIStore((s) => s.askAboutSelection);
 
   if (!selection) return null;
@@ -54,13 +55,15 @@ export function SelectionAskButton({
 
   return (
     <div
+      {...motion}
+      data-motion="popover"
       style={{
         position: 'fixed',
         top,
         left,
         transform: `translate(-50%, ${flipBelow ? '0' : '-100%'})`,
       }}
-      className="z-overlay flex overflow-hidden rounded-md border border-border bg-surface shadow-md animate-fade-in divide-x divide-border"
+      className="z-overlay flex overflow-hidden rounded-md border border-border bg-surface shadow-md divide-x divide-border"
     >
       {onHighlight && (
         <HighlightSwatches

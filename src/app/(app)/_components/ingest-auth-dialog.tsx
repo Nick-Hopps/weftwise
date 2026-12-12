@@ -1,6 +1,9 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import { useOverlayMotion } from '@/components/ui/overlay-portal';
+import { useDialogFocus } from '@/hooks/use-dialog-focus';
+import { useMotionPresence, type MotionProps } from '@/hooks/use-motion-presence';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import {
   ExternalLink,
   Eye,
@@ -22,15 +25,7 @@ import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/cn';
 
-export function IngestAuthDialog({
-  open,
-  jobId,
-  subjectId: jobSubjectId,
-  challenge,
-  onClose,
-  onAuthenticated,
-  onSubmit,
-}: {
+interface AuthDialogProps {
   open: boolean;
   jobId: string;
   subjectId?: string | null;
@@ -42,7 +37,22 @@ export function IngestAuthDialog({
    * （Research 取文阶段用它走 `/api/research-runs/:id/refetch`）。返回值原样传给 onAuthenticated。
    */
   onSubmit?: (credentials: { cookie: string; authorization: string }) => Promise<UrlAuthSubmissionResult>;
-}) {
+}
+
+export function IngestAuthDialog(props: AuthDialogProps) {
+  const overlay = useOverlayMotion();
+  const open = props.open && !!props.challenge && !overlay?.inert;
+  const presence = useMotionPresence(open ? props.challenge : null);
+  const challenge = presence.present;
+  if (!challenge) return null;
+  // 连续切换来源也要分开输入，不依赖中间是否有关闭帧。
+  const key = JSON.stringify([props.jobId, props.subjectId, challenge.challengeId, challenge.sourceId, challenge.authOrigin]);
+  return <AuthForm key={key} {...props} challenge={challenge} open={open} motion={overlay ?? presence.props} />;
+}
+
+function AuthForm({
+  open, jobId, subjectId: jobSubjectId, challenge, onClose, onAuthenticated, onSubmit, motion,
+}: AuthDialogProps & { challenge: UrlAuthChallenge; motion: MotionProps }) {
   const { t } = useI18n();
   const [cookie, setCookie] = useState('');
   const [authorization, setAuthorization] = useState('');
@@ -50,33 +60,28 @@ export function IngestAuthDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !submitting) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, open, submitting]);
-
-  useEffect(() => {
-    if (open) return;
-    setCookie('');
-    setAuthorization('');
-    setReveal(false);
-    setError(null);
+  const focus = useDialogFocus(open, true, submitting ? undefined : onClose);
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = open;
+    if (!open) {
+      setCookie('');
+      setAuthorization('');
+      setReveal(false);
+      setError(null);
+    }
+    return () => { active.current = false; };
   }, [open]);
-
-  if (!open || !challenge) return null;
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting || (!cookie.trim() && !authorization.trim())) return;
+    if (!active.current || submitting || (!cookie.trim() && !authorization.trim())) return;
     setSubmitting(true);
     setError(null);
     try {
       if (onSubmit) {
-        onAuthenticated(await onSubmit({ cookie: cookie.trim(), authorization: authorization.trim() }));
+        const result = await onSubmit({ cookie: cookie.trim(), authorization: authorization.trim() });
+        if (active.current) onAuthenticated(result);
         return;
       }
       const subjectId = jobSubjectId ?? useUIStore.getState().currentSubjectId;
@@ -93,7 +98,8 @@ export function IngestAuthDialog({
         const body = await response.json().catch(() => ({})) as { error?: string };
         throw new Error(body.error || `Authentication failed (${response.status})`);
       }
-      onAuthenticated(await response.json() as UrlAuthSubmissionResult);
+      const result = await response.json() as UrlAuthSubmissionResult;
+      if (active.current) onAuthenticated(result);
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : String(submitError));
     } finally {
@@ -106,17 +112,20 @@ export function IngestAuthDialog({
 
   return (
     <div
+      {...motion}
+      data-motion="dialog"
       role="presentation"
       onClick={(event) => {
         if (event.target === event.currentTarget && !submitting) onClose();
       }}
-      className="fixed inset-0 z-command flex items-start justify-center bg-overlay/40 pt-[12vh] backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-command flex items-start justify-center bg-overlay/40 pt-[12vh] backdrop-blur-sm"
     >
       <div
+        ref={focus}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="mx-4 flex w-full max-w-md flex-col overflow-hidden rounded-lg border border-border bg-surface shadow-lg animate-slide-down"
+        className="mx-4 flex w-full max-w-md flex-col overflow-hidden rounded-lg border border-border bg-surface shadow-lg"
       >
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-border px-4">
           <div className="flex min-w-0 items-center gap-2">
@@ -128,6 +137,7 @@ export function IngestAuthDialog({
           <IconButton
             type="button"
             size="sm"
+            data-initial-focus
             onClick={onClose}
             disabled={submitting}
             aria-label={t('common.close')}
