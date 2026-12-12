@@ -1,6 +1,6 @@
 'use client';
 
-/** 四个任务导向入口：桌面为侧栏，移动端为横向分类导航。 */
+/** 五个任务导向入口：桌面为侧栏，移动端为横向分类导航。 */
 
 import { cn } from '@/lib/cn';
 import { APP_VERSION, getSettingsCategories, type CategoryId } from './settings-categories';

@@ -25,9 +25,10 @@
 | `ask-ai-floating-panel.tsx` | Ask AI 响应式容器：桌面 fixed 悬浮拖动 + 右/下/右下 resize（含键盘微调与视口安全边界）；空白双击坐标作为候选左上角，选区保留附近定位，无锚点时复用末位置或居中；触发代次重建聊天实例；移动端 Bottom Sheet 支持下滑和点击遮罩关闭 |
 | `context-panel-chat-tab.tsx` | Ask AI 工作面 memo 边界：尺寸拖动时保持聊天子树稳定，内部复用 `chat-interface`，发问 body 含 subjectId |
 | `settings-dialog.tsx` | 响应式 Settings 弹窗容器（桌面两栏、移动端上下布局）：持有 `GET/PUT /api/settings` query/mutation + `active` 分类 state（开窗重置 `general`）+ Esc/遮罩关闭；正文字号保存成功后即时同步根 CSS 变量 |
-| `settings-nav.tsx` | 四个任务导向入口（General / Personalization / Automation / Usage）；桌面左侧导航，移动端自动换行，About 版本信息收进导航底部 |
+| `settings-nav.tsx` | 五个任务导向入口（General / Personalization / Automation / Models / Usage）；桌面左侧导航，移动端自动换行，About 版本信息收进导航底部 |
 | `settings-content.tsx` | 按一级入口组合设置 section：小标签 + 组描述 + `divide-y` 边框卡片；General 收纳语言与阅读（正文字号）两卡，Personalization 收纳「读者画像」卡（section id `reader-profile`，仅 `backgroundSummary`，走 `/api/profile`），Automation 同页收纳 Agents / Web search 两卡，Usage 为工具栏（时间 segmented + 项目 select）+ 表格卡片 |
 | `settings-categories.ts` | 一级入口与 section 映射单一来源：`SETTINGS_CATEGORIES` + `SETTINGS_SECTIONS` + `DEFAULT_CATEGORY`，避免导航和内容漂移 |
+| `settings-models.tsx` / `settings-model-routes.tsx` | Models 管理本机连接、独立 Codex 登录、任务过滤与逐行保存。取消时显示实际登录结果。单行草稿保留原 revision，占锁可重试，冲突提示重新加载 |
 | `settings-rows.tsx` | 即时保存行原语：SettingRow/SwitchRow/SegmentedRow/SelectRow/NumberRow/TextRow/TextareaRow；行自持 `px-4 py-3` 供卡片 `divide-y` 分组，保存指示内联在行标签旁，textarea 行上下布局全宽；窄屏自动切换为上下布局 |
 
 ### `ui/` — 设计系统
@@ -237,6 +238,9 @@ src/components/
 |------|------|
 | 2026-12-13 | 统一浮层退场、开关和抽屉动效。补充模态层级、手势清理与异步表单隔离。处理快速重入、内层快捷键、链接预览请求取消、选区工具、图谱位置和减少动态效果。 |
 | 2026-12-12 | 新增探索视图与跨主题搜索，更新导航、图层和问答交互。阅读用纸签与章节书签，编辑增加保存快捷键。工作台及浮层共用布局和焦点管理。评审后补齐主题切换时的流取消、保存中草稿保护、窄屏滚动与图谱退出。 |
+| 2026-12-12 | 在路由表上方提示自定义技能可能覆盖当前文件的模型选择。 |
+| 2026-12-12 | 修正取消与登录完成竞争时的提示，并区分模型配置占锁和冲突。 |
+| 2026-12-12 | Models 成为独立设置分类。授权操作与路由保存分开。图片和向量任务只读。 |
 | 2026-12-02 | Health：Fix 判为 `skipped`（无需更改）的行，修复按钮置灰且不计入批量「修复」数量（`remediation-ui::fixSkipped`，接入 `rowActionDisabled` 与 `actionFindingIds`）。同一快照内再点只会被服务端去重到已完成的 job、不建新任务，按钮可点是假入口。只针对 fix；`failed` 仍可重试，research 的 skipped 不受影响 |
 | 2026-12-02 | 正文配图：最大高度降到 `min(24rem,60vh)`，`[!diagram]` 内图片间距收紧并相对分隔线居中（`globals.css`）；vault 资产图只输出 `srcSet="… 2x"`、按像素的一半显示（`lib/markdown-client.ts`，所有 `renderMarkdown` 消费方生效）。示意图入库时已缩到长边 640，所以显示约 320 宽。spec 见 `docs/specs/2026-12-02-figure-trim-whitespace.md` |
 | 2026-09-28 | 侧边栏改为保持 `/api/pages` 的学习路线顺序：删去 `visiblePages` 的 `title.localeCompare` 与组名字典序，新增纯函数 `layout/sidebar-order.ts::groupPagesInOrder`；任务面板新增 `reading-path` job 文案（`jobs.activity.readingPath`），完成时沿用「任一 job 完成即失效 `['pages']`」刷新导航树。spec 见 `docs/specs/2026-09-28-reading-path.md` |

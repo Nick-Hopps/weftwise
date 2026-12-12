@@ -1,0 +1,5 @@
+# 不把 Codex 的登录凭据发送给 Docker 构建器
+**/data/codex-home
+**/llm-config.json.lock
+**/llm-config.json.*.tmp
+**/llm-config.json.mutex.db*

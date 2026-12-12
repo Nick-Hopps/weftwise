@@ -1323,3 +1323,30 @@ export interface UsageSummaryRow {
   inputTokens: number;
   outputTokens: number;
 }
+
+/** 设置页面只显示连接类型，不向浏览器传递账号详情或凭据。 */
+export type ModelConnection = 'missing' | 'error' | 'signedOut' | 'subscription' | 'api' | 'external' | 'connected';
+export type ModelConnections = Record<'personal' | 'dedicated' | 'claude', ModelConnection>;
+export type ModelLoginState = 'pending' | 'connected' | 'failed' | 'cancelled' | 'expired';
+export type ModelLogin = { id: string; url: string };
+
+export type ModelSelection = { profile: string; model: string };
+export type ModelRouteView = ModelSelection & {
+  task: string;
+  locked: boolean;
+  source: 'default' | 'inherit' | 'custom' | 'partial' | 'off';
+};
+export interface ModelProfileView {
+  id: string;
+  provider: string;
+  connection?: keyof ModelConnections;
+  missingKey?: boolean;
+  models: string[];
+}
+export interface ModelSettings {
+  exists: boolean;
+  revision: string;
+  profiles: ModelProfileView[];
+  routes: ModelRouteView[];
+}
+export type ModelEdit = { revision: string; task: string; selection: ModelSelection | null };

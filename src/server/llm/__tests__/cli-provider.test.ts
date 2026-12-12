@@ -501,3 +501,25 @@ describe.each(providers)('%s 结构化失败', provider => {
     expect(record).toHaveBeenCalledTimes(2);
   });
 });
+
+it('同名 Codex profile 切换专用身份时隔离终端登录，并保留旧路由的身份', async () => {
+  vi.stubEnv('CODEX_HOME', join(dir, 'terminal'));
+  vi.stubEnv('HOME', dir);
+  vi.spyOn(process, 'cwd').mockReturnValue(dir);
+  fake('codex', `
+    if (args.includes('cli_auth_credentials_store="file"') !== process.env.CODEX_HOME.endsWith('codex-home')) {
+      reply('wrong credential store');
+    } else reply(process.env.CODEX_HOME);
+  `);
+  const local: ResolvedTaskRoute = {
+    task: 'query', profileName: 'codex', provider: { provider: 'codex-cli' },
+    model: 'default', timeoutMs: 5000, maxTokens: 100, logLabel: 'codex',
+  };
+  const original = getLanguageModel(local);
+  const provider = LLMProviderProfileSchema.parse({ provider: 'codex-cli', auth: 'weftwise' });
+  const isolated = getLanguageModel({ ...local, provider });
+  expect((await generateText({ model: isolated, prompt: 'test' })).text).toBe(join(dir, 'data', 'codex-home'));
+  expect((await generateText({ model: original, prompt: 'test' })).text).toBe(join(dir, 'terminal'));
+  expect(LLMProviderProfileSchema.safeParse({ provider: 'claude-code', auth: 'weftwise' }).success).toBe(false);
+  expect(LLMProviderProfileSchema.safeParse({ provider: 'codex-cli', auth: '/tmp' }).success).toBe(false);
+});

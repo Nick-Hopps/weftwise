@@ -1,13 +1,14 @@
 'use client';
 
 /**
- * Settings 的右侧内容区：四个一级入口按用户任务组织，原有设置模块作为
+ * Settings 的右侧内容区：五个一级入口按用户任务组织，原有设置模块作为
  * section 组合渲染。section = 小标签 + 可选组描述 + 边框卡片，卡片内行
  * 由 divide-y 分隔（行原语自持 padding，见 settings-rows.tsx）。
  * query / mutation 由 SettingsDialog 持有并通过 props 注入，
  * 本文件只负责渲染与本地交互。服务端 app_settings 表是唯一真实源，不写 Zustand。
  */
 
+import { SettingsModels } from './settings-models';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Segmented } from '@/components/ui/segmented';
@@ -146,6 +147,8 @@ export function SettingsContent(props: SettingsContentProps) {
               <WebSearchPanel settings={props.settings} savePartial={props.savePartial} />
             </SettingsSection>
           )}
+
+          {sections.includes('models') && <SettingsModels />}
 
           {sections.includes('usage') && (
             <SettingsSection title={t('settings.section.usage')} variant="plain">

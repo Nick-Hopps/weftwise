@@ -67,7 +67,7 @@ export function requireAuth(request: NextRequest): NextResponse | null {
  * CSRF protection for mutation endpoints.
  * Checks that the Origin header matches the request host.
  */
-export function requireCsrf(request: NextRequest): NextResponse | null {
+export function requireCsrf(request: NextRequest, options?: { matchHostHeader: true }): NextResponse | null {
   if (request.method === 'GET' || request.method === 'HEAD') {
     return null;
   }
@@ -82,7 +82,8 @@ export function requireCsrf(request: NextRequest): NextResponse | null {
   const origin = request.headers.get('origin');
   if (!origin) return null; // non-browser client
 
-  const requestHost = request.nextUrl.host;
+  // NextURL 会将 127.0.0.1 和 [::1] 归一到 localhost。严格限制回环地址的页面用原始 Host 核对。
+  const requestHost = options?.matchHostHeader ? request.headers.get('host') : request.nextUrl.host;
   try {
     const originHost = new URL(origin).host;
     if (originHost !== requestHost) {

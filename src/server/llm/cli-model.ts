@@ -63,7 +63,7 @@ export interface CliHooks {
   onUsage?: (usage: LanguageModelV2Usage) => void;
 }
 
-export function createCliModel(provider: CliProvider, modelId: string, timeoutMs: number, hooks?: CliHooks): LanguageModelV2 {
+export function createCliModel(provider: CliProvider, modelId: string, timeoutMs: number, hooks?: CliHooks, auth?: 'weftwise'): LanguageModelV2 {
   async function generate(options: LanguageModelV2CallOptions, send?: (delta: string) => void) {
     hooks?.checkCancelled?.();
     hooks?.beforeStep?.();
@@ -83,7 +83,7 @@ export function createCliModel(provider: CliProvider, modelId: string, timeoutMs
         buffer = '';
       }
     } : undefined, hooks?.onUsage);
-    await runCli({ provider, model: modelId, prompt: request.prompt, signal, onEvent: events.onEvent });
+    await runCli({ provider, auth, model: modelId, prompt: request.prompt, signal, onEvent: events.onEvent });
     signal.throwIfAborted();
     // 不等下一次轮询。工具请求一旦交给 SDK，就可能立即执行。
     hooks?.checkCancelled?.();

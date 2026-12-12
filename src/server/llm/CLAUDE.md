@@ -47,7 +47,7 @@
 
 ## 入口与启动
 
-- 配置加载：`config-loader.ts::getLLMConfig()`（读 `llm-config.json`，无则使用默认）。
+- 配置加载：`config-loader.ts::getLLMConfig()`（读 `llm-config.json`，无文件报错。Models 可先创建默认配置）。
 - 语言模型工厂：`provider-factory.ts::getLanguageModel(route)`。
 - 任务解析：`task-router.ts::resolveTask(task, overrides?)` —— **合并顺序 defaults < task < call-site override**。
 
@@ -116,7 +116,7 @@ getImageModel(route: ResolvedTaskRoute) → ImageModel  // 生图模型工厂（
 
 ### 本机 CLI 的文本任务
 
-[纯 CLI 示例](../../../llm-config.cli.example.json) 使用 `codex-cli` 和 `claude-code`。严格 profile 只接受 `provider`，模型名填 `default` 则由客户端选。集成设在两个进程共用的 `getLanguageModel`。工厂按 profile 缓存，调用时传入当前模型和 timeoutMs，不缓存会话。
+[纯 CLI 示例](../../../llm-config.cli.example.json) 使用 `codex-cli` 和 `claude-code`。CLI profile 接受 `provider`，Codex 另可指定 `"auth": "weftwise"`，模型名填 `default` 则由客户端选。集成设在两个进程共用的 `getLanguageModel`。工厂按 profile 缓存，调用时传入当前模型和 timeoutMs，不缓存会话。
 
 - `cli-process.ts` 固定可执行文件，不经 shell。私有临时目录、stdin、环境变量白名单。Codex 用保存的登录和只读沙盒，跳过 config.toml 以隔离 MCP 和钩子。Claude Code 使用用户级设置和安全模式，不用会跳过订阅凭据的 bare 模式。登录失败或子进程异常时不自动换源。
 - `cli-events.ts` 按 JSONL 解析。Codex 选取终态前最后一条 agent_message，拒绝显式进度消息作为最后答复，成功终态后不再接受新回复，Claude Code 可转发 text_delta，最终结果去重。工具请求必须等成功终态和零退出码。单次标准输出上限 16 MiB，失败不回显原始输出；信号或超时结束进程，在 POSIX 上终止进程组。
@@ -157,6 +157,14 @@ getImageModel(route: ResolvedTaskRoute) → ImageModel  // 生图模型工厂（
 - `LLMConfigError`（配置错误）；
 - 主要消费者是 `task-router` 和 `provider-factory`。
 
+## 账号与模型设置
+
+- `model-auth.ts` 固定调用客户端状态命令，仅投影认证类别。官方 Codex App Server 通过 stdio 提供账号检查、登录和取消，登录完成必须匹配 loginId 并通过 account/read。等待五分钟超时。握手中可取消，授权完成后以复核结果为准。取消请求共享同一子进程的关闭结果，POSIX 上启动独立进程组，关闭后才允许下一次登录。若后代持续占用管道，1 秒后强制终止并结束会话。状态与注销也使用独立进程组，超时或输出超过上限时整组清理。只有专用目录可通过此接口注销。本机 Claude Code 与 Codex 账号仍在终端管理。
+- `cli-process.ts` 在专用身份下使用项目的 `data/codex-home/` 和 file 存储。目录权限为 0700，拒绝重定向到终端登录目录或与 vault 重叠。登录、状态、注销与推理必须使用同一存储。凭据不进入路由和 SQLite。
+- `model-settings.ts` 从文件投影默认、文本和只读任务。保存以 SHA-256 修订号检测冲突，以空的 `llm-config.json.mutex.db` 上的 SQLite 即时事务协调写入。使用随机临时文件，复查版本后同目录 rename。保存时核对默认路由和所有受影响的任务。带自定义请求头的任务暂时切到 CLI 时，以 `headersProfile` 和 `headersFingerprint` 记录原服务及该服务配置和请求头的指纹，恢复时检查一致性。当前使用 API 时一律按当前服务判断归属。进程结束后释放锁。五分钟内的旧版 `.lock` 报占锁，旧文件原样保留。修改原始 JSON 并校验，保留额外字段。阻止把现有私有头迁往其他 API，允许恢复目标自身的头。
+- `route-options.ts` 让设置页与运行中的任务共用路由规则。向量任务要求显式 model。默认值变化需固定 `ingest:image` 原先继承的模型，未启用的向量和图片核查仍保持关闭。
+- 进程按文件元数据判断缓存版本，语言模型工厂只在 profile 对象仍相同时复用。改变路由不重启进程，不中断已有调用。
+
 ## 配置文件（`llm-config.json`）
 
 示例结构（参考 `llm-config.example.json`）：
@@ -181,7 +189,7 @@ getImageModel(route: ResolvedTaskRoute) → ImageModel  // 生图模型工厂（
 - `llm-config.json` 入 `.gitignore`（含 API key 引用时避免泄漏）。
 - 必须提供 `defaults.profile` + `defaults.model`，否则 `resolveTask` 抛 `LLMConfigError`。
 - ⑧ `tasks.embedding` 可选（不配置则向量检索 no-op，query 回落纯 FTS）；仅 openai / openai-compatible / ollama 支持（需配置 `textEmbeddingModel`）。
-- `tasks["ingest:image"]` 四家可直接替换的片段（profile 名对应 `llm-config.example.json`；改完重启 worker）：
+- `tasks["ingest:image"]` 四家可直接替换的片段（profile 名对应 `llm-config.example.json`；保存后下次解析生效）：
 
 ```jsonc
 // OpenAI gpt-image（示例默认；中转变体如 gpt-image-2.5-flare 同样可用）
@@ -251,7 +259,10 @@ src/server/llm/
 ├── cli-model.ts               # CLI 的 LanguageModelV2 和应用工具协议
 ├── cli-process.ts             # 启动、环境、取消和输出限制
 ├── cli-events.ts              # 两种 CLI 的终态、流和用量解析
-├── config-loader.ts           # 读取并缓存 llm-config.json
+├── model-auth.ts              # 登录会话和客户端状态
+├── model-settings.ts          # 脱敏路由与原子写回
+├── route-options.ts           # 文本任务配置与向量启用判断
+├── config-loader.ts           # 按文件版本缓存 llm-config.json，日志与运行时共用任务解析
 ├── config-schema.ts           # Zod schema（providers / tasks / overrides）
 ├── errors.ts                  # LLMConfigError
 ├── generation-error.ts        # 结构化输出错误的稳定摘要与可选脱敏
@@ -273,6 +284,11 @@ src/server/llm/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-12 | 计算请求头归属指纹时递归统一对象键顺序，保留数组顺序。 |
+| 2026-12-12 | 复核实际生效的请求头、服务配置和临时归属。状态和注销复用进程组清理。 |
+| 2026-12-12 | 按全部依赖路由检查请求头归属，支持从 CLI 恢复原服务。授权结束时清理进程组。修正路由日志和扩展任务 schema。 |
+| 2026-12-12 | 修正私有头隔离、只读路由保护、授权取消和保存互斥。详见同日设置规格。 |
+| 2026-12-12 | 增加独立 Codex 身份与可编辑模型路由。见 [规格](../../../docs/specs/2026-12-12-model-settings-oauth.md)。 |
 | 2026-12-12 | Codex 每个进程只接受一轮。允许省略 turn.started，拒绝重复开始或消息之后才开始的事件。 |
 | 2026-12-12 | 两个本机 CLI Provider 接入全部文本任务，沿用现有工具执行和结构校验。CLI 逐步记账。流式消费者通过 `checkedTextStream` 验证结束状态。见 [规格](../../../docs/specs/2026-12-12-local-cli-providers.md)。 |
 | 2026-12-01 | 图位与核查：`generateStructuredOutput` 的 `options` 新增 `images`（非空时改用 `messages` 形态，文字在前图片在后；缺省时请求逐字段不变），导出 `buildStructuredUserMessages`；新增路由 `ingest:image-check` 与 `isImageCheckConfigured()`（只认 `tasks` 里显式配置，不继承 defaults——旧版 deepseek provider 会静默丢图、模型照抄规格回答「相符」）；新增 `prompts/figure-check-prompt.ts`（T0b 实测定稿的合并判据，示意图与插画共用；`figureCheckVerdict` 的通过条件比模型自报的 `pass` 更严）。spec 见 `docs/specs/2026-12-01-figure-slots.md` |

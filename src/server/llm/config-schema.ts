@@ -73,8 +73,11 @@ export const OpenAICompatibleProfileSchema = z.object({
   headers: z.record(z.string(), z.string()).optional(),
 });
 
-// CLI 只认固定可执行文件，配置不能拼装命令、覆盖登录或转发请求头。
-export const CodexCliProfileSchema = z.object({ provider: z.literal('codex-cli') }).strict();
+// CLI 只认固定可执行文件，只允许选择预定义的登录目录，不开放命令、环境变量和请求头。
+export const CodexCliProfileSchema = z.object({
+  provider: z.literal('codex-cli'),
+  auth: z.literal('weftwise').optional(),
+}).strict();
 export const ClaudeCodeProfileSchema = z.object({ provider: z.literal('claude-code') }).strict();
 
 export const LLMProviderProfileSchema = z.discriminatedUnion('provider', [
@@ -110,6 +113,9 @@ const JSONValueSchema: z.ZodType<unknown> = z.lazy(() =>
 // ---------------------------------------------------------------------------
 
 export const LLMRouteConfigSchema = z.object({
+  /** 暂用 CLI 时，记录本行自定义请求头的原 API profile。仅供设置页还原。 */
+  headersProfile: z.string().min(1).optional(),
+  headersFingerprint: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   profile: z.string().min(1).optional(),
   model: z.string().min(1).optional(),
 

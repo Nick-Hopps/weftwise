@@ -37,6 +37,7 @@ const SUBJECT_AGNOSTIC_EXACT = new Set([
   '/api/session',
   '/api/reset',
   '/api/settings',
+  '/api/settings/models',
 ]);
 
 const SUBJECT_AGNOSTIC_PREFIXES = [

@@ -80,6 +80,7 @@
 | `/api/query` | POST | 默认流式分支扩展：body 加 `conversationId?`（无/跨 subject 静默当新会话防泄漏）与 `messageReferences?`（最多 40 条，非空时要求 `pageSlug`）→ 载末 8 条历史注入 prompt → 仅在 SDK finish 后落库 role-aware 消息证据 → done 回传 `{subjectId, conversationId}`；save-as-page/save-to-wiki 模式不持久化 |
 | `/api/evidence` | POST | 追加一条逐页掌握度证据；`requireAuth` + `requireCsrf` + `resolveSubjectFromRequest(required)`；body `{ slug, kind, anchor?, strength?, detail? }`。**写前用 `getPageBySlug` 校验 slug 在该 subject 内存在，不存在 404 不落行**（否则陈旧客户端会持续累积指向幽灵页的证据，生命周期闭合兜不住从未存在过的 slug） |
 | `/api/mastery` | GET | **无参**：全量 `slug → MasteryVerdictLite`（**不含 `recent`**，否则响应体随使用量线性膨胀）；**带 `slug`**：单页完整 `MasteryVerdict` 含 `recent`，供审计面；**带 `due=1`**：复习清单 `{ entries, total, limit }`——`mastered` 且已过 `dueAt` 的页按 `dueAt` 升序、上限 20（已失效回落 `exposed` 的**不含**，否则清单会单调膨胀成清不完的待办）。三条分支共用同一份 meta 页排除口径（同 `/api/graph`）与同一个 `deriveMastery`；空库返回空，下游按全 `unknown` 处理（冷启动零回归） |
+| `/api/settings/models` | GET / PUT / POST | 全局、本机使用。读取脱敏模型视图，按 revision 写单行，POST 管理 status/start/poll/cancel/logout。取消等待终态，写锁忙返回 423，版本冲突返回 409。写入仅接受同源 JSON，认证链接禁止缓存 |
 | `/api/settings` | GET / PUT | 读取/更新全局设置；实时生效，不要求 Subject |
 | `/api/profile` | GET / PUT | 读取/更新本地用户读者背景与引导状态 |
 | `/api/explain-cards` | GET / POST | 按 pageSlug 列出卡片；选区建卡并 SSE 生成正文（`explain:card`），仅在 SDK finish 后完成卡片并按需入队 `card-image` |
@@ -201,6 +202,8 @@ src/app/
 |------|------|
 | 2026-12-13 | 统一页面与控件动效，复用系统减少动态效果偏好。更新采集切换与认证浮层的退出行为。认证按任务、主题、挑战及来源隔离输入，切换目标后旧响应不得接管新表单。 |
 | 2026-12-12 | 首页改为知识探索，来源、采集、管理页统一布局。增加跨主题搜索选项，统一首页与全图的主题解析、查询及统计。 |
+| 2026-12-12 | Models 接口分开表示占锁和版本冲突，取消返回该会话实际终态。 |
+| 2026-12-12 | 新增 Models 管理接口。登录回调由 Codex 子进程接收，Web 只处理临时链接和状态，接口不返回原始配置或登录详情。 |
 | 2026-12-12 | Query 和解释卡片共用 `checkedTextStream`，超时、错误、未收到 finish 的中断不得按成功收尾。用户断连中止解释生成。SDK 返回 length 时沿用已有处理。 |
 | 2026-12-02 | 采集页「研究主题」提示词暂存：`use-research-brief-draft` 把生成 / 编辑过的提示词按 subject + 主题写 sessionStorage（复用 `lib/research-brief-storage` 的 topic 键），同主题再 `open` 直接取回不调模型；**暂存与界面代数解耦**——`generationRef` 只决定响应写不写回弹窗，生成中关闭 / 组件卸载后到的结果照样暂存；同主题在途请求用模块级 `inflightBriefs` 去重（关了立刻重开不发第二次，否则弹窗与暂存可能各是一份）；新增 `regenerate`（成功才覆盖，失败保留原文）；确认入队后清提示词与「最近未提交主题」，后者供 `ingest-workbench` 挂载 / 切 subject 时填回输入框。spec/plan 见 `docs/{specs,plans}/2026-12-02-ingest-research-brief-persist.md` |
 | 2026-09-28 | 修复 subject 删除、`/api/reset` 与 ZIP 导入在提交路径含从未存在目录时整次提交静默失败：过滤收口到 `git-service::commitVaultChanges`，下一行学习路线条目里「清单目录只在存在时才进 commit」的判断随之删除，清单目录与 `raw/`、`.llm-wiki/sources/` 一样固定进提交路径。spec 见 `docs/specs/2026-09-28-vault-commit-missing-paths.md` |

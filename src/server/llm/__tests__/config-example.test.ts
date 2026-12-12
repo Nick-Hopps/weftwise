@@ -14,6 +14,22 @@ const example = JSON.parse(
 const jsonSchemaText = readFileSync(resolve('llm-config.schema.json'), 'utf8');
 
 describe('llm-config.example.json', () => {
+  it('扩展任务仍按 taskRoute 校验', () => {
+    const tasks = JSON.parse(jsonSchemaText).properties.tasks;
+    const matching = Object.entries(tasks.patternProperties ?? {}).filter(([key]) => new RegExp(key).test('extra:stage'));
+    const validators = matching.length ? matching.map(([, value]) => value) : [tasks.additionalProperties];
+    expect(validators).toContainEqual(expect.objectContaining({ $ref: '#/$defs/taskRoute' }));
+  });
+
+  it('两份配置示例都提供独立 Codex 身份，终端身份保持独立', () => {
+    for (const file of ['llm-config.example.json', 'llm-config.cli.example.json']) {
+      const { providers } = LLMConfigFileSchema.parse(JSON.parse(readFileSync(file, 'utf8')));
+      expect(providers['weftwise-codex']).toEqual({provider:'codex-cli',auth:'weftwise'});
+      expect(providers['local-codex']).toEqual({provider:'codex-cli'});
+      expect(providers['local-claude']).toEqual({provider:'claude-code'});
+    }
+  });
+
   it('通过运行时 schema，且不残留已废弃的采样参数', () => {
     expect(LLMConfigFileSchema.safeParse(example).success).toBe(true);
     expect(example.tasks.query).not.toHaveProperty('topP');

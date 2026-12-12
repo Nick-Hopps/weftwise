@@ -196,6 +196,20 @@ docker compose up --build
 
 联网 Research 与事实核查使用独立的 Web Search 设置，可在应用内 **Settings → Automation → Web Search** 配置，设置保存在服务端，保存后实时生效。
 
+### 在 Settings → Models 管理账号与路由
+
+适用于在同一台个人电脑运行 Web、Worker 和浏览器的场景。通过 `localhost`、`127.0.0.1` 或 `[::1]` 访问。请仅向受信任的本机用户开放服务，配置 `WIKI_API_KEY` 保护站点。Host 与 Origin 检查无法代替网络访问控制。
+
+1. 打开 **设置 → 模型**。在 **Codex · 独立授权** 点 **连接**，在官方页面完成 ChatGPT 登录。若浏览器拦截了新窗口，点 **在浏览器中继续**。可以取消，等待超过五分钟后重新发起。授权回调、凭据保存和刷新由 [Codex App Server](https://developers.openai.com/codex/app-server/) 处理。
+2. **Codex · 本机终端** 仍用原有登录。Claude Code 用户在终端运行 `claude auth login`，完成后点 **重新检测**。有自定义网关时沿用本机设置。[Claude Code 授权规则](https://code.claude.com/docs/en/legal-and-compliance)要求用户在官方客户端完成登录。检测只反映客户端报告的状态，不会试发模型请求。
+3. 在默认模型或具体文本任务旁点编辑，选择服务商配置和模型，点 **保存**。独立账号的预设配置名为 `weftwise-codex`。CLI 的 `default` 代表让客户端选择模型。登录和断开不会改动路由，断开后请调整仍在使用该账号的任务，或重新连接。
+4. 保存会更新选中行的模型选择，按需添加 CLI 配置。取消单独配置会移除该任务的 profile 和 model，保留其他参数。带有自定义请求头的配置切到 CLI 时，页面会用 `headersProfile` 和 `headersFingerprint` 记住原 API 及配置和请求头的指纹。若期间改过这些设置或旧配置归属不明，请先在文件中核对。启用技能覆盖时，技能文件里指定的模型优先生效。页面不接收 API 密钥或网关地址。
+5. 图片和向量任务只读。更改默认值时，原先由默认值决定的生图模型会显式写回原选择。图片核查仍需单独配置。向量任务只在明确指定 `model` 时启用。
+
+Web 与 Worker 应使用同一项目目录。模型路由保存到 `llm-config.json`，下一次解析生效。修改环境变量后仍需重启相应进程。若文件已变化，请重新加载并核对新的分配。若提示正在写入，保留草稿稍后重试即可。配置旁的 `.mutex.db` 仅用于协调写入，进程退出时自动释放锁。旧版 `.lock` 文件超过五分钟后不再阻止保存。首次安装没有配置文件时也可在本页先建默认路由，再启动 Worker。
+
+独立授权用的 `data/codex-home/` 是敏感目录，包含 Codex 管理的本地凭据。不要共享、同步到 Wiki 或公开备份。它与终端登录目录分离，只有该目录中的账号能从本页断开。请将 `VAULT_PATH` 和专用目录分开放置，两者不能互相包含。授权期间使用单个 Web 实例。若点取消时授权已完成，页面会提示已连接。如需退出，请点「断开连接」。
+
 ### 复用个人电脑上的 Codex 和 Claude Code
 
 先在启动 Web 和 Worker 的系统账户下确认所需的 `codex` 或 `claude` 已能独立工作。两边的 PATH 都要找得到对应命令。浏览器访问远程服务或 Docker 时，调用发生在服务端运行环境，无法直接使用浏览器所在电脑的登录。
@@ -209,7 +223,7 @@ docker compose up --build
 }
 ```
 
-例如，把 `tasks.query` 设为 `{ "profile": "local-codex", "model": "default" }`。要切换撰写，分别设置 `ingest:writer`、`ingest:writer-outline` 与 `ingest:writer-section`。已有任务的显式配置会覆盖 defaults，改完重启 Web 和 Worker。模型填 `default` 时不传模型参数，填具体名称会传给客户端的 `--model`。
+例如，把 `tasks.query` 设为 `{ "profile": "local-codex", "model": "default" }`。要切换撰写，分别设置 `ingest:writer`、`ingest:writer-outline` 与 `ingest:writer-section`。已有任务的显式配置会覆盖 defaults，Web 和 Worker 下次解析路由时读取变化。模型填 `default` 时不传模型参数，填具体名称会传给客户端的 `--model`。
 
 - **认证与隔离**　仅在自己控制的本地实例启用。每次推理使用空临时目录和独立会话。Codex 复用保存的登录，为避免启动个人 MCP、插件和钩子，跳过用户 config.toml；其中的默认模型和自定义供应商也不会加载。Claude Code 保留用户级登录、网关和模型别名，启用安全模式并关闭内置工具及 MCP。应用不会把 `OPENAI_API_KEY`、`CODEX_API_KEY` 或 `ANTHROPIC_API_KEY` 注入 CLI。Claude 网关可由用户级设置或 `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN` 指定。
 - **范围与用量**　模型请求仍会发送到对应客户端的服务。导入、问答和工具往返各自消耗额度，每步都带上所需历史。工具仍由 Weftwise 执行。CLI 的模型和采样支持由客户端决定，`maxTokens` 可供应用估算预算，无法硬性限制 CLI 输出。Codex 在最终消息到达后显示正文，Claude Code 可增量显示。登录或额度错误会明确失败。用量页按每次 CLI 报告的终态统计，包含失败后重试的用量。进程在返回终态之前中断时，应用无法确认消耗。

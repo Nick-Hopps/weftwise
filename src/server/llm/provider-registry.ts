@@ -12,6 +12,7 @@ import { collectStreamText, collectStreamObject } from './stream-aggregate';
 import type { ModelMessage, Tool, LanguageModel } from 'ai';
 import type { ZodType } from 'zod';
 import { isCliRoute, type LLMRouteOverride, type LLMTask, type ResolvedTaskRoute } from './config-schema';
+import { hasEmbeddingModel } from './route-options';
 import { getLLMConfig } from './config-loader';
 import { getEmbeddingModel, getLanguageModel } from './provider-factory';
 import { resolveTask } from './task-router';
@@ -484,7 +485,7 @@ export async function generateTextWithTools(
 
 /** embedding 任务已配置 model 时返回 true；未配置时返回 false（勿在无 embedding 配置时调用）。 */
 export function isEmbeddingConfigured(): boolean {
-  return !!getLLMConfig().tasks?.embedding?.model;
+  return hasEmbeddingModel(getLLMConfig());
 }
 
 /** 返回 embedding 任务解析后的 modelId（tasks.embedding.model 或 defaults.model 兜底）。 */

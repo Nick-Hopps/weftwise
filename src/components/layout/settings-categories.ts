@@ -3,12 +3,12 @@
  * 一级入口按用户任务组织，原有设置模块作为 section 收纳，避免分类粒度漂移。
  */
 
-import { BarChart3, Bot, Brain, Settings2, type LucideIcon } from 'lucide-react';
+import { BarChart3, Bot, Brain, Boxes, Settings2, type LucideIcon } from 'lucide-react';
 import type { MessageKey } from '@/lib/i18n/messages';
 import type { TranslationFunction } from '@/lib/i18n/translator';
 import packageJson from '../../../package.json';
 
-export type CategoryId = 'general' | 'personalization' | 'automation' | 'usage';
+export type CategoryId = 'general' | 'personalization' | 'automation' | 'models' | 'usage';
 
 export type SettingsSectionId =
   | 'language'
@@ -16,6 +16,7 @@ export type SettingsSectionId =
   | 'reader-profile'
   | 'agents'
   | 'web-search'
+  | 'models'
   | 'usage';
 
 export interface SettingsCategory {
@@ -54,6 +55,12 @@ export const SETTINGS_CATEGORY_DEFINITIONS: SettingsCategoryDefinition[] = [
     icon: Bot,
   },
   {
+    id: 'models',
+    labelKey: 'settings.category.models.label',
+    descriptionKey: 'settings.category.models.description',
+    icon: Boxes,
+  },
+  {
     id: 'usage',
     labelKey: 'settings.category.usage.label',
     descriptionKey: 'settings.category.usage.description',
@@ -73,6 +80,7 @@ export const SETTINGS_SECTIONS = {
   general: ['language', 'reading'],
   personalization: ['reader-profile'],
   automation: ['agents', 'web-search'],
+  models: ['models'],
   usage: ['usage'],
 } satisfies Record<CategoryId, SettingsSectionId[]>;
 

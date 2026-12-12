@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { LLMConfigError } from './errors';
+import { taskOptions } from './route-options';
 import {
   LLMConfigFileSchema,
   type LLMConfigFile,
@@ -11,6 +12,7 @@ import {
 // Config cache
 // ---------------------------------------------------------------------------
 
+let cachedVersion = '';
 let cachedConfig: LLMConfigFile | null = null;
 
 export function getLLMConfigPath(): string {
@@ -26,18 +28,20 @@ export function resetLLMConfigCache(): void {
 // ---------------------------------------------------------------------------
 
 export function getLLMConfig(): LLMConfigFile {
-  if (cachedConfig) return cachedConfig;
-
   const filePath = getLLMConfigPath();
-
-  if (!fs.existsSync(filePath)) {
+  const stat = fs.statSync(filePath, { throwIfNoEntry: false, bigint: true });
+  if (!stat) {
     throw new LLMConfigError(
       `llm-config.json not found at ${filePath}.\n` +
         'Copy llm-config.example.json to llm-config.json and configure your providers.',
     );
   }
 
+  // 同目录 rename 会换 inode。外部编辑器也可能直接写入同一个文件。
+  const version = [filePath, stat.ino, stat.mtimeNs, stat.ctimeNs, stat.size].join(':');
+  if (cachedConfig && cachedVersion === version) return cachedConfig;
   cachedConfig = loadFromJsonFile(filePath);
+  cachedVersion = version;
   logRouteTable(cachedConfig);
   validateApiKeysAtBoot(cachedConfig);
   return cachedConfig;
@@ -74,7 +78,7 @@ function resolveTaskLabel(
   config: LLMConfigFile,
   task: LLMTask,
 ): { provider: string; model: string } {
-  const taskCfg = config.tasks[task];
+  const taskCfg = taskOptions(config, task);
   const profileName = taskCfg?.profile ?? config.defaults.profile;
   const model = taskCfg?.model ?? config.defaults.model;
   const profile = config.providers[profileName];
@@ -124,7 +128,7 @@ function validateApiKeysAtBoot(config: LLMConfigFile): void {
   const activeProfiles = new Set<string>();
   activeProfiles.add(config.defaults.profile);
   for (const task of tasks) {
-    const taskCfg = config.tasks[task];
+    const taskCfg = taskOptions(config, task);
     activeProfiles.add(taskCfg?.profile ?? config.defaults.profile);
   }
 

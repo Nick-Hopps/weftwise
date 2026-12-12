@@ -62,7 +62,9 @@ Route Handler / Worker Handler
 | `db/client` | `getDb / getRawDb`（启动时自迁移 legacy schema → subject-aware） |
 | `db/repos/*` | `subjectsRepo / pagesRepo / jobsRepo / sourcesRepo / embeddingsRepo` 的 CRUD + FTS search（作用域通过参数或实体携带；全局配置与显式跨主题查询例外）|
 | `git/git-service` | `ensureVaultRepo / getVaultHead / commitVaultChanges / restoreToHead / getFileAtCommit / getDiff / getVaultLog / parseGitLog` |
-| `middleware/auth` | `requireAuth / requireCsrf / createSessionResponse` |
+| `config/codex-home` | Web 和 Worker 共用的专用身份路径及 vault 重叠检查，首次建库和全量暂存前也要检查 |
+| `llm/model-settings` / `llm/model-auth` | 模型路由投影与写回，独立 Codex 登录会话和本机 CLI 状态 |
+| `middleware/auth` | `requireAuth / requireCsrf / createSessionResponse`。Models 显式使用 matchHostHeader 校验原始回环 Host |
 | `middleware/subject` | `resolveSubjectFromRequest(request, { required?, body? })`（兜底走 `subjectsRepo.getFallbackSubject()`：general → 第一个 project → 500）|
 | `config/env` | `getConfig / vaultPath` |
 
@@ -138,6 +140,8 @@ src/server/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-12 | 模型设置修正路由继承、写锁和授权取消。登录、推理和 Git 初始化共用凭据目录检查。 |
+| 2026-12-12 | 新增模型设置与独立授权，Web 和 Worker 按文件版本刷新路由。Models 的 CSRF 检查保留回环 IP 原始写法，其他接口保持原逻辑。 |
 | 2026-09-28 | `git/git-service.ts::commitVaultChanges` 指定 files 时先过滤：只把「磁盘上存在」或「Git index 中有该路径（或其下）文件」的路径交给 `git add`。此前从未存在过的 pathspec 会让整次 `git add` fatal（实测退出码 128），而 subject 删除 / reset / ZIP 导入固定传 `raw/<slug>` 等目录——只有 URL / 提示词来源的主题没有 `raw/`——调用方又吞掉 git 错误，结果磁盘与 DB 已改、提交没发生。Saga 提交不受影响（新建文件在磁盘上、删除文件在 index 里）；`source-rollback` / `source-dedup-cleanup` 既有的调用前过滤保留。spec 见 `docs/specs/2026-09-28-vault-commit-missing-paths.md` |
 | 2026-09-16 | 数学定界符治理补第二类坏形态并接进 Health：`wiki/wiki-transaction.ts::normalizeWikiMarkdownEntries` 与 `subjects/subject-archive.ts` 改用带计数归一，落库 warn 日志按 `replaced / reflowed / skipped` 分计（`lib/math-delimiters::describeMathStats`）；`services/lint-deterministic.ts` 新增确定性规则 `malformed-math`（复用归一干跑计数，description 不含计数保 finding ID 稳定）；`services/fix-service.ts` 的确定性 pre-pass 接 `malformed-math`——原文经新 `wiki-store::readPageRawInSubject` 逐字节读出、原样送 `createChangeset`，归一在漏斗完成，与 missing-frontmatter 同一 commit；归一拒绝（混合前缀）的页零写入并在 `perFindingOutcomes` 记 `failed`（`unresolvedDeterministicIds`），不隐藏。spec 见 `docs/specs/2026-09-16-math-fence-reflow-and-lint.md` |
 | 2026-09-15 | 落库侧接管数学定界符归一：`wiki/wiki-transaction.ts::createChangeset` 与 `subjects/subject-archive.ts` 导入落盘前把页面正文的 `\(…\)` / `\[…\]` 归一成 `$…$` / `$$…$$`（共用 `lib/math-delimiters.ts`）。渲染端**刻意不兜底**（阅读页正文 `selectionBlocks: true`，归一会错位选区 offset），故不变量只能由写入侧提供；这两处正是「所有正文写入」的全集。存量走一次性 `npm run vault:repair-math-delimiters`。spec 见 `docs/specs/2026-09-15-math-delimiter-write-side-normalization.md` |

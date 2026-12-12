@@ -11,6 +11,7 @@
     "query": { "profile": "local-codex", "model": "default" }
   },
   "providers": {
+    "weftwise-codex": { "provider": "codex-cli", "auth": "weftwise" },
     "local-codex": { "provider": "codex-cli" },
     "local-claude": { "provider": "claude-code" }
   }

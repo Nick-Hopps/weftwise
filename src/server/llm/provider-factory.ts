@@ -20,7 +20,7 @@ type LanguageModelFactory = (modelId: string, timeoutMs: number, hooks?: CliHook
 // Provider instance cache (keyed by profile name)
 // ---------------------------------------------------------------------------
 
-const factoryCache = new Map<string, LanguageModelFactory>();
+const factoryCache = new Map<string, { profile: LLMProviderProfile; factory: LanguageModelFactory }>();
 
 export function resetProviderFactoryCache(): void {
   factoryCache.clear();
@@ -136,10 +136,10 @@ function getOrCreateFactory(
   profile: LLMProviderProfile,
 ): LanguageModelFactory {
   const cached = factoryCache.get(profileName);
-  if (cached) return cached;
+  if (cached?.profile === profile) return cached.factory;
 
   const factory = buildFactory(profileName, profile);
-  factoryCache.set(profileName, factory);
+  factoryCache.set(profileName, { profile, factory });
   return factory;
 }
 
@@ -151,7 +151,9 @@ function buildFactory(
     switch (profile.provider) {
       case 'codex-cli':
       case 'claude-code':
-        return (id, timeoutMs, hooks) => createCliModel(profile.provider, id, timeoutMs, hooks);
+        return (id, timeoutMs, hooks) => createCliModel(
+          profile.provider, id, timeoutMs, hooks, profile.provider === 'codex-cli' ? profile.auth : undefined,
+        );
 
       case 'anthropic': {
         const p = createAnthropic({

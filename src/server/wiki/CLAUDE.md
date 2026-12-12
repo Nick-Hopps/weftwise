@@ -99,7 +99,7 @@ Saga auxiliary entry 的三种 kind：`source-sidecar`（缺省，`.llm-wiki/sou
 ## 关键依赖与配置
 
 - `gray-matter` —— YAML frontmatter parsing。
-- `simple-git` —— 通过 `git/git-service.ts` 被调用，而非这里直接用。
+- `simple-git` 通过 `git/git-service.ts` 调用。建库与全量暂存前检查 vault 和现有 Codex 专用凭据目录是否重叠。
 - `unified` / `remark` —— `wikilinks.ts` / `markdown-client.ts` 使用，用于链接定位。
 
 ## 扩展指南
@@ -156,6 +156,7 @@ src/server/wiki/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-12 | 初始化和全量暂存前禁止把专用授权目录纳入 vault。未使用专用身份的旧部署可继续使用父目录。 |
 | 2026-12-02 | `figure-trim.ts` 新增 `fitDiagramForStorage`（裁留白 + 长边缩到 640），入库与修复脚本改用它 |
 | 2026-12-02 | 新增 `figure-trim.ts`：位图裁留白的纯函数，入库与存量修复脚本共用。spec 见 `docs/specs/2026-12-02-figure-trim-whitespace.md` |
 | 2026-09-28 | 学习路线：`frontmatter.ts` 白名单加 `pathSummary`；`wiki-transaction.ts` auxiliary 新增 `reading-path` kind（精确到当前 Subject 的 `order.json`）；`meta-pages.ts::renderIndexPage` 改为按 `opts.order` 渲染扁平列表（去 tag 分组），`INTRO_PATTERNS` 换成可识别新旧两版的 `INTRO_TEMPLATES`。纯函数核心在新目录 `src/server/reading-path/`（`capacity` / `order` / `sort` / `store`）。spec 见 `docs/specs/2026-09-28-reading-path.md` |

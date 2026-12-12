@@ -1,4 +1,5 @@
 import type { JSONValue } from '@ai-sdk/provider';
+import { routeLabel, taskOptions } from './route-options';
 import { getLLMConfig } from './config-loader';
 import type { LLMRouteOverride, LLMTask, ResolvedTaskRoute } from './config-schema';
 import { LLMConfigError } from './errors';
@@ -15,7 +16,7 @@ export function resolveTask(
   overrides: LLMRouteOverride = {},
 ): ResolvedTaskRoute {
   const config = getLLMConfig();
-  const taskConfig = config.tasks[task] ?? {};
+  const taskConfig = taskOptions(config, task);
 
   // Merge: defaults < task < overrides (later wins)
   const merged = {
@@ -46,11 +47,6 @@ export function resolveTask(
     );
   }
 
-  const logLabel =
-    provider.provider === 'openai-compatible'
-      ? `${provider.name}:${merged.model}`
-      : `${provider.provider}:${merged.model}`;
-
   return {
     task,
     profileName: merged.profile,
@@ -76,7 +72,7 @@ export function resolveTask(
     timeoutMs: merged.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     contextWindow: merged.contextWindow,
     fullRerankLimit: merged.fullRerankLimit,
-    logLabel,
+    logLabel: routeLabel(provider, merged.model),
   };
 }
 

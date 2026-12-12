@@ -1,0 +1,205 @@
+import Database from 'better-sqlite3';
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import { z } from 'zod';
+import type { ModelEdit, ModelProfileView, ModelRouteView, ModelSettings } from '@/lib/contracts';
+import { hasEmbeddingModel, taskOptions } from './route-options';
+import { getLLMConfigPath } from './config-loader';
+import { LLMConfigFileSchema, type LLMConfigFile, type LLMProviderProfile, type LLMRouteOverride } from './config-schema';
+
+const locked = ['embedding', 'ingest:image', 'ingest:image-check'];
+const tasks = [
+  'query', 'lint', 'merge', 'split', 'curate', 'fix',
+  'ingest:planner', 'ingest:chunk-summarizer', 'ingest:writer', 'ingest:writer-outline',
+  'ingest:writer-section', 'ingest:enricher', 'ingest:verifier', 'ingest:verifier-triage',
+  'ingest:verifier-apply', 'research:brief', 'research:queries', 'research:triage',
+  'explain:card', 'reenrich:supplement', 'reading-path:summary', 'reading-path:order',
+  'eval:rubric', ...locked,
+];
+const cliProfiles: [string, LLMProviderProfile][] = [
+  ['weftwise-codex', { provider: 'codex-cli', auth: 'weftwise' }],
+  ['local-codex', { provider: 'codex-cli' }],
+  ['local-claude', { provider: 'claude-code' }],
+];
+
+const editSchema = z.object({
+  revision: z.string(),
+  task: z.string(),
+  selection: z.object({
+    profile: z.string().min(1),
+    model: z.string().trim().min(1).max(256).refine(name => !name.startsWith('-') && !/[\0\r\n]/.test(name)),
+  }).strict().nullable(),
+}).strict();
+
+function read() {
+  const file = getLLMConfigPath();
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (stat && !stat.isFile()) throw new Error('invalid_config');
+  const text = stat ? fs.readFileSync(file, 'utf8') : null;
+  const revision = createHash('sha256').update(text ?? '').digest('hex');
+  // 用 schema 验证，编辑原始对象，避免剥掉扩展字段或把 Zod 默认值写回。
+  const raw: LLMConfigFile = text === null ? {
+    version: 1, providers: {}, defaults: { profile: '', model: 'default' }, tasks: {},
+  } : JSON.parse(text);
+  if (text !== null) LLMConfigFileSchema.parse(raw);
+  raw.tasks ??= {};
+  const available = new Map(Object.entries(raw.providers));
+  for (const [id, profile] of cliProfiles) {
+    if ([...available.values()].some(p => connection(p) === connection(profile))) continue;
+    let name = id;
+    for (let i = 2; available.has(name); i++) name = id + '-' + i;
+    available.set(name, profile);
+  }
+  return { revision, raw, available, exists: !!stat };
+}
+
+function connection(p: LLMProviderProfile): ModelProfileView['connection'] {
+  if (p.provider === 'claude-code') return 'claude';
+  if (p.provider === 'codex-cli') return p.auth === 'weftwise' ? 'dedicated' : 'personal';
+}
+
+function route(config: LLMConfigFile, task: string): ModelRouteView {
+  const entry = config.tasks[task];
+  const off = task === 'embedding' ? !hasEmbeddingModel(config)
+    : !entry && task === 'ingest:image-check';
+  const value = taskOptions(config, task);
+  const source = task === 'defaults' ? 'default' : off ? 'off'
+    : entry?.profile && entry?.model ? 'custom' : entry?.profile || entry?.model ? 'partial' : 'inherit';
+  return {
+    task, source, locked: locked.includes(task),
+    profile: off ? '' : value?.profile ?? config.defaults.profile,
+    model: off ? '' : value?.model ?? config.defaults.model,
+  };
+}
+
+export function readModels(): ModelSettings {
+  const { raw, available, revision, exists } = read();
+  const routes = (exists ? ['defaults', ...new Set([...tasks, ...Object.keys(raw.tasks)])] : ['defaults'])
+    .map(task => route(raw, task));
+  const profiles: ModelProfileView[] = Array.from(available, ([id, p]) => {
+    const models = routes.filter(r => r.profile === id && !r.locked).map(r => r.model);
+    const cli = connection(p);
+    const missingKey = !cli && 'apiKeyEnv' in p && p.apiKeyEnv ? !process.env[p.apiKeyEnv]
+      : !cli && !['ollama', 'openai-compatible'].includes(p.provider);
+    return { id, provider: p.provider, connection: cli, missingKey, models: [...new Set(models)] };
+  });
+  return { revision, exists, profiles, routes };
+}
+
+function fingerprint(config: LLMConfigFile, profile: string, entry: LLMRouteOverride) {
+  // JSON 格式化可能重排对象键。保留数组顺序，按相同的键序比较服务配置与头。
+  const text = JSON.stringify([profile, config.providers[profile], entry.headers], (_key, value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
+  });
+  return createHash('sha256').update(text).digest('hex');
+}
+
+/** API 的头归当前服务。仅在 CLI 暂存期间检查原服务和头是否仍与切换时相符。 */
+function headerOwner(config: LLMConfigFile, profile: string, entry: LLMRouteOverride) {
+  if (!connection(config.providers[profile])) return profile;
+  const saved = entry.headersProfile;
+  if (saved && config.providers[saved] && !connection(config.providers[saved])
+    && entry.headersFingerprint === fingerprint(config, saved, entry)) return saved;
+}
+
+function protectHeaders(before: LLMConfigFile, after: LLMConfigFile, task: string) {
+  const source = route(before, task);
+  const dest = route(after, task);
+  const from = source.profile || before.defaults.profile;
+  if (!dest.profile || from === dest.profile) return;
+  const entry = task === 'defaults' ? after.defaults : after.tasks[task];
+  if (entry?.headers) {
+    if (!Object.keys(entry.headers).length) return;
+    // CLI 不消费 HTTP 头。只在离开 API 时记录归属，经过多个 CLI 也不改变它。
+    if (connection(after.providers[dest.profile])) {
+      if (from && !connection(before.providers[from])) {
+        entry.headersProfile = from;
+        entry.headersFingerprint = fingerprint(before, from, entry);
+      }
+      return;
+    }
+    if (!from || headerOwner(before, from, entry) !== dest.profile) throw new Error('headers');
+    delete entry.headersProfile;
+    delete entry.headersFingerprint;
+    return;
+  }
+  if (connection(after.providers[dest.profile]) || task === 'defaults') return;
+  // 任务继承的私有请求头只能交给原有服务。
+  const effective = taskOptions(after, task).headers ?? after.defaults.headers;
+  if (!Object.keys(effective ?? {}).length) return;
+  const owner = headerOwner(after, after.defaults.profile, after.defaults);
+  if (dest.profile !== owner) throw new Error('headers');
+}
+
+/** 只接收一行的编辑。写入时持有独立的进程锁，原子替换前再次检查版本。 */
+export function updateModels(input: ModelEdit): ModelSettings {
+  const parsed = editSchema.safeParse(input);
+  if (!parsed.success) throw new Error('invalid');
+  const { revision, task, selection } = parsed.data;
+  const { raw, available, revision: current, exists } = read();
+  if (current !== revision) throw new Error('conflict');
+  const defaults = task === 'defaults';
+  if (locked.includes(task) || (!defaults && (!exists || !(tasks.includes(task) || Object.hasOwn(raw.tasks, task))))) {
+    throw new Error('invalid');
+  }
+  const before = structuredClone(raw);
+  if (selection) {
+    const profile = available.get(selection.profile);
+    if (!profile) throw new Error('invalid');
+    raw.providers[selection.profile] = profile;
+    if (defaults) {
+      // 部分覆盖的图片/向量任务要固定它们原先继承的字段。
+      for (const key of locked) {
+        if (exists && key === 'ingest:image' && !raw.tasks[key]
+          && (selection.profile !== raw.defaults.profile || selection.model !== raw.defaults.model)) {
+          raw.tasks[key] = { profile: raw.defaults.profile, model: raw.defaults.model };
+        }
+        const entry = raw.tasks[key];
+        if (!entry) continue;
+        if (!entry.profile && raw.defaults.profile !== selection.profile) entry.profile = raw.defaults.profile;
+        if (!entry.model && raw.defaults.model !== selection.model && key !== 'embedding') entry.model = raw.defaults.model;
+      }
+      Object.assign(raw.defaults, selection);
+    } else {
+      raw.tasks[task] = { ...raw.tasks[task], ...selection };
+    }
+  } else {
+    if (defaults || !raw.tasks[task]) throw new Error('invalid');
+    delete raw.tasks[task].profile;
+    delete raw.tasks[task].model;
+    if (Object.keys(raw.tasks[task]).length === 0) delete raw.tasks[task];
+  }
+  // 默认配置变化会影响继承它的任务，也要检查此次取消覆盖的任务。
+  const affected = new Set([task, 'defaults', ...Object.keys(raw.tasks)]);
+  for (const key of affected) protectHeaders(before, raw, key);
+  LLMConfigFileSchema.parse(raw);
+  const path = getLLMConfigPath();
+  // 独立的空 SQLite 文件只提供跨进程互斥。连接关闭或进程退出后锁由系统释放。
+  // 不占用 Wiki 数据库写锁，不在这里存储任何路由或凭据。
+  const mutex = new Database(path + '.mutex.db', { timeout: 0 });
+  try {
+    mutex.transaction(() => {
+      // 兼容升级前的暂存文件。保护刚开始的旧版写入，不删除或复用遗留内容。
+      const legacy = fs.lstatSync(path + '.lock', { throwIfNoEntry: false });
+      if (legacy && Date.now() - legacy.mtimeMs < 300_000) throw new Error('locked');
+      const temp = path + '.' + randomUUID() + '.tmp';
+      const fd = fs.openSync(temp, 'wx', 0o600);
+      try {
+        fs.writeFileSync(fd, JSON.stringify(raw, null, 2) + '\n');
+        fs.fsyncSync(fd);
+        if (read().revision !== revision) throw new Error('conflict');
+        fs.renameSync(temp, path);
+      } finally {
+        fs.closeSync(fd);
+        fs.rmSync(temp, { force: true });
+      }
+    }).immediate();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'SQLITE_BUSY') throw new Error('locked');
+    throw error;
+  } finally {
+    mutex.close();
+  }
+  return readModels();
+}

@@ -152,6 +152,16 @@
         "headers": {
           "$ref": "#/$defs/headers"
         },
+        "headersProfile": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Managed by Models while using a CLI. Identifies the original API profile for this route's own HTTP headers."
+        },
+        "headersFingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Managed by Models. Prevents reusing a saved header association after the headers or API profile changed."
+        },
         "providerOptions": {
           "$ref": "#/$defs/providerOptions",
           "description": "AI SDK providerOptions: provider-specific JSON options passed through to the provider. Outer key = provider name (e.g. 'anthropic', 'openai', 'google')."
@@ -388,7 +398,12 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["provider"],
-      "properties": { "provider": { "enum": ["codex-cli", "claude-code"] } },
+      "properties": {
+        "provider": { "enum": ["codex-cli", "claude-code"] },
+        "auth": { "const": "weftwise", "description": "使用在 Models 内独立授权的 Codex 账号，省略时沿用终端登录。" }
+      },
+      "if": { "properties": { "provider": { "const": "claude-code" } } },
+      "then": { "not": { "required": ["auth"] } },
       "description": "调用本机 CLI。model 设为 default 时不传模型参数，认证由客户端管理。"
     },
     "providerProfile": {
