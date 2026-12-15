@@ -211,6 +211,7 @@ getImageModel(route: ResolvedTaskRoute) → ImageModel  // 生图模型工厂（
 
 `prompts/prompt-context.ts` 导出：
 - `interface PromptContext { language: string; subject?: SubjectContextLite }`
+- `renderExpositionDirective`、`renderBriefExpansionDirective` 与 `renderAugmentationDirective` 要求模型自行核对推理和辅助内容。忠实档沿用原始材料的知识边界。
 - `renderLanguageDirective(language)` — 渲染 `=== OUTPUT LANGUAGE ===` 块
 
 5 个 user prompt builder（plan / pageBody / index / query / lint）签名末参数都是 `ctx: PromptContext`，并在返回字符串顶部插入 `renderLanguageDirective(ctx.language)`。指令明确禁止翻译 slug、`[[wikilink]]` 目标、frontmatter 键、code block —— 否则会破坏 wiki 图。
@@ -272,7 +273,7 @@ src/server/llm/
 ├── provider-registry.ts       # generateStructuredOutput / streamTextResponse + generateEmbeddings/isEmbeddingConfigured/embeddingModelId（⑧）
 ├── task-router.ts             # defaults ← task ← overrides 合并
 └── prompts/
-    ├── prompt-context.ts      # PromptContext interface + renderLanguageDirective
+    ├── prompt-context.ts      # 语言、讲解深度、简报与增益指令
     ├── ingest-prompt.ts       # 多阶段 plan / page-body / index
     ├── query-prompt.ts        # 用户问答 + 引用
     ├── lint-prompt.ts         # 全库扫查
@@ -286,6 +287,7 @@ src/server/llm/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-15 | 讲解、简报与增益指令明确只抽查部分内容，要求写作时核对关键推论。 |
 | 2026-12-15 | CLI 写作允许无标记纯文本，其他工具协议保持严格。 |
 | 2026-12-12 | 计算请求头归属指纹时递归统一对象键顺序，保留数组顺序。 |
 | 2026-12-12 | 复核实际生效的请求头、服务配置和临时归属。状态和注销复用进程组清理。 |

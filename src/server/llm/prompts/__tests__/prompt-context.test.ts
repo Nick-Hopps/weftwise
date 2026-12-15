@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { renderLanguageDirective, renderExpositionDirective } from '../prompt-context';
+import { renderLanguageDirective, renderExpositionDirective, renderAugmentationDirective, renderBriefExpansionDirective } from '../prompt-context';
 
 describe('renderLanguageDirective', () => {
   it('puts the language name in the MUST instruction line', () => {
@@ -44,8 +44,11 @@ describe('renderExpositionDirective', () => {
     expect(renderExpositionDirective('light')).toMatch(/concise/i);
   });
 
-  it('非 off 档声明 verifier 会核查正文', () => {
-    expect(renderExpositionDirective('standard')).toMatch(/verifier/i);
+  it('展开内容不假设下一步会核实所有内容', () => {
+    for (const text of [renderExpositionDirective('standard'), renderBriefExpansionDirective(), renderAugmentationDirective('light')]) {
+      expect(text).toMatch(/selective/i);
+      expect(text).not.toMatch(/fact-checks the prose|scrutinises every callout/i);
+    }
   });
 
   it('以 EXPOSITION DEPTH 标记开头', () => {

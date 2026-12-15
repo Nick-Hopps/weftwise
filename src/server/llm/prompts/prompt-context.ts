@@ -62,7 +62,7 @@ export function renderAugmentationDirective(level: 'light' | 'standard' | 'deep'
   return [
     '=== AUGMENTATION LEVEL ===',
     guidance[level],
-    "Regardless of level: never pad with low-confidence claims (a verifier stage scrutinises every callout), and never alter the article's prose.",
+    "Regardless of level: verification is selective. Check your additions and never alter the article's prose.",
     '=== END AUGMENTATION LEVEL ===',
   ].join('\n');
 }
@@ -94,7 +94,7 @@ export function renderExpositionDirective(level: AugmentationLevel): string {
   return [
     '=== EXPOSITION DEPTH ===',
     guidance[level],
-    'All added explanation must be correct and on-topic; a later verifier stage fact-checks the prose, so never assert low-confidence claims as fact. Never translate slugs, [[wikilink]] targets, frontmatter keys, or code.',
+    'Verification is selective. Check each inference as you write and qualify uncertain claims. Never translate slugs, [[wikilink]] targets, frontmatter keys, or code.',
     '=== END EXPOSITION DEPTH ===',
   ].join('\n');
 }
@@ -111,7 +111,7 @@ export function renderBriefExpansionDirective(): string {
     'Treat the brief as the specification. Plan pages that cover the scope it describes, then write each page from your own knowledge at the depth the brief asks for: full explanations, mechanisms, worked examples and trade-offs — the brief itself is never the content.',
     'Do NOT restate, paraphrase or quote the brief as if it were source material, and do not mention that you were given a brief.',
     'Stay inside the scope the brief defines. Where the brief names a reader or depth, follow it; otherwise write for a motivated practitioner.',
-    'Everything you assert must be correct; a later verifier stage fact-checks the prose, so flag genuinely uncertain claims as uncertain instead of stating them as fact. Never translate slugs, [[wikilink]] targets, frontmatter keys, or code.',
+    'Verification is selective. Check your reasoning and state uncertainties explicitly. Never translate slugs, [[wikilink]] targets, frontmatter keys, or code.',
     '=== END SOURCE IS A BRIEF ===',
   ].join('\n');
 }

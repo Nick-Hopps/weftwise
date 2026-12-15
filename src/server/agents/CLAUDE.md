@@ -93,6 +93,10 @@ ingest-service.ts
 
 ---
 
+### 教学提示
+
+主题描述是可选的起点提示，简报明确的目标优先。大纲用 `runningExample` 约定对象、单位与跨节结果。整页与逐节写作在正文交代关键初值与推理，减少跨页跳转。仍沿用 600 字符的节间衔接和原检查点。图位写一行 `fallback`，增益核对练习前提与答案，自检避免把读者说明改成绘图指令。内置升级只匹配旧原版摘要。
+
 ### 改稿依据和核查范围
 
 增益、补讲和核查保留原始页头。核查只能增加本页检索到的网址，用返回的标题和摘录登记来源。查询返回材料不保证材料支持结论。新增正文外链没有对应依据或正文为空时，保留本步输入并提示。已有本地图片、公式和代码不参与外链比较。
@@ -128,7 +132,7 @@ Worker 启动时（`worker-entry.ts`）由 `buildSkillRegistry()` 将 `examples/
 | `agent-loop.ts` | 单个 agent 的 tool-call 驱动循环；调用 `llm/provider-registry::resolveModel(route)` 获取模型，循环执行直到 stop 或 budget 超限；CLI 组合任务捕获 finish 后停止，失败和重试按每步终态结算 |
 | `orchestrator.ts` | 按 step 顺序驱动多个 agent-loop；管理 context 传递（上一 step 的输出作为下一 step 的 user prompt 前缀）；捕获 emit 事件写 SSE；支持 sequence（carryThrough/omitFromInput）/fanout/map/verify/supplement 五种 step；map 用于大文件逐块摘要，verify 用于逐页核查，supplement 用于 re-enrich；chunkStore 块路由（relevantChunks 按 planner sourceRefs 注入）；step 支持 `checkpointAs`（'plan'/'writer-page'/'enricher-page'/'verifier-page'/'chunk-summary'），命中检查点跳过 LLM（也跳过 T1.5 预扣），每页完成即落盘；fanout step 可携带 `injectPriorPageAs`，自动将上一阶段对应 path 的 content 注入当前阶段输入；亦可携带 `injectExistingPageForUpdate`（仅 writer step 启用），当本页 slug 命中 `existingPages`（=更新已有页）时经 `ctx.overlay.readPage` 注入现有正文 `existingPageContent`，供 writer 增量并入而非覆盖（⑤）；命中该注入时 writer 产物额外经 `merge-update-fidelity.ts::reconcileMergeUpdateFidelity` 校验（T1.4，违规→重写一次→仍违规→保守拼接回落）；`ctx.pending` 按 path upsert（last-write-wins，后阶段覆盖前阶段）；T1.5 起 fanout/verify/supplement 分支的每一项在派发前先 `ctx.budget.reserve(perItemEstimate)` 预扣、`finally` 里 `settle` 释放（成功/失败都会释放），防止并发 fanout 在任何一页记账前就全体击穿 `assertWithin` 闸门；单项预扣量优先取 `ctx.estimateFanoutReserve?.(itemCount)`（ingest 与 re-enrich 均注入，复用 `ingest-prep.ts::estimatePerPageTokens`），仅未注入的其他调用方回退 `maxTokensPerJob / itemCount` 均分估算 |
 | `assemble-writer-page.ts` | Writer 文本 → 确定性 frontmatter/path → parse 往返校验；空正文拒绝，update 保留既有 frontmatter 基线 |
-| `sectioned-writer.ts` | deep create 大纲 → 逐节顺序生成 → 拼装；复用 `derivePageDepthTier`，节级 checkpoint 支持续传 |
+| `sectioned-writer.ts` | deep create 大纲含单字符串导语与贯穿示例 → 逐节顺序生成 → 拼装；复用 `derivePageDepthTier`，节级 checkpoint 支持续传 |
 | `budget.ts` | `createBudgetTracker`（job 级 token）+ `createRunStepTracker`（单实例 step）；超限抛 `BudgetExceededError`；`withReservation` 在子上下文绑定预留，`chargeTokens(n, reservation)` 可将本项预留逐次转为实耗。T1.5 起 tracker 额外提供 `reserve(estimated)`/`settle(handle, actual)` 预扣 API，维持不变式 `tokensUsed + reserved <= maxTokensPerJob`（`assertWithin` 判定时一并计入 reserved）；额度不足时 `reserve()` 排队等待其他预留 `settle` 释放，若排队后即便所有在飞预留都结算完仍不够则拒绝并抛 `BudgetExceededError`；`settle` 只释放预留、不重复记账（真实消费仍由 `chargeTokens` 单一入口计入，避免双计） |
 | `overlay-vault.ts` | 读写隔离层：agent 读操作走 vault 快照，写操作累积为内存 diff，commit 时才一次性落地 |
 | `checkpoint.ts` | `loadCheckpoint(jobId)` → `IngestCheckpoint`；内存索引 + 落盘双写（checkpoints-repo）；挂于 `AgentContext.checkpoint?`，缺省时 orchestrator 行为不变。kinds：chunk-summary/plan/writer-page/writer-outline/writer-section/enricher-page/verifier-page/`supplement-page`（re-enrich 专用，`getSupplementPage/putSupplementPage`）+ `cited-sources`（⑨ 续传补源：整张 `CitedSource[]` 单 blob，`getCitedSources/putCitedSources`，`verify-page` record 后 persist、`ingest-service` pipeline 前 rehydrate） |
@@ -351,6 +355,7 @@ src/server/agents/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-15 | 七份教学模板限原版升级。大纲约定复算条件，正文交代关键依据，自检保留可独立阅读的图示说明。 |
 | 2026-12-15 | 记录核查覆盖范围和引用依据，保留既有来源与页头。 |
 | 2026-12-15 | 区分全库空与单页无召回，CLI 整页及分节写作可省去本主题查库。 |
 | 2026-12-12 | 启动 Agent、结构化或组合重试、CLI 下一步时统一检查额度。组合 API 未提交有效 finish 时，先结算该尝试已报告的用量。可用量为未预留额度加本页剩余预留，实耗达上限或只剩其他页预留时不再启动。fanout 统一绑定本页预留，API、大纲、逐节和配图共享同一额度。 |

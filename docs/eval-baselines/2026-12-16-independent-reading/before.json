@@ -1,0 +1,91 @@
+{
+  "label": "before",
+  "generatedAt": "2026-12-15T15:59:06.124Z",
+  "files": [
+    "projection.md",
+    "rhythm.md",
+    "chronology.md",
+    "basis.md",
+    "seminar.md",
+    "reservoir.md"
+  ],
+  "pages": [
+    {
+      "slug": "projection",
+      "scores": {
+        "difficultyExposition": 3,
+        "workedExamples": 5,
+        "stepContinuity": 4,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "comments": "飞船算例逐步给出坐标变换、透视除法和裁剪判断的代入过程，读者可以复算两个点在不同画幅下的位置。最弱的是难点讲解，文章直接给出裁剪坐标公式，缺少从视锥几何推导深度与宽高比如何决定横向投影的过程，跨界线段也只描述了裁剪结果，没有算出交点。"
+    },
+    {
+      "slug": "rhythm",
+      "scores": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "comments": "Nick，文章用两小节里相同的空扫动作，对照琴弦仍在振动和已被闷音截断的两种状态，并逐格说明怎么弹、应该听到什么。术语定义最弱，开头先用到「八分格」，到节拍器练习才说明每拍分成两格。"
+    },
+    {
+      "slug": "chronology",
+      "scores": {
+        "difficultyExposition": 4,
+        "workedExamples": 4,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "comments": "文章清楚区分了事件年代与材料年代，并用卡法撤围和鸟喙面具的例子逐步说明证据能支持哪些结论。最弱的是示例演练：传播因果一节列出了所需证据，但没有用一组具体的疫情时间和船只行程演示如何交叉核对并得出判断。"
+    },
+    {
+      "slug": "basis",
+      "scores": {
+        "difficultyExposition": 4,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "comments": "三组输出基的算例逐项求出系数，再用任意输入还原同一个像，清楚解释了矩阵为何可能改变或保持原样，但一般情形的逐列判据只在开头点到。术语定义相对最弱，「基」和「线性映射」在首次实质使用时依赖读者的先备知识。"
+    },
+    {
+      "slug": "seminar",
+      "scores": {
+        "difficultyExposition": 4,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 3,
+        "structure": 5
+      },
+      "comments": "文章用两名学生同样沉默的对照，逐步说明哪些证据支持对投入和实践感的判断，再用教师评审的例子区分关系中的位置与公开表达的立场。术语定义是最弱的一项，核心术语「场域」在定义 illusio 时已被使用，却没有得到解释或链接。"
+    },
+    {
+      "slug": "reservoir",
+      "scores": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "comments": "文章解释了为何用 B 箱容量计算停泵门槛、为何两箱水量的变化大小相等，并用逐分钟计算和读数复算展示了如何判断停泵。术语定义相对最弱，开头先用了「门槛」，下一节才说明它是 B 箱容量的 60%。"
+    }
+  ],
+  "summary": {
+    "pageCount": 6,
+    "byDimension": {
+      "difficultyExposition": 4.166666666666667,
+      "workedExamples": 4.833333333333333,
+      "stepContinuity": 4.833333333333333,
+      "termDefinition": 3.8333333333333335,
+      "structure": 5
+    },
+    "overall": 4.533333333333333
+  }
+}

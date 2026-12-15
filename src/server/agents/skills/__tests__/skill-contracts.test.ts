@@ -318,3 +318,31 @@ describe('ingest-writer-outline outputSchema 的 provider 兼容性（S1 补跑�
     expect(offenders).toEqual([]);
   });
 });
+
+describe('直接进入一页也能核对关键推导', () => {
+  it.each(['ingest-planner', 'ingest-writer', 'ingest-writer-outline', 'ingest-writer-section', 'ingest-enricher'])(
+    '%s 背景仅作可选提示，明确简报优先', id => {
+      expect(readSkill(id)).toMatch(/never.*paraphrase.*infer|never.*paraphrase.*imply/i);
+      expect(readSkill(id)).toMatch(/readerContext.*optional.*brief.*priority/i);
+    },
+  );
+  it('把关键起点写入大纲，导语按单字符串交付', () => {
+    const s = readSkill('ingest-writer-outline');
+    expect(s).toMatch(/lead.*one JSON string/i);
+    expect(s).toMatch(/runningExample.*units.*intermediate/i);
+  });
+  it.each(['ingest-writer', 'ingest-writer-section'])('%s 正文足以独立复算', id => {
+    const s = readSkill(id);
+    expect(s).toMatch(/in the prose.*inputs.*units.*recompute/i);
+    expect(s).not.toMatch(/verifier stage fact-checks the prose/i);
+  });
+  it.each(['ingest-writer', 'ingest-writer-section', 'reenrich-supplement'])('%s 图位有独立说明', id => {
+    expect(readSkill(id)).not.toMatch(/bulleted text|text the reader sees/i);
+    expect(readSkill(id)).toMatch(/^fallback: .*without the image/m);
+  });
+  it('自测核对前提，自检保护读者说明', () => {
+    expect(readSkill('ingest-enricher')).not.toMatch(/bulleted text|text the reader sees/i);
+    expect(readSkill('ingest-enricher')).toMatch(/check.*premise.*answer/i);
+    expect(readSkill('ingest-verifier')).toMatch(/diagram.*drawing instructions/i);
+  });
+});

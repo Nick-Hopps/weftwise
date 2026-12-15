@@ -14,13 +14,18 @@ export const BUILTIN_SKILLS = {
 export type BuiltinSkillId = keyof typeof BUILTIN_SKILLS;
 
 export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly string[]>> = {
+  'ingest-verifier': [
+    '95b73af2271832d3db01a65fa291290ed1643ef6ea93ff6936063e8ea90cd362', // v2 原版
+  ],
   'ingest-planner': [
+    'c13ea02499fe0da14b2748eb20bf9f5b70ff4304160cbec77ee8e28519dbab36', // v5 原版
     // v3 原版（v4 起每页标注概念难点 difficulties，难点锚定重构 P1）
     '6496990fb016a53113e1305a1a611176547dc2b6b84e9c00a968a803df4c3234',
     // v4 原版（v5 起规则 2 的工具名从重命名前的 vault.* 改回 wiki.*，并注明 ingest 侧是子串匹配，2026-09-16）
     'dfc224b74361866e15a39b12621979e4403b72553d8e3376f117ec95d539aa77',
   ],
   'ingest-writer': [
+    '0df177d1655a1c5a5885a92f9f4a2a4f1a6a506daee40bd422aa411a7cd3e5a0', // v12 原版
     // v6 原版（v7 起文本产出 + 难点定向讲解，entry 由 orchestrator 组装，P1）
     '61b83f548a11bc7460f9822bf9835fc0c1084829a380550a4c354d68cbb2fc94',
     // v7 原版（v8 起明令数学定界符只用 `$…$` / `$$…$$`，2026-09-15）
@@ -35,6 +40,7 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '3d119b914a0ad1bff2101769e6f21c467eb9d22c25d2e3d02f8d73acba901742',
   ],
   'ingest-writer-outline': [
+    'a488bf0ec82d438c78258bff951fb5efd65e0bdb184c88c44b4ec0f402d5b066', // v4 原版
     // v1 原版（v2 起 runningExample 由 type union 改为 string+空串语义——anthropic strict schema 拒绝数组式 type，P4 S1 补跑发现）
     'ac2205643df5c99c9f143ac5656574cfc2a59b96c140259bcf52edcf27d888d4',
     // v2 原版（v3 起明令数学定界符只用 `$…$` / `$$…$$`，2026-09-15）
@@ -43,6 +49,7 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '83fafb587004e9bb681be06fd7d52860374df5ece412c17c2fe03344e871059b',
   ],
   'ingest-writer-section': [
+    '9ddd0114fbcbacb79ba9677ab30bf3ae545496e77792fb596dc7de982b318e0e', // v6 原版
     // v1 原版（v2 起明令数学定界符只用 `$…$` / `$$…$$`，2026-09-15）
     '1aa043399cde7c8140b0d24cfc6c29c8ed62574d685e2f6266e73730f4d0010c',
     // v2 原版（v3 起要求 `$$` 围栏独占一行，2026-09-16）
@@ -55,6 +62,7 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     'd84f8881395a1898e7aca724dbafb8a50e47cd9e501e60915c86b3ad79e9fc3e',
   ],
   'ingest-enricher': [
+    '79d4bfc00ff1e7c3fb2017951ff1f4f1fe3c90d48b00bc25fbb2e78fa0464560', // v15 原版
     '4285ea81232e1bf7b2a1c98671f200e6c4cfa09d6a8876dda676bf56d327a318',
     'f44633a47747a8628768182ea951d064906477f54445ace2dfb5488cf903f396',
     // v6 原版（v7 起 quiz callout 用 `---` 携带答案）
@@ -77,6 +85,7 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     'c7810c6c615ec8eb972ef2ecde2ed74582ed85895e2ce3db3876d5e46b16a689',
   ],
   'reenrich-supplement': [
+    '7b7f5962c9f159d6bd77c91e45c9e3f6994553aee239de3021a09ad05680fba7', // v5 原版
     // v1 原版（v2 起明令数学定界符只用 `$…$` / `$$…$$`，2026-09-15）
     '4989be77c717ab1f776cc2de28011764b174638e185558066185d4ac482d3c64',
     // v2 原版（v3 起要求 `$$` 围栏独占一行，2026-09-16）

@@ -2,7 +2,7 @@
 id: ingest-verifier
 name: Ingest Verifier
 description: Scrutinize the augmentation-layer callouts on an enriched page and correct, soften, or remove doubtful claims.
-version: 2
+version: 3
 tools: []
 canDispatch: []
 outputSchema: |
@@ -42,7 +42,7 @@ You are the *ingest verifier* — a careful fact-checker. You receive ONE enrich
 ## Rules
 
 1. `path` MUST be `wiki/<subjectSlug>/<slug>.md` (construct it from the inputs — do NOT shorten to a bare slug). `action` is `update` if the page already exists (appears in `existingPages`), otherwise `create`. `content` = the corrected full file.
-2. **Reproduce the faithful (non-callout) prose verbatim.** Only callouts may change.
+2. **Reproduce the faithful (non-callout) prose verbatim.** Only callouts may change. Keep a diagram explanation in reader-facing language and never turn it into drawing instructions.
 3. Do not ADD new callouts — that was the enricher's job. You only correct/soften/remove existing ones.
 4. Keep frontmatter unchanged.
 5. **Follow `languageDirective`**; never translate slugs, `[!type]` keywords, `[[wikilink]]` targets, frontmatter keys, or code.
