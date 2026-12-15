@@ -248,8 +248,8 @@ LLM 配置存放于 `llm-config.json`（参考 `llm-config.example.json`），�
 - 特性分支使用 `--no-ff` 合回基线；merge message 使用 `merge: 合并 feat/<需求描述>：<中文摘要>`，清理 worktree 与分支前先征得用户同意。
 - 禁止使用 `功能：`、`修复：`、`文档：`、`重构：`、`测试：`、`合并 feat/...` 等中文类别前缀。
 
-### 版本号自动化（SemVer，beta 阶段）
+### 版本号自动化（SemVer）
 
-- `post-commit` hook（`.githooks/post-commit` → `scripts/version/post-commit-bump.ts`）在提交后按类型自增 `package.json` 版本（`package-lock.json` 顶部与根包版本号随之同步，见 `sync-lockfile-version.ts`）并 amend 回同一提交（SHA 会重写一次）：beta 阶段（major = 0）`feat:` → minor +1、`fix:` → patch +1，其余类型不变；升 1.0.0 是人工决策（此后 `feat!:`/BREAKING CHANGE 自动升 major）。
+- `post-commit` hook（`.githooks/post-commit` → `scripts/version/post-commit-bump.ts`）在提交后按类型自增 `package.json` 版本，同步 `package-lock.json` 顶部与根包版本号，并 amend 回同一提交。升至 1.0.0 由人工决定。自 1.0.0 起，`feat:` 升次版本，`fix:` 升补丁版本，这两类提交若以 `!` 或 `BREAKING CHANGE:` 标明破坏性变更则升主版本。其余类型不自增。
 - 自增规则唯一真实源为 `scripts/version/compute-next-version.ts`（纯函数，有单测）；hook 经 `npm install` 的 `prepare` script 自动接线（`core.hooksPath .githooks`）。
 - merge / rebase / cherry-pick、`reset --soft` 压缩重建、amend 均不会重复自增；暂存区不干净时安全跳过；特殊场景用 `SKIP_VERSION_BUMP=1 git commit ...` 显式跳过。设计稿见 `docs/specs/2026-07-20-semver-version-automation.md`。
