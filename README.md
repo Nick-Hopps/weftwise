@@ -235,6 +235,7 @@ Web 与 Worker 应使用同一项目目录。模型路由保存到 `llm-config.j
 
 - **认证与隔离**　仅在自己控制的本地实例启用。每次推理使用空临时目录和独立会话。Codex 复用保存的登录，为避免启动个人 MCP、插件和钩子，跳过用户 config.toml；其中的默认模型和自定义供应商也不会加载。Claude Code 保留用户级登录、网关和模型别名，启用安全模式并关闭内置工具及 MCP。应用不会把 `OPENAI_API_KEY`、`CODEX_API_KEY` 或 `ANTHROPIC_API_KEY` 注入 CLI。Claude 网关可由用户级设置或 `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN` 指定。
 - **范围与用量**　模型请求仍会发送到对应客户端的服务。导入、问答和工具往返各自消耗额度，每步都带上所需历史。工具仍由 Weftwise 执行。CLI 的模型和采样支持由客户端决定，`maxTokens` 可供应用估算预算，无法硬性限制 CLI 输出。Codex 在最终消息到达后显示正文，Claude Code 可增量显示。登录或额度错误会明确失败。用量页按每次 CLI 报告的终态统计，包含失败后重试的用量。进程在返回终态之前中断时，应用无法确认消耗。
+- **自动写作**　新主题还没有页面时，CLI 整页和逐节写作省去本主题查页。已有页面仍可查阅。完整正文缺少文本标记时可继续，工具请求和结构化输出仍按原协议校验。
 - **其他能力**　图片生成、图片核查和向量嵌入仍需分别设置支持该能力的 `ingest:image`、`ingest:image-check`、`embedding`。纯 CLI 示例仅覆盖文本。
 - **可选验收**　`node --import tsx scripts/smoke-cli-provider.ts codex-cli object` 会发出一次合成请求。可将 provider 换成 `claude-code`，模式可选 `text`、`object` 或 `tool`（最多两步）。这些命令会消耗客户端额度。
 

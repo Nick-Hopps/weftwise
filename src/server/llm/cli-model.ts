@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   LanguageModelV2, LanguageModelV2CallOptions, LanguageModelV2StreamPart, LanguageModelV2ToolCall, LanguageModelV2Usage,
 } from '@ai-sdk/provider';
+import { extractFirstJsonValue } from './json-value';
 import { cliEvents } from './cli-events';
 import { runCli, type CliProvider } from './cli-process';
 import { LLMProviderError } from './errors';
@@ -57,7 +58,37 @@ function toolRequest(body: string, tools: ReturnType<typeof requestFor>['tools']
   return { type: 'tool-call', toolCallId: randomUUID(), toolName: request.name, input: JSON.stringify(request.input) };
 }
 
+// 只有采集正文允许缺少文本标记。疑似协议、工具参数或混合输出不能降为文章。
+function writerText(text: string): string {
+  const answer = text.replace(/^\s*WEFTWISE_TEXT\r?\n/, '');
+  const body = answer.trim();
+  const fenced = body.match(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\n```$/i);
+  const candidate = fenced && !fenced[1].includes('\n```') ? fenced[1].trim() : body;
+  let bareObject = false;
+  if (/^(?:\{|\[\s*\{)/.test(candidate)) {
+    try {
+      const first = extractFirstJsonValue(candidate);
+      const parsed: unknown = JSON.parse(first ?? candidate);
+      const objects: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
+      bareObject = (answer === text && first === candidate) || objects.some(value => value && typeof value === 'object'
+        && ('slug' in value || 'query' in value || 'input' in value || 'arguments' in value));
+    } catch {
+      // 格式残缺的独立参数仍需拒收。围栏后有讲解的教材不走此分支。
+      bareObject = true;
+    }
+  }
+  // 只认协议和调用形态。教材里的独立 name / input 字段不能拼成一次调用。
+  const toolSyntax = /\b(?:wiki[._](?:read|search)|finish)\s*\(/i.test(answer)
+    || /["'](?:name|tool)["']\s*:\s*["'](?:wiki[._][\w.-]+|finish)["']/i.test(answer)
+    || /["']tool_calls?["']\s*:/i.test(answer);
+  if (bareObject || toolSyntax || /\bWEFTWISE_(?:CALL|TEXT)\b/i.test(answer)) {
+    throw new LLMProviderError('CLI 正文中包含无法识别的工具协议');
+  }
+  return answer;
+}
+
 export interface CliHooks {
+  writerBody?: boolean;
   beforeStep?: () => void;
   checkCancelled?: () => void;
   onUsage?: (usage: LanguageModelV2Usage) => void;
@@ -70,10 +101,13 @@ export function createCliModel(provider: CliProvider, modelId: string, timeoutMs
     const request = requestFor(options);
     const timeout = AbortSignal.timeout(timeoutMs);
     const signal = options.abortSignal ? AbortSignal.any([options.abortSignal, timeout]) : timeout;
+    const writer = hooks?.writerBody && !request.json && !request.mustCall;
     // 带工具时先分辨首行协议。工具参数和结构化输出在收到成功终态之前不能发布。
     let buffer = '';
     let textMode = !request.tools.length;
     const events = cliEvents(provider, send && !request.json ? delta => {
+      // Writer 由服务端聚合后组装，不向上游提前发布尚未判定的片段。
+      if (writer) return;
       if (textMode) return send(delta);
       buffer += delta;
       const start = buffer.match(/^\s*WEFTWISE_TEXT\r?\n/);
@@ -93,14 +127,15 @@ export function createCliModel(provider: CliProvider, modelId: string, timeoutMs
       if (call) {
         return { content: [toolRequest(call[1], request.tools)], usage, finishReason: 'tool-calls' as const, warnings: [] };
       }
-      if (request.mustCall || !/^\s*WEFTWISE_TEXT\r?\n/.test(text)) {
+      if (!writer && (request.mustCall || !/^\s*WEFTWISE_TEXT\r?\n/.test(text))) {
         throw new LLMProviderError('CLI 未按约定返回工具调用或正文');
       }
     }
-    const answer = request.tools.length ? text.replace(/^\s*WEFTWISE_TEXT\r?\n/, '') :
+    const answer = writer ? writerText(text)
+      : request.tools.length ? text.replace(/^\s*WEFTWISE_TEXT\r?\n/, '') :
       request.json ? text.replace(/^\s*\x60{3}(?:json)?\s*\n([\s\S]*?)\n\x60{3}\s*$/i, '$1') : text;
     if (!answer.trim()) throw new LLMProviderError('CLI 返回空正文');
-    if (request.json) send?.(answer);
+    if (request.json || writer) send?.(answer);
     return { content: [{ type: 'text' as const, text: answer }], usage, finishReason: 'stop' as const, warnings: [] };
   }
 

@@ -8,11 +8,12 @@ vi.mock('../../db/repos/subjects-repo', () => ({
 }));
 
 const pagesState = vi.hoisted(() => ({
+  empty: false,
   extraAfterCommit: [] as Array<{ slug: string; title: string; summary: string; tags?: string[] }>,
   committed: false,
 }));
 vi.mock('../../db/repos/pages-repo', () => ({
-  getAllPages: () => [
+  getAllPages: () => pagesState.empty ? [] : [
     { slug: 'existing-a', title: 'Existing A', summary: 'sum A' },
     ...(pagesState.committed ? pagesState.extraAfterCommit : []),
   ],
@@ -485,6 +486,20 @@ describe('ingest-service', () => {
     expect(indexEntry.content).toContain('[[existing-a|Existing A]]');
     const logEntry = supplied.find((e) => e.path === 'wiki/general/log.md')!;
     expect(logEntry.content).toContain('ingested "doc.txt"');
+  });
+
+  it.each([true, false])('以完整主题清单判断空库 %s，不把开关传入提示', async empty => {
+    mockCleanText = '一段正文。';
+    mockRunPipeline.mockClear();
+    pagesState.empty = empty;
+    try {
+      await handlers.get('ingest')!(makeJob(), vi.fn());
+      const opts = (mockRunPipeline.mock.calls as unknown as Array<[unknown]>)[0][0];
+      expect(opts).toMatchObject({ ctx: { emptySubjectAtIngest: empty } });
+      expect(opts).not.toHaveProperty('initialInput.emptySubjectAtIngest');
+    } finally {
+      pagesState.empty = false;
+    }
   });
 
   it('小文件走 inline：无 map 步，chunkRefs.content 已填全文，existingPages 实读', async () => {

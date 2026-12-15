@@ -386,6 +386,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     .getAllPages(subjectId)
     .map((p) => ({ slug: p.slug, title: p.title, summary: p.summary, tags: p.tags }));
 
+  ctx.emptySubjectAtIngest = existingPages.length === 0;
   const languageDirective = renderLanguageDirective(getWikiLanguage());
 
   const augmentationLevel = subject.augmentationLevel;

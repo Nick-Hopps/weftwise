@@ -6,6 +6,7 @@ import { collectStreamText, collectStreamObject } from '../../llm/stream-aggrega
 import { randomUUID } from 'node:crypto';
 import type { ZodSchema } from 'zod';
 import type { AgentContext, SkillTemplate } from '../types';
+import { extractFirstJsonValue } from '../../llm/json-value';
 import { createCliRun, safeCliError } from '../../llm/cli-run';
 import { isCliRoute } from '../../llm/config-schema';
 import { resolveTask } from '../../llm/task-router';
@@ -64,8 +65,14 @@ export async function runAgentLoop(opts: {
     beforeStep: () => ctx.budget.assertWithin(),
     chargeTokens: n => ctx.budget.chargeTokens(n),
   });
-  const model = resolveModel(route, cli?.hooks);
-  const toolDefs = ctx.toolRegistry.resolve(skill.tools);
+  const writerBody = !!cli && ctx.job.type === 'ingest' && !skill.outputSchema
+    && (skill.id === 'ingest-writer' || skill.id === 'ingest-writer-section');
+  const model = resolveModel(route, writerBody ? { ...cli.hooks, writerBody } : cli?.hooks);
+  const declaredTools = ctx.toolRegistry.resolve(skill.tools);
+  // 同批新页尚未写入，查库工具只读本批开始时的页面。不能用裁剪后的 existingPages 判断。
+  const toolDefs = writerBody && ctx.emptySubjectAtIngest && readStringProperty(input, 'existingPageContent') === undefined
+    ? declaredTools.filter(t => t.name !== 'wiki.read' && t.name !== 'wiki.search')
+    : declaredTools;
   const currentPageSlug = currentPageSlugForSkill(skill.id, input);
   const draftContent = currentPageSlug ? readStringProperty(input, 'draftContent') : undefined;
   const toolCtx = agentToolContext(ctx, currentPageSlug, {
@@ -577,42 +584,6 @@ function parseJsonValue(text: string): unknown | undefined {
     if (!extracted) return undefined;
     try { return JSON.parse(extracted); } catch { return undefined; }
   }
-}
-
-function extractFirstJsonValue(text: string): string | null {
-  const start = text.search(/[\[{]/);
-  if (start < 0) return null;
-
-  const opener = text[start];
-  const closer = opener === '{' ? '}' : ']';
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-
-  for (let i = start; i < text.length; i += 1) {
-    const char = text[i];
-    if (inString) {
-      if (escaped) {
-        escaped = false;
-      } else if (char === '\\') {
-        escaped = true;
-      } else if (char === '"') {
-        inString = false;
-      }
-      continue;
-    }
-
-    if (char === '"') {
-      inString = true;
-    } else if (char === opener) {
-      depth += 1;
-    } else if (char === closer) {
-      depth -= 1;
-      if (depth === 0) return text.slice(start, i + 1);
-    }
-  }
-
-  return null;
 }
 
 /**

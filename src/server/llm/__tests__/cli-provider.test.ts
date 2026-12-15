@@ -523,3 +523,144 @@ it('同名 Codex profile 切换专用身份时隔离终端登录，并保留旧�
   expect(LLMProviderProfileSchema.safeParse({ provider: 'claude-code', auth: 'weftwise' }).success).toBe(false);
   expect(LLMProviderProfileSchema.safeParse({ provider: 'codex-cli', auth: '/tmp' }).success).toBe(false);
 });
+
+describe.each(providers)('%s 采集正文协议', provider => {
+  const command = provider === 'codex-cli' ? 'codex' : 'claude';
+
+  async function writer(id: string, empty?: boolean) {
+    const { runAgentLoop } = await import('../../agents/runtime/agent-loop');
+    const setup = await setupRun(provider);
+    const opts = setup.agentOptions(true);
+    const ctx = Object.assign(opts.ctx, { emptySubjectAtIngest: empty });
+    const resolve = vi.spyOn(ctx.toolRegistry, 'resolve');
+    resolve.mockImplementation(names => names.map(name => ({
+      name, description: name, sideEffect: 'none', inputSchema: z.object({ slug: z.string() }),
+      outputSchema: z.unknown(), handler: setup.execute, source: 'builtin',
+    } as unknown as import('../../agents/types').ToolDef)));
+    const skill = { ...opts.skill, id, tools: ['wiki.read'], outputSchema: undefined };
+    return { ...setup, skill, run: () => runAgentLoop({ ctx, skill, input: { existingPages: [] } }) };
+  }
+
+  it.each(['ingest-writer','ingest-writer-section'])('%s 空库不提供查页工具，兼容旧文本标记', async id => {
+    const { run, skill, record } = await writer(id, true);
+    fake(command, `
+      const req = JSON.parse(stdin.split('\\n').find(line => line.startsWith('{')));
+      if (req.tools.length) process.exit(4);
+      reply('WEFTWISE_TEXT\\n按每一格复算。');
+    `);
+    expect((await run()).output).toBe('按每一格复算。');
+    expect(skill.tools).toEqual(['wiki.read']);
+    expect(record).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, undefined])('空检索子集不代表空库，已知为空 %s', async empty => {
+    const { run, execute, record } = await writer('ingest-writer-section', empty);
+    fake(command, `
+      const req = JSON.parse(stdin.split('\\n').find(line => line.startsWith('{')));
+      if (!req.tools.some(t=>t.name==='wiki_read')) process.exit(4);
+      if (req.messages.some(m=>m.role==='tool')) reply('## 复算\\n\\n输出坐标乘上新基，仍然得到原向量。');
+      else reply('WEFTWISE_CALL\\n{"name":"wiki_read","input":{"slug":"demo"}}');
+    `);
+    expect((await run()).output).toBe('## 复算\n\n输出坐标乘上新基，仍然得到原向量。');
+    expect(execute).toHaveBeenCalledOnce();
+    expect(record).toHaveBeenCalledTimes(2);
+  });
+
+  it('兼容正文里的普通 JSON 教材，不把 name 属性误当作工具', async () => {
+    const { run } = await writer('ingest-writer', false);
+    const body = '下面是名称字段的示例。\n\n```json\n{"name":"apple"}\n```';
+    fake(command, 'reply(' + JSON.stringify(body) + ')');
+    expect((await run()).output).toBe(body);
+  });
+
+  it('未标记的工具表达式不能作为已有主题的新正文', async () => {
+    const { run, execute } = await writer('ingest-writer-section', false);
+    fake(command, "reply('wiki_read({\"slug\":\"demo\"})')");
+    await expect(run()).rejects.toThrow();
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+
+  it.each([
+    '先查一下：wiki_read({"slug":"demo"})',
+    '- wiki_search({"query":"boats"})',
+    '```json\n{"slug":"demo"}\n```',
+    '先查资料。\n{"input": {"slug":"demo"}, "name":"wiki_read"}',
+  ])('行内、列表和围栏中的工具请求都不能提交为文章 %s', async text => {
+    const { run, record, execute, emit } = await writer('ingest-writer-section', false);
+    fake(command, 'reply(' + JSON.stringify(text) + ')');
+    await expect(run()).rejects.toThrow();
+    expect(execute).not.toHaveBeenCalled();
+    expect(record).toHaveBeenCalledOnce();
+    expect(emit.mock.calls.map(args => args[0])).not.toContain('agent:run-completed');
+  });
+
+  it.each(['WEFTWISE_TEXT\n', ''])('同一篇教材可以介绍独立的 JSON 示例 %s', async prefix => {
+    const { run, record } = await writer('ingest-writer', false);
+    const body = '名称示例 {"name":"apple"}\n输入示例 {"input":"abc"}\n工具示例 {"tool":"hammer"}';
+    fake(command, 'reply(' + JSON.stringify(prefix + body) + ')');
+    expect((await run()).output).toBe(body);
+    expect(record).toHaveBeenCalledOnce();
+  });
+  it('有明确标记时保留单个普通对象示例', async () => {
+    const { run } = await writer('ingest-writer', false);
+    fake(command, 'reply(' + JSON.stringify('WEFTWISE_TEXT\n{"tool":"hammer"}') + ')');
+    expect((await run()).output).toBe('{"tool":"hammer"}');
+  });
+
+  it.each(['finish({"text":"正文"})', 'WEFTWISE_TEXT\n{"slug":"demo"}', 'WEFTWISE_TEXT\n{"query":"词条"}'])(
+    '纯参数和未授权 finish 不能变成文章 %s', async text => {
+      const { run, execute } = await writer('ingest-writer', false);
+      fake(command, 'reply(' + JSON.stringify(text) + ')');
+      await expect(run()).rejects.toThrow();
+      expect(execute).not.toHaveBeenCalled();
+    },
+  );
+  it('允许无标记教材以 JSON 代码块开篇', async () => {
+    const { run } = await writer('ingest-writer-section', false);
+    const body = '```json\n{"name":"apple"}\n```\n\n上例的 name 字段表示商品名称。';
+    fake(command, 'reply(' + JSON.stringify(body) + ')');
+    expect((await run()).output).toBe(body);
+  });
+
+  it('保留含多段 JSON 代码块的教材', async () => {
+    const { run } = await writer('ingest-writer', false);
+    const body = '```json\n{"name":"pear"}\n```\n\n第二个例子改为：\n```json\n{"name":"apple"}\n```';
+    fake(command, 'reply(' + JSON.stringify(body) + ')');
+    expect((await run()).output).toBe(body);
+  });
+
+  it.each(['WEFTWISE_TEXT\n', ''])('保留普通对象后的讲解 %s', async prefix => {
+    const { run } = await writer('ingest-writer-section', false);
+    const body = '{"name":"apple"}\n\n上例的 name 字段表示商品名称。';
+    fake(command, 'reply(' + JSON.stringify(prefix + body) + ')');
+    expect((await run()).output).toBe(body);
+  });
+
+  it('非写作调用仍须使用明确协议', async () => {
+    const { run } = await writer('ingest-planner', true);
+    fake(command, "reply('一段未标记的规划。')");
+    await expect(run()).rejects.toThrow(/协议|工具/);
+  });
+
+  it.each([
+    ' ', 'WEFTWISE_CALL\n{"name":"wiki_delete","input":{}}',
+    '正文。\nWEFTWISE_CALL\n{"name":"wiki_read","input":{}}',
+    'WEFTWISE_TEXT\n正文。\nWEFTWISE_CALL\n{}',
+    '{"name":"wiki_read","input":{"slug":"a"}}',
+    '先读一页。\n{"name": "wiki_read", "input": {"slug":"a"}}',
+    'WEFTWISE_TEXT', '```json\n{"name":"wiki_read","input":{}}\n```',
+  ])('不接纳空白、混合指令或工具参数 %s', async text => {
+    const { run, execute, record } = await writer('ingest-writer-section', true);
+    fake(command, 'reply(' + JSON.stringify(text) + ')');
+    await expect(run()).rejects.toThrow();
+    expect(execute).not.toHaveBeenCalled();
+    expect(record).toHaveBeenCalledOnce();
+  });
+  it('已输出正文后异常退出仍失败且保留用量', async () => {
+    const { run, record } = await writer('ingest-writer', false);
+    fake(command, "reply('正文。');process.exitCode=7");
+    await expect(run()).rejects.toThrow();
+    expect(record).toHaveBeenCalledOnce();
+  });
+});

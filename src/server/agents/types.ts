@@ -138,6 +138,8 @@ export interface CitedSource {
 }
 
 export interface AgentContext {
+  /** 采集开始时整个主题的页面清单为空。缺省代表未知，不能从单页检索子集推断。 */
+  emptySubjectAtIngest?: boolean;
   job: Job;
   subject: Subject;
   emit: (eventType: string, message: string, data?: Record<string, unknown>) => void;

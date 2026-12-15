@@ -78,6 +78,8 @@ ingest-service.ts
 
 本机 CLI 的 Agent 仍使用同一套 ToolSet 和权限。每个步骤独立启动客户端，收到合格的 finish 就结束组合循环。Worker 每两秒检查任务取消并向 CLI 传递中止信号。启动每步前、交给 SDK 执行工具前和收尾时再次检查。CLI 逐次报告用量并扣预算，fanout 子任务先抵扣自己的预留。关联步骤的总用量和缓存命中包含重试。
 
+正文 Writer 在 CLI 下仅信任采集开始时的全主题空库标记。首次写入没有本主题页面可查时省去 wiki.read 和 wiki.search，保持其他工具和权限处理不变。API、增量写作和未知状态沿用原工具。组合输出仍要求 finish。
+
 **执行路径分支**（`compile.ts` + `agent-loop.ts`）：
 - **有 tools + 有 outputSchema → 组合路径**：`compileToolSet` 额外合成 `finish` 工具（`FINISH_TOOL_NAME`）；agent-loop 末步触发 `finish` 时由 `synthesizeFinishTool(schema, capture)` 捕获结构化输出，`prepareStep` 在最后一步强制结束循环。Planner 和 Enricher 走此路径，底层 `streamText` 聚合后捕获结构化结果。
 - **无 tools + 有 outputSchema → `streamObject` 聚合路径**：verifier 等纯结构化输出 skill 走此路径，`generateStructuredResult` 直接调用，无工具循环；失败后先 `recoverStructuredOutput` 恢复，救不回且为 `NoObjectGeneratedError`（非截断）再带 zod issue 反馈重试 1 次（失败 token 计入预算、步数不额外计，见 `docs/specs/2026-09-08-agent-loop-schema-retries.md`）；enricher 现为有 `image.generate` 工具的组合路径。（`indexer` 已于 T2.1 移除，不再是 skill——index/log 改由 service 层纯函数确定性渲染）
@@ -280,7 +282,7 @@ src/server/agents/tools/builtin/__tests__/
 src/server/agents/
 ├── types.ts                        # 内部类型定义
 ├── runtime/
-│   ├── agent-loop.ts               # 单 agent tool-call 循环
+│   ├── agent-loop.ts               # 单 agent 循环及 CLI 正文工具选择
 │   ├── orchestrator.ts             # 多 step 流水线驱动（含 checkpointAs 逐页续传）
 │   ├── budget.ts                   # BudgetTracker
 │   ├── overlay-vault.ts            # 读写隔离层
@@ -341,6 +343,7 @@ src/server/agents/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-15 | 区分全库空与单页无召回，CLI 整页及分节写作可省去本主题查库。 |
 | 2026-12-12 | 启动 Agent、结构化或组合重试、CLI 下一步时统一检查额度。组合 API 未提交有效 finish 时，先结算该尝试已报告的用量。可用量为未预留额度加本页剩余预留，实耗达上限或只剩其他页预留时不再启动。fanout 统一绑定本页预留，API、大纲、逐节和配图共享同一额度。 |
 | 2026-12-12 | CLI 逐步抵扣本页预算预留，修复取消竞态，结构化校验失败不再向诊断事件发送模型原文。 |
 | 2026-12-12 | CLI 文本路由接入。组合路径成功提交后停止，三条生成路径支持取消本机进程，多步调用计入完整预算。 |
