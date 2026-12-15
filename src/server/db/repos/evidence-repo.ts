@@ -116,9 +116,9 @@ export function listForPage(userId: string, subjectId: string, slug: string): Ev
 }
 
 /** 图层全量：一次索引扫描 + 内存分组，不做 N 次单页查询。 */
-export function listForSubject(userId: string, subjectId: string): Map<string, EvidenceRow[]> {
+export function listForSubject(userId: string, subjectId: string, options?: { practice?: boolean }): Map<string, EvidenceRow[]> {
   const rows = getDb()
-    .select({ slug: pageEvidence.slug, ...ROW_COLUMNS })
+    .select({ slug: pageEvidence.slug, ...ROW_COLUMNS, ...(options?.practice ? { detail: pageEvidence.detailJson } : {}) })
     .from(pageEvidence)
     .where(and(eq(pageEvidence.userId, userId), eq(pageEvidence.subjectId, subjectId)))
     .orderBy(asc(pageEvidence.createdAt), asc(pageEvidence.id))
@@ -127,8 +127,15 @@ export function listForSubject(userId: string, subjectId: string): Map<string, E
   const grouped = new Map<string, EvidenceRow[]>();
   for (const r of rows) {
     const list = grouped.get(r.slug);
-    if (list) list.push(toRow(r));
-    else grouped.set(r.slug, [toRow(r)]);
+    const row = toRow(r);
+    if (r.detail && (r.kind === 'quiz-correct' || r.kind === 'quiz-wrong')) {
+      try {
+        const fingerprint = JSON.parse(r.detail)?.questionFingerprint;
+        if (typeof fingerprint === 'string' && /^[0-9a-f]{8}$/.test(fingerprint)) row.questionFingerprint = fingerprint;
+      } catch { /* 不完整的旧详情仍可计入自评总数。 */ }
+    }
+    if (list) list.push(row);
+    else grouped.set(r.slug, [row]);
   }
   return grouped;
 }

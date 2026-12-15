@@ -38,7 +38,7 @@
 | 阶段 | `ingest:verifier-triage` | ingest：联网核查 triage（挑存疑断言+query） |
 | 阶段 | `ingest:verifier-apply` | ingest：联网核查 apply（证据驱动改 callout） |
 | 阶段 | `reenrich:supplement` | Re-enrich：补充现有页面正文缺口 |
-| 阶段 | `explain:card` | 选区深入解释卡片正文（Web SSE）；卡片例图复用 `ingest:image` |
+| 阶段 | `explain:card` | 选区深入解释卡片正文（Web SSE，可选主题背景），主动换题用同一路由的结构化输出。卡片例图复用 `ingest:image` |
 | 阶段 | `eval:rubric` | 可理解性五维评分；缺省继承 defaults |
 | 阶段 | `reading-path:summary` | 学习路线：从最终正文生成一句不渲染的排序摘要（frontmatter `pathSummary`）；ingest 收尾 / re-enrich / `reading-path` job 共用 |
 | 阶段 | `reading-path:order` | 学习路线：整体重排或为新页选插入锚点；读本路由的 `maxTokens` / `contextWindow` / `fullRerankLimit` 推算整体重排容量。**只作 `generateStructuredOutput` 的 task 名，不做成 skill**——`skillTaskKey` 只换首个连字符，skill id `reading-path-order` 会路由成 `reading:path-order` |
@@ -287,6 +287,7 @@ src/server/llm/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 选区解释可使用主题背景，换情境练习借用同一文本路由，结果不写正文。 |
 | 2026-12-15 | 讲解、简报与增益指令明确只抽查部分内容，要求写作时核对关键推论。 |
 | 2026-12-15 | CLI 写作允许无标记纯文本，其他工具协议保持严格。 |
 | 2026-12-12 | 计算请求头归属指纹时递归统一对象键顺序，保留数组顺序。 |

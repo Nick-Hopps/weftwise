@@ -70,7 +70,8 @@
 - `wiki-page-elsewhere.tsx` —— 🆕 当目标 subject 没该 slug 但其他 subject 有时给出"也许在 X 中"提示，链接附 `?s=`
 - `tag-link.tsx` 普通标签使用纸签外观，保留原主题的标签链接。
 - `frontmatter-display.tsx` —— 页头 meta 信息展示；标题行右侧 `actions` 插槽渲染统一动作条（Edit 已移入 `PageActions`，不再有内置 `editHref`/Edit 按钮）
-- `quiz-block.tsx` 🆕 —— `[!quiz]` callout 的渲染形态：答案折叠开关（用 `hidden` 属性，**六个消费方一视同仁**——「不剧透」是内容呈现决定）+ 判分按钮（**仅传入 `interactive` 时**）。兼容有 / 无答案两种形态：存量页没有 `---`，退化为直接自评。`quizEvidenceFor(outcome, hasAnswer)` 纯函数承载决策 5 的 strength 不对称——揭晓后判对 strong、无答案自评答对 weak、判错恒 strong
+- `quiz-block.tsx` 中的 Practice 只接受阅读页显式传入的身份和顶层块位置。临时题在原文锚点之外显示。原题与换题共用 Grade，`useAppendEvidence` 用当前阅读页的 subjectSlug 归属自评，在写入成功后才显示已记录。临时题的题干和答案不写入证据。
+- `quiz-block.tsx` —— `[!quiz]` callout 的渲染形态：答案折叠开关（用 `hidden` 属性，**六个消费方一视同仁**——「不剧透」是内容呈现决定）+ 判分按钮（**仅传入 `interactive` 时**）。兼容有 / 无答案两种形态：存量页没有 `---`，退化为直接自评。`quizEvidenceFor(outcome, hasAnswer)` 纯函数承载决策 5 的 strength 不对称——揭晓后判对 strong、无答案自评答对 weak、判错恒 strong
 - `use-page-read-beacon.ts` 🆕 —— D5 读完埋点：滚动到底（复用 `reading-progress` 已导出的纯函数 `calculateReadingProgress`）**且**可见停留 ≥30s 才发一条 `page-read`，会话内按 `subject:slug` 去重。**不改 `ReadingProgress`**——它是纯展示组件，没有也不该有页面身份
 - `page-skeleton.tsx` —— loading skeleton
 - `page-editor.tsx` 全高编辑容器，从 `page-detail` 获取原文，用 `buildTitleSlugMap` 为预览解析链接。编辑区 Ctrl/⌘ + S 与保存按钮复用 PUT，跳过空白、输入法组合、重复按键和提交中状态。未保存时显示提示，刷新和取消会确认。成功后失效缓存，只有草稿仍等于本次提交内容时才回到阅读页。
@@ -237,6 +238,7 @@ src/components/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 阅读页可主动换题，揭晓参考答案后自评，失败可重试。离开页面取消在途请求。 |
 | 2026-12-16 | 阅读页新增先修、背景、应用和建议下一篇，导航在 Markdown 选区之外。 |
 | 2026-12-13 | 统一浮层退场、开关和抽屉动效。补充模态层级、手势清理与异步表单隔离。处理快速重入、内层快捷键、链接预览请求取消、选区工具、图谱位置和减少动态效果。 |
 | 2026-12-12 | 新增探索视图与跨主题搜索，更新导航、图层和问答交互。阅读用纸签与章节书签，编辑增加保存快捷键。工作台及浮层共用布局和焦点管理。评审后补齐主题切换时的流取消、保存中草稿保护、窄屏滚动与图谱退出。 |

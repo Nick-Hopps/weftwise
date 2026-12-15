@@ -468,19 +468,19 @@ function createRemarkSelectionBlocks(): Plugin<[], MdastRoot> {
 // `node.position` 计算 offset，而本插件会插入没有 position 的包装节点——它只重构
 // blockquote **内部**、不影响顶层块 offset，但排最后是零成本的保险。
 
-function createRemarkQuiz(): Plugin<[], MdastRoot> {
+function createRemarkQuiz(markdown: string): Plugin<[], MdastRoot> {
   return function () {
     return function transformer(tree: MdastRoot) {
-      visitQuizzes(tree);
+      visitQuizzes(tree, markdown);
     };
   };
 }
 
-function visitQuizzes(node: MdastNode): void {
+function visitQuizzes(node: MdastNode, markdown: string): void {
   if (!isParent(node)) return;
   for (const child of node.children) {
-    if (isQuizCallout(child)) splitQuizCallout(child as MdastParent & MdastNodeWithData);
-    visitQuizzes(child);
+    if (isQuizCallout(child)) splitQuizCallout(child as MdastParent & MdastNodeWithData, markdown);
+    visitQuizzes(child, markdown);
   }
 }
 
@@ -489,12 +489,17 @@ function isQuizCallout(node: MdastNode): boolean {
   return data?.hProperties?.['data-callout'] === 'quiz';
 }
 
-function splitQuizCallout(bq: MdastParent & MdastNodeWithData): void {
+function splitQuizCallout(bq: MdastParent & MdastNodeWithData, markdown: string): void {
   const breakIndex = bq.children.findIndex((c) => c.type === 'thematicBreak');
 
   // 无分隔符 = 存量页形态：不切分，但仍然给它 quiz 身份（自评交互照样需要）。
   const question = breakIndex === -1 ? bq.children : bq.children.slice(0, breakIndex);
   const answer = breakIndex === -1 ? [] : bq.children.slice(breakIndex + 1);
+
+  // 自评报告另记含公式与链接的原始题干指纹，存量掌握度仍沿用旧锚点。
+  const start = bq.position?.start.offset;
+  const end = question.at(-1)?.position?.end.offset;
+  const fingerprint = start !== undefined && end !== undefined ? fnv1a(markdown.slice(start, end)) : undefined;
 
   // hash 只取**问题段**：证据是关于「这道题」的，enricher 重跑时润色答案措辞
   // 不应该让「他答对过」这件事失效。
@@ -503,6 +508,7 @@ function splitQuizCallout(bq: MdastParent & MdastNodeWithData): void {
     hProperties: {
       ...(bq.data?.hProperties ?? {}),
       'data-quiz-id': fnv1a(collectPlainText(question)),
+      ...(fingerprint && { 'data-question-fingerprint': fingerprint }),
     },
   };
 
@@ -607,7 +613,7 @@ export function renderMarkdown(
   remark = remark.use(createRemarkCallouts()).use(createRemarkMermaid()).use(createRemarkWikiLinks(resolver));
   if (options?.selectionBlocks) remark = remark.use(createRemarkSelectionBlocks());
   // 必须排在 selectionBlocks 之后：本插件会插入没有 position 的包装节点（决策 6）。
-  remark = remark.use(createRemarkQuiz());
+  remark = remark.use(createRemarkQuiz(content));
 
   // 桥接到 hast 后进入 rehype 阶段：rehype-katex（可选）渲染 math 节点；
   // throwOnError:false 保证非法 LaTeX 不会让同步 processSync 抛错、整页崩溃。
@@ -673,7 +679,15 @@ export function renderMarkdown(
           if (calloutType === 'quiz' && typeof quizId === 'string') {
             // 能力只从这里流入：`interactive` 是 renderMarkdown 的入参，
             // QuizBlock 自己既不知道也无从推断当前是阅读页还是编辑器预览。
-            return createElement(QuizBlock, { ...props, quizId, interactive }, props.children);
+            const attrs = props as Record<string, unknown>;
+            const blockStart = Number(attrs['data-md-block-start']);
+            const blockEnd = Number(attrs['data-md-block-end']);
+            const location = interactive && Number.isInteger(blockStart) && blockEnd > blockStart
+              ? { blockStart, blockEnd, fingerprint: fnv1a(source.slice(blockStart, blockEnd)) }
+              : undefined;
+            const key = [interactive?.subjectSlug, interactive?.pageSlug, quizId, blockStart, location?.fingerprint].join(':');
+            const questionFingerprint = attrs['data-question-fingerprint'] as string | undefined;
+            return createElement(QuizBlock, { ...props, key, quizId, interactive, location, questionFingerprint }, props.children);
           }
           return createElement(
             'div',

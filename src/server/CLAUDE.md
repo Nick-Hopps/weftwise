@@ -51,6 +51,7 @@ Route Handler / Worker Handler
 | `wiki/wiki-store` | `readPageInSubject(subjectSlug, slug) / writeVaultFiles / deleteVaultFile / scanWikiPages(subjectSlug?)` |
 | `wiki/markdown` | `parseWikiDocument / serializeWikiDocument`（单一真相 round-trip） |
 | `wiki/wikilinks` | `extractWikiLinks(md, { currentSubjectSlug, titleResolver }) / resolveWikiLinkTarget / normalizeWikiLink` |
+| `profile/mastery-report` | `summarizeMasteryReport` 另列练习自评。同页按原题锚点与含公式、链接的题干指纹归组，距上次自评至少 24 小时另计。旧记录缺少指纹时仅计原题或换题总量，不能视为独立学习测量。 |
 | `reading-path/connections` | `readingConnections` 根据正文标注和主题阅读顺序派生导航 |
 | `wiki/indexer` | `indexTouchedPages(subjectId, slugs) / rebuildSearchIndex`（写 pages + wiki_links + FTS） |
 | `wiki/page-identity` | `parseWikiPath / buildWikiPath(subjectSlug, slug) / assertCanonicalPageSlug / GENERAL_SUBJECT_SLUG` |
@@ -141,6 +142,7 @@ src/server/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 掌握度报告增加原题、换情境题、隔日与无法归类的自评计数，原有判定规则不变。 |
 | 2026-12-16 | 新增阅读关系读时解析，沿用本主题的有序清单。 |
 | 2026-12-12 | 模型设置修正路由继承、写锁和授权取消。登录、推理和 Git 初始化共用凭据目录检查。 |
 | 2026-12-12 | 新增模型设置与独立授权，Web 和 Worker 按文件版本刷新路由。Models 的 CSRF 检查保留回环 IP 原始写法，其他接口保持原逻辑。 |

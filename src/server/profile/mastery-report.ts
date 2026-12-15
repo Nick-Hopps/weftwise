@@ -23,7 +23,10 @@ export interface MasteryReportPage {
   explanation: MasteryExplanation;
 }
 
+type Tally = { total: number; correct: number };
+
 export interface MasteryReport {
+  practice: { original: Tally; variant: Tally; delayed: Tally; unlinked: number };
   /** 有证据的页数。没有证据的页不在输入里——它们恒为 `unknown`。 */
   pagesWithEvidence: number;
   evidenceRows: number;
@@ -72,6 +75,10 @@ export function summarizeMasteryReport(
     unknown: [], exposed: [], mastered: [], struggling: [],
   };
   const report: MasteryReport = {
+    practice: {
+      original: { total: 0, correct: 0 }, variant: { total: 0, correct: 0 },
+      delayed: { total: 0, correct: 0 }, unlinked: 0,
+    },
     pagesWithEvidence: pages.length,
     evidenceRows: 0,
     states,
@@ -86,6 +93,7 @@ export function summarizeMasteryReport(
   };
 
   for (const { slug, evidence } of pages) {
+    countPractice(evidence, report.practice);
     report.evidenceRows += evidence.length;
     for (const row of evidence) bump(report.evidenceByKind, row.kind);
 
@@ -126,4 +134,36 @@ export function summarizeMasteryReport(
   }
 
   return report;
+}
+
+/** 每页独立观察，自评时间与掌握度的间隔算法互不影响。 */
+function countPractice(evidence: readonly EvidenceRow[], counts: MasteryReport['practice']) {
+  const previous = new Map<string, Map<string, number>>();
+  const rows = evidence.filter(r => r.kind === 'quiz-correct' || r.kind === 'quiz-wrong')
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  for (const row of rows) {
+    const anchor = row.anchor ?? '';
+    const variant = /^variant:([a-f0-9]{8}):[a-f0-9]{8}$/.exec(anchor);
+    const parent = variant?.[1] ?? anchor;
+    const when = Date.parse(row.createdAt);
+    if (!/^[a-f0-9]{8}$/.test(parent) || !Number.isFinite(when)) {
+      counts.unlinked++;
+      continue;
+    }
+    const add = (tally: Tally) => {
+      tally.total++;
+      if (row.kind === 'quiz-correct') tally.correct++;
+    };
+    add(variant ? counts.variant : counts.original);
+    // 旧题号的纯文本省略公式与链接，不能单凭同号判定同题复习。
+    if (!row.questionFingerprint) {
+      previous.delete(parent);
+      continue;
+    }
+    const byPrompt = previous.get(parent) ?? new Map<string, number>();
+    const last = byPrompt.get(row.questionFingerprint);
+    if (last !== undefined && when - last >= 86_400_000) add(counts.delayed);
+    byPrompt.set(row.questionFingerprint, when);
+    previous.set(parent, byPrompt);
+  }
 }

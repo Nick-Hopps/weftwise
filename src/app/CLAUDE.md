@@ -83,6 +83,7 @@
 | `/api/settings/models` | GET / PUT / POST | 全局、本机使用。读取脱敏模型视图，按 revision 写单行，POST 管理 status/start/poll/cancel/logout。取消等待终态，写锁忙返回 423，版本冲突返回 409。写入仅接受同源 JSON，认证链接禁止缓存 |
 | `/api/settings` | GET / PUT | 读取/更新全局设置；实时生效，不要求 Subject |
 | `/api/profile` | GET / PUT | 读取/更新本地用户读者背景与引导状态 |
+| `/api/quiz-variant` | POST | 登录、CSRF、显式主题校验。按当前页顶层测验块范围与指纹确认原题，用 `explain:card` 返回临时题与参考答案，无文章写入或自动判分。 |
 | `/api/explain-cards` | GET / POST | 按 pageSlug 列出卡片；选区建卡并 SSE 生成正文（`explain:card`），仅在 SDK finish 后完成卡片并按需入队 `card-image` |
 | `/api/explain-cards/[id]` | PATCH / DELETE | 按卡片 ID 编辑正文/折叠状态或删除；独立 DB 写入 |
 | `/api/explain-cards/[id]/merge` | POST | 重新定位锚点，正文和仍被引用的例图同一 Saga 写入 vault；成功删卡，失败保留 |
@@ -187,6 +188,7 @@ src/app/
     ├── pages/[...slug]/route.ts
     ├── search/route.ts                  # 当前主题或显式全部主题搜索
     ├── graph/route.ts                   # 当前主题的有效页面与有向边
+    ├── quiz-variant/route.ts             # POST 主动换情境练习
     ├── evidence/route.ts                 # 🆕 POST 追加掌握度证据（写前存在性校验）
     ├── mastery/route.ts                  # 🆕 GET 全量 lite / 单页完整 verdict
     ├── session/route.ts
@@ -204,6 +206,7 @@ src/app/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 解释卡片按需参考主题背景，增加只读换题 POST，先确定 Subject 再核对单个测验块。 |
 | 2026-12-16 | Wiki 页在服务端读取本主题的页面目录和阅读清单，派生学习导航。 |
 | 2026-12-15 | 采集详情区分检索有结果、仅自检、未发起检索与本轮未采纳。 |
 | 2026-12-13 | 统一页面与控件动效，复用系统减少动态效果偏好。更新采集切换与认证浮层的退出行为。认证按任务、主题、挑战及来源隔离输入，切换目标后旧响应不得接管新表单。 |

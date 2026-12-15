@@ -144,3 +144,24 @@ describe('quizEvidenceFor —— 决策 5 的 strength 不对称', () => {
     expect(quizEvidenceFor('wrong', false)).toEqual({ kind: 'quiz-wrong' });
   });
 });
+
+it('只在阅读页且有完整测验块范围时提供换题', () => {
+  expect(toHtml(renderMarkdown(LEGACY_QUIZ_MD))).not.toContain('data-quiz-variant');
+  expect(toHtml(renderMarkdown(LEGACY_QUIZ_MD, undefined, { interactive: INTERACTIVE }))).not.toContain('data-quiz-variant');
+  const article = createElement(PageRenderer, { content: LEGACY_QUIZ_MD, slug: 'backprop', interactive: INTERACTIVE });
+  expect(toHtml(article)).toContain('data-quiz-variant');
+});
+
+it('题干统计指纹含链接、公式但排除答案，不改原 quizId', () => {
+  const markup = (prompt: string, answer = '解释') => toHtml(renderMarkdown(
+    '> [!quiz] 自测\n> ' + prompt + '\n>\n> ---\n>\n> ' + answer,
+    undefined, { interactive: INTERACTIVE, math: true, selectionBlocks: true },
+  ));
+  const fingerprint = (html: string) => /data-question-fingerprint="([^"]+)"/.exec(html)?.[1];
+  const first = markup('解释 [[熵]]');
+  expect(fingerprint(first)).toBeTruthy();
+  expect(fingerprint(first)).toBe(fingerprint(markup('解释 [[熵]]', '另一种解法')));
+  expect(fingerprint(first)).not.toBe(fingerprint(markup('解释 [[焓]]')));
+  expect(fingerprint(markup('计算 $2+2$'))).not.toBe(fingerprint(markup('计算 $2+3$')));
+  expect(first.match(/data-quiz-id="([^"]+)"/)?.[1]).toBe(markup('解释 [[焓]]').match(/data-quiz-id="([^"]+)"/)?.[1]);
+});

@@ -116,3 +116,45 @@ describe('summarizeMasteryReport', () => {
     expect(r.topByState.unknown).toEqual([]);
   });
 });
+
+it('自评按原题与换题分开，隔日要求同一页同一原题且距离上次至少 24 小时', () => {
+  const evidence = [
+    ev('quiz-wrong', 3, { anchor: 'abcd1234' }),
+    ev('quiz-correct', 2.9, { anchor: 'variant:abcd1234:12345678' }),
+    ev('quiz-correct', 2, { anchor: 'abcd1234' }),
+    ev('quiz-wrong', 1, { anchor: 'variant:abcd1234:87654321' }),
+    ev('page-read', 0.5, { anchor: 'abcd1234' }),
+    ev('quiz-correct', 0, { anchor: 'abcd1234' }),
+    ev('quiz-correct', 0),
+  ];
+  const report = summarizeMasteryReport([
+    { slug: 'one', evidence: evidence.map(e => ({ ...e, questionFingerprint: '1234abcd' })) }, { slug: 'two', evidence: [ev('quiz-correct', 0, { anchor: 'abcd1234' })] },
+  ], 2, NOW);
+  expect(report.practice).toEqual({
+    original: { total: 4, correct: 3 }, variant: { total: 2, correct: 1 },
+    delayed: { total: 2, correct: 1 }, unlinked: 1,
+  });
+  expect(report.evidenceRows).toBe(8);
+});
+
+it('旧锚点碰撞、缺题干指纹都不能虚增隔日练习', () => {
+  const anchor = 'aabbccdd';
+  const evidence = [
+    ev('quiz-wrong', 4, { anchor }),
+    ev('quiz-correct', 3, { anchor }),
+    ev('quiz-correct', 2, { anchor, questionFingerprint: '11111111' }),
+    ev('quiz-wrong', 1, { anchor: 'variant:aabbccdd:abcdefab', questionFingerprint: '22222222' }),
+  ];
+  const report = summarizeMasteryReport([{ slug: 'page', evidence }], 1, NOW);
+  expect(report.practice.delayed.total).toBe(0);
+  expect(report.practice.original.total).toBe(3);
+});
+
+it('夹在两次自评之间的无指纹记录中断该题的隔日判断', () => {
+  const id = { anchor: 'abcd1234', questionFingerprint: '01234567' };
+  const evidence = [
+    ev('quiz-correct', 25 / 24, id), ev('quiz-wrong', 2 / 24, { anchor: id.anchor }),
+    ev('quiz-correct', 0, id),
+  ];
+  expect(summarizeMasteryReport([{ slug: 'test', evidence }], 1, NOW).practice.delayed.total).toBe(0);
+});

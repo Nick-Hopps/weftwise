@@ -31,6 +31,10 @@
 - `listInboundReferences(id): { id, slug }[]` —— 其他 subject 指向本 subject 的去重 referrer（删除前入站引用守卫用）
 - 错误类：`SubjectError` 含 `code: 'invalid-slug' | 'slug-conflict' | 'not-found' | 'protected' | 'has-inbound-refs' | 'active-jobs' | 'maintenance'`（`protected` 自 2026-08-03 起无生产方，联合成员保留以免混入无关类型改动）
 
+### 自评数据
+
+`evidence-repo.ts` 中 `listForSubject` 可选 `practice` 只为报告从 detail 取出 questionFingerprint。原题与换题继续沿用已有证据类型、权重和原题锚点，不保存原题明文。
+
 ### `pages-repo.ts`
 
 `getPageDirectory(subjectId)` 同时返回本主题页面与含别名的标题映射，`getTitleToSlugMap` 复用该查询。
@@ -267,6 +271,7 @@ src/server/db/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 自评报告按需读取原题指纹。图层和单页证据查询保持原契约。 |
 | 2026-12-16 | 页面目录查询共用一份主题页面与标题映射，避免阅读页重复读取。 |
 | 2026-12-12 | 首页与全图采用主题内去重查询。界面新增标题片段搜索和显式全局范围，在截取结果之前过滤元页，问答沿用主题级 searchPages，表结构不变。 |
 | 2026-09-12 | Research 的后续 job 统一继承发起 research job（`run.research_job_id`）`params_json` 里的 `remediationContext`：四个创建点分别是 approve / refetch / retry-import 三处 `research-import` coordinator 与 `enqueueResearchIngestAtomic` 的多源 ingest job，共用 `spreadRemediationContext`。取文与采集都是同一次 Health 处置的后半段，缺了这份 context，行内按 finding 找在途 job 的门控在这两个窗口内整个落空。读取只做「是对象就原样带走」的防御式解析，不在 repo 层解释语义；topic 发起的 run 没有 context，不写该字段 |
