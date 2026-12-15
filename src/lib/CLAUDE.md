@@ -166,7 +166,7 @@ cn(...classValues) = twMerge(clsx(...))
 ```
 src/lib/
 ├── contracts.ts            # 领域契约，含 WorkspaceSearchHit
-├── ingest-verification.ts  # 根据核查事件生成进度时间线消息
+├── ingest-verification.ts  # 按检索和自检范围生成时间线消息
 ├── route-params.ts         # 解码动态路径和阅读或编辑页身份
 ├── cn.ts                   # 类名合并
 ├── slug.ts                 # URL-safe slug
@@ -191,6 +191,7 @@ src/lib/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 自检文案区分未发起外部检索和未取得资料，不推断核实结果。 |
 | 2026-12-15 | 增加中英文核查范围文案，旧事件保留原始消息。 |
 | 2026-12-12 | 增加界面搜索结果契约与阅读、编辑共用的路径提取，更新探索、采集、阅读、管理和弹层中英文文案。 |
 | 2026-12-12 | Models 中英文提示补充自定义技能的模型优先级。 |

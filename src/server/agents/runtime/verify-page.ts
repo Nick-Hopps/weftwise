@@ -196,7 +196,7 @@ async function selfCheckOrPassthrough(opts: {
     if (typeof output?.content !== 'string') throw new Error('Self-check returned no article');
     const checked = checkSources(page, output.content, ctx);
     if (!checked) return unverified(ctx, page, result, search);
-    ctx.emit('ingest:verify', `Self-checked learning aids on ${page.slug ?? '?'}`, {
+    ctx.emit('ingest:verify', `Self-check on ${page.slug ?? '?'} without external evidence`, {
       slug: page.slug ?? null, outcome: 'self', ...search,
     });
     return { ...result, output: { ...output, content: checked.content } };

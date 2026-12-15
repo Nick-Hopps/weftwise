@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { join } from 'node:path';
+import { BUILTIN_UPGRADE_HASHES } from '../builtin-manifest';
 import { loadSkillsFromDir } from '../loader';
 
 const EXAMPLES_DIR = join(process.cwd(), 'examples', 'skills');
@@ -14,4 +15,16 @@ describe('ingest-verifier skill 载入', () => {
     expect(s!.outputSchema).toBeDefined();
     expect(s!.systemPrompt.toLowerCase()).toContain('callout');
   });
+});
+
+it('无外部资料时只改页内可证明的算错，保留来源原话', async () => {
+  const { skills } = await loadSkillsFromDir(EXAMPLES_DIR);
+  const prompt = skills.find(s => s.id === 'ingest-verifier')!.systemPrompt;
+  expect(prompt).toMatch(/recompute.*on the page/i);
+  expect(prompt).toMatch(/preserve.*source.*verbatim/i);
+  expect(prompt).toMatch(/takes precedence.*including.*callout/i);
+  expect(prompt).toMatch(/outside callouts.*verbatim/i);
+  expect(prompt).toMatch(/no external evidence/i);
+  expect(prompt).not.toMatch(/only callouts may change|only judge content inside/i);
+  expect(BUILTIN_UPGRADE_HASHES['ingest-verifier']).toContain('a9cf78eb4c3814053c4beee13b63fab2fdeec6714b318029b105fc7c8d487bb8');
 });

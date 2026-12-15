@@ -24,3 +24,15 @@ describe('采集时间线的核查说明', () => {
     expect(verificationMessage({}, zh)).toBeUndefined();
   });
 });
+
+it('自检不暗示全页核实，也不再限定于辅助块', () => {
+  const event = { slug: 'a', outcome: 'self' };
+  for (const data of [event, { ...event, searched: 2, matched: 0 }]) {
+    const zh = verificationMessage(data, createI18n('zh-CN').t);
+    const en = verificationMessage(data, createI18n('en').t);
+    expect(zh).not.toContain('学习辅助');
+    expect(en).toMatch(/self-check/i);
+    expect(en).not.toMatch(/learning aids/i);
+  }
+  expect(verificationMessage(event, createI18n('zh-CN').t)).toContain('未发起外部检索');
+});

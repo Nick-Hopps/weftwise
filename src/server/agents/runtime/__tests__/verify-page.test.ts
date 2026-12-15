@@ -232,6 +232,14 @@ describe('runPageVerification', () => {
     expect(ctx.citedSources!.size).toBe(0);
   });
 
+  it('无检索的结果事件不暗示核实了正文', async () => {
+    isWebSearchConfigured.mockReturnValue(false);
+    runAgentLoop.mockResolvedValue({ output: { content: PAGE_MD } });
+    const ctx = makeCtx();
+    await runPageVerification({ resolveSkill, ctx, input: baseInput() });
+    expect(ctx.emit).toHaveBeenCalledWith('ingest:verify', expect.stringMatching(/self-check.*without external/i), expect.objectContaining({ outcome: 'self' }));
+  });
+
   it('not configured → runs self-check skill (ingest-verifier)', async () => {
     isWebSearchConfigured.mockReturnValue(false);
     runAgentLoop.mockResolvedValue({ runId: 'r', output: { action: 'update', path: 'p', content: 'self' }, tokensUsed: 1, stepCount: 1, cacheHitTokens: 0 });
