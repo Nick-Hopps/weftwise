@@ -2,7 +2,7 @@ import { runAgentLoop, type AgentRunResult } from './agent-loop';
 import { AgentCancelled } from './errors';
 import { BudgetExceededError } from './budget';
 import { isWebSearchConfigured, webSearch, type WebSearchResult } from '../../search/web-search';
-import { parseFrontmatter, serializeFrontmatter } from '../../wiki/frontmatter';
+import { checkSources, hasArticleBody } from './revision-sources';
 import type { AgentContext, SkillTemplate, CitedSource } from '../types';
 import type { ChangesetEntry } from '@/lib/contracts';
 import { derivePageDepthTier } from '@/server/profile/difficulty';
@@ -72,7 +72,11 @@ export async function runPageVerification(opts: {
 
   // triage 无存疑断言 → passthrough（不搜索、不 apply，比 P2 更省）。
   if (claims.length === 0) {
-    return { ...triage, output: passthroughEntry(page) };
+    const output = passthroughEntry(page);
+    ctx.emit('ingest:verify', `No claims selected for external search on ${page.slug ?? '?'}`, {
+      slug: page.slug ?? null, outcome: 'not-selected',
+    });
+    return { ...triage, output };
   }
 
   // ② 编排层搜索：query 去重 + 按档位上限（normal 3 / deep 6）+ 并发。
@@ -82,7 +86,7 @@ export async function runPageVerification(opts: {
   queries.forEach((q, i) => {
     const s = settled[i];
     if (s.status === 'fulfilled') {
-      resultsByQuery.set(q, s.value);
+      resultsByQuery.set(q, s.value.filter(({ url }) => /^https?:\/\//i.test(url) && URL.canParse(url)));
     } else {
       resultsByQuery.set(q, []);
       ctx.emit('ingest:warn', `Web search failed for query: ${q}`, {
@@ -100,16 +104,15 @@ export async function runPageVerification(opts: {
       excerpt: c.excerpt,
       results: resultsByQuery.get(c.query) ?? [],
     }));
-  const hasEvidence = evidence.some((e) => e.results.length > 0);
+  const search = {
+    flagged: claims.length,
+    searched: queries.length,
+    matched: queries.filter(query => resultsByQuery.get(query)?.length).length,
+  };
 
   // 有存疑但零证据 → 退回自检（与全局降级统一收口）。
-  if (!hasEvidence) {
-    ctx.emit('ingest:verify', `No web evidence for ${page.slug ?? '?'} — self-check`, {
-      slug: page.slug ?? null,
-      flagged: claims.length,
-      searched: queries.length,
-    });
-    return selfCheckOrPassthrough({ resolveSkill, ctx, input, page });
+  if (!search.matched) {
+    return selfCheckOrPassthrough({ resolveSkill, ctx, input, page, search });
   }
 
   // ③ apply：把 evidence（仅 snippet）喂给无 tools 结构化输出。
@@ -124,12 +127,12 @@ export async function runPageVerification(opts: {
     citedSources?: Array<{ url?: unknown; title?: unknown }>;
   } | undefined;
 
-  let content = typeof applied?.content === 'string' ? applied.content : (page.content ?? '');
-  const cited = normalizeCited(applied?.citedSources);
+  const checked = checkSources(page, applied?.content, ctx, evidence.flatMap(e => e.results), applied?.citedSources);
+  if (!checked) return unverified(ctx, page, applyRun, search);
+  const { content, cited } = checked;
 
   if (cited.length > 0) {
-    content = appendSourcesToFrontmatter(content, cited.map((c) => c.url));
-    recordCitedSources(ctx, page.slug ?? '', cited, evidence);
+    recordCitedSources(ctx, page.slug ?? '', cited);
     // ⑨ 续传补源：record 后同步持久化整张累积列表。JS 单线程——record 与此处快照之间无
     // await，同一 microtask 内并发 fanout 页不会穿插改 Map；citedSources 单调增长，每个有源页
     // 都 persist，故末次写必为完整集，不丢源。续传命中 verifier-page 检查点跳过本函数时，
@@ -137,11 +140,11 @@ export async function runPageVerification(opts: {
     if (ctx.citedSources) ctx.checkpoint?.putCitedSources([...ctx.citedSources.values()]);
   }
 
-  ctx.emit('ingest:verify', `Verified ${page.slug ?? '?'}`, {
+  ctx.emit('ingest:verify', `Reviewed search results for ${page.slug ?? '?'}`, {
     slug: page.slug ?? null,
-    flagged: claims.length,
-    searched: queries.length,
-    corrected: cited.length,
+    outcome: 'searched',
+    ...search,
+    cited: cited.length,
   });
 
   const entry: ChangesetEntry = {
@@ -161,6 +164,16 @@ function isControlFlowError(err: unknown): boolean {
   return err instanceof AgentCancelled || err instanceof BudgetExceededError;
 }
 
+interface SearchCounts { flagged: number; searched: number; matched: number }
+
+function unverified(ctx: AgentContext, page: PageInput, result: AgentRunResult, search?: SearchCounts): AgentRunResult {
+  const output = passthroughEntry(page);
+  ctx.emit('ingest:verify', `No usable verification result for ${page.slug ?? '?'}`, {
+    slug: page.slug ?? null, outcome: 'unverified', ...(search && { ...search, cited: 0 }),
+  });
+  return { ...result, output };
+}
+
 /**
  * 「转自检」的唯一收口：跑自检 skill，它自己也挂就原样通过 + warn。
  *
@@ -173,22 +186,33 @@ async function selfCheckOrPassthrough(opts: {
   ctx: AgentContext;
   input: unknown;
   page: PageInput;
+  search?: SearchCounts;
 }): Promise<AgentRunResult> {
-  const { resolveSkill, ctx, input, page } = opts;
+  const { resolveSkill, ctx, input, page, search } = opts;
+  let result: AgentRunResult | undefined;
   try {
-    return await runAgentLoop({ skill: resolveSkill(SELF_CHECK_SKILL), ctx, input });
+    result = await runAgentLoop({ skill: resolveSkill(SELF_CHECK_SKILL), ctx, input });
+    const output = result.output as ChangesetEntry;
+    if (typeof output?.content !== 'string') throw new Error('Self-check returned no article');
+    const checked = checkSources(page, output.content, ctx);
+    if (!checked) return unverified(ctx, page, result, search);
+    ctx.emit('ingest:verify', `Self-checked learning aids on ${page.slug ?? '?'}`, {
+      slug: page.slug ?? null, outcome: 'self', ...search,
+    });
+    return { ...result, output: { ...output, content: checked.content } };
   } catch (err) {
     if (isControlFlowError(err)) throw err;
     // 没有上一阶段正文可原样通过时，宁可抛原异常也不要提交空页：pending 按 path
     // last-write-wins，空 content 会静默覆盖 enricher 已产出的整页。
-    if (!page.content) throw err;
+    if (!page.content || !hasArticleBody(page.content)) throw err;
     ctx.emit('ingest:warn', `Verifier self-check failed for ${page.slug ?? '?'} — page passes through unverified`, {
       slug: page.slug ?? null,
       error: err instanceof Error ? err.message : String(err),
     });
-    // 合成 result：抛错路径拿不到 usage，token 计 0（漏账是既有行为，见 spec）。runId 用
-    // 字面量而非 UUID——无消费方，可 grep 的固定串比随机 id 有用（同 orchestrator 的 'cached-page'）。
-    return { runId: 'passthrough-unverified', output: passthroughEntry(page), tokensUsed: 0, stepCount: 0, cacheHitTokens: 0 };
+    // 已收到响应时沿用实际用量。只有运行本身失败、拿不到结果时才合成空记录。
+    return unverified(ctx, page, result ?? {
+      runId: 'passthrough-unverified', output: null, tokensUsed: 0, stepCount: 0, cacheHitTokens: 0,
+    }, search);
   }
 }
 
@@ -203,24 +227,16 @@ function extractClaims(output: unknown): DoubtfulClaim[] {
         typeof (c as DoubtfulClaim).query === 'string' &&
         typeof (c as DoubtfulClaim).reason === 'string' &&
         (c as DoubtfulClaim).query.trim().length > 0,
-    );
-}
-
-function normalizeCited(raw: unknown): Array<{ url: string; title: string }> {
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .map((c) => ({
-      url: typeof (c as { url?: unknown }).url === 'string' ? (c as { url: string }).url : '',
-      title: typeof (c as { title?: unknown }).title === 'string' ? (c as { title: string }).title : '',
-    }))
-    .filter((c) => c.url.length > 0);
+    )
+    .map((claim) => ({ ...claim, query: claim.query.trim() }));
 }
 
 function passthroughEntry(page: PageInput): ChangesetEntry {
+  if (!page.content || !hasArticleBody(page.content)) throw new Error('No article to retain after verification');
   return {
     action: pageAction(page),
     path: `wiki/${String(page.subjectSlug)}/${String(page.slug)}.md`,
-    content: page.content ?? '',
+    content: page.content,
   };
 }
 
@@ -235,28 +251,15 @@ function dedupe(xs: string[]): string[] {
   return [...new Set(xs.map((x) => x.trim()).filter((x) => x.length > 0))];
 }
 
-/** 确定性把 URL 追加进页 frontmatter sources（去重）；apply 不准动 frontmatter。 */
-function appendSourcesToFrontmatter(content: string, urls: string[]): string {
-  const { data, body } = parseFrontmatter(content);
-  const existing = Array.isArray(data.sources) ? data.sources : [];
-  const merged = [...existing];
-  for (const u of urls) {
-    if (!merged.includes(u)) merged.push(u);
-  }
-  return serializeFrontmatter({ ...data, sources: merged }, body);
-}
-
 /** 累积 ctx.citedSources（跨页按 url 去重、合并 citedBy）；fallbackContent 取自匹配 snippet。 */
 function recordCitedSources(
   ctx: AgentContext,
   slug: string,
-  cited: Array<{ url: string; title: string }>,
-  evidence: EvidenceItem[],
+  cited: WebSearchResult[],
 ): void {
   if (!ctx.citedSources) return;
   for (const c of cited) {
-    const snippet =
-      evidence.flatMap((e) => e.results).find((r) => r.url === c.url)?.snippet ?? '';
+    const snippet = c.snippet;
     const existing = ctx.citedSources.get(c.url);
     if (existing) {
       if (!existing.citedBy.includes(slug)) existing.citedBy.push(slug);

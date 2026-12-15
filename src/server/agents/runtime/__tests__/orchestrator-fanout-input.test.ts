@@ -17,6 +17,16 @@ function manyExistingPages(n: number): Array<{ slug: string; title: string; summ
 }
 
 describe('buildFanoutInput', () => {
+  it('主题描述与重新增益背景仅供教学，核查输入不包含这些字段', async () => {
+    const carry = { subjectSlug: 's', readerContext: '初学者', profileHint: '模拟背景' };
+    const item = { slug: 'a', sourceRefs: [] };
+    const writing = await buildFanoutInput(carry, item, stubCtx(), { kind: 'fanout' });
+    expect(writing).toMatchObject({ readerContext: '初学者' });
+    const verify = await buildFanoutInput(carry, item, stubCtx(), { kind: 'verify' });
+    expect(verify).not.toHaveProperty('readerContext');
+    expect(verify).not.toHaveProperty('profileHint');
+  });
+
   it('把 expositionDirective 与 augmentationDirective 一并注入每页输入', async () => {
     const carry = {
       subjectSlug: 'general',

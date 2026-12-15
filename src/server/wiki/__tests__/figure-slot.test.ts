@@ -15,6 +15,7 @@ const SLOT = [
   '```figure',
   'caption: 八度形状：跨两弦加两品',
   'why: 三个位置的相对关系要同时看到',
+  'fallback: 从第六弦到第四弦，品位增加两品。',
   'aspect: 16:9',
   '---',
   '- 一张横向的吉他指板示意图，显示 1–8 品。',
@@ -30,6 +31,7 @@ describe('parseFigureSlots', () => {
     expect(rest).toHaveLength(0);
     expect(slot.caption).toBe('八度形状：跨两弦加两品');
     expect(slot.why).toBe('三个位置的相对关系要同时看到');
+    expect(slot.fallback).toBe('从第六弦到第四弦，品位增加两品。');
     expect(slot.aspect).toBe('16:9');
     expect(slot.items).toEqual(['一张横向的吉他指板示意图，显示 1–8 品。', '三个实心圆点，圆点内写「C」。']);
     expect(slot.problems).toEqual([]);
@@ -114,12 +116,21 @@ describe('两种替换形态', () => {
     expect(out.split('\n')[0]).toBe('> [!diagram] 📊 区间 [0, 8] 的 指板');
   });
 
-  it('文字说明形态：规格逐条列出，理由不进页面', () => {
+  it('文字说明形态：只展示独立解释，不外泄画图指令或理由', () => {
     const out = renderFigureFallback(slot);
     expect(out).toBe(
-      ['> [!diagram] 📊 八度形状：跨两弦加两品', '> - 一张横向的吉他指板示意图，显示 1–8 品。', '> - 三个实心圆点，圆点内写「C」。'].join('\n'),
+      ['> [!diagram] 📊 八度形状：跨两弦加两品', '> 从第六弦到第四弦，品位增加两品。'].join('\n'),
     );
     expect(out).not.toContain('三个位置的相对关系');
+  });
+
+  it('旧图位缺说明时仅留图注，成功图片不重复回退文字', () => {
+    const old = SLOT.replace(/^fallback:.*$/m, '');
+    expect(degradeAllFigureSlots(old).content).toBe('> [!diagram] 📊 八度形状：跨两弦加两品');
+    expect(renderFigureImage(slot, '/ok.webp')).not.toContain('从第六弦');
+    const noTitle = SLOT.replace(/^caption:.*$/m, '');
+    expect(degradeAllFigureSlots(noTitle).content).toContain('> 从第六弦');
+    expect(degradeAllFigureSlots(noTitle).content).not.toContain('圆点');
   });
 
   it('两种形态都是合法的 callout', () => {
@@ -131,7 +142,7 @@ describe('两种替换形态', () => {
 
   it('残缺图位的文字说明：有多少保留多少', () => {
     const noCaption = parseFigureSlots(['```figure', '---', '- 只有条目', '```'].join('\n'))[0];
-    expect(renderFigureFallback(noCaption)).toBe(['> [!diagram] 📊', '> - 只有条目'].join('\n'));
+    expect(renderFigureFallback(noCaption)).toBe('');
     const onlyCaption = parseFigureSlots(['```figure', 'caption: 只有图注', '```'].join('\n'))[0];
     expect(renderFigureFallback(onlyCaption)).toBe('> [!diagram] 📊 只有图注');
     const empty = parseFigureSlots(['```figure', '```'].join('\n'))[0];

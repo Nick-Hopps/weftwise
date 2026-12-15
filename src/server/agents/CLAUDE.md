@@ -93,6 +93,12 @@ ingest-service.ts
 
 ---
 
+### 改稿依据和核查范围
+
+增益、补讲和核查保留原始页头。核查只能增加本页检索到的网址，用返回的标题和摘录登记来源。查询返回材料不保证材料支持结论。新增正文外链没有对应依据或正文为空时，保留本步输入并提示。已有本地图片、公式和代码不参与外链比较。
+
+核查按页发出结果事件，区分 `not-selected` 没有选出断言、`self` 仅自检、`searched` 使用检索结果和 `unverified` 未采纳。查询去重后记录次数与命中数，引用按本次采用的网址计数，取消或超预算仍向上报告。
+
 ## 入口与启动
 
 `ingest-service.ts` 调用：
@@ -126,6 +132,7 @@ Worker 启动时（`worker-entry.ts`）由 `buildSkillRegistry()` 将 `examples/
 | `budget.ts` | `createBudgetTracker`（job 级 token）+ `createRunStepTracker`（单实例 step）；超限抛 `BudgetExceededError`；`withReservation` 在子上下文绑定预留，`chargeTokens(n, reservation)` 可将本项预留逐次转为实耗。T1.5 起 tracker 额外提供 `reserve(estimated)`/`settle(handle, actual)` 预扣 API，维持不变式 `tokensUsed + reserved <= maxTokensPerJob`（`assertWithin` 判定时一并计入 reserved）；额度不足时 `reserve()` 排队等待其他预留 `settle` 释放，若排队后即便所有在飞预留都结算完仍不够则拒绝并抛 `BudgetExceededError`；`settle` 只释放预留、不重复记账（真实消费仍由 `chargeTokens` 单一入口计入，避免双计） |
 | `overlay-vault.ts` | 读写隔离层：agent 读操作走 vault 快照，写操作累积为内存 diff，commit 时才一次性落地 |
 | `checkpoint.ts` | `loadCheckpoint(jobId)` → `IngestCheckpoint`；内存索引 + 落盘双写（checkpoints-repo）；挂于 `AgentContext.checkpoint?`，缺省时 orchestrator 行为不变。kinds：chunk-summary/plan/writer-page/writer-outline/writer-section/enricher-page/verifier-page/`supplement-page`（re-enrich 专用，`getSupplementPage/putSupplementPage`）+ `cited-sources`（⑨ 续传补源：整张 `CitedSource[]` 单 blob，`getCitedSources/putCitedSources`，`verify-page` record 后 persist、`ingest-service` pipeline 前 rehydrate） |
+| `revision-sources.ts` | 核对增益、补讲与核查改稿的外链依据，保留输入页头 |
 | `verify-page.ts` | `runPageVerification({ resolveSkill, ctx, input }): Promise<AgentRunResult>`（⑨）——逐页两段式联网核查：triage→编排层 `webSearch`→apply / 降级到 `ingest-verifier`(v2) 自检 / triage 空时 passthrough。**降级链（2026-08-18）**：未配 web 搜索 / 零证据 / **triage 自身抛错** 三处都经 `selfCheckOrPassthrough` 转自检，自检也抛错则原样通过（`runId: 'passthrough-unverified'`、token 计 0）+ emit `ingest:warn`——核查是可降级步骤，而 orchestrator 的 fanout 是 fail-fast，让它裸奔会让一次核查失败废掉已产出的整本写页成果（真实事故：triage 的 `maxTokens` 8192 被 reasoning 吃光 → `NoObjectGeneratedError`，见 `docs/specs/2026-08-18-verifier-triage-output-budget.md`）。两个例外：**`AgentCancelled` / `BudgetExceededError` 穿透所有降级**（控制流异常，否则被中止或预算击穿的 job 会带着未核查页报 completed）；**`page.content` 缺失时抛原异常不 passthrough**（`ctx.pending` 按 path last-write-wins，空 content 会静默覆盖 enricher 整页）。**apply 阶段刻意不在降级范围内**——它已拿到证据，静默 passthrough 会丢掉已付费的核查结果；apply 的 citedSources URL 经 `parseFrontmatter/serializeFrontmatter` 确定性追加进页 frontmatter `sources`，并累积进 `ctx.citedSources`（按 url 去重、合并 citedBy、fallbackContent 取匹配 snippet）。全程无 tools |
 | `quiz-separator-guard.ts` 🆕 | `reconcileQuizSeparator({ first, rerun, emit, slug })`——enricher 产物的 quiz 答案分隔符护栏，与 `merge-update-fidelity.ts` 同构的「重写一次 → 回落」：违规（判定见 `wiki/quiz-separator.ts`）→ 把 `quizSeparatorViolations` 拼回输入重写一次 → 仍违规 → **确定性修复**（`repairQuizSeparator`，零 token）+ emit `ingest:warn`。**合规产物原样返回**（连 `AgentRunResult` 对象本体都不换），护栏不得改动守约产物的任何字节。回落选确定性修复而非保留原样：修复固化进 vault 后可 git diff 审阅、可回滚，比让答案继续剧透强 |
 | `asset-image-guard.ts` | `restoreAssetImages({ result, baseline, emit, slug })`——enricher 与核查步骤产物的图片行守卫：以步骤输入正文为基准，确定性还原被改坏或删掉的 `/api/assets/` 图片行（判定与还原在 `wiki/asset-image-lines.ts`），有改动发 `ingest:warn`；不重跑模型，合规产物原样返回同一对象 |
@@ -287,6 +294,7 @@ src/server/agents/
 │   ├── budget.ts                   # BudgetTracker
 │   ├── overlay-vault.ts            # 读写隔离层
 │   ├── checkpoint.ts               # IngestCheckpoint 句柄（内存索引 + 落盘双写）
+│   ├── revision-sources.ts         # 改稿依据与页头
 │   ├── verify-page.ts              # runPageVerification（⑨ 联网核查）
 │   ├── supplement-page.ts          # 🆕 runPageSupplement（re-enrich 专用，难点探针驱动正文补全 + 护栏 + 重写一次 + 回落原文）
 │   ├── supplement-guard.ts         # 🆕 checkSupplementFidelity 纯函数（4 项确定性护栏：不缩水/不臆造wikilink/标题不减/frontmatter不变）
@@ -343,6 +351,7 @@ src/server/agents/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-15 | 记录核查覆盖范围和引用依据，保留既有来源与页头。 |
 | 2026-12-15 | 区分全库空与单页无召回，CLI 整页及分节写作可省去本主题查库。 |
 | 2026-12-12 | 启动 Agent、结构化或组合重试、CLI 下一步时统一检查额度。组合 API 未提交有效 finish 时，先结算该尝试已报告的用量。可用量为未预留额度加本页剩余预留，实耗达上限或只剩其他页预留时不再启动。fanout 统一绑定本页预留，API、大纲、逐节和配图共享同一额度。 |
 | 2026-12-12 | CLI 逐步抵扣本页预算预留，修复取消竞态，结构化校验失败不再向诊断事件发送模型原文。 |

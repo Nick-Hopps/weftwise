@@ -8,6 +8,7 @@ import { reconcileBareCallouts, finalizeCalloutShape } from './bare-callout-guar
 import { assembleWriterPage, type WriterPlanItem } from './assemble-writer-page';
 import { runSectionedWriterPage, isSectionedDeepDiveItem } from './sectioned-writer';
 import { resolveFigureSlotsForPage } from './figure-slot-resolver';
+import { checkSources } from './revision-sources';
 import { restoreAssetImages } from './asset-image-guard';
 import { createFigureAttemptBudget } from '../tools/builtin/checked-figure';
 
@@ -296,6 +297,16 @@ export async function runPipeline(opts: {
             }
             }
           }
+          // 在进入下一阶段和检查点之前保留草稿出处，避免把增益生成的网址当作已知来源。
+          if ((step.kind === 'supplement' || (step.kind === 'fanout' && step.skillId === 'ingest-enricher'))
+            && step.injectPriorPageAs && isPlainObject(input)) {
+            const original = input[step.injectPriorPageAs];
+            const entry = r.output as ChangesetEntry;
+            if (typeof original === 'string' && typeof entry?.content === 'string') {
+              const checked = checkSources({ slug, content: original }, entry.content, opts.ctx);
+              r = { ...r, output: { ...entry, content: checked?.content ?? original } };
+            }
+          }
           // 图片行守卫：以本步骤的输入正文为基准，把产物里被改坏或删掉的图片行还原。
           // 排在 callout 护栏之后（它们可能触发模型重写），且在落检查点之前——修好的内容
           // 进检查点，续传后仍然是好的。见 `docs/specs/2026-12-02-asset-image-line-guard.md`。
@@ -421,7 +432,7 @@ export async function buildFanoutInput(
   carry: unknown,
   item: unknown,
   ctx: AgentContext,
-  step: { injectPriorPageAs?: string; injectExistingPageForUpdate?: boolean },
+  step: { kind?: PipelineStep['kind']; injectPriorPageAs?: string; injectExistingPageForUpdate?: boolean },
 ): Promise<unknown> {
   if (!isPlainObject(carry) || !isPlainObject(item)) return item;
 
@@ -468,12 +479,19 @@ export async function buildFanoutInput(
     plan: carry.plan,
     languageDirective: carry.languageDirective,
     augmentationDirective: carry.augmentationDirective,
-    profileHint: carry.profileHint,
     expositionDirective: carry.expositionDirective,
     ...item,
     relevantChunks,
   };
 
+  // 读者背景只用于讲解，检索断言时不需要提供这些上下文。
+  if (step.kind !== 'verify') {
+    if (carry.readerContext) base.readerContext = carry.readerContext;
+    if (carry.profileHint) base.profileHint = carry.profileHint;
+  } else {
+    delete base.readerContext;
+    delete base.profileHint;
+  }
   if (step.injectPriorPageAs && priorPageContent !== undefined) {
     base[step.injectPriorPageAs] = priorPageContent;
   }

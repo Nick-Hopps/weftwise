@@ -120,6 +120,10 @@
 - 根布局在 `globals.css` 后加载 `motion.css`。动效只作用于新挂载的页面内容，保留 `#main-content` 作为滚动区。采集按方式切换内容区，文件与文本仍存放在工作台。方向键切换保留标签焦点，指针切换可直接输入。
 - `(app)/page.tsx` 是 **Server Component**。依次选取有效的 `?s=`、主题 cookie 和默认主题，通过 `pagesRepo.getSubjectGraph()` 同步读取当前主题，首次渲染即有局部图。
 
+### 采集进度
+
+进度时间线消费 `ingest:verify` 事件，优先使用 `payloadOf` 中的核查范围和当前语言显示说明。没有完整字段的旧事件仍显示原消息。单页结果不影响提交、重试或后续调度。
+
 ## 扩展指南
 
 - **新增写操作 API**：
@@ -156,7 +160,7 @@ src/app/
 │       ├── ingest-workbench.tsx          # Ingest 提交（文件 / 文本 / URL / 研究主题 四个 Tab）+ 多任务恢复/选择
 │       ├── use-research-brief-draft.ts   # 「研究主题」Tab 的提示词弹窗状态（生成 → 编辑 → 确认即 prompt ingest；提示词按 subject + 主题暂存 sessionStorage）
 │       ├── ingest-task-switcher.tsx      # 并行 Ingest 任务切换条
-│       └── ingest-live-view.tsx          # 单任务实时进度详情
+│       └── ingest-live-view.tsx          # 单任务进度及每页核查范围
 └── api/
     ├── subjects/route.ts                # 🆕 GET 列表 / POST 创建
     ├── subjects/[id]/route.ts           # 🆕 GET / PATCH / DELETE
@@ -200,6 +204,7 @@ src/app/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-15 | 采集详情区分检索有结果、仅自检、未发起检索与本轮未采纳。 |
 | 2026-12-13 | 统一页面与控件动效，复用系统减少动态效果偏好。更新采集切换与认证浮层的退出行为。认证按任务、主题、挑战及来源隔离输入，切换目标后旧响应不得接管新表单。 |
 | 2026-12-12 | 首页改为知识探索，来源、采集、管理页统一布局。增加跨主题搜索选项，统一首页与全图的主题解析、查询及统计。 |
 | 2026-12-12 | Models 接口分开表示占锁和版本冲突，取消返回该会话实际终态。 |

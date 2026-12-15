@@ -401,7 +401,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     : renderExpositionDirective(augmentationLevel);
 
   // carry 透传 key：让 planner 输出后 fanout/reviewer 仍能读到上下文（planner outputSchema 只有 plan）
-  const carryKeys = ['chunkRefs', 'sources', 'subjectSlug', 'existingPages', 'outline', 'languageDirective', 'augmentationDirective', 'expositionDirective', 'sourceDirective'];
+  const carryKeys = ['chunkRefs', 'sources', 'subjectSlug', 'existingPages', 'outline', 'languageDirective', 'augmentationDirective', 'expositionDirective', 'sourceDirective', 'readerContext'];
   const steps = buildIngestSteps({ inline, level: augmentationLevel, carryKeys });
 
   emit('ingest:planning', `Planning source: ${filename}`, {
@@ -429,6 +429,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
       augmentationDirective,
       expositionDirective,
       ...(sourceDirective ? { sourceDirective } : {}),
+      ...(subject.description?.trim() ? { readerContext: subject.description.trim() } : {}),
     },
   }) as {
     plan?: {

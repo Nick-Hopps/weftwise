@@ -4,6 +4,7 @@ import { countTokens } from '../../sources/source-chunker';
 import { estimateIngestCost, estimatePerPageTokens } from '../ingest-prep';
 
 let mockMaxTokens = 3_000_000;
+let mockDescription = '';
 let mockMarkdown = '# Small page\n\nBody.';
 
 vi.mock('../../db/repos/subjects-repo', () => ({
@@ -11,7 +12,7 @@ vi.mock('../../db/repos/subjects-repo', () => ({
     id: 'subject-1',
     slug: 'general',
     name: 'General',
-    description: '',
+    description: mockDescription,
     augmentationLevel: 'standard',
     createdAt: '',
     updatedAt: '',
@@ -124,10 +125,19 @@ describe('re-enrich service 预算', () => {
   });
 
   beforeEach(() => {
+    mockDescription = '';
     mockMaxTokens = 3_000_000;
     mockMarkdown = '# Small page\n\nBody.';
     mockRunPipeline.mockClear();
     mockCheckpointClear.mockClear();
+  });
+
+  it('补讲用更具体的主题背景定位难点', async () => {
+    mockDescription = '了解概念但缺乏实操';
+    await handlers.get('re-enrich')!(makeJob(), vi.fn());
+    const [opts] = mockRunPipeline.mock.calls[0] as unknown as [{ initialInput: { profileHint: string } }];
+    expect(opts.initialInput.profileHint).toContain(mockDescription);
+    expect(opts.initialInput.profileHint).toContain('neutral');
   });
 
   it('按页面成本注入阶段预扣，不把完整 job 预算预扣给单页每个阶段', async () => {

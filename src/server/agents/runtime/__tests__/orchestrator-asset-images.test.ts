@@ -67,6 +67,25 @@ beforeEach(() => {
   mockResolve.mockReset().mockImplementation(async ({ draft }: { draft: string }) => draft);
 });
 
+describe('辅助阶段的来源边界', () => {
+  it.each(['ingest-enricher', 'reenrich-supplement'])('%s 保留原出处，拒绝无依据的新增正文链接', async skillId => {
+    const original = '---\ntitle: 指板\nsources: [original]\n---\n\n' + DRAFT;
+    const seed = { ...initialInput, writerOutputs: [{ action: 'update', path: PATH, content: original }] };
+    const step: PipelineStep = skillId === 'ingest-enricher'
+      ? { kind: 'fanout', skillId, fromOutput: 'plan.pages', injectPriorPageAs: 'draftContent' }
+      : { kind: 'supplement', skillId, fromOutput: 'plan.pages', injectPriorPageAs: 'draftContent' };
+    for (const link of ['', '[杜撰](https://example.org/made-up)']) {
+      const ctx = ctxStub();
+      // 补讲已有页头保真检查，单独复现正文里伪造引用的路径。
+      const base = skillId === 'ingest-enricher' ? original.replace('[original]', '[added]') : original;
+      const revised = base + '补充解释。' + link;
+      mockRun.mockResolvedValue({ ...mangledResult, output: { ...mangledResult.output, content: revised } });
+      await runPipeline({ steps: [step], resolveSkill: skill, ctx, initialInput: seed });
+      expect(pendingContent(ctx)).toBe(link ? original : original + '补充解释。');
+    }
+  });
+});
+
 describe('protectAssetImages 开关', () => {
   it('enricher 步骤打开：产物里被改坏的图片行换回原样，并告警', async () => {
     const ctx = ctxStub();

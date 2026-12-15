@@ -2,9 +2,9 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IngestResult } from '@/lib/contracts';
 import { UrlAuthenticationRequiredError } from '../../sources/url-fetcher';
 
-const mockSubjectState = vi.hoisted(() => ({ name: 'General' }));
+const mockSubjectState = vi.hoisted(() => ({ name: 'General', description: '' }));
 vi.mock('../../db/repos/subjects-repo', () => ({
-  getById: () => ({ id: 's1', slug: 'general', name: mockSubjectState.name, description: '', createdAt: '', updatedAt: '' }),
+  getById: () => ({ id: 's1', slug: 'general', name: mockSubjectState.name, description: mockSubjectState.description, createdAt: '', updatedAt: '' }),
 }));
 
 const pagesState = vi.hoisted(() => ({
@@ -215,6 +215,7 @@ describe('ingest-service', () => {
   });
 
   beforeEach(() => {
+    mockSubjectState.description = '';
     mockLoadedKind = 'raw';
     mockCheckpointHasAny = false;
     mockCheckpointClear.mockClear();
@@ -574,6 +575,22 @@ describe('ingest-service', () => {
     await expect(handler(makeJob(), vi.fn())).rejects.toThrow(/requires v4/);
     expect(mockRunPipeline).not.toHaveBeenCalled();
     mockSkillVersion = 9; // 恢复
+  });
+
+  it.each(['  熟悉基础，复习易混点  ', '  '])('主题描述只在有内容时提供给规划和写作 %s', async description => {
+    mockSubjectState.description = description;
+    mockSkillVersion = 9;
+    mockCleanText = '短内容。';
+    mockMaxTokens = 100_000;
+    mockRunPipeline.mockClear();
+    await handlers.get('ingest')!(makeJob(), vi.fn());
+    const [opts] = mockRunPipeline.mock.calls[0] as unknown as [{
+      initialInput: { readerContext?: string };
+      steps: { kind: string; carryThrough?: string[] }[];
+    }];
+    const planner = opts.steps.find(step => step.kind === 'sequence');
+    expect(opts.initialInput.readerContext).toBe(description.trim() || undefined);
+    expect(planner?.carryThrough).toContain('readerContext');
   });
 
   it('initialInput 包含非空 languageDirective', async () => {
