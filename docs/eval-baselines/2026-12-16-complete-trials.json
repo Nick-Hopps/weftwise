@@ -1,0 +1,850 @@
+{
+  "totals": {
+    "attempts": 282,
+    "rubrics": 37,
+    "tokensIn": 5836365,
+    "tokensOut": 451113
+  },
+  "runs": {
+    "map-new": {
+      "attempts": 19,
+      "rubrics": 1,
+      "tokensIn": 422556,
+      "tokensOut": 34083,
+      "byTask": {
+        "writer": 1,
+        "outline": 2,
+        "section": 8,
+        "enricher": 2,
+        "verifier": 2,
+        "summary": 2,
+        "order": 1,
+        "rubric": 1
+      },
+      "topic": "map",
+      "side": "new",
+      "chunks": 2,
+      "tokens": 1281,
+      "source": "e0b562e309472655a39ad525ce510cb90737f48a9c274df941cc33749e0beb06",
+      "pages": [
+        "map-scale-and-horizontal-route-distance",
+        "trail-elevation-grade-and-walking-distance"
+      ],
+      "git": "66932e9339299123289bc86711ca6523a04403ab",
+      "usageRows": 19,
+      "graded": {
+        "slug": "trail-elevation-grade-and-walking-distance",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        },
+        "comments": "文章逐步推导了合并斜长的取等条件，并用初测、匀坡对照和补测三个可复算的算例，说明分段坡度如何影响距离估算。术语定义相对最弱，点积首次出现时直接给出夹角公式，缺少分量定义以及它与向量平方展开的联系。"
+      },
+      "score": 4.8,
+      "generation": {
+        "attempts": 18,
+        "rubrics": 0,
+        "tokensIn": 401879,
+        "tokensOut": 33821
+      },
+      "resumes": 1,
+      "articleSHA256": {
+        "map-scale-and-horizontal-route-distance": "bf35d78ba63dbb18a391c92cb09c6ca1192054f6b5bb2320b4c6a010fb6281a2",
+        "trail-elevation-grade-and-walking-distance": "65170a4da49c4fc5d5ef469aaf24123b97a823d5201e0fefcd150d4d7c17f773"
+      }
+    },
+    "map-old": {
+      "attempts": 13,
+      "rubrics": 1,
+      "tokensIn": 301893,
+      "tokensOut": 35999,
+      "byTask": {
+        "outline": 3,
+        "section": 6,
+        "enricher": 1,
+        "verifier": 1,
+        "summary": 1,
+        "rubric": 1
+      },
+      "topic": "map",
+      "side": "old",
+      "chunks": 2,
+      "tokens": 1281,
+      "source": "e0b562e309472655a39ad525ce510cb90737f48a9c274df941cc33749e0beb06",
+      "pages": [
+        "contour-map-trail-distance-and-grade"
+      ],
+      "git": "ea7ec6e3a01d2705e71acc37ae126ee5453f6d3e",
+      "usageRows": 13,
+      "graded": {
+        "slug": "contour-map-trail-distance-and-grade",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        },
+        "comments": "文章逐步推导了比例尺在等比缩放下为何仍然适用，以及两种行走长度估算何时相等，并用同一条步道的具体数据演示了如何复算和更新结果。最弱的是术语定义，等号证明首次用到向量点积时，未先解释点积符号及其与夹角余弦的关系。"
+      },
+      "score": 4.8,
+      "generation": {
+        "attempts": 12,
+        "rubrics": 0,
+        "tokensIn": 278491,
+        "tokensOut": 35764
+      },
+      "resumes": 1,
+      "articleSHA256": {
+        "contour-map-trail-distance-and-grade": "58f7975fce60194c55646670d3508919bbc0cb796883570176e6265a21e55475"
+      }
+    },
+    "seminar-new": {
+      "attempts": 23,
+      "rubrics": 1,
+      "tokensIn": 506030,
+      "tokensOut": 35198,
+      "byTask": {
+        "outline": 3,
+        "section": 12,
+        "enricher": 2,
+        "verifier": 2,
+        "summary": 2,
+        "order": 1,
+        "rubric": 1
+      },
+      "topic": "seminar",
+      "side": "new",
+      "chunks": 2,
+      "tokens": 1257,
+      "source": "631d3e102f5ad0bda5e4d649a196fc6e75f16871714ad3af7a3f25cd395005d6",
+      "pages": [
+        "seminar-field-position-and-position-taking",
+        "seminar-silence-and-practical-sense"
+      ],
+      "git": "12c365c95abdba0cc9c68d74eff29a859705dcc6",
+      "usageRows": 23,
+      "graded": {
+        "slug": "seminar-silence-and-practical-sense",
+        "scores": {
+          "difficultyExposition": 4,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 5,
+          "structure": 5
+        },
+        "comments": "文章用同场沉默和后续发言的具体记录，逐步示范如何区分证据与解释、检验竞争解释，并判断哪些结论还需要跨场次验证。相对最弱的是难点阐释，文章讲清了如何分别辨认惯习与实践感，但对长期形成的倾向如何影响参与者在现场识别和权衡行动机会，展开得较少。"
+      },
+      "score": 4.8,
+      "generation": {
+        "attempts": 22,
+        "rubrics": 0,
+        "tokensIn": 485706,
+        "tokensOut": 35045
+      },
+      "resumes": 2,
+      "articleSHA256": {
+        "seminar-field-position-and-position-taking": "6eec1cfa00606554ecbfd74cb54e05ee0acb77914fe4ad5499d4d2c7b9b91ea9",
+        "seminar-silence-and-practical-sense": "b575f38fc8981c505a642c8c395f679a421cc7cbced4cf90aedd289a31a69a7d"
+      }
+    },
+    "survey-new": {
+      "attempts": 20,
+      "rubrics": 1,
+      "tokensIn": 432797,
+      "tokensOut": 37160,
+      "byTask": {
+        "writer": 2,
+        "outline": 1,
+        "section": 6,
+        "enricher": 3,
+        "verifier": 3,
+        "summary": 3,
+        "order": 1,
+        "rubric": 1
+      },
+      "topic": "survey",
+      "side": "new",
+      "chunks": 2,
+      "tokens": 1228,
+      "source": "c6baea7241d91ba0ef5df8960b7bfa947894a2ad0dea1f1a874448816d34ac7b",
+      "pages": [
+        "causal-evidence-for-interface-decisions",
+        "simpsons-paradox-in-success-rates",
+        "standardizing-success-rates"
+      ],
+      "git": "904536e6498d847120d9efd648072c40e7122806",
+      "usageRows": 20,
+      "graded": {
+        "slug": "simpsons-paradox-in-success-rates",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        },
+        "comments": "文章从原始计数推导合并成功率的权重，再用同一组数据算出打平门槛和反转幅度，读者可以逐步复算。术语定义是相对最弱的一项，开篇用「百分点」陈述核心结果，到后文才解释它与相对百分比的区别。"
+      },
+      "score": 4.8,
+      "generation": {
+        "attempts": 19,
+        "rubrics": 0,
+        "tokensIn": 414541,
+        "tokensOut": 37023
+      },
+      "resumes": 1,
+      "articleSHA256": {
+        "causal-evidence-for-interface-decisions": "c168b55696aeb1342e967130142aedd13c8edd563084f8f14bc15bcac2317557",
+        "simpsons-paradox-in-success-rates": "efa7607ab65c6a864f951b9226333b3f7825207fda93c2dd31e4aff1eaefbafb",
+        "standardizing-success-rates": "45887ec8584c3686cbf15494d67150e455491b8a4369a55881db3887fa3cddc9"
+      }
+    },
+    "seminar-old": {
+      "attempts": 10,
+      "rubrics": 1,
+      "tokensIn": 231423,
+      "tokensOut": 23876,
+      "byTask": {
+        "outline": 1,
+        "section": 5,
+        "enricher": 1,
+        "verifier": 1,
+        "summary": 1,
+        "rubric": 1
+      },
+      "topic": "seminar",
+      "side": "old",
+      "chunks": 2,
+      "tokens": 1257,
+      "source": "631d3e102f5ad0bda5e4d649a196fc6e75f16871714ad3af7a3f25cd395005d6",
+      "pages": [
+        "bourdieu-seminar-observation"
+      ],
+      "git": "4053f6b02a2057bf13452de8df56ee0649b5c6d5",
+      "usageRows": 10,
+      "graded": {
+        "slug": "bourdieu-seminar-observation",
+        "scores": {
+          "difficultyExposition": 4,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        },
+        "comments": "文章逐步加入观察记录和访谈材料，让读者能够复现对两次沉默的判断，并说明为什么一次顺利发言只能支持范围有限的结论。术语定义是最弱的一项，尤其是首次使用「立场采取」时主要靠语境说明，读者需要自行概括它与公开主张及结构位置的关系。"
+      },
+      "score": 4.6,
+      "generation": {
+        "attempts": 9,
+        "rubrics": 0,
+        "tokensIn": 209044,
+        "tokensOut": 23735
+      },
+      "resumes": 0,
+      "articleSHA256": {
+        "bourdieu-seminar-observation": "acb62a5fa3a1755c54be37778329eb37b6aa0f57b6a8315818620484e4b891e9"
+      }
+    },
+    "survey-old": {
+      "attempts": 29,
+      "rubrics": 1,
+      "tokensIn": 651439,
+      "tokensOut": 51963,
+      "byTask": {
+        "writer": 1,
+        "outline": 3,
+        "section": 14,
+        "enricher": 3,
+        "verifier": 3,
+        "summary": 3,
+        "order": 1,
+        "rubric": 1
+      },
+      "topic": "survey",
+      "side": "old",
+      "chunks": 2,
+      "tokens": 1228,
+      "source": "c6baea7241d91ba0ef5df8960b7bfa947894a2ad0dea1f1a874448816d34ac7b",
+      "pages": [
+        "conditional-probability-and-denominators",
+        "observational-comparisons-and-stratified-randomization",
+        "simpsons-paradox-and-standardization"
+      ],
+      "git": "756fa96f2dcb22497eaaf9906b1343963219b096",
+      "usageRows": 29,
+      "graded": {
+        "slug": "simpsons-paradox-and-standardization",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        },
+        "comments": "文章从原始计数逐步推导汇总反转和直接标准化，用可复算的例子区分共用权重时比较方向为何保持一致、差值大小何时保持不变，并说明将结果用于下季度估计所需的假设。相对最弱的是术语与符号的引入，排班算例首次使用 R旧(0.25) 和 R新(0.25) 时，尚未明确说明 R 表示给定目标权重下的标准化成功率。"
+      },
+      "score": 4.8,
+      "generation": {
+        "attempts": 28,
+        "rubrics": 0,
+        "tokensIn": 629823,
+        "tokensOut": 51728
+      },
+      "resumes": 3,
+      "articleSHA256": {
+        "conditional-probability-and-denominators": "ab5d23ca167ea2c72dc0e84236f7311ea6f9e3fd8895f731bd20b137a094ecfb",
+        "observational-comparisons-and-stratified-randomization": "4cddeb458d182917d64e020f956e07757e028ba005e6f6b72be41bf873cb9b90",
+        "simpsons-paradox-and-standardization": "cee08cfcdd7c0a822e878bb8a787c2269b10d22e5f6b8304ef3213d581ad9084"
+      }
+    },
+    "projection-base": {
+      "attempts": 27,
+      "rubrics": 1,
+      "tokensIn": 639582,
+      "tokensOut": 82304,
+      "byTask": {
+        "planner": 1,
+        "writer": 2,
+        "outline": 2,
+        "section": 8,
+        "enricher": 4,
+        "verifier": 4,
+        "summary": 4,
+        "order": 1,
+        "rubric": 1
+      },
+      "topic": "projection",
+      "side": "base",
+      "chunks": 3,
+      "tokens": 2566,
+      "source": "86bf9037427190fe53fec1e49286e3cab09a07fbd19d7d3c6b41fdcedd6113b9",
+      "pages": [
+        "homogeneous-clipping",
+        "model-transforms",
+        "perspective-depth",
+        "perspective-projection"
+      ],
+      "git": "f061800b8960f67a2bec26885a58926a69043828",
+      "usageRows": 26,
+      "graded": {
+        "slug": "homogeneous-clipping",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        },
+        "comments": "文章逐步推导六平面约束和线段保留区间，并用可复算的例子说明负或零的 w_c 如何影响裁剪，以及三维长度比例为何不同于投影距离比例。术语定义相对最弱，开篇即使用「透视除法」，到第一节后半才解释其含义。"
+      },
+      "score": 4.8,
+      "generation": {
+        "attempts": 26,
+        "rubrics": 0,
+        "tokensIn": 615723,
+        "tokensOut": 82080
+      },
+      "resumes": 0,
+      "articleSHA256": {
+        "homogeneous-clipping": "d775337a7535dd3ddbd3289b8b4d9c82a2818f85415443ab52fc636375ae93fe",
+        "model-transforms": "e1c1fd580e8576eb2bd4c832d96d9fca56d9953140fa2895a95e1ed2db319761",
+        "perspective-depth": "cec90f1558d34cf2bf1658c14b283bb61d816e965e8d6feee442d8afd87bc622",
+        "perspective-projection": "5427a8cc57f4a2924885a4c4151a91e8bee51ba585686a5b35d90d56109a86c6"
+      },
+      "elapsedSeconds": 1828.31,
+      "toolsOff": true,
+      "details": {
+        "planner": {
+          "attempts": 1,
+          "rubrics": 0,
+          "tokensIn": 19352,
+          "tokensOut": 1723
+        },
+        "writer": {
+          "attempts": 2,
+          "rubrics": 0,
+          "tokensIn": 42487,
+          "tokensOut": 7406
+        },
+        "outline": {
+          "attempts": 2,
+          "rubrics": 0,
+          "tokensIn": 40357,
+          "tokensOut": 6072
+        },
+        "section": {
+          "attempts": 8,
+          "rubrics": 0,
+          "tokensIn": 198441,
+          "tokensOut": 15892
+        },
+        "enricher": {
+          "attempts": 4,
+          "rubrics": 0,
+          "tokensIn": 111379,
+          "tokensOut": 25427
+        },
+        "verifier": {
+          "attempts": 4,
+          "rubrics": 0,
+          "tokensIn": 103738,
+          "tokensOut": 25331
+        },
+        "summary": {
+          "attempts": 4,
+          "rubrics": 0,
+          "tokensIn": 84658,
+          "tokensOut": 203
+        },
+        "order": {
+          "attempts": 1,
+          "rubrics": 0,
+          "tokensIn": 15311,
+          "tokensOut": 26
+        },
+        "rubric": {
+          "attempts": 1,
+          "rubrics": 1,
+          "tokensIn": 23859,
+          "tokensOut": 224
+        }
+      },
+      "markdown": "齐次裁剪是在透视除法之前，沿视锥的左、右、下、上、近、远六个边界判定几何图元可保留部分的过程。一个点只有同时满足六项约束才位于视锥内或边界上；对线段，还要找出沿线同时满足这些约束的那一段。\n\n飞船回放里，船体中心在画面内，机头却越过了右边界。两个标记各自的判定能说明它们位于何处，而从中心连到机头的辅助线还能回答一个更具体的问题：它在哪里穿过边界，又保留了原长的多少？窗口从 1600 × 900 改为 1200 × 900 后，仍可用同一组几何数据重新计算。\n\n我们先整理飞船标记的观察坐标和投影约定，再用六平面约束解释为什么相机后方的点也可能投出看似居中的横纵坐标。接着沿辅助线求出保留的参数区间，最后比较两种画幅，并考察裁剪交点的深度随画幅变化时，哪些几何结论仍然成立。\n\n## 从飞船标记取得齐次裁剪坐标\n\n要找出辅助线从哪里穿过画幅右边界，先把船体中心 $O$ 和机头 $N$ 都送到几何裁剪所在的空间。相机位于世界原点，朝向负 $Z$，正 $Y$ 向上，因此视图矩阵为单位阵，两个标记的世界坐标也就是它们的观察坐标。按 $(x_v,y_v,z_v)$ 的顺序，它们分别是\n\n$$\n\\begin{aligned}\nO&=(2,0,-5),\\\\\nN&=\\left(2+\\frac{3}{\\sqrt{2}},\\,0,\\,-5+\\frac{3}{\\sqrt{2}}\\right).\n\\end{aligned}\n$$\n\n轴向深度 $d=-z_v$ 是沿相机朝向量取的有符号距离。两个标记的轴向深度分别为 $5$ 米和 $5-3/\\sqrt{2}$ 米。机头比船体中心更靠右，也更靠近相机所在的、垂直于光轴的平面。它们的横向偏移影响到相机原点的欧氏距离，而轴向深度只取决于 $z_v$。从局部坐标得到这两个观察坐标的计算见 [[model-transforms]]。\n\n初始画幅为 $1600\\times900$，所以宽高比 $a=W/H=16/9$。垂直全视场角为 $60^\\circ$，由垂直半视场角得到 $s=1/\\tan 30^\\circ=\\sqrt{3}$。投影矩阵左乘观察空间中的齐次点列向量 $(x_v,y_v,z_v,1)^{\\mathsf T}$。四行依次给出齐次裁剪坐标 $C=(x_c,y_c,z_c,w_c)$ 的四个分量。\n\n$$\n\\begin{aligned}\nx_c &= \\frac{s}{a}x_v=\\frac{9\\sqrt{3}}{16}x_v,\\\\\ny_c &= s y_v=\\sqrt{3}\\,y_v,\\\\\nz_c &= -\\frac{f+n}{f-n}z_v-\\frac{2fn}{f-n}\n     = \\frac{f+n}{f-n}d-\\frac{2fn}{f-n},\\\\\nw_c &= -z_v=d.\n\\end{aligned}\n$$\n\n代入近裁剪面距离 $n=0.1$ 和远裁剪面距离 $f=1000$，得到 $z_c=(10001d-2000)/9999$。再代入两个标记各自的 $x_v$、$y_v$ 和 $d$，保留根式和分数，便可直接用以下两行做边界判定。\n\n$$\n\\begin{aligned}\nC_O &= \\left(\\frac{9\\sqrt{3}}8,\\,0,\\,\\frac{48005}{9999},\\,5\\right),\\\\\nC_N &= \\left(\\frac{9\\sqrt{3}}{16}\\left(2+\\frac{3}{\\sqrt{2}}\\right),\\,0,\\,\n\\frac{48005-\\frac{30003}{\\sqrt{2}}}{9999},\\,5-\\frac{3}{\\sqrt{2}}\\right).\n\\end{aligned}\n$$\n\n观察空间中的点经投影矩阵进入齐次裁剪空间。几何裁剪就在这里进行，此时四个分量仍然可用。对保留下来的顶点，透视除法以 $w_c$ 为分母，将前三个分量变成归一化设备坐标（NDC）$(x_{\\mathrm{ndc}},y_{\\mathrm{ndc}},z_{\\mathrm{ndc}})=(x_c/w_c,y_c/w_c,z_c/w_c)$。这里的 $d$ 描述点在观察空间中的轴向位置，$w_c$ 由投影矩阵第四行产生，在本投影约定下恰好等于 $d$。从 NDC 到连续像素坐标的推导见 [[perspective-projection]]，由 $z_{\\mathrm{ndc}}$ 映射到深度附件的设备深度见 [[perspective-depth]]。\n\n初始画幅下，$C_O$ 和 $C_N$ 的 $w_c$ 均为正。接下来可以用这两行坐标逐项检查左、右、下、上、近、远六个边界，再确定辅助线需要与哪个平面求交。\n\n## 六个齐次裁剪平面与相机后方的点\n\n上一节得到的 $C_O$ 和 $C_N$ 都有正的 $w_c$，因此可以从透视除法后的边界反推齐次裁剪条件。归一化设备坐标（NDC）的三个分量都必须落在闭区间 $[-1,1]$。在 $w_c>0$ 时，将每个不等式的两边乘以 $w_c$，不等号的方向保持不变。\n\n$$\n\\begin{aligned}\n-1\\le x_{\\mathrm{ndc}}=\\frac{x_c}{w_c}\\le 1\n&\\iff -w_c\\le x_c\\le w_c,\\\\\n-1\\le y_{\\mathrm{ndc}}=\\frac{y_c}{w_c}\\le 1\n&\\iff -w_c\\le y_c\\le w_c,\\\\\n-1\\le z_{\\mathrm{ndc}}=\\frac{z_c}{w_c}\\le 1\n&\\iff -w_c\\le z_c\\le w_c.\n\\end{aligned}\n$$\n\n每行包含一对不等式。把它们分别移项，就得到左、右、下、上、近、远六个齐次裁剪平面的表达式。\n\n$$\n\\begin{aligned}\ng_{\\text{左}}(C)&=w_c+x_c, & g_{\\text{右}}(C)&=w_c-x_c,\\\\\ng_{\\text{下}}(C)&=w_c+y_c, & g_{\\text{上}}(C)&=w_c-y_c,\\\\\ng_{\\text{近}}(C)&=w_c+z_c, & g_{\\text{远}}(C)&=w_c-z_c.\n\\end{aligned}\n$$\n\n每个 $g(C)$ 都是齐次裁剪坐标 $C=(x_c,y_c,z_c,w_c)$ 的线性表达式。$g(C)=0$ 表示点位于该平面上，$g(C)\\ge 0$ 表示点满足该平面的保留半空间约束。六项全为正时，点在视锥内部。某项为零时，只要其余各项仍非负，点就在可保留的边界上。任一项为负，点就越过了对应的边界。\n\n> [!pitfall] ⚠ 单个平面取等时仍需核对其余五项\n> $g_{\\text{右}}(C)=0$ 只确定点在右裁剪平面上。把它判为可保留的边界点之前，还要确认其余五项均非负。\n\n将投影矩阵给出的 $x_c=(s/a)x_v$、$y_c=sy_v$ 和 $w_c=d=-z_v$ 代入左右、上下两对约束。由于宽高比 $a=W/H$ 和 $s=1/\\tan 30^\\circ$ 均为正，可直接得到观察空间中的范围。\n\n$$\n\\begin{aligned}\n-d\\le \\frac{s}{a}x_v\\le d\n&\\iff -\\frac{a}{s}d\\le x_v\\le \\frac{a}{s}d,\\\\\n-d\\le sy_v\\le d\n&\\iff -\\frac{d}{s}\\le y_v\\le \\frac{d}{s}.\n\\end{aligned}\n$$\n\n近裁剪面和远裁剪面限制的是轴向深度。由投影矩阵第三行得到 $z_c=\\frac{f+n}{f-n}d-\\frac{2fn}{f-n}$，代入对应的平面表达式并整理。\n\n$$\n\\begin{aligned}\ng_{\\text{近}}(C)\n&=d+\\frac{f+n}{f-n}d-\\frac{2fn}{f-n}\n=\\frac{2f}{f-n}(d-n),\\\\\ng_{\\text{远}}(C)\n&=d-\\frac{f+n}{f-n}d+\\frac{2fn}{f-n}\n=\\frac{2n}{f-n}(f-d).\n\\end{aligned}\n$$\n\n由于 $f>n>0$，两个因子均为正。近、远两项同时非负，恰好要求 $n\\le d\\le f$。纵切面上，上下边界随轴向深度展开，近裁剪面和远裁剪面把它们截成有限的视锥范围。\n\n> [!diagram] 📊 观察空间的纵切面显示了光轴、上下边界、近裁剪面、远裁剪面和相机后方的一点。\n> - 纵切面有一条水平线，线外标为「光轴」，轴向深度向右增加。\n> - 光轴上恰有两个实心点，从左到右标为「后方点」「相机」。\n> - 两条斜直线从「相机」向右张开，上方一条线外标为「上边界」，下方一条线外标为「下边界」。\n> - 相机右侧恰有两条竖直截线，从左到右在线外标为「近裁剪面」「远裁剪面」，每条截线连接上下边界。\n\n对初始画幅 $1600\\times900$，有 $a=16/9$、$s=\\sqrt{3}$。沿用上一节的精确坐标，$O$ 的 $w_c=5$、$x_c=9\\sqrt{3}/8$，$N$ 的 $w_c=5-3/\\sqrt{2}$、$x_c=(9\\sqrt{3}/16)(2+3/\\sqrt{2})$。两点的 $y_c$ 均为零。分别将这些值代入左右、上下四项，再以各自的 $d=w_c$ 代入近远两项，按左、右、下、上、近、远的顺序得到\n\n$$\n\\begin{aligned}\n\\bigl(g_{\\text{左}}(C_O),g_{\\text{右}}(C_O),g_{\\text{下}}(C_O),\ng_{\\text{上}}(C_O),g_{\\text{近}}(C_O),g_{\\text{远}}(C_O)\\bigr)\n&\\approx (6.9486,\\ 3.0514,\\ 5.0000,\\ 5.0000,\\ 9.8010,\\ 0.1990),\\\\\n\\bigl(g_{\\text{左}}(C_N),g_{\\text{右}}(C_N),g_{\\text{下}}(C_N),\ng_{\\text{上}}(C_N),g_{\\text{近}}(C_N),g_{\\text{远}}(C_N)\\bigr)\n&\\approx (6.8940,\\ -1.1366,\\ 2.8787,\\ 2.8787,\\ 5.5579,\\ 0.1994).\n\\end{aligned}\n$$\n\n$O$ 的六项均为正，位于视锥内部。$N$ 只有右侧一项为负，因此越过了右边界。作为取等对照，沿用同一相机构造一点，取 $d=5$、$y_v=0$、$x_v=ad/s=80/(9\\sqrt{3})$。此时 $x_c=w_c=5$，左、右两项分别为 $10$ 和 $0$。下、上、近、远四项与 $O$ 相同，仍为正，因此这个构造点恰好位于可保留的右边界上。\n\n> [!diagram] 📊 观察空间的水平切面显示了初始画幅的左右边界以及飞船标记 O 和 N 的位置。\n> - 在观察空间的水平切面内，轴向深度向右增加，正横向坐标朝图上方，一条水平线的线外标签为「光轴」。\n> - 两条斜直线从光轴的最左端向右张开，上方一条在线外标为「右边界」，下方一条在线外标为「左边界」。\n> - 恰有两个实心点，标为「O」的点位于光轴上方且在右边界下方，标为「N」的点位于右边界上方且在 O 的左侧。\n\n对相机后方的点，直接检查除法前的约束。若 $w_c<0$，则 $-w_c>w_c$，所以 $-w_c\\le x_c\\le w_c$ 无解。等价地，左、右两项之和是 $2w_c<0$，至少有一项为负。\n\n用同一台相机构造观察坐标为 $(0,0,1)$ 的点。它位于相机后方，轴向深度 $d=-1$，投影得到 $C=(0,0,-12001/9999,-1)$。因为 $w_c$ 非零，形式上做透视除法会得到 $x_{\\mathrm{ndc}}=y_{\\mathrm{ndc}}=0$，横纵坐标看起来正好居中。齐次裁剪中，左、右、下、上四项却各为 $-1$。纵深坐标也给出警讯，$z_{\\mathrm{ndc}}=12001/9999>1$。因此，横纵 NDC 只提供部分判定信息，仅凭居中的横纵坐标就可能把相机后方的点误判为视锥内的点。\n\n再取观察空间中的相机原点 $(0,0,0)$。此时 $d=w_c=0$，齐次裁剪坐标为 $C=(0,0,-2000/9999,0)$。左、右、下、上四项都取等，但 $g_{\\text{近}}(C)=-2000/9999<0$，所以该点仍被裁去。此时以 $w_c$ 为分母的透视除法无定义，横纵分量里的 $0/0$ 也无法给出画面位置。\n\n> [!quiz] ❓ 用除法前的约束判定两个点\n> 相机后方的例点可以算出横纵 NDC，相机原点则无法做透视除法。只用齐次裁剪条件，分别如何判定它们？\n>\n> ---\n>\n> 后方点的 $w_c=-1$，左、右两项之和为 $2w_c<0$，至少有一项为负。相机原点的 $w_c=0$，侧面四项虽然取等，近面项仍为负，因此两个点都被裁去。\n\n对从 $O$ 到 $N$ 的辅助线，右平面表达式 $g_{\\text{右}}(C)=w_c-x_c$ 在两端由正变负。接下来可以沿原三维线段寻找 $g_{\\text{右}}(C)=0$ 的候选交点，再用全部六项约束核验它能否成为保留端点。\n\n## 齐次线段求交与保留参数区间\n\n辅助线 $O\\to N$ 的两个端点在右平面两侧，所以沿着线段从 $O$ 走向 $N$，一定会经过 $g_{\\text{右}}(C)=0$ 的位置。找到这个候选交点后，还要核对其余五个平面。对整条线段，可以让每个平面各自给出允许的 $t$，再取六项约束的交集。\n\n### 把六项约束化成参数区间\n\n设线段两个端点在观察空间中的齐次坐标为 $V_0$ 和 $V_1$，第四分量都是 $1$。原三维线段的线性参数为 $t\\in[0,1]$，所以沿线有 $V(t)=(1-t)V_0+tV_1$。记投影矩阵为 $P$，两端的齐次裁剪坐标为 $C_0=PV_0$ 和 $C_1=PV_1$。将 $P$ 分配到两项上，得到\n\n$$\n\\begin{aligned}\nC(t)\n&=P\\bigl((1-t)V_0+tV_1\\bigr)\\\\\n&=(1-t)PV_0+tPV_1\\\\\n&=(1-t)C_0+tC_1\\\\\n&=C_0+t(C_1-C_0).\n\\end{aligned}\n$$\n\n因此，齐次裁剪坐标的四个分量都能用原来的 $t$ 插值。上一节的每个平面表达式 $g(C)$ 都是这些分量的线性组合。把沿线的表达式简记为 $g(t)=g(C(t))$，就有\n\n$$\n\\begin{aligned}\ng(t)\n&=(1-t)g(0)+t\\,g(1)\\\\\n&=g(0)+t\\,\\Delta g,\\qquad \\Delta g=g(1)-g(0).\n\\end{aligned}\n$$\n\n从 $[t_{\\min},t_{\\max}]=[0,1]$ 出发，对左、右、下、上、近、远六个平面依次求解 $g(0)+t\\,\\Delta g\\ge0$。若 $\\Delta g>0$，移项后除以正数得到 $t\\ge -g(0)/\\Delta g$，取这个值与当前下界中较大的一个。若 $\\Delta g<0$，除以负数时不等号翻转，得到 $t\\le -g(0)/\\Delta g$，取这个值与当前上界中较小的一个。若 $\\Delta g=0$，整条线段上的 $g(t)$ 都等于 $g(0)$。此时 $g(0)\\ge0$ 就保留当前区间，其中 $g(0)=0$ 表示整条线段都在该平面上。若 $g(0)<0$，该平面直接裁去整条线段。\n\n只要 $t_{\\min}>t_{\\max}$，交集就为空。若 $t_{\\min}=t_{\\max}$ 且所有常量约束均通过，几何上恰好保留一个边界点，保留长度为零。若 $t_{\\min}<t_{\\max}$，则保留两个参数之间的整段，包含两端。\n\n> [!quiz] ❓ 判断更新哪一侧参数界\n> 若某平面的 $g(t)$ 随 $t$ 严格递减，应更新下界还是上界？若它在整条线段上恒等于零，又该怎样更新？\n>\n> ---\n>\n> 严格递减时 $\\Delta g<0$，允许的参数满足 $t\\le -g(0)/\\Delta g$，所以更新上界。恒等于零时整段都在该平面上，当前区间保持原样。\n\n### 初始画幅下的辅助线\n\n在 $1600\\times900$ 画幅中，令 $q=3/\\sqrt{2}$，$k=s/a=9\\sqrt{3}/16$，其中 $a=16/9$。从 $O$ 的观察坐标 $(2,0,-5)$ 沿辅助线走向 $N$ 的观察坐标 $(2+q,0,-5+q)$，有\n\n$$\nx_v(t)=2+qt,\\qquad y_v(t)=0,\\qquad d(t)=5-qt.\n$$\n\n右平面要求 $x_c=w_c$。代入 $x_c=kx_v$ 和 $w_c=d$，得到\n\n$$\n\\begin{aligned}\ng_{\\text{右}}(t)\n&=(5-qt)-k(2+qt)\\\\\n&=5-2k-q(1+k)t,\\\\\nt_*&=\\frac{5-2k}{q(1+k)}\\approx0.7286.\n\\end{aligned}\n$$\n\n这里 $g_{\\text{右}}(0)=5-2k>0$，斜率 $-q(1+k)<0$，所以右平面留下 $t\\le t_*$。候选交点满足 $0<t_*<1$。代回得到 $d_*\\approx3.454$ 米，且 $x_c=w_c=d_*$、$y_c=0$。按左、右、下、上排列，四项约束的值为 $2d_*$、$0$、$d_*$、$d_*$，均非负。近、远两项分别为 $\\frac{2f}{f-n}(d_*-n)$ 和 $\\frac{2n}{f-n}(f-d_*)$，因为 $0.1<d_*<1000$，两项均为正。候选交点因此成为保留端点。\n\n起点 $O$ 也通过六项约束。每个 $g(t)$ 在 $0$ 与 $t_*$ 之间都是两端非负值的线性插值，因而这段全部保留。超过 $t_*$ 后，右平面表达式为负，故保留参数区间恰为 $[0,t_*]$。沿原三维线段走到参数 $t$，位移是整条辅助线位移的 $t$ 倍，因此保留比例为 $t_*-0\\approx0.729$，即原三维长度的约 $72.9\\%$。\n\n透视除法会改变这个比例在画面上的表现。若用机头在屏外的投影作诊断，中心、保留端点和机头的 $x_{\\mathrm{ndc}}$ 分别约为 $0.390$、$1$ 和 $1.395$。从中心到右边缘的投影距离占完整投影距离的比例约为 $(1-0.390)/(1.395-0.390)\\approx0.607$。这个算例中 $w_c=5-qt$ 沿线变化，除以它之后，$x_{\\mathrm{ndc}}=k(2+qt)/(5-qt)$ 随 $t$ 的变化也成了非线性的。\n\n> [!pitfall] ⚠ 用原线段参数计算保留长度\n> 求原三维辅助线的保留长度比例时，直接取保留区间的端点之差 $t_*-0$。沿辅助线变化的 $w_c$ 使透视除法后的横坐标随 $t$ 非线性变化，约 $0.607$ 衡量的是投影距离比例。\n\n### 两端都在外侧时的区间交集\n\n沿用初始画幅和同一台相机，构造两条位于 $d=5$、$y_v=0$ 的测试线段。下、上、近、远四项在两条测试线段上都是正的常量，各自留下整个 $[0,1]$。左右两项是 $5+kx_v(t)\\ge0$ 和 $5-kx_v(t)\\ge0$。令 $h=5/k=80/(9\\sqrt{3})\\approx5.132$ 米，它们分别要求 $x_v(t)\\ge-h$ 和 $x_v(t)\\le h$。\n\n第一条测试线段从 $x_v=-6$ 走到 $x_v=6$，所以 $x_v(t)=-6+12t$。起点越过左边界，终点越过右边界。左平面给出 $t\\ge(6-h)/12\\approx0.0723$，右平面给出 $t\\le(6+h)/12\\approx0.9277$。两者和 $[0,1]$ 的交集为 $[(6-h)/12,(6+h)/12]$，中间有一段保留，保留比例为 $h/6\\approx0.855$。\n\n> [!diagram] 📊 第一条测试线段在各裁剪平面下保留的参数范围及其交集。\n> - 图中有四条从左向右共用同一参数刻度的横行，行名自上而下在左侧标为「左」「右」「下、上、近、远」「交集」，各行区间端点均与底部刻度对齐。\n> - 底部从左到右的四个刻度标为「0」「0.072」「0.928」「1」。\n> - 「左」行从第二个刻度「0.072」延伸到最右端「1」，「右」行从最左端「0」延伸到第三个刻度「0.928」。\n> - 「下、上、近、远」行从最左端「0」延伸到最右端「1」，「交集」行从第二个刻度「0.072」延伸到第三个刻度「0.928」。\n\n再看第二条测试线段，它从 $x_v=6$ 走到 $x_v=7$。代入 $x_v(t)=6+t$ 后，左平面和右平面会分别给出什么界？左平面要求 $t\\ge-h-6$，所以留下整个 $[0,1]$。右平面要求 $t\\le h-6\\approx-0.868$，与 $[0,1]$ 的交集为空，因此整段被裁去。第一条线段的两个越界端点分别限制了入口和出口，留下相容的下界和上界。第二条线段的右平面上界落在起点之前，段上没有任何参数能通过它。\n\n> [!quiz] ❓ 比较两条线段的参数交集\n> 两条测试线段的端点都在视锥外。只看左右平面留下的参数界，怎样判断哪条线段仍有一部分位于视锥内？\n>\n> ---\n>\n> 第一条线段的左平面下界和右平面上界都落在 $[0,1]$ 内，且下界小于上界，所以中间一段保留。第二条线段的右平面上界小于 $0$，与 $[0,1]$ 的交集为空。\n\n辅助线的右侧交点方程可以保留为 $\\frac{s}{a}(2+qt)=5-qt$。画幅变化时，用新的宽高比 $a$ 求候选交点，再用同一组平面约束核验保留区间。\n\n## 画幅变化时的视锥半宽与裁剪交点\n\n把上一节的右平面方程 $\\frac{s}{a}(2+qt)=5-qt$ 用到第二次回放时，沿辅助线变化的仍是同一组观察空间坐标。窗口从 $1600\\times900$ 改为 $1200\\times900$，宽高比 $a=W/H$ 从 $16/9$ 降到 $4/3$。这个变化既会缩小固定轴向深度处的视锥截面半宽，也会让右边界在辅助线的另一处与它相交。\n\n在轴向深度 $d=-z_v$ 处取一个垂直于光轴的截面。光轴、上边界和截面半高构成直角三角形，垂直半视场角 $30^\\circ$ 的邻边是 $d$，对边是截面半高，因此半高为 $d\\tan30^\\circ$。像素为正方形，截面的宽高比等于画幅的宽高比 $a$，所以视锥截面半宽为\n\n$$\nh(d)=a\\,d\\tan30^\\circ=\\frac{a}{s}d,\n\\qquad s=\\frac{1}{\\tan30^\\circ}=\\sqrt{3}.\n$$\n\n固定 $d$ 时，第二次回放的半宽是第一次的 $(4/3)/(16/9)=3/4$。例如在 $d=6$ 米处，半宽从约 $6.158$ 米缩到 $4.619$ 米。\n\n从投影公式也能独立算出画面上的变化。由投影矩阵第一行得 $x_c=s x_v/a$，第四行给出 $w_c=d$，所以透视除法得到 $x_{\\mathrm{ndc}}=s x_v/(a d)$。同一个点的 $x_v$ 和 $d$ 固定，第二次回放的 $x_{\\mathrm{ndc}}$ 因而是第一次的 $(16/9)/(4/3)=4/3$ 倍。船体中心 $O$ 的 $x_{\\mathrm{ndc}}$ 约从 $0.390$ 增到 $0.520$，两次都小于右边界的 $+1$。机头 $N$ 则约从 $1.395$ 增到 $1.860$，两次都越过右边界。两点的 $x_v$ 为正，轴向深度为正，因此都满足左平面约束。上下、近远约束所用的分量保持原值，也都继续满足。两次回放中，$O$ 都在视锥内，$N$ 都在右侧外面。\n\n> [!quiz] ❓ 比较固定深度的半宽和固定点的横坐标\n> 从第一次回放切换到第二次时，同一深度处的半宽和同一个点的 $x_{\\mathrm{ndc}}$ 分别乘以什么系数？\n>\n> ---\n>\n> 半宽与宽高比 $a$ 成正比，乘以 $3/4$。固定点的 $x_{\\mathrm{ndc}}$ 随 $1/a$ 缩放，乘以 $4/3$。\n\n沿 $O\\to N$ 取原三维线段的线性参数 $t$，令 $q=3/\\sqrt{2}$，则 $x_v(t)=2+qt$、$y_v(t)=0$、$d(t)=5-qt$。令 $k=s/a$，把右平面的候选交点方程逐步解开。\n\n$$\n\\begin{aligned}\nk(2+qt)&=5-qt\\\\\n2k+kqt&=5-qt\\\\\nq(1+k)t&=5-2k\\\\\nt&=\\frac{5-2k}{q(1+k)}.\n\\end{aligned}\n$$\n\n初始画幅的 $k=9\\sqrt{3}/16$，得到 $t\\approx0.7286$。第二画幅的 $k=3\\sqrt{3}/4$，代入得 $t\\approx0.4925$。两解都落在 $[0,1]$ 内。整条辅助线的 $x_v>0$、$y_v=0$，且 $5-q\\le d\\le5$，所以左、下、上、近、远五个平面都保留整段。右平面的 $g(C)=w_c-x_c=5-2k-q(1+k)t$ 随 $t$ 严格递减，且到候选交点恰好为零。两次的候选交点因此都是保留端点，保留参数区间均从 $t_{\\min}=0$ 开始，到各自的 $t_{\\max}$ 为止。\n\n初始画幅的保留端点在 $t\\approx0.7286$，轴向深度约为 $3.4544$ 米，到光轴的垂直距离约为 $3.5456$ 米。第二画幅的保留端点在 $t\\approx0.4925$，轴向深度约为 $3.9552$ 米，到光轴的垂直距离约为 $3.0448$ 米。两次的垂直距离都由 $\\sqrt{x_v^2+y_v^2}=x_v$ 得到。由于 $t_{\\min}=0$，两次的原三维长度保留比例分别约为 $72.86\\%$ 和 $49.25\\%$。\n\n> [!diagram] 📊 两种画幅的右边界在同一轴向深度处截出不同半宽，并在辅助线的不同位置与它相交。\n> - 图为观察空间的水平截面坐标图，横轴从左向右标为「x_v」，纵轴从下向上标为「d」，两轴交于左下方的相机位置，纵轴与光轴重合。\n> - 从两轴交点向右上方伸出恰好两条右边界射线，在相同轴向深度处，左侧射线标为「1200×900」，右侧射线标为「1600×900」。\n> - 恰好一条辅助线线段从左上方的「O」连到右下方的「N」，穿过两条右边界射线。\n> - 恰好两个实心点标出辅助线与两条右边界射线的交点，其中左上方的点位于「1200×900」射线上，右下方的点位于「1600×900」射线上。\n> - 恰好一条标为「d=6」的水平截线位于辅助线上方，从纵轴出发，穿过左侧右边界射线，止于右侧右边界射线。\n\n再沿用同一台相机构造一条测试线段，取 $x_v=4$、$y_v=0$、$d\\in[2,8]$。如果画幅变窄，右侧裁剪交点的轴向深度和到光轴的垂直距离会怎样变？把 $x_v=4$ 代入右边界方程 $d=kx_v$，初始画幅得到 $d=9\\sqrt{3}/4\\approx3.897$ 米，第二画幅得到 $d=3\\sqrt{3}\\approx5.196$ 米。两个深度都在线段范围内，其余五项约束也都满足，因此保留的都是从各自交点到 $d=8$ 米的部分。交点向更深处移动，到光轴的垂直距离始终是 $\\sqrt{4^2+0^2}=4$ 米。固定深度截面上的半宽由画幅决定。沿线段比较交点时，交点所在的深度也会变，垂直距离要用交点的实际坐标来算。\n\n> [!quiz] ❓ 判断交点向哪里移动\n> 对 $x_v=4$、$y_v=0$ 的测试线段，画幅变窄后，右边界交点为何沿深度方向移动，而到光轴的垂直距离仍为 $4$ 米？\n>\n> ---\n>\n> 画幅变窄使 $k=s/a$ 增大，交点的深度 $d=kx_v$ 随之增加。沿这条线段，$x_v$ 和 $y_v$ 始终为 $4$ 和 $0$，所以垂直距离保持 $4$ 米。\n\n这两次回放可以定量确定船体中心 $O$、机头 $N$ 的裁剪判定，以及独立绘制的辅助线各自保留了多少。完整飞船网格的裁剪轮廓还需要其余顶点和图元连接信息，才能对每个图元应用同一组六平面约束。\n",
+      "markdownSHA256": "b7513f85a9565dde24485b05c294e8046a7c2d4cc78679426c0582830de5a28f",
+      "quoteListLines": {
+        "homogeneous-clipping": 16,
+        "model-transforms": 3,
+        "perspective-depth": 12,
+        "perspective-projection": 8
+      }
+    },
+    "short-compact": {
+      "attempts": 22,
+      "rubrics": 6,
+      "tokensIn": 397782,
+      "tokensOut": 16320,
+      "byTask": {
+        "outline": 3,
+        "section": 6,
+        "writer": 4,
+        "enricher": 3,
+        "rubric": 6
+      }
+    },
+    "short-revised": {
+      "attempts": 21,
+      "rubrics": 6,
+      "tokensIn": 382401,
+      "tokensOut": 15454,
+      "byTask": {
+        "outline": 2,
+        "section": 6,
+        "writer": 4,
+        "enricher": 3,
+        "rubric": 6
+      }
+    },
+    "projection-revised": {
+      "attempts": 28,
+      "rubrics": 1,
+      "tokensIn": 669619,
+      "tokensOut": 85127,
+      "byTask": {
+        "planner": 1,
+        "outline": 2,
+        "section": 9,
+        "writer": 2,
+        "enricher": 4,
+        "verifier": 4,
+        "summary": 4,
+        "order": 1,
+        "rubric": 1
+      },
+      "topic": "projection",
+      "side": "revised",
+      "chunks": 3,
+      "tokens": 2566,
+      "source": "86bf9037427190fe53fec1e49286e3cab09a07fbd19d7d3c6b41fdcedd6113b9",
+      "pages": [
+        "homogeneous-model-transforms",
+        "perspective-depth-mapping",
+        "perspective-projection-and-aspect-ratio",
+        "spaceship-frustum-clipping"
+      ],
+      "git": "2afdf4a64e3a416d9ab6a9ac6ec419fb7588a8ce",
+      "usageRows": 27,
+      "graded": {
+        "slug": "spaceship-frustum-clipping",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        },
+        "comments": "文章从视锥几何推导六个裁剪条件，再用可复算的数值例子说明怎样求交，以及为什么三维保留比例与屏幕投影保留比例不同。术语定义相对最弱，开篇就用了「透视除法」和「图元」，读者需要读到后文的公式和线段、三角形示例才能理解它们在本文中的含义。"
+      },
+      "score": 4.8,
+      "generation": {
+        "attempts": 27,
+        "rubrics": 0,
+        "tokensIn": 644926,
+        "tokensOut": 84876
+      },
+      "resumes": 0,
+      "articleSHA256": {
+        "homogeneous-model-transforms": "d17040d5337e2b7bfb0e18783a275708a336bbdc1c317d75b50bb3b3f06bff3b",
+        "perspective-depth-mapping": "3439e7d868fa26634250e1942aeeebffa18b3247ff9d9dd946cc5c46934e8133",
+        "perspective-projection-and-aspect-ratio": "765b8656c9d0e4482ea43d4056dae04ca3dbb88e54e5bf593a4c5303eca9f0c3",
+        "spaceship-frustum-clipping": "471bb17d18ef54788f5cb6a3d14de7da5ababc629316fae395c64f161750b5d5"
+      },
+      "elapsedSeconds": 1892.08,
+      "toolsOff": true,
+      "details": {
+        "planner": {
+          "attempts": 1,
+          "rubrics": 0,
+          "tokensIn": 19423,
+          "tokensOut": 1768
+        },
+        "outline": {
+          "attempts": 2,
+          "rubrics": 0,
+          "tokensIn": 40582,
+          "tokensOut": 6762
+        },
+        "section": {
+          "attempts": 9,
+          "rubrics": 0,
+          "tokensIn": 227520,
+          "tokensOut": 16868
+        },
+        "writer": {
+          "attempts": 2,
+          "rubrics": 0,
+          "tokensIn": 42876,
+          "tokensOut": 8116
+        },
+        "enricher": {
+          "attempts": 4,
+          "rubrics": 0,
+          "tokensIn": 111533,
+          "tokensOut": 25561
+        },
+        "verifier": {
+          "attempts": 4,
+          "rubrics": 0,
+          "tokensIn": 103787,
+          "tokensOut": 25541
+        },
+        "summary": {
+          "attempts": 4,
+          "rubrics": 0,
+          "tokensIn": 83870,
+          "tokensOut": 210
+        },
+        "order": {
+          "attempts": 1,
+          "rubrics": 0,
+          "tokensIn": 15335,
+          "tokensOut": 50
+        },
+        "rubric": {
+          "attempts": 1,
+          "rubrics": 1,
+          "tokensIn": 24693,
+          "tokensOut": 251
+        }
+      },
+      "markdown": "视锥裁剪是在透视除法前，沿相机视野的六个边界裁去图元越界部分的过程。飞船掠过画面右侧时，中心还在取景框内，机头却先消失了。我们先把这两个标记换算到同一套裁剪坐标，逐一检查六个平面，再求出辅助线离开画面的位置和保留比例。换成更窄的画幅重算一次后，我们用线段与三角形说明，哪些结论可以从标记点得到，哪些还需要图元或整艘飞船的包围体数据。\n\n## 把录像中的两个标记换算到裁剪空间\n\n初始画幅为 $1600\\times900$ 像素。录像里，飞船向右掠过，机头先消失，驾驶舱和船尾仍在画面中。要复算这一帧，先追踪船体中心 $O$ 和机头标记 $N$。它们的局部坐标分别为 $(0,0,0)$ 和 $(0,0,2)$，以米计。实验还独立于船体网格绘制了辅助线 $O\\to N$，因此这两个端点也确定了后续要求交的整条线段。\n\n实验使用右手坐标系，位置写成齐次列向量 $(x,y,z,1)^{\\mathsf T}$，矩阵左乘。模型先统一缩放 $1.5$ 倍，再绕经过模型原点的 $Y$ 轴旋转 $45^\\circ$，使局部正 $Z$ 转向正 $X$，最后平移 $(2,0,-5)\\,\\mathrm{m}$。缩放和旋转都使原点 $O$ 保持原位，所以 $O$ 的世界坐标直接由最后一步平移给出。$N$ 先从 $(0,0,2)$ 缩放到 $(0,0,3)$，再旋转到 $(3\\sin45^\\circ,0,3\\cos45^\\circ)$，最后加上同一个平移量。矩阵复合的完整推导见 [[homogeneous-model-transforms]]。\n\n相机位于世界原点，朝负 $Z$，正 $Y$ 向上，视图矩阵是单位阵，因此这两个点的观察坐标与世界坐标相同。令 $q=3\\sqrt{2}/2$，以米为单位代入数值，得到 $O_v=(2,0,-5)$ 和 $N_v=(2+q,0,-5+q)$。轴向深度 $d=-z_v$ 沿相机前方量取，两点分别为 $5\\,\\mathrm{m}$ 和 $(5-q)\\,\\mathrm{m}$。机头相对中心向右移了 $q\\,\\mathrm{m}$，同时也向相机靠近了 $q\\,\\mathrm{m}$。\n\n初始画幅的宽高比为 $a=1600/900=16/9$。竖直视场角 $\\theta_v=60^\\circ$ 是全角，因此 $s=1/\\tan(\\theta_v/2)=\\sqrt{3}$，横向投影系数为 $k=s/a=9\\sqrt{3}/16$。把观察空间的列向量 $(x_v,y_v,z_v,1)^{\\mathsf T}$ 代入镜头矩阵，并用 $z_v=-d$ 整理第三、第四行，就得到齐次裁剪坐标 $C=(x_c,y_c,z_c,w_c)$。\n\n$$\nC=\\left(kx_v,\\ sy_v,\\ \\frac{(f+n)d-2fn}{f-n},\\ d\\right)\n$$\n\n代入近面距离 $n=0.1\\,\\mathrm{m}$ 和远面距离 $f=1000\\,\\mathrm{m}$，第三分量为 $(1000.1d-200)/999.9$，其中 $d$ 按米代入数值。第四分量 $w_c=d$ 在两点都为正，可以做透视除法。归一化设备坐标（NDC）的横向分量为 $x_{ndc}=x_c/w_c$。投影矩阵的几何推导见 [[perspective-projection-and-aspect-ratio]]。\n\n| 标记 | $x_v$（米） | $y_v$（米） | $z_v$（米） | $d$（米） | $x_c$ | $y_c$ | $z_c$ | $w_c$ | $x_{ndc}$ |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n| $O$ | $2$ | $0$ | $-5$ | $5$ | $2k\\approx1.948557$ | $0$ | $\\approx4.800980$ | $5$ | $\\approx0.389711$ |\n| $N$ | $2+q$ | $0$ | $-5+q$ | $5-q$ | $k(2+q)\\approx4.015314$ | $0$ | $\\approx2.679235$ | $5-q$ | $\\approx1.394846$ |\n\n两点的横向 NDC 可以直接写成 $2k/5$ 和 $k(2+q)/(5-q)$。从中心到机头，横向偏移增大使分子增大，轴向深度减小又使分母减小，两种变化都把机头的投影推向画面右侧。\n\n要和录像核对，可以用 $X=(x_{ndc}+1)W/2$ 把横向 NDC 换成从左边缘量起、未经取整的连续像素横坐标。画幅宽度 $W=1600$ 像素，右边缘对应 $X=1600$ 像素。$O$ 投影在约 $1111.8$ 像素处，$N$ 的投影延伸到约 $1915.9$ 像素处。这个屏外数值用来量出机头投影越过右边缘的距离。接下来的点判定直接使用表中的四个齐次分量，逐一检查两个标记是否满足六个半空间条件。\n\n## 用六个半空间判定一个点\n\n上一节算出的连续像素横坐标显示，初始画幅中的机头标记 $N$ 越过了右边缘。要确定它越过了几个裁剪平面，以及中心 $O$ 是否确实在视锥内，需要回到透视除法前的齐次裁剪空间，用 $C=(x_c,y_c,z_c,w_c)$ 逐项做点判定。\n\n每个裁剪平面都把空间分成两侧。这里把包含边界的保留侧称为**半空间**，用一个表达式的符号来判定。表达式为正，点在保留侧的内部。为零，点在边界上，也满足条件。为负，点越过该平面。视锥内的点必须同时满足六个半空间条件。\n\n先看观察空间。轴向深度为 $d=-z_v$，以米计。在近面和远面之间，固定深度 $d$ 处的截面是一个矩形。竖直视场角 $\\theta_v$ 取全角，令 $s=1/\\tan(\\theta_v/2)$，则截面的半高由直角三角形给出，为 $d\\tan(\\theta_v/2)=d/s$。像素为正方形，截面的宽高比等于画幅宽高比 $a=W/H$，所以视锥半宽为 $ad/s$。截面内的条件为\n\n$$\n-\\frac{ad}{s}\\le x_v\\le\\frac{ad}{s},\n\\qquad\n-\\frac{d}{s}\\le y_v\\le\\frac{d}{s}.\n$$\n\n投影矩阵给出 $x_c=(s/a)x_v$、$y_c=sy_v$ 和 $w_c=d$。横向不等式的各项乘以正数 $s/a$，纵向的各项乘以正数 $s$，便得到 $-w_c\\le x_c\\le w_c$、$-w_c\\le y_c\\le w_c$。把每一侧分别移项，左、右、下、上四项依次是 $w_c+x_c$、$w_c-x_c$、$w_c+y_c$、$w_c-y_c$，都必须非负。\n\n近、远两面在观察空间中要求 $d\\ge n$ 和 $d\\le f$。由投影矩阵第三行，\n\n$$\nz_c=\\frac{(f+n)d-2fn}{f-n}.\n$$\n\n把 $w_c=d$ 写成分母为 $f-n$ 的分式，再分别与 $z_c$ 相加、相减，就能直接读出两项的符号。\n\n$$\n\\begin{aligned}\nw_c+z_c\n&=\\frac{(f-n)d+(f+n)d-2fn}{f-n}\n=\\frac{2f}{f-n}(d-n),\\\\\nw_c-z_c\n&=\\frac{(f-n)d-(f+n)d+2fn}{f-n}\n=\\frac{2n}{f-n}(f-d).\n\\end{aligned}\n$$\n\n由于 $f>n>0$，两个系数都为正。近面条件因此是 $w_c+z_c\\ge0$，远面条件是 $w_c-z_c\\ge0$。在 $d=n$ 处，近面项为零。在 $d=f$ 处，远面项为零。两项合起来就是 $-w_c\\le z_c\\le w_c$。从裁剪坐标继续换算到深度附件数值的过程见 [[perspective-depth-mapping]]。\n\n> [!diagram] 📊 观察空间的视锥由四个侧面和近、远两个截面围成。\n> 固定轴向深度的矩形截面给出左、右、下、上边界，近、远两个截面限定轴向深度的范围。\n\n图中左、右、下、上、近、远六个面，分别对应 $w_c+x_c$、$w_c-x_c$、$w_c+y_c$、$w_c-y_c$、$w_c+z_c$、$w_c-z_c$ 为零的位置。每项的正值都指向视锥内部。\n\n> [!quiz] ❓ 从画幅变化判断哪几项要重算\n> 只改变画幅宽度并重建投影矩阵，检查同一个标记时，六个判定式中哪几项可能改变？为什么？\n>\n> ---\n>\n> 只有左、右两项可能改变。宽高比 $a$ 只出现在 $x_c=(s/a)x_v$ 中，另外四项只用到 $y_c$、$z_c$ 或 $w_c$。\n\n沿用上一节的观察坐标 $O_v=(2,0,-5)$、$N_v=(2+q,0,-5+q)$，其中 $q=3\\sqrt{2}/2$，坐标以米为单位代入。取 $n=0.1\\,\\mathrm{m}$、$f=1000\\,\\mathrm{m}$，并令 $k=s/a$。初始画幅为 $1600\\times900$ 像素，$k=9\\sqrt{3}/16$。例如，$N$ 的右面项为 $(5-q)-k(2+q)\\approx-1.136634$，近面项为 $2f((5-q)-n)/(f-n)\\approx5.557915$。两项一负一正，说明机头越过了右侧平面，同时满足近面条件。\n\n| 标记 | 左 $w_c+x_c$ | 右 $w_c-x_c$ | 下 $w_c+y_c$ | 上 $w_c-y_c$ | 近 $w_c+z_c$ | 远 $w_c-z_c$ | 点判定 |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n| $O$ | $6.948557$ | $3.051443$ | $5.000000$ | $5.000000$ | $9.800980$ | $0.199020$ | 在内 |\n| $N$ | $6.893994$ | $-1.136634$ | $2.878680$ | $2.878680$ | $5.557915$ | $0.199444$ | 仅越过右侧平面 |\n\n第二次回放的画幅为 $1200\\times900$ 像素，代入 $k=3\\sqrt{3}/4$。两个标记的观察坐标与轴向深度沿用原值，表中只需重算左、右两列。两张表均在计算六项后再取近似值。\n\n| 标记 | 左 $w_c+x_c$ | 右 $w_c-x_c$ | 下 $w_c+y_c$ | 上 $w_c-y_c$ | 近 $w_c+z_c$ | 远 $w_c-z_c$ | 点判定 |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n| $O$ | $7.598076$ | $2.401924$ | $5.000000$ | $5.000000$ | $9.800980$ | $0.199020$ | 在内 |\n| $N$ | $8.232432$ | $-2.475073$ | $2.878680$ | $2.878680$ | $5.557915$ | $0.199444$ | 仅越过右侧平面 |\n\n再看一个横纵位置容易误导判断的例子。观察空间中相机后方的轴上点 $(0,0,1)$ 有 $d=w_c=-1$。透视除法有定义，算出的横纵归一化设备坐标（NDC）都为零，看起来落在画面中心。然而左、右、下、上四项都等于 $-1$，近面项也约为 $-2.200220$。这个点在视锥外。横纵 NDC 的中心位置本身只说明两个除法结果为零，完整的点判定还要看六个半空间。相机原点 $(0,0,0)$ 则有 $w_c=0$，透视除法无定义。仍可以直接检查齐次分量，此时 $w_c+z_c=-2fn/(f-n)<0$，所以原点也在视锥外。\n\n> [!pitfall] ⚠ 横纵 NDC 落在画面内时仍需检查深度\n> 先用齐次分量检查六个条件。轴上点的横纵 NDC 即使都为零，也可能违反近面条件。遇到 $w_c=0$ 时，直接检查齐次分量即可。\n\n试判相机前方的轴上点 $(0,0,-0.05)$。它在光轴上，六项中哪一项会为负？代入 $d=w_c=0.05$，左、右、下、上四项都等于 $0.05$，远面项因 $d<f$ 为正，只有近面项因 $d-n=-0.05$ 为负。把点沿光轴移到 $(0,0,-0.1)$，近面项恰好变为零，此时六项都非负，点落在保留范围的近面边界上。\n\n回到初始画幅，$O$ 的六项都为正，$N$ 只有右面项 $w_c-x_c$ 为负。沿辅助线 $O\\to N$，这项从正变负。下一步就用它等于零的位置求出辅助线与右侧平面的交点。\n\n## 求辅助线的出界点和保留比例\n\n初始画幅中，辅助线 $O\\to N$ 从六项都为正的飞船中心 $O$ 出发，终点 $N$ 仅越过右侧平面。沿线找到右面项 $w_c-x_c$ 降到零的位置，就能确定这条线在哪里出界。同一个交点可以用两把尺量，从 $O$ 量起，它位于三维线段原长的约 $72.9\\%$ 处，却位于整条辅助线投影长度的约 $60.7\\%$ 处。\n\n在观察空间中，令 $t$ 从 $O$ 指向 $N$，$t=0$ 对应 $O$，$t=1$ 对应 $N$。沿线的三维位置是 $(1-t)O_v+tN_v$。由于两个端点的齐次第四分量都是 $1$，插值后的第四分量仍是 $(1-t)+t=1$。把投影矩阵 $P$ 乘到插值后的齐次位置上，利用矩阵乘法的线性，得到齐次裁剪空间中的坐标\n\n$$\n\\begin{aligned}\nC(t)\n&=P\\left((1-t)\\begin{bmatrix}O_v\\\\1\\end{bmatrix}\n+t\\begin{bmatrix}N_v\\\\1\\end{bmatrix}\\right)\\\\\n&=(1-t)P\\begin{bmatrix}O_v\\\\1\\end{bmatrix}\n+tP\\begin{bmatrix}N_v\\\\1\\end{bmatrix}\\\\\n&=(1-t)C_O+tC_N.\n\\end{aligned}\n$$\n\n右侧平面的判定式 $g_R(C)=w_c-x_c$ 是两个分量的线性组合，因而也按同一个 $t$ 插值。令它等于零，可以直接解出交点参数。\n\n$$\n\\begin{aligned}\n0\n&=g_R(C(t_*))\\\\\n&=(1-t_*)g_R(C_O)+t_*g_R(C_N)\\\\\n&=g_R(C_O)-t_*\\bigl(g_R(C_O)-g_R(C_N)\\bigr),\\\\\nt_*&=\\frac{g_R(C_O)}{g_R(C_O)-g_R(C_N)}.\n\\end{aligned}\n$$\n\n分母为零时，两个端点的右面项相等，整段的右面项都是这个常量。常量为正或负时，线段平行于右侧平面，分别全段满足或全段违反右侧半空间条件。常量为零时，全段落在右侧平面上，并满足该半空间条件。还要用其余五项确定最终保留范围。\n\n> [!pitfall] ⚠ 分母为零时检查端点的判定值\n> 遇到分母为零，回到端点的共同判定值。共同值为零时整段都在该平面上。共同值为负时，该平面就足以排除整段。\n\n对 $1600\\times900$ 像素的初始画幅，取 $k=9\\sqrt{3}/16$、$q=3\\sqrt{2}/2$，观察空间坐标以米代入。沿辅助线有 $x_v(t)=2+qt$、$y_v(t)=0$，轴向深度为 $d(t)=-z_v(t)=5-qt$。代入 $x_c=kx_v$ 和 $w_c=d$，得到\n\n$$\n\\begin{aligned}\ng_R(C(t))\n&=(5-qt)-k(2+qt)\\\\\n&=(5-2k)-q(1+k)t,\\\\\nt_*&=\\frac{5-2k}{q(1+k)}\n\\approx 0.729.\n\\end{aligned}\n$$\n\n$t_*$ 落在 $[0,1]$ 内。用未舍入的 $t_*$ 代回，交点的观察空间坐标 $(x_v,y_v,z_v)$ 约为 $(3.546,0,-3.454)\\,\\mathrm{m}$。取 $n=0.1\\,\\mathrm{m}$、$f=1000\\,\\mathrm{m}$，齐次裁剪坐标为\n\n$$\nC(t_*)=\n\\left(\nk(2+qt_*),\\ 0,\\ \\frac{(f+n)(5-qt_*)-2fn}{f-n},\\ 5-qt_*\n\\right)\n\\approx (3.454,0,3.255,3.454).\n$$\n\n按左、右、下、上、近、远的顺序代入 $w_c+x_c$、$w_c-x_c$、$w_c+y_c$、$w_c-y_c$、$w_c+z_c$、$w_c-z_c$，结果约为 $6.909$、$0$、$3.454$、$3.454$、$6.709$、$0.199$。右面项由求交方程精确等于零，所以边界点也在保留范围内。其余五项在 $O$、$N$ 两端都为正，沿段的每一项都是两个端点值按非负权重 $1-t$、$t$ 得到的加权和，因此全段都满足这五项。右面项以斜率 $-q(1+k)$ 递减，在 $t_*$ 之后为负，故保留区间恰好是 $[0,t_*]$。辅助线原长为 $3\\,\\mathrm{m}$，保留长度为 $3t_*\\,\\mathrm{m}\\approx2.19\\,\\mathrm{m}$，占原长约 $72.9\\%$。\n\n> [!quiz] ❓ 从机头反向量交点\n> 如果改用从 $N$ 指向 $O$ 的参数 $u=1-t$，初始画幅的交点参数约为多少？用 $u$ 表示的保留区间是哪一段？\n>\n> ---\n>\n> 交点参数约为 $1-0.729=0.271$。原保留区间 $[0,t_*]$ 在反向参数下变为 $[1-t_*,1]$，其中 $u=1$ 对应保留的中心 $O$。\n\n先看一个比例相同的特例。在同一相机下，取一条位于 $d=4\\,\\mathrm{m}$、$y_v=0$ 的横向线段，让两个端点的 $x_c$ 分别为 $0$ 和 $8$。沿段始终有 $w_c=4$，因此 $x_c(t)=8t$，右侧交点由 $8t=4$ 得到 $t_*=1/2$。归一化设备坐标（NDC）的横向分量为 $x_{ndc}(t)=8t/4=2t$。整段投影从 $0$ 延伸到 $2$，保留部分从 $0$ 延伸到 $1$，所以投影保留比例也是 $1/2$。两个比例相等，来自沿段使用同一个透视除法分母。\n\n飞船辅助线上的分母则从 $w_O=5$ 变到 $w_N=5-q$。记两个端点的横向 NDC 为 $x_{ndc,O}$ 和 $x_{ndc,N}$。为了看清除法如何改变交点的位置，把齐次横坐标的端点值分别写成 $w_Ox_{ndc,O}$ 和 $w_Nx_{ndc,N}$，再求投影位置相对起点的偏移。\n\n$$\n\\begin{aligned}\nx_{ndc}(t)\n&=\\frac{(1-t)w_Ox_{ndc,O}+tw_Nx_{ndc,N}}\n{(1-t)w_O+tw_N},\\\\\nx_{ndc}(t)-x_{ndc,O}\n&=\\frac{tw_N(x_{ndc,N}-x_{ndc,O})}\n{(1-t)w_O+tw_N}.\n\\end{aligned}\n$$\n\n辅助线的投影是横向的，且从 $O$ 到 $N$ 向右延伸，所以投影长度可以直接用横坐标差来量。连续像素横坐标 $X=(x_{ndc}+1)W/2$ 从左边缘量起且未经取整，其中 $W$ 是画幅像素宽度。取差时平移项抵消，求比例时分子和分母中的 $W/2$ 也抵消。以未经裁剪的整条辅助线投影为分母，代入交点的 $t_*$，得到\n\n$$\n\\lambda\n=\\frac{x_{ndc}(t_*)-x_{ndc,O}}{x_{ndc,N}-x_{ndc,O}}\n=\\frac{t_*w_N}{(1-t_*)w_O+t_*w_N}\n\\approx 0.607.\n$$\n\n也可以从画面位置复算。$O$ 的 $x_{ndc}$ 约为 $0.390$，交点因 $x_c=w_c$ 而恰好落在 $x_{ndc}=1$，$N$ 的投影继续延伸到约 $1.395$。因此，保留部分占整段投影的比例约为 $(1-0.390)/(1.395-0.390)=60.7\\%$。沿线越靠近机头，$w_c$ 越小，相同的三维参数增量在投影上就占更长的一段。把三维参数 $t_*$ 直接当作画面上的长度比例，会高估这条辅助线在画面中保留的份额。\n\n> [!diagram] 📊 同一个右侧交点在三维线段与连续画面上的相对位置。\n> 从中心到机头量起，右侧交点位于三维原长的约 72.9% 处，也位于包含屏外机头的整段投影长度的约 60.7% 处。\n\n> [!quiz] ❓ 不代小数比较两种比例\n> 只用 $w_O>w_N>0$、$0<t_*<1$ 和文中的公式，怎样判断 $\\lambda$ 与 $t_*$ 哪个更大？\n>\n> ---\n>\n> $\\lambda/t_*$ 的分母 $(1-t_*)w_O+t_*w_N$ 大于分子 $w_N$，因为它以正权重混合了 $w_O$ 和 $w_N$。因此 $\\lambda<t_*$。\n\n试用连续像素横坐标检查分母。如果把分母的终点取在 $X=1600$ 像素，比例会是多少？此时分子和分母都量到同一个右侧交点，结果是 $100\\%$，量到的是保留部分占自身的比例。要求 $\\lambda$，分母要一直量到屏外的机头投影，约 $1916$ 像素。$1600$ 像素对应初始画幅的右边缘，标记的是辅助线与右侧平面的交点。下一次回放改变画幅后，可以沿用同一个求交式，重新定位这个交点。\n\n## 缩窄画幅后重新定位出界点\n\n上一节用 $X=1600$ 像素标出了辅助线 $O\\to N$ 在初始画幅中的右侧交点。第二次回放把画幅从 $1600\\times900$ 缩到 $1200\\times900$ 像素，右边缘随之变为 $X=1200$ 像素。相机、模型变换、$60^\\circ$ 的竖直视场角以及近、远裁剪面都保持原值。要在三维线段上重新定位交点，可以先看同一轴向深度 $d$ 处的视锥截面收紧了多少。\n\n在垂直于光轴的截面上，竖直半高是 $d/s$，其中 $s=\\sqrt{3}$。像素为正方形，所以视锥半宽是 $ad/s$。宽高比 $a$ 从 $16/9$ 降到 $4/3$，截面高度相同，左右边界到光轴的距离都缩到原来的 $(4/3)/(16/9)=3/4$。\n\n> [!diagram] 📊 同一轴向深度处，两种画幅的视锥截面等高，较窄画幅的左右边界向光轴收拢。\n> 两种截面的中心重合，对应的上边和下边分别处在相同的高度。1200×900 画幅的视锥半宽是 1600×900 画幅的四分之三。\n\n从投影公式也能得到同样的变化。横向归一化设备坐标（NDC）为 $x_{ndc}=x_c/w_c=sx_v/(ad)$，也就是横坐标 $x_v$ 除以该深度处的视锥半宽。对同一个标记，$x_v$、$d=-z_v$ 和 $s$ 都固定，因此半宽缩到 $3/4$ 时，$x_{ndc}$ 变为原来的 $4/3$。中心 $O$ 的横向 NDC 从约 $0.390$ 增至 $0.520$，机头 $N$ 的横向 NDC 从约 $1.395$ 增至 $1.860$。\n\n按第二节的六项判定，两次回放中 $O$ 都满足全部条件，$N$ 都仅越过右侧平面。代入连续像素横坐标公式 $X=(x_{ndc}+1)W/2$，第二次回放的 $O$ 位于约 $912$ 像素处，在右边缘以内。$N$ 的投影位于约 $1716$ 像素处，比右边缘多约 $516$ 像素。这一屏外坐标只用于诊断越界幅度。\n\n沿用上一节的求交结果，令 $q=3\\sqrt{2}/2$、$k=s/a$。从 $O$ 向 $N$ 移动时，$x_v(t)=2+qt$，$d(t)=5-qt$，两者都以米计。右侧交点满足 $x_c=w_c$，出界参数仍是 $t_*=(5-2k)/(q(1+k))$。\n\n| 画幅（像素） | $k$ | 出界参数 $t_*$ | 交点的 $x_v$（米） | 交点的 $d$（米） |\n| --- | ---: | ---: | ---: | ---: |\n| $1600\\times900$ | $9\\sqrt{3}/16$ | $0.729$ | $3.55$ | $3.45$ |\n| $1200\\times900$ | $3\\sqrt{3}/4$ | $0.492$ | $3.04$ | $3.96$ |\n\n第二次回放中，将 $k=3\\sqrt{3}/4$ 代入得 $t_*\\approx0.492$，再用未取整的参数计算 $2+qt_*$ 和 $5-qt_*$，得到表中的交点。两次交点的右侧判定式都为零，其余五项都为正。辅助线从 $O$ 出发时同时向右、向相机靠近，沿途 $x_v$ 增大，视锥半宽 $ad/s$ 随 $d$ 减小。画幅缩窄后，两者更早相等，因此交点更靠近 $O$，其 $x_v$ 更小、轴向深度 $d$ 更大。\n\n试把线段改为固定 $x_v=2\\,\\mathrm{m}$、$y_v=0$，轴向深度从 $1\\,\\mathrm{m}$ 延伸到 $4\\,\\mathrm{m}$。画幅缩窄后，右侧交点的横坐标和深度各会怎样变化？把 $x_v=2\\,\\mathrm{m}$ 代入右侧边界 $x_v=ad/s$，得到 $d=(2s/a)\\,\\mathrm{m}$。初始画幅的交点深度约为 $1.95\\,\\mathrm{m}$，第二次回放约为 $2.60\\,\\mathrm{m}$。两者均在给定线段上，交点的 $x_v$ 都是 $2\\,\\mathrm{m}$。沿深度增大的方向走，线段要到视锥半宽达到 $2\\,\\mathrm{m}$ 时才进入视锥。固定深度比较的是两个截面的半宽，沿线段求交则要找横坐标恰好等于半宽的位置，交点可以落在不同深度。\n\n> [!pitfall] ⚠ 先确认比较时固定了哪个量\n> 半宽缩到原来的 $3/4$ 以深度固定为前提。比较两次裁剪交点时，应把各自的宽高比代入右侧边界方程并沿原线段求解，因为两次交点可能处在不同深度。\n\n两次回放都能用已知端点复算辅助线的出界位置，保留区间也随之从约 $[0,0.729]$ 缩为 $[0,0.492]$。要把排查推进到飞船的裁后轮廓，还需要逐个检查构成船体的三角形。\n\n## 从标记点推到图元和整艘飞船\n\n两次回放都把辅助线 $O\\to N$ 裁成了从 $O$ 到右侧平面的线段。中心 $O$ 满足六个半空间条件，机头标记 $N$ 只越过右侧平面，这是两个标记各自的**点判定**。把两个端点连成一条线，再求它与视锥的交集，得到的才是这条辅助线的**图元裁剪**结果。要把排查推进到船体，就要对组成网格的三角形做同样的相交判断。\n\n### 两端都在外，线段中间仍可保留\n\n取齐次裁剪空间中的线段，起点为 $(-2,0,0,1)$，终点为 $(2,0,0,1)$。从起点到终点用 $t\\in[0,1]$ 插值，得到 $x_c=-2+4t$、$w_c=1$，而 $y_c$ 和 $z_c$ 始终为零。左侧条件 $w_c+x_c=-1+4t\\ge 0$ 给出 $t\\ge 1/4$，右侧条件 $w_c-x_c=3-4t\\ge 0$ 给出 $t\\le 3/4$。下、上、近、远四项始终等于 $1$。取六项允许范围的交集，保留区间就是 $[1/4,3/4]$，两个新端点分别落在 $x_c=-1$ 和 $x_c=1$ 上。\n\n如果两个端点都越过右侧平面，例如横坐标分别为 $2$ 和 $3$，第四分量仍都为 $1$，右侧判定式 $w_c-x_c$ 在两端分别为 $-1$ 和 $-2$，沿段就是 $-1-t$。它在整个区间内都为负，单凭右侧平面即可排除整段。逐点检查时，除了记录端点在外，还要记录它违反了哪个半空间条件。\n\n> [!quiz] ❓ 用两个端点排除整条线段\n> 若想凭同一个平面排除整条线段，应核对两个端点的哪项信息？为什么这个检查也覆盖中间的点？\n>\n> ---\n>\n> 检查该平面在两个端点处的判定值是否都严格为负。沿线的判定值是这两个值按非负权重得到的加权平均，因此也严格为负。\n\n### 一个顶点出界，三角形可以裁成四边形\n\n取三个齐次裁剪坐标 $A=(-0.5,-0.5,0,1)$、$B=(0.5,-0.5,0,1)$、$C=(1.5,0.5,0,1)$。三个顶点的右侧判定值依次为 $1.5$、$0.5$、$-0.5$，其余五项在三个顶点处均为正。三角形内任一点都是三个顶点的加权平均，权重非负且总和为 $1$。每个判定式都是线性的，所以这五项在整个三角形上也为正，只需沿右侧平面裁剪。\n\n从 $A$ 沿边 $AC$ 走，右侧判定值从 $1.5$ 降到 $-0.5$，走到参数 $1.5/(1.5+0.5)=3/4$ 时到达边界。代入 $A+\\tfrac34(C-A)$，得到 $Q=(1,0.25,0,1)$。同样，从 $B$ 沿边 $BC$ 走，参数为 $0.5/(0.5+0.5)=1/2$，代入 $B+\\tfrac12(C-B)$，得到 $P=(1,0,0,1)$。两点都满足 $x_c=w_c$，因此都在保留范围内。\n\n> [!diagram] 📊 三角形的两条边分别在 P 和 Q 处穿过右侧裁剪边界。\n> 右侧边界穿过 AC 和 BC，留下按 A、B、P、Q 排列的四边形。\n\n沿裁后的轮廓走一圈，依次经过 $A$、$B$、$P$、$Q$，再回到 $A$。其中 $PQ$ 是右侧平面产生的新边。沿对角线 $AP$ 分割，就能把保留区域交给两个三角形 $ABP$ 和 $APQ$ 表示。\n\n> [!quiz] ❓ 从顶点符号找出新边\n> 先遮住交点计算，只看 $A$、$B$、$C$ 的右侧判定值。哪两条边需要求交？两处交点怎样成为裁后轮廓的一部分？\n>\n> ---\n>\n> $AC$ 和 $BC$ 的端点判定值各自一正一负，因此两边都穿过右侧平面。两处交点 $Q$ 和 $P$ 连成新边 $PQ$，闭合裁后的四边形。\n\n### 什么时候可以跳过整艘飞船\n\n**整物体剔除**的输入可以是一个完整包住飞船网格的包围体，例如包围盒。只要能证明包围体上的每一点对同一个裁剪平面的判定值都严格为负，船体上的每一点也都在该平面外侧，此时可以安全跳过整艘飞船的几何提交。对于包围盒，可以检查八个角。盒内任一点都是角点的加权平均，所以八个角对同一平面的判定值都严格为负时，整个盒子也满足这个条件。这项检查用包围体替船体做保守的排除测试。若盒子与边界相交，船体的实际保留部分仍要由图元裁剪确定。\n\n自测一下。假如中心和机头都越过右侧平面，但完整包围盒有一个角恰好落在右侧平面上，能凭这次检查跳过整艘飞船吗？这个角的判定值为零，边界属于保留范围，因此包围盒没有满足整盒严格在外的条件。两个标记的判定只覆盖各自的位置。\n\n> [!pitfall] ⚠ 包围盒角点必须按同一平面核对\n> 逐角记录各自越过的平面。要用文中的规则跳过整艘飞船，必须找到一个平面，使完整包围盒的八个角对它的判定值都严格为负。\n\n这两次回放的数据足以复算 $O$、$N$ 的点判定和辅助线 $O\\to N$ 的保留区间。要精确预测飞船网格的裁后轮廓，还需要三角形顶点及其连接关系，才能确定哪些边穿过裁剪平面，以及交点如何组成裁后的图元。\n",
+      "markdownSHA256": "1b90115f19983fab1eac79abd5bc38baf6862a3aded3b127200ef5fca3214aba",
+      "quoteListLines": {
+        "homogeneous-model-transforms": 0,
+        "perspective-depth-mapping": 0,
+        "perspective-projection-and-aspect-ratio": 0,
+        "spaceship-frustum-clipping": 0
+      }
+    },
+    "short-whole": {
+      "attempts": 21,
+      "rubrics": 6,
+      "tokensIn": 382613,
+      "tokensOut": 15309,
+      "byTask": {
+        "outline": 2,
+        "section": 6,
+        "writer": 4,
+        "enricher": 3,
+        "rubric": 6
+      }
+    },
+    "evidence-whole": {
+      "attempts": 7,
+      "rubrics": 0,
+      "tokensIn": 110496,
+      "tokensOut": 972,
+      "byTask": {
+        "verifier": 7
+      }
+    },
+    "mode-whole": {
+      "attempts": 4,
+      "rubrics": 2,
+      "tokensIn": 68891,
+      "tokensOut": 2806,
+      "byTask": {
+        "writer": 2,
+        "rubric": 2
+      }
+    },
+    "repeat-whole": {
+      "attempts": 5,
+      "rubrics": 0,
+      "tokensIn": 77982,
+      "tokensOut": 778,
+      "byTask": {
+        "verifier": 5
+      }
+    },
+    "economy-whole": {
+      "attempts": 9,
+      "rubrics": 0,
+      "tokensIn": 147547,
+      "tokensOut": 1050,
+      "byTask": {
+        "order": 2,
+        "summary": 3,
+        "verifier": 2,
+        "other": 2
+      }
+    },
+    "review-whole": {
+      "attempts": 4,
+      "rubrics": 0,
+      "tokensIn": 62494,
+      "tokensOut": 766,
+      "byTask": {
+        "verifier": 4
+      }
+    },
+    "links-whole": {
+      "attempts": 6,
+      "rubrics": 3,
+      "tokensIn": 106506,
+      "tokensOut": 3803,
+      "byTask": {
+        "enricher": 3,
+        "rubric": 3
+      }
+    },
+    "linked-whole": {
+      "attempts": 6,
+      "rubrics": 3,
+      "tokensIn": 106861,
+      "tokensOut": 3779,
+      "byTask": {
+        "enricher": 3,
+        "rubric": 3
+      }
+    },
+    "guided-whole": {
+      "attempts": 6,
+      "rubrics": 3,
+      "tokensIn": 107142,
+      "tokensOut": 4002,
+      "byTask": {
+        "enricher": 3,
+        "rubric": 3
+      }
+    },
+    "practice-whole": {
+      "attempts": 2,
+      "rubrics": 0,
+      "tokensIn": 30311,
+      "tokensOut": 364,
+      "byTask": {
+        "other": 2
+      }
+    }
+  },
+  "projectionSource": "# 飞船为什么会缺一截\n## 录像里的问题\n\n飞船向右掠过，驾驶舱和船尾都还在，机头先消失了。调试面板显示模型中心位于取景框内部，测试人员因而把问题记成了贴图丢失。有人反过来提出，只要机头出了画面，应该立即停止提交整艘飞船的几何数据。我们保留了这一帧的变换、相机和几个采样点，打算离开引擎独立复算。关心的结果是哪些点满足相机的空间范围，连在它们之间的几何还剩多少。如果屏幕尺寸改变，还要能重新作出判断。\n\n这个实验使用右手直角坐标系。场景长度用米记，数学计算采用列向量，矩阵左乘。局部坐标原点 O 在船体中心，机头标记 N 的局部坐标为 (0,0,2)，船尾标记 T 为 (0,0,-2)。模型原来的船头朝向局部正 Z。建模人员还记录了沿着机身的单位方向向量 u=(0,0,1)。它的用途是给箭头定方向，不能把它当成场景里距原点一米的那个点。为了避免只看渲染图猜答案，还有一条从 O 直达 N 的细直线，独立于船体的三角形网格绘制。\n\n## 从建模数据到场景\n这帧的变换是统一缩放 1.5 倍，然后绕经过模型原点的 Y 轴旋转 45 度，正 Z 方向转向正 X，最后平移 (2,0,-5)。旋转角没有包含在平移量里。这里的模型原点指缩放旋转前的枢轴。变换序列中没有额外的父节点。用齐次坐标记录位置时把原来三个坐标接上 1，方向接上 0。旋转作用于向量 (x,y,z) 后，新横坐标是 x cosθ 加 z sinθ，新纵坐标是 y，新 Z 坐标为 −x sinθ 加 z cosθ。调试笔记中有两种矩阵写法，一种把平移放最左，一种把平移放最右，只有一种能表达记录下来的顺序。\n\n几何组的建议是先把中心和机头分开记录，再检查两个结果之间的差向量能否由局部的差向量独立变换得到。方向箭头的长度由界面决定，取方向之前会做单位化。另有一项快速检查，刚性旋转和平移都不该让缩放后的机身重新变长。这些检查可用于定位把点当向量、把平移提前或者旋转符号相反等问题。算例不要在每一步都把根式近似到一位小数，因为边界测试要比较很接近的量。\n\n## 观察空间和镜头\n相机位于世界原点，朝向负 Z，正 Y 向上，视图矩阵是单位阵。它没有跟着船一起旋转。用 x_v、y_v、z_v 表示观察坐标，用 d 表示沿相机前方量到的轴向深度。注意 d 和到相机原点的欧氏距离不同。一个点离光轴越远，这两种量的差别就越明显。这个实验还留了一组横向标尺，位于深度相同的平面上。把横坐标加倍，若仍在同一深度，画面中心到投影的有向水平间距也应加倍。保持横坐标不动而把深度加倍，是另一种变化。\n\n相机给出的是竖直方向整个视场角 60 度。初始画幅为 1600 × 900，像素为正方形。近裁剪面的距离 n 为 0.1，远面的距离 f 为 1000。纸上作图时，可以先在一个纵切面上画出相机、光轴和上下两条边界线，在垂直光轴的给定深度平面截取高度，再从高度得到宽度。对于同一个镜头，角度、在某个深度截得的半宽和屏幕像素数是三种不同的量。镜头没有把明暗、遮挡或者物体表面的朝向编码进投影坐标。\n\n## 记录投影的几个约定\n这台测试机按对称透视投影处理。令 s 为竖直半视角的正切的倒数，a 是宽除以高。保留下来的投影矩阵以行为单位抄在下面，行内每个逗号分隔一列。\n- 第一行 s/a, 0, 0, 0\n- 第二行 0, s, 0, 0\n- 第三行 0, 0, −(f+n)/(f−n), −2fn/(f−n)\n- 第四行 0, 0, −1, 0\n\n矩阵乘法给出齐次裁剪空间里的四个分量，记为 x_c、y_c、z_c、w_c。在透视除法有定义时，可以用前三个分量分别除以 w_c，得到归一化设备坐标 NDC。画面中心横坐标为 0，右边缘为 +1，左边缘为 −1。为了比较显示位置，可以把归一化横坐标通过线性缩放再平移到以左边缘为零的连续像素坐标，最右边缘对应宽度本身。这里不做像素中心取整。计算屏外标记的横坐标只是诊断，不等于给显存访问提供合法下标。\n\n实验时需要在同一张表追踪 O 和 N。每行都保留点的名字、观察坐标、深度、除法前的横坐标与 w，以及除法后的横坐标。若哪个数字明显更大，要区分是横向偏移增加还是投影分母改变造成的。读懂表格之后，再检查所有边界。第三个点 T 可以用来检查变换的方向，不用把整艘船近似成一条线。\n\n## 容易混淆的深度记录\n抓帧工具的深度附件把 NDC 的负一到正一区间线性映射到零到一，没有反向深度。视图空间里距离镜头相差一米，在深度附件上的增量并不处处相同。讲义提出了一个独立验证，先把 z_v 写成 −d，代入投影矩阵，再看设备深度与 1/d 的关系。可以比较 d 取 1、2、10、11 时的增量，或者直接比较公式中倒数项的差。近远面分别要落到深度附件的两个端点。不要把深度测试的精度分布、视锥内外判断和物体之间互相遮挡混成一次判断。\n\n设计师想把近面无限移近相机，以便看到贴近镜头的文字。讨论这个取舍时，先限定使用的正是上面这台测试机的投影和深度存储约定，说明在保持远面不变时哪些距离段会分到更少的深度取值。若改为正交投影或者更换深度存储方式，就需要重做分析。镜头前方的点和相机后方的点也要分开讨论。一个在相机后方且 x、y 都是零的点，单看除法后的水平和竖直数值也可能非常像中心点。w 为零时更不能直接做除法。\n\n## 裁剪器与诊断线\n这台机器在透视除法之前剪裁几何图元。左右、上下、近远三个方向上要分别满足 −w_c 到 +w_c 的边界约束。点、线段、三角形都用同一组平面，保留下来的东西却不同。两个端点各自越过不同边界时，不能只看两个端点都在外面就断言中间也在外面。测试中只有一条已知的 O 到 N 的直线，三角形的其余顶点没有记录。\n\n对直线，制作组采用从 O 出发的参数 t，起点为零，终点为一。为了检验线段退出画幅的位置，在右侧平面上可比较 x_c 和 w_c，求两者正好相等的参数。齐次裁剪空间中的点由线性变换得到，可以沿着线段对分量做线性插值。不要擅自假定除法后的屏幕比例就是原来三维线段的长度比例。若发现端点一内一外，要把交点代回去并检查它确实落在段上，剩下的坐标也符合边界要求。实际网格可能和这条辅助线完全不同，完整轮廓还需要更多数据。\n\n## 第二次回放\n测试人员把窗口改成 1200 × 900，垂直视场角、相机、模型变换、近面和远面均保持原值，重新构造投影矩阵。有人提出按窗口宽度把上一次的两个 NDC 横坐标等比例缩小。另一种意见是取景范围变窄，相同场景里的横向位置相对画面的偏移反而会增加。请从截面几何和投影公式分别判断两种说法，再回到同一对标记检验。\n\n在交接班时，需要给出第一帧和第二帧里两个标记各自的结论、第一帧辅助线保留的比例、以及为什么不能用中心或机头的单点判断替代整个图元的裁剪。最后还要分清同一深度截面上允许的横向偏移缩小，和不同深度处裁剪交点到光轴的距离变化。考虑一条横坐标不变、沿着相机深度方向延伸的线段，就能检查过于笼统的描述。\n",
+  "oldScores": [
+    {
+      "experiment": "projection-old",
+      "slug": "homogeneous-frustum-clipping",
+      "overall": 4.8
+    },
+    {
+      "experiment": "projection-new",
+      "slug": "homogeneous-frustum-clipping",
+      "overall": 4.0
+    },
+    {
+      "experiment": "rhythm-old",
+      "slug": "guitar-strumming-recording-check",
+      "overall": 4.8
+    },
+    {
+      "experiment": "rhythm-new",
+      "slug": "strumming-recording-review",
+      "overall": 4.8
+    },
+    {
+      "experiment": "chronology-old",
+      "slug": "caffa-siege-exhibit-evidence",
+      "overall": 4.8
+    },
+    {
+      "experiment": "chronology-new",
+      "slug": "caffa-siege-evidence",
+      "overall": 4.8
+    },
+    {
+      "experiment": "basis-old",
+      "slug": "matrix-invariance-under-change-of-basis",
+      "overall": 4.8
+    },
+    {
+      "experiment": "basis-new",
+      "slug": "matrix-invariance-under-basis-change",
+      "overall": 4.8
+    }
+  ],
+  "hashScope": {
+    "articleSHA256": "含页头的完整落库 Markdown 文件原始字节",
+    "markdownSHA256": "随报告附带的正文，移除页头及前导空行后的 UTF-8 字节",
+    "source": "输入材料文件原始字节"
+  },
+  "release": {
+    "attempts": 26,
+    "rubrics": 1,
+    "tokensIn": 605893,
+    "tokensOut": 73140,
+    "topic": "projection",
+    "side": "whole",
+    "chunks": 3,
+    "tokens": 2566,
+    "source": "86bf9037427190fe53fec1e49286e3cab09a07fbd19d7d3c6b41fdcedd6113b9",
+    "pages": [
+      "homogeneous-frustum-clipping",
+      "model-to-world-transform",
+      "perspective-depth-mapping",
+      "perspective-projection-and-aspect-ratio"
+    ],
+    "git": "c5f824d9db02a1de4ac0e2dad9198d1fbfb61273",
+    "usageRows": 25,
+    "byTask": {
+      "planner": 1,
+      "writer": 2,
+      "outline": 2,
+      "section": 7,
+      "enricher": 4,
+      "verifier": 4,
+      "summary": 4,
+      "order": 1,
+      "rubric": 1
+    },
+    "graded": {
+      "slug": "homogeneous-frustum-clipping",
+      "scores": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "comments": "文章推导了六个齐次裁剪约束、线段参数区间和透视除法前后的比例关系，并用可复算的坐标逐步展示三角形如何裁成五边形。术语定义是相对最弱的一项，近、远裁剪距离的符号 n、f 首次出现在深度公式中，含义要到后文才能确认。"
+    },
+    "score": 4.8,
+    "generation": {
+      "attempts": 25,
+      "rubrics": 0,
+      "tokensIn": 582879,
+      "tokensOut": 72912
+    },
+    "resumes": 0,
+    "elapsedSeconds": 1641.76,
+    "code": "9b349e70442b14f09c06d9fb25ca33486f3cefaa",
+    "toolsOff": true,
+    "details": {
+      "planner": {
+        "attempts": 1,
+        "rubrics": 0,
+        "tokensIn": 19433,
+        "tokensOut": 1849
+      },
+      "writer": {
+        "attempts": 2,
+        "rubrics": 0,
+        "tokensIn": 42998,
+        "tokensOut": 7173
+      },
+      "outline": {
+        "attempts": 2,
+        "rubrics": 0,
+        "tokensIn": 40793,
+        "tokensOut": 5569
+      },
+      "section": {
+        "attempts": 7,
+        "rubrics": 0,
+        "tokensIn": 174205,
+        "tokensOut": 14161
+      },
+      "enricher": {
+        "attempts": 4,
+        "rubrics": 0,
+        "tokensIn": 108934,
+        "tokensOut": 21554
+      },
+      "verifier": {
+        "attempts": 4,
+        "rubrics": 0,
+        "tokensIn": 100308,
+        "tokensOut": 22353
+      },
+      "summary": {
+        "attempts": 4,
+        "rubrics": 0,
+        "tokensIn": 80864,
+        "tokensOut": 217
+      },
+      "order": {
+        "attempts": 1,
+        "rubrics": 0,
+        "tokensIn": 15344,
+        "tokensOut": 36
+      },
+      "rubric": {
+        "attempts": 1,
+        "rubrics": 1,
+        "tokensIn": 23014,
+        "tokensOut": 228
+      }
+    },
+    "articleSHA256": {
+      "homogeneous-frustum-clipping": "9436891e6258dfb469e933e91cb98ff231a876b68f26fb4424cd304192870640",
+      "model-to-world-transform": "cf1aa681aee38cc1f5e3243f8236efd350901067e39e5a4e73c949c34e5537d7",
+      "perspective-depth-mapping": "a63b22342c653fa106fdfc32ad5f1bdd6e35d0e60d638ad24d6c40a2aad97914",
+      "perspective-projection-and-aspect-ratio": "b350f304175216ac8c2be56b2468c7f8947d23f072501d5f5ed3b702a9a7842b"
+    },
+    "quoteListLines": {
+      "homogeneous-frustum-clipping": 0,
+      "model-to-world-transform": 0,
+      "perspective-depth-mapping": 0,
+      "perspective-projection-and-aspect-ratio": 0
+    },
+    "markdown": "齐次视锥裁剪是在透视除法前，用六个边界平面判定点的位置，并截取线段或三角形落在视锥内的部分。飞船中心仍在取景范围内时，机头已经可能越过右边界。沿着同一条中心到机头的辅助线，我们先检查两种画幅下的端点，再求线段保留多少，接着看画幅变化如何移动交点，最后用完整图元说明这些采样能支持怎样的诊断。\n\n## 在透视除法前判定六个边界\n\n要确认飞船中心 $O$ 和机头 $N$ 是否越过取景边界，先看它们在透视除法之前的齐次裁剪坐标 $C=(x_c,y_c,z_c,w_c)$。相机在观察空间原点，朝负 $Z$ 方向。观察坐标 $(x_v,y_v,z_v)$ 的轴向深度为 $d=-z_v$，单位为米，正值在相机前方。本例投影矩阵的第四行为 $(0,0,-1,0)$，所以它与点的齐次观察坐标 $(x_v,y_v,z_v,1)$ 相乘后，直接给出 $w_c=-z_v=d$。\n\n当 $w_c>0$ 时，归一化设备坐标（NDC）的三个分量分别是 $x_c/w_c$、$y_c/w_c$、$z_c/w_c$，本例每一轴的裁剪范围均为 $[-1,1]$。以横轴为例，从 $-1\\le x_c/w_c\\le 1$ 出发，两边乘以正数 $w_c$，得到 $-w_c\\le x_c\\le w_c$。把左侧约束写成 $w_c+x_c\\ge 0$，再把右侧约束写成 $w_c-x_c\\ge 0$。纵轴和深度轴同理。按左、右、下、上、近、远裁剪面的顺序，六项内侧有向余量为\n\n$$\nw_c+x_c,\\quad w_c-x_c,\\quad\nw_c+y_c,\\quad w_c-y_c,\\quad\nw_c+z_c,\\quad w_c-z_c.\n$$\n\n六项均非负即通过点测试。某项为零表示点落在对应平面上，为负表示点越过该平面。实际测试直接使用这些余量，可以省去透视除法。\n\n近、远裁剪面的余量还可以直接用轴向深度核对。把 $z_v=-d$ 代入投影矩阵第三行，得 $z_c=((f+n)d-2fn)/(f-n)$。再代入 $w_c=d$，通分并合并同类项：\n\n$$\n\\begin{aligned}\nw_c+z_c\n&=\\frac{(f-n)d+(f+n)d-2fn}{f-n}\n=\\frac{2f(d-n)}{f-n},\\\\\nw_c-z_c\n&=\\frac{(f-n)d-(f+n)d+2fn}{f-n}\n=\\frac{2n(f-d)}{f-n}.\n\\end{aligned}\n$$\n\n本例 $n=0.1$ 米、$f=1000$ 米，满足 $f>n>0$，所以上述两式分别与 $d-n$、$f-d$ 同号。近、远两项均非负恰好等价于 $n\\le d\\le f$。代回原式可复核两个端点。在 $d=n$ 处，$w_c+z_c=0$，因此 $z_c=-w_c$。在 $d=f$ 处，$w_c-z_c=0$，因此 $z_c=+w_c$。这两项用于裁剪，深度附件的数值换算见 [[perspective-depth-mapping]]。\n\n> [!diagram] 📊 左侧的观察空间侧视图与右侧的齐次深度轴分别标出近、远裁剪面的边界。\n> 在观察空间中近、远边界位于轴向深度 n 和 f，在齐次裁剪坐标中对应 z_c 等于 −w_c 和 +w_c。\n\n横、纵 NDC 都为零的点也可能在相机后方。取光轴上的观察坐标 $(0,0,1)$ 米，则 $d=w_c=-1$，且 $x_c=y_c=0$。透视除法给出的横、纵 NDC 确实都是 $0/(-1)=0$，但左、右、下、上四项余量都等于 $-1$，点测试直接失败。一般地，只要 $w_c<0$，左、右余量之和就是负数 $2w_c$，两项便无法同时非负。推导裁剪约束时乘以 $w_c$ 而保持不等号方向，用到的正是 $w_c>0$ 这个条件。\n\n再取相机原点 $(0,0,0)$，此时 $d=w_c=0$。横、纵分量会要求计算 $0/0$，因此透视除法无定义。齐次余量仍可计算。此时 $w_c+z_c=-2fn/(f-n)\\approx-0.20002$，近裁剪面测试失败。这个结果也与 $d=0<n$ 一致。\n\n> [!quiz] ❓ 不做除法判断相机后方与原点\n> 已知一个点的 $w_c<0$，怎样只用左右两项余量否决它？当点位于本例的相机原点时，可以用哪一项否决？\n>\n> ---\n>\n> 左右余量之和为 $2w_c<0$，所以至少有一项为负。相机原点的近面余量 $w_c+z_c=-2fn/(f-n)<0$，同样可以直接否决。\n\n飞船算例沿用模型变换与投影构造的输入。令 $q=3/\\sqrt{2}$ 米，中心的观察坐标为 $O=(2,0,-5)$，机头为 $N=(2+q,0,-5+q)$，所以两者的轴向深度分别为 $5$ 和 $5-q$ 米。垂直视场角固定为 $60°$，因此 $s=1/\\tan(30°)=\\sqrt{3}$。画幅宽高比 $a$ 为宽除以高，初始画幅 $1600\\times900$ 取 $a_1=16/9$，第二次画幅 $1200\\times900$ 取 $a_2=4/3$。令 $b_i=a_i/s$，则 $x_c=x_v/b_i$。投影矩阵只有第一行含 $a$，因此对同一个点，改动这里的画幅只会改变 $x_c$，六项余量中也只有左、右两项随之改变。[[model-to-world-transform]]、[[perspective-projection-and-aspect-ratio]]\n\n下表用精确式判定正负，显示值取到小数点后五位。例如，初始画幅下机头的右面余量为 $5-q-(2+q)/b_1\\approx-1.13663$。\n\n| 画幅 | 采样点 | 左 | 右 | 下 | 上 | 近 | 远 | 判定 |\n|---|---|---:|---:|---:|---:|---:|---:|---|\n| $1600\\times900$ | $O$ | 6.94856 | 3.05144 | 5.00000 | 5.00000 | 9.80098 | 0.19902 | 在内 |\n| $1600\\times900$ | $N$ | 6.89399 | −1.13663 | 2.87868 | 2.87868 | 5.55792 | 0.19944 | 只越过右面 |\n| $1200\\times900$ | $O$ | 7.59808 | 2.40192 | 5.00000 | 5.00000 | 9.80098 | 0.19902 | 在内 |\n| $1200\\times900$ | $N$ | 8.23243 | −2.47507 | 2.87868 | 2.87868 | 5.55792 | 0.19944 | 只越过右面 |\n\n两种画幅下，辅助线 $ON$ 两端的右面余量都从正变负。沿用起点 $O$ 的精确余量 $5-2/b_i$ 和终点 $N$ 的精确余量 $5-q-(2+q)/b_i$，就可以在线段上求出右面余量恰好为零的位置。\n\n> [!quiz] ❓ 用余量表定位变化\n> 从初始画幅切换到窄画幅后，机头的哪项余量变得更负？为什么同一行的近面余量保持原值？\n>\n> ---\n>\n> 右面余量从约 $-1.13663$ 降到约 $-2.47507$。画幅变化只改变 $x_c$，近面余量 $w_c+z_c$ 的两项保持原值。\n\n## 在线段上求右面交点与保留比例\n\n右面余量从 $O$ 处的正值变到 $N$ 处的负值，说明辅助线 $ON$ 横穿了右裁剪面。要找到它从哪里离开视锥，可以直接在齐次裁剪坐标中插值，求出右面余量恰好为零的参数。\n\n### 用平面余量收紧参数区间\n\n令 $P_O$ 和 $P_N$ 为两个端点的齐次观察坐标，末分量均为 $1$。从 $O$ 出发的原线段参数为 $t$，其中 $O$ 对应 $0$，$N$ 对应 $1$。沿线段插值得到 $P(t)=(1-t)P_O+tP_N$，其末分量仍为 $(1-t)+t=1$。设投影矩阵为 $M$，则矩阵乘法对加法和标量乘法满足分配律，因此\n\n$$\n\\begin{aligned}\nC(t)\n&=MP(t)\\\\\n&=M\\bigl((1-t)P_O+tP_N\\bigr)\\\\\n&=(1-t)MP_O+tMP_N\\\\\n&=(1-t)C_O+tC_N.\n\\end{aligned}\n$$\n\n每项平面余量都是 $C$ 的线性组合。例如右面余量是 $w_c-x_c$。对任一裁剪面，若端点余量为 $m_O$ 和 $m_N$，则沿段余量为\n\n$$\nm(t)=(1-t)m_O+tm_N=m_O+\\Delta m\\,t,\\qquad \\Delta m=m_N-m_O.\n$$\n\n保留该平面内侧的条件是 $m(t)\\ge 0$。若 $\\Delta m<0$，余量随 $t$ 减小，条件给出上界 $t\\le -m_O/\\Delta m$。例如余量由 $3$ 变到 $-1$ 时，$3-4t\\ge0$，保留 $[0,3/4]$。若 $\\Delta m>0$，余量随 $t$ 增大，条件给出下界 $t\\ge -m_O/\\Delta m$。例如余量由 $-1$ 变到 $3$ 时，$-1+4t\\ge0$，保留 $[1/4,1]$。若 $\\Delta m=0$，余量恒定，非负时整段通过，为负时整段剔除。即使斜率非零，两个端点同为非负时，段内余量作为两端余量的加权平均也始终非负。\n\n从 $[0,1]$ 出发，把下端提高到所有下界中的最大值，把上端降低到所有上界中的最小值，所得区间同时满足六个裁剪面。下端超过上端时，交集为空。两端相等时，只剩一个点。比如前面两个短算例若是同一条线段在两个裁剪面上的约束，合起来就保留 $[1/4,3/4]$。\n\n> [!diagram] 📊 两个裁剪面如何收紧参数区间\n> ```mermaid\n> flowchart LR\n> A[\"起始区间 [0, 1]\"] --> B[\"余量递减<br/>上界 3/4\"]\n> A --> C[\"余量递增<br/>下界 1/4\"]\n> B --> D[\"共同保留 [1/4, 3/4]\"]\n> C --> D\n> ```\n> 同一参数必须同时满足两个面的约束，因此保留两个区间的交集。\n\n### 初始画幅的右面交点\n\n在 $1600\\times900$ 画幅下，$b_1=a_1/s=16/(9\\sqrt{3})$。沿辅助线有 $x_v(t)=2+qt$、$y_v(t)=0$、$d(t)=5-qt$，其中 $q=3/\\sqrt{2}$ 米。右面余量从正变负，因此它给出保留区间的上界。令 $x_c=x_v/b_1$ 与 $w_c=d$ 相等，逐步解得\n\n$$\n\\begin{aligned}\n\\frac{2+qt_1}{b_1}&=5-qt_1,\\\\\n2+qt_1&=5b_1-b_1qt_1,\\\\\nq(1+b_1)t_1&=5b_1-2,\\\\\nt_1&=\\frac{5b_1-2}{q(1+b_1)}\\approx0.7286.\n\\end{aligned}\n$$\n\n> [!diagram] 📊 从上方看观察空间，飞船辅助线从中心 O 穿过右裁剪面后到达机头 N。\n> 沿辅助线从 O 走向 N 时，横坐标增大而轴向深度减小，线段在右面交点处离开视锥。\n\n把 $t_1$ 代回原线段，得到交点 $I$ 的观察坐标 $(x_v,y_v,z_v)=(2+qt_1,0,-5+qt_1)\\approx(3.546,0,-3.454)$ 米。记 $d_1=d(t_1)\\approx3.454$ 米。代入投影矩阵，交点的齐次裁剪坐标为\n\n$$\nC(t_1)=\\left(d_1,\\ 0,\\ \\frac{(f+n)d_1-2fn}{f-n},\\ d_1\\right)\n\\approx (3.454,\\ 0,\\ 3.255,\\ 3.454).\n$$\n\n按左、右、下、上、近、远的顺序逐项复核，六个平面余量为\n\n$$\n\\left(\n2d_1,\\ 0,\\ d_1,\\ d_1,\\ \\frac{2f(d_1-n)}{f-n},\\ \\frac{2n(f-d_1)}{f-n}\n\\right).\n$$\n\n右面余量由交点方程精确等于零。$d_1>0$ 保证左、下、上三项为正，$0.1<d_1<1000$ 保证近、远两项为正。上一节的端点余量还表明，其余五项在 $O$ 和 $N$ 处均为正，因此在整段上都为正。六项约束共同给出的保留区间就是 $[0,t_1]$。\n\n在观察空间，$\\overrightarrow{OI}=t_1\\overrightarrow{ON}$。原段长度为 $\\sqrt{q^2+q^2}=3$ 米，保留长度为 $3t_1\\approx2.186$ 米，所以保留比例为 $t_1\\approx72.86\\%$。\n\n> [!quiz] ❓ 复核右面交点\n> 已知初始画幅下右面余量在 $t_1$ 处为零。只查两端的余量，怎样确认其余五个面都不会缩短 $[0,t_1]$？\n>\n> ---\n>\n> 其余五项在 $O$ 和 $N$ 处均为正。每项沿段都是两端余量的加权平均，因此在整个 $[0,1]$ 上为正，只需由右面约束截到 $t_1$。\n\n### 透视除法后的投影线段比例\n\n这条辅助线的 $y_v$ 恒为零，画面上的投影沿水平方向延伸。令 $X_O=x_{c,O}/w_O$、$X_N=x_{c,N}/w_N$ 为端点的归一化设备坐标（NDC）横分量。屏外机头的 $X_N$ 可作为诊断参照。沿辅助线有 $w(t)=w_c(t)=(1-t)w_O+tw_N$，且本例整段的 $w(t)$ 都为正。透视除法给出\n\n$$\n\\begin{aligned}\nX(t)\n&=\\frac{(1-t)x_{c,O}+t x_{c,N}}{w(t)}\\\\\n&=\\frac{(1-t)w_OX_O+tw_NX_N}{w(t)},\\\\\nX(t)-X_O\n&=\\frac{tw_N(X_N-X_O)}{w(t)}.\n\\end{aligned}\n$$\n\n由于 $X_N>X_O$，从中心投影到交点的水平间距，除以从中心投影到机头诊断投影的水平间距，就得到投影线段比例。代入 $w_N=5-q$ 和 $w(t_1)=5-qt_1$，有\n\n$$\n\\frac{X(t_1)-X_O}{X_N-X_O}\n=\\frac{t_1w_N}{w(t_1)}\n=\\frac{t_1(5-q)}{5-qt_1}\n\\approx 60.7\\%.\n$$\n\n可以用同一公式自检。若两端处在同一轴向深度，会得到什么比例？此时 $w_O=w_N=w(t)$，投影线段比例就等于 $t$。本例的机头更靠近相机，$w_N<w(t_1)$，因此投影线段比例小于原三维线段的保留比例。改变画幅后，仍可用右面余量为零来定位交点，再用新参数求交点的观察坐标。\n\n> [!pitfall] ⚠ 把屏幕比例当作插值参数\n> 如果把量得的 $60.7\\%$ 直接代作 $t$，会得到位于右面交点之前的观察空间位置。定位三维交点时，用齐次余量 $w_c-x_c=0$ 求 $t_1$，再把它代回原线段。\n\n## 画幅变窄时交点如何移动\n\n把上一节的右面余量 $w_c-x_c$ 写成观察坐标，就能在同一张图上比较两次回放。沿辅助线有 $w_c=d$、$x_c=x_v/b_i$，所以右面余量为零等价于 $x_v=b_i d$。在 $x_v$–$d$ 平面上，画幅变化会改变右边界的斜率，辅助线仍沿原来的路径从 $O$ 走向 $N$。\n\n垂直视场角为 $60°$，轴向深度 $d$ 处的截面半高为 $d\\tan(30°)=d/s$，其中 $s=\\sqrt{3}$。乘以画幅宽高比 $a_i$，得到截面半宽 $h(d)=b_i d$，其中 $b_i=a_i/s$。画幅从 $1600\\times900$ 变为 $1200\\times900$ 后，$a_1=16/9$ 变为 $a_2=4/3$，因此 $b_2=3b_1/4$。沿图中 $d=4$ 米的参考线比较，两条右边界的横坐标分别约为 $4.106$ 米和 $3.079$ 米，后者正好是前者的 $3/4$。辅助线与两条右边界相交时，则各有自己的轴向深度。\n\n> [!diagram] 📊 两种画幅的右边界分别与同一条辅助线相交，固定深度参考线用于比较截面半宽。\n> 固定轴向深度时，窄画幅的截面半宽是初始画幅的四分之三，而辅助线在窄画幅下的交点位于更大的轴向深度处。\n\n取 $q=3/\\sqrt{2}$ 米。沿辅助线从 $O$ 到 $N$，观察坐标的横分量为 $x_v(t)=2+qt$，轴向深度为 $d(t)=5-qt$，且 $y_v(t)=0$。把这些量代入同一个右面条件，就可以求两次回放的交点参数。\n\n$$\n\\begin{aligned}\n2+qt_i &= b_i(5-qt_i),\\\\\nq(1+b_i)t_i &= 5b_i-2,\\\\\nt_i &= \\frac{5b_i-2}{q(1+b_i)}.\n\\end{aligned}\n$$\n\n初始画幅取 $b_1=16/(9\\sqrt{3})$，得到 $t_1\\approx0.7286$。窄画幅取 $b_2=4/(3\\sqrt{3})$，得到 $t_2\\approx0.4925$。两个参数都在 $[0,1]$ 内。沿辅助线从 $O$ 出发，窄画幅更早到达右裁剪面，保留比例约为 $49.25\\%$。\n\n把精确的 $t_i$ 代回，得到 $d(t_i)=5-qt_i=7/(1+b_i)$，以及 $x_v(t_i)=2+qt_i=7b_i/(1+b_i)$。本例的 $y_v=0$ 且 $x_v>0$，所以到光轴的距离 $r_\\perp=\\sqrt{x_v^2+y_v^2}$ 就等于 $x_v$。\n\n| 画幅 | 右面交点参数 | 轴向深度 $d$（米） | 到光轴的距离 $r_\\perp$（米） |\n| --- | ---: | ---: | ---: |\n| $1600\\times900$ | $t_1\\approx0.7286$ | $3.454$ | $3.546$ |\n| $1200\\times900$ | $t_2\\approx0.4925$ | $3.955$ | $3.045$ |\n\n两处交点都有 $x_c=x_v/b_i=d=w_c$，右面余量为零。由于 $y_c=0$ 且 $w_c>0$，左、下、上裁剪面的余量均为正。两处轴向深度也都严格介于近裁剪距离 $0.1$ 米和远裁剪距离 $1000$ 米之间，所以都落在右裁剪面的有效范围内。这里 $t_2<t_1$，而 $x_v(t)$ 随 $t$ 增大，所以窄画幅的交点更靠近光轴。同时，$d(t)$ 随 $t$ 减小，所以这个交点的轴向深度更大。表中的两个距离分别来自各自深度处的截面，$3/4$ 对应的是同一深度下的半宽之比。\n\n> [!pitfall] ⚠ 套用固定深度的半宽比例\n> 比较辅助线上两个交点到光轴的距离时，分别把各自的深度代入 $h(d)=b_i d$。只把初始交点的距离乘 $3/4$，相当于仍在初始交点的深度上取窄画幅的半宽。\n\n再取一条 $x_v=3$ 米、$y_v=0$、轴向深度从 $2$ 米增至 $5$ 米的对照线段。它在 $d\\ge 3/b_i$ 时满足右裁剪面约束。从浅端走向深端，初始画幅在 $d=3/b_1=27\\sqrt{3}/16\\approx2.923$ 米处进入右边界，窄画幅在 $d=3/b_2=9\\sqrt{3}/4\\approx3.897$ 米处进入。两个深度都在 $[2,5]$ 米内。\n\n可以用这条对照线段自检。画幅变窄后，它要向深处走得更远才进入视锥，那么交点到光轴的距离是多少？两个交点的横坐标都是 $3$ 米，纵坐标都是零，代入 $r_\\perp$ 都得到 $3$ 米。飞船辅助线上的 $r_\\perp$ 会随 $t$ 改变，对照线段上的 $r_\\perp$ 则始终恒定。要把这些交点用于判断实际船体，还需要知道哪些顶点连成了网格的边和三角形。\n\n## 从采样点判断完整图元需要什么\n\n上一节沿着已知线段找到了裁剪交点。把同样的计算用到船体网格上，首先要知道哪些顶点连成一条边，哪些边围成一个三角形。即使一条边的两个端点都在视锥外，只要它们越过的是不同裁剪面，边的中间就仍有可能穿过视锥。\n\n沿用初始画幅 $1600\\times900$，取观察坐标 $A=(-6,0,-5)$、$B=(6,0,-5)$，单位为米。整条线段的轴向深度都是 $d=5$ 米，截面半宽为 $h(5)=5b_1=80/(9\\sqrt{3})\\approx5.132$ 米。记 $H=h(5)$。$A$ 的横坐标 $-6<-H$，只越过左裁剪面。$B$ 的横坐标 $6>H$，只越过右裁剪面。整段的 $y_v=0$，且 $0.1<d<1000$，因此下、上、近、远裁剪面在这里都满足。\n\n令 $\\lambda$ 从 $A$ 到 $B$ 由 $0$ 增至 $1$，则横坐标为 $x_v=-6+12\\lambda$。联立左右边界给出的条件，可得 $\\lambda\\in[(6-H)/12,(6+H)/12]$，约为 $[0.0723,0.9277]$。从 $A$ 出发，线段在 $L_0=(-H,0,-5)$ 进入左裁剪面，在 $R_0=(H,0,-5)$ 离开右裁剪面，保留两点之间的闭线段。\n\n> [!diagram] 📊 线段 AB 的两个端点都在视锥外，中间一段穿过左右裁剪面。\n> 从 A 向 B 依次经过左裁剪面上的 L₀ 和右裁剪面上的 R₀，保留 L₀ 到 R₀ 的线段。\n\n判断能否剔除整段，要看端点越过了哪个裁剪面。若两个端点对同一个裁剪面的平面余量都严格为负，那么两者之间的余量也是这两个负值的加权平均，始终为负，整段可以剔除。若两个端点的六项平面余量都非负，同样的检查对六个面逐一成立，整段都可保留。$AB$ 的左面约束给出参数下界，右面约束给出参数上界，两者之间仍有共同满足约束的区间。\n\n> [!quiz] ❓ 从端点余量判断能否整段剔除\n> 对一条两端都在外的线段，哪种余量模式足以直接剔除整段？为什么这条规则不能用来剔除 $AB$？\n>\n> ---\n>\n> 只要同一个裁剪面的余量在两端都严格为负，段内的加权平均就始终为负。$A$ 只越过左面，$B$ 只越过右面，两侧约束给出的保留区间仍有交集。\n\n现在以 $AB$ 为一条边，加入内侧顶点 $D=(0,1,-5)$ 米。三角形仍处于 $d=5$ 米的截面。该截面的垂直半高是 $5/s=5/\\sqrt{3}\\approx2.887$ 米，三个顶点及其围成的区域都满足 $0\\le y_v\\le1$。因此只需处理左、右裁剪面。\n\n先沿 $A\\to B\\to D\\to A$ 的顺序检查边。$A\\to B$ 从左面外进入内侧，生成已有的交点 $L_0$。$B\\to D$ 的两个顶点都通过左面测试，整条边保留。$D\\to A$ 穿出左面，生成第二个交点 $L_1$。在 $AD$ 上有 $y_v=1+x_v/6$，代入 $x_v=-H$ 得到 $L_1=(-H,1-H/6,-5)$。沿左裁剪面连起 $L_1$ 和 $L_0$，得到四边形 $L_0,B,D,L_1$。\n\n> [!diagram] 📊 左裁剪面切去顶点 A 所在的角，留下四边形 L₀、B、D、L₁。\n> 四边形的边界从 L₀ 出发，依次经过 B、D、L₁，再回到 L₀。L₁ 到 L₀ 是沿左裁剪面生成的边。\n\n再用右裁剪面处理这个四边形。$L_0\\to B$ 在 $R_0$ 离开内侧，$B\\to D$ 在 $R_1$ 回到内侧。在 $BD$ 上有 $y_v=1-x_v/6$，代入 $x_v=H$ 得到 $R_1=(H,1-H/6,-5)$。$D\\to L_1$ 和 $L_1\\to L_0$ 都在右面的内侧。沿右面连起 $R_0$ 和 $R_1$ 后，最终保留的五边形按边界顺序为 $L_0,R_0,R_1,D,L_1$。两个侧面交点的上端高度都是 $1-H/6\\approx0.145$ 米，低于顶点 $D$ 的 $1$ 米。五个顶点均满足 $-H\\le x_v\\le H$、$0\\le y_v\\le1$ 和 $d=5$ 米，五边形内的点也满足这组条件。\n\n> [!diagram] 📊 左右裁剪面依次裁剪后，三角形的保留部分是一个五边形。\n> 五边形从底边左端 L₀ 出发，依次经过 R₀、R₁、D、L₁，再回到 L₀。\n\n> [!quiz] ❓ 从五边形中找出新边\n> 裁剪后三角形的哪两条边由裁剪面生成？怎样用横坐标复核？\n>\n> ---\n>\n> $L_1L_0$ 由左面生成，两端的横坐标同为 $-H$。$R_0R_1$ 由右面生成，两端的横坐标同为 $H$，两条边各自沿对应的裁剪面延伸。\n\n点测试回答一个位置是否通过六项约束，线段裁剪回答哪些原线段参数可以保留，三角形裁剪则给出保留区域的边界，并在需要时沿裁剪面生成新边。飞船回放中，两种画幅下 $O$ 都在视锥内，$N$ 都只越过右裁剪面。独立绘制的辅助线 $ON$ 在初始画幅保留 $[0,t_1]$，约占原三维线段长度的 $72.86\\%$，在窄画幅保留 $[0,t_2]$，约占 $49.25\\%$。要确定实际船体经裁剪后的轮廓，还需要网格顶点及其组成三角形的连接关系。贴图和遮挡则需要各自的渲染证据。\n\n可以用回放记录自检。只知道 $O$ 在内、$N$ 在外，并可复算辅助线的交点，能否据此剔除整艘飞船，或者确定机头消失是贴图问题？现有记录支持的是两个采样点的分类和辅助线的保留区间。整船剔除需要能覆盖实际网格的几何判定，贴图问题需要检查实际渲染。\n",
+    "markdownSHA256": "1014649f091a1f29e0342a103753b20d02c8c609d43239905e6b009351aa2b22"
+  },
+  "combinedTotals": {
+    "attempts": 308,
+    "rubrics": 38,
+    "tokensIn": 6442258,
+    "tokensOut": 524253
+  }
+}
