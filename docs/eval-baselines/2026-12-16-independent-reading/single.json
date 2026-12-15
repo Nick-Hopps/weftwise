@@ -1,0 +1,43 @@
+{
+  "label": "single",
+  "generatedAt": "2026-12-15T16:02:12.275Z",
+  "files": [
+    "projection.md",
+    "basis.md"
+  ],
+  "pages": [
+    {
+      "slug": "projection",
+      "scores": {
+        "difficultyExposition": 4,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 3,
+        "structure": 5
+      },
+      "comments": "Nick，文章用直角三角形推导透视投影的横向比例，并给出了可复算的坐标变换、越界判断和宽高比对照，裁剪交点则只作了定性说明。术语定义是最弱的一项，视图矩阵、视锥和近远裁剪面在首次实质使用时缺少明确解释。"
+    },
+    {
+      "slug": "basis",
+      "scores": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "comments": "Nick，文章从线性性推导矩阵列的含义，用同一个映射逐步算出矩阵保持和改变两种结果，并通过具体输入验证不同坐标可以还原为同一个输出向量。最弱的是术语定义，开头已使用「输出基」和「坐标」，正文随后才通过系数方程具体说明它们的含义。"
+    }
+  ],
+  "summary": {
+    "pageCount": 2,
+    "byDimension": {
+      "difficultyExposition": 4.5,
+      "workedExamples": 5,
+      "stepContinuity": 5,
+      "termDefinition": 3.5,
+      "structure": 5
+    },
+    "overall": 4.6
+  }
+}
