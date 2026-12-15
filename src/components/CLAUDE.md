@@ -78,6 +78,7 @@
 - `editor-preview.tsx` / `deferred-editor-preview.tsx` —— 编辑器按需富预览：后者把连续输入合并为 400ms 停顿后的一次更新，再由前者复用 `PageRenderer`（**不传 title**→跳过 FrontmatterDisplay、仅正文），与阅读页同管线（wikilink/callout/mermaid/数学公式一致），避免逐键执行完整渲染
 - `retitle-notice.tsx` —— 🆕 阅读页一次性 banner：读 sessionStorage `wiki:retitle-notice`（编辑器改标题保存后写入），展示「已同步更新 N 处引用」5s 后消失；`page-editor` 保存 onSuccess 据 PUT 返回的 `referencesUpdated` 写入
 - `selection-ask-button.tsx` —— 正文选区末端浮出的「Ask AI」按钮：消费 `hooks/use-text-selection`（选区限定在阅读正文，并组合首尾完整顶层 Markdown 块 offset）；点击调 `ui-store.askAboutSelection`，结构化信箱保留 quote、section 和块范围（canonical-only，`sourceKind` 已随 reshape 退役删除）；滚动/折叠/落在容器外自动隐藏
+- `reading-connections.tsx` 在标题下呈现先修和背景，在文末呈现应用和阅读建议。同主题跳转显式带 `?s=`，无有效链接时隐藏。
 - `wiki-reading-view.tsx` / `explain-cards-layer.tsx` / `explain-card.tsx` —— 阅读页选区深入解释：SSE 生成卡片正文，支持折叠、编辑、删除和确认并入正文；并入成功移除卡片、恢复锚点块阅读位置，例图随正文转存 vault。未并入卡片与高亮都以 DB 为主存，不能从 vault 重建。
 - `highlight-swatches.tsx` / `highlight-edit-popover.tsx` / `highlights-layer.tsx` —— 选中文本四色高亮：色点内联进 `selection-ask-button` 左侧（跨块、块内坐标算不出、或选区超 `HIGHLIGHT_QUOTE_MAX` 时禁用）；上色层是**几何覆盖层**——`Range.getClientRects()` → `lib/highlight-geometry` 按行聚类成等高色带 → 写进容器内一个`absolute/inset-0/z-0/pointer-events-none` 的 `[data-highlight-overlay]` 层（色带 div 由 effect 直接管理，不走 React 渲染）；正文侧 `wiki-reading-layout` 加 `relative z-[1]` 压在色带之上。锚点两级解析——`lib/block-anchor-resolve` 定块、`lib/highlight-range` 在块内按 `quote` + `occurrence` 找区间（搜索文本是**可见文本投影**，跳过 KaTeX 隐藏的 `.katex-mathml`），失配静默不渲染且记录保留；重绘时机 = `ResizeObserver` + `MutationObserver`（rAF 合并、忽略自身层）+ `document.fonts.ready` + 冒泡 `load`，覆盖 mermaid/图片/字体导致的重排。命中判定纯几何（`hitBand`），浮层自身的点击被命中监听放行（`data-highlight-popover`），否则真实浏览器里浮层会在 React 派发 onClick 前被拆掉
 
@@ -220,7 +221,7 @@ src/components/
 ├── error-boundary.tsx
 ├── ui/           {button, icon-button, input, panel, tag, kbd, separator, tabs, switch, segmented, select, workspace-page, overlay-portal, motion-disclosure}
 ├── layout/       {shell, header, sidebar, subject-switcher, context-panel*, ask-ai-floating-panel, settings-dialog, settings-nav, settings-content, settings-categories, settings-rows}
-├── wiki/         {wiki-reading-view, page-renderer, page-actions, article-toc, reading-progress, wiki-link, wiki-page-elsewhere, frontmatter-display, page-skeleton, page-editor, md-editor, tag-link, retitle-notice, selection-ask-button}
+├── wiki/         {wiki-reading-view, reading-connections, page-renderer, page-actions, article-toc, reading-progress, wiki-link, wiki-page-elsewhere, frontmatter-display, page-skeleton, page-editor, md-editor, tag-link, retitle-notice, selection-ask-button}
 ├── chat/         {chat-interface, chat-toolbar, chat-message, reset-confirmation-state, conversation-switcher, message-list, message-scroll, message-stream-batcher, save-to-wiki-button}
 ├── search/       {command-palette}
 ├── subjects/     {subject-dialog, augmentation-field, subjects-api, use-subject-directory, page-subject-sync}
@@ -236,6 +237,7 @@ src/components/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 阅读页新增先修、背景、应用和建议下一篇，导航在 Markdown 选区之外。 |
 | 2026-12-13 | 统一浮层退场、开关和抽屉动效。补充模态层级、手势清理与异步表单隔离。处理快速重入、内层快捷键、链接预览请求取消、选区工具、图谱位置和减少动态效果。 |
 | 2026-12-12 | 新增探索视图与跨主题搜索，更新导航、图层和问答交互。阅读用纸签与章节书签，编辑增加保存快捷键。工作台及浮层共用布局和焦点管理。评审后补齐主题切换时的流取消、保存中草稿保护、窄屏滚动与图谱退出。 |
 | 2026-12-12 | 在路由表上方提示自定义技能可能覆盖当前文件的模型选择。 |

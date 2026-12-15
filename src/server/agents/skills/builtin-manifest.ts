@@ -63,6 +63,7 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     'd84f8881395a1898e7aca724dbafb8a50e47cd9e501e60915c86b3ad79e9fc3e',
   ],
   'ingest-enricher': [
+    'd13244452c3a705784b980e9b96b8525b42b0187935a9d00c67bc3e48de3db10', // v16 原版
     '79d4bfc00ff1e7c3fb2017951ff1f4f1fe3c90d48b00bc25fbb2e78fa0464560', // v15 原版
     '4285ea81232e1bf7b2a1c98671f200e6c4cfa09d6a8876dda676bf56d327a318',
     'f44633a47747a8628768182ea951d064906477f54445ace2dfb5488cf903f396',

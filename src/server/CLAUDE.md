@@ -51,6 +51,7 @@ Route Handler / Worker Handler
 | `wiki/wiki-store` | `readPageInSubject(subjectSlug, slug) / writeVaultFiles / deleteVaultFile / scanWikiPages(subjectSlug?)` |
 | `wiki/markdown` | `parseWikiDocument / serializeWikiDocument`（单一真相 round-trip） |
 | `wiki/wikilinks` | `extractWikiLinks(md, { currentSubjectSlug, titleResolver }) / resolveWikiLinkTarget / normalizeWikiLink` |
+| `reading-path/connections` | `readingConnections` 根据正文标注和主题阅读顺序派生导航 |
 | `wiki/indexer` | `indexTouchedPages(subjectId, slugs) / rebuildSearchIndex`（写 pages + wiki_links + FTS） |
 | `wiki/page-identity` | `parseWikiPath / buildWikiPath(subjectSlug, slug) / assertCanonicalPageSlug / GENERAL_SUBJECT_SLUG` |
 | `llm/provider-registry` | `generateStructuredOutput / streamTextResponse / generateEmbeddings / isEmbeddingConfigured / embeddingModelId`（⑧；结构化输出可选 caller AbortSignal，并与 route timeout 合并） |
@@ -140,6 +141,7 @@ src/server/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 新增阅读关系读时解析，沿用本主题的有序清单。 |
 | 2026-12-12 | 模型设置修正路由继承、写锁和授权取消。登录、推理和 Git 初始化共用凭据目录检查。 |
 | 2026-12-12 | 新增模型设置与独立授权，Web 和 Worker 按文件版本刷新路由。Models 的 CSRF 检查保留回环 IP 原始写法，其他接口保持原逻辑。 |
 | 2026-09-28 | `git/git-service.ts::commitVaultChanges` 指定 files 时先过滤：只把「磁盘上存在」或「Git index 中有该路径（或其下）文件」的路径交给 `git add`。此前从未存在过的 pathspec 会让整次 `git add` fatal（实测退出码 128），而 subject 删除 / reset / ZIP 导入固定传 `raw/<slug>` 等目录——只有 URL / 提示词来源的主题没有 `raw/`——调用方又吞掉 git 错误，结果磁盘与 DB 已改、提交没发生。Saga 提交不受影响（新建文件在磁盘上、删除文件在 index 里）；`source-rollback` / `source-dedup-cleanup` 既有的调用前过滤保留。spec 见 `docs/specs/2026-09-28-vault-commit-missing-paths.md` |

@@ -293,6 +293,11 @@ export function deleteFtsEntry(subjectId: SubjectId, slug: string): void {
  * Used to resolve same-subject wikilinks like [[Chinese Title]] → actual-slug.
  */
 export function getTitleToSlugMap(subjectId: SubjectId): Map<string, string> {
+  return getPageDirectory(subjectId).titleToSlug;
+}
+
+/** 阅读页同时需要标题映射和有效页面，复用同一轮主题查询。 */
+export function getPageDirectory(subjectId: SubjectId) {
   const allPages = getAllPages(subjectId);
   const map = new Map<string, string>();
   for (const page of allPages) {
@@ -308,7 +313,7 @@ export function getTitleToSlugMap(subjectId: SubjectId): Map<string, string> {
     map.set(alias.oldSlug, alias.newSlug);
     map.set(alias.oldSlug.toLowerCase(), alias.newSlug);
   }
-  return map;
+  return { pages: allPages, titleToSlug: map };
 }
 
 /** 返回旧 slug/规范化 alias 对应的 canonical slug；不存在或自映射返回 null。 */

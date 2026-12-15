@@ -113,3 +113,7 @@ it('从原有内置教学模板升级时只认已知文件摘要', () => {
     expect(BUILTIN_UPGRADE_HASHES[id as keyof typeof before], id).toContain(hash);
   }
 });
+
+it('增益 v16 旧原版可自动接收学习关系模板', () => {
+  expect(BUILTIN_UPGRADE_HASHES['ingest-enricher']).toContain('d13244452c3a705784b980e9b96b8525b42b0187935a9d00c67bc3e48de3db10');
+});

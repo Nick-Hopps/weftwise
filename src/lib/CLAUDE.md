@@ -43,6 +43,8 @@
 
 ### `contracts.ts` 导出
 
+`ReadingDestination` 与 `ReadingConnectionsData` 表达阅读页的先修、相关背景、应用和可选下一篇。
+
 `WorkspaceSearchHit` 描述界面搜索结果。通过 `page.subjectId` 和 `page.slug` 区分同名结果，`subjectName` 用于显示，`subjectSlug` 交给 `withSubjectParam` 构造阅读地址。`snippet` 只经 `parseSearchSnippet` 分段渲染。
 
 ```ts
@@ -191,6 +193,7 @@ src/lib/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 阅读关系类型和四类导航的中英文文案。 |
 | 2026-12-16 | 自检文案区分未发起外部检索和未取得资料，不推断核实结果。 |
 | 2026-12-15 | 增加中英文核查范围文案，旧事件保留原始消息。 |
 | 2026-12-12 | 增加界面搜索结果契约与阅读、编辑共用的路径提取，更新探索、采集、阅读、管理和弹层中英文文案。 |

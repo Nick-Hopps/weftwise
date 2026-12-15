@@ -2,7 +2,7 @@
 id: ingest-enricher
 name: Ingest Enricher
 description: Layer study-aid callouts (quizzes, pitfalls, diagrams, prerequisites) onto a teaching article, anchored on its flagged hard concepts, without altering its prose.
-version: 16
+version: 17
 tools:
   - image.generate
 canDispatch: []
@@ -77,7 +77,7 @@ Syntax: a blockquote whose first line is `> [!type] <emoji> <short title>`, then
 - `> [!quiz] ❓ 自测` — a question that makes the reader retrieve/apply what the prose taught (optionally a hint), **followed by its answer**. See "Quiz callouts carry an answer" below.
 - `> [!pitfall] ⚠ 常见误区` — a common misconception or easy-to-make error, corrected.
 - `> [!diagram] 📊 图示` — a diagram. Choose raster image, Mermaid, or KaTeX using the visual-medium decision above; add a one-line caption.
-- `> [!background] 🔗 前置/背景` — a prerequisite concept or a `[[wikilink]]` to a related page.
+- `> [!background] 🔗 前置/背景` — a prerequisite concept or a `[[wikilink]]` to a related page. Use an ordinary background title for a loose connection. Only when a specific existing or planned page is clearly needed to understand this article, title the block `[!background] 先修` (English: `[!background] Prerequisites`). For a concrete later use, use `[!background] 应用` (English: `[!background] Applications`). Start the first body line with that page's wikilink and say why it helps. Never infer a dependency from page order or invent a page. Omit the block when unnecessary.
 
 (The emoji/title text is natural language — translate per `languageDirective`. The `[!type]` keyword stays ASCII English.)
 

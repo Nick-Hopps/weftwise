@@ -120,6 +120,15 @@ export interface WikiDocument {
   links: ExtractedLink[];
 }
 
+export type ReadingDestination = Pick<WikiPage, 'slug' | 'title'>;
+
+export interface ReadingConnectionsData {
+  prerequisites: ReadingDestination[];
+  background: ReadingDestination[];
+  applications: ReadingDestination[];
+  next?: ReadingDestination;
+}
+
 export interface WikiPage {
   slug: string;
   title: string;

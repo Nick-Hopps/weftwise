@@ -346,3 +346,11 @@ describe('直接进入一页也能核对关键推导', () => {
     expect(readSkill('ingest-verifier')).toMatch(/diagram.*drawing instructions/i);
   });
 });
+
+it('增益只为有依据的链接标明先修或应用，普通背景保持中性', () => {
+  const text = readSkill('ingest-enricher');
+  expect(text).toMatch(/\[!background\] 先修.*Prerequisites/);
+  expect(text).toMatch(/\[!background\] 应用.*Applications/);
+  expect(text).toMatch(/first body line.*wikilink/i);
+  expect(text).toMatch(/never infer.*order/i);
+});

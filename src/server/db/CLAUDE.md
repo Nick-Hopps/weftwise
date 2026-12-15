@@ -33,6 +33,8 @@
 
 ### `pages-repo.ts`
 
+`getPageDirectory(subjectId)` 同时返回本主题页面与含别名的标题映射，`getTitleToSlugMap` 复用该查询。
+
 > 作用域由 `subjectId` 参数或 `WikiPage.subjectId` 携带；跨主题查询使用显式独立接口。
 
 - `upsertPage(page: WikiPage) / deletePage(subjectId, slug)`
@@ -265,6 +267,7 @@ src/server/db/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 页面目录查询共用一份主题页面与标题映射，避免阅读页重复读取。 |
 | 2026-12-12 | 首页与全图采用主题内去重查询。界面新增标题片段搜索和显式全局范围，在截取结果之前过滤元页，问答沿用主题级 searchPages，表结构不变。 |
 | 2026-09-12 | Research 的后续 job 统一继承发起 research job（`run.research_job_id`）`params_json` 里的 `remediationContext`：四个创建点分别是 approve / refetch / retry-import 三处 `research-import` coordinator 与 `enqueueResearchIngestAtomic` 的多源 ingest job，共用 `spreadRemediationContext`。取文与采集都是同一次 Health 处置的后半段，缺了这份 context，行内按 finding 找在途 job 的门控在这两个窗口内整个落空。读取只做「是对象就原样带走」的防御式解析，不在 repo 层解释语义；topic 发起的 run 没有 context，不写该字段 |
 | 2026-09-02 | 定期维护（成熟度阶梯 + sweep）整体退役：`page_maturity` 启动期 DROP、maintenance settings key 清理、sweep/成熟度回写/邻居唤醒全链删除；re-enrich 手动/对话触发保留。spec/plan 见 `docs/{specs,plans}/2026-09-02-maintenance-retirement.md` |
