@@ -222,3 +222,13 @@ describe('evidence-repo：detail 大小闸门', () => {
     warn.mockRestore();
   });
 });
+
+it('自评报告按需只取题干指纹，不返回其他详情', async () => {
+  const { evidenceRepo, subjectId } = await setup();
+  evidenceRepo.appendEvidence({ userId: USER, subjectId, slug: 'p1', kind: 'quiz-wrong',
+    anchor: 'aabbccdd', detail: { questionFingerprint: '1234abcd', unrelated: 'text' } });
+  const normal = evidenceRepo.listForSubject(USER, subjectId).get('p1')![0];
+  expect(normal).not.toHaveProperty('questionFingerprint');
+  const row = evidenceRepo.listForSubject(USER, subjectId, { practice: true }).get('p1')![0];
+  expect(row).toEqual({ ...normal, questionFingerprint: '1234abcd' });
+});

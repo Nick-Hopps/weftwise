@@ -38,7 +38,7 @@
 | 阶段 | `ingest:verifier-triage` | ingest：联网核查 triage（挑存疑断言+query） |
 | 阶段 | `ingest:verifier-apply` | ingest：联网核查 apply（证据驱动改 callout） |
 | 阶段 | `reenrich:supplement` | Re-enrich：补充现有页面正文缺口 |
-| 阶段 | `explain:card` | 选区深入解释卡片正文（Web SSE）；卡片例图复用 `ingest:image` |
+| 阶段 | `explain:card` | 选区深入解释卡片正文（Web SSE，可选主题背景），主动换题用同一路由的结构化输出。卡片例图复用 `ingest:image` |
 | 阶段 | `eval:rubric` | 可理解性五维评分；缺省继承 defaults |
 | 阶段 | `reading-path:summary` | 学习路线：从最终正文生成一句不渲染的排序摘要（frontmatter `pathSummary`）；ingest 收尾 / re-enrich / `reading-path` job 共用 |
 | 阶段 | `reading-path:order` | 学习路线：整体重排或为新页选插入锚点；读本路由的 `maxTokens` / `contextWindow` / `fullRerankLimit` 推算整体重排容量。**只作 `generateStructuredOutput` 的 task 名，不做成 skill**——`skillTaskKey` 只换首个连字符，skill id `reading-path-order` 会路由成 `reading:path-order` |
@@ -121,6 +121,7 @@ getImageModel(route: ResolvedTaskRoute) → ImageModel  // 生图模型工厂（
 - `cli-process.ts` 固定可执行文件，不经 shell。私有临时目录、stdin、环境变量白名单。Codex 用保存的登录和只读沙盒，跳过 config.toml 以隔离 MCP 和钩子。Claude Code 使用用户级设置和安全模式，不用会跳过订阅凭据的 bare 模式。登录失败或子进程异常时不自动换源。
 - `cli-events.ts` 按 JSONL 解析。Codex 选取终态前最后一条 agent_message，拒绝显式进度消息作为最后答复，成功终态后不再接受新回复，Claude Code 可转发 text_delta，最终结果去重。工具请求必须等成功终态和零退出码。单次标准输出上限 16 MiB，失败不回显原始输出；信号或超时结束进程，在 POSIX 上终止进程组。
 - `cli-model.ts` 实现 LanguageModelV2。结构模式将 schema 随请求传入，最终由 streamObject 校验。工具模式传当前 activeTools 对应的函数、参数模式和消息历史。模型用 WEFTWISE_CALL 提交单个工具，或用 WEFTWISE_TEXT 返回 Markdown。适配器只产生 SDK 事件，仍由 SDK 校验参数和执行原来的 ToolSet。客户端自身不直接读写 vault。
+- 采集的整页和逐节 Writer 显式传 `writerBody`。仅在未要求调用工具且没有结构化输出时，完整进程成功后接收无标记正文。混合协议、疑似工具参数、越权和空回复均拒收，未改动其他调用的协议。
 - CLI 调用忽略 API 采样设置、HTTP headers、providerOptions 和输出 token 硬限制。向量、图片和视觉输入单独配置。工具步骤各自带历史，每次启动都可能计入客户端内置上下文。CLI 的用量按步骤记录，模型名带客户端前缀。
 - `cli-run.ts` 在单次业务调用内累计用量。每个 CLI 终态各记一行，校验失败、重试或工具协议失败也保留已报告用量。未返回终态时无法确认消耗。结构化校验失败在恢复和重试判定后统一脱敏。
 - 离线验证用 `npm test -- src/server/llm/__tests__/cli-provider.test.ts`，PATH 只含临时测试程序。真实验收入口见 [README](../../../README.md#复用个人电脑上的-codex-和-claude-code)，会计入真实用量。
@@ -210,6 +211,7 @@ getImageModel(route: ResolvedTaskRoute) → ImageModel  // 生图模型工厂（
 
 `prompts/prompt-context.ts` 导出：
 - `interface PromptContext { language: string; subject?: SubjectContextLite }`
+- `renderExpositionDirective`、`renderBriefExpansionDirective` 与 `renderAugmentationDirective` 要求模型自行核对推理和辅助内容。忠实档沿用原始材料的知识边界。
 - `renderLanguageDirective(language)` — 渲染 `=== OUTPUT LANGUAGE ===` 块
 
 5 个 user prompt builder（plan / pageBody / index / query / lint）签名末参数都是 `ctx: PromptContext`，并在返回字符串顶部插入 `renderLanguageDirective(ctx.language)`。指令明确禁止翻译 slug、`[[wikilink]]` 目标、frontmatter 键、code block —— 否则会破坏 wiki 图。
@@ -256,8 +258,9 @@ getImageModel(route: ResolvedTaskRoute) → ImageModel  // 生图模型工厂（
 src/server/llm/
 ├── client.ts                  # 低层 wrapper
 ├── cli-run.ts                 # 单次调用的取消、预算、用量累计与校验错误脱敏
-├── cli-model.ts               # CLI 的 LanguageModelV2 和应用工具协议
+├── cli-model.ts               # CLI 的 LanguageModelV2 、正文接收和应用工具协议
 ├── cli-process.ts             # 启动、环境、取消和输出限制
+├── json-value.ts              # 共用的首个配平 JSON 片段定位
 ├── cli-events.ts              # 两种 CLI 的终态、流和用量解析
 ├── model-auth.ts              # 登录会话和客户端状态
 ├── model-settings.ts          # 脱敏路由与原子写回
@@ -270,7 +273,7 @@ src/server/llm/
 ├── provider-registry.ts       # generateStructuredOutput / streamTextResponse + generateEmbeddings/isEmbeddingConfigured/embeddingModelId（⑧）
 ├── task-router.ts             # defaults ← task ← overrides 合并
 └── prompts/
-    ├── prompt-context.ts      # PromptContext interface + renderLanguageDirective
+    ├── prompt-context.ts      # 语言、讲解深度、简报与增益指令
     ├── ingest-prompt.ts       # 多阶段 plan / page-body / index
     ├── query-prompt.ts        # 用户问答 + 引用
     ├── lint-prompt.ts         # 全库扫查
@@ -284,6 +287,9 @@ src/server/llm/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 选区解释可使用主题背景，换情境练习借用同一文本路由，结果不写正文。 |
+| 2026-12-15 | 讲解、简报与增益指令明确只抽查部分内容，要求写作时核对关键推论。 |
+| 2026-12-15 | CLI 写作允许无标记纯文本，其他工具协议保持严格。 |
 | 2026-12-12 | 计算请求头归属指纹时递归统一对象键顺序，保留数组顺序。 |
 | 2026-12-12 | 复核实际生效的请求头、服务配置和临时归属。状态和注销复用进程组清理。 |
 | 2026-12-12 | 按全部依赖路由检查请求头归属，支持从 CLI 恢复原服务。授权结束时清理进程组。修正路由日志和扩展任务 schema。 |

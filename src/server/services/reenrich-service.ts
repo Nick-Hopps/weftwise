@@ -192,7 +192,7 @@ registerHandler('re-enrich', async (job: Job, emit): Promise<Record<string, unkn
   const languageDirective = renderLanguageDirective(getWikiLanguage());
   const augmentationDirective = renderAugmentationDirective(level);
   const profileHint = buildProfileHint(
-    getProfileOrDefault(LOCAL_USER_ID).backgroundSummary,
+    subject.description?.trim() || getProfileOrDefault(LOCAL_USER_ID).backgroundSummary,
     buildPageDifficulties(subject.id, slug),
   );
 

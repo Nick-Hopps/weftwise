@@ -30,6 +30,7 @@ import { cn } from '@/lib/cn';
 import type { JobStreamEvent, JobStreamStatus } from '@/hooks/use-job-stream';
 import { useI18n } from '@/components/i18n-provider';
 import type { MessageKey } from '@/lib/i18n/messages';
+import { verificationMessage } from '@/lib/ingest-verification';
 
 interface IngestLiveViewProps {
   jobId: string;
@@ -547,7 +548,8 @@ function IngestTimeline({
                     const live = !done && order === curPhase && i === entries.length - 1;
                     const isError = e.type === 'agent:error';
                     const p = payloadOf(e);
-                    const msg = (e.data?.message as string) || e.type;
+                    const verification = e.type === 'ingest:verify' ? verificationMessage(p, t) : undefined;
+                    const msg = verification || (e.data?.message as string) || e.type;
                     const detail =
                       (typeof p.detail === 'string' && p.detail) ||
                       (typeof p.label === 'string' ? (p.label as string) : '');

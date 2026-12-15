@@ -98,3 +98,22 @@ describe('BUILTIN_UPGRADE_HASHES', () => {
     }
   });
 });
+
+it('从原有内置教学模板升级时只认已知文件摘要', () => {
+  const before = {
+    'ingest-planner': 'c13ea02499fe0da14b2748eb20bf9f5b70ff4304160cbec77ee8e28519dbab36',
+    'ingest-writer': '0df177d1655a1c5a5885a92f9f4a2a4f1a6a506daee40bd422aa411a7cd3e5a0',
+    'ingest-writer-outline': 'a488bf0ec82d438c78258bff951fb5efd65e0bdb184c88c44b4ec0f402d5b066',
+    'ingest-writer-section': '9ddd0114fbcbacb79ba9677ab30bf3ae545496e77792fb596dc7de982b318e0e',
+    'ingest-enricher': '79d4bfc00ff1e7c3fb2017951ff1f4f1fe3c90d48b00bc25fbb2e78fa0464560',
+    'reenrich-supplement': '7b7f5962c9f159d6bd77c91e45c9e3f6994553aee239de3021a09ad05680fba7',
+    'ingest-verifier': '95b73af2271832d3db01a65fa291290ed1643ef6ea93ff6936063e8ea90cd362',
+  } as const;
+  for (const [id, hash] of Object.entries(before)) {
+    expect(BUILTIN_UPGRADE_HASHES[id as keyof typeof before], id).toContain(hash);
+  }
+});
+
+it('增益 v16 旧原版可自动接收学习关系模板', () => {
+  expect(BUILTIN_UPGRADE_HASHES['ingest-enricher']).toContain('d13244452c3a705784b980e9b96b8525b42b0187935a9d00c67bc3e48de3db10');
+});

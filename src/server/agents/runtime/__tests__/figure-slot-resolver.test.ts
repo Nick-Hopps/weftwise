@@ -11,7 +11,7 @@ import { parseFigureSlots } from '@/server/wiki/figure-slot';
  */
 
 const slot = (caption: string, extra = '') =>
-  ['```figure', `caption: ${caption}`, `why: 需要同时看到 ${caption}`, extra, '---', `- ${caption} 的第一条。`, '```'].filter(Boolean).join('\n');
+  ['```figure', `caption: ${caption}`, `why: 需要同时看到 ${caption}`, `fallback: ${caption} 的读图要点。`, extra, '---', `- ${caption} 的第一条。`, '```'].filter(Boolean).join('\n');
 
 const page = (...blocks: string[]) => ['---', 'title: T', '---', '', '开头。', '', ...blocks.flatMap((b) => [b, '']), '结尾。', ''].join('\n');
 
@@ -74,7 +74,7 @@ describe('resolveFigureSlotsForPage', () => {
     const ctx = ctxStub();
     const generate = vi.fn(async (): Promise<CheckedFigureResult> => ({ ok: false, reason: 'check-failed', problems: ['1. x — 画错了'], generations: 3 }));
     const out = await resolveFigureSlotsForPage({ slug: 'p', draft: page(slot('时间轴')), ctx, generate });
-    expect(out).toContain('> [!diagram] 📊 时间轴\n> - 时间轴 的第一条。');
+    expect(out).toContain('> [!diagram] 📊 时间轴\n> 时间轴 的读图要点。');
     expect(ctx.pending.entries).toEqual([]);
     expect(figureEvents(ctx)).toEqual([
       { slug: 'p', caption: '时间轴', style: 'diagram', why: '需要同时看到 时间轴', items: ['时间轴 的第一条。'], outcome: 'degraded', reason: 'check-failed', problems: ['1. x — 画错了'], generations: 3 },
@@ -97,7 +97,7 @@ describe('resolveFigureSlotsForPage', () => {
     const broken = ['```figure', 'why: 没有图注', '---', '- 只有条目', '```'].join('\n');
     const out = await resolveFigureSlotsForPage({ slug: 'p', draft: page(broken), ctx, generate });
     expect(generate).not.toHaveBeenCalled();
-    expect(out).toContain('> [!diagram] 📊\n> - 只有条目');
+    expect(out).not.toContain('只有条目');
     expect(figureEvents(ctx)[0]).toMatchObject({ outcome: 'degraded', reason: 'malformed', problems: ['missing-caption'] });
   });
 
@@ -108,7 +108,7 @@ describe('resolveFigureSlotsForPage', () => {
     const out = await resolveFigureSlotsForPage({ slug: 'p', draft, ctx, generate });
     expect(generate).toHaveBeenCalledTimes(10);
     expect(generate.mock.calls.map(([input]) => input.caption).sort()).toEqual(Array.from({ length: 10 }, (_, i) => `图${i + 1}`).sort());
-    expect(out).toContain('> [!diagram] 📊 图11\n> - 图11 的第一条。');
+    expect(out).toContain('> [!diagram] 📊 图11\n> 图11 的读图要点。');
     expect(figureEvents(ctx).filter((e) => e.reason === 'page-limit').map((e) => e.caption)).toEqual(['图11', '图12']);
   });
 
@@ -119,7 +119,7 @@ describe('resolveFigureSlotsForPage', () => {
     const out = await resolveFigureSlotsForPage({ slug: 'p', draft: page(...existing, slot('新图1'), slot('新图2')), ctx, generate });
     expect(generate).toHaveBeenCalledTimes(1);
     expect(out).toContain('![新图1](/api/assets/music/新图1.webp)');
-    expect(out).toContain('> [!diagram] 📊 新图2\n> - 新图2 的第一条。');
+    expect(out).toContain('> [!diagram] 📊 新图2\n> 新图2 的读图要点。');
   });
 
   it('同一页并行不超过 3', async () => {
@@ -143,7 +143,7 @@ describe('resolveFigureSlotsForPage', () => {
     });
     const out = await resolveFigureSlotsForPage({ slug: 'p', draft: page(slot('好'), slot('坏')), ctx, generate });
     expect(out).toContain('![好](/api/assets/music/好.webp)');
-    expect(out).toContain('> [!diagram] 📊 坏\n> - 坏 的第一条。');
+    expect(out).toContain('> [!diagram] 📊 坏\n> 坏 的读图要点。');
     expect(figureEvents(ctx).find((e) => e.caption === '坏')).toMatchObject({ outcome: 'degraded', reason: 'error', problems: ['sharp exploded'] });
   });
 

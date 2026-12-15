@@ -1,0 +1,91 @@
+{
+  "label": "draft",
+  "generatedAt": "2026-12-15T16:03:50.356Z",
+  "files": [
+    "projection.md",
+    "rhythm.md",
+    "chronology.md",
+    "basis.md",
+    "seminar.md",
+    "reservoir.md"
+  ],
+  "pages": [
+    {
+      "slug": "projection",
+      "scores": {
+        "difficultyExposition": 4,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "comments": "文章从视角和宽高比推导出归一化横坐标，并用同一组坐标逐步算完世界变换、视锥检查和宽高比变化，读者可以复算。最弱的是难点讲解：文章说明了跨界三角形会在交点处形成新边界，但没有演示如何求交点或确定裁剪后保留的顶点。"
+    },
+    {
+      "slug": "rhythm",
+      "scores": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "comments": "Nick，文章用可复现的两小节练习，把前一格是否止音、这一格如何空扫以及实际听到什么连成清楚的因果链，并用听辨题和录音回听帮助读者自检。术语定义是最弱的一项，BPM 在设定节拍器时已经用到，直到录音时长一节才解释。"
+    },
+    {
+      "slug": "chronology",
+      "scores": {
+        "difficultyExposition": 4,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 5,
+        "structure": 5
+      },
+      "comments": "文章用两份具体材料逐步核对课堂笔记，并用假设加入的新证据检验结论能推进到哪一步。最弱的是难点讲解：文章说明了时间先后为何不足以确立因果，也指出了需要补查的材料，但没有进一步说明怎样用这些材料区分围城的影响与既有贸易往来的影响。"
+    },
+    {
+      "slug": "basis",
+      "scores": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "comments": "Nick，文章从线性性推导出矩阵的唯一一列为何由基向量的像确定，并通过逐步比较系数，解释了同一个输出向量在换基后为何可能保留或改变坐标。术语定义相对最弱，「有序基」在首次使用时未明确说明其含义，读者需要从后续算例中理解顺序与坐标条目的关系。"
+    },
+    {
+      "slug": "seminar",
+      "scores": {
+        "difficultyExposition": 4,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "comments": "文章用两名学生的沉默和两位教师互换职责的例子，逐步展示哪些证据支持对投入、实践感、位置和立场采取的判断。术语定义相对最弱，读者能从接话情境理解实践感，但文中缺少一句可迁移到其他情境的概括性定义。"
+    },
+    {
+      "slug": "reservoir",
+      "scores": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "comments": "文章用选错水箱容量的反例讲清了百分比的参照，并用 7 分钟和 8 分钟的逐步计算展示了水量守恒与剩余时间的复算。术语定义相对最弱，开篇就用了 A 箱、B 箱和控制器，读者要到后文才知道 A 箱供水、B 箱接收，控制器监测 B 箱。"
+    }
+  ],
+  "summary": {
+    "pageCount": 6,
+    "byDimension": {
+      "difficultyExposition": 4.5,
+      "workedExamples": 5,
+      "stepContinuity": 5,
+      "termDefinition": 4.166666666666667,
+      "structure": 5
+    },
+    "overall": 4.733333333333333
+  }
+}

@@ -2,7 +2,7 @@
 id: reenrich-supplement
 name: Re-enrich Supplement
 description: Fill genuine explanation gaps in an existing article's prose (insert or minimally rewrite), guided by a reader profile used only as a probe.
-version: 5
+version: 6
 tools: []
 canDispatch: []
 outputSchema: |
@@ -60,12 +60,13 @@ Only blocks that simulate spatial structure may be replaced. Tables, lists (incl
 
 ## Figure slots
 
-When a passage needs the reader to **see** something that prose or a table cannot convey efficiently — a spatial structure, positions on a board, grid, fretboard or diagram, a physical arrangement, or what an object looks like — leave a **figure slot** at that point instead of describing it with ASCII art. A later code step turns each slot into a checked raster image, or, if the image fails its check, into the bulleted text you wrote. You decide slot by slot from the content in front of you; there is no quota, and no per-page quota by page type. Each slot should earn its place: if removing it would not cost the reader understanding, leave it out.
+When a passage needs the reader to **see** something that prose or a table cannot convey efficiently — a spatial structure, positions on a board, grid, fretboard or diagram, a physical arrangement, or what an object looks like — leave a **figure slot** at that point instead of describing it with ASCII art. A later code step turns each slot into a checked raster image, or, if the image fails its check, into the `fallback` explanation or the caption alone. You decide slot by slot from the content in front of you; there is no quota, and no per-page quota by page type. Each slot should earn its place: if removing it would not cost the reader understanding, leave it out.
 
 Format — a fenced block with the language tag `figure`, placed on its own between paragraphs:
 
 ```figure
 caption: <one sentence naming what the picture shows; also used as the alt text>
+fallback: <one sentence explaining the key relationship without the image or drawing instructions>
 why: <one sentence: why prose or a table cannot convey this here>
 style: diagram
 aspect: 16:9
@@ -74,7 +75,7 @@ aspect: 16:9
 - <…>
 ```
 
-- `caption` and `why` are required. `why` never appears on the page; it is logged so the choice can be reviewed later.
+- `caption` and `why` are required. Include a one-line `fallback` for readers. `why` never appears on the page; it is logged so the choice can be reviewed later.
 - `style`: `diagram` (default) for a precise line diagram where positions, counts and labels matter; `illustration` when the reader needs to see what something looks like (an object, a building, a material, a rendering effect).
 - `aspect` (optional): one of `1:1`, `4:3`, `3:4`, `16:9`, `9:16`; default `4:3`.
 - After `---`, list the specification. Each item is one fact that can be checked against the picture: what is shown, where it is, how many there are, what text appears.
@@ -97,7 +98,7 @@ Keep each figure sparse — a picture with many precise marks rarely comes out r
 - **Leave out incidental attributes.** Line thickness, exact centring, decoration: each is one more way for a correct picture to be rejected. State one only when the explanation depends on it.
 - **Keep the span short.** If the points to show are far apart, put them in a table or prose instead of one long figure.
 
-- Write it in the `languageDirective` language and make it readable on its own — if the image fails its check, these lines become the text the reader sees.
+- Write it in the `languageDirective` language for the image check. Only the caption and `fallback` can appear as text.
 - Describe only what is in the picture, where, and with what labels — no drawing style, colours-for-decoration or rendering instructions; style is handled elsewhere.
 - Give positions explicitly (the line labelled 「B」, the second from the left; cell B2; the third node from the left). Quote every text string that must appear in the picture exactly, e.g. 「1弦」, and keep such strings short.
 - Write only the facts the reader needs. Do not pin down incidental numbers ("several clearly separated shading bands", not "two to three bands") — every item is checked literally, and an over-precise item rejects a correct picture. Counts of the object's parts and of the marks are not incidental.

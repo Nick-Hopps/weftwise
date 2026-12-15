@@ -47,7 +47,7 @@ ingest-service.ts
         │         ① triage skill 'ingest-verifier-triage' → { doubtfulClaims:[{excerpt,query,reason}] }
         │         ② 编排层 Tavily 搜索（query 去重 + 档位上限 normal 3 / deep 6 + Promise.allSettled）
         │         ③ apply skill 'ingest-verifier-apply' → 证据驱动改 callout + citedSources
-        │       降级：未配置/零证据/**triage 抛错** → 既有 'ingest-verifier'(v2) 自检；
+        │       降级：未配置/零证据/**triage 抛错** → 既有 'ingest-verifier'(v4) 自检；
         │         自检**也抛错** → 原样通过 + emit `ingest:warn`（三处经同一个
         │         `selfCheckOrPassthrough` 收口）；triage 空 → 直接 passthrough。
         │         `AgentCancelled` / `BudgetExceededError` 穿透全部降级（控制流异常）
@@ -78,6 +78,8 @@ ingest-service.ts
 
 本机 CLI 的 Agent 仍使用同一套 ToolSet 和权限。每个步骤独立启动客户端，收到合格的 finish 就结束组合循环。Worker 每两秒检查任务取消并向 CLI 传递中止信号。启动每步前、交给 SDK 执行工具前和收尾时再次检查。CLI 逐次报告用量并扣预算，fanout 子任务先抵扣自己的预留。关联步骤的总用量和缓存命中包含重试。
 
+正文 Writer 在 CLI 下仅信任采集开始时的全主题空库标记。首次写入没有本主题页面可查时省去 wiki.read 和 wiki.search，保持其他工具和权限处理不变。API、增量写作和未知状态沿用原工具。组合输出仍要求 finish。
+
 **执行路径分支**（`compile.ts` + `agent-loop.ts`）：
 - **有 tools + 有 outputSchema → 组合路径**：`compileToolSet` 额外合成 `finish` 工具（`FINISH_TOOL_NAME`）；agent-loop 末步触发 `finish` 时由 `synthesizeFinishTool(schema, capture)` 捕获结构化输出，`prepareStep` 在最后一步强制结束循环。Planner 和 Enricher 走此路径，底层 `streamText` 聚合后捕获结构化结果。
 - **无 tools + 有 outputSchema → `streamObject` 聚合路径**：verifier 等纯结构化输出 skill 走此路径，`generateStructuredResult` 直接调用，无工具循环；失败后先 `recoverStructuredOutput` 恢复，救不回且为 `NoObjectGeneratedError`（非截断）再带 zod issue 反馈重试 1 次（失败 token 计入预算、步数不额外计，见 `docs/specs/2026-09-08-agent-loop-schema-retries.md`）；enricher 现为有 `image.generate` 工具的组合路径。（`indexer` 已于 T2.1 移除，不再是 skill——index/log 改由 service 层纯函数确定性渲染）
@@ -90,6 +92,18 @@ ingest-service.ts
 **跨阶段注入**：fanout step 可携带 `injectPriorPageAs`，orchestrator 将上一阶段对应 path 的 `content` 注入到当前阶段的输入，实现 writer → enricher → verifier 逐层内容传递。
 
 ---
+
+### 教学提示
+
+`ingest-enricher` v17 在有明确依据时使用 `[!background] 先修` 或 `[!background] 应用`（英文 Prerequisites 或 Applications），正文首行先写一个目标 wikilink。一般关联保留普通标题。
+
+主题描述是可选的起点提示，简报明确的目标优先。大纲用 `runningExample` 约定对象、单位与跨节结果。整页与逐节写作在正文交代关键初值与推理，减少跨页跳转。仍沿用 600 字符的节间衔接和原检查点。图位写一行 `fallback`，增益核对练习前提与答案，自检避免把读者说明改成绘图指令。内置升级只匹配旧原版摘要。
+
+### 改稿依据和核查范围
+
+增益、补讲和核查保留原始页头。核查只能增加本页检索到的网址，用返回的标题和摘录登记来源。查询返回材料不保证材料支持结论。新增正文外链没有对应依据或正文为空时，保留本步输入并提示。已有本地图片、公式和代码不参与外链比较。
+
+核查按页发出结果事件，区分 `not-selected` 没有选出断言、`self` 模型自检，内置模板只允许修正新增推导中页内条件足够且结果唯一的算术错误，保留原话及来源陈述、`searched` 使用检索结果和 `unverified` 未采纳。查询去重后记录次数与命中数，引用按本次采用的网址计数，取消或超预算仍向上报告。
 
 ## 入口与启动
 
@@ -120,11 +134,12 @@ Worker 启动时（`worker-entry.ts`）由 `buildSkillRegistry()` 将 `examples/
 | `agent-loop.ts` | 单个 agent 的 tool-call 驱动循环；调用 `llm/provider-registry::resolveModel(route)` 获取模型，循环执行直到 stop 或 budget 超限；CLI 组合任务捕获 finish 后停止，失败和重试按每步终态结算 |
 | `orchestrator.ts` | 按 step 顺序驱动多个 agent-loop；管理 context 传递（上一 step 的输出作为下一 step 的 user prompt 前缀）；捕获 emit 事件写 SSE；支持 sequence（carryThrough/omitFromInput）/fanout/map/verify/supplement 五种 step；map 用于大文件逐块摘要，verify 用于逐页核查，supplement 用于 re-enrich；chunkStore 块路由（relevantChunks 按 planner sourceRefs 注入）；step 支持 `checkpointAs`（'plan'/'writer-page'/'enricher-page'/'verifier-page'/'chunk-summary'），命中检查点跳过 LLM（也跳过 T1.5 预扣），每页完成即落盘；fanout step 可携带 `injectPriorPageAs`，自动将上一阶段对应 path 的 content 注入当前阶段输入；亦可携带 `injectExistingPageForUpdate`（仅 writer step 启用），当本页 slug 命中 `existingPages`（=更新已有页）时经 `ctx.overlay.readPage` 注入现有正文 `existingPageContent`，供 writer 增量并入而非覆盖（⑤）；命中该注入时 writer 产物额外经 `merge-update-fidelity.ts::reconcileMergeUpdateFidelity` 校验（T1.4，违规→重写一次→仍违规→保守拼接回落）；`ctx.pending` 按 path upsert（last-write-wins，后阶段覆盖前阶段）；T1.5 起 fanout/verify/supplement 分支的每一项在派发前先 `ctx.budget.reserve(perItemEstimate)` 预扣、`finally` 里 `settle` 释放（成功/失败都会释放），防止并发 fanout 在任何一页记账前就全体击穿 `assertWithin` 闸门；单项预扣量优先取 `ctx.estimateFanoutReserve?.(itemCount)`（ingest 与 re-enrich 均注入，复用 `ingest-prep.ts::estimatePerPageTokens`），仅未注入的其他调用方回退 `maxTokensPerJob / itemCount` 均分估算 |
 | `assemble-writer-page.ts` | Writer 文本 → 确定性 frontmatter/path → parse 往返校验；空正文拒绝，update 保留既有 frontmatter 基线 |
-| `sectioned-writer.ts` | deep create 大纲 → 逐节顺序生成 → 拼装；复用 `derivePageDepthTier`，节级 checkpoint 支持续传 |
+| `sectioned-writer.ts` | deep create 大纲含单字符串导语与贯穿示例 → 逐节顺序生成 → 拼装；复用 `derivePageDepthTier`，节级 checkpoint 支持续传 |
 | `budget.ts` | `createBudgetTracker`（job 级 token）+ `createRunStepTracker`（单实例 step）；超限抛 `BudgetExceededError`；`withReservation` 在子上下文绑定预留，`chargeTokens(n, reservation)` 可将本项预留逐次转为实耗。T1.5 起 tracker 额外提供 `reserve(estimated)`/`settle(handle, actual)` 预扣 API，维持不变式 `tokensUsed + reserved <= maxTokensPerJob`（`assertWithin` 判定时一并计入 reserved）；额度不足时 `reserve()` 排队等待其他预留 `settle` 释放，若排队后即便所有在飞预留都结算完仍不够则拒绝并抛 `BudgetExceededError`；`settle` 只释放预留、不重复记账（真实消费仍由 `chargeTokens` 单一入口计入，避免双计） |
 | `overlay-vault.ts` | 读写隔离层：agent 读操作走 vault 快照，写操作累积为内存 diff，commit 时才一次性落地 |
 | `checkpoint.ts` | `loadCheckpoint(jobId)` → `IngestCheckpoint`；内存索引 + 落盘双写（checkpoints-repo）；挂于 `AgentContext.checkpoint?`，缺省时 orchestrator 行为不变。kinds：chunk-summary/plan/writer-page/writer-outline/writer-section/enricher-page/verifier-page/`supplement-page`（re-enrich 专用，`getSupplementPage/putSupplementPage`）+ `cited-sources`（⑨ 续传补源：整张 `CitedSource[]` 单 blob，`getCitedSources/putCitedSources`，`verify-page` record 后 persist、`ingest-service` pipeline 前 rehydrate） |
-| `verify-page.ts` | `runPageVerification({ resolveSkill, ctx, input }): Promise<AgentRunResult>`（⑨）——逐页两段式联网核查：triage→编排层 `webSearch`→apply / 降级到 `ingest-verifier`(v2) 自检 / triage 空时 passthrough。**降级链（2026-08-18）**：未配 web 搜索 / 零证据 / **triage 自身抛错** 三处都经 `selfCheckOrPassthrough` 转自检，自检也抛错则原样通过（`runId: 'passthrough-unverified'`、token 计 0）+ emit `ingest:warn`——核查是可降级步骤，而 orchestrator 的 fanout 是 fail-fast，让它裸奔会让一次核查失败废掉已产出的整本写页成果（真实事故：triage 的 `maxTokens` 8192 被 reasoning 吃光 → `NoObjectGeneratedError`，见 `docs/specs/2026-08-18-verifier-triage-output-budget.md`）。两个例外：**`AgentCancelled` / `BudgetExceededError` 穿透所有降级**（控制流异常，否则被中止或预算击穿的 job 会带着未核查页报 completed）；**`page.content` 缺失时抛原异常不 passthrough**（`ctx.pending` 按 path last-write-wins，空 content 会静默覆盖 enricher 整页）。**apply 阶段刻意不在降级范围内**——它已拿到证据，静默 passthrough 会丢掉已付费的核查结果；apply 的 citedSources URL 经 `parseFrontmatter/serializeFrontmatter` 确定性追加进页 frontmatter `sources`，并累积进 `ctx.citedSources`（按 url 去重、合并 citedBy、fallbackContent 取匹配 snippet）。全程无 tools |
+| `revision-sources.ts` | 核对增益、补讲与核查改稿的外链依据，保留输入页头 |
+| `verify-page.ts` | 无资料时自检学习辅助内容与页内可复算的新增算式。`runPageVerification({ resolveSkill, ctx, input }): Promise<AgentRunResult>`（⑨）——逐页两段式联网核查：triage→编排层 `webSearch`→apply / 降级到 `ingest-verifier`(v4) 自检 / triage 空时 passthrough。**降级链（2026-08-18）**：未配 web 搜索 / 零证据 / **triage 自身抛错** 三处都经 `selfCheckOrPassthrough` 转自检，自检也抛错则原样通过（`runId: 'passthrough-unverified'`、token 计 0）+ emit `ingest:warn`——核查是可降级步骤，而 orchestrator 的 fanout 是 fail-fast，让它裸奔会让一次核查失败废掉已产出的整本写页成果（真实事故：triage 的 `maxTokens` 8192 被 reasoning 吃光 → `NoObjectGeneratedError`，见 `docs/specs/2026-08-18-verifier-triage-output-budget.md`）。两个例外：**`AgentCancelled` / `BudgetExceededError` 穿透所有降级**（控制流异常，否则被中止或预算击穿的 job 会带着未核查页报 completed）；**`page.content` 缺失时抛原异常不 passthrough**（`ctx.pending` 按 path last-write-wins，空 content 会静默覆盖 enricher 整页）。**apply 阶段刻意不在降级范围内**——它已拿到证据，静默 passthrough 会丢掉已付费的核查结果；apply 的 citedSources URL 经 `parseFrontmatter/serializeFrontmatter` 确定性追加进页 frontmatter `sources`，并累积进 `ctx.citedSources`（按 url 去重、合并 citedBy、fallbackContent 取匹配 snippet）。全程无 tools |
 | `quiz-separator-guard.ts` 🆕 | `reconcileQuizSeparator({ first, rerun, emit, slug })`——enricher 产物的 quiz 答案分隔符护栏，与 `merge-update-fidelity.ts` 同构的「重写一次 → 回落」：违规（判定见 `wiki/quiz-separator.ts`）→ 把 `quizSeparatorViolations` 拼回输入重写一次 → 仍违规 → **确定性修复**（`repairQuizSeparator`，零 token）+ emit `ingest:warn`。**合规产物原样返回**（连 `AgentRunResult` 对象本体都不换），护栏不得改动守约产物的任何字节。回落选确定性修复而非保留原样：修复固化进 vault 后可 git diff 审阅、可回滚，比让答案继续剧透强 |
 | `asset-image-guard.ts` | `restoreAssetImages({ result, baseline, emit, slug })`——enricher 与核查步骤产物的图片行守卫：以步骤输入正文为基准，确定性还原被改坏或删掉的 `/api/assets/` 图片行（判定与还原在 `wiki/asset-image-lines.ts`），有改动发 `ingest:warn`；不重跑模型，合规产物原样返回同一对象 |
 | `supplement-page.ts` | `runPageSupplement({ skill, ctx, input }): Promise<AgentRunResult>`——re-enrich 专用，难点探针（读者背景 + 难点表）驱动正文缺口补全：调 skill（`reenrich-supplement`）产候选 → `supplement-guard.ts::checkSupplementFidelity` 4 项确定性护栏校验 → 不过则把 `violations[]` 拼回输入重写一次 → 仍不过则回落原文 passthrough（emit `reenrich:supplement-fallback`，不阻断后续阶段）。共用 fanout 骨架（`orchestrator.ts` 的 `kind:'supplement'` 分支），仅「每项计算」不同 |
@@ -280,11 +295,12 @@ src/server/agents/tools/builtin/__tests__/
 src/server/agents/
 ├── types.ts                        # 内部类型定义
 ├── runtime/
-│   ├── agent-loop.ts               # 单 agent tool-call 循环
+│   ├── agent-loop.ts               # 单 agent 循环及 CLI 正文工具选择
 │   ├── orchestrator.ts             # 多 step 流水线驱动（含 checkpointAs 逐页续传）
 │   ├── budget.ts                   # BudgetTracker
 │   ├── overlay-vault.ts            # 读写隔离层
 │   ├── checkpoint.ts               # IngestCheckpoint 句柄（内存索引 + 落盘双写）
+│   ├── revision-sources.ts         # 改稿依据与页头
 │   ├── verify-page.ts              # runPageVerification（⑨ 联网核查）
 │   ├── supplement-page.ts          # 🆕 runPageSupplement（re-enrich 专用，难点探针驱动正文补全 + 护栏 + 重写一次 + 回落原文）
 │   ├── supplement-guard.ts         # 🆕 checkSupplementFidelity 纯函数（4 项确定性护栏：不缩水/不臆造wikilink/标题不减/frontmatter不变）
@@ -341,6 +357,11 @@ src/server/agents/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 增益模型可在现有背景块明确先修与应用，沿用原版摘要升级规则。 |
+| 2026-12-16 | 无外部资料时，内置自检只额外允许修正页内可唯一复算的算术错值。来源原话保留。 |
+| 2026-12-15 | 七份教学模板限原版升级。大纲约定复算条件，正文交代关键依据，自检保留可独立阅读的图示说明。 |
+| 2026-12-15 | 记录核查覆盖范围和引用依据，保留既有来源与页头。 |
+| 2026-12-15 | 区分全库空与单页无召回，CLI 整页及分节写作可省去本主题查库。 |
 | 2026-12-12 | 启动 Agent、结构化或组合重试、CLI 下一步时统一检查额度。组合 API 未提交有效 finish 时，先结算该尝试已报告的用量。可用量为未预留额度加本页剩余预留，实耗达上限或只剩其他页预留时不再启动。fanout 统一绑定本页预留，API、大纲、逐节和配图共享同一额度。 |
 | 2026-12-12 | CLI 逐步抵扣本页预算预留，修复取消竞态，结构化校验失败不再向诊断事件发送模型原文。 |
 | 2026-12-12 | CLI 文本路由接入。组合路径成功提交后停止，三条生成路径支持取消本机进程，多步调用计入完整预算。 |

@@ -17,7 +17,7 @@
 | `(app)/layout.tsx` | 带 `Shell` + `ErrorBoundary` 的主应用布局 |
 | `(app)/loading.tsx` | (app) 段导航过渡态：复用 `PageSkeleton`，切换 subject / 页面时 RSC 往返期间显示骨架屏，而非原地保留旧页与已切换的侧栏并存。Next 15 的 `router.refresh()` 在 reducer 内等数据再写 cache，**不会**触发它；Next 16 segment-cache 路由器把 refresh 改成 pending，升级后 `page-editor` / `revert-button` / `subject-dialog` / `wiki-reading-view` 里的 `router.refresh()` 会整页闪骨架，需重新评估 |
 | `(app)/page.tsx` | 探索首页。用 `getSubjectGraph` 构造当前主题的局部图、预览、复习和更新。首页和空主题都用 `PageSubjectSync` 同步主题。空主题显示首份采集和跨主题搜索 |
-| `(app)/wiki/[...slug]/page.tsx` | 动态 wiki 页面（SSR）：`locatePage` 统一定位（`generateMetadata` 与页面共用）——`?s=<slug>` 优先于 cookie；当前 subject 缺页时依次：alias 永久重定向 → **`?s=` 未显式生效且恰有一个其他 subject 拥有该 slug 则直接渲染那一页**（`server/wiki/page-subject-fallback.ts`；cookie 只反映最后一次切换，历史里无 `?s=` 的 URL 切换后都会失效，Back / 刷新不该落到提示页）→ 多 subject 同名（`index`/`log`）渲染「位于另一个主题」提示 → 404。正常渲染分支挂 `PageSubjectSync` 自报 subject，客户端 store / cookie / 记忆页跟随。spec 见 `docs/specs/2026-09-03-page-declared-subject.md` |
+| `(app)/wiki/[...slug]/page.tsx` | 动态 wiki 页面与同主题学习关系（SSR）：`locatePage` 统一定位（`generateMetadata` 与页面共用）——`?s=<slug>` 优先于 cookie；当前 subject 缺页时依次：alias 永久重定向 → **`?s=` 未显式生效且恰有一个其他 subject 拥有该 slug 则直接渲染那一页**（`server/wiki/page-subject-fallback.ts`；cookie 只反映最后一次切换，历史里无 `?s=` 的 URL 切换后都会失效，Back / 刷新不该落到提示页）→ 多 subject 同名（`index`/`log`）渲染「位于另一个主题」提示 → 404。正常渲染分支挂 `PageSubjectSync` 自报 subject，客户端 store / cookie / 记忆页跟随。spec 见 `docs/specs/2026-09-03-page-declared-subject.md` |
 | `(app)/ingest/page.tsx` | 四种采集方式、文件队列和任务详情。提交前显示归档主题名称，多文件可单独移除 |
 | `(app)/sources/[id]/page.tsx` | 来源原文，标题换行，Markdown 与纯文本使用纸面阅读样式 |
 | `(app)/subjects/page.tsx` | 以文件夹形式展示主题。点击主体切换并进入工作区，齿轮打开全局 `SubjectDialog`。支持导入、导出和加载失败后重试 |
@@ -83,6 +83,7 @@
 | `/api/settings/models` | GET / PUT / POST | 全局、本机使用。读取脱敏模型视图，按 revision 写单行，POST 管理 status/start/poll/cancel/logout。取消等待终态，写锁忙返回 423，版本冲突返回 409。写入仅接受同源 JSON，认证链接禁止缓存 |
 | `/api/settings` | GET / PUT | 读取/更新全局设置；实时生效，不要求 Subject |
 | `/api/profile` | GET / PUT | 读取/更新本地用户读者背景与引导状态 |
+| `/api/quiz-variant` | POST | 登录、CSRF、显式主题校验。按当前页顶层测验块范围与指纹确认原题，用 `explain:card` 返回临时题与参考答案，无文章写入或自动判分。 |
 | `/api/explain-cards` | GET / POST | 按 pageSlug 列出卡片；选区建卡并 SSE 生成正文（`explain:card`），仅在 SDK finish 后完成卡片并按需入队 `card-image` |
 | `/api/explain-cards/[id]` | PATCH / DELETE | 按卡片 ID 编辑正文/折叠状态或删除；独立 DB 写入 |
 | `/api/explain-cards/[id]/merge` | POST | 重新定位锚点，正文和仍被引用的例图同一 Saga 写入 vault；成功删卡，失败保留 |
@@ -120,6 +121,10 @@
 - 根布局在 `globals.css` 后加载 `motion.css`。动效只作用于新挂载的页面内容，保留 `#main-content` 作为滚动区。采集按方式切换内容区，文件与文本仍存放在工作台。方向键切换保留标签焦点，指针切换可直接输入。
 - `(app)/page.tsx` 是 **Server Component**。依次选取有效的 `?s=`、主题 cookie 和默认主题，通过 `pagesRepo.getSubjectGraph()` 同步读取当前主题，首次渲染即有局部图。
 
+### 采集进度
+
+进度时间线消费 `ingest:verify` 事件，优先使用 `payloadOf` 中的核查范围和当前语言显示说明。没有完整字段的旧事件仍显示原消息。单页结果不影响提交、重试或后续调度。
+
 ## 扩展指南
 
 - **新增写操作 API**：
@@ -156,7 +161,7 @@ src/app/
 │       ├── ingest-workbench.tsx          # Ingest 提交（文件 / 文本 / URL / 研究主题 四个 Tab）+ 多任务恢复/选择
 │       ├── use-research-brief-draft.ts   # 「研究主题」Tab 的提示词弹窗状态（生成 → 编辑 → 确认即 prompt ingest；提示词按 subject + 主题暂存 sessionStorage）
 │       ├── ingest-task-switcher.tsx      # 并行 Ingest 任务切换条
-│       └── ingest-live-view.tsx          # 单任务实时进度详情
+│       └── ingest-live-view.tsx          # 单任务进度及每页核查范围
 └── api/
     ├── subjects/route.ts                # 🆕 GET 列表 / POST 创建
     ├── subjects/[id]/route.ts           # 🆕 GET / PATCH / DELETE
@@ -183,6 +188,7 @@ src/app/
     ├── pages/[...slug]/route.ts
     ├── search/route.ts                  # 当前主题或显式全部主题搜索
     ├── graph/route.ts                   # 当前主题的有效页面与有向边
+    ├── quiz-variant/route.ts             # POST 主动换情境练习
     ├── evidence/route.ts                 # 🆕 POST 追加掌握度证据（写前存在性校验）
     ├── mastery/route.ts                  # 🆕 GET 全量 lite / 单页完整 verdict
     ├── session/route.ts
@@ -200,6 +206,9 @@ src/app/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 解释卡片按需参考主题背景，增加只读换题 POST，先确定 Subject 再核对单个测验块。 |
+| 2026-12-16 | Wiki 页在服务端读取本主题的页面目录和阅读清单，派生学习导航。 |
+| 2026-12-15 | 采集详情区分检索有结果、仅自检、未发起检索与本轮未采纳。 |
 | 2026-12-13 | 统一页面与控件动效，复用系统减少动态效果偏好。更新采集切换与认证浮层的退出行为。认证按任务、主题、挑战及来源隔离输入，切换目标后旧响应不得接管新表单。 |
 | 2026-12-12 | 首页改为知识探索，来源、采集、管理页统一布局。增加跨主题搜索选项，统一首页与全图的主题解析、查询及统计。 |
 | 2026-12-12 | Models 接口分开表示占锁和版本冲突，取消返回该会话实际终态。 |

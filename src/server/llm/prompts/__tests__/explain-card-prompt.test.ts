@@ -81,3 +81,12 @@ describe('parseImageDirective', () => {
     expect(r.imagePrompt).toBe('x');
   });
 });
+
+it('选区解释按需使用主题背景，留空不添加，避免转述个人背景', () => {
+  const plain = buildExplainCardUserPrompt(base);
+  expect(buildExplainCardUserPrompt({ ...base, readerContext: '   ' })).toBe(plain);
+  const p = buildExplainCardUserPrompt({ ...base, readerContext: '  第一次学向量  ' });
+  expect(p).toContain('第一次学向量');
+  expect(p).toMatch(/never.*paraphrase/i);
+  expect(p).not.toContain('  第一次学向量');
+});

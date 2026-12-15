@@ -13,6 +13,7 @@ import {
   NotebookPen,
   Sparkles,
 } from 'lucide-react';
+import { ReadingConnections } from './reading-connections';
 import PageRenderer from './page-renderer';
 import { HtmlSourceFrame } from './html-source-frame';
 import { UrlSourcePreview } from './url-source-preview';
@@ -32,7 +33,7 @@ import { renderMarkdown } from '@/lib/markdown-client';
 import { cn } from '@/lib/cn';
 import { findScrollContainer, restoreViewportTop, viewportTopWithin } from '@/lib/scroll-anchor';
 import { extractArticleToc } from '@/lib/article-toc';
-import type { PageSourceDoc, PageSourceFormat } from '@/lib/contracts';
+import type { PageSourceDoc, PageSourceFormat, ReadingConnectionsData } from '@/lib/contracts';
 import { useI18n } from '@/components/i18n-provider';
 
 interface BacklinkItem {
@@ -54,6 +55,7 @@ interface WikiReadingViewProps {
   editHref: string;
   subjectSlug: string;
   backlinks: BacklinkItem[];
+  connections?: ReadingConnectionsData;
   /** How many ingested source documents back this page (drives the toggle). */
   sourceCount: number;
 }
@@ -112,7 +114,7 @@ function restoreCardAnchor(root: HTMLElement | null, pending: PendingAnchor): vo
 }
 
 export default function WikiReadingView(props: WikiReadingViewProps) {
-  const { backlinks, sourceCount, editHref, ...rendererProps } = props;
+  const { backlinks, connections, sourceCount, editHref, ...rendererProps } = props;
   const { slug } = rendererProps;
   const apiFetch = useApiFetch();
   const articleRef = useRef<HTMLDivElement>(null);
@@ -276,7 +278,9 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
           interactive={interactive}
           content={props.content}
           actions={actions}
+          headerExtra={<ReadingConnections links={connections} subjectSlug={props.subjectSlug} position="before" />}
         />
+        <ReadingConnections links={connections} subjectSlug={props.subjectSlug} position="after" />
         <Backlinks backlinks={backlinks} />
       </div>
     </div>

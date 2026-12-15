@@ -71,7 +71,7 @@ export function assembleWriterPage(opts: {
 }
 
 /** 既有页 frontmatter 的原始键值（不收窄、不物化缺省）；非法 YAML 回落契约收窄版。 */
-function rawFrontmatterData(content: string): Record<string, unknown> {
+export function rawFrontmatterData(content: string): Record<string, unknown> {
   try {
     const data = matter(content, {}).data;
     return data && typeof data === 'object' ? (data as Record<string, unknown>) : {};

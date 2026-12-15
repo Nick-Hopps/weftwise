@@ -27,6 +27,8 @@ worker-entry.ts
 
 ### `ingest-service.ts` — 任务类型 `'ingest'`
 
+从当前 Subject 的完整页面清单设置 `ctx.emptySubjectAtIngest`，每次任务启动重新读取。只用于 CLI 正文工具选择，不传给模型。
+
 > **强校验** `params.subjectId`（缺失直接 fail job）。所有页面的 `existingPages` / `titleMap` 都仅取自该 subject（实读 pagesRepo，不再截断）。
 
 `source-loader.ts` 先按 source 类型加载输入：上传文件从 `vault/raw/<subject>/` 读取；URL Source 从 sidecar 回读规范化地址，并在 worker 内通过 `fetchUrlSource()` 临时抓取、解析，不把 HTML 写入 vault；解析得到的网页标题/描述写回 source sidecar 与 SQLite cache，供左侧列表直接展示。随后执行预清洗 → 切块 → 预算预检（超 `agentMaxTokensPerJob` 则启动前 fail-fast）→ 自适应流水线（≤25k token 走 inline；超过则先 map 逐块摘要）；planner 标注 `sourceRefs`，orchestrator 按其注入 `relevantChunks` 给 writer；常量在 `ingest-prep.ts`。
@@ -312,7 +314,7 @@ src/server/services/
 ├── research-approval-service.ts # run view、批准/忽略服务与安全错误映射
 ├── research-import-service.ts # 候选租约抓取、source+child Ingest 原子调度
 ├── research-provenance-reconciler.ts # delivery lineage、验证 lint 与终态对账
-├── ingest-service.ts    # 多阶段 LLM 摄入（分片自适应流水线）
+├── ingest-service.ts    # 多阶段摄入、可选背景和空主题快照
 ├── ingest-prep.ts       # 预检/预算/常量纯函数
 ├── subject-meta-sync.ts # project 改名后经 Saga 同步 index/log 元页面标题（Web 同步调用）
 ├── reading-path-service.ts # 学习路线：pathSummary 生成 + computeReadingPath（整体重排 / 标题全景 / 检索兜底）
@@ -344,10 +346,16 @@ src/server/services/
 └── embedding-service.ts # 向量嵌入索引（embed-index 任务，Saga 外独立）（⑧）
 ```
 
+### 教学背景
+
+主题描述去除首尾空白后传给规划、写作与增益，字段为 `readerContext`。没有描述时省略。补讲优先用当前主题描述，缺省时沿用已有全局背景。核查省略读者提示字段。
+
 ## 变更记录 (Changelog)
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-15 | 成文传递可选的主题背景，补讲优先使用主题背景，核查不传该字段。 |
+| 2026-12-15 | 采集把完整主题是否为空传给运行时，单页检索不改变它。 |
 | 2026-09-28 | 主题学习路线：新增 `reading-path-service`（摘要生成 + 三档插入策略，输出经 `reading-path/order.ts` 确定性修复）、`reading-path-pending`（ingest/re-enrich 共用的收尾摘要回写）、`reading-path-enqueue`（`getOrCreateJobAtomic` 只认 pending 去重；`tryEnqueueReadingPath` 失败只记日志）、`reading-path-job`（任务类型 `reading-path`，worker-entry 注册）。`finalizeIngest` 内联生成摘要与重排；re-enrich 提交前重生成摘要；`page-write::createPageInSubject`、save-to-wiki 恢复分支、Curate create/split、审批新建或 move（`planCreatesPages`）与 History 回滚恢复已删页 best-effort 入队。spec 见 `docs/specs/2026-09-28-reading-path.md` |
 | 2026-09-23 | 新增 `subject-meta-sync.ts::syncSubjectMetaTitles`：project 改名后把 index/log 元页面标题（及 index 首句）同步为当前名——`captureSubjectMutationEpoch` → `getVaultHead` → 现读 DB 名 → `readPageRawInSubject` → `wiki/meta-pages::retitleMetaPage` → Saga（`expectedPreHead`：读在锁外，HEAD 被并发 ingest 推进时 `ActionStalePreviewError` 重读重试一次，否则会用旧快照整篇覆盖 ingest 刚写的 index/log）；系统路径不经 `page-write` 的 META 护栏，无改动零写入。`ingest-service.ts::finalizeIngest` 渲染元页面前改为现读 DB 当前名（此前用 job 启动时捕获的 `subject.name`，运行期间改名会被盖回）。spec 见 `docs/specs/2026-09-23-subject-rename-meta-titles.md` |
 | 2026-09-16 | `resolveQueryTools('propose')` 不再解析弃用别名 `wiki.reenrich`（ToolDef 已删）；`pending-action-payload.ts::PreviewChangeToolPayloadSchema` 的 `edits` / `body` 描述补上 `wiki.patch` / `wiki.update` 同款约束（oldString 逐字唯一、全有全无、body 不带 frontmatter），字段集不变。spec 见 `docs/specs/2026-09-16-tool-prompt-alignment.md` |

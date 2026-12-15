@@ -81,6 +81,10 @@ function printSubject(subject: Subject, report: MasteryReport, topN: number): vo
     return;
   }
 
+  const { original, variant, delayed, unlinked } = report.practice;
+  const ratio = ({ correct, total }: typeof original) => total ? `${correct}/${total}` : '暂无记录';
+  console.log('\n  练习自评（自报答对次数 / 自评次数）');
+  console.log(`  原题 ${ratio(original)} · 换题 ${ratio(variant)} · 其中间隔至少 24 小时 ${ratio(delayed)} · 无法归类 ${unlinked}`);
   console.log('\n  四态分布');
   console.log(
     rows(
@@ -157,7 +161,7 @@ function main(): void {
       getAllPages(subject.id).filter((p) => !isMetaPage(p)).map((p) => p.slug),
     );
     const pages: MasteryReportInput[] = [];
-    for (const [pageSlug, evidence] of listForSubject(USER_ID, subject.id)) {
+    for (const [pageSlug, evidence] of listForSubject(USER_ID, subject.id, { practice: true })) {
       // 证据指向已删页：跳过（生命周期闭合应已清理，出现即值得单独排查）。
       if (!readable.has(pageSlug)) continue;
       pages.push({ slug: pageSlug, evidence });

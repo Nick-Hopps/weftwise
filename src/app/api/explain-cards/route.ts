@@ -74,6 +74,7 @@ export async function POST(request: NextRequest) {
     pageSummary: prepared.pageSummary,
     section: card.section,
     difficulties: prepared.difficulties,
+    readerContext: subject!.description?.trim() || undefined,
     ctx: { language: getWikiLanguage() },
   });
 

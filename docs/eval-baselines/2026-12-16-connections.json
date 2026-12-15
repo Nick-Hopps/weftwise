@@ -1,0 +1,101 @@
+{
+  "before": {
+    "pages": [
+      {
+        "slug": "rhythm",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        },
+        "comments": "文章用两小节的逐格练习说明，同样是空扫，可以靠上一格的余音和琴弦是否安静来区分「延」与「休」，还提醒读者把节拍器的点击声与吉他声分开听。术语定义相对最弱，「起音」首次出现时需要读者从上下文推断它指一次新的发声。"
+      },
+      {
+        "slug": "chronology",
+        "scores": {
+          "difficultyExposition": 4,
+          "workedExamples": 4,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        },
+        "comments": "文章逐条对照材料检验课堂笔记，清楚区分事件年代与材料年代、可能的传播路径与有证据支持的因果链，并给出修订后的叙述。相对最弱的是实例演练，因为读者只能依据材料摘要完成练习，缺少可供独立核对的原文或图像。"
+      },
+      {
+        "slug": "seminar",
+        "scores": {
+          "difficultyExposition": 4,
+          "workedExamples": 4,
+          "stepContinuity": 5,
+          "termDefinition": 5,
+          "structure": 5
+        },
+        "comments": "文章用两种沉默情境逐步说明哪些证据支持对投入和实践感的判断，并在运用术语前给出定义。难点讲解最弱，教师案例清楚区分了位置和立场，但没有用具体的评价权或资源分布说明位置如何影响立场采取。"
+      }
+    ],
+    "summary": {
+      "pageCount": 3,
+      "byDimension": {
+        "difficultyExposition": 4.333333333333333,
+        "workedExamples": 4.333333333333333,
+        "stepContinuity": 5,
+        "termDefinition": 4.333333333333333,
+        "structure": 5
+      },
+      "overall": 4.6
+    }
+  },
+  "after": {
+    "pages": [
+      {
+        "slug": "rhythm",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        },
+        "comments": "两小节练习逐格说明拨弦、空扫和制音的时机，并用余音、新起音和节拍器点击声给出可回听核对的判断依据。术语定义是最弱的一项，「起音」首次出现时没有直接解释，读者需要从后面的例子推知它指一次新音开始的瞬间。"
+      },
+      {
+        "slug": "chronology",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        },
+        "comments": "文章逐项核查一条具体的课堂推断，说明事件年代与材料年代为何要分开、可能的传播路径离因果结论还缺什么证据，并给出了可对照的改写和自测。术语定义相对最弱，核心术语“撤围”在表格和正文中已经出现，直到例题第一步才解释。"
+      },
+      {
+        "slug": "seminar",
+        "scores": {
+          "difficultyExposition": 4,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 5,
+          "structure": 5
+        },
+        "comments": "Nick，文章用两种表现相同的沉默逐步演示如何区分投入与实践感，并用具体的评审主张说明证据能支持多大范围的判断。相对最弱的是难点阐释，教师案例讲清了如何辨认立场，却没有进一步解释场域中的位置可能如何影响立场采取。"
+      }
+    ],
+    "summary": {
+      "pageCount": 3,
+      "byDimension": {
+        "difficultyExposition": 4.666666666666667,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4.333333333333333,
+        "structure": 5
+      },
+      "overall": 4.8
+    }
+  },
+  "rhythm": "526e806d201c86d35ab123d91e22815cfc1b66c6815b39785bc457e5d55629ab",
+  "chronology": "38ffe6c6ed48f434aacbcacf266dbbcdea27f9680a02835d3885d69cafcde3e4",
+  "seminar": "f787f038327917a0f655f52f44df4ae4d0ebe68e58950755e1c4ef0abf4458fd"
+}

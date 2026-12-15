@@ -120,6 +120,27 @@ export interface WikiDocument {
   links: ExtractedLink[];
 }
 
+export type ReadingDestination = Pick<WikiPage, 'slug' | 'title'>;
+
+/** 换题只提交服务端可重新定位的原题位置。 */
+export interface QuizBlockLocation {
+  blockStart: number;
+  blockEnd: number;
+  fingerprint: string;
+}
+
+export interface QuizVariant {
+  question: string;
+  answer: string;
+}
+
+export interface ReadingConnectionsData {
+  prerequisites: ReadingDestination[];
+  background: ReadingDestination[];
+  applications: ReadingDestination[];
+  next?: ReadingDestination;
+}
+
 export interface WikiPage {
   slug: string;
   title: string;
@@ -1263,6 +1284,8 @@ export type MasteryState = 'unknown' | 'exposed' | 'mastered' | 'struggling';
 export type MasteryConfidence = 'none' | 'low' | 'high';
 
 export interface EvidenceRow {
+  /** 仅练习报告按需读取。缺失时不推断跨次复习。 */
+  questionFingerprint?: string;
   kind: EvidenceKind;
   polarity: EvidencePolarity;
   strength: EvidenceStrength;

@@ -229,7 +229,7 @@ describe('commitPending — quiz 分隔符终审（零成本、只观测）', ()
 });
 
 describe('commitPending — 没被填上的图位兜底（spec 2026-12-01-figure-slots）', () => {
-  const SLOT = ['```figure', 'caption: 八度形状', 'why: 位置关系要同时看到', '---', '- 三个圆点，圆点内写「C」。', '```'].join('\n');
+  const SLOT = ['```figure', 'caption: 八度形状', 'why: 位置关系要同时看到', 'fallback: 比较八度音的位置。', '---', '- 三个圆点，圆点内写「C」。', '```'].join('\n');
   const WITH_SLOT = `---\ntitle: A\n---\n\n开头。\n\n${SLOT}\n\n结尾。\n`;
 
   beforeEach(() => {
@@ -250,7 +250,8 @@ describe('commitPending — 没被填上的图位兜底（spec 2026-12-01-figure
 
     const content = committedContent('wiki/general/page-a.md');
     expect(content).not.toContain('```figure');
-    expect(content).toContain('> [!diagram] 📊 八度形状\n> - 三个圆点，圆点内写「C」。');
+    expect(content).toContain('> [!diagram] 📊 八度形状\n> 比较八度音的位置。');
+    expect(content).not.toContain('三个圆点');
     expect(content).toContain('开头。');
     expect(content).toContain('结尾。');
     expect(slotWarns(ctx)).toHaveLength(1);

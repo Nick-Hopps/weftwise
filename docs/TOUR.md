@@ -107,6 +107,8 @@ Lint 组合确定性扫描与语义证据校验。finding 身份包含 v1 描述
 
 ## 13. 阅读、深挖与掌握度
 
+在 Wiki 页从标题下的先修、相关背景或文末的应用和后续建议跳转。打开一道自测题，点击“换个例子练习”会使用解释模型生成新题。揭晓答案后可自评。用 `npm run mastery:report` 查看原题、换题和隔日统计。
+
 阅读 `components/wiki/wiki-reading-view.tsx`、`explain-cards-layer.tsx`、`highlights-layer.tsx`、`quiz-block.tsx`，以及 `services/explain-card-service.ts`、`highlight-service.ts`、`profile/mastery.ts`、`profile/difficulty-io.ts`。
 
 解释卡片正文通过 Web SSE 生成，例图由 `card-image` job 生成并暂存 DB。并入时重定位块锚点，正文及仍引用的例图一起走 Saga；成功删卡、恢复阅读位置，失败保留可重试。

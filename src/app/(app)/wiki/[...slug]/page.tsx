@@ -2,6 +2,8 @@ import { notFound, permanentRedirect } from 'next/navigation';
 import Link from 'next/link';
 import { cookies } from 'next/headers';
 import type { Metadata } from 'next';
+import { readingConnections } from '@/server/reading-path/connections';
+import { readReadingPath } from '@/server/reading-path/store';
 import * as pagesRepo from '@/server/db/repos/pages-repo';
 import * as subjectsRepo from '@/server/db/repos/subjects-repo';
 import * as sourcesRepo from '@/server/db/repos/sources-repo';
@@ -101,7 +103,11 @@ export default async function WikiPage({ params, searchParams }: WikiPageProps) 
   const doc = readPageInSubject(subject.slug, slug);
   if (!doc) notFound();
 
-  const titleSlugMap = Object.fromEntries(pagesRepo.getTitleToSlugMap(subject.id));
+  const directory = pagesRepo.getPageDirectory(subject.id);
+  const titleSlugMap = Object.fromEntries(directory.titleToSlug);
+  const connections = readingConnections({
+    ...directory, subjectSlug: subject.slug, slug, body: doc.body, order: readReadingPath(subject.slug).order,
+  });
 
   const backlinks = pagesRepo.getBacklinks(subject.id, slug);
   const backlinkItems = backlinks.map((bl) => ({
@@ -132,6 +138,7 @@ export default async function WikiPage({ params, searchParams }: WikiPageProps) 
         titleSlugMap={titleSlugMap}
         editHref={`/wiki/edit/${slug}?s=${encodeURIComponent(subject.slug)}`}
         subjectSlug={subject.slug}
+        connections={connections}
         backlinks={backlinkItems}
         sourceCount={sourceCount}
       />

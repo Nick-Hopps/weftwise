@@ -1,0 +1,91 @@
+{
+  "label": "after",
+  "generatedAt": "2026-12-15T16:05:22.922Z",
+  "files": [
+    "projection.md",
+    "rhythm.md",
+    "chronology.md",
+    "basis.md",
+    "seminar.md",
+    "reservoir.md"
+  ],
+  "pages": [
+    {
+      "slug": "projection",
+      "scores": {
+        "difficultyExposition": 4,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 3,
+        "structure": 5
+      },
+      "comments": "文章用视角半角和同一深度处的画面半宽解释透视缩放，并逐步算出飞船中心、机头和裁剪交点，读者可以复算整个示例。术语定义是最弱的一项，「齐次裁剪坐标」和「视锥」在首次用于推理时缺少直观定义，读者虽能代入公式，仍需自行补足裁剪为何在透视除法之前进行。"
+    },
+    {
+      "slug": "rhythm",
+      "scores": {
+        "difficultyExposition": 4,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "comments": "Nick，文章用两小节的具体动作和听觉结果讲清了「延」与「休」的区别，节拍设置、听辨自测和录音时长计算都可以照着复现。相对最弱的是术语定义，「BPM」到后文才通过换算说明，「起音」的含义则要靠上下文推断。"
+    },
+    {
+      "slug": "chronology",
+      "scores": {
+        "difficultyExposition": 4,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "comments": "文章用两份材料逐项检验课堂笔记中的围城结局、传播因果和面具年代，给出完整改写，自测也让读者练习区分时间先后与因果关系。术语定义和难点讲解并列最低：文章解释了“撤围”，但“断代”主要靠语境理解，对如何用新增证据检验因果关系也只列出了所需线索。"
+    },
+    {
+      "slug": "basis",
+      "scores": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "comments": "文章从基展开推导换基矩阵的作用方向和矩阵保持不变的条件，并通过两道只改变缩放对象的算例逐步计算、还原并核对输出。最弱的是术语定义，文中直接使用了「线性性」和 diag 记号，未在首次使用时解释。"
+    },
+    {
+      "slug": "seminar",
+      "scores": {
+        "difficultyExposition": 4,
+        "workedExamples": 4,
+        "stepContinuity": 5,
+        "termDefinition": 5,
+        "structure": 5
+      },
+      "comments": "文章用同样沉默但能判断接话时机的反例，清楚说明了如何分别判断投入与实践感。最弱的是例题演示，教师案例列出了判断位置所需的证据，但没有给出具体的评价权或资源分布，让读者跟着完成一次位置比较。"
+    },
+    {
+      "slug": "reservoir",
+      "scores": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "comments": "文章解释了停泵百分比为何以 B 箱容量为分母，并用可复算的 7 分钟和 8 分钟算例串起输送量、两箱水量和停泵判断。最弱的是术语定义，读者需要从上下文推知「阈值」指前文算出的 54 升停泵水量。"
+    }
+  ],
+  "summary": {
+    "pageCount": 6,
+    "byDimension": {
+      "difficultyExposition": 4.333333333333333,
+      "workedExamples": 4.833333333333333,
+      "stepContinuity": 5,
+      "termDefinition": 4,
+      "structure": 5
+    },
+    "overall": 4.633333333333333
+  }
+}

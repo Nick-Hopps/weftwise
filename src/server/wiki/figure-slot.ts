@@ -1,7 +1,7 @@
 /**
  * 图位（`figure` 围栏块）的确定性解析与替换。
  *
- * writer 在正文该出图的位置留一个图位，内容是图注、理由和逐项规格；enrich 阶段开头由代码
+ * writer 在正文该出图的位置留一个图位，内容是图注、无图说明、理由和逐项规格；enrich 阶段开头由代码
  * 把它换成带图的 `[!diagram]` callout，生成或核查失败时退化成文字说明。本模块只做
  * 文本层面的事：找出图位、渲染两种替换形态、按位置替换。不调用模型，不做 I/O。
  * 设计稿见 `docs/specs/2026-12-01-figure-slots.md`。
@@ -43,6 +43,8 @@ export interface FigureSlot {
   caption: string;
   /** 这里为什么文字讲不清；只给 writer 自检用，不进页面。 */
   why: string;
+  /** 读者无需看到图就能理解的说明。兼容旧版图位。 */
+  fallback?: string;
   /** 合法取值才保留，缺失或非法为 undefined（调用方用 `DEFAULT_FIGURE_STYLE`）。 */
   style?: FigureStyle;
   /** 合法取值才保留，缺失或非法为 undefined（调用方用 `DEFAULT_FIGURE_ASPECT`）。 */
@@ -55,13 +57,13 @@ export interface FigureSlot {
 
 const parser = unified().use(remarkParse).use(remarkFrontmatter, ['yaml']).use(remarkGfm).use(remarkMath);
 
-const HEADER_RE = /^(caption|why|style|aspect)\s*[:：]\s*(.*)$/i;
+const HEADER_RE = /^(caption|why|fallback|style|aspect)\s*[:：]\s*(.*)$/i;
 const SEPARATOR_RE = /^-{3,}\s*$/;
 const LIST_ITEM_RE = /^\s*(?:[-*+]|\d+[.)、])\s+(.*)$/;
 
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
-function parseBody(body: string): Pick<FigureSlot, 'caption' | 'why' | 'style' | 'aspect' | 'items'> {
+function parseBody(body: string): Pick<FigureSlot, 'caption' | 'why' | 'fallback' | 'style' | 'aspect' | 'items'> {
   const lines = body.split(/\r?\n/);
   const sep = lines.findIndex((line) => SEPARATOR_RE.test(line));
   const header: Record<string, string> = {};
@@ -90,6 +92,7 @@ function parseBody(body: string): Pick<FigureSlot, 'caption' | 'why' | 'style' |
   return {
     caption: oneLine(header.caption ?? ''),
     why: oneLine(header.why ?? ''),
+    fallback: oneLine(header.fallback ?? '') || undefined,
     style,
     aspect,
     items: items.map(oneLine).filter((item) => item.length > 0),
@@ -159,13 +162,13 @@ export function renderFigureImage(slot: Pick<FigureSlot, 'caption'>, url: string
   return [calloutHead(slot.caption), `> ![${escapeAlt(slot.caption)}](${url})`].join('\n');
 }
 
-/**
- * 生成或核查失败后的形态：规格逐条以文字留在原位。`why` 不进页面。
- * 图位里什么可读内容都没有时返回空串（调用方据此直接删掉这个块）。
- */
-export function renderFigureFallback(slot: Pick<FigureSlot, 'caption' | 'items'>): string {
-  if (!oneLine(slot.caption) && slot.items.length === 0) return '';
-  return [calloutHead(slot.caption), ...slot.items.map((item) => `> - ${item}`)].join('\n');
+/** 失败时只保留面向读者的说明。旧版仅有图注时不展示内部绘图规格。 */
+export function renderFigureFallback(slot: Pick<FigureSlot, 'caption' | 'fallback'>): string {
+  const caption = oneLine(slot.caption);
+  const fallback = oneLine(slot.fallback ?? '');
+  if (!caption && !fallback) return '';
+  const head = calloutHead(caption);
+  return fallback && fallback !== caption ? `${head}\n> ${fallback}` : head;
 }
 
 /** 按位置把图位换成给定文本；没给替换文本的图位保持原样，其余内容逐字节不变。 */

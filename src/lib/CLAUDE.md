@@ -43,6 +43,10 @@
 
 ### `contracts.ts` 导出
 
+`QuizBlockLocation` 与 `QuizVariant` 供选区之外的自愿练习使用。只有阅读页的单个测验块带位置和原文指纹，预览不授予换题能力。
+
+`ReadingDestination` 与 `ReadingConnectionsData` 表达阅读页的先修、相关背景、应用和可选下一篇。
+
 `WorkspaceSearchHit` 描述界面搜索结果。通过 `page.subjectId` 和 `page.slug` 区分同名结果，`subjectName` 用于显示，`subjectSlug` 交给 `withSubjectParam` 构造阅读地址。`snippet` 只经 `parseSearchSnippet` 分段渲染。
 
 ```ts
@@ -166,6 +170,7 @@ cn(...classValues) = twMerge(clsx(...))
 ```
 src/lib/
 ├── contracts.ts            # 领域契约，含 WorkspaceSearchHit
+├── ingest-verification.ts  # 按检索和自检范围生成时间线消息
 ├── route-params.ts         # 解码动态路径和阅读或编辑页身份
 ├── cn.ts                   # 类名合并
 ├── slug.ts                 # URL-safe slug
@@ -182,10 +187,18 @@ src/lib/
     └── read-theme-vars.ts  # 读取 CSS 变量
 ```
 
+### 采集核查文案
+
+`verificationMessage` 只翻译带有完整可识别字段的事件。检索命中数按去重查询计算，引用数按这一页采用的网址计算。检索后未采纳修改时仍展示检索、命中和本轮新增引用数。以上数字都无法推断正文改了几处。
+
 ## 变更记录 (Changelog)
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 传递测验块位置与指纹，添加双语换题、自评失败提示。 |
+| 2026-12-16 | 阅读关系类型和四类导航的中英文文案。 |
+| 2026-12-16 | 自检文案区分未发起外部检索和未取得资料，不推断核实结果。 |
+| 2026-12-15 | 增加中英文核查范围文案，旧事件保留原始消息。 |
 | 2026-12-12 | 增加界面搜索结果契约与阅读、编辑共用的路径提取，更新探索、采集、阅读、管理和弹层中英文文案。 |
 | 2026-12-12 | Models 中英文提示补充自定义技能的模型优先级。 |
 | 2026-12-12 | 补齐 Models 取消前已连接和配置占锁的中英文提示。 |
