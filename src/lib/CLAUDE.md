@@ -41,6 +41,7 @@
 | `subjects-api.ts` | Subject CRUD 与 ZIP 导入导出的客户端 API 封装 |
 | `research-brief-storage.ts` | 研究提示词的 sessionStorage 暂存（不落库）：`briefStorageKey` / `readStoredBrief` / `writeStoredBrief` / `clearStoredBrief` / `readStoredBriefStates`，全部 try/catch，隐私模式静默失效 |
 | `reading-media.ts` | 阅读上下文在 KaTeX 渲染前包装媒体。保留块边界，链接内部不增加按钮，预览不获得判分能力 |
+| `reading-navigation.ts` | 侧栏续读地址、未读完筛选与摘要更新、一次性搜索目标传递。查询词不进入阅读记录 |
 | `reading-metrics.ts` | 页头与助手共用汉字、英文词计数。阅读分钟数按每分钟 250 个计数单位向上取整，仅用于估计 |
 | `body-font-size.ts` | 正文字号 CSS 边界：校验并格式化 `px` 值，把 `app_settings.bodyFontSize` 同步到根变量 `--wiki-body-font-size` |
 
@@ -50,7 +51,9 @@
 
 `QuizBlockLocation` 与 `QuizVariant` 供选区之外的自愿练习使用。只有阅读页的单个测验块带位置和原文指纹，预览不授予换题能力。
 
-`ReadingDestination` 与 `ReadingConnectionsData` 表达阅读页的先修、相关背景、应用和可选下一篇。
+`ReadingDestination`、`ReadingConnectionsData` 和 `ReadingFooterData` 表达先修、相关背景、应用、前后篇和带目标主题的关联阅读。
+
+`ReadingLocationSchema` 保存段落原文起点、指纹、段内比例、章节 ID 和全页比例。`ReadingWriteSchema` 校验保存与确认操作。中途保存需主动滚动并可见 2.5 秒，已读需 30 秒及正文 98%。`ReadingList` 只包含 `ReadingSummary`，单篇 `ReadingDetail` 才含当前正文版本、带 revision 的位置及可选差异。
 
 `WorkspaceSearchHit` 描述界面搜索结果。通过 `page.subjectId` 和 `page.slug` 区分同名结果，`subjectName` 用于显示，`subjectSlug` 交给 `withSubjectParam` 构造阅读地址。`snippet` 只经 `parseSearchSnippet` 分段渲染。
 
@@ -201,6 +204,7 @@ src/lib/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | 增加跨设备阅读契约、入口选择与正文定位、确认变更及学习路线的双语文案。 |
 | 2026-12-16 | 增加 ReadingFontSchema 和 18px 缺省字号、媒体块包装、阅读估时及中英文交互文案。正文链接显式带原主题。 |
 | 2026-12-16 | 新增工作台布局文案，扩展主题色对比度断言。 |
 | 2026-12-16 | 补充来源标题、采集表单暂存、目标主题、队列阶段和中英文交互文案。 |

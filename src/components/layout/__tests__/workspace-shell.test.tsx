@@ -39,9 +39,11 @@ function setup(subjectSlug = useUIStore.getState().currentSubjectSlug) {
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, staleTime: Infinity } } });
   client.setQueryData(['pages', 'one'], [{ slug: '概念', path: 'wiki/general/概念.md', title: 'Concept', tags: ['A B'] },
     { slug: 'index', title: 'Index', path: 'wiki/general/index.md', tags: ['meta'] }]);
+  client.setQueryData(['reading-progress-list', 'one'], { items: [], continuing: [] });
   client.setQueryData(['sources', 'one'], [{id: 'doc', title: 'Paper', filename: 'a.pdf'}]);
   client.setQueryData(['lint-latest', 'one'], { bySeverity: { critical: 3 } });
   render(<QueryClientProvider client={client}><Shell><TestArticle subjectSlug={subjectSlug} /></Shell></QueryClientProvider>);
+  return client;
 }
 
 it('探索和主题管理直接可达，桌面折叠不改变移动抽屉或已调宽度', () => {
@@ -101,7 +103,7 @@ it('侧栏普通页面、索引和探索入口不受另一标签页更改 cookie
   setup();
   for (const [name, path] of [['Concept', '/wiki/概念'], ['Index', '/wiki/index'], ['Explore', '/']]) {
     const link = screen.getByRole('link', { name });
-    expect(decodeURI(link.getAttribute('href')!)).toBe(path + '?s=first');
+    expect(decodeURI(link.getAttribute('href')!)).toBe(path + '?s=first' + (name === 'Concept' ? '&resume=1' : ''));
   }
 });
 
@@ -373,4 +375,38 @@ it('临时专注退出后还原此前打开的标签和折叠的页面分组', (
   fireEvent.keyDown(window, {key:'Escape'});
   expect(screen.getByRole('button', {name:/Tags.*1/}).getAttribute('aria-expanded')).toBe('true');
   expect(screen.getByRole('button', {name:/Pages.*1/}).getAttribute('aria-expanded')).toBe('false');
+});
+
+it('阅读状态独立于掌握度，目录保留当前书签，已读更新仍计入完成数', async () => {
+  pathname.mockReturnValue('/wiki/' + encodeURIComponent('概念'));
+  const client = setup();
+  await act(async () => {
+    client.setQueryData(
+      ['pages', 'one'],
+      ['概念', 'a', 'b', 'c'].map((slug, i) => ({
+        slug,
+        title: ['Concept', 'Article', 'Done', 'New'][i],
+        path: 'wiki/general/' + slug + '.md',
+        tags: [],
+      })),
+    );
+    client.setQueryData(['reading-progress-list', 'one'], {
+      items: [
+        { slug: '概念', furthest: 58, hasUpdate: false },
+        { slug: 'a', furthest: 32, hasUpdate: false },
+        { slug: 'b', furthest: 100, hasUpdate: true },
+        { slug: 'elsewhere', furthest: 100, hasUpdate: false },
+      ],
+    });
+  });
+  expect(await screen.findByText('1/4')).toBeTruthy();
+  const current = screen.getByRole('link', { name: 'Concept' });
+  expect(current.getAttribute('aria-current')).toBe('page');
+  expect(current.querySelector('.lucide-bookmark')).toBeTruthy();
+  expect(current.getAttribute('aria-description')).toContain('58%');
+  expect(screen.getByRole('link', { name: 'Article' }).getAttribute('title')).toContain('32%');
+  const done = screen.getByRole('link', { name: 'Done' });
+  expect(done.getAttribute('aria-description')).toContain('Read');
+  expect(done.querySelector('[data-reading-update]')).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'New' }).getAttribute('aria-description')).toBe('Unread');
 });

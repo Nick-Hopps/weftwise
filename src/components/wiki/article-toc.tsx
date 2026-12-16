@@ -44,9 +44,10 @@ interface ArticleTocProps {
   headings: ArticleTocHeading[];
   containerRef: RefObject<HTMLDivElement | null>;
   useContainerScroll?: boolean;
+  managedAnchor?: boolean;
 }
 
-export function ArticleToc({ headings, containerRef, useContainerScroll = false }: ArticleTocProps) {
+export function ArticleToc({ headings, containerRef, useContainerScroll = false, managedAnchor = false }: ArticleTocProps) {
   const { t } = useI18n();
   const dock = useReadingDock();
   const slots = useContainerScroll ? null : dock?.slots;
@@ -119,11 +120,11 @@ export function ArticleToc({ headings, containerRef, useContainerScroll = false 
   }, [open]);
 
   useEffect(() => {
-    if (!headings.length || !window.location.hash) return;
+    if (managedAnchor || !headings.length || !window.location.hash) return;
     const hash = currentAnchor();
     if (!headings.some((heading) => heading.id === hash)) return;
     requestAnimationFrame(() => document.getElementById(hash)?.scrollIntoView({ block: 'start' }));
-  }, [headings]);
+  }, [headings, managedAnchor]);
 
   useEffect(() => {
     if (!slots) return;

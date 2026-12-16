@@ -17,7 +17,7 @@
 | `(app)/layout.tsx` | 带 `Shell` + `ErrorBoundary` 的主应用布局 |
 | `(app)/loading.tsx` | (app) 段导航过渡态：复用 `PageSkeleton`，切换 subject / 页面时 RSC 往返期间显示骨架屏，而非原地保留旧页与已切换的侧栏并存。Next 15 的 `router.refresh()` 在 reducer 内等数据再写 cache，**不会**触发它；Next 16 segment-cache 路由器把 refresh 改成 pending，升级后 `page-editor` / `revert-button` / `subject-dialog` / `wiki-reading-view` 里的 `router.refresh()` 会整页闪骨架，需重新评估 |
 | `(app)/page.tsx` | 探索首页。用 `getSubjectGraph` 构造当前主题的局部图、预览、复习和更新。首页和空主题都用 `PageSubjectSync` 同步主题。空主题显示首份采集和跨主题搜索 |
-| `(app)/wiki/[...slug]/page.tsx` | 动态 wiki 页面与同主题学习关系（SSR）：`locatePage` 统一定位（`generateMetadata` 与页面共用）——`?s=<slug>` 优先于 cookie；当前 subject 缺页时依次：alias 永久重定向 → **`?s=` 未显式生效且恰有一个其他 subject 拥有该 slug 则直接渲染那一页**（`server/wiki/page-subject-fallback.ts`；cookie 只反映最后一次切换，历史里无 `?s=` 的 URL 切换后都会失效，Back / 刷新不该落到提示页）→ 多 subject 同名（`index`/`log`）渲染「位于另一个主题」提示 → 404。正常渲染分支挂 `PageSubjectSync` 自报 subject，客户端 store / cookie / 记忆页跟随。spec 见 `docs/specs/2026-09-03-page-declared-subject.md` |
+| `(app)/wiki/[...slug]/page.tsx` | 动态 wiki 页面与同主题学习关系（SSR）：`locatePage` 统一定位（`generateMetadata` 与页面共用）——`?s=<slug>` 优先于 cookie；当前 subject 缺页时依次：alias 永久重定向 → **`?s=` 未显式生效且恰有一个其他 subject 拥有该 slug 则直接渲染那一页**（`server/wiki/page-subject-fallback.ts`；cookie 只反映最后一次切换，历史里无 `?s=` 的 URL 切换后都会失效，Back / 刷新不该落到提示页）→ 多 subject 同名（`index`/`log`）渲染「位于另一个主题」提示 → 404。正常渲染分支挂 `PageSubjectSync` 自报 subject，客户端 store / cookie / 记忆页跟随。普通文章下发最终主题 ID、正文版本和文末导航。`resume=1` 为侧栏续读意图，别名跳转也保留，系统页不接入阅读记录。spec 见 `docs/specs/2026-09-03-page-declared-subject.md` |
 | `(app)/ingest/page.tsx` | `/ingest` 始终可新建，`?task=<id>` 查看指定任务。四种方式只更改本次目标，按工作主题暂存表单。多文件可移除，普通文件与命名文本可重采 |
 | `(app)/sources/[id]/page.tsx` | 来源原文，标题换行，Markdown 与纯文本使用纸面阅读样式 |
 | `(app)/subjects/page.tsx` | 以文件夹形式展示主题。点击主体切换并进入工作区，齿轮打开全局 `SubjectDialog`。支持导入、导出和加载失败后重试 |
@@ -88,6 +88,7 @@
 | `/api/explain-cards/[id]` | PATCH / DELETE | 按卡片 ID 编辑正文/折叠状态或删除；独立 DB 写入 |
 | `/api/explain-cards/[id]/merge` | POST | 重新定位锚点，正文和仍被引用的例图同一 Saga 写入 vault；成功删卡，失败保留 |
 | `/api/card-assets/[id]` | GET | 读取 DB 中未并入正文的卡片例图 |
+| `/api/reading-progress` | GET / POST | 必选主题，响应禁止缓存。GET 不带 slug 返回轻量 `items` 和最多三条 `continuing`，带 slug 读取单篇，额外 `diff=1` 才对比已确认正文。POST 经鉴权与 CSRF，接受 `{subjectId, write}` 中的 `save` 或 `acknowledge`。400 为参数错误，404 为无对应文章，正文或记录版本冲突返回 409 和当前详情。只写独立 DB 数据，重置同步清理 |
 | `/api/highlights` | GET / POST | 按 pageSlug 列出高亮或创建单块选区高亮；DB 主存，不写正文/证据、不入队 |
 | `/api/highlights/[id]` | PATCH / DELETE | 修改颜色或删除高亮 |
 | `/api/subjects/[id]/export` | GET | 持 vault 锁导出 manifest + wiki/raw/assets/sources ZIP，不含独立 DB 应用数据与 git 历史 |
@@ -208,6 +209,7 @@ src/app/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | P3 下发正文版本和文末路线，新增阅读记录与差异接口。系统页和编辑器不记录阅读，重置按范围清除。 |
 | 2026-12-16 | 桌面阅读 P2。正文启用字体偏好，增加出链和双链预览。解释卡支持重试、批量折叠，截断不能进入可并入状态。 |
 | 2026-12-16 | 统一桌面导航、内容工具栏与明暗色令牌。阅读列按右栏占用和专注状态整理目录，保留手机布局。 |
 | 2026-12-16 | 分开新建与任务详情。归档按次选择，研究提纲和投递共用目标。任务完成时按目的地目录解析文章。 |

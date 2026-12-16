@@ -59,7 +59,8 @@ describe('阅读入口只显示有依据的关系', () => {
     expect(links('', ['start', 'deleted', 'meta', 'start', 'unit']).next?.slug).toBe('unit');
     expect(links('', ['old', 'unit']).next).toBeUndefined();
     expect(links('', ['old', 'start']).next).toBeUndefined();
-    expect(links('> [!background] 应用\n> [[task]]', ['start', 'task']).next).toBeUndefined();
+    expect(links('> [!background] 应用\n> [[task]]', ['start', 'task']).next?.slug).toBe('task');
+    expect(links('', ['intro', 'start', 'task']).previous?.slug).toBe('intro');
     expect(links('', ['meta', 'task'], 'meta').next).toBeUndefined();
   });
 });

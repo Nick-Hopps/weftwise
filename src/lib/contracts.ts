@@ -120,6 +120,78 @@ export interface WikiDocument {
   links: ExtractedLink[];
 }
 
+/** 正文进度独立于 page_evidence。短访不移动上次位置，完整阅读沿用既有可见停留和到底阈值。 */
+export const READING_MIN_VISIT_MS = 2_500;
+export const READ_DWELL_MS = 30_000;
+export const READ_PROGRESS_THRESHOLD = 98;
+
+export const ReadingLocationSchema = z
+  .object({
+    ratio: z.number().min(0).max(1),
+    headingId: z.string().min(1).max(512).nullable(),
+    block: z
+      .object({
+        start: z.number().int().nonnegative().safe(),
+        signature: z.string().regex(/^[a-f0-9]{8}$/),
+        offset: z.number().min(0).max(1),
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+
+export type ReadingLocation = z.infer<typeof ReadingLocationSchema>;
+
+const readingWriteBase = z.object({
+  slug: z.string().min(1).max(1024),
+  bodyVersion: z.string().regex(/^[a-f0-9]{64}$/),
+  revision: z.string().uuid().nullable(),
+});
+export const ReadingWriteSchema = z.discriminatedUnion('action', [
+  readingWriteBase
+    .extend({
+      action: z.literal('save'),
+      visibleMs: z.number().int().min(READING_MIN_VISIT_MS).safe(),
+      peak: z.number().min(0).max(100),
+      location: ReadingLocationSchema,
+    })
+    .strict(),
+  readingWriteBase.extend({ action: z.literal('acknowledge'), revision: z.string().uuid() }).strict(),
+]);
+export type ReadingWrite = z.infer<typeof ReadingWriteSchema>;
+
+export interface ReadingSummary {
+  slug: string;
+  /** 100 仅表示已读。向前回看不降低最远进度。 */
+  furthest: number;
+  updatedAt: string;
+  hasUpdate: boolean;
+}
+
+export interface ReadingList {
+  items: ReadingSummary[];
+  continuing: ReadingSummary[];
+}
+
+export interface ReadingRecord extends ReadingSummary {
+  revision: string;
+  location: ReadingLocation;
+  locationVersion: string;
+}
+
+export interface ReadingScope {
+  subjectId: string;
+  bodyVersion: string;
+  resume: boolean;
+}
+
+export interface ReadingDetail {
+  bodyVersion: string;
+  record: ReadingRecord | null;
+  /** 按需请求，仅含上次确认的版本和当前版本之间的正文差异。 */
+  diff?: string;
+}
+
 export type ReadingDestination = Pick<WikiPage, 'slug' | 'title'>;
 
 /** 换题只提交服务端可重新定位的原题位置。 */
@@ -138,7 +210,21 @@ export interface ReadingConnectionsData {
   prerequisites: ReadingDestination[];
   background: ReadingDestination[];
   applications: ReadingDestination[];
+  previous?: ReadingDestination;
   next?: ReadingDestination;
+}
+
+export interface ReadingFooterData {
+  previous?: ReadingDestination;
+  next?: ReadingDestination & { summary: string; minutes?: number };
+  related: Array<
+    ReadingDestination & {
+      kind: 'application' | 'outgoing' | 'incoming';
+      subjectSlug: string;
+      subjectName: string;
+      summary: string;
+    }
+  >;
 }
 
 export interface WikiPage {

@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { cn } from '@/lib/cn';
 import { withSubjectParam } from '@/lib/subject-nav';
+import { rememberSearch } from '@/lib/reading-navigation';
 import { parseSearchSnippet } from '@/lib/search-snippet';
 import { useI18n } from '@/components/i18n-provider';
 
@@ -163,7 +164,8 @@ function PageSearch({ close, open, motion }: {
                       query, scope, subject, item: page.subjectId + ':' + page.slug,
                     }));
                   } catch { /* 存储不可用不影响跳转 */ }
-                  router.push(withSubjectParam('/wiki/' + page.slug, subjectSlug));
+                  const handled = rememberSearch(page.subjectId, page.slug, query, snippet);
+                  if (!handled) router.push(withSubjectParam('/wiki/' + page.slug, subjectSlug), { scroll: false });
                   close();
                 }}
                 className="flex cursor-pointer items-center gap-3 rounded-lg border-l-[3px] border-transparent px-3 py-3 text-sm aria-selected:border-accent aria-selected:bg-accent-subtle"

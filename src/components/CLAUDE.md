@@ -20,9 +20,10 @@
 | `panel-resizer.tsx` | 两侧分隔线共享指针、键盘、双击复位和可访问范围。右栏方向与左栏相反 |
 | `ingest-pill.tsx` | 顶栏与首页共享 `hooks/use-tracked-ingest.ts`，按任务 ID 打开详情。`use-job-stream.ts` 对同一任务重连保留游标，任务变更清除旧事件和进度 |
 | `header.tsx` | 内容工具栏提供前进后退、面包屑、布局、提问、明暗和阅读上下文。左栏收起与手机布局接管主题切换和搜索 |
+| `sidebar-article.tsx` | 按主题清单绘制状态环，当前页显示书签，正文更新用提示点。续读链接显式带目标主题和 `resume=1`。清单失败可重试，不把未加载显示为未读 |
 | `sidebar.tsx` | 桌面顶端合并品牌和主题切换，搜索、探索、采集常驻。来源、标签可分别展开，底部为体检、历史和设置。页面按 `currentSubjectId` 隔离。页面**保持 `/api/pages` 返回的学习路线顺序、不按标题重排**，分组经 `sidebar-order.ts::groupPagesInOrder`（组内保序、组间按首篇位置）；Sources 对 URL Source 展示 worker 已持久化的网页标题与描述，普通文件也优先使用持久化展示元数据，缺失时回退 filename |
 | `subject-switcher.tsx` | 🔀 cmdk + 自定义浮层；显示 subjects 列表；⌘O 唤起；切换时写 store + cookie + 失效相关 query 缓存（范围由 `useSwitchSubject` 统一维护） + `router.refresh()`；"New subject…" 改调 openSubjectDialog（删 ?new=1），切换复用 useSwitchSubject |
-| `context-panel.tsx` / `reading-dock.tsx` | 目录、关联、信息三页签。通过 Portal 复用正文目录和进度，桌面工具栏接收来源对照和编辑动作。信息页复用正文的高亮和解释数量、对照入口及主题历史 |
+| `context-panel.tsx` / `reading-dock.tsx` | 目录、关联、信息三页签。通过 Portal 复用正文目录和进度，桌面工具栏接收来源对照和编辑动作。信息页复用正文的阅读状态、高亮和解释数量、对照入口及主题历史 |
 | `context-panel-sheet.tsx` | 手机和窄桌面复用 ContextDrawer，分别控制打开状态，焦点随抽屉恢复 |
 | `context-panel-context-tab.tsx` | 关联展示迷你图和出入链。信息展示字词数、时间、标签、来源。按主题 ID 和 slug 查询，失败可重试，跨主题链接显示所属主题，身份未解析时不跳转 |
 | `ask-ai-floating-panel.tsx` | Ask AI 响应式容器：桌面 fixed 悬浮拖动 + 右/下/右下 resize（含键盘微调与视口安全边界）；空白双击坐标作为候选左上角，选区保留附近定位，无锚点时复用末位置或居中；触发代次重建聊天实例；移动端 Bottom Sheet 支持下滑和点击遮罩关闭 |
@@ -67,7 +68,11 @@
 - `page-renderer.tsx` / `callout-icon.tsx` 渲染正文、元数据和带本地化标题的语义提示。正文默认 18px、1.9 倍行高，标题独立使用无衬线字体。
 - `reading-media.tsx` 负责原始代码、LaTeX 复制和图片缩放平移。复制按钮只有图标，额外标签不参与块内文本投影。
 - `page-actions.tsx` 在桌面顶部提供编辑和对照，页头来源数可点击，移动端保留编辑入口。
-- `reading-progress.tsx` 复用当前滚动位置驱动顶部细线及助手底部百分比，监听主滚动区或对照正文栏。入场动画结束及内容高度变化后重新计算。与掌握度、跨次阅读记录独立。
+- `reading-progress.tsx` 复用当前滚动位置驱动顶部细线及助手底部百分比，监听主滚动区或对照正文栏。入场动画结束及内容高度变化后重新计算。进度线与跨次最远进度按同一正文范围计算，文末导航不计入分母。
+- `hooks/use-reading-session.ts` 负责主题一致性、单篇读取、串行保存与局部重试。进度查询在打开、返回前台及每 30 秒刷新，写入后由服务端返回值更新当前主题清单。冲突只同步新版本，直到用户再次滚动才重新保存，避免旧请求覆盖新现场。
+- `reading-visit.ts` 只累计可见停留，对比正文期间暂停。主动滚动才记中途位置，短文停留 30 秒才读完。新进度与既有掌握度埋点相互独立。
+- `reading-tracker.ts` / `reading-position.ts` 按历史现场、章节或搜索目标、未完成续读、页首的顺序定位。先匹配同版块位置或新版唯一指纹，再回退章节和比例。加载期短暂跟踪重排，用户接手时立即停止。换列与跨断点时 `use-reading-resize-anchor.ts` 保留原可见块，包含解释批注重新占位的高度变化。
+- `reading-updates.tsx` 按需比较正文，支持暂时关闭、确认与失败重试。阅读中收到新版只提供加载入口，不自动替换选文。
 - `article-toc.tsx` 在右栏和抽屉提供当前章节及跳转，未打开时显示紧凑目录，专注时隐藏。抽屉目录点击后即时定位，避免退出时的留白补偿打断平滑滚动。页尾优先保留明确选择但不能贴顶的章节。
 - `html-source-frame.tsx` —— HTML/网页 Source 的 sandbox iframe：上传 HTML 仍加载同源 raw 路由；链接型 URL Source 直接加载远程地址并设置 `referrerPolicy=no-referrer`，始终不开放 `allow-same-origin`，默认禁用脚本，用户显式点击后只增加 `allow-scripts`
 - `url-source-preview.tsx` —— URL Source 共用双视图：默认实时 sandbox iframe，可显式切到摄入时保存的本地 Markdown 阅读正文；独立 Source 页和 Wiki Sources 分栏复用，正文缺失/截断都有明确状态
@@ -85,7 +90,7 @@
 - `editor-preview.tsx` / `deferred-editor-preview.tsx` —— 编辑器按需富预览：后者把连续输入合并为 400ms 停顿后的一次更新，再由前者复用 `PageRenderer`（**不传 title**→跳过 FrontmatterDisplay、仅正文），与阅读页同管线（wikilink/callout/mermaid/数学公式一致），避免逐键执行完整渲染
 - `retitle-notice.tsx` —— 🆕 阅读页一次性 banner：读 sessionStorage `wiki:retitle-notice`（编辑器改标题保存后写入），展示「已同步更新 N 处引用」5s 后消失；`page-editor` 保存 onSuccess 据 PUT 返回的 `referencesUpdated` 写入
 - `selection-ask-button.tsx` 提供深入解释、提问、高亮和复制。Tab 进入、方向键移动、Esc 收起，颜色按设备记忆。复制取完整选文，模型上下文仍截断，提问携带原始块范围与选区末行坐标。
-- `reading-connections.tsx` 在标题下呈现先修和背景，在文末呈现应用和阅读建议。同主题跳转显式带 `?s=`，无有效链接时隐藏。
+- `reading-connections.tsx` 在标题下呈现明确的先修和背景。`reading-footer.tsx` 在正文之外展示真实路线相邻篇目、摘要、估时和最多三条去重关联。跳转带目标主题，缺路线仍可返回探索。
 - `use-reading-resize-anchor.ts` —— 观察阅读列和吸顶目录尺寸。按正文块的位置补偿换行，避免面板开合改变阅读段落。
 - `wiki-reading-view.tsx` / `explain-cards-layer.tsx` / `explain-card.tsx` 使用稳定的段落挂载点，未匹配批注留在文末。生成支持停止和原卡重试，跨页取消，支持单独或全部折叠、编辑和附带引文的追问。删除、并入需二次确认，成功并入后移除卡片并恢复阅读位置，例图随正文转存 vault。未并入卡片和高亮均由 DB 主存。
 - `highlight-swatches.tsx` / `highlight-edit-popover.tsx` / `highlights-layer.tsx` —— 选中文本四色高亮：通过划词工具栏展开色板（跨块、块内坐标算不出、或选区超 `HIGHLIGHT_QUOTE_MAX` 时禁用）；上色层按实际排版高度跟随批注伸缩，无高亮时不挂载。上色层是**几何覆盖层**——`Range.getClientRects()` → `lib/highlight-geometry` 按行聚类成等高色带 → 写进容器内一个`absolute/inset-0/z-0/pointer-events-none` 的 `[data-highlight-overlay]` 层（色带 div 由 effect 直接管理，不走 React 渲染）；正文侧 `wiki-reading-layout` 加 `relative z-[1]` 压在色带之上。锚点两级解析——`lib/block-anchor-resolve` 定块、`lib/highlight-range` 在块内按 `quote` + `occurrence` 找区间（搜索文本是**可见文本投影**，跳过 KaTeX 隐藏的 `.katex-mathml`），失配静默不渲染且记录保留；重绘时机 = `ResizeObserver` + `MutationObserver`（rAF 合并、忽略自身层）+ `document.fonts.ready` + 冒泡 `load`，覆盖 mermaid/图片/字体导致的重排。命中判定纯几何（`hitBand`），浮层自身的点击被命中监听放行（`data-highlight-popover`），否则真实浏览器里浮层会在 React 派发 onClick 前被拆掉
@@ -106,7 +111,7 @@
 
 - 搜索打开结果后，当前标签页可显式恢复上次关键词、范围和选中项。限域搜索只在原主题恢复。
 
-- `command-palette.tsx` 用 Ctrl/⌘ + K 打开。默认搜索全部主题，面板内可切回当前主题。结果按 `subjectId` 和 `slug` 标识，显示主题名称，同名主题额外显示 slug，带目标主题跳转。支持上下选择、回车、Esc 和失败重试。关闭时停止搜索请求，保留退出前的结果高度。
+- `command-palette.tsx` 用 Ctrl/⌘ + K 打开。默认搜索全部主题，面板内可切回当前主题。结果按 `subjectId` 和 `slug` 标识，显示主题名称，同名主题额外显示 slug，带目标主题跳转。搜索词和命中片段交给阅读器一次性定位，同页由阅读器直接处理。跨页禁用路由的默认滚动，避免覆盖匹配段落。支持上下选择、回车、Esc 和失败重试。关闭时停止搜索请求，保留退出前的结果高度。
 - `hooks/use-wiki-search.ts` 在 180 ms 防抖前即隔离旧结果。查询词、主题、范围或重试代次改变时取消旧请求。
 
 ### `graph/`
@@ -232,8 +237,8 @@ src/components/
 ├── providers.tsx
 ├── error-boundary.tsx
 ├── ui/           {button, icon-button, input, panel, tag, kbd, separator, tabs, switch, segmented, select, workspace-page, overlay-portal, motion-disclosure}
-├── layout/       {shell, workspace-layout, panel-resizer, header, sidebar, subject-switcher, context-panel*, ask-ai-floating-panel, settings-dialog, settings-nav, settings-content, settings-categories, settings-rows}
-├── wiki/         {wiki-reading-view, use-reading-resize-anchor, reading-connections, page-renderer, page-actions, reading-media, use-reader-popover, article-toc, reading-progress, wiki-link, wiki-page-elsewhere, frontmatter-display, page-skeleton, page-editor, md-editor, tag-link, retitle-notice, selection-ask-button}
+├── layout/       {shell, workspace-layout, panel-resizer, header, sidebar, sidebar-article, subject-switcher, context-panel*, ask-ai-floating-panel, settings-dialog, settings-nav, settings-content, settings-categories, settings-rows}
+├── wiki/         {wiki-reading-view, use-reading-resize-anchor, reading-connections, reading-footer, reading-position, reading-tracker, reading-updates, reading-visit, page-renderer, page-actions, reading-media, use-reader-popover, article-toc, reading-progress, wiki-link, wiki-page-elsewhere, frontmatter-display, page-skeleton, page-editor, md-editor, tag-link, retitle-notice, selection-ask-button}
 ├── chat/         {chat-interface, chat-toolbar, chat-message, reset-confirmation-state, conversation-switcher, message-list, message-scroll, message-stream-batcher, save-to-wiki-button}
 ├── search/       {command-palette}
 ├── subjects/     {subject-dialog, augmentation-field, subjects-api, use-subject-directory, page-subject-sync}
@@ -249,6 +254,7 @@ src/components/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | 桌面工作台 P3。按阅读入口恢复段落和历史现场，侧栏标出状态与完成数。已读文章支持对比，文末展示相邻路线与关联。 |
 | 2026-12-16 | 桌面工作台 P2。更新目录、关联、信息、阅读排版与正文工具。划词、链接和批注支持键盘、错误恢复及主题切换。 |
 | 2026-12-16 | 桌面工作台 P1。分离常用布局、临时模式与手机抽屉。持久化升级 v8，保留 v7 记忆页与侧栏宽度。导航与内容工具栏分区，右栏跟随正文身份，来源对照临时让出空间，滚动条随侧栏失活立即撤下。 |
 | 2026-12-16 | 来源按屏宽使用对读或抽屉。图谱分开渲染文字，搜索可恢复选中项，顶栏按队列或阶段显示。 |

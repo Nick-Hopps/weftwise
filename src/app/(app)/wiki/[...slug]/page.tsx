@@ -3,12 +3,15 @@ import Link from 'next/link';
 import { cookies } from 'next/headers';
 import type { Metadata } from 'next';
 import { readingConnections } from '@/server/reading-path/connections';
+import { readingFooter } from '@/server/reading-path/footer';
+import { readingVersion } from '@/server/reading-path/body-version';
+import { parseFrontmatter } from '@/server/wiki/frontmatter';
 import { readReadingPath } from '@/server/reading-path/store';
 import * as pagesRepo from '@/server/db/repos/pages-repo';
 import * as subjectsRepo from '@/server/db/repos/subjects-repo';
 import * as sourcesRepo from '@/server/db/repos/sources-repo';
-import { GENERAL_SUBJECT_SLUG } from '@/server/wiki/page-identity';
-import { readPageInSubject } from '@/server/wiki/wiki-store';
+import { GENERAL_SUBJECT_SLUG, META_PAGE_SLUGS } from '@/server/wiki/page-identity';
+import { readPageInSubject, readPageRawInSubject } from '@/server/wiki/wiki-store';
 import {
   locatePage as locatePageWithDeps,
   type ElsewhereHint,
@@ -26,7 +29,7 @@ const SUBJECT_COOKIE = 'wiki_subject';
 
 interface WikiPageProps {
   params: Promise<{ slug: string[] }>;
-  searchParams?: Promise<{ s?: string }>;
+  searchParams?: Promise<{ s?: string; resume?: string }>;
 }
 
 async function resolveActiveSubject(
@@ -83,9 +86,10 @@ export default async function WikiPage({ params, searchParams }: WikiPageProps) 
   const located = await locatePage(slug, sp.s);
 
   if (located.kind === 'alias') {
-    permanentRedirect(
-      `/wiki/${located.canonicalSlug}${sp.s ? `?s=${encodeURIComponent(sp.s)}` : ''}`,
-    );
+    const params = new URLSearchParams();
+    if (sp.s) params.set('s', sp.s);
+    if (sp.resume === '1') params.set('resume', '1');
+    permanentRedirect(`/wiki/${located.canonicalSlug}${params.size ? '?' + params : ''}`);
   }
   if (located.kind === 'elsewhere') {
     return (
@@ -110,7 +114,17 @@ export default async function WikiPage({ params, searchParams }: WikiPageProps) 
   });
 
   const backlinks = pagesRepo.getBacklinks(subject.id, slug);
-  const backlinkItems = backlinks.map((bl) => ({
+  const article = !pagesRepo.isMetaPage(page) && !META_PAGE_SLUGS.has(slug);
+  const footer = article ? readingFooter({
+    subject, slug, pages: directory.pages, links: connections, backlinks,
+    outgoing: pagesRepo.getOutgoingPages(subject.id, slug),
+    subjectById: subjectsRepo.getById,
+    readBody: target => {
+      const raw = readPageRawInSubject(subject.slug, target);
+      return raw === null ? null : parseFrontmatter(raw).body;
+    },
+  }) : undefined;
+  const backlinkItems = article ? [] : backlinks.map((bl) => ({
     key: `${bl.subjectId}:${bl.slug}`,
     href:
       bl.subjectId === subject.id
@@ -127,6 +141,9 @@ export default async function WikiPage({ params, searchParams }: WikiPageProps) 
       <PageSubjectSync subject={{ id: subject.id, slug: subject.slug }} />
       <RetitleNotice />
       <WikiReadingView
+        key={subject.id + ':' + slug}
+        reading={article ? { subjectId: subject.id, bodyVersion: readingVersion(doc.body), resume: sp.resume === '1' } : undefined}
+        footer={footer}
         content={doc.body}
         rawContent={serializeWikiDocument(doc)}
         slug={slug}

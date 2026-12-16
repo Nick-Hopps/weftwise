@@ -160,3 +160,27 @@ it('退出抽屉后重新出现的紧凑目录占用 53px，活动章节按可�
   fireEvent.scroll(main);
   expect(await tree.findByRole('button', { name: /Current section/ })).toBeTruthy();
 });
+
+it('滚动线采用和侧栏最远进度相同的正文范围，文末推荐不拉长阅读距离', async () => {
+  const ref = createRef<HTMLDivElement>();
+  render(
+    <ReadingDockProvider>
+      <main id="main-content"><div ref={ref}>
+        <ReadingProgress containerRef={ref} />
+        <div className="wiki-prose" />
+        <footer />
+      </div></main>
+      <ContextPanel />
+    </ReadingDockProvider>,
+  );
+  const scroller = screen.getByRole('main');
+  Object.defineProperties(scroller, { scrollHeight: { value: 1600 }, clientHeight: { value: 400 } });
+  scroller.querySelector('.wiki-prose')!.getBoundingClientRect = () =>
+    ({ bottom: 1000 - scroller.scrollTop }) as DOMRect;
+  scroller.scrollTop = 300;
+  fireEvent.scroll(scroller);
+  expect(await within(screen.getByRole('complementary')).findByText('50%')).toBeTruthy();
+  scroller.scrollTop = 610;
+  fireEvent.scroll(scroller);
+  expect(await within(screen.getByRole('complementary')).findByText('100%')).toBeTruthy();
+});

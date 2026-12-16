@@ -1,6 +1,7 @@
 'use client';
 
 import { createPortal } from 'react-dom';
+import { measureBody } from './reading-position';
 import { useReadingDock } from '@/components/layout/reading-dock';
 import { useI18n } from '@/components/i18n-provider';
 import { useEffect, useState, type RefObject } from 'react';
@@ -34,7 +35,7 @@ export function ReadingProgress({ containerRef, useContainerScroll = false }: Re
     const update = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        setProgress(calculateReadingProgress(scroller.scrollTop, scroller.scrollHeight, scroller.clientHeight));
+        setProgress(measureBody(article, scroller).progress);
       });
     };
 

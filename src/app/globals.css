@@ -1196,8 +1196,9 @@ html[data-reading-font="sans"] {
 
 }
 
-/* 按纸面实际宽度留白，分栏时窄列仍可正常阅读。 */
-.wiki-article {
+/* 正文和文末导航共用纸面留白，分栏时窄列仍可正常阅读。 */
+.wiki-article,
+[data-reading-footer] {
   --paper-gutter: clamp(20px, 5.8cqi, 50px);
   padding-inline: var(--paper-gutter);
 }
@@ -1321,3 +1322,24 @@ html[data-reading-font="sans"] {
 .wiki-prose .reader-image img { margin: 0; }
 .wiki-prose .reader-image:hover { box-shadow: 0 0 0 3px rgb(var(--color-accent-primary) / .15); }
 .callout-diagram .reader-image { margin-block: 12px 4px; }
+
+/* 搜索命中保持原有 DOM，避免改变高亮和选区的文本坐标。 */
+.wiki-prose [data-reading-match] {
+  background: rgb(var(--color-accent-primary) / .12);
+  box-shadow: 0 0 0 5px rgb(var(--color-accent-primary) / .12);
+  border-radius: 3px;
+}
+
+.reading-update {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+@container wiki-reader (max-width: 520px) {
+  .reading-update {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .reading-update-actions {
+    grid-row: 2;
+    grid-column: 2 / -1;
+    margin-inline-start: -4px;
+  }
+}

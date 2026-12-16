@@ -2,8 +2,11 @@
 import '@/test/local-storage-shim';
 import { act, fireEvent, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { useReadingResizeAnchor } from '../use-reading-resize-anchor';
 import WikiReadingView from '../wiki-reading-view';
 
+const tracking = vi.hoisted(() => vi.fn(() => ({})));
+vi.mock('@/hooks/use-reading-session', () => ({ useReadingSession: tracking }));
 const beacon = vi.hoisted(() => vi.fn());
 vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
 const notes = vi.hoisted(() => vi.fn<() => object>(()=>({cards:[]})));
@@ -53,6 +56,7 @@ it('打开来源时，目录、阅读进度和读完判定都跟随实际滚动�
   expect(screen.getByText('目录 分栏')).toBeTruthy();
   expect(screen.getByText('进度 分栏')).toBeTruthy();
   expect(beacon).toHaveBeenLastCalledWith(expect.objectContaining({ useContainerScroll: true }));
+  expect(tracking).toHaveBeenLastCalledWith(expect.objectContaining({ inColumn: true }));
 });
 
 it('手机在原文上方打开来源，切换版本后按 Esc 返回同一个阅读容器', async () => {
@@ -209,4 +213,133 @@ it('对照前后都能批量操作深入解释，等待首帧时也能立即停�
   await screen.findByRole('combobox');
   fireEvent.click(screen.getByRole('button', { name: 'Collapse all notes' }));
   expect(collapseAll).toHaveBeenCalledWith(true);
+});
+
+it('切换对照后等待批注重新挂载，补偿原段落被批注推下的高度，滚轮接手后不再拉回', async () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  const callbacks: (() => void)[] = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(fn: () => void) {
+        callbacks.push(fn);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const view = render(
+    <main id="main-content" style={{ overflowY: 'auto' }}>
+      <WikiReadingView
+        content="Example"
+        slug="a"
+        title="A"
+        subjectSlug="study"
+        sourceCount={2}
+        tags={[]}
+        sources={[]}
+        created=""
+        updated=""
+        titleSlugMap={{}}
+        editHref="/wiki/edit/a"
+        backlinks={[]}
+      />
+    </main>,
+  );
+  const main = view.container.querySelector('main')!;
+  main.scrollTop = 900;
+  const old = screen.getByText('Block');
+  let cardHeight = 0;
+  const original = HTMLElement.prototype.scrollTo;
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (this === old) return new DOMRect(0, 12, 600, 150);
+    const column = this.closest('.wiki-reading-container');
+    if (this.dataset.mdBlockStart)
+      return new DOMRect(0, 1012 + cardHeight - (column?.scrollTop ?? 0), 650, 150);
+    return new DOMRect(0, 0, 660, 830);
+  });
+  const style = window.getComputedStyle;
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => {
+    if (el.classList.contains('wiki-reading-container')) return { overflowY: 'auto' } as CSSStyleDeclaration;
+    return style(el);
+  });
+  HTMLElement.prototype.scrollTo = function (this: HTMLElement, o: ScrollToOptions) {
+    this.scrollTop = o.top!;
+  } as typeof original;
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Show 2 source documents' }));
+    await screen.findByRole('combobox');
+    const block = screen.getByText('Block');
+    const column = block.closest('.wiki-reading-container')!;
+    expect(column.scrollTop).toBe(1000);
+    cardHeight = 227;
+    callbacks.forEach((fn) => fn());
+    expect(block.getBoundingClientRect().top).toBe(12);
+    fireEvent.wheel(column);
+    column.scrollTop = 1600;
+    fireEvent.scroll(column);
+    cardHeight = 282;
+    callbacks.forEach((fn) => fn());
+    expect(column.scrollTop).toBe(1600);
+  } finally {
+    rect.mockRestore();
+    vi.restoreAllMocks();
+    HTMLElement.prototype.scrollTo = original;
+  }
+});
+
+it('没有点击切换按钮时，跨断点重挂载也按同一个块恢复，刷新正文不继承旧偏移', () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const ref = { current: null as HTMLDivElement | null };
+  const transfer = { current: null };
+  const scroll = vi.fn();
+  function Columns({ column, content }: { column: boolean; content: string }) {
+    useReadingResizeAnchor(ref, column, content, transfer);
+    return (
+      <main id="main-content">
+        <div
+          key={String(column)}
+          ref={(el) => {
+            ref.current = el;
+            if (el) el.scrollTo = scroll;
+          }}
+        >
+          <p data-md-block-start="200">Article block</p>
+        </div>
+      </main>
+    );
+  }
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (!this.dataset.mdBlockStart) return new DOMRect(0, 0, 780, 700);
+    const offset = this.parentElement?.scrollTop || this.closest('main')?.scrollTop || 0;
+    return new DOMRect(0, 640 - offset, 600, 120);
+  });
+  try {
+    const view = render(<Columns column={true} content="body" />);
+    const main = screen.getByRole('main');
+    main.scrollTo = scroll;
+    ref.current!.scrollTop = 655;
+    fireEvent.scroll(ref.current!);
+    view.rerender(<Columns column={false} content="body" />);
+    expect(scroll).toHaveBeenCalledWith({ top: 655, behavior: 'instant' });
+    scroll.mockClear();
+    fireEvent.wheel(main);
+    main.scrollTop = 530;
+    fireEvent.scroll(main);
+    main.scrollTop = 0;
+    view.rerender(<Columns column={true} content="another" />);
+    expect(scroll).not.toHaveBeenCalled();
+  } finally {
+    rect.mockRestore();
+  }
 });

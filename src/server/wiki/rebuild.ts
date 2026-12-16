@@ -9,6 +9,7 @@ import fs from 'fs';
 import path from 'path';
 import { rebuildPageIndex, rebuildSearchIndex } from './indexer';
 import { vaultPath } from '../config/env';
+import { pruneMissingProgress } from '../db/repos/reading-progress-repo';
 import { getRawDb } from '../db/client';
 import * as sourcesRepo from '../db/repos/sources-repo';
 import * as subjectsRepo from '../db/repos/subjects-repo';
@@ -100,6 +101,7 @@ export function rebuildDatabaseFromVault(): RebuildStats {
 
   rebuildPageIndex();
   rebuildSearchIndex();
+  pruneMissingProgress();
 
   const { sourcesFound, pageSourceLinksRestored } = restoreSourcesFromSidecars();
 

@@ -30,7 +30,8 @@ import { IconButton } from '@/components/ui/icon-button';
 import { SectionLabel } from '@/components/ui/panel';
 import { Kbd } from '@/components/ui/kbd';
 import { summarizeTags } from '@/lib/tags';
-import type { WikiPage as PageItem } from '@/lib/contracts';
+import { SidebarArticle } from './sidebar-article';
+import type { ReadingList, WikiPage as PageItem } from '@/lib/contracts';
 import { SubjectSwitcher } from './subject-switcher';
 import { useUIStore } from '@/stores/ui-store';
 import { cn } from '@/lib/cn';
@@ -121,6 +122,21 @@ export function Sidebar({ onNavigate, active = true, state }: SidebarProps) {
     staleTime: 30_000,
     enabled: !!subjectId,
   });
+
+  const reading = useQuery({
+    queryKey: ['reading-progress-list', subjectId],
+    enabled: !!subjectId && active && allPages.length > 0,
+    staleTime: 15_000,
+    refetchOnWindowFocus: 'always',
+    refetchInterval: 30_000,
+    queryFn: async ({ signal }) => {
+      const res = await apiFetch('/api/reading-progress', { signal });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return (await res.json()) as ReadingList;
+    },
+  });
+  const progress = useMemo(() => reading.data?.items &&
+    new Map(reading.data.items.map(item => [item.slug, item])), [reading.data]);
 
   const { data: sources = [] } = useQuery({
     queryKey: ['sources', subjectId],
@@ -262,7 +278,14 @@ export function Sidebar({ onNavigate, active = true, state }: SidebarProps) {
           </p>
         ) : (
           <div className="px-2 space-y-2">
+            {reading.isError && (
+              <button className="w-full rounded px-2 py-1 text-left text-xs text-link focus-ring"
+                type="button" onClick={() => void reading.refetch()}>
+                {t('reading.retryList')}
+              </button>
+            )}
             {groups.map(([groupKey, items]) => {
+              const read = progress && items.filter(page => progress.get(page.slug)?.furthest === 100).length;
               const collapsed = collapsedGroups[groupKey] === true;
               const groupName = groupKey === UNCATEGORIZED_GROUP || groupKey === 'wiki'
                 ? t('nav.pages')
@@ -281,31 +304,22 @@ export function Sidebar({ onNavigate, active = true, state }: SidebarProps) {
                       />
                       {groupName}
                     </span>
-                    <span className="tabular-nums text-xs font-normal normal-case tracking-normal">
-                      {items.length}
+                    <span className="tabular-nums text-xs font-normal normal-case tracking-normal"
+                      title={read === undefined ? undefined : t('reading.completed', { count: read, total: items.length })}>
+                      {read === undefined ? items.length : read + '/' + items.length}
                     </span>
                   </button>
                   <MotionDisclosure open={!collapsed}>
                     <nav aria-label={t('nav.groupPages', { group: groupName })} className="workspace-branches relative mt-0.5">
                       {items.map((page) => (
-                        <Link
+                        <SidebarArticle
                           key={page.slug}
-                          aria-current={isActive(page.slug) ? 'page' : undefined}
-                          title={page.title}
-                          href={withSubjectParam('/wiki/' + page.slug, subjectSlug)}
-                          onClick={onNavigate}
-                          className={cn(
-                            'relative flex h-10 items-center gap-2.5 lg:h-[33px] rounded-md pl-7 pr-2 text-sm transition-colors focus-ring',
-                            isActive(page.slug)
-                              ? 'bg-accent-subtle font-semibold text-accent-strong'
-                              : 'text-foreground-secondary hover:bg-subtle hover:text-foreground',
-                          )}
-                        >
-                          {isActive(page.slug)
-                            ? <Bookmark className="h-4 w-3.5 shrink-0 fill-accent text-accent" aria-hidden />
-                            : <FileText className="h-3.5 w-3.5 shrink-0 text-foreground-tertiary" aria-hidden />}
-                          <span className="truncate">{page.title}</span>
-                        </Link>
+                          page={page}
+                          subjectSlug={subjectSlug}
+                          current={isActive(page.slug)}
+                          progress={progress ? progress.get(page.slug) ?? null : undefined}
+                          onNavigate={onNavigate}
+                        />
                       ))}
                     </nav>
                   </MotionDisclosure>

@@ -5,13 +5,14 @@
 
 import { createHash } from 'crypto';
 import { readPageInSubject, scanWikiPages } from './wiki-store';
-import { buildWikiPath, META_PAGE_SLUGS } from './page-identity';
+import { buildWikiPath } from './page-identity';
 import { parseFrontmatter } from './frontmatter';
 import * as pagesRepo from '../db/repos/pages-repo';
 import * as evidenceRepo from '../db/repos/evidence-repo';
 import * as explainCardsRepo from '../db/repos/explain-cards-repo';
 import * as highlightsRepo from '../db/repos/highlights-repo';
 import * as subjectsRepo from '../db/repos/subjects-repo';
+import { deleteProgress, indexReadingVersion } from '../db/repos/reading-progress-repo';
 import { getRawDb } from '../db/client';
 import type { WikiPage, SubjectId, Subject } from '@/lib/contracts';
 import type { TitleResolver, ExtractedLink } from './wikilinks';
@@ -97,7 +98,11 @@ function resolveLinkTargetSubject(
  * by title (common with non-ASCII / Chinese titles) loses every cross-link to
  * `normalizeSlug` fallback, which strips most non-ASCII content.
  */
-export function indexTouchedPages(subjectId: SubjectId, slugs: string[]): void {
+export function indexTouchedPages(
+  subjectId: SubjectId,
+  slugs: string[],
+  options?: { deferReadingDeletes: boolean },
+): void {
   if (slugs.length === 0) return;
   const subject = subjectsRepo.getById(subjectId);
   if (!subject) return;
@@ -118,6 +123,7 @@ export function indexTouchedPages(subjectId: SubjectId, slugs: string[]): void {
       explainCardsRepo.deleteByPage(subjectId, slug);
       // 高亮同理：锚点绑定该页正文，页面删除即失去归属。
       highlightsRepo.deleteByPage(subjectId, slug);
+      if (!options?.deferReadingDeletes) deleteProgress(subjectId, slug);
       pagesRepo.deletePage(subjectId, slug);
       pagesRepo.deletePageAliases(subjectId, slug);
       continue;
@@ -127,6 +133,7 @@ export function indexTouchedPages(subjectId: SubjectId, slugs: string[]): void {
     const page = buildWikiPage(subjectId, subject.slug, slug, rawContent, doc.frontmatter);
 
     pagesRepo.upsertPage(page);
+    indexReadingVersion(subjectId, slug, doc.body);
     pagesRepo.syncPageAliases(
       subjectId,
       slug,
@@ -189,7 +196,7 @@ export function rebuildPageIndex(): void {
     for (const subject of allSubjects) {
       const entries = bySubject.get(subject.slug) ?? [];
       for (const entry of entries) {
-        const { data: frontmatter } = parseFrontmatter(entry.content);
+        const { data: frontmatter, body } = parseFrontmatter(entry.content);
         const page = buildWikiPage(
           subject.id,
           subject.slug,
@@ -198,6 +205,7 @@ export function rebuildPageIndex(): void {
           frontmatter
         );
         pagesRepo.upsertPage(page);
+        indexReadingVersion(subject.id, entry.slug, body);
         pagesRepo.syncPageAliases(
           subject.id,
           entry.slug,

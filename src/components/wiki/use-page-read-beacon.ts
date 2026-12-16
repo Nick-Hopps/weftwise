@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, type RefObject } from 'react';
 import { calculateReadingProgress } from './reading-progress';
+import { READ_DWELL_MS, READ_PROGRESS_THRESHOLD } from '@/lib/contracts';
 import { useAppendEvidence } from '@/hooks/use-evidence';
 
 /**
@@ -13,11 +14,7 @@ import { useAppendEvidence } from '@/hooks/use-evidence';
  * 纯函数 `calculateReadingProgress` 做到底判定。
  */
 
-/** 「滚动到底」的判定线。留 2% 余量：不同浏览器的 scrollHeight 舍入不总能到 100。 */
-export const READ_PROGRESS_THRESHOLD = 98;
-
-/** 「停留」的判定线。两个条件都要满足才算接触，避免把扫一眼当读过（已定决策 3）。 */
-export const READ_DWELL_MS = 30_000;
+export { READ_DWELL_MS, READ_PROGRESS_THRESHOLD };
 
 export interface ReadBeaconState {
   /** 仅统计**页面可见**时的停留：后台标签页挂一小时不算读过。 */

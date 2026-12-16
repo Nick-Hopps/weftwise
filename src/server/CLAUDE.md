@@ -52,7 +52,8 @@ Route Handler / Worker Handler
 | `wiki/markdown` | `parseWikiDocument / serializeWikiDocument`（单一真相 round-trip） |
 | `wiki/wikilinks` | `extractWikiLinks(md, { currentSubjectSlug, titleResolver }) / resolveWikiLinkTarget / normalizeWikiLink` |
 | `profile/mastery-report` | `summarizeMasteryReport` 另列练习自评。同页按原题锚点与含公式、链接的题干指纹归组，距上次自评至少 24 小时另计。旧记录缺少指纹时仅计原题或换题总量，不能视为独立学习测量。 |
-| `reading-path/connections` | `readingConnections` 根据正文标注和主题阅读顺序派生导航 |
+| `reading-path/connections` / `footer` | 按正文标注和实际路线派生导航，文末优先明确应用，再取出链和反向链接，按主题及 slug 去重 |
+| `reading-path/progress` / `body-version` | 读取及版本检查、最后位置和最远进度合并、正文差异与主动确认，独立于掌握度与模型调用 |
 | `wiki/indexer` | `indexTouchedPages(subjectId, slugs) / rebuildSearchIndex`（写 pages + wiki_links + FTS） |
 | `wiki/page-identity` | `parseWikiPath / buildWikiPath(subjectSlug, slug) / assertCanonicalPageSlug / GENERAL_SUBJECT_SLUG` |
 | `llm/provider-registry` | `generateStructuredOutput / streamTextResponse / generateEmbeddings / isEmbeddingConfigured / embeddingModelId`（⑧；结构化输出可选 caller AbortSignal，并与 route timeout 合并） |
@@ -97,10 +98,11 @@ Route Handler / Worker Handler
 | `app_settings` / `user_profiles` | 全局设置和读者背景，DB 主存 |
 | `concept_difficulties` | planner 难点先验；证据后验读时派生，不写回先验表 |
 | `explain_cards` / `explain_card_assets` | 解释卡片及例图暂存；并入后内容/资产进 vault 并删卡 |
+| `page_reading_progress` | 每篇文章的阅读状态、段落位置、已读或已确认的正文基准，由 DB 独立保存 |
 | `page_highlights` | 四色选区标记，DB 主存，不写正文与掌握度证据 |
 | `page_evidence` | 逐页掌握度证据流（append-only；`kind`/`polarity`/`strength`/`anchor`/`detail_json`，FK `subject_id` CASCADE）；掌握度读时由 `profile/mastery.ts::deriveMastery` 纯函数派生，**无物化表**。取代已退役的 `profile_signals` |
 
-**恢复边界**：SQLite 同时承载内容索引和独立应用数据；`db:rebuild` 从 vault 恢复页面、链接、FTS 与来源关联，不恢复会话、设置、证据、高亮和未并入卡片。Subject ZIP 的文件迁移见 `subjects/subject-archive.ts`。
+**恢复边界**：SQLite 同时承载内容索引和独立应用数据；`db:rebuild` 从 vault 恢复页面、链接、FTS 与来源关联，不恢复阅读记录、会话、设置、证据、高亮和未并入卡片。Subject ZIP 的文件迁移见 `subjects/subject-archive.ts`。
 
 ## 测试与质量
 
@@ -142,6 +144,7 @@ src/server/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | 按主题和文章记录阅读进度与上次确认正文，文末导航取真实路线及已有关系。 |
 | 2026-12-16 | 掌握度报告增加原题、换情境题、隔日与无法归类的自评计数，原有判定规则不变。 |
 | 2026-12-16 | 新增阅读关系读时解析，沿用本主题的有序清单。 |
 | 2026-12-12 | 模型设置修正路由继承、写锁和授权取消。登录、推理和 Git 初始化共用凭据目录检查。 |

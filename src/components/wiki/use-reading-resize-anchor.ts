@@ -1,6 +1,6 @@
 'use client';
 
-import { useLayoutEffect, type RefObject } from 'react';
+import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { restoreViewportTop, viewportTopWithin } from '@/lib/scroll-anchor';
 
 export function readingInset(root: HTMLElement | null) {
@@ -9,27 +9,36 @@ export function readingInset(root: HTMLElement | null) {
 
 /**
  * 面板过渡会逐帧改变行宽。记录最靠近阅读区上沿的正文块，扣掉吸顶目录，
- * 只在宽度或目录高度变化时补偿。正文重新挂载和来源对照各有自己的恢复流程。
+ * 切换来源对照还会重新挂载正文。先沿用换列前的锚点，等批注、图片重新占位后再跟踪新位置。
  */
 export function useReadingResizeAnchor(
   rootRef: RefObject<HTMLElement | null>,
   inColumn: boolean,
   content: string,
+  transfer: RefObject<{ start: string; top: number } | null>,
 ) {
+  // 跨断点自动切换滚动容器时没有按钮事件。从上一个容器带回最后可见的段落。
+  const previous = useRef<{ start: string; top: number; content: string; inColumn: boolean } | null>(null);
   useLayoutEffect(() => {
     const root = rootRef.current;
     const scroll = inColumn ? root : document.getElementById('main-content');
-    if (!root || !scroll || typeof ResizeObserver === 'undefined') return;
+    const last = previous.current;
+    previous.current = null;
+    const pending = transfer.current ?? (last?.content === content && last.inColumn !== inColumn ? last : null);
+    transfer.current = null;
+    if (!root || !scroll) return;
 
     const blocks = root.querySelectorAll<HTMLElement>('[data-md-block-start]');
     if (!blocks.length) return;
     let width = -1;
     let inset = 0;
-    let anchor: { block: HTMLElement; offset: number } | undefined;
+    const initial = pending && Array.from(blocks).find(block => block.dataset.mdBlockStart === pending.start);
+    let anchor = initial ? { block: initial, offset: pending.top } : undefined;
+    let settling = !!initial;
     const measure = () => {
       const nextWidth = root.getBoundingClientRect().width;
       const nextInset = readingInset(root);
-      if (width !== nextWidth || inset !== nextInset) {
+      if (settling || width !== nextWidth || inset !== nextInset) {
         width = nextWidth;
         inset = nextInset;
         if (anchor && anchor.block.isConnected) {
@@ -55,14 +64,35 @@ export function useReadingResizeAnchor(
     };
 
     measure();
+    if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
     observer.observe(root);
+    const layout = root.querySelector('.wiki-reading-layout');
+    const release = () => {
+      settling = false;
+      if (layout) observer.unobserve?.(layout);
+      window.removeEventListener('pointerdown', release);
+      window.removeEventListener('keydown', release);
+      scroll.removeEventListener('wheel', release);
+    };
+    let timer: number | undefined;
+    if (settling) {
+      if (layout) observer.observe(layout);
+      window.addEventListener('pointerdown', release);
+      window.addEventListener('keydown', release);
+      scroll.addEventListener('wheel', release, { passive: true });
+      timer = window.setTimeout(release, 1500);
+    }
     const toc = root.querySelector('.wiki-article-toc-compact');
     if (toc) observer.observe(toc);
     scroll.addEventListener('scroll', measure, { passive: true });
     return () => {
+      const start = anchor?.block.dataset.mdBlockStart;
+      if (anchor && start) previous.current = { start, top: anchor.offset, inColumn, content };
+      clearTimeout(timer);
+      release();
       observer.disconnect();
       scroll.removeEventListener('scroll', measure);
     };
-  }, [rootRef, inColumn, content]);
+  }, [rootRef, inColumn, content, transfer]);
 }

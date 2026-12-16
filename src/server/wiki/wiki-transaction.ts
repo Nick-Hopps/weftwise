@@ -24,6 +24,7 @@ import { validateFrontmatter } from './frontmatter';
 import { parseFrontmatter } from './frontmatter';
 import { extractWikiLinks } from './wikilinks';
 import { getRawDb } from '../db/client';
+import { deleteProgress } from '../db/repos/reading-progress-repo';
 import * as pagesRepo from '../db/repos/pages-repo';
 import * as subjectsRepo from '../db/repos/subjects-repo';
 import { isCanonicalPageSlug, parseWikiPath } from './page-identity';
@@ -439,14 +440,19 @@ export async function applyChangeset(
       const touchedSlugs = collectTouchedSlugs(working.subjectSlug, working.entries);
       const identityMoves = collectPageIdentityMoves(working.subjectSlug, working.entries);
 
+      // 移动在旧页失效前已迁走记录。真实删除必须等提交成功，补偿重建无法从 vault 恢复阅读数据。
+      const moved = new Set(identityMoves.map(move => move.fromSlug));
+      const deleted = collectTouchedSlugs(
+        working.subjectSlug,
+        working.entries.filter(entry => entry.action === 'delete'),
+      ).filter(slug => !moved.has(slug));
       const updateIndex = db.transaction(() => {
         for (const move of identityMoves) {
           migratePageIdentityCaches(working.subjectId, move);
         }
-        if (identityMoves.length > 0) {
-          rebuildPageIndex();
-          indexTouchedPages(working.subjectId, touchedSlugs);
-        } else indexTouchedPages(working.subjectId, touchedSlugs);
+        if (identityMoves.length > 0) rebuildPageIndex();
+        if (deleted.length) indexTouchedPages(working.subjectId, touchedSlugs, { deferReadingDeletes: true });
+        else indexTouchedPages(working.subjectId, touchedSlugs);
 
         if (sourceOps) {
           for (const link of sourceOps.links) {
@@ -473,11 +479,11 @@ export async function applyChangeset(
         stagePaths
       );
 
-      db
-        .prepare(
-          `UPDATE operations SET post_head = ?, status = 'applied' WHERE id = ?`
-        )
-        .run(postHead, operationId);
+      db.transaction(() => {
+        for (const slug of deleted) deleteProgress(working.subjectId, slug);
+        db.prepare(`UPDATE operations SET post_head = ?, status = 'applied' WHERE id = ?`)
+          .run(postHead, operationId);
+      })();
 
       // sidecar（.llm-wiki/sources/<subject>/*.json）写入放在 git commit
       // 成功之后：commit 已落地即代表 page_sources 索引已生效，sidecar 只是

@@ -34,8 +34,10 @@ it('信息随当前页面的高亮和解释更新，不重复请求。对照入�
   });
   client.setQueryData(['highlights', 'one', 'target'], { highlights: [{ id: '1' }, { id: '2' }] });
   client.setQueryData(['explain-cards', 'one', 'target'], { cards: [{ id: 'c', status: 'ready' }] });
-  const request = vi.fn(async () =>
-    Response.json({ sources: [{ id: '1', name: 'lesson.md', format: 'text', text: 'Source body' }] }),
+  const reading = { subjectId: 'one', bodyVersion: 'a'.repeat(64), resume: false };
+  const request = vi.fn(async (url: string) => url.startsWith('/api/reading-progress')
+    ? Response.json({bodyVersion: reading.bodyVersion, record: {furthest: 72, hasUpdate: false}})
+    : Response.json({ sources: [{ id: '1', name: 'lesson.md', format: 'text', text: 'Source body' }] }),
   );
   vi.stubGlobal('fetch', request);
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
@@ -43,6 +45,7 @@ it('信息随当前页面的高亮和解释更新，不重复请求。对照入�
     <QueryClientProvider client={client}>
       <ReadingDockProvider>
         <WikiReadingView
+          reading={reading}
           title="Target"
           slug="target"
           subjectSlug="ml"
@@ -64,11 +67,12 @@ it('信息随当前页面的高亮和解释更新，不重复请求。对照入�
   expect(screen.getByText('Highlights').nextElementSibling?.textContent).toBe('2');
   expect(screen.getByText('Deep explanations').nextElementSibling?.textContent).toBe('1');
   expect(screen.getByRole('link', { name: 'Subject history' }).getAttribute('href')).toBe('/history?s=ml');
-  expect(request).not.toHaveBeenCalled();
+  expect(await screen.findByText('Reading · 72%')).toBeTruthy();
+  expect(request).toHaveBeenCalledOnce();
   client.setQueryData(['highlights', 'one', 'target'], { highlights: [{ id: '1' }] });
   await waitFor(() => expect(screen.getByText('Highlights').nextElementSibling?.textContent).toBe('1'));
   fireEvent.click(screen.getByRole('button', { name: 'Compare with sources' }));
   await screen.findByRole('combobox');
-  expect(request).toHaveBeenCalledOnce();
+  expect(request).toHaveBeenCalledTimes(2);
   expect(request).toHaveBeenCalledWith('/api/sources?slug=target&subjectId=one', expect.anything());
 });

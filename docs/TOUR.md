@@ -23,7 +23,7 @@ Web 负责页面、读接口、同步编辑/审批、应用状态写入、流式
 | Wiki 正文、vault 图片、上传原文、来源 sidecar | vault 文件；页面和来源索引可从这些文件重建 |
 | 页面、链接、FTS、来源关联 | `wiki/rebuild.ts::rebuildDatabaseFromVault` 重建 |
 | 向量索引 | `embed-index` 按当前模型与内容 hash 回填 |
-| 会话、设置、读者背景、证据、高亮、未并入解释卡片/例图、审批与任务状态 | DB 独立应用数据；不能只靠 vault 恢复 |
+| 会话、设置、读者背景、阅读进度与正文基准、证据、高亮、未并入解释卡片/例图、审批与任务状态 | DB 独立应用数据；不能只靠 vault 恢复 |
 
 `subjects/subject-archive.ts` 的 ZIP 导入导出包含 manifest + wiki/raw/assets/sources，不是完整应用备份，也不携带 git 历史。不要把 `db:rebuild` 或 ZIP 导出当成 SQLite 备份的替代品。
 
@@ -41,7 +41,7 @@ Web 负责页面、读接口、同步编辑/审批、应用状态写入、流式
 
 [recovery.ts](../src/server/wiki/recovery.ts) 的 `recoverPendingOperation` 不会把 pending 一律回滚：找到 `[cs:<id>]` 提交标记则前滚；无标记且 HEAD 仍为 preHead 才常规回滚；HEAD 已被后续提交推进则告警并保留后续提交。`vault-mutex.ts` 同时提供进程内队列和跨进程文件锁。
 
-页面/随附资产写入走 Saga；Subject 导入/删除、来源清理、reset 使用各自持锁与补偿流程。独立 DB 高亮/卡片编辑不改 vault。
+页面/随附资产写入走 Saga；Subject 导入/删除、来源清理、reset 使用各自持锁与补偿流程。阅读进度、高亮和未并入的解释卡片由 DB 独立保存。
 
 ## 6. 队列与 Worker
 
@@ -107,13 +107,15 @@ Lint 组合确定性扫描与语义证据校验。finding 身份包含 v1 描述
 
 ## 13. 阅读、深挖与掌握度
 
-在 Wiki 页从标题下的先修、相关背景或文末的应用和后续建议跳转。打开一道自测题，点击“换个例子练习”会使用解释模型生成新题。揭晓答案后可自评。用 `npm run mastery:report` 查看原题、换题和隔日统计。
+在 Wiki 页从标题下的先修、相关背景或文末的下一篇、关联阅读跳转。路线来自 `reading-path/store.ts`，`connections.ts` 解析相邻页面和明确标注，`footer.ts` 排除重复、元页和失效目标，跨主题链接携带目标主题。打开一道自测题，点击“换个例子练习”会使用解释模型生成新题。揭晓答案后可自评。用 `npm run mastery:report` 查看原题、换题和隔日统计。
 
 阅读 `components/wiki/wiki-reading-view.tsx`、`explain-cards-layer.tsx`、`highlights-layer.tsx`、`quiz-block.tsx`，以及 `services/explain-card-service.ts`、`highlight-service.ts`、`profile/mastery.ts`、`profile/difficulty-io.ts`。
 
 解释卡片正文通过 Web SSE 生成。停止或异常结束保留失败卡，重试重新校验原文锚点并复用同一 ID。整页折叠按主题与页面一次更新，跳过生成中的卡片。追问只传引文和批注，不授予正文编辑能力。例图由 `card-image` job 生成并暂存 DB。并入时重定位块锚点，正文及仍引用的例图一起走 Saga；成功删卡、恢复阅读位置，失败保留可重试。
 
 高亮以块锚点 + 可见文本 quote/occurrence 定位，跳过 KaTeX 隐藏 MathML，使用 `Range.getClientRects()` 合成等高覆盖色带。高亮不改正文，也不算学习证据。
+
+从侧栏打开文章后滚动，停留几秒，回看一段再切页。重开会恢复最后位置，侧栏和信息栏仍保留最远进度。查看 `hooks/use-reading-session.ts`、`components/wiki/reading-tracker.ts`、`reading-visit.ts` 和 `server/reading-path/progress.ts`。访问 `/api/reading-progress` 取得当前主题轻量清单和最近三篇未完成文章。单页读取通过 `slug` 选择，`diff=1` 才返回上次确认后的正文差异。冲突返回当前版本，不用旧记录覆盖其他设备。
 
 掌握度从 append-only `page_evidence` 读时派生，不建物化表；Graph 掌握度图层可回溯证据，Dashboard 显示到期复习清单。难度后验只读时组合、不写回 planner 先验。Cognitive Lens/reshape 与定期维护 sweep 已退役；re-enrich 保留手动/对话触发，读者背景只帮助定位难点，正文保持中性。
 
@@ -143,7 +145,7 @@ UI 状态放 Zustand，当前 persist v7；全局设置/读者背景由服务器
 
 侧栏宽度分别记忆，拖动分隔线或聚焦后按左右方向键调整，Home / End 到达当前边界，双击恢复单侧默认宽度。设置 → 通用 → 阅读 → 恢复默认布局重置本机左右栏。应用主题、字号与阅读记录保持不变。
 
-阅读布局由导航、正文与阅读助手组成。`layout/reading-dock.tsx` 把同一套目录、进度和页面动作接到右栏、抽屉及桌面工具栏。普通视图跟踪主滚动区，来源对照单独跟踪正文列。进度只用于显示。短文在入场动画结束后复测，避免把临时位移算作可滚动内容。
+阅读布局由导航、正文与阅读助手组成。`layout/reading-dock.tsx` 把同一套目录、进度和页面动作接到右栏、抽屉及桌面工具栏。普通视图跟踪主滚动区，来源对照单独跟踪正文列。顶部和助手底部显示本次滚动到的正文比例，文末导航不计入分母。侧栏状态独立持久化，信息栏显示最远进度。短文在入场动画结束后复测，避免把临时位移算作可滚动内容。
 
 正文偏好通过全局设置注入根属性和 CSS 变量。阅读页显式传入 `interactive`，`lib/reading-media.ts` 在 KaTeX 处理前保留代码、公式、表格的块锚点。双链预览使用 `view=preview`，仅返回索引摘要等字段。阅读助手的出入链可能来自其他主题，`useSubjectDirectory` 用来源主题 ID 查找名称和跳转所需的 slug。Ask AI 是独立悬浮工作面。正文选区/空白双击触发问答，Graph 显示结构或掌握度。Subjects 支持创建、切换、删除和 ZIP 迁移，Tags/Health/History 复用工作台布局，Settings 汇集全局参数、读者背景、Web Search、模型和用量。Models 通过 `/api/settings/models` 检查本机 CLI、管理独立 Codex 授权和编辑文本路由。账号由 CLI 管理，路由以项目目录的 `llm-config.json` 为准。专用凭据目录必须与 vault 分离。修改默认文本模型会固定原有生图选择，向量和图片任务只读。
 

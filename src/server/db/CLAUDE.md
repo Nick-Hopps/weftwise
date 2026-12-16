@@ -147,6 +147,13 @@
 > 否则旧 slug 文件已消失、索引器会先把证据当删页清掉）；删 subject 与 reset 走 FK CASCADE
 > + 显式清单双保险。
 
+### `reading-progress-repo.ts`
+
+- `page_reading_progress` 以 `(subject_id, slug)` 为主键，按主题和更新时间建索引。启动建表与 `drizzle/0016_page_reading_progress.sql` 均可重复执行。表只外键关联主题，重建 `pages` 不会级联删除阅读数据。缺行即未读，不从 `page_evidence`、高亮或历史推断，不迁移其他进度。
+- `listProgress` 只读取当前主题有效文章摘要，按最近一次阅读时间倒序，过滤 meta。`getProgress` 返回位置和记录版本。`storeProgress` 由 `reading-path/progress.ts` 在 IMMEDIATE 事务内调用，写前核对当前正文 SHA-256 和 revision，成功生成新 revision。回看只更新最后位置，不降低最远进度。100 仅表示已读。
+- `seen_body` 仅保存最新一次完整阅读或确认时的 gzip 正文。`current_version` 随索引维护，`seen_version` 只在更新基准时变化。只比较换行统一后的正文，按需解压对比。主动确认不改变阅读时间排名。
+- 页面移动迁移记录，删除在提交成功后清理，删主题和 reset 按范围移除。保留同库有效记录，空库重建和主题 ZIP 不能还原位置与已读正文基准。
+
 ### 难点、解释卡片与高亮 repositories
 
 - `difficulty-repo.ts`：`concept_difficulties` 保存 planner 难点先验；证据派生后验只在 `profile/difficulty-io.ts` 读取时组合，不写回先验。
@@ -279,6 +286,7 @@ src/server/db/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | 新增阅读记录表、索引、独立迁移、主题清单和正文对比基准。现有应用数据不回填。 |
 | 2026-12-16 | 新增全局阅读字体、正文出链查询与解释卡条件重试和批量收起。不改表结构。 |
 | 2026-12-16 | 主题数量排除 meta。命令面板读取可清理的匹配上下文，问答保留原片段接口。 |
 | 2026-12-16 | 增加按摘要筛选和知识页关联查询。最新任务同毫秒按入队次序取后者。 |

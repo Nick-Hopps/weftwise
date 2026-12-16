@@ -3,6 +3,7 @@ import '@/test/local-storage-shim';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useUIStore } from '@/stores/ui-store';
+import { takeSearch } from '@/lib/reading-navigation';
 import { CommandPalette } from '../command-palette';
 
 const push = vi.fn();
@@ -42,7 +43,8 @@ describe('搜索面板', () => {
     expect(screen.getAllByRole('option')).toHaveLength(2);
     fireEvent.keyDown(field, { key: 'ArrowDown' });
     fireEvent.keyDown(field, { key: 'Enter' });
-    expect(push).toHaveBeenCalledWith('/wiki/shared?s=mind');
+    expect(push).toHaveBeenCalledWith('/wiki/shared?s=mind', { scroll: false });
+    expect(takeSearch('id-mind', 'shared')).toEqual(['attention', 'Attention']);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
@@ -139,4 +141,20 @@ it('从文章重开搜索默认全部主题，可显式恢复刚才选中的结�
   expect(input.value).toBe('attention');
   await screen.findByText('mind');
   await waitFor(() => expect(screen.getByText('mind').closest('[role=option]')?.getAttribute('aria-selected')).toBe('true'));
+});
+
+it('当前阅读器已经定位时不重复导航，不触发替换表格节点的服务端刷新', async () => {
+  fetchPage.mockResolvedValue(response('ml'));
+  const locate = vi.fn(() => takeSearch('id-ml', 'shared'));
+  window.addEventListener('weftwise:search-location', locate);
+  try {
+    const field = open();
+    await screen.findByRole('option');
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(locate).toHaveReturnedWith(['attention', 'Attention']);
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  } finally {
+    window.removeEventListener('weftwise:search-location', locate);
+  }
 });

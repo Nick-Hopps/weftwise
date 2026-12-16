@@ -1,6 +1,9 @@
 'use client';
 
 import { createPortal } from 'react-dom';
+import { useReadingSession } from '@/hooks/use-reading-session';
+import { readingLabel } from '@/lib/reading-navigation';
+import { ReadingFeedback, ReadingUpdates } from './reading-updates';
 import { useReadingDock } from '@/components/layout/reading-dock';
 import { withSubjectParam } from '@/lib/subject-nav';
 import { readingInset, useReadingResizeAnchor } from './use-reading-resize-anchor';
@@ -20,6 +23,7 @@ import {
   NotebookPen,
   X,
 } from 'lucide-react';
+import { ReadingFooter } from './reading-footer';
 import { ReadingConnections } from './reading-connections';
 import PageRenderer from './page-renderer';
 import { HtmlSourceFrame } from './html-source-frame';
@@ -45,7 +49,7 @@ import { renderMarkdown } from '@/lib/markdown-client';
 import { cn } from '@/lib/cn';
 import { findScrollContainer, restoreViewportTop, viewportTopWithin } from '@/lib/scroll-anchor';
 import { extractArticleToc } from '@/lib/article-toc';
-import type { PageSourceDoc, PageSourceFormat, ReadingConnectionsData } from '@/lib/contracts';
+import type { PageSourceDoc, PageSourceFormat, ReadingConnectionsData, ReadingFooterData, ReadingScope } from '@/lib/contracts';
 import { useI18n } from '@/components/i18n-provider';
 
 interface BacklinkItem {
@@ -68,6 +72,8 @@ interface WikiReadingViewProps {
   subjectSlug: string;
   backlinks: BacklinkItem[];
   connections?: ReadingConnectionsData;
+  reading?: ReadingScope;
+  footer?: ReadingFooterData;
   /** How many ingested source documents back this page (drives the toggle). */
   sourceCount: number;
 }
@@ -126,7 +132,7 @@ function restoreCardAnchor(root: HTMLElement | null, pending: PendingAnchor): vo
 }
 
 export default function WikiReadingView(props: WikiReadingViewProps) {
-  const { backlinks, connections, sourceCount, editHref, ...rendererProps } = props;
+  const { backlinks, connections, reading, footer, sourceCount, editHref, ...rendererProps } = props;
   const { slug } = rendererProps;
   const apiFetch = useApiFetch();
   const articleRef = useRef<HTMLDivElement>(null);
@@ -170,18 +176,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     [isMobile, scrollInColumn],
   );
   const closeSources = useCallback(() => changeSplit(false), [changeSplit]);
-  useLayoutEffect(() => {
-    const anchor = layoutAnchor.current;
-    layoutAnchor.current = null;
-    if (!anchor) return;
-    const block = Array.from(
-      articleRef.current?.querySelectorAll<HTMLElement>('[data-md-block-start]') ?? [],
-    ).find((el) => el.dataset.mdBlockStart === anchor.start);
-    const container = block && findScrollContainer(block);
-    if (block && container) restoreViewportTop(container, block, anchor.top + readingInset(articleRef.current));
-  }, [scrollInColumn]);
-  // 先恢复换列前的可见位置，再以它为后续面板过渡的基准。
-  useReadingResizeAnchor(articleRef, scrollInColumn, props.content);
+  useReadingResizeAnchor(articleRef, scrollInColumn, props.content, layoutAnchor);
   useEffect(() => {
     if (!scrollInColumn) return;
     const escape = (e: KeyboardEvent) => {
@@ -242,6 +237,8 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
 
   const subject = useCurrentSubject();
   const canAnnotate = Boolean(subject.id && subject.slug === props.subjectSlug);
+  const session = useReadingSession({ articleRef, inColumn: scrollInColumn, slug, content: props.content, reading });
+  const tracking = reading && canAnnotate && subject.id === reading.subjectId;
   const explainCards = useExplainCards(slug, props.subjectSlug);
   const pageHighlights = usePageHighlights(canAnnotate ? slug : null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -320,7 +317,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
 
   const article = (
     <div className="wiki-reading-layout">
-      <ArticleToc headings={tocHeadings} containerRef={articleRef} useContainerScroll={scrollInColumn} />
+      <ArticleToc managedAnchor={!!reading} headings={tocHeadings} containerRef={articleRef} useContainerScroll={scrollInColumn} />
       <div className="wiki-reading-body min-w-0">
         <PageRenderer
           {...rendererProps}
@@ -331,7 +328,10 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
           actions={actions}
           headerExtra={
             <>
-              <ReadingConnections links={connections} subjectSlug={props.subjectSlug} position="before" />
+              {tracking && (
+                <ReadingUpdates key={reading.bodyVersion} reading={reading} session={session} slug={slug} title={props.title} />
+              )}
+              <ReadingConnections links={connections} subjectSlug={props.subjectSlug} />
               {explainCards.isError && (
                 <div role="alert" className="mb-4 flex items-center gap-2 font-sans text-sm text-danger">
                   {t('explainCard.loadError')}
@@ -348,8 +348,9 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
             </>
           }
         />
-        <ReadingConnections links={connections} subjectSlug={props.subjectSlug} position="after" />
-        <Backlinks backlinks={backlinks} />
+        {footer
+          ? <ReadingFooter data={footer} subjectSlug={props.subjectSlug} />
+          : <Backlinks backlinks={backlinks} />}
       </div>
     </div>
   );
@@ -377,6 +378,14 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
         createPortal(
           <div className="space-y-4">
             <dl className="grid grid-cols-[1fr_auto] gap-3 text-[13px]">
+              {tracking && (
+                <>
+                  <dt className="text-foreground-secondary">{t('reading.state')}</dt>
+                  <dd className="text-right tabular-nums">
+                    {session.record === undefined ? '—' : readingLabel(t, session.record)}
+                  </dd>
+                </>
+              )}
               <dt className="text-foreground-secondary">{t('reader.highlightCount')}</dt>
               <dd className="tabular-nums">{pageHighlights.count ?? '—'}</dd>
               <dt className="text-foreground-secondary">{t('reader.noteCount')}</dt>
@@ -444,6 +453,9 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
         onRemove={explainCards.removeCard}
         onMerge={mergeCardAndRefresh}
       />
+      {tracking && !failure && !preparing && (
+        <ReadingFeedback key={reading.bodyVersion} session={session} refresh={() => router.refresh()} />
+      )}
       {(failure || preparing) && (
         <div
           role={failure ? 'alert' : 'status'}
