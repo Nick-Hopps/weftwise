@@ -54,3 +54,43 @@ it('窄窗调宽不能挤掉正文，手动宽度在放宽后仍可使用', () =
     expect(viewport - layout.left - (layout.docked ? layout.right : 0)).toBeGreaterThanOrEqual(640);
   }
 });
+
+it('AI 停靠临时取代阅读助手，窄窗口让出左栏，文章仍有足够宽度', () => {
+  const request = { ...prefs, aiDocked: true, desktopContextOpen: true };
+  expect(resolveWorkspace({ ...request, viewport: 1440 })).toMatchObject({
+    ai: true,
+    docked: false,
+    navigation: true,
+  });
+  expect(resolveWorkspace({ ...request, viewport: 1280 })).toMatchObject({
+    ai: true,
+    docked: false,
+    navigation: false,
+  });
+  expect(resolveWorkspace({ ...request, viewport: 1280, sidebarWidth: 200 })).toMatchObject({
+    ai: true,
+    navigation: true,
+  });
+  expect(resolveWorkspace({ ...request, viewport: 1279 })).toMatchObject({
+    ai: false,
+    docked: false,
+    navigation: true,
+  });
+  expect(resolveWorkspace({ ...request, viewport: 1440, comparing: true })).toMatchObject({
+    ai: false,
+    docked: false,
+    navigation: false,
+  });
+  expect(resolveWorkspace({ ...request, viewport: 1440, editing: true, reading: false })).toMatchObject({
+    ai: false,
+    docked: false,
+  });
+  expect(resolveWorkspace({ ...request, viewport: 1440, mode: 'focus' })).toMatchObject({
+    ai: false,
+    docked: false,
+  });
+  expect(resolveWorkspace({ ...request, viewport: 1440, aiDocked: false })).toMatchObject({
+    ai: false,
+    docked: true,
+  });
+});

@@ -240,11 +240,20 @@ export interface WikiPage {
 }
 
 export interface WorkspaceSearchHit {
-  page: Pick<WikiPage, 'subjectId' | 'slug' | 'title'>;
+  page: Pick<WikiPage, 'subjectId' | 'slug' | 'title' | 'summary' | 'tags'>;
+  /** 仅空输入的最近阅读带已保存进度，不影响搜索排序。 */
+  furthest?: number;
   subjectSlug: string;
   subjectName: string;
   snippet: string;
   rank: number;
+}
+
+export interface SearchExcerpt {
+  subjectId: string;
+  slug: string;
+  heading: string;
+  excerpt: string;
 }
 
 export interface WikiLink {
@@ -533,15 +542,15 @@ export interface WebCitation {
  */
 export type AnswerCitation = WikiCitation | WebCitation;
 
-/** 用户提问显式携带的正文引用；页面身份由服务端当前 Subject/page 补全。 */
-export interface UserMessageReference {
-  pageSlug: string;
-  /** 发送时的页面标题快照；旧消息缺失时由客户端回退到 slug。 */
-  pageTitle?: string;
+/** 用户引用的身份由服务端在当前主题内核对。历史消息保留原有页面形态。 */
+export type UserMessageReference = {
   subjectSlug: string;
   section: string | null;
   excerpt: string;
-}
+} & (
+  | { pageSlug: string; pageTitle?: string }
+  | { sourceId: string; sourceTitle: string }
+);
 
 /** research job 输出的单条候选：只发现不写入，批准后由 research-import 协调导入。 */
 export interface ResearchCandidate {

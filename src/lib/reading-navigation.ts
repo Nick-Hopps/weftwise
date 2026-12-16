@@ -37,14 +37,18 @@ export function resumeLocation(resume: boolean, record: ReadingRecord | null) {
 export const SEARCH_LOCATION_EVENT = 'weftwise:search-location';
 let pending: { subjectId: string; slug: string; terms: string[]; expires: number } | undefined;
 
-export function rememberSearch(subjectId: string, slug: string, query: string, snippet: string) {
+function searchTerms(query: string, snippet: string) {
   const matches = parseSearchSnippet(snippet)
     .filter((s) => s.highlighted)
     .map((s) => s.text);
+  return Array.from(new Set([query.trim(), ...matches].filter(Boolean)));
+}
+
+export function rememberSearch(subjectId: string, slug: string, query: string, snippet: string) {
   pending = {
     subjectId,
     slug,
-    terms: Array.from(new Set([query.trim(), ...matches].filter(Boolean))),
+    terms: searchTerms(query, snippet),
     expires: Date.now() + 15_000,
   };
   window.dispatchEvent(new Event(SEARCH_LOCATION_EVENT));
@@ -58,4 +62,46 @@ export function takeSearch(subjectId: string, slug: string) {
   const { terms } = pending;
   pending = undefined;
   return terms;
+}
+
+/** 新窗口没有 opener。只把一次性通道名放在片段里，未就绪或不支持通道时正常打开文章。 */
+export function openSearchTab(href: string, subjectId: string, slug: string, query: string, snippet: string) {
+  let url = href;
+  if (
+    query.trim() &&
+    typeof window.BroadcastChannel === 'function' &&
+    typeof crypto.randomUUID === 'function'
+  ) {
+    const name = 'search-' + crypto.randomUUID();
+    const channel = new BroadcastChannel(name);
+    const timer = window.setTimeout(() => channel.close(), 15000);
+    channel.onmessage = ({ data }) => {
+      if (data?.subjectId !== subjectId || data?.slug !== slug) return;
+      channel.postMessage(searchTerms(query, snippet));
+      window.clearTimeout(timer);
+      channel.close();
+    };
+    url += '#' + name;
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+export function receiveSearchTab(subjectId: string, slug: string, locate: (terms: string[]) => void) {
+  const name = location.hash.slice(1);
+  if (!/^search-[a-f0-9-]{36}$/.test(name) || typeof window.BroadcastChannel !== 'function') return;
+  const channel = new BroadcastChannel(name);
+  const timer = window.setTimeout(close, 15000);
+  function close() {
+    window.clearTimeout(timer);
+    channel.close();
+    if (location.hash.slice(1) === name)
+      history.replaceState(history.state, '', location.pathname + location.search);
+  }
+  channel.onmessage = ({ data }) => {
+    if (!Array.isArray(data) || !data.every((v) => typeof v === 'string')) return;
+    close();
+    locate(data);
+  };
+  channel.postMessage({ subjectId, slug });
+  return close;
 }

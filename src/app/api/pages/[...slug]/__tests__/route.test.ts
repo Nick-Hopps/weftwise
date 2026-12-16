@@ -116,3 +116,22 @@ it('预览只返回真实摘要和去重关联数量，不读 vault 正文', asy
   });
   expect(mockReadPage).not.toHaveBeenCalled();
 });
+
+it('搜索预览只读目标主题，返回短正文节选，无 raw、隐藏 URL、代码和元数据', async () => {
+  mockResolve.mockReturnValue({ subject: { id: 's1', slug: 'ml', name: '机器学习' } });
+  mockGetPage.mockReturnValue({ slug: 'x', title: 'X', summary: 'Already in summary', tags: ['idea'] });
+  mockReadPage.mockReturnValue({
+    ...DOC,
+    body:
+      'Already in summary\n\n## Origins\n\n~~~text\nsecret\n~~~\n\nA sentence about [[choice|decisions]] with [source](https://example.com) and **proof**.\n\n' +
+      'x'.repeat(700),
+  });
+  const req = new NextRequest('http://localhost/api/pages/x?view=search-preview&subjectId=s1');
+  const res = await GET(req, { params: Promise.resolve({ slug: ['x'] }) });
+  const body = await res.json();
+  expect(body).toMatchObject({ subjectId: 's1', slug: 'x', heading: 'Origins' });
+  expect(body.excerpt).toContain('A sentence about decisions with source and proof.');
+  expect(body.excerpt.length).toBeLessThanOrEqual(360);
+  expect(JSON.stringify(body)).not.toMatch(/secret|https:|Already in summary|contentHash|frontmatter|raw/);
+  expect(mockReadPage).toHaveBeenCalledWith('ml', 'x');
+});

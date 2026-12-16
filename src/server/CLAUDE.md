@@ -58,6 +58,8 @@ Route Handler / Worker Handler
 | `wiki/page-identity` | `parseWikiPath / buildWikiPath(subjectSlug, slug) / assertCanonicalPageSlug / GENERAL_SUBJECT_SLUG` |
 | `llm/provider-registry` | `generateStructuredOutput / streamTextResponse / generateEmbeddings / isEmbeddingConfigured / embeddingModelId`（⑧；结构化输出可选 caller AbortSignal，并与 route timeout 合并） |
 | `llm/task-router` | `resolveTask`（合并 defaults / task / override） |
+| `db/repos/pages-repo` | `searchWorkspacePages` 和 `recentlyReadPages` 分开处理检索与最近阅读。跨主题必须显式选 all |
+| `wiki/search-preview` | `searchPreview` 处理列表片段，`searchExcerpt` 提供只读的短正文预览 |
 | `search/vector-math` | `encodeVector / decodeVector / cosineSimilarity / rrfMerge`（⑧ 向量纯函数） |
 | `search/semantic-search` | `semanticSearch(query, subjectId, model)`（⑧ 向量 topK cosine） |
 | `search/hybrid-retrieval` | `hybridRankSlugs(query, subjectId)`（⑧ FTS + 向量 RRF；未配置回落纯 FTS） |
@@ -144,6 +146,7 @@ src/server/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | P4 分离最近阅读和常规搜索，选中结果按需提取短正文，保留现有检索和审批规则。 |
 | 2026-12-17 | 按主题和文章记录阅读进度与上次确认正文，文末导航取真实路线及已有关系。 |
 | 2026-12-16 | 掌握度报告增加原题、换情境题、隔日与无法归类的自评计数，原有判定规则不变。 |
 | 2026-12-16 | 新增阅读关系读时解析，沿用本主题的有序清单。 |

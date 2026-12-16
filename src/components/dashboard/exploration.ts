@@ -1,3 +1,4 @@
+import { distinguishPageTitles } from '@/lib/path-display';
 import { connections, visibleEdges, type Edge } from '@/components/graph/graph-data';
 import type { WikiLink, WikiPage } from '@/lib/contracts';
 
@@ -14,8 +15,9 @@ export function buildExploration(
   records: (Page & { subjectId: string })[],
   links: Omit<WikiLink, 'context'>[],
 ): Exploration {
-  const pages = records
-    .filter((p) => p.subjectId === subjectId && !p.tags.includes('meta'))
+  const pages = distinguishPageTitles(
+    records.filter((p) => p.subjectId === subjectId && !p.tags.includes('meta')),
+  )
     .map(({ slug, title, summary, tags, updatedAt }) => ({ slug, title, summary, tags, updatedAt }))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.slug.localeCompare(b.slug));
   const slugs = new Set(pages.map((p) => p.slug));

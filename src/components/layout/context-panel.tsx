@@ -15,9 +15,11 @@ import { useI18n } from '@/components/i18n-provider';
 interface ContextPanelProps {
   variant?: 'docked' | 'sheet';
   onClose?: () => void;
+  activeTab?: string;
+  onTabChange?: (tab: string) => void;
 }
 
-export function ContextPanel({ variant = 'docked', onClose }: ContextPanelProps) {
+export function ContextPanel({ variant = 'docked', onClose, activeTab, onTabChange }: ContextPanelProps) {
   const { t } = useI18n();
   const closeMobile = useUIStore((state) => state.closeContextPanel);
   const close = onClose ?? closeMobile;
@@ -54,7 +56,7 @@ export function ContextPanel({ variant = 'docked', onClose }: ContextPanelProps)
         if (event.target instanceof Element && event.target.closest('a[href]')) close();
       }}
     >
-      <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
+      <Tabs value={activeTab ?? tab} onValueChange={onTabChange ?? setTab} className="flex min-h-0 flex-1 flex-col">
         <header className="flex shrink-0 items-center gap-2 px-4 pb-2 pt-5">
           <TabsList aria-label={t('context.panel')} className="h-9 min-w-0 flex-1 bg-canvas p-[3px]">
             {(['outline', 'related', 'info'] as const).map((key) => (

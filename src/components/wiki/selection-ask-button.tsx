@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, Highlighter, MessageCircle, Sparkles } from 'lucide-react';
+import { ChevronDown, Highlighter, MessageCircle, ScanSearch, Sparkles } from 'lucide-react';
 import { useMotionPresence, type MotionProps } from '@/hooks/use-motion-presence';
 import { useTextSelection, type SelectionInfo } from '@/hooks/use-text-selection';
 import { useUIStore } from '@/stores/ui-store';
@@ -29,6 +29,7 @@ function rememberedColor(): HighlightColor {
 }
 
 interface Actions {
+  onCompare?: (text: string) => void;
   onExplain?: (selection: SelectionAnchorInput) => void;
   onHighlight?: (input: HighlightCreateInput) => void;
 }
@@ -64,6 +65,7 @@ function SelectionToolbar({
   finish,
   onExplain,
   onHighlight,
+  onCompare,
 }: Actions & {
   selection: SelectionInfo;
   motion: MotionProps;
@@ -207,6 +209,20 @@ function SelectionToolbar({
               <ChevronDown className="h-3 w-3" aria-hidden />
             </button>
           </div>
+        )}
+        {onCompare && (
+          <button
+            type="button"
+            className={action}
+            title={t('compare.find')}
+            aria-label={t('compare.find')}
+            onClick={() => {
+              onCompare(selection.copyText ?? selection.text);
+              finish();
+            }}
+          >
+            <ScanSearch aria-hidden className="h-4 w-4" />
+          </button>
         )}
         <CopyTool label={t('reader.copySelection')} read={() => selection.copyText ?? selection.text} />
       </div>

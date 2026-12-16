@@ -31,7 +31,8 @@ import { SectionLabel } from '@/components/ui/panel';
 import { Kbd } from '@/components/ui/kbd';
 import { summarizeTags } from '@/lib/tags';
 import { SidebarArticle } from './sidebar-article';
-import type { ReadingList, WikiPage as PageItem } from '@/lib/contracts';
+import { useReadingList } from '@/hooks/use-reading-list';
+import type { WikiPage as PageItem } from '@/lib/contracts';
 import { SubjectSwitcher } from './subject-switcher';
 import { useUIStore } from '@/stores/ui-store';
 import { cn } from '@/lib/cn';
@@ -123,18 +124,7 @@ export function Sidebar({ onNavigate, active = true, state }: SidebarProps) {
     enabled: !!subjectId,
   });
 
-  const reading = useQuery({
-    queryKey: ['reading-progress-list', subjectId],
-    enabled: !!subjectId && active && allPages.length > 0,
-    staleTime: 15_000,
-    refetchOnWindowFocus: 'always',
-    refetchInterval: 30_000,
-    queryFn: async ({ signal }) => {
-      const res = await apiFetch('/api/reading-progress', { signal });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      return (await res.json()) as ReadingList;
-    },
-  });
+  const reading = useReadingList(subjectId, active && allPages.length > 0);
   const progress = useMemo(() => reading.data?.items &&
     new Map(reading.data.items.map(item => [item.slug, item])), [reading.data]);
 

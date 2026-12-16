@@ -45,3 +45,19 @@ describe('buildUserMessageReferences', () => {
     ]);
   });
 });
+
+it('发送后消息使用添加时的身份，同一选段来自不同文章和来源时可分别核对', () => {
+  expect(
+    buildUserMessageReferences(
+      [
+        { page: { slug: 'first', title: 'First' }, text: 'Same text', section: 'I' },
+        { source: { id: 'paper', title: 'Paper' }, text: 'Same text', section: null },
+        { section: null, text: 'No context' },
+      ],
+      { subjectSlug: 'notes' },
+    ),
+  ).toEqual([
+    { pageSlug: 'first', pageTitle: 'First', subjectSlug: 'notes', section: 'I', excerpt: 'Same text' },
+    { sourceId: 'paper', sourceTitle: 'Paper', subjectSlug: 'notes', section: null, excerpt: 'Same text' },
+  ]);
+});

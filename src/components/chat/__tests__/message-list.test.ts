@@ -141,3 +141,16 @@ describe('MessageCitations', () => {
     expect(collapsed).not.toContain('WAL 官方文档');
   });
 });
+
+it('历史消息中的来源文件返回原主题文件，不能被重解释成文章', () => {
+  const html = renderToStaticMarkup(
+    React.createElement(UserMessageReferenceCapsule, {
+      references: [
+        { sourceId: 'doc/2', sourceTitle: 'Lecture', subjectSlug: 'notes', section: null, excerpt: 'Extract' },
+      ],
+    }),
+  );
+  expect(html).toContain('href="/sources/doc%2F2?s=notes"');
+  expect(html).toContain('Lecture');
+  expect(html).not.toContain('/wiki/');
+});

@@ -1,7 +1,7 @@
 import { searchPreview } from '../../wiki/search-preview';
-import { eq, and, asc, min, sql } from 'drizzle-orm';
+import { eq, and, asc, desc, min, sql } from 'drizzle-orm';
 import { getDb, getRawDb } from '../client';
-import { pages, pageAliases, wikiLinks } from '../schema';
+import { pages, pageAliases, wikiLinks, pageReadingProgress } from '../schema';
 import type { WikiPage, WikiLink, SubjectId } from '@/lib/contracts';
 import { normalizeSlug } from '@/lib/slug';
 
@@ -478,4 +478,38 @@ function safeParseJson<T>(value: string | null | undefined, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+/** 搜索空输入的最近阅读。跨主题须显式 all，按 (subjectId,slug) 关联，排除已删除或元页。 */
+export function recentlyReadPages(scope: SearchScope) {
+  const progress = pageReadingProgress;
+  return getDb()
+    .select({
+      subjectId: pages.subjectId,
+      slug: pages.slug,
+      title: pages.title,
+      summary: pages.summary,
+      tags: pages.tags,
+      furthest: progress.furthest,
+    })
+    .from(progress)
+    .innerJoin(pages, and(eq(pages.subjectId, progress.subjectId), eq(pages.slug, progress.slug)))
+    .where(
+      and(
+        'subjectId' in scope ? eq(progress.subjectId, scope.subjectId) : undefined,
+        sql`NOT EXISTS (
+      SELECT 1 FROM json_each(CASE WHEN json_valid(${pages.tags}) THEN ${pages.tags} ELSE '[]' END)
+      WHERE value = 'meta'
+    )`,
+      ),
+    )
+    .orderBy(desc(progress.updatedAt), asc(pages.subjectId), asc(pages.slug))
+    .limit(12)
+    .all()
+    .map(({ furthest, tags, summary, ...item }) => ({
+      page: { ...item, summary: summary ?? '', tags: safeParseJson<string[]>(tags, []) },
+      snippet: '',
+      rank: 0,
+      furthest,
+    }));
 }

@@ -2,11 +2,12 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import React, { useEffect, useRef, useState, memo, useMemo } from 'react';
-import { ArrowUpRight, ChevronDown, Globe, MessageCircleQuestion, TextQuote } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, Globe, Sparkles, TextQuote } from 'lucide-react';
 import { renderMarkdown } from '@/lib/markdown-client';
 import { cn } from '@/lib/cn';
 import { toolActivityVerb } from '@/lib/tool-activity';
 import { ToolActivityIcon } from '@/components/shared/tool-activity-icon';
+import { withSubjectParam } from '@/lib/subject-nav';
 import { citationHref } from '@/lib/wiki-citation';
 import { displayTitleForSlug } from '@/lib/path-display';
 import {
@@ -138,30 +139,29 @@ export const MessageCitations = memo(function MessageCitations({
   );
 });
 
-export function UserMessageReferenceCapsule({
-  references,
-}: {
-  references: UserMessageReference[];
-}) {
+export function UserMessageReferenceCapsule({ references }: { references: UserMessageReference[] }) {
   const { t } = useI18n();
   const reference = references[0];
 
   if (!reference) return null;
 
-  const rawSummary = reference.section?.trim()
-    || reference.excerpt.replace(/\s+/g, ' ').trim();
+  const rawSummary = reference.section?.trim() || reference.excerpt.replace(/\s+/g, ' ').trim();
   const summaryCharacters = Array.from(rawSummary);
-  const summary = summaryCharacters.length > 36
-    ? `${summaryCharacters.slice(0, 35).join('').trimEnd()}…`
-    : rawSummary;
-  const label = summary
-    ? `${reference.pageTitle?.trim() || displayTitleForSlug(reference.pageSlug)} · ${summary}`
+  const summary =
+    summaryCharacters.length > 36 ? `${summaryCharacters.slice(0, 35).join('').trimEnd()}…` : rawSummary;
+  const file = 'sourceId' in reference;
+  const title = file
+    ? reference.sourceTitle
     : reference.pageTitle?.trim() || displayTitleForSlug(reference.pageSlug);
+  const label = summary ? title + ' · ' + summary : title;
+  const href = file
+    ? withSubjectParam('/sources/' + encodeURIComponent(reference.sourceId), reference.subjectSlug)
+    : citationHref(reference);
 
   return (
     <Link
-      href={citationHref(reference)}
-      aria-label={t('chat.openReference')}
+      href={href}
+      aria-label={t(file ? 'chat.openFileReference' : 'chat.openReference')}
       className="mb-2 inline-flex h-6 max-w-full items-center gap-1.5 overflow-hidden rounded-full border border-accent/20 bg-accent-subtle/60 px-2.5 text-[11px] font-medium text-accent-strong transition-colors hover:border-accent/35 hover:bg-accent-subtle focus-ring"
     >
       <TextQuote className="h-3 w-3 shrink-0" aria-hidden />
@@ -207,7 +207,11 @@ const MessageRow = memo(function MessageRow({
         {message.role === 'user' ? (
           <>
             {message.references && message.references.length > 0 && (
-              <UserMessageReferenceCapsule references={message.references} />
+              <div className="flex max-h-32 flex-col items-start overflow-y-auto">
+                {message.references.map((reference, index) => (
+                  <UserMessageReferenceCapsule key={index} references={[reference]} />
+                ))}
+              </div>
             )}
             <p className="whitespace-pre-wrap text-sm text-foreground">{message.content}</p>
           </>
@@ -295,20 +299,20 @@ export function MessageList({ messages, isStreaming = false, hasPage = false, on
 
   if (messages.length === 0) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto overscroll-contain p-5 text-center">
-        <div className="mb-3 mt-auto flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-accent-subtle">
-          <MessageCircleQuestion className="h-6 w-6 text-accent" aria-hidden />
+      <div className="flex min-h-0 flex-1 flex-col items-start overflow-y-auto overscroll-contain px-6 py-7">
+        <div className="mb-3 flex shrink-0 items-center text-accent">
+          <Sparkles className="h-6 w-6" aria-hidden />
         </div>
-        <p className="mb-1 text-base font-semibold text-foreground">{t('chat.title')}</p>
-        <p className="mb-5 max-w-[300px] text-sm leading-relaxed text-foreground-secondary">
-          {t('chat.description')}
+        <p className="mb-1 text-base font-semibold text-foreground">{t('chat.intro')}</p>
+        <p className="mb-4 text-[13px] leading-relaxed text-foreground-secondary">
+          {t(hasPage?'chat.introPage':'chat.introSubject')}
         </p>
-        <div className="mb-auto flex w-full max-w-[332px] flex-col gap-2">
+        <div className="flex flex-wrap gap-2">
           {suggestions.map((suggestion) => (
             <button
               key={suggestion}
               onClick={() => onSuggestionClick?.(suggestion)}
-              className="flex min-h-11 items-center justify-between gap-2 rounded-lg border border-border px-3.5 py-2.5 text-left text-sm leading-snug text-foreground-secondary transition-colors hover:border-accent/30 hover:bg-accent-subtle hover:text-accent-strong focus-ring"
+              className="flex min-h-9 items-center gap-1.5 rounded-md bg-accent-subtle px-2.5 py-2 text-left text-[13px] leading-snug text-accent-strong hover:bg-accent/15 focus-ring"
             >
               {suggestion}
               <ArrowUpRight className="h-4 w-4 shrink-0 text-accent" aria-hidden />

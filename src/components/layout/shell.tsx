@@ -12,6 +12,7 @@ import {
 import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { wikiSlugFromPath } from '@/lib/route-params';
+import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
 import { useI18n } from '@/components/i18n-provider';
 import { Header } from './header';
 import { MobileSidebar, Sidebar, useSidebarSections } from './sidebar';
@@ -20,6 +21,7 @@ import { ContextDrawer } from './context-panel-sheet';
 import { AskAiFloatingPanel } from './ask-ai-floating-panel';
 import { PanelResizer } from './panel-resizer';
 import {
+  AI_DOCK_WIDTH,
   hasWorkspaceOverlay,
   resolveWorkspace,
   ReaderLayoutContext,
@@ -33,6 +35,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const reading = pathname.startsWith('/wiki/') && !pathname.startsWith('/wiki/edit/');
   const viewport = useViewportWidth();
+  const { name: subjectName } = useSubjectDirectory();
   const sidebarState = useSidebarSections();
   const {
     currentSubjectId,
@@ -42,6 +45,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
     setSidebarWidth,
     toggleSidebar,
     openAskAi,
+    askAiOpen,
+    askAiDocked,
+    minimizeAskAi,
     desktopCollapsed,
     desktopContextOpen,
     contextPanelWidth,
@@ -60,6 +66,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
     !!currentSubjectId &&
     reader?.subjectSlug === currentSubjectSlug &&
     reader.slug === wikiSlugFromPath(pathname);
+  const [activeTab, setActiveTab] = useState('outline');
+  const editing = pathname.startsWith('/wiki/edit/');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [resizing, setResizing] = useState(false);
   const [ready, setReady] = useState(false);
@@ -67,6 +75,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
     viewport,
     reading,
     comparing,
+    editing,
+    aiDocked: askAiOpen && askAiDocked,
     mode,
     drawer: drawerOpen,
     desktopCollapsed,
@@ -74,6 +84,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
     sidebarWidth,
     contextPanelWidth,
   });
+  useLayoutEffect(() => {
+    if (askAiOpen && askAiDocked && (editing || mode === 'focus')) minimizeAskAi();
+  }, [editing, mode, askAiOpen, askAiDocked, minimizeAskAi]);
+  useLayoutEffect(() => setActiveTab('outline'), [currentSubjectId]);
   const desktop = useMotionPresence(layout.navigation);
   const context = useMotionPresence(layout.docked);
   const drawer = useDialogFocus(sidebarOpen);
@@ -111,11 +125,17 @@ export function Shell({ children }: { children: React.ReactNode }) {
   }, [mode, comparing]);
 
   const toggleNavigation = () => {
+    if (layout.ai && !layout.navigation) minimizeAskAi();
     setMode('standard');
     setDesktopCollapsed(layout.navigation);
   };
 
   const toggleContext = () => {
+    if (layout.ai) {
+      minimizeAskAi();
+      if (mode === 'standard' && !(desktopContextOpen ?? viewport >= 1440)) setDesktopContextOpen(true);
+      return;
+    }
     if (!layout.desktop) toggleContextPanel();
     else if (mode !== 'standard') setMode(mode === 'reading' ? 'focus' : 'reading');
     else if (layout.narrow) setDrawerOpen(!drawerOpen);
@@ -144,6 +164,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       data-resizing={resizing || undefined}
       data-workspace-ready={ready || undefined}
       data-workspace-mode={layout.mode}
+      data-ai-docked={layout.ai || undefined}
       data-context-docked={layout.docked || undefined}
       data-comparing={comparing || undefined}
       className="flex h-dvh overflow-hidden bg-canvas"
@@ -226,7 +247,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
           >
             <ReaderLayoutContext.Provider value={setReader}>{children}</ReaderLayoutContext.Provider>
           </main>
-          {context.present && (
+          {layout.ai && <div aria-hidden className="shrink-0" style={{ width: AI_DOCK_WIDTH }} />}
+          {!layout.ai && context.present && (
             <div
               {...context.props}
               data-motion="dock-right"
@@ -235,7 +257,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
             >
               <div className="h-full w-full overflow-hidden">
                 <div className="h-full w-[var(--dock-width)]">
-                  {readerReady && <ContextPanel onClose={toggleContext} />}
+                  {readerReady && (
+                    <ContextPanel onClose={toggleContext} activeTab={activeTab} onTabChange={setActiveTab} />
+                  )}
                 </div>
               </div>
               <PanelResizer
@@ -254,7 +278,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </div>
       </div>
       <ContextDrawer active={layout.sheet && readerReady} close={() => setDrawerOpen(false)} />
-      <AskAiFloatingPanel />
+      <AskAiFloatingPanel
+        subjectName={subjectName}
+        canDock={layout.canDockAi}
+        docked={layout.ai}
+        pageAvailable={!reading || readerReady}
+      />
     </div>
   );
 }

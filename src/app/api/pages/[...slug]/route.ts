@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import * as pagesRepo from '@/server/db/repos/pages-repo';
+import { searchExcerpt } from '@/server/wiki/search-preview';
 import { readPageInSubject } from '@/server/wiki/wiki-store';
 import { serializeWikiDocument } from '@/server/wiki/markdown';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
@@ -71,6 +72,12 @@ export async function GET(
     );
   }
 
+  if (request.nextUrl.searchParams.get('view') === 'search-preview') {
+    const doc = readPageInSubject(subject.slug, slug);
+    if (!doc) return NextResponse.json({ error: 'Page not found' }, { status: 404 });
+    return NextResponse.json({ subjectId: subject.id, slug, ...searchExcerpt(doc.body, page.summary) },
+      { headers: { 'Cache-Control': 'private, no-store' } });
+  }
   const backlinks = pagesRepo.getBacklinks(subject.id, slug);
   const outgoing = pagesRepo.getOutgoingPages(subject.id, slug);
   if (request.nextUrl.searchParams.get('view') === 'preview') {

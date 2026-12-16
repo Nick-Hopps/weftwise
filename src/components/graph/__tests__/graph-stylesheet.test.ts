@@ -103,3 +103,15 @@ describe('buildStylesheet —— 选择器合法性', () => {
     });
   }
 });
+
+it('标签颜色仅用于全屏结构，掌握度和阅读迷你图均有独立语义', () => {
+  const palette = ['rgb(1,2,3)', 'rgb(4,5,6)'];
+  const find = (mode: 'structure' | 'mastery') =>
+    buildStylesheet({ ...THEME, groups: palette }, mode).filter((s) => String(s.selector).includes('[group ='));
+  expect(find('structure')).toHaveLength(2);
+  expect(find('structure')[0]).toMatchObject({
+    selector: 'node.fullscreen-title[group = 0]',
+    style: { 'background-color': palette[0] },
+  });
+  expect(find('mastery')).toEqual([]);
+});

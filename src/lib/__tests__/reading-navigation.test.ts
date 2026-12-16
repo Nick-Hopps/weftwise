@@ -51,3 +51,41 @@ it('搜索定位只消费一次，限定目标主题与页面，失效不污染�
     vi.useRealTimers();
   }
 });
+
+it('独立标签只向相同目标转交一次定位词，地址不包含原词，也不写持久存储', async () => {
+  const { openSearchTab, receiveSearchTab } = await import('../reading-navigation');
+  const registry = new Map<string, Set<Channel>>();
+  class Channel {
+    onmessage?: (ev: MessageEvent) => void;
+    constructor(public key: string) {
+      if (!registry.has(key)) registry.set(key, new Set());
+      registry.get(key)!.add(this);
+    }
+    postMessage(data: unknown) {
+      registry.get(this.key)?.forEach((c) => {
+        if (c !== this) c.onmessage?.(new MessageEvent('message', { data }));
+      });
+    }
+    close() {
+      registry.get(this.key)?.delete(this);
+    }
+  }
+  vi.stubGlobal('BroadcastChannel', Channel);
+  const win = vi.spyOn(window, 'open').mockReturnValue(null);
+  try {
+    openSearchTab('/wiki/chapter?s=a', 'one', 'chapter', 'private words', '<mark>words</mark>');
+    const url = String(win.mock.calls[0][0]);
+    expect(url).toMatch(/^\/wiki\/chapter\?s=a#search-/);
+    expect(url).not.toContain('private');
+    history.replaceState({}, '', url);
+    const got = vi.fn();
+    const disconnect = receiveSearchTab('one', 'chapter', got);
+    expect(got).toHaveBeenCalledWith(['private words', 'words']);
+    expect(location.hash).toBe('');
+    expect([...registry.values()].every((c) => c.size === 0)).toBe(true);
+    disconnect?.();
+  } finally {
+    vi.unstubAllGlobals();
+    win.mockRestore();
+  }
+});

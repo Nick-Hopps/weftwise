@@ -27,6 +27,8 @@ export async function GET(request: NextRequest) {
   const nodes = pages.map((p) => ({
     id: p.slug,
     label: p.title,
+    summary: p.summary.slice(0, 360),
+    tags: p.tags.slice(0, 2),
     linkCount: inboundCount.get(p.slug) || 0,
   }));
 

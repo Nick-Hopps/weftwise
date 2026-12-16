@@ -47,7 +47,7 @@ operations.status = 'applied'                   ← 释放 lock
 | `wiki-store.ts` | `readPageInSubject(subjectSlug, slug) / readPageBySlug(legacySlug, titleResolver?) / readRawSource / readVaultAsset / writeVaultFiles / deleteVaultFile / scanWikiPages(subjectSlug?)` | 纯文件系统封装；vault/wiki/<subject>/ 与 vault/assets/<subject>/ |
 | `markdown.ts` | `parseWikiDocument / serializeWikiDocument`、类型 `WikiDocument` | 组合 frontmatter + wikilinks，透传 currentSubjectSlug |
 | `frontmatter.ts` | `parseFrontmatter / serializeFrontmatter / validateFrontmatter`、类型 `WikiFrontmatter` | gray-matter 封装 |
-| `search-preview.ts` | `searchPreview` | 只生成命令面板片段，标题优先摘要，正文保留命中上下文，包括代码与比较表达式 |
+| `search-preview.ts` | `searchPreview` / `searchExcerpt` | 搜索列表按原规则准备摘要和命中片段。选中项按需取首个可读 Markdown 段落及上方标题，分别限制 360 和 120 字，跳过纯图片、围栏代码、公式块和重复摘要 |
 | `wikilinks.ts` | `extractWikiLinks(md, { currentSubjectSlug, titleResolver }) / resolveWikiLinkTarget / normalizeWikiLink / hasSameSubjectLinkTo(content, targetSlug, subjectSlug, resolveTitle?)`、类型 `ExtractedLink`（含 `targetSubjectSlug` / `rawTitle`） / `TitleResolver` | **全应用 wikilink 单一真实源** + `[[subject:page]]` 跨主题语法。`hasSameSubjectLinkTo` 是 **missing-crossref 判据的单一真实源**：lint discovery（`services/lint-semantic-validation`）与 Fix 写后复检（`services/fix-crossref-postcondition`）共用它，两边各写一份必然漂移成「发现时说缺链接、复检时说不缺」的相反结论 |
 | `page-identity.ts` | `parseWikiPath(path) → { subjectSlug, slug } / buildWikiPath(subjectSlug, slug) / slugFromTitle / assertCanonicalPageSlug / deriveUniqueSlug(title, existingSlugs) / GENERAL_SUBJECT_SLUG / META_PAGE_SLUGS` | path ↔ (subject, slug) 互转；任何路径拼接/读取前用 `assertCanonicalPageSlug` 拒绝 `..`、绝对路径与未规范化 slug；`deriveUniqueSlug` 为 create/split 共用的唯一 slug 派生（冲突自动加后缀）；`META_PAGE_SLUGS`=内置系统页（index/log）单一源 |
 | `rewrite-fidelity.ts` 🆕 | `checkRewriteFidelity(original, revised, profile) / FIDELITY_PROFILES`（三档：`supplement`/`merge-update`/`fix`；`reshape` 档随 reshape 退役删除） | **统一保真护栏单一真实源**（T1.4）：长度/wikilink（复用 `wikilinks.ts::extractWikiLinks`，preserve/subset/none）/heading/frontmatter 四项检查，阈值集中在 `FIDELITY_PROFILES`；fix/supplement 既有护栏 + ingest merge-update 共用同一实现，不再各写一份 |
@@ -161,6 +161,7 @@ src/server/wiki/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | P4 增加只读搜索正文短摘录，不改变文章和检索排名。 |
 | 2026-12-17 | 索引更新阅读版本，移动和逆向补偿迁移进度。真实删除在 git 提交后与 applied 标记同事务清理，回滚保留阅读记录。 |
 | 2026-12-16 | 命令面板摘要去除文件头、公式和标记，沿用双链解析规则。 |
 | 2026-12-15 | 图位文字与绘图规格分离。成功图片的图注与 alt 不变。 |

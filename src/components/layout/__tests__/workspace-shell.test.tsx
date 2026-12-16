@@ -410,3 +410,21 @@ it('阅读状态独立于掌握度，目录保留当前书签，已读更新仍�
   expect(done.querySelector('[data-reading-update]')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'New' }).getAttribute('aria-description')).toBe('Unread');
 });
+
+it('双击来源分隔线仅复位宽度，不穿透触发空白区问答', async () => {
+  const { ComparisonColumns } = await import('@/components/wiki/source-comparison');
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <Shell>
+        <ComparisonColumns expanded={false} source={<div>Text</div>}>
+          <p>Body</p>
+        </ComparisonColumns>
+      </Shell>
+    </QueryClientProvider>,
+  );
+  fireEvent.doubleClick(screen.getByRole('separator', { name: 'Resize source pane' }));
+  expect(useUIStore.getState().askAiOpen).toBe(false);
+  fireEvent.doubleClick(screen.getByRole('main'));
+  expect(useUIStore.getState().askAiOpen).toBe(true);
+});

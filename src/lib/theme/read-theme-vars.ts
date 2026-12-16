@@ -7,7 +7,10 @@
  * triple to an actual CSS color string suitable for third-party libraries.
  */
 
+import { GRAPH_GROUP_COLORS } from './graph-groups';
+
 export type ThemeSnapshot = {
+  groups?: string[];
   canvas: string;
   node: string;
   nodeBorder: string;
@@ -36,6 +39,7 @@ export function readThemeColor(cssVarName: string, alpha = 1): string {
 
 export function readGraphTheme(): ThemeSnapshot {
   return {
+    groups: GRAPH_GROUP_COLORS.map(token => readThemeColor(token)),
     canvas:     readThemeColor('--color-graph-canvas'),
     node:       readThemeColor('--color-graph-node'),
     nodeBorder: readThemeColor('--color-graph-node-border'),

@@ -16,45 +16,50 @@ import type { MasteryVerdict } from '@/lib/contracts';
 
 interface MasteryInspectorProps {
   slug: string;
+  title?: string;
   subjectSlug?: string;
   onClose: () => void;
   onNavigate?: () => void;
 }
 
-export function MasteryInspector({ slug, subjectSlug, onClose, onNavigate }: MasteryInspectorProps) {
+export function MasteryInspector({ slug, title, subjectSlug, onClose, onNavigate }: MasteryInspectorProps) {
   const { t } = useI18n();
   const apiFetch = useApiFetch();
+  const [attempt, retry] = useState(0);
   const [verdict, setVerdict] = useState<MasteryVerdict | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     setVerdict(null);
     setError(null);
 
-    apiFetch(`/api/mastery?slug=${encodeURIComponent(slug)}`)
+    apiFetch(`/api/mastery?slug=${encodeURIComponent(slug)}`, { signal })
       .then(async (res) => {
         if (!res.ok) throw new Error(`mastery ${res.status}`);
         const data = (await res.json()) as { mastery: MasteryVerdict };
-        if (!cancelled) setVerdict(data.mastery);
+        if (!signal.aborted) setVerdict(data.mastery);
       })
       .catch((err) => {
         // 面板显示错误行，图本身不受影响。
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+        if (!signal.aborted) setError(err instanceof Error ? err.message : String(err));
       });
 
-    return () => { cancelled = true; };
-  }, [apiFetch, slug]);
+    return () => controller.abort();
+  }, [apiFetch, slug, attempt]);
 
   const href = subjectSlug ? withSubjectParam('/wiki/' + slug, subjectSlug) : '/wiki/' + slug;
 
   return (
-    <aside
+    <section
       aria-label={t('graph.mastery.inspector')}
-      className="absolute bottom-3 left-3 z-20 max-h-[60%] w-80 max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-xl bg-surface/95 text-sm shadow-lg ring-1 ring-border lg:bottom-5 lg:left-5"
+      className="min-h-0 overflow-y-auto overscroll-contain px-2 pb-4 text-sm [overflow-wrap:anywhere]"
     >
       <header className="sticky top-0 flex items-center justify-between gap-2 px-3 py-2 border-b border-border-subtle bg-surface/95">
-        <span className="font-medium text-foreground truncate">{slug}</span>
+        <h3 title={title || slug} className="min-w-0 truncate text-base font-semibold">
+          {title || slug}
+        </h3>
         <div className="flex items-center gap-1 shrink-0">
           <Link
             href={href}
@@ -74,11 +79,16 @@ export function MasteryInspector({ slug, subjectSlug, onClose, onNavigate }: Mas
       </header>
 
       <div className="px-3 py-2.5 space-y-2">
-        {error && <p className="text-danger">{t('graph.mastery.loadFailed')}</p>}
-
-        {!error && !verdict && (
-          <div className="h-3 w-2/3 rounded bg-subtle animate-pulse" />
+        {error && (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-danger">
+            {t('graph.mastery.loadFailed')}
+            <button type="button" onClick={() => retry((value) => value + 1)} className="focus-ring text-link">
+              {t('common.retry')}
+            </button>
+          </div>
         )}
+
+        {!error && !verdict && <div className="h-3 w-2/3 rounded bg-subtle animate-pulse" />}
 
         {verdict && (
           <>
@@ -104,9 +114,7 @@ export function MasteryInspector({ slug, subjectSlug, onClose, onNavigate }: Mas
                       {/* kind 必须映射成人话——这是给 vault 主人看的解释面，不是日志；
                           把原始枚举值直接上屏等于没解释。 */}
                       {t(`evidence.kind.${row.kind}`)}
-                      {row.anchor && (
-                        <span className="text-foreground-tertiary"> · {row.anchor}</span>
-                      )}
+                      {row.anchor && <span className="text-foreground-tertiary"> · {row.anchor}</span>}
                     </span>
                     <time className="shrink-0 tabular-nums text-foreground-tertiary">
                       {formatDate(row.createdAt)}
@@ -118,7 +126,7 @@ export function MasteryInspector({ slug, subjectSlug, onClose, onNavigate }: Mas
           </>
         )}
       </div>
-    </aside>
+    </section>
   );
 }
 

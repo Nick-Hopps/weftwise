@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@/test/local-storage-shim';
-import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ContextPanel } from '@/components/layout/context-panel';
@@ -75,4 +75,59 @@ it('信息随当前页面的高亮和解释更新，不重复请求。对照入�
   await screen.findByRole('combobox');
   expect(request).toHaveBeenCalledTimes(2);
   expect(request).toHaveBeenCalledWith('/api/sources?slug=target&subjectId=one', expect.anything());
+});
+
+it('阅读主题恢复前不取错来源，切换主题立即中断旧请求，重试只请求当前文章', async () => {
+  localStorage.setItem('wiki:split', '1');
+  useUIStore.setState({ currentSubjectId: 'two', currentSubjectSlug: 'art' });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  let first: AbortSignal | undefined;
+  let resolveOld!: (response: Response) => void;
+  const request = vi.fn((url: string, init: RequestInit) => {
+    if (!url.startsWith('/api/sources?')) return Promise.resolve(Response.json({ highlights: [], cards: [] }));
+    if (url.endsWith('subjectId=one')) {
+      first = init.signal!;
+      return new Promise<Response>((resolve) => {
+        resolveOld = resolve;
+      });
+    }
+    return Promise.resolve(
+      Response.json({ sources: [{ id: 'other', name: 'two', format: 'text', text: 'Fresh' }] }),
+    );
+  });
+  vi.stubGlobal('fetch', request);
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  const ui = (id: string, subjectSlug: string) => (
+    <QueryClientProvider client={client}>
+      <WikiReadingView
+        reading={{ subjectId: id, bodyVersion: 'v', resume: false }}
+        title="Target"
+        slug="target"
+        subjectSlug={subjectSlug}
+        content="text"
+        tags={[]}
+        sourceCount={1}
+        sources={['lesson.md']}
+        created=""
+        updated=""
+        titleSlugMap={{}}
+        editHref="/wiki/edit/target"
+        backlinks={[]}
+      />
+    </QueryClientProvider>
+  );
+  const view = render(ui('one', 'ml'));
+  const calls = () => request.mock.calls.filter(([url]) => url.startsWith('/api/sources?')).map(([url]) => url);
+  expect(calls()).toEqual([]);
+  act(() => useUIStore.setState({ currentSubjectId: 'one', currentSubjectSlug: 'ml' }));
+  await waitFor(() => expect(first?.aborted).toBe(false));
+  act(() => useUIStore.setState({ currentSubjectId: 'two', currentSubjectSlug: 'art' }));
+  view.rerender(ui('two', 'art'));
+  expect(first?.aborted).toBe(true);
+  expect(await screen.findByText('Fresh')).toBeTruthy();
+  await act(async () =>
+    resolveOld(Response.json({ sources: [{ id: 'old', name: 'one', format: 'text', text: 'Old' }] })),
+  );
+  expect(screen.queryByText('Old')).toBeNull();
+  expect(calls()).toEqual(['/api/sources?slug=target&subjectId=one', '/api/sources?slug=target&subjectId=two']);
 });

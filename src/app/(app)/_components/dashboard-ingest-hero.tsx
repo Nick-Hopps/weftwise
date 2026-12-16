@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { FileUp, Loader2, Maximize2 } from 'lucide-react';
+import { FileUp, Loader2, Maximize2, Plus } from 'lucide-react';
 import { useTrackedIngest } from '@/hooks/use-tracked-ingest';
 import { ingestTaskHref } from '@/lib/ingest-phase';
 import type { JobStreamEvent } from '@/hooks/use-job-stream';
@@ -142,8 +142,14 @@ export function DashboardIngestHero({ compact = false }: { compact?: boolean }) 
           if (file) onPickFile(file);
         }}
       />
-      <Button className="max-w-full" intent={compact ? 'outline' : 'primary'} size={compact ? 'base' : 'lg'} onClick={() => fileRef.current?.click()}>
-        <FileUp className="h-4 w-4" aria-hidden /><span className="truncate">{t('ingest.quick', { name: name ?? '' })}</span>
+      {compact && (
+        <Button intent="outline" onClick={() => router.push('/ingest')}>
+          <Plus className="h-4 w-4" aria-hidden />{t('explore.add')}
+        </Button>
+      )}
+      <Button className={compact ? 'w-9 p-0' : 'max-w-full'} intent={compact ? 'outline' : 'primary'}
+        title={t('ingest.quick', { name: name ?? '' })} size={compact ? 'base' : 'lg'} onClick={() => fileRef.current?.click()}>
+        <FileUp className="h-4 w-4" aria-hidden /><span className={compact ? 'sr-only' : 'truncate'}>{t('ingest.quick', { name: name ?? '' })}</span>
       </Button>
       {!compact && (
         <Button intent="outline" size="lg" onClick={() => router.push('/ingest')} aria-label={t('explore.other')}>

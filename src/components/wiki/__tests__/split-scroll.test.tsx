@@ -343,3 +343,31 @@ it('没有点击切换按钮时，跨断点重挂载也按同一个块恢复，�
     rect.mockRestore();
   }
 });
+
+it('放大原文后 Esc 逐层退出，先恢复双栏然后恢复阅读', async () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  render(
+    <WikiReadingView
+      content="Article"
+      slug="a"
+      title="A"
+      subjectSlug="study"
+      sourceCount={2}
+      tags={[]}
+      sources={[]}
+      created=""
+      updated=""
+      titleSlugMap={{}}
+      editHref="/wiki/edit/a"
+      backlinks={[]}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Show 2 source documents' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Expand source' }));
+  expect(screen.queryByRole('separator')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Restore comparison' })).toBeTruthy();
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.getByRole('separator', { name: 'Resize source pane' })).toBeTruthy();
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.queryByRole('combobox')).toBeNull();
+});

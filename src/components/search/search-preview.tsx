@@ -1,0 +1,153 @@
+'use client';
+
+import { useState, useEffect } from 'react';
+import { ArrowRight, ArrowUpRight } from 'lucide-react';
+import { useI18n } from '@/components/i18n-provider';
+import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/icon-button';
+import { useApiFetch } from '@/lib/api-fetch';
+import { parseSearchSnippet } from '@/lib/search-snippet';
+import type { SearchExcerpt, WorkspaceSearchHit } from '@/lib/contracts';
+
+export function SearchMark({ text, query }: { text: string; query: string }) {
+  const needle = query.trim();
+  const start = needle ? text.toLowerCase().indexOf(needle.toLowerCase()) : -1;
+  if (start < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, start)}
+      <mark>{text.slice(start, start + needle.length)}</mark>
+      {text.slice(start + needle.length)}
+    </>
+  );
+}
+
+export function Snippet({ text }: { text: string }) {
+  return (
+    <>
+      {parseSearchSnippet(text).map(({ text, highlighted }, i) =>
+        highlighted ? <mark key={i}>{text}</mark> : <span key={i}>{text}</span>,
+      )}
+    </>
+  );
+}
+
+/** 每次键盘选中项变更时重建，仅补齐摘要之外的正文预览。 */
+export function SearchPreview({
+  hit,
+  query,
+  name,
+  open,
+  active,
+}: {
+  hit: WorkspaceSearchHit;
+  query: string;
+  name: string;
+  open: (fresh: boolean) => void;
+  active: boolean;
+}) {
+  const { page, snippet } = hit;
+  const { t } = useI18n();
+  const api = useApiFetch();
+  const [passage, setPassage] = useState<SearchExcerpt>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const hasMatch = snippet.includes('<mark>');
+  useEffect(() => {
+    if (!active || hasMatch) return;
+    const media = window.matchMedia?.('(min-width: 768px)');
+    const controller = new AbortController();
+    let timer: number | undefined;
+    const update = () => {
+      window.clearTimeout(timer);
+      if (media && !media.matches) return;
+      timer = window.setTimeout(async () => {
+        const { signal } = controller;
+        try {
+          const slug = page.slug.split('/').map(encodeURIComponent).join('/');
+          const params = new URLSearchParams({ view: 'search-preview', subjectId: page.subjectId });
+          const res = await api('/api/pages/' + slug + '?' + params, { signal });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const data: SearchExcerpt = await res.json();
+          if (data.subjectId !== page.subjectId || data.slug !== page.slug) throw new Error('Page changed');
+          if (!signal.aborted) setPassage(data);
+        } catch {
+          if (!signal.aborted) setFailed(true);
+        }
+      }, 110);
+    };
+    update();
+    media?.addEventListener?.('change', update);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+      media?.removeEventListener?.('change', update);
+    };
+  }, [active, api, hasMatch, page.slug, page.subjectId, attempt]);
+  const summary = page.summary || (!hasMatch ? snippet : '');
+  return (
+    <>
+      <div className="flex items-center gap-3">
+        <span className="flex-1 truncate text-xs text-foreground-tertiary">
+          {t('search.subject', { name })}
+        </span>
+        <IconButton
+          aria-label={t('search.newTab')}
+          title={t('search.newTab')}
+          onClick={() => open(true)}
+          size="sm"
+        >
+          <ArrowUpRight />
+        </IconButton>
+      </div>
+      <h2 className="text-[23px] font-semibold leading-snug [overflow-wrap:anywhere]">
+        <SearchMark text={page.title} query={query} />
+      </h2>
+      {summary && (
+        <p className="font-prose text-[16px] leading-[1.85] text-prose-body [overflow-wrap:anywhere]">
+          <SearchMark text={summary} query={query} />
+        </p>
+      )}
+      {hasMatch && (
+        <>
+          <h3 className="text-sm font-semibold">{t('search.match')}</h3>
+          <p className="font-prose text-[16px] leading-[1.85] text-prose-body [overflow-wrap:anywhere]">
+            <Snippet text={snippet} />
+          </p>
+        </>
+      )}
+      {passage?.heading && (
+        <h3 className="text-sm font-semibold [overflow-wrap:anywhere]">
+          <SearchMark text={passage.heading} query={query} />
+        </h3>
+      )}
+      {passage?.excerpt && (
+        <p className="font-prose text-[16px] leading-[1.85] text-prose-body [overflow-wrap:anywhere]">
+          <SearchMark text={passage.excerpt} query={query} />
+        </p>
+      )}
+      {failed && (
+        <div className="flex items-center gap-3 text-xs text-foreground-secondary" role="alert">
+          {t('search.previewError')}
+          <Button
+            intent="outline"
+            size="sm"
+            onClick={() => {
+              setFailed(false);
+              setAttempt((n) => n + 1);
+            }}
+          >
+            {t('common.retry')}
+          </Button>
+        </div>
+      )}
+      {!failed && !hasMatch && !passage && (
+        <div aria-label={t('common.loading')} className="h-14 shrink-0 animate-pulse rounded-md bg-subtle" />
+      )}
+      <Button className="shrink-0 self-start" intent="outline" onClick={() => open(false)}>
+        {t('explore.open')}
+        <ArrowRight className="h-4 w-4" aria-hidden />
+      </Button>
+    </>
+  );
+}

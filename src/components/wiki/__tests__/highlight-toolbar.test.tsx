@@ -236,3 +236,11 @@ it('复制使用全文，顶部和左边缘处翻转、限位', async () => {
     Reflect.deleteProperty(navigator, 'clipboard');
   }
 });
+
+it('有来源时划词可直接查找原文，传递实际选文而非截断提示', () => {
+  const compare = vi.fn();
+  mockSelection.current = selectionInfo({ text: 'A…', copyText: 'A longer quotation' });
+  render(<SelectionAskButton containerRef={containerRef} onCompare={compare} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Find selection in sources' }));
+  expect(compare).toHaveBeenCalledWith('A longer quotation');
+});

@@ -25,6 +25,8 @@ interface LayoutInput {
   mode: WorkspaceMode;
   reading: boolean;
   comparing: boolean;
+  aiDocked?: boolean;
+  editing?: boolean;
   drawer: boolean;
   desktopCollapsed: boolean;
   desktopContextOpen: boolean | null;
@@ -33,15 +35,18 @@ interface LayoutInput {
 }
 
 const MIN_CONTENT = 640;
+export const AI_DOCK_WIDTH = 400;
 
 export function resolveWorkspace(input: LayoutInput) {
   const { viewport, reading, comparing, desktopCollapsed, desktopContextOpen } = input;
   const desktop = viewport >= 1024;
   const mode = desktop && reading ? input.mode : 'standard';
-  const navigation = desktop && mode === 'standard' && !desktopCollapsed && !comparing;
+  const canDockAi = viewport >= 1280 && !comparing && !input.editing && mode !== 'focus';
+  const ai = canDockAi && !!input.aiDocked;
   const narrow = desktop && viewport < 1280;
   const sheet = narrow && reading && !comparing && mode === 'standard' && input.drawer;
   const docked =
+    !ai &&
     desktop &&
     reading &&
     !comparing &&
@@ -65,9 +70,15 @@ export function resolveWorkspace(input: LayoutInput) {
       Number.isFinite(input.sidebarWidth) ? input.sidebarWidth : SIDEBAR_WIDTH_DEFAULT,
     ),
   );
+  const navigation =
+    desktop &&
+    mode === 'standard' &&
+    !desktopCollapsed &&
+    !comparing &&
+    (!ai || viewport - AI_DOCK_WIDTH - left >= 670);
   const rightMax =
     navigation && docked ? Math.min(CONTEXT_WIDTH_MAX, viewport - MIN_CONTENT - left) : CONTEXT_WIDTH_MAX;
-  return { desktop, narrow, mode, navigation, docked, sheet, left, leftMax, right, rightMax };
+  return { desktop, narrow, mode, ai, canDockAi, navigation, docked, sheet, left, leftMax, right, rightMax };
 }
 
 function subscribe(resize: () => void) {

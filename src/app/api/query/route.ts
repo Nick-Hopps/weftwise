@@ -16,6 +16,8 @@ import { resolveUserId } from '@/server/middleware/user';
 import { recordEvidenceBatch } from '@/server/services/record-evidence';
 import * as queue from '@/server/jobs/queue';
 import * as conversationsRepo from '@/server/db/repos/conversations-repo';
+import { getSource } from '@/server/db/repos/sources-repo';
+import { readSourcePresentation } from '@/server/sources/source-presentation';
 import * as pagesRepo from '@/server/db/repos/pages-repo';
 import { deriveConversationTitle } from '@/server/services/conversation-title';
 import { summarizeToolArgs } from '@/lib/tool-activity';
@@ -49,9 +51,11 @@ const QueryBodySchema = z.object({
     title: z.string(),
   })).optional(),
   messageReferences: z.array(z.object({
+    pageSlug: z.string().trim().min(1).optional(),
+    sourceId: z.string().trim().min(1).optional(),
     section: z.string().trim().max(500).nullable(),
     excerpt: z.string().trim().min(1).max(4_001),
-  }).strict()).max(MAX_USER_MESSAGE_REFERENCES).optional(),
+  }).strict().refine((ref) => !(ref.pageSlug && ref.sourceId))).max(MAX_USER_MESSAGE_REFERENCES).optional(),
   pageSlug: z.string().trim().min(1).optional(),
   subjectId: z.string().optional(),
   subjectSlug: z.string().optional(),
@@ -157,25 +161,30 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  if (requestedMessageReferences?.length && !pageSlug) {
-    return NextResponse.json(
-      { error: 'pageSlug is required when messageReferences are provided' },
-      { status: 400 },
-    );
+  // 显式选文可以来自同一主题的另一页。不要用当前页覆盖它，也不据此授予当前页操作。
+  const messageReferences: UserMessageReference[] = [];
+  for (const reference of requestedMessageReferences ?? []) {
+    const { section, excerpt, sourceId } = reference;
+    const common = { subjectSlug: subject.slug, section, excerpt };
+    if (sourceId) {
+      const source = getSource(sourceId);
+      if (!source || source.subjectId !== subject.id) {
+        return NextResponse.json({ error: 'Referenced source is unavailable', code: 'REFERENCE_UNAVAILABLE' }, { status: 400 });
+      }
+      messageReferences.push({
+        sourceId,
+        sourceTitle: readSourcePresentation(source).title ?? source.filename,
+        ...common,
+      });
+      continue;
+    }
+    const slug = reference.pageSlug ?? pageSlug;
+    const page = slug && pagesRepo.getPageBySlug(subject.id, slug);
+    if (!slug || !page) {
+      return NextResponse.json({ error: 'Referenced page is unavailable', code: 'REFERENCE_UNAVAILABLE' }, { status: 400 });
+    }
+    messageReferences.push({ pageSlug: slug, pageTitle: page.title, ...common });
   }
-
-  const referencePageTitle = pageSlug && requestedMessageReferences?.length
-    ? pagesRepo.getPageBySlug(subject.id, pageSlug)?.title
-    : undefined;
-  const messageReferences: UserMessageReference[] = pageSlug
-    ? (requestedMessageReferences ?? []).map((reference) => ({
-        pageSlug,
-        ...(referencePageTitle ? { pageTitle: referencePageTitle } : {}),
-        subjectSlug: subject.slug,
-        section: reference.section,
-        excerpt: reference.excerpt,
-      }))
-    : [];
 
   // Default: streaming SSE mode
   const encoder = new TextEncoder();
@@ -229,7 +238,7 @@ export async function POST(request: NextRequest) {
        */
       const recordTurnEvidence = (cits: WikiCitation[]) => {
         recordEvidenceBatch(
-          messageReferences.map((reference) => ({
+          messageReferences.filter((ref) => 'pageSlug' in ref).map((reference) => ({
             userId,
             subjectId: subject.id,
             slug: reference.pageSlug,

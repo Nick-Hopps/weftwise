@@ -11,23 +11,12 @@ import { hasWorkspaceOverlay, ReaderLayoutContext } from '@/components/layout/wo
 import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import {
-  Columns2,
-  History,
-  FileCode2,
-  FileText,
-  Globe,
-  ExternalLink,
-  Link2,
-  Loader2,
-  NotebookPen,
-  X,
-} from 'lucide-react';
+import { Columns2, History, Link2, Loader2, X } from 'lucide-react';
 import { ReadingFooter } from './reading-footer';
 import { ReadingConnections } from './reading-connections';
 import PageRenderer from './page-renderer';
-import { HtmlSourceFrame } from './html-source-frame';
-import { UrlSourcePreview } from './url-source-preview';
+import { ComparisonColumns, SourcePanel } from './source-comparison';
+import { useUIStore } from '@/stores/ui-store';
 import { OverlayPortal, useOverlayMotion } from '@/components/ui/overlay-portal';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { IconButton } from '@/components/ui/icon-button';
@@ -45,11 +34,9 @@ import { usePageReadBeacon } from './use-page-read-beacon';
 import { ArticleToc } from './article-toc';
 import { SectionLabel } from '@/components/ui/panel';
 import { useApiFetch } from '@/lib/api-fetch';
-import { renderMarkdown } from '@/lib/markdown-client';
-import { cn } from '@/lib/cn';
 import { findScrollContainer, restoreViewportTop, viewportTopWithin } from '@/lib/scroll-anchor';
 import { extractArticleToc } from '@/lib/article-toc';
-import type { PageSourceDoc, PageSourceFormat, ReadingConnectionsData, ReadingFooterData, ReadingScope } from '@/lib/contracts';
+import type { PageSourceDoc, ReadingConnectionsData, ReadingFooterData, ReadingScope } from '@/lib/contracts';
 import { useI18n } from '@/components/i18n-provider';
 
 interface BacklinkItem {
@@ -138,10 +125,11 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const articleRef = useRef<HTMLDivElement>(null);
 
   const [split, setSplit] = useState(false);
-  const [docs, setDocs] = useState<PageSourceDoc[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
+  const [expanded, setExpanded] = useState(false);
+  const [quote, setQuote] = useState('');
+  const [attempt, retry] = useState(0);
+  const [result, setResult] = useState<{ key: string; docs: PageSourceDoc[] | null; error: string | null }>();
+  const ask = useUIStore((s) => s.askAboutSelection);
   const { t } = useI18n();
   const canSplit = sourceCount > 0;
   const showSplit = split && canSplit;
@@ -171,6 +159,10 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
             };
         }
       }
+      if (!next) {
+        setQuote('');
+        setExpanded(false);
+      }
       setSplit(next);
     },
     [isMobile, scrollInColumn],
@@ -180,12 +172,15 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   useEffect(() => {
     if (!scrollInColumn) return;
     const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && !e.repeat && !hasWorkspaceOverlay())
-        closeSources();
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.repeat || hasWorkspaceOverlay())
+        return;
+      e.preventDefault();
+      if (expanded) setExpanded(false);
+      else closeSources();
     };
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
-  }, [scrollInColumn, closeSources]);
+  }, [scrollInColumn, closeSources, expanded]);
 
   // Restore the reader's split preference after hydration (avoids SSR mismatch).
   useEffect(() => {
@@ -203,41 +198,41 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     if (!canSplit) setSplit(false);
   }, [canSplit]);
 
-  // Drop cached sources when navigating between pages.
-  useEffect(() => {
-    setDocs(null);
-    setError(null);
+  const subject = useCurrentSubject();
+  const canAnnotate = Boolean(
+    subject.id && subject.slug === props.subjectSlug && (!reading || subject.id === reading.subjectId),
+  );
+  const key = JSON.stringify([props.subjectSlug, slug, reading?.subjectId, reading?.bodyVersion, attempt]);
+  const ready = !reading || canAnnotate;
+  const current = ready && result?.key === key ? result : undefined;
+  useLayoutEffect(() => {
+    setQuote('');
+    setExpanded(false);
   }, [props.subjectSlug, slug]);
-
-  // Fetch source documents lazily, the first time the panel is opened.
-  // Deps are intentionally minimal: including `loading`/`apiFetch` here would
-  // cancel the in-flight request on the next render and deadlock the spinner.
+  // 恢复上次对照时，工作区可能还处于另一个主题。先核对身份再取文件。
   useEffect(() => {
-    if (!showSplit || docs !== null) return;
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    (async () => {
+    if (!showSplit || !ready || current) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void (async () => {
       try {
-        const res = await apiFetch(`/api/sources?slug=${encodeURIComponent(slug)}`);
-        if (!res.ok) throw new Error(`Failed to load sources (${res.status})`);
+        const res = await apiFetch(`/api/sources?slug=${encodeURIComponent(slug)}`, { signal });
+        if (!res.ok) throw new Error(String(res.status));
         const data = (await res.json()) as { sources: PageSourceDoc[] };
-        if (!cancelled) setDocs(data.sources ?? []);
+        if (!signal.aborted) setResult({ key, docs: data.sources ?? [], error: null });
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        if (!cancelled) setLoading(false);
+        if (!signal.aborted) setResult({ key, docs: null, error: String(err) });
       }
     })();
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showSplit, docs, slug, props.subjectSlug]);
-
-  const subject = useCurrentSubject();
-  const canAnnotate = Boolean(subject.id && subject.slug === props.subjectSlug);
-  const session = useReadingSession({ articleRef, inColumn: scrollInColumn, slug, content: props.content, reading });
+    return () => controller.abort();
+  }, [showSplit, ready, current, key, apiFetch, slug]);
+  const session = useReadingSession({
+    articleRef,
+    inColumn: scrollInColumn,
+    slug,
+    content: props.content,
+    reading,
+  });
   const tracking = reading && canAnnotate && subject.id === reading.subjectId;
   const explainCards = useExplainCards(slug, props.subjectSlug);
   const pageHighlights = usePageHighlights(canAnnotate ? slug : null);
@@ -317,7 +312,12 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
 
   const article = (
     <div className="wiki-reading-layout">
-      <ArticleToc managedAnchor={!!reading} headings={tocHeadings} containerRef={articleRef} useContainerScroll={scrollInColumn} />
+      <ArticleToc
+        managedAnchor={!!reading}
+        headings={tocHeadings}
+        containerRef={articleRef}
+        useContainerScroll={scrollInColumn}
+      />
       <div className="wiki-reading-body min-w-0">
         <PageRenderer
           {...rendererProps}
@@ -329,7 +329,13 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
           headerExtra={
             <>
               {tracking && (
-                <ReadingUpdates key={reading.bodyVersion} reading={reading} session={session} slug={slug} title={props.title} />
+                <ReadingUpdates
+                  key={reading.bodyVersion}
+                  reading={reading}
+                  session={session}
+                  slug={slug}
+                  title={props.title}
+                />
               )}
               <ReadingConnections links={connections} subjectSlug={props.subjectSlug} />
               {explainCards.isError && (
@@ -348,25 +354,32 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
             </>
           }
         />
-        {footer
-          ? <ReadingFooter data={footer} subjectSlug={props.subjectSlug} />
-          : <Backlinks backlinks={backlinks} />}
+        {footer ? (
+          <ReadingFooter data={footer} subjectSlug={props.subjectSlug} />
+        ) : (
+          <Backlinks backlinks={backlinks} />
+        )}
       </div>
     </div>
   );
 
   const sources = (
-    <div className="flex h-full min-h-0 flex-col bg-surface">
-      <div className="flex shrink-0 items-center justify-between border-b border-border px-3 py-1 text-sm font-medium">
-        {t('wiki.sources.count', { count: sourceCount })}
-        <IconButton data-initial-focus aria-label={t('common.close')} onClick={closeSources}>
-          <X />
-        </IconButton>
-      </div>
-      <div className="min-h-0 flex-1">
-        <SourcesPane docs={docs} loading={loading} error={error} />
-      </div>
-    </div>
+    <SourcePanel
+      key={key}
+      docs={current?.docs ?? null}
+      loading={!current}
+      error={current?.error ?? null}
+      quote={quote}
+      expanded={expanded}
+      close={closeSources}
+      retry={() => retry((count) => count + 1)}
+      toggle={isMobile ? undefined : () => setExpanded((value) => !value)}
+      onQuote={(doc, text) => {
+        if (!canAnnotate) return;
+        if (isMobile) closeSources();
+        ask({ section: null, text, source: { id: doc.id, title: doc.title || doc.name } });
+      }}
+    />
   );
 
   const dock = useReadingDock();
@@ -422,6 +435,14 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
         )}
       <SelectionAskButton
         containerRef={articleRef}
+        onCompare={
+          canSplit && canAnnotate
+            ? (text) => {
+                setQuote(text);
+                if (!showSplit) changeSplit(true);
+              }
+            : undefined
+        }
         onExplain={
           canAnnotate && !explainCards.generating
             ? (selection) => {
@@ -484,18 +505,13 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
 
   if (scrollInColumn) {
     return (
-      <div className="flex flex-col lg:h-[calc(100vh-var(--header-height))]">
-        <div className="grid grid-cols-1 lg:grid-cols-2 lg:flex-1 lg:min-h-0">
-          <div ref={articleRef} className="wiki-reading-container relative min-w-0 lg:overflow-y-auto">
-            <ReadingProgress containerRef={articleRef} useContainerScroll={scrollInColumn} />
-            {article}
-            {annotations}
-          </div>
-          <div className="min-w-0 border-t border-border bg-canvas lg:border-l lg:border-t-0 lg:min-h-0 lg:overflow-hidden">
-            {sources}
-          </div>
+      <ComparisonColumns expanded={expanded} source={sources}>
+        <div ref={articleRef} className="wiki-reading-container relative min-w-0 overflow-y-auto">
+          <ReadingProgress containerRef={articleRef} useContainerScroll={scrollInColumn} />
+          {article}
+          {annotations}
         </div>
-      </div>
+      </ComparisonColumns>
     );
   }
 
@@ -514,9 +530,18 @@ function SourceDrawer({ close, children }: { close: () => void; children: React.
   const motion = useOverlayMotion();
   const ref = useDialogFocus(!motion?.inert, true, close);
   return (
-    <div {...motion} data-motion="drawer-right" ref={ref} role="dialog" aria-modal="true"
-      aria-label={t('wiki.sources.heading')} className="fixed inset-0 z-sheet flex justify-end bg-overlay/40"
-      onClick={e => { if (e.target === e.currentTarget) close(); }}>
+    <div
+      {...motion}
+      data-motion="drawer-right"
+      ref={ref}
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('wiki.sources.heading')}
+      className="fixed inset-0 z-sheet flex justify-end bg-overlay/40"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+    >
       <div className="h-full min-w-0 w-full max-w-xl shadow-lg">{children}</div>
     </div>
   );
@@ -547,147 +572,5 @@ function Backlinks({ backlinks }: { backlinks: BacklinkItem[] }) {
         </ul>
       </div>
     </div>
-  );
-}
-
-// ── Sources pane ──────────────────────────────────────────────────────────────
-
-const FORMAT_ICON: Record<PageSourceFormat, typeof FileText> = {
-  pdf: FileText,
-  markdown: FileCode2,
-  html: Globe,
-  text: NotebookPen,
-};
-
-function SourcesPane({
-  docs,
-  loading,
-  error,
-}: {
-  docs: PageSourceDoc[] | null;
-  loading: boolean;
-  error: string | null;
-}) {
-  const { t } = useI18n();
-  const [active, setActive] = useState('');
-  if (error) return <div role="alert" className="p-8 text-sm text-danger">{error}</div>;
-
-  if (loading || docs === null) {
-    return (
-      <div className="flex h-full items-center justify-center gap-2 p-8 text-sm text-foreground-tertiary">
-        <Loader2 className="h-4 w-4 animate-spin" /> {t('wiki.sources.loading')}
-      </div>
-    );
-  }
-  if (docs.length === 0) {
-    return (
-      <div className="p-8 text-sm text-foreground-tertiary">
-        {t('wiki.sources.empty')}
-      </div>
-    );
-  }
-
-  const src = docs.find(d => d.id === active) ?? docs[0];
-  const Icon = FORMAT_ICON[src.format];
-  function label(doc: PageSourceDoc) {
-    const site = doc.sourceUrl?.split('/')[2];
-    return [...new Set([doc.title, site, doc.name].filter(Boolean))].join(' · ');
-  }
-
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 space-y-1 border-b border-border px-3 py-2">
-        <div className="flex items-center gap-2">
-          <Icon className="h-4 w-4 shrink-0 text-accent" />
-          <select aria-label={t('wiki.sources.choose')} value={src.id} onChange={e => setActive(e.target.value)}
-            className="h-9 min-w-0 flex-1 truncate rounded-md border border-border bg-surface px-2 text-sm">
-            {docs.map((doc, index) => <option key={doc.id} value={doc.id}>{index + 1}. {doc.added && doc.added + ' · '}{label(doc)}</option>)}
-          </select>
-        </div>
-        {label(src).length > 14 && (
-          <div className="max-h-[12dvh] overflow-auto break-all text-xs text-foreground-secondary">{label(src)}</div>
-        )}
-      </div>
-
-      {/* source meta line */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle bg-surface px-4 py-2.5 text-xs text-foreground-tertiary">
-        <span className="font-semibold uppercase tracking-wide text-foreground-secondary">
-          {src.meta ?? src.format}
-        </span>
-        {src.truncated && (
-          <>
-            <span className="opacity-50">·</span>
-            <span>{t('wiki.previewTruncated')}</span>
-          </>
-        )}
-        <span className="ml-auto inline-flex flex-wrap items-center gap-3">
-          {src.sourceUrl && (
-            <a
-              href={src.sourceUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
-            >
-              <ExternalLink className="h-3 w-3" /> {t('source.openOriginal')}
-            </a>
-          )}
-        </span>
-      </div>
-
-      {/* document body */}
-      <div key={src.id} className={cn('motion-content min-h-0 flex-1 overflow-auto overscroll-contain', src.format === 'pdf' ? 'bg-canvas' : 'bg-surface')}>
-        <SourceBody source={src} />
-      </div>
-    </div>
-  );
-}
-
-function SourceBody({ source }: { source: PageSourceDoc }) {
-  // PDF/HTML 与首页一致：直接由浏览器加载完整原始文件（PDF 原生阅读器 / 沙箱 iframe）。
-  const rawUrl = `/api/sources/${source.id}/raw`;
-
-  if (source.format === 'pdf') {
-    return (
-      <iframe src={rawUrl} title={source.name} className="h-[80vh] w-full border-0 lg:h-full" />
-    );
-  }
-
-  if (source.format === 'markdown') {
-    return (
-      <div className="mx-auto max-w-[66ch] break-words px-5 pb-[72px] pt-6 sm:px-7">
-        <div className="font-prose text-[length:var(--wiki-body-font-size)] leading-[1.9] text-prose-body [&_blockquote]:my-4 [&_blockquote]:border-l-2 [&_blockquote]:border-prose-quote [&_blockquote]:pl-4 [&_code]:rounded-sm [&_code]:bg-prose-code-bg [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.875em] [&_h1]:mb-3 [&_h1]:mt-6 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:text-prose-heading [&_h2]:mb-2 [&_h2]:mt-5 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-prose-heading [&_li]:mb-1 [&_ol]:mb-4 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:mb-4 [&_pre]:my-4 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-prose-code-bg [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-sm [&_strong]:font-semibold [&_strong]:text-prose-heading [&_ul]:mb-4 [&_ul]:list-disc [&_ul]:pl-6">
-          {renderMarkdown(source.text ?? '')}
-        </div>
-      </div>
-    );
-  }
-
-  if (source.format === 'html') {
-    if (source.sourceUrl) {
-      return (
-        <UrlSourcePreview
-          src={source.sourceUrl}
-          title={source.name}
-          readerText={source.text}
-          readerTextTruncated={source.readerTextTruncated}
-          className="h-[80vh] lg:h-full"
-        />
-      );
-    }
-    return (
-      <HtmlSourceFrame
-        src={rawUrl}
-        title={source.name}
-        safety={source.htmlSafety}
-        className="h-[80vh] lg:h-full"
-      />
-    );
-  }
-
-  // text
-  return (
-    <pre className="m-0 max-w-[78ch] whitespace-pre-wrap break-words px-7 pb-[72px] pt-7 font-mono text-[13px] leading-[21px] text-prose-body">
-      {source.text}
-    </pre>
   );
 }

@@ -1,5 +1,5 @@
 import { ReadingLocationSchema, type ReadingDetail, type ReadingLocation } from '@/lib/contracts';
-import { resumeLocation, SEARCH_LOCATION_EVENT, takeSearch } from '@/lib/reading-navigation';
+import { receiveSearchTab, resumeLocation, SEARCH_LOCATION_EVENT, takeSearch } from '@/lib/reading-navigation';
 import { decodeRouteSegment } from '@/lib/route-params';
 import { capturePosition, findSearchBlock, measureBody, restorePosition } from './reading-position';
 import type { ReadingVisit } from './reading-visit';
@@ -150,6 +150,7 @@ export function trackReading({
   }
 
   const intent = () => {
+    releaseTab?.();
     cancelPositioning();
     intentUntil = time() + 1200;
   };
@@ -204,6 +205,9 @@ export function trackReading({
   };
   visit.visible(!document.hidden && !entry.comparing, time());
   enter();
+  const releaseTab = receiveSearchTab(subjectId,slug,terms=>{
+    if(active())search(terms);
+  });
   // 无主动移动时只检查正文是否仍然能放进一屏，无需重新找段落、计算指纹。
   const beginning: ReadingLocation = { ratio: 0, headingId: null, block: null };
   const tick = window.setInterval(() => {
@@ -235,6 +239,7 @@ export function trackReading({
       update();
     },
     destroy() {
+      releaseTab?.();
       leave();
       unmark();
       observer?.disconnect();

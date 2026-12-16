@@ -63,7 +63,7 @@ AI SDK 5 底层使用 `streamObject` / `streamText`，一次性结果也先流�
 
 ## 8. 检索与评估
 
-界面搜索从 `components/search/command-palette.tsx` 经 `useWikiSearch` 进入 `GET /api/search` 和 `pages-repo.ts::searchWorkspacePages`。每次打开默认显式传 `scope=all`，切回当前主题后按 `subjectId` 限定。标题片段和 FTS 结果按页面身份合并，跳转带目标主题。问答检索仍限当前主题。
+界面搜索从 `components/search/command-palette.tsx` 经 `useWikiSearch` 进入 `GET /api/search` 和 `pages-repo.ts::searchWorkspacePages`。每次打开默认显式传 `scope=all`，切回当前主题后按 `subjectId` 限定。标题片段和 FTS 结果按页面身份合并，跳转带目标主题。问答检索仍限当前主题。空输入显式传 `recent=1`，借助 `recentlyReadPages` 按主题和 slug 关联阅读清单。桌面预览缺少命中段落时才请求目标文章的 `view=search-preview`。新标签通过 15 秒内有效的同源 BroadcastChannel 接手定位词，失败仍可打开文章。
 
 阅读 `search/vector-math.ts`、`semantic-search.ts`、`hybrid-retrieval.ts`、`web-search.ts`、`eval-metrics.ts`。
 
@@ -90,6 +90,10 @@ Runtime 支持 sequence/map/fanout/verify/supplement；阶段页面经 overlay �
 `skills/builtin-manifest.ts` 是内置技能与历史原版 hash 的来源；用户改版不被自动升级覆盖。`tools/profiles.ts` + `compile.ts` 强制工具 allowlist、sideEffect、Subject、page scope 与 job capability。Query 只有 read/propose；Fix/Curate 才有受 Guard 限制的真实写工具。Ingest Enricher 的图片也先暂存，不任意写盘。
 
 ## 11. Ask AI 与批准执行
+
+`ask-ai-floating-panel.tsx` 在悬浮、停靠、收起时保留同一聊天实例。停靠宽 400px，与阅读助手互斥。Zustand 记住各主题最后的会话 ID，`use-chat-draft.ts` 按主题和会话把草稿与引用写入 sessionStorage。首次收到会话编号时迁移下一问。恢复会话并行加载消息和待审批操作，切换时终止旧流，恢复失败可以重试。
+
+`messageReferences` 中的文章或文件由 Web 端在当前主题重新查证。明确的摘录可脱离当前文章，只有仍附加的本页正文选区能提供 `selection` 块坐标。来源不会写入页面追问证据。草稿、手动选文和回答 citations 的用途各自独立。
 
 阅读 `services/query-service.ts`、`query-intent.ts`、`query-tools.ts`、`citation-extract.ts`、`pending-action-service.ts` 与 `pending-action-finalizer.ts`。
 
@@ -139,7 +143,7 @@ UI 状态放 Zustand，当前 persist v7；全局设置/读者背景由服务器
 
 阅读 [Components 模块说明](../src/components/CLAUDE.md)，再看 `layout/shell.tsx`、`ask-ai-floating-panel.tsx`、`context-panel-context-tab.tsx` 和各工作台组件。
 
-首页用 `getSubjectGraph` 获取当前主题页面与有向边。`dashboard/exploration.ts` 选取相邻页面最多的起点。`explorer.tsx` 提供局部图、关联列表和前一步，打开全图才载入 Cytoscape。窄屏预览移到图下。
+首页用 `getSubjectGraph` 获取当前主题页面与有向边。`dashboard/exploration.ts` 选取相邻页面最多的起点。`explorer.tsx` 提供局部图、关联列表和前一步，打开全图才载入 Cytoscape。窄屏预览移到图下。首页和侧栏用 `use-reading-list.ts` 共享主题进度，首页首屏可用服务端记录。完整图谱的 `GraphNavigator` 按节点 slug 定位，图例和证据位于绘图区外。结构色取关联页中最常见的三个首标签，掌握度只用原有证据。
 
 桌面布局由 `layout/workspace-layout.ts` 根据窗口、阅读模式、来源对照和本机偏好推导。普通模式在 1440px 起默认停靠右栏，1280–1439px 默认只显示左栏，1024–1279px 按需从右侧打开抽屉。阅读模式收起左栏，专注模式隐藏两栏及目录。Esc 优先退出浮层和来源对照，再退出临时布局。左栏收起时，主题和搜索入口移到内容工具栏。窄于 1024px 继续使用手机抽屉。
 
@@ -147,7 +151,7 @@ UI 状态放 Zustand，当前 persist v7；全局设置/读者背景由服务器
 
 阅读布局由导航、正文与阅读助手组成。`layout/reading-dock.tsx` 把同一套目录、进度和页面动作接到右栏、抽屉及桌面工具栏。普通视图跟踪主滚动区，来源对照单独跟踪正文列。顶部和助手底部显示本次滚动到的正文比例，文末导航不计入分母。侧栏状态独立持久化，信息栏显示最远进度。短文在入场动画结束后复测，避免把临时位移算作可滚动内容。
 
-正文偏好通过全局设置注入根属性和 CSS 变量。阅读页显式传入 `interactive`，`lib/reading-media.ts` 在 KaTeX 处理前保留代码、公式、表格的块锚点。双链预览使用 `view=preview`，仅返回索引摘要等字段。阅读助手的出入链可能来自其他主题，`useSubjectDirectory` 用来源主题 ID 查找名称和跳转所需的 slug。Ask AI 是独立悬浮工作面。正文选区/空白双击触发问答，Graph 显示结构或掌握度。Subjects 支持创建、切换、删除和 ZIP 迁移，Tags/Health/History 复用工作台布局，Settings 汇集全局参数、读者背景、Web Search、模型和用量。Models 通过 `/api/settings/models` 检查本机 CLI、管理独立 Codex 授权和编辑文本路由。账号由 CLI 管理，路由以项目目录的 `llm-config.json` 为准。专用凭据目录必须与 vault 分离。修改默认文本模型会固定原有生图选择，向量和图片任务只读。
+正文偏好通过全局设置注入根属性和 CSS 变量。阅读页显式传入 `interactive`，`lib/reading-media.ts` 在 KaTeX 处理前保留代码、公式、表格的块锚点。双链预览使用 `view=preview`，仅返回索引摘要等字段。阅读助手的出入链可能来自其他主题，`useSubjectDirectory` 用来源主题 ID 查找名称和跳转所需的 slug。`wiki/source-comparison.tsx` 负责分栏、调宽、文件滚动位置及缩放。选文定位限定在本地可见文本，`source-position.ts` 验证唯一匹配后创建 DOM Range。HTML 和 PDF 沿用独立预览。正文选区/空白双击触发问答，Graph 显示结构或掌握度。Subjects 支持创建、切换、删除和 ZIP 迁移，Tags/Health/History 复用工作台布局，Settings 汇集全局参数、读者背景、Web Search、模型和用量。Models 通过 `/api/settings/models` 检查本机 CLI、管理独立 Codex 授权和编辑文本路由。账号由 CLI 管理，路由以项目目录的 `llm-config.json` 为准。专用凭据目录必须与 vault 分离。修改默认文本模型会固定原有生图选择，向量和图片任务只读。
 
 ## 17. 跟踪与验证
 

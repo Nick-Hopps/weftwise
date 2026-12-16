@@ -5,8 +5,11 @@
  * 首页在打开时首次创建图，阅读页复用上下文中的图。两种入口共用缩放与退出逻辑。
  */
 
+import { GRAPH_GROUP_COLORS } from '@/lib/theme/graph-groups';
+import type { GraphStats } from './use-wiki-graph';
 import { fitFullscreen } from './label-placement';
-import { GraphLabels, GraphSelection } from './graph-labels';
+import { GraphLabels } from './graph-labels';
+import { GraphNavigator } from './graph-navigator';
 import { useEffect } from 'react';
 import type cytoscape from 'cytoscape';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
@@ -31,7 +34,7 @@ interface FullscreenGraphProps {
   fullscreenRef: React.RefObject<HTMLDivElement | null>;
   graphRef: React.RefObject<cytoscape.Core | null>;
   children?: React.ReactNode;
-  stats: { nodes: number; edges: number; orphans: number };
+  stats: GraphStats;
   hasCurrent: boolean;
   onRecenter: () => void;
   onClose: () => void;
@@ -44,7 +47,10 @@ interface FullscreenGraphProps {
 }
 
 export function FullscreenGraph({
-  cy, currentSlug, onFocusPage, onNavigate,
+  cy,
+  currentSlug,
+  onFocusPage,
+  onNavigate,
   motion,
   fullscreenRef,
   graphRef,
@@ -122,9 +128,7 @@ export function FullscreenGraph({
       {/* Top bar */}
       <header className="relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-border bg-surface/90 px-4 py-3 backdrop-blur sm:px-6">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h2 className="text-base font-semibold tracking-tight text-foreground">
-            {t('graph.title')}
-          </h2>
+          <h2 className="text-base font-semibold tracking-tight text-foreground">{t('graph.title')}</h2>
           <span className="text-xs tabular-nums leading-5 text-foreground-secondary">
             {mastery && masteryDist ? (
               // 数字不印在节点上（label 已是标题，再叠数字会挤爆；且四态本就不是标量分数，
@@ -146,15 +150,15 @@ export function FullscreenGraph({
                 {stats.orphans > 0 && (
                   <>
                     <span className="mx-1.5 text-foreground-disabled">·</span>
-                    <span className="text-foreground-tertiary">{t('graph.orphans', { count: stats.orphans })}</span>
+                    <span className="text-foreground-tertiary">
+                      {t('graph.orphans', { count: stats.orphans })}
+                    </span>
                   </>
                 )}
               </>
             )}
           </span>
-          {masteryError && (
-            <span className="text-xs text-danger">{t('graph.mastery.loadFailed')}</span>
-          )}
+          {masteryError && <span className="text-xs text-danger">{t('graph.mastery.loadFailed')}</span>}
         </div>
         <div className="ml-auto flex max-w-full items-center gap-1.5 max-sm:w-full max-sm:[&>div]:mr-auto [&>button]:shrink-0">
           {/* 切换入口**只在这里**——掌握度是一次主动的审计动作，不是常驻视图状态，
@@ -191,57 +195,109 @@ export function FullscreenGraph({
       </header>
 
       {/* Canvas */}
-      <div className="relative min-h-0 min-w-0 flex-1">
-        <div ref={fullscreenRef} className="absolute inset-0" />
-        {stats.nodes > 0 && (
-          <div data-graph-control className="absolute left-3 top-3 flex flex-col gap-1 rounded-lg border border-border bg-surface/95 p-1 shadow-sm lg:left-5 lg:top-5">
-            <IconButton onClick={() => zoomBy(1.4)} aria-label={t('wiki.diagram.zoomIn')} title={t('wiki.diagram.zoomIn')}><Plus /></IconButton>
-            <IconButton onClick={() => zoomBy(1 / 1.4)} aria-label={t('wiki.diagram.zoomOut')} title={t('wiki.diagram.zoomOut')}><Minus /></IconButton>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="graph-board relative min-h-0 min-w-0 flex-1">
+            <div ref={fullscreenRef} className="absolute inset-0" />
+            {cy && <GraphLabels cy={cy} selected={selectedSlug ?? currentSlug} />}
+            {children}
           </div>
+          <div
+            data-graph-legend=""
+            className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border bg-surface px-4 py-2.5 text-xs"
+          >
+            {stats.nodes > 0 && (
+              <div className="inline-flex items-center rounded-lg border border-border">
+                <IconButton
+                  size="sm"
+                  onClick={() => zoomBy(1 / 1.4)}
+                  aria-label={t('wiki.diagram.zoomOut')}
+                  title={t('wiki.diagram.zoomOut')}
+                >
+                  <Minus />
+                </IconButton>
+                <IconButton
+                  size="sm"
+                  onClick={() => zoomBy(1.4)}
+                  aria-label={t('wiki.diagram.zoomIn')}
+                  title={t('wiki.diagram.zoomIn')}
+                >
+                  <Plus />
+                </IconButton>
+              </div>
+            )}
+            <span className="hidden text-[11px] font-medium text-foreground-tertiary lg:block">
+              {t('graph.legend')}
+            </span>
+            {mastery ? (
+              <>
+                <LegendRow color="var(--color-graph-mastery-mastered)" label={t('graph.mastery.mastered')} />
+                <LegendRow color="var(--color-graph-mastery-exposed)" label={t('graph.mastery.exposed')} />
+                <LegendRow
+                  color="var(--color-graph-mastery-struggling)"
+                  label={t('graph.mastery.struggling')}
+                  ring
+                />
+                <LegendRow color="var(--color-graph-orphan)" label={t('graph.mastery.unknown')} />
+              </>
+            ) : (
+              <>
+                <LegendRow
+                  color="var(--color-graph-active)"
+                  label={hasCurrent && !selectedSlug ? t('graph.currentPage') : t('graph.active')}
+                  ring
+                />
+                {stats.groups?.map((tag, index) => (
+                  <LegendRow key={tag} color={'var(' + GRAPH_GROUP_COLORS[index] + ')'} label={tag} />
+                ))}
+                <LegendRow
+                  color="var(--color-graph-node)"
+                  label={t(stats.groups?.length ? 'graph.other' : 'graph.linkedPage')}
+                />
+                <LegendRow color="var(--color-graph-orphan)" label={t('graph.orphan')} />
+              </>
+            )}
+            <span
+              data-graph-control
+              className="ml-auto hidden items-center gap-2 text-xs text-foreground-tertiary xl:inline-flex"
+            >
+              <Kbd>{t('graph.input.drag')}</Kbd>
+              {t('graph.drag')}
+              <Kbd>{t('graph.input.click')}</Kbd>
+              {t(mastery ? 'graph.clickInspect' : 'graph.click')}
+              <Kbd>Esc</Kbd>
+              {t('graph.close')}
+            </span>
+          </div>
+        </div>
+        {(cy || (mastery && selectedSlug)) && (
+          <aside className="graph-navigator relative z-10 flex min-h-0 min-w-0 shrink-0 flex-col border-border bg-surface">
+            {cy && (
+              <GraphNavigator
+                cy={cy}
+                selected={selectedSlug ?? currentSlug ?? null}
+                subjectSlug={subjectSlug}
+                mastery={mastery}
+                onClose={openPage}
+              />
+            )}
+            {mastery &&
+              (selectedSlug ? (
+                <MasteryInspector
+                  key={selectedSlug}
+                  slug={selectedSlug}
+                  title={cy?.getElementById(selectedSlug).data('label')}
+                  subjectSlug={subjectSlug}
+                  onNavigate={openPage}
+                  onClose={onCloseInspector}
+                />
+              ) : (
+                <p className="px-5 pb-4 text-sm leading-6 text-foreground-secondary">
+                  {t('graph.evidenceHelp')}
+                </p>
+              ))}
+          </aside>
         )}
-        {cy && <GraphLabels cy={cy} selected={selectedSlug ?? currentSlug} />}
-        {children}
-      </div>
-
-      {cy && <GraphSelection cy={cy} selected={selectedSlug} mastery={mastery} onClose={openPage} />}
-
-      {/* Floating legend — top-right of canvas area (avoids dev overlay + profile badge) */}
-      <div data-graph-control className="pointer-events-none z-10 flex flex-wrap justify-center gap-x-4 gap-y-2 border-t border-border bg-surface/95 px-4 py-3 text-xs lg:absolute lg:right-5 lg:top-20 lg:flex-col lg:rounded-lg lg:border lg:shadow-sm">
-        <span className="hidden text-[11px] font-medium text-foreground-tertiary lg:block">{t('graph.legend')}</span>
-        {mastery ? (
-          <>
-            <LegendRow color="var(--color-graph-mastery-mastered)" label={t('graph.mastery.mastered')} />
-            <LegendRow color="var(--color-graph-mastery-exposed)" label={t('graph.mastery.exposed')} />
-            <LegendRow color="var(--color-graph-mastery-struggling)" label={t('graph.mastery.struggling')} ring />
-            <LegendRow color="var(--color-graph-orphan)" label={t('graph.mastery.unknown')} />
-          </>
-        ) : (
-          <>
-            <LegendRow color="var(--color-graph-active)" label={hasCurrent ? t('graph.currentPage') : t('graph.active')} ring />
-            <LegendRow color="var(--color-graph-node)" label={t('graph.linkedPage')} />
-            <LegendRow color="var(--color-graph-orphan)" label={t('graph.orphan')} />
-          </>
-        )}
-      </div>
-
-      {mastery && selectedSlug && (
-        <MasteryInspector slug={selectedSlug} subjectSlug={subjectSlug} onNavigate={openPage} onClose={onCloseInspector} />
-      )}
-
-      {/* Operation hint — bottom-right */}
-      <div data-graph-control className="pointer-events-none absolute bottom-20 right-5 z-10 hidden items-center lg:flex gap-3 text-[11px] text-foreground-tertiary">
-        <HintChip>
-          <Kbd>{t('graph.input.drag')}</Kbd>
-          <span>{t('graph.drag')}</span>
-        </HintChip>
-        <HintChip>
-          <Kbd>{t('graph.input.click')}</Kbd>
-          <span>{mastery ? t('graph.clickInspect') : t('graph.click')}</span>
-        </HintChip>
-        <HintChip>
-          <Kbd>Esc</Kbd>
-          <span>{t('graph.close')}</span>
-        </HintChip>
       </div>
     </div>
   );
@@ -249,17 +305,13 @@ export function FullscreenGraph({
 
 function LegendRow({ color, label, ring }: { color: string; label: string; ring?: boolean }) {
   return (
-    <div className="flex items-center gap-2 text-foreground-secondary">
+    <div title={label} className="flex min-w-0 max-w-[140px] items-center gap-2 text-foreground-secondary">
       <span
         aria-hidden
-        className={cn('h-2.5 w-2.5 rounded-full', ring && 'ring-2 ring-offset-1 ring-offset-surface')}
+        className={cn('h-2.5 w-2.5 shrink-0 rounded-full', ring && 'ring-2 ring-offset-1 ring-offset-surface')}
         style={{ backgroundColor: `rgb(${color})`, boxShadow: ring ? `0 0 0 1.5px rgb(${color})` : undefined }}
       />
-      <span>{label}</span>
+      <span className="truncate">{label}</span>
     </div>
   );
-}
-
-function HintChip({ children }: { children: React.ReactNode }) {
-  return <span className="inline-flex items-center gap-1.5">{children}</span>;
 }

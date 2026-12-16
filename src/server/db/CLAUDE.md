@@ -39,6 +39,8 @@
 
 ### `pages-repo.ts`
 
+`recentlyReadPages(scope)` 用 `(subject_id,slug)` 内连接进度与页面，过滤元页，按记录更新时间倒序取前 12 项。只有显式 all 才跨主题。返回基本页面信息及最远进度，排除段落位置与历史正文。问答的用户引用仍存于用户消息的 JSON 列，允许同主题页面和来源文件两种身份。无需迁移表结构。
+
 `searchWorkspacePages` 按原匹配顺序去重，再调用 `wiki/search-preview.ts` 处理命令面板预览。
 
 `getPageDirectory(subjectId)` 同时返回本主题页面与含别名的标题映射，`getTitleToSlugMap` 复用该查询。
@@ -269,7 +271,7 @@ src/server/db/
 ├── schema.ts          # Drizzle schema（subjects / pages 复合 PK / target_subject_id）
 └── repos/
     ├── subjects-repo.ts       # 主题 CRUD + countPages + deleteWithContents/listInboundReferences
-    ├── pages-repo.ts          # 主题内读写和图谱，跨主题定位与搜索需显式调用
+    ├── pages-repo.ts          # 主题内读写和图谱，跨主题定位、搜索和最近阅读需显式调用
     ├── jobs-repo.ts           # 写入/查询带 subject_id
     ├── sources-repo.ts        # subject-scoped
     ├── settings-repo.ts       # 全局 key/value 设置（wikiLanguage + 4 个 agent 配置 key + agentAutoCurate）
@@ -286,6 +288,7 @@ src/server/db/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | P4 提供范围受限的最近阅读查询，继续复用原有阅读记录与角色区分的消息存储。 |
 | 2026-12-17 | 新增阅读记录表、索引、独立迁移、主题清单和正文对比基准。现有应用数据不回填。 |
 | 2026-12-16 | 新增全局阅读字体、正文出链查询与解释卡条件重试和批量收起。不改表结构。 |
 | 2026-12-16 | 主题数量排除 meta。命令面板读取可清理的匹配上下文，问答保留原片段接口。 |

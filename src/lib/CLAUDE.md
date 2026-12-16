@@ -16,14 +16,14 @@
 | `stable-hash.ts` | 🆕 `fnv1a(text)`：同步、非加密的 32 位 FNV-1a（UTF-8 字节，8 位小写 hex）。用于 quiz 的跨会话身份——`crypto.subtle` 是异步的，而计算发生在 remark 插件的同步 transformer 里 |
 | `slug.ts` | URL-safe slug 工具（与 `server/wiki/page-identity.ts` 配合） |
 | `route-params.ts` | `wikiSlugFromPath` 从阅读和编辑路径逐段解码页面 slug，非 Wiki 路径返回 null |
-| `path-display.ts` | 路径展示纯函数：安全解码 URL slug，并优先匹配页面元数据标题 |
+| `path-display.ts` | 路径展示纯函数：安全解码 URL slug，并优先匹配页面元数据标题。同一批结果内，`distinguishPageTitles` 只给同主题同名文章补路径 |
 | `contracts.ts` 中的 `ModelSettings` / `ModelEdit` / `ModelConnections` | 脱敏路由、单行修改与客户端连接状态。授权取消使用 ModelLoginState 返回终态 |
 | `api-fetch.ts` | 全局模型设置免注入 subjectId。客户端 `fetch` 封装 + `useApiFetch()` hook（自动注入 `?subjectId`，POST 由调用方在 body 中显式带） |
 | `math-delimiters.ts` | 🆕 数学定界符归一的**单一真实源**（`normalizeMathDelimiters` / `normalizeMathDelimitersWithStats`）。**必须保持零依赖**：它同时被 `'use client'` 的 `markdown-client.ts` 与服务端落库链路（Saga `createChangeset`、Subject ZIP 导入、repair 脚本）import，而后者跑在 worker / Route Handler 这类 Node 进程里——从 `markdown-client.ts` 取这个函数会顺带拉进整棵 React 组件树。抽离的唯一目的就是切断那条依赖边 |
 | `markdown-client.ts` | 客户端 markdown 解析（供 hover peek 等轻量场景）；`createRemarkQuiz()` 按 blockquote 内**首个** `thematicBreak` 把 `[!quiz]` 切成问题段 / 答案段（语言无关，不依赖「答案：」这类会随 `wikiLanguage` 漂移的标记；**没有 `thematicBreak` 时不折叠是刻意设计，不是遗漏**——语言标记兜底只放在摄入侧 `server/wiki/quiz-separator.ts`，见 `docs/specs/2026-07-28-quiz-answer-separator-guard.md` 约束 C1），答案段包进 `data-quiz-answer` 容器、问题段文本 hash 写 `data-quiz-id`；`RenderOptions.interactive` 是正文交互块的能力接缝（`{ pageSlug, subjectSlug }`），**只有 Wiki 阅读页会传**（wikilink 的 `assumedKnown` 纠错入口已随 reshape 退役删除）；`[[subject:page]]` 跨主题语法的渲染镜像，跨主题链接 href 用 `?s=<subject-slug>` query；wikilink 扫描在**同一 parent 的兄弟序列**上进行而非逐 text 节点（别名里的 `$…$` / `**…**` / `` `…` `` 会被更早的插件切成独立节点，把 `[[` 与 `]]` 分开），`[[`…`]]` 之间的节点原样进链接 children（故公式在链接内照常渲染），**target 段必须完整落在起始节点内**否则不成链，不成链的 token 一律原样保留不吞；**token 内不得出现裸方括号、别名里不得含 `link`/`image` 系节点**——判据对齐提取侧 `server/wiki/wikilinks.ts` 的 `[^\[\]]+?`（行内代码除外，提取侧先 mask 它），链接图只按提取侧建，渲染侧更宽松就会造出健康检查永远发现不了的链接，`link` 还会渲染成非法的嵌套 `<a>`；不变量是**渲染侧成的链必须是提取侧的子集**（单向，反向的既有偏差不动）——见 `docs/specs/2026-09-12-wikilink-alias-inline-nodes.md`；已接入 `remark-gfm`，支持表格/删除线/任务列表/自动链接（所有共用 `renderMarkdown()` 的消费方一并获得该能力）；`img` 覆盖：`/api/assets/` 的图只输出 `srcSet="<地址> 2x"`（不输出 `src`），按像素的一半显示，地址带空白或首尾逗号时退回普通 `src` |
 | `tags.ts` | Tags 工作台纯分析：标签摘要/覆盖率/格式变体/组合筛选，以及 `buildTagReviewQueue` / `filterTagReviewQueue` 即时投影格式变体、非重复单次标签与未标记页面；不持久化 Review 状态 |
 | `wiki-citation.ts` | Ask AI 来源纯函数：citation → 可点击 `/wiki/<slug>?s=` 路径、保存回答时的 current/cross Subject wikilink，以及**网页来源**侧的 `normalizeCitationUrl`（记录侧与解析侧必须共用同一把尺子）/ `isWebCitation` / `splitAnswerCitations`（混存数组 → `{wiki, web}`，同时是「不加迁移」的存量兼容层）|
-| `chat-reference.ts` | Ask AI 用户消息引用纯函数：把本轮 Passage 绑定到当前 Subject/page，过滤空摘录并限制最多 40 条，供即时消息展示与 API 持久化共用 |
+| `chat-reference.ts` | 选取时记录文章或文件身份。发送时生成同主题有界引用，过滤空摘录并限制最多 40 条。后端复核身份和标题 |
 | `selection-text.ts` | 🆕 正文选区文本纯函数：`normalizeSelectionText`（trim/空→null）/`truncateForContext`（4000 字符上限）/`selectionRefId`（djb2 哈希去重）/`findNearestHeadingText`（`HeadingScanNode` 结构子集，供 `hooks/use-text-selection` 消费） |
 | `search-snippet.ts` | 搜索片段纯函数：只解析 FTS 生成的受控 `<mark>` 对，返回普通/高亮文本段供 React 安全渲染；其他 HTML 与损坏标记保持普通文本 |
 | `ask-ai-floating-panel.ts` | Ask AI 悬浮工作面纯逻辑：锚点定位、受控尺寸最小/最大约束、窗口变化时矩形回收、移动 Sheet 下滑关闭阈值 |
@@ -41,7 +41,8 @@
 | `subjects-api.ts` | Subject CRUD 与 ZIP 导入导出的客户端 API 封装 |
 | `research-brief-storage.ts` | 研究提示词的 sessionStorage 暂存（不落库）：`briefStorageKey` / `readStoredBrief` / `writeStoredBrief` / `clearStoredBrief` / `readStoredBriefStates`，全部 try/catch，隐私模式静默失效 |
 | `reading-media.ts` | 阅读上下文在 KaTeX 渲染前包装媒体。保留块边界，链接内部不增加按钮，预览不获得判分能力 |
-| `reading-navigation.ts` | 侧栏续读地址、未读完筛选与摘要更新、一次性搜索目标传递。查询词不进入阅读记录 |
+| `reading-navigation.ts` | 侧栏续读地址、未读完筛选与摘要更新、一次性搜索目标传递。新标签用随机通道接收一次定位词，限制主题、slug 与 15 秒时限。查询词不进入地址与阅读记录 |
+| `theme/graph-groups.ts` | 定义三组图谱标签色变量，图例与 Canvas 一致，独立于掌握度 |
 | `reading-metrics.ts` | 页头与助手共用汉字、英文词计数。阅读分钟数按每分钟 250 个计数单位向上取整，仅用于估计 |
 | `body-font-size.ts` | 正文字号 CSS 边界：校验并格式化 `px` 值，把 `app_settings.bodyFontSize` 同步到根变量 `--wiki-body-font-size` |
 
@@ -72,7 +73,7 @@ IngestResult   { pagesCreated: string[], pagesUpdated: string[],
 WikiCitation  { pageSlug, excerpt, subjectSlug? }
 WebCitation   { url, title }          // 联网来源：只有身份与标题，刻意无 excerpt
 AnswerCitation = WikiCitation | WebCitation  // 判别字段 pageSlug / url，混存同一数组
-UserMessageReference { pageSlug, pageTitle?, subjectSlug, section, excerpt }
+UserMessageReference { subjectSlug, section, excerpt } & ({pageSlug, pageTitle?} | {sourceId, sourceTitle})
 QueryResult    { answer, citations: WikiCitation[], webCitations: WebCitation[], savedAsPage }
 LintFinding    { type, severity, pageSlug, description, suggestedFix }
 EnrichedLintFinding { ...LintFinding, id, subjectId, subjectSlug }
@@ -187,7 +188,7 @@ src/lib/
 ├── markdown-client.ts      # 客户端 markdown 渲染
 ├── reading-media.ts / reading-metrics.ts  # 媒体与阅读估时
 ├── tags.ts                 # 标签目录、组合筛选与 Review 清理队列纯分析
-├── chat-reference.ts       # Ask AI 用户消息 Passage → Subject/page 引用
+├── chat-reference.ts       # Ask AI 用户消息的文章与文件引用
 ├── selection-text.ts       # 🆕 正文选区文本纯函数（归一化/截断/id/最近标题）
 ├── tool-activity.ts        # 工具活动语义图标键、纯文本日志与参数脱敏（只显示 slug/字段名/mode，不泄露值或锚点）
 ├── job-started-event.ts    # 客户端后台任务启动事件的真实 type/label/queueStatus 契约
@@ -204,6 +205,7 @@ src/lib/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | P4 增加搜索预览、跨标签定位、结构标签色和可区分的问答引用契约，补齐中英文。 |
 | 2026-12-17 | 增加跨设备阅读契约、入口选择与正文定位、确认变更及学习路线的双语文案。 |
 | 2026-12-16 | 增加 ReadingFontSchema 和 18px 缺省字号、媒体块包装、阅读估时及中英文交互文案。正文链接显式带原主题。 |
 | 2026-12-16 | 新增工作台布局文案，扩展主题色对比度断言。 |

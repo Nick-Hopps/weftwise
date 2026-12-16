@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { GripHorizontal, Sparkles, X } from 'lucide-react';
+import { PanelRightOpen, PanelsTopLeft, Minus, Sparkles, X } from 'lucide-react';
 import { usePointerDrag } from '@/hooks/use-pointer-drag';
 import { useMatchesMobile } from '@/hooks/use-matches-mobile';
 import { useMotionPresence } from '@/hooks/use-motion-presence';
@@ -11,7 +11,6 @@ import { ContextPanelChatTab } from './context-panel-chat-tab';
 import { useI18n } from '@/components/i18n-provider';
 import { useUIStore } from '@/stores/ui-store';
 import {
-  centerAskAiPosition,
   clampAskAiPosition,
   fitAskAiRectToViewport,
   positionAskAiAtTrigger,
@@ -21,16 +20,33 @@ import {
   type AskAiPoint,
   type AskAiSize,
 } from '@/lib/ask-ai-floating-panel';
+import { AI_DOCK_WIDTH } from './workspace-layout';
 import { cn } from '@/lib/cn';
 
-const DESKTOP_PANEL_SIZE = { width: 440, height: 680 };
+const DESKTOP_PANEL_SIZE = { width: 400, height: 550 };
 type ResizeAxis = 'width' | 'height' | 'both';
 type AskAiPanelStyle = React.CSSProperties & {
   '--ask-ai-width': string;
   '--ask-ai-height': string;
 };
 
-export function AskAiFloatingPanel() {
+export function AskAiFloatingPanel({
+  docked = false,
+  canDock = false,
+  pageAvailable = true,
+  subjectName,
+}: {
+  docked?: boolean;
+  canDock?: boolean;
+  pageAvailable?: boolean;
+  subjectName?: string;
+}) {
+  const subjectId = useUIStore((s) => s.currentSubjectId);
+  const minimized = useUIStore((s) => s.askAiMinimized);
+  const minimize = useUIStore((s) => s.minimizeAskAi);
+  const restore = useUIStore((s) => s.openAskAi);
+  const setDocked = useUIStore((s) => s.setAskAiDocked);
+  const busy = useUIStore((s) => s.askAiBusy);
   const { t } = useI18n();
   const open = useUIStore((state) => state.askAiOpen);
   const anchor = useUIStore((state) => state.askAiAnchor);
@@ -41,9 +57,10 @@ export function AskAiFloatingPanel() {
   const setPosition = useUIStore((state) => state.setAskAiPosition);
   const isMobile = useMatchesMobile();
   const panelSizeRef = useRef<AskAiSize>(DESKTOP_PANEL_SIZE);
-  const startGesture = usePointerDrag(open && !isMobile);
+  const startGesture = usePointerDrag(open && !isMobile && !docked);
   const sizeInitializedRef = useRef(false);
-  const [everMounted, setEverMounted] = useState(false);
+  const [mountedFor, setMountedFor] = useState<string | null>();
+  const everMounted = mountedFor === subjectId || open;
   const presence = useMotionPresence(open);
   const panelRef = useDialogFocus<HTMLElement>(open && everMounted, isMobile);
   const [panelSize, setPanelSize] = useState<AskAiSize>(DESKTOP_PANEL_SIZE);
@@ -51,9 +68,14 @@ export function AskAiFloatingPanel() {
   const [sheetDragging, setSheetDragging] = useState(false);
   const sheetDragRef = useRef<{ startY: number; startedAt: number } | null>(null);
 
+  useLayoutEffect(() => {
+    if (open) setMountedFor(subjectId);
+    else if (subjectId !== mountedFor) setMountedFor(undefined);
+  }, [open, subjectId, mountedFor]);
+
   useEffect(() => {
-    if (open) setEverMounted(true);
-  }, [open]);
+    if (open) panelRef.current?.querySelector('textarea')?.focus({ preventScroll: true });
+  }, [invocationId, open, panelRef]);
 
   useEffect(() => {
     panelSizeRef.current = panelSize;
@@ -64,7 +86,10 @@ export function AskAiFloatingPanel() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) {
         const active = document.activeElement?.closest('[role="dialog"]');
-        if (!active || active === panelRef.current) close();
+        if (!active || active === panelRef.current) {
+          event.preventDefault();
+          close();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -82,7 +107,7 @@ export function AskAiFloatingPanel() {
 
   // 首次可见前完成贴靠，避免先在默认坐标闪现再跳到入口。
   useLayoutEffect(() => {
-    if (!open || isMobile) return;
+    if (!open || isMobile || docked) return;
     const viewport = { width: window.innerWidth, height: window.innerHeight };
     const requestedSize = sizeInitializedRef.current
       ? panelSizeRef.current
@@ -98,14 +123,11 @@ export function AskAiFloatingPanel() {
         : positionAskAiAtTrigger(anchor, requestedSize, viewport)
       : currentPosition
         ? clampAskAiPosition(currentPosition, requestedSize, viewport)
-        : centerAskAiPosition(requestedSize, viewport);
-    const fitted = fitAskAiRectToViewport(
-      { position: requestedPosition, size: requestedSize },
-      viewport,
-    );
+        : { x: viewport.width - requestedSize.width - 42, y: viewport.height - requestedSize.height - 38 };
+    const fitted = fitAskAiRectToViewport({ position: requestedPosition, size: requestedSize }, viewport);
     setPanelSize(fitted.size);
     setPosition(fitted.position);
-  }, [anchor, anchorMode, isMobile, open, setPosition]);
+  }, [anchor, anchorMode, isMobile, open, docked, setPosition]);
 
   useLayoutEffect(() => {
     sheetDragRef.current = null;
@@ -114,7 +136,7 @@ export function AskAiFloatingPanel() {
   }, [isMobile, open]);
 
   useEffect(() => {
-    if (!open || isMobile) return;
+    if (!open || isMobile || docked) return;
     const onResize = () => {
       const currentPosition = useUIStore.getState().askAiPosition;
       if (!currentPosition) return;
@@ -127,88 +149,93 @@ export function AskAiFloatingPanel() {
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, [isMobile, open, setPosition]);
+  }, [isMobile, open, docked, setPosition]);
 
-  const startDesktopDrag = useCallback((event: React.PointerEvent<HTMLElement>) => {
-    if (isMobile || event.button !== 0) return;
-    if ((event.target as Element).closest('button, a, input, textarea, select')) return;
-    event.preventDefault();
-    const startPosition = useUIStore.getState().askAiPosition ?? { x: 16, y: 72 };
-    const start = { x: event.clientX, y: event.clientY };
-    const panel = panelRef.current;
-    if (!panel) return;
+  const startDesktopDrag = useCallback(
+    (event: React.PointerEvent<HTMLElement>) => {
+      if (isMobile || event.button !== 0) return;
+      if ((event.target as Element).closest('button, a, input, textarea, select')) return;
+      event.preventDefault();
+      const startPosition = useUIStore.getState().askAiPosition ?? { x: 16, y: 72 };
+      const start = { x: event.clientX, y: event.clientY };
+      const panel = panelRef.current;
+      if (!panel) return;
 
-    const onMove = (moveEvent: PointerEvent) => {
-      const candidate: AskAiPoint = {
-        x: startPosition.x + moveEvent.clientX - start.x,
-        y: startPosition.y + moveEvent.clientY - start.y,
+      const onMove = (moveEvent: PointerEvent) => {
+        const candidate: AskAiPoint = {
+          x: startPosition.x + moveEvent.clientX - start.x,
+          y: startPosition.y + moveEvent.clientY - start.y,
+        };
+        setPosition(
+          clampAskAiPosition(
+            candidate,
+            { width: panel.offsetWidth, height: panel.offsetHeight },
+            { width: window.innerWidth, height: window.innerHeight },
+          ),
+        );
       };
-      setPosition(clampAskAiPosition(
-        candidate,
-        { width: panel.offsetWidth, height: panel.offsetHeight },
-        { width: window.innerWidth, height: window.innerHeight },
-      ));
-    };
-    startGesture(event.pointerId, 'grabbing', onMove);
-  }, [isMobile, setPosition, panelRef, startGesture]);
+      startGesture(event.pointerId, 'grabbing', onMove);
+    },
+    [isMobile, setPosition, panelRef, startGesture],
+  );
 
-  const startDesktopResize = useCallback((
-    event: React.PointerEvent<HTMLDivElement>,
-    axis: ResizeAxis,
-  ) => {
-    if (isMobile || event.button !== 0) return;
-    event.preventDefault();
-    event.stopPropagation();
+  const startDesktopResize = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>, axis: ResizeAxis) => {
+      if (isMobile || event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
 
-    const start = { x: event.clientX, y: event.clientY };
-    const startSize = panelSizeRef.current;
-    const position = useUIStore.getState().askAiPosition ?? { x: 16, y: 72 };
-    const cursor = axis === 'width' ? 'ew-resize' : axis === 'height' ? 'ns-resize' : 'nwse-resize';
+      const start = { x: event.clientX, y: event.clientY };
+      const startSize = panelSizeRef.current;
+      const position = useUIStore.getState().askAiPosition ?? { x: 16, y: 72 };
+      const cursor = axis === 'width' ? 'ew-resize' : axis === 'height' ? 'ns-resize' : 'nwse-resize';
 
-    const onMove = (moveEvent: PointerEvent) => {
-      const delta = {
-        width: axis === 'height' ? 0 : moveEvent.clientX - start.x,
-        height: axis === 'width' ? 0 : moveEvent.clientY - start.y,
+      const onMove = (moveEvent: PointerEvent) => {
+        const delta = {
+          width: axis === 'height' ? 0 : moveEvent.clientX - start.x,
+          height: axis === 'width' ? 0 : moveEvent.clientY - start.y,
+        };
+        setPanelSize(
+          resizeAskAiSize(startSize, delta, position, { width: window.innerWidth, height: window.innerHeight }),
+        );
       };
-      setPanelSize(resizeAskAiSize(
-        startSize,
-        delta,
-        position,
-        { width: window.innerWidth, height: window.innerHeight },
-      ));
-    };
-    startGesture(event.pointerId, cursor, onMove);
-  }, [isMobile, startGesture]);
+      startGesture(event.pointerId, cursor, onMove);
+    },
+    [isMobile, startGesture],
+  );
 
-  const resizeWithKeyboard = useCallback((
-    event: React.KeyboardEvent<HTMLDivElement>,
-    axis: ResizeAxis,
-  ) => {
-    if (isMobile) return;
-    const step = event.shiftKey ? 32 : 16;
-    let width = 0;
-    let height = 0;
-    if (axis !== 'height' && event.key === 'ArrowLeft') width = -step;
-    if (axis !== 'height' && event.key === 'ArrowRight') width = step;
-    if (axis !== 'width' && event.key === 'ArrowUp') height = -step;
-    if (axis !== 'width' && event.key === 'ArrowDown') height = step;
-    if (width === 0 && height === 0) return;
-    event.preventDefault();
-    const position = useUIStore.getState().askAiPosition ?? { x: 16, y: 72 };
-    setPanelSize((current) => resizeAskAiSize(
-      current,
-      { width, height },
-      position,
-      { width: window.innerWidth, height: window.innerHeight },
-    ));
-  }, [isMobile]);
+  const resizeWithKeyboard = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>, axis: ResizeAxis) => {
+      if (isMobile) return;
+      const step = event.shiftKey ? 32 : 16;
+      let width = 0;
+      let height = 0;
+      if (axis !== 'height' && event.key === 'ArrowLeft') width = -step;
+      if (axis !== 'height' && event.key === 'ArrowRight') width = step;
+      if (axis !== 'width' && event.key === 'ArrowUp') height = -step;
+      if (axis !== 'width' && event.key === 'ArrowDown') height = step;
+      if (width === 0 && height === 0) return;
+      event.preventDefault();
+      const position = useUIStore.getState().askAiPosition ?? { x: 16, y: 72 };
+      setPanelSize((current) =>
+        resizeAskAiSize(current, { width, height }, position, {
+          width: window.innerWidth,
+          height: window.innerHeight,
+        }),
+      );
+    },
+    [isMobile],
+  );
 
-  const startSheetDrag = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    if (!isMobile || event.button !== 0) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    sheetDragRef.current = { startY: event.clientY, startedAt: performance.now() };
-    setSheetDragging(true);
-  }, [isMobile]);
+  const startSheetDrag = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (!isMobile || event.button !== 0) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      sheetDragRef.current = { startY: event.clientY, startedAt: performance.now() };
+      setSheetDragging(true);
+    },
+    [isMobile],
+  );
 
   const moveSheet = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     const drag = sheetDragRef.current;
@@ -216,128 +243,169 @@ export function AskAiFloatingPanel() {
     setSheetOffset(Math.max(0, event.clientY - drag.startY));
   }, []);
 
-  const finishSheetDrag = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    const drag = sheetDragRef.current;
-    if (!drag) return;
-    const distance = Math.max(0, event.clientY - drag.startY);
-    const elapsed = Math.max(1, performance.now() - drag.startedAt);
-    const velocity = distance / elapsed;
-    sheetDragRef.current = null;
-    setSheetDragging(false);
-    if (event.type === 'pointerup' && shouldDismissAskAiSheet(distance, velocity)) {
-      close();
-      return;
-    }
-    setSheetOffset(0);
-  }, [close]);
+  const finishSheetDrag = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      const drag = sheetDragRef.current;
+      if (!drag) return;
+      const distance = Math.max(0, event.clientY - drag.startY);
+      const elapsed = Math.max(1, performance.now() - drag.startedAt);
+      const velocity = distance / elapsed;
+      sheetDragRef.current = null;
+      setSheetDragging(false);
+      if (event.type === 'pointerup' && shouldDismissAskAiSheet(distance, velocity)) {
+        close();
+        return;
+      }
+      setSheetOffset(0);
+    },
+    [close],
+  );
 
   if (!everMounted) return null;
 
   return (
-    <div
-      {...presence.props}
-      data-motion={isMobile ? 'sheet' : 'assistant'}
-      className="pointer-events-none fixed inset-0 z-command"
-      hidden={!presence.present}
-    >
+    <>
+      {minimized && (
+        <button
+          type="button"
+          onClick={() => restore()}
+          data-ask-ai-minimized=""
+          className="focus-ring fixed bottom-5 right-5 z-overlay inline-flex h-10 items-center gap-2 rounded-full border border-accent/25 bg-surface px-4 text-sm font-medium text-accent-strong shadow-md hover:bg-accent-subtle"
+        >
+          <Sparkles className="h-4 w-4" aria-hidden />
+          <span aria-live="polite">{t(busy ? 'chat.answering' : 'chat.restore')}</span>
+        </button>
+      )}
       <div
-        className={cn(
-          'absolute inset-0 bg-overlay/40 opacity-0 backdrop-blur-[2px] transition-opacity duration-base lg:hidden',
-          open && 'pointer-events-auto opacity-100',
-        )}
-        aria-hidden
-        onClick={close}
-      />
-
-      <section
-        ref={panelRef}
-        data-motion-panel
-        data-dragging={sheetDragging || undefined}
-        role="dialog"
-        aria-modal={isMobile ? 'true' : undefined}
-        aria-label={t('chat.askAI')}
-        style={{
-          '--ask-ai-width': `${panelSize.width}px`,
-          '--ask-ai-height': `${panelSize.height}px`,
-          ...(isMobile
-            ? { transform: `translateY(${sheetOffset}px)` }
-            : {
-              left: position?.x ?? 16,
-              top: position?.y ?? 72,
-            }),
-        } as AskAiPanelStyle}
-        className={cn(
-          'pointer-events-auto absolute bottom-0 left-0 flex h-[90dvh] w-full flex-col overflow-hidden rounded-t-xl border border-border bg-surface shadow-lg',
-          'lg:bottom-auto lg:h-[var(--ask-ai-height)] lg:w-[var(--ask-ai-width)] lg:rounded-xl',
-        )}
+        {...presence.props}
+        data-motion={isMobile ? 'sheet' : 'assistant'}
+        className={cn('pointer-events-none fixed inset-0', docked ? 'z-20' : 'z-command')}
+        hidden={!presence.present}
       >
         <div
-          data-ask-ai-sheet-handle
-          className="flex h-7 shrink-0 touch-none cursor-grab items-center justify-center lg:hidden"
-          onPointerDown={startSheetDrag}
-          onPointerMove={moveSheet}
-          onPointerUp={finishSheetDrag}
-          onPointerCancel={finishSheetDrag}
-          onLostPointerCapture={finishSheetDrag}
+          className={cn(
+            'absolute inset-0 bg-overlay/40 opacity-0 backdrop-blur-[2px] transition-opacity duration-base lg:hidden',
+            open && 'pointer-events-auto opacity-100',
+          )}
           aria-hidden
-        >
-          <span className="h-1 w-10 rounded-full bg-border-strong" />
-        </div>
+          onClick={close}
+        />
 
-        <header
-          data-ask-ai-drag-handle
-          className="flex h-14 shrink-0 cursor-default items-center gap-2.5 border-b border-border-subtle px-4 lg:cursor-grab lg:active:cursor-grabbing"
-          onPointerDown={startDesktopDrag}
+        <section
+          ref={panelRef}
+          data-motion-panel
+          data-dragging={sheetDragging || undefined}
+          role="dialog"
+          aria-modal={isMobile ? 'true' : undefined}
+          aria-label={t('chat.askAI')}
+          style={
+            {
+              '--ask-ai-width': `${panelSize.width}px`,
+              '--ask-ai-height': `${panelSize.height}px`,
+              ...(docked
+                ? { right: 0, top: 'var(--header-height)', width: AI_DOCK_WIDTH, bottom: 0 }
+                : isMobile
+                  ? { transform: `translateY(${sheetOffset}px)` }
+                  : {
+                      left: position?.x ?? 16,
+                      top: position?.y ?? 72,
+                    }),
+            } as AskAiPanelStyle
+          }
+          className={cn(
+            'pointer-events-auto absolute flex flex-col overflow-hidden bg-surface',
+            docked
+              ? 'border-l border-border'
+              : 'bottom-0 left-0 h-[88dvh] w-full rounded-t-xl border border-border shadow-lg lg:bottom-auto lg:h-[var(--ask-ai-height)] lg:w-[var(--ask-ai-width)] lg:rounded-xl',
+          )}
         >
-          <GripHorizontal className="hidden h-4 w-4 text-foreground-tertiary lg:block" aria-hidden />
-          <span className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-accent-subtle text-accent">
-            <Sparkles className="h-[17px] w-[17px]" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-foreground">{t('chat.askAI')}</p>
-            <p className="truncate text-xs text-foreground-tertiary">{t('chat.currentContext')}</p>
+          <div
+            data-ask-ai-sheet-handle
+            className="flex h-7 shrink-0 touch-none cursor-grab items-center justify-center lg:hidden"
+            onPointerDown={startSheetDrag}
+            onPointerMove={moveSheet}
+            onPointerUp={finishSheetDrag}
+            onPointerCancel={finishSheetDrag}
+            onLostPointerCapture={finishSheetDrag}
+            aria-hidden
+          >
+            <span className="h-1 w-10 rounded-full bg-border-strong" />
           </div>
-          <IconButton size="base" aria-label={t('chat.closeAI')} onClick={close}>
-            <X />
-          </IconButton>
-        </header>
 
-        <div className="min-h-0 flex-1">
-          <ContextPanelChatTab key={invocationId} />
-        </div>
+          <header
+            data-ask-ai-drag-handle
+            className={cn(
+              'flex h-[52px] shrink-0 items-center gap-1.5 border-b border-border px-3',
+              !docked && 'lg:cursor-grab lg:active:cursor-grabbing',
+            )}
+            onPointerDown={docked ? undefined : startDesktopDrag}
+          >
+            <Sparkles aria-hidden className="ml-1 h-4 w-4 text-accent" />
+            <h2 className="shrink-0 text-sm font-semibold text-accent-strong">{t('nav.ask')}</h2>
+            <span
+              className="min-w-0 flex-1 truncate pl-1 text-xs text-foreground-secondary"
+              title={subjectName}
+            >
+              {subjectName}
+            </span>
+            {canDock && (
+              <IconButton
+                onClick={() => setDocked(!docked)}
+                aria-label={t(docked ? 'chat.float' : 'chat.dock')}
+                title={t(docked ? 'chat.float' : 'chat.dock')}
+              >
+                {docked ? <PanelsTopLeft /> : <PanelRightOpen />}
+              </IconButton>
+            )}
+            <IconButton aria-label={t('chat.minimize')} title={t('chat.minimize')} onClick={minimize}>
+              <Minus />
+            </IconButton>
+            <IconButton size="base" aria-label={t('chat.closeAI')} onClick={close}>
+              <X />
+            </IconButton>
+          </header>
 
-        <div
-          role="separator"
-          aria-label={t('chat.resizeWidth')}
-          aria-orientation="vertical"
-          tabIndex={0}
-          data-ask-ai-resize-handle="width"
-          className="absolute bottom-3 right-0 top-12 z-20 hidden w-2 cursor-ew-resize focus-ring lg:block"
-          onPointerDown={(event) => startDesktopResize(event, 'width')}
-          onKeyDown={(event) => resizeWithKeyboard(event, 'width')}
-        />
-        <div
-          role="separator"
-          aria-label={t('chat.resizeHeight')}
-          aria-orientation="horizontal"
-          tabIndex={0}
-          data-ask-ai-resize-handle="height"
-          className="absolute bottom-0 left-3 right-3 z-20 hidden h-2 cursor-ns-resize focus-ring lg:block"
-          onPointerDown={(event) => startDesktopResize(event, 'height')}
-          onKeyDown={(event) => resizeWithKeyboard(event, 'height')}
-        />
-        <div
-          role="separator"
-          aria-label={t('chat.resizeBoth')}
-          tabIndex={0}
-          data-ask-ai-resize-handle="both"
-          className="group absolute bottom-0 right-0 z-30 hidden h-4 w-4 cursor-nwse-resize rounded-br-xl focus-ring lg:block"
-          onPointerDown={(event) => startDesktopResize(event, 'both')}
-          onKeyDown={(event) => resizeWithKeyboard(event, 'both')}
-        >
-          <span className="absolute bottom-1 right-1 h-1.5 w-1.5 border-b border-r border-foreground-tertiary/60 transition-colors group-hover:border-accent" />
-        </div>
-      </section>
-    </div>
+          <div className="min-h-0 flex-1">
+            <ContextPanelChatTab pageAvailable={pageAvailable} />
+          </div>
+
+          {!docked && !isMobile && (
+            <>
+              <div
+                role="separator"
+                aria-label={t('chat.resizeWidth')}
+                aria-orientation="vertical"
+                tabIndex={0}
+                data-ask-ai-resize-handle="width"
+                className="absolute bottom-3 right-0 top-12 z-20 hidden w-2 cursor-ew-resize focus-ring lg:block"
+                onPointerDown={(event) => startDesktopResize(event, 'width')}
+                onKeyDown={(event) => resizeWithKeyboard(event, 'width')}
+              />
+              <div
+                role="separator"
+                aria-label={t('chat.resizeHeight')}
+                aria-orientation="horizontal"
+                tabIndex={0}
+                data-ask-ai-resize-handle="height"
+                className="absolute bottom-0 left-3 right-3 z-20 hidden h-2 cursor-ns-resize focus-ring lg:block"
+                onPointerDown={(event) => startDesktopResize(event, 'height')}
+                onKeyDown={(event) => resizeWithKeyboard(event, 'height')}
+              />
+              <div
+                role="separator"
+                aria-label={t('chat.resizeBoth')}
+                tabIndex={0}
+                data-ask-ai-resize-handle="both"
+                className="group absolute bottom-0 right-0 z-30 hidden h-4 w-4 cursor-nwse-resize rounded-br-xl focus-ring lg:block"
+                onPointerDown={(event) => startDesktopResize(event, 'both')}
+                onKeyDown={(event) => resizeWithKeyboard(event, 'both')}
+              >
+                <span className="absolute bottom-1 right-1 h-1.5 w-1.5 border-b border-r border-foreground-tertiary/60 transition-colors group-hover:border-accent" />
+              </div>
+            </>
+          )}
+        </section>
+      </div>
+    </>
   );
 }

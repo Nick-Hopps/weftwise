@@ -30,6 +30,7 @@ export interface GraphStats {
   nodes: number;
   edges: number;
   orphans: number;
+  groups?: string[];
 }
 
 export function useWikiGraph(
@@ -191,8 +192,8 @@ export function useWikiGraph(
     const cy = cyRef.current;
     if (!cy || isLoading) return;
     cy.style(buildStylesheet(readGraphTheme(), mode));
-    applyHighlight(cy, currentSlug, view);
-  }, [darkMode, currentSlug, isLoading, mode, view]);
+    applyHighlight(cy, selectedSlug ?? currentSlug, selectedSlug ? 'overview' : view);
+  }, [darkMode, currentSlug, selectedSlug, isLoading, mode, view]);
 
   // 图层只在全屏可切换。关闭、切回结构或重试时使上一轮证据请求失效。
   const resetMode = useCallback(() => {

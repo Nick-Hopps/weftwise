@@ -14,6 +14,8 @@ interface UrlSourcePreviewProps {
   readerText?: string;
   readerTextTruncated?: boolean;
   className?: string;
+  reader?: boolean;
+  onReader?: (reader:boolean)=>void;
 }
 
 const READER_PROSE_CLASS = cn(
@@ -37,18 +39,17 @@ export function UrlSourcePreview({
   readerText,
   readerTextTruncated = false,
   className,
+  reader,
+  onReader,
 }: UrlSourcePreviewProps) {
   const { t } = useI18n();
   const [mode, setMode] = useState<'live' | 'reader'>('live');
-  const rendered = useMemo(
-    () => (readerText ? renderMarkdown(readerText) : null),
-    [readerText],
-  );
+  const rendered = useMemo(() => (readerText ? renderMarkdown(readerText) : null), [readerText]);
 
   return (
     <Tabs
-      value={mode}
-      onValueChange={(value) => setMode(value as 'live' | 'reader')}
+      value={reader === undefined ? mode : reader ? 'reader' : 'live'}
+      onValueChange={(value) => (onReader ? onReader(value === 'reader') : setMode(value as 'live' | 'reader'))}
       className={cn('flex min-h-0 flex-col bg-surface', className)}
     >
       <div className="flex min-h-10 shrink-0 items-center gap-3 border-b border-border-subtle bg-surface px-3 py-1">
@@ -62,10 +63,8 @@ export function UrlSourcePreview({
             {t('source.preview.reader')}
           </TabsTrigger>
         </TabsList>
-        {mode === 'reader' && readerTextTruncated && (
-          <span className="ml-auto text-[11px] text-foreground-tertiary">
-            {t('source.readerTruncated')}
-          </span>
+        {(reader ?? mode === 'reader') && readerTextTruncated && (
+          <span className="ml-auto text-[11px] text-foreground-tertiary">{t('source.readerTruncated')}</span>
         )}
       </div>
 
@@ -74,7 +73,10 @@ export function UrlSourcePreview({
       </TabsContent>
       <TabsContent value="reader" className="min-h-0 flex-1 overflow-y-auto bg-surface">
         {rendered ? (
-          <article className={cn(READER_PROSE_CLASS, 'mx-auto max-w-[760px] px-6 pb-20 pt-7')}>
+          <article
+            data-source-text=""
+            className={cn(READER_PROSE_CLASS, 'mx-auto max-w-[760px] px-6 pb-20 pt-7')}
+          >
             {rendered}
           </article>
         ) : (
