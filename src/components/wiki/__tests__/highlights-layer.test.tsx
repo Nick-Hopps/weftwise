@@ -321,3 +321,28 @@ describe('HighlightsLayer 覆盖层', () => {
     expect(bands()).toHaveLength(2);
   });
 });
+
+it('没有高亮时不在正文后追加整页绝对定位层', () => {
+  render(<Harness highlights={[]} />);
+  expect(document.querySelector('[data-highlight-overlay]')).toBeNull();
+});
+
+it('解释收起后覆盖层不把旧的 scrollHeight 固化为页面高度', async () => {
+  render(<Harness highlights={[highlight]} />);
+  const container = screen.getByTestId('article');
+  const overlay = container.querySelector<HTMLElement>('[data-highlight-overlay]')!;
+  const layout = document.createElement('div');
+  layout.className = 'wiki-reading-layout';
+  let content = 1400;
+  Object.defineProperty(layout, 'offsetHeight', { get: () => content });
+  Object.defineProperty(container, 'scrollHeight', {
+    get: () => Math.max(content, parseFloat(overlay.style.height) || 0),
+  });
+  container.append(layout);
+  await new Promise((r) => requestAnimationFrame(r));
+  expect(overlay.style.height).toBe('1400px');
+  content = 900;
+  layout.append('shorter');
+  await new Promise((r) => requestAnimationFrame(r));
+  expect(overlay.style.height).toBe('900px');
+});

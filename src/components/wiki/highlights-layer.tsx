@@ -65,7 +65,7 @@ export function HighlightsLayer({
 
   useEffect(() => {
     const container = containerRef.current;
-    if (!container) return;
+    if (!container || highlights.length === 0) return;
 
     const doc = container.ownerDocument;
     const overlay = doc.createElement('div');
@@ -98,7 +98,10 @@ export function HighlightsLayer({
       const scroll = { x: container.scrollLeft, y: container.scrollTop };
       const border = { top: container.clientTop, left: container.clientLeft };
       overlay.style.width = `${container.clientWidth}px`;
-      overlay.style.height = `${container.scrollHeight}px`;
+      // 自身是绝对定位层，旧高度会进入容器 scrollHeight。以真实排版层为准，折叠后也能缩短。
+      const layout = container.querySelector<HTMLElement>('.wiki-reading-layout');
+      const height = layout ? Math.max(layout.offsetHeight, container.clientHeight) : container.scrollHeight;
+      overlay.style.height = `${height}px`;
 
       const placed: PlacedBand[] = [];
       for (const item of highlights) {
@@ -157,6 +160,8 @@ export function HighlightsLayer({
 
     const resizeObserver = new ResizeObserver(schedule);
     resizeObserver.observe(container);
+    const layout = container.querySelector('.wiki-reading-layout');
+    if (layout) resizeObserver.observe(layout);
 
     const mutationObserver = new MutationObserver((records) => {
       // 忽略自己写的那一层，否则 replaceChildren 会把自己再唤醒一次（死循环）。
@@ -193,14 +198,12 @@ export function HighlightsLayer({
   // 命中判定纯几何：色带矩形本来就有，不再需要 caretPositionFromPoint（spec O4）。
   useEffect(() => {
     const container = containerRef.current;
-    if (!container) return;
+    if (!container || highlights.length === 0) return;
 
     const onClick = (event: MouseEvent) => {
-      // 浮层渲染在容器内部，它自己的点击必须放行：浮层区域必然不在色带内，照常
-      // 处理会 setHit(null) 把浮层拆掉——真实浏览器里这发生在 React 派发按钮
-      // onClick 之前（容器监听位于 React 根监听之下），色点与删除因此永不响应。
+      // 浮层、链接与媒体控件的点击保留原本的操作语义。
       const target = event.target;
-      if (target instanceof Element && target.closest(`[${POPOVER_ATTR}]`)) return;
+      if (target instanceof Element && target.closest(`[${POPOVER_ATTR}], a, button, textarea, input`)) return;
 
       const selection = window.getSelection();
       if (selection && !selection.isCollapsed) return; // 正在选词，交给选区浮层

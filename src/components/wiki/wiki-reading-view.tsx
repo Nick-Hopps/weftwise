@@ -1,11 +1,16 @@
 'use client';
 
+import { createPortal } from 'react-dom';
+import { useReadingDock } from '@/components/layout/reading-dock';
+import { withSubjectParam } from '@/lib/subject-nav';
 import { readingInset, useReadingResizeAnchor } from './use-reading-resize-anchor';
 import { hasWorkspaceOverlay, ReaderLayoutContext } from '@/components/layout/workspace-layout';
 import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
+  Columns2,
+  History,
   FileCode2,
   FileText,
   Globe,
@@ -24,6 +29,8 @@ import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { IconButton } from '@/components/ui/icon-button';
 import { PageActions } from './page-actions';
 import { SelectionAskButton } from './selection-ask-button';
+import { useCurrentSubject } from '@/hooks/use-current-subject';
+import { ExplainCardControls } from './explain-card';
 import { ExplainCardsLayer } from './explain-cards-layer';
 import { HighlightsLayer } from './highlights-layer';
 import { useMatchesMobile } from '@/hooks/use-matches-mobile';
@@ -140,27 +147,36 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     return () => reportReader(null);
   }, [reportReader, slug, props.subjectSlug, scrollInColumn]);
   const layoutAnchor = useRef<{ start: string; top: number } | null>(null);
-  const changeSplit = useCallback((next: boolean) => {
-    const root = articleRef.current;
-    if (root && !isMobile) {
-      const container = scrollInColumn ? root : findScrollContainer(root);
-      if (container && container.scrollTop > 0) {
-        const inset = readingInset(root);
-        const top = container.getBoundingClientRect().top + inset;
-        const block = Array.from(root.querySelectorAll<HTMLElement>('[data-md-block-start]'))
-          .find(el => el.getBoundingClientRect().bottom > top + 32);
-        if (block) layoutAnchor.current = { start: block.dataset.mdBlockStart!, top: viewportTopWithin(container, block) - inset };
+  const changeSplit = useCallback(
+    (next: boolean) => {
+      const root = articleRef.current;
+      if (root && !isMobile) {
+        const container = scrollInColumn ? root : findScrollContainer(root);
+        if (container && container.scrollTop > 0) {
+          const inset = readingInset(root);
+          const top = container.getBoundingClientRect().top + inset;
+          const block = Array.from(root.querySelectorAll<HTMLElement>('[data-md-block-start]')).find(
+            (el) => el.getBoundingClientRect().bottom > top + 32,
+          );
+          if (block)
+            layoutAnchor.current = {
+              start: block.dataset.mdBlockStart!,
+              top: viewportTopWithin(container, block) - inset,
+            };
+        }
       }
-    }
-    setSplit(next);
-  }, [isMobile, scrollInColumn]);
+      setSplit(next);
+    },
+    [isMobile, scrollInColumn],
+  );
   const closeSources = useCallback(() => changeSplit(false), [changeSplit]);
   useLayoutEffect(() => {
     const anchor = layoutAnchor.current;
     layoutAnchor.current = null;
     if (!anchor) return;
-    const block = Array.from(articleRef.current?.querySelectorAll<HTMLElement>('[data-md-block-start]') ?? [])
-      .find(el => el.dataset.mdBlockStart === anchor.start);
+    const block = Array.from(
+      articleRef.current?.querySelectorAll<HTMLElement>('[data-md-block-start]') ?? [],
+    ).find((el) => el.dataset.mdBlockStart === anchor.start);
     const container = block && findScrollContainer(block);
     if (block && container) restoreViewportTop(container, block, anchor.top + readingInset(articleRef.current));
   }, [scrollInColumn]);
@@ -169,8 +185,8 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   useEffect(() => {
     if (!scrollInColumn) return;
     const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing &&
-          !e.repeat && !hasWorkspaceOverlay()) closeSources();
+      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && !e.repeat && !hasWorkspaceOverlay())
+        closeSources();
     };
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
@@ -224,18 +240,20 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showSplit, docs, slug, props.subjectSlug]);
 
-  // 深入解释卡片（P2）：锚点绑定 canonical 正文。
-  const explainCards = useExplainCards(slug);
-  // 选中文本高亮：与卡片同为锚定正文的旁路实体，但不进 LLM 输入、不写证据。
-  const pageHighlights = usePageHighlights(slug);
-  const highlightSelectionSafe = useCallback(
-    (input: Parameters<typeof pageHighlights.createHighlight>[0]) => {
-      void pageHighlights.createHighlight(input).catch((err) => {
-        console.error('[highlight] create failed:', err);
-      });
-    },
-    [pageHighlights.createHighlight], // eslint-disable-line react-hooks/exhaustive-deps
-  );
+  const subject = useCurrentSubject();
+  const canAnnotate = Boolean(subject.id && subject.slug === props.subjectSlug);
+  const explainCards = useExplainCards(slug, props.subjectSlug);
+  const pageHighlights = usePageHighlights(canAnnotate ? slug : null);
+  const [failure, setFailure] = useState<string | null>(null);
+  useEffect(() => setFailure(null), [props.subjectSlug, slug]);
+  const saveHighlight = async (operation: Promise<void>) => {
+    setFailure(null);
+    try {
+      await operation;
+    } catch {
+      setFailure(t('highlight.changeError'));
+    }
+  };
   const router = useRouter();
   // 并入会分两步改变页面高度（卡片被删 + 正文插入新内容），而整篇正文的 DOM 节点
   // 在 RSC 刷新时被 React 全部换掉，浏览器的 scroll anchoring 锚点随之失效——实测
@@ -275,16 +293,6 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
       clearTimeout(timer);
     };
   }, [props.content, explainCards.cards]);
-  // 生成入口的 promise 不能裸挂（评审 I-2）：prepare 400/网络失败要么有 failed 卡片
-  // 兜底（invalidate 已在 hook finally 里），要么至少不产生 unhandled rejection。
-  const explainSelectionSafe = useCallback(
-    (selection: Parameters<typeof explainCards.explainSelection>[0]) => {
-      void explainCards.explainSelection(selection).catch((err) => {
-        console.error('[explain-card] generation failed:', err);
-      });
-    },
-    [explainCards.explainSelection], // eslint-disable-line react-hooks/exhaustive-deps
-  );
   const tocHeadings = useMemo(() => extractArticleToc(props.content), [props.content]);
   // memo 化：renderMarkdown 的 useMemo 依赖它，每次渲染新建对象会让整篇正文重渲。
   const interactive = useMemo(
@@ -312,11 +320,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
 
   const article = (
     <div className="wiki-reading-layout">
-      <ArticleToc
-        headings={tocHeadings}
-        containerRef={articleRef}
-        useContainerScroll={scrollInColumn}
-      />
+      <ArticleToc headings={tocHeadings} containerRef={articleRef} useContainerScroll={scrollInColumn} />
       <div className="wiki-reading-body min-w-0">
         <PageRenderer
           {...rendererProps}
@@ -325,7 +329,24 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
           interactive={interactive}
           content={props.content}
           actions={actions}
-          headerExtra={<ReadingConnections links={connections} subjectSlug={props.subjectSlug} position="before" />}
+          headerExtra={
+            <>
+              <ReadingConnections links={connections} subjectSlug={props.subjectSlug} position="before" />
+              {explainCards.isError && (
+                <div role="alert" className="mb-4 flex items-center gap-2 font-sans text-sm text-danger">
+                  {t('explainCard.loadError')}
+                  <button
+                    type="button"
+                    className="focus-ring text-link"
+                    onClick={() => void explainCards.refetch()}
+                  >
+                    {t('common.retry')}
+                  </button>
+                </div>
+              )}
+              <ExplainCardControls cards={explainCards.cards} onCollapseAll={explainCards.collapseAll} />
+            </>
+          }
         />
         <ReadingConnections links={connections} subjectSlug={props.subjectSlug} position="after" />
         <Backlinks backlinks={backlinks} />
@@ -337,10 +358,116 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     <div className="flex h-full min-h-0 flex-col bg-surface">
       <div className="flex shrink-0 items-center justify-between border-b border-border px-3 py-1 text-sm font-medium">
         {t('wiki.sources.count', { count: sourceCount })}
-        <IconButton data-initial-focus aria-label={t('common.close')} onClick={closeSources}><X /></IconButton>
+        <IconButton data-initial-focus aria-label={t('common.close')} onClick={closeSources}>
+          <X />
+        </IconButton>
       </div>
-      <div className="min-h-0 flex-1"><SourcesPane docs={docs} loading={loading} error={error} /></div>
+      <div className="min-h-0 flex-1">
+        <SourcesPane docs={docs} loading={loading} error={error} />
+      </div>
     </div>
+  );
+
+  const dock = useReadingDock();
+  const preparing = explainCards.generating && !explainCards.streaming;
+  const annotations = (
+    <>
+      {canAnnotate &&
+        dock?.infoSlot &&
+        createPortal(
+          <div className="space-y-4">
+            <dl className="grid grid-cols-[1fr_auto] gap-3 text-[13px]">
+              <dt className="text-foreground-secondary">{t('reader.highlightCount')}</dt>
+              <dd className="tabular-nums">{pageHighlights.count ?? '—'}</dd>
+              <dt className="text-foreground-secondary">{t('reader.noteCount')}</dt>
+              <dd className="tabular-nums">{explainCards.count ?? '—'}</dd>
+            </dl>
+            <div className="flex flex-col items-start gap-1 border-t border-border-subtle pt-3 text-sm">
+              {canSplit && (
+                <button
+                  type="button"
+                  className="focus-ring inline-flex items-center gap-2 rounded py-1.5 text-link"
+                  onClick={() => {
+                    dock.slots?.onNavigate?.();
+                    changeSplit(true);
+                  }}
+                >
+                  <Columns2 aria-hidden className="h-4 w-4" />
+                  {t('reader.compareDetails')}
+                </button>
+              )}
+              <Link
+                className="focus-ring inline-flex items-center gap-2 rounded py-1.5 text-foreground-secondary hover:text-link"
+                href={withSubjectParam('/history', props.subjectSlug)}
+                onClick={(event) => {
+                  if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey)
+                    dock.slots?.onNavigate?.();
+                }}
+              >
+                <History aria-hidden className="h-4 w-4" />
+                {t('reader.history')}
+              </Link>
+            </div>
+          </div>,
+          dock.infoSlot,
+        )}
+      <SelectionAskButton
+        containerRef={articleRef}
+        onExplain={
+          canAnnotate && !explainCards.generating
+            ? (selection) => {
+                setFailure(null);
+                void explainCards.explainSelection(selection).catch(() => setFailure(t('explainCard.failed')));
+              }
+            : undefined
+        }
+        onHighlight={
+          canAnnotate ? (input) => void saveHighlight(pageHighlights.createHighlight(input)) : undefined
+        }
+      />
+      <HighlightsLayer
+        containerRef={articleRef}
+        body={props.content}
+        highlights={pageHighlights.highlights}
+        onRecolor={(id, color) => saveHighlight(pageHighlights.recolorHighlight(id, color))}
+        onRemove={(id) => saveHighlight(pageHighlights.removeHighlight(id))}
+      />
+      <ExplainCardsLayer
+        containerRef={articleRef}
+        body={props.content}
+        cards={explainCards.cards}
+        streaming={explainCards.streaming}
+        stoppedId={explainCards.stoppedId}
+        onRetry={explainCards.generating ? undefined : explainCards.retryCard}
+        onStop={explainCards.stop}
+        onPatch={explainCards.patchCard}
+        onRemove={explainCards.removeCard}
+        onMerge={mergeCardAndRefresh}
+      />
+      {(failure || preparing) && (
+        <div
+          role={failure ? 'alert' : 'status'}
+          className="fixed bottom-6 left-1/2 z-overlay flex w-max max-w-[90vw] -translate-x-1/2 items-center gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm shadow-lg"
+        >
+          {preparing ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+              {t('explainCard.inProgress')}
+              <button type="button" className="focus-ring text-link" onClick={explainCards.stop}>
+                {t('explainCard.stop')}
+              </button>
+            </>
+          ) : (
+            <>
+              {failure}
+              <IconButton aria-label={t('common.close')} onClick={() => setFailure(null)}>
+                <X />
+              </IconButton>
+            </>
+          )}
+        </div>
+      )}
+    </>
   );
 
   if (scrollInColumn) {
@@ -350,27 +477,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
           <div ref={articleRef} className="wiki-reading-container relative min-w-0 lg:overflow-y-auto">
             <ReadingProgress containerRef={articleRef} useContainerScroll={scrollInColumn} />
             {article}
-            <SelectionAskButton
-              containerRef={articleRef}
-              onExplain={explainSelectionSafe}
-              onHighlight={highlightSelectionSafe}
-            />
-            <HighlightsLayer
-              containerRef={articleRef}
-              body={props.content}
-              highlights={pageHighlights.highlights}
-              onRecolor={pageHighlights.recolorHighlight}
-              onRemove={pageHighlights.removeHighlight}
-            />
-            <ExplainCardsLayer
-              containerRef={articleRef}
-              body={props.content}
-              cards={explainCards.cards}
-              streaming={explainCards.streaming}
-              onPatch={explainCards.patchCard}
-              onRemove={explainCards.removeCard}
-              onMerge={mergeCardAndRefresh}
-            />
+            {annotations}
           </div>
           <div className="min-w-0 border-t border-border bg-canvas lg:border-l lg:border-t-0 lg:min-h-0 lg:overflow-hidden">
             {sources}
@@ -382,32 +489,10 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
 
   return (
     <div ref={articleRef} className="wiki-reading-container relative flex min-h-full flex-col">
-      <OverlayPortal>
-        {showSplit && <SourceDrawer close={closeSources}>{sources}</SourceDrawer>}
-      </OverlayPortal>
+      <OverlayPortal>{showSplit && <SourceDrawer close={closeSources}>{sources}</SourceDrawer>}</OverlayPortal>
       <ReadingProgress containerRef={articleRef} />
       {article}
-      <SelectionAskButton
-        containerRef={articleRef}
-        onExplain={explainSelectionSafe}
-        onHighlight={highlightSelectionSafe}
-      />
-      <HighlightsLayer
-        containerRef={articleRef}
-        body={props.content}
-        highlights={pageHighlights.highlights}
-        onRecolor={pageHighlights.recolorHighlight}
-        onRemove={pageHighlights.removeHighlight}
-      />
-      <ExplainCardsLayer
-        containerRef={articleRef}
-        body={props.content}
-        cards={explainCards.cards}
-        streaming={explainCards.streaming}
-        onPatch={explainCards.patchCard}
-        onRemove={explainCards.removeCard}
-        onMerge={mergeCardAndRefresh}
-      />
+      {annotations}
     </div>
   );
 }
@@ -558,7 +643,7 @@ function SourceBody({ source }: { source: PageSourceDoc }) {
   if (source.format === 'markdown') {
     return (
       <div className="mx-auto max-w-[66ch] break-words px-5 pb-[72px] pt-6 sm:px-7">
-        <div className="font-prose text-[length:var(--wiki-body-font-size)] leading-[1.75] text-prose-body [&_blockquote]:my-4 [&_blockquote]:border-l-2 [&_blockquote]:border-prose-quote [&_blockquote]:pl-4 [&_code]:rounded-sm [&_code]:bg-prose-code-bg [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.875em] [&_h1]:mb-3 [&_h1]:mt-6 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:text-prose-heading [&_h2]:mb-2 [&_h2]:mt-5 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-prose-heading [&_li]:mb-1 [&_ol]:mb-4 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:mb-4 [&_pre]:my-4 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-prose-code-bg [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-sm [&_strong]:font-semibold [&_strong]:text-prose-heading [&_ul]:mb-4 [&_ul]:list-disc [&_ul]:pl-6">
+        <div className="font-prose text-[length:var(--wiki-body-font-size)] leading-[1.9] text-prose-body [&_blockquote]:my-4 [&_blockquote]:border-l-2 [&_blockquote]:border-prose-quote [&_blockquote]:pl-4 [&_code]:rounded-sm [&_code]:bg-prose-code-bg [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.875em] [&_h1]:mb-3 [&_h1]:mt-6 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:text-prose-heading [&_h2]:mb-2 [&_h2]:mt-5 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-prose-heading [&_li]:mb-1 [&_ol]:mb-4 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:mb-4 [&_pre]:my-4 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-prose-code-bg [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-sm [&_strong]:font-semibold [&_strong]:text-prose-heading [&_ul]:mb-4 [&_ul]:list-disc [&_ul]:pl-6">
           {renderMarkdown(source.text ?? '')}
         </div>
       </div>

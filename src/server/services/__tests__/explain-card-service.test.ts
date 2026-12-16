@@ -12,6 +12,7 @@ vi.mock('../../wiki/wiki-store', () => ({
   readPageInSubject: vi.fn(() => ({ body: PAGE_BODY, frontmatter: { title: 'T' } })),
 }));
 
+const mockRetry = vi.hoisted(() => vi.fn());
 const mockCreateCard = vi.hoisted(() => vi.fn());
 const mockUpdateContent = vi.hoisted(() => vi.fn());
 const mockSetStatus = vi.hoisted(() => vi.fn());
@@ -19,6 +20,7 @@ const mockGetCard = vi.hoisted(() => vi.fn());
 const mockListAssets = vi.hoisted(() => vi.fn(() => [] as Array<{ id: string; mediaType: string; dataBase64: string }>));
 const mockDeleteCard = vi.hoisted(() => vi.fn());
 vi.mock('../../db/repos/explain-cards-repo', () => ({
+  retryFailedCard: (...a:unknown[]) => mockRetry(...a),
   createCard: (...a: unknown[]) => mockCreateCard(...a),
   updateContent: (...a: unknown[]) => mockUpdateContent(...a),
   setStatus: (...a: unknown[]) => mockSetStatus(...a),
@@ -63,6 +65,7 @@ beforeEach(() => {
   mockEnqueue.mockClear();
   mockRecordEvidence.mockReset();
   mockGetCard.mockReset();
+  mockRetry.mockReset();
   mockUpdatePage.mockReset().mockResolvedValue({ updatedSlug: 'tangent-space', referencesUpdated: 0 });
   mockListAssets.mockReset().mockReturnValue([]);
   mockDeleteCard.mockReset();
@@ -301,4 +304,33 @@ describe('mergeExplainCardIntoPage', () => {
     await expect(mergeExplainCardIntoPage(subject, 'card-1')).rejects.toThrow();
     expect(mockUpdatePage).not.toHaveBeenCalled();
   });
+});
+
+it('重试只从服务端卡片取原文，检查归属和现有锚点，再原位重新生成', () => {
+  const base = prepareExplainCard(subject, 'tangent-space', selection).card;
+  const failed = { ...base, status: 'failed' };
+  mockGetCard.mockReturnValue(failed);
+  mockCreateCard.mockClear();
+  mockRetry.mockReturnValue(base);
+  const retry = () => prepareExplainCard(subject, 'tangent-space', { retryCardId: base.id });
+  const result = retry();
+  expect(result.card.id).toBe(base.id);
+  expect(result.anchorMarkdown).toContain('锚点段落');
+  expect(mockRetry).toHaveBeenCalledWith(base.id, subject.id, 'tangent-space');
+  expect(mockCreateCard).not.toHaveBeenCalled();
+  expect(mockRecordEvidence).not.toHaveBeenCalled();
+  mockRetry.mockClear();
+  for (const diff of [
+    { subjectId: 's2' },
+    { pageSlug: 'other' },
+    { status: 'ready' },
+    { anchor: { ...base.anchor, markdown: '已删除的原文' } },
+  ]) {
+    mockGetCard.mockReturnValue({ ...failed, ...diff });
+    expect(retry).toThrow();
+  }
+  expect(mockRetry).not.toHaveBeenCalled();
+  mockGetCard.mockReturnValue(failed);
+  mockRetry.mockReturnValue(null);
+  expect(retry).toThrow();
 });

@@ -53,6 +53,7 @@
 - `searchWorkspacePages(scope, query)` 服务于界面，传 `{ subjectId }` 或显式 `{ all: true }`。标题按字面片段匹配，结合受控 FTS5 结果，保留正文高亮。两条查询都在 LIMIT 前过滤含 `meta` 标签的元页面，按主题与 slug 去重后最多返回 50 条
 - `searchPages(subjectId, query): { page, snippet, rank }[]`（FTS5 + `subject_id` filter；snippet 固定取正文列并携带受控 `<mark>` 命中标记）
 - `getBacklinks(subjectId, slug): WikiPage[]`
+- `getOutgoingPages(subjectId, slug): WikiPage[]` 与反向查询共用主题、页面复合身份的 JOIN，按首现顺序去重，过滤悬空、meta 和当前页。
 - `getMetaPageKeys(subjectId): Set<string>`（复合键 `<subjectId>:<slug>` 防跨主题误命中）
 - `findPageBySlugAcrossSubjects(slug): WikiPage[]`（404 兜底提示用）
 
@@ -149,7 +150,7 @@
 ### 难点、解释卡片与高亮 repositories
 
 - `difficulty-repo.ts`：`concept_difficulties` 保存 planner 难点先验；证据派生后验只在 `profile/difficulty-io.ts` 读取时组合，不写回先验。
-- `explain-cards-repo.ts`：卡片及 base64 例图 DB 主存，状态为 `generating / ready / failed`；并入正文后删除卡片，不保留 `merged` 终态。`listAssets(cardId)` 供并入时转存仍被正文引用的图片。
+- `explain-cards-repo.ts`：卡片及 base64 例图 DB 主存，状态为 `generating / ready / failed`；并入正文后删除卡片，不保留 `merged` 终态。`listAssets(cardId)` 供并入时转存仍被正文引用的图片。`retryFailedCard` 按主题、页面、卡片 ID 和失败状态原子更新并返回胜出的行。`setPageCollapsed` 一次更新当前页的非生成中卡片。
 - `highlights-repo.ts`：高亮颜色与 `PersistedTextRangeAnchor` 主存；不改 vault，不追加掌握度证据。删页/move/删 Subject/reset 负责生命周期清理或迁移。
 - 高亮、未并入卡片/例图、会话、证据、设置等无法只靠 vault 重建；`db:rebuild` 是内容索引恢复工具，不是完整应用备份恢复。
 
@@ -167,7 +168,8 @@
 
 - `getWikiLanguage()` — 缺失时返回 `DEFAULT_WIKI_LANGUAGE`（`English`）
 - `setWikiLanguage(value)` — 经 `WikiLanguageSchema.parse()` 校验（trim + min 1 + max 64）后 upsert
-- `getBodyFontSize()` — 缺失或历史脏值时返回当前正文基线 `16`
+- `getReadingFont()` / `setReadingFont()` 读写 `readingFont`，仅允许 `serif` 和 `sans`，缺省 `serif`。
+- `getBodyFontSize()` 缺失或历史脏值时返回 18，已保存的 16 仍有效。
 - `setBodyFontSize(value)` — 经 `BodyFontSizeSchema` 校验后写入 `14–22` 的整数像素字号
 
 服务层（`ingest` / `query` / `lint`）每次调用时**实时**读取，不在启动时缓存，方便 UI 修改即时生效。
@@ -277,6 +279,7 @@ src/server/db/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 新增全局阅读字体、正文出链查询与解释卡条件重试和批量收起。不改表结构。 |
 | 2026-12-16 | 主题数量排除 meta。命令面板读取可清理的匹配上下文，问答保留原片段接口。 |
 | 2026-12-16 | 增加按摘要筛选和知识页关联查询。最新任务同毫秒按入队次序取后者。 |
 | 2026-12-16 | 自评报告按需读取原题指纹。图层和单页证据查询保持原契约。 |

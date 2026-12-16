@@ -96,7 +96,7 @@ it('指针离开时取消迟到的链接预览，已显示的卡片保持原内�
   const hover = () => fireEvent.mouseEnter(screen.getByRole('link').parentElement!);
   const leave = () => fireEvent.mouseLeave(screen.getByRole('link').parentElement!);
   hover();
-  await act(async () => { await vi.advanceTimersByTimeAsync(310); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(360); });
   leave();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(220);
@@ -105,7 +105,7 @@ it('指针离开时取消迟到的链接预览，已显示的卡片保持原内�
   expect(screen.queryByText('Late')).toBeNull();
   tree.rerender(view('next'));
   hover();
-  await act(async () => { await vi.advanceTimersByTimeAsync(310); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(360); });
   const result = screen.getByText('On time');
   leave();
   await act(async () => { await vi.advanceTimersByTimeAsync(210); });
@@ -120,10 +120,36 @@ it('复用链接组件后，新页面预览失败不能露出旧标题', async (
   const tree = render(view('first-target'));
   const hover = () => fireEvent.mouseEnter(screen.getByRole('link').parentElement!);
   hover();
-  await act(async () => { await vi.advanceTimersByTimeAsync(320); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(370); });
   expect(screen.getByText('First only')).toBeTruthy();
   tree.rerender(view('not-reachable'));
   hover();
-  await act(async () => { await vi.advanceTimersByTimeAsync(320); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(370); });
   expect(screen.queryByText('First only')).toBeNull();
+});
+
+it('Mermaid 预览也可拖动查看大图，用键盘缩放和复位，退出后恢复焦点',()=>{
+  const close=vi.fn();
+  const start=document.createElement('button');
+  document.body.appendChild(start);
+  start.focus();
+  try{
+    const view=render(<MermaidPreview open code="graph TD; A-->B" onClose={close}/>);
+    const dialog=screen.getByRole('dialog');
+    const viewport=screen.getByText('Diagram').parentElement!.parentElement!;
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document.activeElement!,{key:'+'});
+    expect(screen.getByText('125%')).toBeTruthy();
+    fireEvent(viewport,new MouseEvent('pointerdown',{button:0,clientX:125,clientY:108,bubbles:true,cancelable:true}));
+    fireEvent(window,new MouseEvent('pointermove',{clientX:72,clientY:57}));
+    fireEvent.pointerUp(window);
+    expect([viewport.scrollLeft,viewport.scrollTop]).toEqual([53,51]);
+    fireEvent.keyDown(document.activeElement!,{key:'0'});
+    expect([viewport.scrollLeft,viewport.scrollTop]).toEqual([0,0]);
+    expect(screen.getByText('100%')).toBeTruthy();
+    fireEvent.keyDown(window,{key:'Escape'});
+    expect(close).toHaveBeenCalledOnce();
+    view.unmount();
+    expect(document.activeElement).toBe(start);
+  } finally { start.remove(); }
 });

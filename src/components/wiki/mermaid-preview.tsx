@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { useDialogFocus } from '@/hooks/use-dialog-focus';
+import { usePointerDrag } from '@/hooks/use-pointer-drag';
 import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { createPortal } from 'react-dom';
 import { Minus, Plus, RotateCcw, X } from 'lucide-react';
@@ -26,7 +28,6 @@ interface DiagramPreviewToolbarProps {
   onReset: () => void;
   onZoomIn: () => void;
   onClose: () => void;
-  closeButtonRef?: React.Ref<HTMLButtonElement>;
 }
 
 export function DiagramPreviewToolbar({
@@ -35,7 +36,6 @@ export function DiagramPreviewToolbar({
   onReset,
   onZoomIn,
   onClose,
-  closeButtonRef,
 }: DiagramPreviewToolbarProps) {
   const { t } = useI18n();
   return (
@@ -82,7 +82,7 @@ export function DiagramPreviewToolbar({
       </IconButton>
       <span className="mx-1 h-5 border-l border-border" aria-hidden />
       <IconButton
-        ref={closeButtonRef}
+        data-initial-focus
         type="button"
         size="base"
         onClick={onClose}
@@ -96,38 +96,67 @@ export function DiagramPreviewToolbar({
   );
 }
 
-export function MermaidPreview({
-  code,
-  open,
-  onClose,
-}: {
-  code: string;
-  open: boolean;
-  onClose: () => void;
-}) {
+export function handleDiagramKey(
+  event: React.KeyboardEvent,
+  step: (direction: -1 | 1) => void,
+  reset: () => void,
+  pan: (x: number, y: number) => void,
+) {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing) return;
+  switch (event.key) {
+    case '+':
+    case '=':
+      step(1);
+      break;
+    case '-':
+      step(-1);
+      break;
+    case '0':
+      reset();
+      break;
+    case 'ArrowLeft':
+      pan(-24, 0);
+      break;
+    case 'ArrowRight':
+      pan(24, 0);
+      break;
+    case 'ArrowUp':
+      pan(0, -24);
+      break;
+    case 'ArrowDown':
+      pan(0, 24);
+      break;
+    default:
+      return;
+  }
+  event.preventDefault();
+}
+
+export function MermaidPreview({ code, open, onClose }: { code: string; open: boolean; onClose: () => void }) {
   const { t } = useI18n();
   const titleId = useId();
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const dialog = useDialogFocus<HTMLElement>(open, true, onClose);
+  const viewport = useRef<HTMLDivElement>(null);
+  const drag = usePointerDrag(open);
   const [zoom, setZoom] = useState(1);
+  const step = (direction: -1 | 1) => setZoom((value) => stepDiagramZoom(value, direction));
+  const reset = React.useCallback(() => {
+    setZoom(1);
+    if (viewport.current) {
+      viewport.current.scrollTop = 0;
+      viewport.current.scrollLeft = 0;
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) return;
-    setZoom(1);
+    reset();
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    const previous = document.activeElement;
-    const frame = requestAnimationFrame(() => closeButtonRef.current?.focus());
     return () => {
-      cancelAnimationFrame(frame);
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
-      window.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = previousOverflow;
     };
-  }, [onClose, open]);
+  }, [open, reset]);
 
   const { present, props } = useMotionPresence(open);
   if (!present || typeof document === 'undefined') return null;
@@ -143,7 +172,15 @@ export function MermaidPreview({
       className="fixed inset-0 z-overlay flex items-center justify-center bg-overlay/50 p-3 backdrop-blur-sm sm:p-5"
     >
       <section
+        ref={dialog}
         role="dialog"
+        onKeyDown={(event) =>
+          handleDiagramKey(event, step, reset, (x, y) => {
+            if (!viewport.current) return;
+            viewport.current.scrollLeft -= x;
+            viewport.current.scrollTop -= y;
+          })
+        }
         aria-modal="true"
         aria-labelledby={titleId}
         className="flex max-h-full max-w-full min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-canvas shadow-lg"
@@ -154,15 +191,28 @@ export function MermaidPreview({
           </h2>
           <DiagramPreviewToolbar
             zoom={zoom}
-            onZoomOut={() => setZoom((value) => stepDiagramZoom(value, -1))}
-            onReset={() => setZoom(1)}
-            onZoomIn={() => setZoom((value) => stepDiagramZoom(value, 1))}
+            onZoomOut={() => step(-1)}
+            onReset={reset}
+            onZoomIn={() => step(1)}
             onClose={onClose}
-            closeButtonRef={closeButtonRef}
           />
         </header>
-        <div className="min-h-0 flex-1 overflow-auto bg-subtle/30">
-          <div className="flex min-h-full min-w-full items-start justify-center p-6 sm:p-10">
+        <div
+          ref={viewport}
+          className="min-h-0 flex-1 cursor-grab touch-none select-none overflow-auto bg-subtle/30"
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            const pane = e.currentTarget;
+            const { clientX, clientY } = e;
+            const { scrollLeft, scrollTop } = pane;
+            drag(e.pointerId, 'grabbing', (move) => {
+              pane.scrollLeft = scrollLeft + clientX - move.clientX;
+              pane.scrollTop = scrollTop + clientY - move.clientY;
+            });
+          }}
+        >
+          <div className="flex min-h-full min-w-full w-max items-start justify-center p-6 sm:p-10">
             <MermaidSvg
               code={code}
               ariaLabel={t('wiki.diagram.ariaLabel')}

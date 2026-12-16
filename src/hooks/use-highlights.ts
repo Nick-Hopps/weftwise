@@ -147,6 +147,7 @@ export function usePageHighlights(pageSlug: string | null) {
 
   return {
     highlights: data?.highlights ?? NO_HIGHLIGHTS,
+    count: data?.highlights.length,
     createHighlight,
     recolorHighlight,
     removeHighlight,

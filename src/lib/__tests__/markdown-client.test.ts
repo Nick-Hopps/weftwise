@@ -181,3 +181,13 @@ describe('renderMarkdown — 选区块源位置', () => {
     expect(html).not.toContain('data-md-block-end');
   });
 });
+
+it('阅读页的普通链接显式携带本页主题，新标签不受其他页面 cookie 干扰', () => {
+  const html = toHtml(
+    renderMarkdown('[[other-page]] 和 [[science:other-page]]', undefined, {
+      interactive: { pageSlug: 'here', subjectSlug: 'math' },
+    }),
+  );
+  expect(html).toContain('href="/wiki/other-page?s=math"');
+  expect(html).toContain('href="/wiki/other-page?s=science"');
+});

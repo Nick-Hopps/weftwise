@@ -1,12 +1,18 @@
 import type { MotionProps } from '@/hooks/use-motion-presence';
-import { cn } from '@/lib/cn';
+import { useI18n } from '@/components/i18n-provider';
+import { useReaderPopover } from './use-reader-popover';
 
 export interface WikiLinkPeekPreview {
   title: string;
   summary: string;
+  subjectName?: string;
+  relatedCount?: number;
+  tags?: string[];
 }
 
 interface WikiLinkPeekProps {
+  id?: string;
+  anchor?: DOMRect;
   motion?: MotionProps;
   loading: boolean;
   preview: WikiLinkPeekPreview | null;
@@ -15,12 +21,10 @@ interface WikiLinkPeekProps {
   onMouseLeave: () => void;
 }
 
-/**
- * 正文 wikilink 一定挂在段落里（callout 内的正文同样是 `<p>`），而 `<p>` 只接受
- * phrasing content——所以这张悬浮卡**只能用 `<span>`**，靠 `block` / `line-clamp`
- * 拿回块级排版。用 `<div>` / `<p>` 会被浏览器就地截断段落并触发 hydration 报错。
- */
+/** 内容只使用行内元素与纯文本。定位由阅读浮层统一管理。 */
 export default function WikiLinkPeek({
+  id,
+  anchor,
   motion,
   loading,
   preview,
@@ -28,35 +32,43 @@ export default function WikiLinkPeek({
   onMouseEnter,
   onMouseLeave,
 }: WikiLinkPeekProps) {
+  const { t } = useI18n();
+  const ref = useReaderPopover<HTMLSpanElement>(anchor);
   return (
     <span
       {...motion}
+      id={id}
+      ref={ref}
+      role="tooltip"
       data-motion="popover"
-      className="block absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 z-tooltip pointer-events-none"
+      className="fixed z-tooltip block w-80 max-w-[calc(100vw-16px)] -translate-x-1/2 rounded-lg border border-border bg-surface p-4 text-foreground shadow-lg"
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
     >
-      <span className={cn(
-        'block pointer-events-auto rounded-lg border border-border',
-        'bg-surface shadow-md p-3',
-      )}>
-        {loading ? (
-          <span className="block h-4 w-3/4 rounded bg-subtle animate-pulse" />
-        ) : preview ? (
-          <>
-            <span className="block text-sm font-semibold text-foreground truncate">
-              {preview.title}
+      {loading ? (
+        <span className="block h-4 w-3/4 animate-pulse rounded bg-subtle" />
+      ) : preview ? (
+        <>
+          <span className="block truncate text-[15px] font-semibold">{preview.title}</span>
+          {preview.subjectName && (
+            <span className="mt-1 block truncate text-xs text-accent">
+              {[preview.subjectName, ...(preview.tags ?? [])].join(' · ')}
             </span>
-            {preview.summary && (
-              <span className="text-xs text-foreground-secondary mt-1 line-clamp-3">
-                {preview.summary}
-              </span>
-            )}
-          </>
-        ) : (
-          <span className="block text-xs text-foreground-tertiary italic">{noPreviewLabel}</span>
-        )}
-      </span>
+          )}
+          {preview.summary && (
+            <span className="mt-2 line-clamp-3 break-words text-[13px] leading-relaxed text-foreground-secondary">
+              {preview.summary}
+            </span>
+          )}
+          {preview.relatedCount !== undefined && (
+            <span className="mt-3 block border-t border-border-subtle pt-2 text-xs text-foreground-tertiary">
+              {t('reader.connected', { count: preview.relatedCount })}
+            </span>
+          )}
+        </>
+      ) : (
+        <span className="block text-xs text-foreground-tertiary">{noPreviewLabel}</span>
+      )}
     </span>
   );
 }

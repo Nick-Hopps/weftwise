@@ -7,7 +7,7 @@ import '@uiw/react-markdown-preview/markdown.css';
 import 'katex/dist/katex.min.css';
 import { Providers } from '@/components/providers';
 import { getServerI18n, getServerLocale } from '@/lib/i18n/server';
-import { getBodyFontSize } from '@/server/db/repos/settings-repo';
+import { getBodyFontSize, getReadingFont } from '@/server/db/repos/settings-repo';
 import {
   BODY_FONT_SIZE_CSS_VARIABLE,
   bodyFontSizeCssValue,
@@ -57,6 +57,7 @@ export default async function RootLayout({
       suppressHydrationWarning
       className={`${inter.variable} ${jetbrainsMono.variable} ${spaceGrotesk.variable}`}
       data-color-mode="light"
+      data-reading-font={getReadingFont()}
       // globals.css 的 `html { scroll-behavior: smooth }` 需要显式声明，
       // 否则 Next 15 会警告将来不再自动在路由切换时临时关闭平滑滚动。
       data-scroll-behavior="smooth"

@@ -1,17 +1,13 @@
 'use client';
 
-import { useEffect, useMemo, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { resolveBlockStart, type BlockRange } from '@/lib/block-anchor-resolve';
 import { useI18n } from '@/components/i18n-provider';
 import { ExplainCardView } from './explain-card';
 import type { ExplainCard } from '@/lib/contracts';
 
-/**
- * 深入解释卡片层（P2）：把每张卡片 portal 到其锚点块（`data-md-block-start`）
- * 之后的占位元素里；锚点失配的卡片降级到正文尾部「未锚定」区（spec C2，不静默丢失）。
- * 流式生成中的新卡片跟随其锚点块实时渲染。
- */
+/** 每张批注在原文块后拥有稳定的挂载点。锚点失配保留在正文尾部。 */
 export function ExplainCardsLayer({
   containerRef,
   body,
@@ -20,6 +16,9 @@ export function ExplainCardsLayer({
   onPatch,
   onRemove,
   onMerge,
+  onStop,
+  onRetry,
+  stoppedId,
 }: {
   containerRef: RefObject<HTMLElement | null>;
   body: string;
@@ -28,101 +27,89 @@ export function ExplainCardsLayer({
   onPatch: (id: string, patch: { contentMd?: string; collapsed?: boolean }) => Promise<void>;
   onRemove: (id: string) => Promise<void>;
   onMerge?: (id: string) => Promise<void>;
+  onStop?: () => void;
+  onRetry?: (id: string) => Promise<void>;
+  stoppedId?: string | null;
 }) {
   const { t } = useI18n();
-  const [slots, setSlots] = useState<Map<string, HTMLElement>>(new Map());
-  const [unanchoredHost, setUnanchoredHost] = useState<HTMLElement | null>(null);
-
+  const hosts = useRef(new Map<string, HTMLElement>());
+  const [slots, setSlots] = useState(hosts.current);
+  const streamingCard = streaming?.card;
   const allCards = useMemo(() => {
-    const list = [...cards];
-    if (streaming && !list.some((c) => c.id === streaming.card.id)) list.push(streaming.card);
-    return list;
-  }, [cards, streaming]);
+    const list = new Map(cards.map((card) => [card.id, card]));
+    if (streamingCard) list.set(streamingCard.id, streamingCard);
+    return Array.from(list.values());
+  }, [cards, streamingCard]);
 
-  // DOM 副作用：为每张卡片在其锚点块后创建占位元素；卡片/正文变化时重建。
+  useEffect(
+    () => () => {
+      for (const el of hosts.current.values()) el.remove();
+      hosts.current = new Map();
+    },
+    [],
+  );
+
   useEffect(() => {
+    // 初次挂载时子组件的 layout effect 早于父级 ref 赋值，在普通 effect 中找正文块。
     const container = containerRef.current;
     if (!container) return;
-
-    const blockEls = Array.from(container.querySelectorAll<HTMLElement>('[data-md-block-start]'));
-    const blocks: BlockRange[] = blockEls.map((el) => ({
+    const existing = hosts.current;
+    if (allCards.length === 0 && existing.size === 0) return;
+    const elements = Array.from(container.querySelectorAll<HTMLElement>('[data-md-block-start]'));
+    const blocks: BlockRange[] = elements.map((el) => ({
       start: Number(el.dataset.mdBlockStart),
       end: Number(el.dataset.mdBlockEnd),
     }));
-    const elByStart = new Map(blockEls.map((el) => [Number(el.dataset.mdBlockStart), el]));
-
-    const nextSlots = new Map<string, HTMLElement>();
-    const created: HTMLElement[] = [];
-    let unanchored: HTMLElement | null = null;
-
+    const byStart = new Map(elements.map((el) => [Number(el.dataset.mdBlockStart), el]));
+    const next = new Map<string, HTMLElement>();
     for (const card of allCards) {
-      const blockStart = resolveBlockStart(body, blocks, card.anchor);
-      const blockEl = blockStart !== null ? elByStart.get(blockStart) : undefined;
-      if (blockEl) {
-        const slot = document.createElement('div');
-        slot.dataset.explainCardSlot = card.id;
-        blockEl.insertAdjacentElement('afterend', slot);
-        nextSlots.set(card.id, slot);
-        created.push(slot);
-      } else {
-        if (!unanchored) {
-          unanchored = document.createElement('div');
-          unanchored.dataset.explainCardSlot = 'unanchored';
-          container.appendChild(unanchored);
-          created.push(unanchored);
-        }
-        nextSlots.set(card.id, unanchored);
+      const start = resolveBlockStart(body, blocks, card.anchor);
+      const block = start === null ? undefined : byStart.get(start);
+      const slot = existing.get(card.id) ?? document.createElement('div');
+      slot.dataset.explainCardSlot = card.id;
+      // 仅移动挂载点，不能因另一张卡开始或完成生成就卸载正在编辑的草稿。
+      slot.toggleAttribute('data-detached', !block);
+      if (block) {
+        let previous = slot.previousElementSibling;
+        while (previous?.hasAttribute('data-explain-card-slot')) previous = previous.previousElementSibling;
+        if (previous !== block) block.insertAdjacentElement('afterend', slot);
+      } else if (slot.parentElement !== container) {
+        container.appendChild(slot);
       }
+      next.set(card.id, slot);
     }
+    for (const [id, slot] of existing) if (!next.has(id)) slot.remove();
+    hosts.current = next;
+    setSlots(next);
+  }, [containerRef, body, allCards]);
 
-    setSlots(nextSlots);
-    setUnanchoredHost(unanchored);
-    return () => {
-      for (const el of created) el.remove();
-      setSlots(new Map());
-      setUnanchoredHost(null);
-    };
-    // body 变化 = 正文重渲染（块元素全换），必须重建占位。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [containerRef, body, allCards.map((c) => c.id).join(','), streaming?.card.id]);
-
-  const unanchoredCards = allCards.filter((c) => slots.get(c.id) === unanchoredHost && unanchoredHost);
-
-  return (
-    <>
-      {allCards.map((card) => {
-        const slot = slots.get(card.id);
-        if (!slot || (unanchoredHost && slot === unanchoredHost)) return null;
-        return createPortal(
-          <ExplainCardView
-            key={card.id}
-            card={card}
-            streamingText={streaming?.card.id === card.id ? streaming.text : undefined}
-            onPatch={onPatch}
-            onRemove={onRemove}
-            onMerge={onMerge}
-          />,
-          slot,
-          card.id,
-        );
-      })}
-      {unanchoredHost && unanchoredCards.length > 0 &&
-        createPortal(
-          <div className="mt-8 border-t border-border pt-4">
-            <p className="mb-2 text-xs text-foreground-secondary">{t('explainCard.unanchored')}</p>
-            {unanchoredCards.map((card) => (
-              <ExplainCardView
-                key={card.id}
-                card={card}
-                streamingText={streaming?.card.id === card.id ? streaming.text : undefined}
-                onPatch={onPatch}
-                onRemove={onRemove}
-                onMerge={onMerge}
-              />
-            ))}
-          </div>,
-          unanchoredHost,
+  let detached = false;
+  return allCards.map((card) => {
+    const slot = slots.get(card.id);
+    if (!slot) return null;
+    const unanchored = slot.hasAttribute('data-detached');
+    const showLabel = unanchored && !detached;
+    if (unanchored) detached = true;
+    return createPortal(
+      <>
+        {showLabel && (
+          <p className="mt-8 border-t border-border pt-4 text-xs text-foreground-secondary">
+            {t('explainCard.unanchored')}
+          </p>
         )}
-    </>
-  );
+        <ExplainCardView
+          card={card}
+          streamingText={streaming?.card.id === card.id ? streaming.text : undefined}
+          stopped={stoppedId === card.id}
+          onStop={onStop}
+          onRetry={onRetry}
+          onPatch={onPatch}
+          onRemove={onRemove}
+          onMerge={onMerge}
+        />
+      </>,
+      slot,
+      card.id,
+    );
+  });
 }

@@ -61,14 +61,14 @@ describe('PageRenderer 正文图片排版', () => {
     expect(html).not.toContain('srcSet');
   });
 
-  it('使用全局正文字号变量并保持当前 16/28 的相对行高', () => {
+  it('使用全局正文字号变量并采用 1.9 倍阅读行高', () => {
     const html = renderToStaticMarkup(React.createElement(PageRenderer, {
       content: '正文',
       slug: 'example',
     }));
 
     expect(html).toContain('text-[length:var(--wiki-body-font-size)]');
-    expect(html).toContain('leading-[1.75]');
+    expect(html).toContain('leading-[1.9]');
     expect(html).not.toContain('text-[16px] leading-7');
   });
 

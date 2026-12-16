@@ -29,7 +29,7 @@ export interface PreparedExplainCard {
 export function prepareExplainCard(
   subject: Subject,
   pageSlug: string,
-  selection: SelectionAnchorInput,
+  selection: SelectionAnchorInput | { retryCardId: string },
 ): PreparedExplainCard {
   const normalizedSlug = pageSlug.trim();
   if (!isCanonicalPageSlug(normalizedSlug)) {
@@ -43,20 +43,35 @@ export function prepareExplainCard(
   const document = readPageInSubject(subject.slug, normalizedSlug);
   if (!document) throw new Error('Page content not found in the vault.');
 
-  const anchor = createMarkdownBlockAnchor(document.body, selection);
-  const card = cardsRepo.createCard({
-    subjectId: subject.id,
-    pageSlug: normalizedSlug,
-    anchor,
-    quote: selection.quote,
-    section: selection.section,
-  });
+  const difficulties = buildPageDifficulties(subject.id, normalizedSlug);
+  let card: ExplainCard;
+  if ('retryCardId' in selection) {
+    const failed = cardsRepo.getCard(selection.retryCardId);
+    if (!failed || failed.subjectId !== subject.id || failed.pageSlug !== normalizedSlug) {
+      throw new Error('Card not found.');
+    }
+    if (failed.status !== 'failed') throw new Error('Card is not available for retry.');
+    // 只用原始锚点。段落允许整体移动，已改写或有歧义时保留失败卡。
+    resolveMarkdownBlockAnchor(document.body, failed.anchor);
+    const retried = cardsRepo.retryFailedCard(failed.id, subject.id, normalizedSlug);
+    if (!retried) throw new Error('Card has already changed.');
+    card = retried;
+  } else {
+    const anchor = createMarkdownBlockAnchor(document.body, selection);
+    card = cardsRepo.createCard({
+      subjectId: subject.id,
+      pageSlug: normalizedSlug,
+      anchor,
+      quote: selection.quote,
+      section: selection.section,
+    });
+  }
   return {
     card,
-    anchorMarkdown: anchor.markdown,
+    anchorMarkdown: card.anchor.markdown,
     pageTitle: page.title,
     pageSummary: page.summary ?? '',
-    difficulties: buildPageDifficulties(subject.id, normalizedSlug),
+    difficulties,
   };
 }
 

@@ -74,6 +74,9 @@ export function SettingsDialog() {
     mutationFn: (patch: Partial<AppSettings>) => putSettings(patch),
     onSuccess: (data, patch) => {
       queryClient.setQueryData(['app-settings'], data);
+      if (patch.readingFont !== undefined) {
+        document.documentElement.dataset.readingFont = data.readingFont;
+      }
       if (patch.bodyFontSize !== undefined) {
         applyBodyFontSize(document.documentElement, data.bodyFontSize);
       }

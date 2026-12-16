@@ -40,6 +40,8 @@
 | `highlight-geometry.ts` | Range rect 按行合成等高色带、命中判定；高亮覆盖层的纯几何内核 |
 | `subjects-api.ts` | Subject CRUD 与 ZIP 导入导出的客户端 API 封装 |
 | `research-brief-storage.ts` | 研究提示词的 sessionStorage 暂存（不落库）：`briefStorageKey` / `readStoredBrief` / `writeStoredBrief` / `clearStoredBrief` / `readStoredBriefStates`，全部 try/catch，隐私模式静默失效 |
+| `reading-media.ts` | 阅读上下文在 KaTeX 渲染前包装媒体。保留块边界，链接内部不增加按钮，预览不获得判分能力 |
+| `reading-metrics.ts` | 页头与助手共用汉字、英文词计数。阅读分钟数按每分钟 250 个计数单位向上取整，仅用于估计 |
 | `body-font-size.ts` | 正文字号 CSS 边界：校验并格式化 `px` 值，把 `app_settings.bodyFontSize` 同步到根变量 `--wiki-body-font-size` |
 
 ## 对外接口（关键类型）
@@ -180,6 +182,7 @@ src/lib/
 ├── path-display.ts         # 安全解码路径 slug 并解析页面展示标题
 ├── api-fetch.ts            # 客户端 fetch 封装
 ├── markdown-client.ts      # 客户端 markdown 渲染
+├── reading-media.ts / reading-metrics.ts  # 媒体与阅读估时
 ├── tags.ts                 # 标签目录、组合筛选与 Review 清理队列纯分析
 ├── chat-reference.ts       # Ask AI 用户消息 Passage → Subject/page 引用
 ├── selection-text.ts       # 🆕 正文选区文本纯函数（归一化/截断/id/最近标题）
@@ -198,6 +201,7 @@ src/lib/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 增加 ReadingFontSchema 和 18px 缺省字号、媒体块包装、阅读估时及中英文交互文案。正文链接显式带原主题。 |
 | 2026-12-16 | 新增工作台布局文案，扩展主题色对比度断言。 |
 | 2026-12-16 | 补充来源标题、采集表单暂存、目标主题、队列阶段和中英文交互文案。 |
 | 2026-12-16 | 新增重复采集状态与显式重采的双语文案。 |

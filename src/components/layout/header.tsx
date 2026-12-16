@@ -25,6 +25,7 @@ import { useApiFetch } from '@/lib/api-fetch';
 import { withSubjectParam } from '@/lib/subject-nav';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
 import { SubjectSwitcher } from './subject-switcher';
+import { useReadingDock } from './reading-dock';
 import { IngestPill } from './ingest-pill';
 import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
 import type { WorkspaceMode } from './workspace-layout';
@@ -133,6 +134,7 @@ export function Header({
 }: HeaderProps) {
   const { t } = useI18n();
   const pathname = usePathname();
+  const dock = useReadingDock();
   const router = useRouter();
   const { name } = useSubjectDirectory();
   const { toggleSidebar, toggleCommandPalette, toggleDarkMode, darkMode, openAskAi } = useUIStore();
@@ -230,6 +232,9 @@ export function Header({
             </IconButton>
           ))}
         </div>
+      )}
+      {article && desktop && (
+        <div ref={dock?.setActionSlot} className="flex shrink-0 items-center gap-1 border-r border-border-subtle pr-2 empty:hidden"/>
       )}
       <IngestPill />
       <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">

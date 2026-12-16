@@ -23,6 +23,8 @@ export interface SelectionRect {
 
 export interface SelectionInfo {
   text: string;
+  /** 复制没有模型上下文的长度限制。 */
+  copyText?: string;
   section: string | null;
   rect: SelectionRect;
   /** 选区的视觉末端，用作 Ask AI 面板锚点。 */
@@ -42,7 +44,7 @@ export interface SelectionInfo {
 
 /**
  * 追踪 `containerRef` 容器内的文本选区。
- * - 拖拽中不输出，松手（pointerup）后才计算；
+ * - 拖拽中不输出，松手或键盘调整后才计算；
  * - 选区折叠 / 落在容器外 / 滚动 / 改窗尺寸时输出 null。
  */
 export function useTextSelection(
@@ -139,6 +141,7 @@ export function useTextSelection(
 
       setSelection({
         text: truncateForContext(norm),
+        copyText: norm,
         section,
         singleBlock,
         rangeText,
@@ -160,20 +163,38 @@ export function useTextSelection(
     };
 
     // 松手后选区已定型，延一帧再算，避免读到中间态。
-    const onPointerUp = () => window.setTimeout(compute, 0);
+    let timer: number | undefined;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(compute, 0);
+    };
+    const onPointerUp = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest('[data-selection-toolbar]')) return;
+      schedule();
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.shiftKey && /^(Arrow|Home|End|Page)/.test(event.key)) schedule();
+    };
     // 选区被折叠（点击空白）立即收起按钮。
     const onSelectionChange = () => {
       const sel = window.getSelection();
+      if (document.activeElement?.closest('[data-selection-toolbar]')) return;
       if (!sel || sel.isCollapsed) setSelection(null);
     };
     // 滚动 / resize 后 rect 失效，直接收起。
-    const onInvalidate = () => setSelection(null);
+    const onInvalidate = () => {
+      window.clearTimeout(timer);
+      setSelection(null);
+    };
 
     document.addEventListener('pointerup', onPointerUp);
+    document.addEventListener('keyup', onKeyUp);
     document.addEventListener('selectionchange', onSelectionChange);
     window.addEventListener('scroll', onInvalidate, true);
     window.addEventListener('resize', onInvalidate);
     return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('keyup', onKeyUp);
       document.removeEventListener('pointerup', onPointerUp);
       document.removeEventListener('selectionchange', onSelectionChange);
       window.removeEventListener('scroll', onInvalidate, true);

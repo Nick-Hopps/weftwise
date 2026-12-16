@@ -21,6 +21,8 @@ import { cn } from '@/lib/cn';
 import { formatTokenCount } from '@/lib/format';
 import {
   DEFAULT_BODY_FONT_SIZE,
+  DEFAULT_READING_FONT,
+  type ReadingFont,
   type AppSettings,
   type SubjectListEntry,
   type UsageWindow,
@@ -115,6 +117,16 @@ export function SettingsContent(props: SettingsContentProps) {
 
           {sections.includes('reading') && (
             <SettingsSection title={t('settings.section.reading')}>
+              <SegmentedRow<ReadingFont>
+                label={t('settings.readingFont')}
+                value={props.settings?.readingFont ?? DEFAULT_READING_FONT}
+                options={[
+                  { value: 'serif', label: t('settings.serif') },
+                  { value: 'sans', label: t('settings.sans') },
+                ]}
+                onSave={(readingFont) => props.savePartial.mutate({ readingFont })}
+                save={toSave(props.savePartial)}
+              />
               <NumberRow
                 label={t('settings.bodyFontSize.label')}
                 description={t('settings.bodyFontSize.description')}

@@ -1092,8 +1092,11 @@ export const WikiLanguageSchema = z
     'Wiki language must not contain newlines or markdown control characters',
   );
 
-/** Wiki 阅读正文的全局字号；16px 与功能引入前的固定样式一致。 */
-export const DEFAULT_BODY_FONT_SIZE = 16;
+/** 阅读偏好仅控制正文，显式保存的旧字号保持不变。 */
+export const DEFAULT_BODY_FONT_SIZE = 18;
+export const ReadingFontSchema = z.enum(['serif', 'sans']);
+export type ReadingFont = z.infer<typeof ReadingFontSchema>;
+export const DEFAULT_READING_FONT: ReadingFont = 'serif';
 export const BodyFontSizeSchema = z.number().int().min(14).max(22);
 
 export const DEFAULT_AGENT_MAX_STEPS = 25;
@@ -1129,6 +1132,7 @@ export type WebSearchProvider = z.infer<typeof WebSearchProviderSchema>;
 export interface AppSettings {
   wikiLanguage: string;
   bodyFontSize: number;
+  readingFont: ReadingFont;
   agentMaxSteps: number;
   agentMaxTokensPerJob: number;
   agentMaxParallelSubAgents: number;
@@ -1143,6 +1147,7 @@ export interface AppSettings {
 export const AppSettingsSchema = z.object({
   wikiLanguage: WikiLanguageSchema,
   bodyFontSize: BodyFontSizeSchema,
+  readingFont: ReadingFontSchema,
   agentMaxSteps: AgentMaxStepsSchema,
   agentMaxTokensPerJob: AgentMaxTokensPerJobSchema,
   agentMaxParallelSubAgents: AgentMaxParallelSubAgentsSchema,

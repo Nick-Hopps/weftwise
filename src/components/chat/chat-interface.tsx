@@ -46,7 +46,7 @@ import type {
 
 interface Passage {
   id: string;
-  section: string;
+  section: string | null;
   text: string;
   selection?: SelectionAnchorInput;
 }
@@ -162,7 +162,7 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
         ? withoutAnchoredSelection
         : [...withoutAnchoredSelection, {
             id: ref.id,
-            section: ref.section ?? 'Selection',
+            section: ref.section,
             text: ref.text,
             selection: ref.selection,
           }];
@@ -345,7 +345,7 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
     setRefs([]);
     const backendQuestion = sentRefs.length
       ? `Use these excerpts from "${pageContent?.title ?? currentPageSlug}" as context:\n${sentRefs
-          .map((r) => `> [${r.section}] ${r.text}`)
+          .map((r) => `> [${r.section ?? 'Selection'}] ${r.text}`)
           .join('\n')}\n\nQuestion: ${question}`
       : question;
     const userReferences = currentPageSlug
@@ -649,8 +649,8 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
                   className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-accent/25 bg-accent-subtle py-1 pl-2 pr-1"
                 >
                   <TextQuote className="h-3 w-3 shrink-0 text-accent" />
-                  <span className="max-w-[170px] truncate text-[11px] font-medium text-accent-strong">
-                    {r.section}: {r.text}
+                  <span title={r.text} className="max-w-[170px] truncate text-[11px] font-medium text-accent-strong">
+                    {r.section ?? t('reader.selection')} · {r.text}
                   </span>
                   <button
                     type="button"

@@ -115,3 +115,40 @@ describe('EvidenceKind: deep-explain-request', () => {
     expect(EVIDENCE_KIND_META['deep-explain-request']).toEqual({ polarity: 'negative', strength: 'strong' });
   });
 });
+
+it('仅同主题同页失败卡可原位重试，一次状态竞争只有一个调用者胜出', async () => {
+  const { cardsRepo: r, subjectId } = await setup();
+  const card = r.createCard({ subjectId, pageSlug: 'p', anchor, quote: 'q', section: null });
+  r.setCollapsed(card.id, true);
+  r.setStatus(card.id, 'failed');
+  expect(r.retryFailedCard(card.id, 'another', 'p')).toBeNull();
+  expect(r.retryFailedCard(card.id, subjectId, 'next')).toBeNull();
+  expect(r.retryFailedCard(card.id, subjectId, 'p')).toMatchObject({
+    id: card.id,
+    status: 'generating',
+    collapsed: false,
+  });
+  expect(r.retryFailedCard(card.id, subjectId, 'p')).toBeNull();
+  r.updateContent(card.id, '内容', 'ready');
+  expect(r.retryFailedCard(card.id, subjectId, 'p')).toBeNull();
+  expect(r.listForPage(subjectId, 'p')).toHaveLength(1);
+});
+
+it('批量折叠仅作用在目标工作区的当前文章，正在生成的卡片保持展开', async () => {
+  const { cardsRepo: r, subjectId, subjectsRepo } = await setup();
+  const other = subjectsRepo.create({ slug: 'other', name: 'Other' }).id;
+  const cards = [
+    [subjectId, 'p'],
+    [subjectId, 'p'],
+    [subjectId, 'p'],
+    [subjectId, 'q'],
+    [other, 'p'],
+  ].map(([id, pageSlug]) => r.createCard({ subjectId: id, pageSlug, anchor, quote: 'q', section: null }));
+  cards.forEach((c, i) => {
+    if (i !== 2) r.setStatus(c.id, i === 1 ? 'failed' : 'ready');
+  });
+  r.setPageCollapsed(subjectId, 'p', true);
+  expect(cards.map((c) => r.getCard(c.id)?.collapsed)).toEqual([true, true, false, false, false]);
+  r.setPageCollapsed(subjectId, 'p', false);
+  expect(cards.every((c) => !r.getCard(c.id)?.collapsed)).toBe(true);
+});

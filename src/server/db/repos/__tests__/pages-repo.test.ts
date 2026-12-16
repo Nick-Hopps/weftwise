@@ -93,3 +93,16 @@ describe('pages-repo 页面 alias', () => {
     expect(repo.resolvePageAlias('s1', 'new-alias')).toBe('target');
   });
 });
+
+it('阅读助手按目标主题与页面收集出链，排除自身、悬空与元页', async () => {
+  const repo = await setup();
+  const db = (await import('../../client')).getRawDb();
+  const add = db.prepare("INSERT INTO wiki_links (subject_id, source_slug, target_subject_id, target_slug, context) VALUES ('s1','page-a',?,?,'')");
+  add.run('s1', 'page-a');
+  add.run('s1', 'ghost');
+  add.run('s1', 'page-meta');
+  add.run('s2', 'page-c');
+  expect(repo.getOutgoingPages('s1', 'page-a').map(p => [p.subjectId, p.slug])).toEqual([
+    ['s1', 'target'], ['s2', 'page-c'],
+  ]);
+});

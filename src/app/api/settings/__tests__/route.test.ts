@@ -24,12 +24,12 @@ afterEach(() => {
 });
 
 describe('/api/settings bodyFontSize', () => {
-  it('GET 缺省返回当前正文默认字号 16', async () => {
+  it('GET 缺省返回当前正文默认字号 18', async () => {
     const { GET } = await import('../route');
     const response = await GET(new NextRequest('http://localhost/api/settings'));
 
     expect(response.status).toBe(200);
-    expect((await response.json()).bodyFontSize).toBe(16);
+    expect((await response.json()).bodyFontSize).toBe(18);
   });
 
   it('PUT 保存字号并返回完整设置', async () => {
@@ -54,4 +54,17 @@ describe('/api/settings bodyFontSize', () => {
 
     expect(response.status).toBe(400);
   });
+});
+
+it('字体缺省宋体，切换黑体保留旧字号，非法字体拒写', async () => {
+  const { GET, PUT } = await import('../route');
+  const read = async () => (await GET(new NextRequest('http://localhost/api/settings'))).json();
+  const patch = (body: object) => PUT(new NextRequest('http://localhost/api/settings', {
+    method: 'PUT', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' },
+  }));
+  expect(await read()).toMatchObject({ readingFont: 'serif', bodyFontSize: 18 });
+  await patch({ bodyFontSize: 16 });
+  expect((await patch({ readingFont: 'sans' })).status).toBe(200);
+  expect((await patch({ readingFont: 'custom', bodyFontSize: 22 })).status).toBe(400);
+  expect(await read()).toMatchObject({ readingFont: 'sans', bodyFontSize: 16 });
 });

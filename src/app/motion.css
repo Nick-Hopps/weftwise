@@ -105,7 +105,6 @@
     to { opacity: 1; translate: 0 0; scale: 1; }
   }
   .wiki-reading-body::before,
-  .wiki-article-toc-rail [aria-current="location"]::after,
   .workspace-sidebar [aria-current="page"] > .lucide-bookmark {
     transform-origin: top;
     animation: bookmark-enter var(--duration-base) var(--ease-release);

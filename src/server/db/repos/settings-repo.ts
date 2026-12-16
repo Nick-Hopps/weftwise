@@ -5,6 +5,9 @@ import {
   DEFAULT_WIKI_LANGUAGE,
   WikiLanguageSchema,
   BodyFontSizeSchema,
+  ReadingFontSchema,
+  DEFAULT_READING_FONT,
+  type ReadingFont,
   DEFAULT_BODY_FONT_SIZE,
   AgentMaxParallelSubAgentsSchema,
   AgentMaxStepsSchema,
@@ -29,6 +32,7 @@ import {
 } from '@/lib/contracts';
 
 const KEY_WIKI_LANGUAGE = 'wikiLanguage';
+const KEY_READING_FONT = 'readingFont';
 const KEY_BODY_FONT_SIZE = 'bodyFontSize';
 const KEY_AGENT_MAX_STEPS = 'agentMaxSteps';
 const KEY_AGENT_MAX_TOKENS_PER_JOB = 'agentMaxTokensPerJob';
@@ -83,7 +87,16 @@ export function setWikiLanguage(value: string): string {
   return validated;
 }
 
-/** 返回 Wiki 阅读正文的全局字号；缺失或历史脏值均保持原有 16px。 */
+export function getReadingFont(): ReadingFont {
+  const value = ReadingFontSchema.safeParse(readKey(KEY_READING_FONT));
+  return value.success ? value.data : DEFAULT_READING_FONT;
+}
+
+export function setReadingFont(value: ReadingFont): void {
+  writeKey(KEY_READING_FONT, ReadingFontSchema.parse(value));
+}
+
+/** 缺失或无效时用默认字号，保留历史设置。 */
 export function getBodyFontSize(): number {
   const raw = readKey(KEY_BODY_FONT_SIZE);
   if (raw === undefined) return DEFAULT_BODY_FONT_SIZE;

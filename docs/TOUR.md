@@ -111,7 +111,7 @@ Lint 组合确定性扫描与语义证据校验。finding 身份包含 v1 描述
 
 阅读 `components/wiki/wiki-reading-view.tsx`、`explain-cards-layer.tsx`、`highlights-layer.tsx`、`quiz-block.tsx`，以及 `services/explain-card-service.ts`、`highlight-service.ts`、`profile/mastery.ts`、`profile/difficulty-io.ts`。
 
-解释卡片正文通过 Web SSE 生成，例图由 `card-image` job 生成并暂存 DB。并入时重定位块锚点，正文及仍引用的例图一起走 Saga；成功删卡、恢复阅读位置，失败保留可重试。
+解释卡片正文通过 Web SSE 生成。停止或异常结束保留失败卡，重试重新校验原文锚点并复用同一 ID。整页折叠按主题与页面一次更新，跳过生成中的卡片。追问只传引文和批注，不授予正文编辑能力。例图由 `card-image` job 生成并暂存 DB。并入时重定位块锚点，正文及仍引用的例图一起走 Saga；成功删卡、恢复阅读位置，失败保留可重试。
 
 高亮以块锚点 + 可见文本 quote/occurrence 定位，跳过 KaTeX 隐藏 MathML，使用 `Range.getClientRects()` 合成等高覆盖色带。高亮不改正文，也不算学习证据。
 
@@ -143,7 +143,9 @@ UI 状态放 Zustand，当前 persist v7；全局设置/读者背景由服务器
 
 侧栏宽度分别记忆，拖动分隔线或聚焦后按左右方向键调整，Home / End 到达当前边界，双击恢复单侧默认宽度。设置 → 通用 → 阅读 → 恢复默认布局重置本机左右栏。应用主题、字号与阅读记录保持不变。
 
-阅读布局由可收起的导航、正文与上下文检查器组成。检查器的反向链接可能来自其他主题，`useSubjectDirectory` 用来源主题 ID 查找名称和跳转所需的 slug。Ask AI 是独立悬浮工作面。正文选区/空白双击触发问答，Graph 显示结构或掌握度。Subjects 支持创建、切换、删除和 ZIP 迁移，Tags/Health/History 复用工作台布局，Settings 汇集全局参数、读者背景、Web Search、模型和用量。Models 通过 `/api/settings/models` 检查本机 CLI、管理独立 Codex 授权和编辑文本路由。账号由 CLI 管理，路由以项目目录的 `llm-config.json` 为准。专用凭据目录必须与 vault 分离。修改默认文本模型会固定原有生图选择，向量和图片任务只读。
+阅读布局由导航、正文与阅读助手组成。`layout/reading-dock.tsx` 把同一套目录、进度和页面动作接到右栏、抽屉及桌面工具栏。普通视图跟踪主滚动区，来源对照单独跟踪正文列。进度只用于显示。短文在入场动画结束后复测，避免把临时位移算作可滚动内容。
+
+正文偏好通过全局设置注入根属性和 CSS 变量。阅读页显式传入 `interactive`，`lib/reading-media.ts` 在 KaTeX 处理前保留代码、公式、表格的块锚点。双链预览使用 `view=preview`，仅返回索引摘要等字段。阅读助手的出入链可能来自其他主题，`useSubjectDirectory` 用来源主题 ID 查找名称和跳转所需的 slug。Ask AI 是独立悬浮工作面。正文选区/空白双击触发问答，Graph 显示结构或掌握度。Subjects 支持创建、切换、删除和 ZIP 迁移，Tags/Health/History 复用工作台布局，Settings 汇集全局参数、读者背景、Web Search、模型和用量。Models 通过 `/api/settings/models` 检查本机 CLI、管理独立 Codex 授权和编辑文本路由。账号由 CLI 管理，路由以项目目录的 `llm-config.json` 为准。专用凭据目录必须与 vault 分离。修改默认文本模型会固定原有生图选择，向量和图片任务只读。
 
 ## 17. 跟踪与验证
 

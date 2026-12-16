@@ -123,7 +123,7 @@ export function SourceViewer({
         />
       ) : format === 'markdown' ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <article className={cn(PROSE_CLASS, 'source-paper mx-auto max-w-[var(--reading-max-width)] break-words bg-surface px-5 py-4 text-[length:var(--wiki-body-font-size)] leading-[1.75] sm:my-7 sm:rounded-xl sm:border sm:border-border sm:px-9 sm:pb-9 sm:shadow-xs')}>{rendered}</article>
+          <article className={cn(PROSE_CLASS, 'source-paper mx-auto max-w-[var(--reading-max-width)] break-words bg-surface px-5 py-4 font-prose text-[length:var(--wiki-body-font-size)] leading-[1.9] sm:my-7 sm:rounded-xl sm:border sm:border-border sm:px-9 sm:pb-9 sm:shadow-xs')}>{rendered}</article>
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">

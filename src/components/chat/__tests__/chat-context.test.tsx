@@ -130,3 +130,15 @@ it('在读取确认流期间切主题会关闭读取器，不在取消引起的�
   expect(cancel).toHaveBeenCalledOnce();
   expect(fetch.mock.calls.some(([url]) => url === '/api/reset')).toBe(false);
 });
+
+it('没有章节的追问使用本地化选文标签，保留完整批注可供核对', async () => {
+  mount('/wiki/shared');
+  act(() =>
+    useUIStore
+      .getState()
+      .askAboutSelection({ section: null, text: 'Words from selection and the attached note' }),
+  );
+  const ref = await screen.findByText(/Words from selection/);
+  expect(ref.textContent).toMatch(/Text selection/);
+  expect(ref.title).toBe('Words from selection and the attached note');
+});

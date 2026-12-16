@@ -1,114 +1,219 @@
 'use client';
 
-import { type RefObject } from 'react';
-import { Sparkles, Lightbulb } from 'lucide-react';
-import { useMotionPresence } from '@/hooks/use-motion-presence';
-import { useTextSelection } from '@/hooks/use-text-selection';
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { ChevronDown, Highlighter, MessageCircle, Sparkles } from 'lucide-react';
+import { useMotionPresence, type MotionProps } from '@/hooks/use-motion-presence';
+import { useTextSelection, type SelectionInfo } from '@/hooks/use-text-selection';
 import { useUIStore } from '@/stores/ui-store';
-import { HIGHLIGHT_QUOTE_MAX, type HighlightCreateInput, type SelectionAnchorInput } from '@/lib/contracts';
+import {
+  HIGHLIGHT_QUOTE_MAX,
+  HighlightColorSchema,
+  type HighlightColor,
+  type HighlightCreateInput,
+  type SelectionAnchorInput,
+} from '@/lib/contracts';
 import { useI18n } from '@/components/i18n-provider';
 import { HighlightSwatches } from './highlight-swatches';
+import { CopyTool } from './reading-media';
+import { useReaderPopover } from './use-reader-popover';
 
-/** 选区上方按钮与选区之间的间距（px）。 */
-const OFFSET = 8;
-/** 选区距视口顶部小于此值时，按钮翻到选区下方，避免溢出视口。 */
-const FLIP_THRESHOLD = 48;
+const COLOR_KEY = 'weftwise:last-highlight-color';
+
+function rememberedColor(): HighlightColor {
+  try {
+    return HighlightColorSchema.safeParse(window.localStorage.getItem(COLOR_KEY)).data ?? 'orange';
+  } catch {
+    return 'orange';
+  }
+}
+
+interface Actions {
+  onExplain?: (selection: SelectionAnchorInput) => void;
+  onHighlight?: (input: HighlightCreateInput) => void;
+}
 
 export function SelectionAskButton({
   containerRef,
+  ...actions
+}: Actions & {
+  containerRef: RefObject<HTMLElement | null>;
+}) {
+  const selection = useTextSelection(containerRef);
+  const [dismissed, dismiss] = useState<SelectionInfo | null>(null);
+  const { present, props: motion } = useMotionPresence(selection !== dismissed && selection);
+  if (!present) return null;
+  return createPortal(
+    <SelectionToolbar
+      {...actions}
+      selection={present}
+      motion={motion}
+      key={JSON.stringify([present.blockStart, present.rect, present.occurrence])}
+      finish={() => {
+        dismiss(present);
+        window.getSelection()?.removeAllRanges();
+      }}
+    />,
+    document.body,
+  );
+}
+
+function SelectionToolbar({
+  selection,
+  motion,
+  finish,
   onExplain,
   onHighlight,
-}: {
-  containerRef: RefObject<HTMLElement | null>;
-  /** 「深入解释」动作（P2 卡片）。 */
-  onExplain?: (selection: SelectionAnchorInput) => void;
-  /** 高亮动作：仅单块且块内坐标可算时可用。 */
-  onHighlight?: (input: HighlightCreateInput) => void;
+}: Actions & {
+  selection: SelectionInfo;
+  motion: MotionProps;
+  finish: () => void;
 }) {
   const { t } = useI18n();
-  const { present: selection, props: motion } = useMotionPresence(useTextSelection(containerRef));
-  const askAboutSelection = useUIStore((s) => s.askAboutSelection);
+  const ref = useReaderPopover<HTMLDivElement>(selection.rect);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const [palette, setPalette] = useState(false);
+  const [color] = useState(rememberedColor);
+  const ask = useUIStore((s) => s.askAboutSelection);
 
-  if (!selection) return null;
+  useEffect(() => {
+    if (motion.inert) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
+      const toolbar = ref.current;
+      if (!toolbar) return;
+      const buttons = Array.from(toolbar.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+      const index = buttons.findIndex((button) => button === document.activeElement);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (!palette) finish();
+        else {
+          setPalette(false);
+          toggle.current?.focus({ preventScroll: true });
+        }
+        return;
+      }
+      if (event.key === 'Tab' && index < 0 && !event.shiftKey) {
+        event.preventDefault();
+        buttons[0]?.focus({ preventScroll: true });
+        return;
+      }
+      if (index < 0) return;
+      let next: number;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (index + 1) % buttons.length;
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp')
+        next = (index + buttons.length - 1) % buttons.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = buttons.length - 1;
+      else return;
+      event.preventDefault();
+      buttons[next].focus({ preventScroll: true });
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [finish, motion.inert, palette, ref]);
 
-  const anchor = selection.endRect;
-  const flipBelow = anchor.top < FLIP_THRESHOLD;
-  const top = flipBelow ? anchor.top + anchor.height + OFFSET : anchor.top - OFFSET;
-  const left = anchor.left + anchor.width / 2;
-
-  const structuredSelection: SelectionAnchorInput = {
+  const structured: SelectionAnchorInput = {
     quote: selection.text,
     section: selection.section,
     blockStart: selection.blockStart,
     blockEnd: selection.blockEnd,
   };
-
-  const actionClass =
-    'inline-flex items-center gap-1.5 px-2.5 h-8 text-xs font-medium text-foreground transition-colors hover:bg-subtle focus-ring';
-
-  // 高亮只接受单块选区，且块内坐标必须算得出（含公式/图片的选区算不出）。
-  const tooLong = (selection.rangeText?.length ?? 0) > HIGHLIGHT_QUOTE_MAX;
-  const canHighlight = selection.singleBlock
-    && selection.occurrence !== null
-    && selection.rangeText !== null
-    && !tooLong;
+  const { endRect, rangeText, occurrence } = selection;
+  const tooLong = (rangeText?.length ?? 0) > HIGHLIGHT_QUOTE_MAX;
+  const canHighlight = selection.singleBlock && occurrence !== null && rangeText !== null && !tooLong;
+  const hint = canHighlight ? undefined : t(tooLong ? 'highlight.tooLong' : 'highlight.singleBlockOnly');
+  const highlight = (picked: HighlightColor) => {
+    if (!canHighlight || !onHighlight) return;
+    try {
+      window.localStorage.setItem(COLOR_KEY, picked);
+    } catch {
+      /* 存储不可用时仍能正常划线 */
+    }
+    onHighlight({ ...structured, quote: rangeText, occurrence, color: picked });
+    finish();
+  };
+  const action =
+    'focus-ring inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md px-2 transition-colors hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-45';
 
   return (
     <div
       {...motion}
+      ref={ref}
+      role="toolbar"
+      aria-label={t('reader.selection')}
       data-motion="popover"
-      style={{
-        position: 'fixed',
-        top,
-        left,
-        transform: `translate(-50%, ${flipBelow ? '0' : '-100%'})`,
+      data-selection-toolbar=""
+      onMouseDown={(e) => e.preventDefault()}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) finish();
       }}
-      className="z-overlay flex overflow-hidden rounded-md border border-border bg-surface shadow-md divide-x divide-border"
+      className="fixed z-overlay w-max max-w-[calc(100vw-16px)] -translate-x-1/2 rounded-lg border border-border bg-surface p-1 font-sans text-xs font-medium text-foreground shadow-lg"
     >
-      {onHighlight && (
-        <HighlightSwatches
-          disabled={!canHighlight}
-          disabledHint={tooLong ? t('highlight.tooLong') : t('highlight.singleBlockOnly')}
-          onPick={(color) => {
-            if (!canHighlight) return;
-            onHighlight({
-              ...structuredSelection,
-              quote: selection.rangeText!,
-              occurrence: selection.occurrence!,
-              color,
-            });
-            // 选区已消费，收起浮层（selectionchange 会让 hook 归 null）。
-            window.getSelection()?.removeAllRanges();
-          }}
-        />
-      )}
-      <button
-        type="button"
-        // 阻止默认避免点击清掉原生选区（文本已在 hook state 里捕获，双保险）。
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => askAboutSelection(
-          {
-            section: selection.section,
-            text: selection.text,
-            selection: structuredSelection,
-          },
-          { x: anchor.left + anchor.width, y: anchor.top + anchor.height },
+      <div className="flex flex-wrap items-center justify-center gap-0.5">
+        {onExplain && (
+          <button
+            type="button"
+            className={action}
+            onClick={() => {
+              onExplain(structured);
+              finish();
+            }}
+          >
+            <Sparkles className="h-4 w-4 text-accent" aria-hidden />
+            {t('explainCard.action')}
+          </button>
         )}
-        className={actionClass}
-      >
-        <Sparkles className="h-3.5 w-3.5 text-accent" />
-        {t('chat.askAI')}
-      </button>
-      {onExplain && (
         <button
           type="button"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => onExplain(structuredSelection)}
-          className={actionClass}
+          className={action}
+          onClick={() => {
+            ask(
+              { section: selection.section, text: selection.text, selection: structured },
+              { x: endRect.left + endRect.width, y: endRect.top + endRect.height },
+            );
+            finish();
+          }}
         >
-          <Lightbulb className="h-3.5 w-3.5 text-accent" />
-          {t('explainCard.action')}
+          <MessageCircle aria-hidden className="h-4 w-4" />
+          {t('chat.askAI')}
         </button>
+        {onHighlight && (
+          <div className="flex items-center border-l border-border pl-1" title={hint}>
+            <button
+              type="button"
+              aria-label={t('reader.highlight')}
+              title={hint ?? t('reader.highlight')}
+              className={action}
+              disabled={!canHighlight}
+              onClick={() => highlight(color)}
+            >
+              <Highlighter
+                aria-hidden
+                className="h-4 w-4"
+                style={{ boxShadow: '0 3px rgb(var(--color-highlight-' + color + '))' }}
+              />
+            </button>
+            <button
+              ref={toggle}
+              type="button"
+              className={action + ' !px-1'}
+              aria-label={t('reader.colors')}
+              title={hint ?? t('reader.colors')}
+              disabled={!canHighlight}
+              aria-expanded={palette}
+              onClick={() => setPalette((value) => !value)}
+            >
+              <ChevronDown className="h-3 w-3" aria-hidden />
+            </button>
+          </div>
+        )}
+        <CopyTool label={t('reader.copySelection')} read={() => selection.copyText ?? selection.text} />
+      </div>
+      {palette && canHighlight && (
+        <div className="flex justify-end border-t border-border-subtle py-1.5">
+          <HighlightSwatches onPick={highlight} />
+        </div>
       )}
     </div>
   );

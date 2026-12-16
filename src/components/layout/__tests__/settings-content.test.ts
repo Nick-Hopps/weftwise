@@ -44,8 +44,11 @@ describe('General 设置内容', () => {
     expect(html).toContain('Wiki language');
     expect(html).toContain('Reading');
     expect(html).toContain('Body font size');
+    expect(html).toContain('Reading font');
+    expect(html).toContain('Serif');
+    expect(html).toContain('Sans serif');
     expect(html).toContain('Reset layout');
-    expect(html).toContain('value="16"');
+    expect(html).toContain('value="18"');
     expect(html).toContain('min="14"');
     expect(html).toContain('max="22"');
     expect(html).not.toContain('Dark mode');

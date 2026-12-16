@@ -53,6 +53,7 @@ it('手机通过反向链接进入其他文章时关闭浮层，另开标签页�
   client.setQueryData(['page-detail', 'one', 'target'], page);
   useUIStore.getState().openContextPanel();
   render(<QueryClientProvider client={client}><ContextPanel variant="sheet" /></QueryClientProvider>);
+  fireEvent.click(screen.getByRole('tab', {name:'Related'}));
   const link = screen.getAllByRole('link')[1];
   link.addEventListener('click', (e) => e.preventDefault());
   fireEvent.click(link, { metaKey: true });
@@ -80,4 +81,23 @@ it('历史记录显示主题名，区分加载失败和没有操作，可原地�
   expect(screen.getByText('Change history for Machine learning')).toBeTruthy();
   fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('No operations yet')).toBeTruthy();
+});
+
+it('目录默认选中，方向键浏览关联与信息，来源和同名跨主题出链各归其位', () => {
+  client.setQueryData(['page-detail', 'one', 'target'], {
+    ...page,
+    frontmatter: { sources: ['lesson.md'], tags: ['study'] },
+    outgoing: [{subjectId:'two',slug:'chapter',title:'Chapter'}],
+  });
+  render(<QueryClientProvider client={client}><ContextPanel /></QueryClientProvider>);
+  const tab = screen.getByRole('tab', { name: 'Outline' });
+  expect(tab.getAttribute('aria-selected')).toBe('true');
+  expect(screen.queryByText('Words')).toBeNull();
+  fireEvent.keyDown(tab, {key:'ArrowRight'});
+  expect(screen.getByRole('tab', { name: 'Related' }).getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByText('Chapter').closest('a')?.getAttribute('href')).toBe('/wiki/chapter?s=mind');
+  expect(screen.queryByText('lesson.md')).toBeNull();
+  fireEvent.keyDown(document.activeElement!, {key:'End'});
+  expect(screen.getByText('lesson.md')).toBeTruthy();
+  expect(screen.queryByText('Chapter')).toBeNull();
 });

@@ -21,8 +21,8 @@ describe('validateIntInRange', () => {
 });
 
 describe('BodyFontSizeSchema', () => {
-  it('保留当前 16px 默认值并接受 14–22 的整数', () => {
-    expect(DEFAULT_BODY_FONT_SIZE).toBe(16);
+  it('采用 18px 默认值并接受 14–22 的整数', () => {
+    expect(DEFAULT_BODY_FONT_SIZE).toBe(18);
     expect(BodyFontSizeSchema.parse(14)).toBe(14);
     expect(BodyFontSizeSchema.parse(22)).toBe(22);
   });

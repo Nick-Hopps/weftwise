@@ -11,6 +11,7 @@ vi.mock('@/hooks/use-text-selection', () => ({
 }));
 
 import { SelectionAskButton } from '@/components/wiki/selection-ask-button';
+import { useUIStore } from '@/stores/ui-store';
 import { HighlightEditPopover } from '@/components/wiki/highlight-edit-popover';
 
 const rect = { top: 200, left: 100, width: 80, height: 20 };
@@ -34,6 +35,7 @@ const containerRef = { current: document.createElement('div') };
 
 afterEach(cleanup);
 beforeEach(() => {
+  window.localStorage.clear();
   mockSelection.current = selectionInfo();
 });
 
@@ -42,7 +44,8 @@ describe('选区浮层的高亮色点', () => {
     const onHighlight = vi.fn();
     render(<SelectionAskButton containerRef={containerRef} onHighlight={onHighlight} />);
 
-    const swatches = screen.getAllByRole('button', { name: /highlight$/i });
+    fireEvent.click(screen.getByRole('button', { name: 'Highlight colors' }));
+    const swatches = screen.getAllByRole('button', { name: / highlight$/i });
     expect(swatches).toHaveLength(4);
 
     fireEvent.click(screen.getByRole('button', { name: 'Blue highlight' }));
@@ -61,7 +64,7 @@ describe('选区浮层的高亮色点', () => {
     const onHighlight = vi.fn();
     render(<SelectionAskButton containerRef={containerRef} onHighlight={onHighlight} />);
 
-    const swatch = screen.getByRole('button', { name: 'Orange highlight' });
+    const swatch = screen.getByRole('button', { name: 'Highlight' });
     expect((swatch as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(swatch);
     expect(onHighlight).not.toHaveBeenCalled();
@@ -70,7 +73,7 @@ describe('选区浮层的高亮色点', () => {
   it('块内坐标算不出（含公式等非文本内容）时同样禁用', () => {
     mockSelection.current = selectionInfo({ occurrence: null, rangeText: null });
     render(<SelectionAskButton containerRef={containerRef} onHighlight={vi.fn()} />);
-    expect((screen.getByRole('button', { name: 'Green highlight' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Highlight colors' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('超长选区（超过 quote 上限）禁用色点', () => {
@@ -79,7 +82,7 @@ describe('选区浮层的高亮色点', () => {
     const onHighlight = vi.fn();
     render(<SelectionAskButton containerRef={containerRef} onHighlight={onHighlight} />);
 
-    const swatch = screen.getByRole('button', { name: 'Orange highlight' });
+    const swatch = screen.getByRole('button', { name: 'Highlight' });
     expect((swatch as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(swatch);
     expect(onHighlight).not.toHaveBeenCalled();
@@ -87,6 +90,7 @@ describe('选区浮层的高亮色点', () => {
 
   it('创建态不渲染 aria-pressed（四个色点不是切换组）', () => {
     render(<SelectionAskButton containerRef={containerRef} onHighlight={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Highlight colors' }));
     expect(screen.getByRole('button', { name: 'Orange highlight' }).hasAttribute('aria-pressed')).toBe(false);
   });
 
@@ -165,16 +169,70 @@ it('取消选区后工具条先失活再退场，下一次选区使用新坐标'
   try {
     const makeView = () => <SelectionAskButton containerRef={containerRef} onHighlight={vi.fn()} />;
     const tree = render(makeView());
-    const blue = screen.getByRole('button', { name: 'Blue highlight' });
+    const blue = screen.getByRole('button', { name: 'Highlight' });
     mockSelection.current = null;
     tree.rerender(makeView());
     expect(blue.isConnected).toBe(true);
     expect(blue.closest('[inert]')).toBeTruthy();
-    mockSelection.current = selectionInfo({ endRect: { ...rect, left: 30 } });
+    mockSelection.current = selectionInfo({ rect: { ...rect, left: 30 } });
     tree.rerender(makeView());
-    expect(screen.getByRole('button', { name: 'Blue highlight' }).closest('[style]')?.getAttribute('style'))
+    expect(screen.getByRole('toolbar')?.getAttribute('style'))
       .toContain('left: 70px');
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+it('重新挂载工具栏后可直接沿用上次的颜色，选择颜色只创建一次高亮', () => {
+  const onHighlight = vi.fn();
+  const makeView = () => <SelectionAskButton containerRef={containerRef} onHighlight={onHighlight} />;
+  const view = render(makeView());
+  expect(screen.queryByRole('button', { name: 'Blue highlight' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Highlight colors' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Blue highlight' }));
+  expect(onHighlight).toHaveBeenCalledTimes(1);
+  view.unmount();
+  render(makeView());
+  fireEvent.click(screen.getByRole('button', { name: 'Highlight' }));
+  expect(onHighlight).toHaveBeenLastCalledWith(expect.objectContaining({ color: 'blue', occurrence: 1 }));
+});
+
+it('键盘进入工具栏并移动焦点，提问仍传入完整块范围与末行位置', () => {
+  const onExplain = vi.fn();
+  render(<SelectionAskButton containerRef={containerRef} onExplain={onExplain} />);
+  fireEvent.keyDown(document, { key: 'Tab' });
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Explain deeply' }));
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Ask AI' }));
+  fireEvent.click(document.activeElement!);
+  expect(useUIStore.getState().pendingChatReference?.selection).toEqual({
+    quote: 'TBN 基',
+    section: '章节一',
+    blockStart: 10,
+    blockEnd: 42,
+  });
+  expect(useUIStore.getState().askAiAnchor).toEqual({ x: 180, y: 220 });
+  expect(onExplain).not.toHaveBeenCalled();
+});
+
+it('复制使用全文，顶部和左边缘处翻转、限位', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const entire = 'abc'.repeat(2000);
+  const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(300);
+  const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(40);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  try {
+    mockSelection.current = selectionInfo({ copyText: entire, rect: { ...rect, left: 1, top: 4 } });
+    render(<SelectionAskButton containerRef={containerRef} />);
+    const toolbar = screen.getByRole('toolbar');
+    expect(parseFloat(toolbar.style.top)).toBeGreaterThanOrEqual(24);
+    expect(parseFloat(toolbar.style.left)).toBeGreaterThanOrEqual(158);
+    fireEvent.click(screen.getByRole('button', { name: 'Copy selection' }));
+    await screen.findByRole('button', { name: 'Copied' });
+    expect(writeText).toHaveBeenCalledWith(entire);
+  } finally {
+    width.mockRestore();
+    height.mockRestore();
+    Reflect.deleteProperty(navigator, 'clipboard');
   }
 });

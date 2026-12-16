@@ -87,7 +87,7 @@ it('编辑使用真实页面身份，中文深链接保留侧栏、面包屑并�
   const crumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
   expect(crumb.textContent).toContain('Concept');
   expect(crumb.textContent).toContain('Editing');
-  expect(screen.queryByText('Related to 概念')).toBeNull();
+  expect(screen.queryByRole('tab', {name: 'Outline'})).toBeNull();
 });
 
 it('管理页面不再显示原始 URL 路径', () => {
@@ -166,7 +166,7 @@ it('桌面两侧退出时失活，快速展开不丢原来的导航和阅读区'
     pathname.mockReturnValue('/wiki/example');
     useUIStore.setState({ contextPanelOpen: true });
     setup();
-    const panel = screen.getByText('Related to example');
+    const panel = screen.getByText('Outline');
     const link = screen.getByRole('link', { name: 'Concept' });
     fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
     expect(link.isConnected).toBe(true);
@@ -207,7 +207,7 @@ it('宽屏默认显示右栏，可独立调整宽度和复位，收起后不因�
   fireEvent.click(screen.getAllByRole('button', {name:'Close context panel'})[0]);
   vi.stubGlobal('innerWidth', 1920);
   fireEvent.resize(window);
-  expect(screen.queryByText('Related to example')).toBeNull();
+  expect(screen.queryByText('Outline')).toBeNull();
   expect(JSON.parse(localStorage.getItem('ui-store')!).state.desktopContextOpen).toBe(false);
 });
 
@@ -215,17 +215,17 @@ it('1280 默认仅导航，1024 手动打开右侧抽屉，Esc 不修改宽屏�
   vi.stubGlobal('innerWidth', 1280);
   pathname.mockReturnValue('/wiki/example');
   setup();
-  expect(screen.queryByText('Related to example')).toBeNull();
+  expect(screen.queryByText('Outline')).toBeNull();
   vi.stubGlobal('innerWidth', 1024);
   fireEvent.resize(window);
   fireEvent.click(screen.getByRole('button', { name: 'Open context panel' }));
   const sheet = screen.getByRole('dialog');
-  expect(within(sheet).getByText('Related to example')).toBeTruthy();
+  expect(within(sheet).getByText('Outline')).toBeTruthy();
   fireEvent.keyDown(sheet, {key: 'Escape'});
   expect(screen.queryByRole('dialog')).toBeNull();
   vi.stubGlobal('innerWidth', 1440);
   fireEvent.resize(window);
-  expect(screen.getByText('Related to example')).toBeTruthy();
+  expect(screen.getByText('Outline')).toBeTruthy();
 });
 
 it('阅读与专注模式临时调整两栏，Esc 尊重上层弹窗并恢复现场，主区不重建', () => {
@@ -234,9 +234,9 @@ it('阅读与专注模式临时调整两栏，Esc 尊重上层弹窗并恢复现
   const main = screen.getByRole('main');
   fireEvent.click(screen.getByRole('button', {name:'Reading mode'}));
   expect(document.getElementById('desktop-navigation')).toBeNull();
-  expect(screen.getByText('Related to example')).toBeTruthy();
+  expect(screen.getByText('Outline')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', {name:'Focus mode'}));
-  expect(screen.queryByText('Related to example')).toBeNull();
+  expect(screen.queryByText('Outline')).toBeNull();
   const popup = document.createElement('div');
   popup.setAttribute('role', 'dialog');
   document.body.appendChild(popup);
@@ -245,7 +245,7 @@ it('阅读与专注模式临时调整两栏，Esc 尊重上层弹窗并恢复现
   expect(document.getElementById('desktop-navigation')).toBeNull();
   fireEvent.keyDown(window, {key:'Escape'});
   expect(document.getElementById('desktop-navigation')).toBeTruthy();
-  expect(screen.getByText('Related to example')).toBeTruthy();
+  expect(screen.getByText('Outline')).toBeTruthy();
   expect(screen.getByRole('main')).toBe(main);
   expect(useUIStore.getState().desktopCollapsed).toBe(false);
   expect(useUIStore.getState().desktopContextOpen).toBeNull();
@@ -283,9 +283,9 @@ it('左栏收起后工具栏接管搜索和主题，切换阅读模式不覆盖�
   expect(JSON.parse(localStorage.getItem('ui-store')!).state.desktopCollapsed).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Focus mode' }));
   fireEvent.keyDown(window, { key: 'Escape', isComposing: true });
-  expect(screen.queryByText('Related to example')).toBeNull();
+  expect(screen.queryByText('Outline')).toBeNull();
   fireEvent.keyDown(window, { key: 'Escape' });
-  expect(screen.getByText('Related to example')).toBeTruthy();
+  expect(screen.getByText('Outline')).toBeTruthy();
   expect(document.getElementById('desktop-navigation')).toBeNull();
 });
 
@@ -300,7 +300,7 @@ it('跨入手机布局退出临时模式，不把桌面右栏变成手机抽屉'
   expect(screen.getAllByText('Switch subject')).toHaveLength(1);
   vi.stubGlobal('innerWidth', 1440);
   fireEvent.resize(window);
-  expect(screen.getByText('Related to example')).toBeTruthy();
+  expect(screen.getByText('Outline')).toBeTruthy();
   expect(screen.getByRole('button',{name:'Standard mode'}).getAttribute('aria-pressed')).toBe('true');
 });
 
@@ -355,8 +355,9 @@ it('普通布局左栏已收起时，专注模式的展开按钮仍能直接展�
 it('新文章未与工作主题对齐前，禁止用上次的主题查询同名页或不存在的页面', () => {
   pathname.mockReturnValue('/wiki/example');
   setup('new-subject');
-  expect(screen.queryByText('Related to example')).toBeNull();
+  expect(screen.queryByText('Outline')).toBeNull();
   act(() => useUIStore.setState({ currentSubjectId: 'two', currentSubjectSlug: 'new-subject' }));
+  fireEvent.click(screen.getByRole('tab', {name:'Related'}));
   expect(screen.getByText('Related to example')).toBeTruthy();
   // 切换主题时先变更 store，旧正文仍在，也不能让旧页挂到新主题。
   act(() => useUIStore.setState({ currentSubjectId: 'one', currentSubjectSlug: 'general' }));

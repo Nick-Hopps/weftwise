@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, ne } from 'drizzle-orm';
 import { getDb } from '../client';
 import { explainCards, explainCardAssets } from '../schema';
 import {
@@ -89,6 +89,25 @@ export function setStatus(id: string, status: ExplainCardStatus): void {
   db.update(explainCards)
     .set({ status, updatedAt: new Date().toISOString() })
     .where(eq(explainCards.id, id))
+    .run();
+}
+
+/** 只允许一个重试把原卡从失败切回生成中。并发的编辑或重试先完成就不覆盖。 */
+export function retryFailedCard(id: string, subjectId: string, pageSlug: string): ExplainCard | null {
+  const row = getDb().update(explainCards)
+    .set({ status: 'generating', collapsed: 0, updatedAt: new Date().toISOString() })
+    .where(and(
+      eq(explainCards.id, id), eq(explainCards.subjectId, subjectId),
+      eq(explainCards.pageSlug, pageSlug), eq(explainCards.status, 'failed'),
+    )).returning().get();
+  return row ? toCard(row) : null;
+}
+
+export function setPageCollapsed(subjectId: string, pageSlug: string, collapsed: boolean): void {
+  getDb().update(explainCards)
+    .set({ collapsed: collapsed ? 1 : 0, updatedAt: new Date().toISOString() })
+    .where(and(eq(explainCards.subjectId, subjectId), eq(explainCards.pageSlug, pageSlug),
+      ne(explainCards.status, 'generating'), ne(explainCards.collapsed, collapsed ? 1 : 0)))
     .run();
 }
 

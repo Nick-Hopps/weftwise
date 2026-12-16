@@ -1,14 +1,9 @@
 'use client';
 
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type MouseEvent,
-  type RefObject,
-} from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { readingInset } from './use-reading-resize-anchor';
+import { useReadingDock } from '@/components/layout/reading-dock';
 import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { Bookmark, ChevronDown, ListTree } from 'lucide-react';
 import { cn } from '@/lib/cn';
@@ -51,12 +46,10 @@ interface ArticleTocProps {
   useContainerScroll?: boolean;
 }
 
-export function ArticleToc({
-  headings,
-  containerRef,
-  useContainerScroll = false,
-}: ArticleTocProps) {
+export function ArticleToc({ headings, containerRef, useContainerScroll = false }: ArticleTocProps) {
   const { t } = useI18n();
+  const dock = useReadingDock();
+  const slots = useContainerScroll ? null : dock?.slots;
   const menuId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -79,17 +72,23 @@ export function ArticleToc({
     const update = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        // 比 80px 滚动留白多留少量容差，避免亚像素布局让刚跳转的标题仍被判为未到达。
-        const threshold = scroller.getBoundingClientRect().top + 88;
+        // 与换栏位置补偿共用可读区起点，再为标题的 80px 滚动留白保留少量容差。
+        const threshold = scroller.getBoundingClientRect().top + readingInset(article) + 88;
         const positions = headings.flatMap((heading) => {
           const element = document.getElementById(heading.id);
           return element ? [{ id: heading.id, top: element.getBoundingClientRect().top }] : [];
         });
         const atEnd = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1;
-        const next = getActiveHeadingId(positions, threshold, atEnd ? {
-          scrolled: scroller.scrollTop > 0,
-          anchor: currentAnchor(),
-        } : undefined);
+        const next = getActiveHeadingId(
+          positions,
+          threshold,
+          atEnd
+            ? {
+                scrolled: scroller.scrollTop > 0,
+                anchor: currentAnchor(),
+              }
+            : undefined,
+        );
         if (next) setActiveId(next);
       });
     };
@@ -99,6 +98,8 @@ export function ArticleToc({
     window.addEventListener('resize', update);
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
     observer?.observe(article);
+    const layout = article.querySelector('.wiki-reading-layout');
+    if (layout) observer?.observe(layout);
 
     return () => {
       cancelAnimationFrame(frame);
@@ -118,29 +119,39 @@ export function ArticleToc({
   }, [open]);
 
   useEffect(() => {
-    if (headings.length < 2 || !window.location.hash) return;
+    if (!headings.length || !window.location.hash) return;
     const hash = currentAnchor();
     if (!headings.some((heading) => heading.id === hash)) return;
     requestAnimationFrame(() => document.getElementById(hash)?.scrollIntoView({ block: 'start' }));
   }, [headings]);
 
-  if (headings.length < 2) return null;
+  useEffect(() => {
+    if (!slots) return;
+    setOpen(false);
+    slots.outline.querySelector('[aria-current="location"]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeId, slots]);
 
   const activeHeading = headings.find((heading) => heading.id === activeId) ?? headings[0];
 
   const navigate = (event: MouseEvent<HTMLAnchorElement>, heading: ArticleTocHeading) => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.button !== 0) return;
     event.preventDefault();
     const target = document.getElementById(heading.id);
     if (!target) return;
 
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    target.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+    // 抽屉退场后紧凑目录重新占位，位置补偿会中断平滑滚动。先完成跳转再恢复布局。
+    target.scrollIntoView({
+      behavior: reducedMotion || slots?.onNavigate ? 'instant' : 'smooth',
+      block: 'start',
+    });
     const url = new URL(window.location.href);
     url.hash = heading.id;
     if (currentAnchor() !== heading.id) {
       window.history.pushState(null, '', url);
     }
     setActiveId(heading.id);
+    slots?.onNavigate?.();
     setOpen(false);
   };
 
@@ -151,57 +162,60 @@ export function ArticleToc({
     triggerRef.current?.focus();
   };
 
-  return (
-    <>
-      <div
-        ref={rootRef}
-        className="wiki-article-toc-compact sticky top-0 z-[9] border-b border-border-subtle bg-surface/95 px-3 py-1.5 backdrop-blur-md sm:px-8"
-        onKeyDown={handleKeyDown}
-      >
-        <div className="relative mx-auto max-w-[var(--reading-max-width)]">
-          <button
-            ref={triggerRef}
-            type="button"
-            className="focus-ring flex h-10 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm text-foreground-secondary transition-colors hover:bg-subtle hover:text-foreground"
-            aria-expanded={open}
-            aria-controls={menuId}
-            onClick={() => setOpen((value) => !value)}
-          >
-            <Bookmark className="h-[17px] w-[17px] shrink-0 fill-accent text-accent" aria-hidden />
-            <span className="shrink-0 font-medium text-foreground">{t('wiki.toc.onThisPage')}</span>
-            <span className="min-w-0 flex-1 truncate text-foreground-tertiary">
-              {activeHeading.text}
-            </span>
-            <ChevronDown
-              className={cn('h-4 w-4 shrink-0 transition-transform', open && 'rotate-180')}
-              aria-hidden
-            />
-          </button>
-
-          {menu.present && (
-            <nav
-              {...menu.props}
-              data-motion="popover"
-              id={menuId}
-              aria-label={t('wiki.toc.label')}
-              className="absolute inset-x-0 top-full mt-1 max-h-[min(55vh,420px)] overflow-y-auto rounded-lg border border-border bg-elevated p-2 shadow-lg"
-            >
-              <TocLinks headings={headings} activeId={activeId} onNavigate={navigate} />
-            </nav>
-          )}
+  if (slots) {
+    return createPortal(
+      <nav className="reader-outline" aria-label={t('wiki.toc.label')}>
+        <div className="mb-3 flex items-center gap-2 text-xs font-medium text-foreground-tertiary">
+          <ListTree className="h-4 w-4" aria-hidden />
+          {t('wiki.toc.onThisPage')}
         </div>
-      </div>
-
-      <aside className="wiki-article-toc-rail min-w-0" aria-label={t('wiki.toc.outline')}>
-        <nav aria-label={t('wiki.toc.label')} className="sticky top-7 max-h-[calc(100vh-7rem)] overflow-y-auto pr-2">
-          <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-foreground-tertiary">
-            <ListTree className="h-3.5 w-3.5" aria-hidden />
-            {t('wiki.toc.onThisPage')}
-          </div>
+        {headings.length ? (
           <TocLinks headings={headings} activeId={activeId} onNavigate={navigate} />
-        </nav>
-      </aside>
-    </>
+        ) : (
+          <p className="py-4 text-sm text-foreground-tertiary">{t('context.emptyOutline')}</p>
+        )}
+      </nav>,
+      slots.outline,
+    );
+  }
+  if (headings.length < 2) return null;
+  return (
+    <div
+      ref={rootRef}
+      className="wiki-article-toc-compact sticky top-0 z-[9] border-b border-border-subtle bg-surface/95 px-3 py-1.5 backdrop-blur-md sm:px-8"
+      onKeyDown={handleKeyDown}
+    >
+      <div className="relative mx-auto max-w-[var(--reading-max-width)]">
+        <button
+          ref={triggerRef}
+          type="button"
+          className="focus-ring flex h-10 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm text-foreground-secondary transition-colors hover:bg-subtle hover:text-foreground"
+          aria-expanded={open}
+          aria-controls={menuId}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <Bookmark className="h-[17px] w-[17px] shrink-0 fill-accent text-accent" aria-hidden />
+          <span className="shrink-0 font-medium text-foreground">{t('wiki.toc.onThisPage')}</span>
+          <span className="min-w-0 flex-1 truncate text-foreground-tertiary">{activeHeading.text}</span>
+          <ChevronDown
+            className={cn('h-4 w-4 shrink-0 transition-transform', open && 'rotate-180')}
+            aria-hidden
+          />
+        </button>
+
+        {menu.present && (
+          <nav
+            {...menu.props}
+            data-motion="popover"
+            id={menuId}
+            aria-label={t('wiki.toc.label')}
+            className="absolute inset-x-0 top-full mt-1 max-h-[min(55vh,420px)] overflow-y-auto rounded-lg border border-border bg-elevated p-2 shadow-lg"
+          >
+            <TocLinks headings={headings} activeId={activeId} onNavigate={navigate} />
+          </nav>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -214,8 +228,9 @@ function TocLinks({
   activeId: string;
   onNavigate: (event: MouseEvent<HTMLAnchorElement>, heading: ArticleTocHeading) => void;
 }) {
+  let chapter = 0;
   return (
-    <ol className="border-l border-border-subtle">
+    <ol className="space-y-0.5">
       {headings.map((heading) => {
         const active = heading.id === activeId;
         return (
@@ -226,13 +241,18 @@ function TocLinks({
               aria-current={active ? 'location' : undefined}
               onClick={(event) => onNavigate(event, heading)}
               className={cn(
-                '-ml-px block rounded-r-md border-l-2 py-2 pr-2 text-sm leading-5 transition-colors focus-ring',
-                heading.depth === 2 ? 'pl-3' : heading.depth === 3 ? 'pl-6' : 'pl-9',
+                'flex items-baseline gap-3 rounded-md border-l-2 py-2.5 pr-2 text-sm leading-5 transition-colors focus-ring',
+                heading.depth === 2 ? 'pl-3' : heading.depth === 3 ? 'pl-10' : 'pl-12',
                 active
                   ? 'border-accent bg-accent-subtle text-accent-strong font-medium'
                   : 'border-transparent text-foreground-tertiary hover:border-border-strong hover:text-foreground-secondary',
               )}
             >
+              {heading.depth === 2 && (
+                <span aria-hidden className="shrink-0 text-xs tabular-nums">
+                  {String(++chapter).padStart(2, '0')}
+                </span>
+              )}
               <span className="line-clamp-2 [overflow-wrap:anywhere]">{heading.text}</span>
             </a>
           </li>

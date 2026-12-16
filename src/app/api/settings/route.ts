@@ -4,6 +4,8 @@ import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 import {
   getWikiLanguage,
   setWikiLanguage,
+  getReadingFont,
+  setReadingFont,
   getBodyFontSize,
   setBodyFontSize,
   getAgentMaxSteps,
@@ -28,6 +30,7 @@ import {
 import {
   WikiLanguageSchema,
   BodyFontSizeSchema,
+  ReadingFontSchema,
   AgentMaxStepsSchema,
   AgentMaxTokensPerJobSchema,
   AgentMaxParallelSubAgentsSchema,
@@ -46,6 +49,7 @@ function readSettings(): AppSettings {
   return {
     wikiLanguage: getWikiLanguage(),
     bodyFontSize: getBodyFontSize(),
+    readingFont: getReadingFont(),
     agentMaxSteps: getAgentMaxSteps(),
     agentMaxTokensPerJob: getAgentMaxTokensPerJob(),
     agentMaxParallelSubAgents: getAgentMaxParallelSubAgents(),
@@ -67,6 +71,7 @@ export async function GET(request: NextRequest) {
 const PutBodySchema = z.object({
   wikiLanguage: WikiLanguageSchema.optional(),
   bodyFontSize: BodyFontSizeSchema.optional(),
+  readingFont: ReadingFontSchema.optional(),
   agentMaxSteps: AgentMaxStepsSchema.optional(),
   agentMaxTokensPerJob: AgentMaxTokensPerJobSchema.optional(),
   agentMaxParallelSubAgents: AgentMaxParallelSubAgentsSchema.optional(),
@@ -101,6 +106,7 @@ export async function PUT(request: NextRequest) {
 
   const d = parsed.data;
   if (d.wikiLanguage !== undefined) setWikiLanguage(d.wikiLanguage);
+  if (d.readingFont !== undefined) setReadingFont(d.readingFont);
   if (d.bodyFontSize !== undefined) setBodyFontSize(d.bodyFontSize);
   if (d.agentMaxSteps !== undefined) setAgentMaxSteps(d.agentMaxSteps);
   if (d.agentMaxTokensPerJob !== undefined) setAgentMaxTokensPerJob(d.agentMaxTokensPerJob);

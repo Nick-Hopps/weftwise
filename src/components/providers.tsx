@@ -14,6 +14,7 @@ import type { SubjectListEntry } from '@/lib/contracts';
 import { GlobalJobTracker } from '@/components/shared/global-job-tracker';
 import { ScrollbarAutohide } from '@/components/shared/scrollbar-autohide';
 import { CommandPalette } from '@/components/search/command-palette';
+import { ReadingDockProvider } from '@/components/layout/reading-dock';
 import { ContextPanelSheet } from '@/components/layout/context-panel-sheet';
 import { SettingsDialog } from '@/components/layout/settings-dialog';
 import { SubjectDialog } from '@/components/subjects/subject-dialog';
@@ -141,9 +142,11 @@ export function Providers({ children, initialLocale }: { children: React.ReactNo
         <Suspense fallback={null}>
           <SubjectsBootstrap />
         </Suspense>
-        {children}
+        <ReadingDockProvider>
+          {children}
+          <ContextPanelSheet />
+        </ReadingDockProvider>
         <CommandPalette />
-        <ContextPanelSheet />
         <SettingsDialog />
         <SubjectDialog />
         <GlobalJobTracker />

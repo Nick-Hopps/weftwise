@@ -6,7 +6,8 @@ import WikiReadingView from '../wiki-reading-view';
 
 const beacon = vi.hoisted(() => vi.fn());
 vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
-vi.mock('@/hooks/use-explain-cards', () => ({ useExplainCards: () => ({ cards: [] }) }));
+const notes = vi.hoisted(() => vi.fn<() => object>(()=>({cards:[]})));
+vi.mock('@/hooks/use-explain-cards', () => ({ useExplainCards: notes }));
 vi.mock('@/hooks/use-highlights', () => ({ usePageHighlights: () => ({ highlights: [] }) }));
 const fetchSources = vi.hoisted(() => vi.fn(() => Promise.resolve(Response.json({ sources: [
   { id: '1', name: 'intro.md', format: 'text', added: '2026-12-16', text: 'First' },
@@ -17,7 +18,7 @@ vi.mock('@/lib/markdown-client', () => ({ renderMarkdown: () => null }));
 vi.mock('../selection-ask-button', () => ({ SelectionAskButton: () => null }));
 vi.mock('../explain-cards-layer', () => ({ ExplainCardsLayer: () => null }));
 vi.mock('../highlights-layer', () => ({ HighlightsLayer: () => null }));
-vi.mock('../page-renderer', () => ({ default: ({ actions }: { actions: React.ReactNode }) => <>{actions}<p data-md-block-start="10">Block</p></> }));
+vi.mock('../page-renderer', () => ({ default: ({ actions, headerExtra }: { actions: React.ReactNode; headerExtra: React.ReactNode }) => <>{actions}{headerExtra}<p data-md-block-start="10">Block</p></> }));
 vi.mock('../use-page-read-beacon', () => ({ usePageReadBeacon: beacon }));
 vi.mock('../article-toc', () => ({
   ArticleToc: ({ useContainerScroll }: { useContainerScroll: boolean }) =>
@@ -30,6 +31,7 @@ vi.mock('../reading-progress', () => ({
 
 afterEach(() => {
   cleanup();
+  notes.mockReturnValue({cards:[]});
   localStorage.removeItem('wiki:split');
   vi.unstubAllGlobals();
 });
@@ -170,4 +172,41 @@ it('后台隐藏的对话不影响 Esc 退出对读，前台浮层仍优先', as
   screen.getByTestId('panel').hidden = true;
   fireEvent.keyDown(window, { key: 'Escape' });
   expect(screen.getByText('目录 主区域')).toBeTruthy();
+});
+
+it('对照前后都能批量操作深入解释，等待首帧时也能立即停止', async () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  const collapseAll = vi.fn(async () => {}),
+    stop = vi.fn();
+  notes.mockReturnValue({
+    cards: [{ status: 'ready', id: 'c', collapsed: false }],
+    generating: true,
+    streaming: null,
+    stop,
+    collapseAll,
+  });
+  render(
+    <WikiReadingView
+      content="Example"
+      slug="a"
+      title="A"
+      subjectSlug="study"
+      sourceCount={2}
+      tags={[]}
+      sources={[]}
+      created=""
+      updated=""
+      titleSlugMap={{}}
+      editHref="/wiki/edit/a"
+      backlinks={[]}
+    />,
+  );
+  expect(notes).toHaveBeenCalledWith('a', 'study');
+  fireEvent.click(screen.getByRole('button', { name: 'Stop generating' }));
+  expect(stop).toHaveBeenCalledOnce();
+  expect(screen.getByRole('button', { name: 'Collapse all notes' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Show 2 source documents' }));
+  await screen.findByRole('combobox');
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse all notes' }));
+  expect(collapseAll).toHaveBeenCalledWith(true);
 });

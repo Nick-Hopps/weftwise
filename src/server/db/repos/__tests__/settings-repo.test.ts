@@ -113,9 +113,9 @@ describe('ingestConcurrency', () => {
 });
 
 describe('bodyFontSize', () => {
-  it('缺省时返回当前正文默认字号 16', async () => {
+  it('缺省时返回当前正文默认字号 18', async () => {
     const repo = await import('../settings-repo');
-    expect(repo.getBodyFontSize()).toBe(16);
+    expect(repo.getBodyFontSize()).toBe(18);
   });
 
   it('set 后 get 读到新值', async () => {
@@ -141,6 +141,17 @@ describe('bodyFontSize', () => {
       updatedAt: new Date().toISOString(),
     }).run();
 
-    expect(repo.getBodyFontSize()).toBe(16);
+    expect(repo.getBodyFontSize()).toBe(18);
   });
+});
+
+it('正文字体只允许两种字体族，遇到旧脏值回退宋体', async () => {
+  const repo = await import('../settings-repo');
+  const { getDb } = await import('../../client');
+  const { appSettings } = await import('../../schema');
+  getDb().insert(appSettings).values({ key: 'readingFont', value: 'junk', updatedAt: new Date().toISOString() }).run();
+  expect(repo.getReadingFont()).toBe('serif');
+  expect(() => repo.setReadingFont('inherit' as never)).toThrow();
+  repo.setReadingFont('sans');
+  expect(repo.getReadingFont()).toBe('sans');
 });

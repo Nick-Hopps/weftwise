@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch, useApiFetch } from '@/lib/api-fetch';
 import { createSSEParser } from '@/lib/sse-parser';
@@ -12,82 +12,175 @@ import type { ExplainCard, SelectionAnchorInput } from '@/lib/contracts';
  * 流式期间增量文本放本地 state（streamingText），done 后 invalidate 列表；
  * 例图异步落地经有界轮询刷新（imageQueued 后每 5s，最多 12 次）。
  */
-export function useExplainCards(pageSlug: string | null) {
+export function useExplainCards(pageSlug: string | null, subjectSlug?: string) {
+  // 同名页导航时 RSC 和工作区状态可能分两次到达。在两者一致前不发请求。
   const subject = useCurrentSubject();
-  const subjectId = subject?.id ?? null;
+  const subjectId = !subjectSlug || subjectSlug === subject.slug ? subject.id : null;
   const api = useApiFetch();
   const queryClient = useQueryClient();
   const [streaming, setStreaming] = useState<{ card: ExplainCard; text: string } | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const [stoppedId, setStoppedId] = useState<string | null>(null);
+  const active = useRef<AbortController | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const queryKey = useMemo(() => ['explain-cards', subjectId, pageSlug], [subjectId, pageSlug]);
 
-  const queryKey = ['explain-cards', subjectId, pageSlug];
-  const { data } = useQuery({
+  const { data, isError, refetch } = useQuery({
     queryKey,
     enabled: Boolean(subjectId && pageSlug),
-    queryFn: async () => {
-      const res = await api(`/api/explain-cards?pageSlug=${encodeURIComponent(pageSlug!)}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    queryFn: async ({ signal }) => {
+      const res = await api('/api/explain-cards?pageSlug=' + encodeURIComponent(pageSlug!), { signal });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
       return (await res.json()) as { cards: ExplainCard[] };
     },
+    // 另一个标签页生成中，或停止后的 GET 比服务器收到断开更早。
+    refetchInterval: (query) =>
+      query.state.data?.cards.some(
+        (card) =>
+          card.status === 'generating' &&
+          card.id !== streaming?.card.id &&
+          Date.now() - Date.parse(card.updatedAt) < 600_000,
+      )
+        ? 2_000
+        : false,
   });
 
-  useEffect(() => () => {
-    if (pollRef.current) clearInterval(pollRef.current);
-  }, []);
+  useEffect(() => {
+    setStreaming(null);
+    setStoppedId(null);
+    setGenerating(false);
+    return () => {
+      active.current?.abort();
+      active.current = null;
+      if (pollRef.current) clearInterval(pollRef.current);
+    };
+  }, [queryKey]);
 
   const startImagePolling = useCallback(() => {
     if (pollRef.current) clearInterval(pollRef.current);
     let ticks = 0;
     pollRef.current = setInterval(() => {
       ticks += 1;
-      queryClient.invalidateQueries({ queryKey });
+      void queryClient.invalidateQueries({ queryKey });
       if (ticks >= 12 && pollRef.current) clearInterval(pollRef.current);
     }, 5_000);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queryClient, subjectId, pageSlug]);
+  }, [queryClient, queryKey]);
 
-  const explainSelection = useCallback(
-    async (selection: SelectionAnchorInput) => {
-      if (!subjectId || !pageSlug) return;
-      const response = await apiFetch('/api/explain-cards', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pageSlug, subjectId, selection }),
-      });
-      if (!response.ok || !response.body) {
-        const body = (await response.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error ?? `HTTP ${response.status}`);
+  const generate = useCallback(
+    async (input: { selection: SelectionAnchorInput } | { retryCardId: string }) => {
+      if (active.current || !subjectId || !pageSlug) return;
+      const controller = new AbortController();
+      const { signal } = controller;
+      active.current = controller;
+      if ('retryCardId' in input) {
+        const current = queryClient.getQueryData<{ cards: ExplainCard[] }>(queryKey);
+        const previous = current?.cards.find(
+          (card) => card.id === input.retryCardId && card.status === 'failed',
+        );
+        if (previous) setStreaming({ card: { ...previous, status: 'generating', collapsed: false }, text: '' });
       }
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      const parser = createSSEParser();
-      let text = '';
+      setStoppedId(null);
+      setGenerating(true);
       let imageQueued = false;
+      // 列表仍在加载或切回页面时，流的第一帧和终态都要立即可见。
+      const receive = (card: ExplainCard) => {
+        if (card.subjectId !== subjectId || card.pageSlug !== pageSlug) return;
+        queryClient.setQueryData<{ cards: ExplainCard[] }>(queryKey, (old) => {
+          const cards = new Map((old?.cards ?? []).map((item) => [item.id, item]));
+          cards.set(card.id, card);
+          return { cards: Array.from(cards.values()) };
+        });
+      };
       try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          parser.push(decoder.decode(value, { stream: true }), ({ event, data }) => {
-            if (event === 'card-created') {
-              setStreaming({ card: (data as { card: ExplainCard }).card, text: '' });
-            } else if (event === 'delta') {
-              text += (data as { delta: string }).delta;
-              setStreaming((s) => (s ? { ...s, text } : s));
-            } else if (event === 'done') {
-              imageQueued = (data as { imageQueued?: boolean }).imageQueued === true;
-            } else if (event === 'error') {
-              throw new Error((data as { message?: string }).message ?? 'generation failed');
-            }
-          });
+        const response = await apiFetch('/api/explain-cards', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pageSlug, subjectId, ...input }),
+          signal,
+        });
+        if (signal.aborted) {
+          await response.body?.cancel();
+          return;
         }
+        if (!response.ok || !response.body) {
+          const body = (await response.json().catch(() => ({}))) as { error?: string };
+          throw new Error(body.error ?? 'HTTP ' + response.status);
+        }
+        const reader = response.body.getReader();
+        const stopReader = () => {
+          void reader.cancel().catch(() => {});
+        };
+        signal.addEventListener('abort', stopReader, { once: true });
+        const decoder = new TextDecoder();
+        const parser = createSSEParser();
+        let completed = false;
+        let error: Error | null = null;
+        try {
+          while (!signal.aborted) {
+            const { done, value } = await reader.read();
+            if (signal.aborted || done) break;
+            parser.push(decoder.decode(value, { stream: true }), ({ event, data }) => {
+              if (event === 'card-created') {
+                const { card } = data as { card: ExplainCard };
+                receive(card);
+                setStreaming({ card, text: '' });
+              } else if (event === 'delta') {
+                const delta = (data as { delta: string }).delta;
+                setStreaming((s) => (s ? { ...s, text: s.text + delta } : s));
+              } else if (event === 'done') {
+                const { card } = data as { card?: ExplainCard };
+                if (card) receive(card);
+                completed = true;
+                imageQueued = (data as { imageQueued?: boolean }).imageQueued === true;
+              } else if (event === 'error') {
+                // parser 会捕获回调内的异常，在帧解析外报告给操作入口。
+                error = new Error((data as { message?: string }).message ?? 'Generation failed');
+              }
+            });
+            if (error) throw error;
+          }
+          if (!signal.aborted && !completed) throw new Error('Incomplete explanation stream');
+        } finally {
+          signal.removeEventListener('abort', stopReader);
+          reader.releaseLock();
+        }
+      } catch (error) {
+        if (!signal.aborted) throw error;
       } finally {
-        setStreaming(null);
-        queryClient.invalidateQueries({ queryKey });
-        if (imageQueued) startImagePolling();
+        if (active.current === controller) {
+          active.current = null;
+          setGenerating(false);
+          setStreaming(null);
+          if (imageQueued) startImagePolling();
+        }
+        void queryClient.invalidateQueries({ queryKey });
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [subjectId, pageSlug, queryClient, startImagePolling],
+    [subjectId, pageSlug, queryClient, queryKey, startImagePolling],
+  );
+
+  const stop = useCallback(() => {
+    setStoppedId(streaming?.card.id ?? null);
+    active.current?.abort();
+  }, [streaming?.card.id]);
+  const explainSelection = useCallback(
+    (selection: SelectionAnchorInput) => generate({ selection }),
+    [generate],
+  );
+  const retryCard = useCallback((retryCardId: string) => generate({ retryCardId }), [generate]);
+
+  const collapseAll = useCallback(
+    async (collapsed: boolean) => {
+      if (!subjectId || !pageSlug) return;
+      const res = await apiFetch('/api/explain-cards', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subjectId, pageSlug, collapsed }),
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      await queryClient.invalidateQueries({ queryKey });
+    },
+    [subjectId, pageSlug, queryClient, queryKey],
   );
 
   const patchCard = useCallback(
@@ -100,8 +193,7 @@ export function useExplainCards(pageSlug: string | null) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       queryClient.invalidateQueries({ queryKey });
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [queryClient, subjectId, pageSlug],
+    [queryClient, queryKey],
   );
 
   const removeCard = useCallback(
@@ -110,8 +202,7 @@ export function useExplainCards(pageSlug: string | null) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       queryClient.invalidateQueries({ queryKey });
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [queryClient, subjectId, pageSlug],
+    [queryClient, queryKey],
   );
 
   const mergeCard = useCallback(
@@ -129,13 +220,23 @@ export function useExplainCards(pageSlug: string | null) {
       queryClient.invalidateQueries({ queryKey });
       queryClient.invalidateQueries({ queryKey: ['pages'] });
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [queryClient, subjectId, pageSlug],
+    [queryClient, queryKey, subjectId],
   );
 
   return {
-    cards: data?.cards ?? [],
-    streaming,
+    cards: subjectId && pageSlug ? (data?.cards ?? []) : [],
+    count: data?.cards.length,
+    isError,
+    refetch,
+    streaming:
+      streaming && streaming.card.subjectId === subjectId && streaming.card.pageSlug === pageSlug
+        ? streaming
+        : null,
+    generating,
+    stop,
+    stoppedId,
+    retryCard,
+    collapseAll,
     explainSelection,
     patchCard,
     removeCard,

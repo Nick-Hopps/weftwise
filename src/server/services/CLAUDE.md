@@ -67,7 +67,7 @@ job retry，完整提交成功后删除。凭证本身不进入事件、job resu
 ### 阅读交互服务（Web 同步/SSE + 例图后台任务）
 
 - `highlight-service.ts`：校验页面存在、单块选区与锚点；创建/改色/删除/列表只写读 DB，高亮不写正文、不记掌握度证据、不入队。
-- `explain-card-service.ts`：`prepareExplainCard` 校验块锚点并读取页级难点，记录深挖证据；Web 路由通过 `explain:card` SSE 生成正文，`finalizeExplainCard` 存卡并按需排 `card-image`。
+- `explain-card-service.ts` 的 `prepareExplainCard` 读取页级难点，新建时规范化块锚点。重试时复用原卡，检查主题、页面、失败状态并重新解析原锚点。匹配不唯一时拒绝重试。仅 `finalizeExplainCard` 存正文、记深挖证据并按需排 `card-image`。取消和失败都不记成功证据。
 - `card-image-service.ts`：Worker 生图，复用 `ingest:image`，图片留在 DB 卡片暂存区。
 - `mergeExplainCardIntoPage`：重定位锚点，保留页面其他文本；只将仍被卡片正文引用的图片转存 vault，正文+资产同一 Saga。成功后删卡及 DB 例图，失败保留卡片可重试；没有 `merged` 终态。
 
@@ -356,6 +356,7 @@ src/server/services/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 解释卡重试复用原文选区和 ID，失败和中止不进入并入流程。 |
 | 2026-12-16 | 采集引用的网页快照按实际版本名提交。 |
 | 2026-12-15 | 成文传递可选的主题背景，补讲优先使用主题背景，核查不传该字段。 |
 | 2026-12-15 | 采集把完整主题是否为空传给运行时，单页检索不改变它。 |

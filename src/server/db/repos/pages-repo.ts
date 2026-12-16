@@ -112,10 +112,18 @@ export function deletePage(subjectId: SubjectId, slug: string): void {
 }
 
 export function getBacklinks(subjectId: SubjectId, slug: string): WikiPage[] {
+  return linkedPages(subjectId, slug, 'incoming');
+}
+
+export function getOutgoingPages(subjectId: SubjectId, slug: string): WikiPage[] {
+  return linkedPages(subjectId, slug, 'outgoing')
+    .filter(page => page.subjectId !== subjectId || page.slug !== slug);
+}
+
+/** 两方向都按复合页面身份 JOIN、去重并保留首现顺序，不为每条边单独查页。 */
+function linkedPages(subjectId: SubjectId, slug: string, direction: 'incoming' | 'outgoing'): WikiPage[] {
   const db = getDb();
-  // 单条 JOIN 取所有指向 (subjectId, slug) 的源页（替代逐条 getPageBySlug 的 N+1）。
-  // GROUP BY 源页复合 PK 去重；ORDER BY min(link.id) 保留「首现」顺序与旧实现一致；
-  // 悬空链接（无对应 page 行）经 innerJoin 自然剔除；meta 源页保持在 JS 侧过滤。
+  const incoming = direction === 'incoming';
   const rows = db
     .select({
       subjectId: pages.subjectId,
@@ -132,12 +140,14 @@ export function getBacklinks(subjectId: SubjectId, slug: string): WikiPage[] {
     .innerJoin(
       pages,
       and(
-        eq(pages.subjectId, wikiLinks.subjectId),
-        eq(pages.slug, wikiLinks.sourceSlug)
+        eq(pages.subjectId, incoming ? wikiLinks.subjectId : wikiLinks.targetSubjectId),
+        eq(pages.slug, incoming ? wikiLinks.sourceSlug : wikiLinks.targetSlug)
       )
     )
     .where(
-      and(eq(wikiLinks.targetSubjectId, subjectId), eq(wikiLinks.targetSlug, slug))
+      incoming
+        ? and(eq(wikiLinks.targetSubjectId, subjectId), eq(wikiLinks.targetSlug, slug))
+        : and(eq(wikiLinks.subjectId, subjectId), eq(wikiLinks.sourceSlug, slug))
     )
     .groupBy(pages.subjectId, pages.slug)
     .orderBy(min(wikiLinks.id))

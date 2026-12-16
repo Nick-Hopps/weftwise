@@ -71,8 +71,20 @@ export async function GET(
     );
   }
 
-  const doc = readPageInSubject(subject.slug, slug);
   const backlinks = pagesRepo.getBacklinks(subject.id, slug);
+  const outgoing = pagesRepo.getOutgoingPages(subject.id, slug);
+  if (request.nextUrl.searchParams.get('view') === 'preview') {
+    const neighbors = new Set([...backlinks, ...outgoing].map(link => link.subjectId + ':' + link.slug));
+    neighbors.delete(subject.id + ':' + slug);
+    return NextResponse.json({
+      title: page.title,
+      subjectName: subject.name,
+      summary: page.summary,
+      tags: page.tags.slice(0, 2),
+      relatedCount: neighbors.size,
+    });
+  }
+  const doc = readPageInSubject(subject.slug, slug);
 
   return NextResponse.json({
     ...page,
@@ -80,6 +92,7 @@ export async function GET(
     raw: doc ? serializeWikiDocument(doc) : '',
     frontmatter: doc?.frontmatter ?? null,
     links: doc?.links ?? [],
+    outgoing: outgoing.map(({ subjectId, slug, title }) => ({ subjectId, slug, title })),
     backlinks: backlinks.map((b) => ({
       slug: b.slug,
       title: b.title,
