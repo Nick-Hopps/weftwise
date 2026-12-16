@@ -48,7 +48,7 @@ export function MiniGraphView({ currentSlug, fill = false, onNavigate }: MiniGra
   const fullscreen = useMotionPresence(isFullscreen);
   const canvasExpanded = !!fullscreen.present;
   const {
-    cyRef, simRef, isLoading, isEmpty, loadFailed, retry, stats,
+    readyGraph, cyRef, simRef, isLoading, isEmpty, loadFailed, retry, stats,
     mode, setMode, resetMode, masteryDist, masteryError,
     selectedSlug, setSelectedSlug,
   } = useWikiGraph(compactRef, currentSlug, 'page', () => {
@@ -97,7 +97,7 @@ export function MiniGraphView({ currentSlug, fill = false, onNavigate }: MiniGra
     let targetZoom: number;
     if (canvasExpanded) {
       preFullscreenZoomRef.current = cy.zoom();
-      targetZoom = cy.zoom() * 2;
+      return; // 全屏标题层挂载后按新容器适配。
     } else if (preFullscreenZoomRef.current !== null) {
       targetZoom = preFullscreenZoomRef.current;
       preFullscreenZoomRef.current = null;
@@ -253,10 +253,13 @@ export function MiniGraphView({ currentSlug, fill = false, onNavigate }: MiniGra
             motion={fullscreen.props}
             fullscreenRef={fullscreenRef}
             graphRef={cyRef}
+            cy={readyGraph}
+            currentSlug={currentSlug}
             stats={stats}
             hasCurrent={!!currentSlug}
             onRecenter={recenter}
             onClose={closeFullscreen}
+            onNavigate={onNavigate}
             mode={mode}
             onModeChange={(next) => void setMode(next)}
             masteryDist={masteryDist}

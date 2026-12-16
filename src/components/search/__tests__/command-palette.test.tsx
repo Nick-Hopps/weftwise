@@ -127,3 +127,16 @@ it('面板收起时保留当前结果画面直到遮罩结束，避免瞬间高�
   expect(result.isConnected).toBe(true);
   expect(result.closest('[inert]')).toBeTruthy();
 });
+
+it('从文章重开搜索默认全部主题，可显式恢复刚才选中的结果', async () => {
+  fetchPage.mockResolvedValueOnce(response('ml', 'mind')).mockResolvedValueOnce(response('ml', 'mind'));
+  open();
+  fireEvent.click(await screen.findByText('mind'));
+  act(() => useUIStore.getState().toggleCommandPalette());
+  const input = screen.getByRole('combobox') as HTMLInputElement;
+  expect(input.value).toBe('');
+  fireEvent.click(screen.getByRole('button', { name: /attention/ }));
+  expect(input.value).toBe('attention');
+  await screen.findByText('mind');
+  await waitFor(() => expect(screen.getByText('mind').closest('[role=option]')?.getAttribute('aria-selected')).toBe('true'));
+});

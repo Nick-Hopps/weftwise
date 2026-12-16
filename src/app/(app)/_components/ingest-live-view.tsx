@@ -14,7 +14,6 @@ import {
   Loader2,
   Minimize2,
   PenLine,
-  Plus,
   ScanText,
   RefreshCw,
   ShieldCheck,
@@ -32,15 +31,20 @@ import { useI18n } from '@/components/i18n-provider';
 import type { MessageKey } from '@/lib/i18n/messages';
 import { verificationMessage } from '@/lib/ingest-verification';
 
+import { currentIngestPhase, phaseIndexForEvent } from '@/lib/ingest-phase';
+
+type Article = { title: string; href: string };
+const EMPTY_ARTICLES: Article[] = [];
+
 interface IngestLiveViewProps {
   jobId: string;
   sourceName: string;
   status: JobStreamStatus;
   events: JobStreamEvent[];
   latestMessage: string;
-  createdPages: string[];
+  articles?: Article[];
+  reused: boolean;
   onBackground: () => void;
-  onIngestAnother: () => void;
   /** When true, render as a docked region filling its parent instead of a
    *  fixed full-screen overlay (used by the dedicated /ingest workspace). */
   inline?: boolean;
@@ -103,27 +107,6 @@ function payloadOf(evt: JobStreamEvent): Record<string, unknown> {
   return inner && typeof inner === 'object' ? (inner as Record<string, unknown>) : {};
 }
 
-function phaseIndexForEvent(evt: JobStreamEvent): number | null {
-  const t = evt.type;
-  const p = payloadOf(evt);
-  const skillId = typeof p.skillId === 'string' ? p.skillId : '';
-  if (t === 'ingest:committing' || t === 'job:completed') return 5;
-  if (t === 'ingest:verify' || skillId.startsWith('ingest-verifier')) return 4;
-  if (skillId === 'ingest-enricher') return 3;
-  if (skillId === 'ingest-writer') return 2;
-  if (t === 'ingest:planning' || skillId === 'ingest-planner') return 1;
-  if (
-    t === 'ingest:parsing' ||
-    t === 'ingest:chunking' ||
-    t === 'ingest:start' ||
-    t === 'ingest:resuming' ||
-    skillId === 'ingest-chunk-summarizer'
-  ) {
-    return 0;
-  }
-  return null;
-}
-
 interface GraphNode {
   label: string;
   x: number;
@@ -152,9 +135,9 @@ export function IngestLiveView({
   status,
   events,
   latestMessage,
-  createdPages,
+  articles,
+  reused,
   onBackground,
-  onIngestAnother,
   inline = false,
   onRetry,
   retrying = false,
@@ -192,14 +175,10 @@ export function IngestLiveView({
   }, [onBackground, inline]);
 
   // Current phase = the furthest phase any event has reached.
-  const curPhase = useMemo(() => {
-    let max = 0;
-    for (const e of events) {
-      const idx = phaseIndexForEvent(e);
-      if (idx !== null && idx > max) max = idx;
-    }
-    return max;
-  }, [events]);
+  const curPhase = useMemo(() => currentIngestPhase(events), [events]);
+  const createdPages = articles ?? EMPTY_ARTICLES;
+  const summary = articles ? t(reused ? 'ingest.previous' : 'ingest.complete', { count: articles.length })
+    : t('ingest.status.completed');
 
   // Knowledge graph nodes — one per unique page a writer/enricher run touched.
   const nodes: GraphNode[] = useMemo(() => {
@@ -211,14 +190,13 @@ export function IngestLiveView({
       const { x, y } = layoutNode(out.length);
       out.push({ label, x, y });
     };
+    if (done) return createdPages.map((page, index) => ({ label: page.title, ...layoutNode(index) }));
     for (const e of events) {
       const p = payloadOf(e);
       const skillId = typeof p.skillId === 'string' ? p.skillId : '';
       const label = typeof p.label === 'string' ? p.label : '';
       if (PAGE_SKILLS.has(skillId) && label) fromEvents(label);
     }
-    // After completion, ensure every committed page is represented.
-    if (done) for (const slug of createdPages) fromEvents(slug);
     return out;
   }, [events, done, createdPages]);
 
@@ -227,19 +205,19 @@ export function IngestLiveView({
     [events],
   );
 
-  const phase = PHASES[Math.min(curPhase, PHASES.length - 1)];
-  const progress = queued ? 0 : done ? 1 : Math.min(0.97, (curPhase + 0.5) / PHASES.length);
+  const phase = PHASES[curPhase] ?? { ...PHASES[0], labelKey: 'ingest.starting' as const, Icon: Loader2 };
+  const progress = queued ? 0 : done ? 1 : Math.max(0, curPhase) / PHASES.length;
 
   return (
     <div
       {...(inline
         ? { 'aria-label': 'Ingest progress' }
         : { role: 'dialog', 'aria-modal': true, 'aria-label': 'Ingest progress' })}
-      className={cn('flex flex-col bg-canvas', inline ? 'h-full min-h-0' : 'fixed inset-0 z-command')}
+      className={cn('flex min-w-0 flex-col overflow-hidden bg-canvas', inline ? 'h-full min-h-0' : 'fixed inset-0 z-command')}
     >
       {/* top bar */}
       <div className="shrink-0 border-b border-border bg-surface">
-        <div className="flex flex-wrap items-center gap-4 px-6 py-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 px-3 py-3 sm:gap-4 sm:px-6">
           <span
             className={cn(
               'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md',
@@ -271,7 +249,7 @@ export function IngestLiveView({
               {done ? (
                 <>
                   <strong className="font-semibold text-foreground">
-                    {t('ingest.complete', { count: createdPages.length || nodes.length })}
+                    {summary}
                   </strong>
                 </>
               ) : failed ? (
@@ -281,7 +259,7 @@ export function IngestLiveView({
               ) : (
                 <>
                   <strong className="font-semibold text-foreground">
-                    {t('ingest.phaseProgress', {
+                    {curPhase < 0 ? t('ingest.starting') : t('ingest.phaseProgress', {
                       verb: t(phase.verbKey),
                       current: curPhase + 1,
                       total: PHASES.length,
@@ -292,12 +270,12 @@ export function IngestLiveView({
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-3">
-            <span className="flex items-center gap-1.5 font-mono text-sm tabular-nums text-foreground-secondary">
-              <Clock className="h-3.5 w-3.5 text-foreground-tertiary" /> {fmtClock(elapsed)}
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 max-lg:w-full sm:gap-3">
+            <span className="mr-auto flex items-center gap-1.5 font-mono text-sm tabular-nums text-foreground-secondary">
+              {!queued && (!done || elapsed > 0) && <><Clock className="h-3.5 w-3.5 text-foreground-tertiary" /> {fmtClock(elapsed)}</>}
             </span>
             <span className="hidden font-mono text-[11px] text-foreground-tertiary sm:inline">#{jobId.slice(0, 8)}</span>
-            <span className="h-5 w-px bg-border" aria-hidden />
+            <span className="hidden h-5 w-px bg-border lg:block" aria-hidden />
             {done || failed ? (
               <>
                   {failed && onRetry && (
@@ -319,11 +297,8 @@ export function IngestLiveView({
                     <Ban className="h-3.5 w-3.5" /> {t('ingest.end')}
                   </Button>
                 )}
-                <Button intent="outline" onClick={onIngestAnother}>
-                  <Plus className="h-3.5 w-3.5" /> {t('ingest.another')}
-                </Button>
                 {done && createdPages.length > 0 && (
-                  <Link href={`/wiki/${createdPages[0]}`} className={buttonVariants({ intent: 'primary' })}>
+                  <Link href={createdPages[0].href} className={buttonVariants({ intent: 'primary' })}>
                     <ArrowRight className="h-3.5 w-3.5" /> {t('ingest.viewPages')}
                   </Link>
                 )}
@@ -430,7 +405,7 @@ export function IngestLiveView({
       </div>
 
       {/* split body */}
-      <div className="grid min-h-0 flex-1 grid-rows-[1fr_1fr] lg:grid-cols-[minmax(380px,460px)_1fr] lg:grid-rows-1">
+      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-2 lg:grid-cols-[minmax(330px,460px)_minmax(0,1fr)] lg:grid-rows-1">
         <div className="min-h-0 overflow-y-auto border-b border-border bg-canvas lg:border-b-0 lg:border-r">
           <IngestTimeline
             events={events}
@@ -469,7 +444,7 @@ function IngestTimeline({
   curPhase: number;
   done: boolean;
   queued: boolean;
-  createdPages: string[];
+  createdPages: Article[];
 }) {
   const { t } = useI18n();
   // Bucket events into phases for the rail.
@@ -488,12 +463,12 @@ function IngestTimeline({
       {done && createdPages.length > 0 && (
         <div className="mb-4 flex flex-col gap-2 rounded-md border border-success-border/40 bg-success-bg px-3.5 py-3">
           <span className="flex items-center gap-2 text-sm font-semibold text-success">
-            <CircleCheck className="h-[15px] w-[15px]" /> {t('ingest.committed')}
+            <CircleCheck className="h-[15px] w-[15px]" /> {t('ingest.status.completed')}
           </span>
           <div className="flex flex-wrap gap-1.5">
-            {createdPages.map((slug) => (
-              <Link key={slug} href={`/wiki/${slug}`} className="focus-ring rounded-sm">
-                <Tag tone="accent">{slug}</Tag>
+            {createdPages.map(({ title, href }) => (
+              <Link key={href} href={href} className="min-w-0 break-all rounded-sm focus-ring">
+                <Tag tone="accent">{title}</Tag>
               </Link>
             ))}
           </div>
@@ -667,7 +642,7 @@ function IngestGraph({
           </span>
           <span className="block truncate text-sm font-medium text-foreground">
             {done
-              ? t('ingest.committed')
+              ? t('ingest.pageCount', { count: nodes.length })
               : queued
                 ? t('ingest.waitingWorker')
                 : latestMessage || t('ingest.starting')}

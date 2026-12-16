@@ -6,6 +6,7 @@ import {
   SOURCE_READER_TEXT_CAP,
 } from './source-store';
 import { analyzeHtmlSafety } from './html-safety';
+import { readSourcePresentation } from './source-presentation';
 import { readUrlSourceReference } from './url-source';
 import type { PageSourceDoc, PageSourceFormat, Subject } from '@/lib/contracts';
 
@@ -101,14 +102,18 @@ export function readPageSources(
 ): PageSourceDoc[] {
   const sources = sourcesRepo.getSourcesForPage(subject.id, pageSlug);
   const docs: PageSourceDoc[] = [];
+  const times = new Map<string, string>();
 
   for (const src of sources) {
     const urlReference = readUrlSourceReference(src);
     const format = urlReference ? 'html' : formatFor(src.filename);
     const sidecar = (getSourceMetadata(src.id) as SourceSidecar | null) ?? {};
-    const added = (sidecar.savedAt ?? src.parsedAt ?? '').slice(0, 10);
+    const stamp = sidecar.savedAt ?? src.parsedAt ?? '';
+    times.set(src.id, stamp);
+    const added = stamp.slice(0, 10);
+    const { title } = readSourcePresentation(src);
 
-    const base = { id: src.id, name: src.filename, format, added } as PageSourceDoc;
+    const base = { id: src.id, name: src.filename, title, format, added } as PageSourceDoc;
 
     if (urlReference) {
       const readerContent = readerContentFromSidecar(sidecar);
@@ -145,5 +150,6 @@ export function readPageSources(
     docs.push({ ...base, meta: FORMAT_LABEL[format], text: content, truncated });
   }
 
-  return docs;
+  return docs.sort((a, b) => times.get(a.id)!.localeCompare(times.get(b.id)!)
+    || a.name.localeCompare(b.name, 'zh-CN', { numeric: true }) || a.id.localeCompare(b.id));
 }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@/test/local-storage-shim';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, fireEvent, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import WikiReadingView from '../wiki-reading-view';
 
@@ -8,12 +8,16 @@ const beacon = vi.hoisted(() => vi.fn());
 vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
 vi.mock('@/hooks/use-explain-cards', () => ({ useExplainCards: () => ({ cards: [] }) }));
 vi.mock('@/hooks/use-highlights', () => ({ usePageHighlights: () => ({ highlights: [] }) }));
-vi.mock('@/lib/api-fetch', () => ({ useApiFetch: () => () => new Promise(() => {}) }));
+const fetchSources = vi.hoisted(() => vi.fn(() => Promise.resolve(Response.json({ sources: [
+  { id: '1', name: 'intro.md', format: 'text', added: '2026-12-16', text: 'First' },
+  { id: '2', name: 'intro-v2.md', format: 'text', title: 'Corrections', added: '2026-12-16', text: 'Revised' },
+] }))));
+vi.mock('@/lib/api-fetch', () => ({ useApiFetch: () => fetchSources }));
 vi.mock('@/lib/markdown-client', () => ({ renderMarkdown: () => null }));
 vi.mock('../selection-ask-button', () => ({ SelectionAskButton: () => null }));
 vi.mock('../explain-cards-layer', () => ({ ExplainCardsLayer: () => null }));
 vi.mock('../highlights-layer', () => ({ HighlightsLayer: () => null }));
-vi.mock('../page-renderer', () => ({ default: () => null }));
+vi.mock('../page-renderer', () => ({ default: ({ actions }: { actions: React.ReactNode }) => <>{actions}<p data-md-block-start="10">Block</p></> }));
 vi.mock('../use-page-read-beacon', () => ({ usePageReadBeacon: beacon }));
 vi.mock('../article-toc', () => ({
   ArticleToc: ({ useContainerScroll }: { useContainerScroll: boolean }) =>
@@ -47,4 +51,52 @@ it('打开来源时，目录、阅读进度和读完判定都跟随实际滚动�
   expect(screen.getByText('目录 分栏')).toBeTruthy();
   expect(screen.getByText('进度 分栏')).toBeTruthy();
   expect(beacon).toHaveBeenLastCalledWith(expect.objectContaining({ useContainerScroll: true }));
+});
+
+it('手机在原文上方打开来源，切换版本后按 Esc 返回同一个阅读容器', async () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }));
+  render(<WikiReadingView
+    content="Example" slug="a" title="A" subjectSlug="study"
+    sourceCount={2} tags={[]} sources={[]} created="" updated="" titleSlugMap={{}}
+    editHref="/wiki/edit/a" backlinks={[]}
+  />);
+  const button = screen.getByRole('button', { name: 'Show 2 source documents' });
+  expect(button.textContent).toContain('2');
+  const original = button.closest('.wiki-reading-container');
+  button.focus();
+  fireEvent.click(button);
+  const picker = await screen.findByRole('combobox', { name: 'Switch source' });
+  expect(picker.closest('[role="dialog"]')).toBeTruthy();
+  expect(picker.textContent).toContain('Corrections');
+  fireEvent.change(picker, { target: { value: '2' } });
+  expect(screen.getByText('Revised')).toBeTruthy();
+  expect(picker.closest('[role="dialog"]')?.textContent?.match(/2026-12-16/g)).toHaveLength(2); // 每个版本一次
+  fireEvent.keyDown(picker, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(button);
+  expect(button.closest('.wiki-reading-container')).toBe(original);
+});
+
+it('桌面从对读返回后恢复正在阅读的正文块', async () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  const view = render(<main id="main-content" style={{ overflowY: 'auto' }}><WikiReadingView
+    content="Example" slug="a" title="A" subjectSlug="study"
+    sourceCount={2} tags={[]} sources={[]} created="" updated="" titleSlugMap={{}}
+    editHref="/wiki/edit/a" backlinks={[]}
+  /></main>);
+  const main = view.container.querySelector('main')!;
+  main.scrollTo = vi.fn();
+  fireEvent.click(screen.getByRole('button', { name: 'Show 2 source documents' }));
+  await screen.findByRole('combobox');
+  const column = screen.getByText('Block').closest('.wiki-reading-container') as HTMLElement;
+  column.style.overflowY = 'auto';
+  column.scrollTop = 1300;
+  const mock = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const y = this.dataset.mdBlockStart ? (column.isConnected ? -20 : 880) : 0;
+    return new DOMRect(0, y, 100, 160);
+  });
+  try {
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(main.scrollTo).toHaveBeenCalledWith({ top: 900, behavior: 'instant' });
+  } finally { mock.mockRestore(); }
 });

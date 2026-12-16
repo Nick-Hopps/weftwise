@@ -114,3 +114,23 @@ it('减少动态效果时图谱定位不再播放镜头移动', () => {
   expect(graph.animate).not.toHaveBeenCalled();
   expect(graph.center).toHaveBeenCalled();
 });
+
+it('阅读抽屉中从全图打开页面通知父层，新标签页不收起原窗口', () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ mastery: null })));
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  graph.selected = 'neural';
+  const leave = vi.fn();
+  render(<MiniGraphView currentSlug="a" onNavigate={leave} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Expand graph to fullscreen' }));
+  const link = screen.getByRole('link', { name: 'Open page' });
+  link.addEventListener('click', e => e.preventDefault());
+  fireEvent.click(link, { metaKey: true });
+  expect(leave).not.toHaveBeenCalled();
+  fireEvent.click(link);
+  expect(leave).toHaveBeenCalledOnce();
+});
+
+it('右下角操作提示也留出标签避让空间', () => {
+  render(<FullMap currentSlug="a" onClose={vi.fn()} />);
+  expect(screen.getByText('Esc').closest('[data-graph-control]')).not.toBeNull();
+});

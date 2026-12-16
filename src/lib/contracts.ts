@@ -390,6 +390,7 @@ export interface HtmlSafety {
  * payload and are rendered via `/api/sources/{id}/raw`; URL Source 直接使用 sourceUrl。
  */
 export interface PageSourceDoc {
+  title?: string;
   id: string;
   name: string;
   format: PageSourceFormat;

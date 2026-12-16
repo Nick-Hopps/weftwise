@@ -32,6 +32,7 @@ const RECONNECT_DELAY_MS = 2000;
 const MAX_EVENTS = 1200;
 
 export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStreamResult {
+  const [owner, setOwner] = useState(jobId);
   const [events, setEvents] = useState<JobStreamEvent[]>([]);
   const [status, setStatus] = useState<JobStreamStatus>('idle');
   const [latestMessage, setLatestMessage] = useState<string>('');
@@ -60,10 +61,12 @@ export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStre
   }, []);
 
   useEffect(() => {
-    if (!jobId) {
+    // 同一任务重连保留断点。切换任务时，游标和显示数据都必须从空开始。
+    if (owner !== jobId) {
       reset();
-      return;
+      setOwner(jobId);
     }
+    if (!jobId) return;
 
     // A fresh (re)subscription: clear the terminal latch and retry budget so a
     // retried job can stream again, but keep lastEventIdRef so we resume from
@@ -96,6 +99,7 @@ export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStre
       source = new EventSource(url);
 
       const handleEvent = (event: MessageEvent, eventType: string) => {
+        if (closed) return;
         let parsed: Record<string, unknown> = {};
         try {
           parsed = JSON.parse(event.data) as Record<string, unknown>;
@@ -188,6 +192,7 @@ export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStre
         'ingest:complete',
         'ingest:warn',
         'ingest:planning',
+        'ingest:verify',
         'ingest:committing',
         // Agent runtime events (orchestrator)
         'agent:run-started',
@@ -286,5 +291,6 @@ export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStre
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobId, reconnectKey]);
 
+  if (owner !== jobId) return { events: [], status: 'idle', latestMessage: '', reset };
   return { events, status, latestMessage, reset };
 }

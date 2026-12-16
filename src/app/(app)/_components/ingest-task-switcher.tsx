@@ -27,11 +27,13 @@ export function IngestTaskSwitcher({
   tasks,
   selectedId,
   onSelect,
+  onAdd,
   error,
   children,
 }: {
   tasks: readonly IngestTask[];
   selectedId: string;
+  onAdd: () => void;
   onSelect: (jobId: string) => void;
   error?: string | null;
   children?: React.ReactNode;
@@ -53,7 +55,7 @@ export function IngestTaskSwitcher({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-canvas">
+    <div className="flex h-full min-h-0 min-w-0 flex-col bg-canvas">
       <div className="shrink-0 border-b border-border bg-surface px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-3">
           <div className="shrink-0">
@@ -99,6 +101,9 @@ export function IngestTaskSwitcher({
               </button>
             ))}
           </div>
+          <button type="button" className="shrink-0 rounded-md border border-border px-2 py-2 text-sm font-medium text-accent hover:bg-subtle" onClick={onAdd}>
+            ＋ {t(tasks.find(task => task.id === selectedId)?.queueStatus === 'completed' ? 'ingest.another' : 'ingest.add')}
+          </button>
         </div>
         {error && (
           <p role="alert" className="mt-2 text-xs leading-relaxed text-danger">
@@ -106,7 +111,7 @@ export function IngestTaskSwitcher({
           </p>
         )}
       </div>
-      <div role="tabpanel" className="flex min-h-0 flex-1">
+      <div role="tabpanel" className="flex min-h-0 min-w-0 flex-1 flex-col">
         {children}
       </div>
     </div>

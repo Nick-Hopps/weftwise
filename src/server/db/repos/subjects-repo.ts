@@ -197,7 +197,11 @@ export function countPages(subjectId: string): number {
   const result = db
     .select({ count: sql<number>`count(*)` })
     .from(pages)
-    .where(eq(pages.subjectId, subjectId))
+    .where(sql`${pages.subjectId} = ${subjectId}
+      AND NOT EXISTS (
+        SELECT 1 FROM json_each(CASE WHEN json_valid(${pages.tags}) THEN ${pages.tags} ELSE '[]' END)
+        WHERE value = 'meta'
+      )`)
     .get();
   return Number(result?.count ?? 0);
 }

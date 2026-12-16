@@ -68,3 +68,12 @@ it('关闭全图后晚到的掌握度请求不会把阅读页锁在证据模式'
   expect(result.current.mode).toBe('structure');
   expect(result.current.masteryDist).toBeNull();
 });
+
+it('全屏点结构节点先预览，不直接切走阅读页面', async () => {
+  const { result, onNavigate } = await setup();
+  act(() => cy.on.mock.calls.find(([name]) => name === 'tap')![2]({
+    target: { id: () => 'a', hasClass: (name: string) => name === 'fullscreen-title' },
+  }));
+  expect(result.current.selectedSlug).toBe('a');
+  expect(onNavigate).not.toHaveBeenCalled();
+});

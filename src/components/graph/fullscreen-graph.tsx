@@ -5,6 +5,8 @@
  * 首页在打开时首次创建图，阅读页复用上下文中的图。两种入口共用缩放与退出逻辑。
  */
 
+import { fitFullscreen } from './label-placement';
+import { GraphLabels, GraphSelection } from './graph-labels';
 import { useEffect } from 'react';
 import type cytoscape from 'cytoscape';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
@@ -21,6 +23,10 @@ import type { GraphMode } from './graph-stylesheet';
 import type { MasteryDistribution } from './mastery-layer';
 
 interface FullscreenGraphProps {
+  cy?: cytoscape.Core | null;
+  currentSlug?: string;
+  onNavigate?: () => void;
+  onFocusPage?: (slug: string) => void;
   motion?: MotionProps;
   fullscreenRef: React.RefObject<HTMLDivElement | null>;
   graphRef: React.RefObject<cytoscape.Core | null>;
@@ -38,6 +44,7 @@ interface FullscreenGraphProps {
 }
 
 export function FullscreenGraph({
+  cy, currentSlug, onFocusPage, onNavigate,
   motion,
   fullscreenRef,
   graphRef,
@@ -54,6 +61,10 @@ export function FullscreenGraph({
   onCloseInspector,
 }: FullscreenGraphProps) {
   const { t } = useI18n();
+  const openPage = () => {
+    onClose();
+    onNavigate?.();
+  };
   const mastery = mode === 'mastery';
   const active = !motion?.inert;
   const dialog = useDialogFocus(active);
@@ -63,7 +74,7 @@ export function FullscreenGraph({
       const cy = graphRef.current;
       if (!cy) return;
       cy.resize();
-      cy.fit(undefined, 36);
+      fitFullscreen(cy);
     };
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
@@ -81,6 +92,10 @@ export function FullscreenGraph({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [active, dialog, selectedSlug, onCloseInspector, onClose]);
+
+  useEffect(() => {
+    if (selectedSlug && !mastery && selectedSlug !== currentSlug) onFocusPage?.(selectedSlug);
+  }, [currentSlug, mastery, onFocusPage, selectedSlug]);
 
   const zoomBy = (factor: number) => {
     const cy = graphRef.current;
@@ -179,16 +194,19 @@ export function FullscreenGraph({
       <div className="relative min-h-0 min-w-0 flex-1">
         <div ref={fullscreenRef} className="absolute inset-0" />
         {stats.nodes > 0 && (
-          <div className="absolute left-3 top-3 flex flex-col gap-1 rounded-lg border border-border bg-surface/95 p-1 shadow-sm lg:left-5 lg:top-5">
+          <div data-graph-control className="absolute left-3 top-3 flex flex-col gap-1 rounded-lg border border-border bg-surface/95 p-1 shadow-sm lg:left-5 lg:top-5">
             <IconButton onClick={() => zoomBy(1.4)} aria-label={t('wiki.diagram.zoomIn')} title={t('wiki.diagram.zoomIn')}><Plus /></IconButton>
             <IconButton onClick={() => zoomBy(1 / 1.4)} aria-label={t('wiki.diagram.zoomOut')} title={t('wiki.diagram.zoomOut')}><Minus /></IconButton>
           </div>
         )}
+        {cy && <GraphLabels cy={cy} selected={selectedSlug ?? currentSlug} />}
         {children}
       </div>
 
+      {cy && <GraphSelection cy={cy} selected={selectedSlug} mastery={mastery} onClose={openPage} />}
+
       {/* Floating legend — top-right of canvas area (avoids dev overlay + profile badge) */}
-      <div className="pointer-events-none z-10 flex flex-wrap justify-center gap-x-4 gap-y-2 border-t border-border bg-surface/95 px-4 py-3 text-xs lg:absolute lg:right-5 lg:top-20 lg:flex-col lg:rounded-lg lg:border lg:shadow-sm">
+      <div data-graph-control className="pointer-events-none z-10 flex flex-wrap justify-center gap-x-4 gap-y-2 border-t border-border bg-surface/95 px-4 py-3 text-xs lg:absolute lg:right-5 lg:top-20 lg:flex-col lg:rounded-lg lg:border lg:shadow-sm">
         <span className="hidden text-[11px] font-medium text-foreground-tertiary lg:block">{t('graph.legend')}</span>
         {mastery ? (
           <>
@@ -207,11 +225,11 @@ export function FullscreenGraph({
       </div>
 
       {mastery && selectedSlug && (
-        <MasteryInspector slug={selectedSlug} subjectSlug={subjectSlug} onNavigate={onClose} onClose={onCloseInspector} />
+        <MasteryInspector slug={selectedSlug} subjectSlug={subjectSlug} onNavigate={openPage} onClose={onCloseInspector} />
       )}
 
       {/* Operation hint — bottom-right */}
-      <div className="pointer-events-none absolute bottom-4 right-5 z-10 hidden items-center lg:flex gap-3 text-[11px] text-foreground-tertiary">
+      <div data-graph-control className="pointer-events-none absolute bottom-20 right-5 z-10 hidden items-center lg:flex gap-3 text-[11px] text-foreground-tertiary">
         <HintChip>
           <Kbd>{t('graph.input.drag')}</Kbd>
           <span>{t('graph.drag')}</span>

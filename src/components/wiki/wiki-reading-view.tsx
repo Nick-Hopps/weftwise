@@ -11,12 +11,15 @@ import {
   Link2,
   Loader2,
   NotebookPen,
-  Sparkles,
+  X,
 } from 'lucide-react';
 import { ReadingConnections } from './reading-connections';
 import PageRenderer from './page-renderer';
 import { HtmlSourceFrame } from './html-source-frame';
 import { UrlSourcePreview } from './url-source-preview';
+import { OverlayPortal, useOverlayMotion } from '@/components/ui/overlay-portal';
+import { useDialogFocus } from '@/hooks/use-dialog-focus';
+import { IconButton } from '@/components/ui/icon-button';
 import { PageActions } from './page-actions';
 import { SelectionAskButton } from './selection-ask-button';
 import { ExplainCardsLayer } from './explain-cards-layer';
@@ -124,10 +127,44 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const { t } = useI18n();
   const canSplit = sourceCount > 0;
   const showSplit = split && canSplit;
   const isMobile = useMatchesMobile();
   const scrollInColumn = showSplit && !isMobile;
+  const layoutAnchor = useRef<{ start: string; top: number } | null>(null);
+  const changeSplit = useCallback((next: boolean) => {
+    const root = articleRef.current;
+    if (root && !isMobile) {
+      const container = scrollInColumn ? root : findScrollContainer(root);
+      if (container && container.scrollTop > 0) {
+        const top = container.getBoundingClientRect().top;
+        const block = Array.from(root.querySelectorAll<HTMLElement>('[data-md-block-start]'))
+          .find(el => el.getBoundingClientRect().bottom > top + 32);
+        if (block) layoutAnchor.current = { start: block.dataset.mdBlockStart!, top: viewportTopWithin(container, block) };
+      }
+    }
+    setSplit(next);
+  }, [isMobile, scrollInColumn]);
+  const closeSources = useCallback(() => changeSplit(false), [changeSplit]);
+  useLayoutEffect(() => {
+    const anchor = layoutAnchor.current;
+    layoutAnchor.current = null;
+    if (!anchor) return;
+    const block = Array.from(articleRef.current?.querySelectorAll<HTMLElement>('[data-md-block-start]') ?? [])
+      .find(el => el.dataset.mdBlockStart === anchor.start);
+    const container = block && findScrollContainer(block);
+    if (block && container) restoreViewportTop(container, block, anchor.top);
+  }, [scrollInColumn]);
+  useEffect(() => {
+    if (!scrollInColumn) return;
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing &&
+          !document.querySelector('[role="dialog"]:not([inert])')) closeSources();
+    };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [scrollInColumn, closeSources]);
 
   // Restore the reader's split preference after hydration (avoids SSR mismatch).
   useEffect(() => {
@@ -175,7 +212,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showSplit, docs, slug]);
+  }, [showSplit, docs, slug, props.subjectSlug]);
 
   // 深入解释卡片（P2）：锚点绑定 canonical 正文。
   const explainCards = useExplainCards(slug);
@@ -259,7 +296,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
       editHref={editHref}
       sourceCount={sourceCount}
       splitOn={showSplit}
-      onToggleSplit={() => setSplit((s) => !s)}
+      onToggleSplit={() => changeSplit(!showSplit)}
     />
   );
 
@@ -286,7 +323,17 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     </div>
   );
 
-  if (showSplit) {
+  const sources = (
+    <div className="flex h-full min-h-0 flex-col bg-surface">
+      <div className="flex shrink-0 items-center justify-between border-b border-border px-3 py-1 text-sm font-medium">
+        {t('wiki.sources.count', { count: sourceCount })}
+        <IconButton data-initial-focus aria-label={t('common.close')} onClick={closeSources}><X /></IconButton>
+      </div>
+      <div className="min-h-0 flex-1"><SourcesPane docs={docs} loading={loading} error={error} /></div>
+    </div>
+  );
+
+  if (scrollInColumn) {
     return (
       <div className="flex flex-col lg:h-[calc(100vh-var(--header-height))]">
         <div className="grid grid-cols-1 lg:grid-cols-2 lg:flex-1 lg:min-h-0">
@@ -316,7 +363,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
             />
           </div>
           <div className="min-w-0 border-t border-border bg-canvas lg:border-l lg:border-t-0 lg:min-h-0 lg:overflow-hidden">
-            <SourcesPane docs={docs} loading={loading} error={error} />
+            {sources}
           </div>
         </div>
       </div>
@@ -325,6 +372,9 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
 
   return (
     <div ref={articleRef} className="wiki-reading-container relative flex min-h-full flex-col">
+      <OverlayPortal>
+        {showSplit && <SourceDrawer close={closeSources}>{sources}</SourceDrawer>}
+      </OverlayPortal>
       <ReadingProgress containerRef={articleRef} />
       {article}
       <SelectionAskButton
@@ -348,6 +398,19 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
         onRemove={explainCards.removeCard}
         onMerge={mergeCardAndRefresh}
       />
+    </div>
+  );
+}
+
+function SourceDrawer({ close, children }: { close: () => void; children: React.ReactNode }) {
+  const { t } = useI18n();
+  const motion = useOverlayMotion();
+  const ref = useDialogFocus(!motion?.inert, true, close);
+  return (
+    <div {...motion} data-motion="drawer-right" ref={ref} role="dialog" aria-modal="true"
+      aria-label={t('wiki.sources.heading')} className="fixed inset-0 z-sheet flex justify-end bg-overlay/40"
+      onClick={e => { if (e.target === e.currentTarget) close(); }}>
+      <div className="h-full min-w-0 w-full max-w-xl shadow-lg">{children}</div>
     </div>
   );
 }
@@ -399,7 +462,8 @@ function SourcesPane({
   error: string | null;
 }) {
   const { t } = useI18n();
-  const [active, setActive] = useState(0);
+  const [active, setActive] = useState('');
+  if (error) return <div role="alert" className="p-8 text-sm text-danger">{error}</div>;
 
   if (loading || docs === null) {
     return (
@@ -407,9 +471,6 @@ function SourcesPane({
         <Loader2 className="h-4 w-4 animate-spin" /> {t('wiki.sources.loading')}
       </div>
     );
-  }
-  if (error) {
-    return <div className="p-8 text-sm text-danger">{error}</div>;
   }
   if (docs.length === 0) {
     return (
@@ -419,34 +480,26 @@ function SourcesPane({
     );
   }
 
-  const i = Math.min(active, docs.length - 1);
-  const src = docs[i];
+  const src = docs.find(d => d.id === active) ?? docs[0];
+  const Icon = FORMAT_ICON[src.format];
+  function label(doc: PageSourceDoc) {
+    const site = doc.sourceUrl?.split('/')[2];
+    return [...new Set([doc.title, site, doc.name].filter(Boolean))].join(' · ');
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* file tab strip — 横向可滚动，但隐藏滚动条且不允许纵向溢出（保证 tab 全高） */}
-      <div className="flex shrink-0 items-stretch overflow-x-auto overflow-y-hidden scrollbar-none border-b border-border bg-surface">
-        {docs.map((s, idx) => {
-          const on = idx === i;
-          const Icon = FORMAT_ICON[s.format];
-          return (
-            <button
-              key={s.id}
-              type="button"
-              onClick={() => setActive(idx)}
-              title={s.name}
-              className={cn(
-                '-mb-px inline-flex h-[38px] items-center gap-1.5 whitespace-nowrap border-r border-border px-3.5 font-mono text-xs transition-colors',
-                on
-                  ? 'border-b-2 border-b-accent bg-canvas font-medium text-foreground'
-                  : 'border-b-2 border-b-transparent text-foreground-tertiary hover:text-foreground-secondary',
-              )}
-            >
-              <Icon className={cn('h-3.5 w-3.5 shrink-0', on ? 'opacity-100' : 'opacity-70')} />
-              {s.name}
-            </button>
-          );
-        })}
+      <div className="shrink-0 space-y-1 border-b border-border px-3 py-2">
+        <div className="flex items-center gap-2">
+          <Icon className="h-4 w-4 shrink-0 text-accent" />
+          <select aria-label={t('wiki.sources.choose')} value={src.id} onChange={e => setActive(e.target.value)}
+            className="h-9 min-w-0 flex-1 truncate rounded-md border border-border bg-surface px-2 text-sm">
+            {docs.map((doc, index) => <option key={doc.id} value={doc.id}>{index + 1}. {doc.added && doc.added + ' · '}{label(doc)}</option>)}
+          </select>
+        </div>
+        {label(src).length > 14 && (
+          <div className="max-h-[12dvh] overflow-auto break-all text-xs text-foreground-secondary">{label(src)}</div>
+        )}
       </div>
 
       {/* source meta line */}
@@ -460,13 +513,7 @@ function SourcesPane({
             <span>{t('wiki.previewTruncated')}</span>
           </>
         )}
-        <span className="ml-auto inline-flex items-center gap-3">
-          {src.added && (
-            <span className="inline-flex items-center gap-1.5">
-              <Sparkles className="h-3 w-3 text-accent" />
-              {t('wiki.sources.ingested', { date: src.added })}
-            </span>
-          )}
+        <span className="ml-auto inline-flex flex-wrap items-center gap-3">
           {src.sourceUrl && (
             <a
               href={src.sourceUrl}
@@ -481,7 +528,7 @@ function SourcesPane({
       </div>
 
       {/* document body */}
-      <div key={src.id} className={cn('motion-content min-h-0 flex-1 lg:overflow-y-auto', src.format === 'pdf' ? 'bg-canvas' : 'bg-surface')}>
+      <div key={src.id} className={cn('motion-content min-h-0 flex-1 overflow-auto overscroll-contain', src.format === 'pdf' ? 'bg-canvas' : 'bg-surface')}>
         <SourceBody source={src} />
       </div>
     </div>
