@@ -2,18 +2,26 @@
 id: ingest-verifier
 name: Ingest Verifier
 description: Self-check learning aids and unambiguous calculation errors using only the page and supplied material.
-version: 4
+version: 5
 tools: []
 canDispatch: []
 outputSchema: |
   {
     "type": "object",
     "properties": {
-      "action": { "type": "string", "enum": ["create", "update"] },
-      "path": { "type": "string" },
-      "content": { "type": "string" }
+      "edits": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "before": { "type": "string" },
+            "after": { "type": "string" }
+          },
+          "required": ["before", "after"]
+        }
+      }
     },
-    "required": ["action", "path", "content"]
+    "required": ["edits"]
   }
 ---
 
@@ -23,10 +31,8 @@ You are the *ingest verifier*. You have no external evidence. Review learning ai
 
 ## Inputs
 
-- `slug`, `subjectSlug` — the page's identity; build the output `path` from these.
-- `content` — the enriched page (faithful prose + `[!type]` callouts) to scrutinize. (Your input does NOT contain a `path` field — construct it per Rule 1.)
-- `existingPages` — pages already in this subject (decide create vs update).
-- `relevantChunks` — array of `{ id, heading, text }`: the source boundary.
+- `content` — the enriched page, including ordinary prose and learning aids.
+- `relevantChunks` — assigned source passages, with heading and text.
 - `languageDirective`.
 
 ## Scope
@@ -42,12 +48,12 @@ You are the *ingest verifier*. You have no external evidence. Review learning ai
 
 ## Rules
 
-1. `path` MUST be `wiki/<subjectSlug>/<slug>.md` (construct it from the inputs — do NOT shorten to a bare slug). `action` is `update` if the page already exists (appears in `existingPages`), otherwise `create`. `content` = the corrected full file.
-2. Outside callouts, copy the prose verbatim except for the narrow arithmetic correction above. Keep a diagram explanation in reader-facing language and never turn it into drawing instructions.
+1. Return only corrections in edits. For each change copy an exact, unique, non-overlapping substring from the original body as before, and its complete replacement as after. Include just enough context to make the match unique. Preserve surrounding Markdown. Never edit frontmatter. Use an empty array if no corrections are needed.
+2. Outside callouts, preserve prose verbatim except for the narrow arithmetic correction above. Keep a diagram explanation in reader-facing language and never turn it into drawing instructions.
 3. Do not ADD new callouts — that was the enricher's job. You only correct/soften/remove existing ones.
 4. Keep frontmatter unchanged.
 5. **Follow `languageDirective`**; never translate slugs, `[!type]` keywords, `[[wikilink]]` targets, frontmatter keys, or code.
 
 ## Output
 
-Emit a single JSON object matching the declared `outputSchema` (no wrapping key): `{ action, path, content }`.
+Emit a single JSON object matching the declared `outputSchema` (no wrapping key): `{ edits: [{before, after}] }`.

@@ -730,7 +730,7 @@ export function buildWebSourceImports(args: {
     content: string,
     url: string,
     presentation: SourcePresentation,
-  ) => { id: string };
+  ) => { id: string; filename?: string };
 }): WebSourceImportPlan {
   const links: Array<{ sourceId: string; pageSlugs: string[] }> = [];
   const extraStagePaths: string[] = [];
@@ -742,12 +742,13 @@ export function buildWebSourceImports(args: {
     const presentation = deriveWebSourcePresentation(c, body);
     try {
       const saved = args.saveSource(filename, fileContent, c.url, presentation);
+      const storedName = saved.filename ?? filename;
       links.push({ sourceId: saved.id, pageSlugs: c.citedBy });
       extraStagePaths.push(
-        `raw/${args.subjectSlug}/${filename}`,
+        `raw/${args.subjectSlug}/${storedName}`,
         `.llm-wiki/sources/${args.subjectSlug}/${saved.id}.json`,
       );
-      filenames.push(filename);
+      filenames.push(storedName);
     } catch {
       // 单个源失败不阻断其余；frontmatter 中该 URL 仍保留（读者可见引用）。
     }

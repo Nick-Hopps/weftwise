@@ -500,3 +500,59 @@ describe('runPageVerification', () => {
     });
   });
 });
+
+describe('只返回修改内容的自检', () => {
+  const article = PAGE_MD + '\n算例 6 × 3 = 16。\n\n图示 18。\n';
+  function check(edits: unknown, content = article) {
+    isWebSearchConfigured.mockReturnValue(false);
+    const ctx = makeCtx();
+    runAgentLoop.mockResolvedValueOnce({
+      runId: 'v5', output: { edits }, tokensUsed: 32, stepCount: 1, cacheHitTokens: 7,
+    });
+    return runPageVerification({ resolveSkill, ctx, input: baseInput({ content }) })
+      .then(result => ({ result, ctx }));
+  }
+
+  it('后一项仅匹配原文，不重复处理前一项刚插入的同名片段', async () => {
+    const { result } = await check([
+      { before: '甲', after: '乙' },
+      { before: '乙', after: '丙' },
+    ], PAGE_MD + '甲 乙');
+    expect(result.output).toMatchObject({ content: PAGE_MD + '乙 丙' });
+  });
+
+  it('按页面身份写入，替换文本里的美元符号及其他段落原样保留', async () => {
+    const { result, ctx } = await check([
+      { before: '图示 18', after: '图示 $&' },
+      { before: '6 × 3 = 16', after: '6 × 3 = 18' },
+    ]);
+    expect(result.output).toEqual({
+      action: 'update', path: 'wiki/general/quicksort.md',
+      content: PAGE_MD + '\n算例 6 × 3 = 18。\n\n图示 $&。\n',
+    });
+    expect(ctx.emit).toHaveBeenCalledWith('ingest:verify', expect.any(String), expect.objectContaining({ outcome: 'self' }));
+    expect(runAgentLoop).toHaveBeenCalledTimes(1);
+  });
+
+  it('无改动的空列表保留字节，标为已自检', async () => {
+    const { result, ctx } = await check([]);
+    expect(result.output).toMatchObject({ content: article });
+    expect(ctx.emit).toHaveBeenCalledWith('ingest:verify', expect.any(String), expect.objectContaining({ outcome: 'self' }));
+  });
+
+  it.each([
+    ['找不到', [{ before: '算例', after: 'X' }, { before: 'missing', after: 'Y' }]],
+    ['重叠', [{ before: '算例 6', after: 'X' }, { before: '6 × 3', after: 'Y' }]],
+    ['页头', [{ before: 'title: Quicksort', after: 'title: X' }]],
+    ['新增外链', [{ before: '算例', after: '[X](https://example.org)' }]],
+    ['空定位', [{ before: '', after: 'X' }]],
+    ['缺值', [{ before: '算例' }]],
+    ['多处匹配', [{ before: 'aa', after: 'X' }]],
+  ])('%s 时拒绝整组，保留原稿与用量', async (_, edits) => {
+    const content = article + 'aaa';
+    const { result, ctx } = await check(edits, content);
+    expect(result).toMatchObject({ output: { content }, tokensUsed: 32, cacheHitTokens: 7 });
+    expect(ctx.emit).toHaveBeenCalledWith('ingest:verify', expect.any(String), expect.objectContaining({ outcome: 'unverified' }));
+    expect(runAgentLoop).toHaveBeenCalledTimes(1);
+  });
+});

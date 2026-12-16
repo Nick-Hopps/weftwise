@@ -67,6 +67,8 @@
 
 ### `sources-repo.ts`
 
+`listSourcesByHash` 只提供同主题候选，另核对原名、类型与字节。`hasKnowledgePage` 验证实际页面关联，排除 index、log 和 meta。
+
 - `upsertSource(source: Source) / getSourceByHash(subjectId, hash) / linkPageSource(subjectId, pageSlug, sourceId)`
 - `listUnreferencedSources(subjectId)` —— 零 page_sources 关联的 source（孤儿候选）；`deleteSource(id)` —— 删单行（文件清理归 source-store）；`findLatestIngestJobForSource(subjectId, sourceId)`（jobs-repo）—— 使用受 `json_valid` 保护的 source 与 source+status 两个 JSON 表达式索引，先返回任意 pending/running，只有无 active 才返回最新 terminal；损坏 JSON 历史不会中断查询或建索引
 - `listPageSourceIntegrityRows(subjectId, pageSlugs)` —— 定向 LEFT JOIN pages/sources，保留 page/source 悬空与 source Subject 错配行，供 Fix / Curate 写后只读校验
@@ -271,6 +273,7 @@ src/server/db/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 增加按摘要筛选和知识页关联查询。最新任务同毫秒按入队次序取后者。 |
 | 2026-12-16 | 自评报告按需读取原题指纹。图层和单页证据查询保持原契约。 |
 | 2026-12-16 | 页面目录查询共用一份主题页面与标题映射，避免阅读页重复读取。 |
 | 2026-12-12 | 首页与全图采用主题内去重查询。界面新增标题片段搜索和显式全局范围，在截取结果之前过滤元页，问答沿用主题级 searchPages，表结构不变。 |

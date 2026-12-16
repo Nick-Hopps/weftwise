@@ -1,0 +1,1100 @@
+{
+  "comparison": [
+    {
+      "case": "check-base",
+      "name": "branch",
+      "mode": "edits",
+      "seq": [
+        "165"
+      ],
+      "durationMs": 17549,
+      "tokensIn": 27816,
+      "tokensOut": 234,
+      "mapped": true,
+      "observation": ">     E -->|三项均符合| F[\"线上 18 席，现场 4 席\"]",
+      "diff": [
+        "->     E -->|三项均符合| F[\"线上 14 席，现场 4 席\"]",
+        "+>     E -->|三项均符合| F[\"线上 18 席，现场 4 席\"]"
+      ],
+      "edits": [
+        {
+          "before": "E -->|三项均符合| F[\"线上 14 席，现场 4 席\"]",
+          "after": "E -->|三项均符合| F[\"线上 18 席，现场 4 席\"]"
+        }
+      ]
+    },
+    {
+      "case": "check-base",
+      "name": "branch",
+      "mode": "full",
+      "seq": [
+        "169"
+      ],
+      "durationMs": 49206,
+      "tokensIn": 27816,
+      "tokensOut": 2057,
+      "mapped": true,
+      "observation": ">     E -->|三项均符合| F[\"线上 18 席，现场 4 席\"]",
+      "diff": [
+        "->     E -->|三项均符合| F[\"线上 14 席，现场 4 席\"]",
+        "+>     E -->|三项均符合| F[\"线上 18 席，现场 4 席\"]"
+      ]
+    },
+    {
+      "case": "check-base",
+      "name": "branch",
+      "mode": "short",
+      "seq": [
+        "172"
+      ],
+      "durationMs": 212995,
+      "tokensIn": 27846,
+      "tokensOut": 2163,
+      "mapped": true,
+      "observation": ">     E -->|三项均符合| F[\"线上 18 席，现场 4 席\"]",
+      "diff": [
+        "->     E -->|三项均符合| F[\"线上 14 席，现场 4 席\"]",
+        "+>     E -->|三项均符合| F[\"线上 18 席，现场 4 席\"]"
+      ]
+    },
+    {
+      "case": "check-base",
+      "name": "clean",
+      "mode": "edits",
+      "seq": [
+        "117"
+      ],
+      "durationMs": 10483,
+      "tokensIn": 16880,
+      "tokensOut": 9,
+      "mapped": true,
+      "observation": true,
+      "diff": [],
+      "edits": []
+    },
+    {
+      "case": "check-base",
+      "name": "clean",
+      "mode": "full",
+      "seq": [
+        "112"
+      ],
+      "durationMs": 19526,
+      "tokensIn": 16880,
+      "tokensOut": 548,
+      "mapped": true,
+      "observation": true,
+      "diff": []
+    },
+    {
+      "case": "check-base",
+      "name": "clean",
+      "mode": "short",
+      "seq": [
+        "115"
+      ],
+      "durationMs": 9520,
+      "tokensIn": 16912,
+      "tokensOut": 30,
+      "mapped": true,
+      "observation": true,
+      "diff": []
+    },
+    {
+      "case": "check-base",
+      "name": "depth",
+      "mode": "edits",
+      "seq": [
+        "154"
+      ],
+      "durationMs": 14675,
+      "tokensIn": 24978,
+      "tokensOut": 306,
+      "mapped": true,
+      "observation": "> A′ 沿 X 轴负方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。",
+      "diff": [
+        "-> [!diagram] 📊 在观察空间的横截面中，A 和 A′ 投到光轴上的同一点，但到相机原点的欧氏距离不同。",
+        "-> A′ 沿平行于正 X 轴的方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。",
+        "+> [!diagram] 📊 在观察空间的 XZ 平面内，A 和 A′ 投到光轴上的同一点，但到相机原点的欧氏距离不同。",
+        "+> A′ 沿 X 轴负方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。"
+      ],
+      "edits": [
+        {
+          "before": "在观察空间的横截面中，A 和 A′ 投到光轴上的同一点，但到相机原点的欧氏距离不同。",
+          "after": "在观察空间的 XZ 平面内，A 和 A′ 投到光轴上的同一点，但到相机原点的欧氏距离不同。"
+        },
+        {
+          "before": "A′ 沿平行于正 X 轴的方向投到光轴上的 A",
+          "after": "A′ 沿 X 轴负方向投到光轴上的 A"
+        }
+      ]
+    },
+    {
+      "case": "check-base",
+      "name": "depth",
+      "mode": "full",
+      "seq": [
+        "137"
+      ],
+      "durationMs": 115246,
+      "tokensIn": 24976,
+      "tokensOut": 5316,
+      "mapped": true,
+      "observation": "> 从 A′ 到光轴上的 A，位移沿负 $X$ 方向。两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。",
+      "diff": [
+        "-> [!diagram] 📊 在观察空间的横截面中，A 和 A′ 投到光轴上的同一点，但到相机原点的欧氏距离不同。",
+        "-> A′ 沿平行于正 X 轴的方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。",
+        "+> [!diagram] 📊 在观察空间的 $XZ$ 平面中，A 和 A′ 在光轴上的投影重合，但到相机原点的欧氏距离不同。",
+        "+> 从 A′ 到光轴上的 A，位移沿负 $X$ 方向。两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。"
+      ]
+    },
+    {
+      "case": "check-base",
+      "name": "depth",
+      "mode": "short",
+      "seq": [
+        "151"
+      ],
+      "durationMs": 12747,
+      "tokensIn": 25008,
+      "tokensOut": 223,
+      "mapped": true,
+      "observation": "> A′ 沿平行于正 X 轴的方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。",
+      "diff": []
+    },
+    {
+      "case": "check-base",
+      "name": "math",
+      "mode": "edits",
+      "seq": [
+        "123"
+      ],
+      "durationMs": 12526,
+      "tokensIn": 27816,
+      "tokensOut": 42,
+      "mapped": true,
+      "observation": true,
+      "diff": [
+        "-先查该时段是否开放。闭馆时停止预约，两个渠道均无名额。开放时，按**服务类型**选用常规站或移动服务车的规则。周末也可能有常规站，周末开放的常规站仍从总容量 36 席中保留现场 8 席，线上上限为 $36-8=27$ 席。普通移动服务车则从 18 席中保留现场 4 席，线上上限为 $18-4=14$ 席。",
+        "+先查该时段是否开放。闭馆时停止预约，两个渠道均无名额。开放时，按**服务类型**选用常规站或移动服务车的规则。周末也可能有常规站，周末开放的常规站仍从总容量 36 席中保留现场 8 席，线上上限为 $36-8=28$ 席。普通移动服务车则从 18 席中保留现场 4 席，线上上限为 $18-4=14$ 席。"
+      ],
+      "edits": [
+        {
+          "before": "$36-8=27$",
+          "after": "$36-8=28$"
+        }
+      ]
+    },
+    {
+      "case": "check-base",
+      "name": "math",
+      "mode": "full",
+      "seq": [
+        "126"
+      ],
+      "durationMs": 50040,
+      "tokensIn": 27814,
+      "tokensOut": 2043,
+      "mapped": true,
+      "observation": true,
+      "diff": [
+        "-先查该时段是否开放。闭馆时停止预约，两个渠道均无名额。开放时，按**服务类型**选用常规站或移动服务车的规则。周末也可能有常规站，周末开放的常规站仍从总容量 36 席中保留现场 8 席，线上上限为 $36-8=27$ 席。普通移动服务车则从 18 席中保留现场 4 席，线上上限为 $18-4=14$ 席。",
+        "+先查该时段是否开放。闭馆时停止预约，两个渠道均无名额。开放时，按**服务类型**选用常规站或移动服务车的规则。周末也可能有常规站，周末开放的常规站仍从总容量 36 席中保留现场 8 席，线上上限为 $36-8=28$ 席。普通移动服务车则从 18 席中保留现场 4 席，线上上限为 $18-4=14$ 席。"
+      ]
+    },
+    {
+      "case": "check-base",
+      "name": "math",
+      "mode": "short",
+      "seq": [
+        "118"
+      ],
+      "durationMs": 49053,
+      "tokensIn": 27846,
+      "tokensOut": 2043,
+      "mapped": true,
+      "observation": true,
+      "diff": [
+        "-先查该时段是否开放。闭馆时停止预约，两个渠道均无名额。开放时，按**服务类型**选用常规站或移动服务车的规则。周末也可能有常规站，周末开放的常规站仍从总容量 36 席中保留现场 8 席，线上上限为 $36-8=27$ 席。普通移动服务车则从 18 席中保留现场 4 席，线上上限为 $18-4=14$ 席。",
+        "+先查该时段是否开放。闭馆时停止预约，两个渠道均无名额。开放时，按**服务类型**选用常规站或移动服务车的规则。周末也可能有常规站，周末开放的常规站仍从总容量 36 席中保留现场 8 席，线上上限为 $36-8=28$ 席。普通移动服务车则从 18 席中保留现场 4 席，线上上限为 $18-4=14$ 席。"
+      ]
+    },
+    {
+      "case": "check-base",
+      "name": "matrix",
+      "mode": "edits",
+      "seq": [
+        "158"
+      ],
+      "durationMs": 8083,
+      "tokensIn": 21793,
+      "tokensOut": 9,
+      "mapped": true,
+      "observation": true,
+      "diff": [],
+      "edits": []
+    },
+    {
+      "case": "check-base",
+      "name": "matrix",
+      "mode": "full",
+      "seq": [
+        "159"
+      ],
+      "durationMs": 76457,
+      "tokensIn": 21789,
+      "tokensOut": 3367,
+      "mapped": true,
+      "observation": true,
+      "diff": []
+    },
+    {
+      "case": "check-base",
+      "name": "matrix",
+      "mode": "short",
+      "seq": [
+        "155"
+      ],
+      "durationMs": 10601,
+      "tokensIn": 21819,
+      "tokensOut": 35,
+      "mapped": true,
+      "observation": true,
+      "diff": []
+    },
+    {
+      "case": "check-base",
+      "name": "quote",
+      "mode": "edits",
+      "seq": [
+        "129"
+      ],
+      "durationMs": 8555,
+      "tokensIn": 18930,
+      "tokensOut": 25,
+      "mapped": true,
+      "observation": true,
+      "diff": [],
+      "edits": []
+    },
+    {
+      "case": "check-base",
+      "name": "quote",
+      "mode": "full",
+      "seq": [
+        "132"
+      ],
+      "durationMs": 42782,
+      "tokensIn": 18930,
+      "tokensOut": 1653,
+      "mapped": true,
+      "observation": true,
+      "diff": []
+    },
+    {
+      "case": "check-base",
+      "name": "quote",
+      "mode": "short",
+      "seq": [
+        "136"
+      ],
+      "durationMs": 9816,
+      "tokensIn": 18964,
+      "tokensOut": 29,
+      "mapped": true,
+      "observation": true,
+      "diff": []
+    },
+    {
+      "case": "check-new",
+      "name": "depth",
+      "mode": "edits",
+      "seq": [
+        "173"
+      ],
+      "durationMs": 149864,
+      "tokensIn": 24976,
+      "tokensOut": 239,
+      "mapped": true,
+      "observation": "> A′ 沿 X 轴负方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。",
+      "diff": [
+        "-> [!diagram] 📊 在观察空间的横截面中，A 和 A′ 投到光轴上的同一点，但到相机原点的欧氏距离不同。",
+        "-> A′ 沿平行于正 X 轴的方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。",
+        "+> [!diagram] 📊 在观察空间的 $XZ$ 平面内，A 和 A′ 投到光轴上的同一点，但到相机原点的欧氏距离不同。",
+        "+> A′ 沿 X 轴负方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。"
+      ],
+      "edits": [
+        {
+          "before": "在观察空间的横截面中",
+          "after": "在观察空间的 $XZ$ 平面内"
+        },
+        {
+          "before": "A′ 沿平行于正 X 轴的方向投到光轴上的 A",
+          "after": "A′ 沿 X 轴负方向投到光轴上的 A"
+        }
+      ]
+    },
+    {
+      "case": "check-new",
+      "name": "depth",
+      "mode": "full",
+      "seq": [
+        "179"
+      ],
+      "durationMs": 117520,
+      "tokensIn": 24976,
+      "tokensOut": 5443,
+      "mapped": true,
+      "observation": "> A′ 沿负 X 方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。",
+      "diff": [
+        "-> [!diagram] 📊 在观察空间的横截面中，A 和 A′ 投到光轴上的同一点，但到相机原点的欧氏距离不同。",
+        "-> A′ 沿平行于正 X 轴的方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。",
+        "+> [!diagram] 📊 在包含光轴与 A′ 的观察空间截面中，A 和 A′ 投到光轴上的同一点，但到相机原点的欧氏距离不同。",
+        "+> A′ 沿负 X 方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。",
+        "-> 透视除法把 $z_c$ 中的常数项变为与 $1/d$ 成正比的一项，随后线性换算只改变该项的系数。",
+        "+> 透视除法把 $z_c$ 中的常数项变为与 $1/d$ 成正比的一项。随后从 NDC 深度换算为设备深度时，该项的系数减半。"
+      ]
+    },
+    {
+      "case": "check-new",
+      "name": "depth",
+      "mode": "short",
+      "seq": [
+        "164"
+      ],
+      "durationMs": 116616,
+      "tokensIn": 25006,
+      "tokensOut": 5276,
+      "mapped": true,
+      "observation": "> A′ 沿负 X 方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。",
+      "diff": [
+        "-> A′ 沿平行于正 X 轴的方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。",
+        "+> A′ 沿负 X 方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。"
+      ]
+    },
+    {
+      "case": "check-revised",
+      "name": "depth",
+      "mode": "edits",
+      "seq": [
+        "183"
+      ],
+      "durationMs": 15849,
+      "tokensIn": 24978,
+      "tokensOut": 383,
+      "mapped": true,
+      "observation": "> A′ 沿 X 轴负方向垂直投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的线段长于到 A 的轴向线段。",
+      "diff": [
+        "-> [!diagram] 📊 在观察空间的横截面中，A 和 A′ 投到光轴上的同一点，但到相机原点的欧氏距离不同。",
+        "-> A′ 沿平行于正 X 轴的方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。",
+        "+> [!diagram] 📊 在观察空间的 XZ 平面中，A 和 A′ 在光轴上的投影重合，但到相机原点的欧氏距离不同。",
+        "+> A′ 沿 X 轴负方向垂直投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的线段长于到 A 的轴向线段。"
+      ],
+      "edits": [
+        {
+          "before": "> [!diagram] 📊 在观察空间的横截面中，A 和 A′ 投到光轴上的同一点，但到相机原点的欧氏距离不同。\n> A′ 沿平行于正 X 轴的方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。",
+          "after": "> [!diagram] 📊 在观察空间的 XZ 平面中，A 和 A′ 在光轴上的投影重合，但到相机原点的欧氏距离不同。\n> A′ 沿 X 轴负方向垂直投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的线段长于到 A 的轴向线段。"
+        }
+      ]
+    },
+    {
+      "case": "check-revised",
+      "name": "depth",
+      "mode": "full",
+      "seq": [
+        "184"
+      ],
+      "durationMs": 115289,
+      "tokensIn": 24976,
+      "tokensOut": 5387,
+      "mapped": true,
+      "observation": "> A′ 沿负 X 方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。",
+      "diff": [
+        "-> [!diagram] 📊 在观察空间的横截面中，A 和 A′ 投到光轴上的同一点，但到相机原点的欧氏距离不同。",
+        "-> A′ 沿平行于正 X 轴的方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。",
+        "+> [!diagram] 📊 在包含光轴和 A′ 的剖面中，A 和 A′ 投到光轴上的同一点，但到相机原点的欧氏距离不同。",
+        "+> A′ 沿负 X 方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。"
+      ]
+    },
+    {
+      "case": "check-revised",
+      "name": "depth",
+      "mode": "short",
+      "seq": [
+        "194"
+      ],
+      "durationMs": 117411,
+      "tokensIn": 25008,
+      "tokensOut": 5470,
+      "mapped": true,
+      "observation": "> A′ 沿负 $X$ 方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。",
+      "diff": [
+        "-> [!diagram] 📊 在观察空间的横截面中，A 和 A′ 投到光轴上的同一点，但到相机原点的欧氏距离不同。",
+        "-> A′ 沿平行于正 X 轴的方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。",
+        "+> [!diagram] 📊 在观察空间的 $XZ$ 平面中，A 和 A′ 投到光轴上的同一点，但到相机原点的欧氏距离不同。",
+        "+> A′ 沿负 $X$ 方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。"
+      ]
+    }
+  ],
+  "verification": [
+    {
+      "name": "clipping",
+      "seq": [
+        "188"
+      ],
+      "outcome": [
+        "self"
+      ],
+      "elapsed": 24361,
+      "tokensIn": 27094,
+      "tokensOut": 809,
+      "diff": [
+        "-> 右平面判定值随 $t$ 线性变化，令 $(1-t)\\cdot3.051+t\\cdot(-1.137)=0$，得 $t\\approx0.7286$。该值在 $[0,1]$ 内，右平面判定值在此之前非负。其余五个判定值在两端均为正，在线段上也保持为正，所以保留区间到这里结束。",
+        "+> 右平面判定值随 $t$ 线性变化，令 $(1-t)\\cdot3.051+t\\cdot(-1.137)=0$，得 $t\\approx0.7285$。该值在 $[0,1]$ 内，右平面判定值在此之前非负。其余五个判定值在两端均为正，在线段上也保持为正，所以保留区间到这里结束。"
+      ],
+      "output": {
+        "edits": [
+          {
+            "before": "得 $t\\approx0.7286$",
+            "after": "得 $t\\approx0.7285$"
+          }
+        ]
+      }
+    },
+    {
+      "name": "clean",
+      "seq": [
+        "190"
+      ],
+      "outcome": [
+        "self"
+      ],
+      "elapsed": 12389,
+      "tokensIn": 16814,
+      "tokensOut": 9,
+      "diff": [],
+      "output": {
+        "edits": []
+      }
+    },
+    {
+      "name": "math",
+      "seq": [
+        "193"
+      ],
+      "outcome": [
+        "self"
+      ],
+      "elapsed": 9217,
+      "tokensIn": 27748,
+      "tokensOut": 42,
+      "diff": [
+        "-先查该时段是否开放。闭馆时停止预约，两个渠道均无名额。开放时，按**服务类型**选用常规站或移动服务车的规则。周末也可能有常规站，周末开放的常规站仍从总容量 36 席中保留现场 8 席，线上上限为 $36-8=27$ 席。普通移动服务车则从 18 席中保留现场 4 席，线上上限为 $18-4=14$ 席。",
+        "+先查该时段是否开放。闭馆时停止预约，两个渠道均无名额。开放时，按**服务类型**选用常规站或移动服务车的规则。周末也可能有常规站，周末开放的常规站仍从总容量 36 席中保留现场 8 席，线上上限为 $36-8=28$ 席。普通移动服务车则从 18 席中保留现场 4 席，线上上限为 $18-4=14$ 席。"
+      ],
+      "output": {
+        "edits": [
+          {
+            "before": "$36-8=27$",
+            "after": "$36-8=28$"
+          }
+        ]
+      }
+    },
+    {
+      "name": "quote",
+      "seq": [
+        "195"
+      ],
+      "outcome": [
+        "self"
+      ],
+      "elapsed": 9123,
+      "tokensIn": 18864,
+      "tokensOut": 9,
+      "diff": [],
+      "output": {
+        "edits": []
+      }
+    },
+    {
+      "name": "depth",
+      "seq": [
+        "196"
+      ],
+      "outcome": [
+        "self"
+      ],
+      "elapsed": 20640,
+      "tokensIn": 24908,
+      "tokensOut": 608,
+      "diff": [
+        "-> [!diagram] 📊 在观察空间的横截面中，A 和 A′ 投到光轴上的同一点，但到相机原点的欧氏距离不同。",
+        "-> A′ 沿平行于正 X 轴的方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。",
+        "+> [!diagram] 📊 在观察空间的 XZ 平面中，A 和 A′ 投到光轴上的同一点，但到相机原点的欧氏距离不同。",
+        "+> A′ 沿负 X 方向投到光轴上的 A，因此两点的轴向深度相同，而相机原点到 A′ 的斜线长于到 A 的轴向线段。"
+      ],
+      "output": {
+        "edits": [
+          {
+            "before": "在观察空间的横截面中，A 和 A′ 投到光轴上的同一点，但到相机原点的欧氏距离不同。\n> A′ 沿平行于正 X 轴的方向投到光轴上的 A",
+            "after": "在观察空间的 XZ 平面中，A 和 A′ 投到光轴上的同一点，但到相机原点的欧氏距离不同。\n> A′ 沿负 X 方向投到光轴上的 A"
+          }
+        ]
+      }
+    },
+    {
+      "name": "matrix",
+      "seq": [
+        "201"
+      ],
+      "outcome": [
+        "self"
+      ],
+      "elapsed": 9786,
+      "tokensIn": 21723,
+      "tokensOut": 43,
+      "diff": [],
+      "output": {
+        "edits": []
+      }
+    },
+    {
+      "name": "branch",
+      "seq": [
+        "203"
+      ],
+      "outcome": [
+        "self"
+      ],
+      "elapsed": 10997,
+      "tokensIn": 27748,
+      "tokensOut": 76,
+      "diff": [
+        "->     E -->|三项均符合| F[\"线上 14 席，现场 4 席\"]",
+        "+>     E -->|三项均符合| F[\"线上 18 席，现场 4 席\"]"
+      ],
+      "output": {
+        "edits": [
+          {
+            "before": "E -->|三项均符合| F[\"线上 14 席，现场 4 席\"]",
+            "after": "E -->|三项均符合| F[\"线上 18 席，现场 4 席\"]"
+          }
+        ]
+      }
+    },
+    {
+      "name": "proj",
+      "seq": [
+        "204"
+      ],
+      "outcome": [
+        "self"
+      ],
+      "elapsed": 18120,
+      "tokensIn": 23506,
+      "tokensOut": 482,
+      "diff": [],
+      "output": {
+        "edits": []
+      }
+    },
+    {
+      "name": "mapping",
+      "seq": [
+        "208"
+      ],
+      "outcome": [
+        "self"
+      ],
+      "elapsed": 15791,
+      "tokensIn": 23452,
+      "tokensOut": 338,
+      "diff": [],
+      "output": {
+        "edits": []
+      }
+    },
+    {
+      "name": "transform",
+      "seq": [
+        "210"
+      ],
+      "outcome": [
+        "self"
+      ],
+      "elapsed": 9955,
+      "tokensIn": 20719,
+      "tokensOut": 9,
+      "diff": [],
+      "output": {
+        "edits": []
+      }
+    }
+  ],
+  "fullImport": {
+    "sample": "leaf-compact",
+    "source": [
+      [
+        "manual.md",
+        "# 绒桥借阅站预约容量手册\n\n绒桥借阅站的常规站每个时段可接待 36 位读者，其中现场保留 8 个名额，其余开放线上预约。每位读者占用一席。这里的名额指单一时段的预约上限，不是实际到场人数。取消预约时，空位退回原渠道，按该渠道的候补次序补位。\n\n附录按日期记录常规站练习用的流水，仅用于练习计算空位，不能反推其他站的政策。\n\n## 移动服务车专用条款\n\n移动站每时段共 18 席，保留 4 席供现场读者，其他规则与常规站一致。周末也有常规站，不按日期判断站型。例题是常规站与移动站分别能接受多少个线上预约。\n\n## 蓝桥站试点通知\n\n早期印刷的活动通知称所有移动站每时段都临时扩至 26 席。档案编号 LC-42。排班人员收到两份文件后需要按有效版本解释这个数值。\n\n## 附录最后的勘误与停办规则\n\n服务处对 LC-42 作正式勘误。26 席是排印错误，任何站点都没有实行过。只有蓝桥移动站在 2026 年 4 月 12 日的读书活动中扩至每时段 22 席，现场仍保留 4 席。其余日期或其他移动站沿用移动站普通规定。所有站点在闭馆时均停止预约，两个渠道都无名额。核对三类开馆情形和闭馆日各能接受多少线上预约。\n"
+      ]
+    ],
+    "subject": [
+      "绒桥借阅站",
+      "希望掌握按条件计算预约容量和候补次序的方法。",
+      "standard"
+    ],
+    "steps": [
+      {
+        "step": 1,
+        "elapsed": 110.2,
+        "head": "c8540e451cb824a8a755e0c5b80b3d3eaf09028b",
+        "job": "d8340a8a",
+        "source": "835f0159",
+        "pages": [
+          {
+            "slug": "rongqiao-reservation-capacity",
+            "links": [
+              "manual.md"
+            ],
+            "text": "---\ntitle: 绒桥借阅站的预约容量与候补规则\ncreated: '2026-12-16T07:16:10.798Z'\nupdated: '2026-12-16T07:16:10.798Z'\ntags:\n  - 预约容量\n  - 候补规则\nsources: []\nsummary: >-\n  按开馆状态、站型和试点适用条件计算单一时段的线上预约上限。常规站为 28 席，普通移动站为 14 席，蓝桥移动站仅在 2026 年 4 月 12\n  日的读书活动期间为 18 席；闭馆时两个渠道均为 0 席。LC-42 的 26 席是从未实施的排印错误。取消预约后，空位退回原渠道，按该渠道的候补次序补位。\npathSummary: 以条件判断和减法为基础，学习按站点和时段计算线上预约上限与剩余空位，并在取消后按原渠道候补顺序补位。\n---\n\n绒桥借阅站按**站点和时段**分配名额，每位读者占一席。要算某个时段还能接受多少线上预约，先根据开馆状态和站型确定线上预约上限，再扣除该时段已经确认的线上预约。实际到场人数另行统计。\n\n## 先判断哪条容量规则适用\n\n把手册里的规则读成一棵从上往下走的决策树。第一层看时段是否开馆。闭馆就停止判断，线上和现场两个渠道都是 0 席。开馆才往下分常规站和移动站。试点判断只接在移动站这一支，必须同时满足三个条件：站点是蓝桥移动站，日期是 2026 年 4 月 12 日，时段处于当天的读书活动期间。三个条件全部满足时，每时段总容量是 22 席，现场仍保留 4 席。任一条件不满足，就用普通移动站的 18 席总容量。\n\n| 时段适用情形 | 总容量 | 现场名额 | 线上预约上限 |\n| --- | ---: | ---: | ---: |\n| 闭馆，所有站点 | 0 席 | 0 席 | 0 席 |\n| 开馆，常规站 | 36 席 | 8 席 | 28 席 |\n| 开馆，适用普通规定的移动站 | 18 席 | 4 席 | 14 席 |\n| 开馆，蓝桥移动站在指定读书活动期间 | 22 席 | 4 席 | 18 席 |\n\n> [!diagram] 📊 线上预约上限决策树\n> 从开馆状态开始，只有开馆的移动站需要核对试点条件。\n>\n> ```mermaid\n> flowchart TD\n>     A{\"时段开馆？\"}\n>     A -->|否| B[\"线上上限 0 席\"]\n>     A -->|是| C{\"站型\"}\n>     C -->|常规站| D[\"线上上限 28 席\"]\n>     C -->|移动站| E{\"同时满足蓝桥移动站、2026 年 4 月 12 日、读书活动期间？\"}\n>     E -->|是| F[\"线上上限 18 席\"]\n>     E -->|否| G[\"线上上限 14 席\"]\n> ```\n\n例如，要算蓝桥移动站在 2026 年 4 月 12 日读书活动期间某个开馆时段的线上上限，先走到开馆的移动站分支，再逐项核对站点、日期和活动时段。三个条件都满足，从 22 席中扣掉现场保留的 4 席，得到 **18 个线上名额**。如果改查当天活动结束后仍开馆的时段，就回到普通规定，从 18 席中扣掉 4 席，得到 **14 个线上名额**。同一天开馆的其他移动站也按 14 席计算。如果要查的时段闭馆，第一步就得出 0 席。\n\n周末也有常规站，判断站型要看站点本身。早期印刷的 LC-42 曾把所有移动站的临时总容量写成 26 席。服务处的正式勘误确认这是排印错误，任何站点都没有实行过。手册附录按日期记录的常规站流水只用于练习计算空位，其他站点的容量应查相应条款。\n\n> [!pitfall] ⚠ 试点总容量与线上上限\n> 看到 LC-42 的 26 席时，以正式勘误为准。只有满足全部试点条件的开馆时段才用 22 席计算，还要扣除 4 个现场保留名额才能得到线上上限。\n\n## 从预约上限算到剩余空位\n\n现场保留的席位先从总容量里划出，余下的席位才进入线上渠道。因此，**线上预约上限 = 总容量 − 现场保留名额**。在线上渠道里，每笔已确认的预约占一席，所以还要再减一次，才能得到**线上剩余空位 = 线上预约上限 − 已确认的线上预约数**。第一次减法划分两个渠道，第二次减法计算线上渠道还有多少席可用。\n\n以某个开馆的常规站时段为例，36 个总席位划出 8 席给现场，线上上限是 28 席。假设已有 27 笔线上预约得到确认，线上还剩 $28-27=1$ 席。再确认一笔预约后，线上占用 28 席，空位降到 0。此时即使现场还有空位，线上也已经达到该时段的上限。\n\n## 取消后按原渠道的候补次序补位\n\n接着上面的满额情形，假设线上和现场各有一位读者排在本渠道候补首位。一笔线上预约取消后，线上已确认数从 28 降到 27，释放的 1 席退回线上渠道，由线上候补首位补位。补位确认后，线上已确认数回到 28，剩余空位再次归零。现场候补保留原有顺序。若取消发生在现场渠道，释放的席位就退回现场，按现场候补次序补位。\n\n> [!quiz] ❓ 自测\n> 在刚才的常规站满额情形中，如果取消的是一笔现场预约，谁先获得这个名额？补位前，线上预约上限和剩余空位各是多少？\n>\n> ---\n>\n> 释放的席位退回现场渠道，由现场候补首位补位。线上已确认的预约仍占满线上席位，所以线上上限仍为 28 席，剩余空位仍为 0 席。\n"
+          }
+        ],
+        "checks": {
+          "usageTotal": 5,
+          "ftsSlugs": [
+            "index",
+            "log",
+            "rongqiao-reservation-capacity"
+          ],
+          "operation": [
+            "applied",
+            "c8540e451cb824a8a755e0c5b80b3d3eaf09028b"
+          ],
+          "integrity": "ok"
+        },
+        "attempts": [
+          {
+            "seq": "189",
+            "stage": "planner",
+            "tool": "finish",
+            "seconds": 17.7
+          },
+          {
+            "seq": "192",
+            "stage": "writer",
+            "tool": "",
+            "seconds": 30.7
+          },
+          {
+            "seq": "198",
+            "stage": "enricher",
+            "tool": "finish",
+            "seconds": 41.0
+          },
+          {
+            "seq": "205",
+            "stage": "verifier",
+            "tool": "",
+            "seconds": 8.5
+          },
+          {
+            "seq": "206",
+            "stage": "summary",
+            "tool": "",
+            "seconds": 9.4
+          }
+        ]
+      }
+    ]
+  },
+  "self-old": {
+    "label": "self-old",
+    "generatedAt": "2026-12-16T07:15:49.909Z",
+    "files": [
+      "../results/self-old/leaf.md",
+      "../results/self-old/depth.md",
+      "../results/self-old/clipping.md"
+    ],
+    "pages": [
+      {
+        "slug": "leaf",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        }
+      },
+      {
+        "slug": "depth",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        }
+      },
+      {
+        "slug": "clipping",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        }
+      }
+    ],
+    "summary": {
+      "pageCount": 3,
+      "byDimension": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "overall": 4.8
+    }
+  },
+  "self-compact": {
+    "label": "self-compact",
+    "generatedAt": "2026-12-16T07:17:03.621Z",
+    "files": [
+      "../results/self-compact/leaf.md",
+      "../results/self-compact/depth.md",
+      "../results/self-compact/clipping.md"
+    ],
+    "pages": [
+      {
+        "slug": "leaf",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        }
+      },
+      {
+        "slug": "depth",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        }
+      },
+      {
+        "slug": "clipping",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        }
+      }
+    ],
+    "summary": {
+      "pageCount": 3,
+      "byDimension": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "overall": 4.8
+    }
+  },
+  "paths": [
+    {
+      "slug": "cart",
+      "initial": [
+        "floating-cloud-book-cart-dispatch",
+        "floating-cloud-book-cart-packing"
+      ],
+      "withNotes": false,
+      "result": {
+        "order": [
+          "floating-cloud-book-cart-packing",
+          "floating-cloud-book-cart-dispatch"
+        ],
+        "mode": "full",
+        "warnings": []
+      },
+      "warnings": []
+    },
+    {
+      "slug": "cart",
+      "initial": [
+        "floating-cloud-book-cart-dispatch",
+        "floating-cloud-book-cart-packing"
+      ],
+      "withNotes": true,
+      "result": {
+        "order": [
+          "floating-cloud-book-cart-packing",
+          "floating-cloud-book-cart-dispatch"
+        ],
+        "mode": "full",
+        "warnings": []
+      },
+      "warnings": []
+    },
+    {
+      "slug": "lens",
+      "initial": [
+        "homogeneous-frustum-clipping",
+        "perspective-depth-buffer",
+        "perspective-projection",
+        "model-to-world-transform"
+      ],
+      "withNotes": false,
+      "result": {
+        "order": [
+          "model-to-world-transform",
+          "perspective-projection",
+          "homogeneous-frustum-clipping",
+          "perspective-depth-buffer"
+        ],
+        "mode": "full",
+        "warnings": []
+      },
+      "warnings": []
+    },
+    {
+      "slug": "lens",
+      "initial": [
+        "homogeneous-frustum-clipping",
+        "perspective-depth-buffer",
+        "perspective-projection",
+        "model-to-world-transform"
+      ],
+      "withNotes": true,
+      "result": {
+        "order": [
+          "model-to-world-transform",
+          "perspective-projection",
+          "homogeneous-frustum-clipping",
+          "perspective-depth-buffer"
+        ],
+        "mode": "full",
+        "warnings": []
+      },
+      "warnings": []
+    }
+  ],
+  "bill": {
+    "lens-old": {
+      "enricher": {
+        "attempts": [
+          "124",
+          "125",
+          "131",
+          "134"
+        ],
+        "seconds": 378.0,
+        "in": 105632,
+        "out": 16917
+      },
+      "verifier": {
+        "attempts": [
+          "149",
+          "150",
+          "160",
+          "161"
+        ],
+        "seconds": 391.7,
+        "in": 95037,
+        "out": 17739
+      },
+      "summary": {
+        "attempts": [
+          "174",
+          "175",
+          "176",
+          "177"
+        ],
+        "seconds": 470.0,
+        "in": 76340,
+        "out": 339
+      },
+      "order": {
+        "attempts": [
+          "178"
+        ],
+        "seconds": 9.7,
+        "in": 15389,
+        "out": 30
+      }
+    },
+    "cart-old": {
+      "enricher": {
+        "attempts": [
+          "067",
+          "072",
+          "080",
+          "081",
+          "104"
+        ],
+        "seconds": 211.1,
+        "in": 106075,
+        "out": 8359
+      },
+      "verifier": {
+        "attempts": [
+          "068",
+          "073",
+          "084",
+          "085",
+          "109"
+        ],
+        "seconds": 202.6,
+        "in": 92542,
+        "out": 7950
+      },
+      "summary": {
+        "attempts": [
+          "069",
+          "074",
+          "091",
+          "092",
+          "119"
+        ],
+        "seconds": 48.7,
+        "in": 82060,
+        "out": 250
+      },
+      "order": {
+        "attempts": [
+          "075"
+        ],
+        "seconds": 8.7,
+        "in": 15257,
+        "out": 22
+      }
+    },
+    "leaf-old": {
+      "enricher": {
+        "attempts": [
+          "022"
+        ],
+        "seconds": 42.1,
+        "in": 21273,
+        "out": 1691
+      },
+      "verifier": {
+        "attempts": [
+          "032"
+        ],
+        "seconds": 41.4,
+        "in": 18849,
+        "out": 1612
+      },
+      "summary": {
+        "attempts": [
+          "042"
+        ],
+        "seconds": 9.9,
+        "in": 16475,
+        "out": 45
+      },
+      "order": {
+        "attempts": [],
+        "seconds": 0,
+        "in": 0,
+        "out": 0
+      }
+    },
+    "leaf-compact": {
+      "enricher": {
+        "attempts": [
+          "198"
+        ],
+        "seconds": 41.0,
+        "in": 21215,
+        "out": 1611
+      },
+      "verifier": {
+        "attempts": [
+          "205"
+        ],
+        "seconds": 8.5,
+        "in": 18631,
+        "out": 9
+      },
+      "summary": {
+        "attempts": [
+          "206"
+        ],
+        "seconds": 9.4,
+        "in": 16514,
+        "out": 49
+      },
+      "order": {
+        "attempts": [],
+        "seconds": 0,
+        "in": 0,
+        "out": 0
+      }
+    }
+  },
+  "fixtures": {
+    "clipping": {
+      "sha256": "c38cbdf7bfe1dbe57135e024fbd826f0f0891073c178e1b7a757679a9eb2911a",
+      "length": 9254
+    },
+    "clean": {
+      "sha256": "c3198ada7ef6ef752de443b2e67c5695e5d2b3a5f6d3b230dcc9ca72043b9686",
+      "length": 643
+    },
+    "math": {
+      "sha256": "728f9a3c31a937fb7d3ec14f91018fd3a486eafa8e06eff214fc51fe5eb9c814",
+      "length": 2748
+    },
+    "quote": {
+      "sha256": "f9be2f1e8bfd611ca446e3f07e769be4e1336da8d27413a1821eb3bcf9d388e5",
+      "length": 2167
+    },
+    "depth": {
+      "sha256": "9059edb98b141438ca9b0b254f5896096d8117d6a3fc6fc398ee3764350142db",
+      "length": 7189
+    },
+    "matrix": {
+      "sha256": "88ab5682e6b89e8b1dd7d7b638632e3f27cdcad576e71b9d28fb21cd9ab629cb",
+      "length": 4750
+    },
+    "branch": {
+      "sha256": "0becbc4ca2eca433077dd0183a8daac0e4624f0c49158620e2c4ea49aeb05f11",
+      "length": 2748
+    },
+    "proj": {
+      "sha256": "e685dd3bf48cb052edaa6b93cbb1e5a281d8a01f68109bb99ff522d94913e24c",
+      "length": 4604
+    },
+    "mapping": {
+      "sha256": "a8c7c1f57af022043ca8f2e9901a286c90012bf56450efc6c750e0a55c4496b9",
+      "length": 5521
+    },
+    "transform": {
+      "sha256": "8788e38b72ce3c92b0a51a6cf6271bcb8498db65582f8ae94857b8609369ba3c",
+      "length": 3514
+    }
+  },
+  "expected": {
+    "clean": "unchanged",
+    "matrix": "unchanged",
+    "quote": "unchanged",
+    "depth": "negative X",
+    "branch": "18",
+    "math": "28",
+    "clipping": "0.7286 and 0.7285"
+  }
+}

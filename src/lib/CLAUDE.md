@@ -29,6 +29,7 @@
 | `subject-nav.ts` | 🆕 subject 切换的可记忆路径判定与 query 拼接：`isRememberablePath`（`/wiki/*` / `/sources/*` 判定）/ `withSubjectParam`（`?s=<subject-slug>` 拼接） + 单测 |
 | `subject-bootstrap.ts` | 🆕 `decideBootstrapSubject`：`SubjectsBootstrap` 的纯决策——`?s=` 深链接（**仅当参数相对上次处理值变化**）> 持久化选择 > general > 首个；返回 null 表示 no-op。守卫的是「切换 subject 时 store 先变、URL 仍是旧页 `?s=`」这个窗口。`consumedUrlSlug` 决定下一轮的「上次值」：`?s=` 未命中列表时**不记账**，否则新建 subject 后缓存过期窗口内深链接进入会永远追不上 |
 | `subject-follow.ts` | 🆕 `decidePageSubjectSync`（页面自报 subject 与 store 不同才写，避免抖 cookie）/ `isRememberablePagePath`（`isRememberablePath` 基础上排除 `/wiki/edit/`）：`components/subjects/page-subject-sync.tsx` 的纯决策。「当前 subject」的事实源是服务端实际渲染的页面，不是 URL `?s=` 也不是持久化的 store |
+| `ingest-task-list.ts` | 采集任务按 ID 合并。reused 区分在途和已完成复用，复用不派发新建事件 |
 | `job-started-event.ts` | 客户端后台任务启动事件契约：必须携带 `jobId/type/label/queueStatus`；PendingAction workflow 映射真实 job 类型，ingest 专属 UI 用 `isIngestJobStarted` 过滤 |
 | `error-format.ts` | 🆕 `describeErrorMessage(error)`：AI SDK `RetryError` 最后一次尝试自身 message 为空时，补上 `.lastError` 的 message/cause，避免真实原因丢失；`server/jobs/worker.ts` 与 `server/db/repos/jobs-repo.ts::failJob` 共用 |
 | `theme/read-theme-vars.ts` | 从 `document.documentElement` 读 CSS 变量（主题同步）。`theme-token-contract.test.ts` 检查靛蓝交互与品牌色分离，并核验两套主题的纸签和选中项文本对比度 |
@@ -195,6 +196,7 @@ src/lib/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 新增重复采集状态与显式重采的双语文案。 |
 | 2026-12-16 | 传递测验块位置与指纹，添加双语换题、自评失败提示。 |
 | 2026-12-16 | 阅读关系类型和四类导航的中英文文案。 |
 | 2026-12-16 | 自检文案区分未发起外部检索和未取得资料，不推断核实结果。 |

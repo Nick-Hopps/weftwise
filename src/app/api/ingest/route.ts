@@ -29,10 +29,12 @@ export async function POST(request: NextRequest) {
 
     let filename: string;
     let content: Buffer | string;
+    let force = false;
     let bodyForSubject: unknown = null;
 
     if (contentType.includes('multipart/form-data')) {
       const formData = await request.formData();
+      force = formData.get('force') === 'true';
       const file = formData.get('file') as File | null;
 
       if (!file) {
@@ -72,6 +74,7 @@ export async function POST(request: NextRequest) {
     } else {
       const body = await request.json() as {
         text?: string;
+        force?: boolean;
         filename?: string;
         urls?: unknown;
         prompt?: unknown;
@@ -189,6 +192,7 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      force = body.force === true;
       filename = jsonFilename;
       content = text;
       bodyForSubject = body;
@@ -199,16 +203,21 @@ export async function POST(request: NextRequest) {
     const { subject } = resolution;
 
     const lease = acquireSubjectWriteLease(subject.id);
-    const { sourceId, job } = persistSourceAndEnqueueIngest({
+    const { sourceId, job, reused } = persistSourceAndEnqueueIngest({
       subject,
       lease,
       filename,
       content,
+      force,
     });
 
     return NextResponse.json(
-      { jobId: job.id, sourceId, subjectId: subject.id, subjectSlug: subject.slug },
-      { status: 202 }
+      {
+        jobId: job.id, sourceId, subjectId: subject.id, subjectSlug: subject.slug,
+        filename: JSON.parse(job.paramsJson).filename,
+        ...(reused ? { reused, status: job.status } : {}),
+      },
+      { status: reused === 'completed' ? 200 : 202 }
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

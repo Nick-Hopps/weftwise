@@ -27,6 +27,8 @@ worker-entry.ts
 
 ### `ingest-service.ts` — 任务类型 `'ingest'`
 
+`buildWebSourceImports` 使用 saveSource 返回的实际文件名构造 Git 路径，避免旧快照被覆盖。
+
 从当前 Subject 的完整页面清单设置 `ctx.emptySubjectAtIngest`，每次任务启动重新读取。只用于 CLI 正文工具选择，不传给模型。
 
 > **强校验** `params.subjectId`（缺失直接 fail job）。所有页面的 `existingPages` / `titleMap` 都仅取自该 subject（实读 pagesRepo，不再截断）。
@@ -354,6 +356,7 @@ src/server/services/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 采集引用的网页快照按实际版本名提交。 |
 | 2026-12-15 | 成文传递可选的主题背景，补讲优先使用主题背景，核查不传该字段。 |
 | 2026-12-15 | 采集把完整主题是否为空传给运行时，单页检索不改变它。 |
 | 2026-09-28 | 主题学习路线：新增 `reading-path-service`（摘要生成 + 三档插入策略，输出经 `reading-path/order.ts` 确定性修复）、`reading-path-pending`（ingest/re-enrich 共用的收尾摘要回写）、`reading-path-enqueue`（`getOrCreateJobAtomic` 只认 pending 去重；`tryEnqueueReadingPath` 失败只记日志）、`reading-path-job`（任务类型 `reading-path`，worker-entry 注册）。`finalizeIngest` 内联生成摘要与重排；re-enrich 提交前重生成摘要；`page-write::createPageInSubject`、save-to-wiki 恢复分支、Curate create/split、审批新建或 move（`planCreatesPages`）与 History 回滚恢复已删页 best-effort 入队。spec 见 `docs/specs/2026-09-28-reading-path.md` |

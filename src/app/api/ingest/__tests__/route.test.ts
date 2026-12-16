@@ -200,3 +200,30 @@ describe('POST /api/ingest', () => {
   });
 
 });
+
+it('同名相同内容在途复用，显式重新采集仅跳过已完成结果', async () => {
+  const subject = (await import('@/server/db/repos/subjects-repo')).getBySlug('general')!;
+  mocks.resolveSubject.mockReturnValue({ subject, error: null });
+  const { getRawDb } = await import('@/server/db/client');
+  const { POST } = await import('../route');
+  const body = { filename: 'same.md', text: 'abc' };
+  const first = await (await POST(jsonRequest(body))).json();
+  const revised = await (await POST(jsonRequest({ ...body, text: 'def' }))).json();
+  expect(revised.filename).toBe('same-v2.md');
+  const retry = await (await POST(jsonRequest({ ...body, force: true }))).json();
+  expect(retry).toMatchObject({ jobId: first.jobId, reused: 'active' });
+  const db = getRawDb();
+  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(first.jobId);
+  db.prepare(`INSERT INTO pages(subject_id,slug,title,path,summary,content_hash,tags,created_at,updated_at)
+    VALUES(?,'kb','kb','kb.md','','hash','[]','now','now')`).run(subject.id);
+  (await import('@/server/db/repos/sources-repo')).linkPageSource(subject.id,'kb',first.sourceId);
+  const reuse = await POST(jsonRequest(body));
+  expect(reuse.status).toBe(200);
+  expect(await reuse.json()).toMatchObject({ jobId: first.jobId, reused:'completed' });
+  const form = new FormData();
+  form.append('file', new File([body.text], body.filename));
+  form.append('force', 'true');
+  const forced = await POST(new NextRequest('http://localhost/api/ingest', { method:'POST', body:form }));
+  expect(forced.status).toBe(202);
+  expect((await forced.json()).jobId).not.toBe(first.jobId);
+});

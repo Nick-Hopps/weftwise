@@ -20,7 +20,7 @@ type SourceIdentity = Pick<Source, 'id' | 'filename' | 'metadataJson'>;
 /** 该 source 在 vault 里**可能**占用的落点（URL 型没有 raw 文件，legacy 平铺 sidecar 多半不存在）。 */
 export function sourceVaultPaths(subjectSlug: string, source: SourceIdentity): string[] {
   return [
-    `raw/${subjectSlug}/${source.filename}`,
+    ...(isUrlKindSource(source) ? [] : [`raw/${subjectSlug}/${source.filename}`]),
     `.llm-wiki/sources/${subjectSlug}/${source.id}.json`,
     `.llm-wiki/sources/${source.id}.json`,
   ];
@@ -39,7 +39,7 @@ export async function purgeSourceVaultFiles(
   const tracked = await listTrackedVaultFiles(
     sourceVaultPaths(subjectSlug, source).map((path) => `:(literal)${path}`),
   );
-  deleteRawSourceFiles(subjectSlug, source.filename, source.id);
+  deleteRawSourceFiles(subjectSlug, isUrlKindSource(source) ? null : source.filename, source.id);
   if (tracked.length > 0) await commitVaultChanges(commitMessage, tracked);
 }
 

@@ -436,7 +436,7 @@ export async function buildFanoutInput(
 ): Promise<unknown> {
   if (!isPlainObject(carry) || !isPlainObject(item)) return item;
 
-  const relevantChunks = resolveRelevantChunks(item, ctx);
+  const relevantChunks = resolveRelevantChunks(item, ctx, carry.sources);
   if (relevantChunks.length === 0) {
     ctx.emit('ingest:warn', `Writer for "${String(item.slug ?? item.path ?? '?')}" received zero relevant chunks`, {
       slug: item.slug ?? null,
@@ -591,10 +591,20 @@ export async function selectRelevantExistingPagesForFanout(params: {
 function resolveRelevantChunks(
   item: Record<string, unknown>,
   ctx: AgentContext,
-): Array<{ id: string; heading: string; text: string }> {
+  sources: unknown,
+) {
   const refs = item.sourceRefs;
   if (!Array.isArray(refs)) return [];
-  const out: Array<{ id: string; heading: string; text: string }> = [];
+  // 分块 ID 只在单个来源内唯一。按来源查文件名，不能用规划顺序配对。
+  const names = new Map<string, string>();
+  if (Array.isArray(sources) && sources.length > 1) {
+    for (const source of sources) {
+      if (isPlainObject(source) && typeof source.sourceId === 'string' && typeof source.filename === 'string') {
+        names.set(source.sourceId, source.filename);
+      }
+    }
+  }
+  const out = [];
   for (const ref of refs) {
     if (!isPlainObject(ref) || typeof ref.sourceId !== 'string' || !Array.isArray(ref.chunkIds)) continue;
     for (const chunkId of ref.chunkIds) {
@@ -607,7 +617,10 @@ function resolveRelevantChunks(
         });
         continue;
       }
-      out.push({ id: stored.id, heading: stored.heading, text: stored.text });
+      out.push({
+        id: stored.id, heading: stored.heading, text: stored.text,
+        ...(names.size ? { sourceId: stored.sourceId, filename: names.get(stored.sourceId) } : {}),
+      });
     }
   }
   return out;

@@ -1,8 +1,7 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Job, Subject } from '@/lib/contracts';
-import { vaultPath } from '../config/env';
+import { findLatestIngestJobForSource } from '../db/repos/jobs-repo';
+import { hasKnowledgePage } from '../db/repos/sources-repo';
 import { getRawDb } from '../db/client';
 import { deleteRawSourceFiles, saveRawSource, saveUrlSource } from './source-store';
 import { createUrlSourceIdentity } from './url-source';
@@ -41,6 +40,7 @@ interface PersistSourceAndEnqueueCommon {
 export type PersistSourceAndEnqueueInput = PersistSourceAndEnqueueCommon & (
   | {
       kind?: 'raw';
+      force?: boolean;
       filename: string;
       content: Buffer | string;
       originUrl?: string;
@@ -60,6 +60,7 @@ export type PersistSourceAndEnqueueInput = PersistSourceAndEnqueueCommon & (
 export interface PersistSourceAndEnqueueResult {
   sourceId: string;
   job: Job;
+  reused?: 'active' | 'completed';
 }
 
 /** 在长 I/O 前读取 Subject 代次；真正写入时仍会在 IMMEDIATE transaction 中复验。 */
@@ -83,7 +84,7 @@ export function acquireSubjectWriteLease(subjectId: string): SubjectWriteLease {
 
 /**
  * 在同一 IMMEDIATE transaction 内复验 Subject lease、保存 source 并插入 ingest job。
- * SQLite 回滚不能覆盖文件系统，因此异常路径会删除新 sidecar 并恢复原 raw 文件。
+ * SQLite 回滚不能覆盖文件系统，因此异常路径会只删除新 sidecar 与本次独占创建的 raw 文件。
  */
 export function persistSourceAndEnqueueIngest(
   input: PersistSourceAndEnqueueInput,
@@ -93,18 +94,8 @@ export function persistSourceAndEnqueueIngest(
   }
 
   const sqlite = getRawDb();
-  const isUrlSource = input.kind === 'url';
-  const urlIdentity = isUrlSource ? createUrlSourceIdentity(input.url) : null;
-  const promptInput = input.kind === 'prompt' ? input : null;
-  const safeFilename = urlIdentity
-    ? urlIdentity.filename
-    : promptInput
-      ? promptSourceFilename(promptInput.topic)
-      : path.basename((input as { filename: string }).filename);
-  const rawPath = isUrlSource ? null : vaultPath('raw', input.subject.slug, safeFilename);
-  let previousRaw: Buffer | null = null;
-  let rawExisted = false;
-  const compensation: { createdSourceId: string | null } = { createdSourceId: null };
+  const urlIdentity = input.kind === 'url' ? createUrlSourceIdentity(input.url) : null;
+  const compensation: { created?: { id: string; filename: string } } = {};
 
   const transaction = sqlite.transaction((): PersistSourceAndEnqueueResult => {
     const row = sqlite.prepare(`
@@ -128,14 +119,10 @@ export function persistSourceAndEnqueueIngest(
 
     input.transactionHooks?.beforePersist?.(sqlite);
 
-    if (rawPath) {
-      rawExisted = fs.existsSync(rawPath);
-      previousRaw = rawExisted ? fs.readFileSync(rawPath) : null;
-    }
     const saved = input.kind === 'url'
       ? saveUrlSource(input.subject, input.url)
       : input.kind === 'prompt'
-        ? saveRawSource(input.subject, safeFilename, input.prompt, {
+        ? saveRawSource(input.subject, promptSourceFilename(input.topic), input.prompt, {
             prompt: { topic: input.topic },
             presentation: { title: input.topic },
           })
@@ -145,7 +132,17 @@ export function persistSourceAndEnqueueIngest(
             input.content,
             input.originUrl ? { originUrl: input.originUrl } : undefined,
           );
-    if (saved.created) compensation.createdSourceId = saved.id;
+    if (saved.created) compensation.created = saved;
+    if (!saved.created && input.kind !== 'url' && input.kind !== 'prompt'
+      && !input.jobParams && !input.transactionHooks) {
+      const latest = findLatestIngestJobForSource(input.subject.id, saved.id);
+      if (latest?.status === 'pending' || latest?.status === 'running') {
+        return { sourceId: saved.id, job: latest, reused: 'active' };
+      }
+      if (!input.force && latest?.status === 'completed' && hasKnowledgePage(input.subject.id, saved.id)) {
+        return { sourceId: saved.id, job: latest, reused: 'completed' };
+      }
+    }
 
     const now = new Date().toISOString();
     const job: Job = {
@@ -156,7 +153,7 @@ export function persistSourceAndEnqueueIngest(
       paramsJson: JSON.stringify({
         ...input.jobParams,
         sourceId: saved.id,
-        filename: safeFilename,
+        filename: saved.filename,
         subjectId: input.subject.id,
         // 链接型 source 的地址也进 params：取原文失败会回滚 source 行，
         // 重试要靠它重建 source 再重抓（见 POST /api/jobs/[id]/retry）。
@@ -197,20 +194,8 @@ export function persistSourceAndEnqueueIngest(
   try {
     return transaction.immediate();
   } catch (error) {
-    if (compensation.createdSourceId) {
-      deleteRawSourceFiles(
-        input.subject.slug,
-        safeFilename,
-        compensation.createdSourceId,
-      );
-      try {
-        if (rawPath && rawExisted && previousRaw) {
-          fs.mkdirSync(path.dirname(rawPath), { recursive: true });
-          fs.writeFileSync(rawPath, previousRaw);
-        }
-      } catch {
-        // best-effort 补偿；原始异常仍是调用方需要处理的主错误。
-      }
+    if (compensation.created) {
+      deleteRawSourceFiles(input.subject.slug, urlIdentity ? null : compensation.created.filename, compensation.created.id);
     }
     throw error;
   }
@@ -246,7 +231,6 @@ export function persistUrlSourceOnly(input: PersistUrlSourceOnlyInput): PersistU
     throw new SubjectWriteLeaseError('subject-stale', 'Subject 写 lease 与目标不匹配');
   }
   const sqlite = getRawDb();
-  const identity = createUrlSourceIdentity(input.url);
   const compensation: { createdSourceId: string | null } = { createdSourceId: null };
 
   const transaction = sqlite.transaction((): PersistUrlSourceOnlyResult => {
@@ -281,7 +265,7 @@ export function persistUrlSourceOnly(input: PersistUrlSourceOnlyInput): PersistU
     return transaction.immediate();
   } catch (error) {
     if (compensation.createdSourceId) {
-      deleteRawSourceFiles(input.subject.slug, identity.filename, compensation.createdSourceId);
+      deleteRawSourceFiles(input.subject.slug, null, compensation.createdSourceId);
     }
     throw error;
   }

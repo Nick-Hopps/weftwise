@@ -61,7 +61,7 @@ describe('rollbackUnfetchedUrlSource', () => {
       subjectId: 's1',
       exceptJobId: 'job-self',
     });
-    expect(mockDeleteFiles).toHaveBeenCalledWith('general', URL_SOURCE.filename, 'url-src');
+    expect(mockDeleteFiles).toHaveBeenCalledWith('general', null, 'url-src');
     expect(mockCommit).not.toHaveBeenCalled();
     expect(mockRelease).toHaveBeenCalled();
   });
@@ -93,15 +93,15 @@ describe('rollbackUnfetchedUrlSource', () => {
   it('落点以 :(literal) 交给 ls-files，文件名里的 glob 字符不被展开', async () => {
     await rollbackUnfetchedUrlSource(input);
     expect(mockListTracked).toHaveBeenCalledWith([
-      `:(literal)raw/general/${URL_SOURCE.filename}`,
       ':(literal).llm-wiki/sources/general/url-src.json',
       ':(literal).llm-wiki/sources/url-src.json',
     ]);
   });
 
-  it('落点清单三处：raw / subject sidecar / legacy 平铺 sidecar', () => {
+  it('链接仅清理两类 sidecar，普通文件另含 raw', () => {
+    expect(sourceVaultPaths('general', { ...URL_SOURCE, metadataJson: '{}' }))
+      .toContain(`raw/general/${URL_SOURCE.filename}`);
     expect(sourceVaultPaths('general', URL_SOURCE)).toEqual([
-      `raw/general/${URL_SOURCE.filename}`,
       '.llm-wiki/sources/general/url-src.json',
       '.llm-wiki/sources/url-src.json',
     ]);

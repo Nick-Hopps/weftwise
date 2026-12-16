@@ -1,6 +1,6 @@
 // src/server/agents/runtime/__tests__/orchestrator.test.ts
 import { describe, expect, it, vi } from 'vitest';
-import { runPipeline, WriterConflictError } from '../orchestrator';
+import { buildFanoutInput, runPipeline, WriterConflictError } from '../orchestrator';
 import { findBareCalloutViolations } from '@/server/wiki/bare-callout';
 import { BudgetExceededError, createBudgetTracker } from '../budget';
 import type { AgentContext, SkillTemplate, StoredChunk, IngestCheckpoint } from '../../types';
@@ -262,6 +262,20 @@ describe('orchestrator.runPipeline: map', () => {
 });
 
 describe('orchestrator.runPipeline: fanout', () => {
+  it.each(['fanout', 'verify'] as const)('多来源同标题同分块 ID 按来源配对，缺块不移位（%s）', async kind => {
+    const ctx = ctxStub([chunk('s1', 'c0', '10'), chunk('s2', 'c0', '14')]);
+    const sources = [{ sourceId: 's1', filename: 'dispatch.md' }, { sourceId: 's2', filename: 'warehouse.md' }];
+    const sourceRefs = [
+      { sourceId: 's2', chunkIds: ['c0'] },
+      { sourceId: 's1', chunkIds: ['missing', 'c0'] },
+    ];
+    const result = await buildFanoutInput({ sources }, { slug: 'b7', sourceRefs }, ctx, { kind });
+    expect(result).toMatchObject({ relevantChunks: [
+      { id: 'c0', text: '14', sourceId: 's2', filename: 'warehouse.md' },
+      { id: 'c0', text: '10', sourceId: 's1', filename: 'dispatch.md' },
+    ] });
+  });
+
   it('按 sourceRefs 从 chunkStore 注入 relevantChunks（不透传 chunkRefs）', async () => {
     mockRun.mockReset();
     mockRun

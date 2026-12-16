@@ -1,3 +1,4 @@
+import { parseFrontmatter } from '../../wiki/frontmatter';
 import { runAgentLoop, type AgentRunResult } from './agent-loop';
 import { AgentCancelled } from './errors';
 import { BudgetExceededError } from './budget';
@@ -164,6 +165,8 @@ function isControlFlowError(err: unknown): boolean {
   return err instanceof AgentCancelled || err instanceof BudgetExceededError;
 }
 
+type ArticleEntry = ChangesetEntry & { content: string };
+
 interface SearchCounts { flagged: number; searched: number; matched: number }
 
 function unverified(ctx: AgentContext, page: PageInput, result: AgentRunResult, search?: SearchCounts): AgentRunResult {
@@ -181,6 +184,38 @@ function unverified(ctx: AgentContext, page: PageInput, result: AgentRunResult, 
  * 输出预算天花板，任一处让它裸奔，一次可降级的核查就会废掉整个采集。warn 让「这页没被核查」
  * 在 job 事件与 UI 时间线里可见（ingest-live-view 收全部 `ingest:` 事件），而不是静默通过。
  */
+/** 同一次自检的所有定位均基于原文。与允许顺序匹配前一步产物的 wiki.patch 语义不同。 */
+function selfCheckedEntry(page: PageInput, value: unknown): ArticleEntry {
+  const output = value as { edits?: unknown; content?: unknown } | null;
+  if (output?.edits === undefined) {
+    // 兼容本地保留的旧版整篇自检技能。
+    if (typeof output?.content !== 'string') throw new Error('Self-check returned no article');
+    return output as ArticleEntry;
+  }
+  if (!Array.isArray(output.edits)) throw new Error('Invalid self-check edits');
+  const entry = passthroughEntry(page);
+  if (!output.edits.length) return entry;
+  const { body } = parseFrontmatter(entry.content);
+  const replacements = output.edits.map(edit => {
+    if (typeof edit?.before !== 'string' || !edit.before.trim() || typeof edit.after !== 'string') {
+      throw new Error('Invalid self-check replacement');
+    }
+    const start = body.indexOf(edit.before);
+    if (start < 0 || body.indexOf(edit.before, start + 1) >= 0) {
+      throw new Error('Self-check excerpt must match exactly once');
+    }
+    return { start, end: start + edit.before.length, text: edit.after };
+  }).sort((a, b) => a.start - b.start);
+  let content = entry.content.slice(0, entry.content.length - body.length);
+  let offset = 0;
+  for (const { start, end, text } of replacements) {
+    if (start < offset) throw new Error('Overlapping self-check edits');
+    content += body.slice(offset, start) + text;
+    offset = end;
+  }
+  return { ...entry, content: content + body.slice(offset) };
+}
+
 async function selfCheckOrPassthrough(opts: {
   resolveSkill: (id: string) => SkillTemplate;
   ctx: AgentContext;
@@ -192,8 +227,7 @@ async function selfCheckOrPassthrough(opts: {
   let result: AgentRunResult | undefined;
   try {
     result = await runAgentLoop({ skill: resolveSkill(SELF_CHECK_SKILL), ctx, input });
-    const output = result.output as ChangesetEntry;
-    if (typeof output?.content !== 'string') throw new Error('Self-check returned no article');
+    const output = selfCheckedEntry(page, result.output);
     const checked = checkSources(page, output.content, ctx);
     if (!checked) return unverified(ctx, page, result, search);
     ctx.emit('ingest:verify', `Self-check on ${page.slug ?? '?'} without external evidence`, {
@@ -231,7 +265,7 @@ function extractClaims(output: unknown): DoubtfulClaim[] {
     .map((claim) => ({ ...claim, query: claim.query.trim() }));
 }
 
-function passthroughEntry(page: PageInput): ChangesetEntry {
+function passthroughEntry(page: PageInput): ArticleEntry {
   if (!page.content || !hasArticleBody(page.content)) throw new Error('No article to retain after verification');
   return {
     action: pageAction(page),

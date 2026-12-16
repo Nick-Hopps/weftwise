@@ -1,6 +1,7 @@
 import type { CheckpointProgress, Job } from '@/lib/contracts';
 
 export interface IngestTask {
+  reused?: 'active' | 'completed';
   id: string;
   sourceName: string;
   queueStatus: Job['status'];

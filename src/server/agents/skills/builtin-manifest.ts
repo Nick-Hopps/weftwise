@@ -15,6 +15,7 @@ export type BuiltinSkillId = keyof typeof BUILTIN_SKILLS;
 
 export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly string[]>> = {
   'ingest-verifier': [
+    'c04287c11e47a4fd8e74950d2e334300cfe6bd2f14135320eac2c7e80df8afeb', // v4 原版
     'a9cf78eb4c3814053c4beee13b63fab2fdeec6714b318029b105fc7c8d487bb8', // v3 原版
     '95b73af2271832d3db01a65fa291290ed1643ef6ea93ff6936063e8ea90cd362', // v2 原版
   ],

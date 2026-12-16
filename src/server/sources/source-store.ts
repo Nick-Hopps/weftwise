@@ -8,10 +8,11 @@ import {
   normalizeSourcePresentation,
   type SourcePresentation,
 } from './source-presentation';
-import { createUrlSourceIdentity, URL_SOURCE_KIND } from './url-source';
+import { createUrlSourceIdentity, readUrlSourceReference, URL_SOURCE_KIND } from './url-source';
 import { PROMPT_SOURCE_KIND } from './prompt-source';
 
 export interface SavedSourceResult {
+  filename: string;
   id: string;
   contentHash: string;
   /** 本次调用是否创建了新的 canonical source 行。 */
@@ -19,13 +20,13 @@ export interface SavedSourceResult {
 }
 
 export interface SavedUrlSourceResult extends SavedSourceResult {
-  filename: string;
   originUrl: string;
 }
 
 export const SOURCE_READER_TEXT_CAP = 120_000;
 
 interface SourceMetadataFile {
+  originalFilename?: string;
   id: string;
   subjectId: SubjectId;
   subjectSlug: string;
@@ -54,6 +55,20 @@ function sourcesMetaDirFor(subjectSlug: string): string {
   return vaultPath('.llm-wiki', 'sources', subjectSlug);
 }
 
+function versionFilename(filename: string, version: number): string {
+  const extension = path.extname(filename);
+  const suffix = (version > 1 ? `-v${version}` : '') + extension;
+  let stem = filename.slice(0, filename.length - extension.length);
+  const budget = 255 - Buffer.byteLength(suffix);
+  if (budget < 1) throw new Error('File extension too long');
+  if (Buffer.byteLength(stem) > budget) {
+    let size = 0;
+    stem = Array.from(stem).filter(char => (size += Buffer.byteLength(char)) <= budget).join('');
+  }
+  if (!stem) throw new Error('Invalid filename');
+  return stem + suffix;
+}
+
 /**
  * Persist a raw source file to vault/raw/<subjectSlug>/<filename>, record its
  * hash, write a metadata JSON sidecar, and upsert the sources DB record.
@@ -72,38 +87,44 @@ export function saveRawSource(
     prompt?: { topic: string };
   },
 ): SavedSourceResult {
-  const safeFilename = path.basename(filename);
-  if (!safeFilename || safeFilename === '.' || safeFilename === '..') {
+  const original = path.basename(filename);
+  if (!original || original === '.' || original === '..') {
     throw new Error(`Invalid filename: ${filename}`);
   }
 
   const buf = typeof content === 'string' ? Buffer.from(content, 'utf-8') : content;
   const contentHash = createHash('sha256').update(buf).digest('hex').slice(0, 16);
-  const existing = sourcesRepo.getSourceByIdentity(subject.id, contentHash, safeFilename);
-
   const rawDir = rawDirFor(subject.slug);
   fs.mkdirSync(rawDir, { recursive: true });
-  const rawFilePath = path.join(rawDir, safeFilename);
-  const resolved = path.resolve(rawFilePath);
-  if (!resolved.startsWith(path.resolve(rawDir))) {
-    throw new Error(`Filename escapes raw directory: ${filename}`);
+  for (const source of sourcesRepo.listSourcesByHash(subject.id, contentHash)) {
+    let meta;
+    try { meta = JSON.parse(source.metadataJson || '{}'); } catch { continue; }
+    if ((meta?.originalFilename ?? source.filename) !== original
+        || meta?.kind !== (extra?.prompt ? PROMPT_SOURCE_KIND : undefined)
+        || readUrlSourceReference(source)?.originUrl !== extra?.originUrl
+        || path.basename(source.filename) !== source.filename) continue;
+    // 历史同名记录可能共用错误的原文。只有仍能逐字节读回时才复用。
+    if (getRawSourceBuffer(subject.slug, source.filename)?.equals(buf)) {
+      return { id: source.id, filename: source.filename, contentHash, created: false };
+    }
   }
-  const rawExisted = fs.existsSync(rawFilePath);
-  const previousRaw = rawExisted ? fs.readFileSync(rawFilePath) : null;
+
+  let version = 1;
+  let safeFilename = versionFilename(original, version);
+  while (fs.existsSync(path.join(rawDir, safeFilename))
+    || sourcesRepo.getSourceByFilename(subject.id, safeFilename)) {
+    safeFilename = versionFilename(original, ++version);
+  }
+  const rawFilePath = path.join(rawDir, safeFilename);
   let candidateMetaPath: string | null = null;
   let sourceResolved = false;
-  let rawWriteAttempted = false;
+  const fd = fs.openSync(rawFilePath, 'wx');
   try {
-    rawWriteAttempted = true;
-    fs.writeFileSync(rawFilePath, content);
-    if (existing) {
-      sourcesRepo.upsertSource({
-        ...existing,
-        parsedAt: null,
-      });
-      return { id: existing.id, contentHash, created: false };
+    try {
+      fs.writeFileSync(fd, buf);
+    } finally {
+      fs.closeSync(fd);
     }
-
     const id = randomUUID();
     const metaDir = sourcesMetaDirFor(subject.slug);
     fs.mkdirSync(metaDir, { recursive: true });
@@ -116,6 +137,7 @@ export function saveRawSource(
       subjectId: subject.id,
       subjectSlug: subject.slug,
       filename: safeFilename,
+      ...(original !== safeFilename ? { originalFilename: original } : {}),
       contentHash,
       savedAt: new Date().toISOString(),
       ...(extra?.originUrl ? { originUrl: extra.originUrl } : {}),
@@ -151,6 +173,7 @@ export function saveRawSource(
 
     return {
       id: winner.source.id,
+      filename: safeFilename,
       contentHash,
       created: winner.inserted,
     };
@@ -162,7 +185,7 @@ export function saveRawSource(
     } catch {
       // best-effort
     }
-    if (rawWriteAttempted) restoreRawFile(rawFilePath, rawExisted, previousRaw);
+    try { fs.rmSync(rawFilePath, { force: true }); } catch { /* 保留写入异常 */ }
     throw error;
   }
 }
@@ -300,19 +323,6 @@ export function updateUrlSourceReaderText(sourceId: string, cleanText: string): 
     fs.writeFileSync(candidatePath, JSON.stringify(updated, null, 2), 'utf-8');
   } catch {
     // best-effort：chunks 仍可作为旧格式阅读正文的回退。
-  }
-}
-
-function restoreRawFile(
-  rawFilePath: string,
-  existed: boolean,
-  previous: Buffer | null,
-): void {
-  try {
-    if (existed && previous) fs.writeFileSync(rawFilePath, previous);
-    else fs.rmSync(rawFilePath, { force: true });
-  } catch {
-    // best-effort：保留原始 DB 异常作为主错误。
   }
 }
 
@@ -454,12 +464,11 @@ export function updateSourcePageLinks(sourceId: string, pageSlugs: string[]): vo
  */
 export function deleteRawSourceFiles(
   subjectSlug: string,
-  filename: string,
+  filename: string | null,
   sourceId: string,
 ): void {
-  const safeFilename = path.basename(filename);
   const candidates = [
-    path.join(rawDirFor(subjectSlug), safeFilename),
+    ...(filename ? [path.join(rawDirFor(subjectSlug), path.basename(filename))] : []),
     path.join(sourcesMetaDirFor(subjectSlug), `${sourceId}.json`),
     vaultPath('.llm-wiki', 'sources', `${sourceId}.json`), // legacy 平铺 sidecar（UUID 命名，无歧义）
   ];
