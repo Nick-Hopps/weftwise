@@ -53,6 +53,7 @@
   padding: 20px 22px;
 }
 .editor-preview {
+  --reading-max-width: var(--wiki-reading-width);
   overflow: auto;
   overscroll-behavior: contain;
   padding: 0 clamp(18px, 3cqi, 52px) 32px;

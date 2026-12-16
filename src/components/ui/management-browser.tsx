@@ -10,6 +10,8 @@ import { IconButton } from './icon-button';
 
 type Props<T> = {
   items: readonly T[];
+  /** 从精确链接进入时同时展开窄屏详情。 */
+  initialId?: string;
   identify: (item: T) => string;
   label: string;
   detailLabel: string;
@@ -18,18 +20,29 @@ type Props<T> = {
 };
 
 /** 以内容区的实际宽度判断能否放下详情，避免在手机后台挂载不可见的文档或差异请求。 */
-export function ManagementBrowser<T>({ items, identify, label, detailLabel, row, detail }: Props<T>) {
+export function ManagementBrowser<T>({
+  items,
+  identify,
+  label,
+  detailLabel,
+  row,
+  detail,
+  initialId,
+}: Props<T>) {
   const host = useRef<HTMLDivElement>(null);
   const panelId = useId();
   const [compact, setCompact] = useState<boolean | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [drawer, setDrawer] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(initialId ?? null);
+  const [drawer, setDrawer] = useState<string | null>(initialId ?? null);
   const active = items.find((item) => identify(item) === selected) ?? items.at(0);
   const current = active ? identify(active) : null;
 
   useLayoutEffect(() => {
     const el = host.current!;
     const measure = () => setCompact((el.clientWidth || window.innerWidth) < 680);
+    if (initialId && (el.clientWidth || window.innerWidth) < 680) {
+      el.querySelector<HTMLElement>('[aria-current="true"]')?.focus({ preventScroll: true });
+    }
     measure();
     const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     resize?.observe(el);
@@ -38,9 +51,9 @@ export function ManagementBrowser<T>({ items, identify, label, detailLabel, row,
       resize?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, []);
+  }, [initialId]);
   useEffect(() => {
-    if (drawer && (!compact || drawer !== current)) setDrawer(null);
+    if (drawer && (compact === false || drawer !== current)) setDrawer(null);
     if (selected !== current) setSelected(current);
   }, [compact, drawer, current, selected]);
 

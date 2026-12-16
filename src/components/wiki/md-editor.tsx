@@ -1,6 +1,8 @@
 'use client';
 
 import dynamic from 'next/dynamic';
+import { useShortcuts } from '@/hooks/use-shortcuts';
+import { isImeComposing } from '@/lib/keyboard';
 import { useUIStore } from '@/stores/ui-store';
 import { useI18n } from '@/components/i18n-provider';
 
@@ -39,15 +41,38 @@ function EditorLoading() {
 
 export function MdEditor({ value, onChange }: MdEditorProps) {
   const { t } = useI18n();
+  const { apple, key } = useShortcuts();
   const darkMode = useUIStore((s) => s.darkMode);
   return (
-    <div className="wiki-md-editor h-full" data-color-mode={darkMode ? 'dark' : 'light'}>
+    <div
+      className="wiki-md-editor h-full"
+      data-color-mode={darkMode ? 'dark' : 'light'}
+      onKeyDownCapture={(event) => {
+        // 库在 textarea 上原生订阅按键。组合输入、AltGr 和长按不能被它识别成格式命令。
+        const modified = event.ctrlKey || event.metaKey;
+        if (
+          isImeComposing(event) ||
+          (modified && (event.altKey || event.repeat || event.ctrlKey === event.metaKey))
+        ) {
+          event.stopPropagation();
+          return;
+        }
+        // 只保留本平台的搜索组合在编辑器内。另一种修饰键仍交给系统的文本编辑命令。
+        if (modified && event.metaKey === apple && event.key.toUpperCase() === key('search').key) {
+          event.preventDefault();
+        }
+      }}
+    >
       <MDEditor
         value={value}
         onChange={(v) => onChange(v ?? '')}
         height="100%"
         preview="edit"
         highlightEnable={false}
+        // 隐藏工具栏并不会禁用内置的 K 插图和 / 注释，两者会改写选区。
+        commandsFilter={(command) =>
+          command.keyCommand === 'image' || command.keyCommand === 'comment' ? false : command
+        }
         hideToolbar
         visibleDragbar={false}
         textareaProps={{ 'aria-label': t('edit.input'), spellCheck: false }}

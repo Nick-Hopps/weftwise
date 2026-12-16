@@ -1,5 +1,6 @@
 'use client';
 
+import { isPlainEscape } from '@/lib/keyboard';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -175,7 +176,7 @@ export function IngestLiveView({
   useEffect(() => {
     if (inline) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onBackground();
+      if (isPlainEscape(e)) { e.preventDefault(); onBackground(); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

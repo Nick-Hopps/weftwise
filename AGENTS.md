@@ -24,7 +24,7 @@
 |------|------|
 | 框架 | Next.js 15 (App Router) + React 19 + TypeScript 5 |
 | 样式 | Tailwind CSS 3.4 + class-variance-authority + 自定义 CSS 变量主题 |
-| 状态 | Zustand（客户端 UI 状态，持久化版本以 `src/stores/ui-store.ts::UI_STORE_VERSION` 为准，当前 v8）+ TanStack React Query |
+| 状态 | Zustand（客户端 UI 状态，持久化版本以 `src/stores/ui-store.ts::UI_STORE_VERSION` 为准，当前 v9）+ TanStack React Query |
 | 数据库 | better-sqlite3 12 + Drizzle ORM 0.38 + FTS5 全文检索 + 向量语义检索（page_embeddings BLOB + JS cosine） |
 | LLM | Vercel AI SDK 5 + 多供应商（Anthropic / OpenAI / Google / DeepSeek / Mistral / xAI / Ollama / OpenAI-compatible）|
 | Markdown | unified / remark / rehype + gray-matter（frontmatter）+ rehype-pretty-code（Shiki 高亮）+ @uiw/react-md-editor |

@@ -1,5 +1,6 @@
 'use client';
 
+import { isPlainEscape } from '@/lib/keyboard';
 import { useEffect, useRef } from 'react';
 
 const controls = 'a[href], button:enabled, input:enabled, textarea:enabled, select:enabled, [tabindex="0"]';
@@ -63,7 +64,7 @@ export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(
       }
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented || !dismiss.current) return;
+      if (!isPlainEscape(event) || !dismiss.current) return;
       if (modals.at(-1) !== root || root.closest('[hidden],[inert]')) return;
       event.preventDefault();
       dismiss.current();

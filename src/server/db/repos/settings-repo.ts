@@ -9,6 +9,11 @@ import {
   DEFAULT_READING_FONT,
   type ReadingFont,
   DEFAULT_BODY_FONT_SIZE,
+  DEFAULT_READING_WIDTH,
+  DEFAULT_READING_LINE_HEIGHT,
+  ReadingLineHeightSchema,
+  ReadingWidthSchema,
+  type ReadingPreferences,
   AgentMaxParallelSubAgentsSchema,
   AgentMaxStepsSchema,
   AgentMaxTokensPerJobSchema,
@@ -33,6 +38,8 @@ import {
 
 const KEY_WIKI_LANGUAGE = 'wikiLanguage';
 const KEY_READING_FONT = 'readingFont';
+const KEY_READING_WIDTH = 'readingWidth';
+const KEY_READING_LINE_HEIGHT = 'readingLineHeight';
 const KEY_BODY_FONT_SIZE = 'bodyFontSize';
 const KEY_AGENT_MAX_STEPS = 'agentMaxSteps';
 const KEY_AGENT_MAX_TOKENS_PER_JOB = 'agentMaxTokensPerJob';
@@ -85,6 +92,33 @@ export function setWikiLanguage(value: string): string {
   const validated = WikiLanguageSchema.parse(value);
   writeKey(KEY_WIKI_LANGUAGE, validated);
   return validated;
+}
+
+export function getReadingPreferences(): ReadingPreferences {
+  return {
+    bodyFontSize: getBodyFontSize(),
+    readingFont: getReadingFont(),
+    readingLineHeight: getReadingLineHeight(),
+    readingWidth: getReadingWidth(),
+  };
+}
+
+export function getReadingLineHeight(): number {
+  const parsed = ReadingLineHeightSchema.safeParse(Number(readKey(KEY_READING_LINE_HEIGHT)));
+  return parsed.success ? parsed.data : DEFAULT_READING_LINE_HEIGHT;
+}
+
+export function setReadingLineHeight(value: number) {
+  writeKey(KEY_READING_LINE_HEIGHT, String(ReadingLineHeightSchema.parse(value)));
+}
+
+export function getReadingWidth(): number {
+  const parsed = ReadingWidthSchema.safeParse(Number(readKey(KEY_READING_WIDTH)));
+  return parsed.success ? parsed.data : DEFAULT_READING_WIDTH;
+}
+
+export function setReadingWidth(value: number) {
+  writeKey(KEY_READING_WIDTH, String(ReadingWidthSchema.parse(value)));
 }
 
 export function getReadingFont(): ReadingFont {

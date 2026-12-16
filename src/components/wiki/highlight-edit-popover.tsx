@@ -1,6 +1,7 @@
 'use client';
 
 import type { MotionProps } from '@/hooks/use-motion-presence';
+import { isPlainEscape } from '@/lib/keyboard';
 import { createPortal } from 'react-dom';
 import { useReaderPopover } from './use-reader-popover';
 import { useEffect } from 'react';
@@ -36,7 +37,7 @@ export function HighlightEditPopover({
   useEffect(() => {
     if (motion?.inert) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onDismiss();
+      if (isPlainEscape(e)) { e.preventDefault(); onDismiss(); }
     };
     // rect 随滚动失效，直接收起（同选区浮层）。
     document.addEventListener('keydown', onKey);

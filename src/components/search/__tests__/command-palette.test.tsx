@@ -119,7 +119,7 @@ it('命令面板快速关开会清空关键词、恢复全范围并聚焦输入�
   fireEvent.keyDown(input, { key: 'Escape' });
   expect(layer.isConnected).toBe(true);
   expect(layer.hasAttribute('inert')).toBe(true);
-  fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+  act(() => useUIStore.getState().toggleCommandPalette());
   const fresh = screen.getByRole('combobox') as HTMLInputElement;
   expect(fresh.value).toBe('');
   expect(document.activeElement).toBe(fresh);

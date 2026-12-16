@@ -95,3 +95,11 @@ it('在放大图上按下拖动时焦点保持在预览窗口，仍可用 0 复�
   fireEvent.keyDown(document.activeElement!, { key: '0' });
   expect(screen.getByText('100%')).toBeTruthy();
 });
+
+it('Markdown 正在录入的空图片保留替代文字，避免生成空 src 和 React 警告', () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const view = render(renderMarkdown('![Pending]()', undefined, { math: true }));
+  expect(view.container.textContent).toContain('Pending');
+  expect(view.container.querySelector('img')).toBeNull();
+  expect(log).not.toHaveBeenCalled();
+});

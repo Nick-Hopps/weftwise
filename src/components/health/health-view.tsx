@@ -42,7 +42,7 @@ import {
   writeStoredBrief,
   type BriefRef,
 } from '@/lib/research-brief-storage';
-import { apiFetch as rawApiFetch } from '@/lib/api-fetch';
+import { requestSettings, settingsKey } from '@/lib/workspace-settings';
 import type { UrlAuthChallenge, UrlAuthSubmissionResult } from '@/lib/ingest-auth';
 import { dispatchJobStarted } from '@/lib/job-started-event';
 import {
@@ -52,7 +52,6 @@ import {
 } from '@/lib/research-run-updated-event';
 import { MAX_RESEARCH_BATCH_JOBS } from '@/lib/research-plan';
 import type {
-  AppSettings,
   Job,
   LintFinding,
   EnrichedLintFinding,
@@ -582,19 +581,13 @@ export function HealthView() {
   /** openBriefDialog 的 Promise resolver：确认后回传 jobId、关闭回传 null（backlog 靠它回填状态）。 */
   const briefResolverRef = useRef<((jobId: string | null) => void) | null>(null);
   const briefGenerationRef = useRef(0);
-  const settingsQuery = useQuery<AppSettings>({
-    queryKey: ['app-settings'],
-    queryFn: async () => {
-      const res = await rawApiFetch('/api/settings');
-      if (!res.ok) throw new Error(`GET /api/settings → ${res.status}`);
-      return (await res.json()) as AppSettings;
-    },
+  const settingsQuery = useQuery({
+    queryKey: settingsKey,
+    queryFn: ({ signal }) => requestSettings({ signal }),
     enabled: briefDialog !== null,
     staleTime: 30_000,
   });
-  const webSearchConfigured = settingsQuery.data
-    ? settingsQuery.data.webSearchApiKey.trim().length > 0
-    : null;
+  const webSearchConfigured = settingsQuery.data?.webSearchConfigured ?? null;
   /** awaiting-ingest 里某条 auth-required 候选的登录框目标（challenge 由 delivery.error 派生）。 */
   const [researchAuthTarget, setResearchAuthTarget] = useState<{
     candidateId: string;

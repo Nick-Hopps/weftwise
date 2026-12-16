@@ -22,6 +22,8 @@ interface UseJobStreamResult {
   events: JobStreamEvent[];
   status: JobStreamStatus;
   latestMessage: string;
+  /** 重连次数耗尽。历史 job:failed 不能代表连接中断。 */
+  disconnected: boolean;
   reset: () => void;
 }
 
@@ -32,6 +34,7 @@ const RECONNECT_DELAY_MS = 2000;
 const MAX_EVENTS = 1200;
 
 export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStreamResult {
+  const [disconnected, setDisconnected] = useState(false);
   const [owner, setOwner] = useState(jobId);
   const [events, setEvents] = useState<JobStreamEvent[]>([]);
   const [status, setStatus] = useState<JobStreamStatus>('idle');
@@ -51,6 +54,7 @@ export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStre
   }
 
   const reset = useCallback(() => {
+    setDisconnected(false);
     setEvents([]);
     updateStatus('idle');
     setLatestMessage('');
@@ -81,6 +85,7 @@ export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStre
     function connect(isReconnect = false) {
       if (closed) return;
 
+      setDisconnected(false);
       updateStatus(statusOnConnect(statusRef.current, isReconnect));
 
       // EventSource uses Last-Event-ID header for resume on reconnect.
@@ -276,6 +281,7 @@ export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStre
           reconnectAttemptsRef.current++;
           reconnectTimer = setTimeout(() => connect(true), RECONNECT_DELAY_MS);
         } else {
+          setDisconnected(true);
           updateStatus(statusRef.current === 'completed' ? 'completed' : 'failed');
         }
       };
@@ -291,6 +297,6 @@ export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStre
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobId, reconnectKey]);
 
-  if (owner !== jobId) return { events: [], status: 'idle', latestMessage: '', reset };
-  return { events, status, latestMessage, reset };
+  if (owner !== jobId) return { events: [], status: 'idle', latestMessage: '', disconnected: false, reset };
+  return { events, status, latestMessage, disconnected, reset };
 }

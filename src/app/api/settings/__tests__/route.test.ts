@@ -68,3 +68,91 @@ it('字体缺省宋体，切换黑体保留旧字号，非法字体拒写', asyn
   expect((await patch({ readingFont: 'custom', bodyFontSize: 22 })).status).toBe(400);
   expect(await read()).toMatchObject({ readingFont: 'sans', bodyFontSize: 16 });
 });
+
+describe('阅读版式', () => {
+  async function patch(values: object) {
+    const { PUT } = await import('../route');
+    return PUT(
+      new NextRequest('http://localhost/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(values),
+      }),
+    );
+  }
+
+  it('旧库沿用 1.9 和 740，设置可跨请求读取，部分写入保留其它选项', async () => {
+    const { GET } = await import('../route');
+    const read = async () => (await GET(new NextRequest('http://localhost/api/settings'))).json();
+    expect(await read()).toMatchObject({ readingLineHeight: 1.9, readingWidth: 740 });
+    const res = await patch({ readingLineHeight: 1.5, readingWidth: 840, bodyFontSize: 14 });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ readingLineHeight: 1.5, readingWidth: 840, bodyFontSize: 14 });
+    await patch({ readingLineHeight: 2.2 });
+    expect(await read()).toMatchObject({ readingLineHeight: 2.2, readingWidth: 840, bodyFontSize: 14 });
+  });
+
+  it.each([
+    { readingLineHeight: 1.4 },
+    { readingLineHeight: 2.3 },
+    { readingLineHeight: 1.75 },
+    { readingWidth: 599 },
+    { readingWidth: 860 },
+    { readingWidth: 635 },
+    { readingWidth: '600' },
+  ])('非法版式导致整份请求拒写 %o', async (bad) => {
+    expect((await patch({ ...bad, wikiLanguage: 'Chinese' })).status).toBe(400);
+    const { GET } = await import('../route');
+    expect((await (await GET(new NextRequest('http://localhost/api/settings'))).json()).wikiLanguage).toBe(
+      'English',
+    );
+  });
+});
+
+it('一并保存复杂配置时，后一个字段写入失败不能留下半份设置', async () => {
+  const { GET, PUT } = await import('../route');
+  const { getRawDb } = await import('@/server/db/client');
+  getRawDb()
+    .exec(`CREATE TRIGGER fail_update BEFORE INSERT ON app_settings WHEN NEW.key='agentMaxParallelSubAgents'
+    BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;`);
+  const request = new NextRequest('http://localhost/api/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ agentMaxSteps: 99, agentMaxParallelSubAgents: 8 }),
+  });
+  await expect(PUT(request)).rejects.toThrow(/simulated failure/);
+  expect(await (await GET(new NextRequest('http://localhost/api/settings'))).json()).toMatchObject({
+    agentMaxSteps: 25,
+    agentMaxParallelSubAgents: 3,
+  });
+});
+
+it('工作台只需知道联网是否已配置。读写均不回显已存值，无关修改保留原配置，清空必须显式提交', async () => {
+  const { GET, PUT } = await import('../route');
+  const repo = await import('@/server/db/repos/settings-repo');
+  const path = 'http://localhost/api/settings?view=workspace';
+  const read = () => GET(new NextRequest(path));
+  const put = (data: object) =>
+    PUT(
+      new NextRequest(path, {
+        method: 'PUT',
+        body: JSON.stringify(data),
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+  const check = async (response: Response, configured: boolean) => {
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(data).toMatchObject({ webSearchConfigured: configured, bodyFontSize: 18 });
+    expect(data).not.toHaveProperty('webSearchApiKey');
+    expect(JSON.stringify(data)).not.toContain('test-value-only');
+    expect(response.headers.get('cache-control')).toContain('no-store');
+  };
+  await check(await read(), false);
+  await check(await put({ webSearchApiKey: 'test-value-only' }), true);
+  await check(await put({ readingWidth: 680 }), true);
+  expect(repo.getWebSearchApiKey()).toBe('test-value-only');
+  await check(await read(), true);
+  await check(await put({ webSearchApiKey: '' }), false);
+  expect(repo.getWebSearchApiKey()).toBe('');
+});

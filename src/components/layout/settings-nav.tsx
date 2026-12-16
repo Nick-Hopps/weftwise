@@ -1,59 +1,69 @@
 'use client';
 
-/** 五个任务导向入口：桌面为侧栏，移动端为横向分类导航。 */
-
-import { cn } from '@/lib/cn';
-import { APP_VERSION, getSettingsCategories, type CategoryId } from './settings-categories';
+import type { KeyboardEvent } from 'react';
 import { useI18n } from '@/components/i18n-provider';
+import { FilterInput } from '@/components/ui/filter-input';
+import { isImeComposing } from '@/lib/keyboard';
+import type { CategoryId, SettingsCategory } from './settings-categories';
 
-interface SettingsNavProps {
-  active: CategoryId;
+export function SettingsNav({
+  items,
+  active,
+  onSelect,
+  query,
+  onSearch,
+  dirty,
+}: {
+  items: SettingsCategory[];
+  active?: CategoryId;
   onSelect: (id: CategoryId) => void;
-}
-
-export function SettingsNav({ active, onSelect }: SettingsNavProps) {
+  query: string;
+  onSearch: (q: string) => void;
+  dirty: ReadonlySet<CategoryId>;
+}) {
   const { t } = useI18n();
-  const categories = getSettingsCategories(t);
+  function move(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    if (isImeComposing(event) || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    const positions: Record<string, number> = {
+      Home: 0,
+      End: items.length - 1,
+      ArrowDown: index + 1,
+      ArrowRight: index + 1,
+      ArrowLeft: index - 1,
+      ArrowUp: index - 1,
+    };
+    if (!Object.hasOwn(positions, event.key)) return;
+    event.preventDefault();
+    const next = (positions[event.key] + items.length) % items.length;
+    onSelect(items[next].id);
+    event.currentTarget.closest('ul')?.querySelectorAll('button')[next]?.focus();
+  }
   return (
-    <nav
-      aria-label={t('settings.categories.label')}
-      className={cn(
-        'flex shrink-0 flex-col border-b border-border bg-canvas px-2 py-2',
-        'md:w-52 md:border-b-0 md:border-r md:p-3',
-      )}
-    >
-      <ul className="flex flex-wrap gap-0.5 max-md:justify-evenly md:block md:space-y-1">
-        {categories.map((category) => {
-          const Icon = category.icon;
-          const isActive = category.id === active;
-          return (
-            <li key={category.id} className="flex shrink-0 justify-center max-[364px]:[&:lang(en)]:min-w-[29%] md:w-full">
-              <button
-                type="button"
-                onClick={() => onSelect(category.id)}
-                aria-current={isActive ? 'page' : undefined}
-                className={cn(
-                  'group flex min-h-10 items-center gap-2 rounded-md px-1 text-left focus-ring',
-                  'transition-colors duration-fast ease-standard md:w-full md:px-2.5',
-                  isActive
-                    ? 'bg-accent-subtle text-accent-strong [&>span]:font-semibold'
-                    : 'text-foreground-secondary hover:bg-subtle hover:text-foreground',
-                )}
-              >
-                <Icon className="hidden h-4 w-4 shrink-0 md:block" aria-hidden />
-                <span className="block text-xs font-medium sm:text-sm">{category.label}</span>
-              </button>
-            </li>
-          );
-        })}
+    <nav className="settings-nav" aria-label={t('settings.categories.label')}>
+      <FilterInput initialFocus label={t('settings.search')} value={query} onChange={onSearch} />
+      <ul>
+        {items.map(({ id, icon: Icon, label }, i) => (
+          <li key={id}>
+            <button
+              type="button"
+              className="focus-ring"
+              aria-current={id === active ? 'page' : undefined}
+              onClick={() => onSelect(id)}
+              onKeyDown={(event) => move(event, i)}
+            >
+              <Icon size={16} strokeWidth={1.8} aria-hidden />
+              <span>{label}</span>
+              {dirty.has(id) && (
+                <i
+                  title={t('settings.unsaved')}
+                  aria-hidden
+                  className="ml-auto h-1.5 w-1.5 rounded-full bg-warning"
+                />
+              )}
+            </button>
+          </li>
+        ))}
       </ul>
-
-      <div className="mt-auto hidden border-t border-border px-2 pt-3 md:block">
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-xs font-medium text-foreground-secondary">weftwise 织识</span>
-          <span className="text-[11px] tabular-nums text-foreground-tertiary">v{APP_VERSION}</span>
-        </div>
-      </div>
     </nav>
   );
 }

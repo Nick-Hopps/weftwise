@@ -670,6 +670,8 @@ export function renderMarkdown(
         // 不能同时留 src：它算一个 1x 候选，1x 屏幕会选它，图就按整像素宽显示（预览实测 640）。
         img: function AssetImageRenderer(props: React.ComponentPropsWithoutRef<'img'>) {
           const { src, ...rest } = props;
+          // 编辑中的 ![说明]() 尚未有地址。保留说明，避免浏览器把空地址当成本页。
+          if (typeof src === 'string' && !src.trim()) return props.alt || null;
           // 地址带空白或首尾逗号时 srcset 会被拆成错误的候选，退回普通 src（按整像素显示）
           if (typeof src !== 'string' || !src.startsWith('/api/assets/') || /\s|^,|,$/.test(src)) {
             return createElement('img', props);

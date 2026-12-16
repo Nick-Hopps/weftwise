@@ -1,5 +1,6 @@
 'use client';
 
+import { applyDarkMode, applyReducedMotion, resolveDarkMode, type ThemeMode } from '@/lib/device-appearance';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { selectionRefId } from '@/lib/selection-text';
@@ -55,7 +56,13 @@ interface UIState {
 
   commandPaletteOpen: boolean;
   darkMode: boolean;
+  themeMode: ThemeMode;
+  reduceMotion: boolean;
+  setThemeMode: (mode: ThemeMode) => void;
+  setReduceMotion: (enabled: boolean) => void;
   settingsDialogOpen: boolean;
+  shortcutsDialogOpen: boolean;
+  setShortcutsDialogOpen: (open: boolean) => void;
   /** 创建/编辑 subject 弹窗的瞬态状态（不持久化）。*/
   subjectDialog: { open: boolean; mode: 'create' | 'edit'; subjectId: string | null };
   /** 选中正文文本后「追问」的瞬态信箱（不持久化）。*/
@@ -113,13 +120,6 @@ interface UIState {
   setCurrentSubject: (subject: { id: string; slug: string }) => void;
 }
 
-function applyDarkMode(enabled: boolean) {
-  if (typeof document !== 'undefined') {
-    document.documentElement.classList.toggle('dark', enabled);
-    document.documentElement.setAttribute('data-color-mode', enabled ? 'dark' : 'light');
-  }
-}
-
 function clampSidebarWidth(width: number): number {
   return Number.isFinite(width)
     ? Math.min(SIDEBAR_WIDTH_MAX, Math.max(SIDEBAR_WIDTH_MIN, width))
@@ -142,10 +142,14 @@ function syncSubjectCookie(slug: string): void {
 //     不一致时），污染条目会让恢复记忆页落到「位于另一个主题」提示页；记账改由页面自报
 //     subject 的 PageSubjectSync 负责（docs/specs/2026-09-03-page-declared-subject.md）。
 // v8: 桌面布局与手机抽屉分开，保留 v7 已按页面身份记录的记忆页。
-export const UI_STORE_VERSION = 8;
+// v9: 持久化配色选择与本机减弱动效选项。旧版明暗作为用户的明确选择保留。
+export const UI_STORE_VERSION = 9;
 
 interface LegacyPersistedState {
   darkMode?: boolean;
+  desktopCollapsed?: boolean;
+  desktopContextOpen?: boolean | null;
+  conversationBySubject?: Record<string, string | null>;
   rightPanelOpen?: boolean;
   rightPanelWidth?: number;
   chatOpen?: boolean;
@@ -174,8 +178,15 @@ export function migratePersisted(persisted: unknown, version: number) {
   return {
     ...desktopDefaults,
     darkMode: !!prev.darkMode,
+    themeMode: prev.darkMode ? 'dark' as const : 'light' as const,
+    reduceMotion: false,
+    desktopCollapsed: version >= 8 && !!prev.desktopCollapsed,
+    contextPanelWidth: version >= 8 && Number.isFinite(prev.contextPanelWidth)
+      ? Math.max(CONTEXT_WIDTH_MIN, Math.min(CONTEXT_WIDTH_MAX, prev.contextPanelWidth!))
+      : CONTEXT_PANEL_WIDTH,
+    conversationBySubject: version >= 8 ? prev.conversationBySubject ?? {} : {},
     // 旧版无法区分初始关闭与手动关闭。保留已展开，其余从自适应开始。
-    desktopContextOpen: open ? true : null,
+    desktopContextOpen: version >= 8 ? prev.desktopContextOpen ?? null : open ? true : null,
     contextPanelTab: version >= 2 ? prev.contextPanelTab ?? 'context' : legacyTab,
     sidebarWidth: version >= 3 ? clampSidebarWidth(prev.sidebarWidth ?? SIDEBAR_WIDTH_DEFAULT) : SIDEBAR_WIDTH_DEFAULT,
     currentSubjectId: version >= 4 ? prev.currentSubjectId ?? null : null,
@@ -215,7 +226,20 @@ export const useUIStore = create<UIState>()(
       askAiInvocationId: 0,
       commandPaletteOpen: false,
       darkMode: false,
+      themeMode: 'light',
+      reduceMotion: false,
+      setThemeMode: (themeMode) => {
+        const darkMode = resolveDarkMode(themeMode);
+        applyDarkMode(darkMode);
+        set({ themeMode, darkMode });
+      },
+      setReduceMotion: (reduceMotion) => {
+        applyReducedMotion(reduceMotion);
+        set({ reduceMotion });
+      },
       settingsDialogOpen: false,
+      shortcutsDialogOpen: false,
+      setShortcutsDialogOpen: (shortcutsDialogOpen) => set({ shortcutsDialogOpen }),
       subjectDialog: { open: false, mode: 'create', subjectId: null },
       pendingChatReference: null,
       pendingChatQuestion: null,
@@ -264,12 +288,7 @@ export const useUIStore = create<UIState>()(
       setAskAiPosition: (position) => set({ askAiPosition: position }),
 
       toggleCommandPalette: () => set((s) => ({ commandPaletteOpen: !s.commandPaletteOpen })),
-      toggleDarkMode: () =>
-        set((s) => {
-          const next = !s.darkMode;
-          applyDarkMode(next);
-          return { darkMode: next };
-        }),
+      toggleDarkMode: () => get().setThemeMode(get().darkMode ? 'light' : 'dark'),
       openSettingsDialog: () => set({ settingsDialogOpen: true }),
       closeSettingsDialog: () => set({ settingsDialogOpen: false }),
       openSubjectDialog: (args) =>
@@ -340,7 +359,8 @@ export const useUIStore = create<UIState>()(
       version: UI_STORE_VERSION,
       migrate: migratePersisted,
       partialize: (s) => ({
-        darkMode: s.darkMode,
+        themeMode: s.themeMode,
+        reduceMotion: s.reduceMotion,
         desktopCollapsed: s.desktopCollapsed,
         desktopContextOpen: s.desktopContextOpen,
         contextPanelWidth: s.contextPanelWidth,
@@ -354,7 +374,9 @@ export const useUIStore = create<UIState>()(
       }),
       onRehydrateStorage: () => (state) => {
         if (state) {
+          state.darkMode = resolveDarkMode(state.themeMode);
           applyDarkMode(state.darkMode);
+          applyReducedMotion(state.reduceMotion);
           syncSubjectCookie(state.currentSubjectSlug);
         }
       },

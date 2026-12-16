@@ -61,8 +61,4 @@ export function computeLayoutPreset(nodeCount: number, edgeCount: number): Layou
   };
 }
 
-/** 用户是否偏好减少动效（SSR 安全）。 */
-export function prefersReducedMotion(): boolean {
-  if (typeof window === 'undefined') return false;
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
+export { prefersReducedMotion } from '@/lib/device-appearance';

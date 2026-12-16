@@ -17,6 +17,9 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { MdEditor } from './md-editor';
 import { DeferredEditorPreview } from './deferred-editor-preview';
 import { pageEditorPagesQueryOptions } from './page-editor-pages-query';
+import { isEditorSave } from '@/lib/workspace-shortcuts';
+import { hasWorkspaceOverlay } from '@/components/layout/workspace-layout';
+import { useShortcuts } from '@/hooks/use-shortcuts';
 import { useI18n } from '@/components/i18n-provider';
 import {
   carryReadingPosition,
@@ -144,6 +147,7 @@ function EditorDocument({
   retry: () => void;
 }) {
   const { t } = useI18n();
+  const { key } = useShortcuts();
   const { subjectId, slug } = server;
   const client = useQueryClient();
   const api = useApiFetch();
@@ -410,16 +414,7 @@ function EditorDocument({
       data-ask-ai-ignore=""
       className="workspace-editor flex h-full min-h-0 min-w-0 flex-col bg-canvas"
       onKeyDown={(event) => {
-        if (
-          !(event.ctrlKey || event.metaKey) ||
-          event.key.toLowerCase() !== 's' ||
-          event.shiftKey ||
-          event.altKey ||
-          event.defaultPrevented ||
-          event.nativeEvent.isComposing ||
-          event.keyCode === 229
-        )
-          return;
+        if (!isEditorSave(event.nativeEvent) || hasWorkspaceOverlay()) return;
         event.preventDefault();
         if (!event.repeat && !comparing) submit();
       }}
@@ -484,7 +479,8 @@ function EditorDocument({
           <Button
             size="sm"
             intent="primary"
-            aria-keyshortcuts="Control+s Meta+s"
+            aria-keyshortcuts={key('save').aria}
+            title={t(conflict ? 'edit.versions' : 'common.save') + ' · ' + key('save').display}
             onClick={submit}
             loading={save.isPending}
             disabled={!canSave}

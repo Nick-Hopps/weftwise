@@ -7,6 +7,7 @@ import { Columns2, FileStack, Pencil } from 'lucide-react';
 import { IconButton, iconButtonVariants } from '@/components/ui/icon-button';
 import { useReadingDock } from '@/components/layout/reading-dock';
 import { cn } from '@/lib/cn';
+import { useShortcuts } from '@/hooks/use-shortcuts';
 import { useI18n } from '@/components/i18n-provider';
 
 interface PageActionsProps {
@@ -20,6 +21,7 @@ interface PageActionsProps {
 /** 桌面将对照、编辑放入常驻工具栏。手机保留页头入口。 */
 export function PageActions({ editHref, onEdit, sourceCount, splitOn, onToggleSplit }: PageActionsProps) {
   const { t } = useI18n();
+  const { key } = useShortcuts();
   const target = useReadingDock()?.actionSlot;
   const hasSources = sourceCount > 0;
   const compare = t(splitOn ? 'reader.stopCompare' : 'reader.compare');
@@ -30,7 +32,9 @@ export function PageActions({ editHref, onEdit, sourceCount, splitOn, onToggleSp
         if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.button === 0)
           onEdit?.();
       }}
-      data-tip={t('wiki.actions.edit')}
+      data-article-edit=""
+      aria-keyshortcuts={key('edit').aria}
+      data-tip={t('wiki.actions.edit') + ' · ' + key('edit').display}
       aria-label={t('wiki.actions.editLabel')}
       className={cn(
         iconButtonVariants({ size: target ? 'base' : 'sm' }),

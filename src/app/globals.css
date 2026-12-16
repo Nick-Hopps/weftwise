@@ -205,8 +205,10 @@
   --context-panel-width:      304px;
   --content-max-width:        65ch;
   /* 正文保持舒适行长，宽表格和代码块仍可在文章内部横向滚动。 */
-  --reading-max-width:        840px;
-  --wiki-prose-font: "Iowan Old Style", "Palatino Linotype", "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", STSong, SimSun, serif;
+  --reading-max-width:        calc(var(--wiki-reading-width, 740px) + 100px);
+  --wiki-prose-font: var(--reading-serif);
+  --reading-sans: var(--font-inter), -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --reading-serif: "Iowan Old Style", "Palatino Linotype", "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", STSong, SimSun, serif;
 
   /* ─── COMPONENT · z-index ───────────────────────────────────────────────── */
   --z-header:   20;
@@ -216,8 +218,8 @@
   --z-tooltip:  60;
 }
 
-html[data-reading-font="sans"] {
-  --wiki-prose-font: var(--font-inter), -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+[data-reading-font="sans"] {
+  --wiki-prose-font: var(--reading-sans);
 }
 
 /* Dark theme ------------------------------------------------------------------ */
@@ -850,6 +852,8 @@ html[data-reading-font="sans"] {
   background: rgb(var(--paper-face));
 }
 .wiki-reading-body {
+  /* 宽度设置表示文字行宽，纸边和正文内距另外计算。 */
+  --reading-max-width: calc(var(--wiki-reading-width, 740px) + 2 * clamp(20px, 5.8cqi, 50px) + 2px);
   position: relative;
   width: 100%;
   max-width: var(--reading-max-width);

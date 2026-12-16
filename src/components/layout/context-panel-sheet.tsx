@@ -23,7 +23,7 @@ export function ContextPanelSheet() {
 
 export function ContextDrawer({ active, close }: { active: boolean; close: () => void }) {
   const { t } = useI18n();
-  const sheetRef = useDialogFocus(active);
+  const sheetRef = useDialogFocus(active, true, close);
   useEffect(() => {
     if (!active) return;
     const prev = document.body.style.overflow;
@@ -44,13 +44,6 @@ export function ContextDrawer({ active, close }: { active: boolean; close: () =>
       role="dialog"
       aria-modal="true"
       aria-label={t('context.panel')}
-      onKeyDown={(event) => {
-        if (!event.currentTarget.contains(event.target as Node)) return;
-        if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
-          event.stopPropagation();
-          close();
-        }
-      }}
     >
       <button
         type="button"

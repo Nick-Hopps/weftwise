@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useState, type CSSProperties } from 'react';
+import { useWorkspaceShortcuts } from './use-workspace-shortcuts';
 import { usePathname } from 'next/navigation';
 import {
   useUIStore,
@@ -22,7 +23,6 @@ import { AskAiFloatingPanel } from './ask-ai-floating-panel';
 import { PanelResizer } from './panel-resizer';
 import {
   AI_DOCK_WIDTH,
-  hasWorkspaceOverlay,
   resolveWorkspace,
   ReaderLayoutContext,
   type ReaderLayout,
@@ -90,7 +90,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   useLayoutEffect(() => setActiveTab('outline'), [currentSubjectId]);
   const desktop = useMotionPresence(layout.navigation);
   const context = useMotionPresence(layout.docked);
-  const drawer = useDialogFocus(sidebarOpen);
+  const drawer = useDialogFocus(sidebarOpen, true, toggleSidebar);
   const drawerMotion = useMotionPresence(sidebarOpen);
 
   useEffect(() => {
@@ -113,17 +113,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('resize', onResize);
   }, [sidebarOpen, toggleSidebar]);
 
-  useEffect(() => {
-    if (mode === 'standard' || comparing) return;
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat) return;
-      if (hasWorkspaceOverlay()) return;
-      setMode('standard');
-    };
-    window.addEventListener('keydown', escape, true);
-    return () => window.removeEventListener('keydown', escape, true);
-  }, [mode, comparing]);
-
   const toggleNavigation = () => {
     if (layout.ai && !layout.navigation) minimizeAskAi();
     setMode('standard');
@@ -141,6 +130,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
     else if (layout.narrow) setDrawerOpen(!drawerOpen);
     else setDesktopContextOpen(!layout.docked);
   };
+
+  useWorkspaceShortcuts({
+    desktop: layout.desktop,
+    article: readerReady && reading,
+    comparing,
+    mode,
+    setMode,
+    toggleNavigation,
+    toggleContext,
+  });
 
   const handleMainDoubleClick = useCallback(
     (event: React.MouseEvent<HTMLElement>) => {
@@ -209,9 +208,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
           role="dialog"
           aria-label={t('nav.wikiNavigation')}
           aria-modal="true"
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') toggleSidebar();
-          }}
           className="fixed inset-0 z-sheet flex lg:hidden"
         >
           <button

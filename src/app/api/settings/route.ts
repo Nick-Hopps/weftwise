@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { z } from 'zod';
+import { getRawDb } from '@/server/db/client';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 import {
   getWikiLanguage,
   setWikiLanguage,
-  getReadingFont,
+  getReadingPreferences,
+  setReadingLineHeight,
+  setReadingWidth,
   setReadingFont,
-  getBodyFontSize,
   setBodyFontSize,
   getAgentMaxSteps,
   setAgentMaxSteps,
@@ -27,29 +28,14 @@ import {
   getWebSearchMaxResults,
   setWebSearchMaxResults,
 } from '@/server/db/repos/settings-repo';
-import {
-  WikiLanguageSchema,
-  BodyFontSizeSchema,
-  ReadingFontSchema,
-  AgentMaxStepsSchema,
-  AgentMaxTokensPerJobSchema,
-  AgentMaxParallelSubAgentsSchema,
-  AgentTaskRouterModeSchema,
-  AgentAutoCurateSchema,
-  IngestConcurrencySchema,
-  WebSearchProviderSchema,
-  WebSearchApiKeySchema,
-  WebSearchMaxResultsSchema,
-  type AppSettings,
-} from '@/lib/contracts';
+import { AppSettingsSchema, type AppSettings } from '@/lib/contracts';
 
 export const runtime = 'nodejs';
 
 function readSettings(): AppSettings {
   return {
     wikiLanguage: getWikiLanguage(),
-    bodyFontSize: getBodyFontSize(),
-    readingFont: getReadingFont(),
+    ...getReadingPreferences(),
     agentMaxSteps: getAgentMaxSteps(),
     agentMaxTokensPerJob: getAgentMaxTokensPerJob(),
     agentMaxParallelSubAgents: getAgentMaxParallelSubAgents(),
@@ -62,26 +48,20 @@ function readSettings(): AppSettings {
   };
 }
 
+function settingsResponse(request: NextRequest, settings: AppSettings) {
+  const headers = { 'Cache-Control': 'private, no-store' };
+  if (request.nextUrl.searchParams.get('view') !== 'workspace') return NextResponse.json(settings, { headers });
+  const { webSearchApiKey, ...visible } = settings;
+  return NextResponse.json({ ...visible, webSearchConfigured: !!webSearchApiKey.trim() }, { headers });
+}
+
 export async function GET(request: NextRequest) {
   const authError = requireAuth(request);
   if (authError) return authError;
-  return NextResponse.json(readSettings());
+  return settingsResponse(request, readSettings());
 }
 
-const PutBodySchema = z.object({
-  wikiLanguage: WikiLanguageSchema.optional(),
-  bodyFontSize: BodyFontSizeSchema.optional(),
-  readingFont: ReadingFontSchema.optional(),
-  agentMaxSteps: AgentMaxStepsSchema.optional(),
-  agentMaxTokensPerJob: AgentMaxTokensPerJobSchema.optional(),
-  agentMaxParallelSubAgents: AgentMaxParallelSubAgentsSchema.optional(),
-  agentTaskRouterMode: AgentTaskRouterModeSchema.optional(),
-  agentAutoCurate: AgentAutoCurateSchema.optional(),
-  ingestConcurrency: IngestConcurrencySchema.optional(),
-  webSearchProvider: WebSearchProviderSchema.optional(),
-  webSearchApiKey: WebSearchApiKeySchema.optional(),
-  webSearchMaxResults: WebSearchMaxResultsSchema.optional(),
-});
+const PutBodySchema = AppSettingsSchema.partial();
 
 export async function PUT(request: NextRequest) {
   const authError = requireAuth(request);
@@ -104,19 +84,24 @@ export async function PUT(request: NextRequest) {
     );
   }
 
-  const d = parsed.data;
-  if (d.wikiLanguage !== undefined) setWikiLanguage(d.wikiLanguage);
-  if (d.readingFont !== undefined) setReadingFont(d.readingFont);
-  if (d.bodyFontSize !== undefined) setBodyFontSize(d.bodyFontSize);
-  if (d.agentMaxSteps !== undefined) setAgentMaxSteps(d.agentMaxSteps);
-  if (d.agentMaxTokensPerJob !== undefined) setAgentMaxTokensPerJob(d.agentMaxTokensPerJob);
-  if (d.agentMaxParallelSubAgents !== undefined) setAgentMaxParallelSubAgents(d.agentMaxParallelSubAgents);
-  if (d.agentTaskRouterMode !== undefined) setAgentTaskRouterMode(d.agentTaskRouterMode);
-  if (d.agentAutoCurate !== undefined) setAgentAutoCurate(d.agentAutoCurate);
-  if (d.ingestConcurrency !== undefined) setIngestConcurrency(d.ingestConcurrency);
-  if (d.webSearchProvider !== undefined) setWebSearchProvider(d.webSearchProvider);
-  if (d.webSearchApiKey !== undefined) setWebSearchApiKey(d.webSearchApiKey);
-  if (d.webSearchMaxResults !== undefined) setWebSearchMaxResults(d.webSearchMaxResults);
+  const updated = getRawDb().transaction(() => {
+    const d = parsed.data;
+    if (d.readingWidth !== undefined) setReadingWidth(d.readingWidth);
+    if (d.readingLineHeight !== undefined) setReadingLineHeight(d.readingLineHeight);
+    if (d.wikiLanguage !== undefined) setWikiLanguage(d.wikiLanguage);
+    if (d.readingFont !== undefined) setReadingFont(d.readingFont);
+    if (d.bodyFontSize !== undefined) setBodyFontSize(d.bodyFontSize);
+    if (d.agentMaxSteps !== undefined) setAgentMaxSteps(d.agentMaxSteps);
+    if (d.agentMaxTokensPerJob !== undefined) setAgentMaxTokensPerJob(d.agentMaxTokensPerJob);
+    if (d.agentMaxParallelSubAgents !== undefined) setAgentMaxParallelSubAgents(d.agentMaxParallelSubAgents);
+    if (d.agentTaskRouterMode !== undefined) setAgentTaskRouterMode(d.agentTaskRouterMode);
+    if (d.agentAutoCurate !== undefined) setAgentAutoCurate(d.agentAutoCurate);
+    if (d.ingestConcurrency !== undefined) setIngestConcurrency(d.ingestConcurrency);
+    if (d.webSearchProvider !== undefined) setWebSearchProvider(d.webSearchProvider);
+    if (d.webSearchApiKey !== undefined) setWebSearchApiKey(d.webSearchApiKey);
+    if (d.webSearchMaxResults !== undefined) setWebSearchMaxResults(d.webSearchMaxResults);
 
-  return NextResponse.json(readSettings());
+    return readSettings();
+  })();
+  return settingsResponse(request, updated);
 }

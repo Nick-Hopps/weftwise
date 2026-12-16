@@ -1,5 +1,6 @@
 'use client';
 
+import { prefersReducedMotion } from '@/lib/device-appearance';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { readingInset } from './use-reading-resize-anchor';
@@ -140,7 +141,7 @@ export function ArticleToc({ headings, containerRef, useContainerScroll = false,
     const target = document.getElementById(heading.id);
     if (!target) return;
 
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reducedMotion = prefersReducedMotion();
     // 抽屉退场后紧凑目录重新占位，位置补偿会中断平滑滚动。先完成跳转再恢复布局。
     target.scrollIntoView({
       behavior: reducedMotion || slots?.onNavigate ? 'instant' : 'smooth',

@@ -47,7 +47,11 @@
 | `reading-navigation.ts` | 侧栏续读地址、未读完筛选与摘要更新、一次性搜索目标传递。新标签用随机通道接收一次定位词，限制主题、slug 与 15 秒时限。查询词不进入地址与阅读记录 |
 | `theme/graph-groups.ts` | 定义三组图谱标签色变量，图例与 Canvas 一致，独立于掌握度 |
 | `reading-metrics.ts` | 页头与助手共用汉字、英文词计数。阅读分钟数按每分钟 250 个计数单位向上取整，仅用于估计 |
-| `body-font-size.ts` | 正文字号 CSS 边界：校验并格式化 `px` 值，把 `app_settings.bodyFontSize` 同步到根变量 `--wiki-body-font-size` |
+| `body-font-size.ts` | `readingCssValues` 和 `applyReadingPreferences` 统一正文排版。服务端根节点、已确认的偏好和设置预览共用字号、行距与正文宽度 |
+| `device-appearance.ts` | 首屏脚本处理旧版明暗、系统跟随和本机减少动效。过渡、目录与图谱共用脚本端动效判定 |
+| `workspace-shortcuts.ts` / `keyboard.ts` | 12 项按键定义驱动平台显示、无障碍提示和命令分发。普通 Esc 过滤输入法、修饰键、重复与已消费事件 |
+| `workspace-settings.ts` | 设置和体检共享 `app-settings` 查询。工作台仅接收 `webSearchConfigured`，写入继续按修改字段提交 |
+| `task-results.ts` | 从持久化结果提取页面身份，去重后通过所属主题现存内容页解析标题与跳转链接 |
 
 ## 对外接口（关键类型）
 
@@ -133,6 +137,8 @@ researchProvenance job param { runId, approvalId, candidateId } // 仅服务端�
 - delivery view 暴露安全 lineage（source/child job/operation/touched page/commit）和脱敏错误，不暴露 claim token、lease 或原始敏感异常。
 - `researchProvenance` job param 只允许 Research coordinator 写入 child Ingest；公共 `/api/ingest` contract 不接受该字段。
 
+`contracts.ts` 中 `ReadingPreferences` 定义字体、字号、行距和目标宽度。`AppSettingsSchema` 校验设置入参，`WorkspaceSettingsSchema` 约束工作台读取结果。`TaskSummary` 区分排队、运行、完成、失败、取消及需登录标志，`TaskOverview` 是全局摘要，`TaskPage` 提供游标和可选的直接定位记录。
+
 ### `api-fetch.ts`
 
 约定所有客户端 HTTP 调用都通过它，以统一错误处理与 auth：
@@ -211,6 +217,7 @@ src/lib/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | P6 补齐排版、设备外观、脱敏设置与任务契约，统一快捷键。空地址 Markdown 图片只保留替代文字。 |
 | 2026-12-17 | P5 增加主题标识、整文件编辑版本、来源详情和体检处置明细契约。采集可改类型，任务区分取消与失败，补齐双语文案。 |
 | 2026-12-17 | P4 增加搜索预览、跨标签定位、结构标签色和可区分的问答引用契约，补齐中英文。 |
 | 2026-12-17 | 增加跨设备阅读契约、入口选择与正文定位、确认变更及学习路线的双语文案。 |

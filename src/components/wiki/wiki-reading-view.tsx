@@ -1,5 +1,6 @@
 'use client';
 
+import { isPlainEscape } from '@/lib/keyboard';
 import { createPortal } from 'react-dom';
 import { useReadingSession } from '@/hooks/use-reading-session';
 import { readingLabel } from '@/lib/reading-navigation';
@@ -174,7 +175,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   useEffect(() => {
     if (!scrollInColumn) return;
     const escape = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.repeat || hasWorkspaceOverlay())
+      if (!isPlainEscape(e) || hasWorkspaceOverlay())
         return;
       e.preventDefault();
       if (expanded) setExpanded(false);

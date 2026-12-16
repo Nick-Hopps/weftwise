@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useState, type TransitionEvent } from 'react';
 
-const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
+import { prefersReducedMotion, SYSTEM_REDUCE, watchMotionChange } from '@/lib/device-appearance';
 
 /**
  * 只为退场保留最后一次已打开的内容。传布尔开关，或由 state 持有的弹窗数据。
@@ -17,18 +17,18 @@ export function useMotionPresence<T>(value: T | null | undefined | false) {
       return;
     }
     if (!held) return;
-    const media = window.matchMedia?.(REDUCED_MOTION);
-    if (!media || media.matches || !window.TransitionEvent) {
+    const media = window.matchMedia?.(SYSTEM_REDUCE);
+    if (!media || prefersReducedMotion(media) || !window.TransitionEvent) {
       setHeld(null);
       return;
     }
     const finish = () => setHeld(null);
     // 过渡尚未开始便关闭、切到后台或外部样式取消过渡时可能没有 transitionend。
     const timer = window.setTimeout(finish, 260);
-    media.addEventListener?.('change', finish);
+    const stop = watchMotionChange(finish, media);
     return () => {
       window.clearTimeout(timer);
-      media.removeEventListener?.('change', finish);
+      stop();
     };
   }, [value, held]);
 

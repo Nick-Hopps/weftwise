@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { isPlainEscape } from '@/lib/keyboard';
+import { useShortcuts } from '@/hooks/use-shortcuts';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Command } from 'cmdk';
 import { ArrowUpRight, BookOpen, CornerDownLeft, FileText, Search, Sparkles, X } from 'lucide-react';
@@ -47,17 +49,6 @@ export function CommandPalette() {
   const open = useUIStore((s) => s.commandPaletteOpen);
   const toggle = useUIStore((s) => s.toggleCommandPalette);
 
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !e.repeat && !e.isComposing) {
-        e.preventDefault();
-        toggle();
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [toggle]);
-
   const presence = useMotionPresence(open);
   return presence.present ? <PageSearch close={toggle} open={open} motion={presence.props} /> : null;
 }
@@ -65,6 +56,7 @@ export function CommandPalette() {
 function PageSearch({ close, open, motion }: { close: () => void; open: boolean; motion: MotionProps }) {
   const { t } = useI18n();
   const router = useRouter();
+  const { apple } = useShortcuts();
   const dialog = useDialogFocus(open);
   const field = useRef<HTMLInputElement>(null);
   const [previous, setPrevious] = useState<PreviousSearch | null>(null);
@@ -155,7 +147,8 @@ function PageSearch({ close, open, motion }: { close: () => void; open: boolean;
           }
         }}
         onKeyDown={(event) => {
-          if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+          if (isPlainEscape(event.nativeEvent)) {
+            event.preventDefault();
             event.stopPropagation();
             close();
           }
@@ -381,7 +374,7 @@ function PageSearch({ close, open, motion }: { close: () => void; open: boolean;
           <Kbd className="ml-3">↵</Kbd>
           {t('search.open')}
           <Kbd className="ml-3">
-            {typeof navigator !== 'undefined' && /mac/i.test(navigator.platform) ? '⌘' : t('search.ctrl')} ↵
+            {apple ? '⌘' : t('search.ctrl')} ↵
           </Kbd>
           {t('search.newTab')}
           <Kbd className="ml-auto">Esc</Kbd>

@@ -135,7 +135,7 @@ Lint 组合确定性扫描与语义证据校验。finding 身份包含 v1 描述
 
 阅读 `stores/ui-store.ts` 的 `UI_STORE_VERSION`、`migratePersisted`、`setCurrentSubject` 与 partialize；以及 `lib/api-fetch.ts`、`hooks/use-switch-subject.ts`、`components/subjects/page-subject-sync.tsx`。
 
-UI 状态放 Zustand，当前 persist v7；全局设置/读者背景由服务器保存，不镜像进 store。`useApiFetch` 为适用的 GET 自动添加 Subject，写请求由调用方显式提供作用域。页面自报的 Subject 用来同步 store/cookie 与记忆路径，切换过程必须避免旧页面 effect 把新选择写回。
+UI 状态放 Zustand，当前 persist v9。全局设置/读者背景由服务器保存，不镜像进 store。`useApiFetch` 为适用的 GET 自动添加 Subject，写请求由调用方显式提供作用域。页面自报的 Subject 用来同步 store/cookie 与记忆路径，切换过程必须避免旧页面 effect 把新选择写回。
 
 `hooks/use-job-stream.ts` 消费持久化 SSE；服务端按 `Last-Event-Id` 对应 rowid 续播。解释卡片与高亮分别由 `use-explain-cards`、`use-highlights` 管理。
 
@@ -147,11 +147,17 @@ UI 状态放 Zustand，当前 persist v7；全局设置/读者背景由服务器
 
 桌面布局由 `layout/workspace-layout.ts` 根据窗口、阅读模式、来源对照和本机偏好推导。普通模式在 1440px 起默认停靠右栏，1280–1439px 默认只显示左栏，1024–1279px 按需从右侧打开抽屉。阅读模式收起左栏，专注模式隐藏两栏及目录。Esc 优先退出浮层和来源对照，再退出临时布局。左栏收起时，主题和搜索入口移到内容工具栏。窄于 1024px 继续使用手机抽屉。
 
-侧栏宽度分别记忆，拖动分隔线或聚焦后按左右方向键调整，Home / End 到达当前边界，双击恢复单侧默认宽度。设置 → 通用 → 阅读 → 恢复默认布局重置本机左右栏。应用主题、字号与阅读记录保持不变。
+侧栏宽度分别记忆，拖动分隔线或聚焦后按左右方向键调整，Home / End 到达当前边界，双击恢复单侧默认宽度。设置 → 通用 → 恢复默认布局重置本机左右栏。应用主题、字号与阅读记录保持不变。
 
 阅读布局由导航、正文与阅读助手组成。`layout/reading-dock.tsx` 把同一套目录、进度和页面动作接到右栏、抽屉及桌面工具栏。普通视图跟踪主滚动区，来源对照单独跟踪正文列。顶部和助手底部显示本次滚动到的正文比例，文末导航不计入分母。侧栏状态独立持久化，信息栏显示最远进度。短文在入场动画结束后复测，避免把临时位移算作可滚动内容。
 
 正文偏好通过全局设置注入根属性和 CSS 变量。阅读页显式传入 `interactive`，`lib/reading-media.ts` 在 KaTeX 处理前保留代码、公式、表格的块锚点。双链预览使用 `view=preview`，仅返回索引摘要等字段。阅读助手的出入链可能来自其他主题，`useSubjectDirectory` 用来源主题 ID 查找名称和跳转所需的 slug。`wiki/source-comparison.tsx` 负责分栏、调宽、文件滚动位置及缩放。选文定位限定在本地可见文本，`source-position.ts` 验证唯一匹配后创建 DOM Range。HTML 和 PDF 沿用独立预览。正文选区/空白双击触发问答，Graph 显示结构或掌握度。Subjects 支持创建、切换、删除和 ZIP 迁移，Tags/Health/History 复用工作台布局，Settings 汇集全局参数、读者背景、Web Search、模型和用量。Models 通过 `/api/settings/models` 检查本机 CLI、管理独立 Codex 授权和编辑文本路由。账号由 CLI 管理，路由以项目目录的 `llm-config.json` 为准。专用凭据目录必须与 vault 分离。修改默认文本模型会固定原有生图选择，向量和图片任务只读。
+
+### 设置、快捷键与任务
+
+打开设置，输入「行距」后快速调整并刷新文章。`layout/use-reading-preferences.ts` 合并连续修改，`lib/workspace-settings.ts` 读取工作台的脱敏视图，根布局读取同一份服务端排版。切到另一个浏览器时能读到相同正文设置。`lib/device-appearance.ts` 负责首帧配色与减少动效，`DeviceAppearance` 继续监听系统配色。`lib/workspace-shortcuts.ts` 提供速查、提示和按键匹配，`layout/use-workspace-shortcuts.ts` 统一处理导航。编辑器在本地处理保存。
+
+从顶栏打开 `/tasks`，对照 `shared/global-job-tracker.tsx` 和 `server/db/repos/task-center-repo.ts`。首页和菜单共用摘要。排队任务在执行前不占 SSE，详情与日志共用同一条流。旧事件可能先回放上次失败，再出现重试。`tasks/task-detail.tsx` 只在服务端发出 `final` 时确认本次结果。任务 ID 可以跨主题定位，打开文章前还要按任务的主题核对页面目录。取消、重试与登录恢复沿用各自的服务端约束。
 
 ### 编辑和管理
 

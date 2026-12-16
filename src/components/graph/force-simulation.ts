@@ -3,6 +3,7 @@
  * 提供持续的"呼吸感"与拖拽交互。纯 TS，无 React 依赖。
  */
 
+import { prefersReducedMotion, SYSTEM_REDUCE, watchMotionChange } from '@/lib/device-appearance';
 import type cytoscape from 'cytoscape';
 
 export interface SimulationHandle {
@@ -29,9 +30,9 @@ export function startForceSimulation(cy: cytoscape.Core, params: ForceParams): S
   const GRAVITY = 0.005;
   const VELOCITY_DECAY = 0.6;
 
-  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const reduced = window.matchMedia?.(SYSTEM_REDUCE);
   const resume = () => {
-    if (reduced?.matches) return;
+    if (prefersReducedMotion(reduced)) return;
     alpha = Math.max(alpha, ALPHA_REHEAT);
     if (rafId === null) rafId = requestAnimationFrame(tick);
   };
@@ -50,7 +51,7 @@ export function startForceSimulation(cy: cytoscape.Core, params: ForceParams): S
   };
   cy.on('grab', 'node', onGrab);
   cy.on('free', 'node', onFree);
-  reduced?.addEventListener?.('change', freeze);
+  const unsubscribe = watchMotionChange(freeze, reduced);
 
   const vel = new Map<string, { vx: number; vy: number }>();
   cy.nodes().forEach((n) => {
@@ -59,7 +60,7 @@ export function startForceSimulation(cy: cytoscape.Core, params: ForceParams): S
 
   function tick() {
     rafId = null;
-    if (alpha < ALPHA_MIN || reduced?.matches) return;
+    if (alpha < ALPHA_MIN || prefersReducedMotion(reduced)) return;
     alpha *= 1 - ALPHA_DECAY;
 
     const nodes = cy.nodes();
@@ -131,7 +132,7 @@ export function startForceSimulation(cy: cytoscape.Core, params: ForceParams): S
       freeze();
       cy.off('grab', 'node', onGrab);
       cy.off('free', 'node', onFree);
-      reduced?.removeEventListener?.('change', freeze);
+      unsubscribe();
     },
     freeze,
   };

@@ -16,6 +16,7 @@ import {
   FileType2,
   Hash,
   History,
+  Keyboard,
   Pin,
   SquarePlus,
   Search,
@@ -41,6 +42,7 @@ import { Tag } from '@/components/ui/tag';
 import { wikiSlugFromPath } from '@/lib/route-params';
 import { WeftwiseMark } from '@/components/shared/weftwise-mark';
 import { useLintSummary } from '@/hooks/use-lint-summary';
+import { useShortcuts } from '@/hooks/use-shortcuts';
 import { useI18n } from '@/components/i18n-provider';
 import { groupPagesInOrder } from './sidebar-order';
 
@@ -94,6 +96,7 @@ export function MobileSidebar({ onNavigate }: { onNavigate: () => void }) {
 
 export function Sidebar({ onNavigate, active = true, state }: SidebarProps) {
   const { t } = useI18n();
+  const { key } = useShortcuts();
   const pathname = usePathname();
   const { collapsedGroups, setCollapsedGroups, sections, setSections } = state;
   const mobile = !!onNavigate;
@@ -149,7 +152,8 @@ export function Sidebar({ onNavigate, active = true, state }: SidebarProps) {
     const active = href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(href + '/');
     return (
       <Link href={href === '/' ? home : href} onClick={onNavigate} aria-current={active ? 'page' : undefined}
-        title={compact ? name : undefined}
+        title={compact ? name : href === '/ingest' ? name + ' · ' + key('ingest').display : undefined}
+        aria-keyshortcuts={href === '/ingest' ? key('ingest').aria : undefined}
         className={cn('flex items-center rounded-md text-sm font-medium transition-colors focus-ring',
           compact ? 'relative h-9 w-9 justify-center' : 'min-h-10 gap-2.5 px-3 lg:min-h-9 lg:text-base',
           active ? 'bg-accent-subtle font-semibold text-accent-strong' : 'text-foreground-secondary hover:bg-subtle hover:text-foreground')}>
@@ -192,13 +196,13 @@ export function Sidebar({ onNavigate, active = true, state }: SidebarProps) {
       )}
       <nav aria-label={t('nav.tools')} className="shrink-0 space-y-0.5 border-b border-border px-3 py-3 lg:pb-3.5 lg:pt-1.5">
         {!mobile && active && (
-          <button type="button" onClick={openSearch} aria-label={t('nav.openSearch')}
+          <button type="button" onClick={openSearch} aria-label={t('nav.openSearch', { keys: key('search').display })} aria-keyshortcuts={key('search').aria}
             aria-describedby="search-default-scope" title={t('search.all')}
             className="mb-3 flex h-9 w-full items-center gap-2.5 rounded-md border border-border bg-surface px-3 text-sm text-foreground-tertiary shadow-xs transition-colors hover:border-border-strong focus-ring">
             <Search className="h-4 w-4 shrink-0" aria-hidden />
             <span className="min-w-0 flex-1 truncate text-left">{t('nav.searchPrompt')}</span>
             <span id="search-default-scope" className="sr-only">{t('search.all')}</span>
-            <Kbd className="shrink-0 border-none bg-transparent p-0">⌘K</Kbd>
+            <Kbd className="shrink-0 border-none bg-transparent p-0">{key('search').display}</Kbd>
           </button>
         )}
         {navItem('/', Compass, t('nav.explore'))}
@@ -379,9 +383,21 @@ export function Sidebar({ onNavigate, active = true, state }: SidebarProps) {
       <div className="shrink-0 space-y-0.5 border-t border-border px-3 py-3 lg:flex lg:items-center lg:gap-1 lg:space-y-0 lg:px-4 lg:py-2.5">
         {navItem('/health', Activity, t('nav.health'), criticalCount)}
         {navItem('/history', History, t('nav.history'))}
+        {!mobile && (
+          <IconButton
+            aria-label={t('settings.shortcuts')}
+            aria-keyshortcuts={key('shortcuts').aria}
+            title={t('settings.shortcuts') + ' · ' + key('shortcuts').display}
+            className="ml-auto"
+            onClick={() => useUIStore.getState().setShortcutsDialogOpen(true)}
+          >
+            <Keyboard aria-hidden />
+          </IconButton>
+        )}
         <button type="button" aria-label={t('nav.openSettings')}
-          title={t('settings.title')}
-          className="flex min-h-10 w-full items-center gap-3 rounded-md px-3 text-sm font-medium text-foreground-secondary transition-colors hover:bg-subtle hover:text-foreground focus-ring lg:ml-auto lg:min-h-9 lg:w-9 lg:justify-center lg:px-0"
+          aria-keyshortcuts={key('settings').aria}
+          title={t('settings.title') + ' · ' + key('settings').display}
+          className="flex min-h-10 w-full items-center gap-3 rounded-md px-3 text-sm font-medium text-foreground-secondary transition-colors hover:bg-subtle hover:text-foreground focus-ring lg:min-h-9 lg:w-9 lg:justify-center lg:px-0"
           onClick={() => { onNavigate?.(); openSettingsDialog(); }}>
           <Settings2 className="h-[17px] w-[17px]" aria-hidden /><span className="lg:sr-only">{t('settings.title')}</span>
         </button>

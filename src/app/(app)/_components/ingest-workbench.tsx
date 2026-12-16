@@ -35,7 +35,7 @@ import { ResearchBriefDialog } from '@/components/health/research-brief-dialog';
 import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { MAX_PROMPT_TOPIC_LENGTH } from '@/lib/research-plan';
 import { isImeComposing } from '@/lib/keyboard';
-import { withSubjectParam } from '@/lib/subject-nav';
+import { resultSlugs, taskArticleLinks } from '@/lib/task-results';
 import type { CheckpointProgress, Job, WikiPage } from '@/lib/contracts';
 import { dispatchJobStarted } from '@/lib/job-started-event';
 import { useI18n } from '@/components/i18n-provider';
@@ -141,14 +141,8 @@ function IngestTaskDetail({
       ]);
       if (!jobRes.ok || !pagesRes.ok) throw new Error('Cannot read ingest result');
       const { resultJson } = (await jobRes.json()) as Job;
-      const result = JSON.parse(resultJson ?? '{}') as { pagesCreated?: string[]; pagesUpdated?: string[] };
       const pages = (await pagesRes.json()) as WikiPage[];
-      const titles = new Map(pages.filter((p) => !p.tags?.includes('meta')).map((p) => [p.slug, p.title]));
-      const slugs = new Set([...(result.pagesCreated ?? []), ...(result.pagesUpdated ?? [])]);
-      return Array.from(slugs).flatMap((page) => {
-        const title = titles.get(page);
-        return title ? [{ title, href: withSubjectParam('/wiki/' + page, subjectSlug!) }] : [];
-      });
+      return taskArticleLinks(resultSlugs(JSON.parse(resultJson ?? '{}')), pages, subjectSlug!);
     },
   });
 

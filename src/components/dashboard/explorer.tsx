@@ -1,5 +1,6 @@
 'use client';
 
+import { prefersReducedMotion, watchMotionChange } from '@/lib/device-appearance';
 import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
@@ -125,6 +126,7 @@ export function Explorer({ data, subjectSlug }: { data: Exploration; subjectSlug
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
                   {current.tags[0] ? (
                     <Link
+                      prefetch={false}
                       href={withSubjectParam('/tags/' + encodeURIComponent(current.tags[0]), subjectSlug)}
                       className="truncate rounded hover:underline focus-ring"
                     >
@@ -490,8 +492,7 @@ function useMapMotion(slug: string, points: Array<Position & { page: Page }>) {
     previous.current = { center: slug, positions };
     const root = field.current;
     if (!root || !last || last.center === slug || !root.animate) return;
-    const media = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-    if (media?.matches) return;
+    if (prefersReducedMotion()) return;
 
     const width = root.clientWidth;
     const height = root.clientHeight;
@@ -514,9 +515,9 @@ function useMapMotion(slug: string, points: Array<Position & { page: Page }>) {
       );
     }
     const cancel = () => animations.forEach((animation) => animation.cancel());
-    media?.addEventListener?.('change', cancel);
+    const unsubscribe = watchMotionChange(cancel);
     return () => {
-      media?.removeEventListener?.('change', cancel);
+      unsubscribe();
       cancel();
     };
   }, [slug, points]);

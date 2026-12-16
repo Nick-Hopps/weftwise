@@ -17,3 +17,18 @@ export function isImeComposing(e: React.KeyboardEvent<Element>): boolean {
 export function blockImeEnterSubmit(e: React.KeyboardEvent<HTMLFormElement>): void {
   if (e.key === 'Enter' && isImeComposing(e)) e.preventDefault();
 }
+
+/** 原生监听和 React 的 nativeEvent 共用，避免一次 Esc 关闭多层，保留输入法候选操作。 */
+export function isPlainEscape(event: KeyboardEvent): boolean {
+  return (
+    event.key === 'Escape' &&
+    !event.isComposing &&
+    event.keyCode !== 229 &&
+    !event.defaultPrevented &&
+    !event.repeat &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey
+  );
+}

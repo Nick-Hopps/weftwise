@@ -27,12 +27,13 @@ import { useCurrentSubject } from '@/hooks/use-current-subject';
 import { SubjectBadge } from '@/components/subjects/subject-badge';
 import { SubjectSwitcher } from './subject-switcher';
 import { useReadingDock } from './reading-dock';
-import { IngestPill } from './ingest-pill';
+import { JobsPanel } from '@/components/shared/jobs-panel';
 import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
 import type { WorkspaceMode } from './workspace-layout';
 import { cn } from '@/lib/cn';
 import { displayTitleForSlug } from '@/lib/path-display';
 import { wikiSlugFromPath, decodeRouteSegment } from '@/lib/route-params';
+import { useShortcuts } from '@/hooks/use-shortcuts';
 import { useI18n } from '@/components/i18n-provider';
 
 interface PageLite {
@@ -76,6 +77,7 @@ function Breadcrumb({ pathname }: { pathname: string }) {
       sources: t('nav.sources'),
       health: t('nav.health'),
       history: t('nav.history'),
+      tasks: t('tasks.title'),
     };
     segments.push({ label: labels[pathname.split('/')[1]] ?? t('nav.wiki') });
   }
@@ -135,6 +137,9 @@ export function Header({
 }: HeaderProps) {
   const { t } = useI18n();
   const pathname = usePathname();
+  const { key } = useShortcuts();
+  const searchLabel = t('nav.openSearch', { keys: key('search').display });
+  const askLabel = t('nav.askWikiShortcut', { keys: key('ask').display });
   const dock = useReadingDock();
   const router = useRouter();
   const { name, id, byId } = useSubjectDirectory();
@@ -149,7 +154,7 @@ export function Header({
 
   return (
     <header className="relative z-header flex h-header shrink-0 items-center gap-1 border-b border-border-subtle bg-surface px-2 sm:gap-2 sm:px-4 lg:pr-5">
-      <IconButton onClick={toggleSidebar} aria-label={t('nav.openNavigation')} className="lg:hidden">
+      <IconButton onClick={toggleSidebar} aria-keyshortcuts={key('navigation').aria} aria-label={t('nav.openNavigation')} className="lg:hidden">
         <Menu />
       </IconButton>
       {!comparing && (
@@ -158,7 +163,8 @@ export function Header({
           aria-label={collapseLabel}
           aria-expanded={navigation}
           className="tip tip-bl hidden lg:inline-flex"
-          data-tip={collapseLabel}
+          aria-keyshortcuts={key('navigation').aria}
+          data-tip={collapseLabel + ' · ' + key('navigation').display}
         >
           {navigation ? <PanelLeftClose /> : <PanelLeftOpen />}
         </IconButton>
@@ -194,8 +200,9 @@ export function Header({
         (desktop ? (
           <IconButton
             onClick={toggleCommandPalette}
-            aria-label={t('nav.openSearch')}
-            title={t('nav.openSearch')}
+            aria-label={searchLabel}
+            aria-keyshortcuts={key('search').aria}
+            title={searchLabel}
           >
             <Search />
           </IconButton>
@@ -203,12 +210,13 @@ export function Header({
           <button
             type="button"
             onClick={toggleCommandPalette}
-            aria-label={t('nav.openSearch')}
+            aria-label={searchLabel}
+            aria-keyshortcuts={key('search').aria}
             className="hidden h-9 items-center gap-2 rounded-md border border-border bg-canvas px-3 text-sm text-foreground-tertiary hover:bg-subtle focus-ring sm:flex"
           >
             <Search className="h-4 w-4" aria-hidden />
             {t('nav.searchPrompt')}
-            <Kbd>⌘K</Kbd>
+            <Kbd>{key('search').display}</Kbd>
           </button>
         ))}
       {article && desktop && !comparing && (
@@ -224,7 +232,8 @@ export function Header({
               onClick={() => onModeChange(value)}
               aria-label={t(label)}
               aria-pressed={mode === value}
-              data-tip={t(label)}
+              aria-keyshortcuts={value === 'focus' ? key('focus').aria : undefined}
+              data-tip={value === 'focus' ? t(label) + ' · ' + key('focus').display : t(label)}
               className={cn(
                 'tip tip-b w-8 [&>svg]:h-4 [&>svg]:w-4',
                 mode === value && 'bg-surface text-accent-strong shadow-sm hover:bg-surface',
@@ -238,7 +247,7 @@ export function Header({
       {article && desktop && (
         <div ref={dock?.setActionSlot} className="flex shrink-0 items-center gap-1 border-r border-border-subtle pr-2 empty:hidden"/>
       )}
-      <IngestPill />
+      <JobsPanel quiet={mode === 'focus' || comparing} />
       <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
         {!desktop && (
           <IconButton onClick={toggleCommandPalette} aria-label={t('nav.search')} className="sm:hidden">
@@ -256,8 +265,9 @@ export function Header({
         <button
           type="button"
           onClick={() => openAskAi()}
-          aria-label={t('nav.askWikiShortcut')}
-          data-tip={t('nav.askWikiShortcut')}
+          aria-label={askLabel}
+          aria-keyshortcuts={key('ask').aria}
+          data-tip={askLabel}
           className="tip tip-br inline-flex h-9 items-center gap-1.5 rounded-md bg-accent px-2.5 text-sm font-medium text-accent-fg shadow-xs transition-colors hover:bg-accent-hover focus-ring sm:mx-1 sm:px-3 lg:h-[33px]"
         >
           <Sparkles className="h-4 w-4" aria-hidden />
@@ -268,7 +278,8 @@ export function Header({
             onClick={onToggleContext}
             aria-pressed={contextOpen}
             aria-label={contextOpen ? t('nav.closeContext') : t('nav.openContext')}
-            data-tip={contextOpen ? t('nav.hideContext') : t('nav.showContext')}
+            aria-keyshortcuts={key('context').aria}
+            data-tip={t(contextOpen ? 'nav.hideContext' : 'nav.showContext') + ' · ' + key('context').display}
             className={cn('tip tip-br', contextOpen && 'bg-accent-subtle text-accent-strong')}
           >
             <PanelRight />

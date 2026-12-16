@@ -1,395 +1,169 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronRight, CircleX, KeyRound, Loader2, ListTodo, Square, Trash2, X } from 'lucide-react';
-import { useJobStream } from '@/hooks/use-job-stream';
-import type { JobStreamStatus } from '@/hooks/job-stream-logic';
-import { apiFetch } from '@/lib/api-fetch';
-import { IconButton } from '@/components/ui/icon-button';
-import { cn } from '@/lib/cn';
-import { latestToolName, stripLegacyToolActivityIcon } from '@/lib/tool-activity';
-import { currentUrlAuthChallenge, type UrlAuthSubmissionResult } from '@/lib/ingest-auth';
-import { dispatchJobStarted } from '@/lib/job-started-event';
-import { dispatchResearchRunUpdated } from '@/lib/research-run-updated-event';
-import { IngestAuthDialog } from '@/app/(app)/_components/ingest-auth-dialog';
-import { JobDetailDialog } from './job-detail-dialog';
-import { ToolActivityIcon } from './tool-activity-icon';
-import {
-  jobTypeVerb,
-  requestTrackedJobCancel,
-  shouldRefreshPageForCompletedJob,
-  summarizeJobsPanel,
-  type TrackedJob,
-} from './jobs-panel-state';
-import {
-  finishUrlAuthRecovery,
-  initialUrlAuthRecoveryState,
-  selectUrlAuthRecovery,
-  type UrlAuthRecoveryRequest,
-} from './url-auth-recovery-state';
+import Link from 'next/link';
+import { useEffect, useRef, useState } from 'react';
+import { ChevronRight, ListChecks, X } from 'lucide-react';
+import { usePathname } from 'next/navigation';
 import { useI18n } from '@/components/i18n-provider';
+import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/icon-button';
+import { OverlayPortal, useOverlayMotion } from '@/components/ui/overlay-portal';
+import { useDialogFocus } from '@/hooks/use-dialog-focus';
+import { isImeComposing } from '@/lib/keyboard';
+import { useTaskActivity } from './global-job-tracker';
+import { taskMenuRows } from './jobs-panel-state';
+import { TaskLabel, TaskStatus, taskTitle } from './task-status';
 
-export type { TrackedJob } from './jobs-panel-state';
-
-function RowStatusIcon({ status, queueStatus }: { status: string; queueStatus: string }) {
-  if (status === 'completed') return <Check className="h-3.5 w-3.5 text-success" />;
-  if (status === 'failed') return <X className="h-3.5 w-3.5 text-danger" />;
-  if (queueStatus === 'pending' && status === 'idle')
-    return <ListTodo className="h-3.5 w-3.5 text-foreground-tertiary" />;
-  return <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />;
-}
-
-/** 单任务行：running 时持有自己的 SSE 订阅；终态后驻留，等待单条或批量清理。 */
-function JobRow({
-  job,
-  onRemove,
-  onStatusChange,
-  onOpenAuth,
-}: {
-  job: TrackedJob;
-  onRemove: (id: string) => void;
-  onStatusChange: (id: string, status: JobStreamStatus) => void;
-  onOpenAuth: (request: UrlAuthRecoveryRequest) => void;
-}) {
+const href = (id: string) => '/tasks?task=' + encodeURIComponent(id);
+export function JobsPanel({ quiet = false }: { quiet?: boolean }) {
   const { t } = useI18n();
-  // pending 行不建 SSE（浏览器每域 SSE 连接有限；轮询会在其转 running 后接上）
-  const streamId = job.queueStatus === 'running' ? job.id : null;
-  const { events, status, latestMessage } = useJobStream(streamId, job.reconnectKey);
-  const [detailOpen, setDetailOpen] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
-  const [authCancelling, setAuthCancelling] = useState(false);
-  const [authCancelError, setAuthCancelError] = useState<string | null>(null);
-  const queryClient = useQueryClient();
-  const router = useRouter();
-  const refreshedCompletion = useRef(false);
-
-  const isCompleted = status === 'completed';
-  const isFailed = status === 'failed';
-  const wasCancelled = events.some((e) => e.type === 'job:cancelled');
-  const latestTool = latestToolName(events);
-  const authChallenge = useMemo(() => currentUrlAuthChallenge(events), [events]);
-  const authRequest = useMemo<UrlAuthRecoveryRequest | null>(() => authChallenge ? {
-    jobId: job.id,
-    subjectId: job.subjectId,
-    label: job.label,
-    challenge: authChallenge,
-  } : null, [authChallenge, job.id, job.label, job.subjectId]);
-
+  const { data, notice, dismiss, error } = useTaskActivity();
+  const pathname = usePathname();
+  const button = useRef<HTMLButtonElement>(null);
+  const [right, setRight] = useState<number>();
+  const open = right !== undefined;
+  const count = data?.active.length ?? 0;
+  const alert = notice?.status === 'failed';
+  const attention = !!data?.attention.length || alert || error;
   useEffect(() => {
-    onStatusChange(job.id, status);
-  }, [job.id, onStatusChange, status]);
-
-  // 任一 job 完成 → 失效列表缓存（保持旧 GlobalJobTracker 语义）
+    setRight(undefined);
+  }, [pathname]);
   useEffect(() => {
-    if (!isCompleted) {
-      refreshedCompletion.current = false;
-      return;
-    }
-    queryClient.invalidateQueries({ queryKey: ['pages'] });
-    queryClient.invalidateQueries({ queryKey: ['page-detail'] });
-    if (job.type === 'ingest') {
-      queryClient.invalidateQueries({ queryKey: ['sources'] });
-    }
-    if (
-      shouldRefreshPageForCompletedJob(job.type, status)
-      && !refreshedCompletion.current
-    ) {
-      refreshedCompletion.current = true;
-      router.refresh();
-    }
-  }, [isCompleted, job.type, queryClient, router, status]);
-
-  const handleCancel = async () => {
-    if (cancelling) return;
-    setCancelling(true);
-    try {
-      await apiFetch(`/api/jobs/${job.id}/cancel`, { method: 'POST' });
-    } catch {
-      // 结果由 SSE 终态事件反映
-    } finally {
-      setCancelling(false);
-    }
-  };
-
-  const handleAuthCancel = async () => {
-    if (!authRequest || authCancelling) return;
-    setAuthCancelling(true);
-    setAuthCancelError(null);
-    try {
-      await requestTrackedJobCancel(job.id, apiFetch);
-      onRemove(job.id);
-    } catch {
-      setAuthCancelError(t('jobs.cancelFailed'));
-    } finally {
-      setAuthCancelling(false);
-    }
-  };
-
+    if (!open) return;
+    const move = () => setRight(window.innerWidth - (button.current?.getBoundingClientRect().right ?? 12));
+    window.addEventListener('resize', move);
+    return () => window.removeEventListener('resize', move);
+  }, [open]);
   return (
     <>
-      <li className="flex flex-col gap-1.5 px-4 py-3">
-        <div className="flex items-center gap-2">
-          <RowStatusIcon status={status} queueStatus={job.queueStatus} />
-          <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
-            <span className="text-foreground-secondary">{t(jobTypeVerb(job.type))}</span>{' '}
-            <span className="font-mono">{job.label}</span>
+      <IconButton
+        ref={button}
+        aria-label={t('tasks.title')}
+        title={t('tasks.title')}
+        data-tasks-trigger=""
+        data-attention={attention || undefined}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        className="relative aria-expanded:bg-accent-subtle aria-expanded:text-accent-strong"
+        onClick={(e) => {
+          if (open) dismiss();
+          setRight(open ? undefined : window.innerWidth - e.currentTarget.getBoundingClientRect().right);
+        }}
+      >
+        <ListChecks />
+        {(!!count || attention) && (
+          <span aria-hidden className="task-count">
+            {count ? (count > 99 ? '99+' : count) : null}
           </span>
-          {status === 'streaming' && (
-            <IconButton
-              size="sm"
-              onClick={handleCancel}
-              disabled={cancelling}
-              aria-label={t('jobs.stop')}
-              className="tip tip-l"
-              data-tip={t('jobs.stop')}
-            >
-              <Square />
-            </IconButton>
-          )}
-          {isFailed && authRequest && (
-            <>
-              <IconButton
-                size="sm"
-                onClick={() => onOpenAuth(authRequest)}
-                disabled={authCancelling}
-                aria-label={t('ingest.auth.retryAction')}
-                className="tip tip-l"
-                data-tip={t('ingest.auth.retryAction')}
-              >
-                <KeyRound />
-              </IconButton>
-              <IconButton
-                size="sm"
-                onClick={handleAuthCancel}
-                disabled={authCancelling}
-                aria-label={t('jobs.cancelTask')}
-                className="tip tip-l text-danger hover:text-danger"
-                data-tip={t('jobs.cancelTask')}
-              >
-                {authCancelling ? <Loader2 className="animate-spin" /> : <CircleX />}
-              </IconButton>
-            </>
-          )}
-          {(isCompleted || isFailed) && !authRequest && (
-            <IconButton size="sm" onClick={() => onRemove(job.id)} aria-label={t('jobs.dismiss')}>
-              <X />
-            </IconButton>
-          )}
-        </div>
-        <p className="flex items-center gap-1.5 truncate pl-[22px] text-xs text-foreground-tertiary">
-          {latestTool && <ToolActivityIcon tool={latestTool} className="h-3 w-3 shrink-0" />}
-          <span className="truncate">
-          {job.queueStatus === 'pending' && status === 'idle'
-            ? t('jobs.queued')
-            : isFailed
-              ? wasCancelled
-                ? t('jobs.cancelled')
-                : authRequest
-                  ? t('ingest.auth.choiceRequired')
-                  : (latestTool ? stripLegacyToolActivityIcon(latestMessage) : latestMessage) || t('jobs.failed')
-              : (latestTool ? stripLegacyToolActivityIcon(latestMessage) : latestMessage) || '…'}
-          </span>
-        </p>
-        {authCancelError && (
-          <p role="alert" className="pl-[22px] text-xs text-danger">
-            {authCancelError}
-          </p>
         )}
-        {(isFailed || events.length > 0) && (
-          <button
-            type="button"
-            onClick={() => setDetailOpen(true)}
-            className={cn(
-              'self-start pl-[22px] text-xs font-medium focus-ring',
-              isFailed && !wasCancelled ? 'text-danger' : 'text-accent',
-            )}
+      </IconButton>
+      <OverlayPortal>
+        {open && (
+          <TaskPopover
+            right={right}
+            close={() => {
+              setRight(undefined);
+              dismiss();
+            }}
+          />
+        )}
+      </OverlayPortal>
+      {notice && !open && !quiet && pathname !== '/tasks' && (
+        <div role={alert ? 'alert' : 'status'} className="task-notice">
+          <Link
+            href={href(notice.id)}
+            prefetch={false}
+            onClick={dismiss}
+            className="focus-ring flex min-w-0 flex-1 items-center gap-2 rounded-sm py-1"
           >
-            {isFailed && !wasCancelled ? t('jobs.viewError') : t('jobs.viewDetails')}
-          </button>
-        )}
-      </li>
-      <JobDetailDialog
-        jobId={job.id}
-        events={events}
-        status={status}
-        open={detailOpen}
-        onClose={() => setDetailOpen(false)}
-      />
+            <TaskStatus item={notice} />
+            <span className="truncate text-sm">{taskTitle(notice, t)}</span>
+            <ChevronRight className="shrink-0" size={15} aria-hidden />
+          </Link>
+          <IconButton size="sm" aria-label={t('jobs.close')} onClick={dismiss}>
+            <X />
+          </IconButton>
+        </div>
+      )}
     </>
   );
 }
 
-/**
- * 右下角聚合任务面板：列出所有 running/pending job，各行独立 SSE 进度。
- * 单行时视觉接近旧 ProgressToast；可整体折叠为边缘把手。
- */
-export function JobsPanel({
-  jobs,
-  onRemove,
-}: {
-  jobs: TrackedJob[];
-  onRemove: (id: string) => void;
-}) {
+function TaskPopover({ close, right }: { close: () => void; right: number }) {
   const { t } = useI18n();
-  const [collapsed, setCollapsed] = useState(false);
-  const [visible, setVisible] = useState(false);
-  const [statuses, setStatuses] = useState<Record<string, JobStreamStatus>>({});
-  const [authRecovery, setAuthRecovery] = useState(initialUrlAuthRecoveryState);
-
-  const handleOpenAuth = useCallback((request: UrlAuthRecoveryRequest) => {
-    setAuthRecovery((current) => selectUrlAuthRecovery(current, request));
-  }, []);
-
-  const activeAuthRequest = authRecovery.selected;
-  const finishActiveAuth = useCallback(() => {
-    if (!activeAuthRequest) return;
-    setAuthRecovery((current) => finishUrlAuthRecovery(
-      current,
-      activeAuthRequest.challenge.challengeId,
-    ));
-  }, [activeAuthRequest]);
-
-  const handleAuthenticated = useCallback((result: UrlAuthSubmissionResult) => {
-    if (!activeAuthRequest) return;
-    if (result.researchRun) dispatchResearchRunUpdated(result.researchRun);
-    dispatchJobStarted({
-      jobId: activeAuthRequest.jobId,
-      type: 'ingest',
-      label: activeAuthRequest.label,
-      queueStatus: 'pending',
-    });
-    finishActiveAuth();
-  }, [activeAuthRequest, finishActiveAuth]);
-
-  const handleStatusChange = useCallback((id: string, status: JobStreamStatus) => {
-    setStatuses((current) => current[id] === status ? current : { ...current, [id]: status });
-  }, []);
-
-  useEffect(() => {
-    const jobIds = new Set(jobs.map((job) => job.id));
-    setStatuses((current) => {
-      const entries = Object.entries(current).filter(([id]) => jobIds.has(id));
-      return entries.length === Object.keys(current).length
-        ? current
-        : Object.fromEntries(entries) as Record<string, JobStreamStatus>;
-    });
-  }, [jobs]);
-
-  useEffect(() => {
-    if (jobs.length > 0) {
-      const t = setTimeout(() => setVisible(true), 10);
-      return () => clearTimeout(t);
-    }
-    setVisible(false);
-  }, [jobs.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const summary = useMemo(() => summarizeJobsPanel(jobs, statuses), [jobs, statuses]);
-  const finishedCount = summary.completedCount + summary.failedCount;
-  const summaryText = [
-    summary.runningCount > 0 && t('jobs.runningCount', { count: summary.runningCount }),
-    summary.pendingCount > 0 && t('jobs.queuedCount', { count: summary.pendingCount }),
-    finishedCount > 0 && t('jobs.finishedCount', { count: finishedCount }),
-  ].filter(Boolean).join(' · ');
-
-  const handleClearFinished = () => {
-    for (const id of summary.finishedJobIds) onRemove(id);
-  };
-
-  if (jobs.length === 0) return null;
-
+  const motion = useOverlayMotion();
+  const ref = useDialogFocus(!motion?.inert, true, close);
+  const { data, loading, error, reload, notice } = useTaskActivity();
+  const rows = taskMenuRows(data, notice);
   return (
-    <>
-      <div className="fixed bottom-4 right-0 z-sheet pointer-events-none">
+    <div
+      {...motion}
+      data-motion="popover"
+      className="fixed inset-0 z-command"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+    >
       <div
-        role="status"
-        aria-live="polite"
-        inert={collapsed}
-        className={cn(
-          'mr-3 w-[min(360px,calc(100vw-1.5rem))] rounded-xl sm:mr-4 border border-border bg-surface shadow-lg transition-[transform,opacity] duration-base ease-standard',
-          collapsed
-            ? 'pointer-events-none translate-x-[calc(100%+1rem)] opacity-0'
-            : visible
-              ? 'pointer-events-auto translate-x-0 opacity-100'
-              : 'pointer-events-none translate-y-4 opacity-0',
-        )}
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('tasks.title')}
+        className="task-popover"
+        style={{ right: `clamp(10px, ${right}px, max(10px, 100vw - 390px))` }}
+        onKeyDown={(e) => {
+          if (isImeComposing(e) || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+          const links = [...e.currentTarget.querySelectorAll('a')];
+          const i = links.indexOf(document.activeElement as HTMLAnchorElement);
+          const next = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: links.length - 1 }[e.key];
+          if (next === undefined || !links.length) return;
+          e.preventDefault();
+          links[(next + links.length) % links.length].focus();
+        }}
       >
-        <div className="flex items-center gap-2 border-b border-border px-4 py-2.5">
-          <span className="flex-1 text-sm font-medium text-foreground">
-            {t('jobs.tasks')}
-            <span className="ml-1.5 font-mono text-xs text-foreground-tertiary">
-              {summaryText}
-            </span>
-          </span>
-          {finishedCount > 0 && (
-            <IconButton
-              size="sm"
-              onClick={handleClearFinished}
-              aria-label={t('jobs.clearFinished')}
-              className="tip tip-l"
-              data-tip={t('jobs.clearFinished')}
-            >
-              <Trash2 />
-            </IconButton>
-          )}
-          <IconButton
-            size="sm"
-            onClick={() => setCollapsed(true)}
-            aria-label={t('jobs.collapseTasks')}
-            className="tip tip-l"
-            data-tip={t('jobs.collapseTasks')}
-          >
-            <ChevronRight />
+        <header className="flex items-center justify-between gap-2 px-4 pb-1.5 pt-3">
+          <h2 className="text-sm font-semibold">{t('tasks.title')}</h2>
+          <IconButton size="sm" aria-label={t('common.close')} onClick={close}>
+            <X />
           </IconButton>
-        </div>
-        <ul className="max-h-[min(360px,55dvh)] divide-y divide-border-subtle overflow-y-auto overscroll-contain">
-          {jobs.map((job) => (
-            <JobRow
-              key={job.id}
-              job={job}
-              onRemove={onRemove}
-              onStatusChange={handleStatusChange}
-              onOpenAuth={handleOpenAuth}
-            />
-          ))}
-        </ul>
-      </div>
-
-      {/* 折叠后的边缘把手（贴右缘，展示任务总数） */}
-      <button
-        type="button"
-        onClick={() => setCollapsed(false)}
-        aria-label={t('jobs.expandTasks')}
-        data-tip={t('jobs.expandTasks')}
-        inert={!collapsed}
-        className={cn(
-          'tip tip-l !absolute right-0 top-0 flex flex-col items-center gap-1 rounded-l-lg border border-r-0 border-border bg-surface px-1.5 py-2 shadow-lg focus-ring transition-[transform,opacity] duration-base ease-standard',
-          collapsed
-            ? 'translate-x-0 opacity-100 pointer-events-auto'
-            : 'translate-x-full opacity-0 pointer-events-none',
+        </header>
+        {error && (
+          <div role="alert" className="flex items-center gap-2 px-4 py-2 text-xs text-danger">
+            {t(data ? 'tasks.stale' : 'tasks.error')}
+            <Button intent="outline" size="sm" onClick={reload}>
+              {t('common.retry')}
+            </Button>
+          </div>
         )}
-      >
-        {summary.collapsedStatus === 'processing' ? (
-          <Loader2 className="h-4 w-4 animate-spin text-accent" />
-        ) : summary.collapsedStatus === 'completed' ? (
-          <Check className="h-4 w-4 text-success" />
-        ) : (
-          <X className="h-4 w-4 text-danger" />
+        {rows.map((item, i) => (
+          <Link
+            prefetch={false}
+            key={item.id}
+            href={href(item.id)}
+            data-initial-focus={i === 0 || undefined}
+            className="focus-ring mx-2 flex items-center gap-2 rounded-md px-2 py-3 hover:bg-subtle"
+            onClick={close}
+          >
+            <TaskLabel item={item} />
+            <ChevronRight size={14} className="shrink-0 text-foreground-tertiary" aria-hidden />
+          </Link>
+        ))}
+        {!rows.length && !error && (
+          <p className="px-4 py-6 text-center text-sm text-foreground-tertiary">
+            {t(loading ? 'common.loading' : 'tasks.empty')}
+          </p>
         )}
-        <span className="font-mono text-[10px] tabular-nums text-foreground-tertiary">
-          {jobs.length}
-        </span>
-      </button>
+        <Link
+          href="/tasks"
+          data-initial-focus={!rows.length || undefined}
+          prefetch={false}
+          onClick={close}
+          className="focus-ring mt-2 flex items-center justify-center gap-2 border-t border-border bg-canvas py-3 text-sm font-medium text-accent-strong hover:bg-subtle"
+        >
+          {t('tasks.allTasks')}
+          <ChevronRight size={14} aria-hidden />
+        </Link>
       </div>
-      <IngestAuthDialog
-        open={activeAuthRequest !== null}
-        jobId={activeAuthRequest?.jobId ?? ''}
-        subjectId={activeAuthRequest?.subjectId}
-        challenge={activeAuthRequest?.challenge ?? null}
-        onClose={finishActiveAuth}
-        onAuthenticated={handleAuthenticated}
-      />
-    </>
+    </div>
   );
 }

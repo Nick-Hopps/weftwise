@@ -1,5 +1,7 @@
 'use client';
 
+import { isPlainEscape } from '@/lib/keyboard';
+import { useShortcuts } from '@/hooks/use-shortcuts';
 import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -18,6 +20,7 @@ import { useI18n } from '@/components/i18n-provider';
 export function SubjectSwitcher({ branded = false }: { branded?: boolean }) {
   const { t } = useI18n();
   const router = useRouter();
+  const { key } = useShortcuts();
   const switchSubject = useSwitchSubject();
   const openSubjectDialog = useUIStore((s) => s.openSubjectDialog);
   const { id: currentSubjectId, name: currentName, subjects } = useSubjectDirectory();
@@ -34,18 +37,6 @@ export function SubjectSwitcher({ branded = false }: { branded?: boolean }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
-  // ⌘O / Ctrl+O global hotkey to toggle the popover.
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (!e.isComposing && !e.defaultPrevented && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
-        e.preventDefault();
-        setOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, []);
-
   // Close on outside click / Escape.
   useEffect(() => {
     if (!open) return;
@@ -53,7 +44,7 @@ export function SubjectSwitcher({ branded = false }: { branded?: boolean }) {
       if (!containerRef.current?.contains(e.target as Node)) setOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) {
+      if (isPlainEscape(e)) {
         e.preventDefault();
         setOpen(false);
         triggerRef.current?.focus();
@@ -79,6 +70,9 @@ export function SubjectSwitcher({ branded = false }: { branded?: boolean }) {
     <div ref={containerRef} className={cn("relative min-w-0", branded && "w-full")}>
       <button
         ref={triggerRef}
+        data-subject-switcher=""
+        aria-keyshortcuts={key('subject').aria}
+        title={t('keys.subject') + ' · ' + key('subject').display}
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         aria-haspopup="dialog"

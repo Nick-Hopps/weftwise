@@ -54,8 +54,9 @@ it('已有资料时优先展示图谱、预览与更新，保留复习和采集�
   expect(push).toHaveBeenCalledWith('/ingest');
   expect(screen.getByRole('button', { name: /Choose a file and ingest into AI/ })).toBeTruthy();
   push.mockClear();
+  // 全局采集键由 Shell 统一触发，单独的首页不能再重复导航。
   fireEvent.keyDown(window, { ctrlKey: true, key: 'i' });
-  expect(push).toHaveBeenCalledWith('/ingest');
+  expect(push).not.toHaveBeenCalled();
 });
 
 it('空主题可以直接搜索其他主题或添加第一份资料', async () => {

@@ -1,52 +1,33 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { useCurrentSubject } from './use-current-subject';
 import { useJobStream } from './use-job-stream';
-import { apiFetch } from '@/lib/api-fetch';
-import { isIngestJobStarted, JOB_STARTED_EVENT, type JobStartedEventDetail } from '@/lib/job-started-event';
+import { SYNTHETIC_FINAL_ID } from './job-stream-logic';
+import { useTaskActivity } from '@/components/shared/global-job-tracker';
 import { currentIngestPhase } from '@/lib/ingest-phase';
 
-/** 顶栏与首页共用同一份队列查询。显式投递的任务优先，包括投往另一个主题的材料。 */
+/** 首页复用全局摘要。用户刚刚投递的采集可以来自另一个主题。 */
 export function useTrackedIngest() {
   const { id } = useCurrentSubject();
-  const [started, setStarted] = useState<JobStartedEventDetail | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const { data, refetch } = useQuery({
-    queryKey: ['ingest-activity', id],
-    enabled: !!id && !started,
-    refetchInterval: 5000,
-    queryFn: async () => {
-      for (const status of ['running', 'pending'] as const) {
-        const response = await apiFetch('/api/jobs?status=' + status + '&type=ingest&subjectId=' + encodeURIComponent(id!));
-        if (!response.ok) continue;
-        const jobs = await response.json() as { id: string }[];
-        if (jobs.length) return { jobId: jobs[jobs.length - 1].id, queueStatus: status };
-      }
-      return null;
-    },
-  });
-  const task = started ?? data;
-  const jobId = task?.jobId ?? null;
-  const stream = useJobStream(jobId, attempt);
+  const { data, started, reload } = useTaskActivity();
+  const candidates = data?.active.filter((task) => task.type === 'ingest') ?? [];
+  const task =
+    candidates.find((t) => t.id === started) ??
+    candidates.find((t) => t.subjectId === id && t.status === 'running') ??
+    candidates.find((t) => t.subjectId === id);
+  const queued = task?.status === 'pending';
+  const stream = useJobStream(task && !queued ? task.id : null);
+  const final = stream.events.at(-1)?.id === SYNTHETIC_FINAL_ID;
   useEffect(() => {
-    const track = (event: Event) => {
-      const detail = (event as CustomEvent<JobStartedEventDetail>).detail;
-      if (!isIngestJobStarted(detail)) return;
-      setStarted(detail);
-      setAttempt(n => n + 1);
-    };
-    window.addEventListener(JOB_STARTED_EVENT, track);
-    return () => window.removeEventListener(JOB_STARTED_EVENT, track);
-  }, []);
-  useEffect(() => {
-    if (stream.status !== 'completed' && stream.status !== 'failed') return;
-    setStarted(null);
-    if (id) void refetch();
-  }, [stream.status, id, refetch]);
+    if (final) reload();
+  }, [final, reload]);
   return {
-    ...stream, jobId, phase: currentIngestPhase(stream.events),
-    queued: task?.queueStatus === 'pending' && !stream.events.length,
+    ...stream,
+    jobId: task?.id ?? null,
+    status: task && !final ? ('streaming' as const) : stream.status,
+    latestMessage: stream.status === 'streaming' && !stream.disconnected ? stream.latestMessage : '',
+    phase: currentIngestPhase(stream.events),
+    queued,
   };
 }

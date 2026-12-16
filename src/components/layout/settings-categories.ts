@@ -1,87 +1,65 @@
-/**
- * 设置一级入口与组内分区的单一来源。
- * 一级入口按用户任务组织，原有设置模块作为 section 收纳，避免分类粒度漂移。
- */
-
-import { BarChart3, Bot, Brain, Boxes, Settings2, type LucideIcon } from 'lucide-react';
-import type { MessageKey } from '@/lib/i18n/messages';
+import {
+  BarChart3,
+  Bot,
+  Brain,
+  Boxes,
+  BookOpenText,
+  Globe2,
+  Info,
+  Settings2,
+  type LucideIcon,
+} from 'lucide-react';
 import type { TranslationFunction } from '@/lib/i18n/translator';
+import { messages } from '@/lib/i18n/messages';
 import packageJson from '../../../package.json';
 
-export type CategoryId = 'general' | 'personalization' | 'automation' | 'models' | 'usage';
-
-export type SettingsSectionId =
-  | 'language'
-  | 'reading'
-  | 'reader-profile'
-  | 'agents'
-  | 'web-search'
-  | 'models'
-  | 'usage';
-
-export interface SettingsCategory {
-  id: CategoryId;
-  label: string;
-  description: string;
-  icon: LucideIcon;
-}
-
-interface SettingsCategoryDefinition {
-  id: CategoryId;
-  labelKey: MessageKey;
-  descriptionKey: MessageKey;
-  icon: LucideIcon;
-}
-
 export const APP_VERSION = packageJson.version;
+export const SETTINGS_SECTIONS = {
+  general: ['language', 'workspace'],
+  appearance: ['reading'],
+  personalization: ['reader-profile'],
+  models: ['models'],
+  automation: ['agents'],
+  web: ['web-search'],
+  usage: ['usage'],
+  about: ['about'],
+} as const;
+export type CategoryId = keyof typeof SETTINGS_SECTIONS;
+export const DEFAULT_CATEGORY: CategoryId = 'general';
 
-export const SETTINGS_CATEGORY_DEFINITIONS: SettingsCategoryDefinition[] = [
-  {
-    id: 'general',
-    labelKey: 'settings.category.general.label',
-    descriptionKey: 'settings.category.general.description',
-    icon: Settings2,
-  },
-  {
-    id: 'personalization',
-    labelKey: 'settings.category.personalization.label',
-    descriptionKey: 'settings.category.personalization.description',
-    icon: Brain,
-  },
-  {
-    id: 'automation',
-    labelKey: 'settings.category.automation.label',
-    descriptionKey: 'settings.category.automation.description',
-    icon: Bot,
-  },
-  {
-    id: 'models',
-    labelKey: 'settings.category.models.label',
-    descriptionKey: 'settings.category.models.description',
-    icon: Boxes,
-  },
-  {
-    id: 'usage',
-    labelKey: 'settings.category.usage.label',
-    descriptionKey: 'settings.category.usage.description',
-    icon: BarChart3,
-  },
-];
+const icons: Record<CategoryId, LucideIcon> = {
+  general: Settings2,
+  appearance: BookOpenText,
+  personalization: Brain,
+  models: Boxes,
+  automation: Bot,
+  web: Globe2,
+  usage: BarChart3,
+  about: Info,
+};
 
-export function getSettingsCategories(t: TranslationFunction): SettingsCategory[] {
-  return SETTINGS_CATEGORY_DEFINITIONS.map(({ labelKey, descriptionKey, ...category }) => ({
-    ...category,
+export const SETTINGS_CATEGORY_DEFINITIONS = (Object.keys(SETTINGS_SECTIONS) as CategoryId[]).map((id) => ({
+  id,
+  icon: icons[id],
+  labelKey: `settings.category.${id}.label` as const,
+  descriptionKey: `settings.category.${id}.description` as const,
+  keywords: `settings.keywords.${id}` as const,
+}));
+
+/** 仅索引静态双语文案，不读取或检索个人输入、密钥、模型账号等运行时内容。 */
+export function getSettingsCategories(t: TranslationFunction, query = '') {
+  const words = query.trim().toLowerCase().split(/\s+/);
+  return SETTINGS_CATEGORY_DEFINITIONS.filter(({ labelKey, keywords }) => {
+    const text = Object.values(messages)
+      .map((catalog) => catalog[labelKey] + ' ' + catalog[keywords])
+      .join(' ')
+      .toLowerCase();
+    return words.every((word) => text.includes(word));
+  }).map(({ id, icon, labelKey, descriptionKey }) => ({
+    id,
+    icon,
     label: t(labelKey),
     description: t(descriptionKey),
   }));
 }
-
-export const SETTINGS_SECTIONS = {
-  general: ['language', 'reading'],
-  personalization: ['reader-profile'],
-  automation: ['agents', 'web-search'],
-  models: ['models'],
-  usage: ['usage'],
-} satisfies Record<CategoryId, SettingsSectionId[]>;
-
-export const DEFAULT_CATEGORY: CategoryId = 'general';
+export type SettingsCategory = ReturnType<typeof getSettingsCategories>[number];

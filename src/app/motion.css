@@ -204,3 +204,13 @@
     }
   }
 }
+
+/* 设备主动减少动效时也要关闭未使用统一时长令牌的第三方动画。 */
+html[data-reduce-motion],
+html[data-reduce-motion] *,
+html[data-reduce-motion] *::before,
+html[data-reduce-motion] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}

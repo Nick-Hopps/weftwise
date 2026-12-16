@@ -48,3 +48,20 @@ it('减少动态效果时不启动持续运动，偏好改变后按需恢复', (
   expect(cancel).toHaveBeenCalledOnce();
   handle.stop();
 });
+
+it('在设置中减弱动效立刻停止布局运动，拖动也不会重新启动', async () => {
+  const { applyReducedMotion } = await import('@/lib/device-appearance');
+  const { handle, cancel, drag, request } = scenario(false);
+  try {
+    applyReducedMotion(true);
+    expect(cancel).toHaveBeenCalledOnce();
+    drag();
+    expect(request).toHaveBeenCalledOnce();
+    applyReducedMotion(false);
+    drag();
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    handle.stop();
+    applyReducedMotion(false);
+  }
+});

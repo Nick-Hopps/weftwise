@@ -111,7 +111,12 @@ function installFetch(): void {
     }
     if (url.startsWith('/api/health/remediations')) return new Promise<Response>(() => {});
     if (url.startsWith('/api/research-backlog')) return json({ entries: [] });
-    if (url.startsWith('/api/settings')) return json({ webSearchApiKey: '' });
+    if (url === '/api/settings?view=workspace') return json({
+      wikiLanguage: 'English', readingFont: 'serif', bodyFontSize: 18, readingWidth: 740, readingLineHeight: 1.9,
+      agentMaxSteps: 25, agentMaxParallelSubAgents: 3, agentTaskRouterMode: 'frontmatter-override',
+      agentMaxTokensPerJob: 1200000, agentAutoCurate: true, ingestConcurrency: 2,
+      webSearchProvider: 'tavily', webSearchMaxResults: 5, webSearchConfigured: false,
+    });
     if (url.startsWith('/api/research/brief')) {
       briefCalls += 1;
       return json({ briefs: ['聚焦 tokio 与 async-std 的调度模型对比'] });

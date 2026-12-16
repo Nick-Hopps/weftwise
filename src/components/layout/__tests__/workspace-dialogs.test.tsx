@@ -354,3 +354,21 @@ it('主题设置退场时重新打开同一主题，必须重新确认删除', (
   expect(screen.getByRole('button', { name: 'Delete subject' })).toBeTruthy();
   expect(request).not.toHaveBeenCalled();
 });
+
+it('设备设置可在退场途中立刻结束动效，后续关闭不残留浮层', () => {
+  motionPreferences();
+  act(() => useUIStore.getState().openSettingsDialog());
+  const first = screen.getByRole('dialog');
+  act(() => useUIStore.getState().closeSettingsDialog());
+  expect(first.isConnected).toBe(true);
+  try {
+    act(() => useUIStore.getState().setReduceMotion(true));
+    expect(first.isConnected).toBe(false);
+    act(() => useUIStore.getState().openSettingsDialog());
+    const second = screen.getByRole('dialog');
+    act(() => useUIStore.getState().closeSettingsDialog());
+    expect(second.isConnected).toBe(false);
+  } finally {
+    document.documentElement.removeAttribute('data-reduce-motion');
+  }
+});

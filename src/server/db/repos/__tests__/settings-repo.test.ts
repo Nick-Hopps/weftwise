@@ -155,3 +155,19 @@ it('正文字体只允许两种字体族，遇到旧脏值回退宋体', async (
   repo.setReadingFont('sans');
   expect(repo.getReadingFont()).toBe('sans');
 });
+
+it('排版偏好逐键校验，无效历史值回落，不回写其它键', async () => {
+  const repo = await import('../settings-repo');
+  const { getRawDb } = await import('../../client');
+  repo.setReadingWidth(600);
+  repo.setReadingLineHeight(1.6);
+  expect(repo.getReadingWidth()).toBe(600);
+  expect(repo.getReadingLineHeight()).toBe(1.6);
+  expect(() => repo.setReadingWidth(630)).toThrow();
+  expect(() => repo.setReadingLineHeight(1.75)).toThrow();
+  getRawDb().exec("UPDATE app_settings SET value = 'oops' WHERE key = 'readingWidth'");
+  expect(repo.getReadingWidth()).toBe(740);
+  expect(repo.getReadingLineHeight()).toBe(1.6);
+  getRawDb().exec("UPDATE app_settings SET value = '4' WHERE key = 'readingLineHeight'");
+  expect(repo.getReadingLineHeight()).toBe(1.9);
+});

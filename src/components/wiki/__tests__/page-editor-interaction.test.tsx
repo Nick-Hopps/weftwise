@@ -317,3 +317,21 @@ it('两处独立修改之间的公共内容不高亮，对比只缩略未改动�
   fireEvent.click(screen.getByRole('button', { name: 'Show full text' }));
   expect(dialog.textContent).toContain('Shared 12');
 });
+
+it('保存入口标注平台快捷键，同时按下 Meta 和 Ctrl 或弹层盖住编辑器时不保存', () => {
+  const editor = screen.getByRole('textbox');
+  fireEvent.change(editor, { target: { value: 'New text' } });
+  expect(screen.getByRole('button', { name: 'Save' }).getAttribute('aria-keyshortcuts')).toMatch(
+    /^(Control|Meta)\+S$/,
+  );
+  fireEvent.keyDown(editor, { key: 's', ctrlKey: true, metaKey: true });
+  const other = document.createElement('div');
+  other.setAttribute('role', 'dialog');
+  document.body.appendChild(other);
+  try {
+    fireEvent.keyDown(editor, { key: 's', ctrlKey: true });
+    expect(request.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false);
+  } finally {
+    other.remove();
+  }
+});

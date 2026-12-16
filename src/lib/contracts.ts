@@ -420,6 +420,31 @@ export interface Job {
   subjectId: SubjectId | null;
 }
 
+/** 任务中心与导航只接收用于展示的字段，原始参数与结果不进入摘要缓存。 */
+export type TaskStatus = Job['status'] | 'cancelled';
+export const TaskFilterSchema = z.enum(['all', 'active', 'completed', 'failed', 'cancelled']);
+export type TaskFilter = z.infer<typeof TaskFilterSchema>;
+export interface TaskSummary extends Pick<
+  Job,
+  'id' | 'type' | 'subjectId' | 'createdAt' | 'startedAt' | 'completedAt' | 'attemptCount'
+> {
+  status: TaskStatus;
+  subjectSlug: string | null;
+  subjectName: string | null;
+  label: string | null;
+  requiresAuth: boolean;
+}
+export interface TaskOverview {
+  active: TaskSummary[];
+  recent: TaskSummary[];
+  attention: TaskSummary[];
+}
+export interface TaskPage {
+  items: TaskSummary[];
+  selected: TaskSummary | null;
+  next: string | null;
+}
+
 export interface JobEvent {
   id: string;
   jobId: string;
@@ -1237,6 +1262,11 @@ export type ReadingFont = z.infer<typeof ReadingFontSchema>;
 export const DEFAULT_READING_FONT: ReadingFont = 'serif';
 export const BodyFontSizeSchema = z.number().int().min(14).max(22);
 
+export const DEFAULT_READING_LINE_HEIGHT = 1.9;
+export const DEFAULT_READING_WIDTH = 740;
+export const ReadingLineHeightSchema = z.number().min(1.5).max(2.2).multipleOf(0.1);
+export const ReadingWidthSchema = z.number().int().min(600).max(840).multipleOf(20);
+
 export const DEFAULT_AGENT_MAX_STEPS = 25;
 export const DEFAULT_AGENT_MAX_TOKENS_PER_JOB = 1_200_000;
 export const DEFAULT_AGENT_MAX_PARALLEL_SUB_AGENTS = 3;
@@ -1267,10 +1297,15 @@ export const WebSearchMaxResultsSchema = z.number().int().min(1).max(10);
 
 export type WebSearchProvider = z.infer<typeof WebSearchProviderSchema>;
 
-export interface AppSettings {
-  wikiLanguage: string;
+export interface ReadingPreferences {
   bodyFontSize: number;
   readingFont: ReadingFont;
+  readingLineHeight: number;
+  readingWidth: number;
+}
+
+export interface AppSettings extends ReadingPreferences {
+  wikiLanguage: string;
   agentMaxSteps: number;
   agentMaxTokensPerJob: number;
   agentMaxParallelSubAgents: number;
@@ -1286,6 +1321,8 @@ export const AppSettingsSchema = z.object({
   wikiLanguage: WikiLanguageSchema,
   bodyFontSize: BodyFontSizeSchema,
   readingFont: ReadingFontSchema,
+  readingLineHeight: ReadingLineHeightSchema,
+  readingWidth: ReadingWidthSchema,
   agentMaxSteps: AgentMaxStepsSchema,
   agentMaxTokensPerJob: AgentMaxTokensPerJobSchema,
   agentMaxParallelSubAgents: AgentMaxParallelSubAgentsSchema,
@@ -1296,6 +1333,12 @@ export const AppSettingsSchema = z.object({
   webSearchApiKey: WebSearchApiKeySchema,
   webSearchMaxResults: WebSearchMaxResultsSchema,
 });
+
+/** 工作台只显示是否配置，只有用户显式更改时才在写请求中提供新值。 */
+export const WorkspaceSettingsSchema = AppSettingsSchema.omit({ webSearchApiKey: true }).extend({
+  webSearchConfigured: z.boolean(),
+});
+export type WorkspaceSettings = z.infer<typeof WorkspaceSettingsSchema>;
 
 // ── 读者画像（StylePrefs 为历史列类型，学习/消费已随 reshape 退役）─────────────────────────────────
 // 读者表达偏好（client 侧纯类型；server 侧 zod 真源在 server/profile/style.ts，

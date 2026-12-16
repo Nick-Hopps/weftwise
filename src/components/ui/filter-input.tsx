@@ -10,12 +10,14 @@ import { useI18n } from '@/components/i18n-provider';
 export function FilterInput({
   label,
   placeholder = label,
+  initialFocus,
   value,
   onChange,
   className,
 }: {
   label: string;
   placeholder?: string;
+  initialFocus?: boolean;
   value: string;
   onChange: (text: string) => void;
   className?: string;
@@ -30,6 +32,7 @@ export function FilterInput({
       />
       <Input
         ref={ref}
+        data-initial-focus={initialFocus || undefined}
         type="search"
         aria-label={label}
         placeholder={placeholder}

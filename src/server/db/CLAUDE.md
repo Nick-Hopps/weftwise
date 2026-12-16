@@ -61,6 +61,10 @@
 - `getMetaPageKeys(subjectId): Set<string>`（复合键 `<subjectId>:<slug>` 防跨主题误命中）
 - `findPageBySlugAcrossSubjects(slug): WikiPage[]`（404 兜底提示用）
 
+### `task-center-repo.ts`
+
+任务页和顶栏只读任务摘要。`taskOverview` 读取在途记录、最近 8 条终态和至多 5 条需登录的采集。`trackedTasks` 按 ID 批量补查。`taskPage` 按创建时间、ID 倒序读取每页 40 条，支持显式主题、状态、关键词和定位。界面将已终结的失败任务映射为取消。列表不返回原始参数、完整结果或堆栈，网址去掉用户信息、查询与片段。
+
 ### `jobs-repo.ts`
 
 - `enqueueJob(type, subjectId, params): Job` —— `subject_id` 写入 jobs；`ingest` / `save-to-wiki` 必填，全量 `lint` 可为 NULL；reset 是同步路由，不是 job type
@@ -181,6 +185,7 @@
 - `getWikiLanguage()` — 缺失时返回 `DEFAULT_WIKI_LANGUAGE`（`English`）
 - `setWikiLanguage(value)` — 经 `WikiLanguageSchema.parse()` 校验（trim + min 1 + max 64）后 upsert
 - `getReadingFont()` / `setReadingFont()` 读写 `readingFont`，仅允许 `serif` 和 `sans`，缺省 `serif`。
+- `getReadingPreferences()` 一次组织正文偏好。`readingLineHeight` 为 1.5–2.2，步长 0.1，缺省 1.9。`readingWidth` 为 600–840px，步长 20px，缺省 740px。缺失或无效时按字段回退，读操作不补写。
 - `getBodyFontSize()` 缺失或历史脏值时返回 18，已保存的 16 仍有效。
 - `setBodyFontSize(value)` — 经 `BodyFontSizeSchema` 校验后写入 `14–22` 的整数像素字号
 
@@ -275,9 +280,10 @@ src/server/db/
 └── repos/
     ├── subjects-repo.ts       # 主题和标识读写、countPages、countSources、删除及引用检查
     ├── pages-repo.ts          # 主题内读写和图谱，跨主题定位、搜索和最近阅读需显式调用
+    ├── task-center-repo.ts    # 顶栏摘要、已知任务补查和跨主题历史
     ├── jobs-repo.ts           # 按主题写入、读取任务及采集摘要
     ├── sources-repo.ts        # sourceReferences 返回当前主题可达页面及是否完全无引用
-    ├── settings-repo.ts       # 全局 key/value 设置（wikiLanguage + 4 个 agent 配置 key + agentAutoCurate）
+    ├── settings-repo.ts       # 全局语言、阅读、自动化、并发和联网设置
     ├── checkpoints-repo.ts    # ingest 断点 CRUD + getProgress（getCheckpoints / putCheckpoint / deleteCheckpoints）
     ├── operations-repo.ts     # 版本历史（listForSubject / getById / markReverted，⑥）
     ├── conversations-repo.ts  # 多轮对话 CRUD（⑦）
@@ -291,6 +297,7 @@ src/server/db/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | P6 复用 app_settings 保存行距和正文宽度。增加任务摘要、定位及筛选读取，无需新表。 |
 | 2026-12-17 | P5 增加主题标识表和兼容迁移、来源数与页面关联查询。悬空关系不计为可打开文章，也不允许作为零引用来源删除。 |
 | 2026-12-17 | P4 提供范围受限的最近阅读查询，继续复用原有阅读记录与角色区分的消息存储。 |
 | 2026-12-17 | 新增阅读记录表、索引、独立迁移、主题清单和正文对比基准。现有应用数据不回填。 |

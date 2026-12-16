@@ -16,7 +16,6 @@ vi.mock('../sidebar', () => ({
   useSidebarSections: () => null,
 }));
 vi.mock('../subject-switcher', () => ({ SubjectSwitcher: () => null }));
-vi.mock('../ingest-pill', () => ({ IngestPill: () => null }));
 vi.mock('../context-panel-context-tab', () => ({ ContextPanelContextTab: () => null }));
 
 function Article({ comparing = false }: { comparing?: boolean }) {

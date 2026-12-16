@@ -1,5 +1,6 @@
 'use client';
 
+import { isPlainEscape } from '@/lib/keyboard';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Highlighter, MessageCircle, ScanSearch, Sparkles } from 'lucide-react';
@@ -86,7 +87,7 @@ function SelectionToolbar({
       if (!toolbar) return;
       const buttons = Array.from(toolbar.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
       const index = buttons.findIndex((button) => button === document.activeElement);
-      if (event.key === 'Escape') {
+      if (isPlainEscape(event)) {
         event.preventDefault();
         if (!palette) finish();
         else {

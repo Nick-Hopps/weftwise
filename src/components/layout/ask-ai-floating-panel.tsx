@@ -1,5 +1,6 @@
 'use client';
 
+import { isPlainEscape } from '@/lib/keyboard';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { PanelRightOpen, PanelsTopLeft, Minus, Sparkles, X } from 'lucide-react';
 import { usePointerDrag } from '@/hooks/use-pointer-drag';
@@ -84,7 +85,7 @@ export function AskAiFloatingPanel({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) {
+      if (isPlainEscape(event)) {
         const active = document.activeElement?.closest('[role="dialog"]');
         if (!active || active === panelRef.current) {
           event.preventDefault();

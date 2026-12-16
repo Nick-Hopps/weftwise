@@ -13,7 +13,6 @@ const pathname = vi.hoisted(() => vi.fn(() => '/'));
 const router = vi.hoisted(() => vi.fn(() => ({})));
 vi.mock('next/navigation', () => ({ usePathname: pathname, useRouter: router }));
 vi.mock('../ask-ai-floating-panel', () => ({ AskAiFloatingPanel: () => null }));
-vi.mock('../ingest-pill', () => ({ IngestPill: () => null }));
 vi.mock('../subject-switcher', () => ({ SubjectSwitcher: () => <button>Switch subject</button> }));
 vi.mock('../context-panel-context-tab', () => ({ ContextPanelContextTab: ({ slug }: {slug:string}) => <div>Related to {slug}</div> }));
 
