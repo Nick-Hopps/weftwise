@@ -37,7 +37,7 @@
 | `job-started-event.ts` | 客户端后台任务启动事件契约：必须携带 `jobId/type/label/queueStatus`；PendingAction workflow 映射真实 job 类型，ingest 专属 UI 用 `isIngestJobStarted` 过滤 |
 | `error-format.ts` | 🆕 `describeErrorMessage(error)`：AI SDK `RetryError` 最后一次尝试自身 message 为空时，补上 `.lastError` 的 message/cause，避免真实原因丢失；`server/jobs/worker.ts` 与 `server/db/repos/jobs-repo.ts::failJob` 共用 |
 | `i18n/messages/{en,zh-CN}.ts` | 桌面模式、调宽、历史导航、标签和本机布局复位的中英文文案 |
-| `theme/read-theme-vars.ts` | 从 `document.documentElement` 读 CSS 变量（主题同步）。`theme-token-contract.test.ts` 检查靛蓝交互与品牌色分离，并核验两套主题的导航、按钮、纸面、纸签和选中项文本对比度 |
+| `theme/read-theme-vars.ts` | 从 `document.documentElement` 读 CSS 变量（主题同步）。`theme-token-contract.test.ts` 检查靛蓝交互与品牌色分离，并核验两套主题的导航、按钮、纸面、纸签、选中项和任务状态文字对比度。四色高亮按纸面与文字的实际逐通道混合结果检查 |
 | `block-anchor-resolve.ts` | 客户端 Markdown 块锚点定位，解释卡片与高亮复用 |
 | `highlight-range.ts` | 可见文本投影及块内 quote/occurrence → DOM Range，跳过 KaTeX 隐藏 MathML |
 | `highlight-geometry.ts` | Range rect 按行合成等高色带、命中判定；高亮覆盖层的纯几何内核 |
@@ -217,6 +217,7 @@ src/lib/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | 补测高亮下的正文字色及任务状态在选中行、画布和面板上的可读性。 |
 | 2026-12-17 | P6 补齐排版、设备外观、脱敏设置与任务契约，统一快捷键。空地址 Markdown 图片只保留替代文字。 |
 | 2026-12-17 | P5 增加主题标识、整文件编辑版本、来源详情和体检处置明细契约。采集可改类型，任务区分取消与失败，补齐双语文案。 |
 | 2026-12-17 | P4 增加搜索预览、跨标签定位、结构标签色和可区分的问答引用契约，补齐中英文。 |

@@ -65,10 +65,11 @@
   /* ─── BASE · Status ─────────────────────────────────────────────────────── */
   --base-success-50:  236 250 243;
   --base-success-500:  24 160  88;
-  --base-success-600:  16 128  70;
+  --base-success-600:  16 116  64;
   --base-info-500:     25  98 203;
   --base-warning-50:  254 245 228;
   --base-warning-500: 170  95   6;
+  --base-warning-600: 156  85   5;
   /* danger 偏向绯红，与品牌纬线朱（橙红）拉开色相距离。 */
   --base-danger-50:   253 241 244;
   --base-danger-500:  219  55  79;   /* #DB374F */
@@ -142,7 +143,7 @@
   --color-success-fg:     var(--base-success-600);
   --color-success-bg:     var(--base-success-50);
   --color-success-border: var(--base-success-500);
-  --color-warning-fg:     var(--base-warning-500);
+  --color-warning-fg:     var(--base-warning-600);
   --color-warning-bg:     var(--base-warning-50);
   --color-warning-border: var(--base-warning-500);
   --color-danger-fg:      var(--base-danger-600);
@@ -277,9 +278,9 @@
   --color-focus-ring:         var(--base-warp-400);
   --color-selection-bg:       var(--color-accent-subtle);
 
-  /* 暗色下用暗调底色：色带在文字下方，实色即可保证文字可读 */
-  --color-highlight-orange: 138 92 20;
-  --color-highlight-yellow: 130 112 20;
+  /* 亮色文字保留原色，色带叠在暖灰纸面后仍与文字保持至少 4.5 的对比度。 */
+  --color-highlight-orange: 132 80 20;
+  --color-highlight-yellow: 106 93 20;
   --color-highlight-blue:   32 78 140;
   --color-highlight-green:  36 102 52;
 
