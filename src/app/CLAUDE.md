@@ -18,7 +18,7 @@
 | `(app)/loading.tsx` | (app) 段导航过渡态：复用 `PageSkeleton`，切换 subject / 页面时 RSC 往返期间显示骨架屏，而非原地保留旧页与已切换的侧栏并存。Next 15 的 `router.refresh()` 在 reducer 内等数据再写 cache，**不会**触发它；Next 16 segment-cache 路由器把 refresh 改成 pending，升级后 `page-editor` / `revert-button` / `subject-dialog` / `wiki-reading-view` 里的 `router.refresh()` 会整页闪骨架，需重新评估 |
 | `(app)/page.tsx` | 探索首页。用 `getSubjectGraph` 构造当前主题的局部图、预览、复习和更新。首页和空主题都用 `PageSubjectSync` 同步主题。空主题显示首份采集和跨主题搜索 |
 | `(app)/wiki/[...slug]/page.tsx` | 动态 wiki 页面与同主题学习关系（SSR）：`locatePage` 统一定位（`generateMetadata` 与页面共用）——`?s=<slug>` 优先于 cookie；当前 subject 缺页时依次：alias 永久重定向 → **`?s=` 未显式生效且恰有一个其他 subject 拥有该 slug 则直接渲染那一页**（`server/wiki/page-subject-fallback.ts`；cookie 只反映最后一次切换，历史里无 `?s=` 的 URL 切换后都会失效，Back / 刷新不该落到提示页）→ 多 subject 同名（`index`/`log`）渲染「位于另一个主题」提示 → 404。正常渲染分支挂 `PageSubjectSync` 自报 subject，客户端 store / cookie / 记忆页跟随。spec 见 `docs/specs/2026-09-03-page-declared-subject.md` |
-| `(app)/ingest/page.tsx` | 四种采集方式、文件队列和任务详情。提交前显示归档主题名称，多文件可单独移除 |
+| `(app)/ingest/page.tsx` | 四种采集方式、文件队列和任务详情。提交前显示归档主题名称，多文件可单独移除。普通文件与命名文本可显式重采 |
 | `(app)/sources/[id]/page.tsx` | 来源原文，标题换行，Markdown 与纯文本使用纸面阅读样式 |
 | `(app)/subjects/page.tsx` | 以文件夹形式展示主题。点击主体切换并进入工作区，齿轮打开全局 `SubjectDialog`。支持导入、导出和加载失败后重试 |
 | `(app)/health/page.tsx` | 🆕 知识库体检工作台：触发 lint（当前 subject / 全量）+ 摘要带 + 类型筛选 + 按严重度分组的紧凑 findings 列表 + 逐条/批量处置（页面底部含 Research backlog；「自定义研究」入口已于 2026-09-17 迁到采集页）|
@@ -37,7 +37,7 @@
 | `/api/subjects/[id]` | GET / PATCH / DELETE | 🆕 详情 / 重命名（仅 name & description；带 `name` 时经 Saga 同步 index/log 元页面标题，响应附 `metaPagesSynced`，失败为 `false` 但不回滚改名）/ 删除（级联清理 DB+vault；有 active job / 有入站跨主题引用 → 409；**`general` 与当前 active 都可删**）。删完为零时仍在 vault 锁内经 `ensureDefaultSubject()` 补一个空 `general`，响应体附 `replacement`（仅新建时才有）供前端切换 |
 | `/api/sources` | GET | 无 `slug` 时返回左侧 Sources 轻量列表：任何 Source 优先使用已持久化的展示元数据（`readSourcePresentation`）——URL Source 由 worker 抓取写回，Ingest 联网核查导入的网页快照在 finalize 写入；缺失时 URL Source 回退 hostname，普通文件回退 filename；带 `slug` 时返回页面 Sources 分栏文档 DTO，URL Source 同时携带有界本地阅读正文与截断状态 |
 | `/api/usage` | GET | app 级 LLM 用量统计；`window=7d\|30d\|all` 控制时间范围，可选 `subjectId` 精确筛选项目；未知项目返回 400，缺省项目包含历史/全局未归因记录 |
-| `/api/ingest` | POST | JSON `{ prompt, topic, findingIds?, lintJobId? }` 提示词分支：简报作 `prompt` 类 source 入队单源 ingest job（带 finding 时服务端规范化 `remediationContext`，lint 过期 409）；接受 multipart/form-data（`subjectId` + `text` + `filename`），存原始源到 `vault/raw/<subject>/` + 入队 `ingest` 任务；返回 `{ jobId, sourceId }`；或 JSON `{ urls: string[], subjectId }` 批量 URL（≤20），只持久化规范化网页链接与 source sidecar，不下载 raw HTML；每 URL 独立 ingest job，worker 执行时临时抓取并解析；202 部分成功 `{ results: [{url, jobId?, sourceId?, error?}], subjectId, subjectSlug }` 或 422 全失败 `{ error, results }` |
+| `/api/ingest` | POST | JSON `{ prompt, topic, findingIds?, lintJobId? }` 提示词分支：简报作 `prompt` 类 source 入队单源 ingest job（带 finding 时服务端规范化 `remediationContext`，lint 过期 409）；普通文件 multipart 的 file 或 JSON 的 text + filename 按主题保存版本，返回 jobId、sourceId 和实际 filename。在途复用返回 202，已收录复用返回 200，均含 reused 和 status。force=true 可显式重新采集已完成的版本；或 JSON `{ urls: string[], subjectId }` 批量 URL（≤20），只持久化规范化网页链接与 source sidecar，不下载 raw HTML；每 URL 独立 ingest job，worker 执行时临时抓取并解析；202 部分成功 `{ results: [{url, jobId?, sourceId?, error?}], subjectId, subjectSlug }` 或 422 全失败 `{ error, results }` |
 | `/api/query` | POST | Chat 流式问答：每轮先由统一结构化 LLM 分类 `read/propose/direct-reenrich/image-insert/reset-*` 与可选页面目标，服务端再按可信 page/selection/context 收窄能力；可选 `messageReferences` 只接收章节/摘录，必须同时提供 `pageSlug`，服务端用当前 Subject/page 补全身份并从页面仓库读取标题快照后随用户消息持久化。明确单页 re-enrich 直接创建 PendingAction，canonical 选区配图才进入独立 `image-insert` mode，工具面仅为只读工具加 `wiki.image.insert`。重置请求以 `reset-confirmation` SSE 进入二次确认，后续 body 用 `intentContext:'reset-confirmation'` 复用同一分类入口；确认后前端仍调用受鉴权/CSRF/Subject 守卫的 `/api/reset`。分类失败时普通请求回退 read、重置确认回退 unclear。三种 Query mode 均可跨 Subject 只读、读取 active Subject History 与脱敏 workflow status；也支持两种 subject-scoped `save-to-wiki` 入队模式，Route 不直接写 vault |
 | `/api/pending-actions` | GET | 按 `conversationId` 列出当前 subject 审批操作，供聊天刷新恢复；会话不存在/跨 subject 统一 404 |
 | `/api/pending-actions/[id]/approve` | POST | 批准服务端持久化的预览；忽略客户端 operation/payload（唯一例外：研究卡的 `payloadOverride: { brief, webSearch }`，服务端重算 hash 落回记录后重规划），重新规划后执行页面/move/History Saga，或原子 start/cancel workflow job；选区配图批准时重新验证 canonical 块锚点并启动 `image-insert`，批准前零生图；陈旧预览 409 返回刷新 action |
@@ -206,6 +206,7 @@ src/app/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 普通上传按内容版本保存并复用已有任务。显式重采只跳过已完成复用。 |
 | 2026-12-16 | 解释卡片按需参考主题背景，增加只读换题 POST，先确定 Subject 再核对单个测验块。 |
 | 2026-12-16 | Wiki 页在服务端读取本主题的页面目录和阅读清单，派生学习导航。 |
 | 2026-12-15 | 采集详情区分检索有结果、仅自检、未发起检索与本轮未采纳。 |

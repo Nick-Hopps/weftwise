@@ -79,6 +79,19 @@ function queuedTask(jobId: string, sourceName: string, order = 0): IngestTask {
   };
 }
 
+function receivedTask(
+  receipt: { jobId: string; filename?: string; reused?: IngestTask['reused']; status?: Job['status'] },
+  name: string,
+  order = 0,
+): IngestTask {
+  const task = queuedTask(receipt.jobId, receipt.filename ?? name, order);
+  if (receipt.reused) {
+    return { ...task, reused: receipt.reused, queueStatus: receipt.status ?? 'pending' };
+  }
+  dispatchJobStarted({ jobId: task.id, type: 'ingest', label: task.sourceName, queueStatus: 'pending' });
+  return task;
+}
+
 function IngestTaskDetail({
   task,
   onBackground,
@@ -277,6 +290,7 @@ export function IngestWorkbench() {
   const [uploading, setUploading] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [force, setForce] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [fileResults, setFileResults] = useState<
     Array<{ filename: string; jobId?: string; error?: string }> | null
@@ -288,6 +302,7 @@ export function IngestWorkbench() {
 
   const reset = useCallback(() => {
     setTasks([]);
+    setForce(false);
     setSelectedTaskId(null);
     setError(null);
     setSelectedFiles([]);
@@ -425,6 +440,7 @@ export function IngestWorkbench() {
       const subjectId = useUIStore.getState().currentSubjectId;
       const formData = new FormData();
       formData.append('file', file);
+      if (force) formData.append('force', 'true');
       if (subjectId) formData.append('subjectId', subjectId);
       const res = await apiFetch('/api/ingest', { method: 'POST', body: formData });
       if (!res.ok) {
@@ -432,21 +448,15 @@ export function IngestWorkbench() {
         throw new Error(body.error || t('ingest.error.uploadStatus', { status: res.status }));
       }
       const data = await res.json();
-      const task = queuedTask(data.jobId, file.name);
+      const task = receivedTask(data, file.name);
       setTasks([task]);
       setSelectedTaskId(task.id);
-      dispatchJobStarted({
-        jobId: data.jobId,
-        type: 'ingest',
-        label: file.name,
-        queueStatus: 'pending',
-      });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setUploading(false);
     }
-  }, [t]);
+  }, [t, force]);
 
   const handleStart = async () => {
     if (mode === 'file') {
@@ -464,10 +474,12 @@ export function IngestWorkbench() {
       setUploading(true);
       const subjectId = useUIStore.getState().currentSubjectId;
       const results: Array<{ filename: string; jobId?: string; error?: string }> = [];
+      const accepted = new Map<string, IngestTask>();
       for (const file of selectedFiles) {
         try {
           const formData = new FormData();
           formData.append('file', file);
+          if (force) formData.append('force', 'true');
           if (subjectId) formData.append('subjectId', subjectId);
           const res = await apiFetch('/api/ingest', { method: 'POST', body: formData });
           if (!res.ok) {
@@ -475,13 +487,10 @@ export function IngestWorkbench() {
             throw new Error(body.error || t('ingest.error.uploadStatus', { status: res.status }));
           }
           const data = await res.json();
-          results.push({ filename: file.name, jobId: data.jobId });
-          dispatchJobStarted({
-            jobId: data.jobId,
-            type: 'ingest',
-            label: file.name,
-            queueStatus: 'pending',
-          });
+          results.push({ filename: data.filename ?? file.name, jobId: data.jobId });
+          if (!accepted.has(data.jobId)) {
+            accepted.set(data.jobId, receivedTask(data, file.name, accepted.size));
+          }
         } catch (err) {
           results.push({
             filename: file.name,
@@ -493,9 +502,7 @@ export function IngestWorkbench() {
       setSelectedFiles([]);
       if (fileRef.current) fileRef.current.value = '';
       setUploading(false);
-      const queued = results.flatMap((result, index) =>
-        result.jobId ? [queuedTask(result.jobId, result.filename, index)] : [],
-      );
+      const queued = Array.from(accepted.values());
       if (queued.length > 0) {
         setTasks(queued);
         setSelectedTaskId(queued[0].id);
@@ -604,7 +611,7 @@ export function IngestWorkbench() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
-          subjectId ? { text: textInput, filename, subjectId } : { text: textInput, filename },
+          { text: textInput, filename, ...(subjectId ? { subjectId } : {}), ...(force ? { force } : {}) },
         ),
       });
       if (!res.ok) {
@@ -612,15 +619,9 @@ export function IngestWorkbench() {
         throw new Error(body.error || t('ingest.error.submitStatus', { status: res.status }));
       }
       const data = await res.json();
-      const task = queuedTask(data.jobId, filename);
+      const task = receivedTask(data, filename);
       setTasks([task]);
       setSelectedTaskId(task.id);
-      dispatchJobStarted({
-        jobId: data.jobId,
-        type: 'ingest',
-        label: filename,
-        queueStatus: 'pending',
-      });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -635,6 +636,7 @@ export function IngestWorkbench() {
     const files = Array.from(e.dataTransfer.files);
     if (files.length > 0) {
       setMode('file');
+      setForce(false);
       setSelectedFiles(files);
       setFileResults(null);
       setError(null);
@@ -651,6 +653,16 @@ export function IngestWorkbench() {
         onSelect={setSelectedTaskId}
         error={error}
       >
+        {selectedTask.reused === 'completed' && (
+          <p role="status" className="px-4 pt-3 text-sm text-foreground-secondary">
+            {t('ingest.reusedDone')}
+          </p>
+        )}
+        {selectedTask.reused === 'active' && ['pending', 'running'].includes(selectedTask.queueStatus) && (
+          <p role="status" className="px-4 pt-3 text-sm text-foreground-secondary">
+            {t('ingest.reusedActive')}
+          </p>
+        )}
         <IngestTaskDetail
           key={selectedTask.id}
           task={selectedTask}
@@ -687,6 +699,7 @@ export function IngestWorkbench() {
             const files = Array.from(e.target.files ?? []);
             e.target.value = '';
             if (files.length > 0) {
+              setForce(false);
               setSelectedFiles(files);
               setFileResults(null);
               setError(null);
@@ -702,7 +715,7 @@ export function IngestWorkbench() {
 
         <Tabs
           value={mode}
-          onValueChange={(value) => setMode(value as IngestMode)}
+          onValueChange={(value) => { setForce(false); setMode(value as IngestMode); }}
           className="rounded-xl border border-border bg-surface p-4 shadow-sm sm:p-6"
         >
           <TabsList
@@ -807,7 +820,7 @@ export function IngestWorkbench() {
                   type="text"
                   placeholder={t('ingest.filenamePlaceholder')}
                   value={filenameInput}
-                  onChange={(e) => setFilenameInput(e.target.value)}
+                  onChange={(e) => { setForce(false); setFilenameInput(e.target.value); }}
                   aria-label={t('ingest.filenameLabel')}
                 />
                 <Textarea
@@ -877,6 +890,13 @@ export function IngestWorkbench() {
               </div>
             )}
 
+            {((mode === 'file' && selectedFiles.length > 0) || (mode === 'text' && filenameInput.trim())) && (
+              <label className="flex items-center gap-2 text-sm text-foreground-secondary">
+                <input type="checkbox" checked={force} disabled={uploading}
+                  onChange={event => setForce(event.target.checked)} />
+                {t('ingest.force')}
+              </label>
+            )}
             {fileResults && (
               <div className="flex flex-col gap-1.5 rounded-md border border-border bg-canvas p-3">
                 <span className="text-xs font-semibold text-foreground">

@@ -17,6 +17,15 @@ describe('buildWebSourceImports', () => {
     { url: 'https://a.com/x', title: 'A', citedBy: ['p1', 'p2'], fallbackContent: 'snippet-a' },
   ];
 
+  it('按实际保存的快照版本提交', () => {
+    const plan = buildWebSourceImports({
+      cites, subjectSlug: 'general', contentFor: () => 'new',
+      saveSource: () => ({ id: 'new', filename: 'web-v2.md' }),
+    });
+    expect(plan.filenames).toEqual(['web-v2.md']);
+    expect(plan.extraStagePaths).toContain('raw/general/web-v2.md');
+  });
+
   it('uses extracted content when available, builds links + extraStagePaths', () => {
     const plan = buildWebSourceImports({
       cites,

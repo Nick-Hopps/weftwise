@@ -692,7 +692,7 @@ function findLatestSourceJobRaw(
     WHERE subject_id = ? AND type = 'ingest'
       AND CASE WHEN json_valid(params_json)
         THEN json_extract(params_json, '$.sourceId') END = ?
-    ORDER BY created_at DESC, id DESC
+    ORDER BY created_at DESC, rowid DESC
     LIMIT 1
   `).get(subjectId, sourceId) as JobRow | undefined;
   return row ? rowToJobFromRaw(row) : null;

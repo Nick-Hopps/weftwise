@@ -61,6 +61,23 @@ export function getSourceByFilename(
   return row ? rowToSource(row) : null;
 }
 
+/** 同一内容可能以不同原名上传，也可能保存为带版本号的文件。 */
+export function listSourcesByHash(subjectId: SubjectId, hash: string): Source[] {
+  return getDb().select().from(sources)
+    .where(and(eq(sources.subjectId, subjectId), eq(sources.contentHash, hash)))
+    .all().map(rowToSource);
+}
+
+export function hasKnowledgePage(subjectId: SubjectId, sourceId: string): boolean {
+  return !!getRawDb().prepare(`
+    SELECT 1 FROM page_sources ps JOIN pages p
+      ON p.subject_id = ps.subject_id AND p.slug = ps.page_slug
+    WHERE ps.subject_id = ? AND ps.source_id = ? AND p.slug NOT IN ('index', 'log')
+      AND NOT EXISTS (SELECT 1 FROM json_each(p.tags) WHERE value = 'meta')
+    LIMIT 1
+  `).get(subjectId, sourceId);
+}
+
 export function getSourceByHash(
   subjectId: SubjectId,
   hash: string

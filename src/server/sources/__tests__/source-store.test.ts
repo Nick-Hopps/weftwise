@@ -18,6 +18,8 @@ vi.mock('../../config/env', () => ({
 }));
 
 vi.mock('../../db/repos/sources-repo', () => ({
+  listSourcesByHash: () => [sourceRepoMocks.getSourceByIdentity()].filter(Boolean),
+  getSourceByFilename: () => null,
   getSourceByIdentity: (...args: unknown[]) => sourceRepoMocks.getSourceByIdentity(...args),
   getSource: (...args: unknown[]) => sourceRepoMocks.getSource(...args),
   upsertSource: (...args: unknown[]) => sourceRepoMocks.upsertSource(...args),
@@ -226,7 +228,7 @@ describe('updateSourceChunks', () => {
     expect(fs.readdirSync(path.join(tmpDir, '.llm-wiki', 'sources', 'general'))).toEqual([]);
   });
 
-  it('raw 覆盖写入中途失败时恢复原文件', async () => {
+  it('新版本 raw 写入中途失败时清理半成品并保留原文件', async () => {
     const rawDir = path.join(tmpDir, 'raw', 'general');
     const rawFile = path.join(rawDir, 'a.txt');
     fs.mkdirSync(rawDir, { recursive: true });
@@ -234,7 +236,7 @@ describe('updateSourceChunks', () => {
     const originalWrite = fs.writeFileSync;
     let failed = false;
     const writeSpy = vi.spyOn(fs, 'writeFileSync').mockImplementation((file, data, options) => {
-      if (String(file) === rawFile && !failed) {
+      if (typeof file === 'number' && !failed) {
         failed = true;
         originalWrite(file, 'partial');
         throw new Error('disk full during raw write');
@@ -250,6 +252,7 @@ describe('updateSourceChunks', () => {
     )).toThrow('disk full during raw write');
     writeSpy.mockRestore();
     expect(fs.readFileSync(rawFile, 'utf-8')).toBe('previous');
+    expect(fs.readdirSync(rawDir)).toEqual(['a.txt']);
   });
 
   it('并发 loser sidecar 删除失败时写入持久化补偿记录', async () => {

@@ -74,6 +74,7 @@ describe('persistSourceAndEnqueueIngest', () => {
     });
 
     expect(second.sourceId).toBe(first.sourceId);
+    expect(second.job.id).toBe(first.job.id);
     expect((getRawDb().prepare(`SELECT COUNT(*) AS count FROM sources`).get() as { count: number }).count).toBe(1);
     expect(readdirSync(join(dir, 'vault', '.llm-wiki', 'sources', 'general'))).toEqual([
       `${first.sourceId}.json`,
@@ -190,4 +191,118 @@ describe('persistSourceAndEnqueueIngest', () => {
       content: 'late',
     })).toThrow(/已不存在/);
   });
+});
+
+async function rawFixture() {
+  const tx = await import('../source-ingest-transaction');
+  const subjects = await import('../../db/repos/subjects-repo');
+  const repo = await import('../../db/repos/sources-repo');
+  const { getRawDb } = await import('../../db/client');
+  const db = getRawDb();
+  const subject = subjects.getBySlug('general')!;
+  const raw = join(dir, 'vault', 'raw', subject.slug);
+  const { getSourceMetadata, getRawSourceContent } = await import('../source-store');
+  function upload(content: string, filename = '规则.md', force = false, target = subject) {
+    return tx.persistSourceAndEnqueueIngest({
+      subject: target, lease: tx.acquireSubjectWriteLease(target.id), filename, content, force,
+    });
+  }
+  return { db, subject, subjects, repo, raw, upload, getSourceMetadata, getRawSourceContent };
+}
+
+it('每个同名版本单独可读，任一版重传复用。手工同名后缀和其他主题互不覆盖', async () => {
+  const { upload, subjects, raw, repo, getSourceMetadata, getRawSourceContent } = await rawFixture();
+  const a = upload('甲');
+  const manual = upload('另一份', '规则-v2.md');
+  const b = upload('乙');
+  expect(JSON.parse(b.job.paramsJson).filename).toBe('规则-v3.md');
+  for (const [saved, filename, content] of [
+    [a, '规则.md', '甲'], [manual, '规则-v2.md', '另一份'], [b, '规则-v3.md', '乙'],
+  ] as const) {
+    expect(repo.getSource(saved.sourceId)?.filename).toBe(filename);
+    expect(getSourceMetadata(saved.sourceId)?.filename).toBe(filename);
+    expect(getRawSourceContent('general', filename)).toBe(content);
+  }
+  expect(upload('甲').sourceId).toBe(a.sourceId);
+  expect(upload('乙').sourceId).toBe(b.sourceId);
+  expect(upload('乙', '规则-v3.md').sourceId).not.toBe(b.sourceId);
+  const other = upload('乙', '规则.md', false, subjects.create({ slug: 'other', name: 'Other' }));
+  expect(other.sourceId).not.toBe(b.sourceId);
+  expect(repo.getSource(other.sourceId)?.filename).toBe('规则.md');
+  expect(readdirSync(raw)).toHaveLength(4);
+});
+
+it('后置入队异常只清理新版本，长文件名保留扩展名', async () => {
+  const { upload, raw, db, repo } = await rawFixture();
+  const name = '书'.repeat(83) + '.pdf';
+  upload('a', name);
+  db.exec("CREATE TRIGGER stop BEFORE INSERT ON jobs BEGIN SELECT RAISE(ABORT, 'blocked'); END");
+  expect(() => upload('b', name)).toThrow('blocked');
+  expect(readdirSync(raw)).toEqual([name]);
+  db.exec('DROP TRIGGER stop');
+  const b = upload('b', name);
+  const file = repo.getSource(b.sourceId)!.filename;
+  expect(Buffer.byteLength(file)).toBeLessThanOrEqual(255);
+  expect(file).toMatch(/-v2\.pdf$/);
+  expect(upload('b', name).job.id).toBe(b.job.id);
+});
+
+it('失败和仅关联元页面允许重建，成功且有知识页则复用，显式重采仍复用在途', async () => {
+  const { upload, db, repo, subject } = await rawFixture();
+  const a = upload('正文');
+  db.prepare("UPDATE jobs SET status='running' WHERE id=?").run(a.job.id);
+  expect(upload('正文', undefined, true).job.id).toBe(a.job.id);
+  db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(a.job.id);
+  const b = upload('正文');
+  expect(b.job.id).not.toBe(a.job.id);
+  function link(slug: string, tags: string) {
+    db.prepare(`INSERT INTO pages(subject_id,slug,title,path,summary,content_hash,tags,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?)`).run(subject.id,slug,slug,slug+'.md','','hash',tags,'now','now');
+    repo.linkPageSource(subject.id,slug,a.sourceId);
+  }
+  link('index', '["meta"]');
+  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(b.job.id);
+  const c = upload('正文');
+  expect(c.job.id).not.toBe(b.job.id);
+  link('book', '[]');
+  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(c.job.id);
+  db.prepare("UPDATE sources SET parsed_at='kept' WHERE id=?").run(a.sourceId);
+  expect(upload('正文')).toMatchObject({ reused: 'completed', job: { id: c.job.id } });
+  expect(repo.getSource(a.sourceId)?.parsedAt).toBe('kept');
+  const d = upload('正文', undefined, true);
+  expect(d.job.id).not.toBe(c.job.id);
+  expect(upload('正文')).toMatchObject({ reused: 'active', job: { id: d.job.id } });
+});
+
+it('旧平铺原文重传复用在途任务', async () => {
+  const { upload, raw } = await rawFixture();
+  const { renameSync } = await import('node:fs');
+  const original = upload('v1', 'legacy.md');
+  renameSync(join(raw, 'legacy.md'), join(raw, '..', 'legacy.md'));
+  expect(upload('v1', 'legacy.md').job.id).toBe(original.job.id);
+});
+
+it('旧链接即使具有同名原始字节也不能接管普通上传', async () => {
+  const { upload, subject } = await rawFixture();
+  const { saveRawSource } = await import('../source-store');
+  const old = saveRawSource(subject, 'web.md', 'v1', { originUrl: 'https://example.org' });
+  expect(upload('v1', 'web.md').sourceId).not.toBe(old.id);
+});
+
+it('URL 两条事务失败均不删除别的来源持有的同名文件', async () => {
+  const { upload, subject, getRawSourceContent } = await rawFixture();
+  const tx = await import('../source-ingest-transaction');
+  const url = 'https://example.org/news';
+  const { filename } = (await import('../url-source')).createUrlSourceIdentity(url);
+  upload('existing', filename);
+  const fail = () => { throw new Error('stop'); };
+  const input = { url, subject, lease: tx.acquireSubjectWriteLease(subject.id) };
+  expect(() => tx.persistSourceAndEnqueueIngest({
+    ...input, kind: 'url', transactionHooks: { afterEnqueue: fail },
+  })).toThrow('stop');
+  expect(getRawSourceContent(subject.slug, filename)).toBe('existing');
+  expect(() => tx.persistUrlSourceOnly({
+    ...input, transactionHooks: { afterPersist: fail },
+  })).toThrow('stop');
+  expect(getRawSourceContent(subject.slug, filename)).toBe('existing');
 });

@@ -253,6 +253,15 @@ describe('jobs-repo.findLatestIngestJobForSource', () => {
     return { db, repo };
   }
 
+  it('同毫秒结束两次提交时取后入队的结果，不能按随机 ID 复用', async () => {
+    const { db, repo } = await setupJobs();
+    for (const id of ['z', 'a']) {
+      const j = repo.enqueueJob('ingest', { sourceId: 'src-x' }, 's1');
+      db.prepare("UPDATE jobs SET id=?, created_at=?, status='completed' WHERE id=?").run(id,NOW,j.id);
+    }
+    expect(repo.findLatestIngestJobForSource('s1', 'src-x')?.id).toBe('a');
+  });
+
   it('按 params.sourceId 精确匹配并取最新一条；无命中返回 null', async () => {
     const { db, repo } = await setupJobs();
     const j1 = repo.enqueueJob('ingest', { sourceId: 'src-x', filename: 'a.md', subjectId: 's1' }, 's1');

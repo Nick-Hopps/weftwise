@@ -42,6 +42,7 @@ function installFetch(): void {
     }
     if (url === '/api/ingest') {
       ingestBodies.push(JSON.parse(init?.body as string));
+      if (ingestBodies[0] && Object.hasOwn(ingestBodies[0] as object, 'force')) return json({ jobId: 'same', reused: 'active', status: 'running' }, 202);
       return json({ jobId: 'job-prompt-1', sourceId: 'src-1' }, 202);
     }
     throw new Error(`unexpected fetch: ${url}`);
@@ -69,6 +70,29 @@ describe('采集页', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it('命名文本显式重新采集传递 force，已有在途任务给出提示', async () => {
+    mount();
+    fireEvent.click(screen.getByRole('tab', { name: '文本' }));
+    fireEvent.change(screen.getByLabelText('粘贴内容的文件名'), { target: { value: 'guide.md' } });
+    fireEvent.change(screen.getByLabelText('正文'), { target: { value: '原文' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /重新采集/ }));
+    fireEvent.click(screen.getByRole('button', { name: '开始采集' }));
+    expect(await screen.findByText(/已在处理中/)).toBeTruthy();
+    expect(ingestBodies[0]).toMatchObject({ force: true, filename: 'guide.md' });
+  });
+
+  it('切换入口后不把文本的强制重采选择带到文件批次', () => {
+    const view = mount();
+    fireEvent.click(screen.getByRole('tab', { name: '文本' }));
+    fireEvent.change(screen.getByLabelText('粘贴内容的文件名'), { target: { value: 'guide.md' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /重新采集/ }));
+    fireEvent.click(screen.getByRole('tab', { name: '文件' }));
+    fireEvent.change(view.container.querySelector('input[type=file]')!, {
+      target: { files: [new File(['a'], 'a.md')] },
+    });
+    expect((screen.getByRole('checkbox', { name: /重新采集/ }) as HTMLInputElement).checked).toBe(false);
   });
 
   it('鼠标选择文本仍能直接输入，方向键切换则把焦点留给标签栏', () => {

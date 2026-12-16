@@ -58,10 +58,10 @@ sourceKindFor(filename: string): SourceKind
 
 ```ts
 saveRawSource(subject, filename, content: string | Buffer, extra?): SavedSourceResult
-  // 1. 按 subject + 内容身份去重（命中则返回 canonical id）
-  // 2. 写 vault/raw/<subject>/<filename>
-  // 3. upsert sources 表（见 db/repos/sources-repo）
-  // 4. 写 vault/.llm-wiki/sources/<subject>/<id>.json
+  // 1. 按主题、原名和内容筛选，逐字节确认后复用
+  // 2. 独占创建 vault/raw/<subject>/<filename>，重名加 -v2 等后缀，返回实际 filename
+  // 3. sidecar 在改名时记 originalFilename，再入库
+  // 4. source-ingest-transaction 使用实际文件名入队，失败只清理新增版本
 
 saveUrlSource(subject, url): SavedUrlSourceResult
   // 1. 校验并规范化 http(s) URL
@@ -190,6 +190,7 @@ src/server/sources/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 同名不同内容使用独立版本。普通上传事务内复用在途或已有结果，包括仍有原文的历史平铺文件。链接型来源回滚只清除侧文件。 |
 | 2026-09-07 | 新增 `prompt-source.ts`（`PROMPT_SOURCE_KIND` / `promptSourceFilename` / `readPromptSourceReference`）：用户确认的研究简报作为 raw 文件落 `vault/raw/<subject>/prompt-<topic>-<ts>.md`，sidecar `kind:'prompt' + topic`；`persistSourceAndEnqueueIngest` 新增 `kind:'prompt'` 分支，`source-loader` 返回 `kind:'prompt'`（title 取 topic）。新增 `persistUrlSourceOnly`（只落 URL source 行不入队，带 before/afterPersist 事务钩子）供 research-import 取文阶段。`source-store.saveRawSource` 的 `extra.prompt` 写入 kind/topic。spec/plan 见 `docs/{specs,plans}/2026-09-07-research-brief-dialog.md` |
 | 2026-09-05 | 新增 `source-rollback.ts`：(1) `sourceVaultPaths`/`purgeSourceVaultFiles` 收口 source 的 vault 落点清单与提交口径——提交前必须过滤成 **git 已跟踪子集**，否则 `git add` 对未匹配 pathspec 整体 fatal（URL 型 source 从不写 `raw/<subject>/<filename>`，legacy 平铺 sidecar 也早已不存在，`DELETE /api/sources/[id]` 因此长期在删完 DB 行后 500，用户要点两次才靠 404 收场）；(2) `rollbackUnfetchedUrlSource` 在 ingest 取原文失败时回滚链接型 source——**仅** `kind:'url'`（带 originUrl 但无 kind 的网页快照 raw source 不算）且经 `sourcesRepo.deleteUnusedSourceAtomic()` 判定「零 `page_sources` 关联 + 无其它在途 ingest job」才删，判定与删除同属一条语句（先查后删有竞态：同 URL 复用同一行时，另一个 job 可能正要写 `page_sources`，而该列无外键，删了就是悬挂关联）。三类不回滚：401/403（要留着等补 cookie 重试）、Research child（`sourceId` 是 delivery lineage 的锚）、以及 **worker 还有自动重试额度的瞬时错误**（`Fetch failed: HTTP 5xx` 一类都命中 `isRetryableError`，此时删掉 source 会让下一次尝试死在「Source not found」并覆盖回滚标记）。`persistSourceAndEnqueueIngest` 的 URL 分支同步把规范化 `originUrl` 写进 job params，供重试重建 source。spec/plan 见 `docs/{specs,plans}/2026-09-05-failed-url-ingest-no-source-row.md` |
 | 2026-07-26 | 展示元数据从 URL Source 泛化到全部 Source：新增 `source-presentation.ts`（归一化/读取/首段提取单一真实源），`saveRawSource` 支持创建时写入 `presentation`，`updateUrlSourcePresentation` 更名 `updateSourcePresentation`；Ingest 联网核查导入的网页快照因此在侧栏显示网页标题与描述，存量数据由 `npm run db:backfill-source-presentation` 回填。spec/plan 见 `docs/{specs,plans}/2026-07-26-web-citation-source-presentation.md` |
