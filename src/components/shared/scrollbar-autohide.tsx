@@ -44,6 +44,10 @@ export function ScrollbarAutohide() {
 
     // 计算某容器的竖向滚动度量；不可滚动返回 null。
     const measure = (el: Element): Metrics | null => {
+      // 共享滑块挂在 body 上。打开模态框后，底层编辑区的自动滚动不能盖住对比内容。
+      const modal = Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
+        .findLast(node => !node.closest('[inert], [hidden], [aria-hidden="true"]'));
+      if (modal && !modal.contains(el)) return null;
       const scrollH = el.scrollHeight;
       const clientH = el.clientHeight;
       const scrollRange = scrollH - clientH;

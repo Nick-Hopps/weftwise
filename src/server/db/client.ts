@@ -117,6 +117,11 @@ function ensureSubjectsAndGeneral(): string {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS subject_appearance (
+      subject_id TEXT PRIMARY KEY NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+      icon TEXT NOT NULL DEFAULT 'book',
+      color TEXT NOT NULL DEFAULT 'indigo'
+    );
   `);
 
   // 存量库补列（同 migrateJobs 的 ALTER ADD COLUMN 增量补齐策略）

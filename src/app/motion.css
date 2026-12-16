@@ -29,34 +29,27 @@
     animation: content-enter var(--duration-base) var(--ease-enter);
   }
 
-  /* 4 列和 2 × 2 两种采集布局共用一枚滑动选中底，间距与 TabsList 的 gap-1 和 p-1 对齐。 */
-  .ingest-tabs {
-    --column: 0;
-    --row: 0;
-    position: relative;
-    isolation: isolate;
-  }
-  .ingest-tabs[data-mode="text"] { --column: 1; }
-  .ingest-tabs[data-mode="url"] { --column: 2; }
-  .ingest-tabs[data-mode="research"] { --column: 3; }
-  .ingest-tabs [role="tab"][aria-selected="true"] { background: transparent; box-shadow: none; }
-  .ingest-tabs::before {
-    content: "";
-    position: absolute;
-    z-index: -1;
-    inset: .25rem auto auto .25rem;
-    width: calc((100% - 1.25rem) / 4);
-    height: 2.5rem;
-    border-radius: var(--radius-md);
-    background: rgb(var(--color-bg-surface));
-    box-shadow: var(--shadow-xs);
-    translate: calc(var(--column) * (100% + .25rem)) calc(var(--row) * 2.75rem);
-    transition: translate var(--duration-slow) var(--ease-standard);
-  }
-  @media (max-width: 410px) {
-    .ingest-tabs::before { width: calc((100% - .75rem) / 2); }
-    .ingest-tabs[data-mode="url"] { --column: 0; --row: 1; }
-    .ingest-tabs[data-mode="research"] { --column: 1; --row: 1; }
+  /* 采集方式的滑动底色由实际列宽决定。窄屏保留正常按钮按压反馈。 */
+  @container ingest (min-width: 540px) {
+    .ingest-tabs { --column: 0; position: relative; isolation: isolate; }
+    .ingest-tabs[data-mode="file"] { --column: 1; }
+    .ingest-tabs[data-mode="text"] { --column: 2; }
+    .ingest-tabs[data-mode="url"] { --column: 3; }
+    .ingest-tabs[data-mode="research"] { --column: 4; }
+    .ingest-tabs [role="tab"][aria-selected="true"] { background: transparent; box-shadow: none; }
+    .ingest-tabs::before {
+      content: "";
+      position: absolute;
+      z-index: -1;
+      inset: .25rem auto auto .25rem;
+      width: calc((100% - 1.5rem) / 5);
+      height: 2.5rem;
+      border-radius: var(--radius-md);
+      background: rgb(var(--color-bg-surface));
+      box-shadow: var(--shadow-xs);
+      translate: calc(var(--column) * (100% + .25rem)) 0;
+      transition: translate var(--duration-slow) var(--ease-standard);
+    }
   }
 
   /* 主题切换只让主要纸面和边界换色，不在正文每个文字节点上生成过渡。 */

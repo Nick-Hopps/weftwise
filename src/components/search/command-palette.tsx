@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Command } from 'cmdk';
 import { ArrowUpRight, BookOpen, CornerDownLeft, FileText, Search, Sparkles, X } from 'lucide-react';
+import { SubjectBadge } from '@/components/subjects/subject-badge';
 import { useUIStore } from '@/stores/ui-store';
 import { useWikiSearch, type SearchScope } from '@/hooks/use-wiki-search';
 import { useMotionPresence, type MotionProps } from '@/hooks/use-motion-presence';
@@ -322,6 +323,7 @@ function PageSearch({ close, open, motion }: { close: () => void; open: boolean;
                             className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-foreground-tertiary"
                             title={subjectSlug}
                           >
+                            <SubjectBadge subject={hit.appearance} size="xs" />
                             <span className="truncate">{subjectName}</span>
                             {duplicates.has(subjectName) && <span className="truncate">{subjectSlug}</span>}
                             {page.tags?.[0] && <span className="truncate">· {page.tags[0]}</span>}

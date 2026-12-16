@@ -3,35 +3,24 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  FileUp,
-  GitCommitHorizontal,
-  Layers,
-  Link2,
-  ListChecks,
-  PenLine,
-  ScanText,
-  ShieldCheck,
-  Sparkles,
-  UploadCloud,
-  Wand2,
-  X,
-  type LucideIcon,
-} from 'lucide-react';
+import { BookPlus, FileUp, Link2, Sparkles, X } from 'lucide-react';
 import { useJobStream } from '@/hooks/use-job-stream';
-import { apiFetch } from '@/lib/api-fetch';
+import { apiFetch, useApiFetch } from '@/lib/api-fetch';
 import { takePendingIngestFile } from '@/lib/pending-ingest-file';
 import { parseUrlLines } from '@/lib/url-list';
-import { currentUrlAuthChallenge, jobResultRequiresUrlAuth } from '@/lib/ingest-auth';
+import { currentUrlAuthChallenge } from '@/lib/ingest-auth';
 import { readIngestDraft, saveIngestDraft, settleIngestDraft } from '@/lib/ingest-draft';
 import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
-import { WorkspacePageHeader } from '@/components/ui/workspace-page';
+import { SubjectBadge } from '@/components/subjects/subject-badge';
+import { classifyInput, validLinkList, type InputKind } from '@/lib/ingest-input';
+import { IngestEntry, RecentIngest } from './ingest-entry';
 import { IconButton } from '@/components/ui/icon-button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/cn';
 import {
+  ingestFailure,
   restoreIngestTask,
   rememberIngestReceipt,
   mergeIngestTasks,
@@ -50,17 +39,6 @@ import { withSubjectParam } from '@/lib/subject-nav';
 import type { CheckpointProgress, Job, WikiPage } from '@/lib/contracts';
 import { dispatchJobStarted } from '@/lib/job-started-event';
 import { useI18n } from '@/components/i18n-provider';
-import type { MessageKey } from '@/lib/i18n/messages';
-
-/** The real ingest pipeline's six phases — shown as a "what happens" preview. */
-const PIPELINE: ReadonlyArray<{ labelKey: MessageKey; Icon: LucideIcon }> = [
-  { labelKey: 'jobs.phase.parse', Icon: ScanText },
-  { labelKey: 'jobs.phase.plan', Icon: ListChecks },
-  { labelKey: 'jobs.phase.write', Icon: PenLine },
-  { labelKey: 'jobs.phase.enrich', Icon: Wand2 },
-  { labelKey: 'jobs.phase.verify', Icon: ShieldCheck },
-  { labelKey: 'jobs.phase.commit', Icon: GitCommitHorizontal },
-];
 
 const ACCEPT = '.md,.mdx,.txt,.html,.htm,.pdf';
 
@@ -96,7 +74,8 @@ function receivedTask(
 }
 
 function IngestTaskDetail({
-  task, subjectSlug,
+  task,
+  subjectSlug,
   onBackground,
   onRemove,
   onStatusChange,
@@ -105,7 +84,7 @@ function IngestTaskDetail({
   subjectSlug?: string | null;
   onBackground: () => void;
   onRemove: (jobId: string) => void;
-  onStatusChange: (jobId: string, status: IngestTask['queueStatus']) => void;
+  onStatusChange: (jobId: string, status: IngestTask['queueStatus'], cancelled?: boolean) => void;
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -121,24 +100,37 @@ function IngestTaskDetail({
   const authChallenge = useMemo(() => currentUrlAuthChallenge(events), [events]);
   const isDone = status === 'completed';
   const hasEvents = events.length > 0;
+  const failure = useMemo(() => (status === 'failed' ? ingestFailure(events) : null), [events, status]);
+  const manuallyStopped = !!(task.cancelled || failure?.cancelled);
+  const message = manuallyStopped
+    ? t('jobs.cancelled')
+    : failure
+      ? failure.message || t('ingest.failed')
+      : latestMessage;
 
   useEffect(() => {
     if (status === 'completed' || status === 'failed') {
-      onStatusChange(task.id, status);
+      onStatusChange(task.id, status, manuallyStopped);
     } else if (status === 'streaming' && hasEvents) {
       onStatusChange(task.id, 'running');
     }
-  }, [hasEvents, onStatusChange, status, task.id]);
+  }, [hasEvents, manuallyStopped, onStatusChange, status, task.id]);
 
   useEffect(() => {
     if (!isDone) return;
     queryClient.invalidateQueries({ queryKey: ['pages'] });
     queryClient.invalidateQueries({ queryKey: ['sources'] });
+    queryClient.invalidateQueries({ queryKey: ['subjects'] });
   }, [isDone, queryClient]);
 
   // 终态事件可能只是一条 final 标记，ingest:complete 也可能只是策展通知。
   // 用持久化结果和目标主题目录相交，旧任务不会把已删除的页面或索引、日志当成文章。
-  const { data: articles, isError: resultFailed, refetch, isFetching } = useQuery({
+  const {
+    data: articles,
+    isError: resultFailed,
+    refetch,
+    isFetching,
+  } = useQuery({
     queryKey: ['ingest-articles', task.id, task.subjectId, subjectSlug],
     enabled: isDone && !!task.subjectId && !!subjectSlug,
     retry: false,
@@ -148,12 +140,12 @@ function IngestTaskDetail({
         apiFetch('/api/pages?subjectId=' + encodeURIComponent(task.subjectId!)),
       ]);
       if (!jobRes.ok || !pagesRes.ok) throw new Error('Cannot read ingest result');
-      const { resultJson } = await jobRes.json() as Job;
+      const { resultJson } = (await jobRes.json()) as Job;
       const result = JSON.parse(resultJson ?? '{}') as { pagesCreated?: string[]; pagesUpdated?: string[] };
-      const pages = await pagesRes.json() as WikiPage[];
-      const titles = new Map(pages.filter(p => !p.tags?.includes('meta')).map(p => [p.slug, p.title]));
+      const pages = (await pagesRes.json()) as WikiPage[];
+      const titles = new Map(pages.filter((p) => !p.tags?.includes('meta')).map((p) => [p.slug, p.title]));
       const slugs = new Set([...(result.pagesCreated ?? []), ...(result.pagesUpdated ?? [])]);
-      return Array.from(slugs).flatMap(page => {
+      return Array.from(slugs).flatMap((page) => {
         const title = titles.get(page);
         return title ? [{ title, href: withSubjectParam('/wiki/' + page, subjectSlug!) }] : [];
       });
@@ -206,18 +198,20 @@ function IngestTaskDetail({
   const handleTerminate = useCallback(async () => {
     if (terminating) return;
     setTerminating(true);
+    setError(null);
     try {
-      await apiFetch(`/api/jobs/${task.id}/cancel`, { method: 'POST' });
+      const response = await apiFetch(`/api/jobs/${task.id}/cancel`, { method: 'POST' });
+      if (!response.ok) throw new Error();
+      onRemove(task.id);
     } catch {
-      // 即便请求失败也允许用户从工作台移除这个卡住的任务。
+      setError(t('jobs.cancelFailed'));
     } finally {
       setTerminating(false);
-      onRemove(task.id);
     }
-  }, [onRemove, task.id, terminating]);
+  }, [onRemove, task.id, terminating, t]);
 
   useEffect(() => {
-    if (status !== 'failed') return;
+    if (status !== 'failed' || manuallyStopped) return;
     let cancelled = false;
     (async () => {
       try {
@@ -232,19 +226,24 @@ function IngestTaskDetail({
     return () => {
       cancelled = true;
     };
-  }, [status, task.id]);
+  }, [status, task.id, manuallyStopped]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {error && (
-        <p role="alert" className="shrink-0 border-b border-danger-border/40 bg-danger-bg px-6 py-2 text-xs text-danger">
+        <p
+          role="alert"
+          className="shrink-0 border-b border-danger-border/40 bg-danger-bg px-6 py-2 text-xs text-danger"
+        >
           {error}
         </p>
       )}
       {isDone && resultFailed && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm">
           {t('ingest.resultError')}
-          <Button intent="outline" loading={isFetching} onClick={() => void refetch()}>{t('ingest.reloadResult')}</Button>
+          <Button intent="outline" loading={isFetching} onClick={() => void refetch()}>
+            {t('ingest.reloadResult')}
+          </Button>
         </div>
       )}
       <div className="min-h-0 flex-1">
@@ -253,12 +252,13 @@ function IngestTaskDetail({
           jobId={task.id}
           sourceName={task.sourceName}
           status={status}
+          cancelled={manuallyStopped}
           events={events}
-          latestMessage={latestMessage}
+          latestMessage={message}
           articles={articles}
           reused={task.reused === 'completed'}
           onBackground={onBackground}
-          onRetry={authChallenge ? () => setAuthDialogOpen(true) : handleRetry}
+          onRetry={manuallyStopped ? undefined : authChallenge ? () => setAuthDialogOpen(true) : handleRetry}
           retrying={authChallenge ? false : retrying}
           retryKind={authChallenge ? 'authenticate' : 'retry'}
           retryLabel={
@@ -273,7 +273,7 @@ function IngestTaskDetail({
                   : t('ingest.resume')
                 : t('common.retry')
           }
-          onTerminate={handleTerminate}
+          onTerminate={manuallyStopped ? undefined : handleTerminate}
           terminating={terminating}
           queued={task.queueStatus === 'pending' && !hasEvents}
         />
@@ -294,7 +294,7 @@ function IngestTaskDetail({
  * setup → live progress → completion. The job keeps running in the background
  * if the user navigates away; returning here reflects its current state.
  */
-type IngestMode = 'file' | 'text' | 'url' | 'research';
+type IngestMode = 'auto' | 'file' | 'text' | 'url' | 'research';
 
 export function IngestWorkbench() {
   const { id } = useSubjectDirectory();
@@ -313,12 +313,21 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
   const [storageFailed, setStorageFailed] = useState(false);
   const taskParam = useSearchParams().get('task');
 
-  const [mode, setMode] = useState<IngestMode>(initial?.mode ?? 'file');
+  const api = useApiFetch();
+  const [mode, setMode] = useState<IngestMode>(initial?.mode ?? 'auto');
+  const [input, setInput] = useState(initial?.input ?? '');
+  const [kind, setKind] = useState<InputKind>(initial?.kind ?? 'auto');
+  const detected = useMemo(() => classifyInput(input), [input]);
+  const format = kind === 'auto' ? detected : kind;
+  const invalidLinks = mode === 'auto' && format === 'url' && !validLinkList(input);
   const [focusInput, setFocusInput] = useState(false);
   const [urlInput, setUrlInput] = useState(initial?.urls ?? '');
-  const [urlResults, setUrlResults] = useState<
-    Array<{ url: string; jobId?: string; sourceId?: string; error?: string }> | null
-  >(null);
+  const [urlResults, setUrlResults] = useState<Array<{
+    url: string;
+    jobId?: string;
+    sourceId?: string;
+    error?: string;
+  }> | null>(null);
   const [tasks, setTasks] = useState<IngestTask[]>([]);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -327,23 +336,39 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
   const [force, setForce] = useState(false);
   const [failedQuick, setFailedQuick] = useState<File | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
-  const [fileResults, setFileResults] = useState<
-    Array<{ filename: string; jobId?: string; error?: string }> | null
-  >(null);
+  const [fileResults, setFileResults] = useState<Array<{
+    filename: string;
+    jobId?: string;
+    error?: string;
+  }> | null>(null);
   const [textInput, setTextInput] = useState(initial?.text ?? '');
   const [filenameInput, setFilenameInput] = useState(initial?.filename ?? '');
-  const [topicInput, setTopicInput] = useState(() => initial?.topic ?? readPendingTopic(briefStorageScope(workspace)) ?? '');
+  const [topicInput, setTopicInput] = useState(
+    () => initial?.topic ?? readPendingTopic(briefStorageScope(workspace)) ?? '',
+  );
   const fileRef = useRef<HTMLInputElement>(null);
 
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+    };
   }, []);
-  const draft = useMemo(() => ({
-    mode, filename: filenameInput, text: textInput, urls: urlInput, topic: topicInput,
-    target: subjectId, reselect: reselect || selectedFiles.length > 0,
-  }), [mode, filenameInput, textInput, urlInput, topicInput, subjectId, reselect, selectedFiles]);
+  const draft = useMemo(
+    () => ({
+      mode,
+      input,
+      kind,
+      filename: filenameInput,
+      text: textInput,
+      urls: urlInput,
+      topic: topicInput,
+      target: subjectId,
+      reselect: reselect || selectedFiles.length > 0,
+    }),
+    [mode, input, kind, filenameInput, textInput, urlInput, topicInput, subjectId, reselect, selectedFiles],
+  );
 
   useEffect(() => {
     setStorageFailed(!saveIngestDraft(workspace, draft));
@@ -358,7 +383,9 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
     window.history.replaceState(null, '', url);
     setSelectedTaskId(id);
   }, []);
-  useEffect(() => { setSelectedTaskId(taskParam); }, [taskParam]);
+  useEffect(() => {
+    setSelectedTaskId(taskParam);
+  }, [taskParam]);
 
   const reset = useCallback(() => {
     selectTask(null);
@@ -367,26 +394,33 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
     setUrlResults(null);
   }, [selectTask]);
 
-  const showAccepted = useCallback((accepted: IngestTask[], target: string, remaining?: string) => {
-    if (!mounted.current) return settleIngestDraft(workspace, draft, remaining);
-    const incoming = accepted.map(task => ({ ...task, subjectId: target }));
-    setTasks(current => mergeIngestTasks(current, incoming));
-    selectTask(incoming[0].id);
-    setForce(false);
-    if (!remaining) {
-      setSubjectId(workspace);
-      setMode('file');
-    }
-  }, [selectTask, workspace, draft]);
+  const showAccepted = useCallback(
+    (accepted: IngestTask[], target: string, remaining?: string) => {
+      if (!mounted.current) return settleIngestDraft(workspace, draft, remaining);
+      const incoming = accepted.map((task) => ({ ...task, subjectId: target }));
+      setTasks((current) => mergeIngestTasks(current, incoming));
+      selectTask(incoming[0].id);
+      setForce(false);
+      if (!remaining) {
+        setSubjectId(workspace);
+        if (draft.mode === 'auto') {
+          setInput('');
+          setKind('auto');
+        } else setMode('file');
+      }
+    },
+    [selectTask, workspace, draft],
+  );
 
   const handleTaskStatusChange = useCallback(
-    (jobId: string, queueStatus: IngestTask['queueStatus']) => {
+    (jobId: string, queueStatus: IngestTask['queueStatus'], cancelled = false) => {
       setTasks((current) => {
         let changed = false;
         const next = current.map((task) => {
-          if (task.id !== jobId || task.queueStatus === queueStatus) return task;
+          if (task.id !== jobId || (task.queueStatus === queueStatus && !!task.cancelled === cancelled))
+            return task;
           changed = true;
-          return { ...task, queueStatus };
+          return { ...task, queueStatus, cancelled };
         });
         return changed ? next : current;
       });
@@ -394,20 +428,26 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
     [],
   );
 
-  const handleRemoveTask = useCallback((jobId: string) => {
-    if (!mounted.current) return;
-    setTasks(current => current.filter(task => task.id !== jobId));
-    // 停止请求可能晚于另一个任务的提交或选择。
-    if (new URLSearchParams(window.location.search).get('task') === jobId) selectTask(null);
-  }, [selectTask]);
+  const handleRemoveTask = useCallback(
+    (jobId: string) => {
+      if (!mounted.current) return;
+      setTasks((current) => current.filter((task) => task.id !== jobId));
+      // 停止请求可能晚于另一个任务的提交或选择。
+      if (new URLSearchParams(window.location.search).get('task') === jobId) selectTask(null);
+    },
+    [selectTask],
+  );
 
   // 「研究主题」Tab：提示词弹窗确认后入队一个 prompt ingest job，呈现与文本模式一致
-  const handlePromptQueued = useCallback(({ jobId, topic }: { jobId: string; topic: string }) => {
-    const task = queuedTask(jobId, topic);
-    setTopicInput('');
-    showAccepted([task], subjectId);
-    dispatchJobStarted({ jobId, type: 'ingest', label: topic, queueStatus: 'pending' });
-  }, [showAccepted, subjectId]);
+  const handlePromptQueued = useCallback(
+    ({ jobId, topic }: { jobId: string; topic: string }) => {
+      const task = queuedTask(jobId, topic);
+      setTopicInput('');
+      showAccepted([task], subjectId);
+      dispatchJobStarted({ jobId, type: 'ingest', label: topic, queueStatus: 'pending' });
+    },
+    [showAccepted, subjectId],
+  );
   const briefDraft = useResearchBriefDraft({
     onQueued: handlePromptQueued,
     onDetachedSuccess: () => settleIngestDraft(workspace, draft),
@@ -424,105 +464,76 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 首次进入时恢复当前 Subject 的全部活跃任务与可续传失败任务；并发槽位占满时
-  // pending 任务同样必须进入切换列表。
+  // 目标主题独立缓存，切换时旧请求只会更新旧缓存。任务详情继续由 SSE 推送。
+  const recent = useQuery({
+    queryKey: ['ingest-recent', subjectId],
+    queryFn: async ({ signal }) => {
+      const response = await api('/api/ingest?subjectId=' + encodeURIComponent(subjectId), { signal });
+      if (!response.ok) throw new Error(t('ingest.recentFailed'));
+      return (await response.json()) as IngestTask[];
+    },
+    enabled: !invalidTarget && !selectedTaskId,
+    retry: false,
+    staleTime: 0,
+    refetchInterval: (query) =>
+      query.state.data?.some((task) => ['pending', 'running'].includes(task.queueStatus)) ? 10000 : false,
+  });
+
+  const needsTask = !!selectedTaskId && !tasks.some((task) => task.id === selectedTaskId);
+  const lookup = useQuery({
+    queryKey: ['ingest-task', selectedTaskId],
+    enabled: needsTask,
+    retry: false,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const response = await api('/api/jobs/' + encodeURIComponent(selectedTaskId!), { signal });
+      const job = response.ok ? ((await response.json()) as Job) : null;
+      if (!job || job.type !== 'ingest' || job.id !== selectedTaskId) throw new Error(t('ingest.taskMissing'));
+      return restoreIngestTask(job);
+    },
+  });
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const subjectId = workspace;
+    const task = lookup.data;
+    if (needsTask && task?.id === selectedTaskId) setTasks((current) => mergeIngestTasks([task], current));
+  }, [lookup.data, needsTask, selectedTaskId]);
+
+  const startUpload = useCallback(
+    async (file: File, quick = false) => {
+      setError(null);
+      setUploading(true);
       try {
-        const query = (status: Job['status']) =>
-          apiFetch(
-            `/api/jobs?status=${status}&type=ingest&subjectId=${encodeURIComponent(subjectId)}`,
-          );
-        const [runningRes, pendingRes, failedRes] = await Promise.all([
-          query('running'),
-          query('pending'),
-          query('failed'),
-        ]);
-        const readJobs = async (response: Response) =>
-          response.ok
-            ? ((await response.json()) as Array<
-                Job & { checkpointProgress: CheckpointProgress | null }
-              >)
-            : [];
-        const [running, pending, failed] = await Promise.all([
-          readJobs(runningRes),
-          readJobs(pendingRes),
-          readJobs(failedRes),
-        ]);
-        const restored = mergeIngestTasks(
-          [],
-          [
-            ...running,
-            ...pending,
-            ...failed.filter((job) =>
-              job.checkpointProgress || jobResultRequiresUrlAuth(job.resultJson)),
-          ].map(
-            restoreIngestTask,
-          ),
-        );
-        if (restored.length === 0) return;
-        if (cancelled) return;
-        setTasks(current => mergeIngestTasks(restored, current));
-      } catch {
-        /* silent */
+        const destination = quick ? workspace : subjectId;
+        const formData = new FormData();
+        formData.append('file', file);
+        if (!quick && force) formData.append('force', 'true');
+        formData.append('subjectId', destination);
+        const res = await apiFetch('/api/ingest', { method: 'POST', body: formData });
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(body.error || t('ingest.error.uploadStatus', { status: res.status }));
+        }
+        const data = await res.json();
+        const task = receivedTask(data, file.name);
+        if (quick) {
+          setFailedQuick(null);
+          setTasks((current) => mergeIngestTasks(current, [{ ...task, subjectId: workspace }]));
+          selectTask(task.id);
+        } else {
+          setSelectedFiles([]);
+          showAccepted([task], subjectId);
+        }
+      } catch (err) {
+        if (quick) setFailedQuick(file);
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setUploading(false);
       }
-    })();
-    return () => {
-      cancelled = true;
-    };
-    // Restore is attempted once, on mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const needsTask = selectedTaskId && !tasks.some(task => task.id === selectedTaskId);
-  useEffect(() => {
-    if (!needsTask || !selectedTaskId) return;
-    let ignore = false;
-    void apiFetch('/api/jobs/' + encodeURIComponent(selectedTaskId))
-      .then(async res => res.ok ? await res.json() as Job : null)
-      .then(job => {
-        if (ignore || !job || job.type !== 'ingest' || job.id !== selectedTaskId) return;
-        setTasks(current => mergeIngestTasks([restoreIngestTask(job)], current));
-      }).catch(() => {});
-    return () => { ignore = true; };
-  }, [needsTask, selectedTaskId]);
-
-  const startUpload = useCallback(async (file: File, quick = false) => {
-    setError(null);
-    setUploading(true);
-    try {
-      const destination = quick ? workspace : subjectId;
-      const formData = new FormData();
-      formData.append('file', file);
-      if (!quick && force) formData.append('force', 'true');
-      formData.append('subjectId', destination);
-      const res = await apiFetch('/api/ingest', { method: 'POST', body: formData });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || t('ingest.error.uploadStatus', { status: res.status }));
-      }
-      const data = await res.json();
-      const task = receivedTask(data, file.name);
-      if (quick) {
-        setFailedQuick(null);
-        setTasks(current => mergeIngestTasks(current, [{ ...task, subjectId: workspace }]));
-        selectTask(task.id);
-      } else {
-        setSelectedFiles([]);
-        showAccepted([task], subjectId);
-      }
-    } catch (err) {
-      if (quick) setFailedQuick(file);
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setUploading(false);
-    }
-  }, [t, force, workspace, subjectId, selectTask, showAccepted]);
+    },
+    [t, force, workspace, subjectId, selectTask, showAccepted],
+  );
 
   const handleStart = async () => {
-    if (uploading || invalidTarget) return;
+    if (uploading || invalidTarget || invalidLinks) return;
     if (mode === 'file') {
       if (selectedFiles.length === 0) {
         fileRef.current?.click();
@@ -568,20 +579,15 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
       setUploading(false);
       const queued = Array.from(accepted.values());
       if (queued.length > 0) {
-        showAccepted(queued, subjectId, results.some(result => !result.jobId) ? 'reselect' : undefined);
+        showAccepted(queued, subjectId, results.some((result) => !result.jobId) ? 'reselect' : undefined);
         const failures = results.filter((result) => result.error);
         if (failures.length > 0) {
-          setError(t(
-            failures.length === 1
-              ? 'ingest.error.fileQueue.one'
-              : 'ingest.error.fileQueue.many',
-            {
+          setError(
+            t(failures.length === 1 ? 'ingest.error.fileQueue.one' : 'ingest.error.fileQueue.many', {
               count: failures.length,
-              details: failures
-                .map((result) => `${result.filename} — ${result.error}`)
-                .join('; '),
-            },
-          ));
+              details: failures.map((result) => `${result.filename} — ${result.error}`).join('; '),
+            }),
+          );
         }
       }
       return;
@@ -596,8 +602,8 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
       briefDraft.open(topic, subjectId);
       return;
     }
-    if (mode === 'url') {
-      const { urls, invalid } = parseUrlLines(urlInput);
+    if (mode === 'url' || (mode === 'auto' && format === 'url')) {
+      const { urls, invalid } = parseUrlLines(mode === 'auto' ? input : urlInput);
       if (invalid.length > 0) {
         setError(t('ingest.error.invalidUrls', { urls: invalid.join(', ') }));
         return;
@@ -633,22 +639,17 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
           });
         }
         if (queued.length > 0) {
-          const remaining = results.filter(result => !result.jobId).map(result => result.url);
-          setUrlInput(remaining.join('\n'));
+          const remaining = results.filter((result) => !result.jobId).map((result) => result.url);
+          (mode === 'auto' ? setInput : setUrlInput)(remaining.join('\n'));
           showAccepted(queued, subjectId, remaining.join('\n'));
           const failures = results.filter((result) => result.error);
           if (failures.length > 0) {
-            setError(t(
-              failures.length === 1
-                ? 'ingest.error.urlQueue.one'
-                : 'ingest.error.urlQueue.many',
-              {
+            setError(
+              t(failures.length === 1 ? 'ingest.error.urlQueue.one' : 'ingest.error.urlQueue.many', {
                 count: failures.length,
-                details: failures
-                  .map((result) => `${result.url} — ${result.error}`)
-                  .join('; '),
-              },
-            ));
+                details: failures.map((result) => `${result.url} — ${result.error}`).join('; '),
+              }),
+            );
           }
         } else {
           setUrlResults(results);
@@ -661,21 +662,27 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
       return;
     }
     // Text mode
-    if (!textInput.trim()) {
+    const text = mode === 'auto' ? input : textInput;
+    if (!text.trim()) {
       setError(t('ingest.error.textRequired'));
       return;
     }
     setError(null);
     setUploading(true);
-    const filename = filenameInput.trim() || `note-${Date.now()}.md`;
+    const filename =
+      mode === 'auto'
+        ? `note-${Date.now()}.${format === 'markdown' ? 'md' : 'txt'}`
+        : filenameInput.trim() || `note-${Date.now()}.md`;
     try {
-
       const res = await apiFetch('/api/ingest', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(
-          { text: textInput, filename, ...(subjectId ? { subjectId } : {}), ...(force ? { force } : {}) },
-        ),
+        body: JSON.stringify({
+          text,
+          filename,
+          ...(subjectId ? { subjectId } : {}),
+          ...(force ? { force } : {}),
+        }),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
@@ -683,8 +690,10 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
       }
       const data = await res.json();
       const task = receivedTask(data, filename);
-      setTextInput('');
-      setFilenameInput('');
+      if (mode === 'text') {
+        setTextInput('');
+        setFilenameInput('');
+      }
       showAccepted([task], subjectId);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -693,34 +702,38 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
     }
   };
 
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(false);
-    if (uploading) return;
-    const files = Array.from(e.dataTransfer.files);
-    if (files.length > 0) {
-      setMode('file');
-      setForce(false);
-      setReselect(false);
-      setSelectedFiles(files);
-      setFileResults(null);
-      setError(null);
-    }
-  }, [uploading]);
+  function chooseFiles(files: File[]) {
+    if (uploading || !files.length) return;
+    setMode('file');
+    setForce(false);
+    setReselect(false);
+    setSelectedFiles(files);
+    setFileResults(null);
+    setError(null);
+  }
 
   // ── Live / done / failed: the unified progress surface ──────────────────────
   const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
   if (selectedTask) {
     return (
       <IngestTaskSwitcher
-        tasks={tasks}
+        tasks={tasks.filter((row) => row.subjectId === selectedTask.subjectId)}
         selectedId={selectedTask.id}
         onSelect={selectTask}
         onAdd={reset}
         error={error}
       >
+        <div className="flex min-w-0 items-center gap-2 px-4 pt-3 text-sm text-foreground-secondary">
+          <SubjectBadge subject={byId.get(selectedTask.subjectId ?? workspace)} />
+          <span>{t('ingest.filingInto')}</span>
+          <span className="truncate font-medium text-foreground">
+            {byId.get(selectedTask.subjectId ?? workspace)?.name ?? t('ingest.targetMissing')}
+          </span>
+        </div>
         {selectedTask.reused === 'active' && selectedTask.queueStatus === 'completed' && (
-          <p role="status" className="px-4 pt-3 text-sm text-foreground-secondary">{t('ingest.activeDone')}</p>
+          <p role="status" className="px-4 pt-3 text-sm text-foreground-secondary">
+            {t('ingest.activeDone')}
+          </p>
         )}
         {selectedTask.reused === 'completed' && (
           <p role="status" className="px-4 pt-3 text-sm text-foreground-secondary">
@@ -735,7 +748,10 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
         <IngestTaskDetail
           key={selectedTask.id}
           task={selectedTask}
-          subjectSlug={byId.get(selectedTask.subjectId ?? workspace)?.slug ?? (selectedTask.subjectId === workspace ? slug : undefined)}
+          subjectSlug={
+            byId.get(selectedTask.subjectId ?? workspace)?.slug ??
+            (selectedTask.subjectId === workspace ? slug : undefined)
+          }
           onBackground={() => router.push('/')}
           onRemove={handleRemoveTask}
           onStatusChange={handleTaskStatusChange}
@@ -746,13 +762,15 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
 
   // ── Setup ───────────────────────────────────────────────────────────────────
   const canStart =
-    mode === 'file'
-      ? selectedFiles.length > 0
-      : mode === 'url'
-        ? !!urlInput.trim()
-        : mode === 'research'
-          ? !!topicInput.trim()
-          : !!textInput.trim();
+    mode === 'auto'
+      ? !!input.trim() && !invalidLinks
+      : mode === 'file'
+        ? selectedFiles.length > 0
+        : mode === 'url'
+          ? !!urlInput.trim()
+          : mode === 'research'
+            ? !!topicInput.trim()
+            : !!textInput.trim();
 
   return (
     <div className="h-full overflow-y-auto">
@@ -767,281 +785,366 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
           onChange={(e) => {
             const files = Array.from(e.target.files ?? []);
             e.target.value = '';
-            if (files.length > 0) {
-              setForce(false);
-              setReselect(false);
-              setSelectedFiles(files);
-              setFileResults(null);
-              setError(null);
-            }
+            chooseFiles(files);
           }}
         />
+        <div className="mx-auto flex flex-col items-center gap-2 text-center">
+          <span className="mb-1 grid h-12 w-12 place-items-center rounded-xl bg-accent-subtle text-accent">
+            <BookPlus size={26} aria-hidden />
+          </span>
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">{t('ingest.addKnowledge')}</h1>
+          <p className="text-sm text-foreground-secondary">{t('ingest.intro')}</p>
+        </div>
 
-        <WorkspacePageHeader
-          icon={<UploadCloud aria-hidden />}
-          title={t('ingest.title')}
-          description={t('ingest.description')}
-        />
-
-        {tasks.length > 0 && (
-          <div className="flex min-w-0 items-center gap-2 overflow-x-auto text-sm">
-            <span className="shrink-0 font-medium">{t('ingest.tasks')}</span>
-            {tasks.map(task => (
-              <button type="button" key={task.id} onClick={() => selectTask(task.id)} disabled={uploading}
-                className="flex max-w-56 shrink-0 items-center gap-2 rounded-md border border-border px-3 py-2 text-accent hover:bg-subtle">
-                <span className="truncate">{task.sourceName}</span>
-              </button>
-            ))}
+        {needsTask && (
+          <div className="flex flex-wrap items-center justify-center gap-3 text-sm">
+            {lookup.isError ? (
+              <>
+                <span role="alert">{t('ingest.taskMissing')}</span>
+                <Button intent="outline" onClick={() => void lookup.refetch()}>
+                  {t('common.retry')}
+                </Button>
+              </>
+            ) : (
+              <span role="status">{t('common.loading')}</span>
+            )}
+            <Button intent="ghost" onClick={reset}>
+              {t('ingest.add')}
+            </Button>
           </div>
         )}
-        {failedQuick && <Button intent="outline" disabled={uploading} onClick={() => void startUpload(failedQuick, true)}>
-          <span className="truncate">{t('ingest.quickRetry', { file: failedQuick.name, name: name ?? '' })}</span>
-        </Button>}
-        {storageFailed && <p role="alert" className="text-sm text-danger">{t('ingest.draftUnavailable')}</p>}
-        {mode === 'file' && reselect && <p role="status" className="text-sm text-foreground-secondary">{t('ingest.restoreFiles')}</p>}
-        <Tabs
-          value={mode}
-          onValueChange={(value) => { setForce(false); setMode(value as IngestMode); }}
-          className="rounded-xl border border-border bg-surface p-4 shadow-sm sm:p-6"
+        {failedQuick && (
+          <Button intent="outline" disabled={uploading} onClick={() => void startUpload(failedQuick, true)}>
+            <span className="truncate">
+              {t('ingest.quickRetry', { file: failedQuick.name, name: name ?? '' })}
+            </span>
+          </Button>
+        )}
+        {storageFailed && (
+          <p role="alert" className="text-sm text-danger">
+            {t('ingest.draftUnavailable')}
+          </p>
+        )}
+        {mode === 'file' && reselect && (
+          <p role="status" className="text-sm text-foreground-secondary">
+            {t('ingest.restoreFiles')}
+          </p>
+        )}
+        <div
+          onFocusCapture={() => {
+            if (needsTask) reset();
+          }}
+          onPaste={(event) => {
+            if (!event.clipboardData.files?.length) return;
+            event.preventDefault();
+            chooseFiles(Array.from(event.clipboardData.files));
+          }}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes('Files')) {
+              e.preventDefault();
+              setIsDragging(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget))
+              setIsDragging(false);
+          }}
+          onDrop={(e) => {
+            setIsDragging(false);
+            if (e.dataTransfer.files?.length) {
+              e.preventDefault();
+              chooseFiles(Array.from(e.dataTransfer.files));
+            }
+          }}
+          className="ingest-composer"
         >
-          <TabsList
-            aria-label={t('ingest.new')}
-            data-mode={mode}
-            onClickCapture={(event) => setFocusInput(event.detail > 0)}
-            className="ingest-tabs grid h-auto w-full grid-cols-4 gap-1 rounded-lg p-1 max-[410px]:grid-cols-2"
+          <Tabs
+            value={mode}
+            onValueChange={(value) => {
+              setForce(false);
+              setError(null);
+              setMode(value as IngestMode);
+            }}
+            className={cn(
+              'rounded-2xl border border-border bg-surface p-3 shadow-sm sm:p-5',
+              isDragging && 'border-accent bg-accent-subtle ring-2 ring-accent/20',
+            )}
           >
-            {(['file', 'text', 'url', 'research'] as const).map((key) => (
-              <TabsTrigger
-                key={key}
-                value={key}
-                disabled={uploading}
-                className="h-10 rounded-md px-1 text-[13px] data-[state=active]:text-accent-strong sm:text-sm"
-              >
-                {t(`ingest.${key}`)}
-              </TabsTrigger>
-            ))}
-          </TabsList>
+            <TabsList
+              aria-label={t('ingest.new')}
+              data-mode={mode}
+              onClickCapture={(event) => setFocusInput(event.detail > 0)}
+              className="ingest-tabs grid h-auto w-full grid-cols-5 gap-1 rounded-lg p-1"
+            >
+              {(['auto', 'file', 'text', 'url', 'research'] as const).map((key) => (
+                <TabsTrigger
+                  key={key}
+                  value={key}
+                  disabled={uploading}
+                  className="h-10 min-w-0 rounded-md px-1 text-[13px] data-[state=active]:text-accent-strong sm:text-sm"
+                >
+                  {t(`ingest.${key}`)}
+                </TabsTrigger>
+              ))}
+            </TabsList>
 
-          <TabsContent key={mode} value={mode} className="mt-5 flex flex-col gap-4">
-            {mode === 'file' ? (
-              <button
-                type="button"
-                disabled={uploading}
-                onClick={() => fileRef.current?.click()}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setIsDragging(true);
-                }}
-                onDragLeave={() => setIsDragging(false)}
-                onDrop={handleDrop}
-                className={cn(
-                  'flex w-full flex-col items-center gap-3 rounded-xl border-[1.5px] border-dashed px-4 py-10 sm:py-14 text-center transition-colors duration-fast ease-standard focus-ring',
-                  isDragging
-                    ? 'border-accent bg-accent/[0.04]'
-                    : selectedFiles.length > 0
-                      ? 'border-accent/60 bg-accent/[0.04]'
-                      : 'border-border-strong bg-canvas hover:border-accent hover:bg-accent/[0.04]',
-                )}
-              >
-                {selectedFiles.length > 0 ? (
-                  <>
-                    <span className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
-                      <FileUp className="h-5 w-5 text-accent" aria-hidden />
-                      {t('ingest.filesSelected', { count: selectedFiles.length })}
-                    </span>
-                    <span className="font-mono text-xs text-foreground-tertiary">
-                      {t('ingest.chooseAgain', { size: formatBytes(selectedFiles.reduce((sum, f) => sum + f.size, 0)) })}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <FileUp className="h-12 w-12 rounded-xl bg-accent-subtle p-3 text-accent" aria-hidden />
-                    <span className="text-sm font-medium text-foreground">
-                      {t('ingest.drop')}
-                    </span>
-                    <span className="font-mono text-xs text-foreground-tertiary">
-                      {t('ingest.fileLimits')}
-                    </span>
-                  </>
-                )}
-              </button>
-            ) : mode === 'url' ? (
-              <div className="flex flex-col gap-3">
-                <Textarea
-                  rows={7}
-                  autoFocus={focusInput}
-                  placeholder={t('ingest.urlPlaceholder')}
+            <TabsContent key={mode} value={mode} className="mt-5 flex flex-col gap-4">
+              {mode === 'auto' ? (
+                <IngestEntry
+                  value={input}
+                  kind={kind}
+                  detected={detected}
+                  invalid={invalidLinks}
                   disabled={uploading}
-                  value={urlInput}
-                  onChange={(e) => setUrlInput(e.target.value)}
-                  aria-label={t('ingest.urlsLabel')}
-                />
-                <span className="font-mono text-xs text-foreground-tertiary">
-                  {t('ingest.urlLimits')}
-                </span>
-              </div>
-            ) : mode === 'research' ? (
-              <div className="flex flex-col gap-3">
-                <Input
-                  type="text"
                   autoFocus={focusInput}
-                  maxLength={MAX_PROMPT_TOPIC_LENGTH}
-                  placeholder={t('ingest.researchTopicPlaceholder')}
-                  disabled={uploading}
-                  value={topicInput}
-                  onChange={(e) => setTopicInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !isImeComposing(e)) {
-                      e.preventDefault();
-                      void handleStart();
-                    }
+                  onAttach={() => fileRef.current?.click()}
+                  onChange={(value) => {
+                    setInput(value);
+                    setError(null);
+                    setUrlResults(null);
                   }}
-                  aria-label={t('ingest.researchTopicLabel')}
+                  onKind={(next) => {
+                    setKind(next);
+                    setError(null);
+                    setUrlResults(null);
+                  }}
                 />
-                <span className="text-xs text-foreground-tertiary">
-                  {t('ingest.researchHint')}
-                </span>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-3">
-                <Input
-                  type="text"
-                  placeholder={t('ingest.filenamePlaceholder')}
+              ) : mode === 'file' ? (
+                <button
+                  type="button"
                   disabled={uploading}
-                  value={filenameInput}
-                  onChange={(e) => { setForce(false); setFilenameInput(e.target.value); }}
-                  aria-label={t('ingest.filenameLabel')}
-                />
-                <Textarea
-                  rows={7}
-                  autoFocus={focusInput}
-                  aria-label={t('ingest.bodyLabel')}
-                  placeholder={t('ingest.textPlaceholder')}
-                  disabled={uploading}
-                  value={textInput}
-                  onChange={(e) => setTextInput(e.target.value)}
-                />
-              </div>
-            )}
-
-            {mode === 'file' && selectedFiles.length > 0 && (
-              <ul className="max-h-56 divide-y divide-border-subtle overflow-y-auto rounded-lg border border-border">
-                {selectedFiles.map((file, index) => (
-                  <li key={`${file.name}-${index}`} className="flex items-center gap-3 px-3 py-1.5 text-sm">
-                    <FileUp aria-hidden className="h-4 w-4 shrink-0 text-accent" />
-                    <span className="flex-1 truncate" title={file.name}>{file.name}</span>
-                    <span className="shrink-0 text-xs tabular-nums text-foreground-secondary">{formatBytes(file.size)}</span>
-                    <IconButton
-                      aria-label={t('ingest.removeFile', { name: file.name })}
-                      disabled={uploading}
-                      onClick={() => {
-                        setSelectedFiles((files) => files.filter((_, i) => i !== index));
-                        setError(null);
-                      }}
-                    >
-                      <X />
-                    </IconButton>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            {error && (
-              <p role="alert" className="text-xs text-danger">
-                {error}
-              </p>
-            )}
-
-            {mode === 'url' && urlResults && (
-              <div className="flex flex-col gap-1.5 rounded-md border border-border bg-canvas p-3">
-                <span className="text-xs font-semibold text-foreground">
-                  {t('ingest.urlsQueued', { queued: urlResults.filter((r) => r.jobId).length, total: urlResults.length })}
-                </span>
-                <ul className="flex flex-col gap-1">
-                  {urlResults.map((r) => (
-                    <li key={r.url} className="flex items-start gap-2 text-xs">
-                      <Link2
-                        className={cn('mt-0.5 h-3 w-3 shrink-0', r.jobId ? 'text-accent' : 'text-danger')}
-                        aria-hidden
-                      />
-                      <span className="min-w-0">
-                        <span className="break-all font-mono text-foreground-secondary">{r.url}</span>
-                        {r.error && <span className="text-danger"> — {r.error}</span>}
-                        {r.jobId && (
-                          <span className="text-foreground-tertiary"> — {t('ingest.queuedSuffix')}</span>
-                        )}
+                  onClick={() => fileRef.current?.click()}
+                  className={cn(
+                    'flex w-full flex-col items-center gap-3 rounded-xl border-[1.5px] border-dashed px-4 py-10 sm:py-14 text-center transition-colors duration-fast ease-standard focus-ring',
+                    isDragging
+                      ? 'border-accent bg-accent/[0.04]'
+                      : selectedFiles.length > 0
+                        ? 'border-accent/60 bg-accent/[0.04]'
+                        : 'border-border-strong bg-canvas hover:border-accent hover:bg-accent/[0.04]',
+                  )}
+                >
+                  {selectedFiles.length > 0 ? (
+                    <>
+                      <span className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
+                        <FileUp className="h-5 w-5 text-accent" aria-hidden />
+                        {t('ingest.filesSelected', { count: selectedFiles.length })}
                       </span>
+                      <span className="font-mono text-xs text-foreground-tertiary">
+                        {t('ingest.chooseAgain', {
+                          size: formatBytes(selectedFiles.reduce((sum, f) => sum + f.size, 0)),
+                        })}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <FileUp className="h-12 w-12 rounded-xl bg-accent-subtle p-3 text-accent" aria-hidden />
+                      <span className="text-sm font-medium text-foreground">{t('ingest.drop')}</span>
+                      <span className="font-mono text-xs text-foreground-tertiary">
+                        {t('ingest.fileLimits')}
+                      </span>
+                    </>
+                  )}
+                </button>
+              ) : mode === 'url' ? (
+                <div className="flex flex-col gap-3">
+                  <Textarea
+                    rows={7}
+                    autoFocus={focusInput}
+                    placeholder={t('ingest.urlPlaceholder')}
+                    disabled={uploading}
+                    value={urlInput}
+                    onChange={(e) => setUrlInput(e.target.value)}
+                    aria-label={t('ingest.urlsLabel')}
+                  />
+                  <span className="font-mono text-xs text-foreground-tertiary">{t('ingest.urlLimits')}</span>
+                </div>
+              ) : mode === 'research' ? (
+                <div className="flex flex-col gap-3">
+                  <Input
+                    type="text"
+                    autoFocus={focusInput}
+                    maxLength={MAX_PROMPT_TOPIC_LENGTH}
+                    placeholder={t('ingest.researchTopicPlaceholder')}
+                    disabled={uploading}
+                    value={topicInput}
+                    onChange={(e) => setTopicInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !isImeComposing(e)) {
+                        e.preventDefault();
+                        void handleStart();
+                      }
+                    }}
+                    aria-label={t('ingest.researchTopicLabel')}
+                  />
+                  <span className="text-xs text-foreground-tertiary">{t('ingest.researchHint')}</span>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  <Input
+                    type="text"
+                    placeholder={t('ingest.filenamePlaceholder')}
+                    disabled={uploading}
+                    value={filenameInput}
+                    onChange={(e) => {
+                      setForce(false);
+                      setFilenameInput(e.target.value);
+                    }}
+                    aria-label={t('ingest.filenameLabel')}
+                  />
+                  <Textarea
+                    rows={7}
+                    autoFocus={focusInput}
+                    aria-label={t('ingest.bodyLabel')}
+                    placeholder={t('ingest.textPlaceholder')}
+                    disabled={uploading}
+                    value={textInput}
+                    onChange={(e) => setTextInput(e.target.value)}
+                  />
+                </div>
+              )}
+
+              {mode === 'file' && selectedFiles.length > 0 && (
+                <ul className="max-h-56 divide-y divide-border-subtle overflow-y-auto rounded-lg border border-border">
+                  {selectedFiles.map((file, index) => (
+                    <li key={`${file.name}-${index}`} className="flex items-center gap-3 px-3 py-1.5 text-sm">
+                      <FileUp aria-hidden className="h-4 w-4 shrink-0 text-accent" />
+                      <span className="flex-1 truncate" title={file.name}>
+                        {file.name}
+                      </span>
+                      <span className="shrink-0 text-xs tabular-nums text-foreground-secondary">
+                        {formatBytes(file.size)}
+                      </span>
+                      <IconButton
+                        aria-label={t('ingest.removeFile', { name: file.name })}
+                        disabled={uploading}
+                        onClick={() => {
+                          setSelectedFiles((files) => files.filter((_, i) => i !== index));
+                          setError(null);
+                        }}
+                      >
+                        <X />
+                      </IconButton>
                     </li>
                   ))}
                 </ul>
-                <span className="text-xs text-foreground-tertiary">
-                  {t('ingest.backgroundToast')}
-                </span>
-              </div>
-            )}
+              )}
 
-            {((mode === 'file' && selectedFiles.length > 0) || (mode === 'text' && filenameInput.trim())) && (
-              <label className="flex items-center gap-2 text-sm text-foreground-secondary">
-                <input type="checkbox" checked={force} disabled={uploading}
-                  onChange={event => setForce(event.target.checked)} />
-                {t('ingest.force')}
-              </label>
-            )}
-            {mode === 'file' && fileResults && (
-              <div className="flex flex-col gap-1.5 rounded-md border border-border bg-canvas p-3">
-                <span className="text-xs font-semibold text-foreground">
-                  {t('ingest.fileQueueSummary', {
-                    queued: fileResults.filter((r) => r.jobId).length,
-                    total: fileResults.length,
-                  })}
-                </span>
-                <ul className="flex flex-col gap-1">
-                  {fileResults.map((r) => (
-                    <li key={r.filename} className="flex items-start gap-2 text-xs">
-                      <FileUp
-                        className={cn('mt-0.5 h-3 w-3 shrink-0', r.jobId ? 'text-accent' : 'text-danger')}
-                        aria-hidden
-                      />
-                      <span className="min-w-0">
-                        <span className="break-all font-mono text-foreground-secondary">{r.filename}</span>
-                        {r.error && <span className="text-danger"> — {r.error}</span>}
-                        {r.jobId && (
-                          <span className="text-foreground-tertiary"> — {t('ingest.queuedSuffix')}</span>
-                        )}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-                <span className="text-xs text-foreground-tertiary">
-                  {t('ingest.backgroundPanel')}
-                </span>
-              </div>
-            )}
+              {error && (
+                <p role="alert" className="text-xs text-danger">
+                  {error}
+                </p>
+              )}
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <label className="flex min-w-0 max-w-full items-center gap-2 text-sm text-foreground-secondary">
-                <Layers className="h-4 w-4 shrink-0" />
-                <span className="shrink-0">{t('ingest.filingInto')}</span>
-                <select aria-label={t('ingest.filingInto')} value={subjectId} disabled={uploading}
-                  onChange={e => { setSubjectId(e.target.value); setForce(false); }}
-                  className="h-10 min-w-0 max-w-60 truncate rounded-md border border-border bg-surface px-2 font-medium text-foreground focus-ring">
-                  {invalidTarget && <option value={subjectId} disabled>{t('ingest.targetMissing')}</option>}
-                  {!byId.has(workspace) && <option value={workspace}>{name}</option>}
-                  {subjects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-                </select>
-              </label>
-              <Button
-                intent="primary"
-                size="lg"
-                onClick={() => handleStart()}
-                loading={uploading}
-                disabled={uploading || !canStart || invalidTarget}
-              >
-                <Sparkles className="h-3.5 w-3.5" /> {t(mode === 'research' ? 'ingest.outline' : 'ingest.start')}
-              </Button>
-            </div>
-          </TabsContent>
-        </Tabs>
+              {(mode === 'url' || (mode === 'auto' && format === 'url')) && urlResults && (
+                <div className="flex flex-col gap-1.5 rounded-md border border-border bg-canvas p-3">
+                  <span className="text-xs font-semibold text-foreground">
+                    {t('ingest.urlsQueued', {
+                      queued: urlResults.filter((r) => r.jobId).length,
+                      total: urlResults.length,
+                    })}
+                  </span>
+                  <ul className="flex flex-col gap-1">
+                    {urlResults.map((r) => (
+                      <li key={r.url} className="flex items-start gap-2 text-xs">
+                        <Link2
+                          className={cn('mt-0.5 h-3 w-3 shrink-0', r.jobId ? 'text-accent' : 'text-danger')}
+                          aria-hidden
+                        />
+                        <span className="min-w-0">
+                          <span className="break-all font-mono text-foreground-secondary">{r.url}</span>
+                          {r.error && <span className="text-danger"> — {r.error}</span>}
+                          {r.jobId && (
+                            <span className="text-foreground-tertiary"> — {t('ingest.queuedSuffix')}</span>
+                          )}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  <span className="text-xs text-foreground-tertiary">{t('ingest.backgroundToast')}</span>
+                </div>
+              )}
+
+              {((mode === 'file' && selectedFiles.length > 0) || (mode === 'text' && filenameInput.trim())) && (
+                <label className="flex items-center gap-2 text-sm text-foreground-secondary">
+                  <input
+                    type="checkbox"
+                    checked={force}
+                    disabled={uploading}
+                    onChange={(event) => setForce(event.target.checked)}
+                  />
+                  {t('ingest.force')}
+                </label>
+              )}
+              {mode === 'file' && fileResults && (
+                <div className="flex flex-col gap-1.5 rounded-md border border-border bg-canvas p-3">
+                  <span className="text-xs font-semibold text-foreground">
+                    {t('ingest.fileQueueSummary', {
+                      queued: fileResults.filter((r) => r.jobId).length,
+                      total: fileResults.length,
+                    })}
+                  </span>
+                  <ul className="flex flex-col gap-1">
+                    {fileResults.map((r) => (
+                      <li key={r.filename} className="flex items-start gap-2 text-xs">
+                        <FileUp
+                          className={cn('mt-0.5 h-3 w-3 shrink-0', r.jobId ? 'text-accent' : 'text-danger')}
+                          aria-hidden
+                        />
+                        <span className="min-w-0">
+                          <span className="break-all font-mono text-foreground-secondary">{r.filename}</span>
+                          {r.error && <span className="text-danger"> — {r.error}</span>}
+                          {r.jobId && (
+                            <span className="text-foreground-tertiary"> — {t('ingest.queuedSuffix')}</span>
+                          )}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  <span className="text-xs text-foreground-tertiary">{t('ingest.backgroundPanel')}</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-4">
+                <label className="flex min-w-0 max-w-full items-center gap-2 text-sm text-foreground-secondary">
+                  <SubjectBadge subject={byId.get(subjectId)} />
+                  <span className="shrink-0">{t('ingest.filingInto')}</span>
+                  <select
+                    aria-label={t('ingest.filingInto')}
+                    value={subjectId}
+                    disabled={uploading}
+                    onChange={(e) => {
+                      setSubjectId(e.target.value);
+                      setForce(false);
+                    }}
+                    className="h-10 min-w-0 max-w-60 truncate rounded-md border border-border bg-surface px-2 font-medium text-foreground focus-ring"
+                  >
+                    {invalidTarget && (
+                      <option value={subjectId} disabled>
+                        {t('ingest.targetMissing')}
+                      </option>
+                    )}
+                    {!byId.has(workspace) && <option value={workspace}>{name}</option>}
+                    {subjects.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <Button
+                  intent="primary"
+                  size="lg"
+                  onClick={() => handleStart()}
+                  loading={uploading}
+                  disabled={uploading || !canStart || invalidTarget}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />{' '}
+                  {t(mode === 'research' ? 'ingest.outline' : 'ingest.start')}
+                </Button>
+              </div>
+            </TabsContent>
+          </Tabs>
+        </div>
 
         <OverlayPortal>
           {briefDraft.draft && (
@@ -1060,17 +1163,19 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
           )}
         </OverlayPortal>
 
-        {/* pipeline preview */}
-        <div className="grid grid-cols-3 gap-y-4 sm:grid-cols-6">
-          {PIPELINE.map(({ labelKey, Icon }) => (
-            <span
-              key={labelKey}
-              className="flex flex-col items-center gap-2 px-1 text-center text-xs font-medium text-foreground-secondary"
-            >
-              <Icon className="h-5 w-5 text-accent" aria-hidden /> {t(labelKey)}
-            </span>
-          ))}
-        </div>
+        {!needsTask && !invalidTarget && (
+          <RecentIngest
+            loading={recent.isLoading}
+            failed={recent.isError}
+            disabled={uploading}
+            tasks={recent.data ?? []}
+            onRetry={() => void recent.refetch()}
+            onOpen={(task) => {
+              setTasks((items) => mergeIngestTasks(items, recent.data ?? [task]));
+              selectTask(task.id);
+            }}
+          />
+        )}
       </div>
     </div>
   );

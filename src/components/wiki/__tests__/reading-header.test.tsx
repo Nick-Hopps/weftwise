@@ -43,3 +43,16 @@ it('页头只显示一次日期、预计时长和来源入口，桌面工具栏�
   tree.rerender(view(false));
   expect(article.getByRole('link').getAttribute('href')).toBe('/edit');
 });
+
+it('正文编辑时仅在同标签导航移交阅读现场，另开标签不影响当前页', () => {
+  const transfer = vi.fn();
+  render(
+    <PageActions editHref="/edit" splitOn={false} sourceCount={1} onToggleSplit={vi.fn()} onEdit={transfer} />,
+  );
+  const link = screen.getByRole('link');
+  link.addEventListener('click', (e) => e.preventDefault());
+  fireEvent.click(link, { metaKey: true });
+  expect(transfer).not.toHaveBeenCalled();
+  fireEvent.click(link);
+  expect(transfer).toHaveBeenCalledOnce();
+});

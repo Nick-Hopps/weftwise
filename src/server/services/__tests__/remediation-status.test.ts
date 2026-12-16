@@ -1169,3 +1169,31 @@ describe('buildHealthSnapshot', () => {
     expect(snapshot.findings).not.toBe(current.findings);
   });
 });
+
+it('只有从本次快照移出的真实处置才保留可追溯详情，近期计数不能生成详情', () => {
+  const current = lint([finding('done'), finding('failed'), finding('skipped'), finding('none')]);
+  const history = remediationJob('past', ['outside'], {
+    status: 'completed',
+    completedAt: BEFORE_LINT,
+    resultJson: JSON.stringify({ writes: 1, perFindingOutcomes: { outside: 'fixed' } }),
+  });
+  const completed = remediationJob('current', ['done', 'failed', 'skipped'], {
+    status: 'completed',
+    completedAt: AFTER_LINT,
+    resultJson: JSON.stringify({
+      writes: 1,
+      perFindingOutcomes: { done: 'fixed', failed: 'failed', skipped: 'skipped' },
+    }),
+  });
+  const snapshot = buildHealthSnapshot(current, [history, completed]);
+  expect(snapshot.handledFindings).toEqual([
+    { finding: current.findings[0], outcome: 'fixed', jobId: 'current' },
+  ]);
+  expect(snapshot.findings.map((f) => f.id)).toEqual(['failed', 'skipped', 'none']);
+  expect(snapshot.remediations.failed.status).toBe('failed');
+  expect(snapshot.remediations.skipped.status).toBe('skipped');
+  expect(snapshot.remediations.done).toBeUndefined();
+  expect(buildHealthSnapshot(lint([], { jobId: 'next' }), [history, completed]).handledFindings ?? []).toEqual(
+    [],
+  );
+});

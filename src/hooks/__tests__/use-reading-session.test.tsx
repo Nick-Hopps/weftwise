@@ -356,3 +356,18 @@ it('同页搜索后用历史后退立即清除原标记，不在旧段落保留�
   act(() => window.dispatchEvent(new PopStateEvent('popstate')));
   expect(root.querySelector('[data-reading-match]')).toBeNull();
 });
+
+it('从编辑器返回时恢复一次阅读现场，不能写入长期进度或干扰下一次正常打开', async () => {
+  const { carryReadingPosition } = await import('@/components/wiki/editor-state');
+  history.replaceState({}, '', '/wiki/a?s=one');
+  carryReadingPosition('reader', 'one', 'a', { ratio: 0.65, headingId: null, block: null });
+  const view = open(false);
+  await advance();
+  expect(main.scrollTop).toBe(650);
+  expect(post).not.toHaveBeenCalled();
+  view.unmount();
+  history.replaceState({}, '', '/wiki/a?s=one');
+  open(false);
+  await advance();
+  expect(main.scrollTop).toBe(0);
+});

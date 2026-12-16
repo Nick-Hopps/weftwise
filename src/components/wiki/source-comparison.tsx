@@ -323,7 +323,7 @@ export function SourcePanel({
   );
 }
 
-const SourceBody = memo(function SourceBody({
+export const SourceBody = memo(function SourceBody({
   source,
   reader,
   onReader,

@@ -17,6 +17,8 @@
 
 ### `source-reader.ts`
 
+`readSourceDocuments(subject, sources)` 是单来源预览和页面对照共用的读取入口。先过滤不属于当前主题的记录。Markdown 和纯文本最多返回 120,000 个字符并报告截断，PDF 只给元数据，本地 HTML 只给判定结果。URL 读取已保存的阅读正文或旧分块，列表预览不会在服务端联网。
+
 `readPageSources` 按采集时间、文件名和 ID 排序。`PageSourceDoc.title` 为可选展示标题，`name` 仍指向采集版本文件名，网页沿用实时隔离预览与采集时阅读文本。
 
 ### `parser-registry.ts`
@@ -176,6 +178,7 @@ src/server/sources/
 ├── source-cleaner.ts                # 按来源预清洗（PDF 清洗链）
 ├── source-chunker.ts                # 结构感知递归切分器（token 计长）
 ├── source-store.ts                  # 持久化 + 去重 + page_sources
+├── source-reader.ts                 # 单来源和页面对照共用的有界读取
 ├── source-loader.ts                 # worker 侧 raw/URL 内容加载边界
 ├── source-auth-grant.ts             # URL 登录态短期 AES-GCM grant
 ├── source-presentation.ts           # 展示元数据（标题/描述）归一化、读取与首段提取
@@ -194,6 +197,7 @@ src/server/sources/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | P5 复用对照读取管线支持单来源预览，过滤主题错配的旧关联。 |
 | 2026-12-16 | 对读清单提供展示标题，保留原始文件名和 URL，按采集时间与文件名排列。 |
 | 2026-12-16 | 同名不同内容使用独立版本。普通上传事务内复用在途或已有结果，包括仍有原文的历史平铺文件。链接型来源回滚只清除侧文件。 |
 | 2026-09-07 | 新增 `prompt-source.ts`（`PROMPT_SOURCE_KIND` / `promptSourceFilename` / `readPromptSourceReference`）：用户确认的研究简报作为 raw 文件落 `vault/raw/<subject>/prompt-<topic>-<ts>.md`，sidecar `kind:'prompt' + topic`；`persistSourceAndEnqueueIngest` 新增 `kind:'prompt'` 分支，`source-loader` 返回 `kind:'prompt'`（title 取 topic）。新增 `persistUrlSourceOnly`（只落 URL source 行不入队，带 before/afterPersist 事务钩子）供 research-import 取文阶段。`source-store.saveRawSource` 的 `extra.prompt` 写入 kind/topic。spec/plan 见 `docs/{specs,plans}/2026-09-07-research-brief-dialog.md` |

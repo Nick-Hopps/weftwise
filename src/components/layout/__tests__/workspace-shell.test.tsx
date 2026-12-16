@@ -192,6 +192,7 @@ it('桌面辅助列表默认折叠，展开后保留主题、标签编码和来�
     fireEvent.click(trigger);
   }
   expect(screen.getByRole('link', { name: 'A B' }).getAttribute('href')).toBe('/tags/A%20B?s=first');
+  expect(screen.getByRole('link', { name: 'All sources' }).getAttribute('href')).toBe('/sources?s=first');
   expect(screen.getByRole('link', { name: 'Paper' }).getAttribute('href')).toBe('/sources/doc?s=first');
 });
 

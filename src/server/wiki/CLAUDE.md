@@ -17,7 +17,10 @@ createChangeset(jobId, subject, entries)        ← 必须传 Subject（id+slug�
 validateChangeset(changeset)                    ← subject-scoped knownSlugs/titleMap
        │                                           跨主题 [[s:p]] 单独校验对方 subject
        ▼
-(acquireVaultLock + getVaultHead)               ← preHead + subject_id 写入 operations
+acquireVaultLock → getVaultHead → 校验主题状态与 epoch → assertBaseVersion（可选，仅一次）
+       │
+       ▼
+写入 operations.pending 与 preHead
        │
        ▼
 writeVaultFiles / deleteVaultFile               ← 文件系统：vault/wiki/<subject>/...
@@ -43,6 +46,7 @@ operations.status = 'applied'                   ← 释放 lock
 
 | 文件 | 导出 | 用途 |
 |------|------|------|
+| `editor-version.ts` | `readEditorSnapshot / editorVersion / assertEditorVersions` | SHA-256 绑定主题 ID、规范 slug 与完整原文件，包含 YAML 注释。编辑基准独立于阅读正文指纹和全库 HEAD |
 | `wiki-transaction.ts` | `createChangeset(jobId, subject, entries) / normalizeWikiMarkdownEntries / validateChangeset / applyChangeset / rollbackChangeset` | Saga 状态机主控；`Changeset` 含 `subjectId/subjectSlug`；`createChangeset` 顺带把页面正文的数学定界符归一成 canonical 形态（见变更记录 2026-09-15）|
 | `wiki-store.ts` | `readPageInSubject(subjectSlug, slug) / readPageBySlug(legacySlug, titleResolver?) / readRawSource / readVaultAsset / writeVaultFiles / deleteVaultFile / scanWikiPages(subjectSlug?)` | 纯文件系统封装；vault/wiki/<subject>/ 与 vault/assets/<subject>/ |
 | `markdown.ts` | `parseWikiDocument / serializeWikiDocument`、类型 `WikiDocument` | 组合 frontmatter + wikilinks，透传 currentSubjectSlug |
@@ -126,10 +130,15 @@ Saga auxiliary entry 的三种 kind：`source-sidecar`（缺省，`.llm-wiki/sou
 - **为什么读页面要同时支持 titleResolver？**
   为了把 `[[Title With Spaces]]` 这类别名解析到实际 slug —— 这是 `wikilinks.ts` 的职责。
 
+### 编辑写入与并发
+
+整文件 PUT 的版本断言通过 `applyChangeset` 的 `assertBaseVersion` 传入。在 vault 锁内、主题维护校验后、创建 pending 操作前执行，拒绝时没有待回滚的文件或操作。不可用 `assertCanApply` 做整文件版本核验，因为后者还会在写后复查。标题联动只为实际会改写的同主题引用文件记录原始基准。提交回执取 `changeset.entries[0]` 归一后的文本，避免释放锁后把别人的新提交误认成本次结果。
+
 ## 相关文件清单
 
 ```
 src/server/wiki/
+├── editor-version.ts    # 整文件编辑版本与关联文件核验
 ├── wiki-transaction.ts   # Saga 主控
 ├── wiki-store.ts         # fs 读写
 ├── vault-mutex.ts        # 进程内队列 + 跨进程文件锁
@@ -161,6 +170,7 @@ src/server/wiki/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | P5 增加按文件的编辑基准和 Saga 写前断言，保留已有整库 HEAD 保护和多点取消检查。 |
 | 2026-12-17 | P4 增加只读搜索正文短摘录，不改变文章和检索排名。 |
 | 2026-12-17 | 索引更新阅读版本，移动和逆向补偿迁移进度。真实删除在 git 提交后与 applied 标记同事务清理，回滚保留阅读记录。 |
 | 2026-12-16 | 命令面板摘要去除文件头、公式和标记，沿用双链解析规则。 |

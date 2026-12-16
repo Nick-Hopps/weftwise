@@ -152,3 +152,13 @@ describe('fetchHealthSnapshot', () => {
       .toBeInstanceOf(SyntaxError);
   });
 });
+
+it('解析独立的只读处置明细，拒绝非终态或重复挂入未解决列表的记录', () => {
+  const row = { finding: { ...finding, id: 'resolved' }, jobId: 'job', outcome: 'fixed' };
+  const parse = (value: unknown) => parseHealthSnapshot({ ...fullSnapshot, handledFindings: [value] });
+  expect(parse(row).handledFindings).toEqual([row]);
+  expect(() => parse({ ...row, outcome: 'queued' })).toThrow();
+  expect(() => parse({ ...row, finding })).toThrow();
+  expect(() => parse({ ...row, jobId: null })).toThrow();
+  expect(() => parse({ ...row, finding: {} })).toThrow();
+});

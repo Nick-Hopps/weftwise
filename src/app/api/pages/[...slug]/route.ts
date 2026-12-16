@@ -2,7 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import * as pagesRepo from '@/server/db/repos/pages-repo';
 import { searchExcerpt } from '@/server/wiki/search-preview';
-import { readPageInSubject } from '@/server/wiki/wiki-store';
+import { readPageInSubject, readPageRawInSubject } from '@/server/wiki/wiki-store';
+import {
+  assertEditorVersions,
+  editorVersion,
+  EditorVersionConflict,
+  readEditorSnapshot,
+} from '@/server/wiki/editor-version';
 import { serializeWikiDocument } from '@/server/wiki/markdown';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 import { resolveSubjectFromRequest } from '@/server/middleware/subject';
@@ -24,6 +30,10 @@ export const runtime = 'nodejs';
 
 const UpdatePageSchema = z.object({
   content: z.string().min(1),
+  baseVersion: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   refreshReferences: z.boolean().optional(),
 });
 
@@ -72,6 +82,11 @@ export async function GET(
     );
   }
 
+  if (request.nextUrl.searchParams.get('view') === 'edit') {
+    const snapshot = readEditorSnapshot(subject, slug, page.title);
+    if (!snapshot) return NextResponse.json({ error: 'Page not found' }, { status: 404 });
+    return NextResponse.json(snapshot, { headers: { 'Cache-Control': 'private, no-store' } });
+  }
   if (request.nextUrl.searchParams.get('view') === 'search-preview') {
     const doc = readPageInSubject(subject.slug, slug);
     if (!doc) return NextResponse.json({ error: 'Page not found' }, { status: 404 });
@@ -108,10 +123,7 @@ export async function GET(
   });
 }
 
-export async function PUT(
-  request: NextRequest,
-  { params }: { params: Promise<{ slug: string[] }> },
-) {
+export async function PUT(request: NextRequest, { params }: { params: Promise<{ slug: string[] }> }) {
   const authError = requireAuth(request);
   if (authError) return authError;
   const csrfError = requireCsrf(request);
@@ -119,7 +131,7 @@ export async function PUT(
 
   const body = await request.json().catch(() => null);
 
-  const resolution = resolveSubjectFromRequest(request, { body });
+  const resolution = resolveSubjectFromRequest(request, { body, required: true });
   if (resolution.error) return resolution.error;
   const { subject } = resolution;
   const mutationEpoch = captureSubjectMutationEpoch(subject.id);
@@ -140,8 +152,21 @@ export async function PUT(
     );
   }
 
+  const { baseVersion } = parsed.data;
+  if (!baseVersion) {
+    return NextResponse.json(
+      { error: 'Page version required', code: 'PAGE_VERSION_REQUIRED' },
+      { status: 428 },
+    );
+  }
+  const versions = new Map([[slug, baseVersion]]);
   const oldTitle = existing.title;
-  const newTitle = parseFrontmatter(parsed.data.content).data.title;
+  let newTitle: string;
+  try {
+    newTitle = parseFrontmatter(parsed.data.content).data.title;
+  } catch {
+    return NextResponse.json({ error: 'Invalid frontmatter', code: 'INVALID_FRONTMATTER' }, { status: 400 });
+  }
 
   const entries: ChangesetEntry[] = [
     {
@@ -159,11 +184,11 @@ export async function PUT(
       .getBacklinks(subject.id, slug)
       .filter((b) => b.subjectId === subject.id && b.slug !== slug);
     for (const bl of backlinks) {
-      const doc = readPageInSubject(subject.slug, bl.slug);
-      if (!doc) continue;
-      const sourceRaw = serializeWikiDocument(doc);
+      const sourceRaw = readPageRawInSubject(subject.slug, bl.slug);
+      if (sourceRaw === null) continue;
       const rewritten = rewriteBacklinkText(sourceRaw, oldTitle, newTitle, subject.slug);
       if (rewritten !== sourceRaw) {
+        versions.set(bl.slug, editorVersion(subject.id, bl.slug, sourceRaw));
         entries.push({
           action: 'update',
           path: buildWikiPath(subject.slug, bl.slug),
@@ -184,10 +209,30 @@ export async function PUT(
     );
   }
 
-  await applyChangeset(changeset);
-  // 写后触发向量回填（未配置 embedding 时 no-op）
+  try {
+    await applyChangeset(changeset, undefined, {
+      assertBaseVersion: () => assertEditorVersions(subject, versions),
+    });
+  } catch (error) {
+    if (!(error instanceof EditorVersionConflict)) throw error;
+    const current = pagesRepo.getPageBySlug(subject.id, slug);
+    const latest = current && readEditorSnapshot(subject, slug, current.title);
+    if (!latest) return NextResponse.json({ error: 'Page not found' }, { status: 404 });
+    const code = error.slug === slug ? 'PAGE_VERSION_CONFLICT' : 'REFERENCE_VERSION_CONFLICT';
+    return NextResponse.json({ code, latest }, { status: 409 });
+  }
+  // 归一后的内容才是本次真正保存的基准，不回读可能已经被下一次提交替换的文件。
+  const raw = changeset.entries[0].content!;
   enqueueEmbedIndex(subject.id);
-  return NextResponse.json({ ok: true, slug, subjectId: subject.id, referencesUpdated });
+  return NextResponse.json({
+    ok: true,
+    slug,
+    subjectId: subject.id,
+    referencesUpdated,
+    title: newTitle || slug,
+    raw,
+    version: editorVersion(subject.id, slug, raw),
+  });
 }
 
 export async function DELETE(

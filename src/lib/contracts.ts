@@ -6,7 +6,14 @@ export type SubjectId = string;
 export type AugmentationLevel = 'off' | 'light' | 'standard' | 'deep';
 export const DEFAULT_AUGMENTATION_LEVEL: AugmentationLevel = 'standard';
 
-export interface Subject {
+export const SubjectAppearanceSchema = z.object({
+  icon: z.enum(['brain', 'orbit', 'shapes', 'book', 'feather', 'music', 'globe', 'leaf']),
+  color: z.enum(['indigo', 'teal', 'amber', 'violet', 'rose', 'blue']),
+});
+export type SubjectAppearance = z.infer<typeof SubjectAppearanceSchema>;
+export const DEFAULT_SUBJECT_APPEARANCE: SubjectAppearance = { icon: 'book', color: 'indigo' };
+
+export interface Subject extends Partial<SubjectAppearance> {
   id: SubjectId;
   slug: string;
   name: string;
@@ -17,7 +24,8 @@ export interface Subject {
 }
 
 /** `GET /api/subjects` 列表项：Subject 摘要 + 页面计数 */
-export interface SubjectListEntry {
+export interface SubjectListEntry extends Partial<SubjectAppearance> {
+  sourceCount?: number;
   id: SubjectId;
   slug: string;
   name: string;
@@ -239,7 +247,16 @@ export interface WikiPage {
   subjectId: SubjectId;
 }
 
+export interface EditorSnapshot {
+  subjectId: SubjectId;
+  slug: string;
+  raw: string;
+  title: string;
+  version: string;
+}
+
 export interface WorkspaceSearchHit {
+  appearance?: SubjectAppearance;
   page: Pick<WikiPage, 'subjectId' | 'slug' | 'title' | 'summary' | 'tags'>;
   /** 仅空输入的最近阅读带已保存进度，不影响搜索排序。 */
   furthest?: number;
@@ -501,6 +518,23 @@ export interface PageSourceDoc {
   sourceUrl?: string;
   /** URL Source 的阅读正文是否在持久化或响应阶段被截断。 */
   readerTextTruncated?: boolean;
+}
+
+/** 侧栏与来源目录共享的轻量条目，正文只在选择后单独读取。 */
+export interface SourceListEntry {
+  id: string;
+  filename: string;
+  format: 'PDF' | 'Markdown' | 'Text' | 'HTML' | 'Web';
+  title: string;
+  description?: string;
+}
+
+export interface SourceDetail {
+  document: PageSourceDoc;
+  pages: Pick<WikiPage, 'slug' | 'title'>[];
+  unreferenced: boolean;
+  activeTaskId?: string;
+  isPromptSource: boolean;
 }
 
 export interface IngestResult {
@@ -822,6 +856,7 @@ export interface RemediationAction {
 }
 
 export interface RemediationPlan {
+  reasonCode?: LintFinding['type'] | 'missing-review-source' | 'missing-ingest-source';
   findingId: string;
   workflow: RemediationWorkflow;
   status: RemediationStatus;
@@ -841,7 +876,15 @@ export interface RemediationContext {
   action: Exclude<RemediationActionType, 'review-source'>;
 }
 
+/** 已从本次未解决列表移出的记录。仅供追溯，不参与任何操作或严重度计数。 */
+export interface HandledFinding {
+  finding: EnrichedLintFinding;
+  outcome: 'fixed' | 'failed' | 'skipped';
+  jobId: string;
+}
+
 export interface HealthSnapshot extends LintLatestResult {
+  handledFindings?: HandledFinding[];
   remediations: Record<string, RemediationPlan>;
   recentOutcomes: Record<string, RemediationStatus>;
 }

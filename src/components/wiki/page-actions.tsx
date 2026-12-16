@@ -11,13 +11,14 @@ import { useI18n } from '@/components/i18n-provider';
 
 interface PageActionsProps {
   editHref: string;
+  onEdit?: () => void;
   sourceCount: number;
   splitOn: boolean;
   onToggleSplit: () => void;
 }
 
 /** 桌面将对照、编辑放入常驻工具栏。手机保留页头入口。 */
-export function PageActions({ editHref, sourceCount, splitOn, onToggleSplit }: PageActionsProps) {
+export function PageActions({ editHref, onEdit, sourceCount, splitOn, onToggleSplit }: PageActionsProps) {
   const { t } = useI18n();
   const target = useReadingDock()?.actionSlot;
   const hasSources = sourceCount > 0;
@@ -25,6 +26,10 @@ export function PageActions({ editHref, sourceCount, splitOn, onToggleSplit }: P
   const edit = (
     <Link
       href={editHref}
+      onClick={(event) => {
+        if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.button === 0)
+          onEdit?.();
+      }}
       data-tip={t('wiki.actions.edit')}
       aria-label={t('wiki.actions.editLabel')}
       className={cn(

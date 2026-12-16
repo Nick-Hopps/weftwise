@@ -8,7 +8,7 @@ import {
 import { analyzeHtmlSafety } from './html-safety';
 import { readSourcePresentation } from './source-presentation';
 import { readUrlSourceReference } from './url-source';
-import type { PageSourceDoc, PageSourceFormat, Subject } from '@/lib/contracts';
+import type { PageSourceDoc, PageSourceFormat, Subject, Source } from '@/lib/contracts';
 
 /** Per-source content caps — sources can be whole books, so we never ship the
  *  full text to the client; we send enough to "trace a claim to its origin". */
@@ -100,11 +100,16 @@ export function readPageSources(
   subject: Pick<Subject, 'id' | 'slug'>,
   pageSlug: string,
 ): PageSourceDoc[] {
-  const sources = sourcesRepo.getSourcesForPage(subject.id, pageSlug);
+  return readSourceDocuments(subject, sourcesRepo.getSourcesForPage(subject.id, pageSlug));
+}
+
+/** 单来源与阅读对照复用格式、正文上限、URL 本地快照和 HTML 隔离规则。 */
+export function readSourceDocuments(subject: Pick<Subject, 'id' | 'slug'>, sources: Source[]): PageSourceDoc[] {
   const docs: PageSourceDoc[] = [];
   const times = new Map<string, string>();
 
   for (const src of sources) {
+    if (src.subjectId !== subject.id) continue;
     const urlReference = readUrlSourceReference(src);
     const format = urlReference ? 'html' : formatFor(src.filename);
     const sidecar = (getSourceMetadata(src.id) as SourceSidecar | null) ?? {};

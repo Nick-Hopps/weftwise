@@ -1,5 +1,6 @@
 import { ReadingLocationSchema, type ReadingDetail, type ReadingLocation } from '@/lib/contracts';
 import { receiveSearchTab, resumeLocation, SEARCH_LOCATION_EVENT, takeSearch } from '@/lib/reading-navigation';
+import { takeReadingPosition } from './editor-state';
 import { decodeRouteSegment } from '@/lib/route-params';
 import { capturePosition, findSearchBlock, measureBody, restorePosition } from './reading-position';
 import type { ReadingVisit } from './reading-visit';
@@ -138,6 +139,12 @@ export function trackReading({
     const terms = takeSearch(subjectId, slug);
     if (terms) {
       search(terms);
+      return;
+    }
+    const edited = takeReadingPosition('reader', subjectId, slug);
+    if (edited) {
+      cancelPositioning();
+      restore(edited, '');
       return;
     }
     if (resume && !detail) return;

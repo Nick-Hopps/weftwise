@@ -13,9 +13,18 @@ vi.mock('next/navigation', () => ({
 }));
 
 // 任务详情视图订阅 SSE；jsdom 没有 EventSource，这里只需要它按给定状态渲染出来
-const stream = vi.hoisted(() => ({ status: 'pending' as 'pending' | 'completed' }));
+const stream = vi.hoisted(() => ({
+  events: [] as { type: string; data: Record<string, unknown> }[],
+  status: 'pending' as 'pending' | 'completed' | 'failed',
+}));
+
 vi.mock('@/hooks/use-job-stream', () => ({
-  useJobStream: () => ({ events: [], status: stream.status, latestMessage: null, reset: () => undefined }),
+  useJobStream: () => ({
+    events: stream.events,
+    status: stream.status,
+    latestMessage: null,
+    reset: () => undefined,
+  }),
 }));
 
 import { setPendingIngestFile } from '@/lib/pending-ingest-file';
@@ -25,7 +34,14 @@ import { IngestWorkbench } from '../ingest-workbench';
 const SUBJECT_ID = 'subject-1';
 let ingestBodies: unknown[] = [];
 let briefCalls = 0;
-let restoredJobs: unknown[] = [];
+let restoredJobs: {
+  id: string;
+  subjectId: string;
+  status: string;
+  paramsJson: string;
+  createdAt: string;
+  cancelled?: boolean;
+}[] = [];
 let completed = false;
 
 function json(body: unknown, status = 200): Response {
@@ -37,25 +53,54 @@ function installFetch(): void {
   completed = false;
   ingestBodies = [];
   briefCalls = 0;
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === 'string' ? input : String(input);
-    if (url === '/api/subjects') return json([{ id: SUBJECT_ID, slug: 'general', name: '人工智能基础' }, { id: 'b', slug: 'books', name: '读书会' }]);
-    if (url.startsWith('/api/jobs?status=pending')) return json(restoredJobs);
-    if (url.startsWith('/api/jobs/')) return json({ id: 'old', type: 'ingest', subjectId: 'b', status: 'completed', paramsJson: '{"filename":"old.md"}', resultJson: JSON.stringify({ pagesCreated: ['index', 'log', 'notes'], pagesUpdated: ['log'] }) });
-    if (url.startsWith('/api/jobs')) return json([]);
-    if (url.startsWith('/api/pages?subjectId=b')) return json([{ slug: 'notes', title: '读书笔记', tags: [] }]);
-    if (url.startsWith('/api/research/brief')) {
-      briefCalls += 1;
-      return json({ briefs: [briefCalls === 1 ? '聚焦 tokio 与 async-std 的调度模型对比' : '第二份提示词'] });
-    }
-    if (url === '/api/ingest') {
-      ingestBodies.push(init?.body instanceof FormData ? Object.fromEntries(init.body.entries()) : JSON.parse(init?.body as string));
-      if (completed) return json({ jobId: 'old', reused: 'completed', status: 'completed' });
-      if (ingestBodies[0] && Object.hasOwn(ingestBodies[0] as object, 'force')) return json({ jobId: 'same', reused: 'active', status: 'running' }, 202);
-      return json({ jobId: 'job-prompt-1', sourceId: 'src-1' }, 202);
-    }
-    throw new Error(`unexpected fetch: ${url}`);
-  }));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : String(input);
+      if (url === '/api/subjects')
+        return json([
+          { id: SUBJECT_ID, slug: 'general', name: '人工智能基础' },
+          { id: 'b', slug: 'books', name: '读书会' },
+        ]);
+      if (url.startsWith('/api/ingest?subjectId='))
+        return json(
+          restoredJobs.map((job) => ({
+            ...job,
+            sourceName: JSON.parse(job.paramsJson).filename,
+            queueStatus: job.status,
+          })),
+        );
+      if (url.startsWith('/api/jobs?status=pending')) return json(restoredJobs);
+      if (url.startsWith('/api/jobs/'))
+        return json({
+          id: 'old',
+          type: 'ingest',
+          subjectId: 'b',
+          status: 'completed',
+          paramsJson: '{"filename":"old.md"}',
+          resultJson: JSON.stringify({ pagesCreated: ['index', 'log', 'notes'], pagesUpdated: ['log'] }),
+        });
+      if (url.startsWith('/api/jobs')) return json([]);
+      if (url.startsWith('/api/pages?subjectId=b'))
+        return json([{ slug: 'notes', title: '读书笔记', tags: [] }]);
+      if (url.startsWith('/api/research/brief')) {
+        briefCalls += 1;
+        return json({ briefs: [briefCalls === 1 ? '聚焦 tokio 与 async-std 的调度模型对比' : '第二份提示词'] });
+      }
+      if (url === '/api/ingest') {
+        ingestBodies.push(
+          init?.body instanceof FormData
+            ? Object.fromEntries(init.body.entries())
+            : JSON.parse(init?.body as string),
+        );
+        if (completed) return json({ jobId: 'old', reused: 'completed', status: 'completed' });
+        if (ingestBodies[0] && Object.hasOwn(ingestBodies[0] as object, 'force'))
+          return json({ jobId: 'same', reused: 'active', status: 'running' }, 202);
+        return json({ jobId: 'job-prompt-1', sourceId: 'src-1' }, 202);
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    }),
+  );
 }
 
 function mount() {
@@ -73,6 +118,7 @@ describe('采集页', () => {
   beforeEach(() => {
     history.replaceState(null, "", "/ingest");
     stream.status = 'pending';
+    stream.events = [];
     installFetch();
     useUIStore.getState().setCurrentSubject({ id: SUBJECT_ID, slug: 'general' });
     window.sessionStorage.clear();
@@ -80,6 +126,214 @@ describe('采集页', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it('自动入口能纠正链接为纯文本，刷新保留选择和归档主题，确认前不发送', async () => {
+    const view = mount();
+    const field = screen.getByRole('textbox', { name: '添加资料' });
+    const url = 'https://example.org/one';
+    fireEvent.change(field, { target: { value: url } });
+    expect(screen.getByText('自动识别 · 网页链接')).toBeTruthy();
+    fireEvent.change(screen.getByRole('combobox', { name: '输入类型' }), { target: { value: 'text' } });
+    await screen.findByText('读书会');
+    fireEvent.change(screen.getByRole('combobox', { name: '归档到' }), { target: { value: 'b' } });
+    expect(ingestBodies).toEqual([]);
+    view.unmount();
+    mount();
+    await screen.findByDisplayValue('读书会');
+    expect(screen.getByDisplayValue(url)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '开始采集' }));
+    await screen.findByRole('button', { name: /继续添加/ });
+    expect(ingestBodies).toEqual([{ text: url, subjectId: 'b', filename: expect.stringMatching(/\.txt$/) }]);
+    expect(screen.getByText('读书会')).toBeTruthy();
+  });
+
+  it('自动识别网址按行去重提交，部分失败只保留失败行，手动网址不接受混合文本', async () => {
+    mount();
+    const field = screen.getByRole('textbox', { name: '添加资料' });
+    const urls = ['https://a.test', 'https://b.test'];
+    fireEvent.change(field, { target: { value: 'https://example.com 说明' } });
+    fireEvent.change(screen.getByRole('combobox', { name: '输入类型' }), { target: { value: 'url' } });
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '开始采集' }).disabled).toBe(true);
+    fireEvent.change(screen.getByRole('combobox', { name: '输入类型' }), { target: { value: 'auto' } });
+    fireEvent.change(field, { target: { value: [...urls, urls[0]].join('\n') } });
+    vi.mocked(fetch).mockResolvedValueOnce(
+      json({
+        results: [
+          { url: urls[0], jobId: 'a' },
+          { url: urls[1], error: 'Failed' },
+        ],
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: '开始采集' }));
+    fireEvent.click(await screen.findByRole('button', { name: /继续添加/ }));
+    expect(screen.getByDisplayValue(urls[1])).toBeTruthy();
+    const call = vi.mocked(fetch).mock.calls.find(([url]) => url === '/api/ingest')!;
+    expect(JSON.parse(call[1]!.body as string)).toEqual({ subjectId: SUBJECT_ID, urls });
+  });
+
+  it('粘贴或拖放文件不会吃掉文字，手动切回自动识别后可以直接按 Markdown 提交', async () => {
+    mount();
+    const field = screen.getByRole('textbox', { name: '添加资料' });
+    fireEvent.change(field, { target: { value: '# 原稿' } });
+    fireEvent.paste(field, { clipboardData: { files: [new File(['x'], 'one.md')] } });
+    expect(screen.getByRole('button', { name: '移除 one.md' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: '自动' }));
+    fireEvent.drop(screen.getByDisplayValue('# 原稿'), {
+      dataTransfer: { files: [new File(['2'], 'two.pdf')] },
+    });
+    expect(screen.getByRole('button', { name: '移除 two.pdf' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: '自动' }));
+    expect(screen.getByDisplayValue('# 原稿')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '开始采集' }));
+    await screen.findByRole('button', { name: /继续添加/ });
+    expect(ingestBodies).toEqual([
+      { subjectId: SUBJECT_ID, text: '# 原稿', filename: expect.stringMatching(/\.md$/) },
+    ]);
+  });
+
+  it('最近采集跟随目标，旧请求晚到不混入其它主题，失败可重试', async () => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    let finish!: (r: Response) => void;
+    let attempts = 0;
+    vi.mocked(fetch).mockImplementation((url, init) => {
+      if (String(url) === '/api/ingest?subjectId=' + SUBJECT_ID)
+        return new Promise((r) => {
+          finish = r;
+        });
+      if (String(url) === '/api/ingest?subjectId=b')
+        return Promise.resolve(
+          ++attempts === 1
+            ? json({}, 500)
+            : json([
+                {
+                  subjectId: 'b',
+                  id: 'old',
+                  sourceName: '完成的资料',
+                  queueStatus: 'completed',
+                  createdAt: '2026-12-16',
+                },
+              ]),
+        );
+      return original(url, init);
+    });
+    mount();
+    await screen.findByText('读书会');
+    fireEvent.change(screen.getByRole('combobox', { name: '归档到' }), { target: { value: 'b' } });
+    fireEvent.click(await screen.findByRole('button', { name: '重试' }));
+    await screen.findByText('完成的资料');
+    await act(async () =>
+      finish(
+        json([
+          {
+            id: 'old-a',
+            sourceName: '旧资料',
+            subjectId: SUBJECT_ID,
+            queueStatus: 'running',
+            createdAt: '2026-12-16',
+          },
+        ]),
+      ),
+    );
+    expect(screen.queryByText('旧资料')).toBeNull();
+    expect(screen.getByText('完成的资料')).toBeTruthy();
+    expect(ingestBodies).toEqual([]);
+  });
+
+  it('任务地址不可用会明确报错，重试不会重新提交输入', async () => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    let reads = 0;
+    vi.mocked(fetch).mockImplementation((url, init) =>
+      String(url) === '/api/jobs/old' && reads++ === 0 ? Promise.resolve(json({}, 404)) : original(url, init),
+    );
+    history.replaceState(null, '', '/ingest?task=old');
+    mount();
+    expect(await screen.findByText('无法打开此采集任务。')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    expect(await screen.findByRole('tab', { name: /old.md/ })).toBeTruthy();
+    expect(ingestBodies.length).toBe(0);
+  });
+  it('停止请求失败保留任务和详情，允许再次停止', async () => {
+    restoredJobs = [
+      {
+        id: 'a',
+        subjectId: SUBJECT_ID,
+        paramsJson: '{"filename":"a.md"}',
+        status: 'pending',
+        createdAt: '2026-12-16',
+      },
+    ];
+    mount();
+    fireEvent.click(await screen.findByText('a.md'));
+    vi.mocked(fetch).mockResolvedValueOnce(json({}, 503));
+    fireEvent.click(screen.getByRole('button', { name: '停止' }));
+    expect(await screen.findByText('无法取消任务，请重试。')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '停止' })).toBeTruthy();
+    expect(location.search).toContain('task=a');
+  });
+  it('另一个窗口取消后标签和详情同步，不误报失败', async () => {
+    stream.status = 'failed';
+    stream.events = [{ type: 'job:cancelled', data: {} }];
+    restoredJobs = [
+      {
+        id: 'a',
+        subjectId: SUBJECT_ID,
+        paramsJson: '{"filename":"a.md"}',
+        status: 'running',
+        createdAt: '2026-12-16',
+      },
+    ];
+    mount();
+    fireEvent.click(await screen.findByText('a.md'));
+    expect(await screen.findByRole('tab', { name: /已取消/ })).toBeTruthy();
+    expect(screen.queryByText('失败')).toBeNull();
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
+  });
+
+  it.each([
+    [{ cancelled: true, error: { message: '已过期' } }, '已取消', false],
+    [{ error: { message: '未读到资料内容', stack: '调试堆栈' } }, '未读到资料内容', true],
+    [{}, '采集失败', true],
+  ] as const)('只有 final 时从任务结果恢复摘要，排除上次失败与堆栈 %s', async (result, summary, canRetry) => {
+    stream.status = 'failed';
+    stream.events = [
+      { type: 'job:failed', data: { message: '已过期' } },
+      { type: 'job:retrying', data: {} },
+      { type: 'job:failed', data: { resultJson: JSON.stringify(result) } },
+    ];
+    restoredJobs = [
+      {
+        id: 'a',
+        subjectId: SUBJECT_ID,
+        paramsJson: '{"filename":"a.md"}',
+        status: 'running',
+        createdAt: '2026-12-16',
+      },
+    ];
+    mount();
+    fireEvent.click(await screen.findByText('a.md'));
+    expect(screen.getAllByText(summary).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/调试堆栈|已过期/)).toBeNull();
+    expect(!!screen.queryByRole('button', { name: '重试' })).toBe(canRetry);
+  });
+
+  it('用户取消的任务显示已取消，详情不再提供重试', async () => {
+    stream.status = 'failed';
+    restoredJobs = [
+      {
+        id: 'a',
+        subjectId: SUBJECT_ID,
+        paramsJson: '{"filename":"a.md"}',
+        status: 'failed',
+        cancelled: true,
+        createdAt: '2026-12-16',
+      },
+    ];
+    mount();
+    fireEvent.click(await screen.findByText('已取消'));
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
+    expect(screen.getAllByText('已取消').length).toBeGreaterThan(0);
+    expect(screen.queryByText('失败')).toBeNull();
   });
 
   it('命名文本显式重新采集传递 force，已有在途任务给出提示', async () => {
@@ -431,7 +685,6 @@ describe('采集页', () => {
     fireEvent.click(screen.getByRole('tab', { name: '研究主题' }));
     expect((screen.getByRole('textbox', { name: '研究主题' }) as HTMLInputElement).value).toBe('');
   });
-
 
   it('关闭弹窗后同一主题再点「生成研究提纲」：显示修改过的提示词，不再请求 brief', async () => {
     mount();

@@ -87,3 +87,9 @@ describe('pickInitialIngestTaskId', () => {
     expect(pickInitialIngestTaskId([failed])).toBe('failed');
   });
 });
+
+it('任务摘要区分用户取消和采集失败，不把普通失败隐藏为已取消', () => {
+  const failed = job({ id: 'x', status: 'failed', resultJson: '{"error":"invalid"}' });
+  expect(ingestTaskFromJob({ ...failed, resultJson: '{"cancelled":true}' }).cancelled).toBe(true);
+  expect(ingestTaskFromJob(failed).cancelled).toBeFalsy();
+});

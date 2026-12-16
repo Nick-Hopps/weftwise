@@ -4,7 +4,7 @@
  */
 
 import { SUBJECT_SLUG_RE } from '@/lib/slug';
-import type { Subject } from '@/lib/contracts';
+import { SubjectAppearanceSchema, type Subject, type SubjectAppearance } from '@/lib/contracts';
 
 export const SUBJECT_ARCHIVE_FORMAT_VERSION = 1;
 
@@ -31,7 +31,7 @@ export class ArchiveError extends Error {
 export interface SubjectArchiveManifest {
   formatVersion: number;
   exportedAt: string;
-  subject: {
+  subject: Partial<SubjectAppearance> & {
     slug: string;
     name: string;
     description: string;
@@ -48,6 +48,8 @@ export function buildManifest(subject: Subject, exportedAt: string): SubjectArch
       name: subject.name,
       description: subject.description,
       augmentationLevel: subject.augmentationLevel,
+      icon: subject.icon,
+      color: subject.color,
     },
   };
 }
@@ -81,6 +83,10 @@ export function parseManifest(json: string): SubjectArchiveManifest {
   if (!SUBJECT_SLUG_RE.test(subject.slug)) {
     throw new ArchiveError('invalid-manifest', `manifest.subject.slug "${subject.slug}" is not a valid slug`);
   }
+  const appearance = SubjectAppearanceSchema.partial().safeParse(subject);
+  if (!appearance.success) {
+    throw new ArchiveError('invalid-manifest', 'Invalid subject icon or color');
+  }
   return {
     formatVersion: SUBJECT_ARCHIVE_FORMAT_VERSION,
     exportedAt: typeof manifest.exportedAt === 'string' ? manifest.exportedAt : '',
@@ -89,6 +95,7 @@ export function parseManifest(json: string): SubjectArchiveManifest {
       name: subject.name,
       description: typeof subject.description === 'string' ? subject.description : '',
       augmentationLevel: subject.augmentationLevel ?? 'standard',
+      ...appearance.data,
     },
   };
 }

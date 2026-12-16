@@ -1,3 +1,6 @@
+import type { SourceDetail } from '@/lib/contracts';
+import { readSourceDocuments } from '@/server/sources/source-reader';
+import { readPromptSourceReference } from '@/server/sources/prompt-source';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 import { resolveSubjectFromRequest } from '@/server/middleware/subject';
@@ -7,6 +10,30 @@ import { purgeSourceVaultFiles } from '@/server/sources/source-rollback';
 import { acquireVaultLock } from '@/server/wiki/vault-mutex';
 
 export const runtime = 'nodejs';
+
+export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const authError = requireAuth(request);
+  if (authError) return authError;
+  const resolution = resolveSubjectFromRequest(request, { required: true });
+  if (resolution.error) return resolution.error;
+  const { subject } = resolution;
+  const { id } = await params;
+  const source = sourcesRepo.getSource(id);
+  if (!source || source.subjectId !== subject.id) {
+    return NextResponse.json({ error: 'Source not found' }, { status: 404 });
+  }
+  const [document] = readSourceDocuments(subject, [source]);
+  const job = jobsRepo.findLatestIngestJobForSource(subject.id, id);
+  return NextResponse.json(
+    {
+      document,
+      ...sourcesRepo.sourceReferences(subject.id, id),
+      isPromptSource: !!readPromptSourceReference(source),
+      ...(job && ['running', 'pending'].includes(job.status) ? { activeTaskId: job.id } : {}),
+    } satisfies SourceDetail,
+    { headers: { 'Cache-Control': 'private, no-store' } },
+  );
+}
 
 /**
  * DELETE /api/sources/[id] —— 删除孤儿 source（零 page_sources 关联才允许）。

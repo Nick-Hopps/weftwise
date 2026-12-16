@@ -11,7 +11,11 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 const fetchPage = vi.fn();
 const hit = (slug: string) => ({
   page: { subjectId: 'id-' + slug, slug: 'shared', title: 'Attention' },
-  subjectSlug: slug, subjectName: slug, snippet: '<mark>Attention</mark> in context', rank: -1,
+  subjectSlug: slug,
+  subjectName: slug,
+  appearance: { icon: 'music', color: 'rose' },
+  snippet: '<mark>Attention</mark> in context',
+  rank: -1,
 });
 const response = (...subjects: string[]) => Response.json({ results: subjects.map(hit) });
 
@@ -41,6 +45,9 @@ describe('搜索面板', () => {
     await screen.findByText('mind');
     expect(fetchPage.mock.calls[0][0]).toContain('scope=all');
     expect(screen.getAllByRole('option')).toHaveLength(2);
+    expect(
+      screen.getAllByRole('option')[1].querySelector('[data-subject-icon="music"][data-subject-color="rose"]'),
+    ).toBeTruthy();
     fireEvent.keyDown(field, { key: 'ArrowDown' });
     fireEvent.keyDown(field, { key: 'Enter' });
     expect(push).toHaveBeenCalledWith('/wiki/shared?s=mind', { scroll: false });

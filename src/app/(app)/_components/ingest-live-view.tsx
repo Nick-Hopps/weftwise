@@ -26,6 +26,7 @@ import {
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Tag } from '@/components/ui/tag';
 import { cn } from '@/lib/cn';
+import { SYNTHETIC_FINAL_ID } from '@/hooks/job-stream-logic';
 import type { JobStreamEvent, JobStreamStatus } from '@/hooks/use-job-stream';
 import { useI18n } from '@/components/i18n-provider';
 import type { MessageKey } from '@/lib/i18n/messages';
@@ -59,7 +60,10 @@ interface IngestLiveViewProps {
   terminating?: boolean;
   /** 任务尚未被 worker claim 时显示真实排队状态。 */
   queued?: boolean;
+  cancelled?: boolean;
 }
+
+type PhaseState = 'pending' | 'done' | 'active' | 'stopped';
 
 interface Phase {
   id: string;
@@ -90,6 +94,7 @@ const MILESTONE_SKILLS = new Set([
  *  NB: `agent:run-started` carries skillId+label; `agent:run-completed` does
  *  not (see agent-loop.ts), so we key per-page entries off run-started. */
 function isMilestone(evt: JobStreamEvent): boolean {
+  if (evt.id === SYNTHETIC_FINAL_ID) return false;
   const t = evt.type;
   if (t.startsWith('ingest:')) return true;
   if (t === 'job:completed' || t === 'agent:error') return true;
@@ -146,11 +151,13 @@ export function IngestLiveView({
   onTerminate,
   terminating = false,
   queued = false,
+  cancelled = false,
 }: IngestLiveViewProps) {
   const { t } = useI18n();
   const done = status === 'completed';
-  const failed = status === 'failed';
-  const running = !queued && (status === 'streaming' || status === 'idle');
+  const failed = status === 'failed' && !cancelled;
+  const stopLabel = cancelled ? t('jobs.cancelled') : failed ? t('ingest.status.failed') : null;
+  const running = !queued && !done && !stopLabel;
 
   // Elapsed — ticks while running, freezes on completion/failure.
   const startedAt = useRef<number>(Date.now());
@@ -206,13 +213,19 @@ export function IngestLiveView({
   );
 
   const phase = PHASES[curPhase] ?? { ...PHASES[0], labelKey: 'ingest.starting' as const, Icon: Loader2 };
+  const phases = PHASES.map((_, order): PhaseState => {
+    if (queued) return 'pending';
+    if (done || order < curPhase) return 'done';
+    if (order !== curPhase) return 'pending';
+    return stopLabel ? 'stopped' : 'active';
+  });
   const progress = queued ? 0 : done ? 1 : Math.max(0, curPhase) / PHASES.length;
 
   return (
     <div
       {...(inline
-        ? { 'aria-label': 'Ingest progress' }
-        : { role: 'dialog', 'aria-modal': true, 'aria-label': 'Ingest progress' })}
+        ? { role: 'region', 'aria-label': t('ingest.progress') }
+        : { role: 'dialog', 'aria-modal': true, 'aria-label': t('ingest.progress') })}
       className={cn('flex min-w-0 flex-col overflow-hidden bg-canvas', inline ? 'h-full min-h-0' : 'fixed inset-0 z-command')}
     >
       {/* top bar */}
@@ -225,7 +238,7 @@ export function IngestLiveView({
                 ? 'bg-success/12 text-success'
                 : failed
                   ? 'bg-danger/12 text-danger'
-                  : queued
+                  : queued || cancelled
                     ? 'bg-subtle text-foreground-tertiary'
                     : 'bg-accent/12 text-accent',
             )}
@@ -234,6 +247,8 @@ export function IngestLiveView({
               <Check className="h-[18px] w-[18px]" />
             ) : failed ? (
               <X className="h-[18px] w-[18px]" />
+            ) : cancelled ? (
+              <Ban className="h-[18px] w-[18px]" />
             ) : queued ? (
               <Clock className="h-[18px] w-[18px]" />
             ) : (
@@ -252,8 +267,10 @@ export function IngestLiveView({
                     {summary}
                   </strong>
                 </>
-              ) : failed ? (
-                <span className="text-danger">{latestMessage || t('ingest.failed')}</span>
+              ) : stopLabel ? (
+                <span className={cn('block max-h-20 overflow-y-auto break-words', failed && 'text-danger')}>
+                  {latestMessage || stopLabel}
+                </span>
               ) : queued ? (
                 <strong className="font-semibold text-foreground">{t('ingest.queued')}</strong>
               ) : (
@@ -272,11 +289,15 @@ export function IngestLiveView({
 
           <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 max-lg:w-full sm:gap-3">
             <span className="mr-auto flex items-center gap-1.5 font-mono text-sm tabular-nums text-foreground-secondary">
-              {!queued && (!done || elapsed > 0) && <><Clock className="h-3.5 w-3.5 text-foreground-tertiary" /> {fmtClock(elapsed)}</>}
+              {(running || elapsed > 0) && (
+                <>
+                  <Clock className="h-3.5 w-3.5 text-foreground-tertiary" /> {fmtClock(elapsed)}
+                </>
+              )}
             </span>
             <span className="hidden font-mono text-[11px] text-foreground-tertiary sm:inline">#{jobId.slice(0, 8)}</span>
             <span className="hidden h-5 w-px bg-border lg:block" aria-hidden />
-            {done || failed ? (
+            {done || stopLabel ? (
               <>
                   {failed && onRetry && (
                     <Button intent="primary" onClick={onRetry} loading={retrying} disabled={retrying}>
@@ -302,7 +323,7 @@ export function IngestLiveView({
                     <ArrowRight className="h-3.5 w-3.5" /> {t('ingest.viewPages')}
                   </Link>
                 )}
-                {(failed || createdPages.length === 0) && (
+                {(stopLabel || createdPages.length === 0) && (
                   <Button intent="ghost" onClick={onBackground}>
                     {t('ingest.close')}
                   </Button>
@@ -331,13 +352,7 @@ export function IngestLiveView({
         {/* phase stepper */}
         <div className="flex items-stretch gap-1.5 overflow-x-auto px-6 pb-3">
           {PHASES.map((p, order) => {
-            const state = queued
-              ? 'pending'
-              : done || order < curPhase
-                ? 'done'
-                : order === curPhase
-                  ? 'active'
-                  : 'pending';
+            const state = phases[order];
             return (
               <div
                 key={p.id}
@@ -387,7 +402,9 @@ export function IngestLiveView({
                       ? t('ingest.phase.done')
                       : state === 'active'
                         ? t('ingest.phase.running')
-                        : '—'}
+                        : state === 'stopped'
+                          ? stopLabel
+                          : '—'}
                   </span>
                 </span>
               </div>
@@ -409,9 +426,9 @@ export function IngestLiveView({
         <div className="min-h-0 overflow-y-auto border-b border-border bg-canvas lg:border-b-0 lg:border-r">
           <IngestTimeline
             events={events}
-            curPhase={curPhase}
+            phases={phases}
             done={done}
-            queued={queued}
+            stopLabel={stopLabel}
             createdPages={createdPages}
           />
         </div>
@@ -421,6 +438,7 @@ export function IngestLiveView({
             phase={phase}
             done={done}
             failed={failed}
+            stopLabel={stopLabel}
             queued={queued}
             latestMessage={latestMessage}
             stepCount={stepCount}
@@ -435,15 +453,15 @@ export function IngestLiveView({
 
 function IngestTimeline({
   events,
-  curPhase,
+  phases,
   done,
-  queued,
+  stopLabel,
   createdPages,
 }: {
   events: JobStreamEvent[];
-  curPhase: number;
+  phases: PhaseState[];
   done: boolean;
-  queued: boolean;
+  stopLabel: string | null;
   createdPages: Article[];
 }) {
   const { t } = useI18n();
@@ -476,13 +494,7 @@ function IngestTimeline({
       )}
 
       {PHASES.map((p, order) => {
-        const state = queued
-          ? 'pending'
-          : done || order < curPhase
-            ? 'done'
-            : order === curPhase
-              ? 'active'
-              : 'pending';
+        const state = phases[order];
         const entries = byPhase[order];
         const isLast = order === PHASES.length - 1;
         return (
@@ -514,13 +526,18 @@ function IngestTimeline({
                 >
                   {t(p.labelKey)}
                 </span>
-                {state === 'active' && <span className="text-[11px] font-medium text-accent-strong">{t('ingest.running')}</span>}
+                {state === 'active' && (
+                  <span className="text-[11px] font-medium text-accent-strong">{t('ingest.running')}</span>
+                )}
+                {state === 'stopped' && (
+                  <span className="text-[11px] font-medium text-foreground-secondary">{stopLabel}</span>
+                )}
               </div>
 
               {entries.length > 0 && (
                 <ul className="mt-1.5 flex flex-col gap-2">
                   {entries.map((e, i) => {
-                    const live = !done && order === curPhase && i === entries.length - 1;
+                    const live = state === 'active' && i === entries.length - 1;
                     const isError = e.type === 'agent:error';
                     const p = payloadOf(e);
                     const verification = e.type === 'ingest:verify' ? verificationMessage(p, t) : undefined;
@@ -564,6 +581,7 @@ function IngestGraph({
   phase,
   done,
   failed,
+  stopLabel,
   queued,
   latestMessage,
   stepCount,
@@ -572,6 +590,7 @@ function IngestGraph({
   phase: Phase;
   done: boolean;
   failed: boolean;
+  stopLabel: string | null;
   queued: boolean;
   latestMessage: string;
   stepCount: number;
@@ -579,7 +598,7 @@ function IngestGraph({
   const { t } = useI18n();
   const hub = { x: 50, y: 47 };
   const activeIdx = nodes.length - 1;
-  const running = !done && !failed && !queued;
+  const running = !done && !stopLabel && !queued;
 
   return (
     <div className="absolute inset-0 overflow-hidden">
@@ -591,7 +610,7 @@ function IngestGraph({
             ? 'border-success-border/50'
             : failed
               ? 'border-danger/40'
-              : queued
+              : queued || stopLabel
                 ? 'border-border'
                 : 'border-accent/30',
           'bg-elevated/85',
@@ -604,7 +623,7 @@ function IngestGraph({
               ? 'bg-success/12 text-success'
               : failed
                 ? 'bg-danger/12 text-danger'
-                : queued
+                : queued || stopLabel
                   ? 'bg-subtle text-foreground-tertiary'
                   : 'bg-accent/12 text-accent',
           )}
@@ -613,6 +632,8 @@ function IngestGraph({
             <CircleCheck className="h-[15px] w-[15px]" />
           ) : failed ? (
             <X className="h-[15px] w-[15px]" />
+          ) : stopLabel ? (
+            <Ban className="h-[15px] w-[15px]" />
           ) : queued ? (
             <Clock className="h-[15px] w-[15px]" />
           ) : (
@@ -627,18 +648,14 @@ function IngestGraph({
                 ? 'text-success'
                 : failed
                   ? 'text-danger'
-                  : queued
+                  : queued || stopLabel
                     ? 'text-foreground-tertiary'
                     : 'text-accent-strong',
             )}
           >
             {done
               ? t('ingest.status.completed')
-              : failed
-                ? t('ingest.status.failed')
-                : queued
-                  ? t('ingest.status.pending')
-                  : t(phase.labelKey)}
+              : (stopLabel ?? (queued ? t('ingest.status.pending') : t(phase.labelKey)))}
           </span>
           <span className="block truncate text-sm font-medium text-foreground">
             {done
@@ -709,7 +726,7 @@ function IngestGraph({
 
       {/* page nodes */}
       {nodes.map((n, i) => {
-        const active = i === activeIdx && !done;
+        const active = i === activeIdx && running;
         return (
           <div
             key={n.label}

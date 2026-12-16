@@ -9,6 +9,9 @@ import {
 } from '@/server/sources/source-ingest-transaction';
 import { enqueuePromptIngest, validatePromptIngestInput } from '@/server/services/prompt-ingest-service';
 import * as queue from '@/server/jobs/queue';
+import { getProgress } from '@/server/db/repos/checkpoints-repo';
+import { ingestTaskFromJob } from '@/lib/ingest-task-list';
+import { listIngestOverview } from '@/server/db/repos/jobs-repo';
 import { selectLatestFindings } from '@/server/services/lint-latest';
 import { normalizeRemediationContext } from '@/server/services/remediation-context';
 import { MAX_RESEARCH_BATCH_JOBS } from '@/lib/research-plan';
@@ -17,6 +20,21 @@ import type { RemediationContext } from '@/lib/contracts';
 export const runtime = 'nodejs';
 
 const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50MB
+
+/** 只返回列表用的字段，完整结果和事件留给用户选中的任务。 */
+export async function GET(request: NextRequest) {
+  const authError = requireAuth(request);
+  if (authError) return authError;
+  const resolution = resolveSubjectFromRequest(request, { required: true });
+  if (resolution.error) return resolution.error;
+  const tasks = listIngestOverview(resolution.subject.id).map((job) =>
+    ingestTaskFromJob({
+      ...job,
+      checkpointProgress: job.status === 'completed' ? null : getProgress(job.id),
+    }),
+  );
+  return NextResponse.json(tasks, { headers: { 'Cache-Control': 'private, no-store' } });
+}
 
 export async function POST(request: NextRequest) {
   const authError = requireAuth(request);

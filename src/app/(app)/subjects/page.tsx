@@ -1,22 +1,19 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Layers, Plus, Settings, Upload } from 'lucide-react';
+import { AlertTriangle, Layers, Plus, Ellipsis, LayoutGrid, List, Upload } from 'lucide-react';
 import type { AugmentationLevel, SubjectListEntry } from '@/lib/contracts';
 import { useUIStore } from '@/stores/ui-store';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
 import { useSwitchSubject } from '@/hooks/use-switch-subject';
-import {
-  fetchSubjects,
-  importSubject,
-  ImportSubjectError,
-} from '@/components/subjects/subjects-api';
+import { fetchSubjects, importSubject, ImportSubjectError } from '@/components/subjects/subjects-api';
 import { WorkspacePage, WorkspacePageHeader, WorkspaceState } from '@/components/ui/workspace-page';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Tag } from '@/components/ui/tag';
-import { cn } from '@/lib/cn';
+import { FilterInput } from '@/components/ui/filter-input';
+import { SubjectBadge } from '@/components/subjects/subject-badge';
 import { useI18n } from '@/components/i18n-provider';
 import type { MessageKey } from '@/lib/i18n/messages';
 
@@ -29,29 +26,54 @@ const AUGMENTATION_LABEL_KEYS: Record<AugmentationLevel, MessageKey> = {
 
 const SUBJECTS_QUERY_KEY = ['subjects'] as const;
 
+const SHELF_KEY = 'weftwise:subject-view';
+
 export default function SubjectsPage() {
   const { t } = useI18n();
   const { id: currentSubjectId } = useCurrentSubject();
   const openSubjectDialog = useUIStore((s) => s.openSubjectDialog);
   const switchSubject = useSwitchSubject();
 
-  const { data: subjects = [], isLoading, isError, refetch } = useQuery({
+  const {
+    data: subjects = [],
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
     queryKey: SUBJECTS_QUERY_KEY,
     queryFn: fetchSubjects,
     staleTime: 10_000,
   });
 
-  const sortedSubjects = useMemo(
-    () => [...subjects].sort((a, b) => a.name.localeCompare(b.name)),
-    [subjects],
-  );
+  const [filter, setFilter] = useState('');
+  // 主题切换器可能先填好查询缓存。恢复设备视图前保持与服务端相同的骨架。
+  const [list, setList] = useState<boolean | null>(null);
+  useEffect(() => {
+    try {
+      setList(localStorage.getItem(SHELF_KEY) === 'list');
+    } catch {
+      setList(false);
+    }
+  }, []);
+  function chooseView(next: boolean) {
+    setList(next);
+    try {
+      localStorage.setItem(SHELF_KEY, next ? 'list' : 'shelf');
+    } catch {
+      /* 本次选择仍生效 */
+    }
+  }
+  const sortedSubjects = useMemo(() => {
+    const q = filter.trim().toLocaleLowerCase();
+    return subjects
+      .filter((s) => [s.name, s.slug, s.description].some((text) => text?.toLocaleLowerCase().includes(q)))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [subjects, filter]);
 
   return (
     <WorkspacePage>
       <WorkspacePageHeader
-        icon={<Layers aria-hidden />}
-        title={t('subjects.page.title')}
-        description={t('subjects.page.description')}
+        title={t('subjects.library')}
         actions={
           <>
             <ImportSubjectButton />
@@ -63,31 +85,71 @@ export default function SubjectsPage() {
         }
       />
 
-      {isLoading ? (
+      {list !== null && subjects.length > 0 && (
+        <div className="flex items-center justify-between gap-3">
+          <FilterInput
+            className="w-full max-w-xs"
+            label={t('subjects.filter')}
+            placeholder={t('subjects.search')}
+            value={filter}
+            onChange={setFilter}
+          />
+          <div className="flex shrink-0 gap-0.5 rounded-lg border border-border bg-surface p-0.5 shadow-xs">
+            {[LayoutGrid, List].map((Icon, index) => {
+              const label = t(index ? 'subjects.list' : 'subjects.shelf');
+              return (
+                <IconButton
+                  key={label}
+                  size="sm"
+                  className="h-8 w-9 aria-pressed:bg-accent-subtle aria-pressed:text-accent-strong"
+                  aria-label={label}
+                  title={label}
+                  aria-pressed={list === !!index}
+                  onClick={() => chooseView(!!index)}
+                >
+                  <Icon aria-hidden />
+                </IconButton>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {list === null || isLoading ? (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {[1, 2, 3].map((i) => (
             <div key={i} className="h-36 animate-pulse rounded-xl border border-border bg-subtle" />
           ))}
         </div>
-      ) : isError ? (
+      ) : isError && !subjects.length ? (
         <WorkspaceState
           role="alert"
           title={t('subjects.loadFailed')}
           icon={<AlertTriangle className="text-warning" aria-hidden />}
-          action={<Button intent="outline" onClick={() => void refetch()}>{t('common.retry')}</Button>}
+          action={
+            <Button intent="outline" onClick={() => void refetch()}>
+              {t('common.retry')}
+            </Button>
+          }
         />
-      ) : sortedSubjects.length === 0 ? (
+      ) : subjects.length === 0 ? (
         <EmptyState onCreate={() => openSubjectDialog({ mode: 'create' })} />
+      ) : sortedSubjects.length === 0 ? (
+        <WorkspaceState
+          title={t('subjects.none')}
+          action={
+            <Button intent="outline" onClick={() => setFilter('')}>
+              {t('filters.reset')}
+            </Button>
+          }
+        />
       ) : (
-        <ul className="grid gap-x-4 gap-y-7 pt-2 sm:grid-cols-2 xl:grid-cols-3">
+        <ul className="subject-shelf" data-view={list ? 'list' : 'shelf'}>
           {sortedSubjects.map((subject) => (
             <li key={subject.id} className="min-w-0">
               <SubjectCard
                 subject={subject}
                 isActive={subject.id === currentSubjectId}
-                onOpen={() =>
-                  switchSubject({ id: subject.id, slug: subject.slug }, { navigateTo: '/' })
-                }
+                onOpen={() => switchSubject({ id: subject.id, slug: subject.slug }, { navigateTo: '/' })}
                 onSettings={() => openSubjectDialog({ mode: 'edit', subjectId: subject.id })}
               />
             </li>
@@ -116,9 +178,7 @@ function ImportSubjectButton() {
     },
     onError: (err: Error, { file }) => {
       if (err instanceof ImportSubjectError && err.code === 'slug-conflict') {
-        const slug = window.prompt(
-          t('subjects.importConflict'),
-        );
+        const slug = window.prompt(t('subjects.importConflict'));
         if (slug?.trim()) {
           mutation.mutate({ file, slug: slug.trim() });
           return;
@@ -130,7 +190,11 @@ function ImportSubjectButton() {
 
   return (
     <div className="flex max-w-full flex-wrap items-center gap-2">
-      {error && <p className="max-w-60 truncate text-xs text-danger" title={error}>{error}</p>}
+      {error && (
+        <p className="max-w-60 truncate text-xs text-danger" title={error}>
+          {error}
+        </p>
+      )}
       <input
         ref={inputRef}
         type="file"
@@ -161,9 +225,7 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
         <Layers className="h-6 w-6 text-foreground-tertiary" />
       </div>
       <h2 className="text-sm font-semibold text-foreground">{t('subjects.empty.title')}</h2>
-      <p className="mt-1 max-w-sm text-sm text-foreground-secondary">
-        {t('subjects.empty.description')}
-      </p>
+      <p className="mt-1 max-w-sm text-sm text-foreground-secondary">{t('subjects.empty.description')}</p>
       <Button intent="primary" className="mt-4" onClick={onCreate}>
         <Plus className="h-3.5 w-3.5" />
         {t('subjects.empty.action')}
@@ -186,56 +248,60 @@ function SubjectCard({
   const { t } = useI18n();
   return (
     <div
-      className={cn(
-        'subject-folder group relative h-full rounded-xl border shadow-xs transition-colors',
-        isActive
-          ? 'subject-folder-current border-accent/60 bg-accent-subtle/50'
-          : 'border-border bg-surface hover:border-accent/50 hover:bg-canvas',
-      )}
+      data-subject-color={subject.color ?? 'indigo'}
+      className="subject-folder group relative h-full rounded-xl border border-border shadow-xs"
     >
-      {/* gear：编辑入口，浮于卡片之上，阻止冒泡到主体按钮。*/}
-      <IconButton
-        size="base"
-        aria-label={t('subjects.settingsFor', { name: subject.name })}
-        onClick={(e) => {
-          e.stopPropagation();
-          onSettings();
-        }}
-        className="absolute right-3 top-3 z-10 text-foreground-tertiary"
-      >
-        <Settings />
-      </IconButton>
-
-      {/* 主体可点：切换并进入该工作区。*/}
       <button
         type="button"
         onClick={onOpen}
-        className="flex h-full w-full min-w-0 flex-col gap-3 rounded-xl p-5 text-left focus-ring"
+        aria-current={isActive ? 'true' : undefined}
+        className="subject-open focus-ring w-full min-w-0 rounded-lg text-left"
       >
-        <div className="flex w-full min-w-0 items-center gap-2 pr-7">
-          <Layers className="h-5 w-5 shrink-0 text-accent" />
-          <span className="truncate text-base font-semibold text-foreground">{subject.name}</span>
-          {isActive && (
-            <Tag tone="accent" size="sm">
-              {t('subjects.active')}
-            </Tag>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 text-[13px] text-foreground-secondary">
-          <span className="tabular-nums">
-            {t('subjects.pages', { count: subject.pageCount })}
+        <SubjectBadge subject={subject} size="lg" />
+        <span className="min-w-0">
+          <span className="flex min-w-0 items-center gap-2">
+            <span title={subject.name} className="truncate text-lg font-semibold tracking-tight">
+              {subject.name}
+            </span>
+            {isActive && (
+              <Tag tone="accent" size="sm">
+                {t('subjects.active')}
+              </Tag>
+            )}
           </span>
-          <span>·</span>
+          <span
+            title={subject.description}
+            className="mt-1 line-clamp-2 text-[13px] leading-5 text-foreground-secondary [overflow-wrap:anywhere]"
+          >
+            {subject.description || t('subjects.noDescription')}
+          </span>
+        </span>
+        <span className="subject-counts flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-foreground-tertiary">
+          <span>{t('subjects.pages', { count: subject.pageCount })}</span>
+          {subject.sourceCount !== undefined && (
+            <>
+              <span aria-hidden>·</span>
+              <span>{t('subjects.sources', { count: subject.sourceCount })}</span>
+            </>
+          )}
+          <span aria-hidden>·</span>
           <span>{t(AUGMENTATION_LABEL_KEYS[subject.augmentationLevel])}</span>
-        </div>
-
-        <code className="max-w-full truncate rounded-sm bg-subtle px-2 py-1 font-mono text-xs text-foreground-secondary">{subject.slug}</code>
-
-        {subject.description && (
-          <p className="line-clamp-2 break-words text-sm leading-relaxed text-foreground-secondary">{subject.description}</p>
-        )}
+        </span>
+        <span
+          className="subject-slug min-w-0 truncate font-mono text-[11px] text-foreground-tertiary"
+          title={subject.slug}
+        >
+          {subject.slug}
+        </span>
       </button>
+      <IconButton
+        className="absolute right-3 top-3"
+        aria-label={t('subjects.settingsFor', { name: subject.name })}
+        title={t('subjects.settingsFor', { name: subject.name })}
+        onClick={onSettings}
+      >
+        <Ellipsis aria-hidden />
+      </IconButton>
     </div>
   );
 }

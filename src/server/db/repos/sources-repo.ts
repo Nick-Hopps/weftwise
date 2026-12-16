@@ -1,6 +1,6 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import { getDb, getRawDb } from '../client';
-import { sources, pageSources } from '../schema';
+import { sources, pageSources, pages } from '../schema';
 import type { Source, SubjectId } from '@/lib/contracts';
 
 export function upsertSource(source: Source): Source {
@@ -33,6 +33,30 @@ export function getSource(id: string): Source | null {
   const db = getDb();
   const row = db.select().from(sources).where(eq(sources.id, id)).get();
   return row ? rowToSource(row) : null;
+}
+
+/**
+ * 有悬空关系也不能把来源当作可删除。只返回当前主题确实存在的页面。
+ */
+export function sourceReferences(subjectId: SubjectId, sourceId: string) {
+  const links = getDb()
+    .select({ slug: pages.slug, title: pages.title })
+    .from(pageSources)
+    .leftJoin(
+      pages,
+      and(
+        eq(pageSources.pageSlug, pages.slug),
+        eq(pageSources.subjectId, pages.subjectId),
+        eq(pages.subjectId, subjectId),
+      ),
+    )
+    .where(eq(pageSources.sourceId, sourceId))
+    .orderBy(pages.title)
+    .all();
+  return {
+    unreferenced: links.length === 0,
+    pages: links.flatMap(({ slug, title }) => (slug ? [{ slug, title: title || slug }] : [])),
+  };
 }
 
 /** All ingested source documents for a subject, newest first. */

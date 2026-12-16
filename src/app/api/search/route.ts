@@ -29,7 +29,16 @@ export async function GET(request: NextRequest) {
   const hits = recent ? pagesRepo.recentlyReadPages(scope) : pagesRepo.searchWorkspacePages(scope, q);
   const results = hits.flatMap((hit) => {
     const subject = subjects.get(hit.page.subjectId);
-    return subject ? [{ ...hit, subjectSlug: subject.slug, subjectName: subject.name }] : [];
+    return subject
+      ? [
+          {
+            ...hit,
+            subjectSlug: subject.slug,
+            subjectName: subject.name,
+            appearance: { icon: subject.icon, color: subject.color },
+          },
+        ]
+      : [];
   });
   return NextResponse.json({ results }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

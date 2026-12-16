@@ -46,6 +46,7 @@
 - `separator.tsx`
 - `tabs.tsx`
 - `switch.tsx` / `segmented.tsx` / `select.tsx`
+- `filter-input.tsx` 和 `management-browser.tsx` 提供搜索、按 ID 保持选中和键盘列表。实际容器窄于 680px 时按需打开右侧详情抽屉，叠加治理弹窗时只让顶层响应 Esc。关闭后焦点回到触发行，跨断点不保留抽屉。
 - `workspace-page.tsx` —— 知识运维页面共享骨架：统一 1080px 页面宽度、页头、可换行指标区、sticky 工具栏与空/错状态；只承载视觉结构，不读取 Subject 或业务数据
 - `motion-disclosure.tsx` 折叠可变高度内容，适用于导航分组、历史记录、体检与引用。初始已展开的列表保持原有高度。
 - `overlay-portal.tsx` —— 🆕 全屏遮罩的挂载出口：portal 到 `document.body`（挂载后才 portal，SSR 阶段返回 null）。**写在页面 JSX 里的全屏弹窗必须包它**：`WorkspacePage` 的 `space-y-*`（`> * + * { margin-top }`）同样落在 out-of-flow 子元素上，`fixed inset-0` 的遮罩会整体下移一个间距、盖不住页头（2026-09-11 实测遮罩 `rect.y=28`，视口高 704）；祖先带 `transform`/`filter` 时更会直接劫持 fixed 的包含块。弹窗组件本身不含 portal，才能继续用 `renderToStaticMarkup` 做 SSR 断言
@@ -86,8 +87,9 @@
 - `quiz-block.tsx` —— `[!quiz]` callout 的渲染形态：答案折叠开关（用 `hidden` 属性，**六个消费方一视同仁**——「不剧透」是内容呈现决定）+ 判分按钮（**仅传入 `interactive` 时**）。兼容有 / 无答案两种形态：存量页没有 `---`，退化为直接自评。`quizEvidenceFor(outcome, hasAnswer)` 纯函数承载决策 5 的 strength 不对称——揭晓后判对 strong、无答案自评答对 weak、判错恒 strong
 - `use-page-read-beacon.ts` 🆕 —— D5 读完埋点：滚动到底（复用 `reading-progress` 已导出的纯函数 `calculateReadingProgress`）**且**可见停留 ≥30s 才发一条 `page-read`，会话内按 `subject:slug` 去重。**不改 `ReadingProgress`**——它是纯展示组件，没有也不该有页面身份
 - `page-skeleton.tsx` —— loading skeleton
-- `page-editor.tsx` 全高编辑容器，从 `page-detail` 获取原文，用 `buildTitleSlugMap` 为预览解析链接。编辑区 Ctrl/⌘ + S 与保存按钮复用 PUT，跳过空白、输入法组合、重复按键和提交中状态。未保存时显示提示，刷新和取消会确认。成功后失效缓存，只有草稿仍等于本次提交内容时才回到阅读页。
-- `md-editor.tsx` —— `@uiw/react-md-editor/nohighlight` 的 `dynamic(ssr:false)` 轻量封装；动态加载有全高 skeleton，默认 `preview="edit"` 且关闭全文 Prism 高亮，用户仍可用内置工具栏按需切换 Live / Preview；`height="100%"` 撑满父高，`components.preview` 接自定义预览，外层 wrapper 类名 `wiki-md-editor`（供 `globals.css` 工具栏/字号增强定位），data-color-mode 跟随 darkMode
+- `page-editor.tsx` 用 `['editor', subjectId, requestedSlug]` 和 `view=edit` 取得完整原文。Ctrl/⌘ + S 与按钮共用带版本的 PUT，跳过空白、输入法组合、重复键和在途保存。保存回执只清除对应草稿，保存期间的新输入，包括撤销到原文，保留在新基准上。
+- `editor-state.ts` 按主题和文章在 sessionStorage 保存基准、文本、光标与位置。阅读和编辑之间用只消费一次的 30 秒内存锚点衔接，编辑不写阅读进度。冲突时 `editor-compare.tsx` 用有界逐行比较，超限直接展示全文。合并只接受不重叠的连续改动范围，先检查再另行保存。
+- `md-editor.tsx` 通过 `dynamic(ssr:false)` 挂载 `@uiw/react-md-editor/nohighlight` 源码输入框。`editor-tools.tsx` 提供 Markdown、wikilink、公式、提示块和图表操作。工具按可用宽度缩放，窄栏分两行。编辑、分屏、预览由外部控件切换，常用桌面视图记在设备上。
 - `editor-preview.tsx` / `deferred-editor-preview.tsx` —— 编辑器按需富预览：后者把连续输入合并为 400ms 停顿后的一次更新，再由前者复用 `PageRenderer`（**不传 title**→跳过 FrontmatterDisplay、仅正文），与阅读页同管线（wikilink/callout/mermaid/数学公式一致），避免逐键执行完整渲染
 - `retitle-notice.tsx` —— 🆕 阅读页一次性 banner：读 sessionStorage `wiki:retitle-notice`（编辑器改标题保存后写入），展示「已同步更新 N 处引用」5s 后消失；`page-editor` 保存 onSuccess 据 PUT 返回的 `referencesUpdated` 写入
 - `selection-ask-button.tsx` 提供深入解释、提问、高亮、查找原文和复制。Tab 进入、方向键移动、Esc 收起，颜色按设备记忆。复制取完整选文，模型上下文仍截断，提问携带原始块范围与选区末行坐标。
@@ -140,11 +142,17 @@
 
 ### `subjects/`
 
+- `subject-badge.tsx` 负责主题图标、配色与选择器。`subject-dialog.tsx` 创建时整合名称、增强级别与标识，修改时只提交变化字段，统计刷新不覆盖输入。
 - `use-subject-directory.ts` 复用 `subjects-api.ts::fetchSubjects` 和 `['subjects']` 缓存。顶栏、采集、体检、标签及历史使用同一主题名称，读取未完成时回退到 slug。反向链接按来源主题 ID 查表。
+
+### `sources/`
+
+- `sources-view.tsx` 复用 `hooks/use-source-directory.ts` 和侧栏缓存。按选中的来源 ID 请求预览并复用 `wiki/source-comparison.tsx::SourceBody`。网页默认本地正文，实时网页由用户切换。只在未引用且无活动任务时显示重采与删除，冲突保留记录并提示刷新。
+- `hooks/use-page-directory.ts` 共享 `['pages', subjectId]`，供标签、历史和当前主题体检查询实际页面。
 
 ### `tags/`
 
-- `tags-index-view.tsx` —— 标签目录工作台：复用 `workspace-page` 的页头/指标带/sticky 工具栏/状态区；聚合当前 Subject 页面元数据，All 支持标签/页面搜索与三种排序；Review 显示待处理数量并切换到解释型清理队列；URL 保存 scope/search/sort，治理意图继续交给既有 PendingAction 审批
+- `tags-index-view.tsx` 支持标签或页面搜索、排序和文章摘要预览，查询条件保留在 URL。详情可进入单标签页、打开治理。待检查队列与写入审批仍经 `PendingAction`。
 - `tag-review-queue.tsx` —— 无请求的 Review 展示层：按格式变体、非重复单次标签、未标记页面分区；格式变体使用 `Preview merge` 上抛源标签与推荐目标，未标记页面只导航、不复制 metadata 写入能力
 - `tag-pages-view.tsx` —— 标签组合浏览：单标签页面列表扩展为摘要/更新时间/关联标签视图，相关标签可叠加为 `with` 条件并在 `Match all / Match any` 间切换；搜索、排序、组合条件同步到 URL
 - `use-tag-search-params.ts` / `tags-route-fallback.tsx` —— 两个 Tags 路由共用的 URL 状态更新器与 Suspense 加载态
@@ -152,6 +160,7 @@
 
 ### `health/`
 
+- `finding-browser.tsx` 以严重度、类型、路径排序，支持问题类型、处置状态、标题、路径和关键词筛选。只把筛选后的未解决项传给批量动作。`handledFindings` 只展示快照内容和处置任务，近期计数不产生详情。原文证据在详情展示。跨主题仅显示明确的主题与路径，避免同名误认。
 - `health-view.tsx` —— 🆕 知识库体检工作台；复用 `workspace-page` 的统一宽度、页头、五项摘要、sticky 工具栏和状态区；消费 `HealthSnapshot.remediations` 驱动逐条/批量动作；**门控粒度是「action + target」而非 action 类型**（target = finding ID 或 `BATCH_TARGET`）：工具栏三个批量按钮互不阻塞、lint 运行中也不禁用（`remediationButtonDisabled` + 只含批量哨兵的 `batchBusyActions`），且**不会被逐条行的点击禁用**；逐条行各自门控，禁用只看「本行是否被在途 job 覆盖」（`coveredFindingIds`，服务端 active jobs 派生）。`submittingTargets` 只覆盖「POST 已发出、active-jobs 未回」这一窗口，`runRemediation` 等两次 invalidate 落地后才 `releaseAction`，避免「锁已放、事实未到」的空窗；批量研究按 `MAX_RESEARCH_BATCH_JOBS=10` 取快照前 N 条并显示 `研究 (10 / 23)`，同一 action 的多个在途 job 由 `selectRecoverableHealthJobs`（**全部保留、createdAt 升序**，队首即 worker 正在跑的那个）驱动单条 SSE 逐个观察（**切换观察头前必须 `reset()` 流**——`useJobStream` 在 jobId 变化时不重置 status，残留终态会让下一个 job 瞬间误判跑完；curate/fix/re-ingest/research 四条流都遵守）；「整理/修复/研究」在自己那一批 pending/running 时原位切为 Stop（research 批量的 Stop 取消整批），**逐条行也有自己的 Stop**（`findFindingJob` 取 jobId，pending 也能取消，只影响自己那一个），刷新恢复出的 active job 同样可取消，失败保留可重试入口；Fix/Curate 完成后仅刷新已物化 postcondition 的 Health 快照投影，不再自动入队 lint；Research job 完成后由 `result.runId` GET 持久化 run，按 candidate ID 批准/忽略并轮询 importing/legacy verifying，终态刷新 pages/lint-latest/active jobs
 - `finding-row.tsx` —— 单条 finding 采用稳定的摘要/状态/动作三段布局；`disabledActions` 是**父级按本行算好的**不可点集合（不是「哪些 action 类型在忙」），`runningAction` 命中本行时该按钮原位切为 Square + Stop 并可显示 cancelling；`awaiting-approval` 的 research plan 带 `runId` 且挂了 `onReviewRun` 时渲染 `Review candidates` 并**取代**重复的 `Research topic`（缺 `runId` 不猜测 run 身份，只读视图不渲染入口），长描述折叠时限制两行、展开详情后完整显示，展开按钮始终渲染（无建议 / 原因的行只展开描述，2026-12-02），建议与 plan reason 按需展开；内部 status 映射为用户态文案（如 `awaiting-approval` → `Needs action`）；无 plan 时显示 `Plan unavailable`，不按 finding type 猜测动作；`review-source` 只导航
 - `remediation-ui.ts` —— 客户端纯 helper：从服务端 actions 收集 finding IDs、**按 `action + target` 开槽的 action gate**、subject/generation origin 隔离、active job 严格解析与 hydration busy；`readStrictRemediationContext` 返回已校验的 `findingIds`（原先校验完就丢，逐条门控因此只能退化为整类禁用），`coveredFindingIds` / `findFindingJob` 据此从服务端在途 job 派生「哪条 finding 正被处理、它的 jobId 是什么」（动作到 job type 是**一对多**：`research` 横跨 `research` / `research-import`（取文 coordinator）/ `ingest`（采集）三段，只认同名 type 会让后两段在途时判成无人处置；`context.action` 始终是唯一判据，故与 `re-ingest` 不串味），`rowActionDisabled` 收敛单行判定（`hydrationBusy` 仍整类禁用——首次 hydrate 前防的是刷新后重复提交）；恢复 remediation job 只恢复 workflow，不排队修后 lint；统一派生处置按钮的 idle/starting/running/cancelling 四态并解析通用 job cancel 响应（409 按已终态幂等收敛）；Fix 完成摘要只统计 `perFindingOutcomes`，不把 `writes` 解释为 finding 或页面数；同时严格解析 Research job locator/run view，并构造不含 URL 的批准 body
@@ -169,8 +178,8 @@
 
 ### `history/`
 
-- `operation-list.tsx` 按 rowid 倒序展示操作。桌面使用可滚动的记录栏和详情面板，默认选中第一条。窄屏逐行展开。请求失败显示重试入口，只有空结果显示空状态。
-- `operation-diff.tsx` —— 🆕 单次操作 unified diff 渲染（preHead → postHead）
+- `operation-list.tsx` 复用双栏与窄屏抽屉。版本按 rowid 倒序，用页名和短 SHA 区分。阅读记录按进度清单顺序与现存知识页取交集，已读从头打开，未读完可续读。
+- `operation-diff.tsx` 先按文件显示改动和增删数量，依次列出 Wiki、原资料和其它文件。解码 Git 转义的中文路径，完整差异保留原始顺序和转义。请求失败只重试当前版本。
 - `revert-button.tsx` —— 🆕 回滚按钮 + 确认弹窗（前向 Saga 还原，**同步 POST 无 SSE/job**；确认文案告知覆盖式语义；成功后 invalidate `['history']`/`['pages']` + `router.refresh()`）
 
 ### `shared/`
@@ -189,7 +198,7 @@
 
 ### Subject ZIP 导入导出
 
-`(app)/subjects/page.tsx` 提供 ZIP 导入入口，`SubjectDialog` 提供导出动作；`lib/subjects-api.ts` 统一封装请求。归档只迁移 manifest + wiki/raw/assets/sources，不含会话、证据、高亮、未并入卡片及 git 历史；导入 slug 冲突时可换名重试。
+`(app)/subjects/page.tsx` 提供 ZIP 导入入口，`SubjectDialog` 提供导出动作。`subjects/subjects-api.ts` 统一封装请求。归档迁移主题标识、Wiki、原始文件、资产、来源 sidecar 与学习路线，不含阅读进度、会话、证据、高亮、未并入卡片和 git 历史。导入 slug 冲突可换名重试。
 
 ### `error-boundary.tsx`
 
@@ -241,24 +250,26 @@ React 错误边界，包裹 `(app)/layout.tsx` 主内容。
 src/components/
 ├── providers.tsx
 ├── error-boundary.tsx
-├── ui/           {button, icon-button, input, panel, tag, kbd, separator, tabs, switch, segmented, select, workspace-page, overlay-portal, motion-disclosure}
+├── ui/           {button, icon-button, input, panel, tag, kbd, separator, tabs, switch, segmented, select, workspace-page, management-browser, filter-input, overlay-portal, motion-disclosure}
 ├── layout/       {shell, workspace-layout, panel-resizer, header, sidebar, sidebar-article, subject-switcher, context-panel*, ask-ai-floating-panel, settings-dialog, settings-nav, settings-content, settings-categories, settings-rows}
-├── wiki/         {wiki-reading-view, source-comparison, source-position, use-reading-resize-anchor, reading-connections, reading-footer, reading-position, reading-tracker, reading-updates, reading-visit, page-renderer, page-actions, reading-media, use-reader-popover, article-toc, reading-progress, wiki-link, wiki-page-elsewhere, frontmatter-display, page-skeleton, page-editor, md-editor, tag-link, retitle-notice, selection-ask-button}
+├── wiki/         {wiki-reading-view, editor-tools, editor-state, editor-compare, source-comparison, source-position, use-reading-resize-anchor, reading-connections, reading-footer, reading-position, reading-tracker, reading-updates, reading-visit, page-renderer, page-actions, reading-media, use-reader-popover, article-toc, reading-progress, wiki-link, wiki-page-elsewhere, frontmatter-display, page-skeleton, page-editor, md-editor, tag-link, retitle-notice, selection-ask-button}
 ├── chat/         {chat-interface, use-chat-draft, chat-toolbar, chat-message, reset-confirmation-state, conversation-switcher, message-list, message-scroll, message-stream-batcher, save-to-wiki-button}
 ├── search/       {command-palette, search-preview}
-├── subjects/     {subject-dialog, augmentation-field, subjects-api, use-subject-directory, page-subject-sync}
+├── subjects/     {subject-dialog, subject-badge, augmentation-field, subjects-api, use-subject-directory, page-subject-sync}
 ├── tags/         {tags-index-view, tag-review-queue, tag-pages-view, tag-governance-dialog, tag-governance-state}
-├── health/       {health-view, finding-row, remediation-ui, research-backlog-section, research-candidates-dialog, postcondition-summary}
+├── health/       {health-view, finding-browser, finding-row, remediation-ui, research-backlog-section, research-candidates-dialog, postcondition-summary}
+├── sources/      {sources-view}
 ├── history/      {operation-list, operation-diff, revert-button}
 ├── dashboard/    {continue-reading, reading-art, exploration, explorer, full-map, due-for-review}
 ├── graph/        {graph-data, graph-navigator, graph-labels, label-placement, force-simulation, use-wiki-graph, mini-graph-view, fullscreen-graph, graph-stylesheet, mastery-layer, mastery-inspector, empty-graph-state}
-└── shared/       {global-job-tracker, jobs-panel, job-detail-dialog, progress-toast}
+└── shared/       {global-job-tracker, jobs-panel, job-detail-dialog, progress-toast, scrollbar-autohide}
 ```
 
 ## 变更记录 (Changelog)
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | P5 编辑器、主题选择和列表详情改版。桌面与手机共享查询和权限，模态层出现时底层滚动条自动隐藏。 |
 | 2026-12-17 | 桌面工作台 P4。探索首页和图谱更新，搜索可预览并打开独立标签。来源对照支持唯一选文定位、缩放和展开。问答支持停靠、收起及会话、草稿与引用恢复。 |
 | 2026-12-17 | 桌面工作台 P3。按阅读入口恢复段落和历史现场，侧栏标出状态与完成数。已读文章支持对比，文末展示相邻路线与关联。 |
 | 2026-12-16 | 桌面工作台 P2。更新目录、关联、信息、阅读排版与正文工具。划词、链接和批注支持键盘、错误恢复及主题切换。 |

@@ -153,6 +153,14 @@ UI 状态放 Zustand，当前 persist v7；全局设置/读者背景由服务器
 
 正文偏好通过全局设置注入根属性和 CSS 变量。阅读页显式传入 `interactive`，`lib/reading-media.ts` 在 KaTeX 处理前保留代码、公式、表格的块锚点。双链预览使用 `view=preview`，仅返回索引摘要等字段。阅读助手的出入链可能来自其他主题，`useSubjectDirectory` 用来源主题 ID 查找名称和跳转所需的 slug。`wiki/source-comparison.tsx` 负责分栏、调宽、文件滚动位置及缩放。选文定位限定在本地可见文本，`source-position.ts` 验证唯一匹配后创建 DOM Range。HTML 和 PDF 沿用独立预览。正文选区/空白双击触发问答，Graph 显示结构或掌握度。Subjects 支持创建、切换、删除和 ZIP 迁移，Tags/Health/History 复用工作台布局，Settings 汇集全局参数、读者背景、Web Search、模型和用量。Models 通过 `/api/settings/models` 检查本机 CLI、管理独立 Codex 授权和编辑文本路由。账号由 CLI 管理，路由以项目目录的 `llm-config.json` 为准。专用凭据目录必须与 vault 分离。修改默认文本模型会固定原有生图选择，向量和图片任务只读。
 
+### 编辑和管理
+
+从文章工具栏进入编辑，观察 `wiki/reading-tracker.ts` 与 `wiki/editor-state.ts` 的一次性位置交接。用两个标签打开同一文件，在一个标签保存后再提交另一个。编辑基准覆盖含文件头的完整内容。查看 `wiki/editor-version.ts`、页面 PUT 和 Saga 锁内的 `assertBaseVersion`。409 不产生写操作。前端对照本地与远端，非重叠改动可以合并后检查。已写入的 `raw` 才是保存期间新增输入的下一次基准。
+
+从「管理主题」改图标后观察切换菜单、内容工具栏、全局搜索和采集目标。主题外观写在 `subject_appearance`，归档随 manifest 往返。新建采集的 `ingest-input.ts` 只负责类型提示，归档 ID 随显式提交发送。最近列表从 `GET /api/ingest` 读取，详情复用任务 SSE 和结果目录。
+
+打开 `/history` 的两个视图。版本记录可查短提交号、只看改动或查看完整 diff，回滚走原有确认。阅读记录从 `useReadingList` 和当前目录取交集。继续阅读保留未读完文章的位置。再打开 `/tags`、`/sources` 和 `/health`，用方向键移动，缩小窗口，在详情抽屉按 Esc。共用组件是 `ui/management-browser.tsx`，窄屏打开前不挂载详情。标签治理仍需批准。来源详情沿用原文对照的读取上限。体检把本次检查里已移出的条目单独保存在 `handledFindings`，只读查看，过滤后的未解决条目决定批量操作范围。
+
 ## 17. 跟踪与验证
 
 沿以下链路核对模块边界：

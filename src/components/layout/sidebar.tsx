@@ -23,6 +23,7 @@ import {
   Files,
   Settings2,
 } from 'lucide-react';
+import { useSourceDirectory } from '@/hooks/use-source-directory';
 import { useApiFetch } from '@/lib/api-fetch';
 import { withSubjectParam } from '@/lib/subject-nav';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
@@ -42,14 +43,6 @@ import { WeftwiseMark } from '@/components/shared/weftwise-mark';
 import { useLintSummary } from '@/hooks/use-lint-summary';
 import { useI18n } from '@/components/i18n-provider';
 import { groupPagesInOrder } from './sidebar-order';
-
-interface SourceItem {
-  id: string;
-  filename: string;
-  format?: string;
-  title: string;
-  description?: string;
-}
 
 const UNCATEGORIZED_GROUP = '__uncategorized__';
 
@@ -128,17 +121,7 @@ export function Sidebar({ onNavigate, active = true, state }: SidebarProps) {
   const progress = useMemo(() => reading.data?.items &&
     new Map(reading.data.items.map(item => [item.slug, item])), [reading.data]);
 
-  const { data: sources = [] } = useQuery({
-    queryKey: ['sources', subjectId],
-    queryFn: async () => {
-      const res = await apiFetch('/api/sources');
-      if (!res.ok) return [] as SourceItem[];
-      const body = (await res.json()) as { sources?: SourceItem[] };
-      return body.sources ?? [];
-    },
-    staleTime: 30_000,
-    enabled: !!subjectId,
-  });
+  const { data: sources = [] } = useSourceDirectory();
 
   // `/api/pages` 已按主题学习路线排序，这里保持服务端顺序，不按标题重排
   const visiblePages = useMemo(() => allPages.filter((p) => !isMetaPage(p)), [allPages]);
@@ -325,6 +308,14 @@ export function Sidebar({ onNavigate, active = true, state }: SidebarProps) {
           <>
             {sectionToggle('sources', Files, t('nav.sources'), sources.length)}
             <MotionDisclosure open={sections.sources}>
+              <Link
+                href={withSubjectParam('/sources', subjectSlug)}
+                aria-current={pathname === '/sources' ? 'page' : undefined}
+                onClick={onNavigate}
+                className="block rounded-md py-2 pl-7 text-sm text-accent-strong hover:bg-subtle focus-ring"
+              >
+                {t('nav.allSources')}
+              </Link>
               {!sources.length && (
                 <Link href="/ingest" className="block rounded-md py-2 pl-7 text-sm text-accent-strong hover:bg-subtle focus-ring">
                   {t('nav.newIngest')}

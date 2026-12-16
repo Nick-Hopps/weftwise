@@ -302,15 +302,19 @@ emit `reenrich:start` 后进入 pipeline（supplement 阶段失败回落时额�
   2. 查对应 `job_events` 表里的 `data_json`（含 `finishReason`、`usage`、`cause`）；
   3. 查 worker 控制台日志；ingest pipeline 详细 step 事件在 SSE `agent:step-*` 事件流中。
 
+### 体检详情和待处理范围
+
+`buildHealthSnapshot` 给本次快照中按既有规则移出的问题附上可选 `handledFindings`，包含原始 finding、处置 job ID 和真实终态。列表只读。原有 `findings`、严重度、`remediations`、近期摘要和工具门控口径保持不变。Fix 或 Curate 的失败和跳过仍留在未解决列表。研究的忽略或空结果即使进入只读详情也保持 skipped。只有近期摘要而没有本次检查原文时不生成详情。`routeFinding` 在选择方案的同一分支生成 `reasonCode`，同时保留旧客户端的 `reason`。
+
 ## 相关文件清单
 
 ```
 src/server/services/
 ├── finding-identity.ts   # 🆕 Health finding 稳定 ID（SHA-256）与快照去重
-├── remediation-router.ts # 🆕 九类 finding → 服务端处置 plan 的纯路由
+├── remediation-router.ts # 处置方案和可本地化理由的纯路由
 ├── remediation-context.ts # 🆕 任务 provenance 规范化、解析与幂等匹配
 ├── remediation-service.ts # 🆕 统一处置校验、去重与既有 workflow 委托
-├── remediation-status.ts # 🆕 有界关联 job 扫描与 HealthSnapshot 状态推导
+├── remediation-status.ts # 关联任务、未解决项与只读处置明细
 ├── research-scope.ts     # 🆕 稳定 findingIds + lintJobId 的 Research 范围解析
 ├── research-provenance.ts # Research 稳定候选/selection/finding 快照纯规则
 ├── research-approval-service.ts # run view、批准/忽略服务与安全错误映射
@@ -356,6 +360,7 @@ src/server/services/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | P5 对本次体检中已移出的条目保留可追溯的只读结果，处置理由支持双语。 |
 | 2026-12-16 | 解释卡重试复用原文选区和 ID，失败和中止不进入并入流程。 |
 | 2026-12-16 | 采集引用的网页快照按实际版本名提交。 |
 | 2026-12-15 | 成文传递可选的主题背景，补讲优先使用主题背景，核查不传该字段。 |

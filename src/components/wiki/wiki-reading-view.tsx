@@ -20,6 +20,8 @@ import { useUIStore } from '@/stores/ui-store';
 import { OverlayPortal, useOverlayMotion } from '@/components/ui/overlay-portal';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { IconButton } from '@/components/ui/icon-button';
+import { carryReadingPosition } from './editor-state';
+import { capturePosition } from './reading-position';
 import { PageActions } from './page-actions';
 import { SelectionAskButton } from './selection-ask-button';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
@@ -304,6 +306,12 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const actions = (
     <PageActions
       editHref={editHref}
+      onEdit={() => {
+        const root = articleRef.current;
+        const scroll = scrollInColumn ? root : document.getElementById('main-content');
+        if (root && scroll && reading && canAnnotate)
+          carryReadingPosition('editor', reading.subjectId, slug, capturePosition(root, scroll, props.content));
+      }}
       sourceCount={sourceCount}
       splitOn={showSplit}
       onToggleSplit={() => changeSplit(!showSplit)}

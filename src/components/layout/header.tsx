@@ -24,6 +24,7 @@ import { Kbd } from '@/components/ui/kbd';
 import { useApiFetch } from '@/lib/api-fetch';
 import { withSubjectParam } from '@/lib/subject-nav';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
+import { SubjectBadge } from '@/components/subjects/subject-badge';
 import { SubjectSwitcher } from './subject-switcher';
 import { useReadingDock } from './reading-dock';
 import { IngestPill } from './ingest-pill';
@@ -136,7 +137,7 @@ export function Header({
   const pathname = usePathname();
   const dock = useReadingDock();
   const router = useRouter();
-  const { name } = useSubjectDirectory();
+  const { name, id, byId } = useSubjectDirectory();
   const { toggleSidebar, toggleCommandPalette, toggleDarkMode, darkMode, openAskAi } = useUIStore();
   const article = pathname.startsWith('/wiki/') && !pathname.startsWith('/wiki/edit/');
   const collapseLabel = t(navigation ? 'nav.collapse' : 'nav.expand');
@@ -177,8 +178,9 @@ export function Header({
       </div>
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {navigation ? (
-          <span className="max-w-[35%] shrink-0 truncate text-sm text-foreground-tertiary" title={name}>
-            {name}
+          <span className="flex max-w-[35%] shrink-0 items-center gap-1.5 text-sm text-foreground-secondary" title={name}>
+            <SubjectBadge subject={id ? byId.get(id) : undefined} size="xs" />
+            <span className="truncate">{name}</span>
           </span>
         ) : (
           <SubjectSwitcher />

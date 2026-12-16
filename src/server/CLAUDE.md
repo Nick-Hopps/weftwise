@@ -47,6 +47,7 @@ Route Handler / Worker Handler
 | `jobs/queue` | `enqueue / claim / complete / fail / get / list / requeue / reclaimExpired` |
 | `jobs/worker` | `registerHandler / startWorker / stopWorker` |
 | `jobs/events` | `emit`（写 `job_events` 并推送到 SSE 订阅者） |
+| `wiki/editor-version` | 读取完整文件并为编辑生成版本标识。保存前在已有 vault 锁内比较主文件与要改写的引用文件 |
 | `wiki/wiki-transaction` | `createChangeset(jobId, subject, entries) / validateChangeset / applyChangeset / rollbackChangeset` |
 | `wiki/wiki-store` | `readPageInSubject(subjectSlug, slug) / writeVaultFiles / deleteVaultFile / scanWikiPages(subjectSlug?)` |
 | `wiki/markdown` | `parseWikiDocument / serializeWikiDocument`（单一真相 round-trip） |
@@ -86,6 +87,7 @@ Route Handler / Worker Handler
 
 | 表 | 用途 |
 |----|------|
+| `subject_appearance` | 按主题 ID 可选保存图标和颜色，缺失时读默认值。删除主题级联清理，ZIP 的 manifest 携带标识 |
 | `subjects` | first-class 主题（`id` PK + `slug` UNIQUE + `name` + `description`），**至少有一行**（不要求是 `general`）|
 | `pages` | wiki 页面索引（**复合 PK `(subject_id, slug)`** + `path UNIQUE` + title + summary + tags + hashes） |
 | `page_aliases` | slug 重命名映射（PK `(subject_id, old_slug, new_slug)`） |
@@ -133,7 +135,7 @@ src/server/
 ├── llm/          → 见 llm/CLAUDE.md
 ├── services/     → 见 services/CLAUDE.md
 ├── sources/      → 见 sources/CLAUDE.md
-├── subjects/     → Subject ZIP 导入导出
+├── subjects/     → subject-archive-core.ts 和 subject-archive.ts，处理 ZIP 与可选主题标识
 ├── profile/      → 掌握度、难度派生与 I/O 适配
 ├── eval/         → 可理解性评估指标
 ├── git/git-service.ts
@@ -146,6 +148,7 @@ src/server/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | P5 编辑版本在 Saga 持锁后核验。主题标识随归档导入导出，旧 manifest 无标识时兼容默认值。 |
 | 2026-12-17 | P4 分离最近阅读和常规搜索，选中结果按需提取短正文，保留现有检索和审批规则。 |
 | 2026-12-17 | 按主题和文章记录阅读进度与上次确认正文，文末导航取真实路线及已有关系。 |
 | 2026-12-16 | 掌握度报告增加原题、换情境题、隔日与无法归类的自评计数，原有判定规则不变。 |

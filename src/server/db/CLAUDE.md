@@ -19,12 +19,14 @@
 
 ### `subjects-repo.ts` 🆕
 
-`countPages` 只统计非 meta 知识文章。
+`countPages` 只统计非 meta 知识文章。`countSources` 按主题统计 sources 表中的资料版本，含未关联来源。
+
+`subject_appearance` 以 `subject_id` 为主键，外键删除级联。Drizzle 0017 与 `client.ts` 启动建表使用同一列定义，均可重复执行。旧主题只读不补行。主题查询左联外观，缺省回退为靛蓝书本。创建和修改在同一个 SQLite 事务内维护主题及其外观行，局部更新保留另一个字段。
 
 - `listSubjects(): Subject[]` —— 按 `name asc`
 - `getById(id) / getBySlug(slug) / getBySlugOrThrow(slug)`
-- `create({ slug, name, description? }): Subject` —— slug 必须 `^[a-z0-9][a-z0-9-]*$`，冲突 throw `SubjectError('slug-conflict')`
-- `rename(id, { name?, description? })` —— 不允许改 slug
+- `create({ slug, name, description?, augmentationLevel?, icon?, color? }): Subject` —— slug 必须 `^[a-z0-9][a-z0-9-]*$`，冲突 throw `SubjectError('slug-conflict')`
+- `rename(id, { name?, description?, icon?, color? })` —— 不允许改 slug
 - `countPages(subjectId): number`
 - `deleteWithContents(id): void` —— 级联删除：守卫（不存在→`not-found`；维护中→`maintenance`；有 active job→`active-jobs`；有入站跨主题引用→`has-inbound-refs`）后单事务按子→父清全部 subject-scoped 行 + subject 行（原生 SQL，同 `/api/reset?subjectId` 风格）。**`general` 不再有 `protected` 守卫**，与其他 subject 同权
 - `getFallbackSubject(): Subject | null` —— 「没指定 subject 时用哪个」的唯一真实源：general → 列表第一个 → null；**只读不补建**（middleware/subject 与两个 SSR 页共用）
@@ -67,6 +69,7 @@
 - `completeJob / failJob / requeueJob / reclaimExpiredJobs`
 - `requestCancel(jobId)` —— pending/running 原子落 failed+cancelled；普通 failed 可终结；completed 或已取消 failed 返回 `already-terminal`
 - `getJob / listJobs({ status?, type?, subjectId? })`
+- `listIngestOverview(subjectId)` 一次读取最近六条和仍在处理、可续传或待授权的较早采集，只给结果集内非完成项计算断点进度。
 - `listRecentJobs(filter, limit)` / `listLatestCompletedLint(subjectId)` —— 分别用于有界状态恢复与单行最新 lint CAS
 - `getOrCreateJobAtomic(...)` —— `BEGIN IMMEDIATE` 内只查同 subject/type 的在途或仍可复用 completed 候选，再由 matcher 精确匹配 context
 - `reingestSourceAtomic(...)` / `findLatestIngestJobForSource(subjectId, sourceId)` —— 通过 JSON 表达式索引精确读取同源 ingest；reingest 会读取全部 active 并优先复用 exact-context job，否则任取 active 阻止新建；DELETE 查询只需任一 active；只有无 active 才取最新 terminal，再原子重排或创建
@@ -268,12 +271,12 @@
 ```
 src/server/db/
 ├── client.ts          # 单例连接 + ensureTables + FTS + legacy 自迁移
-├── schema.ts          # Drizzle schema（subjects / pages 复合 PK / target_subject_id）
+├── schema.ts          # Drizzle schema（subjects、subject_appearance、pages 复合 PK 等）
 └── repos/
-    ├── subjects-repo.ts       # 主题 CRUD + countPages + deleteWithContents/listInboundReferences
+    ├── subjects-repo.ts       # 主题和标识读写、countPages、countSources、删除及引用检查
     ├── pages-repo.ts          # 主题内读写和图谱，跨主题定位、搜索和最近阅读需显式调用
-    ├── jobs-repo.ts           # 写入/查询带 subject_id
-    ├── sources-repo.ts        # subject-scoped
+    ├── jobs-repo.ts           # 按主题写入、读取任务及采集摘要
+    ├── sources-repo.ts        # sourceReferences 返回当前主题可达页面及是否完全无引用
     ├── settings-repo.ts       # 全局 key/value 设置（wikiLanguage + 4 个 agent 配置 key + agentAutoCurate）
     ├── checkpoints-repo.ts    # ingest 断点 CRUD + getProgress（getCheckpoints / putCheckpoint / deleteCheckpoints）
     ├── operations-repo.ts     # 版本历史（listForSubject / getById / markReverted，⑥）
@@ -288,6 +291,7 @@ src/server/db/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | P5 增加主题标识表和兼容迁移、来源数与页面关联查询。悬空关系不计为可打开文章，也不允许作为零引用来源删除。 |
 | 2026-12-17 | P4 提供范围受限的最近阅读查询，继续复用原有阅读记录与角色区分的消息存储。 |
 | 2026-12-17 | 新增阅读记录表、索引、独立迁移、主题清单和正文对比基准。现有应用数据不回填。 |
 | 2026-12-16 | 新增全局阅读字体、正文出链查询与解释卡条件重试和批量收起。不改表结构。 |

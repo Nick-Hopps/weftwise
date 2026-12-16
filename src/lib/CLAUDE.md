@@ -10,6 +10,9 @@
 
 | 文件 | 说明 |
 |------|------|
+| `ingest-input.ts` | 仅整行合法 HTTP(S) 链接进入 URL 模式。含正文时识别为文本或 Markdown。自动入口可手动纠正，`ingest-draft.ts` 兼容旧草稿 |
+| `health-snapshot.ts` | 校验并保留只读 `handledFindings`，要求处置任务、原始问题和真实终态。以主题 ID 与 finding ID 检查同一条记录不能同时挂在未解决和已处理列表 |
+| `contracts.ts` 的桌面契约 | `SubjectAppearanceSchema` 约束主题图标与色板。`EditorSnapshot` 的版本覆盖原始整文件。`SourceListEntry` 不含正文，`SourceDetail` 单独提供文档、关系与活动任务 |
 | `ingest-draft.ts` / `ingest-task-list.ts` / `ingest-phase.ts` | 按工作主题暂存可恢复字段，成功后仅清理未变的快照。任务携带归档 ID，本标签页恢复此前的复用回执，按真实事件推导阶段，尚无阶段时为 -1 |
 | `contracts.ts` | **全应用领域类型单一真实源**：Subject/Wiki/Job/Source/Health/Changeset/Conversation，以及 PendingAction 与 Research run/candidate/approval/delivery/provenance 前后端契约 |
 | `cn.ts` | `tailwind-merge + clsx` 合并器（`cn(...)`） |
@@ -30,7 +33,7 @@
 | `subject-nav.ts` | 🆕 subject 切换的可记忆路径判定与 query 拼接：`isRememberablePath`（`/wiki/*` / `/sources/*` 判定）/ `withSubjectParam`（`?s=<subject-slug>` 拼接） + 单测 |
 | `subject-bootstrap.ts` | 🆕 `decideBootstrapSubject`：`SubjectsBootstrap` 的纯决策——`?s=` 深链接（**仅当参数相对上次处理值变化**）> 持久化选择 > general > 首个；返回 null 表示 no-op。守卫的是「切换 subject 时 store 先变、URL 仍是旧页 `?s=`」这个窗口。`consumedUrlSlug` 决定下一轮的「上次值」：`?s=` 未命中列表时**不记账**，否则新建 subject 后缓存过期窗口内深链接进入会永远追不上 |
 | `subject-follow.ts` | 🆕 `decidePageSubjectSync`（页面自报 subject 与 store 不同才写，避免抖 cookie）/ `isRememberablePagePath`（`isRememberablePath` 基础上排除 `/wiki/edit/`）：`components/subjects/page-subject-sync.tsx` 的纯决策。「当前 subject」的事实源是服务端实际渲染的页面，不是 URL `?s=` 也不是持久化的 store |
-| `ingest-task-list.ts` | 采集任务按 ID 合并。reused 区分在途和已完成复用，复用不派发新建事件 |
+| `ingest-task-list.ts` | 按 ID 合并任务，reused 区分在途和已完成复用，复用不派发新建事件。ingestFailure 只取当前尝试的失败摘要和手动取消标识，兼容只有 final 的回放 |
 | `job-started-event.ts` | 客户端后台任务启动事件契约：必须携带 `jobId/type/label/queueStatus`；PendingAction workflow 映射真实 job 类型，ingest 专属 UI 用 `isIngestJobStarted` 过滤 |
 | `error-format.ts` | 🆕 `describeErrorMessage(error)`：AI SDK `RetryError` 最后一次尝试自身 message 为空时，补上 `.lastError` 的 message/cause，避免真实原因丢失；`server/jobs/worker.ts` 与 `server/db/repos/jobs-repo.ts::failJob` 共用 |
 | `i18n/messages/{en,zh-CN}.ts` | 桌面模式、调宽、历史导航、标签和本机布局复位的中英文文案 |
@@ -179,6 +182,9 @@ cn(...classValues) = twMerge(clsx(...))
 ```
 src/lib/
 ├── contracts.ts            # 领域契约，含 WorkspaceSearchHit
+├── ingest-input.ts         # 采集类型识别与纯链接校验
+├── ingest-draft.ts         # 包含自动入口的单标签页草稿
+├── health-snapshot.ts      # 可执行与只读体检条目解析
 ├── ingest-verification.ts  # 按检索和自检范围生成时间线消息
 ├── route-params.ts         # 解码动态路径和阅读或编辑页身份
 ├── cn.ts                   # 类名合并
@@ -205,6 +211,7 @@ src/lib/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | P5 增加主题标识、整文件编辑版本、来源详情和体检处置明细契约。采集可改类型，任务区分取消与失败，补齐双语文案。 |
 | 2026-12-17 | P4 增加搜索预览、跨标签定位、结构标签色和可区分的问答引用契约，补齐中英文。 |
 | 2026-12-17 | 增加跨设备阅读契约、入口选择与正文定位、确认变更及学习路线的双语文案。 |
 | 2026-12-16 | 增加 ReadingFontSchema 和 18px 缺省字号、媒体块包装、阅读估时及中英文交互文案。正文链接显式带原主题。 |

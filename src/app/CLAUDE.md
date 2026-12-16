@@ -18,12 +18,13 @@
 | `(app)/loading.tsx` | (app) 段导航过渡态：复用 `PageSkeleton`，切换 subject / 页面时 RSC 往返期间显示骨架屏，而非原地保留旧页与已切换的侧栏并存。Next 15 的 `router.refresh()` 在 reducer 内等数据再写 cache，**不会**触发它；Next 16 segment-cache 路由器把 refresh 改成 pending，升级后 `page-editor` / `revert-button` / `subject-dialog` / `wiki-reading-view` 里的 `router.refresh()` 会整页闪骨架，需重新评估 |
 | `(app)/page.tsx` | 探索首页。当前主题的真实名称、文章、有效有向关联和来源数。按 `listProgress` 和有效页面给出最多三篇未读完文章及阅读记录，另有局部图、到期复习、最近四篇更新。首页和空主题都用 `PageSubjectSync` 同步主题。空主题显示首份采集和跨主题搜索 |
 | `(app)/wiki/[...slug]/page.tsx` | 动态 wiki 页面与同主题学习关系（SSR）：`locatePage` 统一定位（`generateMetadata` 与页面共用）——`?s=<slug>` 优先于 cookie；当前 subject 缺页时依次：alias 永久重定向 → **`?s=` 未显式生效且恰有一个其他 subject 拥有该 slug 则直接渲染那一页**（`server/wiki/page-subject-fallback.ts`；cookie 只反映最后一次切换，历史里无 `?s=` 的 URL 切换后都会失效，Back / 刷新不该落到提示页）→ 多 subject 同名（`index`/`log`）渲染「位于另一个主题」提示 → 404。正常渲染分支挂 `PageSubjectSync` 自报 subject，客户端 store / cookie / 记忆页跟随。普通文章下发最终主题 ID、正文版本和文末导航。`resume=1` 为侧栏续读意图，别名跳转也保留，系统页不接入阅读记录。spec 见 `docs/specs/2026-09-03-page-declared-subject.md` |
-| `(app)/ingest/page.tsx` | `/ingest` 始终可新建，`?task=<id>` 查看指定任务。四种方式只更改本次目标，按工作主题暂存表单。多文件可移除，普通文件与命名文本可重采 |
+| `(app)/ingest/page.tsx` | 自动识别入口与文件、文本、URL、研究主题共用工作台。按工作主题暂存草稿，最近记录跟随归档目标，`?task=<id>` 可恢复详情 |
+| `(app)/sources/page.tsx` | 来源目录按格式与关键词过滤。点击查看预览、关联和原文入口。未引用来源可重采或确认删除 |
 | `(app)/sources/[id]/page.tsx` | 来源原文，标题换行，Markdown 与纯文本使用纸面阅读样式 |
-| `(app)/subjects/page.tsx` | 以文件夹形式展示主题。点击主体切换并进入工作区，齿轮打开全局 `SubjectDialog`。支持导入、导出和加载失败后重试 |
+| `(app)/subjects/page.tsx` | 书架或列表按名称、描述、slug 搜索。打开主题、设置图标与颜色、导入导出及管理删除。视图仅本机保存 |
 | `(app)/health/page.tsx` | 🆕 知识库体检工作台：触发 lint（当前 subject / 全量）+ 摘要带 + 类型筛选 + 按严重度分组的紧凑 findings 列表 + 逐条/批量处置（页面底部含 Research backlog；「自定义研究」入口已于 2026-09-17 迁到采集页）|
-| `(app)/history/page.tsx` | 🆕 操作时间线：当前 subject 写操作倒序（类型/受影响页/时间戳，仿 /health /tags），单次操作可展开查看 unified diff + 回滚按钮（前向 Saga 还原） |
-| `(app)/wiki/edit/[...slug]/page.tsx` | 🆕 页面在线编辑：`@uiw/react-md-editor` 编辑整文件 markdown，保存走 `PUT /api/pages/[...slug]`（Saga 重索引）后跳回读页 |
+| `(app)/history/page.tsx` | 版本历史与阅读记录。当前主题操作按新到旧，支持检索、摘要、完整差异与确认回滚。阅读记录只列仍存在的知识页 |
+| `(app)/wiki/edit/[...slug]/page.tsx` | 校对 URL 中明确的目标主题，按主题与规范 slug 读取完整文件。源码、分屏、预览共用草稿和版本，保存成功且没有新输入才返回读页 |
 | `(app)/tags/page.tsx` | 标签工作台：当前 Subject 标签覆盖统计、可搜索/排序目录和 Review 治理（Rename/Merge/Delete 服务端预览审批）|
 | `(app)/tags/[tag]/page.tsx` | 标签组合浏览：页面摘要列表、相关标签叠加、AND/OR、搜索与排序 |
 | `motion.css` | 路由内容、图谱、弹窗、抽屉、侧栏、标签页和按钮的过渡。两侧拖动禁用宽度过渡，复用 110、180、220 毫秒令牌，跟随系统动效偏好 |
@@ -33,10 +34,11 @@
 
 | 路由 | 方法 | 说明 |
 |------|------|------|
-| `/api/subjects` | GET / POST | 🆕 列出 subjects / 创建（`{ slug, name, description? }`，slug `^[a-z0-9][a-z0-9-]*$`，冲突 409） |
-| `/api/subjects/[id]` | GET / PATCH / DELETE | 🆕 详情 / 重命名（仅 name & description；带 `name` 时经 Saga 同步 index/log 元页面标题，响应附 `metaPagesSynced`，失败为 `false` 但不回滚改名）/ 删除（级联清理 DB+vault；有 active job / 有入站跨主题引用 → 409；**`general` 与当前 active 都可删**）。删完为零时仍在 vault 锁内经 `ensureDefaultSubject()` 补一个空 `general`，响应体附 `replacement`（仅新建时才有）供前端切换 |
+| `/api/subjects` | GET / POST | 按名称列出主题，含 `icon`、`color`、非 meta 页面数及来源数。创建接受 `{slug, name, description?, augmentationLevel?, icon?, color?}`，同一次提交，无效标识 400，slug 冲突 409 |
+| `/api/subjects/[id]` | GET / PATCH / DELETE | 详情及计数 / 更新名称、描述、增强级别与标识（带 `name` 时经 Saga 同步 index/log 元页面标题，响应附 `metaPagesSynced`，失败为 `false` 但不回滚改名）/ 删除（级联清理 DB+vault；有 active job / 有入站跨主题引用 → 409；**`general` 与当前 active 都可删**）。删完为零时仍在 vault 锁内经 `ensureDefaultSubject()` 补一个空 `general`，响应体附 `replacement`（仅新建时才有）供前端切换 |
 | `/api/sources` | GET | 无 `slug` 时返回左侧 Sources 轻量列表：任何 Source 优先使用已持久化的展示元数据（`readSourcePresentation`）——URL Source 由 worker 抓取写回，Ingest 联网核查导入的网页快照在 finalize 写入；缺失时 URL Source 回退 hostname，普通文件回退 filename；带 `slug` 时返回页面 Sources 分栏文档 DTO，URL Source 同时携带有界本地阅读正文与截断状态 |
 | `/api/usage` | GET | app 级 LLM 用量统计；`window=7d\|30d\|all` 控制时间范围，可选 `subjectId` 精确筛选项目；未知项目返回 400，缺省项目包含历史/全局未归因记录 |
+| `/api/ingest` | GET | 显式主题的最近六条采集摘要，另含在途、可续传和待授权的较早任务。只返回 `IngestTask`，取消单独标记。选中后才请求单任务事件与结果 |
 | `/api/ingest` | POST | JSON `{ prompt, topic, findingIds?, lintJobId? }` 提示词分支：简报作 `prompt` 类 source 入队单源 ingest job（带 finding 时服务端规范化 `remediationContext`，lint 过期 409）；普通文件 multipart 的 file 或 JSON 的 text + filename 按主题保存版本，返回 jobId、sourceId 和实际 filename。在途复用返回 202，已收录复用返回 200，均含 reused 和 status。force=true 可显式重新采集已完成的版本；或 JSON `{ urls: string[], subjectId }` 批量 URL（≤20），只持久化规范化网页链接与 source sidecar，不下载 raw HTML；每 URL 独立 ingest job，worker 执行时临时抓取并解析；202 部分成功 `{ results: [{url, jobId?, sourceId?, error?}], subjectId, subjectSlug }` 或 422 全失败 `{ error, results }` |
 | `/api/query` | POST | Chat 流式问答：每轮先由统一结构化 LLM 分类 `read/propose/direct-reenrich/image-insert/reset-*` 与可选页面目标，服务端再按可信 page/selection/context 收窄能力；可选 `messageReferences` 只接收章节/摘录，必须同时提供 `pageSlug`，服务端用当前 Subject/page 补全身份并从页面仓库读取标题快照后随用户消息持久化。明确单页 re-enrich 直接创建 PendingAction，canonical 选区配图才进入独立 `image-insert` mode，工具面仅为只读工具加 `wiki.image.insert`。重置请求以 `reset-confirmation` SSE 进入二次确认，后续 body 用 `intentContext:'reset-confirmation'` 复用同一分类入口；确认后前端仍调用受鉴权/CSRF/Subject 守卫的 `/api/reset`。分类失败时普通请求回退 read、重置确认回退 unclear。三种 Query mode 均可跨 Subject 只读、读取 active Subject History 与脱敏 workflow status；也支持两种 subject-scoped `save-to-wiki` 入队模式，Route 不直接写 vault |
 | `/api/pending-actions` | GET | 按 `conversationId` 列出当前 subject 审批操作，供聊天刷新恢复；会话不存在/跨 subject 统一 404 |
@@ -44,7 +46,7 @@
 | `/api/pending-actions/[id]/reject` | POST | 拒绝仍为 pending 的审批操作；幂等边界与 subject 隔离由 service/repo 状态机保证 |
 | `/api/tag-actions` | GET / POST | Tags 工作台审批恢复 / 创建批量治理预览；POST 接受 `{ action:'rename'|'merge'|'delete', sourceTag, targetTag?, subjectId }`，只持久化无 conversation 的 `tag-batch` PendingAction，不直接写 Vault |
 | `/api/lint` | POST | 入队 `lint` 任务；默认 subject-scoped 发现，`{ allSubjects: true }` 显式全量发现；只有这一种模式，Health 处置终态不入队 lint（修后判定走 postcondition 投影）；返回 `jobId`（subject 版附 `subjectId + subjectSlug`，全量版附 `scope`）|
-| `/api/lint/latest` | GET | 返回当前 subject（或 `?allSubjects=1` 全量）最近一次 completed lint 的完整 `HealthSnapshot`；有界读取近期 jobs 与关联 Research run 后，直接投影掉 baseline 之后已完成处置验证的 finding，并按当前 `sources/page_sources` 过滤已删除或已重新关联的 `orphan-source`；真实 fixed/failed/skipped 结果进入近期摘要，并重算 severity；从未跑过返回完整空快照，All Subjects plans 只读 |
+| `/api/lint/latest` | GET | 最近一次 completed lint 的 `HealthSnapshot`。未解决项保留真实状态和动作。`handledFindings` 可选，只有本次已移出且可追溯的条目才有只读明细。近期计数另算。已失效孤儿来源按当前关系排除。`?allSubjects=1` 使用全库只读快照 |
 | `/api/health/remediations` | POST | Phase 2A 统一处置入口：`{ subjectId, lintJobId, findingIds, action:'fix'\|'curate'\|'re-ingest' }`；服务端重新校验当前 subject 最新 lint、稳定 ID 与 router action，原子去重后委托既有 workflow；202 返回 `{ jobIds, deduplicated }`（长度恒为 1）。`action:'research'` 自 2026-09-07 起 400 `research-uses-brief-flow`——研究改走 `/api/research/brief` → 弹窗确认 → `/api/research` 或 `/api/ingest` |
 | `/api/curate` | POST | 校验 `{ subjectId }` 后入队 `curate` 任务（对当前 subject 全量页面做 agent 策展：tool-loop 自驱 `wiki.merge/split/delete/create`，`createCurateGuard` 硬护栏 caps 各≤5）；返回 202 + `{ jobId }` |
 | `/api/fix` | POST | 入队 `fix` 任务修复当前 subject lint findings（确定性+LLM 两阶段）；返回 202 + `{ jobId }` |
@@ -59,6 +61,7 @@
 | `/api/research-backlog` | GET | 🆕 T3.2：列出当前 subject 待研究问题队列（`?status=open\|researched\|dismissed` 过滤，缺省返回全部） |
 | `/api/research-backlog/[id]` | PATCH | 🆕 T3.2：更新一条待研究问题状态（`{ status, researchJobId? }`）；跨 subject/不存在 → 404 |
 | `/api/sources/[id]/reingest` | POST | 🆕 孤儿 source 重摄入：有可续传 failed job → requeue（checkpoint 续传）；查无 job/completed/cancelled → 新建 ingest job；已被页面引用 409 `already-referenced`、在途 409 `in-flight`；source 本身已被删（`id` 查无）404 |
+| `/api/sources/[id]` | GET | 显式主题下单个来源的有界预览、关联页面、零引用标记与在途任务 ID。跨主题返回 404，响应禁止缓存 |
 | `/api/sources/[id]` | DELETE | 🆕 删除孤儿 source（零关联守卫 409 `already-referenced`；同源查询 active 优先，故即使存在更新 terminal，只要任意旧 pending/running 仍返回 409 `in-flight`）：vault 锁内先取候选落点的 git 已跟踪子集（URL 型 source 从不写 raw 文件，`git add` 遇未跟踪 pathspec 会整体 fatal）→ 删 raw 文件+sidecar（best-effort）→ 删 sources 行 → 有跟踪落点才 git commit `[subject:<slug>]` |
 | `/api/jobs/[id]/retry` | POST | ingest workbench 通用重试：普通 failed Ingest 直接 requeue；source 已被**采集失败回滚**（`result_json.error.sourceRolledBack`）时凭 `params.originUrl` 重建 URL source 行再原子重排（Research child 不走此路）；携带服务端 `researchProvenance` 的 Research child 经 run/delivery/job 原子状态机恢复同一 job 与 checkpoint；cancelled、source 已删除、provenance 损坏或已进入 verification 均 409 |
 | `/api/jobs/[id]/url-auth` | POST | failed URL Ingest 的 401/403 恢复入口：校验任务自身 Subject 与最新 `ingest:auth-required` challenge，创建 job/source/origin 绑定的短期加密 grant；普通 Ingest 以 grant ID 原子重排，Research child 则经 provenance 原语同步恢复同一 job/delivery/run |
@@ -69,11 +72,11 @@
 | `/api/jobs/[id]` | GET | 取单个任务详情 |
 | `/api/jobs/[id]/events` | GET (SSE) | Server-Sent Events 流，供前端实时追踪任务进度；支持 `Last-Event-Id` 续播 |
 | `/api/pages` | GET | 列出当前 subject 的 wiki 页面：内容页按主题学习路线清单（`reading-path/store` + `sortByReadingPath`）排列、不在清单的按标题追加，meta 页（index/log）排在最后（此前文档写「排除 meta」与实现不符，实现一直是全量返回） |
-| `/api/pages/[...slug]` | GET | 默认含 frontmatter、正文、raw、links、backlinks 与去重的 outgoing。预览用 `view=preview`，仅返回标题、主题名、摘要、至多两个标签和去重的相邻页数，不读 vault。搜索专用 `view=search-preview` 仅读取目标页并返回 subjectId、slug、短标题和短摘录，禁止缓存。保留别名跳转和 404 的 otherSubjects |
+| `/api/pages/[...slug]` | GET | 默认含 frontmatter、正文、raw、links、backlinks 与去重的 outgoing。预览用 `view=preview`，仅返回标题、主题名、摘要、至多两个标签和去重的相邻页数，不读 vault。`view=edit` 返回 `EditorSnapshot`（主题、slug、标题、完整原文、版本），禁止缓存。搜索专用 `view=search-preview` 仅读取目标页并返回 subjectId、slug、短标题和短摘录，禁止缓存。保留别名跳转和 404 的 otherSubjects |
 | `/api/pages/[...slug]` | DELETE | 删除单个页面；DRY 复用 `services/page-write.ts::validateDeleteTarget`（守卫：`index`/`log` 系统页及 meta-tag 页禁删，404 不存在）+ `executePageDelete`（Saga 事务 + embed 回填 enqueue）；响应附 `brokenBacklinks: number`（原来指向被删页的同-subject 链接数，供调用方提示用户清理）|
-| `/api/pages/[...slug]` | PUT | 改整文件 markdown（Saga 重索引）。若 frontmatter 标题变化且 `refreshReferences`(默认 true)，同事务把本 subject 内以旧标题书写的 `[[Old Title]]` 引用重写为新标题（排除自引用页），返回 `referencesUpdated` 计数；slug/URL/文件不动 |
+| `/api/pages/[...slug]` | PUT | `{subjectId,content,baseVersion,refreshReferences?}`。缺少基准返回 428，正文或需要同步的引用页冲突返回 409 及 `latest`，目标已删除返回 404。标题变化默认同步本主题内引用旧标题的其他文章。Saga 成功后返回归一原文、版本及 `referencesUpdated`，slug 保持不变 |
 | `/api/assets/[...path]` | GET | 读取 enrich 生成的 subject-scoped PNG/JPEG/WebP 图片；只允许 `assets/<subject>/<filename>` 安全路径 |
-| `/api/search` | GET | 已鉴权的页面搜索。`q` 为查询词，默认仅当前主题。界面初始显式传 `scope=all`，可切为 `scope=current`。传入的当前主题仍需解析成功。标题片段与全文结果按页面身份去重，最多 50 项，附 `subjectSlug` 和 `subjectName`。留空且 `recent=1` 才返回范围内最近阅读的 12 篇及最远进度。两种响应均不缓存 |
+| `/api/search` | GET | 已鉴权的页面搜索。`q` 为查询词，默认仅当前主题。界面初始显式传 `scope=all`，可切为 `scope=current`。传入的当前主题仍需解析成功。标题片段与全文结果按页面身份去重，最多 50 项，附 `subjectSlug`、`subjectName` 和 `appearance`。留空且 `recent=1` 才返回范围内最近阅读的 12 篇及最远进度。两种响应均不缓存 |
 | `/api/graph` | GET | `getSubjectGraph` 只读当前主题。`linkCount` 为有效入链数。节点带最多 360 字的摘要和前两个标签。剔除元页面、自环、跨主题和缺失页面，按有向边去重 |
 | `/api/conversations` | GET | 🆕 列出当前 subject 会话（`updated_at DESC, rowid DESC`）|
 | `/api/conversations/[id]` | GET / PATCH / DELETE | 🆕 读单个会话含 messages / 重命名（仅 title）/ 删除（跨 subject→404，PATCH 空 title→400）|
@@ -91,7 +94,7 @@
 | `/api/reading-progress` | GET / POST | 必选主题，响应禁止缓存。GET 不带 slug 返回轻量 `items` 和最多三条 `continuing`，带 slug 读取单篇，额外 `diff=1` 才对比已确认正文。POST 经鉴权与 CSRF，接受 `{subjectId, write}` 中的 `save` 或 `acknowledge`。400 为参数错误，404 为无对应文章，正文或记录版本冲突返回 409 和当前详情。只写独立 DB 数据，重置同步清理 |
 | `/api/highlights` | GET / POST | 按 pageSlug 列出高亮或创建单块选区高亮；DB 主存，不写正文/证据、不入队 |
 | `/api/highlights/[id]` | PATCH / DELETE | 修改颜色或删除高亮 |
-| `/api/subjects/[id]/export` | GET | 持 vault 锁导出 manifest + wiki/raw/assets/sources ZIP，不含独立 DB 应用数据与 git 历史 |
+| `/api/subjects/[id]/export` | GET | 持 vault 锁导出带主题标识的 manifest 和 wiki/raw/assets/sources/reading-path ZIP，不含独立 DB 应用数据与 git 历史 |
 | `/api/subjects/import` | POST | multipart `file` + 可选 `slug`，导入为新 Subject；201 成功、409 slug 冲突、413 超过 200MB |
 | `/api/sources/[id]/raw` | GET | 读取原始来源；HTML 响应带沙箱限制，URL 引用无 raw HTML 文件 |
 | `/api/research-runs/[id]/retry` | POST | 通过 Research 专用状态机重试失败导入，校验 run 版本与 Subject |
@@ -124,7 +127,7 @@
 
 ### 采集进度
 
-首页快捷选文件直接投递当前主题。`ingest-workbench.tsx` 使用目标 ID 提交，任务结果按目标目录过滤 meta 和已删除页面，合并新建、更新并按 slug 去重。`ingest-live-view.tsx` 和首页、顶栏复用 `lib/ingest-phase.ts`。排队和无已知阶段的启动状态分开显示。离开页面后收到成功回执只处理原草稿快照，停止回执只移除指定任务。结果读取失败可以单独重试。
+首页快捷选文件直接投递当前主题。`ingest-workbench.tsx` 使用目标 ID 提交，任务结果按目标目录过滤 meta 和已删除页面，合并新建、更新并按 slug 去重。`ingest-live-view.tsx` 和首页、顶栏复用 `lib/ingest-phase.ts`。排队和无已知阶段的启动状态分开显示。离开页面后收到成功回执只处理原草稿快照，停止回执只移除指定任务。结果读取失败可以单独重试。失败与手动取消共用底层 failed 状态，界面根据摘要、取消事件和 final 中的 resultJson 区分。两种终态都停止进度动效，只有失败保留恢复入口。失败提示只取本轮错误摘要，不带调试堆栈。时间线只展示持久化事件，SSE 的 final 标记只用于判定终态与读取结果。
 
 进度时间线消费 `ingest:verify` 事件，优先使用 `payloadOf` 中的核查范围和当前语言显示说明。没有完整字段的旧事件仍显示原消息。单页结果不影响提交、重试或后续调度。
 
@@ -144,34 +147,38 @@
 src/app/
 ├── layout.tsx
 ├── globals.css
+├── workspace-tools.css                 # 编辑、采集、书架和管理页布局
 ├── motion.css
 ├── (app)/
 │   ├── layout.tsx
 │   ├── page.tsx                         # 探索或空主题引导
 │   ├── ingest/page.tsx                  # 资料采集
+│   ├── sources/page.tsx                 # 来源目录与预览
 │   ├── sources/[id]/page.tsx            # 原文阅读
 │   ├── wiki/edit/[...slug]/page.tsx     # 编辑与预览
 │   ├── wiki/[...slug]/page.tsx          # Wiki 渲染（?s= 优先）
 │   ├── subjects/page.tsx                # 🆕 Subject 管理页
 │   ├── health/page.tsx                  # 🆕 知识库体检中心
-│   ├── history/page.tsx                 # 🆕 操作时间线（⑥）
+│   ├── history/page.tsx                 # 版本与阅读历史
 │   ├── tags/page.tsx                    # 🆕 标签索引
 │   ├── tags/[tag]/page.tsx              # 🆕 单标签页
 │   └── _components/
 │       ├── dashboard-hero.tsx           # 空主题引导
 │       ├── dashboard-ingest-hero.tsx    # 快速选文件与采集进度
 │       ├── source-viewer.tsx            # 按来源格式展示
-│       ├── ingest-workbench.tsx          # Ingest 提交（文件 / 文本 / URL / 研究主题 四个 Tab）+ 多任务恢复/选择
+│       ├── ingest-workbench.tsx         # 自动与四种手动入口、草稿、归档目标及任务状态
+│       ├── ingest-entry.tsx             # 输入纠正与最近采集
 │       ├── use-research-brief-draft.ts   # 「研究主题」Tab 的提示词弹窗状态（生成 → 编辑 → 确认即 prompt ingest；提示词按 subject + 主题暂存 sessionStorage）
 │       ├── ingest-task-switcher.tsx      # 并行 Ingest 任务切换条
 │       └── ingest-live-view.tsx          # 单任务进度及每页核查范围
 └── api/
     ├── subjects/route.ts                # 🆕 GET 列表 / POST 创建
     ├── subjects/[id]/route.ts           # 🆕 GET / PATCH / DELETE
+    ├── sources/[id]/route.ts            # 预览与孤儿来源删除
     ├── history/route.ts                 # 🆕 GET 列表（⑥）
     ├── history/[id]/route.ts            # 🆕 GET diff（⑥）
     ├── history/[id]/revert/route.ts     # 🆕 POST 回滚（⑥）
-    ├── ingest/route.ts
+    ├── ingest/route.ts                  # GET 近期采集摘要 / POST 持久化并入队
     ├── query/route.ts
     ├── lint/route.ts
     ├── lint/latest/route.ts
@@ -209,6 +216,7 @@ src/app/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | P5 接入版本化编辑、采集摘要、主题标识、来源目录和可追溯的体检详情。 |
 | 2026-12-17 | P4 更新探索首页、最近阅读、搜索短摘录、图谱预览和问答引用身份校验。 |
 | 2026-12-17 | P3 下发正文版本和文末路线，新增阅读记录与差异接口。系统页和编辑器不记录阅读，重置按范围清除。 |
 | 2026-12-16 | 桌面阅读 P2。正文启用字体偏好，增加出链和双链预览。解释卡支持重试、批量折叠，截断不能进入可并入状态。 |

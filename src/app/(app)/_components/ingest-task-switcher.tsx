@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Check, Clock3, Loader2, X } from 'lucide-react';
+import { Ban, Check, Clock3, Loader2, X } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import type { IngestTask } from '@/lib/ingest-task-list';
 import { useI18n } from '@/components/i18n-provider';
@@ -14,7 +14,14 @@ const STATUS_LABEL: Record<IngestTask['queueStatus'], MessageKey> = {
   failed: 'ingest.status.failed',
 };
 
-function TaskStatusIcon({ status }: { status: IngestTask['queueStatus'] }) {
+export function TaskStatusIcon({
+  status,
+  cancelled,
+}: {
+  status: IngestTask['queueStatus'];
+  cancelled?: boolean;
+}) {
+  if (cancelled) return <Ban className="h-3.5 w-3.5 text-foreground-tertiary" aria-hidden />;
   if (status === 'completed') return <Check className="h-3.5 w-3.5 text-success" aria-hidden />;
   if (status === 'failed') return <X className="h-3.5 w-3.5 text-danger" aria-hidden />;
   if (status === 'running') {
@@ -48,9 +55,7 @@ export function IngestTaskSwitcher({
     if (event.key === 'Home') nextIndex = 0;
     if (event.key === 'End') nextIndex = tasks.length - 1;
     onSelect(tasks[nextIndex].id);
-    const buttons = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
-      '[role="tab"]',
-    );
+    const buttons = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
     buttons?.[nextIndex]?.focus();
   };
 
@@ -83,26 +88,35 @@ export function IngestTaskSwitcher({
                   task.id === selectedId
                     ? 'border-border bg-surface text-foreground shadow-xs'
                     : 'border-transparent bg-subtle text-foreground-secondary hover:text-foreground',
-                  task.queueStatus === 'failed' && 'border-danger-border/60',
+                  !task.cancelled && task.queueStatus === 'failed' && 'border-danger-border/60',
                 )}
               >
-                <TaskStatusIcon status={task.queueStatus} />
+                <TaskStatusIcon status={task.queueStatus} cancelled={task.cancelled} />
                 <span className="flex min-w-0 flex-col items-start leading-tight">
                   <span className="max-w-[180px] truncate font-mono text-xs">{task.sourceName}</span>
                   <span
                     className={cn(
                       'text-[10px] font-normal text-foreground-tertiary',
-                      task.queueStatus === 'failed' && 'text-danger',
+                      !task.cancelled && task.queueStatus === 'failed' && 'text-danger',
                     )}
                   >
-                    {t(STATUS_LABEL[task.queueStatus])}
+                    {t(task.cancelled ? 'jobs.cancelled' : STATUS_LABEL[task.queueStatus])}
                   </span>
                 </span>
               </button>
             ))}
           </div>
-          <button type="button" className="shrink-0 rounded-md border border-border px-2 py-2 text-sm font-medium text-accent hover:bg-subtle" onClick={onAdd}>
-            ＋ {t(tasks.find(task => task.id === selectedId)?.queueStatus === 'completed' ? 'ingest.another' : 'ingest.add')}
+          <button
+            type="button"
+            className="shrink-0 rounded-md border border-border px-2 py-2 text-sm font-medium text-accent hover:bg-subtle"
+            onClick={onAdd}
+          >
+            ＋{' '}
+            {t(
+              tasks.find((task) => task.id === selectedId)?.queueStatus === 'completed'
+                ? 'ingest.another'
+                : 'ingest.add',
+            )}
           </button>
         </div>
         {error && (

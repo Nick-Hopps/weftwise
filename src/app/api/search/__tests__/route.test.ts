@@ -26,7 +26,7 @@ beforeEach(async () => {
   const subjects = await import('@/server/db/repos/subjects-repo');
   repo = await import('@/server/db/repos/pages-repo');
   first = subjects.create({ slug: 'ml', name: '人工智能' }).id;
-  second = subjects.create({ slug: 'mind', name: '认知科学' }).id;
+  second = subjects.create({ slug: 'mind', name: '认知科学', icon: 'orbit', color: 'teal' }).id;
   insert(first, 'shared', '注意力机制');
   insert(second, 'shared', '注意力机制');
   insert(second, 'other', '多头注意力');
@@ -57,10 +57,16 @@ describe('界面搜索', () => {
   it('显式全局查询保留跨主题同名，去除同页重复与元页面', async () => {
     const { results } = await (await search('注意力机制', 'all')).json();
     expect(results).toHaveLength(2);
-    expect(results).toEqual(expect.arrayContaining([
-      expect.objectContaining({ subjectSlug: 'ml', subjectName: '人工智能' }),
-      expect.objectContaining({ subjectSlug: 'mind', subjectName: '认知科学' }),
-    ]));
+    expect(results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ subjectSlug: 'ml', subjectName: '人工智能' }),
+        expect.objectContaining({
+          subjectSlug: 'mind',
+          subjectName: '认知科学',
+          appearance: { icon: 'orbit', color: 'teal' },
+        }),
+      ]),
+    );
     const { results: hits } = await (await search('注意力', 'all')).json();
     expect(hits).toHaveLength(3);
     expect(hits.map((hit: { page: {slug: string} }) => hit.page.slug)).not.toContain('log');

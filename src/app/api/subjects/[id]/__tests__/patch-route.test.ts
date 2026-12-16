@@ -129,3 +129,58 @@ describe('PATCH /api/subjects/[id] 元页面标题同步', () => {
     expect(mocks.commit).not.toHaveBeenCalled();
   });
 });
+
+it('外观独立校验和更新，无效输入不更新名称，单改外观不重写元页面', async () => {
+  const { subject } = await seed('science', 'Science');
+  expect((await patch(subject.id, { name: 'Changed', icon: 'arbitrary' })).status).toBe(400);
+  expect((await patch(subject.id, { color: 'url(custom)' })).status).toBe(400);
+  const ok = await patch(subject.id, { icon: 'orbit', color: 'blue' });
+  expect(ok.json).toMatchObject({
+    name: 'Science',
+    icon: 'orbit',
+    color: 'blue',
+    augmentationLevel: 'standard',
+  });
+  expect(mocks.commit).not.toHaveBeenCalled();
+  const { GET } = await import('../route');
+  const data = await (
+    await GET(new NextRequest('http://localhost/api/subjects/' + subject.id), {
+      params: Promise.resolve({ id: subject.id }),
+    })
+  ).json();
+  expect(data).toMatchObject({ icon: 'orbit', color: 'blue', sourceCount: 0 });
+});
+it('创建时一次写入标识与增益，主题列表只返回本主题真实来源数', async () => {
+  const { POST, GET } = await import('../../route');
+  const create = (input: object) =>
+    POST(new NextRequest('http://localhost/api/subjects', { method: 'POST', body: JSON.stringify(input) }));
+  const fields = {
+    name: 'Birds',
+    slug: 'birds',
+    description: 'A subject',
+    augmentationLevel: 'deep',
+    icon: 'leaf',
+    color: 'teal',
+  };
+  expect((await create({ ...fields, color: '#123' })).status).toBe(400);
+  const result = await create(fields);
+  expect(result.status).toBe(201);
+  const record = await result.json();
+  expect(record).toMatchObject(fields);
+  const { upsertSource } = await import('@/server/db/repos/sources-repo');
+  upsertSource({
+    id: 'bird',
+    filename: 'bird.md',
+    subjectId: record.id,
+    contentHash: 'hash',
+    metadataJson: '{}',
+    parsedAt: null,
+  });
+  const list = await (await GET(new NextRequest('http://localhost/api/subjects'))).json();
+  expect(list.find((s: { slug: string }) => s.slug === 'birds')).toMatchObject({
+    ...fields,
+    sourceCount: 1,
+    pageCount: 0,
+  });
+  expect(list.find((s: { slug: string }) => s.slug === 'general').sourceCount).toBe(0);
+});

@@ -4,11 +4,12 @@ import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Command } from 'cmdk';
-import { Check, ChevronDown, ChevronsUpDown, Layers, Plus, Settings } from 'lucide-react';
+import { Check, ChevronDown, ChevronsUpDown, Plus, Settings } from 'lucide-react';
 import type { SubjectListEntry } from '@/lib/contracts';
 import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
 import { useSwitchSubject } from '@/hooks/use-switch-subject';
 import { useUIStore } from '@/stores/ui-store';
+import { SubjectBadge } from '@/components/subjects/subject-badge';
 import { WeftwiseMark } from '@/components/shared/weftwise-mark';
 import { Separator } from '@/components/ui/separator';
 import { cn } from '@/lib/cn';
@@ -90,7 +91,7 @@ export function SubjectSwitcher({ branded = false }: { branded?: boolean }) {
           'hover:bg-subtle hover:border-border-strong transition-colors focus-ring',
         )}
       >
-        {branded ? <WeftwiseMark size={30} /> : <Layers className="h-4 w-4 shrink-0 text-accent" />}
+        {branded ? <WeftwiseMark size={30} /> : <SubjectBadge subject={subjects.find((s) => s.id === currentSubjectId)} />}
         <span className={cn("truncate font-semibold", branded ? "mr-auto" : "max-w-[180px]")} title={currentName}>
           {currentName}
         </span>
@@ -133,7 +134,7 @@ export function SubjectSwitcher({ branded = false }: { branded?: boolean }) {
                     'aria-selected:bg-accent-subtle text-sm text-foreground',
                   )}
                 >
-                  <Layers className="h-3.5 w-3.5 text-foreground-tertiary shrink-0" />
+                  <SubjectBadge subject={subject} />
                   <span className="flex-1 min-w-0 truncate">{subject.name}</span>
                   <span className="text-[11px] text-foreground-tertiary tabular-nums">
                     {subject.pageCount}

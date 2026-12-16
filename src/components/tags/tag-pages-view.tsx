@@ -213,6 +213,7 @@ export function TagPagesView({ tag }: { tag: string }) {
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
                             <Link
+                              prefetch={false}
                               href={`/wiki/${page.slug}?s=${encodeURIComponent(subjectSlug)}`}
                               className="truncate text-sm font-medium text-foreground transition-colors group-hover:text-accent-strong focus-ring"
                             >
@@ -229,6 +230,7 @@ export function TagPagesView({ tag }: { tag: string }) {
                             <div className="mt-2 flex flex-wrap gap-1">
                               {otherTags.slice(0, 4).map((pageTag) => (
                                 <Link
+                                  prefetch={false}
                                   key={pageTag}
                                   href={`/tags/${encodeURIComponent(pageTag)}?s=${encodeURIComponent(subjectSlug)}`}
                                   className="focus-ring"

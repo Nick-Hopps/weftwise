@@ -336,6 +336,8 @@ export interface SourceLinkOps {
 
 export interface ApplyChangesetOptions {
   expectedPreHead?: string;
+  /** 锁内只在创建 operation 前执行一次。写入后文件版本已经改变，不能像权限检查那样重复断言。 */
+  assertBaseVersion?: () => void;
   /** 在持有 vault 锁、创建 operation 和写入文件前做一次取消/权限复核。 */
   assertCanApply?: () => void;
 }
@@ -392,6 +394,7 @@ export async function applyChangeset(
     ) {
       throw new SubjectMutationUnavailableError(changeset.subjectId);
     }
+    options.assertBaseVersion?.();
     const operationId = changeset.id;
     db
       .prepare(
