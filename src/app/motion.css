@@ -60,7 +60,7 @@
   }
 
   /* 主题切换只让主要纸面和边界换色，不在正文每个文字节点上生成过渡。 */
-  :where(#main-content, .workspace-sidebar, .workspace-brand, header, .wiki-reading-body,
+  :where(#main-content, .workspace-sidebar, header, .wiki-reading-body,
     .source-paper, .explorer-preview, .explorer-map, .bg-surface, .bg-canvas) {
     transition: background-color var(--duration-base), border-color var(--duration-base);
   }
@@ -182,11 +182,11 @@
   }
 
   /* 内层保持展开宽度，避免文字在每一帧重新换行。指针拖拽由手势直接控制。 */
-  [data-workspace-ready] :is(.workspace-brand, [data-motion^="dock-"]) {
+  [data-workspace-ready] [data-motion^="dock-"] {
     transition: width var(--duration-slow) var(--ease-standard),
       opacity var(--duration-base) var(--ease-enter);
   }
-  [data-resizing][data-workspace-ready] :is(.workspace-brand, #desktop-navigation) { transition: none; }
+  [data-resizing][data-workspace-ready] [data-motion^="dock-"] { transition: none; }
   [data-motion^="dock-"][data-motion-state="closing"] {
     width: 0;
     overflow: hidden;

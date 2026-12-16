@@ -15,19 +15,21 @@
 
 | 文件 | 说明 |
 |------|------|
-| `shell.tsx` | 左侧导航支持收起、拖拽和键盘调整宽度。移动端使用抽屉。右侧保留阅读上下文，问答独立悬浮 |
+| `shell.tsx` | 临时模式、移动抽屉和拖动状态。正文声明的主题、页面和当前工作区对齐后才加载桌面检查器，避免切换主题时交叉查询 |
+| `workspace-layout.ts` | `resolveWorkspace` 纯布局决策。普通模式按 1024 / 1280 / 1440 断点安排手机、桌面抽屉和停靠。对照临时隐藏两栏，缩窗只限制显示值 |
+| `panel-resizer.tsx` | 两侧分隔线共享指针、键盘、双击复位和可访问范围。右栏方向与左栏相反 |
 | `ingest-pill.tsx` | 顶栏与首页共享 `hooks/use-tracked-ingest.ts`，按任务 ID 打开详情。`use-job-stream.ts` 对同一任务重连保留游标，任务变更清除旧事件和进度 |
-| `header.tsx` | 织识标志、主题、面包屑、全局搜索、提问、明暗模式与阅读上下文。手机保留主题名称 |
-| `sidebar.tsx` | 顶部为探索、主题、采集和标签。底部为体检、历史和设置。中间按 `currentSubjectId` 显示页面与来源。页面**保持 `/api/pages` 返回的学习路线顺序、不按标题重排**，分组经 `sidebar-order.ts::groupPagesInOrder`（组内保序、组间按首篇位置）；Sources 对 URL Source 展示 worker 已持久化的网页标题与描述，普通文件也优先使用持久化展示元数据，缺失时回退 filename |
+| `header.tsx` | 内容工具栏提供前进后退、面包屑、布局、提问、明暗和阅读上下文。左栏收起与手机布局接管主题切换和搜索 |
+| `sidebar.tsx` | 桌面顶端合并品牌和主题切换，搜索、探索、采集常驻。来源、标签可分别展开，底部为体检、历史和设置。页面按 `currentSubjectId` 隔离。页面**保持 `/api/pages` 返回的学习路线顺序、不按标题重排**，分组经 `sidebar-order.ts::groupPagesInOrder`（组内保序、组间按首篇位置）；Sources 对 URL Source 展示 worker 已持久化的网页标题与描述，普通文件也优先使用持久化展示元数据，缺失时回退 filename |
 | `subject-switcher.tsx` | 🔀 cmdk + 自定义浮层；显示 subjects 列表；⌘O 唤起；切换时写 store + cookie + 失效相关 query 缓存（范围由 `useSwitchSubject` 统一维护） + `router.refresh()`；"New subject…" 改调 openSubjectDialog（删 ?new=1），切换复用 useSwitchSubject |
 | `context-panel.tsx` | 右侧页面 Context 检查器（backlinks / frontmatter / mini-graph） |
-| `context-panel-sheet.tsx` | Context 的移动端右侧抽屉版本 |
+| `context-panel-sheet.tsx` | 手机和窄桌面复用 ContextDrawer，分别控制打开状态，焦点随抽屉恢复 |
 | `context-panel-context-tab.tsx` | 上下文按主题 ID 和 slug 加载，失败可重试。中文按汉字、其他文本按字词计数。跨主题反向链接显示来源主题并带目标主题跳转，找不到主题时只显示文字。手机跟随链接后收起面板 |
 | `ask-ai-floating-panel.tsx` | Ask AI 响应式容器：桌面 fixed 悬浮拖动 + 右/下/右下 resize（含键盘微调与视口安全边界）；空白双击坐标作为候选左上角，选区保留附近定位，无锚点时复用末位置或居中；触发代次重建聊天实例；移动端 Bottom Sheet 支持下滑和点击遮罩关闭 |
 | `context-panel-chat-tab.tsx` | Ask AI 工作面 memo 边界：尺寸拖动时保持聊天子树稳定，内部复用 `chat-interface`，发问 body 含 subjectId |
 | `settings-dialog.tsx` | 响应式 Settings 弹窗容器（桌面两栏、移动端上下布局）：持有 `GET/PUT /api/settings` query/mutation + `active` 分类 state（开窗重置 `general`）+ Esc/遮罩关闭；正文字号保存成功后即时同步根 CSS 变量 |
 | `settings-nav.tsx` | 五个任务导向入口（General / Personalization / Automation / Models / Usage）；桌面左侧导航，移动端自动换行，About 版本信息收进导航底部 |
-| `settings-content.tsx` | 按一级入口组合设置 section：小标签 + 组描述 + `divide-y` 边框卡片；General 收纳语言与阅读（正文字号）两卡，Personalization 收纳「读者画像」卡（section id `reader-profile`，仅 `backgroundSummary`，走 `/api/profile`），Automation 同页收纳 Agents / Web search 两卡，Usage 为工具栏（时间 segmented + 项目 select）+ 表格卡片 |
+| `settings-content.tsx` | 按一级入口组合设置 section：小标签 + 组描述 + `divide-y` 边框卡片；General 收纳语言与阅读（正文字号、本机布局复位）两卡，Personalization 收纳「读者画像」卡（section id `reader-profile`，仅 `backgroundSummary`，走 `/api/profile`），Automation 同页收纳 Agents / Web search 两卡，Usage 为工具栏（时间 segmented + 项目 select）+ 表格卡片 |
 | `settings-categories.ts` | 一级入口与 section 映射单一来源：`SETTINGS_CATEGORIES` + `SETTINGS_SECTIONS` + `DEFAULT_CATEGORY`，避免导航和内容漂移 |
 | `settings-models.tsx` / `settings-model-routes.tsx` | Models 管理本机连接、独立 Codex 登录、任务过滤与逐行保存。取消时显示实际登录结果。单行草稿保留原 revision，占锁可重试，冲突提示重新加载 |
 | `settings-rows.tsx` | 即时保存行原语：SettingRow/SwitchRow/SegmentedRow/SelectRow/NumberRow/TextRow/TextareaRow；行自持 `px-4 py-3` 供卡片 `divide-y` 分组，保存指示内联在行标签旁，textarea 行上下布局全宽；窄屏自动切换为上下布局 |
@@ -47,7 +49,7 @@
 - `motion-disclosure.tsx` 折叠可变高度内容，适用于导航分组、历史记录、体检与引用。初始已展开的列表保持原有高度。
 - `overlay-portal.tsx` —— 🆕 全屏遮罩的挂载出口：portal 到 `document.body`（挂载后才 portal，SSR 阶段返回 null）。**写在页面 JSX 里的全屏弹窗必须包它**：`WorkspacePage` 的 `space-y-*`（`> * + * { margin-top }`）同样落在 out-of-flow 子元素上，`fixed inset-0` 的遮罩会整体下移一个间距、盖不住页头（2026-09-11 实测遮罩 `rect.y=28`，视口高 704）；祖先带 `transform`/`filter` 时更会直接劫持 fixed 的包含块。弹窗组件本身不含 portal，才能继续用 `renderToStaticMarkup` 做 SSR 断言
 
-窄屏判断统一使用 `hooks/use-matches-mobile.ts`，与 lg 断点同步。手机来源经 `OverlayPortal` 在正文上方独立滚动，关闭恢复焦点，目录、进度及读完判定跟随主滚动区。桌面分栏时改为跟随正文列。关闭对读前记录可见 Markdown 块的偏移与位置，换回主区域后按同一块恢复。低于或等于 540px 高度时整条侧栏一起滚动。
+桌面宽度由 Shell 订阅，客户端移动端判断使用 `hooks/use-matches-mobile.ts`，与 lg 断点同步。手机来源经 `OverlayPortal` 在正文上方独立滚动，关闭恢复焦点，目录、进度及读完判定跟随主滚动区。桌面分栏时改为跟随正文列。关闭对读前记录可见 Markdown 块的偏移与位置，换回主区域后按同一块恢复。低于或等于 540px 高度时整条侧栏一起滚动。
 设置、主题编辑、移动导航与上下文、搜索、全图、任务详情和问答使用 `hooks/use-dialog-focus.ts`。优先聚焦 `data-initial-focus`，模态面板将 Tab 限制在可见控件中，关闭时恢复入口焦点。桌面问答允许焦点离开。
 
 ### 打开与收起
@@ -55,6 +57,8 @@
 `hooks/use-motion-presence.ts` 的 `useMotionPresence` 接收开关或稳定的状态值。按 `present` 决定是否渲染，将 `props` 绑定到过渡的最外层，并用 `data-motion` 指定样式。关闭后立即设置 inert 与 aria-hidden，失去焦点和交互能力。外层 opacity 过渡结束移除，260 毫秒超时兜底。重开会清除旧监听和计时。减少动态效果时直接移除。需要保持问答流时改为隐藏，保留已挂载的聊天实例。
 
 条件式业务弹窗的显示条件放在 `OverlayPortal` 内部，弹窗使用 `useOverlayMotion` 获取退场状态。只按实际开关启用请求、快捷键和焦点管理。`useDialogFocus` 维护模态层级，登录等子层打开时让底层失活，Esc 只由最上层处理。用 `useDialogSession` 区分前后两次打开的表单，避免复用旧草稿或删除确认。认证字段在关闭时立即清空，切换来源或挑战时独立挂载。主题提交的迟到响应只更新相关缓存，不替下一轮表单关闭或跳转。
+
+共享浮动滚动条 `shared/scrollbar-autohide.tsx` 只在滑块可见时跟随容器，容器隐藏、失活或卸载时立即撤下。
 
 桌面侧栏和问答的拖动与缩放共用 `hooks/use-pointer-drag.ts`。接手侧栏时读取即时宽度，指针结束、系统取消、失焦、布局切换或卸载时解除监听并还原页面样式。手机问答手势被取消时回到原位。
 
@@ -81,6 +85,7 @@
 - `retitle-notice.tsx` —— 🆕 阅读页一次性 banner：读 sessionStorage `wiki:retitle-notice`（编辑器改标题保存后写入），展示「已同步更新 N 处引用」5s 后消失；`page-editor` 保存 onSuccess 据 PUT 返回的 `referencesUpdated` 写入
 - `selection-ask-button.tsx` —— 正文选区末端浮出的「Ask AI」按钮：消费 `hooks/use-text-selection`（选区限定在阅读正文，并组合首尾完整顶层 Markdown 块 offset）；点击调 `ui-store.askAboutSelection`，结构化信箱保留 quote、section 和块范围（canonical-only，`sourceKind` 已随 reshape 退役删除）；滚动/折叠/落在容器外自动隐藏
 - `reading-connections.tsx` 在标题下呈现先修和背景，在文末呈现应用和阅读建议。同主题跳转显式带 `?s=`，无有效链接时隐藏。
+- `use-reading-resize-anchor.ts` —— 观察阅读列和吸顶目录尺寸。按正文块的位置补偿换行，避免面板开合改变阅读段落。
 - `wiki-reading-view.tsx` / `explain-cards-layer.tsx` / `explain-card.tsx` —— 阅读页选区深入解释：SSE 生成卡片正文，支持折叠、编辑、删除和确认并入正文；并入成功移除卡片、恢复锚点块阅读位置，例图随正文转存 vault。未并入卡片与高亮都以 DB 为主存，不能从 vault 重建。
 - `highlight-swatches.tsx` / `highlight-edit-popover.tsx` / `highlights-layer.tsx` —— 选中文本四色高亮：色点内联进 `selection-ask-button` 左侧（跨块、块内坐标算不出、或选区超 `HIGHLIGHT_QUOTE_MAX` 时禁用）；上色层是**几何覆盖层**——`Range.getClientRects()` → `lib/highlight-geometry` 按行聚类成等高色带 → 写进容器内一个`absolute/inset-0/z-0/pointer-events-none` 的 `[data-highlight-overlay]` 层（色带 div 由 effect 直接管理，不走 React 渲染）；正文侧 `wiki-reading-layout` 加 `relative z-[1]` 压在色带之上。锚点两级解析——`lib/block-anchor-resolve` 定块、`lib/highlight-range` 在块内按 `quote` + `occurrence` 找区间（搜索文本是**可见文本投影**，跳过 KaTeX 隐藏的 `.katex-mathml`），失配静默不渲染且记录保留；重绘时机 = `ResizeObserver` + `MutationObserver`（rAF 合并、忽略自身层）+ `document.fonts.ready` + 冒泡 `load`，覆盖 mermaid/图片/字体导致的重排。命中判定纯几何（`hitBand`），浮层自身的点击被命中监听放行（`data-highlight-popover`），否则真实浏览器里浮层会在 React 派发 onClick 前被拆掉
 
@@ -163,7 +168,7 @@
 - `jobs-panel.tsx` / `jobs-panel-state.ts` —— 🆕 聚合任务面板（多行、独立 SSE、折叠把手）及纯状态逻辑：active pending 行不建连接；消失的 pending 行转为 streamable 并回放终态；Ingest 完成后额外失效 Sources cache 以刷新网页标题/描述；`image-insert` 显示 `Illustrating`，成功后失效页面缓存并 `router.refresh()`
 - `progress-toast.tsx` / `tool-activity-icon.tsx` —— SSE 进度表面与共享 Lucide 工具图标适配；任务摘要和详情日志消费事件 `data.tool`，历史 emoji 只在展示层兼容清理
 
-> Settings 弹窗已迁到 `layout/`（两栏式：`settings-dialog` / `settings-nav` / `settings-content` / `settings-categories` / `settings-rows`），见上文 `layout/` 表。设置项走各自服务端接口，持久化配置不写 Zustand；主题切换与侧栏拖拽保留在应用骨架中，不再作为 General 设置项展示。
+> Settings 弹窗已迁到 `layout/`（两栏式：`settings-dialog` / `settings-nav` / `settings-content` / `settings-categories` / `settings-rows`），见上文 `layout/` 表。设置项走各自服务端接口，服务端配置不写 Zustand，重置布局仅修改本机 UI 偏好；主题切换与侧栏拖拽保留在应用骨架中，不再作为 General 设置项展示。
 
 ### `providers.tsx`
 
@@ -205,7 +210,7 @@ React 错误边界，包裹 `(app)/layout.tsx` 主内容。
   1. 按关注点放到对应目录（找不到就新增一个）；
   2. 优先组合 `ui/*` 原语；
   3. 数据请求用 React Query + `api-fetch`；
-  4. 客户端 UI 状态放 `stores/ui-store`（persist 版本以 `UI_STORE_VERSION` 为准，当前 v7）；全局设置、读者背景等服务端数据走对应 API/React Query，不镜像进 Zustand。
+  4. 客户端 UI 状态放 `stores/ui-store`（persist 版本以 `UI_STORE_VERSION` 为准，当前 v8）；全局设置、读者背景等服务端数据走对应 API/React Query，不镜像进 Zustand。
 - **新增 ContextPanel Tab**：
   1. Context 检查器新增内容时，优先扩展 `context-panel-context-tab.tsx`；
   2. Ask AI 的容器交互放在 `ask-ai-floating-panel.tsx`，对话能力继续复用 `chat/*`；
@@ -226,8 +231,8 @@ src/components/
 ├── providers.tsx
 ├── error-boundary.tsx
 ├── ui/           {button, icon-button, input, panel, tag, kbd, separator, tabs, switch, segmented, select, workspace-page, overlay-portal, motion-disclosure}
-├── layout/       {shell, header, sidebar, subject-switcher, context-panel*, ask-ai-floating-panel, settings-dialog, settings-nav, settings-content, settings-categories, settings-rows}
-├── wiki/         {wiki-reading-view, reading-connections, page-renderer, page-actions, article-toc, reading-progress, wiki-link, wiki-page-elsewhere, frontmatter-display, page-skeleton, page-editor, md-editor, tag-link, retitle-notice, selection-ask-button}
+├── layout/       {shell, workspace-layout, panel-resizer, header, sidebar, subject-switcher, context-panel*, ask-ai-floating-panel, settings-dialog, settings-nav, settings-content, settings-categories, settings-rows}
+├── wiki/         {wiki-reading-view, use-reading-resize-anchor, reading-connections, page-renderer, page-actions, article-toc, reading-progress, wiki-link, wiki-page-elsewhere, frontmatter-display, page-skeleton, page-editor, md-editor, tag-link, retitle-notice, selection-ask-button}
 ├── chat/         {chat-interface, chat-toolbar, chat-message, reset-confirmation-state, conversation-switcher, message-list, message-scroll, message-stream-batcher, save-to-wiki-button}
 ├── search/       {command-palette}
 ├── subjects/     {subject-dialog, augmentation-field, subjects-api, use-subject-directory, page-subject-sync}
@@ -243,6 +248,7 @@ src/components/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 桌面工作台 P1。分离常用布局、临时模式与手机抽屉。持久化升级 v8，保留 v7 记忆页与侧栏宽度。导航与内容工具栏分区，右栏跟随正文身份，来源对照临时让出空间，滚动条随侧栏失活立即撤下。 |
 | 2026-12-16 | 来源按屏宽使用对读或抽屉。图谱分开渲染文字，搜索可恢复选中项，顶栏按队列或阶段显示。 |
 | 2026-12-16 | 阅读页可主动换题，揭晓参考答案后自评，失败可重试。离开页面取消在途请求。 |
 | 2026-12-16 | 阅读页新增先修、背景、应用和建议下一篇，导航在 Markdown 选区之外。 |

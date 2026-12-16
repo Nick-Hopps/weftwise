@@ -19,8 +19,10 @@ export interface PendingChatReference {
 
 export const SIDEBAR_WIDTH_MIN = 200;
 export const SIDEBAR_WIDTH_MAX = 400;
-export const SIDEBAR_WIDTH_DEFAULT = 264;
-export const CONTEXT_PANEL_WIDTH = 400;
+export const SIDEBAR_WIDTH_DEFAULT = 256;
+export const CONTEXT_PANEL_WIDTH = 304;
+export const CONTEXT_WIDTH_MIN = 280;
+export const CONTEXT_WIDTH_MAX = 360;
 
 export const GENERAL_SUBJECT_SLUG = 'general';
 export const SUBJECT_COOKIE_NAME = 'wiki_subject';
@@ -29,7 +31,16 @@ interface UIState {
   sidebarOpen: boolean;
   sidebarWidth: number;
 
-  /** 页面 Context 检查器状态；不再承载 Ask AI。 */
+  desktopCollapsed: boolean;
+  /** null 表示按可用空间决定。临时模式和左右抽屉不写入设备偏好。 */
+  desktopContextOpen: boolean | null;
+  contextPanelWidth: number;
+  resetDesktopLayout: () => void;
+  setDesktopCollapsed: (collapsed: boolean) => void;
+  setDesktopContextOpen: (open: boolean | null) => void;
+  setContextPanelWidth: (width: number) => void;
+
+  /** 手机检查器抽屉，关闭或刷新后不自动打开。 */
   contextPanelOpen: boolean;
   contextPanelTab: ContextPanelTab;
 
@@ -106,7 +117,9 @@ function applyDarkMode(enabled: boolean) {
 }
 
 function clampSidebarWidth(width: number): number {
-  return Math.min(SIDEBAR_WIDTH_MAX, Math.max(SIDEBAR_WIDTH_MIN, width));
+  return Number.isFinite(width)
+    ? Math.min(SIDEBAR_WIDTH_MAX, Math.max(SIDEBAR_WIDTH_MIN, width))
+    : SIDEBAR_WIDTH_DEFAULT;
 }
 
 function syncSubjectCookie(slug: string): void {
@@ -124,7 +137,8 @@ function syncSubjectCookie(slug: string): void {
 // v7: 清空 lastPageBySubject——此前按 store 推断记账会把 A 的页记到 B 名下（store 与页面
 //     不一致时），污染条目会让恢复记忆页落到「位于另一个主题」提示页；记账改由页面自报
 //     subject 的 PageSubjectSync 负责（docs/specs/2026-09-03-page-declared-subject.md）。
-export const UI_STORE_VERSION = 7;
+// v8: 桌面布局与手机抽屉分开，保留 v7 已按页面身份记录的记忆页。
+export const UI_STORE_VERSION = 8;
 
 interface LegacyPersistedState {
   darkMode?: boolean;
@@ -141,77 +155,45 @@ interface LegacyPersistedState {
   lastPageBySubject?: Record<string, string>;
 }
 
+const desktopDefaults = {
+  desktopCollapsed: false,
+  desktopContextOpen: null,
+  sidebarWidth: SIDEBAR_WIDTH_DEFAULT,
+  contextPanelWidth: CONTEXT_PANEL_WIDTH,
+};
+
 export function migratePersisted(persisted: unknown, version: number) {
   const prev = (persisted ?? {}) as LegacyPersistedState;
-
-  const baseV3 = {
-    darkMode: !!prev.darkMode,
-    contextPanelOpen: prev.contextPanelOpen ?? false,
-    contextPanelTab: prev.contextPanelTab ?? 'context',
-    sidebarWidth: clampSidebarWidth(prev.sidebarWidth ?? SIDEBAR_WIDTH_DEFAULT),
-  };
-
-  if (version >= 4) {
-    return {
-      ...baseV3,
-      currentSubjectId: prev.currentSubjectId ?? null,
-      currentSubjectSlug: prev.currentSubjectSlug ?? GENERAL_SUBJECT_SLUG,
-      currentConversationId: prev.currentConversationId ?? null,
-      // migrate 只在存储版本 < 当前版本时被调用，走到这里的都是 v7 之前的数据：
-      // 记忆页可能被污染（按 store 推断记账时期），一次性丢弃。v8 若再加字段需重新决定。
-      lastPageBySubject: {},
-    };
-  }
-
-  if (version >= 3) {
-    return {
-      ...baseV3,
-      currentSubjectId: null,
-      currentSubjectSlug: GENERAL_SUBJECT_SLUG,
-      currentConversationId: null,
-    };
-  }
-
-  if (version >= 2) {
-    return {
-      darkMode: !!prev.darkMode,
-      contextPanelOpen: prev.contextPanelOpen ?? false,
-      contextPanelTab: prev.contextPanelTab ?? 'context',
-      sidebarWidth: SIDEBAR_WIDTH_DEFAULT,
-      currentSubjectId: null,
-      currentSubjectSlug: GENERAL_SUBJECT_SLUG,
-      currentConversationId: null,
-    };
-  }
-
-  let open = false;
-  let tab: ContextPanelTab = 'context';
-
-  if (prev.chatOpen) {
-    open = true;
-    tab = 'chat';
-  } else if (prev.rightPanelOpen) {
-    open = true;
-    tab = 'context';
-  }
+  const open = version >= 2 ? prev.contextPanelOpen : prev.rightPanelOpen || prev.chatOpen;
+  const legacyTab: ContextPanelTab = prev.chatOpen ? 'chat' : 'context';
 
   return {
+    ...desktopDefaults,
     darkMode: !!prev.darkMode,
-    contextPanelOpen: open,
-    contextPanelTab: tab,
-    sidebarWidth: SIDEBAR_WIDTH_DEFAULT,
-    currentSubjectId: null,
-    currentSubjectSlug: GENERAL_SUBJECT_SLUG,
-    currentConversationId: null,
+    // 旧版无法区分初始关闭与手动关闭。保留已展开，其余从自适应开始。
+    desktopContextOpen: open ? true : null,
+    contextPanelTab: version >= 2 ? prev.contextPanelTab ?? 'context' : legacyTab,
+    sidebarWidth: version >= 3 ? clampSidebarWidth(prev.sidebarWidth ?? SIDEBAR_WIDTH_DEFAULT) : SIDEBAR_WIDTH_DEFAULT,
+    currentSubjectId: version >= 4 ? prev.currentSubjectId ?? null : null,
+    currentSubjectSlug: version >= 4 ? prev.currentSubjectSlug ?? GENERAL_SUBJECT_SLUG : GENERAL_SUBJECT_SLUG,
+    currentConversationId: version >= 4 ? prev.currentConversationId ?? null : null,
+    lastPageBySubject: version >= 7 ? prev.lastPageBySubject ?? {} : {},
   };
 }
 
 export const useUIStore = create<UIState>()(
   persist(
     (set, get) => ({
-      // 桌面侧栏始终内嵌显示；该状态只控制移动端抽屉，首次进入不应遮住正文。
+      ...desktopDefaults,
+      resetDesktopLayout: () => set(desktopDefaults),
+      setDesktopCollapsed: (desktopCollapsed) => set({ desktopCollapsed }),
+      setDesktopContextOpen: (desktopContextOpen) => set({ desktopContextOpen }),
+      setContextPanelWidth: (width) => set({
+        contextPanelWidth: Number.isFinite(width)
+          ? Math.min(CONTEXT_WIDTH_MAX, Math.max(CONTEXT_WIDTH_MIN, width))
+          : CONTEXT_PANEL_WIDTH,
+      }),
       sidebarOpen: false,
-      sidebarWidth: SIDEBAR_WIDTH_DEFAULT,
       contextPanelOpen: false,
       contextPanelTab: 'context',
       askAiOpen: false,
@@ -317,7 +299,9 @@ export const useUIStore = create<UIState>()(
       migrate: migratePersisted,
       partialize: (s) => ({
         darkMode: s.darkMode,
-        contextPanelOpen: s.contextPanelOpen,
+        desktopCollapsed: s.desktopCollapsed,
+        desktopContextOpen: s.desktopContextOpen,
+        contextPanelWidth: s.contextPanelWidth,
         contextPanelTab: s.contextPanelTab,
         sidebarWidth: s.sidebarWidth,
         currentSubjectId: s.currentSubjectId,

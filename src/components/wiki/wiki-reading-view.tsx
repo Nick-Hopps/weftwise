@@ -1,6 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { readingInset, useReadingResizeAnchor } from './use-reading-resize-anchor';
+import { hasWorkspaceOverlay, ReaderLayoutContext } from '@/components/layout/workspace-layout';
+import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -132,16 +134,22 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const showSplit = split && canSplit;
   const isMobile = useMatchesMobile();
   const scrollInColumn = showSplit && !isMobile;
+  const reportReader = useContext(ReaderLayoutContext);
+  useLayoutEffect(() => {
+    reportReader({ slug, subjectSlug: props.subjectSlug, comparing: scrollInColumn });
+    return () => reportReader(null);
+  }, [reportReader, slug, props.subjectSlug, scrollInColumn]);
   const layoutAnchor = useRef<{ start: string; top: number } | null>(null);
   const changeSplit = useCallback((next: boolean) => {
     const root = articleRef.current;
     if (root && !isMobile) {
       const container = scrollInColumn ? root : findScrollContainer(root);
       if (container && container.scrollTop > 0) {
-        const top = container.getBoundingClientRect().top;
+        const inset = readingInset(root);
+        const top = container.getBoundingClientRect().top + inset;
         const block = Array.from(root.querySelectorAll<HTMLElement>('[data-md-block-start]'))
           .find(el => el.getBoundingClientRect().bottom > top + 32);
-        if (block) layoutAnchor.current = { start: block.dataset.mdBlockStart!, top: viewportTopWithin(container, block) };
+        if (block) layoutAnchor.current = { start: block.dataset.mdBlockStart!, top: viewportTopWithin(container, block) - inset };
       }
     }
     setSplit(next);
@@ -154,13 +162,15 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     const block = Array.from(articleRef.current?.querySelectorAll<HTMLElement>('[data-md-block-start]') ?? [])
       .find(el => el.dataset.mdBlockStart === anchor.start);
     const container = block && findScrollContainer(block);
-    if (block && container) restoreViewportTop(container, block, anchor.top);
+    if (block && container) restoreViewportTop(container, block, anchor.top + readingInset(articleRef.current));
   }, [scrollInColumn]);
+  // 先恢复换列前的可见位置，再以它为后续面板过渡的基准。
+  useReadingResizeAnchor(articleRef, scrollInColumn, props.content);
   useEffect(() => {
     if (!scrollInColumn) return;
     const escape = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing &&
-          !document.querySelector('[role="dialog"]:not([inert])')) closeSources();
+          !e.repeat && !hasWorkspaceOverlay()) closeSources();
     };
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);

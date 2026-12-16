@@ -11,19 +11,21 @@ import { useI18n } from '@/components/i18n-provider';
 
 interface ContextPanelProps {
   variant?: 'docked' | 'sheet';
+  onClose?: () => void;
 }
 
 /** 页面 Context 保持为检查器；Ask AI 使用独立悬浮工作面。 */
-export function ContextPanel({ variant = 'docked' }: ContextPanelProps) {
+export function ContextPanel({ variant = 'docked', onClose }: ContextPanelProps) {
   const { t } = useI18n();
-  const closeContextPanel = useUIStore((state) => state.closeContextPanel);
+  const closeMobile = useUIStore((state) => state.closeContextPanel);
+  const closeContextPanel = onClose ?? closeMobile;
   const pathname = usePathname();
   const slug = wikiSlugFromPath(pathname);
 
   return (
     <aside
       className={cn(
-        'flex h-full w-full min-w-0 flex-col bg-canvas',
+        'flex h-full w-full min-w-0 flex-col bg-surface',
         variant === 'docked' && 'border-l border-border',
       )}
       aria-label={t('context.panel')}
@@ -40,7 +42,7 @@ export function ContextPanel({ variant = 'docked' }: ContextPanelProps) {
           <X />
         </IconButton>
       </header>
-      <div className="min-h-0 flex-1">
+      <div className="min-h-0 flex-1 [overflow-wrap:anywhere]">
         <ContextPanelContextTab slug={slug} onNavigate={variant === 'sheet' ? closeContextPanel : undefined} />
       </div>
     </aside>

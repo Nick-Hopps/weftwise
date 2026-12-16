@@ -77,7 +77,7 @@ it('手机在原文上方打开来源，切换版本后按 Esc 返回同一个�
   expect(button.closest('.wiki-reading-container')).toBe(original);
 });
 
-it('桌面从对读返回后恢复正在阅读的正文块', async () => {
+it.each([0, 53])('从对读返回后恢复正文块，扣除原列的 %i px 吸顶目录', async (height) => {
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
   const view = render(<main id="main-content" style={{ overflowY: 'auto' }}><WikiReadingView
     content="Example" slug="a" title="A" subjectSlug="study"
@@ -91,12 +91,83 @@ it('桌面从对读返回后恢复正在阅读的正文块', async () => {
   const column = screen.getByText('Block').closest('.wiki-reading-container') as HTMLElement;
   column.style.overflowY = 'auto';
   column.scrollTop = 1300;
+  const toc = document.createElement('div');
+  toc.className = 'wiki-article-toc-compact';
+  column.prepend(toc);
   const mock = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this === toc) return new DOMRect(0, 0, 100, height);
     const y = this.dataset.mdBlockStart ? (column.isConnected ? -20 : 880) : 0;
     return new DOMRect(0, y, 100, 160);
   });
   try {
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(main.scrollTo).toHaveBeenCalledWith({ top: 900, behavior: 'instant' });
+    expect(main.scrollTo).toHaveBeenCalledWith({ top: 900 + height, behavior: 'instant' });
   } finally { mock.mockRestore(); }
+});
+
+it('桌面对照向外壳声明临时占用空间，退出时释放', async () => {
+  const { ReaderLayoutContext } = await import('@/components/layout/workspace-layout');
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  const report = vi.fn();
+  render(<ReaderLayoutContext.Provider value={report}>
+    <WikiReadingView content="Example" slug="a" title="A" subjectSlug="study"
+      sourceCount={2} tags={[]} sources={[]} created="" updated="" titleSlugMap={{}}
+      editHref="/wiki/edit/a" backlinks={[]} />
+  </ReaderLayoutContext.Provider>);
+  fireEvent.click(screen.getByRole('button', { name: 'Show 2 source documents' }));
+  await screen.findByRole('combobox');
+  expect(report).toHaveBeenLastCalledWith({ slug: 'a', subjectSlug: 'study', comparing: true });
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(report).toHaveBeenLastCalledWith({ slug: 'a', subjectSlug: 'study', comparing: false });
+});
+
+it('侧栏改变阅读列宽度或目录收起时，原文可见位置保持在目录下方', () => {
+  const listeners: (() => void)[] = [];
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(fn: () => void) { listeners.push(fn); }
+    observe() {}
+    disconnect() {}
+  });
+  const view = render(<main id="main-content" style={{ overflowY: 'auto' }}>
+    <WikiReadingView content="Example" slug="a" title="A" subjectSlug="study"
+      sourceCount={0} tags={[]} sources={[]} created="" updated="" titleSlugMap={{}}
+      editHref="/wiki/edit/a" backlinks={[]} />
+  </main>);
+  const main = view.container.querySelector('main')!;
+  main.scrollTo = vi.fn();
+  const root = screen.getByText('Block').closest('.wiki-reading-container')!;
+  const block = screen.getByText('Block');
+  const toc = document.createElement('div');
+  toc.className = 'wiki-article-toc-compact';
+  root.prepend(toc);
+  let width = 800, y = 44, offset = 52;
+  vi.spyOn(root, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, width, 1800));
+  vi.spyOn(block, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, y, 620, 100));
+  vi.spyOn(toc, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, width, offset));
+  main.scrollTop = 660;
+  listeners.forEach(fn => fn());
+  fireEvent.scroll(main);
+  width = 1440;
+  y = -106;
+  offset = 0;
+  listeners.forEach(fn => fn());
+  expect(main.scrollTo).toHaveBeenCalledWith({ top: 562, behavior: 'instant' });
+});
+
+it('后台隐藏的对话不影响 Esc 退出对读，前台浮层仍优先', async () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  render(<>
+    <div data-testid="panel"><section role="dialog" /></div>
+    <WikiReadingView content="Example" slug="a" title="A" subjectSlug="study"
+      sourceCount={2} tags={[]} sources={[]} created="" updated="" titleSlugMap={{}}
+      editHref="/wiki/edit/a" backlinks={[]} />
+  </>);
+  fireEvent.click(screen.getByRole('button', { name: 'Show 2 source documents' }));
+  await screen.findByRole('combobox');
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.getByText('目录 分栏')).toBeTruthy();
+  screen.getByTestId('panel').hidden = true;
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.getByText('目录 主区域')).toBeTruthy();
 });

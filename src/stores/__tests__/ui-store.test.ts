@@ -115,3 +115,15 @@ describe('ui-store layout defaults', () => {
     expect(useUIStore.getInitialState().sidebarOpen).toBe(false);
   });
 });
+
+it('恢复布局只改本机左右栏，保留主题、记忆页和配色', () => {
+  useUIStore.setState({
+    desktopCollapsed: true, desktopContextOpen: false, contextPanelWidth: 352, sidebarWidth: 340,
+    currentSubjectId: 'x', lastPageBySubject: { x: '/wiki/p' }, darkMode: true,
+  });
+  useUIStore.getState().resetDesktopLayout();
+  expect(useUIStore.getState()).toMatchObject({
+    sidebarWidth: 256, desktopCollapsed: false, desktopContextOpen: null, contextPanelWidth: 304,
+    currentSubjectId: 'x', lastPageBySubject: { x: '/wiki/p' }, darkMode: true,
+  });
+});

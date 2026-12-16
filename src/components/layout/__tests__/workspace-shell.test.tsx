@@ -1,49 +1,66 @@
 // @vitest-environment jsdom
 import '@/test/local-storage-shim';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useUIStore } from '@/stores/ui-store';
 import { Shell } from '../shell';
+import { useContext, useLayoutEffect } from 'react';
+import { ReaderLayoutContext } from '../workspace-layout';
+import { wikiSlugFromPath } from '@/lib/route-params';
 
 const pathname = vi.hoisted(() => vi.fn(() => '/'));
-vi.mock('next/navigation', () => ({ usePathname: pathname, useRouter: () => ({}) }));
+const router = vi.hoisted(() => vi.fn(() => ({})));
+vi.mock('next/navigation', () => ({ usePathname: pathname, useRouter: router }));
 vi.mock('../ask-ai-floating-panel', () => ({ AskAiFloatingPanel: () => null }));
 vi.mock('../ingest-pill', () => ({ IngestPill: () => null }));
-vi.mock('../subject-switcher', () => ({ SubjectSwitcher: () => null }));
+vi.mock('../subject-switcher', () => ({ SubjectSwitcher: () => <button>Switch subject</button> }));
 vi.mock('../context-panel-context-tab', () => ({ ContextPanelContextTab: ({ slug }: {slug:string}) => <div>Related to {slug}</div> }));
 
 beforeEach(() => {
   useUIStore.setState({ ...useUIStore.getInitialState(), currentSubjectId: 'one' });
+  vi.stubGlobal('innerWidth', 1440);
   pathname.mockReturnValue('/');
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-function setup() {
+function TestArticle({ subjectSlug }: { subjectSlug: string }) {
+  const report = useContext(ReaderLayoutContext);
+  const slug = wikiSlugFromPath(pathname());
+  useLayoutEffect(() => {
+    if (!slug || pathname().startsWith('/wiki/edit/')) return;
+    report({ slug, subjectSlug, comparing: false });
+    return () => report(null);
+  }, [report, slug, subjectSlug]);
+  return <>Article</>;
+}
+
+function setup(subjectSlug = useUIStore.getState().currentSubjectSlug) {
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, staleTime: Infinity } } });
-  client.setQueryData(['pages', 'one'], [{ slug: '概念', path: 'wiki/general/概念.md', title: 'Concept', tags: [] },
+  client.setQueryData(['pages', 'one'], [{ slug: '概念', path: 'wiki/general/概念.md', title: 'Concept', tags: ['A B'] },
     { slug: 'index', title: 'Index', path: 'wiki/general/index.md', tags: ['meta'] }]);
-  client.setQueryData(['sources', 'one'], []);
+  client.setQueryData(['sources', 'one'], [{id: 'doc', title: 'Paper', filename: 'a.pdf'}]);
   client.setQueryData(['lint-latest', 'one'], { bySeverity: { critical: 3 } });
-  render(<QueryClientProvider client={client}><Shell>Article</Shell></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><Shell><TestArticle subjectSlug={subjectSlug} /></Shell></QueryClientProvider>);
 }
 
 it('探索和主题管理直接可达，桌面折叠不改变移动抽屉或已调宽度', () => {
   setup();
   expect(screen.getByRole('link', { name: 'Explore' }).getAttribute('aria-current')).toBe('page');
-  expect(screen.getByRole('link', { name: 'Subjects' }).getAttribute('href')).toBe('/subjects');
+  expect(document.getElementById('desktop-navigation')?.contains(screen.getByText('Switch subject'))).toBe(true);
   fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize sidebar' }), { key: 'ArrowRight' });
-  expect(useUIStore.getState().sidebarWidth).toBe(280);
+  expect(useUIStore.getState().sidebarWidth).toBe(272);
   fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
   expect(screen.queryByRole('separator', { name: 'Resize sidebar' })).toBeNull();
   expect(useUIStore.getState().sidebarOpen).toBe(false);
   fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }));
-  expect(screen.getByRole('separator', { name: 'Resize sidebar' }).getAttribute('aria-valuenow')).toBe('280');
+  expect(screen.getByRole('separator', { name: 'Resize sidebar' }).getAttribute('aria-valuenow')).toBe('272');
 });
 
-it('顶栏同时说明搜索的是页面和默认范围，点击打开搜索', () => {
+it('侧栏同时说明搜索的是页面和默认范围，点击打开搜索', () => {
   setup();
   const search = screen.getByRole('button', { name: 'Open search (Ctrl+K)' });
+  expect(document.getElementById('desktop-navigation')?.contains(search)).toBe(true);
   expect(within(search).getByText('Search pages…')).toBeTruthy();
   expect(within(search).getByText('All subjects')).toBeTruthy();
   fireEvent.click(search);
@@ -62,7 +79,7 @@ it('移动抽屉可用 Esc 关闭，打开设置时同步关闭抽屉', () => {
   expect(useUIStore.getState().sidebarOpen).toBe(false);
 });
 
-it('编辑和阅读使用真实页面身份，中文深链接的侧栏、面包屑和检查器一致', () => {
+it('编辑使用真实页面身份，中文深链接保留侧栏、面包屑并收起检查器', () => {
   pathname.mockReturnValue('/wiki/edit/' + encodeURIComponent('概念'));
   useUIStore.setState({ contextPanelOpen: true });
   setup();
@@ -70,7 +87,7 @@ it('编辑和阅读使用真实页面身份，中文深链接的侧栏、面包�
   const crumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
   expect(crumb.textContent).toContain('Concept');
   expect(crumb.textContent).toContain('Editing');
-  expect(screen.getByText('Related to 概念')).toBeTruthy();
+  expect(screen.queryByText('Related to 概念')).toBeNull();
 });
 
 it('管理页面不再显示原始 URL 路径', () => {
@@ -162,4 +179,197 @@ it('桌面两侧退出时失活，快速展开不丢原来的导航和阅读区'
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it('桌面辅助列表默认折叠，展开后保留主题、标签编码和来源路由', () => {
+  useUIStore.setState({ currentSubjectSlug: 'first' });
+  setup();
+  for (const name of [/Tags.*1/, /Sources.*1/]) {
+    const trigger = screen.getByRole('button', { name });
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(trigger);
+  }
+  expect(screen.getByRole('link', { name: 'A B' }).getAttribute('href')).toBe('/tags/A%20B?s=first');
+  expect(screen.getByRole('link', { name: 'Paper' }).getAttribute('href')).toBe('/sources/doc?s=first');
+});
+
+it('宽屏默认显示右栏，可独立调整宽度和复位，收起后不因窗口变化重开', () => {
+  pathname.mockReturnValue('/wiki/example');
+  setup();
+  const handle = screen.getByRole('separator', {name: 'Resize context panel'});
+  expect(handle.getAttribute('aria-valuenow')).toBe('304');
+  fireEvent.keyDown(handle, {key:'ArrowLeft'});
+  expect(handle.getAttribute('aria-valuenow')).toBe('320');
+  fireEvent.keyDown(handle, {key:'Home'});
+  expect(handle.getAttribute('aria-valuenow')).toBe('280');
+  fireEvent.doubleClick(handle);
+  expect(handle.getAttribute('aria-valuenow')).toBe('304');
+  fireEvent.click(screen.getAllByRole('button', {name:'Close context panel'})[0]);
+  vi.stubGlobal('innerWidth', 1920);
+  fireEvent.resize(window);
+  expect(screen.queryByText('Related to example')).toBeNull();
+  expect(JSON.parse(localStorage.getItem('ui-store')!).state.desktopContextOpen).toBe(false);
+});
+
+it('1280 默认仅导航，1024 手动打开右侧抽屉，Esc 不修改宽屏偏好', () => {
+  vi.stubGlobal('innerWidth', 1280);
+  pathname.mockReturnValue('/wiki/example');
+  setup();
+  expect(screen.queryByText('Related to example')).toBeNull();
+  vi.stubGlobal('innerWidth', 1024);
+  fireEvent.resize(window);
+  fireEvent.click(screen.getByRole('button', { name: 'Open context panel' }));
+  const sheet = screen.getByRole('dialog');
+  expect(within(sheet).getByText('Related to example')).toBeTruthy();
+  fireEvent.keyDown(sheet, {key: 'Escape'});
+  expect(screen.queryByRole('dialog')).toBeNull();
+  vi.stubGlobal('innerWidth', 1440);
+  fireEvent.resize(window);
+  expect(screen.getByText('Related to example')).toBeTruthy();
+});
+
+it('阅读与专注模式临时调整两栏，Esc 尊重上层弹窗并恢复现场，主区不重建', () => {
+  pathname.mockReturnValue('/wiki/example');
+  setup();
+  const main = screen.getByRole('main');
+  fireEvent.click(screen.getByRole('button', {name:'Reading mode'}));
+  expect(document.getElementById('desktop-navigation')).toBeNull();
+  expect(screen.getByText('Related to example')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', {name:'Focus mode'}));
+  expect(screen.queryByText('Related to example')).toBeNull();
+  const popup = document.createElement('div');
+  popup.setAttribute('role', 'dialog');
+  document.body.appendChild(popup);
+  fireEvent.keyDown(window, {key:'Escape'});
+  popup.remove();
+  expect(document.getElementById('desktop-navigation')).toBeNull();
+  fireEvent.keyDown(window, {key:'Escape'});
+  expect(document.getElementById('desktop-navigation')).toBeTruthy();
+  expect(screen.getByText('Related to example')).toBeTruthy();
+  expect(screen.getByRole('main')).toBe(main);
+  expect(useUIStore.getState().desktopCollapsed).toBe(false);
+  expect(useUIStore.getState().desktopContextOpen).toBeNull();
+});
+
+it('右栏拖动按左边界反向计算，调整到极值后仍为正文留出空间', () => {
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  pathname.mockReturnValue('/wiki/example');
+  setup();
+  const right = screen.getByRole('separator', { name: 'Resize context panel' });
+  fireEvent.pointerDown(right, { button: 0, clientX: 1136 });
+  fireEvent.pointerMove(window, { clientX: 1100 });
+  fireEvent.pointerUp(window);
+  expect(right.getAttribute('aria-valuenow')).toBe('340');
+  expect(JSON.parse(localStorage.getItem('ui-store')!).state.contextPanelWidth).toBe(340);
+  const left = screen.getByRole('separator', { name: 'Resize sidebar' });
+  fireEvent.keyDown(left, { key: 'End' });
+  fireEvent.keyDown(right, { key: 'End' });
+  vi.stubGlobal('innerWidth', 1280);
+  fireEvent.resize(window);
+  fireEvent.click(screen.getByRole('button', { name: 'Open context panel' }));
+  expect(Number(left.getAttribute('aria-valuenow')) + Number(screen.getByRole('separator', { name: 'Resize context panel' }).getAttribute('aria-valuenow'))).toBeLessThanOrEqual(640);
+  vi.stubGlobal('innerWidth', 1600);
+  fireEvent.resize(window);
+  expect(left.getAttribute('aria-valuenow')).toBe('400');
+  expect(screen.getByRole('separator', { name: 'Resize context panel' }).getAttribute('aria-valuenow')).toBe('360');
+});
+
+it('左栏收起后工具栏接管搜索和主题，切换阅读模式不覆盖偏好', () => {
+  pathname.mockReturnValue('/wiki/example');
+  setup();
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+  expect(screen.getAllByText('Switch subject')).toHaveLength(1);
+  expect(screen.getByRole('button', { name: 'Open search (Ctrl+K)' })).toBeTruthy();
+  expect(JSON.parse(localStorage.getItem('ui-store')!).state.desktopCollapsed).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Focus mode' }));
+  fireEvent.keyDown(window, { key: 'Escape', isComposing: true });
+  expect(screen.queryByText('Related to example')).toBeNull();
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.getByText('Related to example')).toBeTruthy();
+  expect(document.getElementById('desktop-navigation')).toBeNull();
+});
+
+it('跨入手机布局退出临时模式，不把桌面右栏变成手机抽屉', () => {
+  pathname.mockReturnValue('/wiki/example');
+  setup();
+  fireEvent.click(screen.getByRole('button', { name: 'Focus mode' }));
+  vi.stubGlobal('innerWidth', 390);
+  fireEvent.resize(window);
+  expect(useUIStore.getState().contextPanelOpen).toBe(false);
+  expect(screen.queryByRole('button', {name:'Reading mode'})).toBeNull();
+  expect(screen.getAllByText('Switch subject')).toHaveLength(1);
+  vi.stubGlobal('innerWidth', 1440);
+  fireEvent.resize(window);
+  expect(screen.getByText('Related to example')).toBeTruthy();
+  expect(screen.getByRole('button',{name:'Standard mode'}).getAttribute('aria-pressed')).toBe('true');
+});
+
+it('内容栏前后箭头调用路由历史，主题切换器保持单例', () => {
+  const back = vi.fn();
+  const forward = vi.fn();
+  router.mockReturnValue({back, forward});
+  setup();
+  fireEvent.click(screen.getByRole('button', {name:'Back'}));
+  fireEvent.click(screen.getByRole('button', {name:'Forward'}));
+  expect(back).toHaveBeenCalledOnce();
+  expect(forward).toHaveBeenCalledOnce();
+  expect(screen.getAllByText('Switch subject')).toHaveLength(1);
+});
+
+it('已隐藏的 AI 外层保留对话子树时，不拦截专注模式的 Esc', () => {
+  pathname.mockReturnValue('/wiki/example');
+  setup();
+  fireEvent.click(screen.getByRole('button', { name: 'Focus mode' }));
+  const overlay = document.createElement('div');
+  overlay.hidden = true;
+  overlay.innerHTML = '<section role="dialog"></section>';
+  document.body.appendChild(overlay);
+  fireEvent.keyDown(window, { key: 'Escape' });
+  overlay.remove();
+  expect(screen.getByRole('button', { name: 'Standard mode' }).getAttribute('aria-pressed')).toBe('true');
+});
+
+it('深链接会滚动左栏，露出当前文章，不改变正文滚动', () => {
+  const original = Element.prototype.scrollIntoView;
+  const reveal = vi.fn();
+  Element.prototype.scrollIntoView = reveal;
+  try {
+    pathname.mockReturnValue('/wiki/' + encodeURIComponent('概念'));
+    setup();
+    expect(reveal.mock.instances).toContain(screen.getByRole('link', { name: 'Concept' }));
+    expect(reveal).toHaveBeenCalledWith({ block: 'nearest', behavior: 'instant' });
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+});
+
+it('普通布局左栏已收起时，专注模式的展开按钮仍能直接展开', () => {
+  pathname.mockReturnValue('/wiki/example');
+  setup();
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Focus mode' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }));
+  expect(document.getElementById('desktop-navigation')).toBeTruthy();
+});
+
+it('新文章未与工作主题对齐前，禁止用上次的主题查询同名页或不存在的页面', () => {
+  pathname.mockReturnValue('/wiki/example');
+  setup('new-subject');
+  expect(screen.queryByText('Related to example')).toBeNull();
+  act(() => useUIStore.setState({ currentSubjectId: 'two', currentSubjectSlug: 'new-subject' }));
+  expect(screen.getByText('Related to example')).toBeTruthy();
+  // 切换主题时先变更 store，旧正文仍在，也不能让旧页挂到新主题。
+  act(() => useUIStore.setState({ currentSubjectId: 'one', currentSubjectSlug: 'general' }));
+  expect(screen.queryByText('Related to example')).toBeNull();
+});
+
+it('临时专注退出后还原此前打开的标签和折叠的页面分组', () => {
+  pathname.mockReturnValue('/wiki/example');
+  setup();
+  fireEvent.click(screen.getByRole('button', {name:/Tags.*1/}));
+  fireEvent.click(screen.getByRole('button', {name:/Pages.*1/}));
+  fireEvent.click(screen.getByRole('button', {name:'Focus mode'}));
+  fireEvent.keyDown(window, {key:'Escape'});
+  expect(screen.getByRole('button', {name:/Tags.*1/}).getAttribute('aria-expanded')).toBe('true');
+  expect(screen.getByRole('button', {name:/Pages.*1/}).getAttribute('aria-expanded')).toBe('false');
 });

@@ -75,6 +75,20 @@ describe('theme token semantic contract', () => {
     }
   });
 
+  it('桌面浅底与暖墨模式的导航、控件和文字保持可读', () => {
+    for (const theme of [root, dark]) {
+      const color = (key: string) => {
+        const value = declaration(theme, key);
+        const ref = /^var\((--[\w-]+)\)$/.exec(value);
+        return ref ? declaration(root, ref[1]) : value;
+      };
+      expect(contrast(color('--color-fg-secondary'), color('--color-bg-sidebar'))).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(color('--color-fg-tertiary'), color('--color-bg-sidebar'))).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(color('--color-accent-primary'), color('--color-accent-fg'))).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(color('--color-prose-body'), color('--paper-face'))).toBeGreaterThanOrEqual(7);
+    }
+  });
+
   it('keeps brand weft and danger red independent from normal interaction colors', () => {
     expect(declaration(root, '--brand-weft')).toBe('217 72 47');
     expect(declaration(dark, '--brand-weft')).toBe('255 107 77');

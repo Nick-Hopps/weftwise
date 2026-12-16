@@ -11,14 +11,18 @@ import { useI18n } from '@/components/i18n-provider';
 
 /** 窄屏阅读上下文。桌面端由 Shell 在正文旁停靠。 */
 export function ContextPanelSheet() {
-  const { t } = useI18n();
   const open = useUIStore((s) => s.contextPanelOpen);
   const close = useUIStore((s) => s.closeContextPanel);
   const isMobile = useMatchesMobile();
   const pathname = usePathname();
 
-  const active = open && isMobile && pathname?.startsWith('/wiki/') === true;
+  const active = open && isMobile && pathname?.startsWith('/wiki/') === true && !pathname.startsWith('/wiki/edit/');
 
+  return <ContextDrawer active={active} close={close} />;
+}
+
+export function ContextDrawer({ active, close }: { active: boolean; close: () => void }) {
+  const { t } = useI18n();
   const sheetRef = useDialogFocus(active);
   useEffect(() => {
     if (!active) return;
@@ -36,7 +40,7 @@ export function ContextPanelSheet() {
     <div
       {...props}
       data-motion="drawer-right"
-      className="lg:hidden fixed inset-0 z-sheet flex justify-end"
+      className="fixed inset-0 z-sheet flex justify-end"
       role="dialog"
       aria-modal="true"
       aria-label={t('context.panel')}
@@ -60,7 +64,7 @@ export function ContextPanelSheet() {
         data-motion-panel
         className="relative z-10 flex h-full w-[min(92vw,420px)] max-w-full shadow-lg"
       >
-        <ContextPanel variant="sheet" />
+        <ContextPanel variant="sheet" onClose={close} />
       </div>
     </div>
   );

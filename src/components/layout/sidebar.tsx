@@ -1,7 +1,7 @@
 'use client';
 
 import { MotionDisclosure } from '@/components/ui/motion-disclosure';
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
@@ -17,7 +17,10 @@ import {
   Hash,
   History,
   Pin,
-  Plus,
+  SquarePlus,
+  Search,
+  Tags,
+  Files,
   Settings2,
 } from 'lucide-react';
 import { useApiFetch } from '@/lib/api-fetch';
@@ -25,7 +28,10 @@ import { withSubjectParam } from '@/lib/subject-nav';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
 import { IconButton } from '@/components/ui/icon-button';
 import { SectionLabel } from '@/components/ui/panel';
-import { Separator } from '@/components/ui/separator';
+import { Kbd } from '@/components/ui/kbd';
+import { summarizeTags } from '@/lib/tags';
+import type { WikiPage as PageItem } from '@/lib/contracts';
+import { SubjectSwitcher } from './subject-switcher';
 import { useUIStore } from '@/stores/ui-store';
 import { cn } from '@/lib/cn';
 import { Tag } from '@/components/ui/tag';
@@ -34,14 +40,6 @@ import { WeftwiseMark } from '@/components/shared/weftwise-mark';
 import { useLintSummary } from '@/hooks/use-lint-summary';
 import { useI18n } from '@/components/i18n-provider';
 import { groupPagesInOrder } from './sidebar-order';
-
-interface PageItem {
-  slug: string;
-  title: string;
-  path: string;
-  tags: string[];
-  updatedAt: string;
-}
 
 interface SourceItem {
   id: string;
@@ -81,15 +79,30 @@ function formatGroupName(raw: string): string {
   return raw.replace(/[-_]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-interface SidebarProps {
-  onNavigate?: () => void;
+/** 桌面由 Shell 持有，临时隐藏侧栏不会重置展开状态。手机抽屉每次重新初始化。 */
+export function useSidebarSections(mobile = false) {
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [sections, setSections] = useState({ sources: mobile, tags: false });
+  return { collapsedGroups, setCollapsedGroups, sections, setSections };
 }
 
-export function Sidebar({ onNavigate }: SidebarProps = {}) {
+interface SidebarProps {
+  onNavigate?: () => void;
+  active?: boolean;
+  state: ReturnType<typeof useSidebarSections>;
+}
+
+export function MobileSidebar({ onNavigate }: { onNavigate: () => void }) {
+  const state = useSidebarSections(true);
+  return <Sidebar state={state} onNavigate={onNavigate} />;
+}
+
+export function Sidebar({ onNavigate, active = true, state }: SidebarProps) {
   const { t } = useI18n();
   const pathname = usePathname();
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-  const [sourcesOpen, setSourcesOpen] = useState(true);
+  const { collapsedGroups, setCollapsedGroups, sections, setSections } = state;
+  const mobile = !!onNavigate;
+  const openSearch = useUIStore((s) => s.toggleCommandPalette);
   const openSettingsDialog = useUIStore((s) => s.openSettingsDialog);
   const apiFetch = useApiFetch();
   const { id: subjectId, slug: subjectSlug } = useCurrentSubject();
@@ -131,18 +144,29 @@ export function Sidebar({ onNavigate }: SidebarProps = {}) {
 
   const groups = useMemo(() => groupPagesInOrder(visiblePages, groupKeyFor), [visiblePages]);
 
+  const tags = useMemo(() => summarizeTags(allPages), [allPages]);
   const totalAll = visiblePages.length;
   const currentSlug = wikiSlugFromPath(pathname);
+  const pageList = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!active || !currentSlug) return;
+    pageList.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({
+      block: 'nearest', behavior: 'instant',
+    });
+  }, [active, currentSlug, subjectId, allPages]);
   const isActive = (slug: string) => currentSlug === slug;
   const navItem = (href: string, Icon: typeof Compass, name: string, count = 0) => {
+    const compact = !mobile && (href === '/health' || href === '/history');
     const active = href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(href + '/');
     return (
       <Link href={href === '/' ? home : href} onClick={onNavigate} aria-current={active ? 'page' : undefined}
-        className={cn('flex min-h-10 items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors focus-ring',
+        title={compact ? name : undefined}
+        className={cn('flex items-center rounded-md text-sm font-medium transition-colors focus-ring',
+          compact ? 'relative h-9 w-9 justify-center' : 'min-h-10 gap-2.5 px-3 lg:min-h-9 lg:text-base',
           active ? 'bg-accent-subtle font-semibold text-accent-strong' : 'text-foreground-secondary hover:bg-subtle hover:text-foreground')}>
         <Icon className="h-[17px] w-[17px] shrink-0" aria-hidden />
-        <span className="min-w-0 flex-1 truncate">{name}</span>
-        {count > 0 && <Tag tone="danger">{count}</Tag>}
+        <span className={compact ? 'sr-only' : 'min-w-0 flex-1 truncate'}>{name}</span>
+        {count > 0 && <Tag className={compact ? 'absolute -right-1 -top-1 px-1 text-[10px]' : undefined} tone="danger">{count}</Tag>}
       </Link>
     );
   };
@@ -150,8 +174,20 @@ export function Sidebar({ onNavigate }: SidebarProps = {}) {
     setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const sectionToggle = (key: 'tags' | 'sources', Icon: typeof Tags, label: string, count: number) => (
+    <button type="button" aria-expanded={sections[key]}
+      onClick={() => setSections((current) => ({ ...current, [key]: !current[key] }))}
+      className={cn('flex h-9 w-full items-center gap-2.5 rounded-md px-2 text-sm font-medium text-foreground-secondary transition-colors hover:bg-subtle focus-ring',
+        pathname.startsWith('/' + key) && 'bg-accent-subtle text-accent-strong')}>
+      <Icon className="h-4 w-4" aria-hidden />
+      {label}
+      <span className="ml-auto text-xs tabular-nums text-foreground-tertiary">{count}</span>
+      <ChevronDown aria-hidden className={cn('h-3.5 w-3.5 transition-transform', !sections[key] && '-rotate-90')} />
+    </button>
+  );
+
   return (
-    <aside className="workspace-sidebar flex h-full w-full flex-col overflow-hidden border-r border-border-subtle bg-canvas" aria-label={t('nav.wikiNavigation')}>
+    <aside className="workspace-sidebar flex h-full w-full flex-col overflow-hidden border-r border-border-subtle bg-canvas lg:bg-[rgb(var(--color-bg-sidebar))]" aria-label={t('nav.wikiNavigation')}>
       {onNavigate && (
         <div className="flex h-header shrink-0 items-center justify-between border-b border-border-subtle px-4">
           <Link href={home} onClick={onNavigate} className="inline-flex items-center gap-2 font-display text-lg font-bold focus-ring">
@@ -160,16 +196,29 @@ export function Sidebar({ onNavigate }: SidebarProps = {}) {
           <IconButton onClick={onNavigate} aria-label={t('common.close')}><X /></IconButton>
         </div>
       )}
-      <nav aria-label={t('nav.tools')} className="shrink-0 space-y-0.5 p-3">
+      {!mobile && (
+        <div className="flex h-16 shrink-0 items-center px-3">
+          {active && <SubjectSwitcher branded />}
+        </div>
+      )}
+      <nav aria-label={t('nav.tools')} className="shrink-0 space-y-0.5 border-b border-border px-3 py-3 lg:pb-3.5 lg:pt-1.5">
+        {!mobile && active && (
+          <button type="button" onClick={openSearch} aria-label={t('nav.openSearch')}
+            aria-describedby="search-default-scope" title={t('search.all')}
+            className="mb-3 flex h-9 w-full items-center gap-2.5 rounded-md border border-border bg-surface px-3 text-sm text-foreground-tertiary shadow-xs transition-colors hover:border-border-strong focus-ring">
+            <Search className="h-4 w-4 shrink-0" aria-hidden />
+            <span className="min-w-0 flex-1 truncate text-left">{t('nav.searchPrompt')}</span>
+            <span id="search-default-scope" className="sr-only">{t('search.all')}</span>
+            <Kbd className="shrink-0 border-none bg-transparent p-0">⌘K</Kbd>
+          </button>
+        )}
         {navItem('/', Compass, t('nav.explore'))}
-        {navItem('/subjects', Layers, t('subjects.label'))}
-        {navItem('/ingest', Plus, t('nav.newIngest'))}
-        {navItem('/tags', Hash, t('nav.tags'))}
+        {mobile && navItem('/subjects', Layers, t('subjects.label'))}
+        {navItem('/ingest', SquarePlus, t('nav.newIngest'))}
+        {mobile && navItem('/tags', Hash, t('nav.tags'))}
       </nav>
-      <Separator className="bg-border-subtle" />
 
-      {/* Scrollable content */}
-      <div className="workspace-sidebar-pages flex-1 overflow-y-auto py-3">
+      <div ref={pageList} className="workspace-sidebar-pages min-h-0 flex-1 overflow-y-auto overscroll-contain py-3 lg:px-1">
         {metaPages.length > 0 && (
           <div className="px-2 mb-3">
             <SectionLabel className="px-2 py-1 flex items-center gap-1.5">
@@ -185,7 +234,7 @@ export function Sidebar({ onNavigate }: SidebarProps = {}) {
                   href={withSubjectParam('/wiki/' + page.slug, subjectSlug)}
                   onClick={onNavigate}
                   className={cn(
-                    'relative flex h-10 items-center gap-2.5 lg:h-9 rounded-md px-2 text-sm transition-colors focus-ring',
+                    'relative flex h-10 items-center gap-2.5 lg:h-[33px] rounded-md px-2 text-sm transition-colors focus-ring',
                     isActive(page.slug)
                       ? 'bg-accent-subtle font-semibold text-accent-strong'
                       : 'text-foreground-secondary hover:bg-subtle hover:text-foreground',
@@ -237,7 +286,7 @@ export function Sidebar({ onNavigate }: SidebarProps = {}) {
                     </span>
                   </button>
                   <MotionDisclosure open={!collapsed}>
-                    <nav aria-label={t('nav.groupPages', { group: groupName })} className="mt-0.5">
+                    <nav aria-label={t('nav.groupPages', { group: groupName })} className="workspace-branches relative mt-0.5">
                       {items.map((page) => (
                         <Link
                           key={page.slug}
@@ -246,7 +295,7 @@ export function Sidebar({ onNavigate }: SidebarProps = {}) {
                           href={withSubjectParam('/wiki/' + page.slug, subjectSlug)}
                           onClick={onNavigate}
                           className={cn(
-                            'relative flex h-10 items-center gap-2.5 lg:h-9 rounded-md pl-5 pr-2 text-sm transition-colors focus-ring',
+                            'relative flex h-10 items-center gap-2.5 lg:h-[33px] rounded-md pl-7 pr-2 text-sm transition-colors focus-ring',
                             isActive(page.slug)
                               ? 'bg-accent-subtle font-semibold text-accent-strong'
                               : 'text-foreground-secondary hover:bg-subtle hover:text-foreground',
@@ -266,32 +315,23 @@ export function Sidebar({ onNavigate }: SidebarProps = {}) {
           </div>
         )}
 
-        {/* Sources — the original documents ingested into this subject */}
-        {sources.length > 0 && (
-          <div className="px-2 mt-2">
-            <button
-              type="button"
-              onClick={() => setSourcesOpen((o) => !o)}
-              aria-expanded={sourcesOpen}
-              className="w-full flex items-center justify-between px-2 h-8 rounded-md text-xs font-semibold text-foreground-tertiary hover:text-foreground hover:bg-subtle transition-colors focus-ring"
-            >
-              <span className="flex items-center gap-1.5 uppercase tracking-normal">
-                <ChevronDown
-                  className={cn('h-3 w-3 transition-transform', !sourcesOpen && '-rotate-90')}
-                />
-                {t('nav.sources')}
-              </span>
-              <span className="tabular-nums text-xs font-normal normal-case tracking-normal">
-                {sources.length}
-              </span>
-            </button>
-            <MotionDisclosure open={sourcesOpen}>
+      </div>
+      <div className={cn("workspace-aux max-h-[36%] shrink-0 overflow-y-auto overscroll-contain border-t border-border px-3 py-2", mobile && sources.length === 0 && "hidden")}>
+        {(!mobile || sources.length > 0) && (
+          <>
+            {sectionToggle('sources', Files, t('nav.sources'), sources.length)}
+            <MotionDisclosure open={sections.sources}>
+              {!sources.length && (
+                <Link href="/ingest" className="block rounded-md py-2 pl-7 text-sm text-accent-strong hover:bg-subtle focus-ring">
+                  {t('nav.newIngest')}
+                </Link>
+              )}
               <nav aria-label={t('nav.ingestedSources')} className="mt-0.5">
                 {sources.map((source) => (
                   <Link
                     key={source.id}
                     aria-current={pathname === '/sources/' + source.id ? 'page' : undefined}
-                    href={`/sources/${source.id}`}
+                    href={withSubjectParam('/sources/' + source.id, subjectSlug)}
                     onClick={onNavigate}
                     title={t('nav.openSource', {
                       name: source.description
@@ -318,17 +358,37 @@ export function Sidebar({ onNavigate }: SidebarProps = {}) {
                 ))}
               </nav>
             </MotionDisclosure>
-          </div>
+          </>
+        )}
+        {!mobile && (
+          <>
+            {sectionToggle('tags', Tags, t('nav.tags'), tags.length)}
+            <MotionDisclosure open={sections.tags}>
+              <nav aria-label={t('nav.tags')}>
+                <Link href={withSubjectParam('/tags', subjectSlug)} className="block rounded-md py-2 pl-7 text-sm text-accent-strong hover:bg-subtle focus-ring">
+                  {t('nav.allTags')}
+                </Link>
+                {tags.map(({ tag }) => (
+                  <Link key={tag} title={tag} href={withSubjectParam('/tags/' + encodeURIComponent(tag), subjectSlug)}
+                    aria-current={pathname === '/tags/' + encodeURIComponent(tag) ? 'page' : undefined}
+                    className="flex h-8 items-center gap-2 rounded-md pl-6 pr-2 text-sm text-foreground-secondary hover:bg-subtle aria-[current=page]:text-accent-strong focus-ring">
+                    <Hash className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <span className="truncate">{tag}</span>
+                  </Link>
+                ))}
+              </nav>
+            </MotionDisclosure>
+          </>
         )}
       </div>
-
-      <div className="shrink-0 space-y-0.5 border-t border-border-subtle px-3 py-3">
+      <div className="shrink-0 space-y-0.5 border-t border-border px-3 py-3 lg:flex lg:items-center lg:gap-1 lg:space-y-0 lg:px-4 lg:py-2.5">
         {navItem('/health', Activity, t('nav.health'), criticalCount)}
         {navItem('/history', History, t('nav.history'))}
         <button type="button" aria-label={t('nav.openSettings')}
-          className="flex min-h-10 w-full items-center gap-3 rounded-md px-3 text-sm font-medium text-foreground-secondary transition-colors hover:bg-subtle hover:text-foreground focus-ring"
+          title={t('settings.title')}
+          className="flex min-h-10 w-full items-center gap-3 rounded-md px-3 text-sm font-medium text-foreground-secondary transition-colors hover:bg-subtle hover:text-foreground focus-ring lg:ml-auto lg:min-h-9 lg:w-9 lg:justify-center lg:px-0"
           onClick={() => { onNavigate?.(); openSettingsDialog(); }}>
-          <Settings2 className="h-[17px] w-[17px]" aria-hidden />{t('settings.title')}
+          <Settings2 className="h-[17px] w-[17px]" aria-hidden /><span className="lg:sr-only">{t('settings.title')}</span>
         </button>
       </div>
     </aside>

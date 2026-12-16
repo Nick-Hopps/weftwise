@@ -35,6 +35,7 @@ export function ScrollbarAutohide() {
 
     let activeEl: Element | null = null;
     let idleTimer = 0;
+    let frame = 0;
     let dragging = false;
     let hovering = false;
     let dragStartY = 0;
@@ -46,7 +47,7 @@ export function ScrollbarAutohide() {
       const scrollH = el.scrollHeight;
       const clientH = el.clientHeight;
       const scrollRange = scrollH - clientH;
-      if (scrollRange <= 1) return null;
+      if (clientH <= 0 || scrollRange <= 1) return null;
 
       const isRoot =
         el === document.scrollingElement || el === document.documentElement || el === document.body;
@@ -70,15 +71,39 @@ export function ScrollbarAutohide() {
       };
     };
 
+    let last: Metrics | null = null;
     const draw = (m: Metrics) => {
-      thumb.style.height = `${m.thumbH}px`;
-      thumb.style.top = `${m.top}px`;
-      thumb.style.left = `${m.left}px`;
+      if (last?.thumbH !== m.thumbH) thumb.style.height = `${m.thumbH}px`;
+      if (last?.top !== m.top) thumb.style.top = `${m.top}px`;
+      if (last?.left !== m.left) thumb.style.left = `${m.left}px`;
+      last = m;
     };
 
     const hide = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
       thumb.removeAttribute('data-show');
       activeEl = null;
+    };
+
+    // 侧栏收起或换列不一定触发 scroll。仅在滑块可见时跟踪实际容器，
+    // 失活后立即撤下，不能等淡出定时器结束才把正文露出来。
+    const follow = () => {
+      frame = 0;
+      if (!activeEl) return;
+      const metrics = activeEl.isConnected && !activeEl.closest('[inert], [hidden]')
+        ? measure(activeEl) : null;
+      if (!metrics) {
+        hovering = false;
+        dragging = false;
+        dragMetrics = null;
+        thumb.removeAttribute('data-drag');
+        thumb.hidden = true;
+        hide();
+        return;
+      }
+      draw(metrics);
+      frame = requestAnimationFrame(follow);
     };
 
     const armIdle = () => {
@@ -97,7 +122,9 @@ export function ScrollbarAutohide() {
       const m = measure(el);
       if (!m) return;
       activeEl = el;
+      thumb.hidden = false;
       draw(m);
+      if (!frame) frame = requestAnimationFrame(follow);
       thumb.setAttribute('data-show', '1');
       armIdle();
     };
@@ -160,6 +187,7 @@ export function ScrollbarAutohide() {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       if (idleTimer) window.clearTimeout(idleTimer);
+      if (frame) cancelAnimationFrame(frame);
       thumb.remove();
     };
   }, []);

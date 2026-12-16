@@ -8,6 +8,8 @@
  * 本文件只负责渲染与本地交互。服务端 app_settings 表是唯一真实源，不写 Zustand。
  */
 
+import { useUIStore } from '@/stores/ui-store';
+import { Button } from '@/components/ui/button';
 import { SettingsModels } from './settings-models';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -29,6 +31,7 @@ import { useProfile, useUpdateProfile } from '@/hooks/use-profile';
 import { useI18n } from '@/components/i18n-provider';
 import type { Locale } from '@/lib/i18n/config';
 import {
+  SettingRow,
   SwitchRow,
   SegmentedRow,
   SelectRow,
@@ -121,6 +124,11 @@ export function SettingsContent(props: SettingsContentProps) {
                 onSave={(value) => props.savePartial.mutate({ bodyFontSize: value })}
                 save={toSave(props.savePartial)}
               />
+              <SettingRow label={t('nav.layout')} className="hidden lg:block">
+                <Button intent="outline" size="sm" onClick={() => useUIStore.getState().resetDesktopLayout()}>
+                  {t('nav.resetLayout')}
+                </Button>
+              </SettingRow>
             </SettingsSection>
           )}
 

@@ -33,7 +33,8 @@
 | `ingest-task-list.ts` | 采集任务按 ID 合并。reused 区分在途和已完成复用，复用不派发新建事件 |
 | `job-started-event.ts` | 客户端后台任务启动事件契约：必须携带 `jobId/type/label/queueStatus`；PendingAction workflow 映射真实 job 类型，ingest 专属 UI 用 `isIngestJobStarted` 过滤 |
 | `error-format.ts` | 🆕 `describeErrorMessage(error)`：AI SDK `RetryError` 最后一次尝试自身 message 为空时，补上 `.lastError` 的 message/cause，避免真实原因丢失；`server/jobs/worker.ts` 与 `server/db/repos/jobs-repo.ts::failJob` 共用 |
-| `theme/read-theme-vars.ts` | 从 `document.documentElement` 读 CSS 变量（主题同步）。`theme-token-contract.test.ts` 检查靛蓝交互与品牌色分离，并核验两套主题的纸签和选中项文本对比度 |
+| `i18n/messages/{en,zh-CN}.ts` | 桌面模式、调宽、历史导航、标签和本机布局复位的中英文文案 |
+| `theme/read-theme-vars.ts` | 从 `document.documentElement` 读 CSS 变量（主题同步）。`theme-token-contract.test.ts` 检查靛蓝交互与品牌色分离，并核验两套主题的导航、按钮、纸面、纸签和选中项文本对比度 |
 | `block-anchor-resolve.ts` | 客户端 Markdown 块锚点定位，解释卡片与高亮复用 |
 | `highlight-range.ts` | 可见文本投影及块内 quote/occurrence → DOM Range，跳过 KaTeX 隐藏 MathML |
 | `highlight-geometry.ts` | Range rect 按行合成等高色带、命中判定；高亮覆盖层的纯几何内核 |
@@ -197,6 +198,7 @@ src/lib/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 新增工作台布局文案，扩展主题色对比度断言。 |
 | 2026-12-16 | 补充来源标题、采集表单暂存、目标主题、队列阶段和中英文交互文案。 |
 | 2026-12-16 | 新增重复采集状态与显式重采的双语文案。 |
 | 2026-12-16 | 传递测验块位置与指纹，添加双语换题、自评失败提示。 |
