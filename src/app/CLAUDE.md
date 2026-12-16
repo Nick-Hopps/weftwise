@@ -18,7 +18,7 @@
 | `(app)/loading.tsx` | (app) 段导航过渡态：复用 `PageSkeleton`，切换 subject / 页面时 RSC 往返期间显示骨架屏，而非原地保留旧页与已切换的侧栏并存。Next 15 的 `router.refresh()` 在 reducer 内等数据再写 cache，**不会**触发它；Next 16 segment-cache 路由器把 refresh 改成 pending，升级后 `page-editor` / `revert-button` / `subject-dialog` / `wiki-reading-view` 里的 `router.refresh()` 会整页闪骨架，需重新评估 |
 | `(app)/page.tsx` | 探索首页。用 `getSubjectGraph` 构造当前主题的局部图、预览、复习和更新。首页和空主题都用 `PageSubjectSync` 同步主题。空主题显示首份采集和跨主题搜索 |
 | `(app)/wiki/[...slug]/page.tsx` | 动态 wiki 页面与同主题学习关系（SSR）：`locatePage` 统一定位（`generateMetadata` 与页面共用）——`?s=<slug>` 优先于 cookie；当前 subject 缺页时依次：alias 永久重定向 → **`?s=` 未显式生效且恰有一个其他 subject 拥有该 slug 则直接渲染那一页**（`server/wiki/page-subject-fallback.ts`；cookie 只反映最后一次切换，历史里无 `?s=` 的 URL 切换后都会失效，Back / 刷新不该落到提示页）→ 多 subject 同名（`index`/`log`）渲染「位于另一个主题」提示 → 404。正常渲染分支挂 `PageSubjectSync` 自报 subject，客户端 store / cookie / 记忆页跟随。spec 见 `docs/specs/2026-09-03-page-declared-subject.md` |
-| `(app)/ingest/page.tsx` | 四种采集方式、文件队列和任务详情。提交前显示归档主题名称，多文件可单独移除。普通文件与命名文本可显式重采 |
+| `(app)/ingest/page.tsx` | `/ingest` 始终可新建，`?task=<id>` 查看指定任务。四种方式只更改本次目标，按工作主题暂存表单。多文件可移除，普通文件与命名文本可重采 |
 | `(app)/sources/[id]/page.tsx` | 来源原文，标题换行，Markdown 与纯文本使用纸面阅读样式 |
 | `(app)/subjects/page.tsx` | 以文件夹形式展示主题。点击主体切换并进入工作区，齿轮打开全局 `SubjectDialog`。支持导入、导出和加载失败后重试 |
 | `(app)/health/page.tsx` | 🆕 知识库体检工作台：触发 lint（当前 subject / 全量）+ 摘要带 + 类型筛选 + 按严重度分组的紧凑 findings 列表 + 逐条/批量处置（页面底部含 Research backlog；「自定义研究」入口已于 2026-09-17 迁到采集页）|
@@ -123,6 +123,8 @@
 
 ### 采集进度
 
+首页快捷选文件直接投递当前主题。`ingest-workbench.tsx` 使用目标 ID 提交，任务结果按目标目录过滤 meta 和已删除页面，合并新建、更新并按 slug 去重。`ingest-live-view.tsx` 和首页、顶栏复用 `lib/ingest-phase.ts`。排队和无已知阶段的启动状态分开显示。离开页面后收到成功回执只处理原草稿快照，停止回执只移除指定任务。结果读取失败可以单独重试。
+
 进度时间线消费 `ingest:verify` 事件，优先使用 `payloadOf` 中的核查范围和当前语言显示说明。没有完整字段的旧事件仍显示原消息。单页结果不影响提交、重试或后续调度。
 
 ## 扩展指南
@@ -206,6 +208,7 @@ src/app/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 分开新建与任务详情。归档按次选择，研究提纲和投递共用目标。任务完成时按目的地目录解析文章。 |
 | 2026-12-16 | 普通上传按内容版本保存并复用已有任务。显式重采只跳过已完成复用。 |
 | 2026-12-16 | 解释卡片按需参考主题背景，增加只读换题 POST，先确定 Subject 再核对单个测验块。 |
 | 2026-12-16 | Wiki 页在服务端读取本主题的页面目录和阅读清单，派生学习导航。 |

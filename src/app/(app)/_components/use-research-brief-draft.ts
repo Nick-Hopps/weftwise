@@ -61,6 +61,7 @@ export interface ResearchBriefDraft {
 
 export interface UseResearchBriefDraftOptions {
   /** prompt ingest 已入队；由采集页把 job 接进任务列表并切到实时视图。 */
+  onDetachedSuccess?: () => void;
   onQueued: (queued: { jobId: string; topic: string }) => void;
 }
 
@@ -73,7 +74,7 @@ export interface UseResearchBriefDraftOptions {
  * 确认入队后清掉。暂存与界面是两件事——`generationRef` 只管「响应还写不写回弹窗」，
  * 生成结果无论弹窗是否还在都会暂存。
  */
-export function useResearchBriefDraft({ onQueued }: UseResearchBriefDraftOptions) {
+export function useResearchBriefDraft({ onQueued, onDetachedSuccess }: UseResearchBriefDraftOptions) {
   const { t } = useI18n();
   const [draft, setDraft] = useState<ResearchBriefDraft | null>(null);
   /** 界面代数：open / close / regenerate 都递增，过期的 brief 响应不再写回弹窗（但仍暂存）。 */
@@ -122,11 +123,13 @@ export function useResearchBriefDraft({ onQueued }: UseResearchBriefDraftOptions
     })();
   }, []);
 
-  const open = useCallback((rawTopic: string) => {
+  const open = useCallback((rawTopic: string, target?: string) => {
     const topic = rawTopic.trim();
     if (!topic) return;
-    const subjectId = useUIStore.getState().currentSubjectId;
-    const scope = briefStorageScope(subjectId);
+    const workspace = useUIStore.getState().currentSubjectId;
+    const subjectId = target ?? workspace;
+    const scope = target && target !== workspace
+      ? JSON.stringify([workspace, target]) : briefStorageScope(subjectId);
     const ref: TopicBriefRef = { kind: 'topic', topic };
     originRef.current = { scope, subjectId, ref };
     writePendingTopic(scope, topic);
@@ -176,7 +179,7 @@ export function useResearchBriefDraft({ onQueued }: UseResearchBriefDraftOptions
     let failure: string | null = null;
     let jobId: string | null = null;
     try {
-      const subjectId = useUIStore.getState().currentSubjectId;
+      const subjectId = origin?.subjectId;
       const res = await apiFetch('/api/ingest', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -199,6 +202,7 @@ export function useResearchBriefDraft({ onQueued }: UseResearchBriefDraftOptions
     if (jobId && origin) {
       clearStoredBrief(origin.scope, origin.ref);
       clearPendingTopic(origin.scope);
+      if (!mountedRef.current) onDetachedSuccess?.();
     }
     // 弹窗在请求期间被关闭或重开：这次确认的结果不再属于当前弹窗
     if (!mountedRef.current || generationRef.current !== generation) return;
@@ -209,7 +213,7 @@ export function useResearchBriefDraft({ onQueued }: UseResearchBriefDraftOptions
       return;
     }
     setDraft((latest) => latest ? { ...latest, confirming: false, confirmError: failure } : latest);
-  }, [onQueued, t]);
+  }, [onQueued, onDetachedSuccess, t]);
 
   return { draft, open, close, setBrief, regenerate, confirm };
 }

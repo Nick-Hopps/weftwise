@@ -1,3 +1,4 @@
+import { searchPreview } from '../../wiki/search-preview';
 import { eq, and, asc, min, sql } from 'drizzle-orm';
 import { getDb, getRawDb } from '../client';
 import { pages, pageAliases, wikiLinks } from '../schema';
@@ -186,15 +187,17 @@ export function searchWorkspacePages(scope: SearchScope, query: string): SearchR
     .map(rowToWikiPage)
     .filter((page) => !isMetaPage(page));
 
-  // 标题精确命中排在片段和正文前。同页也命中 FTS 时保留带高亮的正文。
+  // 排名沿用命中顺序。标题匹配优先展示摘要，正文匹配才提取命中上下文。
   const byPage = new Map(indexed.map((hit) => [metaKey(hit.page.subjectId, hit.page.slug), hit]));
   const results = titles.map((page) => {
     const key = metaKey(page.subjectId, page.slug);
     const hit = byPage.get(key);
     byPage.delete(key);
-    return hit ?? { page, snippet: page.summary, rank: 0 };
+    return { page, snippet: searchPreview(page.summary, hit?.snippet ?? '', true), rank: hit?.rank ?? 0 };
   });
-  return [...results, ...byPage.values()].slice(0, 50);
+  return [...results, ...Array.from(byPage.values(), hit => ({
+    ...hit, snippet: searchPreview(hit.page.summary, hit.snippet, false),
+  }))].slice(0, 50);
 }
 
 function searchIndexedPages(scope: SearchScope, query: string, excludeMetaBeforeLimit = false): SearchResult[] {
@@ -213,7 +216,9 @@ function searchIndexedPages(scope: SearchScope, query: string, excludeMetaBefore
       p.tags,
       p.created_at,
       p.updated_at,
-      snippet(pages_fts, 2, '<mark>', '</mark>', '...', 32) AS snippet,
+      ${excludeMetaBeforeLimit
+        ? "highlight(pages_fts, 2, char(57344), char(57345))"
+        : "snippet(pages_fts, 2, '<mark>', '</mark>', '...', 32)"} AS snippet,
       rank
     FROM pages_fts
     JOIN pages p

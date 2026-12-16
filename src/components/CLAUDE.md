@@ -16,6 +16,7 @@
 | 文件 | 说明 |
 |------|------|
 | `shell.tsx` | 左侧导航支持收起、拖拽和键盘调整宽度。移动端使用抽屉。右侧保留阅读上下文，问答独立悬浮 |
+| `ingest-pill.tsx` | 顶栏与首页共享 `hooks/use-tracked-ingest.ts`，按任务 ID 打开详情。`use-job-stream.ts` 对同一任务重连保留游标，任务变更清除旧事件和进度 |
 | `header.tsx` | 织识标志、主题、面包屑、全局搜索、提问、明暗模式与阅读上下文。手机保留主题名称 |
 | `sidebar.tsx` | 顶部为探索、主题、采集和标签。底部为体检、历史和设置。中间按 `currentSubjectId` 显示页面与来源。页面**保持 `/api/pages` 返回的学习路线顺序、不按标题重排**，分组经 `sidebar-order.ts::groupPagesInOrder`（组内保序、组间按首篇位置）；Sources 对 URL Source 展示 worker 已持久化的网页标题与描述，普通文件也优先使用持久化展示元数据，缺失时回退 filename |
 | `subject-switcher.tsx` | 🔀 cmdk + 自定义浮层；显示 subjects 列表；⌘O 唤起；切换时写 store + cookie + 失效相关 query 缓存（范围由 `useSwitchSubject` 统一维护） + `router.refresh()`；"New subject…" 改调 openSubjectDialog（删 ?new=1），切换复用 useSwitchSubject |
@@ -46,7 +47,7 @@
 - `motion-disclosure.tsx` 折叠可变高度内容，适用于导航分组、历史记录、体检与引用。初始已展开的列表保持原有高度。
 - `overlay-portal.tsx` —— 🆕 全屏遮罩的挂载出口：portal 到 `document.body`（挂载后才 portal，SSR 阶段返回 null）。**写在页面 JSX 里的全屏弹窗必须包它**：`WorkspacePage` 的 `space-y-*`（`> * + * { margin-top }`）同样落在 out-of-flow 子元素上，`fixed inset-0` 的遮罩会整体下移一个间距、盖不住页头（2026-09-11 实测遮罩 `rect.y=28`，视口高 704）；祖先带 `transform`/`filter` 时更会直接劫持 fixed 的包含块。弹窗组件本身不含 portal，才能继续用 `renderToStaticMarkup` 做 SSR 断言
 
-窄屏判断统一使用 `hooks/use-matches-mobile.ts`，与 lg 断点同步。手机来源在正文下方，目录、进度及读完判定跟随主滚动区。桌面分栏时改为跟随正文列。低于或等于 540px 高度时整条侧栏一起滚动。
+窄屏判断统一使用 `hooks/use-matches-mobile.ts`，与 lg 断点同步。手机来源经 `OverlayPortal` 在正文上方独立滚动，关闭恢复焦点，目录、进度及读完判定跟随主滚动区。桌面分栏时改为跟随正文列。关闭对读前记录可见 Markdown 块的偏移与位置，换回主区域后按同一块恢复。低于或等于 540px 高度时整条侧栏一起滚动。
 设置、主题编辑、移动导航与上下文、搜索、全图、任务详情和问答使用 `hooks/use-dialog-focus.ts`。优先聚焦 `data-initial-focus`，模态面板将 Tab 限制在可见控件中，关闭时恢复入口焦点。桌面问答允许焦点离开。
 
 ### 打开与收起
@@ -97,14 +98,18 @@
 
 ### `search/`
 
+- 搜索打开结果后，当前标签页可显式恢复上次关键词、范围和选中项。限域搜索只在原主题恢复。
+
 - `command-palette.tsx` 用 Ctrl/⌘ + K 打开。默认搜索全部主题，面板内可切回当前主题。结果按 `subjectId` 和 `slug` 标识，显示主题名称，同名主题额外显示 slug，带目标主题跳转。支持上下选择、回车、Esc 和失败重试。关闭时停止搜索请求，保留退出前的结果高度。
 - `hooks/use-wiki-search.ts` 在 180 ms 防抖前即隔离旧结果。查询词、主题、范围或重试代次改变时取消旧请求。
 
 ### `graph/`
 
+- `graph-labels.tsx` 和 `label-placement.ts` 按屏幕像素避让节点、操作区与已放置标题，拥挤时通过列表查看全名。结构模式单击先预览，明确打开才跳转。
+
 - `force-simulation.ts` 在布局冷却、冻结或减少动态效果时停止逐帧计算，拖动可重新启用。阅读侧栏全图在淡出结束后再移动画布。
 - `graph-data.ts` 用有效边建立双向邻接索引。孤立与大小按实际关联页面数计算，单向引用也算关联。
-- `use-wiki-graph.ts` 管理 Cytoscape 和掌握度，区分加载失败和空数据。失败支持重试。阅读上下文弱化未关联页面，全图概览保留所有标签。
+- `use-wiki-graph.ts` 管理 Cytoscape 和掌握度，区分加载失败和空数据。失败支持重试。阅读上下文弱化未关联页面，全图概览按可用空间绘制标签。
 - `mini-graph-view.tsx` 仅挂在阅读上下文，切换主题时重建。展开时复用实例。`fullscreen-graph.tsx` 统一全屏图例、缩放和窗口适配。Esc 先收起证据再退出。打开节点时携带主题。退出后丢弃尚未返回的掌握度结果。
 - `graph-stylesheet.ts` —— `buildStylesheet(theme, mode)` 双模式：`structure` 区分活动、关联和孤立节点；`mastery` 下 `unknown → exposed → mastered` 走同色相（warp）明度 ramp，`struggling` 走 danger 描边（「试过并卡住了」不是「更不懂」，塞进 ramp 会误导），`orphan` 填充让位、focus 层级降级为仅描边；`node[!mastery]` 的兜底不能省——`/api/mastery` 只返回有证据的 slug
 - `mastery-layer.ts` —— 图层纯逻辑：`summarizeMastery`（`unknown` 由节点总数减有证据数推出）/ `applyMasteryData`（**只写 node data，绝不重建元素集**——数据 effect 是 `[]` 一次性，改元素会摧毁 cose 布局与力导向模拟）/ `clearMasteryData`
@@ -238,6 +243,7 @@ src/components/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 来源按屏宽使用对读或抽屉。图谱分开渲染文字，搜索可恢复选中项，顶栏按队列或阶段显示。 |
 | 2026-12-16 | 阅读页可主动换题，揭晓参考答案后自评，失败可重试。离开页面取消在途请求。 |
 | 2026-12-16 | 阅读页新增先修、背景、应用和建议下一篇，导航在 Markdown 选区之外。 |
 | 2026-12-13 | 统一浮层退场、开关和抽屉动效。补充模态层级、手势清理与异步表单隔离。处理快速重入、内层快捷键、链接预览请求取消、选区工具、图谱位置和减少动态效果。 |

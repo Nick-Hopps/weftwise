@@ -47,7 +47,7 @@ export function Explorer({ data, subjectSlug }: { data: Exploration; subjectSlug
   if (!current) return null;
 
   const visit = (slug: string) => {
-    if (slug !== current.slug) setTrail((steps) => [...steps.slice(-49), slug]);
+    if (pages.has(slug) && slug !== current.slug) setTrail((steps) => [...steps.slice(-49), slug]);
   };
   const href = withSubjectParam('/wiki/' + current.slug, subjectSlug);
 
@@ -147,7 +147,7 @@ export function Explorer({ data, subjectSlug }: { data: Exploration; subjectSlug
           ) : <p className="px-5 text-sm leading-relaxed text-foreground-secondary sm:px-6">{t('explore.islandHint')}</p>}
         </div>
       </section>
-      {fullMap.present && <FullMap motion={fullMap.props} currentSlug={current.slug} onClose={() => setExpanded(false)} />}
+      {fullMap.present && <FullMap onFocusPage={visit} motion={fullMap.props} currentSlug={current.slug} onClose={() => setExpanded(false)} />}
     </div>
   );
 }

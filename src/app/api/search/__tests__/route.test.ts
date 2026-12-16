@@ -95,3 +95,35 @@ it('界面搜索在限制返回数量之前排除元页面，保留可见标题�
   expect.soft(titles).toHaveLength(3);
   expect(body).toHaveLength(3);
 });
+
+it('标题命中展示摘要，正文在页头、双链、表格和公式之后保留查找词', async () => {
+  const body = [
+    '---', 'title: 注意力机制', 'created: 2026-12-16', 'sources: [https://example.org/context]', '---',
+    '# 注意力机制', '> [!background] 先修', '> [[other:source-slug|前置概念]] 是理解 [基础](https://example.org) 的起点。',
+    '| $M=AB$ | 后续的 context 需要注意。 |',
+  ].join('\n');
+  repo.updateFtsEntry(first, 'shared', '注意力机制', '摘要', body);
+  const title = (await (await search('注意力机制')).json()).results[0];
+  expect(title.snippet).toBe('摘要');
+  const hit = (await (await search('context')).json()).results[0];
+  expect(hit.snippet).toContain('前置概念');
+  expect(hit.snippet).toContain('基础');
+  expect(hit.snippet).toContain('<mark>context</mark>');
+  expect(hit.snippet).not.toMatch(/source-slug|\[|\||created:|https:|M=AB|#|sources:/);
+});
+
+it('长正文截取命中附近的可读片段，不让 URL 或 YAML 来源占首屏', async () => {
+  repo.updateFtsEntry(first, 'shared', '注意力机制', '摘要',
+    '---\ntitle: 注意力机制\nsources: [https://example.org/context]\n---\n' +
+    '背景内容。'.repeat(150) + ' before context after ' + '后文。'.repeat(150));
+  const hit = (await (await search('context')).json()).results[0];
+  expect(hit.snippet).toContain('before <mark>context</mark> after');
+  expect(hit.snippet.length).toBeLessThan(240);
+});
+
+it('主题目录按知识页计数，排除与首页相同的 meta 页面', async () => {
+  const subjects = await import('@/server/db/repos/subjects-repo');
+  insert(second, 'index', '索引', ['meta']);
+  expect(subjects.countPages(first)).toBe(1);
+  expect(subjects.countPages(second)).toBe(2);
+});

@@ -5,6 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildExploration } from '../exploration';
 import { Explorer } from '../explorer';
 
+vi.mock('next/dynamic', () => ({ default: () =>
+  ({ onFocusPage }: { onFocusPage: (id: string) => void }) =>
+    <button onClick={() => onFocusPage('newer-snapshot')}>Late page</button> }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 afterEach(cleanup);
 
@@ -112,4 +115,11 @@ it('切换节点只替换预览内容，读屏通知区域保持挂载', () => {
   fireEvent.click(within(field).getByRole('button', { name: 'Explore GAMMA' }));
   expect(live.isConnected).toBe(true);
   expect(live.textContent).toContain('Description of gamma');
+});
+
+it('全图来自更新的快照时，不向首页历史写入尚不存在的节点', () => {
+  render(<Explorer data={model()} subjectSlug="ml" />);
+  fireEvent.click(screen.getByRole('button', { name: /full map/i }));
+  fireEvent.click(screen.getByText('Late page'));
+  expect((screen.getByRole('button', { name: /previous node/i }) as HTMLButtonElement).disabled).toBe(true);
 });

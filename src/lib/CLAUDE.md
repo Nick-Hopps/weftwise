@@ -10,6 +10,7 @@
 
 | 文件 | 说明 |
 |------|------|
+| `ingest-draft.ts` / `ingest-task-list.ts` / `ingest-phase.ts` | 按工作主题暂存可恢复字段，成功后仅清理未变的快照。任务携带归档 ID，本标签页恢复此前的复用回执，按真实事件推导阶段，尚无阶段时为 -1 |
 | `contracts.ts` | **全应用领域类型单一真实源**：Subject/Wiki/Job/Source/Health/Changeset/Conversation，以及 PendingAction 与 Research run/candidate/approval/delivery/provenance 前后端契约 |
 | `cn.ts` | `tailwind-merge + clsx` 合并器（`cn(...)`） |
 | `stable-hash.ts` | 🆕 `fnv1a(text)`：同步、非加密的 32 位 FNV-1a（UTF-8 字节，8 位小写 hex）。用于 quiz 的跨会话身份——`crypto.subtle` 是异步的，而计算发生在 remark 插件的同步 transformer 里 |
@@ -196,6 +197,7 @@ src/lib/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 补充来源标题、采集表单暂存、目标主题、队列阶段和中英文交互文案。 |
 | 2026-12-16 | 新增重复采集状态与显式重采的双语文案。 |
 | 2026-12-16 | 传递测验块位置与指纹，添加双语换题、自评失败提示。 |
 | 2026-12-16 | 阅读关系类型和四类导航的中英文文案。 |

@@ -19,6 +19,8 @@
 
 ### `subjects-repo.ts` 🆕
 
+`countPages` 只统计非 meta 知识文章。
+
 - `listSubjects(): Subject[]` —— 按 `name asc`
 - `getById(id) / getBySlug(slug) / getBySlugOrThrow(slug)`
 - `create({ slug, name, description? }): Subject` —— slug 必须 `^[a-z0-9][a-z0-9-]*$`，冲突 throw `SubjectError('slug-conflict')`
@@ -36,6 +38,8 @@
 `evidence-repo.ts` 中 `listForSubject` 可选 `practice` 只为报告从 detail 取出 questionFingerprint。原题与换题继续沿用已有证据类型、权重和原题锚点，不保存原题明文。
 
 ### `pages-repo.ts`
+
+`searchWorkspacePages` 按原匹配顺序去重，再调用 `wiki/search-preview.ts` 处理命令面板预览。
 
 `getPageDirectory(subjectId)` 同时返回本主题页面与含别名的标题映射，`getTitleToSlugMap` 复用该查询。
 
@@ -273,6 +277,7 @@ src/server/db/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-16 | 主题数量排除 meta。命令面板读取可清理的匹配上下文，问答保留原片段接口。 |
 | 2026-12-16 | 增加按摘要筛选和知识页关联查询。最新任务同毫秒按入队次序取后者。 |
 | 2026-12-16 | 自评报告按需读取原题指纹。图层和单页证据查询保持原契约。 |
 | 2026-12-16 | 页面目录查询共用一份主题页面与标题映射，避免阅读页重复读取。 |

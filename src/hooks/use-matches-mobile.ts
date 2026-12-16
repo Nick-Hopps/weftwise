@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 
-/** 与 lg 布局断点一致，窄屏时正文和来源共用主滚动区。 */
+/** 与 lg 布局断点一致，窄屏时正文保留主滚动区，来源在抽屉中独立滚动。 */
 export function useMatchesMobile(): boolean {
   const [matches, setMatches] = useState(false);
   useEffect(() => {

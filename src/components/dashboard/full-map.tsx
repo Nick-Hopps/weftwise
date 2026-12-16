@@ -3,13 +3,15 @@
 import type { MotionProps } from '@/hooks/use-motion-presence';
 import { useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { fitFullscreen } from '@/components/graph/label-placement';
 import { FullscreenGraph } from '@/components/graph/fullscreen-graph';
 import { useWikiGraph } from '@/components/graph/use-wiki-graph';
 import { GraphErrorState } from '@/components/graph/empty-graph-state';
 import { useI18n } from '@/components/i18n-provider';
 
 /** 首页局部关系图无需加载 Cytoscape。用户展开全图后才创建完整图实例。 */
-export function FullMap({ currentSlug, onClose, motion }: {
+export function FullMap({ currentSlug, onClose, motion, onFocusPage }: {
+  onFocusPage?: (slug: string) => void;
   currentSlug: string;
   onClose: () => void;
   motion?: MotionProps;
@@ -22,9 +24,12 @@ export function FullMap({ currentSlug, onClose, motion }: {
       motion={motion}
       fullscreenRef={canvas}
       graphRef={graph.cyRef}
+      cy={graph.readyGraph}
+      currentSlug={currentSlug}
+      onFocusPage={onFocusPage}
       stats={graph.stats}
       hasCurrent={false}
-      onRecenter={() => graph.cyRef.current?.fit(undefined, 36)}
+      onRecenter={() => graph.cyRef.current && fitFullscreen(graph.cyRef.current)}
       onClose={onClose}
       mode={graph.mode}
       onModeChange={(mode) => void graph.setMode(mode)}

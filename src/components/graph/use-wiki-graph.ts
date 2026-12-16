@@ -49,6 +49,7 @@ export function useWikiGraph(
   const cyRef = useRef<cytoscape.Core | null>(null);
   const simRef = useRef<SimulationHandle | null>(null);
 
+  const [readyGraph, setReadyGraph] = useState<cytoscape.Core | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -74,6 +75,7 @@ export function useWikiGraph(
   useEffect(() => {
     let cancelled = false;
     setIsLoading(true);
+    setReadyGraph(null);
     setLoadFailed(false);
     setIsEmpty(false);
 
@@ -111,7 +113,7 @@ export function useWikiGraph(
         cy.on('tap', 'node', (evt) => {
           const slug = evt.target.id();
           // 掌握度模式的主要意图是**审计**而非导航：选中看证据，面板里另有「打开页面」。
-          if (modeRef.current === 'mastery') {
+          if (modeRef.current === 'mastery' || evt.target.hasClass?.('fullscreen-title')) {
             setSelectedSlug(slug);
             return;
           }
@@ -157,6 +159,7 @@ export function useWikiGraph(
             cy.center(cy.getElementById(currentSlug));
           }
           applyHighlight(cy, currentSlug, view);
+          setReadyGraph(cy);
           // Hand control to the fade-in overlay now that positions are final.
           setIsLoading(false);
         });
@@ -231,7 +234,7 @@ export function useWikiGraph(
   }, [subjectFetch, resetMode]);
 
   return {
-    cyRef, simRef, isLoading, isEmpty, loadFailed, retry, stats,
+    readyGraph, cyRef, simRef, isLoading, isEmpty, loadFailed, retry, stats,
     mode, setMode, resetMode,
     masteryDist, masteryError,
     selectedSlug, setSelectedSlug,

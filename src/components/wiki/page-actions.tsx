@@ -45,9 +45,9 @@ export function PageActions({
           onClick={onToggleSplit}
           data-tip={splitOn ? t('wiki.actions.hideSources') : t('wiki.actions.showSources', { count: sourceCount })}
           aria-label={splitOn ? t('wiki.actions.hideSourceDocuments') : t('wiki.actions.showSourceDocuments', { count: sourceCount })}
-          className="tip tip-br"
+          className="tip tip-br !w-auto gap-1 px-2 text-xs"
         >
-          <FileStack aria-hidden />
+          <FileStack aria-hidden /> {t('wiki.sources.count', { count: sourceCount })}
         </IconButton>
       )}
     </div>

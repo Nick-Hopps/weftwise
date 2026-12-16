@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import type { Metadata } from 'next';
 import { IngestWorkbench } from '../_components/ingest-workbench';
 import { getServerI18n } from '@/lib/i18n/server';
@@ -8,5 +9,5 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default function IngestPage() {
-  return <IngestWorkbench />;
+  return <Suspense><IngestWorkbench /></Suspense>;
 }

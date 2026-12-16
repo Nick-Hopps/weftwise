@@ -85,6 +85,10 @@ export function buildStylesheet(
       style: { 'text-opacity': 1 },
     },
     {
+      selector: 'node.fullscreen-title',
+      style: { label: '' },
+    },
+    {
       selector: 'node.neighbor',
       style: {
         'border-color': theme.active,

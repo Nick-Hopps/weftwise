@@ -36,6 +36,7 @@ describe('IngestTaskSwitcher', () => {
         {
           tasks,
           selectedId: 'job-b',
+          onAdd: () => undefined,
           onSelect: () => undefined,
           error: '1 URL could not be queued',
         },

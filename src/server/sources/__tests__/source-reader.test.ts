@@ -67,3 +67,15 @@ describe('readPageSources URL Source', () => {
     expect(docs[0]?.readerTextTruncated).toBe(false);
   });
 });
+
+it('来源按采集时刻与文件名稳定排序，显示标题不替换可追溯的文件名', async () => {
+  const { readPageSources } = await import('../source-reader');
+  mocks.getSourceMetadata.mockReturnValue({});
+  mocks.getSourcesForPage.mockReturnValue(['03', '02', '01'].map(id => ({
+    id, parsedAt: '2026-12-16T00:00:' + id + 'Z', filename: 'v' + id + '.txt',
+    metadataJson: JSON.stringify({ title: 'Edit ' + id }),
+  })));
+  const docs = readPageSources({ id: 'sub-1', slug: 'general' }, 'page-a');
+  expect(docs.map(d => d.name)).toEqual(['v01.txt', 'v02.txt', 'v03.txt']);
+  expect(docs[1]).toMatchObject({ title: 'Edit 02', name: 'v02.txt' });
+});

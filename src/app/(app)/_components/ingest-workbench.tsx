@@ -1,8 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   FileUp,
   GitCommitHorizontal,
@@ -23,7 +23,7 @@ import { apiFetch } from '@/lib/api-fetch';
 import { takePendingIngestFile } from '@/lib/pending-ingest-file';
 import { parseUrlLines } from '@/lib/url-list';
 import { currentUrlAuthChallenge, jobResultRequiresUrlAuth } from '@/lib/ingest-auth';
-import { useUIStore } from '@/stores/ui-store';
+import { readIngestDraft, saveIngestDraft, settleIngestDraft } from '@/lib/ingest-draft';
 import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
@@ -32,9 +32,9 @@ import { IconButton } from '@/components/ui/icon-button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/cn';
 import {
-  ingestTaskFromJob,
+  restoreIngestTask,
+  rememberIngestReceipt,
   mergeIngestTasks,
-  pickInitialIngestTaskId,
   type IngestTask,
 } from '@/lib/ingest-task-list';
 import { IngestLiveView } from './ingest-live-view';
@@ -46,7 +46,8 @@ import { ResearchBriefDialog } from '@/components/health/research-brief-dialog';
 import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { MAX_PROMPT_TOPIC_LENGTH } from '@/lib/research-plan';
 import { isImeComposing } from '@/lib/keyboard';
-import type { CheckpointProgress, Job } from '@/lib/contracts';
+import { withSubjectParam } from '@/lib/subject-nav';
+import type { CheckpointProgress, Job, WikiPage } from '@/lib/contracts';
 import { dispatchJobStarted } from '@/lib/job-started-event';
 import { useI18n } from '@/components/i18n-provider';
 import type { MessageKey } from '@/lib/i18n/messages';
@@ -86,22 +87,23 @@ function receivedTask(
 ): IngestTask {
   const task = queuedTask(receipt.jobId, receipt.filename ?? name, order);
   if (receipt.reused) {
-    return { ...task, reused: receipt.reused, queueStatus: receipt.status ?? 'pending' };
+    const reused = { ...task, reused: receipt.reused, queueStatus: receipt.status ?? 'pending' };
+    rememberIngestReceipt(reused);
+    return reused;
   }
   dispatchJobStarted({ jobId: task.id, type: 'ingest', label: task.sourceName, queueStatus: 'pending' });
   return task;
 }
 
 function IngestTaskDetail({
-  task,
+  task, subjectSlug,
   onBackground,
-  onStartNew,
   onRemove,
   onStatusChange,
 }: {
   task: IngestTask;
+  subjectSlug?: string | null;
   onBackground: () => void;
-  onStartNew: () => void;
   onRemove: (jobId: string) => void;
   onStatusChange: (jobId: string, status: IngestTask['queueStatus']) => void;
 }) {
@@ -113,7 +115,6 @@ function IngestTaskDetail({
   const [checkpointProgress, setCheckpointProgress] = useState<CheckpointProgress | null>(
     task.checkpointProgress,
   );
-  const [createdPages, setCreatedPages] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const { events, status, latestMessage } = useJobStream(task.id, reconnectKey);
@@ -135,14 +136,29 @@ function IngestTaskDetail({
     queryClient.invalidateQueries({ queryKey: ['sources'] });
   }, [isDone, queryClient]);
 
-  useEffect(() => {
-    if (!isDone) return;
-    const doneEvent = events.find((event) =>
-      event.type === 'job:completed' || event.type === 'ingest:complete');
-    const result = (doneEvent?.data?.data as { result?: { pagesCreated?: string[] } } | undefined)
-      ?.result;
-    if (result?.pagesCreated) setCreatedPages(result.pagesCreated);
-  }, [isDone, events]);
+  // 终态事件可能只是一条 final 标记，ingest:complete 也可能只是策展通知。
+  // 用持久化结果和目标主题目录相交，旧任务不会把已删除的页面或索引、日志当成文章。
+  const { data: articles, isError: resultFailed, refetch, isFetching } = useQuery({
+    queryKey: ['ingest-articles', task.id, task.subjectId, subjectSlug],
+    enabled: isDone && !!task.subjectId && !!subjectSlug,
+    retry: false,
+    queryFn: async () => {
+      const [jobRes, pagesRes] = await Promise.all([
+        apiFetch('/api/jobs/' + encodeURIComponent(task.id)),
+        apiFetch('/api/pages?subjectId=' + encodeURIComponent(task.subjectId!)),
+      ]);
+      if (!jobRes.ok || !pagesRes.ok) throw new Error('Cannot read ingest result');
+      const { resultJson } = await jobRes.json() as Job;
+      const result = JSON.parse(resultJson ?? '{}') as { pagesCreated?: string[]; pagesUpdated?: string[] };
+      const pages = await pagesRes.json() as WikiPage[];
+      const titles = new Map(pages.filter(p => !p.tags?.includes('meta')).map(p => [p.slug, p.title]));
+      const slugs = new Set([...(result.pagesCreated ?? []), ...(result.pagesUpdated ?? [])]);
+      return Array.from(slugs).flatMap(page => {
+        const title = titles.get(page);
+        return title ? [{ title, href: withSubjectParam('/wiki/' + page, subjectSlug!) }] : [];
+      });
+    },
+  });
 
   const handleRetry = useCallback(async () => {
     setRetrying(true);
@@ -225,6 +241,12 @@ function IngestTaskDetail({
           {error}
         </p>
       )}
+      {isDone && resultFailed && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm">
+          {t('ingest.resultError')}
+          <Button intent="outline" loading={isFetching} onClick={() => void refetch()}>{t('ingest.reloadResult')}</Button>
+        </div>
+      )}
       <div className="min-h-0 flex-1">
         <IngestLiveView
           inline
@@ -233,9 +255,9 @@ function IngestTaskDetail({
           status={status}
           events={events}
           latestMessage={latestMessage}
-          createdPages={createdPages}
+          articles={articles}
+          reused={task.reused === 'completed'}
           onBackground={onBackground}
-          onIngestAnother={onStartNew}
           onRetry={authChallenge ? () => setAuthDialogOpen(true) : handleRetry}
           retrying={authChallenge ? false : retrying}
           retryKind={authChallenge ? 'authenticate' : 'retry'}
@@ -275,13 +297,25 @@ function IngestTaskDetail({
 type IngestMode = 'file' | 'text' | 'url' | 'research';
 
 export function IngestWorkbench() {
+  const { id } = useSubjectDirectory();
+  if (!id) return null;
+  return <SubjectWorkbench key={id} workspace={id} />;
+}
+
+function SubjectWorkbench({ workspace }: { workspace: string }) {
   const { t } = useI18n();
   const router = useRouter();
-  const { name: subjectName } = useSubjectDirectory();
+  const { subjects, byId, name, slug } = useSubjectDirectory();
+  const [initial] = useState(() => readIngestDraft(workspace));
+  const [subjectId, setSubjectId] = useState(initial?.target ?? workspace);
+  const invalidTarget = subjectId !== workspace && !byId.has(subjectId);
+  const [reselect, setReselect] = useState(initial?.reselect ?? false);
+  const [storageFailed, setStorageFailed] = useState(false);
+  const taskParam = useSearchParams().get('task');
 
-  const [mode, setMode] = useState<IngestMode>('file');
+  const [mode, setMode] = useState<IngestMode>(initial?.mode ?? 'file');
   const [focusInput, setFocusInput] = useState(false);
-  const [urlInput, setUrlInput] = useState('');
+  const [urlInput, setUrlInput] = useState(initial?.urls ?? '');
   const [urlResults, setUrlResults] = useState<
     Array<{ url: string; jobId?: string; sourceId?: string; error?: string }> | null
   >(null);
@@ -291,30 +325,59 @@ export function IngestWorkbench() {
   const [isDragging, setIsDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [force, setForce] = useState(false);
+  const [failedQuick, setFailedQuick] = useState<File | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [fileResults, setFileResults] = useState<
     Array<{ filename: string; jobId?: string; error?: string }> | null
   >(null);
-  const [textInput, setTextInput] = useState('');
-  const [filenameInput, setFilenameInput] = useState('');
-  const [topicInput, setTopicInput] = useState('');
+  const [textInput, setTextInput] = useState(initial?.text ?? '');
+  const [filenameInput, setFilenameInput] = useState(initial?.filename ?? '');
+  const [topicInput, setTopicInput] = useState(() => initial?.topic ?? readPendingTopic(briefStorageScope(workspace)) ?? '');
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const reset = useCallback(() => {
-    setTasks([]);
-    setForce(false);
-    setSelectedTaskId(null);
-    setError(null);
-    setSelectedFiles([]);
-    setFileResults(null);
-    setTextInput('');
-    setFilenameInput('');
-    setUrlInput('');
-    setUrlResults(null);
-    setTopicInput('');
-    setMode('file');
-    if (fileRef.current) fileRef.current.value = '';
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
   }, []);
+  const draft = useMemo(() => ({
+    mode, filename: filenameInput, text: textInput, urls: urlInput, topic: topicInput,
+    target: subjectId, reselect: reselect || selectedFiles.length > 0,
+  }), [mode, filenameInput, textInput, urlInput, topicInput, subjectId, reselect, selectedFiles]);
+
+  useEffect(() => {
+    setStorageFailed(!saveIngestDraft(workspace, draft));
+  }, [workspace, draft]);
+
+  // /ingest 始终新建。地址栏仅记录当前查看的任务，不切换工作区。
+  const selectTask = useCallback((id: string | null) => {
+    if (!mounted.current) return;
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set('task', id);
+    else url.searchParams.delete('task');
+    window.history.replaceState(null, '', url);
+    setSelectedTaskId(id);
+  }, []);
+  useEffect(() => { setSelectedTaskId(taskParam); }, [taskParam]);
+
+  const reset = useCallback(() => {
+    selectTask(null);
+    setError(null);
+    setFileResults(null);
+    setUrlResults(null);
+  }, [selectTask]);
+
+  const showAccepted = useCallback((accepted: IngestTask[], target: string, remaining?: string) => {
+    if (!mounted.current) return settleIngestDraft(workspace, draft, remaining);
+    const incoming = accepted.map(task => ({ ...task, subjectId: target }));
+    setTasks(current => mergeIngestTasks(current, incoming));
+    selectTask(incoming[0].id);
+    setForce(false);
+    if (!remaining) {
+      setSubjectId(workspace);
+      setMode('file');
+    }
+  }, [selectTask, workspace, draft]);
 
   const handleTaskStatusChange = useCallback(
     (jobId: string, queueStatus: IngestTask['queueStatus']) => {
@@ -331,61 +394,42 @@ export function IngestWorkbench() {
     [],
   );
 
-  const handleRemoveTask = useCallback(
-    (jobId: string) => {
-      const removedIndex = tasks.findIndex((task) => task.id === jobId);
-      const next = tasks.filter((task) => task.id !== jobId);
-      setTasks(next);
-      if (selectedTaskId === jobId) {
-        setSelectedTaskId(
-          next[Math.min(Math.max(removedIndex, 0), next.length - 1)]?.id ?? null,
-        );
-      }
-    },
-    [selectedTaskId, tasks],
-  );
+  const handleRemoveTask = useCallback((jobId: string) => {
+    if (!mounted.current) return;
+    setTasks(current => current.filter(task => task.id !== jobId));
+    // 停止请求可能晚于另一个任务的提交或选择。
+    if (new URLSearchParams(window.location.search).get('task') === jobId) selectTask(null);
+  }, [selectTask]);
 
   // 「研究主题」Tab：提示词弹窗确认后入队一个 prompt ingest job，呈现与文本模式一致
   const handlePromptQueued = useCallback(({ jobId, topic }: { jobId: string; topic: string }) => {
     const task = queuedTask(jobId, topic);
-    setTasks([task]);
-    setSelectedTaskId(task.id);
+    setTopicInput('');
+    showAccepted([task], subjectId);
     dispatchJobStarted({ jobId, type: 'ingest', label: topic, queueStatus: 'pending' });
-  }, []);
-  const briefDraft = useResearchBriefDraft({ onQueued: handlePromptQueued });
+  }, [showAccepted, subjectId]);
+  const briefDraft = useResearchBriefDraft({
+    onQueued: handlePromptQueued,
+    onDetachedSuccess: () => settleIngestDraft(workspace, draft),
+  });
 
-  // 主题输入框只在内存里：挂载与切 subject 时填回最近一个未提交的主题，暂存的提示词才找得回来。
-  // 只在输入框为空时填，不覆盖用户正在输入的内容。
-  const currentSubjectId = useUIStore((state) => state.currentSubjectId);
-  useEffect(() => {
-    const pending = readPendingTopic(briefStorageScope(currentSubjectId));
-    if (pending) setTopicInput((current) => current || pending);
-  }, [currentSubjectId]);
-
-  // A file handed off from the dashboard "Choose a file" hero takes precedence:
-  // start its upload immediately and watch it live here. The ref guard keeps
-  // this idempotent under React StrictMode's double-invoked effects (dev), and
-  // signals the restore effect below to stand down so it can't clobber the new
-  // job's id with a previously failed one.
+  // 首页快捷上传只消费一次，始终投递原工作区，不覆盖采集页草稿。
   const handoffStarted = useRef(false);
   useEffect(() => {
     if (handoffStarted.current) return;
     const handoff = takePendingIngestFile();
     if (!handoff) return;
     handoffStarted.current = true;
-    setSelectedFiles([handoff]);
-    void startUpload(handoff);
+    void startUpload(handoff, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // 首次进入时恢复当前 Subject 的全部活跃任务与可续传失败任务；并发槽位占满时
   // pending 任务同样必须进入切换列表。
   useEffect(() => {
-    if (handoffStarted.current) return;
     let cancelled = false;
     (async () => {
-      const subjectId = useUIStore.getState().currentSubjectId;
-      if (!subjectId) return;
+      const subjectId = workspace;
       try {
         const query = (status: Job['status']) =>
           apiFetch(
@@ -415,13 +459,12 @@ export function IngestWorkbench() {
             ...failed.filter((job) =>
               job.checkpointProgress || jobResultRequiresUrlAuth(job.resultJson)),
           ].map(
-            ingestTaskFromJob,
+            restoreIngestTask,
           ),
         );
         if (restored.length === 0) return;
         if (cancelled) return;
-        setTasks(restored);
-        setSelectedTaskId(pickInitialIngestTaskId(restored));
+        setTasks(current => mergeIngestTasks(restored, current));
       } catch {
         /* silent */
       }
@@ -433,15 +476,28 @@ export function IngestWorkbench() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const startUpload = useCallback(async (file: File) => {
+  const needsTask = selectedTaskId && !tasks.some(task => task.id === selectedTaskId);
+  useEffect(() => {
+    if (!needsTask || !selectedTaskId) return;
+    let ignore = false;
+    void apiFetch('/api/jobs/' + encodeURIComponent(selectedTaskId))
+      .then(async res => res.ok ? await res.json() as Job : null)
+      .then(job => {
+        if (ignore || !job || job.type !== 'ingest' || job.id !== selectedTaskId) return;
+        setTasks(current => mergeIngestTasks([restoreIngestTask(job)], current));
+      }).catch(() => {});
+    return () => { ignore = true; };
+  }, [needsTask, selectedTaskId]);
+
+  const startUpload = useCallback(async (file: File, quick = false) => {
     setError(null);
     setUploading(true);
     try {
-      const subjectId = useUIStore.getState().currentSubjectId;
+      const destination = quick ? workspace : subjectId;
       const formData = new FormData();
       formData.append('file', file);
-      if (force) formData.append('force', 'true');
-      if (subjectId) formData.append('subjectId', subjectId);
+      if (!quick && force) formData.append('force', 'true');
+      formData.append('subjectId', destination);
       const res = await apiFetch('/api/ingest', { method: 'POST', body: formData });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
@@ -449,16 +505,24 @@ export function IngestWorkbench() {
       }
       const data = await res.json();
       const task = receivedTask(data, file.name);
-      setTasks([task]);
-      setSelectedTaskId(task.id);
+      if (quick) {
+        setFailedQuick(null);
+        setTasks(current => mergeIngestTasks(current, [{ ...task, subjectId: workspace }]));
+        selectTask(task.id);
+      } else {
+        setSelectedFiles([]);
+        showAccepted([task], subjectId);
+      }
     } catch (err) {
+      if (quick) setFailedQuick(file);
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setUploading(false);
     }
-  }, [t, force]);
+  }, [t, force, workspace, subjectId, selectTask, showAccepted]);
 
   const handleStart = async () => {
+    if (uploading || invalidTarget) return;
     if (mode === 'file') {
       if (selectedFiles.length === 0) {
         fileRef.current?.click();
@@ -472,7 +536,7 @@ export function IngestWorkbench() {
       setError(null);
       setFileResults(null);
       setUploading(true);
-      const subjectId = useUIStore.getState().currentSubjectId;
+
       const results: Array<{ filename: string; jobId?: string; error?: string }> = [];
       const accepted = new Map<string, IngestTask>();
       for (const file of selectedFiles) {
@@ -499,13 +563,12 @@ export function IngestWorkbench() {
         }
       }
       setFileResults(results);
-      setSelectedFiles([]);
+      setSelectedFiles(selectedFiles.filter((_, index) => !results[index].jobId));
       if (fileRef.current) fileRef.current.value = '';
       setUploading(false);
       const queued = Array.from(accepted.values());
       if (queued.length > 0) {
-        setTasks(queued);
-        setSelectedTaskId(queued[0].id);
+        showAccepted(queued, subjectId, results.some(result => !result.jobId) ? 'reselect' : undefined);
         const failures = results.filter((result) => result.error);
         if (failures.length > 0) {
           setError(t(
@@ -530,7 +593,7 @@ export function IngestWorkbench() {
         return;
       }
       setError(null);
-      briefDraft.open(topic);
+      briefDraft.open(topic, subjectId);
       return;
     }
     if (mode === 'url') {
@@ -547,7 +610,6 @@ export function IngestWorkbench() {
       setUrlResults(null);
       setUploading(true);
       try {
-        const subjectId = useUIStore.getState().currentSubjectId;
         const res = await apiFetch('/api/ingest', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -571,8 +633,9 @@ export function IngestWorkbench() {
           });
         }
         if (queued.length > 0) {
-          setTasks(queued);
-          setSelectedTaskId(queued[0].id);
+          const remaining = results.filter(result => !result.jobId).map(result => result.url);
+          setUrlInput(remaining.join('\n'));
+          showAccepted(queued, subjectId, remaining.join('\n'));
           const failures = results.filter((result) => result.error);
           if (failures.length > 0) {
             setError(t(
@@ -606,7 +669,7 @@ export function IngestWorkbench() {
     setUploading(true);
     const filename = filenameInput.trim() || `note-${Date.now()}.md`;
     try {
-      const subjectId = useUIStore.getState().currentSubjectId;
+
       const res = await apiFetch('/api/ingest', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -620,8 +683,9 @@ export function IngestWorkbench() {
       }
       const data = await res.json();
       const task = receivedTask(data, filename);
-      setTasks([task]);
-      setSelectedTaskId(task.id);
+      setTextInput('');
+      setFilenameInput('');
+      showAccepted([task], subjectId);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -637,6 +701,7 @@ export function IngestWorkbench() {
     if (files.length > 0) {
       setMode('file');
       setForce(false);
+      setReselect(false);
       setSelectedFiles(files);
       setFileResults(null);
       setError(null);
@@ -650,9 +715,13 @@ export function IngestWorkbench() {
       <IngestTaskSwitcher
         tasks={tasks}
         selectedId={selectedTask.id}
-        onSelect={setSelectedTaskId}
+        onSelect={selectTask}
+        onAdd={reset}
         error={error}
       >
+        {selectedTask.reused === 'active' && selectedTask.queueStatus === 'completed' && (
+          <p role="status" className="px-4 pt-3 text-sm text-foreground-secondary">{t('ingest.activeDone')}</p>
+        )}
         {selectedTask.reused === 'completed' && (
           <p role="status" className="px-4 pt-3 text-sm text-foreground-secondary">
             {t('ingest.reusedDone')}
@@ -666,8 +735,8 @@ export function IngestWorkbench() {
         <IngestTaskDetail
           key={selectedTask.id}
           task={selectedTask}
+          subjectSlug={byId.get(selectedTask.subjectId ?? workspace)?.slug ?? (selectedTask.subjectId === workspace ? slug : undefined)}
           onBackground={() => router.push('/')}
-          onStartNew={reset}
           onRemove={handleRemoveTask}
           onStatusChange={handleTaskStatusChange}
         />
@@ -700,6 +769,7 @@ export function IngestWorkbench() {
             e.target.value = '';
             if (files.length > 0) {
               setForce(false);
+              setReselect(false);
               setSelectedFiles(files);
               setFileResults(null);
               setError(null);
@@ -713,6 +783,22 @@ export function IngestWorkbench() {
           description={t('ingest.description')}
         />
 
+        {tasks.length > 0 && (
+          <div className="flex min-w-0 items-center gap-2 overflow-x-auto text-sm">
+            <span className="shrink-0 font-medium">{t('ingest.tasks')}</span>
+            {tasks.map(task => (
+              <button type="button" key={task.id} onClick={() => selectTask(task.id)} disabled={uploading}
+                className="flex max-w-56 shrink-0 items-center gap-2 rounded-md border border-border px-3 py-2 text-accent hover:bg-subtle">
+                <span className="truncate">{task.sourceName}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {failedQuick && <Button intent="outline" disabled={uploading} onClick={() => void startUpload(failedQuick, true)}>
+          <span className="truncate">{t('ingest.quickRetry', { file: failedQuick.name, name: name ?? '' })}</span>
+        </Button>}
+        {storageFailed && <p role="alert" className="text-sm text-danger">{t('ingest.draftUnavailable')}</p>}
+        {mode === 'file' && reselect && <p role="status" className="text-sm text-foreground-secondary">{t('ingest.restoreFiles')}</p>}
         <Tabs
           value={mode}
           onValueChange={(value) => { setForce(false); setMode(value as IngestMode); }}
@@ -785,6 +871,7 @@ export function IngestWorkbench() {
                   rows={7}
                   autoFocus={focusInput}
                   placeholder={t('ingest.urlPlaceholder')}
+                  disabled={uploading}
                   value={urlInput}
                   onChange={(e) => setUrlInput(e.target.value)}
                   aria-label={t('ingest.urlsLabel')}
@@ -800,6 +887,7 @@ export function IngestWorkbench() {
                   autoFocus={focusInput}
                   maxLength={MAX_PROMPT_TOPIC_LENGTH}
                   placeholder={t('ingest.researchTopicPlaceholder')}
+                  disabled={uploading}
                   value={topicInput}
                   onChange={(e) => setTopicInput(e.target.value)}
                   onKeyDown={(e) => {
@@ -819,6 +907,7 @@ export function IngestWorkbench() {
                 <Input
                   type="text"
                   placeholder={t('ingest.filenamePlaceholder')}
+                  disabled={uploading}
                   value={filenameInput}
                   onChange={(e) => { setForce(false); setFilenameInput(e.target.value); }}
                   aria-label={t('ingest.filenameLabel')}
@@ -828,6 +917,7 @@ export function IngestWorkbench() {
                   autoFocus={focusInput}
                   aria-label={t('ingest.bodyLabel')}
                   placeholder={t('ingest.textPlaceholder')}
+                  disabled={uploading}
                   value={textInput}
                   onChange={(e) => setTextInput(e.target.value)}
                 />
@@ -862,7 +952,7 @@ export function IngestWorkbench() {
               </p>
             )}
 
-            {urlResults && (
+            {mode === 'url' && urlResults && (
               <div className="flex flex-col gap-1.5 rounded-md border border-border bg-canvas p-3">
                 <span className="text-xs font-semibold text-foreground">
                   {t('ingest.urlsQueued', { queued: urlResults.filter((r) => r.jobId).length, total: urlResults.length })}
@@ -897,7 +987,7 @@ export function IngestWorkbench() {
                 {t('ingest.force')}
               </label>
             )}
-            {fileResults && (
+            {mode === 'file' && fileResults && (
               <div className="flex flex-col gap-1.5 rounded-md border border-border bg-canvas p-3">
                 <span className="text-xs font-semibold text-foreground">
                   {t('ingest.fileQueueSummary', {
@@ -929,18 +1019,25 @@ export function IngestWorkbench() {
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <span className="flex items-center gap-1.5 text-xs text-foreground-tertiary">
-                <Layers className="h-3.5 w-3.5" /> {t('ingest.filingInto')}{' '}
-                <span className="break-all font-medium text-foreground-secondary">{subjectName}</span>
-              </span>
+              <label className="flex min-w-0 max-w-full items-center gap-2 text-sm text-foreground-secondary">
+                <Layers className="h-4 w-4 shrink-0" />
+                <span className="shrink-0">{t('ingest.filingInto')}</span>
+                <select aria-label={t('ingest.filingInto')} value={subjectId} disabled={uploading}
+                  onChange={e => { setSubjectId(e.target.value); setForce(false); }}
+                  className="h-10 min-w-0 max-w-60 truncate rounded-md border border-border bg-surface px-2 font-medium text-foreground focus-ring">
+                  {invalidTarget && <option value={subjectId} disabled>{t('ingest.targetMissing')}</option>}
+                  {!byId.has(workspace) && <option value={workspace}>{name}</option>}
+                  {subjects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              </label>
               <Button
                 intent="primary"
                 size="lg"
                 onClick={() => handleStart()}
                 loading={uploading}
-                disabled={uploading || !canStart}
+                disabled={uploading || !canStart || invalidTarget}
               >
-                <Sparkles className="h-3.5 w-3.5" /> {t('ingest.start')}
+                <Sparkles className="h-3.5 w-3.5" /> {t(mode === 'research' ? 'ingest.outline' : 'ingest.start')}
               </Button>
             </div>
           </TabsContent>

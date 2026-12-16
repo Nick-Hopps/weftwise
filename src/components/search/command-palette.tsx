@@ -16,6 +16,18 @@ import { withSubjectParam } from '@/lib/subject-nav';
 import { parseSearchSnippet } from '@/lib/search-snippet';
 import { useI18n } from '@/components/i18n-provider';
 
+interface PreviousSearch { query: string; scope: SearchScope; item: string; subject: string | null }
+const PREVIOUS_SEARCH = 'weftwise:last-page-search';
+
+function lastSearch(): PreviousSearch | null {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(PREVIOUS_SEARCH) ?? 'null');
+    if (typeof value?.query === 'string' && typeof value?.item === 'string' &&
+        (value.scope === 'all' || value.scope === 'current')) return value;
+  } catch { /* 隐私模式下仍然可以搜索 */ }
+  return null;
+}
+
 export function CommandPalette() {
   const open = useUIStore((s) => s.commandPaletteOpen);
   const toggle = useUIStore((s) => s.toggleCommandPalette);
@@ -44,14 +56,33 @@ function PageSearch({ close, open, motion }: {
   const router = useRouter();
   const dialog = useDialogFocus(open);
   const field = useRef<HTMLInputElement>(null);
+  const [previous, setPrevious] = useState<PreviousSearch | null>(null);
+  const restoreItem = useRef<string | null>(null);
+  const [item, setItem] = useState('');
+  const subject = useUIStore(s => s.currentSubjectId);
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<SearchScope>('all');
   useLayoutEffect(() => {
     if (!open) return;
+    restoreItem.current = null;
+    setPrevious(lastSearch());
+    setItem('');
     setQuery('');
     setScope('all');
   }, [open]);
   const { results, isLoading, failed, retry } = useWikiSearch(query, scope, open);
+  // cmdk 会在列表挂载时自动选第一项。仅在显式恢复后的首批结果覆盖一次。
+  const selectItem = (next: string) => {
+    const preferred = restoreItem.current;
+    if (preferred && results.length) {
+      restoreItem.current = null;
+      if (results.some(({ page }) => page.subjectId + ':' + page.slug === preferred)) {
+        setItem(preferred);
+        return;
+      }
+    }
+    setItem(next);
+  };
   const names = new Map<string, string>();
   const duplicates = new Set<string>();
   for (const { subjectName, subjectSlug } of results) {
@@ -83,14 +114,14 @@ function PageSearch({ close, open, motion }: {
         }}
         className="w-full max-w-2xl overflow-hidden rounded-xl border border-border bg-surface shadow-lg"
       >
-        <Command label={t('search.dialog')} shouldFilter={false}>
+        <Command value={item} onValueChange={selectItem} label={t('search.dialog')} shouldFilter={false}>
           <div className="flex h-16 items-center gap-3 px-4">
             <Search className="h-5 w-5 shrink-0 text-accent" aria-hidden />
             <Command.Input
               ref={field}
               data-initial-focus
               value={query}
-              onValueChange={setQuery}
+              onValueChange={value => { restoreItem.current = null; setQuery(value); setItem(''); }}
               placeholder={t('search.placeholder')}
               className="min-w-0 flex-1 bg-transparent text-base text-foreground placeholder:text-foreground-tertiary focus:outline-none"
             />
@@ -99,7 +130,7 @@ function PageSearch({ close, open, motion }: {
           <div className="flex gap-1 border-b border-border-subtle px-4 pb-3" role="group" aria-label={t('search.scope')}>
             {(['all', 'current'] as const).map((value) => (
               <button key={value} type="button" aria-pressed={scope === value}
-                onClick={() => { setScope(value); field.current?.focus(); }}
+                onClick={() => { restoreItem.current = null; setScope(value); setItem(''); field.current?.focus(); }}
                 className={cn('rounded-full px-3 py-1.5 text-xs font-medium transition-colors focus-ring',
                   scope === value ? 'bg-accent-subtle text-accent-strong' : 'text-foreground-secondary hover:bg-subtle')}>
                 {t(value === 'all' ? 'search.all' : 'search.current')}
@@ -111,6 +142,15 @@ function PageSearch({ close, open, motion }: {
               <div role={failed ? 'alert' : 'status'} className="flex flex-col items-center gap-3 break-all px-4 py-9 text-center text-sm text-foreground-secondary">
                 {!query.trim() ? t('search.hint') : isLoading ? t('search.searching')
                   : failed ? t('search.failed') : t('search.empty', { query })}
+                {!query.trim() && previous && (previous.scope === 'all' || previous.subject === subject) &&
+                  <button className="max-w-full truncate text-accent hover:underline" onClick={() => {
+                    setQuery(previous.query);
+                    setScope(previous.scope);
+                    restoreItem.current = previous.item;
+                    field.current?.focus();
+                  }}>{t('search.resume', { query: previous.query })}</button>}
+                {!!query.trim() && !failed && !isLoading && scope === 'current' &&
+                  <Button intent="outline" onClick={() => { setScope('all'); field.current?.focus(); }}>{t('search.all')}</Button>}
                 {failed && <Button intent="outline" onClick={() => { retry(); field.current?.focus(); }}>{t('common.retry')}</Button>}
               </div>
             ) : results.map(({ page, subjectName, subjectSlug, snippet }) => (
@@ -118,6 +158,11 @@ function PageSearch({ close, open, motion }: {
                 key={page.subjectId + ':' + page.slug}
                 value={page.subjectId + ':' + page.slug}
                 onSelect={() => {
+                  try {
+                    sessionStorage.setItem(PREVIOUS_SEARCH, JSON.stringify({
+                      query, scope, subject, item: page.subjectId + ':' + page.slug,
+                    }));
+                  } catch { /* 存储不可用不影响跳转 */ }
                   router.push(withSubjectParam('/wiki/' + page.slug, subjectSlug));
                   close();
                 }}
