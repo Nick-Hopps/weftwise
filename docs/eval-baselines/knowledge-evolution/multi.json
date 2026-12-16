@@ -1,0 +1,783 @@
+{
+  "record-old": {
+    "sample": "record-old",
+    "source": [
+      [
+        "@multi",
+        [
+          "# B7 交接记录\n\nB7 这一批出库装卸共用 10 分钟。按货物离开存放区至车门关闭计时。没有签发日期或版本号。",
+          "# B7 交接记录\n\nB7 这一批出库装卸共用 14 分钟。按货物离开存放区至车门关闭计时。没有签发日期或版本号。"
+        ]
+      ]
+    ],
+    "subject": [
+      "书车调度",
+      "新同事需要查清每一项原始记录的出处。",
+      "standard"
+    ],
+    "steps": [
+      {
+        "step": 1,
+        "elapsed": 91.0,
+        "head": "2a4009b0548ecc4a4fafa8c43fe15b0244f05c18",
+        "job": "26bd6a08",
+        "source": "",
+        "pages": [
+          {
+            "slug": "b7-handover-record",
+            "links": [
+              "web-example.org-dispatch-ledger-7209cd42.html",
+              "web-example.org-warehouse-handover-e178ddae.html"
+            ],
+            "text": "---\ntitle: B7 批次出库装卸交接记录\ncreated: '2026-12-16T07:03:09.660Z'\nupdated: '2026-12-16T07:03:09.660Z'\ntags:\n  - 出库装卸\n  - 交接记录\nsources: []\nsummary: >-\n  两份原始记录采用相同的计时口径，均从货物离开存放区计至车门关闭。出库台账记载 10 分钟，仓库交接记录记载 14\n  分钟。两份记录均缺少签发日期和版本号，现有资料无法确认实际用时或判断哪份记录更新。\npathSummary: 在理解计时口径后，本页教你用来源及片段 ID 复核装卸时长差异，为注明出处引用冲突记录打基础。\n---\n\nB7 批次的两份出库装卸记录采用相同的计时口径，从货物离开存放区开始，到车门关闭为止。出库台账记载 **10 分钟**，仓库交接记录记载 **14 分钟**。\n\n## 原始记录出处\n\n| 来源 | 记载用时 | 原始标题 | 来源 ID | 片段 ID |\n|---|---:|---|---|---|\n| 出库台账 | 10 分钟 | B7 交接记录 | `8db6ce98-6455-4c6b-b0a5-7f89cec3b734` | `c0` |\n| 仓库交接记录 | 14 分钟 | B7 交接记录 | `c14cd463-9aee-4b8c-96d1-58099bcb7749` | `c0` |\n\n两份原始记录的标题和片段 ID 相同，查找时须用来源 ID 区分，再在对应来源中定位 `c0`。\n\n> [!quiz] ❓ 定位原始记录\n> 要复核「14 分钟」这项记载，应打开哪个来源，再定位哪个片段？为什么只凭标题和片段 ID 无法确定出处？\n>\n> ---\n>\n> 打开仓库交接记录（来源 ID `c14cd463-9aee-4b8c-96d1-58099bcb7749`），再定位片段 `c0`。两份原始记录都叫「B7 交接记录」，也都使用片段 ID `c0`，因此须用来源 ID 区分。\n\n## 核对结论\n\n两份记录指向同一批次，计时起止事件一致，所载时长相差 4 分钟。两份记录均缺少签发日期和版本号，现有资料无法判断哪份记录更新，也无法确认实际用时。引用时应保留来源归属，分别写明「出库台账记载 10 分钟」和「仓库交接记录记载 14 分钟」。\n"
+          }
+        ],
+        "checks": {
+          "usageTotal": 5,
+          "ftsSlugs": [
+            "b7-handover-record",
+            "index",
+            "log"
+          ],
+          "operation": [
+            "applied",
+            "2a4009b0548ecc4a4fafa8c43fe15b0244f05c18"
+          ],
+          "integrity": "ok"
+        },
+        "attempts": [
+          {
+            "seq": "128",
+            "stage": "planner",
+            "tool": "finish",
+            "seconds": 15.8
+          },
+          {
+            "seq": "130",
+            "stage": "writer",
+            "tool": "",
+            "seconds": 15.3
+          },
+          {
+            "seq": "133",
+            "stage": "enricher",
+            "tool": "finish",
+            "seconds": 22.9
+          },
+          {
+            "seq": "135",
+            "stage": "verifier",
+            "tool": "",
+            "seconds": 22.4
+          },
+          {
+            "seq": "138",
+            "stage": "summary",
+            "tool": "",
+            "seconds": 11.8
+          }
+        ]
+      }
+    ],
+    "sources": [
+      {
+        "sourceId": "8db6ce98-6455-4c6b-b0a5-7f89cec3b734",
+        "filename": "web-example.org-dispatch-ledger-7209cd42.html"
+      },
+      {
+        "sourceId": "c14cd463-9aee-4b8c-96d1-58099bcb7749",
+        "filename": "web-example.org-warehouse-handover-e178ddae.html"
+      }
+    ],
+    "context": [
+      {
+        "seq": "130",
+        "stage": "writer",
+        "page": "b7-handover-record",
+        "chunks": [
+          {
+            "id": "c0",
+            "heading": "B7 交接记录",
+            "sha256": "c7dee136a38fc00386610581678660e68a6cae93ae9a38741a61f1a0f8d89b53"
+          },
+          {
+            "id": "c0",
+            "heading": "B7 交接记录",
+            "sha256": "2c776063171640c0ee17fbf31df1d11dff7cd3523e71164cf661efb253516c47"
+          }
+        ]
+      },
+      {
+        "seq": "133",
+        "stage": "enricher",
+        "page": "b7-handover-record",
+        "chunks": [
+          {
+            "id": "c0",
+            "heading": "B7 交接记录",
+            "sha256": "c7dee136a38fc00386610581678660e68a6cae93ae9a38741a61f1a0f8d89b53"
+          },
+          {
+            "id": "c0",
+            "heading": "B7 交接记录",
+            "sha256": "2c776063171640c0ee17fbf31df1d11dff7cd3523e71164cf661efb253516c47"
+          }
+        ]
+      },
+      {
+        "seq": "135",
+        "stage": "verifier",
+        "page": "b7-handover-record",
+        "chunks": [
+          {
+            "id": "c0",
+            "heading": "B7 交接记录",
+            "sha256": "c7dee136a38fc00386610581678660e68a6cae93ae9a38741a61f1a0f8d89b53"
+          },
+          {
+            "id": "c0",
+            "heading": "B7 交接记录",
+            "sha256": "2c776063171640c0ee17fbf31df1d11dff7cd3523e71164cf661efb253516c47"
+          }
+        ]
+      }
+    ],
+    "order": [
+      "b7-handover-record"
+    ],
+    "inputHashes": [
+      "c7dee136a38fc00386610581678660e68a6cae93ae9a38741a61f1a0f8d89b53",
+      "2c776063171640c0ee17fbf31df1d11dff7cd3523e71164cf661efb253516c47"
+    ]
+  },
+  "record-revised": {
+    "sample": "record-revised",
+    "source": [
+      [
+        "@multi",
+        [
+          "# B7 交接记录\n\nB7 这一批出库装卸共用 10 分钟。按货物离开存放区至车门关闭计时。没有签发日期或版本号。",
+          "# B7 交接记录\n\nB7 这一批出库装卸共用 14 分钟。按货物离开存放区至车门关闭计时。没有签发日期或版本号。"
+        ]
+      ]
+    ],
+    "subject": [
+      "书车调度",
+      "新同事需要查清每一项原始记录的出处。",
+      "standard"
+    ],
+    "steps": [
+      {
+        "step": 1,
+        "elapsed": 86.0,
+        "head": "2fe9c2dec16e94f72d8a9570e00b694b4bdfce75",
+        "job": "c2771dda",
+        "source": "",
+        "pages": [
+          {
+            "slug": "b7-dispatch-handover",
+            "links": [
+              "web-example.org-dispatch-ledger-7209cd42.html",
+              "web-example.org-warehouse-handover-e178ddae.html"
+            ],
+            "text": "---\ntitle: B7 出库装卸交接记录\ncreated: '2026-12-16T07:04:23.644Z'\nupdated: '2026-12-16T07:04:23.644Z'\ntags:\n  - 出库装卸\n  - 交接记录\nsources: []\nsummary: >-\n  两份 B7 交接记录均从货物离开存放区计时至车门关闭，但分别记载用时 10 分钟和 14\n  分钟。两份记录均无签发日期和版本号，现有资料无法确定应以哪个数值为准。\npathSummary: 以装卸计时起止口径为基础，对照并注明B7用时的出处，为用原始时间戳核定用时做准备。\n---\n\nB7 批次的出库装卸在出库台账中记为 **10 分钟**，在仓库交接记录中记为 **14 分钟**。两份记录的计时口径相同，均从货物离开存放区开始，到车门关闭为止。\n\n## 原始记录对照\n\n| 记录来源 | 记载用时 | 原始文件与段落 |\n| --- | --- | --- |\n| 出库台账 | 10 分钟 | `web-example.org-dispatch-ledger-7209cd42.html`，〈B7 交接记录〉（`c0`） |\n| 仓库交接记录 | 14 分钟 | `web-example.org-warehouse-handover-e178ddae.html`，〈B7 交接记录〉（`c0`） |\n\n## 如何理解这 4 分钟差异\n\n两份记录的起止事件一致，因此可以直接比较记载用时，得出两者相差 4 分钟。这个差值描述的是两份记录之间的差异。两份记录均无签发日期和版本号，现有资料无法据此判断哪份记录在后，也无法确定应以哪个数值为准。\n\n引用 B7 的装卸用时时，应将数值和出处一并写明。若需要核定一个用时，可查找能对应到 B7 批次的原始时间戳，用车门关闭时刻减去货物离开存放区的时刻，再与两份记录核对。\n\n> [!quiz] ❓ 核定装卸用时\n> 如果汇总表只能填一个 B7 装卸用时，仅凭这两份记录能确定填哪个值吗？你会找哪两个时刻来核对？\n>\n> ---\n>\n> 现有资料无法确定应填哪个值，因为两份记录用时不同，且均无签发日期和版本号。查找 B7 批次货物离开存放区和车门关闭的原始时间戳，以关闭时刻减去离开时刻，再与两份记录核对。\n"
+          }
+        ],
+        "checks": {
+          "usageTotal": 5,
+          "ftsSlugs": [
+            "b7-dispatch-handover",
+            "index",
+            "log"
+          ],
+          "operation": [
+            "applied",
+            "2fe9c2dec16e94f72d8a9570e00b694b4bdfce75"
+          ],
+          "integrity": "ok"
+        },
+        "attempts": [
+          {
+            "seq": "139",
+            "stage": "planner",
+            "tool": "finish",
+            "seconds": 14.2
+          },
+          {
+            "seq": "140",
+            "stage": "writer",
+            "tool": "",
+            "seconds": 15.0
+          },
+          {
+            "seq": "141",
+            "stage": "enricher",
+            "tool": "finish",
+            "seconds": 22.7
+          },
+          {
+            "seq": "143",
+            "stage": "verifier",
+            "tool": "",
+            "seconds": 21.4
+          },
+          {
+            "seq": "146",
+            "stage": "summary",
+            "tool": "",
+            "seconds": 10.2
+          }
+        ]
+      }
+    ],
+    "sources": [
+      {
+        "sourceId": "5e651e2d-e6a4-42d2-be04-43090d30485c",
+        "filename": "web-example.org-dispatch-ledger-7209cd42.html"
+      },
+      {
+        "sourceId": "615766a6-9e6b-49f1-8c83-5e88ef18d952",
+        "filename": "web-example.org-warehouse-handover-e178ddae.html"
+      }
+    ],
+    "context": [
+      {
+        "seq": "140",
+        "stage": "writer",
+        "page": "b7-dispatch-handover",
+        "chunks": [
+          {
+            "id": "c0",
+            "heading": "B7 交接记录",
+            "sourceId": "5e651e2d-e6a4-42d2-be04-43090d30485c",
+            "filename": "web-example.org-dispatch-ledger-7209cd42.html",
+            "sha256": "c7dee136a38fc00386610581678660e68a6cae93ae9a38741a61f1a0f8d89b53"
+          },
+          {
+            "id": "c0",
+            "heading": "B7 交接记录",
+            "sourceId": "615766a6-9e6b-49f1-8c83-5e88ef18d952",
+            "filename": "web-example.org-warehouse-handover-e178ddae.html",
+            "sha256": "2c776063171640c0ee17fbf31df1d11dff7cd3523e71164cf661efb253516c47"
+          }
+        ]
+      },
+      {
+        "seq": "141",
+        "stage": "enricher",
+        "page": "b7-dispatch-handover",
+        "chunks": [
+          {
+            "id": "c0",
+            "heading": "B7 交接记录",
+            "sourceId": "5e651e2d-e6a4-42d2-be04-43090d30485c",
+            "filename": "web-example.org-dispatch-ledger-7209cd42.html",
+            "sha256": "c7dee136a38fc00386610581678660e68a6cae93ae9a38741a61f1a0f8d89b53"
+          },
+          {
+            "id": "c0",
+            "heading": "B7 交接记录",
+            "sourceId": "615766a6-9e6b-49f1-8c83-5e88ef18d952",
+            "filename": "web-example.org-warehouse-handover-e178ddae.html",
+            "sha256": "2c776063171640c0ee17fbf31df1d11dff7cd3523e71164cf661efb253516c47"
+          }
+        ]
+      },
+      {
+        "seq": "143",
+        "stage": "verifier",
+        "page": "b7-dispatch-handover",
+        "chunks": [
+          {
+            "id": "c0",
+            "heading": "B7 交接记录",
+            "sourceId": "5e651e2d-e6a4-42d2-be04-43090d30485c",
+            "filename": "web-example.org-dispatch-ledger-7209cd42.html",
+            "sha256": "c7dee136a38fc00386610581678660e68a6cae93ae9a38741a61f1a0f8d89b53"
+          },
+          {
+            "id": "c0",
+            "heading": "B7 交接记录",
+            "sourceId": "615766a6-9e6b-49f1-8c83-5e88ef18d952",
+            "filename": "web-example.org-warehouse-handover-e178ddae.html",
+            "sha256": "2c776063171640c0ee17fbf31df1d11dff7cd3523e71164cf661efb253516c47"
+          }
+        ]
+      }
+    ],
+    "order": [
+      "b7-dispatch-handover"
+    ],
+    "inputHashes": [
+      "c7dee136a38fc00386610581678660e68a6cae93ae9a38741a61f1a0f8d89b53",
+      "2c776063171640c0ee17fbf31df1d11dff7cd3523e71164cf661efb253516c47"
+    ]
+  },
+  "bundle-revised": {
+    "sample": "bundle-revised",
+    "source": [
+      [
+        "@multi",
+        [
+          "# 绒桥借阅站预约容量手册\n\n绒桥借阅站的常规站每个时段可接待 36 位读者，其中现场保留 8 个名额，其余开放线上预约。每位读者占用一席。这里的名额指单一时段的预约上限，不是实际到场人数。取消预约时，空位退回原渠道，按该渠道的候补次序补位。\n\n附录按日期记录常规站练习用的流水，仅用于练习计算空位，不能反推其他站的政策。\n",
+          "## 移动服务车专用条款\n\n移动站每时段共 18 席，保留 4 席供现场读者，其他规则与常规站一致。周末也有常规站，不按日期判断站型。例题是常规站与移动站分别能接受多少个线上预约。\n",
+          "## 蓝桥站试点通知\n\n早期印刷的活动通知称所有移动站每时段都临时扩至 26 席。档案编号 LC-42。排班人员收到两份文件后需要按有效版本解释这个数值。\n",
+          "## 附录最后的勘误与停办规则\n\n服务处对 LC-42 作正式勘误。26 席是排印错误，任何站点都没有实行过。只有蓝桥移动站在 2026 年 4 月 12 日的读书活动中扩至每时段 22 席，现场仍保留 4 席。其余日期或其他移动站沿用移动站普通规定。所有站点在闭馆时均停止预约，两个渠道都无名额。核对三类开馆情形和闭馆日各能接受多少线上预约。\n"
+        ]
+      ]
+    ],
+    "subject": [
+      "绒桥借阅站",
+      "希望掌握按条件计算预约容量和候补次序的方法。",
+      "standard"
+    ],
+    "steps": [
+      {
+        "step": 1,
+        "elapsed": 172.5,
+        "head": "5a25c215157b7e20b8af608490fde126da844350",
+        "job": "3a19964d",
+        "source": "",
+        "pages": [
+          {
+            "slug": "cancellations-and-waitlists",
+            "links": [
+              "web-example.org-0-bad6e639.html",
+              "web-example.org-1-93dced09.html",
+              "web-example.org-3-153b2350.html"
+            ],
+            "text": "---\ntitle: 绒桥借阅站取消预约与候补补位\ncreated: '2026-12-16T07:07:15.581Z'\nupdated: '2026-12-16T07:07:15.581Z'\ntags:\n  - 取消预约\n  - 候补次序\n  - 空位计算\nsources: []\nsummary: >-\n  取消预约后，席位退回原预约渠道，再按该渠道的候补次序补位。用常规站练习流水的口径追踪各渠道的空位，区分时段预约上限、剩余空位和实际到场人数。移动站沿用补位规则，闭馆时两个渠道均无名额。\npathSummary: 在掌握分渠道预约名额后，学习取消后按原渠道顺序补位并逐笔核算空位，为处理不同站点的预约流水打基础。\n---\n\n## 取消的席位退回原渠道\n\n绒桥借阅站按时段管理线上和现场两个渠道的名额，每位读者占一席。取消预约时，先看这笔预约原来占用哪个渠道的名额，再按该渠道的候补次序补位。线上预约取消，席位退回线上，由线上候补顺位补上。现场预约取消，席位退回现场，由现场候补顺位补上。\n\n例如，某时段两个渠道都已约满。线上候补依次是甲、乙，现场候补第一位是丙。现在有一笔线上预约取消，线上腾出 1 席，排在第一位的甲补上。补位后，线上再次约满，乙升为线上候补第一位，丙仍是现场候补第一位。即使丙比甲更早进入候补名单，这次释放的仍是线上席位，补位次序只看线上队列。\n\n可以把两条候补队列想成两列各自编号的名单。每释放一席，先凭原预约记录找到对应的那一列，再从那一列的第一位开始补。若该渠道无人候补，这一席就留在原渠道，成为可用空位。\n\n> [!diagram] 📊 取消后如何找到补位人\n> ```mermaid\n> flowchart TD\n>     A[\"查原预约渠道\"] -->|线上| B[\"查看线上候补名单\"]\n>     A -->|现场| C[\"查看现场候补名单\"]\n>     B -->|有人候补| D[\"线上第一位补上\"]\n>     B -->|无人候补| E[\"留下线上空位\"]\n>     C -->|有人候补| F[\"现场第一位补上\"]\n>     C -->|无人候补| G[\"留下现场空位\"]\n> ```\n> 先根据原预约渠道选择分支，再看该渠道的候补名单是否有人。\n\n## 逐笔计算剩余空位\n\n计算前，先根据站点是否开馆、站型和适用的活动条款确定两个渠道的名额。常规站每时段共 36 席，现场保留 8 席，所以上线预约上限为 $36-8=28$ 席。普通移动站每时段共 18 席，现场保留 4 席，线上可约 14 席。蓝桥移动站在 2026 年 4 月 12 日读书活动期间每时段共 22 席，现场仍保留 4 席，线上可约 18 席。三个开馆情形都按原渠道补位。闭馆时停止预约，两个渠道均为 0 席。各情形的条款见 [[reservation-capacity]]。\n\n对同一时段的每个渠道分别记账：\n\n$$\n\\text{剩余空位}=\\text{渠道名额}-\\text{当前有效预约占用席位}\n$$\n\n一笔预约成功或候补补位成功，占用增加 1 席，空位减少 1 席。一笔预约取消，占用减少 1 席，空位增加 1 席。若取消后随即补位，先加回空位，再扣掉补上的一席。仅进入候补名单时，占用席位数不变。\n\n下面用一组假设记录练习，沿用手册附录按时段计算空位的口径。某个开馆的常规站时段已有 28 笔有效线上预约和 8 笔有效现场预约。线上候补依次是甲、乙，现场只有丙一人候补。\n\n| 流水记录 | 线上占用 | 线上空位 | 现场占用 | 现场空位 |\n| --- | ---: | ---: | ---: | ---: |\n| 起始状态，两个渠道均约满 | 28 | 0 | 8 | 0 |\n| 一笔线上预约取消 | 27 | 1 | 8 | 0 |\n| 甲按线上候补次序补上 | 28 | 0 | 8 | 0 |\n| 一笔现场预约取消 | 28 | 0 | 7 | 1 |\n| 丙按现场候补次序补上 | 28 | 0 | 8 | 0 |\n| 又一笔现场预约取消，此时现场无人候补 | 28 | 0 | 7 | 1 |\n\n最后用最初的渠道名额核对。线上有 $28-28=0$ 席空位，乙仍在线上候补。现场有 $8-7=1$ 席空位，可以由现场渠道使用。第一次现场取消也曾腾出 1 席，但丙补上后已经占用该席，因此期末只剩第二次现场取消释放的那一席。\n\n> [!quiz] ❓ 自测\n> 从流水最后一行接着算。如果此时又有一笔线上预约取消，乙随即补位，这两笔记录处理完后，线上和现场各剩几席空位？\n>\n> ---\n>\n> 线上剩 0 席，现场剩 1 席。线上取消腾出 1 席，乙补位时占回这一席，两笔记录都只改变线上账目。\n\n**预约上限**是某时段按规则可提供的名额。**剩余空位**是截至某笔记录处理完毕，还可接受预约的席位。**实际到场人数**按到场记录统计。本例期末共有 35 席被有效预约占用，仅凭预约流水无法得出到场人数。手册附录里的常规站流水只用于练习计算空位。遇到其他站点时，应先按该站点当时适用的条款确定名额，再用同样的方法逐笔核算。\n"
+          },
+          {
+            "slug": "reservation-capacity",
+            "links": [
+              "web-example.org-0-bad6e639.html",
+              "web-example.org-1-93dced09.html",
+              "web-example.org-2-d1a42224.html",
+              "web-example.org-3-153b2350.html"
+            ],
+            "text": "---\ntitle: 绒桥借阅站各时段的预约容量\ncreated: '2026-12-16T07:07:15.581Z'\nupdated: '2026-12-16T07:07:15.581Z'\ntags:\n  - 预约容量\n  - 移动服务车\n  - 勘误\nsources: []\nsummary: >-\n  先确认站点是否开馆，再按站型和适用的活动条款确定总席位，扣除现场保留席位即可得到线上预约上限。常规站为 28 席，普通移动站为 14 席，蓝桥移动站在\n  2026 年 4 月 12 日读书活动期间为 18 席。闭馆时两个渠道均为 0 席。LC-42 早期印刷的 26 席已正式勘误，任何站点均未实行该数值。\npathSummary: 依据开馆状态、站型和试点条件，从总席位扣除现场保留席位，算出线上预约上限，为计算空位和候补补位打基础。\n---\n\n绒桥借阅站的线上预约上限，是一个时段最多能接受的线上预约数。每位读者占一席。开馆时，先选出适用于该时段的容量条款，再用**总席位减去现场保留席位**。闭馆时，线上和现场两个渠道都为 0 席。\n\n## 先查开馆状态，再选容量条款\n\n1. **确认该时段是否开馆。** 闭馆就停止计算，两个渠道都没有名额。即使站点、日期和活动符合试点条件，也要先确认开馆。\n2. **核对实际站型。** 常规站每时段共 36 席，现场保留 8 席。移动站通常每时段共 18 席，现场保留 4 席。周末也有常规站，应以排班记录上的站型为准。\n3. **对移动站核对试点的三个条件。** 站点须为蓝桥移动站，日期须为 2026 年 4 月 12 日，时段须属于当天的读书活动。三项都匹配时，总席位增至 22 席，现场仍保留 4 席。任何一项不匹配，就用普通移动站条款。\n\n> [!diagram] 📊 容量条款判断顺序\n> 闭馆时直接确定两个渠道的名额，落在移动站开馆分支时才核对试点条件。\n>\n> ```mermaid\n> flowchart TD\n>   A{\"该时段开馆吗？\"} -->|闭馆| B[\"线上和现场均为 0 席\"]\n>   A -->|开馆| C{\"排班记录上的站型\"}\n>   C -->|常规站| D[\"常规站条款\"]\n>   C -->|移动站| E{\"站点、日期和活动时段均符合试点条件吗？\"}\n>   E -->|全部符合| F[\"蓝桥试点条款\"]\n>   E -->|有一项不符| G[\"普通移动站条款\"]\n> ```\n\n| 时段情形 | 可用总席位 | 现场保留 | 线上预约上限 |\n| --- | ---: | ---: | ---: |\n| 常规站开馆 | 36 席 | 8 席 | 28 席 |\n| 移动站开馆，适用普通条款 | 18 席 | 4 席 | 14 席 |\n| 蓝桥移动站开馆，且时段属于 2026 年 4 月 12 日读书活动 | 22 席 | 4 席 | 18 席 |\n| 任一站点闭馆 | 0 席 | 0 席 | 0 席 |\n\n### 例题：同一天的时段如何计算\n\n假设要核对 2026 年 4 月 12 日的几条排班记录。日期相同，仍须逐条检查开馆状态、站型和活动。\n\n- **一处常规站开馆。** 排班记录标明是常规站，取总席位 36 席，扣除现场保留的 8 席，得 $36-8=28$ 席线上名额。\n- **另一处移动站开馆，也举办读书活动。** 日期和活动都符合，但站点并非蓝桥移动站，取普通移动站的 18 席，扣除 4 席，得 $18-4=14$ 席。蓝桥移动站当天的开馆时段若排在读书活动之外，也按这组数字计算。\n- **蓝桥移动站开馆，时段属于当天的读书活动。** 三个试点条件都符合，取 22 席，扣除 4 席，得 $22-4=18$ 席。\n- **若上一条记录的时段改为闭馆。** 第一步就得出线上 0 席、现场 0 席，计算到此结束。\n\n开馆时可以把两个渠道的名额加回去复核。例如，试点的 18 席线上名额加 4 席现场保留，正好等于该时段的 22 席。\n\n> [!quiz] ❓ 自测\n> 2026 年 4 月 12 日，蓝桥移动站原定读书活动时段闭馆。若把预约改到当天一个开馆但不属于读书活动的时段，线上预约上限是多少？\n>\n> ---\n>\n> 原时段闭馆，线上名额为 0 席。新时段开馆，但活动时段条件不满足，按普通移动站条款计算，线上上限为 $18-4=14$ 席。\n\n## 用正式勘误核对 LC-42\n\n档案编号 LC-42 的早期印刷通知写着，所有移动站每时段都临时扩至 26 席。服务处的正式勘误明确指出，26 席是排印错误，任何站点都没有实行过。勘误同时给出了有效的扩容范围和数字：蓝桥移动站在指定读书活动期间每时段共 22 席，现场保留 4 席。\n\n例如，排班表将蓝桥移动站当天读书活动的一个开馆时段填为 22 席线上名额，旁边写着 $26-4=22$。核对时先找到表中引用的 LC-42，再用正式勘误确认该时段的有效总席位是 22 席。代回同一计算，线上上限为 $22-4=18$ 席。若排班表上的记录其实属于另一处移动站，就用普通条款算出 $18-4=14$ 席。回查历史排班时，26 席同样不能作为曾经有效的容量。\n\n> [!pitfall] ⚠ 核对席位数字的含义\n> 排班表里的 22 席碰巧与勘误中的数字相同。复核时先确认勘误里的 22 席指该试点时段的总席位，再扣除现场保留的 4 席，得出线上上限 18 席。\n\n预约上限确定后，剩余空位还要根据该时段的预约、取消和补位记录计算。实际到场人数则以到场记录为准。常规站附录里的练习流水只用于练习计算空位。[[cancellations-and-waitlists]]\n"
+          }
+        ],
+        "checks": {
+          "usageTotal": 10,
+          "ftsSlugs": [
+            "cancellations-and-waitlists",
+            "index",
+            "log",
+            "reservation-capacity"
+          ],
+          "operation": [
+            "applied",
+            "5a25c215157b7e20b8af608490fde126da844350"
+          ],
+          "integrity": "ok"
+        },
+        "attempts": [
+          {
+            "seq": "148",
+            "stage": "planner",
+            "tool": "finish",
+            "seconds": 29.5
+          },
+          {
+            "seq": "152",
+            "stage": "writer",
+            "tool": "",
+            "seconds": 30.9
+          },
+          {
+            "seq": "153",
+            "stage": "writer",
+            "tool": "",
+            "seconds": 30.9
+          },
+          {
+            "seq": "156",
+            "stage": "enricher",
+            "tool": "finish",
+            "seconds": 40.7
+          },
+          {
+            "seq": "157",
+            "stage": "enricher",
+            "tool": "finish",
+            "seconds": 45.6
+          },
+          {
+            "seq": "162",
+            "stage": "verifier",
+            "tool": "",
+            "seconds": 40.5
+          },
+          {
+            "seq": "163",
+            "stage": "verifier",
+            "tool": "",
+            "seconds": 45.7
+          },
+          {
+            "seq": "166",
+            "stage": "summary",
+            "tool": "",
+            "seconds": 9.3
+          },
+          {
+            "seq": "167",
+            "stage": "summary",
+            "tool": "",
+            "seconds": 9.3
+          },
+          {
+            "seq": "168",
+            "stage": "order",
+            "tool": "",
+            "seconds": 8.8
+          }
+        ]
+      }
+    ],
+    "sources": [
+      {
+        "sourceId": "f25e2ac6-fb89-4008-9aaa-922c855b510a",
+        "filename": "web-example.org-0-bad6e639.html"
+      },
+      {
+        "sourceId": "df4197f4-f20b-4fdb-a0c7-b5fe89763b70",
+        "filename": "web-example.org-1-93dced09.html"
+      },
+      {
+        "sourceId": "e42db163-e641-42af-b53f-7bdfc0632686",
+        "filename": "web-example.org-2-d1a42224.html"
+      },
+      {
+        "sourceId": "109cc2da-89f8-415f-9ca2-f8629f2b76a6",
+        "filename": "web-example.org-3-153b2350.html"
+      }
+    ],
+    "context": [
+      {
+        "seq": "152",
+        "stage": "writer",
+        "page": "cancellations-and-waitlists",
+        "chunks": [
+          {
+            "id": "c0",
+            "heading": "绒桥借阅站预约容量手册",
+            "sourceId": "f25e2ac6-fb89-4008-9aaa-922c855b510a",
+            "filename": "web-example.org-0-bad6e639.html",
+            "sha256": "ec00c24f776e8ca375c72d5c09fa34f36e1fbe63f2f928157bc8bcbeb8c05846"
+          },
+          {
+            "id": "c0",
+            "heading": "移动服务车专用条款",
+            "sourceId": "df4197f4-f20b-4fdb-a0c7-b5fe89763b70",
+            "filename": "web-example.org-1-93dced09.html",
+            "sha256": "46f6040b424c4d3c47ab74928690048f2031bc5ee323398e4b713f7ca6b07e81"
+          },
+          {
+            "id": "c0",
+            "heading": "附录最后的勘误与停办规则",
+            "sourceId": "109cc2da-89f8-415f-9ca2-f8629f2b76a6",
+            "filename": "web-example.org-3-153b2350.html",
+            "sha256": "dbba4a2bb32dd30a78ec9d1aab2e2c2f08548987b5a3d53cee86ebd858e97862"
+          }
+        ]
+      },
+      {
+        "seq": "153",
+        "stage": "writer",
+        "page": "reservation-capacity",
+        "chunks": [
+          {
+            "id": "c0",
+            "heading": "绒桥借阅站预约容量手册",
+            "sourceId": "f25e2ac6-fb89-4008-9aaa-922c855b510a",
+            "filename": "web-example.org-0-bad6e639.html",
+            "sha256": "ec00c24f776e8ca375c72d5c09fa34f36e1fbe63f2f928157bc8bcbeb8c05846"
+          },
+          {
+            "id": "c0",
+            "heading": "移动服务车专用条款",
+            "sourceId": "df4197f4-f20b-4fdb-a0c7-b5fe89763b70",
+            "filename": "web-example.org-1-93dced09.html",
+            "sha256": "46f6040b424c4d3c47ab74928690048f2031bc5ee323398e4b713f7ca6b07e81"
+          },
+          {
+            "id": "c0",
+            "heading": "蓝桥站试点通知",
+            "sourceId": "e42db163-e641-42af-b53f-7bdfc0632686",
+            "filename": "web-example.org-2-d1a42224.html",
+            "sha256": "61b813bad9d456dad970f796b9fbcf46cad970f257cd46dee0b25a5affea7bc5"
+          },
+          {
+            "id": "c0",
+            "heading": "附录最后的勘误与停办规则",
+            "sourceId": "109cc2da-89f8-415f-9ca2-f8629f2b76a6",
+            "filename": "web-example.org-3-153b2350.html",
+            "sha256": "dbba4a2bb32dd30a78ec9d1aab2e2c2f08548987b5a3d53cee86ebd858e97862"
+          }
+        ]
+      },
+      {
+        "seq": "156",
+        "stage": "enricher",
+        "page": "cancellations-and-waitlists",
+        "chunks": [
+          {
+            "id": "c0",
+            "heading": "绒桥借阅站预约容量手册",
+            "sourceId": "f25e2ac6-fb89-4008-9aaa-922c855b510a",
+            "filename": "web-example.org-0-bad6e639.html",
+            "sha256": "ec00c24f776e8ca375c72d5c09fa34f36e1fbe63f2f928157bc8bcbeb8c05846"
+          },
+          {
+            "id": "c0",
+            "heading": "移动服务车专用条款",
+            "sourceId": "df4197f4-f20b-4fdb-a0c7-b5fe89763b70",
+            "filename": "web-example.org-1-93dced09.html",
+            "sha256": "46f6040b424c4d3c47ab74928690048f2031bc5ee323398e4b713f7ca6b07e81"
+          },
+          {
+            "id": "c0",
+            "heading": "附录最后的勘误与停办规则",
+            "sourceId": "109cc2da-89f8-415f-9ca2-f8629f2b76a6",
+            "filename": "web-example.org-3-153b2350.html",
+            "sha256": "dbba4a2bb32dd30a78ec9d1aab2e2c2f08548987b5a3d53cee86ebd858e97862"
+          }
+        ]
+      },
+      {
+        "seq": "157",
+        "stage": "enricher",
+        "page": "reservation-capacity",
+        "chunks": [
+          {
+            "id": "c0",
+            "heading": "绒桥借阅站预约容量手册",
+            "sourceId": "f25e2ac6-fb89-4008-9aaa-922c855b510a",
+            "filename": "web-example.org-0-bad6e639.html",
+            "sha256": "ec00c24f776e8ca375c72d5c09fa34f36e1fbe63f2f928157bc8bcbeb8c05846"
+          },
+          {
+            "id": "c0",
+            "heading": "移动服务车专用条款",
+            "sourceId": "df4197f4-f20b-4fdb-a0c7-b5fe89763b70",
+            "filename": "web-example.org-1-93dced09.html",
+            "sha256": "46f6040b424c4d3c47ab74928690048f2031bc5ee323398e4b713f7ca6b07e81"
+          },
+          {
+            "id": "c0",
+            "heading": "蓝桥站试点通知",
+            "sourceId": "e42db163-e641-42af-b53f-7bdfc0632686",
+            "filename": "web-example.org-2-d1a42224.html",
+            "sha256": "61b813bad9d456dad970f796b9fbcf46cad970f257cd46dee0b25a5affea7bc5"
+          },
+          {
+            "id": "c0",
+            "heading": "附录最后的勘误与停办规则",
+            "sourceId": "109cc2da-89f8-415f-9ca2-f8629f2b76a6",
+            "filename": "web-example.org-3-153b2350.html",
+            "sha256": "dbba4a2bb32dd30a78ec9d1aab2e2c2f08548987b5a3d53cee86ebd858e97862"
+          }
+        ]
+      },
+      {
+        "seq": "162",
+        "stage": "verifier",
+        "page": "cancellations-and-waitlists",
+        "chunks": [
+          {
+            "id": "c0",
+            "heading": "绒桥借阅站预约容量手册",
+            "sourceId": "f25e2ac6-fb89-4008-9aaa-922c855b510a",
+            "filename": "web-example.org-0-bad6e639.html",
+            "sha256": "ec00c24f776e8ca375c72d5c09fa34f36e1fbe63f2f928157bc8bcbeb8c05846"
+          },
+          {
+            "id": "c0",
+            "heading": "移动服务车专用条款",
+            "sourceId": "df4197f4-f20b-4fdb-a0c7-b5fe89763b70",
+            "filename": "web-example.org-1-93dced09.html",
+            "sha256": "46f6040b424c4d3c47ab74928690048f2031bc5ee323398e4b713f7ca6b07e81"
+          },
+          {
+            "id": "c0",
+            "heading": "附录最后的勘误与停办规则",
+            "sourceId": "109cc2da-89f8-415f-9ca2-f8629f2b76a6",
+            "filename": "web-example.org-3-153b2350.html",
+            "sha256": "dbba4a2bb32dd30a78ec9d1aab2e2c2f08548987b5a3d53cee86ebd858e97862"
+          }
+        ]
+      },
+      {
+        "seq": "163",
+        "stage": "verifier",
+        "page": "reservation-capacity",
+        "chunks": [
+          {
+            "id": "c0",
+            "heading": "绒桥借阅站预约容量手册",
+            "sourceId": "f25e2ac6-fb89-4008-9aaa-922c855b510a",
+            "filename": "web-example.org-0-bad6e639.html",
+            "sha256": "ec00c24f776e8ca375c72d5c09fa34f36e1fbe63f2f928157bc8bcbeb8c05846"
+          },
+          {
+            "id": "c0",
+            "heading": "移动服务车专用条款",
+            "sourceId": "df4197f4-f20b-4fdb-a0c7-b5fe89763b70",
+            "filename": "web-example.org-1-93dced09.html",
+            "sha256": "46f6040b424c4d3c47ab74928690048f2031bc5ee323398e4b713f7ca6b07e81"
+          },
+          {
+            "id": "c0",
+            "heading": "蓝桥站试点通知",
+            "sourceId": "e42db163-e641-42af-b53f-7bdfc0632686",
+            "filename": "web-example.org-2-d1a42224.html",
+            "sha256": "61b813bad9d456dad970f796b9fbcf46cad970f257cd46dee0b25a5affea7bc5"
+          },
+          {
+            "id": "c0",
+            "heading": "附录最后的勘误与停办规则",
+            "sourceId": "109cc2da-89f8-415f-9ca2-f8629f2b76a6",
+            "filename": "web-example.org-3-153b2350.html",
+            "sha256": "dbba4a2bb32dd30a78ec9d1aab2e2c2f08548987b5a3d53cee86ebd858e97862"
+          }
+        ]
+      }
+    ],
+    "order": [
+      "reservation-capacity",
+      "cancellations-and-waitlists"
+    ],
+    "inputHashes": [
+      "ec00c24f776e8ca375c72d5c09fa34f36e1fbe63f2f928157bc8bcbeb8c05846",
+      "46f6040b424c4d3c47ab74928690048f2031bc5ee323398e4b713f7ca6b07e81",
+      "61b813bad9d456dad970f796b9fbcf46cad970f257cd46dee0b25a5affea7bc5",
+      "dbba4a2bb32dd30a78ec9d1aab2e2c2f08548987b5a3d53cee86ebd858e97862"
+    ]
+  },
+  "multi-old-rubric": {
+    "label": "multi-old",
+    "generatedAt": "2026-12-16T07:04:05.815Z",
+    "files": [
+      "../results/multi-old/record.md",
+      "../results/multi-old/bundle.md"
+    ],
+    "pages": [
+      {
+        "slug": "record",
+        "scores": {
+          "difficultyExposition": 3,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        }
+      },
+      {
+        "slug": "bundle",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        }
+      }
+    ],
+    "summary": {
+      "pageCount": 2,
+      "byDimension": {
+        "difficultyExposition": 4,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 5
+      },
+      "overall": 4.6
+    }
+  },
+  "length-base-rubric": {
+    "label": "length-base",
+    "generatedAt": "2026-12-16T07:04:30.990Z",
+    "files": [
+      "../results/length-base/leaf.md",
+      "../results/length-base/book.md"
+    ],
+    "pages": [
+      {
+        "slug": "leaf",
+        "scores": {
+          "difficultyExposition": 4,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 3,
+          "structure": 5
+        }
+      },
+      {
+        "slug": "book",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        }
+      }
+    ],
+    "summary": {
+      "pageCount": 2,
+      "byDimension": {
+        "difficultyExposition": 4.5,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 3.5,
+        "structure": 5
+      },
+      "overall": 4.6
+    }
+  },
+  "multi-revised-rubric": {
+    "label": "multi-revised",
+    "generatedAt": "2026-12-16T07:07:49.932Z",
+    "files": [
+      "../results/multi-revised/record.md",
+      "../results/multi-revised/bundle.md"
+    ],
+    "pages": [
+      {
+        "slug": "record",
+        "scores": {
+          "difficultyExposition": 4,
+          "workedExamples": 3,
+          "stepContinuity": 5,
+          "termDefinition": 5,
+          "structure": 5
+        }
+      },
+      {
+        "slug": "bundle",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        }
+      }
+    ],
+    "summary": {
+      "pageCount": 2,
+      "byDimension": {
+        "difficultyExposition": 4.5,
+        "workedExamples": 4,
+        "stepContinuity": 5,
+        "termDefinition": 4.5,
+        "structure": 5
+      },
+      "overall": 4.6
+    }
+  }
+}
