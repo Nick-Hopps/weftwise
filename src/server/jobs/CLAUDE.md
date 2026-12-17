@@ -48,13 +48,18 @@ stopWorker()
 - **终态事件契约**：service 业务事件 → 带 attempt fencing 的状态迁移 → 对应 `job:*` 状态事件 → provenance 对账。complete/fail/requeue/requestCancel 的 CAS 未命中时旧 Worker 静默退出，不发布与 jobs 表冲突的状态事件；重复取消已取消任务返回 `already-terminal`。
 - **Research 对账**：job 真正完成或最终失败后调用 `reconcileResearchProvenanceForJob(jobId)`；自动 retry 中间态不对账。worker 启动和维护 tick 再扫描未完成 run，补偿 cancel route、进程崩溃和终态 hook 失败；该扫描先于 operation GC，确保 operation IDs 仍可物化。
 
+### `transition.ts`
+
+`recordTransition` 在同一 SQLite 写事务内先执行原状态迁移，成功后才追加事件。用于 Worker 的完成、失败、自动重试。`cancelJobWithEvent` 统一 Worker、任务 API 和已批准工作流的取消。单条日志语句失败且事务仍有效时记录错误并保留状态，避免重复执行业务。若只有日志写入触发独立事务整体回滚，用相同条件单独补存状态一次。嵌套在审批事务时仍向上抛错，不能绕开审批。Research 对账在提交后进行。
+
 ### `events.ts`
 
 ```ts
 emit(jobId, type, message, data?): void
-// 1) 写入 job_events 表（持久化给 SSE 续播用）
-// 2) 推送给内存中的活跃 SSE 订阅者
+createEventStream(jobId, lastEventId?, fullHistory?): ReadableStream
 ```
+
+`emit` 写入 `job_events`，SSE 首次读取和随后每秒都用 `getJobStreamSnapshot` 在同一读事务中读取事件和任务状态。默认逐条按原事件名称传输。任务详情请求 `format=history` 时每个 `job:history` 帧含至多 100 条 `JobStreamEvent`，保留原类型、消息和时间，帧 ID 为本批末条 ID。终态仍单发 `final`，不参与日志计数或断点。仅能回放 DB 未清理的历史。
 
 ## 数据模型（`jobs` 表）
 
@@ -114,6 +119,7 @@ Phase 3C 的 Ask AI 工作流命令不直接暴露 queue：`workflow.status` 通
 ```
 src/server/jobs/
 ├── queue.ts      # 对 jobs-repo 的薄封装
+├── transition.ts # 状态及对应事件同一事务提交
 ├── worker.ts     # 轮询 + 租约 + 重试 + 并发调度（runningJobs + decideClaim）
 └── events.ts     # job_events 写入 + SSE 分发
 ```
@@ -122,6 +128,8 @@ src/server/jobs/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | 增加 transition.ts，同步提交 Worker 终结、自动重试与取消的状态及事件，CAS 未命中不发布。区分独立日志回滚与外层审批回滚。 |
+| 2026-12-17 | SSE 首屏和每次增量均读取一致快照。可选批量历史，保留传统命名事件协议与 final。 |
 | 2026-09-02 | 定期维护（成熟度阶梯 + sweep）整体退役：`page_maturity` 启动期 DROP、maintenance settings key 清理、sweep/成熟度回写/邻居唤醒全链删除；re-enrich 手动/对话触发保留。spec/plan 见 `docs/{specs,plans}/2026-09-02-maintenance-retirement.md` |
 | 2026-07-20 | 全局任务恢复查询会额外读取 failed Ingest，并只依据 `result.error.code=url-auth-required` 纳入 SSE 回放；具体 origin/source/challenge 身份继续取持久化 job event，凭证不进入 jobs/job_events |
 | 2026-07-20 | `failJob` 对 `url-auth-required` 只持久化安全的 code/status/authOrigin，供无 checkpoint 的认证失败 Ingest 在刷新后恢复；Cookie/Authorization 不复制到 result/event/job params |

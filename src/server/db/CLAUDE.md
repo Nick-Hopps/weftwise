@@ -45,7 +45,7 @@
 
 `searchWorkspacePages` 按原匹配顺序去重，再调用 `wiki/search-preview.ts` 处理命令面板预览。
 
-`getPageDirectory(subjectId)` 同时返回本主题页面与含别名的标题映射，`getTitleToSlugMap` 复用该查询。
+`previousPageSlugs` 列出同主题中未被实体页占用的旧地址。`getPageDirectory(subjectId)` 同时返回本主题页面与含别名的标题映射，`getTitleToSlugMap` 复用该查询。`getPageAliases` 只取本主题旧地址和目标。`pageTitleMap` 和 `pageAliasSlugs` 使当前索引与写入校验复用映射规则。
 
 > 作用域由 `subjectId` 参数或 `WikiPage.subjectId` 携带；跨主题查询使用显式独立接口。
 
@@ -63,7 +63,7 @@
 
 ### `task-center-repo.ts`
 
-任务页和顶栏只读任务摘要。`taskOverview` 读取在途记录、最近 8 条终态和至多 5 条需登录的采集。`trackedTasks` 按 ID 批量补查。`taskPage` 按创建时间、ID 倒序读取每页 40 条，支持显式主题、状态、关键词和定位。界面将已终结的失败任务映射为取消。列表不返回原始参数、完整结果或堆栈，网址去掉用户信息、查询与片段。
+任务页和顶栏只读任务摘要。`taskOverview` 读取在途记录、最近 8 条终态和至多 5 条需登录的采集。`trackedTasks` 按 ID 批量补查。`taskPage` 按创建时间、ID 倒序读取每页 40 条，支持显式主题、状态、关键词和定位。关键词兼容任务类型内部值及中英文界面名称。SQLite 搜索注册确定性的 `task_public_label`，查询与回传共用同一去敏逻辑。界面将已终结的失败任务映射为取消。列表不返回原始参数、完整结果或堆栈，网址去掉用户信息、查询与片段。
 
 ### `jobs-repo.ts`
 
@@ -77,6 +77,7 @@
 - `listRecentJobs(filter, limit)` / `listLatestCompletedLint(subjectId)` —— 分别用于有界状态恢复与单行最新 lint CAS
 - `getOrCreateJobAtomic(...)` —— `BEGIN IMMEDIATE` 内只查同 subject/type 的在途或仍可复用 completed 候选，再由 matcher 精确匹配 context
 - `reingestSourceAtomic(...)` / `findLatestIngestJobForSource(subjectId, sourceId)` —— 通过 JSON 表达式索引精确读取同源 ingest；reingest 会读取全部 active 并优先复用 exact-context job，否则任取 active 阻止新建；DELETE 查询只需任一 active；只有无 active 才取最新 terminal，再原子重排或创建
+- `getJobStreamSnapshot(jobId, afterId?)` 在同一读事务检查待发送记录和任务状态。事务结束后再编码 SSE，避免等待网络时持锁。
 - `getJobEvents(jobId, afterId?)` —— 按 SQLite rowid 插入顺序读取；afterId 先解析 cursor rowid，避免同毫秒随机 UUID 漏事件
 
 ### `sources-repo.ts`
@@ -160,13 +161,13 @@
 
 - `page_reading_progress` 以 `(subject_id, slug)` 为主键，按主题和更新时间建索引。启动建表与 `drizzle/0016_page_reading_progress.sql` 均可重复执行。表只外键关联主题，重建 `pages` 不会级联删除阅读数据。缺行即未读，不从 `page_evidence`、高亮或历史推断，不迁移其他进度。
 - `listProgress` 只读取当前主题有效文章摘要，按最近一次阅读时间倒序，过滤 meta。`getProgress` 返回位置和记录版本。`storeProgress` 由 `reading-path/progress.ts` 在 IMMEDIATE 事务内调用，写前核对当前正文 SHA-256 和 revision，成功生成新 revision。回看只更新最后位置，不降低最远进度。100 仅表示已读。
-- `seen_body` 仅保存最新一次完整阅读或确认时的 gzip 正文。`current_version` 随索引维护，`seen_version` 只在更新基准时变化。只比较换行统一后的正文，按需解压对比。主动确认不改变阅读时间排名。
-- 页面移动迁移记录，删除在提交成功后清理，删主题和 reset 按范围移除。保留同库有效记录，空库重建和主题 ZIP 不能还原位置与已读正文基准。
+- `seen_body` 仅保存最新一次完整阅读或确认时的 gzip 正文。`current_version` 仅按规范页维护，有阅读记录却只剩同名扁平旧文件时拒绝改绑。`seen_version` 只在更新基准时变化。只比较换行统一后的正文，按需解压对比。主动确认不改变阅读时间排名。
+- 页面移动迁移记录，删除在提交成功后清理，删主题和 reset 按范围移除。显式重建缺页清理与索引更新同事务，缺失主题目录不能据此清除阅读记录。保留同库有效记录，空库重建和主题 ZIP 不能还原位置与已读正文基准。
 
 ### 难点、解释卡片与高亮 repositories
 
 - `difficulty-repo.ts`：`concept_difficulties` 保存 planner 难点先验；证据派生后验只在 `profile/difficulty-io.ts` 读取时组合，不写回先验。
-- `explain-cards-repo.ts`：卡片及 base64 例图 DB 主存，状态为 `generating / ready / failed`；并入正文后删除卡片，不保留 `merged` 终态。`listAssets(cardId)` 供并入时转存仍被正文引用的图片。`retryFailedCard` 按主题、页面、卡片 ID 和失败状态原子更新并返回胜出的行。`setPageCollapsed` 一次更新当前页的非生成中卡片。
+- `explain-cards-repo.ts`：卡片及 base64 例图 DB 主存，状态为 `generating / ready / failed`；并入正文后 `deleteMergedCard` 只删除与已并入版本相符的卡片，例图同语句级联清除。新版本继续留存，不增加 `merged` 状态。`listAssets(cardId)` 供并入时转存仍被正文引用的图片。`retryFailedCard` 按主题、页面、卡片 ID 和失败状态原子更新并返回胜出的行。`setPageCollapsed` 一次更新当前页的非生成中卡片。`patchCard` 修改正文必须以原页、状态和内容作为基准，单独折叠不受影响，释放按过期时间检查。`settleGeneration` 同时匹配生成中状态和本轮开始时间，移动页面时保留生成中卡的时间标识。
 - `highlights-repo.ts`：高亮颜色与 `PersistedTextRangeAnchor` 主存；不改 vault，不追加掌握度证据。删页/move/删 Subject/reset 负责生命周期清理或迁移。
 - 高亮、未并入卡片/例图、会话、证据、设置等无法只靠 vault 重建；`db:rebuild` 是内容索引恢复工具，不是完整应用备份恢复。
 
@@ -297,6 +298,14 @@ src/server/db/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | getPageAliases 提供当前主题旧地址，标题及别名与变更集校验复用相同构建规则。 |
+| 2026-12-17 | 解释卡并入完成时以同主题、页面、卡片、状态和原文为删除条件，图片按 FK 级联。 |
+| 2026-12-17 | getJobStreamSnapshot 以单个只读事务读取事件与任务终态，避免跨连接漏掉最后一条记录。 |
+| 2026-12-17 | 任务搜索从界面词表匹配类型，只搜索清理后可见的标题。状态、主题、定位与游标使用同一筛选条件。 |
+| 2026-12-17 | 旧路径查询按主题和规范路径筛选，优先排除被实体页占用的别名。 |
+| 2026-12-17 | 阅读版本拒绝把同名旧文件视为已经移动或删除的原页。 |
+| 2026-12-17 | 显式重建在同一事务中完成来源恢复与缺页进度清理。 |
+| 2026-12-17 | 卡片人工编辑、原卡重试、手动结束与流的收尾均按各自条件更新。 |
 | 2026-12-17 | P6 复用 app_settings 保存行距和正文宽度。增加任务摘要、定位及筛选读取，无需新表。 |
 | 2026-12-17 | P5 增加主题标识表和兼容迁移、来源数与页面关联查询。悬空关系不计为可打开文章，也不允许作为零引用来源删除。 |
 | 2026-12-17 | P4 提供范围受限的最近阅读查询，继续复用原有阅读记录与角色区分的消息存储。 |

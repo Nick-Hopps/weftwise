@@ -66,10 +66,12 @@ job retry，完整提交成功后删除。凭证本身不进入事件、job resu
 
 ### 阅读交互服务（Web 同步/SSE + 例图后台任务）
 
+选文高亮、深入解释和配图提议共用 `createMarkdownBlockAnchor` 的正文版本核验。配图在实际生成提议时重新检查，不依赖问答开始时的旧判断。
+
 - `highlight-service.ts`：校验页面存在、单块选区与锚点；创建/改色/删除/列表只写读 DB，高亮不写正文、不记掌握度证据、不入队。
-- `explain-card-service.ts` 的 `prepareExplainCard` 读取页级难点，新建时规范化块锚点。重试时复用原卡，检查主题、页面、失败状态并重新解析原锚点。匹配不唯一时拒绝重试。仅 `finalizeExplainCard` 存正文、记深挖证据并按需排 `card-image`。取消和失败都不记成功证据。
+- `explain-card-service.ts` 的 `prepareExplainCard` 读取页级难点，新建时规范化块锚点。重试时复用原卡，检查主题、页面、失败状态并重新解析原锚点。匹配不唯一时拒绝重试。`finalizeExplainCard` 核验本轮开始时间和生成中状态，成功才存正文、按卡片最新页面记深挖证据并按需排 `card-image`。取消和失败都不记成功证据。
 - `card-image-service.ts`：Worker 生图，复用 `ingest:image`，图片留在 DB 卡片暂存区。
-- `mergeExplainCardIntoPage`：重定位锚点，保留页面其他文本；只将仍被卡片正文引用的图片转存 vault，正文+资产同一 Saga。成功后删卡及 DB 例图，失败保留卡片可重试；没有 `merged` 终态。
+- `mergeExplainCardIntoPage`：重定位锚点，保留页面其他文本；只将仍被卡片正文引用的图片转存 vault，正文+资产同一 Saga。写入前核对确认版本。成功仅移除该版本及其 DB 例图，清理失败或已变更时返回留存，不重复写入。正文写入失败保留卡片可重试。没有 `merged` 终态。
 
 ### `query-service.ts` — 任务类型 `'save-to-wiki'` + agentic 工具循环 + 多轮记忆
 
@@ -107,7 +109,7 @@ job retry，完整提交成功后删除。凭证本身不进入事件、job resu
 
 ### `pending-action-service.ts` — 持久化写入审批状态机
 
-创建预览时以 strict schema 规范化并哈希服务端 payload，页面/move/History/workflow/TagBatch 均只生成 plan；批准前不创建或取消 job、不写 Vault。Chat action 绑定 conversation，Tags 工作台 action 以 NULL conversation 按 Subject 恢复；TagBatch 使用独立 schema，不扩张 Query 的 `wiki.preview_change` 工具面。选区配图走专用入口：服务端读取 canonical 非 meta 页，把客户端完整块 offset 规范化为原文/prefix/suffix 锚点。批准时原子 claim、复算 hash 与同一 plan，HEAD 变化会刷新 preview 并要求重新批准；配图会重新定位锚点并原子创建 `image-insert` job。页面、move、TagBatch 与 History 仍走 Saga；workflow start 的 job insert + action applied、workflow cancel 的 job 终止 + action applied 分别在同一 SQLite IMMEDIATE transaction 中提交，失败整体回滚。取消提交后再发送 `job:cancelled` 并 best-effort 对账 Research provenance。`pending_actions.operation` CHECK 同步提供 Drizzle 迁移与启动期原子兼容重建，保留历史行并拒绝未知 operation。该能力复用现有 `query` LLM task，图片生成复用 `ingest:image`，因此 `llm-config.example.json` 无需更新。
+创建预览时以 strict schema 规范化并哈希服务端 payload，页面/move/History/workflow/TagBatch 均只生成 plan；批准前不创建或取消 job、不写 Vault。Chat action 绑定 conversation，Tags 工作台 action 以 NULL conversation 按 Subject 恢复；TagBatch 使用独立 schema，不扩张 Query 的 `wiki.preview_change` 工具面。选区配图走专用入口：服务端读取 canonical 非 meta 页，把客户端完整块 offset 规范化为原文/prefix/suffix 锚点。批准时原子 claim、复算 hash 与同一 plan，HEAD 变化会刷新 preview 并要求重新批准；配图会重新定位锚点并原子创建 `image-insert` job。页面、move、TagBatch 与 History 仍走 Saga；workflow start 的 job insert + action applied、workflow cancel 的 job 终止 + action applied 分别在同一 SQLite IMMEDIATE transaction 中提交，失败整体回滚。`pending-action-finalizer.ts` 内的取消状态与 `job:cancelled` 在同一事务提交，提交后 `reportWorkflowCancellation` 仅做 Research provenance 对账。`pending_actions.operation` CHECK 同步提供 Drizzle 迁移与启动期原子兼容重建，保留历史行并拒绝未知 operation。该能力复用现有 `query` LLM task，图片生成复用 `ingest:image`，因此 `llm-config.example.json` 无需更新。
 
 ### `image-insert-service.ts` — 任务类型 `'image-insert'`
 
@@ -360,6 +362,10 @@ src/server/services/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | 区分解释卡并入前内容冲突与并入后新版留存，清理失败不再诱导重复写入。 |
+| 2026-12-17 | 审批取消在最终化事务内记录 job:cancelled，回滚时一并撤回，对账在事务外。 |
+| 2026-12-17 | 高亮、解释与配图审批按创建锚点时的实际正文验证选区版本。 |
+| 2026-12-17 | 解释生成结束按本轮开始时间核验，未更新卡片时不写证据和例图任务。 |
 | 2026-12-17 | P5 对本次体检中已移出的条目保留可追溯的只读结果，处置理由支持双语。 |
 | 2026-12-16 | 解释卡重试复用原文选区和 ID，失败和中止不进入并入流程。 |
 | 2026-12-16 | 采集引用的网页快照按实际版本名提交。 |

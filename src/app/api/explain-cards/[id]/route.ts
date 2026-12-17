@@ -21,7 +21,7 @@ const PatchSchema = z.union([
     }),
 ]);
 
-/** 编辑卡片正文 / 切换收起态。并入正文的卡片会被删除，这里只服务仍存活的卡片。 */
+/** 修改卡片正文时校验编辑基准，单独折叠不覆盖内容。 */
 export async function PATCH(request: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const authError = requireAuth(request);
   if (authError) return authError;

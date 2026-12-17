@@ -91,9 +91,9 @@ Runtime 支持 sequence/map/fanout/verify/supplement；阶段页面经 overlay �
 
 ## 11. Ask AI 与批准执行
 
-`ask-ai-floating-panel.tsx` 在悬浮、停靠、收起时保留同一聊天实例。停靠宽 400px，与阅读助手互斥。Zustand 记住各主题最后的会话 ID，`use-chat-draft.ts` 按主题和会话把草稿与引用写入 sessionStorage。首次收到会话编号时迁移下一问。恢复会话并行加载消息和待审批操作，切换时终止旧流，恢复失败可以重试。
+`ask-ai-floating-panel.tsx` 在悬浮、停靠、收起时保留同一聊天实例。停靠宽 400px，与阅读助手互斥。Zustand 记住各主题最后的会话 ID，`use-chat-draft.ts` 按主题和会话把草稿与引用写入 sessionStorage。首张审批卡或回答结束首次提供会话编号时迁移下一问。被拒的问题和新输入若同时存在，通过切换草稿分别取回，保持各自的摘录。恢复会话并行加载消息和待审批操作，切换时终止旧流，恢复失败可以重试。
 
-`messageReferences` 中的文章或文件由 Web 端在当前主题重新查证。明确的摘录可脱离当前文章，只有仍附加的本页正文选区能提供 `selection` 块坐标。来源不会写入页面追问证据。草稿、手动选文和回答 citations 的用途各自独立。
+`messageReferences` 中的文章或文件由 Web 端在当前主题重新查证。明确的摘录可脱离当前文章，只有仍附加的本页正文选区能提供 `selection` 块坐标。新选段按原始正文指纹校验，失效时保留摘录，需重新选取才能用于配图。来源不会写入页面追问证据。草稿、手动选文和回答 citations 的用途各自独立。
 
 阅读 `services/query-service.ts`、`query-intent.ts`、`query-tools.ts`、`citation-extract.ts`、`pending-action-service.ts` 与 `pending-action-finalizer.ts`。
 
@@ -115,7 +115,7 @@ Lint 组合确定性扫描与语义证据校验。finding 身份包含 v1 描述
 
 阅读 `components/wiki/wiki-reading-view.tsx`、`explain-cards-layer.tsx`、`highlights-layer.tsx`、`quiz-block.tsx`，以及 `services/explain-card-service.ts`、`highlight-service.ts`、`profile/mastery.ts`、`profile/difficulty-io.ts`。
 
-解释卡片正文通过 Web SSE 生成。停止或异常结束保留失败卡，重试重新校验原文锚点并复用同一 ID。整页折叠按主题与页面一次更新，跳过生成中的卡片。追问只传引文和批注，不授予正文编辑能力。例图由 `card-image` job 生成并暂存 DB。并入时重定位块锚点，正文及仍引用的例图一起走 Saga；成功删卡、恢复阅读位置，失败保留可重试。
+解释卡片正文通过 Web SSE 生成。停止或异常结束保留失败卡，重试重新校验原文锚点并复用同一 ID。整页折叠按主题与页面一次更新，跳过生成中的卡片。追问只传引文和批注，不授予正文编辑能力。例图由 `card-image` job 生成并暂存 DB。并入时重定位块锚点，正文及仍引用的例图一起走 Saga。写入成功后仅删除版本仍然匹配的卡片，期间保存的新稿和例图继续保留。写入失败可核对后重试。
 
 高亮以块锚点 + 可见文本 quote/occurrence 定位，跳过 KaTeX 隐藏 MathML，使用 `Range.getClientRects()` 合成等高覆盖色带。高亮不改正文，也不算学习证据。
 
@@ -149,15 +149,15 @@ UI 状态放 Zustand，当前 persist v9。全局设置/读者背景由服务器
 
 侧栏宽度分别记忆，拖动分隔线或聚焦后按左右方向键调整，Home / End 到达当前边界，双击恢复单侧默认宽度。设置 → 通用 → 恢复默认布局重置本机左右栏。应用主题、字号与阅读记录保持不变。
 
-阅读布局由导航、正文与阅读助手组成。`layout/reading-dock.tsx` 把同一套目录、进度和页面动作接到右栏、抽屉及桌面工具栏。普通视图跟踪主滚动区，来源对照单独跟踪正文列。顶部和助手底部显示本次滚动到的正文比例，文末导航不计入分母。侧栏状态独立持久化，信息栏显示最远进度。短文在入场动画结束后复测，避免把临时位移算作可滚动内容。
+阅读布局由导航、正文与阅读助手组成。`layout/reading-dock.tsx` 把同一套目录、进度和页面动作接到右栏、抽屉及桌面工具栏。普通视图跟踪主滚动区，来源对照单独跟踪正文列。顶部和助手底部显示本次滚动到的正文比例，文末导航不计入分母。侧栏状态独立持久化，信息栏显示最远进度。单栏正文淡入时保持位置不变。浏览器历史额外保存距段首 48px 以内的留白，匹配不到原段落时退到章节或比例。短文在入场结束后复测。
 
-正文偏好通过全局设置注入根属性和 CSS 变量。阅读页显式传入 `interactive`，`lib/reading-media.ts` 在 KaTeX 处理前保留代码、公式、表格的块锚点。双链预览使用 `view=preview`，仅返回索引摘要等字段。阅读助手的出入链可能来自其他主题，`useSubjectDirectory` 用来源主题 ID 查找名称和跳转所需的 slug。`wiki/source-comparison.tsx` 负责分栏、调宽、文件滚动位置及缩放。选文定位限定在本地可见文本，`source-position.ts` 验证唯一匹配后创建 DOM Range。HTML 和 PDF 沿用独立预览。正文选区/空白双击触发问答，Graph 显示结构或掌握度。Subjects 支持创建、切换、删除和 ZIP 迁移，Tags/Health/History 复用工作台布局，Settings 汇集全局参数、读者背景、Web Search、模型和用量。Models 通过 `/api/settings/models` 检查本机 CLI、管理独立 Codex 授权和编辑文本路由。账号由 CLI 管理，路由以项目目录的 `llm-config.json` 为准。专用凭据目录必须与 vault 分离。修改默认文本模型会固定原有生图选择，向量和图片任务只读。
+正文偏好通过全局设置注入根属性和 CSS 变量。阅读页显式传入 `interactive`，`lib/reading-media.ts` 在 KaTeX 处理前保留代码、公式、表格的块锚点。双链预览使用 `view=preview`，仅返回索引摘要等字段。阅读助手的出入链可能来自其他主题，`useSubjectDirectory` 用来源主题 ID 查找名称和跳转所需的 slug。`wiki/source-comparison.tsx` 负责分栏、调宽、文件滚动位置及缩放。选文定位限定在本地可见文本，`source-position.ts` 验证唯一匹配后创建 DOM Range。HTML 和 PDF 沿用独立预览。正文选区/空白双击触发问答，Graph 显示结构或掌握度。解释卡并入前核对所见版本，写入期间有新稿时旧版已进正文，新版与卡片例图仍保留。Subjects 支持创建、切换、删除和 ZIP 迁移，Tags/Health/History 复用工作台布局，Settings 汇集全局参数、读者背景、Web Search、模型和用量。Models 通过 `/api/settings/models` 检查本机 CLI、管理独立 Codex 授权和编辑文本路由。账号由 CLI 管理，路由以项目目录的 `llm-config.json` 为准。专用凭据目录必须与 vault 分离。修改默认文本模型会固定原有生图选择，向量和图片任务只读。
 
 ### 设置、快捷键与任务
 
 打开设置，输入「行距」后快速调整并刷新文章。`layout/use-reading-preferences.ts` 合并连续修改，`lib/workspace-settings.ts` 读取工作台的脱敏视图，根布局读取同一份服务端排版。切到另一个浏览器时能读到相同正文设置。`lib/device-appearance.ts` 负责首帧配色与减少动效，`DeviceAppearance` 继续监听系统配色。`lib/workspace-shortcuts.ts` 提供速查、提示和按键匹配，`layout/use-workspace-shortcuts.ts` 统一处理导航。编辑器在本地处理保存。
 
-从顶栏打开 `/tasks`，对照 `shared/global-job-tracker.tsx` 和 `server/db/repos/task-center-repo.ts`。首页和菜单共用摘要。排队任务在执行前不占 SSE，详情与日志共用同一条流。旧事件可能先回放上次失败，再出现重试。`tasks/task-detail.tsx` 只在服务端发出 `final` 时确认本次结果。任务 ID 可以跨主题定位，打开文章前还要按任务的主题核对页面目录。取消、重试与登录恢复沿用各自的服务端约束。
+从顶栏打开 `/tasks`，对照 `shared/global-job-tracker.tsx` 和 `server/db/repos/task-center-repo.ts`。首页和菜单共用摘要，首批列表与摘要状态冲突时补查一次。历史可搜索中英界面中的任务类型。排队任务在执行前不占 SSE，详情与日志共用 `format=history` 流，按批取回保留期内的所有记录。研究结果按本次取文实际状态分别统计。旧事件可能先回放上次失败，再出现重试。`tasks/task-detail.tsx` 只在服务端发出 `final` 时确认本次结果。后台按七天保留期清理旧事件。`server/jobs/transition.ts` 让 Worker 的状态改变与事件对读取方同时可见，取消审批回滚时也一起撤回。任务 ID 可以跨主题定位，打开文章前还要按任务的主题核对页面目录。登录恢复必须同时匹配任务主题和最新登录请求的事件 ID。
 
 ### 编辑和管理
 
@@ -173,7 +173,7 @@ UI 状态放 Zustand，当前 persist v9。全局设置/读者背景由服务器
 
 1. Ingest：来源/入队 → claim/租约 → Planner/Writer/增益/核查 → pending → finalize → Saga → embedding → job 终态 → SSE。
 2. 对话写入：意图分类 → read/propose 工具 → 持久化预览 → 用户批准 → 重算并复核 HEAD → Saga 或原子工作流调度。
-3. 解释卡片：选区锚点 → SSE 文本 → 可选例图 job → 编辑/确认并入 → 页面与资产 Saga → 删除暂存卡片。
+3. 解释卡片：选区锚点 → SSE 文本 → 可选例图 job → 编辑/确认并入 → 页面与资产 Saga → 有条件地删除已确认的卡片版本。
 4. 高亮：可见文本选区 → 单块锚点 → DB 标记 → DOM Range → 几何覆盖层；不经过 LLM、job 或 vault 写入。
 
 从各模块 `__tests__/` 查看边界用例。与其记住测试数量，更应保留本轮实际运行的命令、输出与退出码：
@@ -185,4 +185,4 @@ npm run lint
 npm run build
 ```
 
-检索和讲解质量变更另跑对应 eval。`npm run db:rebuild` 会修改数据，仅在需要恢复内容索引时使用；先停止并发写入并保留一致性备份，恢复边界见第 3 步。
+检索和讲解质量变更另跑对应 eval。`npm run db:rebuild` 会修改数据，仅在需要恢复内容索引时使用；先停止并发写入并保留一致性备份。若有阅读记录的主题目录缺失或尚有未完成的维护，先检查挂载并完成恢复。恢复边界见第 3 步。

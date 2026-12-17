@@ -333,7 +333,7 @@ export const explainCards = sqliteTable(
     quote: text('quote').notNull(),
     section: text('section'),
     contentMd: text('content_md').notNull().default(''),
-    status: text('status').notNull().default('generating'), // generating|ready|failed（并入即删卡，无 merged 终态）
+    status: text('status').notNull().default('generating'), // generating|ready|failed（并入后只删匹配版本，无 merged 终态）
     collapsed: integer('collapsed').notNull().default(0),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
