@@ -19,6 +19,8 @@
   --accent: #555ac8;
   --strong: #474bb6;
   --brand: #3e4a6d;
+  --brand-warp: 62 74 109;
+  --brand-weft: 217 72 47;
   --green: #23806f;
   --warn: #ad641d;
   --red: #bb4758;
@@ -49,6 +51,8 @@
   --accent: #a7aaff;
   --strong: #b8baff;
   --brand: #b7bfdd;
+  --brand-warp: 147 163 207;
+  --brand-weft: 255 107 77;
   --green: #6eceb7;
   --warn: #edb76e;
   --red: #ff93a2;

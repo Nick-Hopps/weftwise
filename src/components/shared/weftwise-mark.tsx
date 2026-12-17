@@ -1,46 +1,34 @@
 import { cn } from '@/lib/cn';
 
-const WARP_XS = [14, 24, 34];
-/* 纬线呈波形穿行：穿第 1、3 根经线之下、压第 2 根之上 —— 织纹节奏是品牌规范，不得调整绘制顺序 */
-const WARP_OVER_XS = [14, 34];
-/* 正弦波纬线（幅 6、周期 20，波峰在经线之间），小尺寸下靠波形本身传达「编织」 */
-const WEFT_WAVE =
-  'M5.6 18.6 C6.7 18.2 7.9 18 9 18 C12.64 18 15.36 30 19 30 C22.64 30 25.36 18 29 18 C32.64 18 35.36 30 39 30 C40.8 30 42.7 28 44 25.8';
-
 interface WeftwiseMarkProps {
   size?: number;
   className?: string;
 }
 
-/** weftwise 品牌标志（织纹 mark），颜色走 --brand-warp / --brand-weft token 自动亮暗 */
+/** 朱红色带分两段绘制，在靛蓝色带后方穿入、前方穿出。 */
 export function WeftwiseMark({ size = 24, className }: WeftwiseMarkProps) {
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 48 48"
-      fill="none"
+      viewBox="0 0 1120 1120"
       aria-hidden
       className={cn('shrink-0', className)}
     >
-      <g className="stroke-[rgb(var(--brand-warp))]" strokeWidth={3.6} strokeLinecap="round">
-        {WARP_XS.map((x) => (
-          <line key={x} x1={x} y1={11} x2={x} y2={37} />
-        ))}
+      <g transform="translate(60 260) scale(1)">
+        <path
+          fill="rgb(var(--brand-weft))"
+          d="M235 407 316 207 Q361 96 448 96 H593 L499 286 330 515 242 464Z"
+        />
+        <path
+          fill="rgb(var(--brand-warp))"
+          d="M0 0H158L250 355C265 413 283 455 325 455C364 455 382 420 404 369L467 219C500 141 531 96 593 96C651 96 677 134 703 201L765 361Q783 408 814 432L772 537 616 497 545 259 488 397 482 412C438 521 392 600 279 600C171 600 118 532 88 416Z"
+        />
+        <path
+          fill="rgb(var(--brand-weft))"
+          d="M545 259 600 390C619 436 642 463 678 463C716 463 739 428 754 373L842 0H1000L905 414C878 530 809 600 693 600C591 600 534 535 501 441L488 397Z"
+        />
       </g>
-      <path
-        className="stroke-[rgb(var(--brand-weft))]"
-        d={WEFT_WAVE}
-        strokeWidth={3.6}
-        strokeLinecap="round"
-        fill="none"
-      />
-      <g className="stroke-[rgb(var(--brand-warp))]" strokeWidth={3.6} strokeLinecap="round">
-        {WARP_OVER_XS.map((x) => (
-          <line key={x} x1={x} y1={17.5} x2={x} y2={30.5} />
-        ))}
-      </g>
-      <circle className="fill-[rgb(var(--brand-weft))]" cx={45.8} cy={23.4} r={2.1} />
     </svg>
   );
 }

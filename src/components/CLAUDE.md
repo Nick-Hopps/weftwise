@@ -185,6 +185,7 @@
 
 ### `shared/`
 
+- `weftwise-mark.tsx` 用三段填充路径绘制双带 w，随品牌色令牌切换亮暗。桌面主题切换器、移动侧栏、首页空状态和设置关于页共用。
 - `global-job-tracker.tsx` 为顶栏和首页共享五秒轮询。仅对离开当前摘要的已追踪任务分批补查 ID，包括任务列表每次实际读取到的在途记录。按任务 ID、领取次数和状态去重终态通知。列表没有在途请求时由 `jobs-panel-state.ts` 清理不再追踪的去重记录。成功补查后消费同一轮次的观察，不能让还在等待刷新的旧缓存反复触发终态。首次请求尚未返回时若需更新，取消那笔过时请求后再读。未关闭的失败提示移出近期记录后仍按 ID 核对，取消后收回，补查时正在重试的继续追踪。活动状态或持续补查的旧任务变化时刷新列表，采集结束失效来源，成功的插图触发 `router.refresh()`。失败提示优先于普通成功。
 - `task-status.tsx` 提供一致的类型、标题、提交时间和状态文案。`use-tracked-ingest.ts` 只为首页当前运行的任务订阅进度，回放期间以服务端最终标记为准。
 - `jobs-panel.tsx` 与 `jobs-panel-state.ts` 提供顶栏入口、最近五项与任务定位。专注阅读和来源对照隐藏通知，保留需注意状态。登录和重试只能从实际任务详情主动触发。
@@ -273,13 +274,14 @@ src/components/
 ├── dashboard/    {continue-reading, reading-art, exploration, explorer, full-map, due-for-review}
 ├── graph/        {graph-data, graph-navigator, graph-labels, label-placement, force-simulation, use-wiki-graph, mini-graph-view, fullscreen-graph, graph-stylesheet, mastery-layer, mastery-inspector, empty-graph-state}
 ├── tasks/        {task-center, task-detail, task-actions}
-└── shared/       {global-job-tracker, jobs-panel, jobs-panel-state, task-status, job-detail-dialog, scrollbar-autohide}
+└── shared/       {weftwise-mark, global-job-tracker, jobs-panel, jobs-panel-state, task-status, job-detail-dialog, scrollbar-autohide}
 ```
 
 ## 变更记录 (Changelog)
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | 更新 `WeftwiseMark` 双带轮廓，保留尺寸、样式及装饰性语义。新增与静态品牌资产的路径一致性测试。 |
 | 2026-12-17 | 恢复浏览器历史时仅在匹配到原段落时使用段前距离。进度请求及切换到编辑器仍用原有位置格式。 |
 | 2026-12-17 | 解释卡并入确认绑定本次看到的内容。正文已更新但卡片仍在时提醒检查，同卡再次并入或手动删除后撤下提示。 |
 | 2026-12-17 | 编辑器预览只解析标题指向的标量别名，解析失败时复用文件头冒号修复。 |
