@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { resolveBlockStart, type BlockRange } from '@/lib/block-anchor-resolve';
 import { useI18n } from '@/components/i18n-provider';
 import { ExplainCardView } from './explain-card';
-import type { ExplainCard } from '@/lib/contracts';
+import type { ExplainCard, ExplainCardPatch } from '@/lib/contracts';
 
 /** 每张批注在原文块后拥有稳定的挂载点。锚点失配保留在正文尾部。 */
 export function ExplainCardsLayer({
@@ -24,7 +24,7 @@ export function ExplainCardsLayer({
   body: string;
   cards: ExplainCard[];
   streaming: { card: ExplainCard; text: string } | null;
-  onPatch: (id: string, patch: { contentMd?: string; collapsed?: boolean }) => Promise<void>;
+  onPatch: (id: string, patch: ExplainCardPatch) => Promise<void>;
   onRemove: (id: string) => Promise<void>;
   onMerge?: (id: string) => Promise<void>;
   onStop?: () => void;
@@ -35,11 +35,17 @@ export function ExplainCardsLayer({
   const hosts = useRef(new Map<string, HTMLElement>());
   const [slots, setSlots] = useState(hosts.current);
   const streamingCard = streaming?.card;
-  const allCards = useMemo(() => {
+  // 编辑中的卡片可能在另一窗口移动或消失，保留原挂载点直到用户复制并取消编辑。
+  const [editing, setEditing] = useState(new Map<string, ExplainCard>());
+  const current = useMemo(() => {
     const list = new Map(cards.map((card) => [card.id, card]));
     if (streamingCard) list.set(streamingCard.id, streamingCard);
-    return Array.from(list.values());
+    return list;
   }, [cards, streamingCard]);
+  const allCards = useMemo(
+    () => [...current.values(), ...Array.from(editing.values()).filter((card) => !current.has(card.id))],
+    [current, editing],
+  );
 
   useEffect(
     () => () => {
@@ -99,6 +105,15 @@ export function ExplainCardsLayer({
         )}
         <ExplainCardView
           card={card}
+          missing={!current.has(card.id)}
+          onEditingChange={(open) =>
+            setEditing((drafts) => {
+              const next = new Map(drafts);
+              if (open) next.set(card.id, card);
+              else next.delete(card.id);
+              return next;
+            })
+          }
           streamingText={streaming?.card.id === card.id ? streaming.text : undefined}
           stopped={stoppedId === card.id}
           onStop={onStop}

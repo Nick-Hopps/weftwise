@@ -77,13 +77,15 @@ export function prepareExplainCard(
 
 export function finalizeExplainCard(opts: {
   cardId: string;
+  generation: string;
   subjectId: string;
   pageSlug: string;
   section: string | null;
   fullText: string;
 }): { imageQueued: boolean } {
   const { content, imagePrompt } = parseImageDirective(opts.fullText);
-  cardsRepo.updateContent(opts.cardId, content, 'ready');
+  const card = cardsRepo.settleGeneration(opts.cardId, opts.generation, content);
+  if (!card) throw new Error('Explanation generation no longer active.');
 
   // 证据与例图都是 best-effort：卡片本体已落地，附属失败不回滚、不上抛
   //（recordEvidenceBatch 自带逐条 try/catch）。
@@ -91,7 +93,7 @@ export function finalizeExplainCard(opts: {
     {
       userId: LOCAL_USER_ID,
       subjectId: opts.subjectId,
-      slug: opts.pageSlug,
+      slug: card.pageSlug,
       kind: 'deep-explain-request',
       anchor: opts.section ?? undefined,
     },
@@ -191,10 +193,10 @@ export async function mergeExplainCardIntoPage(subject: Subject, cardId: string)
   cardsRepo.deleteCard(cardId);
 }
 
-export function failExplainCard(cardId: string): void {
+export function failExplainCard(cardId: string, generation: string): void {
   try {
-    cardsRepo.setStatus(cardId, 'failed');
+    cardsRepo.settleGeneration(cardId, generation);
   } catch (err) {
-    console.error('[explain-card] setStatus(failed) failed (ignored):', err);
+    console.error('[explain-card] settleGeneration(failed) failed (ignored):', err);
   }
 }

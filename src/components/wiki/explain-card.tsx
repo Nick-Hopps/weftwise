@@ -19,7 +19,7 @@ import { truncateForContext } from '@/lib/selection-text';
 import { useUIStore } from '@/stores/ui-store';
 import { cn } from '@/lib/cn';
 import { useI18n } from '@/components/i18n-provider';
-import type { ExplainCard as ExplainCardData } from '@/lib/contracts';
+import type { ExplainCard as ExplainCardData, ExplainCardPatch } from '@/lib/contracts';
 
 /**
  * 单张深入解释卡片（P2）：段落下方的浅色 aside。流式态只读增量文本；
@@ -34,6 +34,8 @@ import type { ExplainCard as ExplainCardData } from '@/lib/contracts';
  */
 export function ExplainCardView({
   card,
+  missing = false,
+  onEditingChange,
   streamingText,
   onPatch,
   onRemove,
@@ -43,8 +45,10 @@ export function ExplainCardView({
   stopped,
 }: {
   card: ExplainCardData;
+  missing?: boolean;
+  onEditingChange?: (active: boolean) => void;
   streamingText?: string;
-  onPatch: (id: string, patch: { contentMd?: string; collapsed?: boolean }) => Promise<void>;
+  onPatch: (id: string, patch: ExplainCardPatch) => Promise<void>;
   onRemove: (id: string) => Promise<void>;
   onMerge?: (id: string) => Promise<void>;
   onRetry?: (id: string) => Promise<void>;
@@ -52,7 +56,8 @@ export function ExplainCardView({
   stopped?: boolean;
 }) {
   const { t } = useI18n();
-  const [editing, setEditing] = useState(false);
+  const [base, setBase] = useState<ExplainCardPatch['base']>();
+  const editing = !!base;
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   // 并入是覆盖式正文写入：armed 两步确认（先例：orphan-source 删除）。
@@ -134,6 +139,16 @@ export function ExplainCardView({
         {generating && (
           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-label={t('explainCard.inProgress')} />
         )}
+        {card.recoverable && !isStreaming && !editing && (
+          <button
+            type="button"
+            className="focus-ring shrink-0 rounded px-2 py-1 text-link hover:bg-surface"
+            disabled={busy}
+            onClick={() => run(() => onPatch(card.id, { releaseGeneration: card.updatedAt }))}
+          >
+            {t('explainCard.release')}
+          </button>
+        )}
         {isStreaming && onStop && (
           <button
             type="button"
@@ -153,7 +168,9 @@ export function ExplainCardView({
               disabled={busy}
               onClick={() => {
                 setDraft(card.contentMd);
-                setEditing(true);
+                if (card.status === 'generating') return;
+                setBase({ pageSlug: card.pageSlug, status: card.status, contentMd: card.contentMd });
+                onEditingChange?.(true);
               }}
             >
               <Pencil className="h-3.5 w-3.5" />
@@ -183,9 +200,9 @@ export function ExplainCardView({
           </>
         )}
       </div>
-      {actionError && (
+      {(actionError || missing) && (
         <p role="alert" className="break-words py-2 text-xs text-danger">
-          {actionError}
+          {missing ? t('explainCard.missing') : actionError}
         </p>
       )}
       <div
@@ -204,24 +221,31 @@ export function ExplainCardView({
                 <textarea
                   className="w-full min-h-32 rounded border border-border bg-surface p-2 font-mono text-xs focus-ring"
                   value={draft}
+                  readOnly={busy || missing}
                   onChange={(e) => setDraft(e.target.value)}
                 />
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
                     className="focus-ring inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-xs hover:bg-subtle"
-                    onClick={() => setEditing(false)}
+                    disabled={busy}
+                    onClick={() => {
+                      setBase(undefined);
+                      setActionError(null);
+                      onEditingChange?.(false);
+                    }}
                   >
                     <X className="h-3 w-3" /> {t('common.cancel')}
                   </button>
                   <button
                     type="button"
-                    disabled={busy || !draft.trim()}
+                    disabled={busy || missing || generating || !draft.trim()}
                     className="focus-ring inline-flex items-center gap-1 rounded bg-accent px-2 py-1 text-xs text-white disabled:opacity-50"
                     onClick={() =>
                       run(async () => {
-                        await onPatch(card.id, { contentMd: draft });
-                        setEditing(false);
+                        await onPatch(card.id, { contentMd: draft, base });
+                        setBase(undefined);
+                        onEditingChange?.(false);
                       })
                     }
                   >

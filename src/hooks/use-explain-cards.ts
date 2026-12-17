@@ -5,7 +5,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch, useApiFetch } from '@/lib/api-fetch';
 import { createSSEParser } from '@/lib/sse-parser';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
-import type { ExplainCard, SelectionAnchorInput } from '@/lib/contracts';
+import { useI18n } from '@/components/i18n-provider';
+import type { ExplainCard, ExplainCardPatch, SelectionAnchorInput } from '@/lib/contracts';
 
 /**
  * 深入解释卡片（P2）：某页卡片列表 + 选区流式生成 + 编辑/收起/删除。
@@ -15,6 +16,7 @@ import type { ExplainCard, SelectionAnchorInput } from '@/lib/contracts';
 export function useExplainCards(pageSlug: string | null, subjectSlug?: string) {
   // 同名页导航时 RSC 和工作区状态可能分两次到达。在两者一致前不发请求。
   const subject = useCurrentSubject();
+  const { t } = useI18n();
   const subjectId = !subjectSlug || subjectSlug === subject.slug ? subject.id : null;
   const api = useApiFetch();
   const queryClient = useQueryClient();
@@ -39,7 +41,7 @@ export function useExplainCards(pageSlug: string | null, subjectSlug?: string) {
         (card) =>
           card.status === 'generating' &&
           card.id !== streaming?.card.id &&
-          Date.now() - Date.parse(card.updatedAt) < 600_000,
+          !card.recoverable,
       )
         ? 2_000
         : false,
@@ -184,16 +186,20 @@ export function useExplainCards(pageSlug: string | null, subjectSlug?: string) {
   );
 
   const patchCard = useCallback(
-    async (id: string, patch: { contentMd?: string; collapsed?: boolean }) => {
+    async (id: string, patch: ExplainCardPatch) => {
       const res = await apiFetch(`/api/explain-cards/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
       });
+      if (res.status === 409) {
+        void queryClient.invalidateQueries({ queryKey });
+        throw new Error(t(patch.contentMd === undefined ? 'explainCard.saveError' : 'explainCard.changed'));
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       queryClient.invalidateQueries({ queryKey });
     },
-    [queryClient, queryKey],
+    [queryClient, queryKey, t],
   );
 
   const removeCard = useCallback(

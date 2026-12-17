@@ -79,3 +79,17 @@ it('批量按钮只影响已结束的批注，失败保留操作入口', async (
   tree.rerender(<ExplainCardControls cards={[{ ...card, status: 'generating' }]} onCollapseAll={collapse} />);
   expect(screen.queryByRole('button', { name: 'Collapse all notes' })).toBeNull();
 });
+
+it('列表刷新移除了正在编辑的卡片，保留可复制的稿件，取消后收回', () => {
+  const view = render(<View cards={[card]} />);
+  fireEvent.click(screen.getByTitle('Edit'));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'manual work' } });
+  view.rerender(<View cards={[]} />);
+  expect(screen.getByRole('textbox').getAttribute('readonly')).not.toBeNull();
+  expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('manual work');
+  expect(screen.getByRole('alert').textContent).toContain('Copy');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(document.querySelector('[data-explain-card]')).toBeNull();
+});

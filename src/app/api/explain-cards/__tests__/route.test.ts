@@ -5,7 +5,7 @@ import { POST, PATCH } from '../route';
 const prepare = vi.fn();
 const fold = vi.fn();
 const prompt = vi.fn<(input: unknown) => string>().mockReturnValue('test');
-const card = { id: 'c', pageSlug: 'page', quote: '选区', section: null };
+const card = { id: 'c', updatedAt: '2026-12-17T00:12:14.000Z', pageSlug: 'page', quote: '选区', section: null };
 const finalize = vi.fn().mockReturnValue({ imageQueued: false });
 const fail = vi.fn();
 const stream = vi.fn();
@@ -24,7 +24,7 @@ vi.mock('@/server/services/explain-card-service', () => ({
     return { card };
   },
   finalizeExplainCard: (data: unknown) => finalize(data),
-  failExplainCard: (id: string) => fail(id),
+  failExplainCard: (id: string, generation: string) => fail(id, generation),
 }));
 vi.mock('@/server/llm/prompts/explain-card-prompt', () => ({
   EXPLAIN_CARD_SYSTEM_PROMPT: 'test',
@@ -62,12 +62,12 @@ it.each(['abort', 'error', 'truncated', 'finish'])('解释卡片收到部分正�
   expect(sse).toContain('event: delta');
   if (terminal === 'finish') {
     expect(sse).toContain('event: done');
-    expect(finalize).toHaveBeenCalledWith(expect.objectContaining({ fullText: 'half' }));
+    expect(finalize).toHaveBeenCalledWith(expect.objectContaining({ fullText: 'half', generation: card.updatedAt }));
     expect(fail).not.toHaveBeenCalled();
   } else {
     expect(sse).toContain('event: error');
     expect(sse).not.toContain('event: done');
-    expect(fail).toHaveBeenCalledWith('c');
+    expect(fail).toHaveBeenCalledWith('c', card.updatedAt);
     expect(finalize).not.toHaveBeenCalled();
   }
 });
@@ -131,6 +131,7 @@ it.each(['request', 'reader'])('主动中止 %s 立即停止模型、只标记�
   expect(signal.aborted).toBe(true);
   expect(failedImmediately).toBe(1);
   expect(fail).toHaveBeenCalledTimes(1);
+  expect(fail).toHaveBeenCalledWith('c', card.updatedAt);
   expect(finalize).not.toHaveBeenCalled();
 });
 
@@ -156,7 +157,7 @@ it.each(['unknown', 'length', 'content-filter'])(
     const sse = await res.text();
     expect(sse).toContain('event: error');
     expect(sse).not.toContain('event: done');
-    expect(fail).toHaveBeenCalledWith('c');
+    expect(fail).toHaveBeenCalledWith('c', card.updatedAt);
     expect(finalize).not.toHaveBeenCalled();
   },
 );

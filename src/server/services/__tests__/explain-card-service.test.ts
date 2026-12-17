@@ -14,7 +14,7 @@ vi.mock('../../wiki/wiki-store', () => ({
 
 const mockRetry = vi.hoisted(() => vi.fn());
 const mockCreateCard = vi.hoisted(() => vi.fn());
-const mockUpdateContent = vi.hoisted(() => vi.fn());
+const mockSettleGeneration = vi.hoisted(() => vi.fn());
 const mockSetStatus = vi.hoisted(() => vi.fn());
 const mockGetCard = vi.hoisted(() => vi.fn());
 const mockListAssets = vi.hoisted(() => vi.fn(() => [] as Array<{ id: string; mediaType: string; dataBase64: string }>));
@@ -22,7 +22,7 @@ const mockDeleteCard = vi.hoisted(() => vi.fn());
 vi.mock('../../db/repos/explain-cards-repo', () => ({
   retryFailedCard: (...a:unknown[]) => mockRetry(...a),
   createCard: (...a: unknown[]) => mockCreateCard(...a),
-  updateContent: (...a: unknown[]) => mockUpdateContent(...a),
+  settleGeneration: (...a: unknown[]) => mockSettleGeneration(...a),
   setStatus: (...a: unknown[]) => mockSetStatus(...a),
   getCard: (...a: unknown[]) => mockGetCard(...a),
   listAssets: (...a: unknown[]) => mockListAssets(...(a as [])),
@@ -60,7 +60,7 @@ const selection = {
 
 beforeEach(() => {
   mockCreateCard.mockReset().mockImplementation((input: object) => ({ id: 'card-1', status: 'generating', ...input }));
-  mockUpdateContent.mockReset();
+  mockSettleGeneration.mockReset().mockReturnValue({ pageSlug: 'tangent-space' });
   mockSetStatus.mockReset();
   mockEnqueue.mockClear();
   mockRecordEvidence.mockReset();
@@ -93,13 +93,13 @@ describe('prepareExplainCard', () => {
 describe('finalizeExplainCard', () => {
   it('剥例图标记 → 落卡 ready → 记 deep-explain-request 证据 → 入队 card-image', () => {
     const r = finalizeExplainCard({
-      cardId: 'card-1',
+      cardId: 'card-1', generation: 'g1',
       subjectId: 's1',
       pageSlug: 'tangent-space',
       section: '章节一',
       fullText: '深挖内容。\n\n<!--image: TBN basis-->',
     });
-    expect(mockUpdateContent).toHaveBeenCalledWith('card-1', '深挖内容。', 'ready');
+    expect(mockSettleGeneration).toHaveBeenCalledWith('card-1', 'g1', '深挖内容。');
     expect(mockRecordEvidence).toHaveBeenCalledWith(
       expect.arrayContaining([
         expect.objectContaining({
@@ -120,16 +120,16 @@ describe('finalizeExplainCard', () => {
   });
 
   it('无标记不入队；入队失败不影响卡片落地（best-effort）', () => {
-    const r1 = finalizeExplainCard({ cardId: 'c', subjectId: 's1', pageSlug: 'p', section: null, fullText: '纯文字。' });
+    const r1 = finalizeExplainCard({ cardId: 'c', generation: 'g1', subjectId: 's1', pageSlug: 'p', section: null, fullText: '纯文字。' });
     expect(mockEnqueue).not.toHaveBeenCalled();
     expect(r1.imageQueued).toBe(false);
 
     mockEnqueue.mockImplementationOnce(() => { throw new Error('queue boom'); });
     const r2 = finalizeExplainCard({
-      cardId: 'c2', subjectId: 's1', pageSlug: 'p', section: null,
+      cardId: 'c2', generation: 'g2', subjectId: 's1', pageSlug: 'p', section: null,
       fullText: 'x\n<!--image: y-->',
     });
-    expect(mockUpdateContent).toHaveBeenLastCalledWith('c2', 'x', 'ready');
+    expect(mockSettleGeneration).toHaveBeenLastCalledWith('c2', 'g2', 'x');
     expect(r2.imageQueued).toBe(false);
   });
 });
@@ -333,4 +333,14 @@ it('重试只从服务端卡片取原文，检查归属和现有锚点，再原�
   mockGetCard.mockReturnValue(failed);
   mockRetry.mockReturnValue(null);
   expect(retry).toThrow();
+});
+
+it('旧生成晚到时不登记证据、不排例图、不报告生成成功', () => {
+  mockSettleGeneration.mockReturnValueOnce(null);
+  expect(() => finalizeExplainCard({
+    cardId: 'c2', generation: 'old', subjectId: 's1', pageSlug: 'p', section: null,
+    fullText: 'x\n<!--image: y-->',
+  })).toThrow(/generation/i);
+  expect(mockRecordEvidence).not.toHaveBeenCalled();
+  expect(mockEnqueue).not.toHaveBeenCalled();
 });

@@ -34,9 +34,7 @@ const baseCard: ExplainCard = {
 const noop = async () => {};
 
 function renderCard(card: ExplainCard) {
-  return render(
-    <ExplainCardView card={card} onPatch={vi.fn(noop)} onRemove={vi.fn(noop)} />,
-  );
+  return render(<ExplainCardView card={card} onPatch={vi.fn(noop)} onRemove={vi.fn(noop)} />);
 }
 
 const body = () => document.querySelector('[data-explain-card-body]');
@@ -58,11 +56,7 @@ describe('ExplainCardView 展开/收起过渡', () => {
     expect(body()!.textContent).toContain('这里是深入解释的正文。');
 
     rerender(
-      <ExplainCardView
-        card={{ ...baseCard, collapsed: true }}
-        onPatch={vi.fn(noop)}
-        onRemove={vi.fn(noop)}
-      />,
+      <ExplainCardView card={{ ...baseCard, collapsed: true }} onPatch={vi.fn(noop)} onRemove={vi.fn(noop)} />,
     );
 
     const el = body();
@@ -149,4 +143,36 @@ it('单张折叠保存失败有可见反馈', async () => {
   expect(screen.getByRole('button', { name: 'Follow up' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { expanded: true }));
   expect((await screen.findByRole('alert')).textContent).toContain('offline');
+});
+
+it('另一窗口完成重试后编辑仍用打开时的基准，保存冲突保留手写内容', async () => {
+  const onPatch = vi.fn().mockRejectedValue(new Error('conflict'));
+  const props = { onPatch, onRemove: noop };
+  const view = render(<ExplainCardView card={{ ...baseCard, status: 'failed', contentMd: '' }} {...props} />);
+  fireEvent.click(screen.getByTitle('Edit'));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'manual' } });
+  view.rerender(<ExplainCardView card={baseCard} {...props} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect((await screen.findByRole('alert')).textContent).toContain('conflict');
+  expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('manual');
+  expect(onPatch).toHaveBeenCalledWith(baseCard.id, {
+    contentMd: 'manual',
+    base: { status: 'failed', contentMd: '', pageSlug: baseCard.pageSlug },
+  });
+});
+
+it('只有服务端确认已超时的非本地生成允许手动结束，点击不会直接发起重试', () => {
+  const onPatch = vi.fn(noop);
+  const onRetry = vi.fn(noop);
+  const card = { ...baseCard, status: 'generating' as const };
+  const props = { card, onPatch, onRetry, onRemove: noop };
+  const view = render(<ExplainCardView {...props} />);
+  expect(screen.queryByText('End stalled generation')).toBeNull();
+  const old = { ...card, recoverable: true };
+  view.rerender(<ExplainCardView {...props} card={old} streamingText="ongoing" onStop={noop} />);
+  expect(screen.queryByText('End stalled generation')).toBeNull();
+  view.rerender(<ExplainCardView {...props} card={old} />);
+  fireEvent.click(screen.getByRole('button', { name: 'End stalled generation' }));
+  expect(onPatch).toHaveBeenCalledWith(card.id, { releaseGeneration: card.updatedAt });
+  expect(onRetry).not.toHaveBeenCalled();
 });

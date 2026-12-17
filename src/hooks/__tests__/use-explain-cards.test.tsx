@@ -165,3 +165,15 @@ it('重试点击到第一帧之间不闪现失败状态，等待期间可以取�
   expect(result.current.stoppedId).toBe('same');
   expect(result.current.generating).toBe(false);
 });
+
+it('编辑冲突刷新卡片状态并向保留的编辑框提示冲突', async () => {
+  rows = [{ ...card, status: 'failed', contentMd: '' }];
+  const { result } = renderHook(() => useExplainCards('page'), { wrapper });
+  await waitFor(() => expect(result.current.cards[0]?.status).toBe('failed'));
+  rows = [{ ...card, status: 'ready', contentMd: 'generated' }];
+  write.mockResolvedValueOnce(Response.json({ code: 'CARD_CHANGED' }, { status: 409 }));
+  await act(async () => {
+    await expect(result.current.patchCard(card.id, { contentMd: 'manual' })).rejects.toThrow(/changed/i);
+  });
+  await waitFor(() => expect(result.current.cards[0]?.contentMd).toBe('generated'));
+});

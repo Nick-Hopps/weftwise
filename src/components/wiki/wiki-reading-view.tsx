@@ -472,6 +472,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
         onRemove={(id) => saveHighlight(pageHighlights.removeHighlight(id))}
       />
       <ExplainCardsLayer
+        key={JSON.stringify([subject.id, props.subjectSlug, slug])}
         containerRef={articleRef}
         body={props.content}
         cards={explainCards.cards}

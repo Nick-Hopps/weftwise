@@ -1413,6 +1413,14 @@ export function isEvidenceKind(value: string): value is EvidenceKind {
 // ── 深入解释卡片（P2：选区定向深挖的暂存区，可编辑、可并入正文）────────────
 export type ExplainCardStatus = 'generating' | 'ready' | 'failed';
 
+export interface ExplainCardPatch {
+  releaseGeneration?: string;
+  contentMd?: string;
+  collapsed?: boolean;
+  /** 编辑开始时的状态和正文。收起与展开不改变编辑基准。 */
+  base?: { pageSlug: string; status: 'ready' | 'failed'; contentMd: string };
+}
+
 export interface ExplainCard {
   id: string;
   subjectId: string;
@@ -1422,6 +1430,8 @@ export interface ExplainCard {
   section: string | null;
   contentMd: string;
   status: ExplainCardStatus;
+  /** 超过服务端等待期限才允许用户手动结束无本地流的旧生成。 */
+  recoverable?: boolean;
   collapsed: boolean;
   createdAt: string;
   updatedAt: string;

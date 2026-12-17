@@ -108,7 +108,7 @@ export async function POST(request: NextRequest) {
     if (settled) return;
     settled = true;
     generation.abort();
-    failExplainCard(card.id);
+    failExplainCard(card.id, card.updatedAt);
   };
   const stream = new ReadableStream<Uint8Array>({
     cancel: abort,
@@ -156,6 +156,7 @@ export async function POST(request: NextRequest) {
         if (!fullText.trim()) throw new Error('empty explanation');
         const { imageQueued } = finalizeExplainCard({
           cardId: card.id,
+          generation: card.updatedAt,
           subjectId: subject!.id,
           pageSlug: card.pageSlug,
           section: card.section,
@@ -166,7 +167,7 @@ export async function POST(request: NextRequest) {
       } catch (err) {
         if (!settled) {
           settled = true;
-          failExplainCard(card.id);
+          failExplainCard(card.id, card.updatedAt);
           emit('error', { message: err instanceof Error ? err.message : 'generation failed' });
         }
       } finally {

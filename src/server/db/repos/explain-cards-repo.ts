@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, eq, ne } from 'drizzle-orm';
+import { and, asc, eq, ne, sql } from 'drizzle-orm';
 import { getDb } from '../client';
 import { explainCards, explainCardAssets } from '../schema';
 import {
   PersistedMarkdownBlockAnchorSchema,
   type ExplainCard,
   type ExplainCardStatus,
+  type ExplainCardPatch,
   type PersistedMarkdownBlockAnchor,
 } from '@/lib/contracts';
 
@@ -23,6 +24,11 @@ export interface CreateCardInput {
   section: string | null;
 }
 
+const GENERATION_WAIT_MS = 10 * 60_000;
+function canRelease(startedAt: string) {
+  return Date.now() - Date.parse(startedAt) >= GENERATION_WAIT_MS;
+}
+
 function toCard(r: typeof explainCards.$inferSelect): ExplainCard {
   return {
     id: r.id,
@@ -33,6 +39,7 @@ function toCard(r: typeof explainCards.$inferSelect): ExplainCard {
     section: r.section,
     contentMd: r.contentMd,
     status: r.status as ExplainCardStatus,
+    ...(r.status === 'generating' && canRelease(r.updatedAt) ? { recoverable: true } : {}),
     collapsed: r.collapsed !== 0,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
@@ -99,6 +106,42 @@ export function retryFailedCard(id: string, subjectId: string, pageSlug: string)
     .where(and(
       eq(explainCards.id, id), eq(explainCards.subjectId, subjectId),
       eq(explainCards.pageSlug, pageSlug), eq(explainCards.status, 'failed'),
+    )).returning().get();
+  return row ? toCard(row) : null;
+}
+
+/** 生成期间 updatedAt 是本轮开始时间，移动页面不改变它。旧流的停止和完成都不能改写后续重试。 */
+export function settleGeneration(id: string, startedAt: string, contentMd?: string): ExplainCard | null {
+  const row = getDb().update(explainCards)
+    .set({
+      ...(contentMd === undefined ? { status: 'failed' } : { status: 'ready', contentMd }),
+      updatedAt: new Date().toISOString(),
+    })
+    .where(and(
+      eq(explainCards.id, id), eq(explainCards.status, 'generating'), eq(explainCards.updatedAt, startedAt),
+    )).returning().get();
+  return row ? toCard(row) : null;
+}
+
+/** 在同一条 UPDATE 中判定是否仍可编辑。重试领取、完成或另一次编辑都不能被旧稿覆盖。 */
+export function patchCard(id: string, patch: ExplainCardPatch): ExplainCard | null {
+  const { contentMd, collapsed, base, releaseGeneration } = patch;
+  if (releaseGeneration !== undefined)
+    return canRelease(releaseGeneration) ? settleGeneration(id, releaseGeneration) : null;
+  // 旧标签页没有传入所见基准。即使此时已重新变为 ready，也不能用旧内容盲写。
+  if (contentMd !== undefined && !base) return null;
+  const row = getDb().update(explainCards)
+    .set({
+      ...(contentMd !== undefined ? { contentMd, status: 'ready' } : {}),
+      ...(collapsed !== undefined ? { collapsed: collapsed ? 1 : 0 } : {}),
+      updatedAt: new Date().toISOString(),
+    })
+    .where(and(
+      eq(explainCards.id, id),
+      ne(explainCards.status, 'generating'),
+      base && eq(explainCards.pageSlug, base.pageSlug),
+      base && eq(explainCards.status, base.status),
+      base && eq(explainCards.contentMd, base.contentMd),
     )).returning().get();
   return row ? toCard(row) : null;
 }
@@ -172,7 +215,11 @@ export function deleteByPage(subjectId: string, pageSlug: string): void {
 export function movePage(subjectId: string, fromSlug: string, toSlug: string): void {
   const db = getDb();
   db.update(explainCards)
-    .set({ pageSlug: toSlug, updatedAt: new Date().toISOString() })
+    .set({
+      pageSlug: toSlug,
+      updatedAt: sql`CASE WHEN ${explainCards.status} = 'generating'
+        THEN ${explainCards.updatedAt} ELSE ${new Date().toISOString()} END`,
+    })
     .where(and(eq(explainCards.subjectId, subjectId), eq(explainCards.pageSlug, fromSlug)))
     .run();
 }
