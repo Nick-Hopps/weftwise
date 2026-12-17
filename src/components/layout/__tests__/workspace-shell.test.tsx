@@ -428,3 +428,65 @@ it('双击来源分隔线仅复位宽度，不穿透触发空白区问答', asyn
   fireEvent.doubleClick(screen.getByRole('main'));
   expect(useUIStore.getState().askAiOpen).toBe(true);
 });
+
+it('阅读模式的宽度调整和复位不写入日常偏好', () => {
+  pathname.mockReturnValue('/wiki/one');
+  setup();
+  const resizer = () => screen.getByRole('separator', { name: 'Resize context panel' });
+  fireEvent.keyDown(resizer(), { key: 'ArrowLeft' });
+  expect(useUIStore.getState().contextPanelWidth).toBe(320);
+  fireEvent.click(screen.getByRole('button', { name: 'Reading mode' }));
+  fireEvent.keyDown(resizer(), { key: 'End' });
+  expect(resizer().getAttribute('aria-valuenow')).toBe('360');
+  expect(useUIStore.getState().contextPanelWidth).toBe(320);
+  fireEvent.doubleClick(resizer());
+  expect(resizer().getAttribute('aria-valuenow')).toBe('304');
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(resizer().getAttribute('aria-valuenow')).toBe('320');
+  expect(JSON.parse(localStorage.getItem('ui-store')!).state.contextPanelWidth).toBe(320);
+});
+
+it('离开文章后不再沿用旧抽屉，退场期间也不让旧主题看到新路径', () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('TransitionEvent', Event);
+  vi.stubGlobal('innerWidth', 1150);
+  pathname.mockReturnValue('/wiki/one');
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, staleTime: Infinity } } });
+  const draw = (slug: string) => (
+    <QueryClientProvider client={client}><Shell><TestArticle subjectSlug={slug} /></Shell></QueryClientProvider>
+  );
+  const view = render(draw('general'));
+  const open = () => fireEvent.click(screen.getByRole('button', { name: 'Open context panel' }));
+  open();
+  pathname.mockReturnValue('/');
+  view.rerender(draw('general'));
+  pathname.mockReturnValue('/wiki/two');
+  view.rerender(draw('general'));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  open();
+  fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+  expect(screen.getByText('Related to two')).toBeTruthy();
+  fireEvent.keyDown(window, { key: 'Escape' });
+  pathname.mockReturnValue('/wiki/three');
+  view.rerender(draw('books'));
+  expect(screen.queryByText('Related to three')).toBeNull();
+});
+
+it('窄桌面抽屉退场动画中切到另一主题时不查询新路径', () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('TransitionEvent', Event);
+  vi.stubGlobal('innerWidth', 1150);
+  pathname.mockReturnValue('/wiki/one');
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
+  const draw = (slug: string) => (
+    <QueryClientProvider client={client}><Shell><TestArticle subjectSlug={slug} /></Shell></QueryClientProvider>
+  );
+  const view = render(draw('general'));
+  fireEvent.click(screen.getByRole('button', { name:'Open context panel' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+  expect(screen.getByText('Related to one')).toBeTruthy();
+  fireEvent.keyDown(window, { key: 'Escape' });
+  pathname.mockReturnValue('/wiki/target');
+  view.rerender(draw('books'));
+  expect(screen.queryByText('Related to target')).toBeNull();
+});

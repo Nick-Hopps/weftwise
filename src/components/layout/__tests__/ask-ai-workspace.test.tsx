@@ -134,3 +134,56 @@ it('窄桌面不提供停靠，切换主题清除旧面板与选区，不向新�
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(request.mock.calls.map(([url]) => url)).not.toContain('/api/pages/one?subjectId=new');
 });
+
+it.each(['focus', 'edit'])('停靠中的生成切到 %s 后可主动恢复为悬浮，并停止同一条回答', async (mode) => {
+  pathname.mockReturnValue('/wiki/one');
+  const cancel = vi.fn();
+  const request = vi.fn(async (url: string) => url === '/api/query'
+    ? new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('event: answer-delta\ndata: {"delta":"In progress"}\n\n'));
+      }, cancel,
+    })) : Response.json([]));
+  vi.stubGlobal('fetch', request);
+  const { compare, container } = mount();
+  const editor = screen.getByRole('textbox');
+  fireEvent.change(editor, { target: { value: 'What is this?' } });
+  click('Send');
+  await screen.findByText('In progress');
+  click('Dock on right');
+  if (mode === 'focus') click('Focus mode');
+  else {
+    pathname.mockReturnValue('/wiki/edit/one');
+    compare(false);
+  }
+  expect(ui().askAiMinimized).toBe(true);
+  click('Answering…');
+  expect(ui().askAiOpen).toBe(true);
+  expect(screen.getByRole('textbox')).toBe(editor);
+  expect(container.querySelector('[data-ai-docked]')).toBeNull();
+  click('Minimize Ask AI');
+  act(() => ui().askAboutSelection({ section: null, text: 'New excerpt' }));
+  expect(screen.getByRole('textbox')).toBe(editor);
+  expect(cancel).not.toHaveBeenCalled();
+  click('Stop generating');
+  await waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+  expect(request.mock.calls.filter(([url]) => url === '/api/query')).toHaveLength(1);
+  pathname.mockReturnValue('/wiki/one');
+});
+
+it('窄桌面阅读助手独占交互，Esc 先关助手再恢复原问答和草稿', () => {
+  pathname.mockReturnValue('/wiki/one');
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json([])));
+  mount();
+  const field = screen.getByRole<HTMLTextAreaElement>('textbox');
+  fireEvent.change(field, { target: { value: 'Keep me' } });
+  vi.stubGlobal('innerWidth', 1150);
+  fireEvent.resize(window);
+  click('Open context panel');
+  expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  expect(screen.queryByRole('textbox')).toBeNull();
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+  expect(screen.getByRole('textbox')).toBe(field);
+  expect(field.value).toBe('Keep me');
+  expect(ui().askAiOpen).toBe(true);
+});

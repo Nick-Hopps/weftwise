@@ -96,6 +96,6 @@ export function useViewportWidth() {
 
 /** 隐藏的 AI 仍保留对话子树，只让实际打开的浮层优先响应 Esc。 */
 export function hasWorkspaceOverlay() {
-  const overlays = document.querySelectorAll('[role="dialog"], [data-motion="popover"]');
+  const overlays = document.querySelectorAll('[role="dialog"], [data-motion="popover"]:not([role="tooltip"])');
   return Array.from(overlays).some((element) => !element.closest('[hidden], [inert], [aria-hidden="true"]'));
 }

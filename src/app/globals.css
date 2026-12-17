@@ -1037,7 +1037,7 @@
 }
 
 /* 横屏手机和低矮窗口让整条导航一起滚动，给页面和来源留出空间。 */
-@media (max-height: 540px) {
+@media (max-height: 540px), (max-width: 1023.98px) and (max-height: 700px) {
   .workspace-sidebar {
     overflow: hidden auto;
     overscroll-behavior: contain;

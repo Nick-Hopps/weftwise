@@ -69,6 +69,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [activeTab, setActiveTab] = useState('outline');
   const editing = pathname.startsWith('/wiki/edit/');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [temporaryWidth, setTemporaryWidth] = useState<number>();
   const [resizing, setResizing] = useState(false);
   const [ready, setReady] = useState(false);
   const layout = resolveWorkspace({
@@ -82,11 +83,17 @@ export function Shell({ children }: { children: React.ReactNode }) {
     desktopCollapsed,
     desktopContextOpen,
     sidebarWidth,
-    contextPanelWidth,
+    contextPanelWidth: mode === 'reading' ? temporaryWidth ?? contextPanelWidth : contextPanelWidth,
   });
+  const hideDock = editing || mode === 'focus';
   useLayoutEffect(() => {
-    if (askAiOpen && askAiDocked && (editing || mode === 'focus')) minimizeAskAi();
-  }, [editing, mode, askAiOpen, askAiDocked, minimizeAskAi]);
+    // 进入模式时让出停靠区。模式内主动恢复应保留原会话并改用悬浮面板。
+    const ai = useUIStore.getState();
+    if (hideDock && ai.askAiOpen && ai.askAiDocked) ai.minimizeAskAi();
+  }, [hideDock]);
+  useLayoutEffect(() => {
+    if (mode === 'standard') setTemporaryWidth(undefined);
+  }, [mode]);
   useLayoutEffect(() => setActiveTab('outline'), [currentSubjectId]);
   const desktop = useMotionPresence(layout.navigation);
   const context = useMotionPresence(layout.docked);
@@ -100,9 +107,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   useLayoutEffect(() => {
     if (!layout.desktop || !reading) setMode('standard');
-    if (!layout.narrow || comparing || mode !== 'standard') setDrawerOpen(false);
+    if (!layout.narrow || !reading || !readerReady || comparing || mode !== 'standard') setDrawerOpen(false);
     if ((layout.desktop || !reading) && contextPanelOpen) closeContextPanel();
-  }, [layout.desktop, layout.narrow, reading, comparing, mode, contextPanelOpen, closeContextPanel]);
+  }, [layout.desktop, layout.narrow, reading, readerReady, comparing, mode, contextPanelOpen, closeContextPanel]);
 
   useEffect(() => {
     if (!sidebarOpen) return;
@@ -266,7 +273,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 min={CONTEXT_WIDTH_MIN}
                 max={layout.rightMax}
                 defaultWidth={CONTEXT_PANEL_WIDTH}
-                onChange={setContextPanelWidth}
+                onChange={mode === 'reading' ? setTemporaryWidth : setContextPanelWidth}
                 onDrag={setResizing}
               />
             </div>
@@ -276,6 +283,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       <ContextDrawer active={layout.sheet && readerReady} close={() => setDrawerOpen(false)} />
       <AskAiFloatingPanel
         subjectName={subjectName}
+        covered={layout.sheet && readerReady}
         canDock={layout.canDockAi}
         docked={layout.ai}
         pageAvailable={!reading || readerReady}

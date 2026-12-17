@@ -33,8 +33,11 @@ export function ContextDrawer({ active, close }: { active: boolean; close: () =>
     };
   }, [active]);
 
-  const { present, props } = useMotionPresence(active);
-  if (!present) return null;
+  const subject = useUIStore((s) => s.currentSubjectId);
+  const owner = JSON.stringify([subject, usePathname()]);
+  const { present, props } = useMotionPresence(active && owner);
+  // 退场只保留原文所在的视觉层，禁止按新路径和旧主题组合查询。
+  if (present !== owner) return null;
 
   return (
     <div

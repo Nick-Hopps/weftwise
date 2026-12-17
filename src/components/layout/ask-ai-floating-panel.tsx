@@ -32,11 +32,13 @@ type AskAiPanelStyle = React.CSSProperties & {
 };
 
 export function AskAiFloatingPanel({
+  covered = false,
   docked = false,
   canDock = false,
   pageAvailable = true,
   subjectName,
 }: {
+  covered?: boolean;
   docked?: boolean;
   canDock?: boolean;
   pageAvailable?: boolean;
@@ -49,7 +51,8 @@ export function AskAiFloatingPanel({
   const setDocked = useUIStore((s) => s.setAskAiDocked);
   const busy = useUIStore((s) => s.askAiBusy);
   const { t } = useI18n();
-  const open = useUIStore((state) => state.askAiOpen);
+  const requested = useUIStore((state) => state.askAiOpen);
+  const open = requested && !covered;
   const anchor = useUIStore((state) => state.askAiAnchor);
   const anchorMode = useUIStore((state) => state.askAiAnchorMode);
   const position = useUIStore((state) => state.askAiPosition);
@@ -266,7 +269,7 @@ export function AskAiFloatingPanel({
 
   return (
     <>
-      {minimized && (
+      {minimized && !covered && (
         <button
           type="button"
           onClick={() => restore()}
@@ -281,7 +284,7 @@ export function AskAiFloatingPanel({
         {...presence.props}
         data-motion={isMobile ? 'sheet' : 'assistant'}
         className={cn('pointer-events-none fixed inset-0', docked ? 'z-20' : 'z-command')}
-        hidden={!presence.present}
+        hidden={covered || !presence.present}
       >
         <div
           className={cn(

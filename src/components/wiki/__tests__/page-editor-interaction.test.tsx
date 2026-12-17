@@ -419,3 +419,19 @@ it.each(['\n', '\r\n'])('阅读块原文偏移转到 textarea 时正确处理换
   const textarea = screen.getByRole<HTMLTextAreaElement>('textbox');
   expect(textarea.selectionStart).toBe(textarea.value.indexOf('TARGET'));
 });
+
+it('分屏悬停链接的只读提示不阻断源码保存快捷键', async () => {
+  const editor = screen.getByRole('textbox');
+  fireEvent.change(editor, { target: { value: 'Updated' } });
+  const tooltip = document.createElement('span');
+  tooltip.dataset.motion = 'popover';
+  tooltip.setAttribute('role', 'tooltip');
+  document.body.appendChild(tooltip);
+  try {
+    expect(fireEvent.keyDown(editor, { key: 's', ctrlKey: true })).toBe(false);
+    await waitFor(() => expect(router.push).toHaveBeenCalledOnce());
+    expect(request.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
+  } finally {
+    tooltip.remove();
+  }
+});
