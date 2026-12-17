@@ -1,3 +1,4 @@
+import { selectionVersion } from '../reading-path/body-version';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
@@ -36,6 +37,10 @@ export function createMarkdownBlockAnchor(
   /** 已算好的顶层块（可选）：调用方若刚解析过就传进来，避免重复解析整篇。 */
   precomputedBlocks?: readonly BlockRange[],
 ): PersistedMarkdownBlockAnchor {
+  // 配图审批可能晚于提问发生，创建写入锚点时必须再次核对真正读取的正文。
+  if (input.sourceVersion && input.sourceVersion !== selectionVersion(body)) {
+    throw new Error('The selected page has changed. Select the passage again.');
+  }
   const quote = input.quote.trim();
   if (!quote) throw new Error('Selection quote is required.');
   if (

@@ -161,3 +161,11 @@ it.each(['unknown', 'length', 'content-filter'])(
     expect(finalize).not.toHaveBeenCalled();
   },
 );
+
+it('解释卡把原始正文指纹交给锚点校验', async () => {
+  const selection = { quote: 'x', section: null, blockStart: 0, blockEnd: 1, sourceVersion: 'b'.repeat(64) };
+  const response = await POST(makeRequest({ selection }));
+  expect(response.status).toBe(200);
+  expect(prepare).toHaveBeenCalledWith(expect.any(Object), 'page', selection);
+  await response.text();
+});

@@ -30,6 +30,7 @@ function rememberedColor(): HighlightColor {
 }
 
 interface Actions {
+  sourceVersion?: string;
   onCompare?: (text: string) => void;
   onExplain?: (selection: SelectionAnchorInput) => void;
   onHighlight?: (input: HighlightCreateInput) => void;
@@ -61,6 +62,7 @@ export function SelectionAskButton({
 }
 
 function SelectionToolbar({
+  sourceVersion,
   selection,
   motion,
   finish,
@@ -117,6 +119,7 @@ function SelectionToolbar({
   }, [finish, motion.inert, palette, ref]);
 
   const structured: SelectionAnchorInput = {
+    ...(sourceVersion && { sourceVersion }),
     quote: selection.text,
     section: selection.section,
     blockStart: selection.blockStart,

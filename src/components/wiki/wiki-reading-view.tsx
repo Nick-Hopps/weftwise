@@ -63,6 +63,7 @@ interface WikiReadingViewProps {
   backlinks: BacklinkItem[];
   connections?: ReadingConnectionsData;
   reading?: ReadingScope;
+  sourceVersion?: string;
   footer?: ReadingFooterData;
   /** How many ingested source documents back this page (drives the toggle). */
   sourceCount: number;
@@ -122,7 +123,7 @@ function restoreCardAnchor(root: HTMLElement | null, pending: PendingAnchor): vo
 }
 
 export default function WikiReadingView(props: WikiReadingViewProps) {
-  const { backlinks, connections, reading, footer, sourceCount, editHref, ...rendererProps } = props;
+  const { backlinks, connections, reading, footer, sourceCount, sourceVersion, editHref, ...rendererProps } = props;
   const { slug } = rendererProps;
   const apiFetch = useApiFetch();
   const articleRef = useRef<HTMLDivElement>(null);
@@ -456,6 +457,8 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
           dock.infoSlot,
         )}
       <SelectionAskButton
+        key={sourceVersion}
+        sourceVersion={sourceVersion}
         containerRef={articleRef}
         onCompare={
           canSplit && canAnnotate

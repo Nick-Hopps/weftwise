@@ -1077,7 +1077,11 @@ export interface ConversationMessage {
 }
 
 /** 阅读页选区绑定的顶层 Markdown 块范围；page/subject 由当前请求上下文注入。 */
+export const SelectionVersionSchema = z.string().regex(/^[a-f0-9]{64}$/);
+
 export interface SelectionAnchorInput {
+  /** 原始 Markdown 正文指纹。块坐标受换行符影响，不做阅读进度的换行归一。 */
+  sourceVersion?: string;
   quote: string;
   section: string | null;
   blockStart: number;

@@ -19,7 +19,8 @@ function mount(pathname: string) {
   path.mockReturnValue(pathname);
   useUIStore.setState({ currentSubjectId: 'one', currentSubjectSlug: 'first' });
   const request = vi.fn(async (url: string) =>
-    Response.json(url.startsWith('/api/pages/') ? { title: 'Record', content: 'Body text.' } : []));
+    Response.json(url.startsWith('/api/pages/') ? { title: 'Record', content: 'Body text.' } : []),
+  );
   vi.stubGlobal('fetch', request);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -32,7 +33,9 @@ function mount(pathname: string) {
 
 it('编辑页的提问上下文沿用阅读 slug，避免查询 edit/ 下的错误页面', async () => {
   const { request } = mount('/wiki/edit/guides/attention');
-  await waitFor(() => expect(request.mock.calls.map(([url]) => url)).toContain('/api/pages/guides/attention?subjectId=one'));
+  await waitFor(() =>
+    expect(request.mock.calls.map(([url]) => url)).toContain('/api/pages/guides/attention?subjectId=one'),
+  );
   expect(screen.getByRole('button', { name: 'Summarize this page' })).toBeTruthy();
 });
 
@@ -44,15 +47,18 @@ it('探索页推荐针对主题的提问，不提示总结不存在的当前页�
 
 it('跨主题打开同 slug 页面后，不再引用原主题选区', async () => {
   mount('/wiki/shared');
-  act(() => useUIStore.setState({
-    pendingChatReference: { id: 'ref-one', section: 'First', text: 'Previous selection' },
-  }));
+  act(() =>
+    useUIStore.setState({
+      pendingChatReference: { id: 'ref-one', section: 'First', text: 'Previous selection' },
+    }),
+  );
   await screen.findByText(/Previous selection/);
   act(() => useUIStore.getState().setCurrentSubject({ id: 'two', slug: 'second' }));
   expect(screen.queryByText(/Previous selection/)).toBeNull();
 });
 
-const decision = (value: string) => 'event: reset-confirmation\ndata: ' + JSON.stringify({ decision: value }) + '\n\n';
+const decision = (value: string) =>
+  'event: reset-confirmation\ndata: ' + JSON.stringify({ decision: value }) + '\n\n';
 const completed = 'event: done\ndata: {"conversationId":"previous"}\n\n';
 
 function submit(question: string) {
@@ -63,8 +69,11 @@ function submit(question: string) {
 async function pendingConfirmation() {
   mount('/');
   let resolve!: (response: Response) => void;
-  const delayed = new Promise<Response>((accept) => { resolve = accept; });
-  const fetch = vi.fn<typeof globalThis.fetch>()
+  const delayed = new Promise<Response>((accept) => {
+    resolve = accept;
+  });
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(new Response(decision('requested')))
     .mockReturnValueOnce(delayed)
     .mockImplementation(async () => Response.json([]));
@@ -73,7 +82,8 @@ async function pendingConfirmation() {
   await screen.findByRole('button', { name: 'Send' });
   submit('Confirm');
   expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toMatchObject({
-    subjectId: 'one', intentContext: 'reset-confirmation',
+    subjectId: 'one',
+    intentContext: 'reset-confirmation',
   });
   return { fetch, resolve };
 }
@@ -81,8 +91,10 @@ async function pendingConfirmation() {
 it('切换主题后即使旧请求忽略 abort 并送达确认，也不会重置新主题或恢复旧会话', async () => {
   const { fetch, resolve } = await pendingConfirmation();
   act(() => useUIStore.getState().setCurrentSubject({ id: 'two', slug: 'second' }));
-  await act(async () => { resolve(new Response(decision('confirm') + completed)); });
-  expect(fetch.mock.calls.filter(([url]) => url === '/api/reset').map(([,init]) => init?.body)).toEqual([]);
+  await act(async () => {
+    resolve(new Response(decision('confirm') + completed));
+  });
+  expect(fetch.mock.calls.filter(([url]) => url === '/api/reset').map(([, init]) => init?.body)).toEqual([]);
   expect(useUIStore.getState().currentConversationId).toBeNull();
   expect(fetch.mock.calls[1][1]?.signal?.aborted).toBe(true);
   expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy();
@@ -90,9 +102,12 @@ it('切换主题后即使旧请求忽略 abort 并送达确认，也不会重置
 
 it('确认仍在原主题且请求有效时，仅针对原主题提交一次', async () => {
   const { fetch, resolve } = await pendingConfirmation();
-  await act(async () => { resolve(new Response(decision('confirm') + completed)); });
-  expect(fetch.mock.calls.filter(([url]) => url === '/api/reset').map(([,init]) => JSON.parse(String(init?.body))))
-    .toEqual([{ subjectId: 'one' }]);
+  await act(async () => {
+    resolve(new Response(decision('confirm') + completed));
+  });
+  expect(
+    fetch.mock.calls.filter(([url]) => url === '/api/reset').map(([, init]) => JSON.parse(String(init?.body))),
+  ).toEqual([{ subjectId: 'one' }]);
   expect(useUIStore.getState().currentConversationId).toBe('previous');
 });
 
@@ -102,7 +117,9 @@ it('离开主题再回来，不会让旧确认覆盖新请求的停止按钮', a
   act(() => useUIStore.getState().setCurrentSubject({ id: 'one', slug: 'first' }));
   fetch.mockReturnValueOnce(new Promise<Response>(() => {}));
   submit('Another question');
-  await act(async () => { resolve(new Response(decision('confirm') + completed)); });
+  await act(async () => {
+    resolve(new Response(decision('confirm') + completed));
+  });
   expect(screen.getByRole('button', { name: 'Stop generating' })).toBeTruthy();
   expect(useUIStore.getState().currentConversationId).toBeNull();
   expect(fetch.mock.calls.some(([url]) => url === '/api/reset')).toBe(false);
@@ -110,8 +127,9 @@ it('离开主题再回来，不会让旧确认覆盖新请求的停止按钮', a
 
 it('先打开问答时，详情接口失败不能将 null 缓存成成功的阅读上下文', async () => {
   const { client, request } = mount('/');
-  request.mockImplementation(async (url) => url.startsWith('/api/pages/')
-    ? new Response('unavailable', { status: 503 }) : Response.json([]));
+  request.mockImplementation(async (url) =>
+    url.startsWith('/api/pages/') ? new Response('unavailable', { status: 503 }) : Response.json([]),
+  );
   path.mockReturnValue('/wiki/shared');
   act(() => useUIStore.getState().setCurrentSubject({ id: 'two', slug: 'second' }));
   await waitFor(() => expect(client.getQueryState(['page-detail', 'two', 'shared'])?.fetchStatus).toBe('idle'));
@@ -122,12 +140,20 @@ it('在读取确认流期间切主题会关闭读取器，不在取消引起的�
   const { fetch, resolve } = await pendingConfirmation();
   const cancel = vi.fn();
   await act(async () => {
-    resolve(new Response(new ReadableStream({
-      start(controller) { controller.enqueue(new TextEncoder().encode(decision('confirm'))); },
-      cancel,
-    })));
+    resolve(
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(decision('confirm')));
+          },
+          cancel,
+        }),
+      ),
+    );
   });
-  await act(async () => { useUIStore.getState().setCurrentSubject({ id: 'two', slug: 'second' }); });
+  await act(async () => {
+    useUIStore.getState().setCurrentSubject({ id: 'two', slug: 'second' });
+  });
   expect(cancel).toHaveBeenCalledOnce();
   expect(fetch.mock.calls.some(([url]) => url === '/api/reset')).toBe(false);
 });
@@ -381,4 +407,319 @@ it('其它 400 不误报来源已删除，也保留未成功提交的文字', as
   await screen.findByRole('button', { name: 'Send' });
   expect(screen.queryByText(/reference.+unavailable/i)).toBeNull();
   expect(textarea().value).toBe('Test question');
+});
+
+it.each(['Approve', 'Reject', 'switch'])(
+  '首轮会话获得编号期间的 %s 回执必须归属正确，后续操作仍可用',
+  async (decision) => {
+    mount('/');
+    const card = (id: string) => ({
+      actionId: id,
+      conversationId: 'first',
+      kind: 'workflow',
+      status: 'pending',
+      operation: 'workflow-reenrich-start',
+      summary: 'Decision ' + id,
+      warnings: [],
+      affectedPages: [{ slug: id, action: 'update' }],
+    });
+    const started = vi.fn();
+    const encoder = new TextEncoder();
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    let finish!: (response: Response) => void;
+    const req = vi.fn(async (url: string) => {
+      if (url === '/api/query')
+        return new Response(
+          new ReadableStream({
+            start(c) {
+              controller = c;
+              for (const id of ['one', 'two'])
+                c.enqueue(encoder.encode('event: pending-action\ndata: ' + JSON.stringify(card(id)) + '\n\n'));
+            },
+          }),
+        );
+      if (/actions\/one\//.test(url))
+        return new Promise<Response>((r) => {
+          finish = r;
+        });
+      if (/actions\/two\//.test(url)) return Response.json({ action: { ...card('two'), status: 'rejected' } });
+      if (url.startsWith('/api/conversations/')) return Response.json({ messages: [] });
+      if (url.includes('/api/pending-actions?')) return Response.json({ actions: [] });
+      return Response.json([]);
+    });
+    vi.stubGlobal('fetch', req);
+    window.addEventListener('wiki:job-started', started);
+    try {
+      submit('Prepare updates');
+      await screen.findByText('Decision one');
+      fireEvent.click(screen.getAllByRole('button', { name: decision === 'Reject' ? 'Reject' : 'Approve' })[0]);
+      expect(ask().currentConversationId).toBe('first');
+      await act(async () => {
+        controller.enqueue(encoder.encode('event: done\ndata: {"conversationId":"first"}\n\n'));
+        controller.close();
+      });
+      expect(ask().currentConversationId).toBe('first');
+      if (decision === 'switch') act(() => ask().setCurrentConversation('other'));
+      await act(async () =>
+        finish(
+          Response.json({
+            action: {
+              ...card('one'),
+              ...(decision === 'Reject' ? { status: 'rejected' } : { status: 'applied', jobId: 'task' }),
+            },
+          }),
+        ),
+      );
+      expect(screen.queryByText('Decision one')).toBeNull();
+      expect(started).toHaveBeenCalledTimes(decision === 'Approve' ? 1 : 0);
+      if (decision === 'switch') {
+        expect(screen.queryByText('Decision two')).toBeNull();
+      } else {
+        fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+        await waitFor(() => expect(screen.queryByText('Decision two')).toBeNull());
+        expect(req.mock.calls.filter(([url]) => url.endsWith('/two/reject'))).toHaveLength(1);
+      }
+    } finally {
+      window.removeEventListener('wiki:job-started', started);
+    }
+  },
+);
+
+it('不同位置的相同选文都能引用，重复选择回到第一段时用最近一次的块位置', async () => {
+  mount('/wiki/first-page');
+  const requests = captureQuery();
+  const pick = (start: number) =>
+    act(() =>
+      ask().askAboutSelection({
+        text: 'Same',
+        section: null,
+        selection: { quote: 'Same', section: null, blockStart: start, blockEnd: start + 4 },
+      }),
+    );
+  pick(0);
+  pick(6);
+  expect(screen.getAllByRole('button', { name: 'Remove reference' })).toHaveLength(2);
+  pick(0);
+  submit('Add an illustration');
+  expect(requests[0].selection).toMatchObject({ blockStart: 0, blockEnd: 4 });
+  expect(requests[0].messageReferences).toHaveLength(2);
+  await screen.findByRole('button', { name: 'Send' });
+});
+
+it.each([true, false])('恢复选文草稿保留摘录，只有带原文版本的坐标可送出 versioned=%s', async (versioned) => {
+  mount('/wiki/first-page');
+  const selection = {
+    quote: 'Same',
+    section: null,
+    blockStart: 6,
+    blockEnd: 10,
+    ...(versioned ? { sourceVersion: 'a'.repeat(64) } : {}),
+  };
+  act(() => ask().askAboutSelection({ text: 'Same', section: null, selection }));
+  write('Add an illustration');
+  cleanup();
+  mount('/wiki/first-page');
+  const requests = captureQuery();
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  expect(requests[0].messageReferences).toEqual([{ pageSlug: 'first-page', section: null, excerpt: 'Same' }]);
+  expect(requests[0].selection).toEqual(versioned ? selection : undefined);
+  await screen.findByRole('button', { name: 'Send' });
+});
+
+it('过期选文保留文字和输入，下一次仅按引文提问，等待用户重新选段才能操作正文', async () => {
+  mount('/wiki/first-page');
+  const requests: Record<string, unknown>[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url !== '/api/query') return Response.json([]);
+      requests.push(JSON.parse(String(init?.body)));
+      if (requests.length === 1) return Response.json({ code: 'SELECTION_CHANGED' }, { status: 409 });
+      return new Response(completed);
+    }),
+  );
+  act(() =>
+    ask().askAboutSelection({
+      text: 'Same',
+      section: null,
+      selection: { quote: 'Same', section: null, blockStart: 6, blockEnd: 10, sourceVersion: 'a'.repeat(64) },
+    }),
+  );
+  submit('Add an illustration');
+  await screen.findByText(/select the passage again/i);
+  expect(textarea().value).toBe('Add an illustration');
+  expect(requests).toHaveLength(1);
+  submit('Explain only');
+  expect(requests[1]).not.toHaveProperty('selection');
+  expect(requests[1].messageReferences).toHaveLength(1);
+  await screen.findByRole('button', { name: 'Send' });
+});
+
+it.each(['stop', 'error'])('首轮审批后 %s 仍沿用首个会话，服务端另起会话时不能沿用旧卡', async (reason) => {
+  mount('/');
+  const questions: Record<string, unknown>[] = [];
+  const encoder = new TextEncoder();
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const card = {
+    actionId: 'one',
+    conversationId: 'first',
+    kind: 'workflow',
+    status: 'pending',
+    operation: 'workflow-reenrich-start',
+    summary: 'First conversation only',
+    warnings: [],
+    affectedPages: [],
+  };
+  const req = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/query') {
+      questions.push(JSON.parse(String(init?.body)));
+      if (questions.length > 1) return new Response('event: done\ndata: {"conversationId":"next"}\n\n');
+      return new Response(
+        new ReadableStream({
+          start(c) {
+            controller = c;
+            c.enqueue(encoder.encode('event: pending-action\ndata: ' + JSON.stringify(card) + '\n\n'));
+          },
+        }),
+      );
+    }
+    return Response.json([]);
+  });
+  vi.stubGlobal('fetch', req);
+  submit('Begin');
+  await screen.findByText('First conversation only');
+  if (reason === 'stop') fireEvent.click(screen.getByRole('button', { name: 'Stop generating' }));
+  else
+    await act(async () => {
+      controller.enqueue(encoder.encode('event: error\ndata: {"error":"stream ended"}\n\n'));
+      controller.close();
+    });
+  await screen.findByRole('button', { name: 'Send' });
+  submit('Continue');
+  await waitFor(() => expect(ask().currentConversationId).toBe('next'));
+  expect(questions[1].conversationId).toBe('first');
+  expect(screen.queryByText('First conversation only')).toBeNull();
+  expect(req.mock.calls.filter(([url]) => url.includes('actions/one'))).toHaveLength(0);
+});
+
+it.each(['question', 'selection', 'both', 'new-version'])(
+  '409 到达前已有新草稿 %s，原问题和摘录必须成对独立恢复',
+  async (mode) => {
+    mount('/wiki/first-page');
+    let resolve!: (response: Response) => void;
+    const response = new Promise<Response>((done) => {
+      resolve = done;
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => (url === '/api/query' ? response : Response.json([]))),
+    );
+    const pick = (text: string) =>
+      act(() =>
+        ask().askAboutSelection({
+          text,
+          section: null,
+          selection: {
+            quote: text,
+            section: null,
+            blockStart: 0,
+            blockEnd: 4,
+            sourceVersion: (text === 'BBBB' && mode === 'new-version' ? 'c' : 'b').repeat(64),
+          },
+        }),
+      );
+    pick('AAAA');
+    submit('Question A');
+    if (mode !== 'selection') write('Question B');
+    if (mode !== 'question') pick('BBBB');
+    await act(async () => resolve(Response.json({ code: 'SELECTION_CHANGED' }, { status: 409 })));
+    await screen.findByRole('button', { name: 'Send' });
+    const next = () => {
+      expect(textarea().value).toBe(mode === 'selection' ? '' : 'Question B');
+      expect(screen.queryAllByRole('button', { name: 'Remove reference' })).toHaveLength(
+        mode === 'question' ? 0 : 1,
+      );
+      if (mode !== 'question')
+        expect(screen.getByRole('button', { name: 'Remove reference' }).parentElement!.textContent).toContain(
+          'BBBB',
+        );
+    };
+    next();
+    cleanup();
+    mount('/wiki/first-page');
+    next();
+    fireEvent.click(screen.getByRole('button', { name: 'Switch drafts' }));
+    expect(textarea().value).toBe('Question A');
+    expect(screen.getByRole('button', { name: 'Remove reference' }).parentElement!.textContent).toContain(
+      'AAAA',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Switch drafts' }));
+    next();
+    const sent = captureQuery();
+    submit('Question B');
+    expect(sent[0].selection).toEqual(
+      mode === 'new-version'
+        ? expect.objectContaining({ quote: 'BBBB', sourceVersion: 'c'.repeat(64) })
+        : undefined,
+    );
+    await screen.findByRole('button', { name: 'Send' });
+  },
+);
+
+it('引用达到上限后明确提示，新选择未加入时不能把旧坐标当成本次的配图目标', async () => {
+  const refs = Array.from({ length: 40 }, (_, i) => ({
+    id: String(i),
+    page: { slug: 'first-page', title: 'Test' },
+    text: 'Excerpt ' + i,
+    section: null,
+    selection: { quote: 'prior', section: null, blockStart: 0, blockEnd: 4, sourceVersion: 'a'.repeat(64) },
+  }));
+  sessionStorage.setItem(
+    'weftwise:ask:' + JSON.stringify(['one', null]),
+    JSON.stringify({ refs, input: '', includePage: true }),
+  );
+  mount('/wiki/first-page');
+  const requests = captureQuery();
+  act(() =>
+    ask().askAboutSelection({
+      text: 'Latest',
+      section: null,
+      selection: {
+        quote: 'Latest',
+        section: null,
+        blockStart: 10,
+        blockEnd: 16,
+        sourceVersion: 'a'.repeat(64),
+      },
+    }),
+  );
+  expect(screen.getByRole('alert').textContent).toContain('40');
+  expect(screen.getAllByRole('button', { name: 'Remove reference' })).toHaveLength(40);
+  submit('Explain');
+  expect(requests[0]).not.toHaveProperty('selection');
+  await screen.findByRole('button', { name: 'Send' });
+});
+
+it('发送后只切换当前页开关，失败时仍可来回切换两份草稿', async () => {
+  mount('/wiki/first-page');
+  let resolve!: (response: Response) => void;
+  const response = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => (url === '/api/query' ? response : Response.json([]))),
+  );
+  await screen.findByRole('button', { name: 'Remove current page' });
+  submit('My original question');
+  fireEvent.click(screen.getByRole('button', { name: 'Remove current page' }));
+  await act(async () => resolve(Response.json({ error: 'Unavailable' }, { status: 503 })));
+  await screen.findByRole('button', { name: 'Send' });
+  expect(screen.getByRole('button', { name: 'Attach current page' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Switch drafts' }));
+  expect(textarea().value).toBe('My original question');
+  expect(screen.getByRole('button', { name: 'Remove current page' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Switch drafts' }));
+  expect(textarea().value).toBe('');
+  expect(screen.getByRole('button', { name: 'Attach current page' })).toBeTruthy();
 });

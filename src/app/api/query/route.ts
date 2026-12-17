@@ -29,7 +29,10 @@ import {
 } from '@/server/services/query-intent';
 import { createPendingWorkflowActionPreview } from '@/server/services/pending-action-service';
 import { MAX_USER_MESSAGE_REFERENCES } from '@/lib/chat-reference';
-import type { UserMessageReference, WebCitation, WikiCitation } from '@/lib/contracts';
+import { SelectionVersionSchema, type UserMessageReference, type WebCitation, type WikiCitation } from '@/lib/contracts';
+import { readPageInSubject } from '@/server/wiki/wiki-store';
+import { isCanonicalPageSlug } from '@/server/wiki/page-identity';
+import { selectionVersion } from '@/server/reading-path/body-version';
 
 export const runtime = 'nodejs';
 
@@ -60,6 +63,7 @@ const QueryBodySchema = z.object({
   subjectId: z.string().optional(),
   subjectSlug: z.string().optional(),
   selection: z.object({
+    sourceVersion: SelectionVersionSchema.optional(),
     quote: z.string().trim().min(1).max(4_001),
     section: z.string().trim().max(500).nullable(),
     blockStart: z.number().int().nonnegative(),
@@ -132,6 +136,18 @@ export async function POST(request: NextRequest) {
 
   if (!question || question.trim().length === 0) {
     return NextResponse.json({ error: 'question is required' }, { status: 400 });
+  }
+
+  // 会话与模型调用之前先检查当前页，过期的引用仍可作为纯文字重新发送。
+  if (selection?.sourceVersion) {
+    const page = pageSlug && isCanonicalPageSlug(pageSlug) && pagesRepo.getPageBySlug(subject.id, pageSlug)
+      ? readPageInSubject(subject.slug, pageSlug) : null;
+    if (!page || selectionVersion(page.body) !== selection.sourceVersion) {
+      return NextResponse.json(
+        { code: 'SELECTION_CHANGED', error: 'The selected page has changed. Select the passage again.' },
+        { status: 409 },
+      );
+    }
   }
 
   // Save-as-page + question: one-shot JSON mode

@@ -269,3 +269,15 @@ describe('reportWorkflowCancellation', () => {
     error.mockRestore();
   });
 });
+
+it('意图识别后正文被等长替换，不能用旧块坐标生成新配图审批', async () => {
+  const { createHash } = await import('node:crypto');
+  const sourceVersion = createHash('sha256').update('AAAA').digest('hex');
+  mocks.readPage.mockReturnValue({ body: 'BBBB' });
+  await expect(prepareWorkflowImageInsert(
+    subject, 'page-a',
+    { quote: 'AAAA', section: null, blockStart: 0, blockEnd: 4, sourceVersion },
+    { prompt: 'Diagram', alt: 'Selection' },
+  )).rejects.toThrow(/changed/i);
+  expect(mocks.getHead).not.toHaveBeenCalled();
+});

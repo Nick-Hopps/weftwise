@@ -127,10 +127,21 @@ function ChatSession({
     enabled: canReference && !!ctxSubjectId,
     staleTime: 30_000,
   });
-  const { input, refs, includePage, setInput, setRefs, togglePage, adopt, resetDraft } = useChatDraft(
-    ctxSubjectId,
-    currentConversationId,
-  );
+  const {
+    input,
+    refs,
+    includePage,
+    setInput,
+    setRefs,
+    attach,
+    limitReached,
+    alternatives,
+    restoreFailed,
+    switchDraft,
+    togglePage,
+    adopt,
+    resetDraft,
+  } = useChatDraft(ctxSubjectId, currentConversationId);
   const currentTitle = pageContent?.title || currentPageSlug || '';
   const attachedPage = includePage ? currentPageSlug : undefined;
   const pendingQuestion = useUIStore((s) => s.pendingChatQuestion);
@@ -168,19 +179,23 @@ function ChatSession({
       ? undefined
       : (ref.page ?? (currentPageSlug ? { slug: currentPageSlug, title: currentTitle } : undefined));
     if (!page && !ref.source) return;
-    const id = JSON.stringify([page?.slug, ref.source?.id, ref.id]);
-    setRefs((previous) => {
-      if (previous.some((item) => item.id === id) || previous.length >= MAX_USER_MESSAGE_REFERENCES)
-        return previous;
-      return [...previous, { ...ref, id, page }];
-    });
+    const id = JSON.stringify([
+      page?.slug,
+      ref.source?.id,
+      ref.id,
+      ref.selection?.blockStart,
+      ref.selection?.blockEnd,
+      ref.selection?.sourceVersion,
+    ]);
+    attach({ ...ref, id, page });
     requestAnimationFrame(() => textareaRef.current?.focus());
-  }, [variant, pendingChatReference, currentPageSlug, currentTitle, consumePendingChatReference, setRefs]);
+  }, [variant, pendingChatReference, currentPageSlug, currentTitle, consumePendingChatReference, attach]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [resetConfirmationState, setResetConfirmationState] = useState<ResetConfirmationState>('idle');
   const [pendingActions, setPendingActions] = useState<PendingActionView[]>([]);
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
+  const pendingDecision = useRef<symbol | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const readerRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
@@ -197,7 +212,13 @@ function ChatSession({
     streamBatcherRef.current = null;
   }, []);
 
-  useLayoutEffect(() => cancelStream, [cancelStream]);
+  useLayoutEffect(
+    () => () => {
+      pendingDecision.current = null;
+      cancelStream();
+    },
+    [cancelStream],
+  );
   useEffect(() => {
     if (variant !== 'embedded') return;
     setBusy(isLoading);
@@ -206,11 +227,12 @@ function ChatSession({
 
   const [restoreState, setRestoreState] = useState<'loading' | 'failed' | 'ready'>('ready');
   const [historyAttempt, retryHistory] = useState(0);
-  // 仅首轮 done 会把当前流绑定到服务端新编号。主动切换立即失效旧编号、
+  // 首张审批卡或 done 会把当前流绑定到服务端新编号。主动切换立即失效旧编号、
   // 旧审批及恢复请求，A → B → A 快速往返也必须重新加载 A。
   useLayoutEffect(() => {
     if (currentConversationId && currentConversationId === loadedConversationIdRef.current) return;
     loadedConversationIdRef.current = null;
+    pendingDecision.current = null;
     cancelStream();
     setIsLoading(false);
     setBusyActionId(null);
@@ -303,10 +325,22 @@ function ChatSession({
   const handlePendingAction = useCallback(
     async (actionId: string, decision: 'approve' | 'reject', override?: PendingActionResearchOverride) => {
       const subjectId = useUIStore.getState().currentSubjectId;
-      if (!subjectId || subjectId !== ctxSubjectId || busyActionId) return;
-      const relevant = () =>
-        useUIStore.getState().currentSubjectId === subjectId &&
-        useUIStore.getState().currentConversationId === currentConversationId;
+      if (!subjectId || subjectId !== ctxSubjectId || pendingDecision.current) return;
+      const action = pendingActions.find((item) => item.actionId === actionId);
+      if (
+        !action ||
+        !currentConversationId ||
+        action.conversationId !== currentConversationId ||
+        useUIStore.getState().currentConversationId !== currentConversationId
+      )
+        return;
+      const decisionId = Symbol(actionId);
+      pendingDecision.current = decisionId;
+      const relevant = () => {
+        const ui = useUIStore.getState();
+        if (pendingDecision.current !== decisionId || ui.currentSubjectId !== subjectId) return false;
+        return ui.currentConversationId === action.conversationId;
+      };
       setBusyActionId(actionId);
       try {
         const response = await apiFetchClient(`/api/pending-actions/${actionId}/${decision}`, {
@@ -352,10 +386,13 @@ function ChatSession({
           ),
         );
       } finally {
-        if (relevant()) setBusyActionId(null);
+        if (pendingDecision.current === decisionId) {
+          pendingDecision.current = null;
+          setBusyActionId(null);
+        }
       }
     },
-    [apiFetchClient, busyActionId, queryClient, router, ctxSubjectId, currentConversationId],
+    [apiFetchClient, pendingActions, queryClient, router, ctxSubjectId, currentConversationId],
   );
 
   const sendMessage = useCallback(async () => {
@@ -438,15 +475,31 @@ function ChatSession({
         const body = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
         if (!active()) return;
         const unavailable = body.code === 'REFERENCE_UNAVAILABLE';
-        setInput((current) => current || input);
-        setRefs((current) => (current.length ? current : refs));
-        const errMsg = unavailable
-          ? t('chat.missingReference')
-          : (body.error ?? `Error: HTTP ${response.status}`);
+        const stale = body.code === 'SELECTION_CHANGED';
+        restoreFailed(
+          { input, includePage, refs },
+          stale && attachedPage ? { slug: attachedPage, version: structuredSelection?.sourceVersion } : undefined,
+        );
+        const errMsg = stale
+          ? t('chat.selectionChanged')
+          : unavailable
+            ? t('chat.missingReference')
+            : (body.error ?? `Error: HTTP ${response.status}`);
         updateLastAssistant((msg) => ({ ...msg, content: errMsg }));
         return;
       }
 
+      // 服务端先创建会话，再发审批卡。首轮即使在 done 前中断，也必须把卡片留在所属会话。
+      const bindConversation = (id: string) => {
+        const previous = useUIStore.getState().currentConversationId;
+        loadedConversationIdRef.current = id;
+        if (previous === id) return;
+        pendingDecision.current = null;
+        setBusyActionId(null);
+        setPendingActions((items) => items.filter((item) => item.conversationId === id));
+        adopt(id);
+        setCurrentConversation(id);
+      };
       const reader = response.body.getReader();
       readerRef.current = reader;
       const decoder = new TextDecoder();
@@ -486,7 +539,10 @@ function ChatSession({
                 webCitations: webCitations ?? [],
               }));
             } else if (event === 'pending-action') {
-              setPendingActions((current) => upsertPendingAction(current, data as PendingActionView));
+              const action = data as PendingActionView;
+              if (!action.conversationId) return;
+              bindConversation(action.conversationId);
+              setPendingActions((current) => upsertPendingAction(current, action));
             } else if (event === 'reset-confirmation') {
               const decision = (data as { decision: ResetConfirmationDecision }).decision;
               const transition = applyResetConfirmationDecision(resetConfirmationState, decision);
@@ -500,12 +556,7 @@ function ChatSession({
             } else if (event === 'done') {
               const convId = (data as { conversationId?: string }).conversationId;
               if (convId) {
-                // 先同步 ref，使随后 useEffect 因 ref === currentConversationId 而跳过重拉
-                loadedConversationIdRef.current = convId;
-                if (convId !== useUIStore.getState().currentConversationId) {
-                  adopt(convId);
-                  setCurrentConversation(convId);
-                }
+                bindConversation(convId);
                 queryClient.invalidateQueries({ queryKey: ['conversations'] });
               }
             }
@@ -549,6 +600,8 @@ function ChatSession({
     ctxSubjectId,
     currentConversationId,
     refs,
+    includePage,
+    restoreFailed,
     adopt,
     setInput,
     setRefs,
@@ -583,6 +636,8 @@ function ChatSession({
     if (isLoading) handleStop();
     setMessages([]);
     setPendingActions([]);
+    pendingDecision.current = null;
+    setBusyActionId(null);
     if (!currentConversationId) resetDraft();
     setPickerOpen(false);
     setResetConfirmationState('idle');
@@ -672,6 +727,26 @@ function ChatSession({
       )}
 
       <div className="relative shrink-0 p-3 pt-2">
+        {limitReached && (
+          <p role="alert" className="mb-2 text-xs text-warning">
+            {t('chat.referenceLimit', { count: MAX_USER_MESSAGE_REFERENCES })}
+          </p>
+        )}
+        {!!alternatives?.length && (
+          <div className="mb-2 flex items-center justify-between gap-2 text-xs text-foreground-secondary">
+            <span>{t('chat.draftAvailable')}</span>
+            <button
+              type="button"
+              className="focus-ring shrink-0 rounded px-2 py-1 text-link hover:bg-subtle"
+              onClick={() => {
+                switchDraft();
+                textareaRef.current?.focus();
+              }}
+            >
+              {t('chat.switchDraft')}
+            </button>
+          </div>
+        )}
         {picker.present && canReference && (
           <ReferencePicker
             motion={picker.props}

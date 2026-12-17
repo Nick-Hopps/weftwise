@@ -56,6 +56,7 @@ it('服务端将真实主题、正文版本和明确续读意图交给阅读器�
     resume: true,
   });
   expect((await props('a')).reading).toMatchObject({ resume: false });
+  expect(await props('a')).toMatchObject({ sourceVersion: readingVersion('Hello\n') });
   expect((await props('a')).footer).toMatchObject({ next: { slug: 'b', minutes: 1 } });
   expect((await props('index', '1')).reading).toBeUndefined();
 });

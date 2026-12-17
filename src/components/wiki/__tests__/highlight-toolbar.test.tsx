@@ -244,3 +244,13 @@ it('有来源时划词可直接查找原文，传递实际选文而非截断提�
   fireEvent.click(screen.getByRole('button', { name: 'Find selection in sources' }));
   expect(compare).toHaveBeenCalledWith('A longer quotation');
 });
+
+it.each(['Ask AI', 'Explain deeply', 'Highlight'])('正文操作 %s 沿用选取时原始正文版本', (name) => {
+  const onExplain = vi.fn(), onHighlight = vi.fn();
+  const sourceVersion = 'a'.repeat(64);
+  render(<SelectionAskButton containerRef={containerRef} onExplain={onExplain} onHighlight={onHighlight} sourceVersion={sourceVersion} />);
+  fireEvent.click(screen.getByRole('button', { name }));
+  const selection = name === 'Ask AI' ? useUIStore.getState().pendingChatReference?.selection
+    : (name === 'Highlight' ? onHighlight : onExplain).mock.calls[0][0];
+  expect(selection).toMatchObject({ sourceVersion, blockStart: 10, blockEnd: 42 });
+});

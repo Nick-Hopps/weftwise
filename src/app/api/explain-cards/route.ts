@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { SelectionVersionSchema } from '@/lib/contracts';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 import { resolveSubjectFromRequest } from '@/server/middleware/subject';
 import { getWikiLanguage } from '@/server/db/repos/settings-repo';
@@ -28,6 +29,7 @@ const BodySchema = PageSchema.extend({
   retryCardId: z.string().trim().min(1).optional(),
   selection: z
     .object({
+      sourceVersion: SelectionVersionSchema.optional(),
       quote: z.string().trim().min(1).max(4_001),
       section: z.string().trim().max(500).nullable(),
       blockStart: z.number().int().nonnegative(),

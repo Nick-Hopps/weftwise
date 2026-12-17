@@ -78,3 +78,8 @@ describe('createHighlight', () => {
     expect(mockCreate).not.toHaveBeenCalled();
   });
 });
+
+it('即使是合法块边界也不能用旧选区指纹把高亮固定到新正文', () => {
+  expect(() => createHighlight(subject, 'tangent-space', input({ sourceVersion: 'a'.repeat(64) }))).toThrow(/changed/i);
+  expect(mockCreate).not.toHaveBeenCalled();
+});

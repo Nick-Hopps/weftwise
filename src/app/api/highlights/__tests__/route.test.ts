@@ -107,3 +107,9 @@ describe('POST /api/highlights', () => {
     expect((await res.json()).error).not.toMatch(/SQLITE_CONSTRAINT|vault/);
   });
 });
+
+it('高亮把原始正文指纹交给锚点校验', async () => {
+  const current = { ...selection, sourceVersion: 'a'.repeat(64) };
+  expect((await post({ pageSlug: 'topic', selection: current })).status).toBe(201);
+  expect(mockCreate).toHaveBeenCalledWith(expect.any(Object), 'topic', current);
+});

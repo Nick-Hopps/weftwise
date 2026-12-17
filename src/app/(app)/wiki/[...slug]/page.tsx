@@ -4,7 +4,7 @@ import { cookies } from 'next/headers';
 import type { Metadata } from 'next';
 import { readingConnections } from '@/server/reading-path/connections';
 import { readingFooter } from '@/server/reading-path/footer';
-import { readingVersion } from '@/server/reading-path/body-version';
+import { readingVersion, selectionVersion } from '@/server/reading-path/body-version';
 import { parseFrontmatter } from '@/server/wiki/frontmatter';
 import { readReadingPath } from '@/server/reading-path/store';
 import * as pagesRepo from '@/server/db/repos/pages-repo';
@@ -143,6 +143,7 @@ export default async function WikiPage({ params, searchParams }: WikiPageProps) 
       <WikiReadingView
         key={subject.id + ':' + slug}
         reading={article ? { subjectId: subject.id, bodyVersion: readingVersion(doc.body), resume: sp.resume === '1' } : undefined}
+        sourceVersion={selectionVersion(doc.body)}
         footer={footer}
         content={doc.body}
         rawContent={serializeWikiDocument(doc)}

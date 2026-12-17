@@ -20,6 +20,10 @@ const mockEnqueue = vi.fn();
 const mockRunQuery = vi.fn();
 const mockGetPageBySlug = vi.fn();
 const mockGetSource = vi.fn();
+const readWikiBody = vi.fn();
+vi.mock('@/server/wiki/wiki-store', () => ({
+  readPageInSubject: (...args: unknown[]) => readWikiBody(...args),
+}));
 vi.mock('@/server/db/repos/sources-repo', () => ({
   getSource: (id: string) => mockGetSource(id),
 }));
@@ -859,4 +863,32 @@ describe('显式引用不依附于当前文章', () => {
     expect(mockCreate).not.toHaveBeenCalled();
     expect(mockAgentic).not.toHaveBeenCalled();
   });
+});
+
+it('等长正文替换后拒绝旧坐标，未创建会话、调用模型或触发审批', async () => {
+  const { createHash } = await import('node:crypto');
+  const selection = { quote: 'AAAA', section: null, blockStart: 0, blockEnd: 4,
+    sourceVersion: createHash('sha256').update('AAAA').digest('hex') };
+  const query = { question: 'Draw', subjectId: 's1', pageSlug: 'page-a', selection };
+  readWikiBody.mockReturnValue({ body: 'BBBB' });
+  const res = await call(query);
+  expect(res.status).toBe(409);
+  expect((await res.json()).code).toBe('SELECTION_CHANGED');
+  expect(mockAgentic).not.toHaveBeenCalled();
+  expect(mockClassifyQueryIntent).not.toHaveBeenCalled();
+  expect(mockCreate).not.toHaveBeenCalled();
+  readWikiBody.mockReturnValue({ body: 'AAAA' });
+  await readSSE(await call(query));
+  expect(mockAgentic).toHaveBeenCalledWith(expect.objectContaining({ selection }));
+});
+
+it('一次性问答同时传入过期选文也先检查原文，没有调用模型或入队', async () => {
+  readWikiBody.mockReturnValue({ body: 'BBBB' });
+  mockRunQuery.mockResolvedValueOnce({ answer: 'unexpected', citations: [], webCitations: [] });
+  const res = await call({ saveAsPage: true, question: 'Explain', pageTitle: 'New article', pageSlug: 'page-a',
+    selection: { quote: 'AAAA', section: null, blockStart: 0, blockEnd: 4, sourceVersion: 'a'.repeat(64) },
+  });
+  expect(res.status).toBe(409);
+  expect(mockRunQuery).not.toHaveBeenCalled();
+  expect(mockEnqueue).not.toHaveBeenCalled();
 });

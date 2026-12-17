@@ -344,3 +344,8 @@ it('旧生成晚到时不登记证据、不排例图、不报告生成成功', (
   expect(mockRecordEvidence).not.toHaveBeenCalled();
   expect(mockEnqueue).not.toHaveBeenCalled();
 });
+
+it('原始 Markdown 指纹变化后不对旧选区建立解释卡', () => {
+  expect(() => prepareExplainCard(subject, 'tangent-space', { ...selection, sourceVersion: 'a'.repeat(64) })).toThrow(/changed/i);
+  expect(mockCreateCard).not.toHaveBeenCalled();
+});
