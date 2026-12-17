@@ -4,9 +4,12 @@
  */
 
 import { createHash } from 'crypto';
+import { lstatSync } from 'node:fs';
+import { vaultPath } from '../config/env';
 import { readPageInSubject, scanWikiPages } from './wiki-store';
 import { buildWikiPath } from './page-identity';
 import { parseFrontmatter } from './frontmatter';
+import { parseWikiDocument } from './markdown';
 import * as pagesRepo from '../db/repos/pages-repo';
 import * as evidenceRepo from '../db/repos/evidence-repo';
 import * as explainCardsRepo from '../db/repos/explain-cards-repo';
@@ -172,7 +175,7 @@ export function indexTouchedPages(
  * 1. Upsert every page so the title→slug map is complete.
  * 2. Re-extract and store wikilinks using the title resolver.
  */
-export function rebuildPageIndex(): void {
+export function rebuildPageIndex(options?: { ftsBodyOnly: boolean }): void {
   const sqlite = getRawDb();
 
   const rebuild = sqlite.transaction(() => {
@@ -186,7 +189,15 @@ export function rebuildPageIndex(): void {
 
     // Group scanned pages by subject slug
     const bySubject = new Map<string, typeof scanned>();
+    const paths = new Set(scanned.map((entry) => entry.relativePath));
     for (const entry of scanned) {
+      // 老布局 wiki/foo.md 与 wiki/general/foo.md 可能共存。两轮只接受阅读器实际使用的规范文件。
+      const canonical = buildWikiPath(entry.subjectSlug, entry.slug);
+      if (canonical !== entry.relativePath) {
+        if (paths.has(canonical)) continue;
+        if (lstatSync(vaultPath(canonical), { throwIfNoEntry: false }))
+          throw new Error('The wiki scan missed the canonical page. Verify the vault mount.');
+      }
       const existing = bySubject.get(entry.subjectSlug) ?? [];
       existing.push(entry);
       bySubject.set(entry.subjectSlug, existing);
@@ -205,7 +216,7 @@ export function rebuildPageIndex(): void {
           frontmatter
         );
         pagesRepo.upsertPage(page);
-        indexReadingVersion(subject.id, entry.slug, body);
+        indexReadingVersion(subject.id, entry.slug, body, entry.relativePath === page.path);
         pagesRepo.syncPageAliases(
           subject.id,
           entry.slug,
@@ -217,7 +228,7 @@ export function rebuildPageIndex(): void {
           entry.slug,
           page.title,
           page.summary,
-          entry.content
+          options?.ftsBodyOnly ? body : entry.content
         );
       }
     }
@@ -227,11 +238,11 @@ export function rebuildPageIndex(): void {
       const resolver = buildTitleResolver(subject);
       const entries = bySubject.get(subject.slug) ?? [];
       for (const entry of entries) {
-        const doc = readPageInSubject(subject.slug, entry.slug, {
+        // 两轮解析使用同一份扫描结果，防止临时挂载变化造成页面、链接和全文索引不一致。
+        const doc = parseWikiDocument(entry.content, {
           currentSubjectSlug: subject.slug,
           titleResolver: resolver,
         });
-        if (!doc) continue;
 
         const outgoing = doc.links
           .map((link) => {

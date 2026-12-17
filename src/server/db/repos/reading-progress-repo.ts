@@ -87,12 +87,19 @@ export function storeProgress(
 }
 
 /** 只更新已存在记录的正文版本，索引重建不创建阅读行为、也不改排序。 */
-export function indexReadingVersion(subjectId: string, slug: string, body: string): void {
+export function indexReadingVersion(
+  subjectId: string,
+  slug: string,
+  body: string,
+  canonical = true,
+): void {
   const db = getRawDb();
   const found = db
     .prepare('SELECT current_version FROM page_reading_progress WHERE subject_id = ? AND slug = ?')
     .get(subjectId, slug) as { current_version: string } | undefined;
   if (!found) return;
+  // 旧式扁平文件不可能产生本版阅读记录。不可用它顶替原页并修改唯一的阅读基准。
+  if (!canonical) throw new Error('Only a legacy copy remains for a recorded page. Check the vault and migrate it first.');
   const version = readingVersion(body);
   if (found.current_version !== version) {
     db.prepare('UPDATE page_reading_progress SET current_version = ? WHERE subject_id = ? AND slug = ?').run(

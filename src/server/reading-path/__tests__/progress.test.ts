@@ -230,3 +230,115 @@ it('普通文章改为系统页后从续读清单退出，恢复成文章时保�
   put(a, 'same');
   expect(get().record?.revision).toBe(record.revision);
 });
+
+it.each(['wiki', 'subject', 'legacy', 'reset', 'pending', 'sources'])(
+  '重建时 %s 不可用或未恢复，保留原索引、位置和唯一的已读正文基准',
+  async (fault) => {
+    const { db, a, save } = await fixture();
+    const { renameSync, mkdirSync, writeFileSync } = await import('node:fs');
+    const { rebuildDatabaseFromVault } = await import('../../wiki/rebuild');
+    save({ peak: 100, visibleMs: 32000 });
+    const before = () => ({
+      progress: db.prepare('SELECT * FROM page_reading_progress').all(),
+      pages: db.prepare('SELECT * FROM pages ORDER BY subject_id, slug').all(),
+      hits: db.prepare('SELECT count(*) FROM pages_fts').get(),
+    });
+    const saved = before();
+    expect(saved.progress[0]).toMatchObject({ seen_body: expect.any(Uint8Array) });
+    const wiki = join(dir, 'vault', 'wiki');
+    if (fault === 'wiki') renameSync(wiki, wiki + '-other');
+    if (fault === 'subject') renameSync(join(wiki, a.slug), join(wiki, 'moved'));
+    if (fault === 'legacy') {
+      renameSync(join(wiki, a.slug), join(wiki, 'old'));
+      writeFileSync(join(wiki, 'unrelated.md'), 'Other page');
+    }
+    if (fault === 'reset') db.prepare("UPDATE subjects SET maintenance_state='resetting' WHERE id=?").run(a.id);
+    if (fault === 'pending')
+      db.exec(
+        "INSERT INTO operations (id, job_id, pre_head, changeset_json, status) VALUES ('p','j','','{}','pending')",
+      );
+    if (fault === 'sources') {
+      renameSync(join(wiki, a.slug, 'same.md'), join(wiki, a.slug, 'different.md'));
+      mkdirSync(join(dir, 'vault', '.llm-wiki'), { recursive: true });
+      writeFileSync(join(dir, 'vault', '.llm-wiki', 'sources'), 'invalid directory');
+    }
+    expect(() => rebuildDatabaseFromVault()).toThrow();
+    expect(before()).toEqual(saved);
+    expect(db.inTransaction).toBe(false);
+  },
+);
+
+it.each(['exists', 'root', 'subject', 'masked'])('重建实际遍历中 %s 仅一次不可见，恢复后仍不得清理在盘页面', async (kind) => {
+  const { db, save, get, a } = await fixture();
+  const fs = (await import('node:fs')).default;
+  const { rebuildDatabaseFromVault } = await import('../../wiki/rebuild');
+  const saved = save({ peak: 100, visibleMs: 30_000 }).record!;
+  const wiki = join(dir, 'vault', 'wiki');
+  if (kind === 'masked') fs.writeFileSync(join(wiki, 'same.md'), 'old version');
+  const exists = fs.existsSync;
+  const read = fs.readdirSync;
+  let checks = 0, roots = 0, dirs = 0;
+  const missing = vi.spyOn(fs, 'existsSync').mockImplementation((path) =>
+    kind === 'exists' && path === wiki && ++checks === 1 ? false : exists(path),
+  );
+  const transient = vi.spyOn(fs, 'readdirSync').mockImplementation((path, options) => {
+    if (kind === 'root' && path === wiki && ++roots === 2) return [];
+    if ((kind === 'subject' || kind === 'masked') && path === join(wiki, a.slug) && ++dirs === 1) return [];
+    return read(path, options);
+  });
+  try {
+    expect(() => rebuildDatabaseFromVault()).toThrow();
+  } finally {
+    transient.mockRestore();
+    missing.mockRestore();
+  }
+  expect(get().record).toMatchObject({ revision: saved.revision, furthest: 100 });
+  expect(db.prepare('SELECT count(*) n FROM pages').get()).toEqual({ n: 2 });
+  expect(db.prepare('SELECT count(*) n FROM pages_fts').get()).toEqual({ n: 2 });
+  expect(db.prepare('SELECT count(seen_body) n FROM page_reading_progress').get()).toEqual({ n: 1 });
+});
+
+it.each([true, false])('兼容的扁平文件与规范页同名时，全文、阅读和链接均采用规范页，旧文件先读=%s', async (legacyFirst) => {
+  const { a, save, db, put, readingVersion } = await fixture();
+  const { writeVaultFiles } = await import('../../wiki/wiki-store');
+  const { rebuildDatabaseFromVault } = await import('../../wiki/rebuild');
+  const fs = (await import('node:fs')).default;
+  const body = 'current [[canonical]]\n';
+  put(a, 'same', body, 'Current article');
+  save({ peak: 100, visibleMs: 32_000 });
+  writeVaultFiles([{ path: 'wiki/same.md', content: 'obsolete [[outdated]]\n' }]);
+  const scan = fs.readdirSync;
+  const ordered = vi.spyOn(fs, 'readdirSync').mockImplementation((path, options) => {
+    const list = scan(path, options);
+    if (path === join(dir, 'vault', 'wiki')) {
+      list.sort((left, right) => (Number(left.isFile()) - Number(right.isFile())) * (legacyFirst ? -1 : 1));
+    }
+    return list;
+  });
+  try {
+    rebuildDatabaseFromVault();
+  } finally {
+    ordered.mockRestore();
+  }
+  const row = (sql: string) => db.prepare(sql).get(a.id);
+  expect(row("SELECT title, body FROM pages_fts WHERE subject_id=? AND slug='same'")).toEqual({ title: 'Current article', body });
+  expect(row("SELECT target_slug FROM wiki_links WHERE subject_id=? AND source_slug='same'")).toEqual({ target_slug: 'canonical' });
+  expect(row("SELECT current_version FROM page_reading_progress WHERE subject_id=? AND slug='same'")).toEqual({ current_version: readingVersion(body) });
+  expect(fs.readFileSync(join(dir, 'vault', 'wiki', 'same.md'), 'utf8')).toContain('obsolete');
+});
+
+it('只剩同名旧文件时不得将现有进度绑定到无法按规范地址读取的旧副本', async () => {
+  const { db, save, a } = await fixture();
+  const { deleteVaultFile, writeVaultFiles } = await import('../../wiki/wiki-store');
+  const { rebuildDatabaseFromVault } = await import('../../wiki/rebuild');
+  save({ peak: 100, visibleMs: 30_000 });
+  const record = () => db.prepare('SELECT * FROM page_reading_progress WHERE subject_id=?').get(a.id);
+  const before = record();
+  writeVaultFiles([{ path: 'wiki/same.md', content: 'old [[obsolete]]' }]);
+  deleteVaultFile('wiki/general/same.md');
+  expect(() => rebuildDatabaseFromVault()).toThrow(/legacy|migrat/i);
+  expect(record()).toEqual(before);
+  const hit = db.prepare("SELECT body FROM pages_fts WHERE subject_id=? AND slug='same'").get(a.id);
+  expect(hit).toMatchObject({ body: original });
+  expect(db.inTransaction).toBe(false);
+});
