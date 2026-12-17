@@ -13,7 +13,7 @@ import { type AppSettings, type WorkspaceSettings } from '@/lib/contracts';
 import { applyReadingPreferences } from '@/lib/body-font-size';
 import { useI18n } from '@/components/i18n-provider';
 import { ReadingSaveFailure } from './settings-appearance';
-import { SettingsContent } from './settings-content';
+import { SettingsContent, WikiLanguageFailure, type WikiLanguageSave } from './settings-content';
 import { SettingsNav } from './settings-nav';
 import { DEFAULT_CATEGORY, getSettingsCategories, type CategoryId } from './settings-categories';
 import { useReadingPreferences, type ReadingControl, type WriteSettings } from './use-reading-preferences';
@@ -51,11 +51,17 @@ export function SettingsDialog() {
     if (!open || !query.data) return;
     applyReadingPreferences(document.documentElement, query.data);
   }, [query.data, open]);
+  // 通用设置会在切换分类时卸载。由弹窗持有提交状态，仍通过同一个串行写入入口。
+  const language = useMutation({
+    mutationFn: (wikiLanguage: string) => write({ wikiLanguage }),
+    retry: false,
+  });
   const reading = useReadingPreferences(open, write);
   if (!presence.present) {
-    return reading.status === 'error' ? (
+    return reading.status === 'error' || language.isError ? (
       <div className="fixed bottom-4 left-1/2 z-overlay w-[min(94vw,500px)] -translate-x-1/2 rounded-xl border border-border bg-surface px-4 py-1 shadow-lg">
-        <ReadingSaveFailure control={reading} />
+        {reading.status === 'error' && <ReadingSaveFailure control={reading} />}
+        {language.isError && <WikiLanguageFailure language={language} />}
       </div>
     ) : null;
   }
@@ -69,6 +75,7 @@ export function SettingsDialog() {
       retry={() => void query.refetch()}
       write={write}
       reading={reading}
+      language={language}
     />
   );
 }
@@ -82,6 +89,7 @@ function SettingsSurface({
   retry,
   write,
   reading,
+  language,
 }: {
   session: number;
   open: boolean;
@@ -91,6 +99,7 @@ function SettingsSurface({
   retry: () => void;
   write: WriteSettings;
   reading: ReadingControl;
+  language: WikiLanguageSave;
 }) {
   const { t } = useI18n();
   const close = useUIStore((s) => s.closeSettingsDialog);
@@ -158,6 +167,11 @@ function SettingsSurface({
             onSearch={search}
           />
           <div className="flex min-h-0 min-w-0 flex-col">
+            {language.isError && (
+              <div className="border-b border-border px-4">
+                <WikiLanguageFailure language={language} />
+              </div>
+            )}
             {active !== 'appearance' && reading.status === 'error' && (
               <div className="border-b border-border px-4">
                 <ReadingSaveFailure control={reading} />
@@ -193,6 +207,7 @@ function SettingsSurface({
                   settings={settings}
                   unavailable={failed}
                   reading={reading}
+                  language={language}
                   write={write}
                   report={report}
                 />

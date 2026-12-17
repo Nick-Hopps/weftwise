@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type UseMutationResult } from '@tanstack/react-query';
 import { Keyboard } from 'lucide-react';
 import { useUIStore } from '@/stores/ui-store';
 import { useI18n } from '@/components/i18n-provider';
@@ -33,7 +33,40 @@ const WIKI_LANGUAGE_PRESETS = [
   { value: 'Russian', label: 'Русский' },
 ] as const;
 
+export type WikiLanguageSave = Pick<
+  UseMutationResult<WorkspaceSettings, Error, string>,
+  'mutate' | 'reset' | 'variables' | 'isPending' | 'isError'
+>;
+
+export function WikiLanguageFailure({ language }: { language: WikiLanguageSave }) {
+  const { t } = useI18n();
+  const value = language.variables;
+  if (!language.isError || !value) return null;
+  const label = WIKI_LANGUAGE_PRESETS.find((option) => option.value === value)?.label ?? value;
+  return (
+    <div
+      role="alert"
+      aria-label={t('settings.wikiLanguage.label')}
+      className="my-2 flex flex-wrap items-center gap-2 text-sm"
+    >
+      <span className="mr-auto min-w-0 flex-1 basis-52 text-danger">
+        <strong className="block">
+          {t('settings.wikiLanguage.label')} · {label}
+        </strong>
+        {t('settings.saveError')}
+      </span>
+      <Button size="sm" intent="ghost" onClick={() => language.reset()}>
+        {t('settings.revert')}
+      </Button>
+      <Button size="sm" intent="outline" onClick={() => language.mutate(value)}>
+        {t('common.retry')}
+      </Button>
+    </div>
+  );
+}
+
 type Props = {
+  language: WikiLanguageSave;
   category: SettingsCategory;
   settings?: WorkspaceSettings;
   unavailable: boolean;
@@ -42,7 +75,7 @@ type Props = {
   report: ReportDraft;
 };
 
-export function SettingsContent({ category, settings, unavailable, write, reading, report }: Props) {
+export function SettingsContent({ category, settings, unavailable, write, reading, language, report }: Props) {
   const { t } = useI18n();
   const id = category.id;
   const loading = !settings && !unavailable && ['general', 'appearance', 'automation', 'web'].includes(id);
@@ -57,7 +90,7 @@ export function SettingsContent({ category, settings, unavailable, write, readin
           <span className="sr-only">{t('common.loading')}</span>
         </div>
       )}
-      {id === 'general' && <General settings={settings} write={write} />}
+      {id === 'general' && <General settings={settings} language={language} />}
       {id === 'appearance' && <AppearanceSettings prefs={settings} control={reading} />}
       {id === 'models' && <SettingsModels report={report} />}
       {id === 'personalization' && <ReaderProfilePanel report={report} />}
@@ -78,20 +111,10 @@ export function SettingsContent({ category, settings, unavailable, write, readin
   );
 }
 
-function General({ settings, write }: Pick<Props, 'settings' | 'write'>) {
+function General({ settings, language }: Pick<Props, 'settings' | 'language'>) {
   const { t, locale, setLocale, isLocalePending } = useI18n();
   const [updated, setUpdated] = useState(false);
-  const [state, setState] = useState<'idle' | 'saving' | 'error'>('idle');
-  const current = settings?.wikiLanguage;
-  async function save(wikiLanguage: string) {
-    setState('saving');
-    try {
-      await write({ wikiLanguage });
-      setState('idle');
-    } catch {
-      setState('error');
-    }
-  }
+  const current = language.isPending || language.isError ? language.variables : settings?.wikiLanguage;
   return (
     <>
       <h4 className="settings-section-title">{t('settings.section.language')}</h4>
@@ -115,9 +138,10 @@ function General({ settings, write }: Pick<Props, 'settings' | 'write'>) {
       <SettingRow label={t('settings.wikiLanguage.label')} description={t('settings.wikiLanguage.description')}>
         <Select
           aria-label={t('settings.wikiLanguage.label')}
-          disabled={!current || state === 'saving'}
+          disabled={!current || language.isPending}
+          aria-busy={language.isPending}
           value={current ?? ''}
-          onChange={(e) => void save(e.target.value)}
+          onChange={(e) => language.mutate(e.target.value)}
           className="min-w-36 max-w-full"
         >
           {!current && <option value="">{t('common.unavailable')}</option>}
@@ -131,9 +155,9 @@ function General({ settings, write }: Pick<Props, 'settings' | 'write'>) {
           ))}
         </Select>
       </SettingRow>
-      {state === 'error' && (
-        <p role="alert" className="mt-2 text-sm text-danger">
-          {t('settings.saveError')}
+      {language.isPending && (
+        <p role="status" className="mt-1 text-right text-xs text-foreground-secondary">
+          {t('settings.autoSaving')}
         </p>
       )}
       <h4 className="settings-section-title">{t('settings.workspace')}</h4>

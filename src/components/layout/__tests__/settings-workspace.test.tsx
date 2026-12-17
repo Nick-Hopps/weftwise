@@ -291,3 +291,57 @@ it('关闭或切到其他分类后保存失败仍然可见，重试不丢原值�
   click('Appearance & reading');
   expect(range('Text width').value).toBe('820');
 });
+
+it('内容语言立即显示选择，切换分类或搜索后保存状态与失败仍可找回，重试只写该字段', async () => {
+  mount();
+  const language = () => screen.getByRole('combobox', { name: 'Wiki language' }) as HTMLSelectElement;
+  let finish!: (value: Response) => void;
+  request.mockReturnValueOnce(
+    new Promise((done) => {
+      finish = done;
+    }),
+  );
+  change(language(), 'Japanese');
+  await waitFor(() => expect(put()).toHaveLength(1));
+  expect(language().value).toBe('Japanese');
+  expect(screen.getByText('Saving…')).toBeTruthy();
+  click('About');
+  change(search(), 'zzmissing');
+  change(search(), '');
+  click('General');
+  expect(language().disabled).toBe(true);
+  expect(language().value).toBe('Japanese');
+  click('Appearance & reading');
+  await act(async () => finish(Response.json({}, { status: 503 })));
+  const alert = await screen.findByRole('alert', { name: 'Wiki language' });
+  expect(alert.textContent).toContain('日本語');
+  click('General');
+  expect(language().value).toBe('Japanese');
+  expect(language().disabled).toBe(false);
+  click('Retry');
+  await waitFor(() => expect(writes).toEqual([{ wikiLanguage: 'Japanese' }]));
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  expect(put()).toHaveLength(2);
+  expect(language().value).toBe('Japanese');
+});
+
+it('关窗后才收到内容语言写入失败时可撤回，重开仍以已保存语言为准', async () => {
+  mount();
+  let fail!: (value: Response) => void;
+  request.mockReturnValueOnce(
+    new Promise((done) => {
+      fail = done;
+    }),
+  );
+  change(screen.getByLabelText('Wiki language'), 'French');
+  await waitFor(() => expect(put()).toHaveLength(1));
+  click('Close settings');
+  await act(async () => fail(Response.json({}, { status: 503 })));
+  const alert = await screen.findByRole('alert', { name: 'Wiki language' });
+  expect(alert.textContent).toContain('Français');
+  fireEvent.click(within(alert).getByRole('button', { name: 'Revert changes' }));
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  act(() => useUIStore.getState().openSettingsDialog());
+  expect((screen.getByLabelText('Wiki language') as HTMLSelectElement).value).toBe('Chinese');
+  expect(put()).toHaveLength(1);
+});
