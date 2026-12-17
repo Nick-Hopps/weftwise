@@ -47,8 +47,10 @@ export function buildGraphElements(data: GraphData) {
   let max = 0;
   for (const neighbors of graph.values()) max = Math.max(max, neighbors.size);
 
+  const labels = new Map<string, number>();
   const frequencies = new Map<string, number>();
-  for (const { id, tags } of data.nodes) {
+  for (const { id, tags, label } of data.nodes) {
+    labels.set(label, (labels.get(label) ?? 0) + 1);
     const tag = tags?.[0];
     if (tag && graph.has(id)) frequencies.set(tag, (frequencies.get(tag) ?? 0) + 1);
   }
@@ -62,6 +64,7 @@ export function buildGraphElements(data: GraphData) {
       data: {
         id,
         label,
+        duplicateLabel: (labels.get(label) ?? 0) > 1,
         summary,
         tags,
         ...(group >= 0 ? { group } : {}),

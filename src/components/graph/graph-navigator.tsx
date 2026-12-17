@@ -40,11 +40,8 @@ export function GraphNavigator({ cy, selected, subjectSlug, mastery, onClose }: 
       [n.data('label'), n.id()].some((s) => String(s).normalize('NFKC').toLowerCase().includes(needle)),
     );
   }, [nodes, query]);
-  const duplicates = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const node of nodes) counts.set(node.data('label'), (counts.get(node.data('label')) ?? 0) + 1);
-    return counts;
-  }, [nodes]);
+  const name = (n: NodeSingular) =>
+    n.data('duplicateLabel') ? `${n.data('label')} · ${n.id()}` : n.data('label');
   const choose = (n: NodeSingular) => {
     setShown(false);
     setQuery('');
@@ -54,7 +51,7 @@ export function GraphNavigator({ cy, selected, subjectSlug, mastery, onClose }: 
   const title = (n: NodeSingular) => (
     <>
       <span className="block truncate">{n.data('label')}</span>
-      {(duplicates.get(n.data('label')) ?? 0) > 1 && (
+      {n.data('duplicateLabel') && (
         <small className="block truncate text-foreground-tertiary">{n.id()}</small>
       )}
     </>
@@ -138,7 +135,7 @@ export function GraphNavigator({ cy, selected, subjectSlug, mastery, onClose }: 
                 id={id + '-' + index}
                 role="option"
                 aria-selected={active === index}
-                title={node.data('label')}
+                title={name(node)}
                 className="cursor-pointer rounded-md px-3 py-2.5 text-sm aria-selected:bg-accent-subtle aria-selected:text-accent-strong"
                 onMouseMove={() => setActive(index)}
                 onMouseDown={(e) => e.preventDefault()}
@@ -174,6 +171,9 @@ export function GraphNavigator({ cy, selected, subjectSlug, mastery, onClose }: 
             </Link>
           </div>
           <h3 className="text-lg font-semibold [overflow-wrap:anywhere]">{current.data('label')}</h3>
+          {current.data('duplicateLabel') && (
+            <p className="mt-0.5 text-xs text-foreground-tertiary [overflow-wrap:anywhere]">{current.id()}</p>
+          )}
           {!!current.data('summary') && (
             <p className="mt-2 text-sm leading-6 text-foreground-secondary [overflow-wrap:anywhere]">
               {current.data('summary')}
@@ -187,8 +187,8 @@ export function GraphNavigator({ cy, selected, subjectSlug, mastery, onClose }: 
             <button
               type="button"
               key={n.id()}
-              title={n.data('label')}
-              aria-label={t('explore.focus', { name: n.data('label') })}
+              title={name(n)}
+              aria-label={t('explore.focus', { name: name(n) })}
               className="flex min-h-10 w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-sm hover:bg-subtle focus-ring"
               onClick={() => choose(n)}
             >

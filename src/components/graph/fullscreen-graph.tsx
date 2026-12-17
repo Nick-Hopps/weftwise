@@ -72,6 +72,7 @@ export function FullscreenGraph({
     onNavigate?.();
   };
   const mastery = mode === 'mastery';
+  const inspected = mastery && selectedSlug ? cy?.getElementById(selectedSlug) : undefined;
   const active = !motion?.inert;
   const dialog = useDialogFocus(active);
   const { slug: subjectSlug } = useCurrentSubject();
@@ -286,7 +287,8 @@ export function FullscreenGraph({
                 <MasteryInspector
                   key={selectedSlug}
                   slug={selectedSlug}
-                  title={cy?.getElementById(selectedSlug).data('label')}
+                  title={inspected?.data('label')}
+                  showSlug={inspected?.data('duplicateLabel')}
                   subjectSlug={subjectSlug}
                   onNavigate={openPage}
                   onClose={onCloseInspector}

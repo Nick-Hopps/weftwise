@@ -17,12 +17,13 @@ import type { MasteryVerdict } from '@/lib/contracts';
 interface MasteryInspectorProps {
   slug: string;
   title?: string;
+  showSlug?: boolean;
   subjectSlug?: string;
   onClose: () => void;
   onNavigate?: () => void;
 }
 
-export function MasteryInspector({ slug, title, subjectSlug, onClose, onNavigate }: MasteryInspectorProps) {
+export function MasteryInspector({ slug, title, showSlug, subjectSlug, onClose, onNavigate }: MasteryInspectorProps) {
   const { t } = useI18n();
   const apiFetch = useApiFetch();
   const [attempt, retry] = useState(0);
@@ -57,9 +58,12 @@ export function MasteryInspector({ slug, title, subjectSlug, onClose, onNavigate
       className="min-h-0 overflow-y-auto overscroll-contain px-2 pb-4 text-sm [overflow-wrap:anywhere]"
     >
       <header className="sticky top-0 flex items-center justify-between gap-2 px-3 py-2 border-b border-border-subtle bg-surface/95">
-        <h3 title={title || slug} className="min-w-0 truncate text-base font-semibold">
-          {title || slug}
-        </h3>
+        <div className="min-w-0">
+          <h3 title={title || slug} className="truncate text-base font-semibold">
+            {title || slug}
+          </h3>
+          {showSlug && <p className="mt-0.5 text-xs text-foreground-tertiary">{slug}</p>}
+        </div>
         <div className="flex items-center gap-1 shrink-0">
           <Link
             href={href}
