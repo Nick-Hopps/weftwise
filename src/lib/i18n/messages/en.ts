@@ -996,6 +996,7 @@ export const en = {
   'ingest.urlPlaceholder': 'One URL per line, e.g.\nhttps://example.com/article\nhttps://docs.example.com/guide',
   'ingest.urlLimits': 'Up to 20 URLs · fetched server-side · 5 MB per page',
   'ingest.urlsQueued': '{queued}/{total} URLs queued',
+  'ingest.auth.changed': 'The sign-in request has changed. Check the latest task and sign in again if needed.',
   'ingest.auth.title': 'URL sign-in required',
   'ingest.auth.action': 'Sign in',
   'ingest.auth.retryAction': 'Retry with authentication',

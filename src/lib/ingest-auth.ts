@@ -17,12 +17,14 @@ export interface UrlAuthSubmissionResult {
 
 export function buildUrlAuthSubmissionBody(input: {
   subjectId: string | null;
+  challengeId: string;
   cookie: string;
   authorization: string;
 }): Record<string, string> {
   const cookie = input.cookie.trim();
   const authorization = input.authorization.trim();
   return {
+    challengeId: input.challengeId,
     ...(input.subjectId ? { subjectId: input.subjectId } : {}),
     ...(cookie ? { cookie } : {}),
     ...(authorization ? { authorization } : {}),

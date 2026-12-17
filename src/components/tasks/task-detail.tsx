@@ -161,6 +161,7 @@ export function TaskDetail({ task }: { task: TaskSummary }) {
   const client = useQueryClient();
   const [log, setLog] = useState(false);
   const [reconnect, setReconnect] = useState(0);
+  const [authChanged, setAuthChanged] = useState(false);
   const queued = task.status === 'pending';
   const { events, disconnected } = useJobStream(queued ? null : task.id, reconnect);
   // 历史失败、重试、取消可以相邻回放。只有服务端 final 可以触发终态刷新。
@@ -220,8 +221,18 @@ export function TaskDetail({ task }: { task: TaskSummary }) {
           )}
         </>
       )}
+      {authChanged && <p role="alert" className="text-sm text-warning">{t('ingest.auth.changed')}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <TaskActions key={task.status + String(task.requiresAuth)} task={task} challenge={challenge} />
+        <TaskActions
+          key={task.status + String(task.requiresAuth)}
+          task={task}
+          challenge={challenge}
+          onChallengeChanged={() => {
+            setAuthChanged(true);
+            setReconnect((n) => n + 1);
+            void refreshTasks(client);
+          }}
+        />
         {!queued && (
           <Button intent="outline" size="sm" onClick={() => setLog(true)}>
             <ScrollText size={15} aria-hidden />

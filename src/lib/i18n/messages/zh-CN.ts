@@ -989,6 +989,7 @@ export const zhCN = {
   'ingest.urlPlaceholder': '每行一个 URL，例如\nhttps://example.com/article\nhttps://docs.example.com/guide',
   'ingest.urlLimits': '最多 20 个 URL · 服务端抓取 · 每页最多 5 MB',
   'ingest.urlsQueued': '已入队 {queued}/{total} 个 URL',
+  'ingest.auth.changed': '登录请求已变化。请查看最新任务，需要时再重新登录。',
   'ingest.auth.title': 'URL 需要登录',
   'ingest.auth.action': '登录',
   'ingest.auth.retryAction': '授权后重试',

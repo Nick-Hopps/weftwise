@@ -386,3 +386,36 @@ it('同一主题、同名任务也能在列表按提交时间区分，完整时�
   expect(timestamps[0].title).toContain('report-latest');
   expect(timestamps[1].title).toContain('report-earlier');
 });
+
+it('任务登录与事件 ID 一起提交，过期后撤下旧表单，重新连接但不自动授权', async () => {
+  pages[0].items = [{ ...row('auth', 'failed'), requiresAuth: true }];
+  mount();
+  await screen.findByRole('region', { name: 'Task details' });
+  latest().emit('ingest:auth-required', {
+    data: { code: 'url-auth-required', status: 401, sourceId: 'a', authOrigin: 'https://sample.invalid' },
+  }, 'challenge-a');
+  latest().emit('job:failed', { resultJson: '{}' }, 'final');
+  const old = latest();
+  click('Sign in and retry');
+  const input = await screen.findByPlaceholderText('session=…');
+  fireEvent.change(input, { target: { value: 'test=fixture' } });
+  write.mockResolvedValueOnce(Response.json({ code: 'URL_AUTH_CHANGED' }, { status: 409 }));
+  click('Authenticate & retry');
+  await waitFor(() => expect(write).toHaveBeenCalledOnce());
+  expect(JSON.parse(write.mock.calls[0][1]?.body as string)).toEqual({
+    subjectId: 'b', challengeId: 'challenge-a', cookie: 'test=fixture',
+  });
+  await waitFor(() => expect(latest()).not.toBe(old));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByRole('alert').textContent).toContain('sign-in request');
+  latest().emit('job:retrying', {});
+  latest().emit('ingest:auth-required', {
+    data: { code: 'url-auth-required', status: 401, sourceId: 'a', authOrigin: 'https://new.invalid' },
+  }, 'challenge-b');
+  latest().emit('job:failed', { resultJson: '{}' }, 'final');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  click('Sign in and retry');
+  expect((await screen.findByRole('dialog')).textContent).toContain('new.invalid');
+  expect(screen.queryByDisplayValue('test=fixture')).toBeNull();
+  expect(write).toHaveBeenCalledOnce();
+});

@@ -24,7 +24,11 @@ import { isImeComposing } from '@/lib/keyboard';
 
 type Action = 'cancel' | 'retry';
 
-export function TaskActions({ task, challenge }: { task: TaskSummary; challenge: UrlAuthChallenge | null }) {
+export function TaskActions({ task, challenge, onChallengeChanged }: {
+  task: TaskSummary;
+  challenge: UrlAuthChallenge | null;
+  onChallengeChanged?: () => void;
+}) {
   const { t } = useI18n();
   const api = useApiFetch();
   const client = useQueryClient();
@@ -144,6 +148,10 @@ export function TaskActions({ task, challenge }: { task: TaskSummary; challenge:
                 subjectId={task.subjectId}
                 challenge={challenge}
                 onClose={closeAuth}
+                onChallengeChanged={onChallengeChanged && (() => {
+                  closeAuth();
+                  onChallengeChanged();
+                })}
                 onAuthenticated={(result) => {
                   closeAuth();
                   resumed(result.jobId, result.researchRun);

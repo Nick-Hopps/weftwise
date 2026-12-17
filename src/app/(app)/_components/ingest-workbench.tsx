@@ -275,7 +275,13 @@ function IngestTaskDetail({
       <IngestAuthDialog
         open={authDialogOpen}
         jobId={task.id}
+        subjectId={task.subjectId}
         challenge={authChallenge}
+        onChallengeChanged={() => {
+          setAuthDialogOpen(false);
+          setError(t('ingest.auth.changed'));
+          setReconnectKey((key) => key + 1);
+        }}
         onClose={() => setAuthDialogOpen(false)}
         onAuthenticated={handleAuthenticated}
       />

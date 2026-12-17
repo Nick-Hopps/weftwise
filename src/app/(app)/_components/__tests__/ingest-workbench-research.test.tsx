@@ -14,7 +14,7 @@ vi.mock('next/navigation', () => ({
 
 // 任务详情视图订阅 SSE；jsdom 没有 EventSource，这里只需要它按给定状态渲染出来
 const stream = vi.hoisted(() => ({
-  events: [] as { type: string; data: Record<string, unknown> }[],
+  events: [] as { id?: string; type: string; data: Record<string, unknown> }[],
   status: 'pending' as 'pending' | 'completed' | 'failed',
 }));
 
@@ -449,6 +449,38 @@ describe('采集页', () => {
     expect(screen.getAllByText(/排队中/).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: /继续添加/ }));
     expect(screen.getByDisplayValue('第二篇')).toBeTruthy();
+  });
+
+  it('在 A 中打开 B 的最近采集，认证绑定 B 和当前失败事件，工作区保持 A', async () => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    const submissions: unknown[] = [];
+    vi.mocked(fetch).mockImplementation((url, init) => {
+      if (String(url) === '/api/ingest?subjectId=b') return Promise.resolve(json([{
+        subjectId: 'b', id: 'need-auth', sourceName: 'B 的网页', queueStatus: 'failed', createdAt: '2026-12-16',
+      }]));
+      if (String(url) === '/api/jobs/need-auth/url-auth') {
+        submissions.push(JSON.parse(init?.body as string));
+        return Promise.resolve(json({ jobId: 'need-auth', status: 'pending' }, 202));
+      }
+      return original(url, init);
+    });
+    stream.status = 'failed';
+    stream.events = [
+      { type: 'ingest:auth-required', id: 'event-b', data: { data: {
+        code: 'url-auth-required', status: 401, sourceId: 'src-b', authOrigin: 'https://example.invalid',
+      } } },
+      { type: 'job:failed', id: 'final', data: {} },
+    ];
+    mount();
+    await screen.findByText('读书会');
+    fireEvent.change(screen.getByRole('combobox', { name: '归档到' }), { target: { value: 'b' } });
+    fireEvent.click(await screen.findByText('B 的网页'));
+    fireEvent.click(await screen.findByRole('button', { name: '登录' }));
+    fireEvent.change(await screen.findByPlaceholderText('session=…'), { target: { value: 'test=fixture' } });
+    fireEvent.click(screen.getByRole('button', { name: '认证并重试' }));
+    await waitFor(() => expect(submissions).toHaveLength(1));
+    expect(submissions).toEqual([{ subjectId: 'b', challengeId: 'event-b', cookie: 'test=fixture' }]);
+    expect(useUIStore.getState().currentSubjectId).toBe(SUBJECT_ID);
   });
 
   it('跨主题的旧结果使用文章标题和归档主题，过滤索引日志并区分复用', async () => {
