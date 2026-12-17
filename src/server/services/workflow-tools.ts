@@ -12,7 +12,6 @@ import type {
 import { ImageGenerateInputSchema } from '@/lib/contracts';
 import { getVaultHead } from '../git/git-service';
 import * as queue from '../jobs/queue';
-import * as events from '../jobs/events';
 import * as pagesRepo from '../db/repos/pages-repo';
 import { readPageInSubject } from '../wiki/wiki-store';
 import {
@@ -226,13 +225,8 @@ export async function planWorkflowCancel(
   };
 }
 
-/** 取消已提交后的通知与 Research provenance 对账；失败不反转已提交的取消事务。 */
+/** 取消及事件已随审批提交。仅执行事务外对账，失败不反转取消。 */
 export function reportWorkflowCancellation(jobId: string): void {
-  try {
-    events.emit(jobId, 'job:cancelled', 'Job cancelled by user', { manual: true });
-  } catch (error) {
-    console.error('[workflow] cancel event emit failed', error);
-  }
   try {
     reconcileResearchProvenanceForJob(jobId);
   } catch (error) {

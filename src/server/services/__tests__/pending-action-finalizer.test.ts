@@ -210,6 +210,8 @@ describe('finalizeWorkflowCancelAction', () => {
       actionId: 'a-cancel', subjectId: 's1', jobId: target.id, nowIso,
     })).toThrow(/mark failed/i);
     expect(queue.get(target.id)).toMatchObject({ status: 'pending' });
+    const jobs = await import('../../db/repos/jobs-repo');
+    expect(jobs.getJobEvents(target.id)).toEqual([]);
     expect(repo.getScoped('a-cancel', 's1')?.status).toBe('executing');
     mark.mockRestore();
 
@@ -218,6 +220,7 @@ describe('finalizeWorkflowCancelAction', () => {
     });
     expect(cancelled).toMatchObject({ id: target.id, status: 'failed' });
     expect(JSON.parse(cancelled.resultJson!)).toMatchObject({ cancelled: true });
+    expect(jobs.getJobEvents(target.id).map(event => event.type)).toEqual(['job:cancelled']);
     expect(repo.getScoped('a-cancel', 's1')).toMatchObject({
       status: 'applied', jobId: target.id,
     });

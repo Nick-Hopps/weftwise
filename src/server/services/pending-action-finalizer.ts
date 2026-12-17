@@ -1,3 +1,4 @@
+import { cancelJobWithEvent } from '../jobs/transition';
 import { getRawDb } from '../db/client';
 import * as pendingActionsRepo from '../db/repos/pending-actions-repo';
 import * as operationsRepo from '../db/repos/operations-repo';
@@ -131,7 +132,7 @@ export function finalizeWorkflowCancelAction(input: {
     if (current.status === 'completed' || current.status === 'failed') {
       throw new Error(`Cannot cancel a terminal workflow job with status "${current.status}".`);
     }
-    const result = queue.requestCancel(input.jobId);
+    const result = cancelJobWithEvent(input.jobId);
     if (result !== 'cancelled') {
       throw new Error('Workflow job could not be cancelled.');
     }

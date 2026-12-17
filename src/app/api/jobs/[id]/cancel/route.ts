@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import * as queue from '@/server/jobs/queue';
-import * as events from '@/server/jobs/events';
+import { cancelJobWithEvent } from '@/server/jobs/transition';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 import { reconcileResearchProvenanceForJob } from '@/server/services/research-provenance-reconciler';
 
@@ -23,7 +23,7 @@ export async function POST(
 
   // 原子取消（落终态 + 清检查点 + 置 cancel 标记）。结果以 requestCancel 为准，避免
   // get 到 requestCancel 之间的 TOCTOU（任务可能在此刻刚完成）。
-  const result = queue.requestCancel(id);
+  const result = cancelJobWithEvent(id);
   if (result === 'not-found') {
     return NextResponse.json({ error: 'Job not found' }, { status: 404 });
   }
@@ -34,7 +34,6 @@ export async function POST(
     );
   }
 
-  events.emit(id, 'job:cancelled', 'Job cancelled by user', { manual: true });
   try {
     reconcileResearchProvenanceForJob(id);
   } catch (error) {

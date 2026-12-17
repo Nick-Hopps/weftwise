@@ -87,3 +87,124 @@ describe('Worker / Saga 失败终态一致性（真实 SQLite）', () => {
     ]);
   });
 });
+
+it.each(['completed', 'failed', 'cancelled', 'retrying', 'unregistered'] as const)(
+  '第二连接在写入 %s 事件前仍看到执行中，状态和事件一起可见',
+  async (kind) => {
+    const Database = (await import('better-sqlite3')).default;
+    const queue = await import('../queue');
+    const worker = await import('../worker');
+    const jobs = await import('../../db/repos/jobs-repo');
+    const db = (await import('../../db/client')).getRawDb();
+    const job = queue.enqueue('lint', {}, null);
+    const observer = new Database(join(dir, 'wiki.db'), { readonly: true });
+    const before: string[] = [];
+    try {
+      db.function('inspect_before_emit', () => {
+        before.push(observer.prepare('SELECT status FROM jobs WHERE id = ?').pluck().get(job.id) as string);
+        return 1;
+      });
+      db.exec(
+        "CREATE TRIGGER observe_state BEFORE INSERT ON job_events WHEN NEW.type LIKE 'job:%' BEGIN SELECT inspect_before_emit(); END;",
+      );
+      if (kind !== 'unregistered')
+        worker.registerHandler('lint', async () => {
+          if (kind === 'completed') return { ok: true };
+          if (kind === 'cancelled') throw Object.assign(new Error('Cancelled'), { name: 'AgentCancelled' });
+          if (kind === 'retrying') throw new Error('fetch failed');
+          throw new Error('Application error');
+        });
+      stopWorker = worker.startWorker(10);
+      await vi.advanceTimersByTimeAsync(10);
+      if (kind === 'retrying') await vi.advanceTimersByTimeAsync(5000);
+      expect(before).toEqual(['running']);
+      expect(jobs.getJobEvents(job.id).map((event) => event.type)).toEqual([
+        'job:' + (kind === 'unregistered' ? 'failed' : kind),
+      ]);
+      if (kind !== 'retrying')
+        expect(queue.get(job.id)?.status).toBe(kind === 'completed' ? 'completed' : 'failed');
+    } finally {
+      observer.close();
+    }
+  },
+);
+
+it('日志单条写入失败不反转已完成的业务，不重复运行 handler', async () => {
+  const queue = await import('../queue');
+  const worker = await import('../worker');
+  const db = (await import('../../db/client')).getRawDb();
+  const job = queue.enqueue('lint', {}, null);
+  db.exec(
+    "CREATE TRIGGER blocked_log BEFORE INSERT ON job_events WHEN NEW.type='job:completed' BEGIN SELECT RAISE(ABORT, 'log write failed'); END;",
+  );
+  const handler = vi.fn(async () => ({ saved: true }));
+  const warning = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    worker.registerHandler('lint', handler);
+    stopWorker = worker.startWorker(10);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(handler).toHaveBeenCalledOnce();
+    expect(queue.get(job.id)).toMatchObject({ status: 'completed', resultJson: '{"saved":true}' });
+    expect(warning).toHaveBeenCalledWith(
+      '[jobs] event write failed',
+      job.id,
+      'job:completed',
+      expect.any(String),
+    );
+    expect(JSON.stringify(warning.mock.calls)).not.toContain('saved');
+    expect(
+      (await import('../../services/research-provenance-reconciler')).reconcileResearchProvenanceForJob,
+    ).toHaveBeenCalledWith(job.id);
+  } finally {
+    warning.mockRestore();
+  }
+});
+
+it.each(['timeout', 'log failed'])(
+  '日志触发完整回滚 %s 时仅补存完成结果，不重跑业务或错误地归类失败',
+  async (message) => {
+    const queue = await import('../queue');
+    const worker = await import('../worker');
+    const db = (await import('../../db/client')).getRawDb();
+    const job = queue.enqueue('lint', {}, null);
+    db.exec(
+      "CREATE TRIGGER cancel_tx BEFORE INSERT ON job_events WHEN NEW.type='job:completed' BEGIN SELECT RAISE(ROLLBACK, '" +
+        message +
+        "'); END;",
+    );
+    const handler = vi.fn(async () => ({ saved: true }));
+    const warning = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      worker.registerHandler('lint', handler);
+      stopWorker = worker.startWorker(10);
+      await vi.advanceTimersByTimeAsync(5050);
+      expect(handler).toHaveBeenCalledOnce();
+      expect(queue.get(job.id)).toMatchObject({
+        status: 'completed',
+        attemptCount: 1,
+        resultJson: '{"saved":true}',
+      });
+      expect(warning).toHaveBeenCalledWith(
+        '[jobs] event write failed',
+        job.id,
+        'job:completed',
+        expect.any(String),
+      );
+      expect((await import('../../db/repos/jobs-repo')).getJobEvents(job.id)).toEqual([]);
+    } finally {
+      warning.mockRestore();
+    }
+  },
+);
+
+it('外层审批整体回滚时不能绕过审批另行取消', async () => {
+  const queue = await import('../queue');
+  const db = (await import('../../db/client')).getRawDb();
+  const job = queue.enqueue('lint', {}, null);
+  const { cancelJobWithEvent } = await import('../transition');
+  db.exec(
+    "CREATE TRIGGER cancel_tx BEFORE INSERT ON job_events WHEN NEW.type='job:cancelled' BEGIN SELECT RAISE(ROLLBACK, 'undo approval'); END;",
+  );
+  expect(() => db.transaction(() => cancelJobWithEvent(job.id))()).toThrow();
+  expect(queue.get(job.id)).toMatchObject({ status: 'pending', resultJson: null });
+});

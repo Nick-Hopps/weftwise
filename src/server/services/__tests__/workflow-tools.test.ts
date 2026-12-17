@@ -238,11 +238,9 @@ describe('workflow plan', () => {
 });
 
 describe('reportWorkflowCancellation', () => {
-  it('发取消事件并触发 Research provenance 对账', () => {
+  it('审批提交后仅触发 Research provenance 对账，不重复发送取消事件', () => {
     reportWorkflowCancellation('job-1');
-    expect(mocks.emit).toHaveBeenCalledWith(
-      'job-1', 'job:cancelled', expect.any(String), { manual: true },
-    );
+    expect(mocks.emit).not.toHaveBeenCalled();
     expect(mocks.reconcile).toHaveBeenCalledWith('job-1');
   });
 
@@ -257,17 +255,6 @@ describe('reportWorkflowCancellation', () => {
     error.mockRestore();
   });
 
-  it('取消事件写入失败也不反转已经提交的取消', () => {
-    mocks.emit.mockImplementationOnce(() => { throw new Error('failed'); });
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    expect(() => reportWorkflowCancellation('job-1')).not.toThrow();
-    expect(error).toHaveBeenCalledWith(
-      '[workflow] cancel event emit failed',
-      expect.any(Error),
-    );
-    expect(mocks.reconcile).toHaveBeenCalledWith('job-1');
-    error.mockRestore();
-  });
 });
 
 it('意图识别后正文被等长替换，不能用旧块坐标生成新配图审批', async () => {

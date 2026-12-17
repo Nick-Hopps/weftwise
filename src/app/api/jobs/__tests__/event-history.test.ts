@@ -117,3 +117,50 @@ it('另一连接在读取事件期间提交终态，最后一条事件不能被 
     worker.close();
   }
 });
+
+it('从任务中心取消时第二连接不会先看到失败再看到取消事件，重复取消只记录一次', async () => {
+  const { POST } = await import('../[id]/cancel/route');
+  const request = () =>
+    POST(new NextRequest('http://localhost/api/jobs/one/cancel', { method: 'POST' }), {
+      params: Promise.resolve({ id: 'one' }),
+    });
+  db.prepare("UPDATE jobs SET status='running' WHERE id='one'").run();
+  const reader = new Database(join(dir, 'wiki.db'), { readonly: true });
+  const visible: string[] = [];
+  try {
+    db.function('inspect_before_cancel', () => {
+      visible.push(reader.prepare("SELECT status FROM jobs WHERE id='one'").pluck().get() as string);
+      return 1;
+    });
+    db.exec(
+      "CREATE TRIGGER observe_cancel BEFORE INSERT ON job_events WHEN NEW.type='job:cancelled' BEGIN SELECT inspect_before_cancel(); END;",
+    );
+    expect((await request()).status).toBe(200);
+    expect((await request()).status).toBe(409);
+    expect(visible).toEqual(['running']);
+    expect((await frames('')).map((frame) => frame.type)).toEqual(['job:cancelled', 'job:failed']);
+  } finally {
+    reader.close();
+  }
+});
+
+it('单条取消日志写入失败仍保留取消标记并阻止重复取消', async () => {
+  const { POST } = await import('../[id]/cancel/route');
+  const request = () =>
+    POST(new NextRequest('http://localhost/api/jobs/one/cancel', { method: 'POST' }), {
+      params: Promise.resolve({ id: 'one' }),
+    });
+  db.prepare("UPDATE jobs SET status='running' WHERE id='one'").run();
+  db.exec(
+    "CREATE TRIGGER fail_cancel BEFORE INSERT ON job_events WHEN NEW.type='job:cancelled' BEGIN SELECT RAISE(ABORT, 'no log'); END;",
+  );
+  const warning = vi.spyOn(console, 'error').mockImplementation(() => {});
+  expect((await request()).status).toBe(200);
+  expect(warning).toHaveBeenCalledWith('[jobs] event write failed', 'one', 'job:cancelled', expect.any(String));
+  expect((await request()).status).toBe(409);
+  expect(db.prepare("SELECT cancel_requested, status FROM jobs WHERE id='one'").get()).toEqual({
+    cancel_requested: 1,
+    status: 'failed',
+  });
+  expect(await frames('')).toMatchObject([{ id: 'final', data: { status: 'failed' } }]);
+});
