@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { SCROLLBAR_DRAG } from '@/lib/scroll-anchor';
 
 /**
  * 浮层式自动隐藏滚动条。
@@ -146,6 +147,7 @@ export function ScrollbarAutohide() {
       if (!activeEl) return;
       const m = measure(activeEl);
       if (!m) return;
+      activeEl.dispatchEvent(new Event(SCROLLBAR_DRAG));
       dragging = true;
       dragMetrics = m;
       dragStartY = e.clientY;
@@ -161,6 +163,7 @@ export function ScrollbarAutohide() {
     const onPointerMove = (e: PointerEvent) => {
       if (!dragging || !activeEl || !dragMetrics) return;
       const ratio = dragMetrics.maxTravel > 0 ? (e.clientY - dragStartY) / dragMetrics.maxTravel : 0;
+      activeEl.dispatchEvent(new Event(SCROLLBAR_DRAG));
       activeEl.scrollTop = dragStartScrollTop + ratio * dragMetrics.scrollRange;
       const m = measure(activeEl);
       if (m) draw(m);

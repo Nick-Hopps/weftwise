@@ -16,10 +16,12 @@ export function useReadingResizeAnchor(
   inColumn: boolean,
   content: string,
   transfer: RefObject<{ start: string; top: number } | null>,
+  ready = true,
 ) {
   // 跨断点自动切换滚动容器时没有按钮事件。从上一个容器带回最后可见的段落。
   const previous = useRef<{ start: string; top: number; content: string; inColumn: boolean } | null>(null);
   useLayoutEffect(() => {
+    if (!ready) return;
     const root = rootRef.current;
     const scroll = inColumn ? root : document.getElementById('main-content');
     const last = previous.current;
@@ -94,5 +96,5 @@ export function useReadingResizeAnchor(
       observer.disconnect();
       scroll.removeEventListener('scroll', measure);
     };
-  }, [rootRef, inColumn, content, transfer]);
+  }, [rootRef, inColumn, content, transfer, ready]);
 }

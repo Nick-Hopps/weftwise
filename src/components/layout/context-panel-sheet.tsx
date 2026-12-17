@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { useMatchesMobile } from '@/hooks/use-matches-mobile';
 import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
@@ -23,19 +23,27 @@ export function ContextPanelSheet() {
 
 export function ContextDrawer({ active, close }: { active: boolean; close: () => void }) {
   const { t } = useI18n();
-  const sheetRef = useDialogFocus(active, true, close);
+  const subject = useUIStore((s) => s.currentSubjectId);
+  const pathname = usePathname();
+  const owner = JSON.stringify([subject, pathname]);
+  const [openedFor, setOpenedFor] = useState<string | null>(null);
+  const open = active && (openedFor === null || openedFor === owner);
+  // 历史跳转不会经过抽屉链接。换页的第一帧即停止挂载原会话，避免先按旧主题查新路径。
+  useLayoutEffect(() => {
+    if (active && !open) close();
+    else setOpenedFor(open ? owner : null);
+  }, [active, close, open, owner]);
+  const sheetRef = useDialogFocus(open, true, close);
   useEffect(() => {
-    if (!active) return;
+    if (!open) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = prev;
     };
-  }, [active]);
+  }, [open]);
 
-  const subject = useUIStore((s) => s.currentSubjectId);
-  const owner = JSON.stringify([subject, usePathname()]);
-  const { present, props } = useMotionPresence(active && owner);
+  const { present, props } = useMotionPresence(open && owner);
   // 退场只保留原文所在的视觉层，禁止按新路径和旧主题组合查询。
   if (present !== owner) return null;
 

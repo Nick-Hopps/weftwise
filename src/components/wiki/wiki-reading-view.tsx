@@ -127,7 +127,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const apiFetch = useApiFetch();
   const articleRef = useRef<HTMLDivElement>(null);
 
-  const [split, setSplit] = useState(false);
+  const [split, setSplit] = useState<boolean | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [quote, setQuote] = useState('');
   const [attempt, retry] = useState(0);
@@ -135,9 +135,10 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const ask = useUIStore((s) => s.askAboutSelection);
   const { t } = useI18n();
   const canSplit = sourceCount > 0;
-  const showSplit = split && canSplit;
+  const showSplit = split === true && canSplit;
   const isMobile = useMatchesMobile();
   const scrollInColumn = showSplit && !isMobile;
+  const covered = showSplit && (isMobile || expanded);
   const reportReader = useContext(ReaderLayoutContext);
   useLayoutEffect(() => {
     reportReader({ slug, subjectSlug: props.subjectSlug, comparing: scrollInColumn });
@@ -171,7 +172,9 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     [isMobile, scrollInColumn],
   );
   const closeSources = useCallback(() => changeSplit(false), [changeSplit]);
-  useReadingResizeAnchor(articleRef, scrollInColumn, props.content, layoutAnchor);
+  // 临时单栏可能仍带着上一篇的滚动偏移，不能用它补偿第一帧分栏。
+  const layoutReady = !canSplit || split !== null;
+  useReadingResizeAnchor(articleRef, scrollInColumn, props.content, layoutAnchor, layoutReady);
   useEffect(() => {
     if (!scrollInColumn) return;
     const escape = (e: KeyboardEvent) => {
@@ -187,14 +190,21 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
 
   // Restore the reader's split preference after hydration (avoids SSR mismatch).
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    setSplit(window.localStorage.getItem(SPLIT_KEY) === '1');
+    try {
+      setSplit(window.localStorage.getItem(SPLIT_KEY) === '1');
+    } catch {
+      setSplit(false);
+    }
   }, []);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    window.localStorage.setItem(SPLIT_KEY, split ? '1' : '0');
-  }, [split]);
+    if (split === null || !canSplit) return;
+    try {
+      window.localStorage.setItem(SPLIT_KEY, split ? '1' : '0');
+    } catch {
+      // 不支持本机存储时仍可临时切换。
+    }
+  }, [split, canSplit]);
 
   // Reset the toggle when navigating to a page with no sources.
   useEffect(() => {
@@ -232,9 +242,11 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const session = useReadingSession({
     articleRef,
     inColumn: scrollInColumn,
+    covered,
     slug,
     content: props.content,
-    reading,
+    // 等首个真实滚动区确定后再消费历史、章节、编辑移交和搜索目标。
+    reading: layoutReady ? reading : undefined,
   });
   const tracking = reading && canAnnotate && subject.id === reading.subjectId;
   const explainCards = useExplainCards(slug, props.subjectSlug);
@@ -300,6 +312,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   usePageReadBeacon({
     containerRef: articleRef,
     useContainerScroll: scrollInColumn,
+    covered: covered || !!session.comparing,
     slug,
     subjectSlug: props.subjectSlug,
   });
@@ -471,19 +484,6 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
         onRecolor={(id, color) => saveHighlight(pageHighlights.recolorHighlight(id, color))}
         onRemove={(id) => saveHighlight(pageHighlights.removeHighlight(id))}
       />
-      <ExplainCardsLayer
-        key={JSON.stringify([subject.id, props.subjectSlug, slug])}
-        containerRef={articleRef}
-        body={props.content}
-        cards={explainCards.cards}
-        streaming={explainCards.streaming}
-        stoppedId={explainCards.stoppedId}
-        onRetry={explainCards.generating ? undefined : explainCards.retryCard}
-        onStop={explainCards.stop}
-        onPatch={explainCards.patchCard}
-        onRemove={explainCards.removeCard}
-        onMerge={mergeCardAndRefresh}
-      />
       {tracking && !failure && !preparing && (
         <ReadingFeedback key={reading.bodyVersion} session={session} refresh={() => router.refresh()} />
       )}
@@ -513,25 +513,40 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     </>
   );
 
-  if (scrollInColumn) {
-    return (
-      <ComparisonColumns expanded={expanded} source={sources}>
-        <div ref={articleRef} className="wiki-reading-container relative min-w-0 overflow-y-auto">
-          <ReadingProgress containerRef={articleRef} useContainerScroll={scrollInColumn} />
+  // 批注自身不随对照布局卸载。只将已有挂载点移到新的正文，保留本页的草稿与冲突提示。
+  return (
+    <>
+      {scrollInColumn ? (
+        <ComparisonColumns expanded={expanded} source={sources}>
+          <div ref={articleRef} className="wiki-reading-container relative min-w-0 overflow-y-auto">
+            <ReadingProgress containerRef={articleRef} useContainerScroll />
+            {article}
+            {annotations}
+          </div>
+        </ComparisonColumns>
+      ) : (
+        <div ref={articleRef} className="wiki-reading-container relative flex min-h-full flex-col">
+          <OverlayPortal>{showSplit && <SourceDrawer close={closeSources}>{sources}</SourceDrawer>}</OverlayPortal>
+          <ReadingProgress containerRef={articleRef} />
           {article}
           {annotations}
         </div>
-      </ComparisonColumns>
-    );
-  }
-
-  return (
-    <div ref={articleRef} className="wiki-reading-container relative flex min-h-full flex-col">
-      <OverlayPortal>{showSplit && <SourceDrawer close={closeSources}>{sources}</SourceDrawer>}</OverlayPortal>
-      <ReadingProgress containerRef={articleRef} />
-      {article}
-      {annotations}
-    </div>
+      )}
+      <ExplainCardsLayer
+        key={JSON.stringify([subject.id, props.subjectSlug, slug])}
+        inColumn={scrollInColumn}
+        containerRef={articleRef}
+        body={props.content}
+        cards={explainCards.cards}
+        streaming={explainCards.streaming}
+        stoppedId={explainCards.stoppedId}
+        onRetry={explainCards.generating ? undefined : explainCards.retryCard}
+        onStop={explainCards.stop}
+        onPatch={explainCards.patchCard}
+        onRemove={explainCards.removeCard}
+        onMerge={mergeCardAndRefresh}
+      />
+    </>
   );
 }
 

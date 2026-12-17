@@ -40,7 +40,7 @@ export function ReadingProgress({ containerRef, useContainerScroll = false }: Re
     };
 
     update();
-    // page-enter 的 6px 位移会临时增大主容器 scrollHeight，动画结束不触发 resize。
+    // 入场结束再确认一次范围，动画造成的可滚动高度变化不一定触发 resize。
     const afterEntry = (event: AnimationEvent) => {
       if (event.target === article) update();
     };

@@ -2,22 +2,23 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { updateReadingList } from '@/lib/reading-navigation';
+import { receiveSearchTab, updateReadingList } from '@/lib/reading-navigation';
 import type { ReadingDetail, ReadingList, ReadingScope, ReadingWrite } from '@/lib/contracts';
 import { useApiFetch } from '@/lib/api-fetch';
 import { useCurrentSubject } from './use-current-subject';
 import { ReadingVisit } from '@/components/wiki/reading-visit';
-import { trackReading } from '@/components/wiki/reading-tracker';
+import { trackReading, type ReadingEntry } from '@/components/wiki/reading-tracker';
 
 interface Options {
   articleRef: RefObject<HTMLDivElement | null>;
   inColumn: boolean;
+  covered?: boolean;
   slug: string;
   content: string;
   reading?: ReadingScope;
 }
 
-export function useReadingSession({ articleRef, inColumn, slug, content, reading }: Options) {
+export function useReadingSession({ articleRef, inColumn, covered = false, slug, content, reading }: Options) {
   const { id } = useCurrentSubject();
   const subjectId = reading?.subjectId;
   const bodyVersion = reading?.bodyVersion;
@@ -27,8 +28,8 @@ export function useReadingSession({ articleRef, inColumn, slug, content, reading
   const api = useApiFetch();
   const queryKey = useMemo(() => ['reading-progress', subjectId, slug], [subjectId, slug]);
   // 同一地址刷新正文保留当前现场，切换主题、页面或入口才重新定位。
-  const entry = useMemo(
-    () => ({ subjectId, slug, resume, entered: false, comparing: false }),
+  const entry = useMemo<ReadingEntry>(
+    () => ({ subjectId, slug, resume, entered: false, comparing: false, covered: false }),
     [subjectId, slug, resume],
   );
   const visit = useMemo(() => new ReadingVisit(entry.slug, bodyVersion ?? ''), [entry, bodyVersion]);
@@ -41,6 +42,8 @@ export function useReadingSession({ articleRef, inColumn, slug, content, reading
   const query = useQuery<ReadingDetail>({
     queryKey,
     enabled,
+    // 分栏偏好或主题就绪后才启用。此时查询可能已挂载，必须重读本次访问的服务端进度。
+    staleTime: 0,
     refetchOnMount: 'always',
     refetchOnWindowFocus: 'always',
     refetchInterval: 30_000,
@@ -83,7 +86,8 @@ export function useReadingSession({ articleRef, inColumn, slug, content, reading
         if (active.current === visit) setFailed(write.action);
       } finally {
         if (active.current === visit) setSaving(false);
-        else {
+        // 后台没有下一次 tick。上一笔已确认后才有新 revision，冲突和失败由 visit 阻止补交。
+        if (active.current !== visit || visit.paused) {
           const queued = visit.take(performance.now());
           if (queued) void send(queued, true);
         }
@@ -135,6 +139,25 @@ export function useReadingSession({ articleRef, inColumn, slug, content, reading
   }, [articleRef, inColumn, content, enabled, subjectId, bodyVersion, slug, resume, entry, visit, flush]);
 
   useLayoutEffect(() => {
+    tracker.current?.cover(covered);
+  }, [covered, enabled, visit, inColumn]);
+
+  // 跨标签定位只随本次文章访问创建，不随普通布局和对照列的切换销毁。
+  useEffect(() => {
+    if (!enabled || !subjectId) return;
+    let disposed = false;
+    void Promise.resolve().then(() => {
+      if (disposed) return;
+      entry.releaseTab = receiveSearchTab(subjectId, slug, (terms) => tracker.current?.locate(terms));
+    });
+    return () => {
+      disposed = true;
+      entry.releaseTab?.();
+      entry.releaseTab = undefined;
+    };
+  }, [enabled, subjectId, slug, entry]);
+
+  useLayoutEffect(() => {
     if (!enabled || !query.isFetchedAfterMount || !query.data) return;
     visit.receive(query.data);
     tracker.current?.enter(query.data);
@@ -146,7 +169,11 @@ export function useReadingSession({ articleRef, inColumn, slug, content, reading
     return () => clearTimeout(timer);
   }, [resumed]);
 
-  const compare = useCallback((open: boolean) => tracker.current?.compare(open), []);
+  const [comparing, setComparing] = useState(false);
+  const compare = useCallback((open: boolean) => {
+    tracker.current?.compare(open);
+    setComparing(open);
+  }, []);
 
   function acknowledge() {
     const write = visit.confirm();
@@ -156,6 +183,7 @@ export function useReadingSession({ articleRef, inColumn, slug, content, reading
   return {
     record: query.data?.record,
     compare,
+    comparing,
     stale: !!query.data && query.data.bodyVersion !== bodyVersion,
     error: query.isError || !!failed,
     saving,

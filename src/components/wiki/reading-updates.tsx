@@ -101,12 +101,13 @@ export function ReadingUpdates(props: UpdateProps) {
 function ReadingDiff({ reading, session, slug, title, close }: UpdateProps & { close: () => void }) {
   const { t } = useI18n();
   const { compare } = session;
+  const motion = useOverlayMotion();
   useLayoutEffect(() => {
+    if (motion?.inert) return;
     compare(true);
     return () => compare(false);
-  }, [compare]);
+  }, [compare, motion?.inert]);
   const api = useApiFetch();
-  const motion = useOverlayMotion();
   const ref = useDialogFocus(!motion?.inert, true, close);
   const query = useQuery<ReadingDetail>({
     queryKey: ['reading-diff', reading.subjectId, slug, reading.bodyVersion],

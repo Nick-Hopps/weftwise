@@ -10,6 +10,7 @@ import type { ExplainCard, ExplainCardPatch } from '@/lib/contracts';
 /** 每张批注在原文块后拥有稳定的挂载点。锚点失配保留在正文尾部。 */
 export function ExplainCardsLayer({
   containerRef,
+  inColumn,
   body,
   cards,
   streaming,
@@ -21,6 +22,7 @@ export function ExplainCardsLayer({
   stoppedId,
 }: {
   containerRef: RefObject<HTMLElement | null>;
+  inColumn?: boolean;
   body: string;
   cards: ExplainCard[];
   streaming: { card: ExplainCard; text: string } | null;
@@ -87,7 +89,7 @@ export function ExplainCardsLayer({
     for (const [id, slot] of existing) if (!next.has(id)) slot.remove();
     hosts.current = next;
     setSlots(next);
-  }, [containerRef, body, allCards]);
+  }, [containerRef, inColumn, body, allCards]);
 
   let detached = false;
   return allCards.map((card) => {

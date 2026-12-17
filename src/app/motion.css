@@ -18,12 +18,19 @@
     from { opacity: .38; translate: 0 6px; }
     to { opacity: 1; translate: 0 0; }
   }
+  @keyframes reader-enter {
+    from { opacity: .38; }
+  }
   @keyframes content-enter {
     from { opacity: .35; translate: 0 3px; }
     to { opacity: 1; translate: 0 0; }
   }
   #main-content > :where(div, section, article):not(.fixed, [hidden], .animate-pulse) {
     animation: page-enter var(--duration-slow) var(--ease-enter);
+  }
+  /* 续读和前进后退在入场时测量段落。整页位移会污染坐标和滚动范围。 */
+  #main-content > .wiki-reading-container {
+    animation-name: reader-enter;
   }
   [role="tabpanel"]:not([hidden]), .motion-content {
     animation: content-enter var(--duration-base) var(--ease-enter);

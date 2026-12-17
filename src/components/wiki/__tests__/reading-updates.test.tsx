@@ -9,7 +9,8 @@ import WikiReadingView from '../wiki-reading-view';
 
 const refresh = vi.hoisted(() => vi.fn());
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }));
-vi.mock('../use-page-read-beacon', () => ({ usePageReadBeacon: () => {} }));
+const beacon = vi.hoisted(() => vi.fn());
+vi.mock('../use-page-read-beacon', () => ({ usePageReadBeacon: beacon }));
 vi.mock('../highlights-layer', () => ({ HighlightsLayer: () => null }));
 vi.mock('../explain-cards-layer', () => ({ ExplainCardsLayer: () => null }));
 vi.mock('../page-renderer', () => ({
@@ -92,6 +93,7 @@ it('主动打开才获取真实正文差异，按文本显示，Esc 关闭后回
   const dialog = await screen.findByRole('dialog', { name: 'Changes since you last read' });
   await waitFor(() => expect(dialog.textContent).toContain('old <b>example</b>'));
   expect(dialog.textContent).toContain('new example');
+  expect(beacon).toHaveBeenLastCalledWith(expect.objectContaining({ covered: true }));
   expect(dialog.textContent).not.toContain('a/a.md');
   expect(dialog.querySelector('b')).toBeNull();
   expect(dialog.textContent).toContain('Removed');
@@ -100,6 +102,7 @@ it('主动打开才获取真实正文差异，按文本显示，Esc 关闭后回
   fireEvent.keyDown(window, { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(document.activeElement).toBe(button);
+  expect(beacon).toHaveBeenLastCalledWith(expect.objectContaining({ covered: false }));
   expect(request).toHaveBeenCalledTimes(2);
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss for now' }));
   expect(screen.queryByRole('button', { name: 'View changes' })).toBeNull();

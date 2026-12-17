@@ -93,3 +93,40 @@ it('列表刷新移除了正在编辑的卡片，保留可复制的稿件，取�
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(document.querySelector('[data-explain-card]')).toBeNull();
 });
+
+it.each([true, false])('切换来源容器时保留正在编辑的原稿和挂载点，原卡仍在=%s', (present) => {
+  function Switching({ split, cards }: { split: boolean; cards: ExplainCard[] }) {
+    const ref = useRef<HTMLDivElement>(null);
+    return (
+      <>
+        <div key={String(split)} ref={ref}>
+          <p data-md-block-start="0" data-md-block-end="1">
+            x
+          </p>
+        </div>
+        <ExplainCardsLayer
+          containerRef={ref}
+          body="x"
+          cards={cards}
+          streaming={null}
+          onPatch={noop}
+          onRemove={noop}
+          inColumn={split}
+        />
+      </>
+    );
+  }
+  const original = [card];
+  const view = render(<Switching split={false} cards={original} />);
+  fireEvent.click(screen.getByTitle('Edit'));
+  const box = screen.getByRole<HTMLTextAreaElement>('textbox');
+  fireEvent.change(box, { target: { value: 'writing' } });
+  const current = present ? original : [];
+  view.rerender(<Switching split={false} cards={current} />);
+  for (const split of [true, false]) {
+    view.rerender(<Switching split={split} cards={current} />);
+    expect(screen.getByRole('textbox')).toBe(box);
+    expect(box.value).toBe('writing');
+    expect(box.readOnly).toBe(!present);
+  }
+});

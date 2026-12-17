@@ -54,6 +54,21 @@ it('以紧凑目录下方为基准保存段内位置，行宽改变后恢复相�
   expect(outer.scrollTop).toBe(0);
 });
 
+it('旧历史和越界的段前距离按段首恢复，段内位置不会额外扣留白', () => {
+  const { outer, root } = setup();
+  const inside = capturePosition(root, outer, content);
+  outer.scrollTop = 251;
+  const before = capturePosition(root, outer, content);
+  for (const gap of [undefined, -1, 49, Number.NaN]) {
+    restorePosition(root, outer, content, before, true, gap);
+    expect(outer.scrollTop).toBe(258);
+  }
+  restorePosition(root, outer, content, inside, true, 7);
+  expect(outer.scrollTop).toBe(308);
+  outer.scrollTop = 209;
+  expect(capturePosition(root, outer, content).block).toBeNull();
+});
+
 it('正文变化后匹配唯一段落，重复时退到同章节，章节也消失则按全页比例', () => {
   const { outer, root, h, a, b } = setup();
   const saved = capturePosition(root, outer, content);
@@ -89,4 +104,18 @@ it('优先匹配可见文本中的整句，其次命中片段，不修改嵌套�
   expect(findSearchBlock(root, ['missing phrase', 'alpha'])).toBe(a);
   expect(findSearchBlock(root, ['secret', ' '])).toBeNull();
   expect(a.querySelector('strong')?.textContent).toBe('lph');
+});
+
+it('定位不命中隐藏的首标题或尚未展开的答案，展开后可定位且不改写原节点', () => {
+  const { root, prose, h, b } = setup();
+  const title = document.createElement('h1');
+  title.dataset.mdBlockStart = '0';
+  title.dataset.mdBlockEnd = '3';
+  title.textContent = 'Beta';
+  prose.prepend(title);
+  h.innerHTML = 'Question<div data-quiz-answer hidden>Beta</div>';
+  expect(findSearchBlock(root, ['Beta'])).toBe(b);
+  expect(h.lastElementChild?.hasAttribute('hidden')).toBe(true);
+  h.lastElementChild?.removeAttribute('hidden');
+  expect(findSearchBlock(root, ['Beta'])).toBe(h);
 });

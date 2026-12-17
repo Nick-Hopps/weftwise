@@ -1,9 +1,27 @@
 import { ReadingLocationSchema, type ReadingDetail, type ReadingLocation } from '@/lib/contracts';
-import { receiveSearchTab, resumeLocation, SEARCH_LOCATION_EVENT, takeSearch } from '@/lib/reading-navigation';
+import { SCROLLBAR_DRAG } from '@/lib/scroll-anchor';
+import { resumeLocation, SEARCH_LOCATION_EVENT, takeSearch } from '@/lib/reading-navigation';
 import { takeReadingPosition } from './editor-state';
 import { decodeRouteSegment } from '@/lib/route-params';
-import { capturePosition, findSearchBlock, measureBody, restorePosition } from './reading-position';
+import {
+  captureReadingSnapshot,
+  type ReadingSnapshot,
+  findSearchBlock,
+  measureBody,
+  relativePosition,
+  restorePosition,
+} from './reading-position';
 import type { ReadingVisit } from './reading-visit';
+
+export interface ReadingEntry {
+  slug: string;
+  subjectId?: string;
+  resume: boolean;
+  entered: boolean;
+  comparing: boolean;
+  covered: boolean;
+  releaseTab?: () => void;
+}
 
 interface Options {
   root: HTMLElement;
@@ -13,17 +31,17 @@ interface Options {
   slug: string;
   bodyVersion: string;
   resume: boolean;
-  entry: { entered: boolean; comparing: boolean };
+  entry: ReadingEntry;
   visit: ReadingVisit;
   onResume: (show: boolean) => void;
   flush: (leaving: boolean) => void;
 }
 
 /** 历史现场只属于这条浏览器记录。没有完成有效停留的瞬时访问，也能用后退键找回。 */
-function remember(key: string, bodyVersion: string, location: ReadingLocation) {
+function remember(key: string, bodyVersion: string, snapshot: ReadingSnapshot) {
   try {
     history.replaceState(
-      { ...history.state, weftwiseReading: { key, href: window.location.href, bodyVersion, location } },
+      { ...history.state, weftwiseReading: { key, href: window.location.href, bodyVersion, ...snapshot } },
       '',
     );
   } catch {
@@ -47,7 +65,7 @@ export function trackReading({
   const key = JSON.stringify([subjectId, slug]);
   const route = location.pathname + location.search;
   let intentUntil = 0;
-  let changed = false;
+  let pending: { position: ReadingLocation; body: ReturnType<typeof measureBody> } | undefined;
   let idle: number | undefined;
   let sample: number | undefined;
   let flash: number | undefined;
@@ -56,17 +74,18 @@ export function trackReading({
   let marked: HTMLElement | null = null;
   const time = () => performance.now();
   const active = () => location.pathname + location.search === route;
-  const snapshot = () => capturePosition(root, scroll, content);
+  const snapshot = () => captureReadingSnapshot(root, scroll, content);
   const measure = () => measureBody(root, scroll);
 
   function update() {
     clearTimeout(sample);
     sample = undefined;
-    if (!changed) return;
-    changed = false;
-    const position = snapshot();
-    visit.observe(position, measure(), true);
-    if (active()) remember(key, bodyVersion, position);
+    if (!pending) return;
+    // React 有可能已经移除了旧列。此时矩形为零，绝不能当作一屏读完。
+    const current = root.isConnected && scroll.isConnected ? snapshot() : { location: pending.position };
+    visit.observe(current.location, pending.body, true);
+    pending = undefined;
+    if (active()) remember(key, bodyVersion, current);
   }
 
   function cancelPositioning() {
@@ -85,8 +104,11 @@ export function trackReading({
     }
   }
 
-  function restore(position: ReadingLocation, version: string) {
-    positionUntilStable(() => restorePosition(root, scroll, content, position, bodyVersion === version));
+  function restore(position: ReadingLocation, version: string, blockGap?: number) {
+    positionUntilStable(() => {
+      restorePosition(root, scroll, content, position, bodyVersion === version, blockGap);
+      if (active()) remember(key, bodyVersion, snapshot());
+    });
   }
 
   function unmark() {
@@ -126,7 +148,7 @@ export function trackReading({
       state?.key === key && state.href === location.href && ReadingLocationSchema.safeParse(state.location);
     if (previous && previous.success) {
       cancelPositioning();
-      restore(previous.data, state.bodyVersion);
+      restore(previous.data, state.bodyVersion, state.blockGap);
       return;
     }
     const anchor = decodeRouteSegment(location.hash.slice(1));
@@ -157,11 +179,30 @@ export function trackReading({
   }
 
   const intent = () => {
-    releaseTab?.();
+    entry.releaseTab?.();
     cancelPositioning();
     intentUntil = time() + 1200;
   };
   const keyboard = (event: KeyboardEvent) => {
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey
+    )
+      return;
+    const target = event.target;
+    if (target instanceof Element && target !== document.body && target !== document.documentElement) {
+      if (
+        !scroll.contains(target) ||
+        target.closest(
+          'input,textarea,select,button,[role="textbox"],[contenteditable]:not([contenteditable="false"])',
+        )
+      )
+        return;
+    }
     if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) intent();
   };
   const click = (event: MouseEvent) => {
@@ -171,9 +212,10 @@ export function trackReading({
     if (a.hash && a.pathname === location.pathname) intent();
   };
   const moved = () => {
-    if (document.hidden || time() >= intentUntil || !active()) return;
+    if (document.hidden || visit.paused || time() >= intentUntil || !active()) return;
     intentUntil = time() + 350;
-    changed = true;
+    if (!root.isConnected || !scroll.isConnected) return;
+    pending = { position: relativePosition(scroll), body: measure() };
     sample ??= window.setTimeout(update, 100);
     clearTimeout(idle);
     idle = window.setTimeout(() => {
@@ -187,7 +229,7 @@ export function trackReading({
     unmark();
     onResume(false);
     intentUntil = 0;
-    changed = false;
+    pending = undefined;
     cancelPositioning();
     entry.entered = false;
     enter();
@@ -207,24 +249,21 @@ export function trackReading({
     flush(true);
   };
   const visibility = () => {
-    if (document.hidden || entry.comparing) leave();
+    if (document.hidden || entry.comparing || entry.covered) leave();
     else visit.visible(true, time());
   };
-  visit.visible(!document.hidden && !entry.comparing, time());
+  visit.visible(!document.hidden && !entry.comparing && !entry.covered, time());
   enter();
-  const releaseTab = receiveSearchTab(subjectId,slug,terms=>{
-    if(active())search(terms);
-  });
   // 无主动移动时只检查正文是否仍然能放进一屏，无需重新找段落、计算指纹。
   const beginning: ReadingLocation = { ratio: 0, headingId: null, block: null };
   const tick = window.setInterval(() => {
-    if (document.hidden || entry.comparing) return;
+    if (document.hidden || visit.paused) return;
     update();
     visit.observe(beginning, measure(), false);
     if (idle === undefined) flush(false);
   }, 1000);
   scroll.addEventListener('scroll', moved, { passive: true });
-  const inputs = ['wheel', 'pointerdown', 'touchmove'] as const;
+  const inputs = ['wheel', 'pointerdown', 'touchmove', SCROLLBAR_DRAG] as const;
   for (const type of inputs) scroll.addEventListener(type, intent, { passive: true });
   document.addEventListener('click', click, true);
   document.addEventListener('keydown', keyboard);
@@ -235,6 +274,13 @@ export function trackReading({
   window.addEventListener(SEARCH_LOCATION_EVENT, searchHere);
   return {
     enter,
+    locate(terms: string[]) {
+      if (active()) search(terms);
+    },
+    cover(covered: boolean) {
+      entry.covered = covered;
+      visibility();
+    },
     compare(open: boolean) {
       entry.comparing = open;
       visibility();
@@ -242,11 +288,10 @@ export function trackReading({
     restart() {
       intent();
       scroll.scrollTo({ top: 0, behavior: 'instant' });
-      changed = true;
+      pending = { position: relativePosition(scroll), body: measure() };
       update();
     },
     destroy() {
-      releaseTab?.();
       leave();
       unmark();
       observer?.disconnect();

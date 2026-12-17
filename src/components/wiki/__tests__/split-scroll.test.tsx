@@ -19,7 +19,7 @@ const fetchSources = vi.hoisted(() => vi.fn(() => Promise.resolve(Response.json(
 vi.mock('@/lib/api-fetch', () => ({ useApiFetch: () => fetchSources }));
 vi.mock('@/lib/markdown-client', () => ({ renderMarkdown: () => null }));
 vi.mock('../selection-ask-button', () => ({ SelectionAskButton: () => null }));
-vi.mock('../explain-cards-layer', () => ({ ExplainCardsLayer: () => null }));
+vi.mock('../explain-cards-layer', () => ({ ExplainCardsLayer: () => <div data-testid="card-layer" /> }));
 vi.mock('../highlights-layer', () => ({ HighlightsLayer: () => null }));
 vi.mock('../page-renderer', () => ({ default: ({ actions, headerExtra }: { actions: React.ReactNode; headerExtra: React.ReactNode }) => <>{actions}{headerExtra}<p data-md-block-start="10">Block</p></> }));
 vi.mock('../use-page-read-beacon', () => ({ usePageReadBeacon: beacon }));
@@ -370,4 +370,45 @@ it('放大原文后 Esc 逐层退出，先恢复双栏然后恢复阅读', async
   expect(screen.getByRole('separator', { name: 'Resize source pane' })).toBeTruthy();
   fireEvent.keyDown(window, { key: 'Escape' });
   expect(screen.queryByRole('combobox')).toBeNull();
+});
+
+it('只有桌面原文放大和手机来源抽屉遮住正文时暂停阅读及读完证据', async () => {
+  const media = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal('matchMedia', () => media);
+  render(<WikiReadingView
+    content="Example" slug="a" title="A" subjectSlug="study"
+    sourceCount={2} tags={[]} sources={[]} created="" updated="" titleSlugMap={{}}
+    editHref="/wiki/edit/a" backlinks={[]}
+  />);
+  const check = (covered: boolean) => {
+    expect(tracking).toHaveBeenLastCalledWith(expect.objectContaining({ covered }));
+    expect(beacon).toHaveBeenLastCalledWith(expect.objectContaining({ covered }));
+  };
+  fireEvent.click(screen.getByRole('button', { name: 'Show 2 source documents' }));
+  const expand = await screen.findByRole('button', { name: 'Expand source' });
+  check(false);
+  fireEvent.click(expand);
+  check(true);
+  fireEvent.keyDown(window, { key: 'Escape' });
+  check(false);
+  media.matches = true;
+  act(() => media.dispatchEvent(new Event('change')));
+  check(true);
+  fireEvent.keyDown(window, { key: 'Escape' });
+  check(false);
+});
+
+it('对照开关不替换当前页面的解释卡编辑实例', async () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  render(<WikiReadingView
+    content="Example" slug="a" title="A" subjectSlug="study"
+    sourceCount={2} tags={[]} sources={[]} created="" updated="" titleSlugMap={{}}
+    editHref="/wiki/edit/a" backlinks={[]}
+  />);
+  const draft = screen.getByTestId('card-layer');
+  fireEvent.click(screen.getByRole('button', { name: 'Show 2 source documents' }));
+  await screen.findByRole('combobox');
+  expect(screen.getByTestId('card-layer')).toBe(draft);
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.getByTestId('card-layer')).toBe(draft);
 });

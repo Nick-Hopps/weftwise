@@ -103,6 +103,7 @@ export interface PageReadBeaconOptions {
   containerRef: RefObject<HTMLDivElement | null>;
   /** 与 `ReadingProgress` 同口径：分栏模式监听左栏容器，否则监听主滚动区。 */
   useContainerScroll?: boolean;
+  covered?: boolean;
   slug: string;
   subjectSlug: string;
 }
@@ -110,11 +111,14 @@ export interface PageReadBeaconOptions {
 export function usePageReadBeacon({
   containerRef,
   useContainerScroll = false,
+  covered = false,
   slug,
   subjectSlug,
 }: PageReadBeaconOptions): void {
   const appendEvidence = useAppendEvidence();
   // 用 ref 持有，避免 appendEvidence 的身份变化重启计时。
+  const coveredRef = useRef(covered);
+  coveredRef.current = covered;
   const appendRef = useRef(appendEvidence);
   appendRef.current = appendEvidence;
 
@@ -142,6 +146,7 @@ export function usePageReadBeacon({
     };
 
     const onScroll = () => {
+      if (coveredRef.current) return;
       state = advanceReadBeacon(state, observeScroller(scroller));
       fireIfReady();
     };
@@ -150,7 +155,7 @@ export function usePageReadBeacon({
     onScroll();
 
     timer = setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
+      if (coveredRef.current || document.visibilityState !== 'visible') return;
       // **每 tick 重新观测**，不只累加停留：图片 / mermaid / KaTeX 布局完成会让页面变长，
       // 而这件事可能在用户完全没滚动的情况下发生——只监听 scroll 事件感知不到。
       state = advanceReadBeacon(state, {

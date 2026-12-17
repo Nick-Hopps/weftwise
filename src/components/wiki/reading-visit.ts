@@ -25,6 +25,10 @@ export class ReadingVisit {
     private bodyVersion: string,
   ) {}
 
+  get paused() {
+    return this.shownAt === null;
+  }
+
   visible(shown: boolean, now: number) {
     if (shown && this.shownAt === null) this.shownAt = now;
     if (!shown && this.shownAt !== null) {

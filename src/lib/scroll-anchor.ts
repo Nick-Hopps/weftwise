@@ -6,6 +6,9 @@
  * anchoring 锚点随之失效，只补偿了其中一部分，实测阅读位置会跳走上千像素。
  */
 
+/** 共享滚动条挂在 body。拖动只通知本次实际操作的滚动容器，事件不冒泡。 */
+export const SCROLLBAR_DRAG = 'weftwise:scrollbar-drag';
+
 /** 补偿后的 scrollTop：锚点位移多少，滚动位置就跟走多少（不越过顶端）。 */
 export function computeScrollCorrection(
   recordedTop: number,

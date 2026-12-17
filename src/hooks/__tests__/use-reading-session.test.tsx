@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import '@/test/local-storage-shim';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, renderHook, act } from '@testing-library/react';
+import { cleanup, renderHook, act, render } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useUIStore } from '@/stores/ui-store';
+import { ScrollbarAutohide } from '@/components/shared/scrollbar-autohide';
 import { rememberSearch } from '@/lib/reading-navigation';
 import { useReadingSession } from '../use-reading-session';
 import type { ReadingDetail } from '@/lib/contracts';
@@ -143,6 +144,47 @@ it('瞬时访问只保存当前历史条目的现场，后退优先于续读；�
   open(false);
   await advance(100);
   expect(main.scrollTop).toBe(0);
+});
+
+it.each([1.5, 7, 48])('前进恢复段前的 %spx 空白，精确位置留在当前历史条目', async (gap) => {
+  const first = open();
+  await advance(100);
+  move(650 - gap);
+  await advance(3100);
+  const write = JSON.parse(post.mock.calls[0][1].body).write;
+  expect(write.location).toEqual({
+    ratio: (650 - gap) / 1000,
+    headingId: 'chapter',
+    block: { start: 12, signature: expect.any(String), offset: 0 },
+  });
+  first.unmount();
+  main.scrollTop = 0;
+  open();
+  await advance(100);
+  expect(main.scrollTop).toBe(650 - gap);
+  expect(post).toHaveBeenCalledTimes(1);
+});
+
+it('前进时前文增高，按原段落恢复留白，退到章节时不沿用段前距离', async () => {
+  const first = open();
+  await advance(100);
+  move(643);
+  await advance(300);
+  first.unmount();
+  const saved = history.state;
+  const p = root.querySelector('p')!;
+  p.getBoundingClientRect = () => new DOMRect(0, 784 - main.scrollTop, 500, 200);
+  main.scrollTop = 0;
+  const second = open();
+  await advance(100);
+  expect(main.scrollTop).toBe(745);
+  second.unmount();
+  p.remove();
+  history.replaceState(saved, '');
+  open();
+  await advance(100);
+  expect(main.scrollTop).toBe(300);
+  expect(post).not.toHaveBeenCalled();
 });
 
 it('明确章节和搜索优先，定位不触发保存，当前页也能搜索', async () => {
@@ -370,4 +412,187 @@ it('从编辑器返回时恢复一次阅读现场，不能写入长期进度或�
   open(false);
   await advance();
   expect(main.scrollTop).toBe(0);
+});
+
+it.each([true, false])('切后台前旧请求仍在途，成功才用新 revision 补交最后位置 success=%s', async (ok) => {
+  let release!: (response: Response) => void;
+  let hidden = false;
+  vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
+  post.mockReturnValueOnce(
+    new Promise<Response>((done) => {
+      release = done;
+    }),
+  );
+  open(false);
+  await advance(2700);
+  move(200);
+  await advance(600);
+  expect(post).toHaveBeenCalledOnce();
+  move(800);
+  hidden = true;
+  act(() => document.dispatchEvent(new Event('visibilitychange')));
+  act(() => window.dispatchEvent(new Event('pagehide')));
+  await advance(1000);
+  const saved = { ...initial, record: { ...initial.record, revision: 'first-saved' } };
+  await act(async () =>
+    release(ok ? Response.json(saved) : Response.json({ current: saved }, { status: 409 })),
+  );
+  await advance(1000);
+  expect(post).toHaveBeenCalledTimes(ok ? 2 : 1);
+  if (ok) {
+    expect(post.mock.calls[1][1].keepalive).toBe(true);
+    expect(JSON.parse(post.mock.calls[1][1].body).write).toMatchObject({
+      revision: 'first-saved',
+      location: { ratio: 0.8 },
+    });
+  }
+});
+
+it('自动恢复但未移动时历史保留此处，另一个窗口的续读变化不会覆盖后退现场', async () => {
+  const first = open();
+  await advance(120);
+  expect(main.scrollTop).toBe(400);
+  first.unmount();
+  main.scrollTop = 0;
+  get.mockResolvedValueOnce(
+    Response.json({
+      ...initial,
+      record: { ...initial.record, revision: 'remote', location: { ...initial.record!.location, ratio: 0.8 } },
+    }),
+  );
+  open();
+  await advance(300);
+  expect(main.scrollTop).toBe(400);
+  expect(post).not.toHaveBeenCalled();
+});
+
+it('输入框或已消费的方向键不取消延迟到来的续读位置', async () => {
+  let release!: (response: Response) => void;
+  get.mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        release = resolve;
+      }),
+  );
+  open();
+  const input = document.createElement('textarea');
+  document.body.append(input);
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  const event = new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true, cancelable: true });
+  event.preventDefault();
+  main.dispatchEvent(event);
+  main.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, isComposing: true }));
+  await act(async () => release(Response.json(initial)));
+  await advance(100);
+  expect(main.scrollTop).toBe(400);
+});
+
+it.each([false, true])('拖动共享滚动条计入当前正文，在拖拽途中暂停也有效 column=%s', async (inColumn) => {
+  const view = open(false);
+  if (inColumn) view.rerender(true);
+  render(<ScrollbarAutohide />);
+  const scroll = inColumn ? root : main;
+  scroll.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
+  const thumb = document.querySelector('.sb-thumb')!;
+  const drag = (target: HTMLElement, y: number) => {
+    target.dispatchEvent(new Event('scroll'));
+    thumb.dispatchEvent(new MouseEvent('pointerdown', { clientY: 20 }));
+    window.dispatchEvent(new MouseEvent('pointermove', { clientY: y }));
+    target.dispatchEvent(new Event('scroll'));
+  };
+  await advance(3000);
+  const other = document.createElement('div');
+  document.body.append(other);
+  Object.defineProperties(other, { scrollHeight: { value: 1600 }, clientHeight: { value: 600 } });
+  other.getBoundingClientRect = scroll.getBoundingClientRect;
+  drag(other, 90);
+  window.dispatchEvent(new Event('pointerup'));
+  await advance(1200);
+  expect(post).not.toHaveBeenCalled();
+  drag(scroll, 75);
+  await advance(1500);
+  window.dispatchEvent(new MouseEvent('pointermove', { clientY: 265 }));
+  scroll.dispatchEvent(new Event('scroll'));
+  window.dispatchEvent(new Event('pointerup'));
+  await advance(1000);
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(history.state.weftwiseReading.location.ratio).toBeCloseTo(scroll.scrollTop / 1000);
+  expect(JSON.parse(post.mock.calls[1][1].body).write.location.ratio).toBeCloseTo(scroll.scrollTop / 1000);
+});
+
+it('正文被来源遮住时不累计可见停留，若同时对比版本需两种遮挡都解除才计时', async () => {
+  const articleRef = { current: root };
+  root.querySelector('.wiki-prose')!.getBoundingClientRect = () => new DOMRect(0, 0, 500, 250);
+  const view = renderHook(
+    (covered: boolean) =>
+      useReadingSession({
+        articleRef,
+        inColumn: false,
+        covered,
+        slug: 'a',
+        content: 'test',
+        reading: { ...reading, resume: false },
+      }),
+    {
+      initialProps: false,
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    },
+  );
+  await advance(1000);
+  view.rerender(true);
+  await advance(32_000);
+  expect(post).not.toHaveBeenCalled();
+  act(() => view.result.current.compare(true));
+  view.rerender(false);
+  await advance(35_000);
+  expect(post).not.toHaveBeenCalled();
+  act(() => view.result.current.compare(false));
+  await advance(28_500);
+  expect(post).not.toHaveBeenCalled();
+  await advance(800);
+  expect(post).toHaveBeenCalledOnce();
+  expect(JSON.parse(post.mock.calls[0][1].body).write.peak).toBe(100);
+});
+
+it('新标签的搜索握手不会在恢复来源分栏时丢失，搜索命中落在实际正文列', async () => {
+  history.replaceState({}, '', '/wiki/a?s=one#search-' + '1'.repeat(36));
+  class Channel {
+    closed = false;
+    onmessage?: (event: MessageEvent) => void;
+    postMessage() {
+      setTimeout(() => {
+        if (!this.closed) this.onmessage?.(new MessageEvent('message', { data: ['test'] }));
+      }, 100);
+    }
+    close() {
+      this.closed = true;
+    }
+  }
+  vi.stubGlobal('BroadcastChannel', Channel);
+  const view = open(false);
+  await advance(30);
+  view.rerender(true);
+  await advance(200);
+  expect(root.querySelector('p')?.hasAttribute('data-reading-match')).toBe(true);
+  expect(root.scrollTop).toBeGreaterThan(400);
+  expect(location.hash).toBe('');
+  expect(post).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('滚动后在采样前换栏，旧视图卸载时不能把长文判为读完 column=%s', async (column) => {
+  const prose = root.querySelector('.wiki-prose')!;
+  const getRect = prose.getBoundingClientRect;
+  prose.getBoundingClientRect = () => prose.isConnected ? getRect() : new DOMRect();
+  const view = open(false);
+  if (column) view.rerender(true);
+  await advance(35_000);
+  expect(post).not.toHaveBeenCalled();
+  move(250, column ? root : main);
+  root.remove();
+  view.rerender(!column);
+  await advance(10);
+  expect(post).toHaveBeenCalledOnce();
+  const write = JSON.parse(post.mock.calls[0][1].body).write;
+  expect(write.peak).toBeCloseTo(31.25);
+  expect(write.location.ratio).toBe(0.25);
 });
