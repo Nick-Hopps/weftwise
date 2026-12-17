@@ -28,4 +28,4 @@ node build.mjs Weftwise.html
 node inline.mjs Weftwise.html /private/tmp/ww-inline-preview.html
 ```
 
-图标来自 Lucide，原品牌标志与项目一致。打包文件末尾附依赖许可。
+图标来自 Lucide，侧栏和关于页的双带 w 与项目标志一致。打包文件末尾附依赖许可。

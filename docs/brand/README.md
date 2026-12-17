@@ -2,7 +2,7 @@
 
 > **weftwise**（weft 纬线·织 ＋ wise 智·识），中文名**织识**（谐音「知识」）。
 > Tagline：*"Knowledge, woven."* ／ 「让读过的一切，织成一张布。」
-> 定稿 2026-07-17；实现计划见 [`docs/plans/2026-07-17-brand-weftwise.md`](../plans/2026-07-17-brand-weftwise.md)。
+> 2026-12-17 采用[双带 w](../specs/2026-12-17-woven-logo.md)。旧版设计仅作历史参考。
 
 ## 文件
 
@@ -10,6 +10,7 @@
 |------|------|
 | `weftwise-mark.svg` | 标志源文件 · 浅底版 |
 | `weftwise-mark-dark.svg` | 标志源文件 · 深底版 |
+| `weftwise-lockup.svg` | 浅底横版组合，Space Grotesk Bold 字标已转为路径，用于分享图 |
 | `../../src/app/icon.svg` | 生效中的自适应 favicon（内嵌 `prefers-color-scheme`）|
 | `../../src/app/apple-icon.png` | 180×180 Apple touch icon |
 | `../../src/app/opengraph-image.png` | 1200×630 分享图（Next.js 文件约定自动挂 meta）|
@@ -18,8 +19,8 @@
 
 | Token | Light | Dark | 用途 |
 |-------|-------|------|------|
-| warp 经线靛 | `#3E4A6D` | `#93A3CF` | 标志经线 |
-| weft 纬线朱 | `#D9482F` | `#FF6B4D` | 标志纬线、品牌强调 |
+| warp 经线靛 | `#3E4A6D` | `#93A3CF` | 靛蓝色带 |
+| weft 纬线朱 | `#D9482F` | `#FF6B4D` | 朱红色带、品牌强调 |
 
 ## UI 主题（语义职责，`--base-weft-*` / `--base-warp-*` 家族）
 
@@ -35,10 +36,10 @@
 
 ## 使用要点
 
-- 标志构造（v2，2026-07-17）：**三根经线 + 一根正弦波形纬线**（幅 6 / 周期 20 / 笔画 3.6，波峰落在经线之间）——波形本身在小尺寸下传达「编织」，大尺寸再靠层级断口表达穿压关系。
-- 织纹节奏是标志的灵魂：**纬线穿第 1、3 根经线之下、压第 2 根之上**，不得改节奏/改色/加投影/斜置。
+- 两条色带交织成小写 **w**。按朱红后段、靛蓝整带、朱红前段的顺序填充，保持原始比例和穿插方向。
+- 组件与 favicon 使用和浅底、深底 SVG 相同的方形画布与轮廓。Apple 图标使用纸色底，分享图使用横版组合。
 - 最小使用尺寸 16px；小于 24px 只用 mark 不带 wordmark。
-- App 内 wordmark 用 `font-display`（Space Grotesk，OFL）小写 `weftwise`；「织识」并排时约为 wordmark 字号 55%，次级前景色。
+- App 内 wordmark 用 `font-display`（Space Grotesk，OFL）小写 `weftwise`；关于页并列显示中文名「织识」。
 - 标志组件：`src/components/shared/weftwise-mark.tsx`（`<WeftwiseMark size />`，自动亮暗）。
 
 ## 提案存档（`proposals/`，浏览器直接打开即可）
@@ -47,7 +48,7 @@
 |------|------|--------|
 | `2026-07-17-round1-brand-directions.html` | Round 1 · 七个品牌方向（weft/Banyan/Asterism/Muninn/atoll/Clew/Trellis）| [Artifact](https://claude.ai/code/artifact/230ca5ca-2d24-408e-b47f-791fed2336ad) |
 | `2026-07-17-round2-coined-names.html` | Round 2 · 从「织识」铸词六案（定名 weftwise）| [Artifact](https://claude.ai/code/artifact/2a2eb797-0645-45c1-9bec-68c8373c0acb) |
-| `2026-07-17-brand-sheet.html` | 品牌定稿规格书（含 v2 织纹、核验记录、防御清单）| [Artifact](https://claude.ai/code/artifact/bd2ffe06-6415-4d01-bc8e-4045da3e3077) |
+| `2026-07-17-brand-sheet.html` | 旧版品牌规格书（含 v2 织纹、核验记录、防御清单）| [Artifact](https://claude.ai/code/artifact/bd2ffe06-6415-4d01-bc8e-4045da3e3077) |
 | `2026-07-17-mark-v2-variants.html` | 标志 v2 选型对比（直纬 vs 三种波纬，6 档尺寸×亮暗）| — |
 
-> 资产 zip 不入库：内容（mark SVG / icon.svg / og.png）已由本目录与 `src/app/` 持有。
+> 资产 zip 不入库：内容（标志与横版 SVG、应用图标、分享图）已由本目录与 `src/app/` 持有。

@@ -14,6 +14,7 @@
 | 文件 | 作用 |
 |------|------|
 | `layout.tsx`（根） | 服务端首屏注入阅读字体、字号、行距和正文宽度。内联初始化本机配色与减少动效，然后由 Providers 接手 |
+| `icon.svg`、`apple-icon.png`、`opengraph-image.png` | 自适应双带 w、Apple 主屏幕图标及中英文分享卡片，由 Next.js 自动声明 |
 | `(app)/layout.tsx` | 带 `Shell` + `ErrorBoundary` 的主应用布局 |
 | `(app)/loading.tsx` | (app) 段导航过渡态：复用 `PageSkeleton`，切换 subject / 页面时 RSC 往返期间显示骨架屏，而非原地保留旧页与已切换的侧栏并存。Next 15 的 `router.refresh()` 在 reducer 内等数据再写 cache，**不会**触发它；Next 16 segment-cache 路由器把 refresh 改成 pending，升级后 `page-editor` / `revert-button` / `subject-dialog` / `wiki-reading-view` 里的 `router.refresh()` 会整页闪骨架，需重新评估 |
 | `(app)/page.tsx` | 探索首页。当前主题的真实名称、文章、有效有向关联和来源数。按 `listProgress` 和有效页面给出最多三篇未读完文章及阅读记录，另有局部图、到期复习、最近四篇更新。首页和空主题都用 `PageSubjectSync` 同步主题。空主题显示首份采集和跨主题搜索 |
@@ -148,6 +149,7 @@
 ```
 src/app/
 ├── layout.tsx
+├── icon.svg / apple-icon.png / opengraph-image.png / opengraph-image.alt.txt
 ├── globals.css                         # 明暗配色、纸面、高亮混合与全局样式
 ├── workspace-tools.css                 # 编辑、采集、书架和管理页布局
 ├── workspace-settings.css              # 设置窗口、预览与小屏适配
@@ -221,6 +223,7 @@ src/app/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | 浏览器和 Apple 图标改用双带 w，分享卡使用新横版组合。保留原有品牌色与口号。 |
 | 2026-12-17 | 单栏阅读页单独淡入，防止入场动画改变首次读取的段落高度和位置。 |
 | 2026-12-17 | 解释卡并入校验当前可见基准，返回本次是否保留卡片。 |
 | 2026-12-17 | 任务中心取消与取消事件在同一事务中提交，对账仍在提交后。 |
