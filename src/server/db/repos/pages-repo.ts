@@ -1,3 +1,4 @@
+import { pageAliasSlugs, pageTitleMap } from '../../wiki/wikilinks';
 import { searchPreview } from '../../wiki/search-preview';
 import { eq, and, asc, desc, min, sql } from 'drizzle-orm';
 import { getDb, getRawDb } from '../client';
@@ -314,21 +315,15 @@ export function getTitleToSlugMap(subjectId: SubjectId): Map<string, string> {
 /** 阅读页同时需要标题映射和有效页面，复用同一轮主题查询。 */
 export function getPageDirectory(subjectId: SubjectId) {
   const allPages = getAllPages(subjectId);
-  const map = new Map<string, string>();
-  for (const page of allPages) {
-    map.set(page.title, page.slug);
-    map.set(page.title.toLowerCase(), page.slug);
-  }
-  const aliases = getDb()
-    .select()
+  return { pages: allPages, titleToSlug: pageTitleMap(allPages, getPageAliases(subjectId)) };
+}
+
+export function getPageAliases(subjectId: SubjectId) {
+  return getDb()
+    .select({ oldSlug: pageAliases.oldSlug, newSlug: pageAliases.newSlug })
     .from(pageAliases)
     .where(eq(pageAliases.subjectId, subjectId))
     .all();
-  for (const alias of aliases) {
-    map.set(alias.oldSlug, alias.newSlug);
-    map.set(alias.oldSlug.toLowerCase(), alias.newSlug);
-  }
-  return { pages: allPages, titleToSlug: map };
 }
 
 /** 返回旧 slug/规范化 alias 对应的 canonical slug；不存在或自映射返回 null。 */
@@ -369,8 +364,7 @@ export function syncPageAliases(
     `DELETE FROM page_aliases WHERE subject_id = ? AND new_slug = ?`,
   ).run(subjectId, canonicalSlug);
 
-  const normalized = [...new Set(aliases.map(normalizeSlug))]
-    .filter((alias) => alias && alias !== canonicalSlug);
+  const normalized = pageAliasSlugs(canonicalSlug, aliases);
   const insert = sqlite.prepare(`
     INSERT INTO page_aliases (subject_id, old_slug, new_slug, created_at)
     VALUES (?, ?, ?, ?)

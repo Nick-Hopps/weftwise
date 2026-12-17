@@ -18,7 +18,8 @@ import * as subjectsRepo from '../db/repos/subjects-repo';
 import { deleteProgress, indexReadingVersion } from '../db/repos/reading-progress-repo';
 import { getRawDb } from '../db/client';
 import type { WikiPage, SubjectId, Subject } from '@/lib/contracts';
-import type { TitleResolver, ExtractedLink } from './wikilinks';
+import type { ExtractedLink } from './wikilinks';
+import { buildTitleResolver } from './title-resolver';
 
 export function contentHash(content: string): string {
   return createHash('sha256').update(content).digest('hex').slice(0, 16);
@@ -49,23 +50,6 @@ function buildWikiPage(
     tags: frontmatter.tags ?? [],
     createdAt: frontmatter.created || new Date().toISOString(),
     updatedAt: frontmatter.updated || new Date().toISOString(),
-  };
-}
-
-function buildTitleResolver(currentSubject: Subject): TitleResolver {
-  const titleMaps = new Map<string, Map<string, string>>([
-    [currentSubject.slug, pagesRepo.getTitleToSlugMap(currentSubject.id)],
-  ]);
-
-  return (title: string, targetSubjectSlug = currentSubject.slug) => {
-    let titleMap = titleMaps.get(targetSubjectSlug);
-    if (!titleMap) {
-      const targetSubject = subjectsRepo.getBySlug(targetSubjectSlug);
-      if (!targetSubject) return undefined;
-      titleMap = pagesRepo.getTitleToSlugMap(targetSubject.id);
-      titleMaps.set(targetSubjectSlug, titleMap);
-    }
-    return titleMap.get(title) ?? titleMap.get(title.toLowerCase());
   };
 }
 

@@ -23,6 +23,7 @@ import { indexTouchedPages, rebuildPageIndex } from './indexer';
 import { validateFrontmatter } from './frontmatter';
 import { parseFrontmatter } from './frontmatter';
 import { extractWikiLinks } from './wikilinks';
+import { buildTitleResolver, projectedPageDirectory } from './title-resolver';
 import { getRawDb } from '../db/client';
 import { deleteProgress } from '../db/repos/reading-progress-repo';
 import * as pagesRepo from '../db/repos/pages-repo';
@@ -222,7 +223,9 @@ export function validateChangeset(
     }
   }
 
-  // Per-entry frontmatter + wikilink syntax validation.
+  // 同一份解析结果用于校验标题和解析正文，避免变更前的旧标题参与链接判断。
+  const parsedPages = new Map<ChangesetEntry, ReturnType<typeof parseFrontmatter>>();
+  const changes = new Map<string, ReturnType<typeof parseFrontmatter>['data'] | null>();
   for (const entry of changeset.entries) {
     if (entry.auxiliary) {
       if (entry.auxiliaryKind === 'asset') continue;
@@ -235,13 +238,21 @@ export function validateChangeset(
       }
       continue;
     }
-    if (entry.action === 'delete') continue;
+    if (!entry.path) continue;
+    const path = parseWikiPath(entry.path);
+    const local = path?.subjectSlug === subject.slug;
+    if (entry.action === 'delete') {
+      if (local) changes.set(path.slug, null);
+      continue;
+    }
     if (entry.content === null || entry.content === undefined) {
       errors.push(`Entry "${entry.path}" has no content for action "${entry.action}"`);
       continue;
     }
     try {
       const parsed = parseFrontmatter(entry.content);
+      parsedPages.set(entry, parsed);
+      if (local) changes.set(path.slug, parsed.data);
       const result = validateFrontmatter(parsed.data as unknown as Record<string, unknown>);
       if (!result.valid) {
         for (const err of result.errors) {
@@ -250,29 +261,10 @@ export function validateChangeset(
       }
     } catch (err) {
       errors.push(`[${entry.path}] Could not parse frontmatter: ${String(err)}`);
-      continue;
-    }
-
-    try {
-      const { body } = parseFrontmatter(entry.content);
-      extractWikiLinks(body, { currentSubjectSlug: subject.slug });
-    } catch (err) {
-      errors.push(`[${entry.path}] Could not parse wikilinks: ${String(err)}`);
     }
   }
 
-  // Link-target validation: known slugs in the changeset's subject + any creates
-  // that this changeset is about to add.
-  const knownSlugs = new Set(pagesRepo.getAllPages(subject.id).map((p) => p.slug));
-  for (const entry of changeset.entries) {
-    if (entry.auxiliary || entry.action !== 'create') continue;
-    const parts = parseWikiPath(entry.path);
-    if (parts && parts.subjectSlug === subject.slug) {
-      knownSlugs.add(parts.slug);
-    }
-  }
-
-  const titleMap = pagesRepo.getTitleToSlugMap(subject.id);
+  const { knownSlugs, titleMap } = projectedPageDirectory(subject.id, changes);
   const targetSubjectCache = new Map<string, Subject | null>();
   const resolveSubject = (slug: string): Subject | null => {
     if (targetSubjectCache.has(slug)) return targetSubjectCache.get(slug) ?? null;
@@ -280,26 +272,21 @@ export function validateChangeset(
     targetSubjectCache.set(slug, found);
     return found;
   };
+  const titleResolver = buildTitleResolver(subject, titleMap, resolveSubject);
 
-  for (const entry of changeset.entries) {
-    if (entry.auxiliary || entry.action === 'delete' || !entry.content) continue;
-    let body: string;
+  for (const [entry, { body }] of parsedPages) {
+    let links;
     try {
-      ({ body } = parseFrontmatter(entry.content));
-    } catch {
+      links = extractWikiLinks(body, { currentSubjectSlug: subject.slug, titleResolver });
+    } catch (error) {
+      errors.push(`[${entry.path}] Could not parse wikilinks: ${String(error)}`);
       continue;
     }
-
-    const links = extractWikiLinks(body, { currentSubjectSlug: subject.slug });
     for (const link of links) {
       const targetSubjectSlug = link.targetSubjectSlug || subject.slug;
 
       if (targetSubjectSlug === subject.slug) {
-        if (
-          !knownSlugs.has(link.target) &&
-          !titleMap.has(link.target) &&
-          !titleMap.has(link.target.toLowerCase())
-        ) {
+        if (!knownSlugs.has(link.target)) {
           warnings.push(`[${entry.path}] Unresolved wikilink: ${link.raw}`);
         }
         continue;

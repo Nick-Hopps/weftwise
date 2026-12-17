@@ -22,6 +22,27 @@ import type { ExtractedLink, TitleResolver } from '@/lib/contracts';
 
 export type { ExtractedLink, TitleResolver };
 
+/** DB 目录和写入前预览共用标题、旧地址的大小写与优先级。 */
+export function pageTitleMap(
+  pages: Iterable<{ slug: string; title: string }>,
+  aliases: Iterable<{ oldSlug: string; newSlug: string }>,
+) {
+  const map = new Map<string, string>();
+  for (const { title, slug } of pages) {
+    map.set(title, slug);
+    map.set(title.toLowerCase(), slug);
+  }
+  for (const { oldSlug, newSlug } of aliases) {
+    map.set(oldSlug, newSlug);
+    map.set(oldSlug.toLowerCase(), newSlug);
+  }
+  return map;
+}
+
+export function pageAliasSlugs(slug: string, aliases: readonly string[]) {
+  return [...new Set(aliases.map(normalizeSlug))].filter(alias => alias && alias !== slug);
+}
+
 export interface ExtractWikiLinksOptions {
   /**
    * The slug of the subject whose markdown is being parsed. Used as the fallback
