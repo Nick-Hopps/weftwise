@@ -160,3 +160,29 @@ it('短任务落在八条历史之外仍可按跟踪 ID 批量找回结果，拒
   expect((await read('view=tracked')).status).toBe(400);
   expect((await read('view=tracked' + '&id=one'.repeat(41))).status).toBe(400);
 });
+
+it('无文件名的任务按中英界面名称搜索，保留状态、主题过滤与定位约束', async () => {
+  job('one', 'completed', first, {}, null, 'lint');
+  job('two', 'running', second, {}, null, 'lint');
+  job('other', 'completed', first, {}, null, 'fix');
+  for (const q of ['健康检查', 'HeAlth check', '健康']) {
+    const data = await page(
+      '&q=' + encodeURIComponent(q) + '&status=completed&subjectId=' + first + '&selected=two',
+    );
+    expect(data.items.map((item) => item.id)).toEqual(['one']);
+    expect(data.selected).toBeNull();
+  }
+  expect((await page('&q=REPair')).items.map((item) => item.id)).toEqual(['other']);
+});
+
+it('只检索列表可见的标题，文件名中问号后的片段可查，网址密钥、凭据和片段不可查', async () => {
+  job('file', 'completed', first, { filename: '章节?chapter.pdf' });
+  job('remote', 'completed', first, { url: 'https://user:secret@example.org/book#private' });
+  job('bad', 'completed', first, { url: 'https://[bad-url' });
+  const find = async (q: string) => (await page('&q=' + encodeURIComponent(q))).items.map((item) => item.id);
+  expect(await find('secret')).toEqual([]);
+  expect(await find('private')).toEqual([]);
+  expect(await find('bad-url')).toEqual([]);
+  expect(await find('chapter.pdf')).toEqual(['file']);
+  expect(await find('example.org/book')).toEqual(['remote']);
+});

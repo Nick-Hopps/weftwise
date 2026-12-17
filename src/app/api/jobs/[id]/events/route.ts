@@ -18,7 +18,8 @@ export async function GET(
     request.nextUrl.searchParams.get('lastEventId') ??
     undefined;
 
-  const stream = createEventStream(id, lastEventId);
+  const history = request.nextUrl.searchParams.get('format') === 'history';
+  const stream = createEventStream(id, lastEventId, history);
 
   return new Response(stream, {
     headers: {

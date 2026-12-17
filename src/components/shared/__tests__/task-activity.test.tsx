@@ -254,3 +254,82 @@ it('同一次主动刷新只触发一次列表读取，变更发生在近期列�
   });
   expect(count()).toBe(2);
 });
+
+it('失败提示离开最近八条后被其他窗口取消，补查后收回提示且不再追踪', async () => {
+  let cancelled = false;
+  request.mockImplementation(async (path) => {
+    if (String(path) === '/api/jobs?view=overview') return Response.json(overview);
+    if (String(path) === '/api/jobs?view=tracked&id=older')
+      return Response.json([row('older', cancelled ? 'cancelled' : 'failed')]);
+    throw Error('unexpected ' + path);
+  });
+  overview.active = [row('older')];
+  mount();
+  await screen.findByText(/older queued/);
+  overview = { active: [], recent: [], attention: [] };
+  await update();
+  expect((await screen.findByRole('alert')).textContent).toContain('older.md');
+  await update();
+  expect(screen.getByRole('alert')).toBeTruthy();
+  cancelled = true;
+  await update();
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  request.mockClear();
+  await update();
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('两次摘要请求之间重新启动的旧任务继续追踪，最终只反馈本轮一次', async () => {
+  let status: TaskSummary['status'] = 'failed';
+  request.mockImplementation(async (path) => {
+    if (String(path) === '/api/jobs?view=overview') return Response.json(overview);
+    if (String(path) === '/api/jobs?view=tracked&id=older')
+      return Response.json([row('older', status, 'image-insert')]);
+    throw Error('unexpected ' + path);
+  });
+  overview.active = [row('older')];
+  mount();
+  await screen.findByText(/older queued/);
+  overview = { active: [], recent: [], attention: [] };
+  await update();
+  await screen.findByRole('alert');
+  status = 'running';
+  await update();
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  status = 'completed';
+  await update();
+  await waitFor(() => expect(router.refresh).toHaveBeenCalledOnce());
+  await update();
+  expect(router.refresh).toHaveBeenCalledOnce();
+});
+
+it('同一个任务第二次执行失败仍会提醒，旧轮次不会因再次出现而重复提醒', async () => {
+  let firstSeen = false;
+  overview.active = [row('again')];
+  mount();
+  await screen.findByText(/again queued/);
+  for (const attempt of [1, 1, 2]) {
+    const next = { ...row('again', 'running'), attemptCount: attempt };
+    overview = { active: [next], recent: [], attention: [] };
+    await update();
+    await waitFor(() =>
+      expect(client.getQueryData<TaskOverview>(['job-overview'])?.active[0].attemptCount).toBe(attempt),
+    );
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 10));
+    });
+    overview = { active: [], recent: [{ ...next, status: 'failed' }], attention: [] };
+    await update();
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 10));
+    });
+    if (attempt === 1 && firstSeen) {
+      expect(screen.queryByRole('alert')).toBeNull();
+      continue;
+    }
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('again.md');
+    fireEvent.click(within(alert).getByRole('button'));
+    firstSeen = true;
+  }
+});

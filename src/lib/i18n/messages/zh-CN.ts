@@ -672,6 +672,7 @@ export const zhCN = {
   'keys.hint': '输入时暂停工作台快捷键。浏览器占用组合键时，可使用界面上的对应按钮。',
   'tasks.findings': '检查发现 {count} 项问题',
   'tasks.candidates': '找到 {count} 条候选来源',
+  'tasks.unknownDelivery': '状态未知',
   'tasks.deliveries': '共 {count} 条导入记录',
   'tasks.writes': '实际写入 {count} 次',
   'context.panel': '上下文面板',

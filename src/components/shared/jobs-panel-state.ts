@@ -10,6 +10,21 @@ export function taskMenuRows(data: TaskOverview | undefined, notice: TaskSummary
   return Array.from(new Map(rows.map((row) => [row.id, row])).values()).slice(0, 5);
 }
 
+/** 旧列表仍在路上时保留去重记录。否则只需覆盖当前在途、终态摘要和未消费的观察。 */
+export function pruneTaskNotifications(
+  sent: Map<string, unknown>,
+  active: ReadonlySet<string>,
+  terminal: readonly Pick<TaskSummary, 'id'>[],
+  observed: ReadonlyMap<string, unknown>,
+  fetching: boolean,
+) {
+  if (fetching || !sent.size) return;
+  const recent = new Set(terminal.map((item) => item.id));
+  for (const id of sent.keys()) {
+    if (!active.has(id) && !recent.has(id) && !observed.has(id)) sent.delete(id);
+  }
+}
+
 export function shouldRefreshPageForCompletedJob(type: Job['type'], status: TaskStatus) {
   return type === 'image-insert' && status === 'completed';
 }

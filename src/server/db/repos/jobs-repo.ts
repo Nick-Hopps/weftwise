@@ -592,6 +592,14 @@ export function pruneJobEvents(cutoffIso: string): number {
   return result.changes;
 }
 
+/** Worker 可在两次查询之间提交终态。SSE 只能在同一读快照内判断事件已发完。 */
+export function getJobStreamSnapshot(jobId: string, afterId?: string) {
+  return getRawDb().transaction(() => ({
+    events: getJobEvents(jobId, afterId),
+    job: getJob(jobId),
+  }))();
+}
+
 /**
  * 按 SQLite rowid（实际插入顺序）读取事件。
  * created_at 只有毫秒精度，随机 UUID 不能作为同毫秒事件的可靠次序或游标。

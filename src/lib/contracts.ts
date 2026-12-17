@@ -436,6 +436,13 @@ export interface TaskSummary extends Pick<
   label: string | null;
   requiresAuth: boolean;
 }
+/** 任务 SSE 中的单条记录。详情的批量回放与传统命名事件共用此结构。 */
+export interface JobStreamEvent {
+  type: string;
+  data: Record<string, unknown>;
+  id?: string;
+}
+
 export interface TaskOverview {
   active: TaskSummary[];
   recent: TaskSummary[];

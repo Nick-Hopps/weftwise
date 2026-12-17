@@ -1,6 +1,8 @@
 import type { TaskFilter, TaskOverview, TaskPage, TaskSummary } from '@/lib/contracts';
+import { taskTypesMatching } from '@/lib/task-search';
 import { getRawDb } from '../client';
 
+const registered = new WeakSet<ReturnType<typeof getRawDb>>();
 const CANCELED = `(j.status = 'failed' AND (
   j.cancel_requested = 1 OR CASE WHEN json_valid(j.result_json)
     THEN json_type(j.result_json,'$.cancelled') IS 'true' ELSE 0 END
@@ -82,8 +84,14 @@ export function taskPage(filter: Filter): TaskPage {
   else if (filter.status === 'failed') where.push("j.status='failed' AND NOT " + CANCELED);
   else if (filter.status === 'completed') where.push("j.status='completed'");
   if (filter.q) {
-    where.push(`instr(lower(j.id||' '||j.type||' '||coalesce(s.name,'')||' '||coalesce(s.slug,'')||' '||
-     CASE WHEN typeof(label)='text' THEN substr(label,1,instr(label||'?','?')-1) ELSE '' END),lower(@q))>0`);
+    if (!registered.has(db)) {
+      db.function('task_public_label', { deterministic: true }, publicLabel);
+      registered.add(db);
+    }
+    args.types = JSON.stringify(taskTypesMatching(filter.q));
+    where.push(`(j.type IN (SELECT value FROM json_each(@types)) OR instr(lower(
+      j.id||' '||j.type||' '||coalesce(s.name,'')||' '||coalesce(s.slug,'')||' '||
+      coalesce(task_public_label(label),'')),lower(@q))>0)`);
     args.q = filter.q;
   }
   if (filter.before) {

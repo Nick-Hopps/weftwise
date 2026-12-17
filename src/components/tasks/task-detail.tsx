@@ -17,7 +17,7 @@ import { eventLogLines } from '@/lib/job-log';
 import { currentIngestPhase, phaseIndexForEvent, ingestTaskHref } from '@/lib/ingest-phase';
 import { currentUrlAuthChallenge } from '@/lib/ingest-auth';
 import { ingestFailure } from '@/lib/ingest-task-list';
-import { resultSlugs, taskArticleLinks } from '@/lib/task-results';
+import { countResearchDeliveries, resultSlugs, taskArticleLinks } from '@/lib/task-results';
 import { withSubjectParam } from '@/lib/subject-nav';
 import { summarizeFixOutcomes } from '@/components/health/remediation-ui';
 import { TaskActions } from './task-actions';
@@ -27,7 +27,7 @@ const phases = ['parse', 'plan', 'write', 'enrich', 'verify', 'commit'] as const
 function TaskActivity({ task, events }: { task: TaskSummary; events: JobStreamEvent[] }) {
   const { t } = useI18n();
   const phase = task.type === 'ingest' ? currentIngestPhase(events) : -1;
-  const observed = new Set(events.map(phaseIndexForEvent));
+  const observed = new Set(phase < 0 ? [] : events.map(phaseIndexForEvent));
   const lines = eventLogLines(
     events.filter((e) => e.type !== 'job:failed' && e.type !== 'job:cancelled').slice(-4),
   ).slice(-3);
@@ -97,8 +97,23 @@ function TaskResult({ task, raw, empty }: { task: TaskSummary; raw: unknown; emp
     text = t('tasks.findings', { count: result.findings.length });
   if (task.type === 'research' && Array.isArray(result?.candidates))
     text = t('tasks.candidates', { count: result.candidates.length });
-  if (task.type === 'research-import' && Array.isArray(result?.deliveries))
-    text = t('tasks.deliveries', { count: result.deliveries.length });
+  if (task.type === 'research-import' && Array.isArray(result?.deliveries)) {
+    const counts = countResearchDeliveries(result.deliveries);
+    return (
+      <section className="rounded-lg bg-canvas px-3 py-3 text-sm">
+        <h3 className="font-medium">{t('tasks.deliveries', { count: result.deliveries.length })}</h3>
+        {!!counts.size && (
+          <ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-foreground-secondary">
+            {Array.from(counts, ([key, count]) => (
+              <li key={key} className={key === 'health.researchCandidates.delivery.failed' ? 'text-danger' : undefined}>
+                {t(key)} · {count}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    );
+  }
   if (task.type === 'fix' || task.type === 'curate') {
     const counts = summarizeFixOutcomes(result);
     if (counts.fixed + counts.failed + counts.skipped > 0) text = t('health.fixSummary', counts);
@@ -163,7 +178,7 @@ export function TaskDetail({ task }: { task: TaskSummary }) {
   const [reconnect, setReconnect] = useState(0);
   const [authChanged, setAuthChanged] = useState(false);
   const queued = task.status === 'pending';
-  const { events, disconnected } = useJobStream(queued ? null : task.id, reconnect);
+  const { events, disconnected, reset } = useJobStream(queued ? null : task.id, reconnect, 'full');
   // 历史失败、重试、取消可以相邻回放。只有服务端 final 可以触发终态刷新。
   const last = events.at(-1);
   const final = last?.id === SYNTHETIC_FINAL_ID;
@@ -228,6 +243,7 @@ export function TaskDetail({ task }: { task: TaskSummary }) {
           task={task}
           challenge={challenge}
           onChallengeChanged={() => {
+            reset();
             setAuthChanged(true);
             setReconnect((n) => n + 1);
             void refreshTasks(client);

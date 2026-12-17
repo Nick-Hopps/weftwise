@@ -96,7 +96,7 @@ function IngestTaskDetail({
   );
   const [error, setError] = useState<string | null>(null);
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
-  const { events, status, latestMessage } = useJobStream(task.id, reconnectKey);
+  const { events, status, latestMessage, reset } = useJobStream(task.id, reconnectKey);
   const authChallenge = useMemo(() => currentUrlAuthChallenge(events), [events]);
   const isDone = status === 'completed';
   const hasEvents = events.length > 0;
@@ -278,6 +278,7 @@ function IngestTaskDetail({
         subjectId={task.subjectId}
         challenge={authChallenge}
         onChallengeChanged={() => {
+          reset();
           setAuthDialogOpen(false);
           setError(t('ingest.auth.changed'));
           setReconnectKey((key) => key + 1);

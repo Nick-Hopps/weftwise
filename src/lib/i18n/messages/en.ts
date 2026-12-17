@@ -678,6 +678,7 @@ export const en = {
   'keys.hint': 'Workspace shortcuts pause while you type. If your browser handles a shortcut, use the corresponding button.',
   'tasks.findings': 'Issues found · {count}',
   'tasks.candidates': 'Candidate sources · {count}',
+  'tasks.unknownDelivery': 'Unknown',
   'tasks.deliveries': 'Import records · {count}',
   'tasks.writes': 'Writes · {count}',
   'context.panel': 'Context panel',

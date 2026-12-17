@@ -13,31 +13,56 @@ import {
 import { useRouter } from 'next/navigation';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api-fetch';
-import type { TaskOverview, TaskSummary } from '@/lib/contracts';
+import type { TaskOverview, TaskSummary, TaskPage } from '@/lib/contracts';
+import { taskIsActive } from '@/lib/task-search';
 import { JOB_STARTED_EVENT, type JobStartedEventDetail } from '@/lib/job-started-event';
-import { shouldRefreshPageForCompletedJob } from './jobs-panel-state';
+import { pruneTaskNotifications, shouldRefreshPageForCompletedJob } from './jobs-panel-state';
 
 export const taskPageKey = ['task-center'] as const;
 const overviewKey = ['job-overview'] as const;
-function overviewChanged(previous: TaskOverview | undefined, next: TaskOverview | undefined) {
-  return (
-    previous &&
-    next &&
-    (previous.active !== next.active ||
-      previous.recent !== next.recent ||
-      previous.attention !== next.attention)
-  );
+type Snapshot = Awaited<ReturnType<typeof snapshot>>;
+function overviewChanged(previous?: Snapshot, next?: Snapshot) {
+  if (!previous || !next || previous === next) return false;
+  if (
+    previous.primaryActive !== next.primaryActive ||
+    previous.recent !== next.recent ||
+    previous.attention !== next.attention
+  )
+    return true;
+  // 列表先看到排队，摘要两次都没有包含此记录时，第一次补查也可能已是终态。
+  if (next.observedChange) return true;
+  if (previous.recovered === next.recovered) return false;
+  // 只比较仍在追踪的旧记录。用户关掉提示后停止补查，不代表任务被删除。
+  const tracked = new Set(next.tracked);
+  const current = new Map(next.recovered.map((item) => [item.id, item]));
+  return previous.recovered.some((item) => {
+    if (!tracked.has(item.id)) return false;
+    const now = current.get(item.id);
+    return (
+      !now ||
+      now.status !== item.status ||
+      now.attemptCount !== item.attemptCount ||
+      now.requiresAuth !== item.requiresAuth ||
+      now.completedAt !== item.completedAt
+    );
+  });
 }
 
 async function refreshLists(client: QueryClient) {
+  // React Query 会复用尚未有数据的首次请求。先取消旧读取，避免较早的响应覆盖刷新。
+  await client.cancelQueries({
+    queryKey: taskPageKey,
+    type: 'active',
+    predicate: (query) => query.state.data === undefined,
+  });
   await Promise.all([taskPageKey, ['ingest-recent']].map((queryKey) => client.invalidateQueries({ queryKey })));
 }
 
 export async function refreshTasks(client: QueryClient) {
-  const before = client.getQueryData<TaskOverview>(overviewKey);
+  const before = client.getQueryData<Snapshot>(overviewKey);
   await client.invalidateQueries({ queryKey: overviewKey });
   // 可见状态变化由下方订阅统一刷新。失败、独立页面或更早的历史记录需要主动刷新。
-  if (!overviewChanged(before, client.getQueryData<TaskOverview>(overviewKey))) await refreshLists(client);
+  if (!overviewChanged(before, client.getQueryData<Snapshot>(overviewKey))) await refreshLists(client);
 }
 
 interface Activity {
@@ -48,6 +73,7 @@ interface Activity {
   notice: TaskSummary | null;
   dismiss: () => void;
   started?: string;
+  observePage: (page: TaskPage) => void;
 }
 
 const Context = createContext<Activity>({
@@ -56,10 +82,11 @@ const Context = createContext<Activity>({
   reload: () => {},
   notice: null,
   dismiss: () => {},
+  observePage: () => {},
 });
 export const useTaskActivity = () => useContext(Context);
 
-async function snapshot(signal: AbortSignal, tracked: string[]) {
+async function snapshot(signal: AbortSignal, tracked: string[], visible: Map<string, TaskSummary>) {
   const response = await apiFetch('/api/jobs?view=overview', { signal });
   if (!response.ok) throw Error('Task overview ' + response.status);
   const data = (await response.json()) as TaskOverview;
@@ -74,20 +101,61 @@ async function snapshot(signal: AbortSignal, tracked: string[]) {
     if (!extra.ok) throw Error('Task recovery ' + extra.status);
     recovered.push(...((await extra.json()) as TaskSummary[]));
   }
-  return { ...data, recovered, tracked };
+  // 补查发生在主摘要之后。期间刚重试的任务还要跟到下一轮。
+  const active = [...data.active, ...recovered.filter(taskIsActive)];
+  const current = new Map(active.map((item) => [item.id, item]));
+  const observedChange = Array.from(visible.values()).some((item) => {
+    const now = current.get(item.id);
+    return !now || item.status !== now.status || item.attemptCount !== now.attemptCount;
+  });
+  return {
+    ...data,
+    active,
+    // 单列原摘要和补查结果，补查刚确认了列表上相同的排队状态时无需重读。
+    primaryActive: data.active,
+    recovered,
+    tracked,
+    observedChange,
+  };
 }
 
 /** 顶部、首页和反馈共用一次轮询。仅在页面实际展示进度、日志时订阅所选任务。 */
 export function GlobalJobTracker({ children }: { children: ReactNode }) {
   const router = useRouter();
   const client = useQueryClient();
-  const previous = useRef<TaskOverview>(undefined);
+  const previous = useRef<Snapshot>(undefined);
   const watched = useRef(new Set<string>());
+  // 同次认领的终态只通知一次。已关闭的提示不能因迟到的列表响应再次出现。
+  const notified = useRef(new Map<string, { attempt: number; status: TaskSummary['status'] }>());
+  // 仅接收实际返回的新一页。补查后即消费观察记录，避免慢刷新期间把缓存里的
+  // 同一次排队当成另一轮重试，反复提示终态或取消正在刷新的请求。
+  const observations = useRef(new Map<string, TaskSummary>());
+  const observePage = useCallback((page: TaskPage) => {
+    for (const item of page.selected ? [page.selected, ...page.items] : page.items) {
+      if (taskIsActive(item)) observations.current.set(item.id, item);
+      else observations.current.delete(item.id);
+    }
+  }, []);
   const [started, setStarted] = useState<string>();
   const [notice, setNotice] = useState<TaskSummary | null>(null);
   const { data, isLoading, isError, refetch, dataUpdatedAt } = useQuery({
     queryKey: overviewKey,
-    queryFn: ({ signal }) => snapshot(signal, [...watched.current]),
+    queryFn: async ({ signal }) => {
+      // 保留未关闭的失败提示直至用户处理。只核对状态，不再按新完成的任务提醒。
+      const visible = new Map(observations.current);
+      const ids = new Set([...watched.current, ...visible.keys()]);
+      if (notice?.status === 'failed') ids.add(notice.id);
+      const result = await snapshot(signal, [...ids], visible);
+      if (!signal.aborted) {
+        for (const [id, item] of visible) {
+          watched.current.add(id);
+          const current = observations.current.get(id);
+          if (current?.attemptCount === item.attemptCount && current.status === item.status)
+            observations.current.delete(id);
+        }
+      }
+      return result;
+    },
     staleTime: 2_000,
     refetchInterval: 5_000,
     retry: false,
@@ -112,16 +180,39 @@ export function GlobalJobTracker({ children }: { children: ReactNode }) {
     if (overviewChanged(prior, data)) void refreshLists(client);
     const active = new Set(data.active.map((item) => item.id));
     const ended = new Set(data.tracked.filter((id) => !active.has(id)));
-    const finished = [...data.recovered, ...data.recent, ...data.attention].filter(
-      (item) => ended.has(item.id) && watched.current.has(item.id),
+    const terminal = [
+      ...data.recovered.filter((item) => !taskIsActive(item)),
+      ...data.recent,
+      ...data.attention,
+    ];
+    pruneTaskNotifications(
+      notified.current,
+      active,
+      terminal,
+      observations.current,
+      client.isFetching({ queryKey: taskPageKey }) > 0,
     );
+    const finished = terminal.filter((item) => {
+      if (!ended.has(item.id) || !watched.current.has(item.id)) return false;
+      const last = notified.current.get(item.id);
+      if (
+        last &&
+        (last.attempt > item.attemptCount ||
+          (last.attempt === item.attemptCount && last.status === item.status))
+      )
+        return false;
+      notified.current.set(item.id, { attempt: item.attemptCount, status: item.status });
+      return true;
+    });
     for (const id of ended) watched.current.delete(id);
     for (const id of active) watched.current.add(id);
     setStarted((id) => (id && ended.has(id) ? undefined : id));
     setNotice((previous) => {
-      const now = previous && data.recent.find((row) => row.id === previous.id);
+      const now = previous && terminal.find((row) => row.id === previous.id);
       const prior =
-        previous && !active.has(previous.id) && (!now || now.status === previous.status) ? previous : null;
+        previous && !active.has(previous.id) && (now ? now.status === previous.status : !ended.has(previous.id))
+          ? (now ?? previous)
+          : null;
       return (
         finished.find((item) => item.status === 'failed') ??
         (prior?.status === 'failed'
@@ -158,11 +249,12 @@ export function GlobalJobTracker({ children }: { children: ReactNode }) {
       error: isError,
       loading: isLoading,
       started,
+      observePage,
       notice,
       dismiss,
       reload,
     }),
-    [data, isError, isLoading, started, notice, dismiss, reload],
+    [data, isError, isLoading, started, notice, dismiss, reload, observePage],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

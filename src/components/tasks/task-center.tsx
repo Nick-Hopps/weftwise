@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { ListChecks, Plus, SearchX } from 'lucide-react';
+import { taskListOutOfSync } from '@/lib/task-search';
 import { useApiFetch } from '@/lib/api-fetch';
 import type { TaskFilter, TaskPage } from '@/lib/contracts';
 import { useI18n } from '@/components/i18n-provider';
@@ -14,7 +15,7 @@ import { Select } from '@/components/ui/select';
 import { ManagementBrowser } from '@/components/ui/management-browser';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { WorkspacePage, WorkspacePageHeader, WorkspaceState } from '@/components/ui/workspace-page';
-import { taskPageKey } from '@/components/shared/global-job-tracker';
+import { taskPageKey, useTaskActivity } from '@/components/shared/global-job-tracker';
 import { TaskLabel } from '@/components/shared/task-status';
 import { TaskDetail } from './task-detail';
 
@@ -30,6 +31,7 @@ export function TaskCenter({ target }: { target?: string }) {
   const { t } = useI18n();
   const api = useApiFetch();
   const { subjects } = useSubjectDirectory();
+  const { data: overview, observePage } = useTaskActivity();
   // 外层顶栏可能在流式页面接管之前填好主题缓存。首帧仍须与服务端的“全部主题”一致。
   const [directoryReady, setDirectoryReady] = useState(false);
   useEffect(() => setDirectoryReady(true), []);
@@ -56,17 +58,33 @@ export function TaskCenter({ target }: { target?: string }) {
       else if (pin) params.set('selected', pin);
       const response = await api('/api/jobs?' + params, { signal });
       if (!response.ok) throw Error('Task page ' + response.status);
-      return response.json();
+      const page: TaskPage = await response.json();
+      if (!signal.aborted) observePage(page);
+      return page;
     },
   });
-  const pages = query.data?.pages ?? [];
-  const pinned = pages[0]?.selected;
+  const pages = query.data?.pages;
+  const pinned = pages?.[0]?.selected;
   const missing = pin && !pinned;
-  const rows = Array.from(
-    new Map(
-      [...(pinned ? [pinned] : []), ...pages.flatMap((page) => page.items)].map((task) => [task.id, task]),
-    ).values(),
-  );
+  const rows = useMemo(() => {
+    const items = pages?.flatMap((page) => page.items) ?? [];
+    if (pinned) items.unshift(pinned);
+    return Array.from(new Map(items.map((task) => [task.id, task])).values());
+  }, [pages, pinned]);
+  // 首批摘要与历史并行读取，先后顺序并不代表哪一份更新。两者齐备后每组筛选只校准一次，
+  // 避免用旧摘要倒推状态，或者在两次摘要轮询间反复请求。后续变化由顶栏统一刷新。
+  const filterKey = JSON.stringify([status, subject, q, pin]);
+  const checked = useRef<string | null>(null);
+  const { isFetching, isError, refetch } = query;
+  useEffect(() => {
+    if (!overview || isFetching || isError || checked.current === filterKey) return;
+    checked.current = filterKey;
+    const last = pages?.at(-1);
+    const boundary = last?.next ? last.items.at(-1) : undefined;
+    const latest = [...overview.active, ...overview.recent, ...overview.attention];
+    if (taskListOutOfSync(rows, latest, { subject, status, q, pin }, boundary))
+      void refetch({ cancelRefetch: false });
+  }, [filterKey, overview, rows, pages, isFetching, isError, refetch, subject, status, q, pin]);
   const ingest = (
     <Link href="/ingest" className={buttonVariants()}>
       <Plus size={16} aria-hidden />
@@ -137,14 +155,14 @@ export function TaskCenter({ target }: { target?: string }) {
             />
           </div>
         </div>
-        <TabsContent value={status} aria-busy={query.isFetching}>
+        <TabsContent value={status} aria-busy={directoryReady && query.isFetching}>
           {query.isPending ? (
             <div role="status" aria-label={t('common.loading')} className="space-y-2">
               {[1, 2, 3, 4].map((i) => (
                 <div className="h-16 animate-pulse rounded-lg bg-subtle" key={i} />
               ))}
             </div>
-          ) : query.isError && !pages.length ? (
+          ) : query.isError && !pages?.length ? (
             <WorkspaceState
               role="alert"
               title={t('tasks.error')}
@@ -188,7 +206,7 @@ export function TaskCenter({ target }: { target?: string }) {
                 </p>
               )}
               <ManagementBrowser
-                key={JSON.stringify([status, subject, q, pin])}
+                key={filterKey}
                 items={rows}
                 initialId={pin}
                 identify={(item) => item.id}

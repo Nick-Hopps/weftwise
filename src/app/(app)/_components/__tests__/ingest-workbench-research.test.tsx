@@ -14,6 +14,7 @@ vi.mock('next/navigation', () => ({
 
 // 任务详情视图订阅 SSE；jsdom 没有 EventSource，这里只需要它按给定状态渲染出来
 const stream = vi.hoisted(() => ({
+  reset: vi.fn(),
   events: [] as { id?: string; type: string; data: Record<string, unknown> }[],
   status: 'pending' as 'pending' | 'completed' | 'failed',
 }));
@@ -23,7 +24,7 @@ vi.mock('@/hooks/use-job-stream', () => ({
     events: stream.events,
     status: stream.status,
     latestMessage: null,
-    reset: () => undefined,
+    reset: stream.reset,
   }),
 }));
 
@@ -451,7 +452,8 @@ describe('采集页', () => {
     expect(screen.getByDisplayValue('第二篇')).toBeTruthy();
   });
 
-  it('在 A 中打开 B 的最近采集，认证绑定 B 和当前失败事件，工作区保持 A', async () => {
+  it.each([202, 409])('在 A 中打开 B 的最近采集，认证绑定 B 和当前失败事件，工作区保持 A · %i', async (status) => {
+    stream.reset.mockClear();
     const original = vi.mocked(fetch).getMockImplementation()!;
     const submissions: unknown[] = [];
     vi.mocked(fetch).mockImplementation((url, init) => {
@@ -460,6 +462,7 @@ describe('采集页', () => {
       }]));
       if (String(url) === '/api/jobs/need-auth/url-auth') {
         submissions.push(JSON.parse(init?.body as string));
+        if (status === 409) return Promise.resolve(json({ code: 'URL_AUTH_CHANGED' }, 409));
         return Promise.resolve(json({ jobId: 'need-auth', status: 'pending' }, 202));
       }
       return original(url, init);
@@ -480,6 +483,10 @@ describe('采集页', () => {
     fireEvent.click(screen.getByRole('button', { name: '认证并重试' }));
     await waitFor(() => expect(submissions).toHaveLength(1));
     expect(submissions).toEqual([{ subjectId: 'b', challengeId: 'event-b', cookie: 'test=fixture' }]);
+    if (status === 409) {
+      await waitFor(() => expect(stream.reset).toHaveBeenCalledOnce());
+      expect(screen.queryByDisplayValue('test=fixture')).toBeNull();
+    } else expect(stream.reset).not.toHaveBeenCalled();
     expect(useUIStore.getState().currentSubjectId).toBe(SUBJECT_ID);
   });
 
