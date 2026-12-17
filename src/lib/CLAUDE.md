@@ -10,36 +10,52 @@
 
 | 文件 | 说明 |
 |------|------|
-| `ingest-draft.ts` / `ingest-task-list.ts` / `ingest-phase.ts` | 按工作主题暂存可恢复字段，成功后仅清理未变的快照。任务携带归档 ID，本标签页恢复此前的复用回执，按真实事件推导阶段，尚无阶段时为 -1 |
+| `frontmatter-colons.ts` | 只修复首个文件头中 ASCII 键后的全角冒号，解析失败时由服务端和编辑预览共用 |
+| `ingest-input.ts` | 仅整行合法 HTTP(S) 链接进入 URL 模式。含正文时识别为文本或 Markdown。自动入口可手动纠正，`ingest-draft.ts` 兼容旧草稿 |
+| `health-snapshot.ts` | 校验并保留只读 `handledFindings`，要求处置任务、原始问题和真实终态。以主题 ID 与 finding ID 检查同一条记录不能同时挂在未解决和已处理列表 |
+| `contracts.ts` 的桌面契约 | `SubjectAppearanceSchema` 约束主题图标与色板。`EditorSnapshot` 的版本覆盖原始整文件，`previousSlugs` 可选且只列能解析到此页的旧地址。`ExplainCardPatch` 区分带原页和编辑基准的保存与显式结束旧生成。并入接口所见基准取 `ExplainCard` 的 pageSlug 和 contentMd。`SourceListEntry` 不含正文，`SourceDetail` 单独提供文档、关系与活动任务 |
+| `ingest-auth.ts` | 从当前重试的持久化事件取得挑战 ID。登录表单提交任务所属主题和用户确认的事件 ID，凭据只发给授权接口。 |
+| `ingest-draft.ts` / `ingest-task-list.ts` / `ingest-phase.ts` | 按工作主题暂存可恢复字段，成功后仅清理未变的快照。任务携带归档 ID，本标签页恢复此前的复用回执，按真实事件推导阶段，大纲和分节也属于写作，合成终态与非文本 skillId 不提供阶段证据，尚无阶段时为 -1 |
 | `contracts.ts` | **全应用领域类型单一真实源**：Subject/Wiki/Job/Source/Health/Changeset/Conversation，以及 PendingAction 与 Research run/candidate/approval/delivery/provenance 前后端契约 |
 | `cn.ts` | `tailwind-merge + clsx` 合并器（`cn(...)`） |
 | `stable-hash.ts` | 🆕 `fnv1a(text)`：同步、非加密的 32 位 FNV-1a（UTF-8 字节，8 位小写 hex）。用于 quiz 的跨会话身份——`crypto.subtle` 是异步的，而计算发生在 remark 插件的同步 transformer 里 |
 | `slug.ts` | URL-safe slug 工具（与 `server/wiki/page-identity.ts` 配合） |
 | `route-params.ts` | `wikiSlugFromPath` 从阅读和编辑路径逐段解码页面 slug，非 Wiki 路径返回 null |
-| `path-display.ts` | 路径展示纯函数：安全解码 URL slug，并优先匹配页面元数据标题 |
+| `path-display.ts` | 路径展示纯函数：安全解码 URL slug，并优先匹配页面元数据标题。同一批结果内，`distinguishPageTitles` 只给同主题同名文章补路径 |
 | `contracts.ts` 中的 `ModelSettings` / `ModelEdit` / `ModelConnections` | 脱敏路由、单行修改与客户端连接状态。授权取消使用 ModelLoginState 返回终态 |
 | `api-fetch.ts` | 全局模型设置免注入 subjectId。客户端 `fetch` 封装 + `useApiFetch()` hook（自动注入 `?subjectId`，POST 由调用方在 body 中显式带） |
 | `math-delimiters.ts` | 🆕 数学定界符归一的**单一真实源**（`normalizeMathDelimiters` / `normalizeMathDelimitersWithStats`）。**必须保持零依赖**：它同时被 `'use client'` 的 `markdown-client.ts` 与服务端落库链路（Saga `createChangeset`、Subject ZIP 导入、repair 脚本）import，而后者跑在 worker / Route Handler 这类 Node 进程里——从 `markdown-client.ts` 取这个函数会顺带拉进整棵 React 组件树。抽离的唯一目的就是切断那条依赖边 |
 | `markdown-client.ts` | 客户端 markdown 解析（供 hover peek 等轻量场景）；`createRemarkQuiz()` 按 blockquote 内**首个** `thematicBreak` 把 `[!quiz]` 切成问题段 / 答案段（语言无关，不依赖「答案：」这类会随 `wikiLanguage` 漂移的标记；**没有 `thematicBreak` 时不折叠是刻意设计，不是遗漏**——语言标记兜底只放在摄入侧 `server/wiki/quiz-separator.ts`，见 `docs/specs/2026-07-28-quiz-answer-separator-guard.md` 约束 C1），答案段包进 `data-quiz-answer` 容器、问题段文本 hash 写 `data-quiz-id`；`RenderOptions.interactive` 是正文交互块的能力接缝（`{ pageSlug, subjectSlug }`），**只有 Wiki 阅读页会传**（wikilink 的 `assumedKnown` 纠错入口已随 reshape 退役删除）；`[[subject:page]]` 跨主题语法的渲染镜像，跨主题链接 href 用 `?s=<subject-slug>` query；wikilink 扫描在**同一 parent 的兄弟序列**上进行而非逐 text 节点（别名里的 `$…$` / `**…**` / `` `…` `` 会被更早的插件切成独立节点，把 `[[` 与 `]]` 分开），`[[`…`]]` 之间的节点原样进链接 children（故公式在链接内照常渲染），**target 段必须完整落在起始节点内**否则不成链，不成链的 token 一律原样保留不吞；**token 内不得出现裸方括号、别名里不得含 `link`/`image` 系节点**——判据对齐提取侧 `server/wiki/wikilinks.ts` 的 `[^\[\]]+?`（行内代码除外，提取侧先 mask 它），链接图只按提取侧建，渲染侧更宽松就会造出健康检查永远发现不了的链接，`link` 还会渲染成非法的嵌套 `<a>`；不变量是**渲染侧成的链必须是提取侧的子集**（单向，反向的既有偏差不动）——见 `docs/specs/2026-09-12-wikilink-alias-inline-nodes.md`；已接入 `remark-gfm`，支持表格/删除线/任务列表/自动链接（所有共用 `renderMarkdown()` 的消费方一并获得该能力）；`img` 覆盖：`/api/assets/` 的图只输出 `srcSet="<地址> 2x"`（不输出 `src`），按像素的一半显示，地址带空白或首尾逗号时退回普通 `src` |
 | `tags.ts` | Tags 工作台纯分析：标签摘要/覆盖率/格式变体/组合筛选，以及 `buildTagReviewQueue` / `filterTagReviewQueue` 即时投影格式变体、非重复单次标签与未标记页面；不持久化 Review 状态 |
 | `wiki-citation.ts` | Ask AI 来源纯函数：citation → 可点击 `/wiki/<slug>?s=` 路径、保存回答时的 current/cross Subject wikilink，以及**网页来源**侧的 `normalizeCitationUrl`（记录侧与解析侧必须共用同一把尺子）/ `isWebCitation` / `splitAnswerCitations`（混存数组 → `{wiki, web}`，同时是「不加迁移」的存量兼容层）|
-| `chat-reference.ts` | Ask AI 用户消息引用纯函数：把本轮 Passage 绑定到当前 Subject/page，过滤空摘录并限制最多 40 条，供即时消息展示与 API 持久化共用 |
+| `chat-reference.ts` | 选取时记录文章或文件身份，`SelectionAnchorInput.sourceVersion` 可携带原始正文指纹。发送时生成同主题有界引用，过滤空摘录并限制最多 40 条。后端复核身份和标题 |
 | `selection-text.ts` | 🆕 正文选区文本纯函数：`normalizeSelectionText`（trim/空→null）/`truncateForContext`（4000 字符上限）/`selectionRefId`（djb2 哈希去重）/`findNearestHeadingText`（`HeadingScanNode` 结构子集，供 `hooks/use-text-selection` 消费） |
 | `search-snippet.ts` | 搜索片段纯函数：只解析 FTS 生成的受控 `<mark>` 对，返回普通/高亮文本段供 React 安全渲染；其他 HTML 与损坏标记保持普通文本 |
 | `ask-ai-floating-panel.ts` | Ask AI 悬浮工作面纯逻辑：锚点定位、受控尺寸最小/最大约束、窗口变化时矩形回收、移动 Sheet 下滑关闭阈值 |
 | `subject-nav.ts` | 🆕 subject 切换的可记忆路径判定与 query 拼接：`isRememberablePath`（`/wiki/*` / `/sources/*` 判定）/ `withSubjectParam`（`?s=<subject-slug>` 拼接） + 单测 |
 | `subject-bootstrap.ts` | 🆕 `decideBootstrapSubject`：`SubjectsBootstrap` 的纯决策——`?s=` 深链接（**仅当参数相对上次处理值变化**）> 持久化选择 > general > 首个；返回 null 表示 no-op。守卫的是「切换 subject 时 store 先变、URL 仍是旧页 `?s=`」这个窗口。`consumedUrlSlug` 决定下一轮的「上次值」：`?s=` 未命中列表时**不记账**，否则新建 subject 后缓存过期窗口内深链接进入会永远追不上 |
 | `subject-follow.ts` | 🆕 `decidePageSubjectSync`（页面自报 subject 与 store 不同才写，避免抖 cookie）/ `isRememberablePagePath`（`isRememberablePath` 基础上排除 `/wiki/edit/`）：`components/subjects/page-subject-sync.tsx` 的纯决策。「当前 subject」的事实源是服务端实际渲染的页面，不是 URL `?s=` 也不是持久化的 store |
-| `ingest-task-list.ts` | 采集任务按 ID 合并。reused 区分在途和已完成复用，复用不派发新建事件 |
+| `ingest-task-list.ts` | 按 ID 合并任务，reused 区分在途和已完成复用，复用不派发新建事件。ingestFailure 只取当前尝试的失败摘要和手动取消标识，兼容只有 final 的回放 |
 | `job-started-event.ts` | 客户端后台任务启动事件契约：必须携带 `jobId/type/label/queueStatus`；PendingAction workflow 映射真实 job 类型，ingest 专属 UI 用 `isIngestJobStarted` 过滤 |
 | `error-format.ts` | 🆕 `describeErrorMessage(error)`：AI SDK `RetryError` 最后一次尝试自身 message 为空时，补上 `.lastError` 的 message/cause，避免真实原因丢失；`server/jobs/worker.ts` 与 `server/db/repos/jobs-repo.ts::failJob` 共用 |
-| `theme/read-theme-vars.ts` | 从 `document.documentElement` 读 CSS 变量（主题同步）。`theme-token-contract.test.ts` 检查靛蓝交互与品牌色分离，并核验两套主题的纸签和选中项文本对比度 |
+| `i18n/messages/{en,zh-CN}.ts` | 桌面模式、调宽、历史导航、标签和本机布局复位的中英文文案 |
+| `theme/read-theme-vars.ts` | 从 `document.documentElement` 读 CSS 变量（主题同步）。`theme-token-contract.test.ts` 检查靛蓝交互与品牌色分离，并核验两套主题的导航、按钮、纸面、纸签、选中项和任务状态文字对比度。四色高亮按纸面与文字的实际逐通道混合结果检查 |
 | `block-anchor-resolve.ts` | 客户端 Markdown 块锚点定位，解释卡片与高亮复用 |
 | `highlight-range.ts` | 可见文本投影及块内 quote/occurrence → DOM Range，跳过 KaTeX 隐藏 MathML |
 | `highlight-geometry.ts` | Range rect 按行合成等高色带、命中判定；高亮覆盖层的纯几何内核 |
 | `subjects-api.ts` | Subject CRUD 与 ZIP 导入导出的客户端 API 封装 |
 | `research-brief-storage.ts` | 研究提示词的 sessionStorage 暂存（不落库）：`briefStorageKey` / `readStoredBrief` / `writeStoredBrief` / `clearStoredBrief` / `readStoredBriefStates`，全部 try/catch，隐私模式静默失效 |
-| `body-font-size.ts` | 正文字号 CSS 边界：校验并格式化 `px` 值，把 `app_settings.bodyFontSize` 同步到根变量 `--wiki-body-font-size` |
+| `reading-media.ts` | 阅读上下文在 KaTeX 渲染前包装媒体。保留块边界，链接内部不增加按钮，预览不获得判分能力 |
+| `scroll-anchor.ts` | 位置补偿与 `SCROLLBAR_DRAG` 事件。拖动共享滑块只通知本次滚动区域。 |
+| `reading-navigation.ts` | 侧栏续读地址、未读完筛选与摘要更新、一次性搜索目标传递。新标签用随机通道接收一次定位词，限制主题、slug 与 15 秒时限。查询词不进入地址与阅读记录 |
+| `theme/graph-groups.ts` | 定义三组图谱标签色变量，图例与 Canvas 一致，独立于掌握度 |
+| `reading-metrics.ts` | 页头与助手共用汉字、英文词计数。阅读分钟数按每分钟 250 个计数单位向上取整，仅用于估计 |
+| `body-font-size.ts` | `readingCssValues` 和 `applyReadingPreferences` 统一正文排版。服务端根节点、已确认的偏好和设置预览共用字号、行距与正文宽度 |
+| `device-appearance.ts` | 首屏脚本处理旧版明暗、系统跟随和本机减少动效。过渡、目录与图谱共用脚本端动效判定 |
+| `workspace-shortcuts.ts` / `keyboard.ts` | 12 项按键定义驱动平台显示、无障碍提示和命令分发。普通 Esc 过滤输入法、修饰键、重复与已消费事件 |
+| `workspace-settings.ts` | 设置和体检共享 `app-settings` 查询。工作台仅接收 `webSearchConfigured`，写入继续按修改字段提交 |
+| `task-search.ts` | 共享本地化任务类型匹配，核对筛选和分页范围内的摘要漏项与状态差异 |
+| `task-results.ts` | 从持久化结果提取页面身份，去重后通过所属主题现存内容页解析标题与跳转链接。研究候选状态与确认对话框共用文案，未知状态单列 |
 
 ## 对外接口（关键类型）
 
@@ -47,7 +63,9 @@
 
 `QuizBlockLocation` 与 `QuizVariant` 供选区之外的自愿练习使用。只有阅读页的单个测验块带位置和原文指纹，预览不授予换题能力。
 
-`ReadingDestination` 与 `ReadingConnectionsData` 表达阅读页的先修、相关背景、应用和可选下一篇。
+`ReadingDestination`、`ReadingConnectionsData` 和 `ReadingFooterData` 表达先修、相关背景、应用、前后篇和带目标主题的关联阅读。
+
+`ReadingLocationSchema` 保存段落原文起点、指纹、段内比例、章节 ID 和全页比例。`ReadingWriteSchema` 校验保存与确认操作。中途保存需主动滚动并可见 2.5 秒，已读需 30 秒及正文 98%。`ReadingList` 只包含 `ReadingSummary`，单篇 `ReadingDetail` 才含当前正文版本、带 revision 的位置及可选差异。
 
 `WorkspaceSearchHit` 描述界面搜索结果。通过 `page.subjectId` 和 `page.slug` 区分同名结果，`subjectName` 用于显示，`subjectSlug` 交给 `withSubjectParam` 构造阅读地址。`snippet` 只经 `parseSearchSnippet` 分段渲染。
 
@@ -66,7 +84,7 @@ IngestResult   { pagesCreated: string[], pagesUpdated: string[],
 WikiCitation  { pageSlug, excerpt, subjectSlug? }
 WebCitation   { url, title }          // 联网来源：只有身份与标题，刻意无 excerpt
 AnswerCitation = WikiCitation | WebCitation  // 判别字段 pageSlug / url，混存同一数组
-UserMessageReference { pageSlug, pageTitle?, subjectSlug, section, excerpt }
+UserMessageReference { subjectSlug, section, excerpt } & ({pageSlug, pageTitle?} | {sourceId, sourceTitle})
 QueryResult    { answer, citations: WikiCitation[], webCitations: WebCitation[], savedAsPage }
 LintFinding    { type, severity, pageSlug, description, suggestedFix }
 EnrichedLintFinding { ...LintFinding, id, subjectId, subjectSlug }
@@ -94,7 +112,7 @@ WorkflowStatusResult { found, job: null|{ jobId,type,status,cancelled,createdAt,
 SelectionAnchorInput { quote, section, blockStart, blockEnd } // canonical-only（sourceKind 已随 reshape 退役删除）
 PersistedMarkdownBlockAnchor { start, end, markdown, prefix, suffix, quote, section }
 PersistedTextRangeAnchor { block: PersistedMarkdownBlockAnchor, quote, occurrence }
-ExplainCardStatus = 'generating'|'ready'|'failed' // 并入成功删卡
+ExplainCardStatus = 'generating'|'ready'|'failed' // 并入成功后仅删除匹配版本
 HighlightColor = 'orange'|'yellow'|'blue'|'green'
 ImageGenerateInput { prompt, alt, aspectRatio?, style? }
 WorkflowPreviewInput { operation:'workflow-reenrich-start'|'workflow-research-start'|'workflow-image-insert-start'|'workflow-cancel', payload }
@@ -122,6 +140,8 @@ researchProvenance job param { runId, approvalId, candidateId } // 仅服务端�
 - candidate ID 由 run + normalized URL 稳定派生；批准只提交 ID、expectedVersion 与 idempotency key，不提交 URL。`ResearchApiError` 可携带当前 run 供 stale/幂等冲突恢复。
 - delivery view 暴露安全 lineage（source/child job/operation/touched page/commit）和脱敏错误，不暴露 claim token、lease 或原始敏感异常。
 - `researchProvenance` job param 只允许 Research coordinator 写入 child Ingest；公共 `/api/ingest` contract 不接受该字段。
+
+`contracts.ts` 中 `ReadingPreferences` 定义字体、字号、行距和目标宽度。`AppSettingsSchema` 校验设置入参，`WorkspaceSettingsSchema` 约束工作台读取结果。`TaskSummary` 区分排队、运行、完成、失败、取消及需登录标志，`TaskOverview` 是全局摘要，`TaskPage` 提供游标和可选的直接定位记录。
 
 ### `api-fetch.ts`
 
@@ -172,6 +192,9 @@ cn(...classValues) = twMerge(clsx(...))
 ```
 src/lib/
 ├── contracts.ts            # 领域契约，含 WorkspaceSearchHit
+├── ingest-input.ts         # 采集类型识别与纯链接校验
+├── ingest-draft.ts         # 包含自动入口的单标签页草稿
+├── health-snapshot.ts      # 可执行与只读体检条目解析
 ├── ingest-verification.ts  # 按检索和自检范围生成时间线消息
 ├── route-params.ts         # 解码动态路径和阅读或编辑页身份
 ├── cn.ts                   # 类名合并
@@ -179,8 +202,9 @@ src/lib/
 ├── path-display.ts         # 安全解码路径 slug 并解析页面展示标题
 ├── api-fetch.ts            # 客户端 fetch 封装
 ├── markdown-client.ts      # 客户端 markdown 渲染
+├── reading-media.ts / reading-metrics.ts  # 媒体与阅读估时
 ├── tags.ts                 # 标签目录、组合筛选与 Review 清理队列纯分析
-├── chat-reference.ts       # Ask AI 用户消息 Passage → Subject/page 引用
+├── chat-reference.ts       # Ask AI 用户消息的文章与文件引用
 ├── selection-text.ts       # 🆕 正文选区文本纯函数（归一化/截断/id/最近标题）
 ├── tool-activity.ts        # 工具活动语义图标键、纯文本日志与参数脱敏（只显示 slug/字段名/mode，不泄露值或锚点）
 ├── job-started-event.ts    # 客户端后台任务启动事件的真实 type/label/queueStatus 契约
@@ -197,6 +221,23 @@ src/lib/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | 新增并入前卡片冲突和并入后保留卡片的中英文反馈。 |
+| 2026-12-17 | 文件头全角冒号修复由前后端共用。 |
+| 2026-12-17 | 统一 JobStreamEvent 与研究候选状态文案。分节与大纲事件计入写作阶段，忽略异常的 skillId 与合成结束标记。 |
+| 2026-12-17 | 增加任务首屏双向核对，类型名复用中英文词表。 |
+| 2026-12-17 | 补充独立问答草稿与引用满额提示的双语文案。 |
+| 2026-12-17 | 选区加入原始正文版本，恢复旧草稿时无版本仅保留摘录。 |
+| 2026-12-17 | 共享滚动条只向本次操作的容器发拖动事件。 |
+| 2026-12-17 | 编辑快照可附同一主题的旧路径，版本依然绑定规范路径。 |
+| 2026-12-17 | 卡片契约增补编辑基准和服务端计算的可恢复状态。 |
+| 2026-12-17 | URL 授权提交携带确认时的事件 ID。 |
+| 2026-12-17 | 补测高亮下的正文字色及任务状态在选中行、画布和面板上的可读性。 |
+| 2026-12-17 | P6 补齐排版、设备外观、脱敏设置与任务契约，统一快捷键。空地址 Markdown 图片只保留替代文字。 |
+| 2026-12-17 | P5 增加主题标识、整文件编辑版本、来源详情和体检处置明细契约。采集可改类型，任务区分取消与失败，补齐双语文案。 |
+| 2026-12-17 | P4 增加搜索预览、跨标签定位、结构标签色和可区分的问答引用契约，补齐中英文。 |
+| 2026-12-17 | 增加跨设备阅读契约、入口选择与正文定位、确认变更及学习路线的双语文案。 |
+| 2026-12-16 | 增加 ReadingFontSchema 和 18px 缺省字号、媒体块包装、阅读估时及中英文交互文案。正文链接显式带原主题。 |
+| 2026-12-16 | 新增工作台布局文案，扩展主题色对比度断言。 |
 | 2026-12-16 | 补充来源标题、采集表单暂存、目标主题、队列阶段和中英文交互文案。 |
 | 2026-12-16 | 新增重复采集状态与显式重采的双语文案。 |
 | 2026-12-16 | 传递测验块位置与指纹，添加双语换题、自评失败提示。 |

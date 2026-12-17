@@ -1,0 +1,347 @@
+// @vitest-environment jsdom
+import '@/test/local-storage-shim';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useUIStore } from '@/stores/ui-store';
+import { SettingsDialog } from '../settings-dialog';
+import { I18nProvider } from '@/components/i18n-provider';
+import { APP_VERSION } from '../settings-categories';
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+let client: QueryClient;
+let data: Record<string, unknown>;
+let writes: Record<string, unknown>[];
+let profile: string;
+const request = vi.fn<typeof fetch>();
+beforeEach(() => {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  useUIStore.setState({ ...useUIStore.getInitialState(), currentSubjectId: 'a', settingsDialogOpen: true });
+  writes = [];
+  profile = 'Engineering';
+  data = {
+    readingFont: 'serif',
+    bodyFontSize: 18,
+    readingLineHeight: 1.9,
+    readingWidth: 740,
+    wikiLanguage: 'Chinese',
+    agentMaxSteps: 25,
+    agentMaxParallelSubAgents: 3,
+    agentTaskRouterMode: 'frontmatter-override',
+    agentMaxTokensPerJob: 1200000,
+    agentAutoCurate: true,
+    ingestConcurrency: 2,
+    webSearchProvider: 'tavily',
+    webSearchConfigured: true,
+    webSearchMaxResults: 5,
+  };
+  client.setQueryData(['app-settings'], data);
+  vi.stubGlobal(
+    'fetch',
+    request.mockReset().mockImplementation(async (url, init) => {
+      if (init?.method === 'PUT') {
+        const patch = JSON.parse(String(init.body));
+        writes.push(patch);
+        if ('backgroundSummary' in patch) profile = patch.backgroundSummary;
+        else data = { ...data, ...patch };
+      }
+      if (String(url).startsWith('/api/profile'))
+        return Response.json({ profile: { backgroundSummary: profile } });
+      if (String(url).startsWith('/api/usage')) return Response.json({ rows: [] });
+      if (String(url).startsWith('/api/subjects')) return Response.json([]);
+      if (String(url) === '/api/settings?view=workspace') return Response.json(data);
+      throw Error('Unexpected call ' + url);
+    }),
+  );
+});
+
+afterEach(() => {
+  cleanup();
+  client.clear();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  document.documentElement.removeAttribute('style');
+  document.documentElement.removeAttribute('data-reduce-motion');
+  document.documentElement.classList.remove('dark');
+});
+
+function mount(locale: 'en' | 'zh-CN' = 'en') {
+  render(
+    <QueryClientProvider client={client}>
+      <I18nProvider initialLocale={locale}>
+        <SettingsDialog />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+}
+const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+const change = (field: Element, value: string) => fireEvent.change(field, { target: { value } });
+const range = (name: string) => screen.getByRole('slider', { name }) as HTMLInputElement;
+const search = () => screen.getByRole('searchbox', { name: 'Search settings' });
+const put = () => request.mock.calls.filter(([, init]) => init?.method === 'PUT');
+
+it('通用只有语言、布局与快捷键。分类按功能关键词过滤、无结果可恢复并能键盘切换', () => {
+  mount();
+  const nav = screen.getByRole('navigation', { name: 'Settings categories' });
+  expect(within(nav).getAllByRole('button')).toHaveLength(8);
+  expect(screen.getByText('Interface language')).toBeTruthy();
+  expect(screen.getByText('Wiki language')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Reset layout' })).toBeTruthy();
+  expect(screen.queryByText('Body font size')).toBeNull();
+  expect(document.activeElement).toBe(search());
+  change(search(), '  LINE Height  ');
+  expect(range('Line height').value).toBe('1.9');
+  expect(range('Body font size').min).toBe('14');
+  expect(range('Body font size').max).toBe('22');
+  expect(screen.getByText('Reading font')).toBeTruthy();
+  expect(screen.getByRole('radio', { name: 'Serif' })).toBeTruthy();
+  expect(screen.getByRole('radio', { name: 'Sans serif' })).toBeTruthy();
+  change(search(), 'TAVILY');
+  expect(screen.getByRole('heading', { name: 'Web search' })).toBeTruthy();
+  change(search(), 'zzmissing');
+  expect(screen.getByText('No matching settings')).toBeTruthy();
+  change(search(), '');
+  const general = screen.getByRole('button', { name: 'General' });
+  fireEvent.keyDown(general, { key: 'End' });
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'About' }));
+  expect(screen.getByText('v' + APP_VERSION)).toBeTruthy();
+  fireEvent.keyDown(document.activeElement!, { key: 'Home' });
+  click('View shortcuts');
+  expect(useUIStore.getState().shortcutsDialogOpen).toBe(true);
+  expect(writes).toEqual([]);
+});
+
+it('中文按控件名也能检索，关闭后恢复默认分类和空搜索', () => {
+  mount('zh-CN');
+  const field = screen.getByRole('searchbox', { name: '搜索设置' });
+  change(field, '字号');
+  expect(screen.getByRole('slider', { name: '正文字号' })).toBeTruthy();
+  change(field, '并发');
+  expect(screen.getByRole('spinbutton', { name: '采集并发数' })).toBeTruthy();
+  click('关闭设置');
+  act(() => useUIStore.getState().openSettingsDialog());
+  expect((screen.getByRole('searchbox', { name: '搜索设置' }) as HTMLInputElement).value).toBe('');
+  expect(screen.getByRole('heading', { name: '通用' })).toBeTruthy();
+  expect(writes).toHaveLength(0);
+});
+
+it('阅读预览随拖动立即改变，合并快速调整，关闭也会提交最后一次偏好', async () => {
+  mount();
+  click('Appearance & reading');
+  const preview = screen.getByLabelText('Reading preview');
+  change(range('Body font size'), '19');
+  change(range('Body font size'), '20');
+  change(range('Line height'), '1.7');
+  change(range('Text width'), '640');
+  fireEvent.click(screen.getByRole('radio', { name: 'Sans serif' }));
+  expect(preview.dataset.readingFont).toBe('sans');
+  expect(preview.style.getPropertyValue('--wiki-line-height')).toBe('1.7');
+  expect(preview.style.getPropertyValue('--wiki-body-font-size')).toBe('20px');
+  expect(preview.style.getPropertyValue('--wiki-reading-width')).toBe('640px');
+  expect(put()).toHaveLength(0);
+  click('Close settings');
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toEqual({
+    bodyFontSize: 20,
+    readingLineHeight: 1.7,
+    readingWidth: 640,
+    readingFont: 'sans',
+  });
+  await waitFor(() =>
+    expect(document.documentElement.style.getPropertyValue('--wiki-reading-width')).toBe('640px'),
+  );
+});
+
+it('较慢的保存不覆盖后改的值，撤回到最初数值仍然保存', async () => {
+  mount();
+  click('Appearance & reading');
+  let resolve!: (response: Response) => void;
+  request.mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    }),
+  );
+  change(range('Text width'), '820');
+  await waitFor(() => expect(put()).toHaveLength(1));
+  change(range('Text width'), '740');
+  change(range('Body font size'), '17');
+  await act(async () => resolve(Response.json({ ...data, readingWidth: 820 })));
+  expect(range('Text width').value).toBe('740');
+  await waitFor(() => expect(put()).toHaveLength(2));
+  expect(writes[0]).toEqual({ readingWidth: 740, bodyFontSize: 17 });
+  await waitFor(() =>
+    expect(document.documentElement.style.getPropertyValue('--wiki-reading-width')).toBe('740px'),
+  );
+});
+
+it('保存失败显式保留阅读预览，重试使用同一数值；明暗和动效不写服务端', async () => {
+  mount();
+  click('Appearance & reading');
+  fireEvent.click(screen.getByRole('radio', { name: 'Dark' }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Reduce motion' }));
+  expect(useUIStore.getState()).toMatchObject({ themeMode: 'dark', reduceMotion: true });
+  request.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+  change(range('Line height'), '2.2');
+  await screen.findByRole('alert');
+  expect(range('Line height').value).toBe('2.2');
+  expect(put()).toHaveLength(1);
+  click('Retry');
+  await waitFor(() => expect(writes).toEqual([{ readingLineHeight: 2.2 }]));
+});
+
+it('自动化和联网配置显式保存，校验失败不写；跨分类、搜索不丢输入，关闭前确认', async () => {
+  mount();
+  click('Automation');
+  const steps = screen.getByRole('spinbutton', { name: 'Max steps per agent' });
+  change(steps, '0');
+  fireEvent.blur(steps);
+  expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(true);
+  change(steps, '33');
+  fireEvent.click(screen.getByRole('switch', { name: 'Auto-curate after ingest' }));
+  click('Web search');
+  const limit = screen.getByRole('spinbutton');
+  change(limit, '8');
+  fireEvent.blur(limit);
+  expect((screen.getByPlaceholderText('Configured · Leave blank to keep') as HTMLInputElement).value).toBe('');
+  change(search(), 'zzmissing');
+  change(search(), '');
+  click('Automation');
+  expect((screen.getByRole('spinbutton', { name: 'Max steps per agent' }) as HTMLInputElement).value).toBe(
+    '33',
+  );
+  expect(put()).toHaveLength(0);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  click('Close settings');
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(screen.getByRole('dialog')).toBeTruthy();
+  click('Save changes');
+  await waitFor(() => expect(writes).toEqual([{ agentMaxSteps: 33, agentAutoCurate: false }]));
+  click('Web search');
+  click('Save changes');
+  await waitFor(() => expect(writes[1]).toEqual({ webSearchMaxResults: 8 }));
+});
+
+it('读者背景的未保存变更不因失焦写入，保存失败后仍可重试', async () => {
+  mount();
+  click('Personalization');
+  const bio = await screen.findByDisplayValue('Engineering');
+  change(bio, 'My new goal');
+  fireEvent.blur(bio);
+  expect(put()).toHaveLength(0);
+  request.mockResolvedValueOnce(Response.json({}, { status: 500 }));
+  click('Save changes');
+  await screen.findByRole('alert');
+  expect(screen.getByDisplayValue('My new goal')).toBeTruthy();
+  click('Save changes');
+  await waitFor(() => expect(writes).toEqual([{ backgroundSummary: 'My new goal' }]));
+});
+
+it('读取失败可恢复，禁止用默认配置覆盖服务端。用量失败不显示零用量', async () => {
+  client.removeQueries({ queryKey: ['app-settings'] });
+  request.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+  mount();
+  await screen.findByRole('alert');
+  click('Retry');
+  await waitFor(() =>
+    expect((screen.getByLabelText('Wiki language') as HTMLSelectElement).value).toBe('Chinese'),
+  );
+  client.setQueryData(['subjects'], []);
+  request.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+  click('Usage');
+  await screen.findByRole('alert');
+  click('Retry');
+  await screen.findByText('No usage recorded yet.');
+});
+
+it('统一使用工作台视图，界面仅拿到联网配置状态，清除之前不提交', async () => {
+  client.removeQueries({ queryKey: ['app-settings'] });
+  const path = '/api/settings?view=workspace';
+  request.mockResolvedValueOnce(Response.json(data));
+  mount();
+  click('Web search');
+  const reset = await screen.findByRole('checkbox');
+  expect(request.mock.calls[0][0]).toBe(path);
+  fireEvent.click(reset);
+  expect(put()).toHaveLength(0);
+  request.mockResolvedValueOnce(Response.json({ ...data, webSearchConfigured: false }));
+  click('Save changes');
+  await waitFor(() => expect(screen.queryByRole('checkbox')).toBeNull());
+  expect(put()[0][0]).toBe(path);
+  expect(JSON.parse(String(put()[0][1]?.body))).toEqual({ webSearchApiKey: '' });
+});
+
+it('关闭或切到其他分类后保存失败仍然可见，重试不丢原值，能放弃未保存的排版', async () => {
+  mount();
+  click('Appearance & reading');
+  request.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+  change(range('Text width'), '820');
+  click('Close settings');
+  expect((await screen.findByRole('alert')).textContent).toMatch(/could not be saved/);
+  click('Retry');
+  await waitFor(() => expect(writes).toEqual([{ readingWidth: 820 }]));
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  act(() => useUIStore.getState().openSettingsDialog());
+  click('Appearance & reading');
+  request.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+  change(range('Text width'), '620');
+  click('General');
+  await screen.findByRole('alert');
+  click('Revert changes');
+  click('Appearance & reading');
+  expect(range('Text width').value).toBe('820');
+});
+
+it('内容语言立即显示选择，切换分类或搜索后保存状态与失败仍可找回，重试只写该字段', async () => {
+  mount();
+  const language = () => screen.getByRole('combobox', { name: 'Wiki language' }) as HTMLSelectElement;
+  let finish!: (value: Response) => void;
+  request.mockReturnValueOnce(
+    new Promise((done) => {
+      finish = done;
+    }),
+  );
+  change(language(), 'Japanese');
+  await waitFor(() => expect(put()).toHaveLength(1));
+  expect(language().value).toBe('Japanese');
+  expect(screen.getByText('Saving…')).toBeTruthy();
+  click('About');
+  change(search(), 'zzmissing');
+  change(search(), '');
+  click('General');
+  expect(language().disabled).toBe(true);
+  expect(language().value).toBe('Japanese');
+  click('Appearance & reading');
+  await act(async () => finish(Response.json({}, { status: 503 })));
+  const alert = await screen.findByRole('alert', { name: 'Wiki language' });
+  expect(alert.textContent).toContain('日本語');
+  click('General');
+  expect(language().value).toBe('Japanese');
+  expect(language().disabled).toBe(false);
+  click('Retry');
+  await waitFor(() => expect(writes).toEqual([{ wikiLanguage: 'Japanese' }]));
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  expect(put()).toHaveLength(2);
+  expect(language().value).toBe('Japanese');
+});
+
+it('关窗后才收到内容语言写入失败时可撤回，重开仍以已保存语言为准', async () => {
+  mount();
+  let fail!: (value: Response) => void;
+  request.mockReturnValueOnce(
+    new Promise((done) => {
+      fail = done;
+    }),
+  );
+  change(screen.getByLabelText('Wiki language'), 'French');
+  await waitFor(() => expect(put()).toHaveLength(1));
+  click('Close settings');
+  await act(async () => fail(Response.json({}, { status: 503 })));
+  const alert = await screen.findByRole('alert', { name: 'Wiki language' });
+  expect(alert.textContent).toContain('Français');
+  fireEvent.click(within(alert).getByRole('button', { name: 'Revert changes' }));
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  act(() => useUIStore.getState().openSettingsDialog());
+  expect((screen.getByLabelText('Wiki language') as HTMLSelectElement).value).toBe('Chinese');
+  expect(put()).toHaveLength(1);
+});

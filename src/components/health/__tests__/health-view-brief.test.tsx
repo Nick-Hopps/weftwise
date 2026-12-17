@@ -111,7 +111,12 @@ function installFetch(): void {
     }
     if (url.startsWith('/api/health/remediations')) return new Promise<Response>(() => {});
     if (url.startsWith('/api/research-backlog')) return json({ entries: [] });
-    if (url.startsWith('/api/settings')) return json({ webSearchApiKey: '' });
+    if (url === '/api/settings?view=workspace') return json({
+      wikiLanguage: 'English', readingFont: 'serif', bodyFontSize: 18, readingWidth: 740, readingLineHeight: 1.9,
+      agentMaxSteps: 25, agentMaxParallelSubAgents: 3, agentTaskRouterMode: 'frontmatter-override',
+      agentMaxTokensPerJob: 1200000, agentAutoCurate: true, ingestConcurrency: 2,
+      webSearchProvider: 'tavily', webSearchMaxResults: 5, webSearchConfigured: false,
+    });
     if (url.startsWith('/api/research/brief')) {
       briefCalls += 1;
       return json({ briefs: ['聚焦 tokio 与 async-std 的调度模型对比'] });
@@ -121,9 +126,11 @@ function installFetch(): void {
   }));
 }
 
-function mount() {
+function mount(initial: HealthSnapshot = snapshot) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(['lint-latest', SUBJECT_ID], snapshot);
+  client.setQueryData(['lint-latest', SUBJECT_ID], initial);
+  client.setQueryData(['pages', SUBJECT_ID], [{ slug: 'guide', title: '学习指南' }]);
+  client.setQueryData(['subjects'], [{ id: SUBJECT_ID, slug: 'general', name: 'Library' }]);
   return render(
     <QueryClientProvider client={client}>
       <HealthView />
@@ -142,8 +149,84 @@ describe('Health 逐条研究：弹窗取消后行内入口', () => {
     vi.unstubAllGlobals();
   });
 
+  it('体检按当前主题文章标题查找，链接仍指向原 slug，待处理与总记录数分别标记', () => {
+    mount({ ...snapshot, findings: [{ ...broken, pageSlug: 'guide' }, gap] });
+    const field = screen.getByRole('searchbox');
+    fireEvent.change(field, { target: { value: '学习' } });
+    expect(screen.getByRole('link', { name: '学习指南' }).getAttribute('href')).toBe('/wiki/guide?s=general');
+    expect(screen.getByText('Open · 1 of 2')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /page-gap/ })).toBeNull();
+  });
+  it('只对筛选可见的未解决项处置，已解决详情只读，失败与跳过独立可查', async () => {
+    const skipped = { ...broken, id: 'left', pageSlug: 'left-page', description: 'No changes yet' };
+    const failed = { ...broken, id: 'retry', pageSlug: 'retry-page', description: 'Could not apply' };
+    const resolved = { ...broken, id: 'resolved', pageSlug: 'done-page', description: 'Now resolved' };
+    mount({
+      ...snapshot,
+      findings: [gap, broken, skipped, failed],
+      remediations: {
+        ...snapshot.remediations,
+        left: { ...snapshot.remediations[broken.id], findingId: 'left', status: 'skipped' },
+        retry: { ...snapshot.remediations[broken.id], findingId: 'retry', status: 'failed' },
+      },
+      recentOutcomes: { resolved: 'fixed' },
+      handledFindings: [{ finding: resolved, outcome: 'fixed', jobId: 'resolved-job' }],
+    });
+    const choose = (value: string) =>
+      fireEvent.change(screen.getByRole('combobox', { name: 'Finding status' }), { target: { value } });
+    choose('fixed');
+    expect(screen.getByText('Now resolved')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Fix issue' })).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Fix' }).disabled).toBe(true);
+    choose('skipped');
+    expect(screen.getByText('No changes yet')).toBeTruthy();
+    choose('failed');
+    expect(screen.getByText('Could not apply')).toBeTruthy();
+    choose('open');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'retry-page' } });
+    const batch = screen.getByRole<HTMLButtonElement>('button', { name: 'Fix (1)' });
+    await waitFor(() => expect(batch.disabled).toBe(false));
+    fireEvent.click(batch);
+    await waitFor(() =>
+      expect(
+        vi.mocked(fetch).mock.calls.some(([url]) => String(url).startsWith('/api/health/remediations')),
+      ).toBe(true),
+    );
+    const call = vi
+      .mocked(fetch)
+      .mock.calls.find(([url]) => String(url).startsWith('/api/health/remediations'))!;
+    expect(JSON.parse(call[1]!.body as string)).toMatchObject({ findingIds: ['retry'], subjectId: SUBJECT_ID });
+  });
+
+  it('只有已解决记录时仍能查看，旧计数不伪造可点击条目', () => {
+    mount({
+      ...snapshot,
+      findings: [],
+      remediations: {},
+      bySeverity: { warning: 0, critical: 0, info: 0 },
+      recentOutcomes: { [broken.id]: 'fixed', noDetails: 'fixed' },
+      handledFindings: [{ finding: broken, outcome: 'fixed', jobId: 'job-done' }],
+    });
+    expect(screen.getByText(broken.description)).toBeTruthy();
+    expect(screen.queryByText('noDetails')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Fix issue' })).toBeNull();
+  });
+  it('窄屏只挂载选中的详情，展示证据，筛选不启动任务', () => {
+    vi.stubGlobal('innerWidth', 390);
+    const evidence = [{ pageSlug: 'page-broken', quote: 'Exact source quote' }];
+    mount({ ...snapshot, findings: [gap, { ...broken, evidence }] });
+    expect(screen.queryByText('Exact source quote')).toBeNull();
+    const row = screen.getByRole('button', { name: /page-broken/ });
+    fireEvent.click(row);
+    expect(screen.getByRole('dialog', { name: 'Finding details' }).textContent).toContain('Exact source quote');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(document.activeElement).toBe(row);
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
+  });
+
   it('工具栏不再有「自定义研究」入口：主动研究已迁到采集页的「研究主题」Tab，逐条「研究主题」仍在', async () => {
     mount();
+    fireEvent.click(screen.getByRole('button', { name: /page-gap/ }));
     await screen.findByRole('button', { name: 'Research topic' });
     expect(screen.queryByRole('button', { name: 'Custom research' })).toBeNull();
     expect(screen.queryByRole('textbox', { name: 'Research topic' })).toBeNull();
@@ -151,6 +234,7 @@ describe('Health 逐条研究：弹窗取消后行内入口', () => {
 
   it('手动点开「研究主题」生成提示词后取消：行内改显示「查看提示词」，再点开不重新生成', async () => {
     mount();
+    fireEvent.click(screen.getByRole('button', { name: /page-gap/ }));
 
     const research = await screen.findByRole('button', { name: 'Research topic' });
     await waitFor(() => expect((research as HTMLButtonElement).disabled).toBe(false));
@@ -178,6 +262,7 @@ describe('Health 逐条研究：弹窗取消后行内入口', () => {
     // 都是 ingest job，只认 type === 'research' 会让这段时间的行内门控整个落空。
     pendingJobs = [researchIngestJob()];
     mount();
+    fireEvent.click(screen.getByRole('button', { name: /page-gap/ }));
 
     const stop = await screen.findByRole('button', { name: 'Stop job' });
     expect((stop as HTMLButtonElement).disabled).toBe(false);
@@ -190,6 +275,7 @@ describe('Health 逐条研究：弹窗取消后行内入口', () => {
     // 渲染成 loading + disabled，新任务既停不掉也没法再操作。
     pendingJobs = [researchIngestJob()];
     mount();
+    fireEvent.click(screen.getByRole('button', { name: /page-gap/ }));
 
     fireEvent.click(await screen.findByRole('button', { name: 'Stop job' }));
     await waitFor(() => expect(cancelCalls).toBe(1));
@@ -207,6 +293,7 @@ describe('Health 逐条研究：弹窗取消后行内入口', () => {
     // 不同字符时拆不出 action，这段窗口的活动文案与按钮 loading 会整个哑掉——分隔符是不可见
     // 字符，两份定义漂移不会有任何编译期或视觉信号。
     mount();
+    fireEvent.click(screen.getByRole('button', { name: /page-broken/ }));
 
     const fix = await screen.findByRole('button', { name: 'Fix issue' });
     await waitFor(() => expect((fix as HTMLButtonElement).disabled).toBe(false));
@@ -217,6 +304,7 @@ describe('Health 逐条研究：弹窗取消后行内入口', () => {
 
   it('提示词弹窗经 portal 挂到 body：不当 WorkspacePage 的 space-y 子元素（否则 fixed 遮罩被 margin-top 顶偏、盖不住页头）', async () => {
     const { container } = mount();
+    fireEvent.click(screen.getByRole('button', { name: /page-gap/ }));
 
     const research = await screen.findByRole('button', { name: 'Research topic' });
     await waitFor(() => expect((research as HTMLButtonElement).disabled).toBe(false));

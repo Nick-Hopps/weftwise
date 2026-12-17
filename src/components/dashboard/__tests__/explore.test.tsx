@@ -123,3 +123,58 @@ it('全图来自更新的快照时，不向首页历史写入尚不存在的节�
   fireEvent.click(screen.getByText('Late page'));
   expect((screen.getByRole('button', { name: /previous node/i }) as HTMLButtonElement).disabled).toBe(true);
 });
+
+it('局部图缩放、平移、单点拖动与复位保持预览独立，拖动结束不误选节点', () => {
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  try {
+    render(<Explorer data={model()} subjectSlug="ml" />);
+    const field = screen.getByRole('group', { name: 'Connected pages' });
+    Object.defineProperties(field, { clientWidth: { value: 700 }, clientHeight: { value: 320 } });
+    const node = within(field).getByRole('button', { name: 'Explore GAMMA' });
+    const center = within(field).getByRole('link', { name: 'Read BETA' });
+    const x = () => parseFloat(node.style.left);
+    const initial = x();
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    expect(x()).toBeGreaterThan(initial);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset map' }));
+    expect(x()).toBe(initial);
+    const drag = (target: Element, dx: number) => {
+      fireEvent.pointerDown(target, { button: 0, clientX: 300, clientY: 100 });
+      fireEvent.pointerMove(window, { clientX: 300 + dx, clientY: 100 });
+      fireEvent.pointerUp(window);
+    };
+    const cx = center.style.left;
+    drag(node, -31);
+    fireEvent.click(node, { detail: 1 });
+    expect(document.body.style.cursor).toBe('');
+    expect(x()).toBeLessThan(initial);
+    expect(center.style.left).toBe(cx);
+    expect(
+      within(screen.getByRole('region', { name: 'Page preview' })).getByText('Description of beta'),
+    ).toBeTruthy();
+    drag(field, -24);
+    expect(center.style.left).not.toBe(cx);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset map' }));
+    expect(x()).toBe(initial);
+    fireEvent.click(node);
+    expect(within(field).getByRole('link', { name: 'Read GAMMA' }).style.left).toBe(cx);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('局部图给同主题重名文章加路径，导航和预览仍依据原始身份，其他文章标题不变', () => {
+  const records = pages.map((p) => (['alpha', 'gamma'].includes(p.slug) ? { ...p, title: 'Attention' } : p));
+  render(<Explorer data={buildExploration('a', records, links)} subjectSlug="ml" />);
+  const chooser = screen.getByRole('combobox');
+  expect(within(chooser).getByRole('option', { name: 'Attention · alpha' })).toBeTruthy();
+  expect(within(chooser).getByRole('option', { name: 'Attention · gamma' })).toBeTruthy();
+  expect(within(chooser).getByRole('option', { name: 'BETA' })).toBeTruthy();
+  fireEvent.click(
+    within(screen.getByRole('region', { name: 'Page preview' })).getByRole('button', {
+      name: 'Explore Attention · alpha',
+    }),
+  );
+  expect(screen.getByRole('link', { name: 'Open page' }).getAttribute('href')).toBe('/wiki/alpha?s=ml');
+  expect(records[0].title).toBe('Attention');
+});

@@ -1,7 +1,10 @@
+import type { JobStreamEvent } from '@/hooks/use-job-stream';
+import { parseJobError } from '@/lib/job-log';
 import type { CheckpointProgress, Job } from '@/lib/contracts';
 
 export interface IngestTask {
   subjectId?: string;
+  cancelled?: boolean;
   reused?: 'active' | 'completed';
   id: string;
   sourceName: string;
@@ -25,8 +28,36 @@ function sourceNameFromParams(job: Pick<Job, 'id' | 'paramsJson'>): string {
   return `Ingest ${job.id.slice(0, 8)}`;
 }
 
+function isCancelled(result: string | null) {
+  if (!result) return false;
+  try {
+    return JSON.parse(result)?.cancelled === true;
+  } catch {
+    return false;
+  }
+}
+
+/** 终态标记只有 resultJson，普通事件只有 message。回放不跨重试取旧错误。 */
+export function ingestFailure(events: readonly JobStreamEvent[]) {
+  let message = '';
+  for (let i = events.length - 1; i >= 0; i--) {
+    const { type, data } = events[i];
+    if (type === 'job:retrying' || type === 'job:completed') break;
+    if (type === 'job:cancelled') return { cancelled: true, message: '' };
+    if (type !== 'job:failed') continue;
+    const result = typeof data.resultJson === 'string' ? data.resultJson : null;
+    if (isCancelled(result)) return { cancelled: true, message: '' };
+    const reason = parseJobError(result)?.message;
+    if (!message && reason && reason !== 'Job failed') message = reason;
+    if (!message && typeof data.message === 'string') message = data.message;
+  }
+  return { cancelled: false, message };
+}
+
 export function ingestTaskFromJob(job: IngestJobWithProgress): IngestTask {
+  const cancelled = job.status === 'failed' && isCancelled(job.resultJson);
   return {
+    ...(cancelled && { cancelled: true }),
     id: job.id,
     subjectId: job.subjectId ?? undefined,
     sourceName: sourceNameFromParams(job),

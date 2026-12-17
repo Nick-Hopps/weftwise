@@ -1,5 +1,6 @@
 import type {
   HealthSnapshot,
+  HandledFinding,
   Job,
   LintLatestResult,
   RemediationContext,
@@ -73,6 +74,7 @@ export function buildHealthSnapshot(
   const currentKeys = new Set<string>();
   const visibleFindings: typeof lint.findings = [];
   const projectedOutcomes: RecentOutcomeEntry[] = [];
+  const handledFindings: HandledFinding[] = [];
 
   for (const finding of lint.findings) {
     const key = findingKey(finding.subjectId, finding.id);
@@ -87,6 +89,10 @@ export function buildHealthSnapshot(
       ? readHandledOutcome(related, lint, researchRunsByJob)
       : null;
     if (related && handledOutcome && !isUnresolvedOutcome(related.context.action, handledOutcome)) {
+      // 仅保存仍有原始检查内容的本次记录，不能从 recentOutcomes 反推问题或触发重试。
+      if (handledOutcome === 'fixed' || handledOutcome === 'failed' || handledOutcome === 'skipped') {
+        handledFindings.push({ finding, outcome: handledOutcome, jobId: related.job.id });
+      }
       projectedOutcomes.push({
         subjectId: finding.subjectId,
         findingId: finding.id,
@@ -142,6 +148,7 @@ export function buildHealthSnapshot(
   return {
     ...lint,
     findings: visibleFindings,
+    ...(handledFindings.length ? { handledFindings } : {}),
     bySeverity,
     remediations,
     recentOutcomes,

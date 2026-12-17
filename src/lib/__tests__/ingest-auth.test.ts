@@ -110,10 +110,12 @@ describe('buildUrlAuthSubmissionBody', () => {
   it('使用 job 自身 Subject 并只提交规范化后的非空凭证', () => {
     expect(buildUrlAuthSubmissionBody({
       subjectId: 'research-subject',
+      challengeId: 'event-1',
       cookie: '  session=secret  ',
       authorization: '   ',
     })).toEqual({
       subjectId: 'research-subject',
+      challengeId: 'event-1',
       cookie: 'session=secret',
     });
   });

@@ -24,7 +24,7 @@
 |------|------|
 | 框架 | Next.js 15 (App Router) + React 19 + TypeScript 5 |
 | 样式 | Tailwind CSS 3.4 + class-variance-authority + 自定义 CSS 变量主题 |
-| 状态 | Zustand（客户端 UI 状态，持久化版本以 `src/stores/ui-store.ts::UI_STORE_VERSION` 为准，当前 v7）+ TanStack React Query |
+| 状态 | Zustand（客户端 UI 状态，持久化版本以 `src/stores/ui-store.ts::UI_STORE_VERSION` 为准，当前 v9）+ TanStack React Query |
 | 数据库 | better-sqlite3 12 + Drizzle ORM 0.38 + FTS5 全文检索 + 向量语义检索（page_embeddings BLOB + JS cosine） |
 | LLM | Vercel AI SDK 5 + 多供应商（Anthropic / OpenAI / Google / DeepSeek / Mistral / xAI / Ollama / OpenAI-compatible）|
 | Markdown | unified / remark / rehype + gray-matter（frontmatter）+ rehype-pretty-code（Shiki 高亮）+ @uiw/react-md-editor |
@@ -62,7 +62,7 @@
 | LLM 产出 | 结构化结果经 Zod 校验；Writer 文本经 `assembleWriterPage` 组装 | 底层统一 `streamObject` / `streamText` + 聚合；模型不负责 frontmatter/path，长文避免 JSON 封套 |
 | Wikilink 解析 | 单一 `resolveWikiLinkTarget()`（`src/server/wiki/wikilinks.ts`）| 避免前端/indexer/lint/LLM 校验多份实现语义漂移 |
 | 并发控制 | `vault-mutex.ts` + worker 的 Ingest 有界并发/非 Ingest 独占 + SQLite WAL | Ingest 可并发处理，所有 vault 写入仍由进程内队列和跨进程文件锁串行保护 |
-| 源数据 | `vault/.llm-wiki/sources/<subject>/*.json` 同时落地 | 仅页面/来源等索引可重建；会话、设置、证据、高亮和未并入的解释卡片以 DB 为主存 |
+| 源数据 | `vault/.llm-wiki/sources/<subject>/*.json` 同时落地 | 仅页面/来源等索引可重建；会话、设置、阅读记录、证据、高亮和未并入的解释卡片以 DB 为主存 |
 | Subject 隔离 | first-class `subjects` 表 + `pages` 复合 PK `(subject_id, slug)` + `path UNIQUE` | 跨主题同名 slug 合法；fs 路径仍唯一；删除 subject 级联清理全部关联数据（DB 单事务 + vault 目录 + git commit），仅「有 active job」与「被跨主题引用」禁删 |
 | 默认 Subject 的形态 | `general` 是**零 project 时的自动兜底**，不是受保护的特例 | 任何 project（含 `general`、含当前 active）都可删；不变量是「**至少有一个 project**」，由 `subjectsRepo.ensureDefaultSubject()` 在**删除路径尾部**与**启动期**（`db/client.ts::ensureSubjectsAndGeneral` 判据＝零 project 才建）两处维护。判据必须是「零 project」而非「没有 general」——后者会让用户删掉的 `general` 在下次启动原地复活。`general` 缺失是合法状态，读路径统一走 `subjectsRepo.getFallbackSubject()`（general → 第一个 project → null）**只读不补建**。唯一仍要求具体 general 的是全局 `/api/reset`（保留它的行、重建 stub 页、拿它的 id 当 vault staging marker），故另有 `ensureGeneralSubject()` |
 | Subject 解析 | `src/server/middleware/subject.ts::resolveSubjectFromRequest()`（先取 ID：`?subjectId ?? body.subjectId`；ID 候选为空再取 slug：`?s ?? body.subjectSlug ?? cookie wiki_subject`；缺省 general → 第一个 project）| 服务端唯一真实源；ID 候选先于 slug，故 body ID 优先于 `?s=`；未知 ID 返回 404。前端通过 store + cookie 同步 |
@@ -76,7 +76,8 @@
 
 ### 当前阅读与数据边界
 
-- 阅读页支持选区深入解释卡片、四色高亮、quiz 判分、掌握度图层与到期复习清单。解释卡片及例图并入正文时同一 Saga 转存 vault；成功后删卡，失败保留可重试。
+- 跨设备阅读按主题与页面在 `page_reading_progress` 独立记录最后位置、最远进度与已确认正文基准。侧栏恢复未完成位置，阅读状态与掌握度分开。详见 [桌面工作台 P3](docs/specs/2026-12-16-desktop-workspace.md)。
+- 阅读页支持选区深入解释卡片、四色高亮、quiz 判分、掌握度图层与到期复习清单。解释卡片及例图通过同一 Saga 并入 vault。成功后仅删除与并入版本一致的卡片，另一窗口保存的新稿仍保留。失败可核对后重试。
 - `db:rebuild` 只恢复 vault 可推导的数据；Subject ZIP 只迁移 manifest、Wiki、raw、vault 资产和来源 sidecar，不包含独立 DB 应用状态或 git 历史。备份边界见 [README](./README.md#数据目录)。
 - Web 直接处理流式 Query/解释卡片以及同步页面与应用状态写入；Ingest、Lint、Curate、Research、Fix、Save-to-Wiki、re-enrich、embedding 和生图等 job 交给 Worker。页面/资产写入共用 Saga；Subject 导入/删除、来源清理与 reset 有各自受锁保护的生命周期流程。
 - Cognitive Lens / reshape 和定期维护 sweep 已退役；手动/对话触发 re-enrich 保留。

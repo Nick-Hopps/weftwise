@@ -103,6 +103,7 @@ describe('routeFinding', () => {
         : [],
     });
     expect(plan.reason).not.toBe('');
+    expect(plan.reasonCode).toBe(type);
   });
 
   it('contradiction 明确要求 page/source evidence', () => {
@@ -145,6 +146,7 @@ describe('routeFinding', () => {
 
   it('stale-source 无 sourceId 时跳过且不提供动作', () => {
     const plan = routeFinding(finding('stale-source'));
+    expect(plan.reasonCode).toBe('missing-review-source');
 
     expect(plan).toMatchObject({
       workflow: 'source-review',

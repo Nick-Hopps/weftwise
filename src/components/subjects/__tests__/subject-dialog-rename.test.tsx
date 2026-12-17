@@ -52,3 +52,31 @@ describe('SubjectDialog 编辑保存', () => {
     );
   });
 });
+
+it('主题设置能改标识，刷新统计不会重置输入或触发改名同步', async () => {
+  const client = new QueryClient();
+  const entry = { ...SUBJECT, icon: 'orbit', color: 'blue' };
+  client.setQueryData(['subjects'], [entry]);
+  api.patchSubject.mockClear();
+  useUIStore.getState().openSubjectDialog({ mode: 'edit', subjectId: SUBJECT.id });
+  render(
+    <QueryClientProvider client={client}>
+      <SubjectDialog />
+    </QueryClientProvider>,
+  );
+  const choice = (field: string) => screen.getByRole('button', { name: 'subjects.' + field });
+  expect(choice('icon.orbit').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(choice('icon.leaf'));
+  fireEvent.click(choice('color.teal'));
+  client.setQueryData(['subjects'], [{ ...entry, pageCount: 32 }]);
+  await waitFor(() => expect(choice('icon.leaf').getAttribute('aria-pressed')).toBe('true'));
+  fireEvent.click(screen.getByText('subjects.dialog.save'));
+  await waitFor(() =>
+    expect(api.patchSubject).toHaveBeenCalledWith(
+      expect.objectContaining({ color: 'teal', icon: 'leaf' }),
+      expect.anything(),
+    ),
+  );
+  expect(api.patchSubject.mock.calls[0][0]).not.toHaveProperty('name');
+  cleanup();
+});

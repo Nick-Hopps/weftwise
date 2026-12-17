@@ -46,17 +46,24 @@ Route Handler / Worker Handler
 |--------|----------|
 | `jobs/queue` | `enqueue / claim / complete / fail / get / list / requeue / reclaimExpired` |
 | `jobs/worker` | `registerHandler / startWorker / stopWorker` |
-| `jobs/events` | `emit`（写 `job_events` 并推送到 SSE 订阅者） |
+| `jobs/transition` | 状态变更与事件一起提交，取消沿用同一入口 |
+| `jobs/events` | `emit` 写 `job_events`，`createEventStream` 按读快照回放和轮询，支持按批返回 |
+| `wiki/editor-version` | 读取完整文件、可用旧地址并为编辑生成版本标识。保存前在已有 vault 锁内比较主文件与要改写的引用文件 |
 | `wiki/wiki-transaction` | `createChangeset(jobId, subject, entries) / validateChangeset / applyChangeset / rollbackChangeset` |
 | `wiki/wiki-store` | `readPageInSubject(subjectSlug, slug) / writeVaultFiles / deleteVaultFile / scanWikiPages(subjectSlug?)` |
 | `wiki/markdown` | `parseWikiDocument / serializeWikiDocument`（单一真相 round-trip） |
 | `wiki/wikilinks` | `extractWikiLinks(md, { currentSubjectSlug, titleResolver }) / resolveWikiLinkTarget / normalizeWikiLink` |
 | `profile/mastery-report` | `summarizeMasteryReport` 另列练习自评。同页按原题锚点与含公式、链接的题干指纹归组，距上次自评至少 24 小时另计。旧记录缺少指纹时仅计原题或换题总量，不能视为独立学习测量。 |
-| `reading-path/connections` | `readingConnections` 根据正文标注和主题阅读顺序派生导航 |
+| `reading-path/connections` / `footer` | 按正文标注和实际路线派生导航，文末优先明确应用，再取出链和反向链接，按主题及 slug 去重 |
+| `reading-path/progress` / `body-version` | 读取及版本检查、最后位置和最远进度合并、正文差异与主动确认，独立于掌握度与模型调用。`selectionVersion` 保留换行差异以校验块偏移 |
 | `wiki/indexer` | `indexTouchedPages(subjectId, slugs) / rebuildSearchIndex`（写 pages + wiki_links + FTS） |
 | `wiki/page-identity` | `parseWikiPath / buildWikiPath(subjectSlug, slug) / assertCanonicalPageSlug / GENERAL_SUBJECT_SLUG` |
 | `llm/provider-registry` | `generateStructuredOutput / streamTextResponse / generateEmbeddings / isEmbeddingConfigured / embeddingModelId`（⑧；结构化输出可选 caller AbortSignal，并与 route timeout 合并） |
 | `llm/task-router` | `resolveTask`（合并 defaults / task / override） |
+| `db/repos/task-center-repo` | `taskOverview / trackedTasks / taskPage` 分别为全局摘要、短任务恢复和历史筛选提供只读投影 |
+| `db/repos/settings-repo` | 复用应用设置表读写排版和业务配置，由设置路由统一提交 |
+| `db/repos/pages-repo` | `searchWorkspacePages` 和 `recentlyReadPages` 分开处理检索与最近阅读。跨主题必须显式选 all |
+| `wiki/search-preview` | `searchPreview` 处理列表片段，`searchExcerpt` 提供只读的短正文预览 |
 | `search/vector-math` | `encodeVector / decodeVector / cosineSimilarity / rrfMerge`（⑧ 向量纯函数） |
 | `search/semantic-search` | `semanticSearch(query, subjectId, model)`（⑧ 向量 topK cosine） |
 | `search/hybrid-retrieval` | `hybridRankSlugs(query, subjectId)`（⑧ FTS + 向量 RRF；未配置回落纯 FTS） |
@@ -83,6 +90,7 @@ Route Handler / Worker Handler
 
 | 表 | 用途 |
 |----|------|
+| `subject_appearance` | 按主题 ID 可选保存图标和颜色，缺失时读默认值。删除主题级联清理，ZIP 的 manifest 携带标识 |
 | `subjects` | first-class 主题（`id` PK + `slug` UNIQUE + `name` + `description`），**至少有一行**（不要求是 `general`）|
 | `pages` | wiki 页面索引（**复合 PK `(subject_id, slug)`** + `path UNIQUE` + title + summary + tags + hashes） |
 | `page_aliases` | slug 重命名映射（PK `(subject_id, old_slug, new_slug)`） |
@@ -96,11 +104,12 @@ Route Handler / Worker Handler
 | `pages_fts` | FTS5 虚拟表，title + summary + body（含 UNINDEXED `subject_id` / `slug`） |
 | `app_settings` / `user_profiles` | 全局设置和读者背景，DB 主存 |
 | `concept_difficulties` | planner 难点先验；证据后验读时派生，不写回先验表 |
-| `explain_cards` / `explain_card_assets` | 解释卡片及例图暂存；并入后内容/资产进 vault 并删卡 |
+| `explain_cards` / `explain_card_assets` | 解释卡片及例图暂存。生成中以 `updatedAt` 标识本次生成，并入后内容和引用的资产进 vault，仅移除版本匹配的卡片 |
+| `page_reading_progress` | 每篇文章的阅读状态、段落位置、已读或已确认的正文基准，由 DB 独立保存。重建须先核对已记录主题的目录 |
 | `page_highlights` | 四色选区标记，DB 主存，不写正文与掌握度证据 |
 | `page_evidence` | 逐页掌握度证据流（append-only；`kind`/`polarity`/`strength`/`anchor`/`detail_json`，FK `subject_id` CASCADE）；掌握度读时由 `profile/mastery.ts::deriveMastery` 纯函数派生，**无物化表**。取代已退役的 `profile_signals` |
 
-**恢复边界**：SQLite 同时承载内容索引和独立应用数据；`db:rebuild` 从 vault 恢复页面、链接、FTS 与来源关联，不恢复会话、设置、证据、高亮和未并入卡片。Subject ZIP 的文件迁移见 `subjects/subject-archive.ts`。
+**恢复边界**：SQLite 同时承载内容索引和独立应用数据；`db:rebuild` 从 vault 恢复页面、链接、FTS 与来源关联，不恢复阅读记录、会话、设置、证据、高亮和未并入卡片。Subject ZIP 的文件迁移见 `subjects/subject-archive.ts`。
 
 ## 测试与质量
 
@@ -129,7 +138,7 @@ src/server/
 ├── llm/          → 见 llm/CLAUDE.md
 ├── services/     → 见 services/CLAUDE.md
 ├── sources/      → 见 sources/CLAUDE.md
-├── subjects/     → Subject ZIP 导入导出
+├── subjects/     → subject-archive-core.ts 和 subject-archive.ts，处理 ZIP 与可选主题标识
 ├── profile/      → 掌握度、难度派生与 I/O 适配
 ├── eval/         → 可理解性评估指标
 ├── git/git-service.ts
@@ -142,6 +151,16 @@ src/server/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | Worker 状态与对应日志同一事务提交，业务和审批边界不变。 |
+| 2026-12-17 | 事件和终态从同一读快照获取，详情可按批回放。 |
+| 2026-12-17 | 阅读进度忽略换行变化，选区使用未归一化正文计算版本。 |
+| 2026-12-17 | 编辑快照为同主题的历史路径提供本地草稿发现入口。 |
+| 2026-12-17 | 显式重建在目录有效、维护完成后才清理阅读数据。 |
+| 2026-12-17 | 卡片生成只允许当前轮次收尾，避免旧流覆盖重试结果或手写编辑。并入完成时保留并发编辑的新稿。 |
+| 2026-12-17 | P6 任务中心按需读取摘要和已选任务。设置批量写入共用 SQLite 事务，正文偏好含行距和目标宽度。 |
+| 2026-12-17 | P5 编辑版本在 Saga 持锁后核验。主题标识随归档导入导出，旧 manifest 无标识时兼容默认值。 |
+| 2026-12-17 | P4 分离最近阅读和常规搜索，选中结果按需提取短正文，保留现有检索和审批规则。 |
+| 2026-12-17 | 按主题和文章记录阅读进度与上次确认正文，文末导航取真实路线及已有关系。 |
 | 2026-12-16 | 掌握度报告增加原题、换情境题、隔日与无法归类的自评计数，原有判定规则不变。 |
 | 2026-12-16 | 新增阅读关系读时解析，沿用本主题的有序清单。 |
 | 2026-12-12 | 模型设置修正路由继承、写锁和授权取消。登录、推理和 Git 初始化共用凭据目录检查。 |

@@ -1,0 +1,58 @@
+// @vitest-environment jsdom
+import '@/test/local-storage-shim';
+import { afterEach, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, fireEvent, within } from '@testing-library/react';
+import { ReadingDockProvider, useReadingDock } from '@/components/layout/reading-dock';
+import { PageActions } from '../page-actions';
+import PageRenderer from '../page-renderer';
+
+afterEach(cleanup);
+
+function ActionTarget() {
+  return <div data-testid="top" ref={useReadingDock()?.setActionSlot} />;
+}
+
+it('页头只显示一次日期、预计时长和来源入口，桌面工具栏提供编辑和对照', () => {
+  const toggle = vi.fn();
+  const view = (desktop: boolean) => (
+    <ReadingDockProvider>
+      {desktop && <ActionTarget />}
+      <PageRenderer
+        content={'读'.repeat(360)}
+        slug="p"
+        title="Title"
+        sources={['long-file-name.pdf']}
+        created="2025-01-01"
+        updated="2026-12-01"
+        actions={<PageActions editHref="/edit" splitOn={false} sourceCount={1} onToggleSplit={toggle} />}
+      />
+    </ReadingDockProvider>
+  );
+  const tree = render(view(true));
+  const top = within(screen.getByTestId('top'));
+  const article = within(screen.getByRole('article'));
+  expect(top.getByRole('link').getAttribute('href')).toBe('/edit');
+  expect(article.queryByRole('link')).toBeNull();
+  expect(article.getByText('About 2 min')).toBeTruthy();
+  expect(article.queryByText('long-file-name.pdf')).toBeNull();
+  expect(document.querySelectorAll('time')).toHaveLength(1);
+  expect(document.querySelector('time')?.dateTime).toBe('2026-12-01');
+  fireEvent.click(top.getByRole('button', { name: 'Compare sources' }));
+  fireEvent.click(article.getByRole('button', { name: 'Show 1 source documents' }));
+  expect(toggle).toHaveBeenCalledTimes(2);
+  tree.rerender(view(false));
+  expect(article.getByRole('link').getAttribute('href')).toBe('/edit');
+});
+
+it('正文编辑时仅在同标签导航移交阅读现场，另开标签不影响当前页', () => {
+  const transfer = vi.fn();
+  render(
+    <PageActions editHref="/edit" splitOn={false} sourceCount={1} onToggleSplit={vi.fn()} onEdit={transfer} />,
+  );
+  const link = screen.getByRole('link');
+  link.addEventListener('click', (e) => e.preventDefault());
+  fireEvent.click(link, { metaKey: true });
+  expect(transfer).not.toHaveBeenCalled();
+  fireEvent.click(link);
+  expect(transfer).toHaveBeenCalledOnce();
+});

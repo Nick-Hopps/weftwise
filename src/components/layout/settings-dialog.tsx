@@ -1,127 +1,219 @@
 'use client';
 
-/**
- * SettingsDialog —— 对话框容器：持有 app-settings 的 query/mutation 与
- * Esc 关闭逻辑；内容区渲染拆分到 settings-content.tsx，行级原语在
- * settings-rows.tsx。server 端 app_settings 表是唯一真实源，不写 Zustand。
- */
-
-import { useEffect, useState } from 'react';
-import { useDialogSession, useMotionPresence } from '@/hooks/use-motion-presence';
-import { useDialogFocus } from '@/hooks/use-dialog-focus';
+import { useCallback, useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { apiFetch } from '@/lib/api-fetch';
+import { useDialogSession, useMotionPresence, type MotionProps } from '@/hooks/use-motion-presence';
+import { useDialogFocus } from '@/hooks/use-dialog-focus';
+import { requestSettings, settingsKey } from '@/lib/workspace-settings';
 import { useUIStore } from '@/stores/ui-store';
 import { IconButton } from '@/components/ui/icon-button';
-import type { AppSettings } from '@/lib/contracts';
-import { applyBodyFontSize } from '@/lib/body-font-size';
-import { SettingsContent } from './settings-content';
-import { SettingsNav } from './settings-nav';
-import { DEFAULT_CATEGORY, type CategoryId } from './settings-categories';
+import { Button } from '@/components/ui/button';
+import { type AppSettings, type WorkspaceSettings } from '@/lib/contracts';
+import { applyReadingPreferences } from '@/lib/body-font-size';
 import { useI18n } from '@/components/i18n-provider';
-
-/** PUT /api/settings 的共用请求体逻辑（部分字段更新）。 */
-async function putSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
-  const res = await apiFetch('/api/settings', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(patch),
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`PUT /api/settings → ${res.status}${text ? `: ${text}` : ''}`);
-  }
-  return (await res.json()) as AppSettings;
-}
+import { ReadingSaveFailure } from './settings-appearance';
+import { SettingsContent, WikiLanguageFailure, type WikiLanguageSave } from './settings-content';
+import { SettingsNav } from './settings-nav';
+import { DEFAULT_CATEGORY, getSettingsCategories, type CategoryId } from './settings-categories';
+import { useReadingPreferences, type ReadingControl, type WriteSettings } from './use-reading-preferences';
 
 export function SettingsDialog() {
-  const { t } = useI18n();
-  const isOpen = useUIStore((s) => s.settingsDialogOpen);
-  const close = useUIStore((s) => s.closeSettingsDialog);
-
-  const session = useDialogSession(isOpen);
-  const focusRef = useDialogFocus(isOpen, true, close);
-  const presence = useMotionPresence(isOpen);
-  const queryClient = useQueryClient();
-
-  const settingsQuery = useQuery<AppSettings>({
-    queryKey: ['app-settings'],
-    queryFn: async () => {
-      const res = await apiFetch('/api/settings');
-      if (!res.ok) throw new Error(`GET /api/settings → ${res.status}`);
-      return (await res.json()) as AppSettings;
-    },
-    enabled: isOpen,
-    staleTime: 30_000,
+  const open = useUIStore((s) => s.settingsDialogOpen);
+  const session = useDialogSession(open);
+  const presence = useMotionPresence(open);
+  const client = useQueryClient();
+  const query = useQuery({
+    queryKey: settingsKey,
+    queryFn: ({ signal }) => requestSettings({ signal }),
+    enabled: open,
+    staleTime: 30000,
+    retry: false,
   });
-
-  const [active, setActive] = useState<CategoryId>(DEFAULT_CATEGORY);
-
-  // 每次打开弹窗回到默认分类，行为可预期。
+  const { mutateAsync: write } = useMutation({
+    scope: { id: 'app-settings' },
+    mutationFn: async (patch: Partial<AppSettings>) => {
+      await client.cancelQueries({ queryKey: settingsKey });
+      return requestSettings({
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+    },
+    onSuccess: async (data) => {
+      await client.cancelQueries({ queryKey: settingsKey });
+      client.setQueryData(settingsKey, data);
+      applyReadingPreferences(document.documentElement, data);
+    },
+  });
   useEffect(() => {
-    if (isOpen) setActive(DEFAULT_CATEGORY);
-  }, [isOpen]);
-
-  const saveLanguage = useMutation({
-    mutationFn: (value: string) => putSettings({ wikiLanguage: value }),
-    onSuccess: (data) => {
-      queryClient.setQueryData(['app-settings'], data);
-    },
+    // 另一台设备可能修改了偏好。仅消费完整有效的服务端数据。
+    if (!open || !query.data) return;
+    applyReadingPreferences(document.documentElement, query.data);
+  }, [query.data, open]);
+  // 通用设置会在切换分类时卸载。由弹窗持有提交状态，仍通过同一个串行写入入口。
+  const language = useMutation({
+    mutationFn: (wikiLanguage: string) => write({ wikiLanguage }),
+    retry: false,
   });
+  const reading = useReadingPreferences(open, write);
+  if (!presence.present) {
+    return reading.status === 'error' || language.isError ? (
+      <div className="fixed bottom-4 left-1/2 z-overlay w-[min(94vw,500px)] -translate-x-1/2 rounded-xl border border-border bg-surface px-4 py-1 shadow-lg">
+        {reading.status === 'error' && <ReadingSaveFailure control={reading} />}
+        {language.isError && <WikiLanguageFailure language={language} />}
+      </div>
+    ) : null;
+  }
+  return (
+    <SettingsSurface
+      session={session}
+      open={open}
+      motion={presence.props}
+      settings={query.data}
+      failed={query.isError}
+      retry={() => void query.refetch()}
+      write={write}
+      reading={reading}
+      language={language}
+    />
+  );
+}
 
-  const savePartial = useMutation({
-    mutationFn: (patch: Partial<AppSettings>) => putSettings(patch),
-    onSuccess: (data, patch) => {
-      queryClient.setQueryData(['app-settings'], data);
-      if (patch.bodyFontSize !== undefined) {
-        applyBodyFontSize(document.documentElement, data.bodyFontSize);
-      }
-    },
-  });
-
-  if (!presence.present) return null;
-
+function SettingsSurface({
+  session,
+  open,
+  motion,
+  settings,
+  failed,
+  retry,
+  write,
+  reading,
+  language,
+}: {
+  session: number;
+  open: boolean;
+  motion: MotionProps;
+  settings?: WorkspaceSettings;
+  failed: boolean;
+  retry: () => void;
+  write: WriteSettings;
+  reading: ReadingControl;
+  language: WikiLanguageSave;
+}) {
+  const { t } = useI18n();
+  const close = useUIStore((s) => s.closeSettingsDialog);
+  const [query, search] = useState('');
+  const [selected, select] = useState<CategoryId>(DEFAULT_CATEGORY);
+  const [dirty, setDirty] = useState<Set<CategoryId>>(new Set());
+  const [lastSession, setLastSession] = useState(session);
+  if (session !== lastSession) {
+    setLastSession(session);
+    search('');
+    select(DEFAULT_CATEGORY);
+    setDirty(new Set());
+  }
+  const report = useCallback((id: CategoryId, value: boolean) => {
+    setDirty((old) => {
+      if (old.has(id) === value) return old;
+      const next = new Set(old);
+      if (value) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+  const categories = getSettingsCategories(t, query);
+  const active = categories.find((item) => item.id === selected)?.id ?? categories[0]?.id;
+  const dismiss = () => {
+    if (!dirty.size || window.confirm(t('settings.discard'))) close();
+  };
+  const focusRef = useDialogFocus(open, true, dismiss);
+  // 保留有编辑草稿的分区，其余只在当前可见时加载。
+  const mounted = getSettingsCategories(t).filter((item) => item.id === active || dirty.has(item.id));
+  const problem =
+    failed && (!settings || (!!active && ['general', 'appearance', 'automation', 'web'].includes(active)));
   return (
     <div
-      {...presence.props}
+      {...motion}
       data-motion="dialog"
       role="presentation"
       onClick={(e) => {
-        if (e.target === e.currentTarget) close();
+        if (e.target === e.currentTarget) dismiss();
       }}
-      className="fixed inset-0 z-command flex items-center justify-center bg-overlay/40 p-2 backdrop-blur-sm sm:items-start sm:p-0 sm:pt-[10vh]"
+      className="fixed inset-0 z-command grid place-items-center bg-overlay/40 p-2 backdrop-blur-sm sm:p-5"
     >
       <div
         ref={focusRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-dialog-title"
-        className={
-          'flex h-[calc(100dvh-1rem)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-lg ' +
-          'sm:mx-4 sm:h-[80dvh] sm:max-h-[740px]'
-        }
+        className="settings-window"
       >
-        <div className="flex items-center justify-between h-14 shrink-0 px-5 border-b border-border">
-          <h2 id="settings-dialog-title" className="text-base font-semibold text-foreground">
+        <header className="flex h-[54px] shrink-0 items-center justify-between gap-3 border-b border-border pl-5 pr-3">
+          <h2 id="settings-dialog-title" className="text-base font-semibold">
             {t('settings.title')}
           </h2>
-          <IconButton data-initial-focus size="base" onClick={close} aria-label={t('settings.close')}>
+          <IconButton onClick={dismiss} aria-label={t('settings.close')}>
             <X />
           </IconButton>
-        </div>
-
-        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-          <SettingsNav active={active} onSelect={setActive} />
-
-          <SettingsContent
-            key={session}
+        </header>
+        <div className="settings-body" key={session}>
+          <SettingsNav
+            items={categories}
             active={active}
-            settings={settingsQuery.data}
-            settingsLoading={settingsQuery.isLoading}
-            saveLanguage={saveLanguage}
-            savePartial={savePartial}
+            onSelect={select}
+            dirty={dirty}
+            query={query}
+            onSearch={search}
           />
+          <div className="flex min-h-0 min-w-0 flex-col">
+            {language.isError && (
+              <div className="border-b border-border px-4">
+                <WikiLanguageFailure language={language} />
+              </div>
+            )}
+            {active !== 'appearance' && reading.status === 'error' && (
+              <div className="border-b border-border px-4">
+                <ReadingSaveFailure control={reading} />
+              </div>
+            )}
+            {problem && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-6 py-2 text-sm text-danger"
+              >
+                {t('settings.loadError')}
+                <Button size="sm" intent="outline" onClick={retry}>
+                  {t('common.retry')}
+                </Button>
+              </div>
+            )}
+            {!active && (
+              <div className="m-auto px-4 text-center">
+                <h3 className="mb-3 font-semibold">{t('settings.empty')}</h3>
+                <Button intent="outline" onClick={() => search('')}>
+                  {t('filters.reset')}
+                </Button>
+              </div>
+            )}
+            {mounted.map((item) => (
+              <div
+                key={item.id}
+                hidden={active !== item.id}
+                className="settings-panel min-h-0 flex-1 overflow-y-auto overscroll-contain"
+              >
+                <SettingsContent
+                  category={item}
+                  settings={settings}
+                  unavailable={failed}
+                  reading={reading}
+                  language={language}
+                  write={write}
+                  report={report}
+                />
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     </div>

@@ -190,3 +190,26 @@ describe('export → import round-trip', () => {
     });
   });
 });
+
+it('新 ZIP 往返保留主题标识，旧清单缺省使用默认标识，不接受无效图标', async () => {
+  const { subjectsRepo, exportSubjectArchive, importSubjectArchive } = await setup();
+  const source = subjectsRepo.create({ slug: 'notebook', name: 'Notebook', icon: 'music', color: 'violet' });
+  seedVault(source.slug);
+  const bytes = exportSubjectArchive(source);
+  const data = JSON.parse(new AdmZip(bytes).readAsText('manifest.json'));
+  expect(data.subject).toMatchObject({ icon: 'music', color: 'violet' });
+  const imported = await importSubjectArchive(bytes, { slugOverride: 'notes' });
+  expect(imported.subject).toMatchObject({ icon: 'music', color: 'violet' });
+  const archive = new AdmZip();
+  data.subject.icon = 'not-allowed';
+  archive.addFile('manifest.json', Buffer.from(JSON.stringify(data)));
+  await expect(
+    importSubjectArchive(archive.toBuffer(), { slugOverride: 'invalid-icon' }),
+  ).rejects.toMatchObject({ code: 'invalid-manifest' });
+  expect(subjectsRepo.getBySlug('invalid-icon')).toBeNull();
+  delete data.subject.icon;
+  delete data.subject.color;
+  archive.updateFile('manifest.json', Buffer.from(JSON.stringify(data)));
+  const legacy = await importSubjectArchive(archive.toBuffer(), { slugOverride: 'legacy' });
+  expect(legacy.subject).toMatchObject({ icon: 'book', color: 'indigo' });
+});

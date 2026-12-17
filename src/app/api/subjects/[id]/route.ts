@@ -6,7 +6,7 @@ import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 import { vaultPath } from '@/server/config/env';
 import { commitVaultChanges } from '@/server/git/git-service';
 import { syncSubjectMetaTitles } from '@/server/services/subject-meta-sync';
-import { AugmentationLevelSchema, type Subject } from '@/lib/contracts';
+import { AugmentationLevelSchema, SubjectAppearanceSchema, type Subject } from '@/lib/contracts';
 import { acquireVaultLock } from '@/server/wiki/vault-mutex';
 import {
   stageVaultPaths,
@@ -15,7 +15,7 @@ import {
 
 export const runtime = 'nodejs';
 
-const PatchSubjectSchema = z.object({
+const PatchSubjectSchema = SubjectAppearanceSchema.partial().extend({
   name: z.string().trim().min(1).max(120).optional(),
   description: z.string().max(500).optional(),
   augmentationLevel: AugmentationLevelSchema.optional(),
@@ -37,6 +37,7 @@ export async function GET(request: NextRequest, { params }: SubjectRouteContext)
   return NextResponse.json({
     ...subject,
     pageCount: subjectsRepo.countPages(subject.id),
+    sourceCount: subjectsRepo.countSources(subject.id),
   });
 }
 
@@ -68,7 +69,7 @@ export async function PATCH(request: NextRequest, { params }: SubjectRouteContex
     if (!subject) {
       return NextResponse.json({ error: 'Subject not found' }, { status: 404 });
     }
-    if (renameFields.name !== undefined || renameFields.description !== undefined) {
+    if (Object.keys(renameFields).length > 0) {
       subject = subjectsRepo.rename(id, renameFields);
     }
     if (augmentationLevel !== undefined) {

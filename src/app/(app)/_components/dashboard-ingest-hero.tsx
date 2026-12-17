@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useShortcuts } from '@/hooks/use-shortcuts';
+import { useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { FileUp, Loader2, Maximize2 } from 'lucide-react';
+import { FileUp, Loader2, Maximize2, Plus } from 'lucide-react';
 import { useTrackedIngest } from '@/hooks/use-tracked-ingest';
 import { ingestTaskHref } from '@/lib/ingest-phase';
 import type { JobStreamEvent } from '@/hooks/use-job-stream';
@@ -50,6 +51,7 @@ function pagesWritten(events: JobStreamEvent[]): number {
 /** 空主题显示采集入口，有内容时收为工具按钮。实际上传与处理由 /ingest 接手。 */
 export function DashboardIngestHero({ compact = false }: { compact?: boolean }) {
   const { t } = useI18n();
+  const { key } = useShortcuts();
   const router = useRouter();
   const { jobId, status, events, latestMessage, phase: idx, queued } = useTrackedIngest();
   const { name } = useSubjectDirectory();
@@ -64,18 +66,6 @@ export function DashboardIngestHero({ compact = false }: { compact?: boolean }) 
     },
     [router],
   );
-
-  // ⌘/Ctrl-I opens the ingest workspace.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'i') {
-        e.preventDefault();
-        router.push('/ingest');
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [router]);
 
   const running = !!jobId && status === 'streaming';
 
@@ -142,12 +132,18 @@ export function DashboardIngestHero({ compact = false }: { compact?: boolean }) 
           if (file) onPickFile(file);
         }}
       />
-      <Button className="max-w-full" intent={compact ? 'outline' : 'primary'} size={compact ? 'base' : 'lg'} onClick={() => fileRef.current?.click()}>
-        <FileUp className="h-4 w-4" aria-hidden /><span className="truncate">{t('ingest.quick', { name: name ?? '' })}</span>
+      {compact && (
+        <Button intent="outline" onClick={() => router.push('/ingest')}>
+          <Plus className="h-4 w-4" aria-hidden />{t('explore.add')}
+        </Button>
+      )}
+      <Button className={compact ? 'w-9 p-0' : 'max-w-full'} intent={compact ? 'outline' : 'primary'}
+        title={t('ingest.quick', { name: name ?? '' })} size={compact ? 'base' : 'lg'} onClick={() => fileRef.current?.click()}>
+        <FileUp className="h-4 w-4" aria-hidden /><span className={compact ? 'sr-only' : 'truncate'}>{t('ingest.quick', { name: name ?? '' })}</span>
       </Button>
       {!compact && (
-        <Button intent="outline" size="lg" onClick={() => router.push('/ingest')} aria-label={t('explore.other')}>
-          {t('explore.other')}<Kbd className="hidden sm:inline-flex">⌘I</Kbd>
+        <Button intent="outline" size="lg" onClick={() => router.push('/ingest')} aria-keyshortcuts={key('ingest').aria} aria-label={t('explore.other')}>
+          {t('explore.other')}<Kbd className="hidden sm:inline-flex">{key('ingest').display}</Kbd>
         </Button>
       )}
     </div>

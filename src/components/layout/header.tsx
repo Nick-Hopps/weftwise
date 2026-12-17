@@ -1,21 +1,39 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { Menu, Moon, PanelLeftClose, PanelLeftOpen, PanelRight, Search, Sun, Sparkles } from 'lucide-react';
+import {
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
+  Menu,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRight,
+  PanelsTopLeft,
+  Scan,
+  Search,
+  Sun,
+  Sparkles,
+} from 'lucide-react';
 import { useUIStore } from '@/stores/ui-store';
 import { IconButton } from '@/components/ui/icon-button';
 import { Kbd } from '@/components/ui/kbd';
 import { useApiFetch } from '@/lib/api-fetch';
 import { withSubjectParam } from '@/lib/subject-nav';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
+import { SubjectBadge } from '@/components/subjects/subject-badge';
 import { SubjectSwitcher } from './subject-switcher';
-import { IngestPill } from './ingest-pill';
-import { WeftwiseMark } from '@/components/shared/weftwise-mark';
+import { useReadingDock } from './reading-dock';
+import { JobsPanel } from '@/components/shared/jobs-panel';
+import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
+import type { WorkspaceMode } from './workspace-layout';
 import { cn } from '@/lib/cn';
 import { displayTitleForSlug } from '@/lib/path-display';
 import { wikiSlugFromPath, decodeRouteSegment } from '@/lib/route-params';
+import { useShortcuts } from '@/hooks/use-shortcuts';
 import { useI18n } from '@/components/i18n-provider';
 
 interface PageLite {
@@ -43,15 +61,23 @@ function Breadcrumb({ pathname }: { pathname: string }) {
     segments.push({ label: t('nav.explore') });
   } else if (pathname.startsWith('/wiki/')) {
     const slug = wikiSlugFromPath(pathname) ?? '';
-    segments.push({ label: pathname.startsWith('/wiki/edit/') ? t('wiki.editor.editing') : t('nav.wiki'), href: withSubjectParam('/', subjectSlug) });
+    segments.push({
+      label: pathname.startsWith('/wiki/edit/') ? t('wiki.editor.editing') : t('nav.wiki'),
+      href: withSubjectParam('/', subjectSlug),
+    });
     segments.push({ label: displayTitleForSlug(slug, pages) });
   } else if (pathname.startsWith('/tags/')) {
     segments.push({ label: t('nav.tags'), href: '/tags' });
     segments.push({ label: decodeRouteSegment(pathname.slice(6)) });
   } else {
     const labels: Record<string, string> = {
-      ingest: t('ingest.title'), tags: t('nav.tags'), subjects: t('subjects.label'),
-      sources: t('nav.sources'), health: t('nav.health'), history: t('nav.history'),
+      ingest: t('ingest.title'),
+      tags: t('nav.tags'),
+      subjects: t('subjects.label'),
+      sources: t('nav.sources'),
+      health: t('nav.health'),
+      history: t('nav.history'),
+      tasks: t('tasks.title'),
     };
     segments.push({ label: labels[pathname.split('/')[1]] ?? t('nav.wiki') });
   }
@@ -61,10 +87,8 @@ function Breadcrumb({ pathname }: { pathname: string }) {
       {segments.map((seg, idx) => {
         const last = idx === segments.length - 1;
         return (
-          <span key={idx} className="flex items-center gap-1.5 min-w-0">
-            {idx > 0 && (
-              <span aria-hidden className="text-foreground-tertiary text-xs">/</span>
-            )}
+          <span key={idx} className={cn('flex min-w-0 items-center gap-1.5', !last && 'shrink-0')}>
+            {idx > 0 && <ChevronRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-foreground-tertiary" />}
             {seg.href && !last ? (
               <Link
                 href={seg.href}
@@ -74,6 +98,7 @@ function Breadcrumb({ pathname }: { pathname: string }) {
               </Link>
             ) : (
               <span
+                title={seg.label}
                 className={cn(
                   'text-sm truncate',
                   last ? 'text-foreground font-medium' : 'text-foreground-secondary',
@@ -89,80 +114,173 @@ function Breadcrumb({ pathname }: { pathname: string }) {
   );
 }
 
-export function Header({ collapsed, sidebarWidth, onCollapse }: {
-  collapsed: boolean;
-  sidebarWidth: number;
+interface HeaderProps {
+  navigation: boolean;
+  desktop: boolean;
+  comparing: boolean;
+  mode: WorkspaceMode;
+  onModeChange: (mode: WorkspaceMode) => void;
   onCollapse: () => void;
-}) {
-  const { t } = useI18n();
-  const pathname = usePathname() ?? '/';
-  const {
-    currentSubjectSlug,
-    toggleSidebar,
-    toggleCommandPalette,
-    toggleDarkMode,
-    darkMode,
-    contextPanelOpen,
-    toggleContextPanel,
-    openAskAi,
-  } = useUIStore();
+  contextOpen: boolean;
+  onToggleContext: () => void;
+}
 
-  const isWikiRoute = pathname.startsWith('/wiki/');
+export function Header({
+  navigation,
+  desktop,
+  comparing,
+  mode,
+  onModeChange,
+  onCollapse,
+  contextOpen,
+  onToggleContext,
+}: HeaderProps) {
+  const { t } = useI18n();
+  const pathname = usePathname();
+  const { key } = useShortcuts();
+  const searchLabel = t('nav.openSearch', { keys: key('search').display });
+  const askLabel = t('nav.askWikiShortcut', { keys: key('ask').display });
+  const dock = useReadingDock();
+  const router = useRouter();
+  const { name, id, byId } = useSubjectDirectory();
+  const { toggleSidebar, toggleCommandPalette, toggleDarkMode, darkMode, openAskAi } = useUIStore();
+  const article = pathname.startsWith('/wiki/') && !pathname.startsWith('/wiki/edit/');
+  const collapseLabel = t(navigation ? 'nav.collapse' : 'nav.expand');
+  const modes = [
+    ['standard', 'nav.standardMode', PanelsTopLeft],
+    ['reading', 'nav.readingMode', BookOpen],
+    ['focus', 'nav.focusMode', Scan],
+  ] as const;
 
   return (
-    <header className="relative z-header flex h-header shrink-0 items-center gap-1 border-b border-border-subtle bg-surface px-2 sm:gap-3 sm:px-4 lg:pl-0 lg:pr-6">
-      <div className={cn('workspace-brand hidden h-full shrink-0 items-center justify-between gap-1 lg:flex',
-        collapsed ? 'pl-5' : 'border-r border-border-subtle bg-canvas pl-5 pr-3')}
-        style={{ width: collapsed ? 92 : sidebarWidth }}>
-        <Link href={withSubjectParam('/', currentSubjectSlug)} aria-label={t('nav.home')} className="flex min-w-0 items-center gap-2 rounded-sm focus-ring">
-          <WeftwiseMark size={32} />
-          {!collapsed && <span className="truncate font-display text-[19px] font-bold tracking-tight">weftwise</span>}
-          {!collapsed && sidebarWidth >= 244 && <span lang="zh-Hans" className="text-xs text-foreground-tertiary">织识</span>}
-        </Link>
-        <IconButton onClick={onCollapse} aria-label={t(collapsed ? 'nav.expand' : 'nav.collapse')}
-          aria-expanded={!collapsed} className="tip tip-b" data-tip={t(collapsed ? 'nav.expand' : 'nav.collapse')}>
-          {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
-        </IconButton>
-      </div>
-      <IconButton onClick={toggleSidebar} aria-label={t('nav.openNavigation')} className="lg:hidden">
+    <header className="relative z-header flex h-header shrink-0 items-center gap-1 border-b border-border-subtle bg-surface px-2 sm:gap-2 sm:px-4 lg:pr-5">
+      <IconButton onClick={toggleSidebar} aria-keyshortcuts={key('navigation').aria} aria-label={t('nav.openNavigation')} className="lg:hidden">
         <Menu />
       </IconButton>
-      <div className="flex min-w-0 flex-1 items-center gap-3">
-        <SubjectSwitcher />
-        <span aria-hidden className="hidden text-sm text-border-strong lg:inline">/</span>
+      {!comparing && (
+        <IconButton
+          onClick={onCollapse}
+          aria-label={collapseLabel}
+          aria-expanded={navigation}
+          className="tip tip-bl hidden lg:inline-flex"
+          aria-keyshortcuts={key('navigation').aria}
+          data-tip={collapseLabel + ' · ' + key('navigation').display}
+        >
+          {navigation ? <PanelLeftClose /> : <PanelLeftOpen />}
+        </IconButton>
+      )}
+      <div className="hidden shrink-0 items-center lg:flex">
+        <IconButton size="sm" aria-label={t('nav.back')} title={t('nav.back')} onClick={() => router.back()}>
+          <ChevronLeft />
+        </IconButton>
+        <IconButton
+          size="sm"
+          aria-label={t('nav.forward')}
+          title={t('nav.forward')}
+          onClick={() => router.forward()}
+        >
+          <ChevronRight />
+        </IconButton>
+      </div>
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        {navigation ? (
+          <span className="flex max-w-[35%] shrink-0 items-center gap-1.5 text-sm text-foreground-secondary" title={name}>
+            <SubjectBadge subject={id ? byId.get(id) : undefined} size="xs" />
+            <span className="truncate">{name}</span>
+          </span>
+        ) : (
+          <SubjectSwitcher />
+        )}
+        <ChevronRight aria-hidden className="hidden h-3.5 w-3.5 shrink-0 text-foreground-tertiary lg:block" />
         <div className="hidden min-w-0 lg:flex">
           <Breadcrumb pathname={pathname} />
         </div>
       </div>
-      <button
-        type="button" onClick={toggleCommandPalette} aria-label={t('nav.openSearch')} aria-describedby="search-default-scope"
-        className="hidden h-9 w-[clamp(192px,26vw,420px)] items-center gap-2.5 rounded-md border border-border bg-canvas px-3 text-sm text-foreground-tertiary transition-colors hover:border-border-strong hover:bg-subtle focus-ring sm:flex"
-      >
-        <Search className="h-4 w-4" aria-hidden />
-        <span className="min-w-0 flex-1 truncate text-left">{t('nav.searchPrompt')}</span>
-        <span id="search-default-scope" className="hidden shrink-0 text-xs text-foreground-secondary lg:inline">{t('search.all')}</span>
-        <Kbd className="bg-surface">⌘K</Kbd>
-      </button>
-      <IngestPill />
+      {!navigation &&
+        (desktop ? (
+          <IconButton
+            onClick={toggleCommandPalette}
+            aria-label={searchLabel}
+            aria-keyshortcuts={key('search').aria}
+            title={searchLabel}
+          >
+            <Search />
+          </IconButton>
+        ) : (
+          <button
+            type="button"
+            onClick={toggleCommandPalette}
+            aria-label={searchLabel}
+            aria-keyshortcuts={key('search').aria}
+            className="hidden h-9 items-center gap-2 rounded-md border border-border bg-canvas px-3 text-sm text-foreground-tertiary hover:bg-subtle focus-ring sm:flex"
+          >
+            <Search className="h-4 w-4" aria-hidden />
+            {t('nav.searchPrompt')}
+            <Kbd>{key('search').display}</Kbd>
+          </button>
+        ))}
+      {article && desktop && !comparing && (
+        <div
+          role="group"
+          aria-label={t('nav.layout')}
+          className="mr-1 flex shrink-0 gap-0.5 rounded-md bg-canvas p-[3px]"
+        >
+          {modes.map(([value, label, Icon]) => (
+            <IconButton
+              key={value}
+              size="sm"
+              onClick={() => onModeChange(value)}
+              aria-label={t(label)}
+              aria-pressed={mode === value}
+              aria-keyshortcuts={value === 'focus' ? key('focus').aria : undefined}
+              data-tip={value === 'focus' ? t(label) + ' · ' + key('focus').display : t(label)}
+              className={cn(
+                'tip tip-b w-8 [&>svg]:h-4 [&>svg]:w-4',
+                mode === value && 'bg-surface text-accent-strong shadow-sm hover:bg-surface',
+              )}
+            >
+              <Icon />
+            </IconButton>
+          ))}
+        </div>
+      )}
+      {article && desktop && (
+        <div ref={dock?.setActionSlot} className="flex shrink-0 items-center gap-1 border-r border-border-subtle pr-2 empty:hidden"/>
+      )}
+      <JobsPanel quiet={mode === 'focus' || comparing} />
       <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
-        <IconButton onClick={toggleCommandPalette} aria-label={t('nav.search')} aria-describedby="search-default-scope" className="sm:hidden">
-          <Search />
+        {!desktop && (
+          <IconButton onClick={toggleCommandPalette} aria-label={t('nav.search')} className="sm:hidden">
+            <Search />
+          </IconButton>
+        )}
+        <IconButton
+          onClick={toggleDarkMode}
+          aria-label={darkMode ? t('nav.lightMode') : t('nav.darkMode')}
+          data-tip={darkMode ? t('nav.lightMode') : t('nav.darkMode')}
+          className="tip tip-br"
+        >
+          {darkMode ? <Sun /> : <Moon />}
         </IconButton>
-        <button type="button" onClick={() => openAskAi()} aria-label={t('nav.askWikiShortcut')}
-          data-tip={t('nav.askWikiShortcut')} className="tip tip-b inline-flex h-9 items-center gap-2 rounded-md bg-accent px-2.5 text-sm font-medium text-accent-fg transition-colors hover:bg-accent-hover focus-ring sm:mr-2 sm:px-4">
+        <button
+          type="button"
+          onClick={() => openAskAi()}
+          aria-label={askLabel}
+          aria-keyshortcuts={key('ask').aria}
+          data-tip={askLabel}
+          className="tip tip-br inline-flex h-9 items-center gap-1.5 rounded-md bg-accent px-2.5 text-sm font-medium text-accent-fg shadow-xs transition-colors hover:bg-accent-hover focus-ring sm:mx-1 sm:px-3 lg:h-[33px]"
+        >
           <Sparkles className="h-4 w-4" aria-hidden />
           <span className="hidden sm:inline">{t('nav.ask')}</span>
         </button>
-        <IconButton onClick={toggleDarkMode} aria-label={darkMode ? t('nav.lightMode') : t('nav.darkMode')}
-          data-tip={darkMode ? t('nav.lightMode') : t('nav.darkMode')} className="tip tip-br">
-          {darkMode ? <Sun /> : <Moon />}
-        </IconButton>
-        {isWikiRoute && (
+        {article && !comparing && (
           <IconButton
-            onClick={toggleContextPanel} aria-pressed={contextPanelOpen}
-            aria-label={contextPanelOpen ? t('nav.closeContext') : t('nav.openContext')}
-            data-tip={contextPanelOpen ? t('nav.hideContext') : t('nav.showContext')}
-            className={cn('tip tip-br', contextPanelOpen && 'bg-accent-subtle text-accent-strong')}
+            onClick={onToggleContext}
+            aria-pressed={contextOpen}
+            aria-label={contextOpen ? t('nav.closeContext') : t('nav.openContext')}
+            aria-keyshortcuts={key('context').aria}
+            data-tip={t(contextOpen ? 'nav.hideContext' : 'nav.showContext') + ' · ' + key('context').display}
+            className={cn('tip tip-br', contextOpen && 'bg-accent-subtle text-accent-strong')}
           >
             <PanelRight />
           </IconButton>

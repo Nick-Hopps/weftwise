@@ -10,18 +10,15 @@ import {
   type JobStreamStatus,
 } from './job-stream-logic';
 
-export interface JobStreamEvent {
-  type: string;
-  data: Record<string, unknown>;
-  id?: string;
-}
-
-export type { JobStreamStatus };
+import type { JobStreamEvent } from '@/lib/contracts';
+export type { JobStreamStatus, JobStreamEvent };
 
 interface UseJobStreamResult {
   events: JobStreamEvent[];
   status: JobStreamStatus;
   latestMessage: string;
+  /** 重连次数耗尽。历史 job:failed 不能代表连接中断。 */
+  disconnected: boolean;
   reset: () => void;
 }
 
@@ -31,7 +28,12 @@ const RECONNECT_DELAY_MS = 2000;
 // keeps every phase from the start of a long run (not just the tail).
 const MAX_EVENTS = 1200;
 
-export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStreamResult {
+export function useJobStream(
+  jobId: string | null,
+  reconnectKey = 0,
+  history: 'recent' | 'full' = 'recent',
+): UseJobStreamResult {
+  const [disconnected, setDisconnected] = useState(false);
   const [owner, setOwner] = useState(jobId);
   const [events, setEvents] = useState<JobStreamEvent[]>([]);
   const [status, setStatus] = useState<JobStreamStatus>('idle');
@@ -51,6 +53,7 @@ export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStre
   }
 
   const reset = useCallback(() => {
+    setDisconnected(false);
     setEvents([]);
     updateStatus('idle');
     setLatestMessage('');
@@ -81,6 +84,7 @@ export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStre
     function connect(isReconnect = false) {
       if (closed) return;
 
+      setDisconnected(false);
       updateStatus(statusOnConnect(statusRef.current, isReconnect));
 
       // EventSource uses Last-Event-ID header for resume on reconnect.
@@ -88,6 +92,7 @@ export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStre
       // Include apiKey for authentication (EventSource cannot send Authorization headers).
       const lastId = lastEventIdRef.current;
       const params = new URLSearchParams();
+      if (history === 'full') params.set('format', 'history');
       if (lastId) params.set('lastEventId', lastId);
       const apiKey = typeof window !== 'undefined'
         ? (process.env.NEXT_PUBLIC_WIKI_API_KEY ?? '')
@@ -107,60 +112,36 @@ export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStre
           parsed = { message: event.data };
         }
 
-        const streamEvent: JobStreamEvent = {
-          type: eventType,
-          data: parsed,
-          id: event.lastEventId || undefined,
-        };
-
-        // Advance the resume cursor only for genuinely new events, skipping the
-        // synthetic 'final' marker (see events.ts) — otherwise a stale cursor
-        // would replay the old job:failed on every reconnect. The retry budget
-        // resets on the SAME condition: only real forward progress earns a fresh
-        // budget, so a terminal job that re-sends only 'final' on each reconnect
-        // can't keep the counter pinned at 0 and loop forever.
+        const batch: JobStreamEvent[] = eventType === 'job:history' && Array.isArray(parsed.events)
+          ? parsed.events
+          : [{ type: eventType, data: parsed, id: event.lastEventId || undefined }];
+        if (!batch.length) return;
+        // 一批一个断点，一次提交。final 不是真实记录，不前移游标或补充重试预算。
         if (shouldResetRetryBudget(event.lastEventId)) {
           lastEventIdRef.current = event.lastEventId;
           reconnectAttemptsRef.current = 0;
         }
-
         setEvents((prev) => {
-          const next = [...prev, streamEvent];
-          return next.length > MAX_EVENTS ? next.slice(-MAX_EVENTS) : next;
+          const next = prev.concat(batch);
+          return history === 'recent' && next.length > MAX_EVENTS ? next.slice(-MAX_EVENTS) : next;
         });
 
-        const message =
-          (parsed.message as string) ||
-          (parsed.step as string) ||
-          (parsed.description as string) ||
-          '';
-        if (message) {
-          setLatestMessage(message);
-        }
-
-        const terminalStatus = terminalStatusForEvent(eventType);
-        if (terminalStatus) {
-          // Reflect the terminal status for display. We do NOT close here on a
-          // real (replayed) terminal event — it may be stale history before a
-          // later job:retrying. Only the authoritative 'final' marker (below)
-          // latches the subscription closed.
-          updateStatus(terminalStatus);
-          if (eventType === 'job:failed') {
-            setLatestMessage((parsed.error as string) || 'Job failed');
-          } else if (eventType === 'job:cancelled') {
-            // Cancel reuses the 'failed' channel; latestMessage carries the nuance.
-            setLatestMessage('Job cancelled by user');
+        let latest = '';
+        for (const { type, data } of batch) {
+          latest = (data.message || data.step || data.description || latest) as string;
+          const terminalStatus = terminalStatusForEvent(type);
+          if (terminalStatus) {
+            updateStatus(terminalStatus);
+            if (type === 'job:failed') latest = (data.error as string) || 'Job failed';
+            if (type === 'job:cancelled') latest = 'Job cancelled by user';
+          } else if (type === 'job:retrying') {
+            updateStatus('streaming');
           }
-        } else if (eventType === 'job:retrying') {
-          // Auto-retry (worker) or manual retry: flow back into progress so a
-          // later authoritative terminal can latch.
-          updateStatus('streaming');
         }
+        if (latest) setLatestMessage(latest);
 
+        // 回放里的 job:failed 可能紧接一次重试。只有服务端独立发出的 final 能关闭。
         if (isAuthoritativeTerminal(eventType, event.lastEventId)) {
-          // The server says the job is terminal right now and is closing the
-          // stream. Latch so the auto-reconnect can never re-subscribe to this
-          // finished job — this is what stops the flicker loop.
           terminalRef.current = true;
           source?.close();
         }
@@ -171,6 +152,7 @@ export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStre
       };
 
       const namedEventTypes = [
+        ...(history === 'full' ? ['job:history'] : []),
         // Job lifecycle (emitted by worker)
         'job:completed',
         'job:failed',
@@ -192,6 +174,13 @@ export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStre
         'ingest:complete',
         'ingest:warn',
         'ingest:planning',
+        'ingest:outline',
+        'ingest:section',
+        'ingest:difficulties',
+        'ingest:figure',
+        'ingest:image',
+        'ingest:image-check',
+        'ingest:url-refreshed',
         'ingest:verify',
         'ingest:committing',
         // Agent runtime events (orchestrator)
@@ -224,6 +213,15 @@ export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStre
         'curate:complete',
         // Re-enrich events
         'reenrich:start',
+        'reenrich:budget',
+        'reenrich:supplement',
+        'reenrich:supplement-fallback',
+        'reenrich:warn',
+        'image-insert:start',
+        'image-insert:complete',
+        'reading-path:start',
+        'reading-path:warn',
+        'reading-path:complete',
         // Fix events
         'fix:start',
         'fix:agent:start',
@@ -235,6 +233,14 @@ export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStre
         'fix:warn',
         'fix:complete',
         // Research events
+        'research-import:start',
+        'research-import:fetching',
+        'research-import:claim-lost',
+        'research-import:warn',
+        'research-import:fetched',
+        'research-import:auth-required',
+        'research-import:candidate-failed',
+        'research-import:awaiting-ingest',
         'research:queries',
         'research:search',
         'research:triage',
@@ -276,6 +282,7 @@ export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStre
           reconnectAttemptsRef.current++;
           reconnectTimer = setTimeout(() => connect(true), RECONNECT_DELAY_MS);
         } else {
+          setDisconnected(true);
           updateStatus(statusRef.current === 'completed' ? 'completed' : 'failed');
         }
       };
@@ -289,8 +296,8 @@ export function useJobStream(jobId: string | null, reconnectKey = 0): UseJobStre
       source?.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jobId, reconnectKey]);
+  }, [jobId, reconnectKey, history]);
 
-  if (owner !== jobId) return { events: [], status: 'idle', latestMessage: '', reset };
-  return { events, status, latestMessage, reset };
+  if (owner !== jobId) return { events: [], status: 'idle', latestMessage: '', disconnected: false, reset };
+  return { events, status, latestMessage, disconnected, reset };
 }

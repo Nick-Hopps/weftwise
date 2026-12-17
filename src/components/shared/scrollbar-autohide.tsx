@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { SCROLLBAR_DRAG } from '@/lib/scroll-anchor';
 
 /**
  * 浮层式自动隐藏滚动条。
@@ -35,6 +36,7 @@ export function ScrollbarAutohide() {
 
     let activeEl: Element | null = null;
     let idleTimer = 0;
+    let frame = 0;
     let dragging = false;
     let hovering = false;
     let dragStartY = 0;
@@ -43,10 +45,14 @@ export function ScrollbarAutohide() {
 
     // 计算某容器的竖向滚动度量；不可滚动返回 null。
     const measure = (el: Element): Metrics | null => {
+      // 共享滑块挂在 body 上。打开模态框后，底层编辑区的自动滚动不能盖住对比内容。
+      const modal = Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
+        .findLast(node => !node.closest('[inert], [hidden], [aria-hidden="true"]'));
+      if (modal && !modal.contains(el)) return null;
       const scrollH = el.scrollHeight;
       const clientH = el.clientHeight;
       const scrollRange = scrollH - clientH;
-      if (scrollRange <= 1) return null;
+      if (clientH <= 0 || scrollRange <= 1) return null;
 
       const isRoot =
         el === document.scrollingElement || el === document.documentElement || el === document.body;
@@ -70,15 +76,39 @@ export function ScrollbarAutohide() {
       };
     };
 
+    let last: Metrics | null = null;
     const draw = (m: Metrics) => {
-      thumb.style.height = `${m.thumbH}px`;
-      thumb.style.top = `${m.top}px`;
-      thumb.style.left = `${m.left}px`;
+      if (last?.thumbH !== m.thumbH) thumb.style.height = `${m.thumbH}px`;
+      if (last?.top !== m.top) thumb.style.top = `${m.top}px`;
+      if (last?.left !== m.left) thumb.style.left = `${m.left}px`;
+      last = m;
     };
 
     const hide = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
       thumb.removeAttribute('data-show');
       activeEl = null;
+    };
+
+    // 侧栏收起或换列不一定触发 scroll。仅在滑块可见时跟踪实际容器，
+    // 失活后立即撤下，不能等淡出定时器结束才把正文露出来。
+    const follow = () => {
+      frame = 0;
+      if (!activeEl) return;
+      const metrics = activeEl.isConnected && !activeEl.closest('[inert], [hidden]')
+        ? measure(activeEl) : null;
+      if (!metrics) {
+        hovering = false;
+        dragging = false;
+        dragMetrics = null;
+        thumb.removeAttribute('data-drag');
+        thumb.hidden = true;
+        hide();
+        return;
+      }
+      draw(metrics);
+      frame = requestAnimationFrame(follow);
     };
 
     const armIdle = () => {
@@ -97,7 +127,9 @@ export function ScrollbarAutohide() {
       const m = measure(el);
       if (!m) return;
       activeEl = el;
+      thumb.hidden = false;
       draw(m);
+      if (!frame) frame = requestAnimationFrame(follow);
       thumb.setAttribute('data-show', '1');
       armIdle();
     };
@@ -115,6 +147,7 @@ export function ScrollbarAutohide() {
       if (!activeEl) return;
       const m = measure(activeEl);
       if (!m) return;
+      activeEl.dispatchEvent(new Event(SCROLLBAR_DRAG));
       dragging = true;
       dragMetrics = m;
       dragStartY = e.clientY;
@@ -130,6 +163,7 @@ export function ScrollbarAutohide() {
     const onPointerMove = (e: PointerEvent) => {
       if (!dragging || !activeEl || !dragMetrics) return;
       const ratio = dragMetrics.maxTravel > 0 ? (e.clientY - dragStartY) / dragMetrics.maxTravel : 0;
+      activeEl.dispatchEvent(new Event(SCROLLBAR_DRAG));
       activeEl.scrollTop = dragStartScrollTop + ratio * dragMetrics.scrollRange;
       const m = measure(activeEl);
       if (m) draw(m);
@@ -160,6 +194,7 @@ export function ScrollbarAutohide() {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       if (idleTimer) window.clearTimeout(idleTimer);
+      if (frame) cancelAnimationFrame(frame);
       thumb.remove();
     };
   }, []);

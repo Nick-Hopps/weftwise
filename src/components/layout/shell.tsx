@@ -1,53 +1,115 @@
 'use client';
 
-import { usePointerDrag } from '@/hooks/use-pointer-drag';
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState, type CSSProperties } from 'react';
+import { useWorkspaceShortcuts } from './use-workspace-shortcuts';
 import { usePathname } from 'next/navigation';
-import { useUIStore, CONTEXT_PANEL_WIDTH, SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_DEFAULT } from '@/stores/ui-store';
+import {
+  useUIStore,
+  CONTEXT_PANEL_WIDTH,
+  CONTEXT_WIDTH_MIN,
+  SIDEBAR_WIDTH_MIN,
+  SIDEBAR_WIDTH_DEFAULT,
+} from '@/stores/ui-store';
 import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
-import { Header } from './header';
-import { Sidebar } from './sidebar';
-import { ContextPanel } from './context-panel';
-import { AskAiFloatingPanel } from './ask-ai-floating-panel';
+import { wikiSlugFromPath } from '@/lib/route-params';
+import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
 import { useI18n } from '@/components/i18n-provider';
+import { Header } from './header';
+import { MobileSidebar, Sidebar, useSidebarSections } from './sidebar';
+import { ContextPanel } from './context-panel';
+import { ContextDrawer } from './context-panel-sheet';
+import { AskAiFloatingPanel } from './ask-ai-floating-panel';
+import { PanelResizer } from './panel-resizer';
+import {
+  AI_DOCK_WIDTH,
+  resolveWorkspace,
+  ReaderLayoutContext,
+  type ReaderLayout,
+  useViewportWidth,
+  type WorkspaceMode,
+} from './workspace-layout';
 
-interface ShellProps {
-  children: React.ReactNode;
-}
-
-export function Shell({ children }: ShellProps) {
+export function Shell({ children }: { children: React.ReactNode }) {
   const { t } = useI18n();
   const pathname = usePathname();
-  const isWikiRoute = pathname?.startsWith('/wiki/') ?? false;
+  const reading = pathname.startsWith('/wiki/') && !pathname.startsWith('/wiki/edit/');
+  const viewport = useViewportWidth();
+  const { name: subjectName } = useSubjectDirectory();
+  const sidebarState = useSidebarSections();
   const {
+    currentSubjectId,
+    currentSubjectSlug,
     sidebarOpen,
     sidebarWidth,
     setSidebarWidth,
     toggleSidebar,
-    contextPanelOpen,
     openAskAi,
-  } =
-    useUIStore();
-
-  // Apply panel width only post-hydration to avoid SSR/client mismatch.
-  const [hydrated, setHydrated] = useState(false);
+    askAiOpen,
+    askAiDocked,
+    minimizeAskAi,
+    desktopCollapsed,
+    desktopContextOpen,
+    contextPanelWidth,
+    contextPanelOpen,
+    setDesktopCollapsed,
+    setDesktopContextOpen,
+    setContextPanelWidth,
+    closeContextPanel,
+    toggleContextPanel,
+  } = useUIStore();
+  const [mode, setMode] = useState<WorkspaceMode>('standard');
+  const [reader, setReader] = useState<ReaderLayout | null>(null);
+  const comparing = !!reader?.comparing;
+  // 切主题时 store 和路由可能先后到达。退出动画期间同样不能查询错误的页面。
+  const readerReady =
+    !!currentSubjectId &&
+    reader?.subjectSlug === currentSubjectSlug &&
+    reader.slug === wikiSlugFromPath(pathname);
+  const [activeTab, setActiveTab] = useState('outline');
+  const editing = pathname.startsWith('/wiki/edit/');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [temporaryWidth, setTemporaryWidth] = useState<number>();
+  const [resizing, setResizing] = useState(false);
   const [ready, setReady] = useState(false);
-  useLayoutEffect(() => setHydrated(true), []);
+  const layout = resolveWorkspace({
+    viewport,
+    reading,
+    comparing,
+    editing,
+    aiDocked: askAiOpen && askAiDocked,
+    mode,
+    drawer: drawerOpen,
+    desktopCollapsed,
+    desktopContextOpen,
+    sidebarWidth,
+    contextPanelWidth: mode === 'reading' ? temporaryWidth ?? contextPanelWidth : contextPanelWidth,
+  });
+  const hideDock = editing || mode === 'focus';
+  useLayoutEffect(() => {
+    // 进入模式时让出停靠区。模式内主动恢复应保留原会话并改用悬浮面板。
+    const ai = useUIStore.getState();
+    if (hideDock && ai.askAiOpen && ai.askAiDocked) ai.minimizeAskAi();
+  }, [hideDock]);
+  useLayoutEffect(() => {
+    if (mode === 'standard') setTemporaryWidth(undefined);
+  }, [mode]);
+  useLayoutEffect(() => setActiveTab('outline'), [currentSubjectId]);
+  const desktop = useMotionPresence(layout.navigation);
+  const context = useMotionPresence(layout.docked);
+  const drawer = useDialogFocus(sidebarOpen, true, toggleSidebar);
+  const drawerMotion = useMotionPresence(sidebarOpen);
+
   useEffect(() => {
-    if (!hydrated) return;
     const frame = requestAnimationFrame(() => setReady(true));
     return () => cancelAnimationFrame(frame);
-  }, [hydrated]);
+  }, []);
 
-  const [collapsed, setCollapsed] = useState(false);
-  const [resizing, setResizing] = useState(false);
-  const desktop = useMotionPresence(!collapsed);
-  const startResize = usePointerDrag(!collapsed);
-  const context = useMotionPresence(isWikiRoute && contextPanelOpen);
-  const drawer = useDialogFocus(sidebarOpen);
-  const drawerMotion = useMotionPresence(sidebarOpen);
-  const width = hydrated ? sidebarWidth : SIDEBAR_WIDTH_DEFAULT;
+  useLayoutEffect(() => {
+    if (!layout.desktop || !reading) setMode('standard');
+    if (!layout.narrow || !reading || !readerReady || comparing || mode !== 'standard') setDrawerOpen(false);
+    if ((layout.desktop || !reading) && contextPanelOpen) closeContextPanel();
+  }, [layout.desktop, layout.narrow, reading, readerReady, comparing, mode, contextPanelOpen, closeContextPanel]);
 
   useEffect(() => {
     if (!sidebarOpen) return;
@@ -58,103 +120,174 @@ export function Shell({ children }: ShellProps) {
     return () => window.removeEventListener('resize', onResize);
   }, [sidebarOpen, toggleSidebar]);
 
-  const handleSidebarResizeStart = useCallback(
-    (e: React.PointerEvent) => {
-      if (e.button !== 0) return;
-      const actual = e.currentTarget.parentElement?.getBoundingClientRect().width;
-      if (actual && actual < SIDEBAR_WIDTH_MIN) return;
-      const startWidth = actual || useUIStore.getState().sidebarWidth;
-      const startX = e.clientX;
-      e.preventDefault();
-      setSidebarWidth(startWidth);
-      setResizing(true);
-      startResize(e.pointerId, 'col-resize', (ev) => {
-        setSidebarWidth(startWidth + ev.clientX - startX);
-      }, () => setResizing(false));
+  const toggleNavigation = () => {
+    if (layout.ai && !layout.navigation) minimizeAskAi();
+    setMode('standard');
+    setDesktopCollapsed(layout.navigation);
+  };
+
+  const toggleContext = () => {
+    if (layout.ai) {
+      minimizeAskAi();
+      if (mode === 'standard' && !(desktopContextOpen ?? viewport >= 1440)) setDesktopContextOpen(true);
+      return;
+    }
+    if (!layout.desktop) toggleContextPanel();
+    else if (mode !== 'standard') setMode(mode === 'reading' ? 'focus' : 'reading');
+    else if (layout.narrow) setDrawerOpen(!drawerOpen);
+    else setDesktopContextOpen(!layout.docked);
+  };
+
+  useWorkspaceShortcuts({
+    desktop: layout.desktop,
+    article: readerReady && reading,
+    comparing,
+    mode,
+    setMode,
+    toggleNavigation,
+    toggleContext,
+  });
+
+  const handleMainDoubleClick = useCallback(
+    (event: React.MouseEvent<HTMLElement>) => {
+      if (window.innerWidth < 1024) return;
+      const target = event.target as Element | null;
+      if (!target) return;
+      if (
+        target.closest(
+          'a,button,input,textarea,select,label,summary,pre,code,p,span,strong,em,time,dt,dd,h1,h2,h3,h4,h5,h6,li,blockquote,table,td,th,[contenteditable="true"],[data-ask-ai-ignore]',
+        )
+      )
+        return;
+      window.getSelection()?.removeAllRanges();
+      openAskAi({ x: event.clientX, y: event.clientY });
     },
-    [setSidebarWidth, startResize],
+    [openAskAi],
   );
 
-  const handleMainDoubleClick = useCallback((event: React.MouseEvent<HTMLElement>) => {
-    if (window.innerWidth < 1024) return;
-    const target = event.target as Element | null;
-    if (!target) return;
-    if (target.closest(
-      'a,button,input,textarea,select,label,summary,pre,code,p,span,strong,em,time,dt,dd,h1,h2,h3,h4,h5,h6,li,blockquote,table,td,th,[contenteditable="true"],[data-ask-ai-ignore]',
-    )) return;
-    window.getSelection()?.removeAllRanges();
-    openAskAi({ x: event.clientX, y: event.clientY });
-  }, [openAskAi]);
-
   return (
-    <div data-resizing={resizing || undefined} data-workspace-ready={ready || undefined}
-      className="flex h-dvh flex-col overflow-hidden bg-canvas">
-      <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-command focus:rounded-md focus:bg-surface focus:p-3">{t('nav.skip')}</a>
-      <Header collapsed={collapsed} sidebarWidth={width} onCollapse={() => setCollapsed((open) => !open)} />
-
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {desktop.present && (
-          <div {...desktop.props} data-motion="dock-left" id="desktop-navigation"
-            className="relative hidden shrink-0 lg:flex" style={{ '--dock-width': width + 'px' } as React.CSSProperties}>
-            <div className="flex h-full w-full justify-end overflow-hidden">
-              <div className="h-full shrink-0" style={{ width }}><Sidebar /></div>
-            </div>
-            <div
-              role="separator"
-              tabIndex={0}
-              aria-orientation="vertical"
-              aria-label={t('nav.resizeSidebar')}
-              aria-valuenow={width}
-              aria-valuemin={SIDEBAR_WIDTH_MIN}
-              aria-valuemax={SIDEBAR_WIDTH_MAX}
-              onPointerDown={handleSidebarResizeStart}
-              onDoubleClick={() => useUIStore.getState().resetSidebarWidth()}
-              onKeyDown={(event) => {
-                if (event.key === 'ArrowRight') setSidebarWidth(width + 16);
-                else if (event.key === 'ArrowLeft') setSidebarWidth(width - 16);
-                else if (event.key === 'Home') setSidebarWidth(SIDEBAR_WIDTH_MIN);
-                else if (event.key === 'End') setSidebarWidth(SIDEBAR_WIDTH_MAX);
-                else return;
-                event.preventDefault();
-              }}
-              className="absolute inset-y-0 -right-0.5 z-10 w-1.5 touch-none cursor-col-resize transition-colors hover:bg-accent/25 focus-visible:bg-accent active:bg-accent/50"
-            />
-          </div>
-        )}
-
-        {drawerMotion.present && (
-          <div {...drawerMotion.props} data-motion="drawer-left" ref={drawer} role="dialog" aria-label={t('nav.wikiNavigation')} aria-modal="true"
-            onKeyDown={(event) => { if (event.key === 'Escape') toggleSidebar(); }}
-            className="fixed inset-0 z-sheet flex lg:hidden">
-            <button type="button" className="absolute inset-0 bg-overlay/35 backdrop-blur-[2px]"
-              onClick={toggleSidebar} aria-label={t('nav.closeSidebar')} tabIndex={-1} />
-            <div data-motion-panel className="relative z-10 flex h-full w-[min(86vw,324px)] shadow-lg">
-              <Sidebar onNavigate={toggleSidebar} />
-            </div>
-          </div>
-        )}
-
-        {/* Center */}
-        <main
-          id="main-content"
-          tabIndex={-1}
-          className="relative min-w-0 flex-1 overflow-y-auto overscroll-contain bg-surface outline-none"
-          onDoubleClick={handleMainDoubleClick}
+    <div
+      data-resizing={resizing || undefined}
+      data-workspace-ready={ready || undefined}
+      data-workspace-mode={layout.mode}
+      data-ai-docked={layout.ai || undefined}
+      data-context-docked={layout.docked || undefined}
+      data-comparing={comparing || undefined}
+      className="flex h-dvh overflow-hidden bg-canvas"
+    >
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-command focus:rounded-md focus:bg-surface focus:p-3"
+      >
+        {t('nav.skip')}
+      </a>
+      {desktop.present && (
+        <div
+          {...desktop.props}
+          data-motion="dock-left"
+          id="desktop-navigation"
+          className="relative hidden shrink-0 lg:flex"
+          style={{ '--dock-width': layout.left + 'px' } as CSSProperties}
         >
-          {children}
-        </main>
-
-        {/* Context Panel — desktop docked, fixed width */}
-        {context.present && (
-          <div {...context.props} data-motion="dock-right"
-            className="hidden shrink-0 overflow-hidden lg:flex"
-            style={{ '--dock-width': `min(${CONTEXT_PANEL_WIDTH}px, 32vw)` } as React.CSSProperties}>
-            <div className="h-full w-[var(--dock-width)] shrink-0"><ContextPanel variant="docked" /></div>
+          <div className="flex h-full w-full justify-end overflow-hidden">
+            <div className="h-full shrink-0" style={{ width: layout.left }}>
+              <Sidebar active={layout.navigation} state={sidebarState} />
+            </div>
           </div>
-        )}
-      </div>
+          <PanelResizer
+            side="left"
+            active={layout.navigation}
+            label={t('nav.resizeSidebar')}
+            width={layout.left}
+            min={SIDEBAR_WIDTH_MIN}
+            max={layout.leftMax}
+            defaultWidth={SIDEBAR_WIDTH_DEFAULT}
+            onChange={setSidebarWidth}
+            onDrag={setResizing}
+          />
+        </div>
+      )}
+      {drawerMotion.present && (
+        <div
+          {...drawerMotion.props}
+          data-motion="drawer-left"
+          ref={drawer}
+          role="dialog"
+          aria-label={t('nav.wikiNavigation')}
+          aria-modal="true"
+          className="fixed inset-0 z-sheet flex lg:hidden"
+        >
+          <button
+            type="button"
+            className="absolute inset-0 bg-overlay/35 backdrop-blur-[2px]"
+            onClick={toggleSidebar}
+            aria-label={t('nav.closeSidebar')}
+            tabIndex={-1}
+          />
+          <div data-motion-panel className="relative z-10 flex h-full w-[min(86vw,324px)] shadow-lg">
+            <MobileSidebar onNavigate={toggleSidebar} />
+          </div>
+        </div>
+      )}
 
-      <AskAiFloatingPanel />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Header
+          navigation={layout.navigation}
+          desktop={layout.desktop}
+          comparing={comparing}
+          mode={layout.mode}
+          onModeChange={setMode}
+          onCollapse={toggleNavigation}
+          contextOpen={layout.desktop ? layout.docked || layout.sheet : contextPanelOpen}
+          onToggleContext={toggleContext}
+        />
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          <main
+            id="main-content"
+            tabIndex={-1}
+            className="relative min-w-0 flex-1 overflow-y-auto overscroll-contain bg-surface outline-none"
+            onDoubleClick={handleMainDoubleClick}
+          >
+            <ReaderLayoutContext.Provider value={setReader}>{children}</ReaderLayoutContext.Provider>
+          </main>
+          {layout.ai && <div aria-hidden className="shrink-0" style={{ width: AI_DOCK_WIDTH }} />}
+          {!layout.ai && context.present && (
+            <div
+              {...context.props}
+              data-motion="dock-right"
+              className="relative hidden shrink-0 lg:flex"
+              style={{ '--dock-width': layout.right + 'px' } as CSSProperties}
+            >
+              <div className="h-full w-full overflow-hidden">
+                <div className="h-full w-[var(--dock-width)]">
+                  {readerReady && (
+                    <ContextPanel onClose={toggleContext} activeTab={activeTab} onTabChange={setActiveTab} />
+                  )}
+                </div>
+              </div>
+              <PanelResizer
+                side="right"
+                active={layout.docked}
+                label={t('nav.resizeContext')}
+                width={layout.right}
+                min={CONTEXT_WIDTH_MIN}
+                max={layout.rightMax}
+                defaultWidth={CONTEXT_PANEL_WIDTH}
+                onChange={mode === 'reading' ? setTemporaryWidth : setContextPanelWidth}
+                onDrag={setResizing}
+              />
+            </div>
+          )}
+        </div>
+      </div>
+      <ContextDrawer active={layout.sheet && readerReady} close={() => setDrawerOpen(false)} />
+      <AskAiFloatingPanel
+        subjectName={subjectName}
+        covered={layout.sheet && readerReady}
+        canDock={layout.canDockAi}
+        docked={layout.ai}
+        pageAvailable={!reading || readerReady}
+      />
     </div>
   );
 }

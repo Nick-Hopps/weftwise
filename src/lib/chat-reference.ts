@@ -1,25 +1,41 @@
-import type { UserMessageReference } from '@/lib/contracts';
+import type { UserMessageReference, SelectionAnchorInput } from '@/lib/contracts';
+import { truncateForContext } from './selection-text';
 
 export const MAX_USER_MESSAGE_REFERENCES = 40;
 
 export interface UserMessageReferenceSource {
   section: string | null;
   text: string;
+  page?: { slug: string; title: string };
+  source?: { id: string; title: string };
 }
 
-/** 把本轮真正发送的 Passage 绑定到当前 Subject/page，供即时展示与持久化。 */
+export interface ChatPassage extends UserMessageReferenceSource {
+  id: string;
+  selection?: SelectionAnchorInput;
+}
+
+/** 页面与文件身份在选取时绑定。兼容只提供当前页面信息的调用方。 */
 export function buildUserMessageReferences(
   sources: UserMessageReferenceSource[],
-  context: { pageSlug: string; pageTitle: string; subjectSlug: string },
+  context: { pageSlug?: string; pageTitle?: string; subjectSlug: string },
 ): UserMessageReference[] {
-  return sources
-    .map((source) => ({
-      pageSlug: context.pageSlug,
-      pageTitle: context.pageTitle,
+  const result: UserMessageReference[] = [];
+  for (const item of sources) {
+    const excerpt = truncateForContext(item.text.trim());
+    if (!excerpt) continue;
+    const base = {
       subjectSlug: context.subjectSlug,
-      section: source.section?.trim() || null,
-      excerpt: source.text.trim(),
-    }))
-    .filter((reference) => reference.excerpt.length > 0)
-    .slice(0, MAX_USER_MESSAGE_REFERENCES);
+      section: item.section?.trim().slice(0, 500) || null,
+      excerpt,
+    };
+    if (item.source) {
+      result.push({ sourceId: item.source.id, sourceTitle: item.source.title, ...base });
+    } else {
+      const pageSlug = item.page?.slug ?? context.pageSlug;
+      if (pageSlug) result.push({ pageSlug, pageTitle: item.page?.title ?? context.pageTitle, ...base });
+    }
+    if (result.length === MAX_USER_MESSAGE_REFERENCES) break;
+  }
+  return result;
 }

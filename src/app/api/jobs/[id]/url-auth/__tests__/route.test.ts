@@ -89,7 +89,7 @@ function request(body: Record<string, unknown>) {
   return new NextRequest('http://localhost/api/jobs/job-1/url-auth', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ subjectId: 'sub-1', ...body }),
+    body: JSON.stringify({ subjectId: 'sub-1', challengeId: 'event-1', ...body }),
   });
 }
 
@@ -158,6 +158,26 @@ describe('POST /api/jobs/[id]/url-auth', () => {
     mocks.getJobEvents.mockReturnValue([]);
     const response = await call({ cookie: 'session=secret' });
     expect(response.status).toBe(409);
+    expect(mocks.createGrant).not.toHaveBeenCalled();
+  });
+
+  it.each(['event-1', undefined, '', 2])('旧窗口发来的挑战编号 %s 不得授权同一来源的新挑战', async (challengeId) => {
+    mocks.getJobEvents.mockReturnValue([
+      authEvent(),
+      { type: 'job:retrying', id: 'retry' },
+      { ...authEvent({ authOrigin: 'https://new.example.org' }), id: 'event-2' },
+    ]);
+    expect((await call({ challengeId, cookie: 'test=fixture' })).status).toBe(409);
+    expect(mocks.createGrant).not.toHaveBeenCalled();
+    expect(mocks.requeueJobWithParams).not.toHaveBeenCalled();
+    expect(mocks.retryResearchIngestJob).not.toHaveBeenCalled();
+    expect((await call({ challengeId: 'event-2', cookie: 'test=fixture' })).status).toBe(202);
+    expect(mocks.createGrant).toHaveBeenCalledWith(expect.objectContaining({ authOrigin: 'https://new.example.org' }));
+  });
+
+  it('409：取消后的旧登录窗口不能重新排队', async () => {
+    mocks.getJobEvents.mockReturnValue([authEvent(), { type: 'job:cancelled', id: 'cancelled' }]);
+    expect((await call({ cookie: 'test=fixture' })).status).toBe(409);
     expect(mocks.createGrant).not.toHaveBeenCalled();
   });
 

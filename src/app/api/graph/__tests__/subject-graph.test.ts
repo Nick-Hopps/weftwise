@@ -20,7 +20,7 @@ beforeEach(async () => {
     for (const slug of ['alpha', 'beta', 'index']) {
       repo.upsertPage({
         subjectId, slug, title: slug, path: subjectId + '/' + slug + '.md',
-        tags: slug === 'index' ? ['meta'] : [], summary: '', contentHash: slug,
+        tags: slug === 'index' ? ['meta'] : ['Test'], summary: 'About ' + slug, contentHash: slug,
         createdAt: '2026-12-12', updatedAt: '2026-12-12',
       });
     }
@@ -43,7 +43,7 @@ it('全图统计与探索首页一致，只计算图上实际存在的唯一有�
   const { GET } = await import('../route');
   const result = await GET(new NextRequest('http://localhost/api/graph?subjectId=' + current));
   expect(await result.json()).toMatchObject({
-    nodes: [{ id: 'alpha', linkCount: 0 }, { id: 'beta', linkCount: 1 }],
+    nodes: [{ id: 'alpha', linkCount: 0, summary: 'About alpha', tags: ['Test'] }, { id: 'beta', linkCount: 1 }],
     edges: [{ source: 'alpha', target: 'beta' }],
     meta: { subjectId: current, nodeCount: 2, edgeCount: 1 },
   });

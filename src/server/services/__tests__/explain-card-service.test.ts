@@ -12,19 +12,21 @@ vi.mock('../../wiki/wiki-store', () => ({
   readPageInSubject: vi.fn(() => ({ body: PAGE_BODY, frontmatter: { title: 'T' } })),
 }));
 
+const mockRetry = vi.hoisted(() => vi.fn());
 const mockCreateCard = vi.hoisted(() => vi.fn());
-const mockUpdateContent = vi.hoisted(() => vi.fn());
+const mockSettleGeneration = vi.hoisted(() => vi.fn());
 const mockSetStatus = vi.hoisted(() => vi.fn());
 const mockGetCard = vi.hoisted(() => vi.fn());
 const mockListAssets = vi.hoisted(() => vi.fn(() => [] as Array<{ id: string; mediaType: string; dataBase64: string }>));
 const mockDeleteCard = vi.hoisted(() => vi.fn());
 vi.mock('../../db/repos/explain-cards-repo', () => ({
+  retryFailedCard: (...a:unknown[]) => mockRetry(...a),
   createCard: (...a: unknown[]) => mockCreateCard(...a),
-  updateContent: (...a: unknown[]) => mockUpdateContent(...a),
+  settleGeneration: (...a: unknown[]) => mockSettleGeneration(...a),
   setStatus: (...a: unknown[]) => mockSetStatus(...a),
   getCard: (...a: unknown[]) => mockGetCard(...a),
   listAssets: (...a: unknown[]) => mockListAssets(...(a as [])),
-  deleteCard: (...a: unknown[]) => mockDeleteCard(...a),
+  deleteMergedCard: (...a: unknown[]) => mockDeleteCard(...a),
 }));
 
 const mockEnqueue = vi.hoisted(() => vi.fn((..._a: unknown[]) => ({ id: 'job-1' })));
@@ -58,14 +60,15 @@ const selection = {
 
 beforeEach(() => {
   mockCreateCard.mockReset().mockImplementation((input: object) => ({ id: 'card-1', status: 'generating', ...input }));
-  mockUpdateContent.mockReset();
+  mockSettleGeneration.mockReset().mockReturnValue({ pageSlug: 'tangent-space' });
   mockSetStatus.mockReset();
   mockEnqueue.mockClear();
   mockRecordEvidence.mockReset();
   mockGetCard.mockReset();
+  mockRetry.mockReset();
   mockUpdatePage.mockReset().mockResolvedValue({ updatedSlug: 'tangent-space', referencesUpdated: 0 });
   mockListAssets.mockReset().mockReturnValue([]);
-  mockDeleteCard.mockReset();
+  mockDeleteCard.mockReset().mockReturnValue(true);
 });
 
 describe('prepareExplainCard', () => {
@@ -90,13 +93,13 @@ describe('prepareExplainCard', () => {
 describe('finalizeExplainCard', () => {
   it('剥例图标记 → 落卡 ready → 记 deep-explain-request 证据 → 入队 card-image', () => {
     const r = finalizeExplainCard({
-      cardId: 'card-1',
+      cardId: 'card-1', generation: 'g1',
       subjectId: 's1',
       pageSlug: 'tangent-space',
       section: '章节一',
       fullText: '深挖内容。\n\n<!--image: TBN basis-->',
     });
-    expect(mockUpdateContent).toHaveBeenCalledWith('card-1', '深挖内容。', 'ready');
+    expect(mockSettleGeneration).toHaveBeenCalledWith('card-1', 'g1', '深挖内容。');
     expect(mockRecordEvidence).toHaveBeenCalledWith(
       expect.arrayContaining([
         expect.objectContaining({
@@ -117,16 +120,16 @@ describe('finalizeExplainCard', () => {
   });
 
   it('无标记不入队；入队失败不影响卡片落地（best-effort）', () => {
-    const r1 = finalizeExplainCard({ cardId: 'c', subjectId: 's1', pageSlug: 'p', section: null, fullText: '纯文字。' });
+    const r1 = finalizeExplainCard({ cardId: 'c', generation: 'g1', subjectId: 's1', pageSlug: 'p', section: null, fullText: '纯文字。' });
     expect(mockEnqueue).not.toHaveBeenCalled();
     expect(r1.imageQueued).toBe(false);
 
     mockEnqueue.mockImplementationOnce(() => { throw new Error('queue boom'); });
     const r2 = finalizeExplainCard({
-      cardId: 'c2', subjectId: 's1', pageSlug: 'p', section: null,
+      cardId: 'c2', generation: 'g2', subjectId: 's1', pageSlug: 'p', section: null,
       fullText: 'x\n<!--image: y-->',
     });
-    expect(mockUpdateContent).toHaveBeenLastCalledWith('c2', 'x', 'ready');
+    expect(mockSettleGeneration).toHaveBeenLastCalledWith('c2', 'g2', 'x');
     expect(r2.imageQueued).toBe(false);
   });
 });
@@ -156,7 +159,7 @@ describe('mergeExplainCardIntoPage', () => {
     mockListAssets.mockReturnValue([
       { id: 'asset-9', mediaType: 'image/png', dataBase64: 'QUJD' },
     ]);
-    await mergeExplainCardIntoPage(subject, 'card-1');
+    await mergeExplainCardIntoPage(subject, 'card-1', mockGetCard());
 
     expect(mockUpdatePage).toHaveBeenCalledTimes(1);
     const input = mockUpdatePage.mock.calls[0][1] as {
@@ -173,33 +176,33 @@ describe('mergeExplainCardIntoPage', () => {
     expect(input.body).toContain('![图](/api/assets/general/card-asset-9.png)');
     expect(input.assets).toEqual([{ filename: 'card-asset-9.png', contentBase64: 'QUJD' }]);
     // 并入即终态：卡片（连同 DB 例图资产）删除，不留第二份
-    expect(mockDeleteCard).toHaveBeenCalledWith('card-1');
+    expect(mockDeleteCard).toHaveBeenCalledWith(expect.objectContaining({ id: 'card-1', contentMd: mockGetCard().contentMd }));
     expect(mockSetStatus).not.toHaveBeenCalled();
   });
 
   it('无例图的卡片：不带 assets，正文纯文本插入', async () => {
     mockGetCard.mockReturnValue({ ...readyCard, contentMd: '纯文本解释。' });
-    await mergeExplainCardIntoPage(subject, 'card-1');
+    await mergeExplainCardIntoPage(subject, 'card-1', mockGetCard());
     const input = mockUpdatePage.mock.calls[0][1] as { body: string; assets?: unknown[] };
     expect(input.body).toContain(`${anchorBlock}\n\n纯文本解释。`);
     expect(input.assets).toBeUndefined();
-    expect(mockDeleteCard).toHaveBeenCalledWith('card-1');
+    expect(mockDeleteCard).toHaveBeenCalledWith(expect.objectContaining({ id: 'card-1', contentMd: mockGetCard().contentMd }));
   });
 
   it('写入失败时卡片原样存活（不删卡、不留半成品）', async () => {
     mockGetCard.mockReturnValue(readyCard);
     mockUpdatePage.mockRejectedValueOnce(new Error('Edit dropped too much content'));
-    await expect(mergeExplainCardIntoPage(subject, 'card-1')).rejects.toThrow(/dropped too much/);
+    await expect(mergeExplainCardIntoPage(subject, 'card-1', mockGetCard())).rejects.toThrow(/dropped too much/);
     expect(mockDeleteCard).not.toHaveBeenCalled();
   });
 
   it('非 ready 态拒绝（generating/failed 或卡片不存在）', async () => {
     for (const status of ['generating', 'failed']) {
       mockGetCard.mockReturnValue({ ...readyCard, status });
-      await expect(mergeExplainCardIntoPage(subject, 'card-1')).rejects.toThrow(/not ready/i);
+      await expect(mergeExplainCardIntoPage(subject, 'card-1', mockGetCard())).rejects.toThrow(/not ready/i);
     }
     mockGetCard.mockReturnValue(null);
-    await expect(mergeExplainCardIntoPage(subject, 'gone')).rejects.toThrow(/not found/i);
+    await expect(mergeExplainCardIntoPage(subject, 'gone', readyCard)).rejects.toThrow(/not found/i);
     expect(mockUpdatePage).not.toHaveBeenCalled();
     expect(mockDeleteCard).not.toHaveBeenCalled();
   });
@@ -225,7 +228,7 @@ describe('mergeExplainCardIntoPage', () => {
       contentMd: '插入的解释。',
       anchor: { ...readyCard.anchor, start, end: start + anchorBlock.length },
     });
-    await mergeExplainCardIntoPage(subject, 'card-1');
+    await mergeExplainCardIntoPage(subject, 'card-1', mockGetCard());
     const input = mockUpdatePage.mock.calls[0][1] as { body: string };
     expect(input.body).toContain('def f():\n\n\n    return 1'); // 代码块双空行不被折叠
     expect(input.body).toContain(`${anchorBlock}\n\n插入的解释。\n\n\`\`\`python`);
@@ -247,7 +250,7 @@ describe('mergeExplainCardIntoPage', () => {
         '![block](/api/card-assets/a2)',
       ].join('\n'),
     });
-    await mergeExplainCardIntoPage(subject, 'card-1');
+    await mergeExplainCardIntoPage(subject, 'card-1', mockGetCard());
     const input = mockUpdatePage.mock.calls[0][1] as { body: string };
     expect(input.body).not.toContain('/api/card-assets/');
     expect(input.body).toContain('解释开头  后文。'); // 行内引用剥除、周边文本保留
@@ -259,7 +262,7 @@ describe('mergeExplainCardIntoPage', () => {
     mockListAssets.mockReturnValue([
       { id: 'asset-9', mediaType: 'image/png', dataBase64: 'QUJD' },
     ]);
-    await mergeExplainCardIntoPage(subject, 'card-1');
+    await mergeExplainCardIntoPage(subject, 'card-1', mockGetCard());
     const input = mockUpdatePage.mock.calls[0][1] as { assets?: unknown[] };
     expect(input.assets).toBeUndefined();
   });
@@ -273,7 +276,7 @@ describe('mergeExplainCardIntoPage', () => {
       { id: 'asset-keep', mediaType: 'image/png', dataBase64: 'QUJD' },
       { id: 'asset-drop', mediaType: 'image/png', dataBase64: 'WFla' },
     ]);
-    await mergeExplainCardIntoPage(subject, 'card-1');
+    await mergeExplainCardIntoPage(subject, 'card-1', mockGetCard());
     const input = mockUpdatePage.mock.calls[0][1] as { assets?: Array<{ filename: string }> };
     expect(input.assets).toEqual([{ filename: 'card-asset-keep.png', contentBase64: 'QUJD' }]);
   });
@@ -286,7 +289,7 @@ describe('mergeExplainCardIntoPage', () => {
     mockListAssets.mockReturnValue([
       { id: 'asset-svg', mediaType: 'image/svg+xml', dataBase64: 'PHN2Zz4=' },
     ]);
-    await mergeExplainCardIntoPage(subject, 'card-1');
+    await mergeExplainCardIntoPage(subject, 'card-1', mockGetCard());
     const input = mockUpdatePage.mock.calls[0][1] as { body: string; assets?: unknown[] };
     expect(input.body).not.toContain('card-assets');
     expect(input.body).not.toContain('svg');
@@ -298,7 +301,51 @@ describe('mergeExplainCardIntoPage', () => {
       ...readyCard,
       anchor: { ...readyCard.anchor, start: 0, end: 10, markdown: '已不存在的段落。' },
     });
-    await expect(mergeExplainCardIntoPage(subject, 'card-1')).rejects.toThrow();
+    await expect(mergeExplainCardIntoPage(subject, 'card-1', mockGetCard())).rejects.toThrow();
     expect(mockUpdatePage).not.toHaveBeenCalled();
   });
+});
+
+it('重试只从服务端卡片取原文，检查归属和现有锚点，再原位重新生成', () => {
+  const base = prepareExplainCard(subject, 'tangent-space', selection).card;
+  const failed = { ...base, status: 'failed' };
+  mockGetCard.mockReturnValue(failed);
+  mockCreateCard.mockClear();
+  mockRetry.mockReturnValue(base);
+  const retry = () => prepareExplainCard(subject, 'tangent-space', { retryCardId: base.id });
+  const result = retry();
+  expect(result.card.id).toBe(base.id);
+  expect(result.anchorMarkdown).toContain('锚点段落');
+  expect(mockRetry).toHaveBeenCalledWith(base.id, subject.id, 'tangent-space');
+  expect(mockCreateCard).not.toHaveBeenCalled();
+  expect(mockRecordEvidence).not.toHaveBeenCalled();
+  mockRetry.mockClear();
+  for (const diff of [
+    { subjectId: 's2' },
+    { pageSlug: 'other' },
+    { status: 'ready' },
+    { anchor: { ...base.anchor, markdown: '已删除的原文' } },
+  ]) {
+    mockGetCard.mockReturnValue({ ...failed, ...diff });
+    expect(retry).toThrow();
+  }
+  expect(mockRetry).not.toHaveBeenCalled();
+  mockGetCard.mockReturnValue(failed);
+  mockRetry.mockReturnValue(null);
+  expect(retry).toThrow();
+});
+
+it('旧生成晚到时不登记证据、不排例图、不报告生成成功', () => {
+  mockSettleGeneration.mockReturnValueOnce(null);
+  expect(() => finalizeExplainCard({
+    cardId: 'c2', generation: 'old', subjectId: 's1', pageSlug: 'p', section: null,
+    fullText: 'x\n<!--image: y-->',
+  })).toThrow(/generation/i);
+  expect(mockRecordEvidence).not.toHaveBeenCalled();
+  expect(mockEnqueue).not.toHaveBeenCalled();
+});
+
+it('原始 Markdown 指纹变化后不对旧选区建立解释卡', () => {
+  expect(() => prepareExplainCard(subject, 'tangent-space', { ...selection, sourceVersion: 'a'.repeat(64) })).toThrow(/changed/i);
+  expect(mockCreateCard).not.toHaveBeenCalled();
 });

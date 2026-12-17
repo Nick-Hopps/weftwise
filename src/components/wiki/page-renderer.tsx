@@ -2,6 +2,7 @@
 
 import { useMemo, type ReactNode } from 'react';
 import FrontmatterDisplay from './frontmatter-display';
+import { readingMetrics } from '@/lib/reading-metrics';
 import { renderMarkdown } from '@/lib/markdown-client';
 import type { QuizInteractiveContext } from './quiz-block';
 
@@ -37,11 +38,11 @@ interface PageRendererProps {
   narrow?: boolean;
 }
 
-// 默认变量保持 16px / 28px；用户调字号时用相对行高维持同一阅读节奏。
+// 使用服务端阅读偏好，标题、表格、公式和代码各自保持独立字形。
 // break-words：长 URL / 长标识符允许折行；[&_pre]：callout 内嵌套的 ASCII 图也要能横滚——
 // 两者都是为了正文任何内容都不把 main 撑出横向滚动条（窄屏实测溢出最多 403px）。
 const proseClassName = `
-  font-prose text-[length:var(--wiki-body-font-size)] leading-[1.75] text-prose-body break-words
+  wiki-prose font-prose text-[length:var(--wiki-body-font-size)] leading-[var(--wiki-line-height)] text-prose-body break-words
   [&>h1:first-child]:hidden
   [&>h1]:mb-5 [&>h1]:mt-12 [&>h1]:font-display [&>h1]:text-[28px] [&>h1]:font-semibold [&>h1]:leading-9 [&>h1]:tracking-normal [&>h1]:text-prose-heading
   [&>h2]:mb-3 [&>h2]:mt-8 [&>h2]:text-[21px] sm:[&>h2]:mt-10 sm:[&>h2]:text-[23px] [&>h2]:font-semibold [&>h2]:leading-8 [&>h2]:tracking-normal [&>h2]:text-prose-heading
@@ -83,6 +84,7 @@ export default function PageRenderer({
   subjectSlug,
   interactive,
 }: PageRendererProps) {
+  const { minutes } = useMemo(() => readingMetrics(content), [content]);
   const rendered = useMemo(
     () => renderMarkdown(content, titleSlugMap, {
       math: true,
@@ -94,12 +96,13 @@ export default function PageRenderer({
   );
 
   return (
-    <article className="mx-auto w-full min-w-0 max-w-[var(--reading-max-width)] px-5 pb-10 pt-5 sm:px-8 sm:pb-12 sm:pt-10">
+    <article className="wiki-article mx-auto w-full min-w-0 max-w-[var(--reading-max-width)] pb-10 pt-5 sm:pb-12 sm:pt-10">
       {title && (
         <FrontmatterDisplay
           title={title}
           tags={tags}
           sources={sources}
+          minutes={minutes}
           created={created}
           updated={updated}
           actions={actions}

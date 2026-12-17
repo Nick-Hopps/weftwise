@@ -1,22 +1,14 @@
 import * as jobsRepo from '../db/repos/jobs-repo';
-import * as queue from './queue';
+import type { JobStreamEvent } from '@/lib/contracts';
 
-export function emit(
-  jobId: string,
-  type: string,
-  message: string,
-  data?: Record<string, unknown>
-): void {
+export function emit(jobId: string, type: string, message: string, data?: Record<string, unknown>): void {
   jobsRepo.appendJobEvent(jobId, type, message, data);
 }
 
 // Maximum SSE stream lifetime to prevent connection leaks (H4 fix)
 const MAX_STREAM_LIFETIME_MS = 30 * 60 * 1000; // 30 minutes
 
-export function createEventStream(
-  jobId: string,
-  lastEventId?: string
-): ReadableStream {
+export function createEventStream(jobId: string, lastEventId?: string, fullHistory = false): ReadableStream {
   let intervalId: ReturnType<typeof setInterval> | null = null;
   let lifetimeTimerId: ReturnType<typeof setTimeout> | null = null;
   let closed = false;
@@ -38,13 +30,8 @@ export function createEventStream(
     start(controller) {
       const encoder = new TextEncoder();
 
-      function sendSSE(
-        eventId: string,
-        eventType: string,
-        data: unknown
-      ): void {
-        const chunk =
-          `id: ${eventId}\nevent: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`;
+      function sendSSE(eventId: string, eventType: string, data: unknown): void {
+        const chunk = `id: ${eventId}\nevent: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`;
         controller.enqueue(encoder.encode(chunk));
       }
 
@@ -55,37 +42,47 @@ export function createEventStream(
       let lastSeenId: string | undefined = lastEventId;
       let heartbeatCount = 0;
 
-      // Send existing events first
-      const existingEvents = jobsRepo.getJobEvents(jobId, lastSeenId);
-      for (const event of existingEvents) {
-        sendSSE(event.id, event.type, {
-          message: event.message,
-          data: event.dataJson ? JSON.parse(event.dataJson) : null,
-          createdAt: event.createdAt,
-        });
-        lastSeenId = event.id;
+      // 同一份回放逻辑用于首屏、断线续播和增量轮询。详情按批传递任意事件类型，
+      // 旧客户端仍接收原命名事件。批次 ID 是本批最后一条真实记录，终态另发。
+      function sendChanges() {
+        const { events, job } = jobsRepo.getJobStreamSnapshot(jobId, lastSeenId);
+        const size = fullHistory ? 100 : 1;
+        for (let start = 0; start < events.length; start += size) {
+          const batch = events.slice(start, start + size).map((row): JobStreamEvent => ({
+            id: row.id,
+            type: row.type,
+            data: {
+              message: row.message,
+              data: row.dataJson ? JSON.parse(row.dataJson) : null,
+              createdAt: row.createdAt,
+            },
+          }));
+          lastSeenId = batch.at(-1)!.id!;
+          if (fullHistory) sendSSE(lastSeenId, 'job:history', { events: batch });
+          else sendSSE(lastSeenId, batch[0].type, batch[0].data);
+        }
+        if (job && (job.status === 'completed' || job.status === 'failed')) {
+          sendSSE('final', `job:${job.status}`, {
+            status: job.status,
+            resultJson: job.resultJson,
+            completedAt: job.completedAt,
+          });
+          cleanup();
+          controller.close();
+        }
       }
 
-      // Check if job is already terminal after sending existing events
-      const initialJob = queue.get(jobId);
-      if (
-        initialJob &&
-        (initialJob.status === 'completed' || initialJob.status === 'failed')
-      ) {
-        sendSSE('final', `job:${initialJob.status}`, {
-          status: initialJob.status,
-          resultJson: initialJob.resultJson,
-          completedAt: initialJob.completedAt,
-        });
-        cleanup();
-        controller.close();
-        return;
-      }
+      sendChanges();
+      if (closed) return;
 
       // Auto-close after max lifetime to prevent connection leaks
       lifetimeTimerId = setTimeout(() => {
         cleanup();
-        try { controller.close(); } catch { /* already closed */ }
+        try {
+          controller.close();
+        } catch {
+          /* already closed */
+        }
       }, MAX_STREAM_LIFETIME_MS);
 
       // Poll for new events
@@ -99,30 +96,7 @@ export function createEventStream(
             sendHeartbeat();
           }
 
-          const newEvents = jobsRepo.getJobEvents(jobId, lastSeenId);
-          for (const event of newEvents) {
-            sendSSE(event.id, event.type, {
-              message: event.message,
-              data: event.dataJson ? JSON.parse(event.dataJson) : null,
-              createdAt: event.createdAt,
-            });
-            lastSeenId = event.id;
-          }
-
-          // Check if job has reached terminal state
-          const job = queue.get(jobId);
-          if (
-            job &&
-            (job.status === 'completed' || job.status === 'failed')
-          ) {
-            sendSSE('final', `job:${job.status}`, {
-              status: job.status,
-              resultJson: job.resultJson,
-              completedAt: job.completedAt,
-            });
-            cleanup();
-            controller.close();
-          }
+          sendChanges();
         } catch {
           cleanup();
           controller.close();

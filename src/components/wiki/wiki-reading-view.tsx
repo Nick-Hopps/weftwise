@@ -1,27 +1,32 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { isPlainEscape } from '@/lib/keyboard';
+import { createPortal } from 'react-dom';
+import { useReadingSession } from '@/hooks/use-reading-session';
+import { readingLabel } from '@/lib/reading-navigation';
+import { ReadingFeedback, ReadingUpdates } from './reading-updates';
+import { useReadingDock } from '@/components/layout/reading-dock';
+import { withSubjectParam } from '@/lib/subject-nav';
+import { readingInset, useReadingResizeAnchor } from './use-reading-resize-anchor';
+import { hasWorkspaceOverlay, ReaderLayoutContext } from '@/components/layout/workspace-layout';
+import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import {
-  FileCode2,
-  FileText,
-  Globe,
-  ExternalLink,
-  Link2,
-  Loader2,
-  NotebookPen,
-  X,
-} from 'lucide-react';
+import { Columns2, History, Link2, Loader2, X } from 'lucide-react';
+import { ReadingFooter } from './reading-footer';
 import { ReadingConnections } from './reading-connections';
 import PageRenderer from './page-renderer';
-import { HtmlSourceFrame } from './html-source-frame';
-import { UrlSourcePreview } from './url-source-preview';
+import { ComparisonColumns, SourcePanel } from './source-comparison';
+import { useUIStore } from '@/stores/ui-store';
 import { OverlayPortal, useOverlayMotion } from '@/components/ui/overlay-portal';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { IconButton } from '@/components/ui/icon-button';
+import { carryReadingPosition } from './editor-state';
+import { capturePosition } from './reading-position';
 import { PageActions } from './page-actions';
 import { SelectionAskButton } from './selection-ask-button';
+import { useCurrentSubject } from '@/hooks/use-current-subject';
+import { ExplainCardControls } from './explain-card';
 import { ExplainCardsLayer } from './explain-cards-layer';
 import { HighlightsLayer } from './highlights-layer';
 import { useMatchesMobile } from '@/hooks/use-matches-mobile';
@@ -32,11 +37,9 @@ import { usePageReadBeacon } from './use-page-read-beacon';
 import { ArticleToc } from './article-toc';
 import { SectionLabel } from '@/components/ui/panel';
 import { useApiFetch } from '@/lib/api-fetch';
-import { renderMarkdown } from '@/lib/markdown-client';
-import { cn } from '@/lib/cn';
 import { findScrollContainer, restoreViewportTop, viewportTopWithin } from '@/lib/scroll-anchor';
 import { extractArticleToc } from '@/lib/article-toc';
-import type { PageSourceDoc, PageSourceFormat, ReadingConnectionsData } from '@/lib/contracts';
+import type { PageSourceDoc, ReadingConnectionsData, ReadingFooterData, ReadingScope } from '@/lib/contracts';
 import { useI18n } from '@/components/i18n-provider';
 
 interface BacklinkItem {
@@ -59,6 +62,9 @@ interface WikiReadingViewProps {
   subjectSlug: string;
   backlinks: BacklinkItem[];
   connections?: ReadingConnectionsData;
+  reading?: ReadingScope;
+  sourceVersion?: string;
+  footer?: ReadingFooterData;
   /** How many ingested source documents back this page (drives the toggle). */
   sourceCount: number;
 }
@@ -117,115 +123,150 @@ function restoreCardAnchor(root: HTMLElement | null, pending: PendingAnchor): vo
 }
 
 export default function WikiReadingView(props: WikiReadingViewProps) {
-  const { backlinks, connections, sourceCount, editHref, ...rendererProps } = props;
+  const { backlinks, connections, reading, footer, sourceCount, sourceVersion, editHref, ...rendererProps } = props;
   const { slug } = rendererProps;
   const apiFetch = useApiFetch();
   const articleRef = useRef<HTMLDivElement>(null);
 
-  const [split, setSplit] = useState(false);
-  const [docs, setDocs] = useState<PageSourceDoc[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
+  const [split, setSplit] = useState<boolean | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [quote, setQuote] = useState('');
+  const [attempt, retry] = useState(0);
+  const [result, setResult] = useState<{ key: string; docs: PageSourceDoc[] | null; error: string | null }>();
+  const ask = useUIStore((s) => s.askAboutSelection);
   const { t } = useI18n();
   const canSplit = sourceCount > 0;
-  const showSplit = split && canSplit;
+  const showSplit = split === true && canSplit;
   const isMobile = useMatchesMobile();
   const scrollInColumn = showSplit && !isMobile;
-  const layoutAnchor = useRef<{ start: string; top: number } | null>(null);
-  const changeSplit = useCallback((next: boolean) => {
-    const root = articleRef.current;
-    if (root && !isMobile) {
-      const container = scrollInColumn ? root : findScrollContainer(root);
-      if (container && container.scrollTop > 0) {
-        const top = container.getBoundingClientRect().top;
-        const block = Array.from(root.querySelectorAll<HTMLElement>('[data-md-block-start]'))
-          .find(el => el.getBoundingClientRect().bottom > top + 32);
-        if (block) layoutAnchor.current = { start: block.dataset.mdBlockStart!, top: viewportTopWithin(container, block) };
-      }
-    }
-    setSplit(next);
-  }, [isMobile, scrollInColumn]);
-  const closeSources = useCallback(() => changeSplit(false), [changeSplit]);
+  const covered = showSplit && (isMobile || expanded);
+  const reportReader = useContext(ReaderLayoutContext);
   useLayoutEffect(() => {
-    const anchor = layoutAnchor.current;
-    layoutAnchor.current = null;
-    if (!anchor) return;
-    const block = Array.from(articleRef.current?.querySelectorAll<HTMLElement>('[data-md-block-start]') ?? [])
-      .find(el => el.dataset.mdBlockStart === anchor.start);
-    const container = block && findScrollContainer(block);
-    if (block && container) restoreViewportTop(container, block, anchor.top);
-  }, [scrollInColumn]);
+    reportReader({ slug, subjectSlug: props.subjectSlug, comparing: scrollInColumn });
+    return () => reportReader(null);
+  }, [reportReader, slug, props.subjectSlug, scrollInColumn]);
+  const layoutAnchor = useRef<{ start: string; top: number } | null>(null);
+  const changeSplit = useCallback(
+    (next: boolean) => {
+      const root = articleRef.current;
+      if (root && !isMobile) {
+        const container = scrollInColumn ? root : findScrollContainer(root);
+        if (container && container.scrollTop > 0) {
+          const inset = readingInset(root);
+          const top = container.getBoundingClientRect().top + inset;
+          const block = Array.from(root.querySelectorAll<HTMLElement>('[data-md-block-start]')).find(
+            (el) => el.getBoundingClientRect().bottom > top + 32,
+          );
+          if (block)
+            layoutAnchor.current = {
+              start: block.dataset.mdBlockStart!,
+              top: viewportTopWithin(container, block) - inset,
+            };
+        }
+      }
+      if (!next) {
+        setQuote('');
+        setExpanded(false);
+      }
+      setSplit(next);
+    },
+    [isMobile, scrollInColumn],
+  );
+  const closeSources = useCallback(() => changeSplit(false), [changeSplit]);
+  // 临时单栏可能仍带着上一篇的滚动偏移，不能用它补偿第一帧分栏。
+  const layoutReady = !canSplit || split !== null;
+  useReadingResizeAnchor(articleRef, scrollInColumn, props.content, layoutAnchor, layoutReady);
   useEffect(() => {
     if (!scrollInColumn) return;
     const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing &&
-          !document.querySelector('[role="dialog"]:not([inert])')) closeSources();
+      if (!isPlainEscape(e) || hasWorkspaceOverlay())
+        return;
+      e.preventDefault();
+      if (expanded) setExpanded(false);
+      else closeSources();
     };
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
-  }, [scrollInColumn, closeSources]);
+  }, [scrollInColumn, closeSources, expanded]);
 
   // Restore the reader's split preference after hydration (avoids SSR mismatch).
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    setSplit(window.localStorage.getItem(SPLIT_KEY) === '1');
+    try {
+      setSplit(window.localStorage.getItem(SPLIT_KEY) === '1');
+    } catch {
+      setSplit(false);
+    }
   }, []);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    window.localStorage.setItem(SPLIT_KEY, split ? '1' : '0');
-  }, [split]);
+    if (split === null || !canSplit) return;
+    try {
+      window.localStorage.setItem(SPLIT_KEY, split ? '1' : '0');
+    } catch {
+      // 不支持本机存储时仍可临时切换。
+    }
+  }, [split, canSplit]);
 
   // Reset the toggle when navigating to a page with no sources.
   useEffect(() => {
     if (!canSplit) setSplit(false);
   }, [canSplit]);
 
-  // Drop cached sources when navigating between pages.
-  useEffect(() => {
-    setDocs(null);
-    setError(null);
+  const subject = useCurrentSubject();
+  const canAnnotate = Boolean(
+    subject.id && subject.slug === props.subjectSlug && (!reading || subject.id === reading.subjectId),
+  );
+  const key = JSON.stringify([props.subjectSlug, slug, reading?.subjectId, reading?.bodyVersion, attempt]);
+  const ready = !reading || canAnnotate;
+  const current = ready && result?.key === key ? result : undefined;
+  useLayoutEffect(() => {
+    setQuote('');
+    setExpanded(false);
   }, [props.subjectSlug, slug]);
-
-  // Fetch source documents lazily, the first time the panel is opened.
-  // Deps are intentionally minimal: including `loading`/`apiFetch` here would
-  // cancel the in-flight request on the next render and deadlock the spinner.
+  // 恢复上次对照时，工作区可能还处于另一个主题。先核对身份再取文件。
   useEffect(() => {
-    if (!showSplit || docs !== null) return;
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    (async () => {
+    if (!showSplit || !ready || current) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void (async () => {
       try {
-        const res = await apiFetch(`/api/sources?slug=${encodeURIComponent(slug)}`);
-        if (!res.ok) throw new Error(`Failed to load sources (${res.status})`);
+        const res = await apiFetch(`/api/sources?slug=${encodeURIComponent(slug)}`, { signal });
+        if (!res.ok) throw new Error(String(res.status));
         const data = (await res.json()) as { sources: PageSourceDoc[] };
-        if (!cancelled) setDocs(data.sources ?? []);
+        if (!signal.aborted) setResult({ key, docs: data.sources ?? [], error: null });
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        if (!cancelled) setLoading(false);
+        if (!signal.aborted) setResult({ key, docs: null, error: String(err) });
       }
     })();
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showSplit, docs, slug, props.subjectSlug]);
-
-  // 深入解释卡片（P2）：锚点绑定 canonical 正文。
-  const explainCards = useExplainCards(slug);
-  // 选中文本高亮：与卡片同为锚定正文的旁路实体，但不进 LLM 输入、不写证据。
-  const pageHighlights = usePageHighlights(slug);
-  const highlightSelectionSafe = useCallback(
-    (input: Parameters<typeof pageHighlights.createHighlight>[0]) => {
-      void pageHighlights.createHighlight(input).catch((err) => {
-        console.error('[highlight] create failed:', err);
-      });
-    },
-    [pageHighlights.createHighlight], // eslint-disable-line react-hooks/exhaustive-deps
-  );
+    return () => controller.abort();
+  }, [showSplit, ready, current, key, apiFetch, slug]);
+  const session = useReadingSession({
+    articleRef,
+    inColumn: scrollInColumn,
+    covered,
+    slug,
+    content: props.content,
+    // 等首个真实滚动区确定后再消费历史、章节、编辑移交和搜索目标。
+    reading: layoutReady ? reading : undefined,
+  });
+  const tracking = reading && canAnnotate && subject.id === reading.subjectId;
+  const explainCards = useExplainCards(slug, props.subjectSlug);
+  const pageHighlights = usePageHighlights(canAnnotate ? slug : null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [retainedCard, setRetainedCard] = useState<string | null>(null);
+  const notice = failure || (retainedCard && t('explainCard.mergeRetained'));
+  useEffect(() => {
+    setFailure(null);
+    setRetainedCard(null);
+  }, [props.subjectSlug, slug]);
+  const saveHighlight = async (operation: Promise<void>) => {
+    setFailure(null);
+    try {
+      await operation;
+    } catch {
+      setFailure(t('highlight.changeError'));
+    }
+  };
   const router = useRouter();
   // 并入会分两步改变页面高度（卡片被删 + 正文插入新内容），而整篇正文的 DOM 节点
   // 在 RSC 刷新时被 React 全部换掉，浏览器的 scroll anchoring 锚点随之失效——实测
@@ -235,7 +276,8 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     async (id: string) => {
       pendingAnchorRef.current = captureCardAnchor(articleRef.current, id);
       try {
-        await explainCards.mergeCard(id); // 失败由卡片组件的 run() 捕获展示
+        const retained = await explainCards.mergeCard(id);
+        setRetainedCard((current) => (retained ? id : current === id ? null : current));
       } catch (err) {
         pendingAnchorRef.current = null;
         throw err;
@@ -265,16 +307,6 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
       clearTimeout(timer);
     };
   }, [props.content, explainCards.cards]);
-  // 生成入口的 promise 不能裸挂（评审 I-2）：prepare 400/网络失败要么有 failed 卡片
-  // 兜底（invalidate 已在 hook finally 里），要么至少不产生 unhandled rejection。
-  const explainSelectionSafe = useCallback(
-    (selection: Parameters<typeof explainCards.explainSelection>[0]) => {
-      void explainCards.explainSelection(selection).catch((err) => {
-        console.error('[explain-card] generation failed:', err);
-      });
-    },
-    [explainCards.explainSelection], // eslint-disable-line react-hooks/exhaustive-deps
-  );
   const tocHeadings = useMemo(() => extractArticleToc(props.content), [props.content]);
   // memo 化：renderMarkdown 的 useMemo 依赖它，每次渲染新建对象会让整篇正文重渲。
   const interactive = useMemo(
@@ -287,6 +319,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   usePageReadBeacon({
     containerRef: articleRef,
     useContainerScroll: scrollInColumn,
+    covered: covered || !!session.comparing,
     slug,
     subjectSlug: props.subjectSlug,
   });
@@ -294,6 +327,12 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const actions = (
     <PageActions
       editHref={editHref}
+      onEdit={() => {
+        const root = articleRef.current;
+        const scroll = scrollInColumn ? root : document.getElementById('main-content');
+        if (root && scroll && reading && canAnnotate)
+          carryReadingPosition('editor', reading.subjectId, slug, capturePosition(root, scroll, props.content));
+      }}
       sourceCount={sourceCount}
       splitOn={showSplit}
       onToggleSplit={() => changeSplit(!showSplit)}
@@ -303,6 +342,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const article = (
     <div className="wiki-reading-layout">
       <ArticleToc
+        managedAnchor={!!reading}
         headings={tocHeadings}
         containerRef={articleRef}
         useContainerScroll={scrollInColumn}
@@ -315,90 +355,213 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
           interactive={interactive}
           content={props.content}
           actions={actions}
-          headerExtra={<ReadingConnections links={connections} subjectSlug={props.subjectSlug} position="before" />}
+          headerExtra={
+            <>
+              {tracking && (
+                <ReadingUpdates
+                  key={reading.bodyVersion}
+                  reading={reading}
+                  session={session}
+                  slug={slug}
+                  title={props.title}
+                />
+              )}
+              <ReadingConnections links={connections} subjectSlug={props.subjectSlug} />
+              {explainCards.isError && (
+                <div role="alert" className="mb-4 flex items-center gap-2 font-sans text-sm text-danger">
+                  {t('explainCard.loadError')}
+                  <button
+                    type="button"
+                    className="focus-ring text-link"
+                    onClick={() => void explainCards.refetch()}
+                  >
+                    {t('common.retry')}
+                  </button>
+                </div>
+              )}
+              <ExplainCardControls cards={explainCards.cards} onCollapseAll={explainCards.collapseAll} />
+            </>
+          }
         />
-        <ReadingConnections links={connections} subjectSlug={props.subjectSlug} position="after" />
-        <Backlinks backlinks={backlinks} />
+        {footer ? (
+          <ReadingFooter data={footer} subjectSlug={props.subjectSlug} />
+        ) : (
+          <Backlinks backlinks={backlinks} />
+        )}
       </div>
     </div>
   );
 
   const sources = (
-    <div className="flex h-full min-h-0 flex-col bg-surface">
-      <div className="flex shrink-0 items-center justify-between border-b border-border px-3 py-1 text-sm font-medium">
-        {t('wiki.sources.count', { count: sourceCount })}
-        <IconButton data-initial-focus aria-label={t('common.close')} onClick={closeSources}><X /></IconButton>
-      </div>
-      <div className="min-h-0 flex-1"><SourcesPane docs={docs} loading={loading} error={error} /></div>
-    </div>
+    <SourcePanel
+      key={key}
+      docs={current?.docs ?? null}
+      loading={!current}
+      error={current?.error ?? null}
+      quote={quote}
+      expanded={expanded}
+      close={closeSources}
+      retry={() => retry((count) => count + 1)}
+      toggle={isMobile ? undefined : () => setExpanded((value) => !value)}
+      onQuote={(doc, text) => {
+        if (!canAnnotate) return;
+        if (isMobile) closeSources();
+        ask({ section: null, text, source: { id: doc.id, title: doc.title || doc.name } });
+      }}
+    />
   );
 
-  if (scrollInColumn) {
-    return (
-      <div className="flex flex-col lg:h-[calc(100vh-var(--header-height))]">
-        <div className="grid grid-cols-1 lg:grid-cols-2 lg:flex-1 lg:min-h-0">
-          <div ref={articleRef} className="wiki-reading-container relative min-w-0 lg:overflow-y-auto">
-            <ReadingProgress containerRef={articleRef} useContainerScroll={scrollInColumn} />
-            {article}
-            <SelectionAskButton
-              containerRef={articleRef}
-              onExplain={explainSelectionSafe}
-              onHighlight={highlightSelectionSafe}
-            />
-            <HighlightsLayer
-              containerRef={articleRef}
-              body={props.content}
-              highlights={pageHighlights.highlights}
-              onRecolor={pageHighlights.recolorHighlight}
-              onRemove={pageHighlights.removeHighlight}
-            />
-            <ExplainCardsLayer
-              containerRef={articleRef}
-              body={props.content}
-              cards={explainCards.cards}
-              streaming={explainCards.streaming}
-              onPatch={explainCards.patchCard}
-              onRemove={explainCards.removeCard}
-              onMerge={mergeCardAndRefresh}
-            />
-          </div>
-          <div className="min-w-0 border-t border-border bg-canvas lg:border-l lg:border-t-0 lg:min-h-0 lg:overflow-hidden">
-            {sources}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div ref={articleRef} className="wiki-reading-container relative flex min-h-full flex-col">
-      <OverlayPortal>
-        {showSplit && <SourceDrawer close={closeSources}>{sources}</SourceDrawer>}
-      </OverlayPortal>
-      <ReadingProgress containerRef={articleRef} />
-      {article}
+  const dock = useReadingDock();
+  const preparing = explainCards.generating && !explainCards.streaming;
+  const annotations = (
+    <>
+      {canAnnotate &&
+        dock?.infoSlot &&
+        createPortal(
+          <div className="space-y-4">
+            <dl className="grid grid-cols-[1fr_auto] gap-3 text-[13px]">
+              {tracking && (
+                <>
+                  <dt className="text-foreground-secondary">{t('reading.state')}</dt>
+                  <dd className="text-right tabular-nums">
+                    {session.record === undefined ? '—' : readingLabel(t, session.record)}
+                  </dd>
+                </>
+              )}
+              <dt className="text-foreground-secondary">{t('reader.highlightCount')}</dt>
+              <dd className="tabular-nums">{pageHighlights.count ?? '—'}</dd>
+              <dt className="text-foreground-secondary">{t('reader.noteCount')}</dt>
+              <dd className="tabular-nums">{explainCards.count ?? '—'}</dd>
+            </dl>
+            <div className="flex flex-col items-start gap-1 border-t border-border-subtle pt-3 text-sm">
+              {canSplit && (
+                <button
+                  type="button"
+                  className="focus-ring inline-flex items-center gap-2 rounded py-1.5 text-link"
+                  onClick={() => {
+                    dock.slots?.onNavigate?.();
+                    changeSplit(true);
+                  }}
+                >
+                  <Columns2 aria-hidden className="h-4 w-4" />
+                  {t('reader.compareDetails')}
+                </button>
+              )}
+              <Link
+                className="focus-ring inline-flex items-center gap-2 rounded py-1.5 text-foreground-secondary hover:text-link"
+                href={withSubjectParam('/history', props.subjectSlug)}
+                onClick={(event) => {
+                  if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey)
+                    dock.slots?.onNavigate?.();
+                }}
+              >
+                <History aria-hidden className="h-4 w-4" />
+                {t('reader.history')}
+              </Link>
+            </div>
+          </div>,
+          dock.infoSlot,
+        )}
       <SelectionAskButton
+        key={sourceVersion}
+        sourceVersion={sourceVersion}
         containerRef={articleRef}
-        onExplain={explainSelectionSafe}
-        onHighlight={highlightSelectionSafe}
+        onCompare={
+          canSplit && canAnnotate
+            ? (text) => {
+                setQuote(text);
+                if (!showSplit) changeSplit(true);
+              }
+            : undefined
+        }
+        onExplain={
+          canAnnotate && !explainCards.generating
+            ? (selection) => {
+                setFailure(null);
+                void explainCards.explainSelection(selection).catch(() => setFailure(t('explainCard.failed')));
+              }
+            : undefined
+        }
+        onHighlight={
+          canAnnotate ? (input) => void saveHighlight(pageHighlights.createHighlight(input)) : undefined
+        }
       />
       <HighlightsLayer
         containerRef={articleRef}
         body={props.content}
         highlights={pageHighlights.highlights}
-        onRecolor={pageHighlights.recolorHighlight}
-        onRemove={pageHighlights.removeHighlight}
+        onRecolor={(id, color) => saveHighlight(pageHighlights.recolorHighlight(id, color))}
+        onRemove={(id) => saveHighlight(pageHighlights.removeHighlight(id))}
       />
+      {tracking && !notice && !preparing && (
+        <ReadingFeedback key={reading.bodyVersion} session={session} refresh={() => router.refresh()} />
+      )}
+      {(notice || preparing) && (
+        <div
+          role={preparing ? 'status' : 'alert'}
+          className="fixed bottom-6 left-1/2 z-overlay flex w-max max-w-[90vw] -translate-x-1/2 items-center gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm shadow-lg"
+        >
+          {preparing ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+              {t('explainCard.inProgress')}
+              <button type="button" className="focus-ring text-link" onClick={explainCards.stop}>
+                {t('explainCard.stop')}
+              </button>
+            </>
+          ) : (
+            <>
+              {notice}
+              <IconButton
+                aria-label={t('common.close')}
+                onClick={() => (failure ? setFailure(null) : setRetainedCard(null))}
+              >
+                <X />
+              </IconButton>
+            </>
+          )}
+        </div>
+      )}
+    </>
+  );
+
+  // 批注自身不随对照布局卸载。只将已有挂载点移到新的正文，保留本页的草稿与冲突提示。
+  return (
+    <>
+      {scrollInColumn ? (
+        <ComparisonColumns expanded={expanded} source={sources}>
+          <div ref={articleRef} className="wiki-reading-container relative min-w-0 overflow-y-auto">
+            <ReadingProgress containerRef={articleRef} useContainerScroll />
+            {article}
+            {annotations}
+          </div>
+        </ComparisonColumns>
+      ) : (
+        <div ref={articleRef} className="wiki-reading-container relative flex min-h-full flex-col">
+          <OverlayPortal>{showSplit && <SourceDrawer close={closeSources}>{sources}</SourceDrawer>}</OverlayPortal>
+          <ReadingProgress containerRef={articleRef} />
+          {article}
+          {annotations}
+        </div>
+      )}
       <ExplainCardsLayer
+        key={JSON.stringify([subject.id, props.subjectSlug, slug])}
+        inColumn={scrollInColumn}
         containerRef={articleRef}
         body={props.content}
         cards={explainCards.cards}
         streaming={explainCards.streaming}
+        stoppedId={explainCards.stoppedId}
+        onRetry={explainCards.generating ? undefined : explainCards.retryCard}
+        onStop={explainCards.stop}
         onPatch={explainCards.patchCard}
-        onRemove={explainCards.removeCard}
+        onRemove={async (id) => {
+          await explainCards.removeCard(id);
+          setRetainedCard((current) => (current === id ? null : current));
+        }}
         onMerge={mergeCardAndRefresh}
       />
-    </div>
+    </>
   );
 }
 
@@ -407,9 +570,18 @@ function SourceDrawer({ close, children }: { close: () => void; children: React.
   const motion = useOverlayMotion();
   const ref = useDialogFocus(!motion?.inert, true, close);
   return (
-    <div {...motion} data-motion="drawer-right" ref={ref} role="dialog" aria-modal="true"
-      aria-label={t('wiki.sources.heading')} className="fixed inset-0 z-sheet flex justify-end bg-overlay/40"
-      onClick={e => { if (e.target === e.currentTarget) close(); }}>
+    <div
+      {...motion}
+      data-motion="drawer-right"
+      ref={ref}
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('wiki.sources.heading')}
+      className="fixed inset-0 z-sheet flex justify-end bg-overlay/40"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+    >
       <div className="h-full min-w-0 w-full max-w-xl shadow-lg">{children}</div>
     </div>
   );
@@ -440,147 +612,5 @@ function Backlinks({ backlinks }: { backlinks: BacklinkItem[] }) {
         </ul>
       </div>
     </div>
-  );
-}
-
-// ── Sources pane ──────────────────────────────────────────────────────────────
-
-const FORMAT_ICON: Record<PageSourceFormat, typeof FileText> = {
-  pdf: FileText,
-  markdown: FileCode2,
-  html: Globe,
-  text: NotebookPen,
-};
-
-function SourcesPane({
-  docs,
-  loading,
-  error,
-}: {
-  docs: PageSourceDoc[] | null;
-  loading: boolean;
-  error: string | null;
-}) {
-  const { t } = useI18n();
-  const [active, setActive] = useState('');
-  if (error) return <div role="alert" className="p-8 text-sm text-danger">{error}</div>;
-
-  if (loading || docs === null) {
-    return (
-      <div className="flex h-full items-center justify-center gap-2 p-8 text-sm text-foreground-tertiary">
-        <Loader2 className="h-4 w-4 animate-spin" /> {t('wiki.sources.loading')}
-      </div>
-    );
-  }
-  if (docs.length === 0) {
-    return (
-      <div className="p-8 text-sm text-foreground-tertiary">
-        {t('wiki.sources.empty')}
-      </div>
-    );
-  }
-
-  const src = docs.find(d => d.id === active) ?? docs[0];
-  const Icon = FORMAT_ICON[src.format];
-  function label(doc: PageSourceDoc) {
-    const site = doc.sourceUrl?.split('/')[2];
-    return [...new Set([doc.title, site, doc.name].filter(Boolean))].join(' · ');
-  }
-
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 space-y-1 border-b border-border px-3 py-2">
-        <div className="flex items-center gap-2">
-          <Icon className="h-4 w-4 shrink-0 text-accent" />
-          <select aria-label={t('wiki.sources.choose')} value={src.id} onChange={e => setActive(e.target.value)}
-            className="h-9 min-w-0 flex-1 truncate rounded-md border border-border bg-surface px-2 text-sm">
-            {docs.map((doc, index) => <option key={doc.id} value={doc.id}>{index + 1}. {doc.added && doc.added + ' · '}{label(doc)}</option>)}
-          </select>
-        </div>
-        {label(src).length > 14 && (
-          <div className="max-h-[12dvh] overflow-auto break-all text-xs text-foreground-secondary">{label(src)}</div>
-        )}
-      </div>
-
-      {/* source meta line */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle bg-surface px-4 py-2.5 text-xs text-foreground-tertiary">
-        <span className="font-semibold uppercase tracking-wide text-foreground-secondary">
-          {src.meta ?? src.format}
-        </span>
-        {src.truncated && (
-          <>
-            <span className="opacity-50">·</span>
-            <span>{t('wiki.previewTruncated')}</span>
-          </>
-        )}
-        <span className="ml-auto inline-flex flex-wrap items-center gap-3">
-          {src.sourceUrl && (
-            <a
-              href={src.sourceUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
-            >
-              <ExternalLink className="h-3 w-3" /> {t('source.openOriginal')}
-            </a>
-          )}
-        </span>
-      </div>
-
-      {/* document body */}
-      <div key={src.id} className={cn('motion-content min-h-0 flex-1 overflow-auto overscroll-contain', src.format === 'pdf' ? 'bg-canvas' : 'bg-surface')}>
-        <SourceBody source={src} />
-      </div>
-    </div>
-  );
-}
-
-function SourceBody({ source }: { source: PageSourceDoc }) {
-  // PDF/HTML 与首页一致：直接由浏览器加载完整原始文件（PDF 原生阅读器 / 沙箱 iframe）。
-  const rawUrl = `/api/sources/${source.id}/raw`;
-
-  if (source.format === 'pdf') {
-    return (
-      <iframe src={rawUrl} title={source.name} className="h-[80vh] w-full border-0 lg:h-full" />
-    );
-  }
-
-  if (source.format === 'markdown') {
-    return (
-      <div className="mx-auto max-w-[66ch] break-words px-5 pb-[72px] pt-6 sm:px-7">
-        <div className="font-prose text-[length:var(--wiki-body-font-size)] leading-[1.75] text-prose-body [&_blockquote]:my-4 [&_blockquote]:border-l-2 [&_blockquote]:border-prose-quote [&_blockquote]:pl-4 [&_code]:rounded-sm [&_code]:bg-prose-code-bg [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.875em] [&_h1]:mb-3 [&_h1]:mt-6 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:text-prose-heading [&_h2]:mb-2 [&_h2]:mt-5 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-prose-heading [&_li]:mb-1 [&_ol]:mb-4 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:mb-4 [&_pre]:my-4 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-prose-code-bg [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-sm [&_strong]:font-semibold [&_strong]:text-prose-heading [&_ul]:mb-4 [&_ul]:list-disc [&_ul]:pl-6">
-          {renderMarkdown(source.text ?? '')}
-        </div>
-      </div>
-    );
-  }
-
-  if (source.format === 'html') {
-    if (source.sourceUrl) {
-      return (
-        <UrlSourcePreview
-          src={source.sourceUrl}
-          title={source.name}
-          readerText={source.text}
-          readerTextTruncated={source.readerTextTruncated}
-          className="h-[80vh] lg:h-full"
-        />
-      );
-    }
-    return (
-      <HtmlSourceFrame
-        src={rawUrl}
-        title={source.name}
-        safety={source.htmlSafety}
-        className="h-[80vh] lg:h-full"
-      />
-    );
-  }
-
-  // text
-  return (
-    <pre className="m-0 max-w-[78ch] whitespace-pre-wrap break-words px-7 pb-[72px] pt-7 font-mono text-[13px] leading-[21px] text-prose-body">
-      {source.text}
-    </pre>
   );
 }

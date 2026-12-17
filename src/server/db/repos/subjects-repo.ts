@@ -1,8 +1,13 @@
 import { randomUUID } from 'crypto';
 import { eq, asc, sql } from 'drizzle-orm';
 import { getDb, getRawDb } from '../client';
-import { subjects, pages } from '../schema';
-import type { Subject } from '@/lib/contracts';
+import { subjects, subjectAppearance, pages, sources } from '../schema';
+import {
+  DEFAULT_SUBJECT_APPEARANCE,
+  SubjectAppearanceSchema,
+  type Subject,
+  type SubjectAppearance,
+} from '@/lib/contracts';
 import { SUBJECT_SLUG_RE } from '@/lib/slug';
 import { GENERAL_SUBJECT_SLUG } from '@/server/wiki/page-identity';
 
@@ -26,20 +31,25 @@ export class SubjectError extends Error {
   }
 }
 
+// 老主题没有外观行，读取时补默认值，避免启动时为全部历史主题写入。
+function subjectQuery() {
+  return getDb()
+    .select({ subject: subjects, appearance: subjectAppearance })
+    .from(subjects)
+    .leftJoin(subjectAppearance, eq(subjectAppearance.subjectId, subjects.id));
+}
+
 export function listSubjects(): Subject[] {
-  const db = getDb();
-  return db.select().from(subjects).orderBy(asc(subjects.name)).all().map(rowToSubject);
+  return subjectQuery().orderBy(asc(subjects.name)).all().map(rowToSubject);
 }
 
 export function getById(id: string): Subject | null {
-  const db = getDb();
-  const row = db.select().from(subjects).where(eq(subjects.id, id)).get();
+  const row = subjectQuery().where(eq(subjects.id, id)).get();
   return row ? rowToSubject(row) : null;
 }
 
 export function getBySlug(slug: string): Subject | null {
-  const db = getDb();
-  const row = db.select().from(subjects).where(eq(subjects.slug, slug)).get();
+  const row = subjectQuery().where(eq(subjects.slug, slug)).get();
   return row ? rowToSubject(row) : null;
 }
 
@@ -51,7 +61,8 @@ export function getBySlugOrThrow(slug: string): Subject {
   return subject;
 }
 
-export interface CreateSubjectInput {
+export interface CreateSubjectInput extends Partial<SubjectAppearance> {
+  augmentationLevel?: Subject['augmentationLevel'];
   slug: string;
   name: string;
   description?: string;
@@ -75,13 +86,20 @@ export function create(input: CreateSubjectInput): Subject {
     slug,
     name: input.name.trim(),
     description: input.description?.trim() ?? '',
-    augmentationLevel: 'standard',
+    icon: input.icon ?? DEFAULT_SUBJECT_APPEARANCE.icon,
+    color: input.color ?? DEFAULT_SUBJECT_APPEARANCE.color,
+    augmentationLevel: input.augmentationLevel ?? 'standard',
     createdAt: now,
     updatedAt: now,
   };
 
-  const db = getDb();
-  db.insert(subjects).values(subject).run();
+  getDb().transaction((tx) => {
+    const { icon, color, ...row } = subject;
+    tx.insert(subjects).values(row).run();
+    if (input.icon || input.color) {
+      tx.insert(subjectAppearance).values({ subjectId: subject.id, icon, color }).run();
+    }
+  });
   return subject;
 }
 
@@ -105,6 +123,7 @@ function insertGeneralSubject(sqlite: ReturnType<typeof getRawDb>): Subject {
   const now = new Date().toISOString();
   const subject: Subject = {
     id: randomUUID(),
+    ...DEFAULT_SUBJECT_APPEARANCE,
     slug: GENERAL_SUBJECT_SLUG,
     name: DEFAULT_SUBJECT_NAME,
     description: '',
@@ -172,7 +191,7 @@ export function ensureGeneralSubject(): EnsureDefaultSubjectResult {
   return ensure.immediate();
 }
 
-export interface RenameSubjectInput {
+export interface RenameSubjectInput extends Partial<SubjectAppearance> {
   name?: string;
   description?: string;
 }
@@ -187,9 +206,17 @@ export function rename(id: string, input: RenameSubjectInput): Subject {
   if (input.name !== undefined) updates.name = input.name.trim();
   if (input.description !== undefined) updates.description = input.description.trim();
 
-  const db = getDb();
-  db.update(subjects).set(updates).where(eq(subjects.id, id)).run();
-  return { ...subject, ...updates } as Subject;
+  return getDb().transaction((tx) => {
+    tx.update(subjects).set(updates).where(eq(subjects.id, id)).run();
+    const { icon, color } = input;
+    if (icon || color) {
+      tx.insert(subjectAppearance)
+        .values({ subjectId: id, icon, color })
+        .onConflictDoUpdate({ target: subjectAppearance.subjectId, set: { icon, color } })
+        .run();
+    }
+    return getById(id)!;
+  });
 }
 
 export function countPages(subjectId: string): number {
@@ -197,17 +224,37 @@ export function countPages(subjectId: string): number {
   const result = db
     .select({ count: sql<number>`count(*)` })
     .from(pages)
-    .where(sql`${pages.subjectId} = ${subjectId}
+    .where(
+      sql`${pages.subjectId} = ${subjectId}
       AND NOT EXISTS (
         SELECT 1 FROM json_each(CASE WHEN json_valid(${pages.tags}) THEN ${pages.tags} ELSE '[]' END)
         WHERE value = 'meta'
-      )`)
+      )`,
+    )
     .get();
   return Number(result?.count ?? 0);
 }
 
-function rowToSubject(row: typeof subjects.$inferSelect): Subject {
+export function countSources(subjectId: string): number {
+  return (
+    getDb()
+      .select({ count: sql<number>`count(*)` })
+      .from(sources)
+      .where(eq(sources.subjectId, subjectId))
+      .get()?.count ?? 0
+  );
+}
+
+function rowToSubject({
+  subject: row,
+  appearance,
+}: {
+  subject: typeof subjects.$inferSelect;
+  appearance: typeof subjectAppearance.$inferSelect | null;
+}): Subject {
+  const parsed = SubjectAppearanceSchema.safeParse(appearance);
   return {
+    ...(parsed.success ? parsed.data : DEFAULT_SUBJECT_APPEARANCE),
     id: row.id,
     slug: row.slug,
     name: row.name,
@@ -403,11 +450,13 @@ export function deleteWithContents(
     sqlite.prepare(`DELETE FROM explain_card_assets WHERE card_id IN (SELECT id FROM explain_cards WHERE subject_id = ?)`).run(id);
     sqlite.prepare(`DELETE FROM explain_cards WHERE subject_id = ?`).run(id);
     sqlite.prepare(`DELETE FROM page_highlights WHERE subject_id = ?`).run(id);
+    sqlite.prepare(`DELETE FROM page_reading_progress WHERE subject_id = ?`).run(id);
     sqlite.prepare(`DELETE FROM research_backlog WHERE subject_id = ?`).run(id);
     sqlite.prepare(`DELETE FROM ingest_checkpoints WHERE job_id IN (SELECT id FROM jobs WHERE subject_id = ?)`).run(id);
     sqlite.prepare(`DELETE FROM job_events WHERE job_id IN (SELECT id FROM jobs WHERE subject_id = ?)`).run(id);
     sqlite.prepare(`DELETE FROM operations WHERE subject_id = ?`).run(id);
     sqlite.prepare(`DELETE FROM jobs WHERE subject_id = ?`).run(id);
+    sqlite.prepare(`DELETE FROM subject_appearance WHERE subject_id = ?`).run(id);
     sqlite.prepare(`DELETE FROM subjects WHERE id = ?`).run(id);
   });
   purge.immediate();

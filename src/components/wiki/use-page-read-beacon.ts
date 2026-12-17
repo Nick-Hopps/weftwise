@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, type RefObject } from 'react';
 import { calculateReadingProgress } from './reading-progress';
+import { READ_DWELL_MS, READ_PROGRESS_THRESHOLD } from '@/lib/contracts';
 import { useAppendEvidence } from '@/hooks/use-evidence';
 
 /**
@@ -13,11 +14,7 @@ import { useAppendEvidence } from '@/hooks/use-evidence';
  * 纯函数 `calculateReadingProgress` 做到底判定。
  */
 
-/** 「滚动到底」的判定线。留 2% 余量：不同浏览器的 scrollHeight 舍入不总能到 100。 */
-export const READ_PROGRESS_THRESHOLD = 98;
-
-/** 「停留」的判定线。两个条件都要满足才算接触，避免把扫一眼当读过（已定决策 3）。 */
-export const READ_DWELL_MS = 30_000;
+export { READ_DWELL_MS, READ_PROGRESS_THRESHOLD };
 
 export interface ReadBeaconState {
   /** 仅统计**页面可见**时的停留：后台标签页挂一小时不算读过。 */
@@ -106,6 +103,7 @@ export interface PageReadBeaconOptions {
   containerRef: RefObject<HTMLDivElement | null>;
   /** 与 `ReadingProgress` 同口径：分栏模式监听左栏容器，否则监听主滚动区。 */
   useContainerScroll?: boolean;
+  covered?: boolean;
   slug: string;
   subjectSlug: string;
 }
@@ -113,11 +111,14 @@ export interface PageReadBeaconOptions {
 export function usePageReadBeacon({
   containerRef,
   useContainerScroll = false,
+  covered = false,
   slug,
   subjectSlug,
 }: PageReadBeaconOptions): void {
   const appendEvidence = useAppendEvidence();
   // 用 ref 持有，避免 appendEvidence 的身份变化重启计时。
+  const coveredRef = useRef(covered);
+  coveredRef.current = covered;
   const appendRef = useRef(appendEvidence);
   appendRef.current = appendEvidence;
 
@@ -145,6 +146,7 @@ export function usePageReadBeacon({
     };
 
     const onScroll = () => {
+      if (coveredRef.current) return;
       state = advanceReadBeacon(state, observeScroller(scroller));
       fireIfReady();
     };
@@ -153,7 +155,7 @@ export function usePageReadBeacon({
     onScroll();
 
     timer = setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
+      if (coveredRef.current || document.visibilityState !== 'visible') return;
       // **每 tick 重新观测**，不只累加停留：图片 / mermaid / KaTeX 布局完成会让页面变长，
       // 而这件事可能在用户完全没滚动的情况下发生——只监听 scroll 事件感知不到。
       state = advanceReadBeacon(state, {

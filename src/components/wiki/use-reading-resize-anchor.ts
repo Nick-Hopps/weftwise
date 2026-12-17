@@ -1,0 +1,100 @@
+'use client';
+
+import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { restoreViewportTop, viewportTopWithin } from '@/lib/scroll-anchor';
+
+export function readingInset(root: HTMLElement | null) {
+  return root?.querySelector('.wiki-article-toc-compact')?.getBoundingClientRect().height ?? 0;
+}
+
+/**
+ * 面板过渡会逐帧改变行宽。记录最靠近阅读区上沿的正文块，扣掉吸顶目录，
+ * 切换来源对照还会重新挂载正文。先沿用换列前的锚点，等批注、图片重新占位后再跟踪新位置。
+ */
+export function useReadingResizeAnchor(
+  rootRef: RefObject<HTMLElement | null>,
+  inColumn: boolean,
+  content: string,
+  transfer: RefObject<{ start: string; top: number } | null>,
+  ready = true,
+) {
+  // 跨断点自动切换滚动容器时没有按钮事件。从上一个容器带回最后可见的段落。
+  const previous = useRef<{ start: string; top: number; content: string; inColumn: boolean } | null>(null);
+  useLayoutEffect(() => {
+    if (!ready) return;
+    const root = rootRef.current;
+    const scroll = inColumn ? root : document.getElementById('main-content');
+    const last = previous.current;
+    previous.current = null;
+    const pending = transfer.current ?? (last?.content === content && last.inColumn !== inColumn ? last : null);
+    transfer.current = null;
+    if (!root || !scroll) return;
+
+    const blocks = root.querySelectorAll<HTMLElement>('[data-md-block-start]');
+    if (!blocks.length) return;
+    let width = -1;
+    let inset = 0;
+    const initial = pending && Array.from(blocks).find(block => block.dataset.mdBlockStart === pending.start);
+    let anchor = initial ? { block: initial, offset: pending.top } : undefined;
+    let settling = !!initial;
+    const measure = () => {
+      const nextWidth = root.getBoundingClientRect().width;
+      const nextInset = readingInset(root);
+      if (settling || width !== nextWidth || inset !== nextInset) {
+        width = nextWidth;
+        inset = nextInset;
+        if (anchor && anchor.block.isConnected) {
+          restoreViewportTop(scroll, anchor.block, anchor.offset + inset);
+          return;
+        }
+      }
+      if (scroll.scrollTop <= 0) {
+        anchor = undefined;
+        return;
+      }
+      // 块按正文顺序排列。长文章每次滚动只读取对数级别的几何信息。
+      const line = scroll.getBoundingClientRect().top + inset + 32;
+      let lo = 0;
+      let hi = blocks.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (blocks[mid].getBoundingClientRect().bottom <= line) lo = mid + 1;
+        else hi = mid;
+      }
+      const block = blocks[lo];
+      anchor = block ? { block, offset: viewportTopWithin(scroll, block) - inset } : undefined;
+    };
+
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    const layout = root.querySelector('.wiki-reading-layout');
+    const release = () => {
+      settling = false;
+      if (layout) observer.unobserve?.(layout);
+      window.removeEventListener('pointerdown', release);
+      window.removeEventListener('keydown', release);
+      scroll.removeEventListener('wheel', release);
+    };
+    let timer: number | undefined;
+    if (settling) {
+      if (layout) observer.observe(layout);
+      window.addEventListener('pointerdown', release);
+      window.addEventListener('keydown', release);
+      scroll.addEventListener('wheel', release, { passive: true });
+      timer = window.setTimeout(release, 1500);
+    }
+    const toc = root.querySelector('.wiki-article-toc-compact');
+    if (toc) observer.observe(toc);
+    scroll.addEventListener('scroll', measure, { passive: true });
+    return () => {
+      const start = anchor?.block.dataset.mdBlockStart;
+      if (anchor && start) previous.current = { start, top: anchor.offset, inColumn, content };
+      clearTimeout(timer);
+      release();
+      observer.disconnect();
+      scroll.removeEventListener('scroll', measure);
+    };
+  }, [rootRef, inColumn, content, transfer, ready]);
+}

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 import { resolveSubjectFromRequest } from '@/server/middleware/subject';
-import { HighlightColorSchema, HIGHLIGHT_QUOTE_MAX } from '@/lib/contracts';
+import { HighlightColorSchema, HIGHLIGHT_QUOTE_MAX, SelectionVersionSchema } from '@/lib/contracts';
 import { createHighlight, listHighlights, HighlightInputError } from '@/server/services/highlight-service';
 
 export const runtime = 'nodejs';
@@ -12,6 +12,7 @@ const BodySchema = z.object({
   subjectId: z.string().optional(),
   subjectSlug: z.string().optional(),
   selection: z.object({
+    sourceVersion: SelectionVersionSchema.optional(),
     quote: z.string().trim().min(1).max(HIGHLIGHT_QUOTE_MAX),
     section: z.string().trim().max(500).nullable(),
     blockStart: z.number().int().nonnegative(),

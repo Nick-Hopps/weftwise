@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import '@/test/local-storage-shim';
+import { useUIStore } from '@/stores/ui-store';
+import { cleanup, render, screen, fireEvent } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ExplainCardView } from '@/components/wiki/explain-card';
 import type { ExplainCard } from '@/lib/contracts';
@@ -32,9 +34,7 @@ const baseCard: ExplainCard = {
 const noop = async () => {};
 
 function renderCard(card: ExplainCard) {
-  return render(
-    <ExplainCardView card={card} onPatch={vi.fn(noop)} onRemove={vi.fn(noop)} />,
-  );
+  return render(<ExplainCardView card={card} onPatch={vi.fn(noop)} onRemove={vi.fn(noop)} />);
 }
 
 const body = () => document.querySelector('[data-explain-card-body]');
@@ -56,11 +56,7 @@ describe('ExplainCardView 展开/收起过渡', () => {
     expect(body()!.textContent).toContain('这里是深入解释的正文。');
 
     rerender(
-      <ExplainCardView
-        card={{ ...baseCard, collapsed: true }}
-        onPatch={vi.fn(noop)}
-        onRemove={vi.fn(noop)}
-      />,
+      <ExplainCardView card={{ ...baseCard, collapsed: true }} onPatch={vi.fn(noop)} onRemove={vi.fn(noop)} />,
     );
 
     const el = body();
@@ -104,4 +100,79 @@ describe('ExplainCardView 头部在窄容器内不撑宽页面', () => {
     expect(quote).not.toBeNull();
     expect(quote!.className).toContain('min-w-0');
   });
+});
+
+it('生成可停止，停止后在原卡重试，没有可并入正文的半成品', async () => {
+  const stop = vi.fn(),
+    retry = vi.fn(noop);
+  const actions = { onPatch: noop, onRemove: noop, onMerge: noop, onStop: stop, onRetry: retry };
+  const view = render(
+    <ExplainCardView card={{ ...baseCard, status: 'generating' }} streamingText="部分" {...actions} />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Stop generating' }));
+  expect(stop).toHaveBeenCalledOnce();
+  expect(screen.queryByText('Merge into page')).toBeNull();
+  view.rerender(
+    <ExplainCardView card={{ ...baseCard, status: 'failed', contentMd: '' }} stopped {...actions} />,
+  );
+  expect(screen.getByText('Generation stopped')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(retry).toHaveBeenCalledWith(baseCard.id);
+});
+
+it('追问引用选中文字和解释，不伪造可直接用于改写的正文选区', () => {
+  renderCard({ ...baseCard, quote: '长'.repeat(4100), section: '章节' });
+  fireEvent.click(screen.getByRole('button', { name: 'Follow up' }));
+  const ref = useUIStore.getState().pendingChatReference!;
+  expect(useUIStore.getState().askAiOpen).toBe(true);
+  expect(ref.section).toBe('章节');
+  expect(ref.text).toContain('长长');
+  expect(ref.text).toContain(baseCard.contentMd);
+  expect(ref.text.length).toBeLessThanOrEqual(4001);
+  expect(ref.selection).toBeUndefined();
+});
+
+it('单张折叠保存失败有可见反馈', async () => {
+  render(
+    <ExplainCardView
+      card={baseCard}
+      onPatch={vi.fn().mockRejectedValue(new Error('offline'))}
+      onRemove={noop}
+    />,
+  );
+  expect(screen.getByRole('button', { name: 'Follow up' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { expanded: true }));
+  expect((await screen.findByRole('alert')).textContent).toContain('offline');
+});
+
+it('另一窗口完成重试后编辑仍用打开时的基准，保存冲突保留手写内容', async () => {
+  const onPatch = vi.fn().mockRejectedValue(new Error('conflict'));
+  const props = { onPatch, onRemove: noop };
+  const view = render(<ExplainCardView card={{ ...baseCard, status: 'failed', contentMd: '' }} {...props} />);
+  fireEvent.click(screen.getByTitle('Edit'));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'manual' } });
+  view.rerender(<ExplainCardView card={baseCard} {...props} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect((await screen.findByRole('alert')).textContent).toContain('conflict');
+  expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('manual');
+  expect(onPatch).toHaveBeenCalledWith(baseCard.id, {
+    contentMd: 'manual',
+    base: { status: 'failed', contentMd: '', pageSlug: baseCard.pageSlug },
+  });
+});
+
+it('只有服务端确认已超时的非本地生成允许手动结束，点击不会直接发起重试', () => {
+  const onPatch = vi.fn(noop);
+  const onRetry = vi.fn(noop);
+  const card = { ...baseCard, status: 'generating' as const };
+  const props = { card, onPatch, onRetry, onRemove: noop };
+  const view = render(<ExplainCardView {...props} />);
+  expect(screen.queryByText('End stalled generation')).toBeNull();
+  const old = { ...card, recoverable: true };
+  view.rerender(<ExplainCardView {...props} card={old} streamingText="ongoing" onStop={noop} />);
+  expect(screen.queryByText('End stalled generation')).toBeNull();
+  view.rerender(<ExplainCardView {...props} card={old} />);
+  fireEvent.click(screen.getByRole('button', { name: 'End stalled generation' }));
+  expect(onPatch).toHaveBeenCalledWith(card.id, { releaseGeneration: card.updatedAt });
+  expect(onRetry).not.toHaveBeenCalled();
 });

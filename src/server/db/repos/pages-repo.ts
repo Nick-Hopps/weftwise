@@ -1,7 +1,8 @@
+import { pageAliasSlugs, pageTitleMap } from '../../wiki/wikilinks';
 import { searchPreview } from '../../wiki/search-preview';
-import { eq, and, asc, min, sql } from 'drizzle-orm';
+import { eq, and, asc, desc, min, sql } from 'drizzle-orm';
 import { getDb, getRawDb } from '../client';
-import { pages, pageAliases, wikiLinks } from '../schema';
+import { pages, pageAliases, wikiLinks, pageReadingProgress } from '../schema';
 import type { WikiPage, WikiLink, SubjectId } from '@/lib/contracts';
 import { normalizeSlug } from '@/lib/slug';
 
@@ -112,10 +113,18 @@ export function deletePage(subjectId: SubjectId, slug: string): void {
 }
 
 export function getBacklinks(subjectId: SubjectId, slug: string): WikiPage[] {
+  return linkedPages(subjectId, slug, 'incoming');
+}
+
+export function getOutgoingPages(subjectId: SubjectId, slug: string): WikiPage[] {
+  return linkedPages(subjectId, slug, 'outgoing')
+    .filter(page => page.subjectId !== subjectId || page.slug !== slug);
+}
+
+/** 两方向都按复合页面身份 JOIN、去重并保留首现顺序，不为每条边单独查页。 */
+function linkedPages(subjectId: SubjectId, slug: string, direction: 'incoming' | 'outgoing'): WikiPage[] {
   const db = getDb();
-  // 单条 JOIN 取所有指向 (subjectId, slug) 的源页（替代逐条 getPageBySlug 的 N+1）。
-  // GROUP BY 源页复合 PK 去重；ORDER BY min(link.id) 保留「首现」顺序与旧实现一致；
-  // 悬空链接（无对应 page 行）经 innerJoin 自然剔除；meta 源页保持在 JS 侧过滤。
+  const incoming = direction === 'incoming';
   const rows = db
     .select({
       subjectId: pages.subjectId,
@@ -132,12 +141,14 @@ export function getBacklinks(subjectId: SubjectId, slug: string): WikiPage[] {
     .innerJoin(
       pages,
       and(
-        eq(pages.subjectId, wikiLinks.subjectId),
-        eq(pages.slug, wikiLinks.sourceSlug)
+        eq(pages.subjectId, incoming ? wikiLinks.subjectId : wikiLinks.targetSubjectId),
+        eq(pages.slug, incoming ? wikiLinks.sourceSlug : wikiLinks.targetSlug)
       )
     )
     .where(
-      and(eq(wikiLinks.targetSubjectId, subjectId), eq(wikiLinks.targetSlug, slug))
+      incoming
+        ? and(eq(wikiLinks.targetSubjectId, subjectId), eq(wikiLinks.targetSlug, slug))
+        : and(eq(wikiLinks.subjectId, subjectId), eq(wikiLinks.sourceSlug, slug))
     )
     .groupBy(pages.subjectId, pages.slug)
     .orderBy(min(wikiLinks.id))
@@ -304,21 +315,15 @@ export function getTitleToSlugMap(subjectId: SubjectId): Map<string, string> {
 /** 阅读页同时需要标题映射和有效页面，复用同一轮主题查询。 */
 export function getPageDirectory(subjectId: SubjectId) {
   const allPages = getAllPages(subjectId);
-  const map = new Map<string, string>();
-  for (const page of allPages) {
-    map.set(page.title, page.slug);
-    map.set(page.title.toLowerCase(), page.slug);
-  }
-  const aliases = getDb()
-    .select()
+  return { pages: allPages, titleToSlug: pageTitleMap(allPages, getPageAliases(subjectId)) };
+}
+
+export function getPageAliases(subjectId: SubjectId) {
+  return getDb()
+    .select({ oldSlug: pageAliases.oldSlug, newSlug: pageAliases.newSlug })
     .from(pageAliases)
     .where(eq(pageAliases.subjectId, subjectId))
     .all();
-  for (const alias of aliases) {
-    map.set(alias.oldSlug, alias.newSlug);
-    map.set(alias.oldSlug.toLowerCase(), alias.newSlug);
-  }
-  return { pages: allPages, titleToSlug: map };
 }
 
 /** 返回旧 slug/规范化 alias 对应的 canonical slug；不存在或自映射返回 null。 */
@@ -336,6 +341,17 @@ export function resolvePageAlias(subjectId: SubjectId, slug: string): string | n
   return row && row.newSlug !== normalized ? row.newSlug : null;
 }
 
+/** 只返回真正会发生重定向的旧地址。若已建同名文章，GET 会优先返回实体页。 */
+export function previousPageSlugs(subjectId: SubjectId, canonicalSlug: string): string[] {
+  const rows = getRawDb().prepare(`
+    SELECT old_slug FROM page_aliases a
+    WHERE subject_id = ? AND new_slug = ?
+      AND NOT EXISTS (SELECT 1 FROM pages p WHERE p.subject_id = a.subject_id AND p.slug = a.old_slug)
+    ORDER BY old_slug
+  `).all(subjectId, canonicalSlug) as { old_slug: string }[];
+  return rows.map((row) => row.old_slug);
+}
+
 /** 用 vault frontmatter aliases 替换一个 canonical 页面的持久化 alias 集合。 */
 export function syncPageAliases(
   subjectId: SubjectId,
@@ -348,8 +364,7 @@ export function syncPageAliases(
     `DELETE FROM page_aliases WHERE subject_id = ? AND new_slug = ?`,
   ).run(subjectId, canonicalSlug);
 
-  const normalized = [...new Set(aliases.map(normalizeSlug))]
-    .filter((alias) => alias && alias !== canonicalSlug);
+  const normalized = pageAliasSlugs(canonicalSlug, aliases);
   const insert = sqlite.prepare(`
     INSERT INTO page_aliases (subject_id, old_slug, new_slug, created_at)
     VALUES (?, ?, ?, ?)
@@ -468,4 +483,38 @@ function safeParseJson<T>(value: string | null | undefined, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+/** 搜索空输入的最近阅读。跨主题须显式 all，按 (subjectId,slug) 关联，排除已删除或元页。 */
+export function recentlyReadPages(scope: SearchScope) {
+  const progress = pageReadingProgress;
+  return getDb()
+    .select({
+      subjectId: pages.subjectId,
+      slug: pages.slug,
+      title: pages.title,
+      summary: pages.summary,
+      tags: pages.tags,
+      furthest: progress.furthest,
+    })
+    .from(progress)
+    .innerJoin(pages, and(eq(pages.subjectId, progress.subjectId), eq(pages.slug, progress.slug)))
+    .where(
+      and(
+        'subjectId' in scope ? eq(progress.subjectId, scope.subjectId) : undefined,
+        sql`NOT EXISTS (
+      SELECT 1 FROM json_each(CASE WHEN json_valid(${pages.tags}) THEN ${pages.tags} ELSE '[]' END)
+      WHERE value = 'meta'
+    )`,
+      ),
+    )
+    .orderBy(desc(progress.updatedAt), asc(pages.subjectId), asc(pages.slug))
+    .limit(12)
+    .all()
+    .map(({ furthest, tags, summary, ...item }) => ({
+      page: { ...item, summary: summary ?? '', tags: safeParseJson<string[]>(tags, []) },
+      snippet: '',
+      rank: 0,
+      furthest,
+    }));
 }

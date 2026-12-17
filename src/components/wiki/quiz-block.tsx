@@ -141,7 +141,8 @@ function Grade({ interactive, anchor, hasAnswer, questionFingerprint, locked, on
     <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3 text-xs">
       {failed && <span role="alert" className="w-full text-danger">{t('wiki.quiz.saveError')}</span>}
       {graded ? (
-        <span className="text-foreground-tertiary">
+        <span role="status" data-quiz-result={graded}>
+          {graded === 'correct' ? <Check aria-hidden className="h-4 w-4" /> : <RefreshCw aria-hidden className="h-4 w-4" />}
           {t(graded === 'correct' ? 'wiki.quiz.loggedCorrect' : 'wiki.quiz.loggedWrong')}
         </span>
       ) : (

@@ -227,3 +227,72 @@ it('同名相同内容在途复用，显式重新采集仅跳过已完成结果'
   expect(forced.status).toBe(202);
   expect((await forced.json()).jobId).not.toBe(first.jobId);
 });
+
+describe('GET /api/ingest', () => {
+  it('只发目标主题的最近六条摘要，另保留旧活跃、待验证和可续传任务', async () => {
+    const { getRawDb } = await import('@/server/db/client');
+    const subjects = await import('@/server/db/repos/subjects-repo');
+    const subject = subjects.getBySlug('general')!;
+    const other = subjects.create({ name: 'Other', slug: 'other' });
+    mocks.resolveSubject.mockReturnValue({ subject, error: null });
+    const insert = getRawDb()
+      .prepare(`INSERT INTO jobs(id,type,subject_id,status,params_json,result_json,created_at)
+    VALUES(?,?,?,?,?,?,?)`);
+    for (let i = 0; i < 13; i++) {
+      const status = i === 0 ? 'pending' : i === 1 ? 'running' : i <= 3 || i === 9 ? 'failed' : 'completed';
+      insert.run(
+        'id-' + i,
+        i === 12 ? 'lint' : 'ingest',
+        i === 11 ? other.id : subject.id,
+        status,
+        JSON.stringify({ filename: 'article-' + i + '.md', prompt: 'private draft' }),
+        i === 2 ? '{"error":{"code":"url-auth-required"}}' : '{}',
+        new Date(1700000000000 + i * 1000).toISOString(),
+      );
+    }
+    const { GET } = await import('../route');
+    const res = await GET(new NextRequest('http://localhost/api/ingest?subjectId=' + subject.id));
+    expect(res.status).toBe(200);
+    const rows = await res.json();
+    expect(rows.map((s: { id: string }) => s.id)).toEqual([10, 9, 8, 7, 6, 5, 2, 1, 0].map((i) => 'id-' + i));
+    expect(rows[0]).toMatchObject({
+      subjectId: subject.id,
+      sourceName: 'article-10.md',
+      queueStatus: 'completed',
+    });
+    expect(JSON.stringify(rows)).not.toContain('private draft');
+    expect(rows[0]).not.toHaveProperty('resultJson');
+  });
+});
+
+it('旧失败记录不逐条查询进度，保留有断点和待授权的旧任务，忽略已取消与损坏结果', async () => {
+  const subjects = await import('@/server/db/repos/subjects-repo');
+  const { getRawDb } = await import('@/server/db/client');
+  const checkpoints = await import('@/server/db/repos/checkpoints-repo');
+  const spy = vi.spyOn(checkpoints, 'getProgress');
+  const subject = subjects.getBySlug('general')!;
+  mocks.resolveSubject.mockReturnValue({ subject, error: null });
+  const insert = getRawDb()
+    .prepare(`INSERT INTO jobs(id,type,subject_id,status,created_at,result_json,params_json)
+    VALUES(?,'ingest',?,'failed',?,?,'{}')`);
+  for (let i = 0; i < 160; i++) {
+    const result =
+      i === 0
+        ? '{"cancelled":true,"error":{"code":"url-auth-required"}}'
+        : i === 1
+          ? 'invalid'
+          : i === 2
+            ? '{"error":{"code":"url-auth-required"}}'
+            : '{}';
+    insert.run('old-' + i, subject.id, new Date(1700000000000 + i * 1000).toISOString(), result);
+  }
+  checkpoints.putCheckpoint('old-3', 'chunk-summary', '0', {});
+  const { GET } = await import('../route');
+  const response = await GET(new NextRequest('http://localhost/api/ingest?subjectId=' + subject.id));
+  const rows = await response.json();
+  expect(rows.map((s: { id: string }) => s.id)).toEqual(
+    [159, 158, 157, 156, 155, 154, 3, 2].map((i) => 'old-' + i),
+  );
+  expect(rows[6].checkpointProgress.chunkSummaries).toBe(1);
+  expect(spy.mock.calls.length).toBeLessThanOrEqual(8);
+});

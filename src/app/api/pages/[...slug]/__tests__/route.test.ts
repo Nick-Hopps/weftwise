@@ -16,6 +16,7 @@ vi.mock('@/server/middleware/subject', () => ({
 vi.mock('@/server/db/repos/pages-repo', () => ({
   getPageBySlug: (subjectId: unknown, slug: unknown) => mockGetPage(subjectId, slug),
   resolvePageAlias: (subjectId: unknown, slug: unknown) => mockResolvePageAlias(subjectId, slug),
+  getOutgoingPages: () => [{subjectId: 's2', slug:'next', title:'Next', contentHash:'private'}],
   getBacklinks: (subjectId: unknown, slug: unknown) => mockBacklinks(subjectId, slug),
   findPageBySlugAcrossSubjects: () => [],
 }));
@@ -61,6 +62,7 @@ describe('GET /api/pages/[...slug]', () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.raw).toBe(serializeWikiDocument(DOC));
+    expect(body.outgoing).toEqual([{subjectId:'s2',slug:'next',title:'Next'}]);
     expect(body.content).toBe(DOC.body);
   });
 
@@ -87,4 +89,49 @@ describe('GET /api/pages/[...slug]', () => {
     const body = await res.json();
     expect(body.raw).toBe('');
   });
+});
+
+it('预览只返回真实摘要和去重关联数量，不读 vault 正文', async () => {
+  mockResolve.mockReturnValue({ subject: { id: 's1', slug: 'general', name: '基础知识' } });
+  mockGetPage.mockReturnValue({
+    slug: 'x',
+    title: 'X',
+    summary: '实际摘要',
+    tags: ['linear'],
+    contentHash: 'hidden',
+  });
+  mockBacklinks.mockReturnValue([
+    { subjectId: 's2', slug: 'next' },
+    { subjectId: 's1', slug: 'next' },
+  ]);
+  const res = await GET(new NextRequest('http://localhost/api/pages/x?view=preview'), {
+    params: Promise.resolve({ slug: ['x'] }),
+  });
+  expect(await res.json()).toEqual({
+    title: 'X',
+    summary: '实际摘要',
+    subjectName: '基础知识',
+    tags: ['linear'],
+    relatedCount: 2,
+  });
+  expect(mockReadPage).not.toHaveBeenCalled();
+});
+
+it('搜索预览只读目标主题，返回短正文节选，无 raw、隐藏 URL、代码和元数据', async () => {
+  mockResolve.mockReturnValue({ subject: { id: 's1', slug: 'ml', name: '机器学习' } });
+  mockGetPage.mockReturnValue({ slug: 'x', title: 'X', summary: 'Already in summary', tags: ['idea'] });
+  mockReadPage.mockReturnValue({
+    ...DOC,
+    body:
+      'Already in summary\n\n## Origins\n\n~~~text\nsecret\n~~~\n\nA sentence about [[choice|decisions]] with [source](https://example.com) and **proof**.\n\n' +
+      'x'.repeat(700),
+  });
+  const req = new NextRequest('http://localhost/api/pages/x?view=search-preview&subjectId=s1');
+  const res = await GET(req, { params: Promise.resolve({ slug: ['x'] }) });
+  const body = await res.json();
+  expect(body).toMatchObject({ subjectId: 's1', slug: 'x', heading: 'Origins' });
+  expect(body.excerpt).toContain('A sentence about decisions with source and proof.');
+  expect(body.excerpt.length).toBeLessThanOrEqual(360);
+  expect(JSON.stringify(body)).not.toMatch(/secret|https:|Already in summary|contentHash|frontmatter|raw/);
+  expect(mockReadPage).toHaveBeenCalledWith('ml', 'x');
 });

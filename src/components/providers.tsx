@@ -7,6 +7,7 @@ import {
   QueryClientProvider,
   useQuery,
 } from '@tanstack/react-query';
+import { applyDarkMode, applyReducedMotion, SYSTEM_DARK } from '@/lib/device-appearance';
 import { useUIStore } from '@/stores/ui-store';
 import { apiFetch } from '@/lib/api-fetch';
 import { consumedUrlSlug, decideBootstrapSubject } from '@/lib/subject-bootstrap';
@@ -14,7 +15,9 @@ import type { SubjectListEntry } from '@/lib/contracts';
 import { GlobalJobTracker } from '@/components/shared/global-job-tracker';
 import { ScrollbarAutohide } from '@/components/shared/scrollbar-autohide';
 import { CommandPalette } from '@/components/search/command-palette';
+import { ReadingDockProvider } from '@/components/layout/reading-dock';
 import { ContextPanelSheet } from '@/components/layout/context-panel-sheet';
+import { ShortcutsDialog } from '@/components/layout/shortcuts-dialog';
 import { SettingsDialog } from '@/components/layout/settings-dialog';
 import { SubjectDialog } from '@/components/subjects/subject-dialog';
 import { I18nProvider } from '@/components/i18n-provider';
@@ -32,38 +35,23 @@ function makeQueryClient() {
   });
 }
 
-// Always sync dark mode class with store state (no `initialized` guard).
-function DarkModeInitializer() {
-  const darkMode = useUIStore((s) => s.darkMode);
-
+export function DeviceAppearance() {
+  const mode = useUIStore((s) => s.themeMode);
+  const reduced = useUIStore((s) => s.reduceMotion);
+  useEffect(() => { applyReducedMotion(reduced); }, [reduced]);
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', darkMode);
-    document.documentElement.setAttribute('data-color-mode', darkMode ? 'dark' : 'light');
-  }, [darkMode]);
-
-  return null;
-}
-
-// 全局 ⌘J / Ctrl+J：切换 Ask AI 悬浮工作面。
-function GlobalHotkeys() {
-  const openAskAi = useUIStore((s) => s.openAskAi);
-  const closeAskAi = useUIStore((s) => s.closeAskAi);
-
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
-        e.preventDefault();
-        if (useUIStore.getState().askAiOpen) {
-          closeAskAi();
-        } else {
-          openAskAi();
-        }
-      }
+    const media = window.matchMedia?.(SYSTEM_DARK);
+    const sync = () => {
+      const store = useUIStore.getState();
+      const darkMode = store.themeMode === 'system' ? !!media?.matches : store.themeMode === 'dark';
+      applyDarkMode(darkMode);
+      if (store.darkMode !== darkMode) useUIStore.setState({ darkMode });
     };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [closeAskAi, openAskAi]);
-
+    sync();
+    if (mode !== 'system') return;
+    media?.addEventListener?.('change', sync);
+    return () => media?.removeEventListener?.('change', sync);
+  }, [mode]);
   return null;
 }
 
@@ -134,19 +122,22 @@ export function Providers({ children, initialLocale }: { children: React.ReactNo
   return (
     <I18nProvider initialLocale={initialLocale}>
       <QueryClientProvider client={queryClient}>
-        <DarkModeInitializer />
+        <DeviceAppearance />
         <ScrollbarAutohide />
-        <GlobalHotkeys />
         {/* useSearchParams 需要 Suspense 边界；该组件不渲染 UI，fallback 为空即可。*/}
         <Suspense fallback={null}>
           <SubjectsBootstrap />
         </Suspense>
-        {children}
-        <CommandPalette />
-        <ContextPanelSheet />
-        <SettingsDialog />
-        <SubjectDialog />
-        <GlobalJobTracker />
+        <GlobalJobTracker>
+          <ReadingDockProvider>
+            {children}
+            <ContextPanelSheet />
+          </ReadingDockProvider>
+          <CommandPalette />
+          <SettingsDialog />
+          <SubjectDialog />
+          <ShortcutsDialog />
+        </GlobalJobTracker>
       </QueryClientProvider>
     </I18nProvider>
   );

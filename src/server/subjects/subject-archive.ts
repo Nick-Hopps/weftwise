@@ -172,16 +172,12 @@ export async function importSubjectArchive(
   let subject: Subject;
   try {
     subject = subjectsRepo.create({
+      ...manifest.subject,
       slug,
-      name: manifest.subject.name,
-      description: manifest.subject.description,
     });
   } catch (error) {
     release();
     throw error;
-  }
-  if (manifest.subject.augmentationLevel !== subject.augmentationLevel) {
-    subject = subjectsRepo.setAugmentationLevel(subject.id, manifest.subject.augmentationLevel);
   }
 
   const dirs = subjectVaultDirs(subject.slug);

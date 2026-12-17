@@ -52,17 +52,25 @@ export function buildStylesheet(
         'z-index': 1,
       },
     },
+    ...(mastery
+      ? []
+      : (theme.groups ?? []).map((color, index): cytoscape.StylesheetStyle => ({
+          selector: 'node.fullscreen-title[group = ' + index + ']',
+          style: { 'background-color': color, 'border-color': color },
+        }))),
     // 孤儿是**结构属性**，归结构模式；掌握度模式下把填充色让给四态 ramp。
     ...(mastery
       ? []
-      : [{
-          selector: 'node[orphan = 1]',
-          style: {
-            'background-color': theme.orphan,
-            'border-color': theme.orphan,
-            'text-opacity': 0.72,
-          },
-        } as cytoscape.StylesheetStyle]),
+      : [
+          {
+            selector: 'node[orphan = 1]',
+            style: {
+              'background-color': theme.orphan,
+              'border-color': theme.orphan,
+              'text-opacity': 0.72,
+            },
+          } as cytoscape.StylesheetStyle,
+        ]),
     ...(mastery ? masteryStyles(theme) : []),
     {
       selector: 'edge',

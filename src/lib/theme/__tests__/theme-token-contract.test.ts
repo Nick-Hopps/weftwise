@@ -36,6 +36,12 @@ describe('theme token semantic contract', () => {
   const root = cssBlock(':root');
   const dark = cssBlock('.dark');
 
+  function resolveColor(theme: string, key: string) {
+    const value = declaration(theme, key);
+    const ref = /^var\((--[\w-]+)\)$/.exec(value);
+    return ref ? declaration(root, ref[1]) : value;
+  }
+
   it('uses warp indigo for light-theme actions, focus, selection, and active graph state', () => {
     expect(declaration(root, '--color-border-accent')).toBe('var(--base-warp-500)');
     expect(declaration(root, '--color-accent-primary')).toBe('var(--base-warp-500)');
@@ -65,13 +71,41 @@ describe('theme token semantic contract', () => {
 
   it('明暗纸签与选中结果的次级文字保留足够对比度', () => {
     for (const theme of [root, dark]) {
-      const color = (token: string) => {
-        const value = declaration(theme, token);
-        const base = /^var\((--[\w-]+)\)$/.exec(value);
-        return base ? declaration(root, base[1]) : value;
-      };
+      const color = (token: string) => resolveColor(theme, token);
       expect(contrast(color('--paper-ink'), color('--paper-tag'))).toBeGreaterThanOrEqual(4.5);
       expect(contrast(color('--color-fg-tertiary'), color('--color-accent-subtle'))).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('桌面浅底与暖墨模式的导航、控件和文字保持可读', () => {
+    for (const theme of [root, dark]) {
+      const color = (token: string) => resolveColor(theme, token);
+      expect(contrast(color('--color-fg-secondary'), color('--color-bg-sidebar'))).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(color('--color-fg-tertiary'), color('--color-bg-sidebar'))).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(color('--color-accent-primary'), color('--color-accent-fg'))).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(color('--color-prose-body'), color('--paper-face'))).toBeGreaterThanOrEqual(7);
+    }
+  });
+
+  it.each(['orange', 'yellow', 'green', 'blue'])('纸面正文与 %s 高亮混合后仍保持文字对比度', (name) => {
+    for (const theme of [root, dark]) {
+      const color = (token: string) => resolveColor(theme, token);
+      const ink = color('--color-prose-body');
+      const band = color('--color-highlight-' + name).split(' ').map(Number);
+      // 色带同时覆盖纸面和文字。按 globals.css 对应的 darken / lighten 逐通道计算。
+      const combine = theme === dark ? Math.max : Math.min;
+      const blend = (rgb: string) => rgb.split(' ').map((v, i) => combine(Number(v), band[i])).join(' ');
+      expect(blend(ink)).toBe(ink);
+      expect(contrast(ink, blend(color('--paper-face')))).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it.each(['success', 'warning', 'danger'])('任务 %s 文字在默认和选中背景均清楚可读', (tone) => {
+    for (const theme of [root, dark]) {
+      const ink = resolveColor(theme, '--color-' + tone + '-fg');
+      for (const bg of ['--color-accent-subtle', '--color-bg-canvas', '--color-bg-surface']) {
+        expect(contrast(ink, resolveColor(theme, bg))).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 

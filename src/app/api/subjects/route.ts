@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { AugmentationLevelSchema, SubjectAppearanceSchema } from '@/lib/contracts';
 import * as subjectsRepo from '@/server/db/repos/subjects-repo';
 import { SubjectError } from '@/server/db/repos/subjects-repo';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 
 export const runtime = 'nodejs';
 
-const CreateSubjectSchema = z.object({
+const CreateSubjectSchema = SubjectAppearanceSchema.partial().extend({
+  augmentationLevel: AugmentationLevelSchema.optional(),
   slug: z.string().trim().min(1).max(60),
   name: z.string().trim().min(1).max(120),
   description: z.string().max(500).optional(),
@@ -14,7 +16,7 @@ const CreateSubjectSchema = z.object({
 
 /**
  * GET /api/subjects
- * Returns all subjects with their basic metadata + page counts.
+ * Returns all subjects with their basic metadata, page and source counts.
  */
 export async function GET(request: NextRequest) {
   const authError = requireAuth(request);
@@ -23,6 +25,7 @@ export async function GET(request: NextRequest) {
   const subjects = subjectsRepo.listSubjects().map((s) => ({
     ...s,
     pageCount: subjectsRepo.countPages(s.id),
+    sourceCount: subjectsRepo.countSources(s.id),
   }));
 
   return NextResponse.json(subjects);
@@ -30,7 +33,7 @@ export async function GET(request: NextRequest) {
 
 /**
  * POST /api/subjects
- * Body: { slug, name, description? }
+ * Body: { slug, name, description?, augmentationLevel?, icon?, color? }
  */
 export async function POST(request: NextRequest) {
   const authError = requireAuth(request);
@@ -49,7 +52,7 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) {
     return NextResponse.json(
       { error: 'Invalid request body', details: parsed.error.flatten() },
-      { status: 400 }
+      { status: 400 },
     );
   }
 

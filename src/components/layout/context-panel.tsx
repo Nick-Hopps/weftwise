@@ -1,48 +1,97 @@
 'use client';
 
+import { useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import { useUIStore } from '@/stores/ui-store';
 import { IconButton } from '@/components/ui/icon-button';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/cn';
 import { wikiSlugFromPath } from '@/lib/route-params';
 import { ContextPanelContextTab } from './context-panel-context-tab';
+import { useReadingDock } from './reading-dock';
 import { useI18n } from '@/components/i18n-provider';
 
 interface ContextPanelProps {
   variant?: 'docked' | 'sheet';
+  onClose?: () => void;
+  activeTab?: string;
+  onTabChange?: (tab: string) => void;
 }
 
-/** 页面 Context 保持为检查器；Ask AI 使用独立悬浮工作面。 */
-export function ContextPanel({ variant = 'docked' }: ContextPanelProps) {
+export function ContextPanel({ variant = 'docked', onClose, activeTab, onTabChange }: ContextPanelProps) {
   const { t } = useI18n();
-  const closeContextPanel = useUIStore((state) => state.closeContextPanel);
-  const pathname = usePathname();
-  const slug = wikiSlugFromPath(pathname);
+  const closeMobile = useUIStore((state) => state.closeContextPanel);
+  const close = onClose ?? closeMobile;
+  const slug = wikiSlugFromPath(usePathname());
+  const [tab, setTab] = useState('outline');
+  const outline = useRef<HTMLDivElement>(null);
+  const progress = useRef<HTMLDivElement>(null);
+  const setSlots = useReadingDock()?.setSlots;
+  const closeRef = useRef(close);
+  useLayoutEffect(() => {
+    closeRef.current = close;
+  }, [close]);
+
+  useLayoutEffect(() => {
+    if (!setSlots || !outline.current || !progress.current) return;
+    const target = {
+      outline: outline.current,
+      progress: progress.current,
+      onNavigate: variant === 'sheet' ? () => closeRef.current() : undefined,
+    };
+    setSlots(target);
+    return () => setSlots((current) => (current === target ? null : current));
+  }, [setSlots, variant]);
 
   return (
     <aside
       className={cn(
-        'flex h-full w-full min-w-0 flex-col bg-canvas',
+        'flex h-full w-full min-w-0 flex-col bg-surface',
         variant === 'docked' && 'border-l border-border',
       )}
       aria-label={t('context.panel')}
       onClick={(event) => {
         if (variant !== 'sheet' || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        if (event.target instanceof Element && event.target.closest('a[href]')) closeContextPanel();
+        if (event.target instanceof Element && event.target.closest('a[href]')) close();
       }}
     >
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-border-subtle px-5">
-        <p className="text-sm font-semibold text-foreground">
-          {t('nav.context')}
-        </p>
-        <IconButton data-initial-focus size="base" aria-label={t('context.close')} onClick={closeContextPanel}>
-          <X />
-        </IconButton>
-      </header>
-      <div className="min-h-0 flex-1">
-        <ContextPanelContextTab slug={slug} onNavigate={variant === 'sheet' ? closeContextPanel : undefined} />
-      </div>
+      <Tabs value={activeTab ?? tab} onValueChange={onTabChange ?? setTab} className="flex min-h-0 flex-1 flex-col">
+        <header className="flex shrink-0 items-center gap-2 px-4 pb-2 pt-5">
+          <TabsList aria-label={t('context.panel')} className="h-9 min-w-0 flex-1 bg-canvas p-[3px]">
+            {(['outline', 'related', 'info'] as const).map((key) => (
+              <TabsTrigger
+                key={key}
+                value={key}
+                className="h-full min-w-0 flex-1 px-1 text-xs data-[state=active]:text-accent-strong"
+              >
+                {t(`context.${key}`)}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          <IconButton size="sm" aria-label={t('context.close')} onClick={close}>
+            <X />
+          </IconButton>
+        </header>
+        <TabsContent
+          value="outline"
+          keepMounted
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4"
+        >
+          <div ref={outline} />
+        </TabsContent>
+        <TabsContent value="related" className="min-h-0 flex-1 [overflow-wrap:anywhere]">
+          <ContextPanelContextTab
+            slug={slug}
+            view="related"
+            onNavigate={variant === 'sheet' ? close : undefined}
+          />
+        </TabsContent>
+        <TabsContent value="info" className="min-h-0 flex-1 [overflow-wrap:anywhere]">
+          <ContextPanelContextTab slug={slug} view="info" />
+        </TabsContent>
+      </Tabs>
+      <div ref={progress} className="shrink-0 empty:hidden" />
     </aside>
   );
 }

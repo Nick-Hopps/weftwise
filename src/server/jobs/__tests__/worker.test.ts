@@ -8,6 +8,10 @@ const mockPruneOldOperations = vi.fn(() => 0);
 vi.mock('@/server/services/pending-action-maintenance', () => ({
   maintainPendingActions: (...args: unknown[]) => mockMaintainPendingActions(...args),
 }));
+// 队列和事件均为替身，仅保留同步调用次序。跨连接事务另用真实 SQLite 验证。
+vi.mock('@/server/db/client', () => ({
+  getRawDb: () => ({ transaction: (run: () => unknown) => ({ immediate: run }) }),
+}));
 vi.mock('../queue', () => ({
   pruneEvents: vi.fn(() => 0),
   claim: vi.fn(() => null),

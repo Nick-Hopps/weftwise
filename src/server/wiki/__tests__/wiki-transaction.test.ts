@@ -55,8 +55,9 @@ vi.mock('../../db/client', () => ({ getRawDb: dbMocks.getRawDb }));
 
 const pagesRepoMocks = vi.hoisted(() => ({
   getAllPages: vi.fn(() => [{ slug: 'known-page', title: 'Known Page' }]),
-  getTitleToSlugMap: vi.fn(() => new Map([['Known Page', 'known-page']])),
-  getPageBySlug: vi.fn(() => null as unknown),
+  getPageAliases: vi.fn<() => { oldSlug: string; newSlug: string }[]>(() => []),
+  getTitleToSlugMap: vi.fn<(id: string) => Map<string, string>>(() => new Map([['Known Page', 'known-page']])),
+  getPageBySlug: vi.fn<(id: string, slug: string) => unknown>(() => null),
 }));
 vi.mock('../../db/repos/pages-repo', () => pagesRepoMocks);
 
@@ -113,6 +114,7 @@ beforeEach(() => {
   pagesRepoMocks.getAllPages.mockReturnValue([{ slug: 'known-page', title: 'Known Page' }]);
   pagesRepoMocks.getTitleToSlugMap.mockReturnValue(new Map([['Known Page', 'known-page']]));
   pagesRepoMocks.getPageBySlug.mockReturnValue(null);
+  pagesRepoMocks.getPageAliases.mockReturnValue([]);
   subjectsRepoMocks.getBySlug.mockReturnValue(null);
 });
 
@@ -260,6 +262,98 @@ describe('validateChangeset', () => {
     // 疑点：parseFrontmatter 会把缺失字段补成 '' / []，validateFrontmatter 仍按
     // "必须非空字符串" 报错（created/updated 为空串）——按实际行为断言
     expect(result.errors.some((e) => /Frontmatter:/.test(e))).toBe(true);
+  });
+
+  it.each(['Transformer 架构', 'TRANSFORMER 架构#章节|模型', 'general:Transformer 架构'])(
+    '并入解释等更新按原始标题识别 [[%s]]，标题含空格且与 slug 不同也不误报',
+    (target) => {
+      pagesRepoMocks.getAllPages.mockReturnValue([{ slug: 'concept-1', title: 'Transformer 架构' }]);
+      const content = VALID_CONTENT.replace('[[known-page]]', '[[' + target + ']]');
+      const result = validateChangeset(
+        makeChangeset([{ action: 'update', path: 'wiki/general/a-page.md', content }]),
+      );
+      expect(result.warnings).toEqual([]);
+    },
+  );
+
+  it('跨主题含空格标题只查目标主题，不能由当前主题的同名页掩盖坏链', () => {
+    subjectsRepoMocks.getBySlug.mockImplementation((slug: string) =>
+      slug === 'physics' ? { id: 's2', slug: 'physics', name: 'Physics' } : null,
+    );
+    pagesRepoMocks.getTitleToSlugMap.mockImplementation((id: string) =>
+      id === 's2' ? new Map([['Wave Packet', 'wave-3']]) : new Map([['Only here', 'local']]),
+    );
+    pagesRepoMocks.getPageBySlug.mockImplementation((id: string, slug: string) =>
+      id === 's2' && slug === 'wave-3' ? { slug } : null,
+    );
+    const content = VALID_CONTENT.replace(
+      '[[known-page]]',
+      '[[physics:Wave Packet|波包]] [[physics:Only here]]',
+    );
+    const result = validateChangeset(
+      makeChangeset([{ action: 'update', path: 'wiki/general/a-page.md', content }]),
+    );
+    expect(result.warnings).toEqual([expect.stringContaining('[[physics:Only here]]')]);
+  });
+
+  it.each(['rename', 'create', 'delete'] as const)('按同一批写入后的标题判断双链 %s', (action) => {
+    const original = { slug: 'wave-3', title: 'Wave Packet' };
+    pagesRepoMocks.getAllPages.mockReturnValue(action === 'create' ? [] : [original]);
+    if (action !== 'create')
+      pagesRepoMocks.getPageAliases.mockReturnValue([{ oldSlug: 'old-wave', newSlug: 'wave-3' }]);
+    const page = (title: string, text: string) =>
+      VALID_CONTENT.replace('A Page', title).replace('[[known-page]]', text);
+    const references =
+      action === 'delete'
+        ? '[[Wave Packet]] [[wave-3]] [[old-wave]]'
+        : '[[Wave Packet]] [[Quantum State#Spin|自旋]] [[old-wave]] [[wave-3]] [[fresh-wave]]';
+    const cs = makeChangeset([
+      { action: 'update', path: 'wiki/general/reader.md', content: page('Reader', references) },
+      {
+        action: action === 'rename' ? 'update' : action,
+        path: 'wiki/general/wave-3.md',
+        content:
+          action === 'delete'
+            ? null
+            : page('Quantum State', '[[Quantum State]]').replace('tags: []', 'aliases: [fresh-wave]\ntags: []'),
+      },
+    ]);
+    const result = validateChangeset(cs);
+    expect(result.errors).toEqual([]);
+    expect(result.warnings).toEqual(
+      (action === 'delete' ? ['Wave Packet', 'wave-3', 'old-wave'] : ['Wave Packet', 'old-wave']).map((name) =>
+        expect.stringContaining('Unresolved wikilink: [[' + name + ']]'),
+      ),
+    );
+  });
+
+  it('改名时其余同名页仍然可用，未涉及页面的旧地址也保留', () => {
+    pagesRepoMocks.getAllPages.mockReturnValue([
+      { slug: 'other', title: 'Wave Packet' },
+      { slug: 'wave-3', title: 'Wave Packet' },
+    ]);
+    pagesRepoMocks.getPageAliases.mockReturnValue([{ oldSlug: 'prior', newSlug: 'other' }]);
+    const content = VALID_CONTENT.replace('[[known-page]]', '[[Wave Packet]] [[prior]]');
+    const result = validateChangeset(
+      makeChangeset([{ action: 'update', path: 'wiki/general/wave-3.md', content }]),
+    );
+    expect(result.warnings).toEqual([]);
+  });
+
+  it('空格转成连字符后只能按地址或旧地址解析，不能再按另一个标题匹配', () => {
+    pagesRepoMocks.getAllPages.mockReturnValue([{ slug: 'unrelated', title: 'wave-packet' }]);
+    pagesRepoMocks.getPageAliases.mockReturnValue([{ oldSlug: 'old-page', newSlug: 'unrelated' }]);
+    const content = VALID_CONTENT.replace('[[known-page]]', '[[Wave Packet]] [[Old Page]]');
+    const result = validateChangeset(
+      makeChangeset([{ action: 'update', path: 'wiki/general/reader.md', content }]),
+    );
+    expect(result.warnings).toEqual([expect.stringContaining('[[Wave Packet]]')]);
+  });
+
+  it('空路径已经判为非法时，构造更新后目录不再读取空路径', () => {
+    const cs = makeChangeset([{ action: 'update', path: 'wiki/general/a-page.md', content: VALID_CONTENT }]);
+    cs.entries[0].path = undefined as unknown as string;
+    expect(validateChangeset(cs).errors).toContainEqual(expect.stringContaining('empty path'));
   });
 
   it('未解析的本 subject wikilink 归为 warning 且不阻断', () => {

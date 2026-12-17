@@ -81,6 +81,8 @@ export function MermaidSvg({
           if (svgElement && naturalSize) {
             naturalWidthRef.current = viewBoxWidth(svgElement);
             if (naturalWidthRef.current !== null) {
+              // Mermaid 默认把原图宽度写为内联上限，预览放大时需要同步解除。
+              svgElement.style.maxWidth = 'none';
               svgElement.style.width = `${Math.round(naturalWidthRef.current * scaleRef.current)}px`;
             }
           }

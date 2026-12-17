@@ -23,7 +23,9 @@ import { indexTouchedPages, rebuildPageIndex } from './indexer';
 import { validateFrontmatter } from './frontmatter';
 import { parseFrontmatter } from './frontmatter';
 import { extractWikiLinks } from './wikilinks';
+import { buildTitleResolver, projectedPageDirectory } from './title-resolver';
 import { getRawDb } from '../db/client';
+import { deleteProgress } from '../db/repos/reading-progress-repo';
 import * as pagesRepo from '../db/repos/pages-repo';
 import * as subjectsRepo from '../db/repos/subjects-repo';
 import { isCanonicalPageSlug, parseWikiPath } from './page-identity';
@@ -221,7 +223,9 @@ export function validateChangeset(
     }
   }
 
-  // Per-entry frontmatter + wikilink syntax validation.
+  // 同一份解析结果用于校验标题和解析正文，避免变更前的旧标题参与链接判断。
+  const parsedPages = new Map<ChangesetEntry, ReturnType<typeof parseFrontmatter>>();
+  const changes = new Map<string, ReturnType<typeof parseFrontmatter>['data'] | null>();
   for (const entry of changeset.entries) {
     if (entry.auxiliary) {
       if (entry.auxiliaryKind === 'asset') continue;
@@ -234,13 +238,21 @@ export function validateChangeset(
       }
       continue;
     }
-    if (entry.action === 'delete') continue;
+    if (!entry.path) continue;
+    const path = parseWikiPath(entry.path);
+    const local = path?.subjectSlug === subject.slug;
+    if (entry.action === 'delete') {
+      if (local) changes.set(path.slug, null);
+      continue;
+    }
     if (entry.content === null || entry.content === undefined) {
       errors.push(`Entry "${entry.path}" has no content for action "${entry.action}"`);
       continue;
     }
     try {
       const parsed = parseFrontmatter(entry.content);
+      parsedPages.set(entry, parsed);
+      if (local) changes.set(path.slug, parsed.data);
       const result = validateFrontmatter(parsed.data as unknown as Record<string, unknown>);
       if (!result.valid) {
         for (const err of result.errors) {
@@ -249,29 +261,10 @@ export function validateChangeset(
       }
     } catch (err) {
       errors.push(`[${entry.path}] Could not parse frontmatter: ${String(err)}`);
-      continue;
-    }
-
-    try {
-      const { body } = parseFrontmatter(entry.content);
-      extractWikiLinks(body, { currentSubjectSlug: subject.slug });
-    } catch (err) {
-      errors.push(`[${entry.path}] Could not parse wikilinks: ${String(err)}`);
     }
   }
 
-  // Link-target validation: known slugs in the changeset's subject + any creates
-  // that this changeset is about to add.
-  const knownSlugs = new Set(pagesRepo.getAllPages(subject.id).map((p) => p.slug));
-  for (const entry of changeset.entries) {
-    if (entry.auxiliary || entry.action !== 'create') continue;
-    const parts = parseWikiPath(entry.path);
-    if (parts && parts.subjectSlug === subject.slug) {
-      knownSlugs.add(parts.slug);
-    }
-  }
-
-  const titleMap = pagesRepo.getTitleToSlugMap(subject.id);
+  const { knownSlugs, titleMap } = projectedPageDirectory(subject.id, changes);
   const targetSubjectCache = new Map<string, Subject | null>();
   const resolveSubject = (slug: string): Subject | null => {
     if (targetSubjectCache.has(slug)) return targetSubjectCache.get(slug) ?? null;
@@ -279,26 +272,21 @@ export function validateChangeset(
     targetSubjectCache.set(slug, found);
     return found;
   };
+  const titleResolver = buildTitleResolver(subject, titleMap, resolveSubject);
 
-  for (const entry of changeset.entries) {
-    if (entry.auxiliary || entry.action === 'delete' || !entry.content) continue;
-    let body: string;
+  for (const [entry, { body }] of parsedPages) {
+    let links;
     try {
-      ({ body } = parseFrontmatter(entry.content));
-    } catch {
+      links = extractWikiLinks(body, { currentSubjectSlug: subject.slug, titleResolver });
+    } catch (error) {
+      errors.push(`[${entry.path}] Could not parse wikilinks: ${String(error)}`);
       continue;
     }
-
-    const links = extractWikiLinks(body, { currentSubjectSlug: subject.slug });
     for (const link of links) {
       const targetSubjectSlug = link.targetSubjectSlug || subject.slug;
 
       if (targetSubjectSlug === subject.slug) {
-        if (
-          !knownSlugs.has(link.target) &&
-          !titleMap.has(link.target) &&
-          !titleMap.has(link.target.toLowerCase())
-        ) {
+        if (!knownSlugs.has(link.target)) {
           warnings.push(`[${entry.path}] Unresolved wikilink: ${link.raw}`);
         }
         continue;
@@ -335,6 +323,8 @@ export interface SourceLinkOps {
 
 export interface ApplyChangesetOptions {
   expectedPreHead?: string;
+  /** 锁内只在创建 operation 前执行一次。写入后文件版本已经改变，不能像权限检查那样重复断言。 */
+  assertBaseVersion?: () => void;
   /** 在持有 vault 锁、创建 operation 和写入文件前做一次取消/权限复核。 */
   assertCanApply?: () => void;
 }
@@ -391,6 +381,7 @@ export async function applyChangeset(
     ) {
       throw new SubjectMutationUnavailableError(changeset.subjectId);
     }
+    options.assertBaseVersion?.();
     const operationId = changeset.id;
     db
       .prepare(
@@ -439,14 +430,19 @@ export async function applyChangeset(
       const touchedSlugs = collectTouchedSlugs(working.subjectSlug, working.entries);
       const identityMoves = collectPageIdentityMoves(working.subjectSlug, working.entries);
 
+      // 移动在旧页失效前已迁走记录。真实删除必须等提交成功，补偿重建无法从 vault 恢复阅读数据。
+      const moved = new Set(identityMoves.map(move => move.fromSlug));
+      const deleted = collectTouchedSlugs(
+        working.subjectSlug,
+        working.entries.filter(entry => entry.action === 'delete'),
+      ).filter(slug => !moved.has(slug));
       const updateIndex = db.transaction(() => {
         for (const move of identityMoves) {
           migratePageIdentityCaches(working.subjectId, move);
         }
-        if (identityMoves.length > 0) {
-          rebuildPageIndex();
-          indexTouchedPages(working.subjectId, touchedSlugs);
-        } else indexTouchedPages(working.subjectId, touchedSlugs);
+        if (identityMoves.length > 0) rebuildPageIndex();
+        if (deleted.length) indexTouchedPages(working.subjectId, touchedSlugs, { deferReadingDeletes: true });
+        else indexTouchedPages(working.subjectId, touchedSlugs);
 
         if (sourceOps) {
           for (const link of sourceOps.links) {
@@ -473,11 +469,11 @@ export async function applyChangeset(
         stagePaths
       );
 
-      db
-        .prepare(
-          `UPDATE operations SET post_head = ?, status = 'applied' WHERE id = ?`
-        )
-        .run(postHead, operationId);
+      db.transaction(() => {
+        for (const slug of deleted) deleteProgress(working.subjectId, slug);
+        db.prepare(`UPDATE operations SET post_head = ?, status = 'applied' WHERE id = ?`)
+          .run(postHead, operationId);
+      })();
 
       // sidecar（.llm-wiki/sources/<subject>/*.json）写入放在 git commit
       // 成功之后：commit 已落地即代表 page_sources 索引已生效，sidecar 只是

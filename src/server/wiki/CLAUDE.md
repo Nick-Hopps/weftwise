@@ -4,7 +4,7 @@
 
 ## 模块职责
 
-把"LLM 产生的计划"落地为**可回滚**的 vault 变更，同时保持 SQLite 索引与 git 历史一致。是页面内容和随附资产的写入内核。Subject ZIP 导入/删除、来源文件清理和 reset 是独立生命周期流程，使用共享 vault 锁及各自补偿；高亮与未并入解释卡片只写 DB。
+把"LLM 产生的计划"落地为**可回滚**的 vault 变更，同时保持 SQLite 索引与 git 历史一致。是页面内容和随附资产的写入内核。Subject ZIP 导入/删除、来源文件清理和 reset 是独立生命周期流程，使用共享 vault 锁及各自补偿；阅读记录、高亮与未并入解释卡片只写 DB。
 
 ## 入口与启动
 
@@ -17,7 +17,10 @@ createChangeset(jobId, subject, entries)        ← 必须传 Subject（id+slug�
 validateChangeset(changeset)                    ← subject-scoped knownSlugs/titleMap
        │                                           跨主题 [[s:p]] 单独校验对方 subject
        ▼
-(acquireVaultLock + getVaultHead)               ← preHead + subject_id 写入 operations
+acquireVaultLock → getVaultHead → 校验主题状态与 epoch → assertBaseVersion（可选，仅一次）
+       │
+       ▼
+写入 operations.pending 与 preHead
        │
        ▼
 writeVaultFiles / deleteVaultFile               ← 文件系统：vault/wiki/<subject>/...
@@ -43,18 +46,21 @@ operations.status = 'applied'                   ← 释放 lock
 
 | 文件 | 导出 | 用途 |
 |------|------|------|
+| `markdown-block-anchor.ts` | `createMarkdownBlockAnchor` | 选区若提供原文指纹，必须与实际用于构造锚点的整篇正文匹配。 |
+| `editor-version.ts` | `readEditorSnapshot / editorVersion / assertEditorVersions` | SHA-256 绑定主题 ID、规范 slug 与完整原文件，包含 YAML 注释。另附可重定向的旧地址供发现草稿。编辑基准独立于阅读正文指纹和全库 HEAD |
 | `wiki-transaction.ts` | `createChangeset(jobId, subject, entries) / normalizeWikiMarkdownEntries / validateChangeset / applyChangeset / rollbackChangeset` | Saga 状态机主控；`Changeset` 含 `subjectId/subjectSlug`；`createChangeset` 顺带把页面正文的数学定界符归一成 canonical 形态（见变更记录 2026-09-15）|
 | `wiki-store.ts` | `readPageInSubject(subjectSlug, slug) / readPageBySlug(legacySlug, titleResolver?) / readRawSource / readVaultAsset / writeVaultFiles / deleteVaultFile / scanWikiPages(subjectSlug?)` | 纯文件系统封装；vault/wiki/<subject>/ 与 vault/assets/<subject>/ |
 | `markdown.ts` | `parseWikiDocument / serializeWikiDocument`、类型 `WikiDocument` | 组合 frontmatter + wikilinks，透传 currentSubjectSlug |
-| `frontmatter.ts` | `parseFrontmatter / serializeFrontmatter / validateFrontmatter`、类型 `WikiFrontmatter` | gray-matter 封装 |
-| `search-preview.ts` | `searchPreview` | 只生成命令面板片段，标题优先摘要，正文保留命中上下文，包括代码与比较表达式 |
-| `wikilinks.ts` | `extractWikiLinks(md, { currentSubjectSlug, titleResolver }) / resolveWikiLinkTarget / normalizeWikiLink / hasSameSubjectLinkTo(content, targetSlug, subjectSlug, resolveTitle?)`、类型 `ExtractedLink`（含 `targetSubjectSlug` / `rawTitle`） / `TitleResolver` | **全应用 wikilink 单一真实源** + `[[subject:page]]` 跨主题语法。`hasSameSubjectLinkTo` 是 **missing-crossref 判据的单一真实源**：lint discovery（`services/lint-semantic-validation`）与 Fix 写后复检（`services/fix-crossref-postcondition`）共用它，两边各写一份必然漂移成「发现时说缺链接、复检时说不缺」的相反结论 |
+| `frontmatter.ts` | `parseFrontmatter / serializeFrontmatter / validateFrontmatter`、类型 `WikiFrontmatter` | gray-matter 封装，解析失败时复用 `lib/frontmatter-colons.ts` |
+| `search-preview.ts` | `searchPreview` / `searchExcerpt` | 搜索列表按原规则准备摘要和命中片段。选中项按需取首个可读 Markdown 段落及上方标题，分别限制 360 和 120 字，跳过纯图片、围栏代码、公式块和重复摘要 |
+| `title-resolver.ts` | `buildTitleResolver / projectedPageDirectory` | 供索引与写入校验共用。校验时先用改动后的文件头替换同批页面的标题和旧地址，删除项不作为目标。按目标主题缓存标题映射，先查原文和不区分大小写的标题，未命中由 `extractWikiLinks` 归一 slug。 |
+| `wikilinks.ts` | `pageTitleMap / pageAliasSlugs / extractWikiLinks(md, { currentSubjectSlug, titleResolver }) / resolveWikiLinkTarget / normalizeWikiLink / hasSameSubjectLinkTo(content, targetSlug, subjectSlug, resolveTitle?)`、类型 `ExtractedLink`（含 `targetSubjectSlug` / `rawTitle`） / `TitleResolver` | **全应用 wikilink 单一真实源** + `[[subject:page]]` 跨主题语法。`hasSameSubjectLinkTo` 是 **missing-crossref 判据的单一真实源**：lint discovery（`services/lint-semantic-validation`）与 Fix 写后复检（`services/fix-crossref-postcondition`）共用它，两边各写一份必然漂移成「发现时说缺链接、复检时说不缺」的相反结论 |
 | `page-identity.ts` | `parseWikiPath(path) → { subjectSlug, slug } / buildWikiPath(subjectSlug, slug) / slugFromTitle / assertCanonicalPageSlug / deriveUniqueSlug(title, existingSlugs) / GENERAL_SUBJECT_SLUG / META_PAGE_SLUGS` | path ↔ (subject, slug) 互转；任何路径拼接/读取前用 `assertCanonicalPageSlug` 拒绝 `..`、绝对路径与未规范化 slug；`deriveUniqueSlug` 为 create/split 共用的唯一 slug 派生（冲突自动加后缀）；`META_PAGE_SLUGS`=内置系统页（index/log）单一源 |
 | `rewrite-fidelity.ts` 🆕 | `checkRewriteFidelity(original, revised, profile) / FIDELITY_PROFILES`（三档：`supplement`/`merge-update`/`fix`；`reshape` 档随 reshape 退役删除） | **统一保真护栏单一真实源**（T1.4）：长度/wikilink（复用 `wikilinks.ts::extractWikiLinks`，preserve/subset/none）/heading/frontmatter 四项检查，阈值集中在 `FIDELITY_PROFILES`；fix/supplement 既有护栏 + ingest merge-update 共用同一实现，不再各写一份 |
 | `quiz-separator.ts` 🆕 | `findQuizSeparatorViolations(markdown) / repairQuizSeparator(markdown)` | `[!quiz]` 答案分隔符的确定性判定与修复（**摄入侧**兜底，渲染侧刻意保持纯结构判定）。判定镜像 `markdown-client.ts` 的 remark 插件集，只在 mdast 缺 `thematicBreak` **且**块内有 `---` 字面量（被吃成 setext 标题）或答案标签行时才判违规——**只有问题、没有答案的形态不算违规**（存量 204 处是既有兼容设计）。修复在原始文本行上插入 `>` / `> ---`，正文其余部分逐字节保留、幂等；无歧义标签（`答案`/`参考答案`/`Answer`）优先于歧义标签（`答`/`A`，可能只是选择题选项 A）。由 `agents/runtime/quiz-separator-guard.ts`、`agents/runtime/commit-pending.ts` 与 `scripts/repair-quiz-separator.ts` 三处共用 |
 | `figure-slot.ts` 🆕 | `parseFigureSlots / renderFigureImage / renderFigureFallback / replaceFigureSlots / degradeAllFigureSlots / countRasterImages` | 图位（`figure` 围栏块：`caption`/`fallback`/`why`/`style`/`aspect` + `---` 后的逐项规格）的确定性解析与替换，只认顶层围栏、按 offset 替换、其余正文逐字节不变；失败优先显示读者说明，旧格式保留图注。由 enrich 阶段的填图与 `commit-pending` 的兜底共用。spec 见 `docs/specs/2026-12-01-figure-slots.md` |
 | `figure-trim.ts` 🆕 | `fitDiagramForStorage(bytes) / findFigureCrop(bytes) / isWhiteBackgroundFigure(bytes)` | 示意图入库整形 `fitDiagramForStorage`：裁留白后把长边缩到 `FIGURE_DIAGRAM_MAX_EDGE`=640（不放大），配合阅读页资产图的 `2x` 声明显示成约 320 宽；入库转码与修复脚本共用。`isWhiteBackgroundFigure` 供修复脚本把满幅插画挡在外面（文件里没存风格）。裁留白 `findFigureCrop`：按内容外接框外扩一圈边距（内容长边的 3%，按内容算以保证幂等）裁掉固定画布四周的白边；只裁白底图（四个角都接近白色），省不到 5% 不裁，任何失败按不裁处理。spec 见 `docs/specs/2026-12-02-figure-trim-whitespace.md` |
-| `indexer.ts` | `indexTouchedPages(subjectId, slugs) / rebuildSearchIndex` | 把解析结果写入 pages + wiki_links + FTS |
+| `indexer.ts` | `indexTouchedPages(subjectId, slugs) / rebuildPageIndex / rebuildSearchIndex` | 全量重建按页面身份优先使用规范目录，扁平同名文件保留在磁盘但不参与索引。只有旧副本且已有该页阅读记录时要求先核对迁移。把解析结果写入 pages + wiki_links + FTS，更新现有阅读记录的正文版本。Saga 真实删除时传 `deferReadingDeletes`，提交后才清理阅读记录 |
 | `locate-page.ts` 🆕 | `locatePage({ slug, activeSubject, explicitSubject }, deps) → PageLocation`（`page` / `alias` / `elsewhere` / `missing`）、类型 `LocatePageDeps` / `ElsewhereHint` | `/wiki/<slug>` 的定位组合逻辑，repo 以依赖注入便于内存测试；顺序：当前 subject 命中 → alias 重定向 → 跨 subject 唯一命中回退（`?s=` 未显式生效时）→ 多命中提示页 → 404。`generateMetadata` 与页面共用 |
 | `page-subject-fallback.ts` 🆕 | `resolvePageSubjectFallback({ explicitSubject, candidateSubjectIds })` | 纯判定：`?s=` 未显式生效且恰有一个其他 subject 拥有该 slug → 回退到它；多命中（`index`/`log`）与显式 `?s=` 一律 null。语义：`/wiki/foo` 从「当前 subject 的 foo」变为「当前 subject 优先，否则唯一的 foo」——cookie 只反映最后一次切换，历史里无 `?s=` 的 URL 切换后都会失效 |
 | `meta-pages.ts` 🆕 | `renderIndexPage(pages, opts) / renderLogPage(entries, opts) / parseLogEntries(existingLogMd) / buildIngestLogEntry(sources, pageCount) / resolveTemplateLang(wikiLanguage)` | **T2.1**：subject 系统元页（`index.md`/`log.md`）确定性渲染，取代原 `ingest-indexer` LLM 结构化输出——纯函数，零 LLM 调用。index 按 `opts.order`（主题学习路线清单，经 `reading-path/sort.ts::sortByReadingPath`）渲染扁平列表，不分组、不编号，不在清单的页按标题追加末尾（2026-09-28 起；此前按首个 tag 分组），条目 `[[slug\|Title]] — summary`；intro 识别新旧两版模板（旧版「分组索引」改名时沿用旧文案）；log 保留最近 `MAX_LOG_ENTRIES=50` 条（新条目在前），既有条目由 `parseLogEntries` 解析既有正文 bullet 行还原。`resolveTemplateLang` 把自由文本 `wikiLanguage` 粗略二值化为 zh/en 模板（只影响分组标题/表头等固定文案，不影响页面 title/summary 本身的语言）。调用方 `ingest-service.ts::finalizeIngest`。`retitleMetaPage(kind, md, subjectName, now)` 供 project 改名：按模板后缀/intro 位置定点换名（保持原模板语言、其余正文逐字节不动），无改动返回 null；调用方 `services/subject-meta-sync.ts` |
@@ -63,17 +69,17 @@ operations.status = 'applied'                   ← 释放 lock
 | `narrow-write.ts` | `normalizeMetadataPatch / prepareMetadataPatch / buildLinkEnsureEdit` | metadata/link 窄写纯内核：字段规范化、alias 身份冲突、唯一自然锚点、Markdown token 边界、link/unlink/retarget 与跨主题 target 形态校验；零 I/O、零 LLM。**`link` 模式的锚点形态**：`MAX_LINK_ANCHOR_LENGTH=40` + 不得含句末标点/换行 + 不得含 `[` `]` `\|`——`displayText` 不传时锚点默认是整个 `oldString`，不设限就会把整段 prose 包成链接文本；方括号那条是正确性（提取侧 `[^\[\]]+?` 不认，写进去也不成链）。三条**只管 `link`**：`unlink`/`retarget` 的 displayText 必须与既有链接逐字相等，设限等于把已写成长锚点的页面锁死、连解链都做不了。违规一律抛错让模型带信息重试，不自动收窄（截断会切出半截词，选哪个词是语义判断）。见 `docs/specs/2026-09-12-link-ensure-anchor-constraints.md` |
 | `page-ops.ts` | `executePageMerge/Split/Delete/Create/Update/Patch/MetadataPatch/LinkEnsure` + `applyPatchEdits` | 所有页面写入的 direct 执行内核（Saga）；无 emit / 无 embed enqueue，由调用方持有调度。metadata patch 逐字复用正文并把 title relink 放入同一 changeset；link ensure 只把确定性单 edit 委托 patch plan，唯一写对象是 source page |
 | `page-operation-plan.ts` / `unified-diff.ts` | `planPageCreate/Update/Patch/Delete/MetadataPatch/LinkEnsure/Move/TagBatch` + `applyPlannedPageOperation` | direct 与审批共享的 plan/apply 层；TagBatch 从 Vault frontmatter 读取标签事实，保护 meta 页并把全部页面更新纳入一个 changeset；move 规划 old delete + new create + backlink/source sidecar 更新；`expectedPreHead` 在 vault mutex 内、任何 fs/DB 写入前核对，避免批准陈旧预览覆盖并发提交 |
-| `page-identity-migration.ts` | `collectPageIdentityMoves / migratePageIdentityCaches` | 按 changeset move marker 幂等迁移 page_sources、embedding、page_evidence、explain-card 与 highlight slug，供 apply/rollback/recovery/History revert 共用 |
+| `page-identity-migration.ts` | `collectPageIdentityMoves / migratePageIdentityCaches` | 按 changeset move marker 幂等迁移 page_sources、embedding、page_evidence、page_reading_progress、explain-card 与 highlight slug，供 apply/rollback/recovery/History revert 共用 |
 | `curate-plan.ts` | `expandScopeWithNeighbors(seedSlugs, links, subjectId, metaSlugs)` / `createCurateGuard(opts: { seedSet, allowedSet, caps })` | 纯函数：scope 扩展（含邻居）；Guard 强制 allowedSet/seed/meta 边界，并分别限制 merge/split/delete/create/update；metadata/link 窄写共用 `canEditPage` 与独立 update cap |
 | `revert.ts` | `buildRevertEntries(entries, fileAtPreHead, currentExists)` | 纯函数：给定原 Changeset entries + git preHead 文件快照 + 当前页面存在状态，构造 inverse changeset 条目（preHead 无→delete / 有+当前存在→update 旧内容 / 有+当前不存在→create 旧内容），供 History API 与 `services/history-tools.ts` 共用（⑥ / Phase 3B） |
 | `history.ts` | `buildHistoryEntries(rows, commitBySha)` | 纯函数：合成 HistoryEntry[]（类型推断：jobType 优先否则全 delete→delete/否则 edit、受影响页列表、git 时间戳），供 History API 与 `history.list` 共用（⑥ / Phase 3B） |
-| `rebuild.ts` | `rebuildDatabaseFromVault` | 重建页面、链接、FTS 与来源关联；高亮、未并入解释卡片、会话、设置和证据等独立 DB 数据不能从 vault 恢复 |
+| `rebuild.ts` | `rebuildDatabaseFromVault` | 重建页面、链接、FTS 与来源关联。有进度的主题必须能找到原目录。未完成的维护和操作须先恢复。显式重建用同一 IMMEDIATE 事务重建索引、恢复来源和清理缺页阅读记录。页面、链接及仅索引正文的 FTS 共用一次扫描，清理前逐个复核缺失页，文件仍在即回滚。单个来源 sidecar 的容错读取沿用原规则。阅读进度、正文基准、高亮、未并入解释卡片、会话、设置和证据等独立 DB 数据不能从 vault 恢复 |
 | `vault-mutex.ts` | `acquireVaultLock(tuning?)` | 进程内互斥队列 + **跨进程文件锁**（vault 同级 `.vault.lock`，O_EXCL 原子创建）；持锁期间 30s 心跳刷新锁文件 mtime（`unref()` 定时器，release 时 try/finally 清理），stale 判定收紧为双条件——mtime 距今 > 3×心跳间隔 **且**（持锁进程不存活 **或** mtime 距今 > 硬上限 30min），避免长任务（>10min）被误判悬挂夺锁；写路径分散在 Next.js 与 worker 两进程，仅内存锁不够。`tuning` 参数仅供测试注入更短的常量 |
 | `recovery.ts` | `recoverPendingOperation(changeset): Promise<'rolled-forward' \| 'rolled-back' \| 'orphaned'>` | 崩溃恢复三分支判定（见上文"崩溃恢复"）；被 `worker-entry.ts` 启动时对每条 pending operation 调用，取代旧的"pending 一律回滚" |
 
 ### 解释卡片与资产并入
 
-`services/explain-card-service.ts::mergeExplainCardIntoPage` 重定位原文块锚点，把卡片中仍被引用的例图转为 `assets/<subject>/card-<id>.<ext>`，与页面 update 放入同一 changeset。`page-operation-plan.ts` / `page-ops.ts` 支持 update 附带资产；History inverse entries 保留 `auxiliary` 种类，含资产的操作也能回滚。Saga 成功后才删除 DB 卡片及其暂存例图；并入失败保留卡片。历史回滚恢复页面/资产，不重建已删除的暂存卡片。
+`services/explain-card-service.ts::mergeExplainCardIntoPage` 重定位原文块锚点，把卡片中仍被引用的例图转为 `assets/<subject>/card-<id>.<ext>`，与页面 update 放入同一 changeset。`page-operation-plan.ts` / `page-ops.ts` 支持 update 附带资产；History inverse entries 保留 `auxiliary` 种类，含资产的操作也能回滚。Saga 成功后才按所写版本删除 DB 卡片及其暂存例图。并入失败或卡片已更新时保留卡片。历史回滚恢复页面/资产，不重建已删除的暂存卡片。
 
 ## 数据契约（`WikiFrontmatter`）
 
@@ -126,15 +132,21 @@ Saga auxiliary entry 的三种 kind：`source-sidecar`（缺省，`.llm-wiki/sou
 - **为什么读页面要同时支持 titleResolver？**
   为了把 `[[Title With Spaces]]` 这类别名解析到实际 slug —— 这是 `wikilinks.ts` 的职责。
 
+### 编辑写入与并发
+
+整文件 PUT 的版本断言通过 `applyChangeset` 的 `assertBaseVersion` 传入。在 vault 锁内、主题维护校验后、创建 pending 操作前执行，拒绝时没有待回滚的文件或操作。不可用 `assertCanApply` 做整文件版本核验，因为后者还会在写后复查。标题联动只为实际会改写的同主题引用文件记录原始基准。提交回执取 `changeset.entries[0]` 归一后的文本，避免释放锁后把别人的新提交误认成本次结果。
+
 ## 相关文件清单
 
 ```
 src/server/wiki/
+├── editor-version.ts    # 整文件编辑版本与关联文件核验
 ├── wiki-transaction.ts   # Saga 主控
 ├── wiki-store.ts         # fs 读写
 ├── vault-mutex.ts        # 进程内队列 + 跨进程文件锁
 ├── markdown.ts           # WikiDocument 组合
 ├── frontmatter.ts        # gray-matter 封装
+├── title-resolver.ts     # 索引与写入校验共用的主题级标题查找
 ├── wikilinks.ts          # ★ 单一真实源
 ├── page-identity.ts      # slug ↔ path
 ├── rewrite-fidelity.ts   # 🆕 统一保真护栏（三档 profile，T1.4）
@@ -161,6 +173,19 @@ src/server/wiki/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-17 | 写入前按同批页面计算可用标题与旧地址。目录与索引共用标题映射规则。 |
+| 2026-12-17 | 索引与 changeset 校验共用 buildTitleResolver，先查原始标题，未命中才由 extractWikiLinks 归一为 slug。 |
+| 2026-12-17 | 解释卡合入流程沿用正文与图片同一 Saga，卡片清理仅针对已写入的快照。 |
+| 2026-12-17 | 沿用文件头修复函数导出，纯函数移到 lib 供预览使用。 |
+| 2026-12-17 | 创建选区锚点时校验精确正文版本，防止等长替换造成错位。 |
+| 2026-12-17 | 读取编辑快照时补充仍有效的旧路径。保留写入前的规范路径版本断言。 |
+| 2026-12-17 | 已有阅读记录但只剩同名扁平副本时回滚索引并提示检查迁移。 |
+| 2026-12-17 | 同一页面的旧扁平文件和规范文件同时存在时，按规范文件重建索引、链接和阅读版本。 |
+| 2026-12-17 | 显式重建共用一次文件扫描，进度清理前复核原文件是否真的缺失。 |
+| 2026-12-17 | 显式重建前后检查阅读记录对应目录，遇未完成维护或扫描失败时回滚本轮索引及阅读数据的变化。 |
+| 2026-12-17 | P5 增加按文件的编辑基准和 Saga 写前断言，保留已有整库 HEAD 保护和多点取消检查。 |
+| 2026-12-17 | P4 增加只读搜索正文短摘录，不改变文章和检索排名。 |
+| 2026-12-17 | 索引更新阅读版本，移动和逆向补偿迁移进度。真实删除在 git 提交后与 applied 标记同事务清理，回滚保留阅读记录。 |
 | 2026-12-16 | 命令面板摘要去除文件头、公式和标记，沿用双链解析规则。 |
 | 2026-12-15 | 图位文字与绘图规格分离。成功图片的图注与 alt 不变。 |
 | 2026-12-12 | 初始化和全量暂存前禁止把专用授权目录纳入 vault。未使用专用身份的旧部署可继续使用父目录。 |

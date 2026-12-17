@@ -13,7 +13,8 @@ import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { TagGovernanceDialog } from '@/components/tags/tag-governance-dialog';
 import { SubjectDialog } from '@/components/subjects/subject-dialog';
 
-vi.mock('next/navigation', () => ({ usePathname: () => '/wiki/page', useRouter: () => ({}) }));
+const mobilePath = vi.hoisted(() => vi.fn(() => '/wiki/page'));
+vi.mock('next/navigation', () => ({ usePathname: mobilePath, useRouter: () => ({}) }));
 vi.mock('../context-panel-context-tab', () => ({ ContextPanelContextTab: () => null }));
 vi.mock('../settings-content', () => ({ SettingsContent: () => null }));
 
@@ -353,4 +354,41 @@ it('主题设置退场时重新打开同一主题，必须重新确认删除', (
   expect(screen.queryByRole('button', { name: 'Click again to confirm' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Delete subject' })).toBeTruthy();
   expect(request).not.toHaveBeenCalled();
+});
+
+it('设备设置可在退场途中立刻结束动效，后续关闭不残留浮层', () => {
+  motionPreferences();
+  act(() => useUIStore.getState().openSettingsDialog());
+  const first = screen.getByRole('dialog');
+  act(() => useUIStore.getState().closeSettingsDialog());
+  expect(first.isConnected).toBe(true);
+  try {
+    act(() => useUIStore.getState().setReduceMotion(true));
+    expect(first.isConnected).toBe(false);
+    act(() => useUIStore.getState().openSettingsDialog());
+    const second = screen.getByRole('dialog');
+    act(() => useUIStore.getState().closeSettingsDialog());
+    expect(second.isConnected).toBe(false);
+  } finally {
+    document.documentElement.removeAttribute('data-reduce-motion');
+  }
+});
+
+it('手机阅读助手打开时从浏览器历史返回另一篇文章，在工作主题同步前就卸下旧抽屉', () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('TransitionEvent', Event);
+  useUIStore.getState().setCurrentSubject({ id: 'one', slug: 'first' });
+  useUIStore.getState().openContextPanel();
+  const panel = render(<ContextPanelSheet />);
+  expect(screen.getByRole('dialog')).toBeTruthy();
+  try {
+    mobilePath.mockReturnValue('/wiki/other');
+    panel.rerender(<ContextPanelSheet />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(useUIStore.getState().contextPanelOpen).toBe(false);
+    act(() => useUIStore.getState().setCurrentSubject({ id: 'two', slug: 'second' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  } finally {
+    mobilePath.mockReturnValue('/wiki/page');
+  }
 });

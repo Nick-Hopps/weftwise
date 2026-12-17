@@ -3,15 +3,11 @@
 import { memo } from 'react';
 import { ChatInterface } from '@/components/chat/chat-interface';
 
-/**
- * Chat tab content for the unified Context Panel.
- *
- * Always mounted once first opened so SSE streams survive tab switches —
- * the parent `ContextPanel` hides it via `hidden` attribute rather than
- * unmounting.
- */
-export const ContextPanelChatTab = memo(function ContextPanelChatTab() {
-  return (
-    <ChatInterface variant="embedded" hideHeader />
-  );
+/** 布局与入口变更仅切换外层呈现，同主题问答和 SSE 共用一个实例。 */
+export const ContextPanelChatTab = memo(function ContextPanelChatTab({
+  pageAvailable,
+}: {
+  pageAvailable: boolean;
+}) {
+  return <ChatInterface variant="embedded" hideHeader pageAvailable={pageAvailable} />;
 });

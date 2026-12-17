@@ -134,3 +134,36 @@ it('右下角操作提示也留出标签避让空间', () => {
   render(<FullMap currentSlug="a" onClose={vi.fn()} />);
   expect(screen.getByText('Esc').closest('[data-graph-control]')).not.toBeNull();
 });
+
+it('图例独立于可平移画布，不遮挡右上节点，节点检索收起前不退出全图', () => {
+  render(<FullMap currentSlug="neural" onClose={vi.fn()} />);
+  const legend = screen.getByText('Legend');
+  expect(legend.closest('.graph-board')).toBeNull();
+  expect(legend.closest('[data-graph-legend]')).toBeTruthy();
+});
+
+it('掌握度证据与检索共享侧栏，不能遮挡画布中的节点', () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ mastery: null })),
+  );
+  graph.selected = 'neural';
+  render(<FullMap currentSlug="neural" onClose={vi.fn()} />);
+  const inspector = screen.getByLabelText('Mastery evidence');
+  expect(inspector.closest('.graph-board')).toBeNull();
+  expect(inspector.closest('.graph-navigator')).toBeTruthy();
+});
+it('证据面板向读者显示真实标题，打开页面仍使用 slug，读取失败可原位重试', async () => {
+  const { MasteryInspector } = await import('@/components/graph/mastery-inspector');
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ mastery: { state: 'unknown', confidence: 'none', recent: [] } }));
+  vi.stubGlobal('fetch', request);
+  render(<MasteryInspector slug="concept-3" title="Attention" subjectSlug="scope" onClose={vi.fn()} />);
+  expect(screen.getByText('Attention')).toBeTruthy();
+  expect(screen.getByRole('link').getAttribute('href')).toBe('/wiki/concept-3?s=scope');
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('No evidence recorded for this page yet.')).toBeTruthy();
+  expect(request).toHaveBeenCalledTimes(2);
+});

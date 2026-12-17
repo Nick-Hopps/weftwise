@@ -1,19 +1,19 @@
 import { apiFetch } from '@/lib/api-fetch';
 import {
-  DEFAULT_AUGMENTATION_LEVEL,
+  type SubjectAppearance,
   type AugmentationLevel,
   type Subject,
   type SubjectListEntry,
 } from '@/lib/contracts';
 
-export interface CreateSubjectPayload {
+export interface CreateSubjectPayload extends Partial<SubjectAppearance> {
   slug: string;
   name: string;
   description: string;
   augmentationLevel: AugmentationLevel;
 }
 
-export interface PatchSubjectPayload {
+export interface PatchSubjectPayload extends Partial<SubjectAppearance> {
   id: string;
   name?: string;
   description?: string;
@@ -47,20 +47,10 @@ export async function createSubject(payload: CreateSubjectPayload): Promise<Subj
   const res = await apiFetch('/api/subjects', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    // POST /api/subjects 仅接受 slug/name/description。
-    body: JSON.stringify({
-      slug: payload.slug,
-      name: payload.name,
-      description: payload.description,
-    }),
+    body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(await readError(res));
-  const subject = (await res.json()) as SubjectListEntry;
-  // 非默认增益强度：补一次 PATCH（避免改后端 POST schema）。
-  if (payload.augmentationLevel !== DEFAULT_AUGMENTATION_LEVEL) {
-    return patchSubject({ id: subject.id, augmentationLevel: payload.augmentationLevel });
-  }
-  return subject;
+  return res.json();
 }
 
 /** 导出下载 URL（浏览器直接导航触发下载，走 cookie 鉴权）。 */
@@ -109,6 +99,6 @@ export async function deleteSubject(id: string): Promise<DeleteSubjectResult> {
   return {
     subjectId: body.subjectId,
     // 服务端补出的 project 必然是空的，直接补 pageCount 便于乐观写入列表缓存。
-    ...(body.replacement ? { replacement: { ...body.replacement, pageCount: 0 } } : {}),
+    ...(body.replacement ? { replacement: { ...body.replacement, pageCount: 0, sourceCount: 0 } } : {}),
   };
 }

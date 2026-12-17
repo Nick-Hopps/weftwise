@@ -4,17 +4,22 @@
  */
 
 import { createHash } from 'crypto';
+import { lstatSync } from 'node:fs';
+import { vaultPath } from '../config/env';
 import { readPageInSubject, scanWikiPages } from './wiki-store';
-import { buildWikiPath, META_PAGE_SLUGS } from './page-identity';
+import { buildWikiPath } from './page-identity';
 import { parseFrontmatter } from './frontmatter';
+import { parseWikiDocument } from './markdown';
 import * as pagesRepo from '../db/repos/pages-repo';
 import * as evidenceRepo from '../db/repos/evidence-repo';
 import * as explainCardsRepo from '../db/repos/explain-cards-repo';
 import * as highlightsRepo from '../db/repos/highlights-repo';
 import * as subjectsRepo from '../db/repos/subjects-repo';
+import { deleteProgress, indexReadingVersion } from '../db/repos/reading-progress-repo';
 import { getRawDb } from '../db/client';
 import type { WikiPage, SubjectId, Subject } from '@/lib/contracts';
-import type { TitleResolver, ExtractedLink } from './wikilinks';
+import type { ExtractedLink } from './wikilinks';
+import { buildTitleResolver } from './title-resolver';
 
 export function contentHash(content: string): string {
   return createHash('sha256').update(content).digest('hex').slice(0, 16);
@@ -45,23 +50,6 @@ function buildWikiPage(
     tags: frontmatter.tags ?? [],
     createdAt: frontmatter.created || new Date().toISOString(),
     updatedAt: frontmatter.updated || new Date().toISOString(),
-  };
-}
-
-function buildTitleResolver(currentSubject: Subject): TitleResolver {
-  const titleMaps = new Map<string, Map<string, string>>([
-    [currentSubject.slug, pagesRepo.getTitleToSlugMap(currentSubject.id)],
-  ]);
-
-  return (title: string, targetSubjectSlug = currentSubject.slug) => {
-    let titleMap = titleMaps.get(targetSubjectSlug);
-    if (!titleMap) {
-      const targetSubject = subjectsRepo.getBySlug(targetSubjectSlug);
-      if (!targetSubject) return undefined;
-      titleMap = pagesRepo.getTitleToSlugMap(targetSubject.id);
-      titleMaps.set(targetSubjectSlug, titleMap);
-    }
-    return titleMap.get(title) ?? titleMap.get(title.toLowerCase());
   };
 }
 
@@ -97,7 +85,11 @@ function resolveLinkTargetSubject(
  * by title (common with non-ASCII / Chinese titles) loses every cross-link to
  * `normalizeSlug` fallback, which strips most non-ASCII content.
  */
-export function indexTouchedPages(subjectId: SubjectId, slugs: string[]): void {
+export function indexTouchedPages(
+  subjectId: SubjectId,
+  slugs: string[],
+  options?: { deferReadingDeletes: boolean },
+): void {
   if (slugs.length === 0) return;
   const subject = subjectsRepo.getById(subjectId);
   if (!subject) return;
@@ -118,6 +110,7 @@ export function indexTouchedPages(subjectId: SubjectId, slugs: string[]): void {
       explainCardsRepo.deleteByPage(subjectId, slug);
       // 高亮同理：锚点绑定该页正文，页面删除即失去归属。
       highlightsRepo.deleteByPage(subjectId, slug);
+      if (!options?.deferReadingDeletes) deleteProgress(subjectId, slug);
       pagesRepo.deletePage(subjectId, slug);
       pagesRepo.deletePageAliases(subjectId, slug);
       continue;
@@ -127,6 +120,7 @@ export function indexTouchedPages(subjectId: SubjectId, slugs: string[]): void {
     const page = buildWikiPage(subjectId, subject.slug, slug, rawContent, doc.frontmatter);
 
     pagesRepo.upsertPage(page);
+    indexReadingVersion(subjectId, slug, doc.body);
     pagesRepo.syncPageAliases(
       subjectId,
       slug,
@@ -165,7 +159,7 @@ export function indexTouchedPages(subjectId: SubjectId, slugs: string[]): void {
  * 1. Upsert every page so the title→slug map is complete.
  * 2. Re-extract and store wikilinks using the title resolver.
  */
-export function rebuildPageIndex(): void {
+export function rebuildPageIndex(options?: { ftsBodyOnly: boolean }): void {
   const sqlite = getRawDb();
 
   const rebuild = sqlite.transaction(() => {
@@ -179,7 +173,15 @@ export function rebuildPageIndex(): void {
 
     // Group scanned pages by subject slug
     const bySubject = new Map<string, typeof scanned>();
+    const paths = new Set(scanned.map((entry) => entry.relativePath));
     for (const entry of scanned) {
+      // 老布局 wiki/foo.md 与 wiki/general/foo.md 可能共存。两轮只接受阅读器实际使用的规范文件。
+      const canonical = buildWikiPath(entry.subjectSlug, entry.slug);
+      if (canonical !== entry.relativePath) {
+        if (paths.has(canonical)) continue;
+        if (lstatSync(vaultPath(canonical), { throwIfNoEntry: false }))
+          throw new Error('The wiki scan missed the canonical page. Verify the vault mount.');
+      }
       const existing = bySubject.get(entry.subjectSlug) ?? [];
       existing.push(entry);
       bySubject.set(entry.subjectSlug, existing);
@@ -189,7 +191,7 @@ export function rebuildPageIndex(): void {
     for (const subject of allSubjects) {
       const entries = bySubject.get(subject.slug) ?? [];
       for (const entry of entries) {
-        const { data: frontmatter } = parseFrontmatter(entry.content);
+        const { data: frontmatter, body } = parseFrontmatter(entry.content);
         const page = buildWikiPage(
           subject.id,
           subject.slug,
@@ -198,6 +200,7 @@ export function rebuildPageIndex(): void {
           frontmatter
         );
         pagesRepo.upsertPage(page);
+        indexReadingVersion(subject.id, entry.slug, body, entry.relativePath === page.path);
         pagesRepo.syncPageAliases(
           subject.id,
           entry.slug,
@@ -209,7 +212,7 @@ export function rebuildPageIndex(): void {
           entry.slug,
           page.title,
           page.summary,
-          entry.content
+          options?.ftsBodyOnly ? body : entry.content
         );
       }
     }
@@ -219,11 +222,11 @@ export function rebuildPageIndex(): void {
       const resolver = buildTitleResolver(subject);
       const entries = bySubject.get(subject.slug) ?? [];
       for (const entry of entries) {
-        const doc = readPageInSubject(subject.slug, entry.slug, {
+        // 两轮解析使用同一份扫描结果，防止临时挂载变化造成页面、链接和全文索引不一致。
+        const doc = parseWikiDocument(entry.content, {
           currentSubjectSlug: subject.slug,
           titleResolver: resolver,
         });
-        if (!doc) continue;
 
         const outgoing = doc.links
           .map((link) => {

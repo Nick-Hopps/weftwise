@@ -10,6 +10,10 @@ vi.mock('@/server/middleware/auth', () => ({
   requireAuth: () => null,
   requireCsrf: () => null,
 }));
+// 队列和事件均为替身，仅保留同步调用次序。跨连接事务另用真实 SQLite 验证。
+vi.mock('@/server/db/client', () => ({
+  getRawDb: () => ({ transaction: (run: () => unknown) => ({ immediate: run }) }),
+}));
 vi.mock('@/server/jobs/queue', () => ({
   get: (...args: Parameters<typeof mockGet>) => mockGet(...args),
   requestCancel: (...args: Parameters<typeof mockRequestCancel>) => mockRequestCancel(...args),

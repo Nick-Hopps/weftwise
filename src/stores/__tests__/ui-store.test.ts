@@ -58,7 +58,7 @@ describe('ui-store pendingChatReference mailbox', () => {
     expect(s.askAiAnchor).toEqual({ x: 320, y: 240 });
     expect(s.askAiAnchorMode).toBe('selection');
     expect(s.askAiInvocationId).toBe(1);
-    expect(s.currentConversationId).toBeNull();
+    expect(s.currentConversationId).toBe('conversation-old');
     expect(s.contextPanelOpen).toBe(false);
   });
 
@@ -70,10 +70,10 @@ describe('ui-store pendingChatReference mailbox', () => {
     expect(state.askAiAnchor).toBeNull();
     expect(state.askAiAnchorMode).toBeNull();
     expect(state.askAiPosition).toEqual({ x: 480, y: 80 });
-    expect(state.currentConversationId).toBeNull();
+    expect(state.currentConversationId).toBe('conversation-old');
   });
 
-  it('opens a new chat invocation at an explicit double-click trigger', () => {
+  it('focuses the same conversation on an explicit double-click trigger', () => {
     useUIStore.getState().openAskAi({ x: 240, y: 180 });
     const first = useUIStore.getState();
     expect(first.askAiAnchor).toEqual({ x: 240, y: 180 });
@@ -84,7 +84,7 @@ describe('ui-store pendingChatReference mailbox', () => {
     useUIStore.getState().openAskAi({ x: 260, y: 200 });
     const second = useUIStore.getState();
     expect(second.askAiInvocationId).toBe(2);
-    expect(second.currentConversationId).toBeNull();
+    expect(second.currentConversationId).toBe('conversation-next');
   });
 
   it('drops a stale unconsumed selection on an ordinary trigger', () => {
@@ -113,5 +113,72 @@ describe('ui-store pendingChatReference mailbox', () => {
 describe('ui-store layout defaults', () => {
   it('keeps the mobile navigation closed on first load', () => {
     expect(useUIStore.getInitialState().sidebarOpen).toBe(false);
+  });
+});
+
+it('恢复布局只改本机左右栏，保留主题、记忆页和配色', () => {
+  useUIStore.setState({
+    desktopCollapsed: true, desktopContextOpen: false, contextPanelWidth: 352, sidebarWidth: 340,
+    currentSubjectId: 'x', lastPageBySubject: { x: '/wiki/p' }, darkMode: true,
+  });
+  useUIStore.getState().resetDesktopLayout();
+  expect(useUIStore.getState()).toMatchObject({
+    sidebarWidth: 256, desktopCollapsed: false, desktopContextOpen: null, contextPanelWidth: 304,
+    currentSubjectId: 'x', lastPageBySubject: { x: '/wiki/p' }, darkMode: true,
+  });
+});
+
+describe('Ask AI 主题内连续性', () => {
+  beforeEach(() => useUIStore.setState(useUIStore.getInitialState()));
+  it('普通入口、停靠和最小化不重置会话或阅读助手偏好，关闭面板让出位置', () => {
+    const ui = useUIStore.getState();
+    ui.setCurrentSubject({ id: 's1', slug: 'first' });
+    ui.setCurrentConversation('c1');
+    ui.openAskAi();
+    ui.setAskAiDocked(true);
+    ui.minimizeAskAi();
+    expect(useUIStore.getState()).toMatchObject({
+      askAiOpen: false,
+      askAiMinimized: true,
+      desktopContextOpen: null,
+    });
+    ui.openAskAi();
+    expect(useUIStore.getState()).toMatchObject({
+      askAiOpen: true,
+      askAiMinimized: false,
+      currentConversationId: 'c1',
+    });
+    ui.closeAskAi();
+    expect(useUIStore.getState()).toMatchObject({
+      askAiOpen: false,
+      askAiDocked: false,
+      askAiMinimized: false,
+      currentConversationId: 'c1',
+    });
+  });
+  it('主题变化清除临时消息，返回同主题时恢复会话，明示新对话后不再恢复旧编号', () => {
+    const ui = useUIStore.getState();
+    const one = { id: 's1', slug: 'one' },
+      two = { id: 's2', slug: 'two' };
+    ui.setCurrentSubject(one);
+    ui.setCurrentConversation('a');
+    ui.askAboutSearch('Question');
+    ui.askAboutSelection({ section: null, text: 'Quote' });
+    ui.setCurrentSubject(two);
+    expect(useUIStore.getState()).toMatchObject({
+      askAiOpen: false,
+      pendingChatQuestion: null,
+      pendingChatReference: null,
+      currentConversationId: null,
+    });
+    ui.setCurrentConversation('b');
+    ui.setCurrentSubject(two);
+    expect(useUIStore.getState().currentConversationId).toBe('b');
+    ui.setCurrentSubject(one);
+    expect(useUIStore.getState().currentConversationId).toBe('a');
+    ui.setCurrentConversation(null);
+    ui.setCurrentSubject(two);
+    ui.setCurrentSubject(one);
+    expect(useUIStore.getState().currentConversationId).toBeNull();
   });
 });

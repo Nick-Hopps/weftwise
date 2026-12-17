@@ -1,55 +1,94 @@
 'use client';
 
 import React from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
-import { FileStack, Pencil } from 'lucide-react';
+import { Columns2, FileStack, Pencil } from 'lucide-react';
 import { IconButton, iconButtonVariants } from '@/components/ui/icon-button';
+import { useReadingDock } from '@/components/layout/reading-dock';
 import { cn } from '@/lib/cn';
+import { useShortcuts } from '@/hooks/use-shortcuts';
 import { useI18n } from '@/components/i18n-provider';
 
 interface PageActionsProps {
   editHref: string;
+  onEdit?: () => void;
   sourceCount: number;
   splitOn: boolean;
   onToggleSplit: () => void;
 }
 
-/** 阅读页标题行右侧的统一图标动作条：Edit / Sources 并排。 */
-export function PageActions({
-  editHref,
-  sourceCount,
-  splitOn,
-  onToggleSplit,
-}: PageActionsProps) {
+/** 桌面将对照、编辑放入常驻工具栏。手机保留页头入口。 */
+export function PageActions({ editHref, onEdit, sourceCount, splitOn, onToggleSplit }: PageActionsProps) {
   const { t } = useI18n();
+  const { key } = useShortcuts();
+  const target = useReadingDock()?.actionSlot;
   const hasSources = sourceCount > 0;
-  // 动作条贴着正文右缘：`.tip::after` 气泡虽透明仍占滚动宽度，最右侧控件的居中气泡
-  // 会伸出正文右内边距，让 main 可横滚 6px。最右侧一律用向左生长的 tip-br。
-  const editTip = hasSources ? 'tip tip-b' : 'tip tip-br';
-
-  return (
-    <div className="flex shrink-0 items-center gap-1 self-start">
-      <Link
-        href={editHref}
-        data-tip={t('wiki.actions.edit')}
-        aria-label={t('wiki.actions.editLabel')}
-        className={cn(iconButtonVariants({ intent: 'outline', size: 'base' }), editTip)}
-      >
-        <Pencil aria-hidden />
-      </Link>
-
-      {hasSources && (
-        <IconButton
-          intent={splitOn ? 'primary' : 'outline'}
-          size="base"
-          onClick={onToggleSplit}
-          data-tip={splitOn ? t('wiki.actions.hideSources') : t('wiki.actions.showSources', { count: sourceCount })}
-          aria-label={splitOn ? t('wiki.actions.hideSourceDocuments') : t('wiki.actions.showSourceDocuments', { count: sourceCount })}
-          className="tip tip-br !w-auto gap-1 px-2 text-xs"
-        >
-          <FileStack aria-hidden /> {t('wiki.sources.count', { count: sourceCount })}
-        </IconButton>
+  const compare = t(splitOn ? 'reader.stopCompare' : 'reader.compare');
+  const edit = (
+    <Link
+      href={editHref}
+      onClick={(event) => {
+        if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.button === 0)
+          onEdit?.();
+      }}
+      data-article-edit=""
+      aria-keyshortcuts={key('edit').aria}
+      data-tip={t('wiki.actions.edit') + ' · ' + key('edit').display}
+      aria-label={t('wiki.actions.editLabel')}
+      className={cn(
+        iconButtonVariants({ size: target ? 'base' : 'sm' }),
+        'tip',
+        hasSources ? 'tip-b' : 'tip-br',
       )}
-    </div>
+    >
+      <Pencil aria-hidden />
+    </Link>
+  );
+  return (
+    <>
+      {target &&
+        createPortal(
+          <>
+            {hasSources && (
+              <IconButton
+                onClick={onToggleSplit}
+                aria-pressed={splitOn}
+                data-tip={compare}
+                aria-label={compare}
+                className={cn('tip tip-b', splitOn && 'bg-accent-subtle text-accent-strong')}
+              >
+                <Columns2 aria-hidden />
+              </IconButton>
+            )}
+            {edit}
+          </>,
+          target,
+        )}
+      {(!target || hasSources) && (
+        <div className="inline-flex shrink-0 items-center gap-1">
+          {!target && edit}
+          {hasSources && (
+            <button
+              type="button"
+              onClick={onToggleSplit}
+              aria-pressed={splitOn}
+              data-tip={
+                splitOn ? t('wiki.actions.hideSources') : t('wiki.actions.showSources', { count: sourceCount })
+              }
+              aria-label={
+                splitOn
+                  ? t('wiki.actions.hideSourceDocuments')
+                  : t('wiki.actions.showSourceDocuments', { count: sourceCount })
+              }
+              className="tip tip-br focus-ring inline-flex min-h-7 items-center gap-1.5 rounded-sm text-xs font-medium text-link hover:underline"
+            >
+              <FileStack className="h-3.5 w-3.5" aria-hidden />
+              {t('wiki.sources.count', { count: sourceCount })}
+            </button>
+          )}
+        </div>
+      )}
+    </>
   );
 }

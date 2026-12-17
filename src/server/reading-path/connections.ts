@@ -6,12 +6,13 @@ import remarkMath from 'remark-math';
 import type { ReadingConnectionsData, WikiPage } from '@/lib/contracts';
 import { extractWikiLinks } from '../wiki/wikilinks';
 import { isMetaPage } from '../db/repos/pages-repo';
+import { META_PAGE_SLUGS } from '../wiki/page-identity';
 import { pruneOrder } from './order';
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
-type Group = Exclude<keyof ReadingConnectionsData, 'next'>;
+type Group = Exclude<keyof ReadingConnectionsData, 'next' | 'previous'>;
 
-/** 推荐顺序只用于前往下一篇。标注有冲突时退为背景。 */
+/** 推荐顺序只用于上一篇和下一篇。标注有冲突时退为背景。 */
 export function readingConnections(input: {
   subjectSlug: string;
   slug: string;
@@ -22,7 +23,7 @@ export function readingConnections(input: {
 }): ReadingConnectionsData {
   const { subjectSlug, slug, body, order, titleToSlug } = input;
   const links: ReadingConnectionsData = { prerequisites: [], background: [], applications: [] };
-  const titles = new Map(input.pages.filter(p => !isMetaPage(p)).map(p => [p.slug, p.title]));
+  const titles = new Map(input.pages.filter(p => !isMetaPage(p) && !META_PAGE_SLUGS.has(p.slug)).map(p => [p.slug, p.title]));
   if (!titles.has(slug)) return links;
   const groups = new Map<string, Set<Group>>();
   if (body.includes('[!background]')) {
@@ -70,6 +71,7 @@ export function readingConnections(input: {
   const path = pruneOrder(order, new Set(titles.keys()));
   const index = path.indexOf(slug);
   const next = index >= 0 && path[index + 1];
-  if (next && !groups.has(next)) links.next = { slug: next, title: titles.get(next)! };
+  if (index > 0) links.previous = { slug: path[index - 1], title: titles.get(path[index - 1])! };
+  if (next) links.next = { slug: next, title: titles.get(next)! };
   return links;
 }

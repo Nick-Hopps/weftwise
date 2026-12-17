@@ -23,6 +23,14 @@ export const subjects = sqliteTable('subjects', {
   updatedAt: text('updated_at').notNull(),
 });
 
+export const subjectAppearance = sqliteTable('subject_appearance', {
+  subjectId: text('subject_id')
+    .primaryKey()
+    .references(() => subjects.id, { onDelete: 'cascade' }),
+  icon: text('icon').notNull().default('book'),
+  color: text('color').notNull().default('indigo'),
+});
+
 export const appSettings = sqliteTable('app_settings', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),
@@ -325,7 +333,7 @@ export const explainCards = sqliteTable(
     quote: text('quote').notNull(),
     section: text('section'),
     contentMd: text('content_md').notNull().default(''),
-    status: text('status').notNull().default('generating'), // generating|ready|failed（并入即删卡，无 merged 终态）
+    status: text('status').notNull().default('generating'), // generating|ready|failed（并入后只删匹配版本，无 merged 终态）
     collapsed: integer('collapsed').notNull().default(0),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
@@ -364,6 +372,28 @@ export const pageHighlights = sqliteTable(
     updatedAt: text('updated_at').notNull(),
   },
   (t) => ({ pageIdx: index('page_highlights_page_idx').on(t.subjectId, t.pageSlug) }),
+);
+
+// pages 是可重建索引，不能把阅读记录级联到 pages。正文基准仅保留一份压缩文本。
+export const pageReadingProgress = sqliteTable(
+  'page_reading_progress',
+  {
+    subjectId: text('subject_id').notNull().references(() => subjects.id, { onDelete: 'cascade' }),
+    slug: text('slug').notNull(),
+    revision: text('revision').notNull(),
+    locationJson: text('location_json').notNull(),
+    locationVersion: text('location_version').notNull(),
+    furthest: integer('furthest').notNull(),
+    currentVersion: text('current_version').notNull(),
+    seenVersion: text('seen_version'),
+    seenBody: blob('seen_body', { mode: 'buffer' }),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.subjectId, t.slug] }),
+    recent: index('page_reading_progress_recent_idx').on(t.subjectId, t.updatedAt),
+    progress: check('page_reading_progress_range', sql`${t.furthest} between 1 and 100`),
+  }),
 );
 
 // T3.2：待研究问题队列（Ask AI 未命中信号 + 手动添加），subject-scoped。

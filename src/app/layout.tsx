@@ -1,17 +1,19 @@
 import type { Metadata } from 'next';
 import { Inter, JetBrains_Mono, Space_Grotesk } from 'next/font/google';
 import './globals.css';
+import './exploration.css';
+import './workspace-tools.css';
+import './workspace-settings.css';
+import './workspace-tasks.css';
 import './motion.css';
 import '@uiw/react-md-editor/markdown-editor.css';
 import '@uiw/react-markdown-preview/markdown.css';
 import 'katex/dist/katex.min.css';
 import { Providers } from '@/components/providers';
 import { getServerI18n, getServerLocale } from '@/lib/i18n/server';
-import { getBodyFontSize } from '@/server/db/repos/settings-repo';
-import {
-  BODY_FONT_SIZE_CSS_VARIABLE,
-  bodyFontSizeCssValue,
-} from '@/lib/body-font-size';
+import { getReadingPreferences } from '@/server/db/repos/settings-repo';
+import { APPEARANCE_BOOTSTRAP } from '@/lib/device-appearance';
+import { readingCssValues } from '@/lib/body-font-size';
 
 const inter = Inter({
   subsets: ['latin'],
@@ -50,27 +52,21 @@ export default async function RootLayout({
   children: React.ReactNode;
 }) {
   const locale = await getServerLocale();
-  const bodyFontSize = getBodyFontSize();
+  const reading = getReadingPreferences();
   return (
     <html
       lang={locale}
       suppressHydrationWarning
       className={`${inter.variable} ${jetbrainsMono.variable} ${spaceGrotesk.variable}`}
       data-color-mode="light"
+      data-reading-font={reading.readingFont}
       // globals.css 的 `html { scroll-behavior: smooth }` 需要显式声明，
       // 否则 Next 15 会警告将来不再自动在路由切换时临时关闭平滑滚动。
       data-scroll-behavior="smooth"
-      style={{
-        [BODY_FONT_SIZE_CSS_VARIABLE]: bodyFontSizeCssValue(bodyFontSize),
-      } as React.CSSProperties}
+      style={readingCssValues(reading) as React.CSSProperties}
     >
       <head>
-        {/* Apply both Tailwind dark class and @uiw data-color-mode before first paint */}
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `(function(){try{var d=JSON.parse(localStorage.getItem('ui-store'));var dark=!!(d&&d.state&&d.state.darkMode);document.documentElement.classList.toggle('dark',dark);document.documentElement.setAttribute('data-color-mode',dark?'dark':'light')}catch(e){document.documentElement.setAttribute('data-color-mode','light')}})()`,
-          }}
-        />
+        <script dangerouslySetInnerHTML={{ __html: APPEARANCE_BOOTSTRAP }} />
       </head>
       <body>
         <Providers initialLocale={locale}>{children}</Providers>

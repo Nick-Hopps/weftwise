@@ -91,6 +91,12 @@ describe('wiki.move Saga integration', () => {
       VALUES ('local', ?, 'old-page', 'quiz-correct', 'positive', 'strong', 'q1', NULL, 'now')
     `).run(subject.id);
 
+    const { readProgress, saveProgress } = await import('../../reading-path/progress');
+    const detail = readProgress(subject, 'old-page');
+    saveProgress(subject, {
+      slug: 'old-page', action: 'save', revision: null, bodyVersion: detail.bodyVersion,
+      visibleMs: 10_000, peak: 47, location: { ratio: 0.47, block: null, headingId: null },
+    });
     const plan = await planPageMove('job-move', subject, {
       slug: 'old-page', newSlug: 'new-page', effectiveAt: '2026-07-14T00:00:00.000Z',
     });
@@ -121,7 +127,8 @@ describe('wiki.move Saga integration', () => {
     expect(sourcesRepo.getSourcesForPage(subject.id, 'new-page').map((source) => source.id))
       .toEqual(['source-1']);
     expect(sourcesRepo.getSourcesForPage(subject.id, 'old-page')).toEqual([]);
-    for (const table of ['page_embeddings', 'page_evidence']) {
+    expect(readProgress(subject, 'new-page').record?.furthest).toBe(47);
+    for (const table of ['page_embeddings', 'page_evidence', 'page_reading_progress']) {
       expect(db.prepare(
         `SELECT COUNT(*) AS n FROM ${table} WHERE subject_id = ? AND slug = 'old-page'`,
       ).get(subject.id)).toEqual({ n: 0 });

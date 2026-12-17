@@ -1,5 +1,9 @@
 'use client';
 
+import { createPortal } from 'react-dom';
+import { measureBody } from './reading-position';
+import { useReadingDock } from '@/components/layout/reading-dock';
+import { useI18n } from '@/components/i18n-provider';
 import { useEffect, useState, type RefObject } from 'react';
 
 export function calculateReadingProgress(
@@ -17,10 +21,9 @@ interface ReadingProgressProps {
   useContainerScroll?: boolean;
 }
 
-export function ReadingProgress({
-  containerRef,
-  useContainerScroll = false,
-}: ReadingProgressProps) {
+export function ReadingProgress({ containerRef, useContainerScroll = false }: ReadingProgressProps) {
+  const { t } = useI18n();
+  const slots = useReadingDock()?.slots;
   const [progress, setProgress] = useState(0);
 
   useEffect(() => {
@@ -32,24 +35,29 @@ export function ReadingProgress({
     const update = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        setProgress(
-          calculateReadingProgress(
-            scroller.scrollTop,
-            scroller.scrollHeight,
-            scroller.clientHeight,
-          ),
-        );
+        setProgress(measureBody(article, scroller).progress);
       });
     };
 
     update();
+    // 入场结束再确认一次范围，动画造成的可滚动高度变化不一定触发 resize。
+    const afterEntry = (event: AnimationEvent) => {
+      if (event.target === article) update();
+    };
+    article.addEventListener('animationend', afterEntry);
+    article.addEventListener('animationcancel', afterEntry);
     scroller.addEventListener('scroll', update, { passive: true });
     window.addEventListener('resize', update);
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
     observer?.observe(article);
+    // 对照时滚动列本身高度不变，批注和图片会改变内部排版高度。
+    const layout = article.querySelector('.wiki-reading-layout');
+    if (layout) observer?.observe(layout);
 
     return () => {
       cancelAnimationFrame(frame);
+      article.removeEventListener('animationend', afterEntry);
+      article.removeEventListener('animationcancel', afterEntry);
       scroller.removeEventListener('scroll', update);
       window.removeEventListener('resize', update);
       observer?.disconnect();
@@ -57,13 +65,34 @@ export function ReadingProgress({
   }, [containerRef, useContainerScroll]);
 
   return (
-    <div className="sticky top-0 z-10 h-0 w-full" data-reading-progress aria-hidden>
-      <div className="h-0.5 w-full bg-transparent">
-        <div
-          className="h-full bg-accent transition-[width] duration-fast ease-standard"
-          style={{ width: `${progress}%` }}
-        />
+    <>
+      {slots &&
+        !useContainerScroll &&
+        createPortal(
+          <div className="space-y-3 border-t border-border-subtle px-6 py-5">
+            <div className="flex justify-between text-xs text-foreground-tertiary">
+              <span>{t('context.progress')}</span>
+              <span className="tabular-nums">{Math.round(progress)}%</span>
+            </div>
+            <div
+              role="progressbar"
+              aria-label={t('context.progress')}
+              aria-valuenow={Math.round(progress)}
+              className="h-1 overflow-hidden rounded-full bg-subtle"
+            >
+              <div className="h-full rounded-full bg-accent" style={{ width: progress + '%' }} />
+            </div>
+          </div>,
+          slots.progress,
+        )}
+      <div className="sticky top-0 z-10 h-0 w-full" data-reading-progress aria-hidden>
+        <div className="h-0.5 w-full bg-transparent">
+          <div
+            className="h-full bg-accent transition-[width] duration-fast ease-standard"
+            style={{ width: `${progress}%` }}
+          />
+        </div>
       </div>
-    </div>
+    </>
   );
 }

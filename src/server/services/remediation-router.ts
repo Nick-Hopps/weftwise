@@ -1,8 +1,14 @@
+import { en } from '@/lib/i18n/messages/en';
 import type {
   EnrichedLintFinding,
   RemediationAction,
   RemediationPlan,
 } from '@/lib/contracts';
+
+// 老客户端继续读取英文 reason，新客户端用同一分支给出的稳定键选择本地文案。
+function explain(reasonCode: NonNullable<RemediationPlan['reasonCode']>) {
+  return { reasonCode, reason: en[`health.reason.${reasonCode}`] };
+}
 
 function assertNever(value: never): never {
   throw new Error(`Unhandled finding type: ${String(value)}`);
@@ -35,7 +41,7 @@ export function routeFinding(
         workflow: 'fix',
         status: 'awaiting-approval',
         actions: [action('fix', 'Fix issue')],
-        reason: 'The fix workflow can restore the required frontmatter after approval.',
+        ...explain('missing-frontmatter'),
       };
       break;
     case 'broken-link':
@@ -44,7 +50,7 @@ export function routeFinding(
         workflow: 'fix',
         status: 'awaiting-approval',
         actions: [action('fix', 'Fix issue')],
-        reason: 'The fix workflow can repair or resolve the broken link after approval.',
+        ...explain('broken-link'),
       };
       break;
     case 'missing-crossref':
@@ -53,7 +59,7 @@ export function routeFinding(
         workflow: 'fix',
         status: 'awaiting-approval',
         actions: [action('fix', 'Fix issue')],
-        reason: 'The fix workflow can add the missing cross-reference after approval.',
+        ...explain('missing-crossref'),
       };
       break;
     case 'contradiction':
@@ -62,7 +68,7 @@ export function routeFinding(
         workflow: 'fix',
         status: 'awaiting-approval',
         actions: [action('fix', 'Fix issue')],
-        reason: 'Resolving a contradiction requires page and source evidence before applying a fix.',
+        ...explain('contradiction'),
       };
       break;
     case 'orphan':
@@ -71,7 +77,7 @@ export function routeFinding(
         workflow: 'curate',
         status: 'awaiting-approval',
         actions: [action('curate', 'Curate page')],
-        reason: 'Curation can connect this orphan page without offering a destructive delete action.',
+        ...explain('orphan'),
       };
       break;
     case 'stale-source':
@@ -87,14 +93,14 @@ export function routeFinding(
                 `/sources/${encodeURIComponent(sourceId)}`,
               ),
             ],
-            reason: 'Review the stale source before deciding whether its pages need an update.',
+            ...explain('stale-source'),
           }
         : {
             findingId: finding.id,
             workflow: 'source-review',
             status: 'skipped',
             actions: [],
-            reason: 'Source review is unavailable because this finding has no source ID.',
+            ...explain('missing-review-source'),
           };
       break;
     case 'coverage-gap':
@@ -103,7 +109,7 @@ export function routeFinding(
         workflow: 'research',
         status: 'awaiting-approval',
         actions: [action('research', 'Research topic')],
-        reason: 'Research can propose coverage candidates, but each candidate still needs confirmation.',
+        ...explain('coverage-gap'),
       };
       break;
     case 'orphan-source':
@@ -113,14 +119,14 @@ export function routeFinding(
             workflow: 're-ingest',
             status: 'awaiting-approval',
             actions: [action('re-ingest', 'Re-ingest source')],
-            reason: 'Re-ingesting can reconnect this source without offering a destructive delete action.',
+            ...explain('orphan-source'),
           }
         : {
             findingId: finding.id,
             workflow: 're-ingest',
             status: 'skipped',
             actions: [],
-            reason: 'Re-ingest is unavailable because this finding has no source ID.',
+            ...explain('missing-ingest-source'),
           };
       break;
     case 'thin-page':
@@ -129,7 +135,7 @@ export function routeFinding(
         workflow: 'research',
         status: 'awaiting-approval',
         actions: [action('research', 'Research topic')],
-        reason: 'This zero-source thin page needs confirmed research before its content is expanded.',
+        ...explain('thin-page'),
       };
       break;
     case 'malformed-math':
@@ -138,7 +144,7 @@ export function routeFinding(
         workflow: 'fix',
         status: 'awaiting-approval',
         actions: [action('fix', 'Fix issue')],
-        reason: 'The fix workflow rewrites the math delimiters deterministically (no LLM) after approval.',
+        ...explain('malformed-math'),
       };
       break;
     default:

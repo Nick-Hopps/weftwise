@@ -17,6 +17,7 @@ import { researchRunErrorResponse } from '../../../research-runs/error-response'
 export const runtime = 'nodejs';
 
 interface AuthChallenge {
+  challengeId: string;
   status: 401 | 403;
   authOrigin: string;
   sourceId: string;
@@ -65,7 +66,7 @@ export async function POST(
   }
   if (job.status !== 'failed') {
     return NextResponse.json(
-      { error: `Cannot authenticate a job with status "${job.status}"` },
+      { error: `Cannot authenticate a job with status "${job.status}"`, code: 'URL_AUTH_CHANGED' },
       { status: 409 },
     );
   }
@@ -104,9 +105,10 @@ export async function POST(
   }
 
   const challenge = currentAuthChallenge(getJobEvents(id));
-  if (!challenge || challenge.sourceId !== sourceId) {
+  // 用户仅确认了弹窗所示的那次挑战。同一来源在重试后可能跳转到另一个域。
+  if (!challenge || challenge.sourceId !== sourceId || body.challengeId !== challenge.challengeId) {
     return NextResponse.json(
-      { error: 'This ingest is not currently waiting for URL authentication' },
+      { error: 'The sign-in request has changed. Review the task again.', code: 'URL_AUTH_CHANGED' },
       { status: 409 },
     );
   }
@@ -181,7 +183,7 @@ export async function POST(
 function currentAuthChallenge(jobEvents: ReturnType<typeof getJobEvents>): AuthChallenge | null {
   for (let index = jobEvents.length - 1; index >= 0; index -= 1) {
     const event = jobEvents[index]!;
-    if (event.type === 'job:retrying') return null;
+    if (event.type === 'job:retrying' || event.type === 'job:cancelled') return null;
     if (event.type !== 'ingest:auth-required') continue;
     const data = parseRecord(event.dataJson);
     if (
@@ -191,6 +193,7 @@ function currentAuthChallenge(jobEvents: ReturnType<typeof getJobEvents>): AuthC
       || typeof data.sourceId !== 'string'
     ) return null;
     return {
+      challengeId: event.id,
       status: data.status,
       authOrigin: data.authOrigin,
       sourceId: data.sourceId,

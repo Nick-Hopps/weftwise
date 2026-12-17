@@ -27,7 +27,9 @@ afterEach(cleanup);
 
 describe('ExplainCardView 并入正文', () => {
   it('确认文案明说卡片会被删除（并入即终态）', () => {
-    render(<ExplainCardView card={baseCard} onPatch={vi.fn(noop)} onRemove={vi.fn(noop)} onMerge={vi.fn(noop)} />);
+    render(
+      <ExplainCardView card={baseCard} onPatch={vi.fn(noop)} onRemove={vi.fn(noop)} onMerge={vi.fn(noop)} />,
+    );
     fireEvent.click(mergeButton());
     expect(mergeButton().textContent).toContain('Merge and remove card');
   });
@@ -43,11 +45,32 @@ describe('ExplainCardView 并入正文', () => {
   });
 
   it('并入失败时错误可见，卡片留在原地（服务端也不会删卡）', async () => {
-    const onMerge = vi.fn(async () => { throw new Error('锚点已失配'); });
+    const onMerge = vi.fn(async () => {
+      throw new Error('锚点已失配');
+    });
     render(<ExplainCardView card={baseCard} onPatch={vi.fn(noop)} onRemove={vi.fn(noop)} onMerge={onMerge} />);
     fireEvent.click(mergeButton());
     fireEvent.click(mergeButton());
     expect(await screen.findByText('锚点已失配')).toBeTruthy();
     expect(screen.getByTestId('explain-card-delete')).toBeTruthy();
   });
+});
+
+it('两次点击之间卡片更新后，先撤下对旧内容的确认', () => {
+  const onMerge = vi.fn(noop);
+  const show = (contentMd: string) => (
+    <ExplainCardView
+      card={{ ...baseCard, contentMd }}
+      onPatch={vi.fn(noop)}
+      onRemove={vi.fn(noop)}
+      onMerge={onMerge}
+    />
+  );
+  const view = render(show('初稿'));
+  fireEvent.click(mergeButton());
+  view.rerender(show('新版'));
+  fireEvent.click(mergeButton());
+  expect(onMerge).not.toHaveBeenCalled();
+  fireEvent.click(mergeButton());
+  expect(onMerge).toHaveBeenCalledOnce();
 });

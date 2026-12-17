@@ -99,3 +99,15 @@ it('保存自评与换题互斥，保存失败仍有重试入口', async () => {
   fireEvent.click(trigger);
   expect(grade.disabled).toBe(true);
 });
+
+it('练习结果有明确反馈，仅提交一次原有证据', async () => {
+  api.mockResolvedValue(Response.json({ ok: true }));
+  const tree = render(article());
+  expect(tree.container.querySelector('[data-callout-icon="quiz"]')?.getAttribute('data-label')).toBe(
+    'Practice',
+  );
+  fireEvent.click(pick(tree.container, '[data-quiz-grade="correct"]'));
+  const result = await tree.findByRole('status');
+  expect(result.getAttribute('data-quiz-result')).toBe('correct');
+  expect(api).toHaveBeenCalledTimes(1);
+});

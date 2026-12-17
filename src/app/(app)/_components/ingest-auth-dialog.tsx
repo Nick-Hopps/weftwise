@@ -31,6 +31,7 @@ interface AuthDialogProps {
   subjectId?: string | null;
   challenge: UrlAuthChallenge | null;
   onClose: () => void;
+  onChallengeChanged?: () => void;
   onAuthenticated: (result: UrlAuthSubmissionResult) => void;
   /**
    * 自定义提交：给出即不再 POST `/api/jobs/:id/url-auth`，而是把凭据交给调用方
@@ -51,7 +52,7 @@ export function IngestAuthDialog(props: AuthDialogProps) {
 }
 
 function AuthForm({
-  open, jobId, subjectId: jobSubjectId, challenge, onClose, onAuthenticated, onSubmit, motion,
+  open, jobId, subjectId: jobSubjectId, challenge, onClose, onChallengeChanged, onAuthenticated, onSubmit, motion,
 }: AuthDialogProps & { challenge: UrlAuthChallenge; motion: MotionProps }) {
   const { t } = useI18n();
   const [cookie, setCookie] = useState('');
@@ -90,12 +91,17 @@ function AuthForm({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(buildUrlAuthSubmissionBody({
           subjectId,
+          challengeId: challenge.challengeId,
           cookie,
           authorization,
         })),
       });
       if (!response.ok) {
-        const body = await response.json().catch(() => ({})) as { error?: string };
+        const body = await response.json().catch(() => ({})) as { error?: string; code?: string };
+        if (response.status === 409 && body.code === 'URL_AUTH_CHANGED' && onChallengeChanged) {
+          if (active.current) onChallengeChanged();
+          return;
+        }
         throw new Error(body.error || `Authentication failed (${response.status})`);
       }
       const result = await response.json() as UrlAuthSubmissionResult;

@@ -1,21 +1,15 @@
 'use client';
-import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
+import { useState, useRef, useCallback, useEffect, useMemo, useLayoutEffect } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUp, Check, StopCircle, TextQuote, X } from 'lucide-react';
+import { ArrowUp, Check, FileText, Plus, StopCircle, TextQuote, X } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import { MessageList } from './message-list';
 import { ChatToolbar } from './chat-toolbar';
 import { useI18n } from '@/components/i18n-provider';
 import { ConversationSwitcher } from './conversation-switcher';
-import {
-  createMessageStreamBatcher,
-  type MessageStreamBatcher,
-} from './message-stream-batcher';
-import {
-  chatMessageFromConversation,
-  createOutgoingUserMessage,
-} from './chat-message';
+import { createMessageStreamBatcher, type MessageStreamBatcher } from './message-stream-batcher';
+import { chatMessageFromConversation, createOutgoingUserMessage } from './chat-message';
 import { SaveToWikiButton } from './save-to-wiki-button';
 import { PendingActionCard } from './pending-action-card';
 import { replacePendingActions, upsertPendingAction } from './pending-action-state';
@@ -34,22 +28,19 @@ import { cn } from '@/lib/cn';
 import { wikiSlugFromPath } from '@/lib/route-params';
 import { isImeComposing } from '@/lib/keyboard';
 import { dispatchJobStarted, jobStartedDetailForAction } from '@/lib/job-started-event';
-import { buildUserMessageReferences } from '@/lib/chat-reference';
+import {
+  buildUserMessageReferences,
+  MAX_USER_MESSAGE_REFERENCES,
+  type ChatPassage as Passage,
+} from '@/lib/chat-reference';
+import { useChatDraft } from './use-chat-draft';
 import type { ChatMessage, Citation } from './chat-message';
 import type {
   ConversationMessage,
   PendingActionView,
-  SelectionAnchorInput,
   WebCitation,
   PendingActionResearchOverride,
 } from '@/lib/contracts';
-
-interface Passage {
-  id: string;
-  section: string;
-  text: string;
-  selection?: SelectionAnchorInput;
-}
 
 /** Split a page's markdown into referenceable passages, tagged by section. */
 function parsePassages(content: string, title: string): Passage[] {
@@ -96,9 +87,19 @@ function parsePassages(content: string, title: string): Passage[] {
 interface ChatInterfaceProps {
   variant?: 'standalone' | 'embedded';
   hideHeader?: boolean;
+  pageAvailable?: boolean;
 }
 
-export function ChatInterface({ variant = 'standalone', hideHeader = false }: ChatInterfaceProps = {}) {
+export function ChatInterface(props: ChatInterfaceProps = {}) {
+  const subjectId = useUIStore((s) => s.currentSubjectId);
+  return <ChatSession key={subjectId} {...props} />;
+}
+
+function ChatSession({
+  variant = 'standalone',
+  hideHeader = false,
+  pageAvailable = true,
+}: ChatInterfaceProps = {}) {
   const { t } = useI18n();
   const router = useRouter();
   const pathname = usePathname();
@@ -110,7 +111,7 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
   const apiFetchClient = useApiFetch();
 
   // 阅读页和编辑页都引用当前主题中已保存的正文。
-  const currentPageSlug = wikiSlugFromPath(pathname ?? '') ?? undefined;
+  const currentPageSlug = pageAvailable ? (wikiSlugFromPath(pathname ?? '') ?? undefined) : undefined;
 
   // Referenceable passages from the open page (context-panel chat only).
   const { id: ctxSubjectId, slug: ctxSubjectSlug } = useCurrentSubject();
@@ -126,116 +127,150 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
     enabled: canReference && !!ctxSubjectId,
     staleTime: 30_000,
   });
+  const {
+    input,
+    refs,
+    includePage,
+    setInput,
+    setRefs,
+    attach,
+    limitReached,
+    alternatives,
+    restoreFailed,
+    switchDraft,
+    togglePage,
+    adopt,
+    resetDraft,
+  } = useChatDraft(ctxSubjectId, currentConversationId);
+  const currentTitle = pageContent?.title || currentPageSlug || '';
+  const attachedPage = includePage ? currentPageSlug : undefined;
+  const pendingQuestion = useUIStore((s) => s.pendingChatQuestion);
+  const setBusy = useUIStore((s) => s.setAskAiBusy);
   const passages = useMemo(
     () =>
-      pageContent?.content
-        ? parsePassages(pageContent.content, pageContent.title ?? currentPageSlug ?? '')
+      pageContent?.content && currentPageSlug
+        ? parsePassages(pageContent.content, currentTitle).map((p) => ({
+            ...p,
+            id: JSON.stringify([currentPageSlug, p.id]),
+            page: { slug: currentPageSlug, title: currentTitle },
+          }))
         : [],
-    [pageContent, currentPageSlug],
+    [pageContent, currentPageSlug, currentTitle],
   );
-  const canRef = canReference && passages.length > 0;
-  const [refs, setRefs] = useState<Passage[]>([]);
+  const canRef = canReference && passages.length > 0 && refs.length < MAX_USER_MESSAGE_REFERENCES;
   const [pickerOpen, setPickerOpen] = useState(false);
   const picker = useMotionPresence(pickerOpen && canReference);
   const [composerFocused, setComposerFocused] = useState(false);
-  // 页面身份包含主题。用 ref 区分切页和初次挂载，保留从选区刚送来的引用。
-  const prevPage = useRef({ subjectId: ctxSubjectId, slug: currentPageSlug });
-  useEffect(() => {
-    if (prevPage.current.subjectId === ctxSubjectId && prevPage.current.slug === currentPageSlug) return;
-    prevPage.current = { subjectId: ctxSubjectId, slug: currentPageSlug };
-    setRefs([]);
-    setPickerOpen(false);
-  }, [ctxSubjectId, currentPageSlug]);
+  useEffect(() => setPickerOpen(false), [ctxSubjectId, currentPageSlug, currentConversationId]);
 
-  // 选中正文文本点「Ask AI」→ ui-store 信箱 → 这里 pin 进引用并聚焦。
-  // 仅 embedded（右侧面板）变体消费，避免命令面板等其它实例抢占。
   useEffect(() => {
-    if (variant !== 'embedded') return;
-    if (!pendingChatReference) return;
+    if (variant !== 'embedded' || !pendingQuestion || pendingQuestion.subjectId !== ctxSubjectId) return;
+    if (useUIStore.getState().pendingChatQuestion !== pendingQuestion) return;
+    useUIStore.setState({ pendingChatQuestion: null });
+    setInput((previous) => (previous ? previous + '\n' + pendingQuestion.text : pendingQuestion.text));
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  }, [variant, pendingQuestion, ctxSubjectId, setInput]);
+
+  useEffect(() => {
+    if (variant !== 'embedded' || !pendingChatReference) return;
     const ref = consumePendingChatReference();
     if (!ref) return;
-    setRefs((prev) => {
-      const withoutAnchoredSelection = ref.selection
-        ? prev.filter((item) => !item.selection)
-        : prev;
-      return withoutAnchoredSelection.some((x) => x.id === ref.id)
-        ? withoutAnchoredSelection
-        : [...withoutAnchoredSelection, {
-            id: ref.id,
-            section: ref.section ?? 'Selection',
-            text: ref.text,
-            selection: ref.selection,
-          }];
-    });
+    const page = ref.source
+      ? undefined
+      : (ref.page ?? (currentPageSlug ? { slug: currentPageSlug, title: currentTitle } : undefined));
+    if (!page && !ref.source) return;
+    const id = JSON.stringify([
+      page?.slug,
+      ref.source?.id,
+      ref.id,
+      ref.selection?.blockStart,
+      ref.selection?.blockEnd,
+      ref.selection?.sourceVersion,
+    ]);
+    attach({ ...ref, id, page });
     requestAnimationFrame(() => textareaRef.current?.focus());
-  }, [variant, pendingChatReference, consumePendingChatReference]);
-
+  }, [variant, pendingChatReference, currentPageSlug, currentTitle, consumePendingChatReference, attach]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [resetConfirmationState, setResetConfirmationState] =
-    useState<ResetConfirmationState>('idle');
+  const [resetConfirmationState, setResetConfirmationState] = useState<ResetConfirmationState>('idle');
   const [pendingActions, setPendingActions] = useState<PendingActionView[]>([]);
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
+  const pendingDecision = useRef<symbol | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const readerRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
   const streamBatcherRef = useRef<MessageStreamBatcher | null>(null);
   // 记录「当前内存消息所属的会话 id」——防止 done 设置新 id 后再重拉覆盖流式消息
   const loadedConversationIdRef = useRef<string | null>(null);
-  const loadedSubjectIdRef = useRef<string | null>(null);
 
-  // 监听 conversation/subject 变化：并行恢复消息与审批操作；切换时取消旧请求。
-  // 注意：done 事件会先把 loadedConversationIdRef 设为新 id，再 setCurrentConversation
-  // 这样 useEffect 进来时 ref === currentConversationId，跳过重拉，避免覆盖流式消息
+  const cancelStream = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    readerRef.current?.cancel().catch(() => {});
+    readerRef.current = null;
+    streamBatcherRef.current?.cancel();
+    streamBatcherRef.current = null;
+  }, []);
+
+  useLayoutEffect(
+    () => () => {
+      pendingDecision.current = null;
+      cancelStream();
+    },
+    [cancelStream],
+  );
   useEffect(() => {
-    const controller = new AbortController();
-    if (
-      currentConversationId === loadedConversationIdRef.current
-      && ctxSubjectId === loadedSubjectIdRef.current
-    ) return; // 自身 done 设置/未变，跳过重拉
+    if (variant !== 'embedded') return;
+    setBusy(isLoading);
+    return () => setBusy(false);
+  }, [variant, isLoading, setBusy]);
+
+  const [restoreState, setRestoreState] = useState<'loading' | 'failed' | 'ready'>('ready');
+  const [historyAttempt, retryHistory] = useState(0);
+  // 首张审批卡或 done 会把当前流绑定到服务端新编号。主动切换立即失效旧编号、
+  // 旧审批及恢复请求，A → B → A 快速往返也必须重新加载 A。
+  useLayoutEffect(() => {
+    if (currentConversationId && currentConversationId === loadedConversationIdRef.current) return;
+    loadedConversationIdRef.current = null;
+    pendingDecision.current = null;
+    cancelStream();
+    setIsLoading(false);
+    setBusyActionId(null);
+    setMessages([]);
+    setPendingActions([]);
     setResetConfirmationState('idle');
-    if (!currentConversationId) {
-      setMessages([]);
-      setPendingActions([]);
-      loadedConversationIdRef.current = null;
-      loadedSubjectIdRef.current = ctxSubjectId ?? null;
+    if (!currentConversationId || !ctxSubjectId) {
+      setRestoreState('ready');
       return;
     }
-    (async () => {
+    setRestoreState('loading');
+    const controller = new AbortController();
+    const { signal } = controller;
+    const id = encodeURIComponent(currentConversationId);
+    void (async () => {
       try {
-        const [messagesResponse, actionsResponse] = await Promise.all([
-          apiFetchClient(`/api/conversations/${currentConversationId}`, {
-            signal: controller.signal,
-          }),
-          apiFetchClient(
-            `/api/pending-actions?conversationId=${encodeURIComponent(currentConversationId)}`,
-            { signal: controller.signal },
-          ),
+        const [history, approvals] = await Promise.all([
+          apiFetchClient('/api/conversations/' + id, { signal }),
+          apiFetchClient('/api/pending-actions?conversationId=' + id, { signal }),
         ]);
-        if (controller.signal.aborted) return;
-        const messagesData = messagesResponse.ok
-          ? await messagesResponse.json() as { messages: ConversationMessage[] }
-          : { messages: [] };
-        const actionsData = actionsResponse.ok
-          ? await actionsResponse.json() as { actions: PendingActionView[] }
-          : { actions: [] };
-        if (controller.signal.aborted) return;
-        setMessages(messagesData.messages.map(chatMessageFromConversation));
-        setPendingActions(replacePendingActions(actionsData.actions));
+        if (signal.aborted) return;
+        if (!history.ok || !approvals.ok) throw new Error('Conversation unavailable');
+        const [data, actions] = await Promise.all([
+          history.json() as Promise<{ messages: ConversationMessage[] }>,
+          approvals.json() as Promise<{ actions: PendingActionView[] }>,
+        ]);
+        if (signal.aborted) return;
+        const pending = replacePendingActions(actions.actions);
+        setMessages(data.messages.map(chatMessageFromConversation));
+        setPendingActions(pending);
         loadedConversationIdRef.current = currentConversationId;
-        loadedSubjectIdRef.current = ctxSubjectId ?? null;
-      } catch (error) {
-        if ((error as Error).name === 'AbortError') return;
-        setMessages([]);
-        setPendingActions([]);
-        loadedConversationIdRef.current = currentConversationId;
-        loadedSubjectIdRef.current = ctxSubjectId ?? null;
+        setRestoreState('ready');
+      } catch {
+        if (!signal.aborted) setRestoreState('failed');
       }
     })();
     return () => controller.abort();
-  }, [currentConversationId, ctxSubjectId, apiFetchClient]);
-
+  }, [currentConversationId, ctxSubjectId, apiFetchClient, cancelStream, historyAttempt]);
   const lastAssistantMessage = messages.findLast((message) => message.role === 'assistant') ?? null;
 
   const updateLastAssistant = (updater: (msg: ChatMessage) => ChatMessage) => {
@@ -249,122 +284,157 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
   };
 
   // 确认绑定发问时的主题，绝不能从晚到的响应中重新选择重置目标。
-  const performReset = useCallback(async (subjectId: string | null, signal: AbortSignal) => {
-    const active = () => !signal.aborted && useUIStore.getState().currentSubjectId === subjectId;
-    if (!active()) return;
-    try {
-      // 缺少主题会触发全局重置，必须拒绝。
-      if (!subjectId) {
-        throw new Error(t('chat.save.subjectLoading'));
-      }
-      const res = await apiFetch('/api/reset', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ subjectId }),
-      });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error ?? `HTTP ${res.status}`);
-      }
-      await Promise.all(
-        ['pages', 'page-detail', 'graph', 'search', 'jobs', 'backlinks', 'context', 'frontmatter']
-          .map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
-      );
+  const performReset = useCallback(
+    async (subjectId: string | null, signal: AbortSignal) => {
+      const active = () => !signal.aborted && useUIStore.getState().currentSubjectId === subjectId;
       if (!active()) return;
-      router.refresh();
-      updateLastAssistant((msg) => ({
-        ...msg,
-        content: t('chat.reset.completed'),
-      }));
-    } catch (err) {
-      if (!active()) return;
-      const msg = err instanceof Error ? err.message : String(err);
-      updateLastAssistant((m) => ({ ...m, content: t('chat.reset.failed', { error: msg }) }));
-    }
-  }, [queryClient, router, t]);
-
-  const handlePendingAction = useCallback(async (
-    actionId: string,
-    decision: 'approve' | 'reject',
-    override?: PendingActionResearchOverride,
-  ) => {
-    const subjectId = useUIStore.getState().currentSubjectId;
-    if (!subjectId || busyActionId) return;
-    setBusyActionId(actionId);
-    try {
-      const response = await apiFetchClient(`/api/pending-actions/${actionId}/${decision}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          subjectId,
-          ...(decision === 'approve' && override ? { payloadOverride: override } : {}),
-        }),
-      });
-      const data = (await response.json().catch(() => ({}))) as {
-        action?: PendingActionView;
-        error?: string;
-        code?: string;
-      };
-      if (data.action) {
-        setPendingActions((current) => upsertPendingAction(current, data.action!));
-      }
-      if (!response.ok) {
-        throw new Error(data.error ?? `HTTP ${response.status}`);
-      }
-      if (!data.action) return;
-
-      const startedJob = jobStartedDetailForAction(data.action);
-      if (startedJob) dispatchJobStarted(startedJob);
-      if (decision === 'approve' && data.action.kind === 'page-change') {
+      try {
+        // 缺少主题会触发全局重置，必须拒绝。
+        if (!subjectId) {
+          throw new Error(t('chat.save.subjectLoading'));
+        }
+        const res = await apiFetch('/api/reset', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ subjectId }),
+        });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(body.error ?? `HTTP ${res.status}`);
+        }
         await Promise.all(
-          ['pages', 'page-detail', 'graph', 'search', 'backlinks', 'context', 'frontmatter', 'history']
-            .map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
+          ['pages', 'page-detail', 'graph', 'search', 'jobs', 'backlinks', 'context', 'frontmatter'].map(
+            (key) => queryClient.invalidateQueries({ queryKey: [key] }),
+          ),
         );
+        if (!active()) return;
         router.refresh();
+        updateLastAssistant((msg) => ({
+          ...msg,
+          content: t('chat.reset.completed'),
+        }));
+      } catch (err) {
+        if (!active()) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        updateLastAssistant((m) => ({ ...m, content: t('chat.reset.failed', { error: msg }) }));
       }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Action request failed.';
-      setPendingActions((current) => current.map((action) =>
-        action.actionId === actionId
-          ? { ...action, error: { code: 'ACTION_REQUEST_FAILED', message } }
-          : action,
-      ));
-    } finally {
-      setBusyActionId(null);
-    }
-  }, [apiFetchClient, busyActionId, queryClient, router]);
+    },
+    [queryClient, router, t],
+  );
+
+  const handlePendingAction = useCallback(
+    async (actionId: string, decision: 'approve' | 'reject', override?: PendingActionResearchOverride) => {
+      const subjectId = useUIStore.getState().currentSubjectId;
+      if (!subjectId || subjectId !== ctxSubjectId || pendingDecision.current) return;
+      const action = pendingActions.find((item) => item.actionId === actionId);
+      if (
+        !action ||
+        !currentConversationId ||
+        action.conversationId !== currentConversationId ||
+        useUIStore.getState().currentConversationId !== currentConversationId
+      )
+        return;
+      const decisionId = Symbol(actionId);
+      pendingDecision.current = decisionId;
+      const relevant = () => {
+        const ui = useUIStore.getState();
+        if (pendingDecision.current !== decisionId || ui.currentSubjectId !== subjectId) return false;
+        return ui.currentConversationId === action.conversationId;
+      };
+      setBusyActionId(actionId);
+      try {
+        const response = await apiFetchClient(`/api/pending-actions/${actionId}/${decision}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            subjectId,
+            ...(decision === 'approve' && override ? { payloadOverride: override } : {}),
+          }),
+        });
+        const data = (await response.json().catch(() => ({}))) as {
+          action?: PendingActionView;
+          error?: string;
+          code?: string;
+        };
+        if (!relevant()) return;
+        if (data.action) {
+          setPendingActions((current) => upsertPendingAction(current, data.action!));
+        }
+        if (!response.ok) {
+          throw new Error(data.error ?? `HTTP ${response.status}`);
+        }
+        if (!data.action) return;
+
+        const startedJob = jobStartedDetailForAction(data.action);
+        if (startedJob) dispatchJobStarted(startedJob);
+        if (decision === 'approve' && data.action.kind === 'page-change') {
+          await Promise.all(
+            ['pages', 'page-detail', 'graph', 'search', 'backlinks', 'context', 'frontmatter', 'history'].map(
+              (key) => queryClient.invalidateQueries({ queryKey: [key] }),
+            ),
+          );
+          router.refresh();
+        }
+      } catch (error) {
+        if (!relevant()) return;
+        const message = error instanceof Error ? error.message : 'Action request failed.';
+        setPendingActions((current) =>
+          current.map((action) =>
+            action.actionId === actionId
+              ? { ...action, error: { code: 'ACTION_REQUEST_FAILED', message } }
+              : action,
+          ),
+        );
+      } finally {
+        if (pendingDecision.current === decisionId) {
+          pendingDecision.current = null;
+          setBusyActionId(null);
+        }
+      }
+    },
+    [apiFetchClient, pendingActions, queryClient, router, ctxSubjectId, currentConversationId],
+  );
 
   const sendMessage = useCallback(async () => {
     const question = input.trim();
-    if (!question || isLoading) return;
-    setInput('');
-    if (textareaRef.current) textareaRef.current.style.height = 'auto';
-
-    // Pinned passages travel as extra context to the model, then clear.
-    const sentRefs = refs;
-    setRefs([]);
-    const backendQuestion = sentRefs.length
-      ? `Use these excerpts from "${pageContent?.title ?? currentPageSlug}" as context:\n${sentRefs
-          .map((r) => `> [${r.section}] ${r.text}`)
-          .join('\n')}\n\nQuestion: ${question}`
-      : question;
-    const userReferences = currentPageSlug
-      ? buildUserMessageReferences(sentRefs, {
-          pageSlug: currentPageSlug,
-          pageTitle: pageContent?.title ?? currentPageSlug,
-          subjectSlug: ctxSubjectSlug,
-        })
-      : [];
-
-    setIsLoading(true);
-    setMessages((prev) => [...prev, createOutgoingUserMessage(question, userReferences)]);
-    setMessages((prev) => [...prev, { role: 'assistant', content: '', citations: [] }]);
     const subjectId = useUIStore.getState().currentSubjectId;
+    if (
+      restoreState !== 'ready' ||
+      !question ||
+      isLoading ||
+      !subjectId ||
+      subjectId !== ctxSubjectId ||
+      currentConversationId !== useUIStore.getState().currentConversationId
+    )
+      return;
+    setInput('');
+    setRefs([]);
+    if (textareaRef.current) textareaRef.current.style.height = 'auto';
+    const userReferences = buildUserMessageReferences(refs, { subjectSlug: ctxSubjectSlug });
+    const backendQuestion = userReferences.length
+      ? 'Use the following excerpts as context:\n' +
+        userReferences
+          .map((ref) => {
+            const title = 'sourceId' in ref ? ref.sourceTitle : ref.pageTitle || ref.pageSlug;
+            return '> [' + [title, ref.section].filter(Boolean).join(' · ') + '] ' + ref.excerpt;
+          })
+          .join('\n') +
+        '\n\nQuestion: ' +
+        question
+      : question;
+    setIsLoading(true);
+    setMessages((prev) => [
+      ...prev,
+      createOutgoingUserMessage(question, userReferences),
+      { role: 'assistant', content: '', citations: [] },
+    ]);
     const controller = new AbortController();
     abortRef.current = controller;
     // 即使 fetch 忽略取消，或用户已经回到原主题，旧流也不得写入新会话。
-    const active = () => abortRef.current === controller && !controller.signal.aborted
-      && useUIStore.getState().currentSubjectId === subjectId;
+    const active = () =>
+      abortRef.current === controller &&
+      !controller.signal.aborted &&
+      useUIStore.getState().currentSubjectId === subjectId;
     let streamBatcher: MessageStreamBatcher | null = null;
 
     try {
@@ -373,16 +443,19 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
         userQuestion: question,
       };
       if (userReferences.length > 0) {
-        queryBody.messageReferences = userReferences.map(({ section, excerpt }) => ({
-          section,
-          excerpt,
+        queryBody.messageReferences = userReferences.map((ref) => ({
+          ...('sourceId' in ref ? { sourceId: ref.sourceId } : { pageSlug: ref.pageSlug }),
+          section: ref.section,
+          excerpt: ref.excerpt,
         }));
       }
       const intentContext = resetIntentContext(resetConfirmationState);
       if (intentContext) queryBody.intentContext = intentContext;
-      const structuredSelection = sentRefs.find((ref) => ref.selection)?.selection;
+      const structuredSelection = attachedPage
+        ? refs.findLast((ref) => ref.page?.slug === attachedPage && ref.selection)?.selection
+        : undefined;
       if (structuredSelection) queryBody.selection = structuredSelection;
-      if (currentPageSlug) queryBody.pageSlug = currentPageSlug;
+      if (attachedPage) queryBody.pageSlug = attachedPage;
       if (subjectId) queryBody.subjectId = subjectId;
       const conversationId = useUIStore.getState().currentConversationId;
       if (conversationId) queryBody.conversationId = conversationId;
@@ -399,13 +472,34 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
       }
 
       if (!response.ok || !response.body) {
-        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        const body = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
         if (!active()) return;
-        const errMsg = body.error ?? `Error: HTTP ${response.status}`;
+        const unavailable = body.code === 'REFERENCE_UNAVAILABLE';
+        const stale = body.code === 'SELECTION_CHANGED';
+        restoreFailed(
+          { input, includePage, refs },
+          stale && attachedPage ? { slug: attachedPage, version: structuredSelection?.sourceVersion } : undefined,
+        );
+        const errMsg = stale
+          ? t('chat.selectionChanged')
+          : unavailable
+            ? t('chat.missingReference')
+            : (body.error ?? `Error: HTTP ${response.status}`);
         updateLastAssistant((msg) => ({ ...msg, content: errMsg }));
         return;
       }
 
+      // 服务端先创建会话，再发审批卡。首轮即使在 done 前中断，也必须把卡片留在所属会话。
+      const bindConversation = (id: string) => {
+        const previous = useUIStore.getState().currentConversationId;
+        loadedConversationIdRef.current = id;
+        if (previous === id) return;
+        pendingDecision.current = null;
+        setBusyActionId(null);
+        setPendingActions((items) => items.filter((item) => item.conversationId === id));
+        adopt(id);
+        setCurrentConversation(id);
+      };
       const reader = response.body.getReader();
       readerRef.current = reader;
       const decoder = new TextDecoder();
@@ -445,33 +539,24 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
                 webCitations: webCitations ?? [],
               }));
             } else if (event === 'pending-action') {
-              setPendingActions((current) =>
-                upsertPendingAction(current, data as PendingActionView),
-              );
+              const action = data as PendingActionView;
+              if (!action.conversationId) return;
+              bindConversation(action.conversationId);
+              setPendingActions((current) => upsertPendingAction(current, action));
             } else if (event === 'reset-confirmation') {
               const decision = (data as { decision: ResetConfirmationDecision }).decision;
-              const transition = applyResetConfirmationDecision(
-                resetConfirmationState,
-                decision,
-              );
+              const transition = applyResetConfirmationDecision(resetConfirmationState, decision);
               setResetConfirmationState(transition.state);
               shouldResetAfterStream = transition.shouldReset;
             } else if (event === 'error') {
               const message = (data as { error?: unknown }).error;
               const detail = typeof message === 'string' ? message : 'Query failed';
-              fullContent = fullContent
-                ? `${fullContent}\n\nError: ${detail}`
-                : `Error: ${detail}`;
+              fullContent = fullContent ? `${fullContent}\n\nError: ${detail}` : `Error: ${detail}`;
               streamBatcher?.push(fullContent);
             } else if (event === 'done') {
               const convId = (data as { conversationId?: string }).conversationId;
               if (convId) {
-                // 先同步 ref，使随后 useEffect 因 ref === currentConversationId 而跳过重拉
-                loadedConversationIdRef.current = convId;
-                loadedSubjectIdRef.current = subjectId ?? null;
-                if (convId !== useUIStore.getState().currentConversationId) {
-                  setCurrentConversation(convId);
-                }
+                bindConversation(convId);
                 queryClient.invalidateQueries({ queryKey: ['conversations'] });
               }
             }
@@ -503,22 +588,26 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
         setIsLoading(false);
       }
     }
-  }, [input, isLoading, resetConfirmationState, performReset, currentPageSlug, ctxSubjectSlug, refs, pageContent, setCurrentConversation, queryClient]);
-
-  const cancelStream = useCallback(() => {
-    abortRef.current?.abort();
-    abortRef.current = null;
-    readerRef.current?.cancel().catch(() => {});
-    readerRef.current = null;
-    streamBatcherRef.current?.cancel();
-    streamBatcherRef.current = null;
-  }, []);
-
-  // 面板隐藏时仍可接收同主题回答，换主题或卸载时才取消。
-  useEffect(() => {
-    setIsLoading(false);
-    return cancelStream;
-  }, [ctxSubjectId, cancelStream]);
+  }, [
+    t,
+    restoreState,
+    input,
+    isLoading,
+    resetConfirmationState,
+    performReset,
+    attachedPage,
+    ctxSubjectSlug,
+    ctxSubjectId,
+    currentConversationId,
+    refs,
+    includePage,
+    restoreFailed,
+    adopt,
+    setInput,
+    setRefs,
+    setCurrentConversation,
+    queryClient,
+  ]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (isImeComposing(e)) return;
@@ -547,14 +636,15 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
     if (isLoading) handleStop();
     setMessages([]);
     setPendingActions([]);
-    setRefs([]);
+    pendingDecision.current = null;
+    setBusyActionId(null);
+    if (!currentConversationId) resetDraft();
     setPickerOpen(false);
     setResetConfirmationState('idle');
     loadedConversationIdRef.current = null;
-    loadedSubjectIdRef.current = ctxSubjectId ?? null;
     setCurrentConversation(null);
     requestAnimationFrame(() => textareaRef.current?.focus());
-  }, [ctxSubjectId, handleStop, isLoading, setCurrentConversation]);
+  }, [currentConversationId, resetDraft, handleStop, isLoading, setCurrentConversation]);
 
   const containerClass =
     variant === 'embedded'
@@ -562,12 +652,16 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
       : 'flex flex-col h-full bg-surface rounded-md border border-border overflow-hidden';
 
   return (
-    <div className={containerClass} onKeyDown={(event) => {
-      if (!pickerOpen || event.key !== 'Escape' || event.nativeEvent.isComposing || event.defaultPrevented) return;
-      event.preventDefault();
-      setPickerOpen(false);
-      textareaRef.current?.focus();
-    }}>
+    <div
+      className={containerClass}
+      onKeyDown={(event) => {
+        if (!pickerOpen || event.key !== 'Escape' || event.nativeEvent.isComposing || event.defaultPrevented)
+          return;
+        event.preventDefault();
+        setPickerOpen(false);
+        textareaRef.current?.focus();
+      }}
+    >
       {!hideHeader && (
         <div className="flex h-10 shrink-0 items-center px-4 border-b border-border">
           <h2 className="text-sm font-semibold text-foreground">{t('chat.title')}</h2>
@@ -579,28 +673,44 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
         canClear={messages.length > 0}
         onClear={handleClear}
         onNewConversation={handleNewConversation}
-        saveAction={(
+        saveAction={
           <SaveToWikiButton
-            answer={!isLoading && lastAssistantMessage?.content
-              ? lastAssistantMessage.content
-              : null}
+            answer={!isLoading && lastAssistantMessage?.content ? lastAssistantMessage.content : null}
             citations={lastAssistantMessage?.citations ?? []}
             webCitations={lastAssistantMessage?.webCitations ?? []}
             disabled={isLoading}
           />
-        )}
+        }
       />
 
-      <MessageList
-        key={currentConversationId ?? 'none'}
-        messages={messages}
-        isStreaming={isLoading}
-        hasPage={!!currentPageSlug}
-        onSuggestionClick={(s) => {
-          setInput(s);
-          textareaRef.current?.focus();
-        }}
-      />
+      {restoreState !== 'ready' ? (
+        <div
+          role={restoreState === 'failed' ? 'alert' : 'status'}
+          className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-5 text-center text-sm text-foreground-secondary"
+        >
+          {restoreState === 'loading' ? t('common.loading') : t('chat.restoreFailed')}
+          {restoreState === 'failed' && (
+            <button
+              type="button"
+              className="focus-ring rounded text-link"
+              onClick={() => retryHistory((v) => v + 1)}
+            >
+              {t('common.retry')}
+            </button>
+          )}
+        </div>
+      ) : (
+        <MessageList
+          key={currentConversationId ?? 'none'}
+          messages={messages}
+          isStreaming={isLoading}
+          hasPage={!!attachedPage}
+          onSuggestionClick={(s) => {
+            setInput(s);
+            textareaRef.current?.focus();
+          }}
+        />
+      )}
 
       {pendingActions.length > 0 && (
         <div className="max-h-72 space-y-2 overflow-y-auto border-t border-border px-3 py-2">
@@ -617,6 +727,26 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
       )}
 
       <div className="relative shrink-0 p-3 pt-2">
+        {limitReached && (
+          <p role="alert" className="mb-2 text-xs text-warning">
+            {t('chat.referenceLimit', { count: MAX_USER_MESSAGE_REFERENCES })}
+          </p>
+        )}
+        {!!alternatives?.length && (
+          <div className="mb-2 flex items-center justify-between gap-2 text-xs text-foreground-secondary">
+            <span>{t('chat.draftAvailable')}</span>
+            <button
+              type="button"
+              className="focus-ring shrink-0 rounded px-2 py-1 text-link hover:bg-subtle"
+              onClick={() => {
+                switchDraft();
+                textareaRef.current?.focus();
+              }}
+            >
+              {t('chat.switchDraft')}
+            </button>
+          </div>
+        )}
         {picker.present && canReference && (
           <ReferencePicker
             motion={picker.props}
@@ -636,21 +766,36 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
         <div
           className={cn(
             'overflow-hidden rounded-xl border bg-canvas transition-[border-color,box-shadow] duration-fast ease-standard',
-            composerFocused
-              ? 'border-accent ring-[3px] ring-accent/10'
-              : 'border-border',
+            composerFocused ? 'border-accent ring-[3px] ring-accent/10' : 'border-border',
           )}
         >
+          {canReference && (
+            <button
+              type="button"
+              onClick={togglePage}
+              aria-label={t(includePage ? 'chat.detachPage' : 'chat.attachPage')}
+              title={includePage ? currentTitle : t('chat.attachPage')}
+              className="focus-ring ml-2.5 mt-2.5 inline-flex max-w-[calc(100%-20px)] items-center gap-1.5 rounded-md bg-accent-subtle px-2 py-1 text-xs text-accent-strong hover:bg-accent/15"
+            >
+              {includePage ? (
+                <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              ) : (
+                <Plus className="h-3.5 w-3.5" aria-hidden />
+              )}
+              <span className="truncate">{includePage ? currentTitle : t('chat.attachPage')}</span>
+              {includePage && <X className="h-3 w-3 shrink-0" aria-hidden />}
+            </button>
+          )}
           {refs.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 px-2.5 pt-2.5">
+            <div className="flex max-h-[min(100px,14dvh)] flex-wrap gap-1.5 overflow-y-auto px-2.5 pt-2.5">
               {refs.map((r) => (
                 <span
                   key={r.id}
                   className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-accent/25 bg-accent-subtle py-1 pl-2 pr-1"
                 >
                   <TextQuote className="h-3 w-3 shrink-0 text-accent" />
-                  <span className="max-w-[170px] truncate text-[11px] font-medium text-accent-strong">
-                    {r.section}: {r.text}
+                  <span title={r.text} className="min-w-0 truncate text-[11px] font-medium text-accent-strong">
+                    {r.source?.title ?? r.page?.title} · {r.section ?? t('reader.selection')} · {r.text}
                   </span>
                   <button
                     type="button"
@@ -718,7 +863,7 @@ export function ChatInterface({ variant = 'standalone', hideHeader = false }: Ch
                 aria-label={t('chat.send')}
                 data-tip={t('chat.sendShortcut')}
                 onClick={sendMessage}
-                disabled={!input.trim()}
+                disabled={restoreState !== 'ready' || !ctxSubjectId || !input.trim()}
                 className="tip tip-l rounded-full"
               >
                 <ArrowUp />
@@ -749,7 +894,11 @@ function ReferencePicker({
   return (
     <>
       {!motion.inert && <div onClick={onClose} className="fixed inset-0 z-overlay" aria-hidden />}
-      <div {...motion} data-motion="popover" className="absolute bottom-[calc(100%-8px)] left-3 right-3 z-sheet overflow-hidden rounded-lg border border-border bg-surface shadow-md">
+      <div
+        {...motion}
+        data-motion="popover"
+        className="absolute bottom-[calc(100%-8px)] left-3 right-3 z-sheet overflow-hidden rounded-lg border border-border bg-surface shadow-md"
+      >
         <div className="border-b border-border px-3 py-2 text-[10px] font-semibold uppercase tracking-wider text-foreground-tertiary">
           {t('chat.referenceFromPage')}
         </div>

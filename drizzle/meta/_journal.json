@@ -113,6 +113,20 @@
       "when": 1785026434778,
       "tag": "0015_greedy_spiral",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1797434620123,
+      "tag": "0016_page_reading_progress",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1797443036325,
+      "tag": "0017_subject_appearance",
+      "breakpoints": true
     }
   ]
 }

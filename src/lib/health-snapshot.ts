@@ -1,6 +1,7 @@
 import type {
   EnrichedLintFinding,
   HealthSnapshot,
+  HandledFinding,
   RemediationAction,
   RemediationPlan,
   RemediationStatus,
@@ -59,10 +60,7 @@ export function parseHealthSnapshot(value: unknown): HealthSnapshot {
   if (!isNullableString(value.jobId)) invalid('jobId 非法');
   if (!isNullableString(value.ranAt)) invalid('ranAt 非法');
   if (!isSeverityCounts(value.bySeverity)) invalid('bySeverity 非法');
-  if (
-    !Array.isArray(value.findings)
-    || !value.findings.every(isEnrichedLintFinding)
-  ) {
+  if (!Array.isArray(value.findings) || !value.findings.every(isEnrichedLintFinding)) {
     invalid('findings 非法');
   }
 
@@ -71,14 +69,29 @@ export function parseHealthSnapshot(value: unknown): HealthSnapshot {
   if (hasRemediations !== hasRecentOutcomes) {
     invalid('remediations 与 recentOutcomes 必须同时存在或同时缺失');
   }
-  const remediations = hasRemediations
-    ? parseRemediations(value.remediations)
-    : {};
-  const recentOutcomes = hasRecentOutcomes
-    ? parseRecentOutcomes(value.recentOutcomes)
-    : {};
+  const remediations = hasRemediations ? parseRemediations(value.remediations) : {};
+  const recentOutcomes = hasRecentOutcomes ? parseRecentOutcomes(value.recentOutcomes) : {};
 
+  const handled = value.handledFindings;
+  if (handled !== undefined) {
+    if (!Array.isArray(handled)) invalid('handledFindings 非法');
+    const seen = new Set(value.findings.map((finding) => JSON.stringify([finding.subjectId, finding.id])));
+    for (const row of handled) {
+      if (
+        !isRecord(row) ||
+        !isEnrichedLintFinding(row.finding) ||
+        typeof row.jobId !== 'string' ||
+        !row.jobId ||
+        (row.outcome !== 'fixed' && row.outcome !== 'failed' && row.outcome !== 'skipped')
+      )
+        invalid('处置明细非法');
+      const identity = JSON.stringify([row.finding.subjectId, row.finding.id]);
+      if (seen.has(identity)) invalid('处置明细重复');
+      seen.add(identity);
+    }
+  }
   return {
+    ...(handled ? { handledFindings: handled as HandledFinding[] } : {}),
     jobId: value.jobId,
     ranAt: value.ranAt,
     bySeverity: value.bySeverity,
@@ -145,6 +158,10 @@ function isRemediationPlan(value: unknown): value is RemediationPlan {
     && Array.isArray(value.actions)
     && value.actions.every(isRemediationAction)
     && typeof value.reason === 'string'
+    && (value.reasonCode === undefined
+      || value.reasonCode === 'missing-review-source'
+      || value.reasonCode === 'missing-ingest-source'
+      || FINDING_TYPES.has(value.reasonCode as EnrichedLintFinding['type']))
     && isOptionalString(value.jobId)
   );
 }

@@ -5,7 +5,7 @@
  * error 行红色高亮），失败时下半部经 GET /api/jobs/[id] 取 resultJson.error
  * 展示完整错误（message + 可折叠技术细节 + 一键复制）。
  *
- * 关键约束：本组件不自建 useJobStream —— events/status 由 ProgressToast 透传，
+ * 关键约束：本组件不自建 useJobStream —— events/status 由详情调用方透传，
  * 避免对同一 jobId 新开第二条 EventSource。
  */
 
@@ -35,7 +35,9 @@ import { OverlayPortal, useOverlayMotion } from '@/components/ui/overlay-portal'
 interface JobDetailDialogProps {
   jobId: string;
   events: JobStreamEvent[];
-  status: JobStreamStatus;
+  status: JobStreamStatus | 'cancelled';
+  label?: string;
+  attempt?: number;
   open: boolean;
   onClose: () => void;
 }
@@ -57,7 +59,7 @@ export function JobDetailDialog(props: JobDetailDialogProps) {
   return <OverlayPortal>{props.open && <JobDetailBody {...props} />}</OverlayPortal>;
 }
 
-function JobDetailBody({ jobId, events, status, onClose }: JobDetailDialogProps) {
+function JobDetailBody({ jobId, events, status, onClose, label, attempt }: JobDetailDialogProps) {
   const motion = useOverlayMotion();
   const open = !motion?.inert;
   const focusRef = useDialogFocus(open, true, onClose);
@@ -71,14 +73,14 @@ function JobDetailBody({ jobId, events, status, onClose }: JobDetailDialogProps)
 
   // 失败时拉权威完整错误（resultJson.error）。SSE 实时 job:failed 只带摘要。
   const jobQuery = useQuery<Job>({
-    queryKey: ['job', jobId],
+    queryKey: ['job', jobId, attempt],
     queryFn: async () => {
       const res = await apiFetch(`/api/jobs/${jobId}`);
       if (!res.ok) throw new Error(`GET /api/jobs/${jobId} → ${res.status}`);
       return (await res.json()) as Job;
     },
     enabled: open && status === 'failed',
-    staleTime: Infinity,
+    staleTime: 0,
   });
 
   const jobError = parseJobError(jobQuery.data?.resultJson);
@@ -108,9 +110,9 @@ function JobDetailBody({ jobId, events, status, onClose }: JobDetailDialogProps)
   };
 
   // jobActivityTitle 返回的是 message key，必须过 t()——直接渲染会把 `jobs.activity.ingest` 上屏。
-  const title = t(jobActivityTitle(events));
+  const title = label || t(jobActivityTitle(events));
 
-  // 经 OverlayPortal 挂到 body：挂载点（JobsPanel/ProgressToast）祖先带 transform 类，
+  // 经 OverlayPortal 挂到 body：挂载点祖先带 transform 类，
   // 会劫持 position:fixed 的包含块，导致全屏遮罩被钉在右下角小面板内。
   return (
     <div
@@ -130,9 +132,10 @@ function JobDetailBody({ jobId, events, status, onClose }: JobDetailDialogProps)
         className="mx-3 flex h-[82dvh] max-h-[680px] w-full max-w-2xl flex-col rounded-2xl bg-surface shadow-lg border border-border overflow-hidden"
       >
         <div className="flex items-center justify-between h-14 shrink-0 px-5 border-b border-border">
-          <h2 id={`job-detail-title-${jobId}`} className="text-base font-semibold text-foreground">
+          <h2 id={`job-detail-title-${jobId}`} className="min-w-0 truncate text-base font-semibold text-foreground">
             {title}
             {status === 'completed' && ` — ${t('jobs.done')}`}
+            {status === 'cancelled' && ` — ${t('jobs.cancelled')}`}
             {status === 'failed' && ` — ${t('jobs.failed')}`}
           </h2>
           <IconButton

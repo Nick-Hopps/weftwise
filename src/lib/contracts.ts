@@ -6,7 +6,14 @@ export type SubjectId = string;
 export type AugmentationLevel = 'off' | 'light' | 'standard' | 'deep';
 export const DEFAULT_AUGMENTATION_LEVEL: AugmentationLevel = 'standard';
 
-export interface Subject {
+export const SubjectAppearanceSchema = z.object({
+  icon: z.enum(['brain', 'orbit', 'shapes', 'book', 'feather', 'music', 'globe', 'leaf']),
+  color: z.enum(['indigo', 'teal', 'amber', 'violet', 'rose', 'blue']),
+});
+export type SubjectAppearance = z.infer<typeof SubjectAppearanceSchema>;
+export const DEFAULT_SUBJECT_APPEARANCE: SubjectAppearance = { icon: 'book', color: 'indigo' };
+
+export interface Subject extends Partial<SubjectAppearance> {
   id: SubjectId;
   slug: string;
   name: string;
@@ -17,7 +24,8 @@ export interface Subject {
 }
 
 /** `GET /api/subjects` 列表项：Subject 摘要 + 页面计数 */
-export interface SubjectListEntry {
+export interface SubjectListEntry extends Partial<SubjectAppearance> {
+  sourceCount?: number;
   id: SubjectId;
   slug: string;
   name: string;
@@ -120,6 +128,78 @@ export interface WikiDocument {
   links: ExtractedLink[];
 }
 
+/** 正文进度独立于 page_evidence。短访不移动上次位置，完整阅读沿用既有可见停留和到底阈值。 */
+export const READING_MIN_VISIT_MS = 2_500;
+export const READ_DWELL_MS = 30_000;
+export const READ_PROGRESS_THRESHOLD = 98;
+
+export const ReadingLocationSchema = z
+  .object({
+    ratio: z.number().min(0).max(1),
+    headingId: z.string().min(1).max(512).nullable(),
+    block: z
+      .object({
+        start: z.number().int().nonnegative().safe(),
+        signature: z.string().regex(/^[a-f0-9]{8}$/),
+        offset: z.number().min(0).max(1),
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+
+export type ReadingLocation = z.infer<typeof ReadingLocationSchema>;
+
+const readingWriteBase = z.object({
+  slug: z.string().min(1).max(1024),
+  bodyVersion: z.string().regex(/^[a-f0-9]{64}$/),
+  revision: z.string().uuid().nullable(),
+});
+export const ReadingWriteSchema = z.discriminatedUnion('action', [
+  readingWriteBase
+    .extend({
+      action: z.literal('save'),
+      visibleMs: z.number().int().min(READING_MIN_VISIT_MS).safe(),
+      peak: z.number().min(0).max(100),
+      location: ReadingLocationSchema,
+    })
+    .strict(),
+  readingWriteBase.extend({ action: z.literal('acknowledge'), revision: z.string().uuid() }).strict(),
+]);
+export type ReadingWrite = z.infer<typeof ReadingWriteSchema>;
+
+export interface ReadingSummary {
+  slug: string;
+  /** 100 仅表示已读。向前回看不降低最远进度。 */
+  furthest: number;
+  updatedAt: string;
+  hasUpdate: boolean;
+}
+
+export interface ReadingList {
+  items: ReadingSummary[];
+  continuing: ReadingSummary[];
+}
+
+export interface ReadingRecord extends ReadingSummary {
+  revision: string;
+  location: ReadingLocation;
+  locationVersion: string;
+}
+
+export interface ReadingScope {
+  subjectId: string;
+  bodyVersion: string;
+  resume: boolean;
+}
+
+export interface ReadingDetail {
+  bodyVersion: string;
+  record: ReadingRecord | null;
+  /** 按需请求，仅含上次确认的版本和当前版本之间的正文差异。 */
+  diff?: string;
+}
+
 export type ReadingDestination = Pick<WikiPage, 'slug' | 'title'>;
 
 /** 换题只提交服务端可重新定位的原题位置。 */
@@ -138,7 +218,21 @@ export interface ReadingConnectionsData {
   prerequisites: ReadingDestination[];
   background: ReadingDestination[];
   applications: ReadingDestination[];
+  previous?: ReadingDestination;
   next?: ReadingDestination;
+}
+
+export interface ReadingFooterData {
+  previous?: ReadingDestination;
+  next?: ReadingDestination & { summary: string; minutes?: number };
+  related: Array<
+    ReadingDestination & {
+      kind: 'application' | 'outgoing' | 'incoming';
+      subjectSlug: string;
+      subjectName: string;
+      summary: string;
+    }
+  >;
 }
 
 export interface WikiPage {
@@ -153,12 +247,32 @@ export interface WikiPage {
   subjectId: SubjectId;
 }
 
+export interface EditorSnapshot {
+  /** 同主题内访问该页的旧路径，供编辑器寻找本标签页中独立保存的草稿。 */
+  previousSlugs?: string[];
+  subjectId: SubjectId;
+  slug: string;
+  raw: string;
+  title: string;
+  version: string;
+}
+
 export interface WorkspaceSearchHit {
-  page: Pick<WikiPage, 'subjectId' | 'slug' | 'title'>;
+  appearance?: SubjectAppearance;
+  page: Pick<WikiPage, 'subjectId' | 'slug' | 'title' | 'summary' | 'tags'>;
+  /** 仅空输入的最近阅读带已保存进度，不影响搜索排序。 */
+  furthest?: number;
   subjectSlug: string;
   subjectName: string;
   snippet: string;
   rank: number;
+}
+
+export interface SearchExcerpt {
+  subjectId: string;
+  slug: string;
+  heading: string;
+  excerpt: string;
 }
 
 export interface WikiLink {
@@ -308,6 +422,38 @@ export interface Job {
   subjectId: SubjectId | null;
 }
 
+/** 任务中心与导航只接收用于展示的字段，原始参数与结果不进入摘要缓存。 */
+export type TaskStatus = Job['status'] | 'cancelled';
+export const TaskFilterSchema = z.enum(['all', 'active', 'completed', 'failed', 'cancelled']);
+export type TaskFilter = z.infer<typeof TaskFilterSchema>;
+export interface TaskSummary extends Pick<
+  Job,
+  'id' | 'type' | 'subjectId' | 'createdAt' | 'startedAt' | 'completedAt' | 'attemptCount'
+> {
+  status: TaskStatus;
+  subjectSlug: string | null;
+  subjectName: string | null;
+  label: string | null;
+  requiresAuth: boolean;
+}
+/** 任务 SSE 中的单条记录。详情的批量回放与传统命名事件共用此结构。 */
+export interface JobStreamEvent {
+  type: string;
+  data: Record<string, unknown>;
+  id?: string;
+}
+
+export interface TaskOverview {
+  active: TaskSummary[];
+  recent: TaskSummary[];
+  attention: TaskSummary[];
+}
+export interface TaskPage {
+  items: TaskSummary[];
+  selected: TaskSummary | null;
+  next: string | null;
+}
+
 export interface JobEvent {
   id: string;
   jobId: string;
@@ -408,6 +554,23 @@ export interface PageSourceDoc {
   readerTextTruncated?: boolean;
 }
 
+/** 侧栏与来源目录共享的轻量条目，正文只在选择后单独读取。 */
+export interface SourceListEntry {
+  id: string;
+  filename: string;
+  format: 'PDF' | 'Markdown' | 'Text' | 'HTML' | 'Web';
+  title: string;
+  description?: string;
+}
+
+export interface SourceDetail {
+  document: PageSourceDoc;
+  pages: Pick<WikiPage, 'slug' | 'title'>[];
+  unreferenced: boolean;
+  activeTaskId?: string;
+  isPromptSource: boolean;
+}
+
 export interface IngestResult {
   pagesCreated: string[];
   pagesUpdated: string[];
@@ -447,15 +610,15 @@ export interface WebCitation {
  */
 export type AnswerCitation = WikiCitation | WebCitation;
 
-/** 用户提问显式携带的正文引用；页面身份由服务端当前 Subject/page 补全。 */
-export interface UserMessageReference {
-  pageSlug: string;
-  /** 发送时的页面标题快照；旧消息缺失时由客户端回退到 slug。 */
-  pageTitle?: string;
+/** 用户引用的身份由服务端在当前主题内核对。历史消息保留原有页面形态。 */
+export type UserMessageReference = {
   subjectSlug: string;
   section: string | null;
   excerpt: string;
-}
+} & (
+  | { pageSlug: string; pageTitle?: string }
+  | { sourceId: string; sourceTitle: string }
+);
 
 /** research job 输出的单条候选：只发现不写入，批准后由 research-import 协调导入。 */
 export interface ResearchCandidate {
@@ -727,6 +890,7 @@ export interface RemediationAction {
 }
 
 export interface RemediationPlan {
+  reasonCode?: LintFinding['type'] | 'missing-review-source' | 'missing-ingest-source';
   findingId: string;
   workflow: RemediationWorkflow;
   status: RemediationStatus;
@@ -746,7 +910,15 @@ export interface RemediationContext {
   action: Exclude<RemediationActionType, 'review-source'>;
 }
 
+/** 已从本次未解决列表移出的记录。仅供追溯，不参与任何操作或严重度计数。 */
+export interface HandledFinding {
+  finding: EnrichedLintFinding;
+  outcome: 'fixed' | 'failed' | 'skipped';
+  jobId: string;
+}
+
 export interface HealthSnapshot extends LintLatestResult {
+  handledFindings?: HandledFinding[];
   remediations: Record<string, RemediationPlan>;
   recentOutcomes: Record<string, RemediationStatus>;
 }
@@ -912,7 +1084,11 @@ export interface ConversationMessage {
 }
 
 /** 阅读页选区绑定的顶层 Markdown 块范围；page/subject 由当前请求上下文注入。 */
+export const SelectionVersionSchema = z.string().regex(/^[a-f0-9]{64}$/);
+
 export interface SelectionAnchorInput {
+  /** 原始 Markdown 正文指纹。块坐标受换行符影响，不做阅读进度的换行归一。 */
+  sourceVersion?: string;
   quote: string;
   section: string | null;
   blockStart: number;
@@ -1092,9 +1268,17 @@ export const WikiLanguageSchema = z
     'Wiki language must not contain newlines or markdown control characters',
   );
 
-/** Wiki 阅读正文的全局字号；16px 与功能引入前的固定样式一致。 */
-export const DEFAULT_BODY_FONT_SIZE = 16;
+/** 阅读偏好仅控制正文，显式保存的旧字号保持不变。 */
+export const DEFAULT_BODY_FONT_SIZE = 18;
+export const ReadingFontSchema = z.enum(['serif', 'sans']);
+export type ReadingFont = z.infer<typeof ReadingFontSchema>;
+export const DEFAULT_READING_FONT: ReadingFont = 'serif';
 export const BodyFontSizeSchema = z.number().int().min(14).max(22);
+
+export const DEFAULT_READING_LINE_HEIGHT = 1.9;
+export const DEFAULT_READING_WIDTH = 740;
+export const ReadingLineHeightSchema = z.number().min(1.5).max(2.2).multipleOf(0.1);
+export const ReadingWidthSchema = z.number().int().min(600).max(840).multipleOf(20);
 
 export const DEFAULT_AGENT_MAX_STEPS = 25;
 export const DEFAULT_AGENT_MAX_TOKENS_PER_JOB = 1_200_000;
@@ -1126,9 +1310,15 @@ export const WebSearchMaxResultsSchema = z.number().int().min(1).max(10);
 
 export type WebSearchProvider = z.infer<typeof WebSearchProviderSchema>;
 
-export interface AppSettings {
-  wikiLanguage: string;
+export interface ReadingPreferences {
   bodyFontSize: number;
+  readingFont: ReadingFont;
+  readingLineHeight: number;
+  readingWidth: number;
+}
+
+export interface AppSettings extends ReadingPreferences {
+  wikiLanguage: string;
   agentMaxSteps: number;
   agentMaxTokensPerJob: number;
   agentMaxParallelSubAgents: number;
@@ -1143,6 +1333,9 @@ export interface AppSettings {
 export const AppSettingsSchema = z.object({
   wikiLanguage: WikiLanguageSchema,
   bodyFontSize: BodyFontSizeSchema,
+  readingFont: ReadingFontSchema,
+  readingLineHeight: ReadingLineHeightSchema,
+  readingWidth: ReadingWidthSchema,
   agentMaxSteps: AgentMaxStepsSchema,
   agentMaxTokensPerJob: AgentMaxTokensPerJobSchema,
   agentMaxParallelSubAgents: AgentMaxParallelSubAgentsSchema,
@@ -1153,6 +1346,12 @@ export const AppSettingsSchema = z.object({
   webSearchApiKey: WebSearchApiKeySchema,
   webSearchMaxResults: WebSearchMaxResultsSchema,
 });
+
+/** 工作台只显示是否配置，只有用户显式更改时才在写请求中提供新值。 */
+export const WorkspaceSettingsSchema = AppSettingsSchema.omit({ webSearchApiKey: true }).extend({
+  webSearchConfigured: z.boolean(),
+});
+export type WorkspaceSettings = z.infer<typeof WorkspaceSettingsSchema>;
 
 // ── 读者画像（StylePrefs 为历史列类型，学习/消费已随 reshape 退役）─────────────────────────────────
 // 读者表达偏好（client 侧纯类型；server 侧 zod 真源在 server/profile/style.ts，
@@ -1227,6 +1426,14 @@ export function isEvidenceKind(value: string): value is EvidenceKind {
 // ── 深入解释卡片（P2：选区定向深挖的暂存区，可编辑、可并入正文）────────────
 export type ExplainCardStatus = 'generating' | 'ready' | 'failed';
 
+export interface ExplainCardPatch {
+  releaseGeneration?: string;
+  contentMd?: string;
+  collapsed?: boolean;
+  /** 编辑开始时的状态和正文。收起与展开不改变编辑基准。 */
+  base?: { pageSlug: string; status: 'ready' | 'failed'; contentMd: string };
+}
+
 export interface ExplainCard {
   id: string;
   subjectId: string;
@@ -1236,6 +1443,8 @@ export interface ExplainCard {
   section: string | null;
   contentMd: string;
   status: ExplainCardStatus;
+  /** 超过服务端等待期限才允许用户手动结束无本地流的旧生成。 */
+  recoverable?: boolean;
   collapsed: boolean;
   createdAt: string;
   updatedAt: string;

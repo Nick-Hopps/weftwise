@@ -9,6 +9,7 @@ import { useI18n } from '@/components/i18n-provider';
 import { Button } from '@/components/ui/button';
 import { Panel, SectionLabel } from '@/components/ui/panel';
 import { cn } from '@/lib/cn';
+import type { ReportDraft } from './settings-rows';
 import { ModelRoutes } from './settings-model-routes';
 
 const endpoint = '/api/settings/models';
@@ -23,7 +24,7 @@ async function result<T>(res: Response): Promise<T> {
   return res.json();
 }
 
-export function SettingsModels() {
+export function SettingsModels({report}:{report?:ReportDraft}) {
   const { t } = useI18n();
   const api = useApiFetch();
   const client = useQueryClient();
@@ -159,7 +160,7 @@ export function SettingsModels() {
           <Button size="sm" intent="outline" onClick={() => models.refetch()}>{t('settings.models.reload')}</Button>
         </div>
       ) : models.data ? (
-        <ModelRoutes data={models.data} status={status.data} reload={() => models.refetch()}
+        <ModelRoutes report={report} data={models.data} status={status.data} reload={() => models.refetch()}
           save={async edit => {
             const updated = await result<ModelSettings>(await api(endpoint, {
               method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(edit),

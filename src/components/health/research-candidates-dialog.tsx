@@ -6,9 +6,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import type {
   ResearchCandidateDecision,
-  ResearchCandidateIngestStatus,
   ResearchRunView,
 } from '@/lib/contracts';
+import { DELIVERY_STATUS_MESSAGE } from '@/lib/task-results';
 import type { MessageKey } from '@/lib/i18n/messages';
 import { Button } from '@/components/ui/button';
 import { Tag } from '@/components/ui/tag';
@@ -30,18 +30,6 @@ const CANDIDATE_DECISION_MESSAGE = {
   approved: 'health.researchCandidates.decision.approved',
   rejected: 'health.researchCandidates.decision.rejected',
 } satisfies Record<Exclude<ResearchCandidateDecision, 'pending'>, MessageKey>;
-
-const DELIVERY_STATUS_MESSAGE = {
-  pending: 'health.researchCandidates.delivery.pending',
-  fetching: 'health.researchCandidates.delivery.fetching',
-  fetched: 'health.researchCandidates.delivery.fetched',
-  'auth-required': 'health.researchCandidates.delivery.authRequired',
-  queued: 'health.researchCandidates.delivery.queued',
-  running: 'health.researchCandidates.delivery.running',
-  completed: 'health.researchCandidates.delivery.completed',
-  failed: 'health.researchCandidates.delivery.failed',
-  skipped: 'health.researchCandidates.delivery.skipped',
-} satisfies Record<ResearchCandidateIngestStatus, MessageKey>;
 
 export function defaultResearchCandidateIds(run: ResearchRunView): Set<string> {
   return new Set(

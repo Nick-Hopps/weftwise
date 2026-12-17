@@ -409,6 +409,34 @@ export function listRecentJobs(filter: JobFilter | undefined, limit: number): Jo
   return rows.map(rowToJob);
 }
 
+/** 近期采集与仍需处理的旧任务取并集，避免把所有失败记录拉进 Node 逐条读取断点。 */
+export function listIngestOverview(subjectId: SubjectId): Job[] {
+  const rows = getRawDb()
+    .prepare(
+      `
+    WITH recent AS (
+      SELECT id FROM jobs WHERE subject_id = @subjectId AND type = 'ingest'
+      ORDER BY created_at DESC, id DESC LIMIT 6
+    )
+    SELECT j.* FROM jobs j
+    WHERE j.subject_id = @subjectId AND j.type = 'ingest' AND (
+      j.id IN (SELECT id FROM recent)
+      OR j.status IN ('pending', 'running')
+      OR (j.status = 'failed' AND j.cancel_requested = 0 AND (
+        EXISTS (SELECT 1 FROM ingest_checkpoints cp WHERE cp.job_id = j.id)
+        OR CASE WHEN json_valid(j.result_json) THEN
+          json_extract(j.result_json, '$.error.code') = 'url-auth-required'
+          AND json_type(j.result_json, '$.cancelled') IS NOT 'true'
+        ELSE 0 END
+      ))
+    )
+    ORDER BY j.created_at DESC, j.id DESC
+  `,
+    )
+    .all({ subjectId }) as JobRow[];
+  return rows.map(rowToJobFromRaw);
+}
+
 /**
  * 按完成时间稳定选择指定 scope 最近完成的一次 lint；创建时间不参与快照新旧判断。
  */
@@ -562,6 +590,14 @@ export function pruneJobEvents(cutoffIso: string): number {
     .prepare(`DELETE FROM job_events WHERE created_at < ?`)
     .run(cutoffIso);
   return result.changes;
+}
+
+/** Worker 可在两次查询之间提交终态。SSE 只能在同一读快照内判断事件已发完。 */
+export function getJobStreamSnapshot(jobId: string, afterId?: string) {
+  return getRawDb().transaction(() => ({
+    events: getJobEvents(jobId, afterId),
+    job: getJob(jobId),
+  }))();
 }
 
 /**

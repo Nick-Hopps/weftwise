@@ -26,7 +26,7 @@ beforeEach(async () => {
   const subjects = await import('@/server/db/repos/subjects-repo');
   repo = await import('@/server/db/repos/pages-repo');
   first = subjects.create({ slug: 'ml', name: '人工智能' }).id;
-  second = subjects.create({ slug: 'mind', name: '认知科学' }).id;
+  second = subjects.create({ slug: 'mind', name: '认知科学', icon: 'orbit', color: 'teal' }).id;
   insert(first, 'shared', '注意力机制');
   insert(second, 'shared', '注意力机制');
   insert(second, 'other', '多头注意力');
@@ -57,10 +57,16 @@ describe('界面搜索', () => {
   it('显式全局查询保留跨主题同名，去除同页重复与元页面', async () => {
     const { results } = await (await search('注意力机制', 'all')).json();
     expect(results).toHaveLength(2);
-    expect(results).toEqual(expect.arrayContaining([
-      expect.objectContaining({ subjectSlug: 'ml', subjectName: '人工智能' }),
-      expect.objectContaining({ subjectSlug: 'mind', subjectName: '认知科学' }),
-    ]));
+    expect(results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ subjectSlug: 'ml', subjectName: '人工智能' }),
+        expect.objectContaining({
+          subjectSlug: 'mind',
+          subjectName: '认知科学',
+          appearance: { icon: 'orbit', color: 'teal' },
+        }),
+      ]),
+    );
     const { results: hits } = await (await search('注意力', 'all')).json();
     expect(hits).toHaveLength(3);
     expect(hits.map((hit: { page: {slug: string} }) => hit.page.slug)).not.toContain('log');
@@ -126,4 +132,31 @@ it('主题目录按知识页计数，排除与首页相同的 meta 页面', asyn
   insert(second, 'index', '索引', ['meta']);
   expect(subjects.countPages(first)).toBe(1);
   expect(subjects.countPages(second)).toBe(2);
+});
+
+it('只有显式最近阅读模式按真实阅读时间返回，区分同名文章，排除失效页与系统页，响应不含位置或正文', async () => {
+  const { GET } = await import('../route');
+  const db = (await import('@/server/db/client')).getRawDb();
+  const insert = db.prepare(`INSERT INTO page_reading_progress
+ (subject_id,slug,revision,location_json,location_version,furthest,current_version,updated_at)
+ VALUES(?,?,'r','{"hidden":"private"}','v',?,'v',?)`);
+  insert.run(first, 'shared', 44, '2026-12-15');
+  insert.run(second, 'shared', 100, '2026-12-16');
+  insert.run(second, 'deleted', 25, '2026-12-17');
+  insert.run(second, 'log', 55, '2026-12-18');
+  const query = async (scope: string) =>
+    await (
+      await GET(new NextRequest('http://localhost/api/search?recent=1&scope=' + scope + '&subjectId=' + first))
+    ).json();
+  expect((await (await search('', 'all')).json()).results).toEqual([]);
+  const all = await query('all');
+  expect(all.results).toMatchObject([
+    { page: { subjectId: second, slug: 'shared', summary: '摘要' }, subjectSlug: 'mind', furthest: 100 },
+    { page: { subjectId: first, slug: 'shared' }, subjectSlug: 'ml', furthest: 44 },
+  ]);
+  expect(JSON.stringify(all)).not.toMatch(/private|contentHash|locationJson/);
+  expect((await query('current')).results).toHaveLength(1);
+  expect((await query('ALL')).results).toHaveLength(1);
+  vi.stubEnv('WIKI_API_KEY', 'test');
+  expect((await GET(new NextRequest('http://localhost/api/search?recent=1&scope=all'))).status).toBe(401);
 });

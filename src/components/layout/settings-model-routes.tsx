@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import type { ReportDraft } from './settings-rows';
+import { useEffect, useState } from 'react';
 import { Check, LockKeyhole, Pencil, Search } from 'lucide-react';
 import { useI18n } from '@/components/i18n-provider';
 import { Button } from '@/components/ui/button';
@@ -10,17 +11,20 @@ import { Select } from '@/components/ui/select';
 import type { ModelConnections, ModelEdit, ModelRouteView, ModelSelection, ModelSettings } from '@/lib/contracts';
 
 interface Props {
+  report?: ReportDraft;
   data: ModelSettings;
   status?: ModelConnections;
   save: (edit: ModelEdit) => Promise<void>;
   reload: () => void;
 }
 
-export function ModelRoutes({ data, status, save, reload }: Props) {
+export function ModelRoutes({ data, status, save, reload, report }: Props) {
   const { t } = useI18n();
   const [search, setSearch] = useState('');
   const [saved, setSaved] = useState('');
   const [draft, setDraft] = useState<{ task: string; revision: string; selection: ModelSelection }>();
+  const editingRoute = !!draft;
+  useEffect(() => { report?.('models', editingRoute); }, [editingRoute, report]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<'conflict' | 'locked' | 'headers' | 'saveError'>();
   const [defaults, ...tasks] = data.routes;
@@ -128,7 +132,7 @@ export function ModelRoutes({ data, status, save, reload }: Props) {
   }
 
   return (
-    <section className="space-y-3">
+    <section className="mt-6 space-y-3">
       <SectionLabel>{t('settings.models.routes')}</SectionLabel>
       <p className="text-xs leading-relaxed text-foreground-secondary">{t(data.exists ? 'settings.models.keys' : 'settings.models.init')}</p>
       <Panel>{row(defaults)}</Panel>

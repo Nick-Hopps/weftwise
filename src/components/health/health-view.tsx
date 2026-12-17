@@ -5,7 +5,6 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
   CheckCircle2,
-  ListFilter,
   RefreshCw,
   Search,
   Square,
@@ -14,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useApiFetch } from '@/lib/api-fetch';
 import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
+import { usePageDirectory } from '@/hooks/use-page-directory';
 import { useJobStream } from '@/hooks/use-job-stream';
 import { useLintSummary } from '@/hooks/use-lint-summary';
 import { useI18n } from '@/components/i18n-provider';
@@ -27,7 +27,8 @@ import {
   WorkspaceSummary,
   WorkspaceToolbar,
 } from '@/components/ui/workspace-page';
-import { groupBySeverity } from './lint-findings';
+import { FindingBrowser, findingDirectory, type FindingStatusFilter } from './finding-browser';
+import { FilterInput } from '@/components/ui/filter-input';
 import { FindingRow, findingTypeLabel } from './finding-row';
 import { ResearchCandidatesDialog } from './research-candidates-dialog';
 import { ResearchBacklogSection } from './research-backlog-section';
@@ -41,7 +42,7 @@ import {
   writeStoredBrief,
   type BriefRef,
 } from '@/lib/research-brief-storage';
-import { apiFetch as rawApiFetch } from '@/lib/api-fetch';
+import { requestSettings, settingsKey } from '@/lib/workspace-settings';
 import type { UrlAuthChallenge, UrlAuthSubmissionResult } from '@/lib/ingest-auth';
 import { dispatchJobStarted } from '@/lib/job-started-event';
 import {
@@ -51,9 +52,9 @@ import {
 } from '@/lib/research-run-updated-event';
 import { MAX_RESEARCH_BATCH_JOBS } from '@/lib/research-plan';
 import type {
-  AppSettings,
   Job,
   LintFinding,
+  EnrichedLintFinding,
   PostconditionReport,
   ResearchRunView,
 } from '@/lib/contracts';
@@ -234,7 +235,7 @@ export function HealthView() {
     settledJobIdsRef.current.clear();
   }
 
-  const { data, isLoading } = useLintSummary(allSubjects);
+  const { data, isLoading, isError: snapshotFailed, refetch: reloadSnapshot } = useLintSummary(allSubjects);
   const {
     data: activeJobs = [],
     isSuccess: activeJobsReady,
@@ -580,19 +581,13 @@ export function HealthView() {
   /** openBriefDialog 的 Promise resolver：确认后回传 jobId、关闭回传 null（backlog 靠它回填状态）。 */
   const briefResolverRef = useRef<((jobId: string | null) => void) | null>(null);
   const briefGenerationRef = useRef(0);
-  const settingsQuery = useQuery<AppSettings>({
-    queryKey: ['app-settings'],
-    queryFn: async () => {
-      const res = await rawApiFetch('/api/settings');
-      if (!res.ok) throw new Error(`GET /api/settings → ${res.status}`);
-      return (await res.json()) as AppSettings;
-    },
+  const settingsQuery = useQuery({
+    queryKey: settingsKey,
+    queryFn: ({ signal }) => requestSettings({ signal }),
     enabled: briefDialog !== null,
     staleTime: 30_000,
   });
-  const webSearchConfigured = settingsQuery.data
-    ? settingsQuery.data.webSearchApiKey.trim().length > 0
-    : null;
+  const webSearchConfigured = settingsQuery.data?.webSearchConfigured ?? null;
   /** awaiting-ingest 里某条 auth-required 候选的登录框目标（challenge 由 delivery.error 派生）。 */
   const [researchAuthTarget, setResearchAuthTarget] = useState<{
     candidateId: string;
@@ -1692,23 +1687,28 @@ export function HealthView() {
   }, [scope, subjectId]);
 
   const [typeFilter, setTypeFilter] = useState<LintFinding['type'] | null>(null);
-  useEffect(() => setTypeFilter(null), [scope]);
-
-  const allFindings = useMemo(() => data?.findings ?? [], [data?.findings]);
-  const visibleFindings = useMemo(() => {
-    const notHandled = allFindings.filter(
-      (f) => !(f.type === 'orphan-source' && f.sourceId && handledSourceIds.has(f.sourceId)),
-    );
-    return typeFilter ? notHandled.filter((f) => f.type === typeFilter) : notHandled;
-  }, [allFindings, typeFilter, handledSourceIds]);
-  const groups = useMemo(() => groupBySeverity(visibleFindings), [visibleFindings]);
-  const presentTypes = useMemo(
-    () => [...new Set(allFindings.map((f) => f.type))].sort(),
-    [allFindings],
+  const [statusFilter, setStatusFilter] = useState<FindingStatusFilter>('all');
+  const [query, setQuery] = useState('');
+  function clearFilters() {
+    setQuery('');
+    setTypeFilter(null);
+    setStatusFilter('all');
+  }
+  useEffect(clearFilters, [scope, subjectId]);
+  const pages = usePageDirectory(!allSubjects && !!data?.jobId);
+  // 跨主题同名 slug 合法。全局检查显示明确的主题和路径，不拿当前目录猜标题。
+  const titles = useMemo(
+    () => new Map(allSubjects ? [] : pages.data?.map((p) => [p.slug, p.title] as const)),
+    [allSubjects, pages.data],
   );
-
-  const total = allFindings.length;
+  const directory = useMemo(
+    () => findingDirectory(data, handledSourceIds, typeFilter, statusFilter, query, t, titles),
+    [data, handledSourceIds, typeFilter, statusFilter, query, t, titles],
+  );
+  const { visibleFindings, types: presentTypes } = directory;
+  const total = data?.findings.length ?? 0;
   const neverRun = data?.jobId == null;
+
   // 批量范围＝当前可见列表：类型筛选生效时不把筛掉的条目一起提交，计数也随之变化。
   const fixFindingIds = data ? actionFindingIds(data, 'fix', visibleFindings) : [];
   const curateFindingIds = data ? actionFindingIds(data, 'curate', visibleFindings) : [];
@@ -1782,10 +1782,105 @@ export function HealthView() {
     fixing ? fixMessage || t('health.activity.fix') : null,
   ].filter((message): message is string => message !== null);
 
+  function renderFinding(finding: EnrichedLintFinding) {
+    const plan = data?.remediations[finding.id];
+    // 提交中（POST 未回）→ 本行该动作转 loading。
+    const actingActions = new Set(
+      EXECUTABLE_ACTIONS.filter((action) => submittingTargets.has(targetKey(action, finding.id))),
+    );
+    // 禁用只看本行：被在途 job 覆盖，或 hydration 未就绪，或正在提交，或 Fix 已判无需更改。
+    const rowDisabled = new Set(
+      EXECUTABLE_ACTIONS.filter(
+        (action) =>
+          rowActionDisabled({
+            findingId: finding.id,
+            action,
+            coveredIds: coveredByAction.get(action) ?? EMPTY_COVERED,
+            hydrationBusy: hydrationBusyActions,
+            plan,
+          }) || submittingTargets.has(targetKey(action, finding.id)),
+      ),
+    );
+    // 本行是否有在途 job（含 pending，排队中也要能 Stop）。
+    const rowRunning = allSubjects
+      ? undefined
+      : (() => {
+          for (const item of plan?.actions ?? []) {
+            if (item.type === 'review-source') continue;
+            const found = findFindingJob(activeJobs, item.type, finding.id);
+            if (!found) continue;
+            return {
+              type: item.type,
+              jobId: found.jobId,
+              cancelling: cancellingTargets.has(targetKey(item.type, finding.id)),
+            };
+          }
+          return undefined;
+        })();
+    const deleting = finding.sourceId ? deletingSourceIds.has(finding.sourceId) : false;
+    return (
+      <FindingRow
+        pageTitle={titles.get(finding.pageSlug)}
+        detail
+        key={finding.id}
+        finding={finding}
+        plan={plan}
+        showSubject={allSubjects}
+        acting={actingActions}
+        deleting={deleting}
+        disabledActions={rowDisabled}
+        runningAction={rowRunning}
+        onStop={
+          !allSubjects && rowRunning
+            ? (jobIdToCancel) => {
+                void cancelHealthAction(rowRunning.type, jobIdToCancel, finding.id);
+              }
+            : undefined
+        }
+        onAction={
+          !allSubjects
+            ? (action) => {
+                if (action.type === 'research') {
+                  void openBriefDialog({
+                    topic: finding.description,
+                    source: 'remediation',
+                    findingId: finding.id,
+                  });
+                } else if (action.type !== 'review-source') {
+                  void runRemediation(action.type, [finding.id], finding.id);
+                }
+              }
+            : undefined
+        }
+        onReviewRun={!allSubjects ? openResearchRun : undefined}
+        briefState={briefStates[finding.id]}
+        onOpenBrief={
+          !allSubjects
+            ? () => {
+                const stored = originSubjectId
+                  ? readStoredBrief(originSubjectId, { kind: 'finding', findingId: finding.id })
+                  : null;
+                void openBriefDialog({
+                  topic: finding.description,
+                  source: 'remediation',
+                  findingId: finding.id,
+                  ...(stored?.brief ? { initialBrief: stored.brief } : {}),
+                });
+              }
+            : undefined
+        }
+        onDeleteSource={
+          finding.type === 'orphan-source' && finding.sourceId && !allSubjects
+            ? () => deleteSource(finding.sourceId!)
+            : undefined
+        }
+      />
+    );
+  }
+
   return (
-    <WorkspacePage>
+    <WorkspacePage className="health-directory sm:space-y-5">
       <WorkspacePageHeader
-        icon={<Activity className="h-5 w-5 text-foreground-tertiary" aria-hidden />}
         title={t('health.title')}
         description={(
           <span className="block truncate">
@@ -1881,10 +1976,21 @@ export function HealthView() {
         />
       </WorkspaceSummary>
 
-      <WorkspaceToolbar aria-label={t('health.controls')}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex max-w-full flex-wrap items-center gap-2">
-            <ListFilter className="h-3.5 w-3.5 text-foreground-tertiary" aria-hidden />
+      <WorkspaceToolbar aria-label={t('health.controls')} className="static space-y-3 sm:sticky">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              aria-label={t('health.filter.status')}
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value as FindingStatusFilter)}
+            >
+              {(['all', 'open', 'fixed', 'failed', 'skipped'] as const).map((key) => (
+                <option value={key} key={key}>
+                  {t(`health.filter.${key}`)}
+                </option>
+              ))}
+            </Select>
+
             <Select
               aria-label={t('health.filterType')}
               value={typeFilter ?? ''}
@@ -1900,13 +2006,18 @@ export function HealthView() {
                 <option key={type} value={type}>{t(findingTypeLabel(type))}</option>
               ))}
             </Select>
-            {typeFilter && (
-              <span className="text-xs text-foreground-tertiary">
-                {t('health.visibleCount', { visible: visibleFindings.length, total })}
-              </span>
-            )}
           </div>
-
+          <FilterInput
+            value={query}
+            onChange={setQuery}
+            label={t('filters.search')}
+            className="w-full sm:max-w-xs"
+          />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs text-foreground-tertiary">
+            {t('health.visibleCount', { visible: visibleFindings.length, total })}
+          </span>
           {!allSubjects && (
             <div className="flex flex-wrap items-center gap-2">
               <Button
@@ -2114,6 +2225,16 @@ export function HealthView() {
               </div>
             ))}
           </div>
+        ) : snapshotFailed && !data ? (
+          <WorkspaceState
+            role="alert"
+            title={t('health.loadFailed')}
+            action={
+              <Button intent="outline" onClick={() => void reloadSnapshot()}>
+                {t('common.retry')}
+              </Button>
+            }
+          />
         ) : neverRun ? (
           <WorkspaceState
             icon={<Activity className="h-6 w-6 text-foreground-tertiary" aria-hidden />}
@@ -2121,139 +2242,36 @@ export function HealthView() {
             description={t('health.empty.description')}
             action={<Button intent="primary" onClick={() => void runLint()} loading={running}>{t('health.runCheck')}</Button>}
           />
-        ) : total === 0 ? (
+        ) : directory.total === 0 ? (
           <WorkspaceState
             icon={<CheckCircle2 className="h-6 w-6 text-success" aria-hidden />}
             title={t('health.noFindings.title')}
             description={t('health.noFindings.description')}
           />
+        ) : !directory.rows.length ? (
+          <WorkspaceState
+            title={t('filters.none')}
+            action={
+              <Button intent="outline" onClick={clearFilters}>
+                {t('filters.reset')}
+              </Button>
+            }
+          />
         ) : (
           <div>
-            <div className="mb-3 flex items-end justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-semibold text-foreground">{t('health.openFindings')}</h2>
-                <p className="mt-0.5 text-xs text-foreground-tertiary">
-                  {t('health.findingsOrder')}
-                </p>
-              </div>
+            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-sm font-semibold">{t('health.findings')}</h2>
               <span className="text-xs text-foreground-tertiary">
-                {t('health.showing', { visible: visibleFindings.length, total })}
+                {t('health.showing', { visible: directory.rows.length, total: directory.total })}
               </span>
             </div>
-
-            <div className="space-y-6">
-              {groups.map((group) =>
-                group.findings.length === 0 ? null : (
-                  <section key={group.severity} aria-labelledby={`health-${group.severity}`}>
-                    <div className="mb-2 flex items-center gap-2 px-1">
-                      <span className={
-                        'h-1.5 w-1.5 rounded-full ' +
-                        (group.severity === 'critical'
-                          ? 'bg-danger'
-                          : group.severity === 'warning'
-                            ? 'bg-warning'
-                            : 'bg-foreground-tertiary')
-                      } />
-                      <h3
-                        id={`health-${group.severity}`}
-                        className="text-xs font-semibold capitalize text-foreground-secondary"
-                      >
-                        {t(`health.severity.${group.severity}` as MessageKey)}
-                      </h3>
-                      <span className="text-xs text-foreground-tertiary">{group.findings.length}</span>
-                    </div>
-                    <div className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border bg-surface">
-                      {group.findings.map((finding) => {
-                        const plan = data?.remediations[finding.id];
-                        // 提交中（POST 未回）→ 本行该动作转 loading。
-                        const actingActions = new Set(
-                          EXECUTABLE_ACTIONS.filter(
-                            (action) => submittingTargets.has(targetKey(action, finding.id)),
-                          ),
-                        );
-                        // 禁用只看本行：被在途 job 覆盖，或 hydration 未就绪，或正在提交，或 Fix 已判无需更改。
-                        const rowDisabled = new Set(
-                          EXECUTABLE_ACTIONS.filter((action) => rowActionDisabled({
-                            findingId: finding.id,
-                            action,
-                            coveredIds: coveredByAction.get(action) ?? EMPTY_COVERED,
-                            hydrationBusy: hydrationBusyActions,
-                            plan,
-                          }) || submittingTargets.has(targetKey(action, finding.id))),
-                        );
-                        // 本行是否有在途 job（含 pending，排队中也要能 Stop）。
-                        const rowRunning = allSubjects ? undefined : (() => {
-                          for (const item of plan?.actions ?? []) {
-                            if (item.type === 'review-source') continue;
-                            const found = findFindingJob(activeJobs, item.type, finding.id);
-                            if (!found) continue;
-                            return {
-                              type: item.type,
-                              jobId: found.jobId,
-                              cancelling: cancellingTargets.has(
-                                targetKey(item.type, finding.id),
-                              ),
-                            };
-                          }
-                          return undefined;
-                        })();
-                        const deleting = finding.sourceId
-                          ? deletingSourceIds.has(finding.sourceId)
-                          : false;
-                        return (
-                          <FindingRow
-                            key={finding.id}
-                            finding={finding}
-                            plan={plan}
-                            showSubject={allSubjects}
-                            acting={actingActions}
-                            deleting={deleting}
-                            disabledActions={rowDisabled}
-                            runningAction={rowRunning}
-                            onStop={!allSubjects && rowRunning ? (jobIdToCancel) => {
-                              void cancelHealthAction(
-                                rowRunning.type,
-                                jobIdToCancel,
-                                finding.id,
-                              );
-                            } : undefined}
-                            onAction={!allSubjects ? (action) => {
-                              if (action.type === 'research') {
-                                void openBriefDialog({
-                                  topic: finding.description,
-                                  source: 'remediation',
-                                  findingId: finding.id,
-                                });
-                              } else if (action.type !== 'review-source') {
-                                void runRemediation(action.type, [finding.id], finding.id);
-                              }
-                            } : undefined}
-                            onReviewRun={!allSubjects ? openResearchRun : undefined}
-                            briefState={briefStates[finding.id]}
-                            onOpenBrief={!allSubjects ? () => {
-                              const stored = originSubjectId
-                                ? readStoredBrief(originSubjectId, { kind: 'finding', findingId: finding.id })
-                                : null;
-                              void openBriefDialog({
-                                topic: finding.description,
-                                source: 'remediation',
-                                findingId: finding.id,
-                                ...(stored?.brief ? { initialBrief: stored.brief } : {}),
-                              });
-                            } : undefined}
-                            onDeleteSource={
-                              finding.type === 'orphan-source' && finding.sourceId && !allSubjects
-                                ? () => deleteSource(finding.sourceId!)
-                                : undefined
-                            }
-                          />
-                        );
-                      })}
-                    </div>
-                  </section>
-                ),
-              )}
-            </div>
+            <FindingBrowser
+              key={JSON.stringify([scope, subjectId, data?.jobId])}
+              items={directory.rows}
+              titles={titles}
+              renderFinding={renderFinding}
+              allSubjects={allSubjects}
+            />
           </div>
         )}
       </div>

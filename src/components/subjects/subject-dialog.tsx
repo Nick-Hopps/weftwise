@@ -11,7 +11,13 @@ import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { X, Trash2, ChevronRight, Download } from 'lucide-react';
 import { normalizeSubjectSlug, sanitizeSubjectSlugInput } from '@/lib/slug';
-import { DEFAULT_AUGMENTATION_LEVEL, type AugmentationLevel, type SubjectListEntry } from '@/lib/contracts';
+import { AppearancePicker } from './subject-badge';
+import {
+  DEFAULT_SUBJECT_APPEARANCE,
+  DEFAULT_AUGMENTATION_LEVEL,
+  type AugmentationLevel,
+  type SubjectListEntry,
+} from '@/lib/contracts';
 import { useDialogSession, useMotionPresence } from '@/hooks/use-motion-presence';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { useUIStore } from '@/stores/ui-store';
@@ -67,7 +73,11 @@ export function SubjectDialog() {
         {present.mode === 'create' ? (
           <CreateSubjectBody key={session} onClose={closeCurrent} />
         ) : (
-          <EditSubjectBody key={session + ':' + present.subjectId} subjectId={present.subjectId} onClose={closeCurrent} />
+          <EditSubjectBody
+            key={session + ':' + present.subjectId}
+            subjectId={present.subjectId}
+            onClose={closeCurrent}
+          />
         )}
       </div>
     </div>
@@ -88,15 +98,7 @@ function DialogHeader({ title, onClose }: { title: string; onClose: () => void }
   );
 }
 
-function Field({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  children: React.ReactNode;
-}) {
+function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <div>
       <label className="block text-sm font-medium text-foreground mb-1.5">
@@ -117,6 +119,7 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
   const [slug, setSlug] = useState('');
   const [slugTouched, setSlugTouched] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [appearance, setAppearance] = useState(DEFAULT_SUBJECT_APPEARANCE);
   const [description, setDescription] = useState('');
   const [augmentation, setAugmentation] = useState<AugmentationLevel>(DEFAULT_AUGMENTATION_LEVEL);
   const [error, setError] = useState<string | null>(null);
@@ -133,7 +136,7 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
         const list = old ?? [];
         return list.some((s) => s.id === subject.id)
           ? list
-          : [...list, { ...subject, pageCount: 0 }];
+          : [...list, { ...subject, pageCount: 0, sourceCount: 0 }];
       });
       queryClient.invalidateQueries({ queryKey: SUBJECTS_QUERY_KEY });
       if (!onClose()) return;
@@ -156,6 +159,7 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
       return;
     }
     mutation.mutate({
+      ...appearance,
       slug: effectiveSlug,
       name: name.trim(),
       description: description.trim(),
@@ -166,10 +170,12 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
   return (
     <>
       <DialogHeader title={t('subjects.dialog.createTitle')} onClose={onClose} />
-      <form onSubmit={handleSubmit} onKeyDown={blockImeEnterSubmit} className="p-5 space-y-5">
+      <form onSubmit={handleSubmit} onKeyDown={blockImeEnterSubmit} className="p-5 space-y-4">
         <Field label={t('subjects.dialog.name')}>
           <Input
             data-initial-focus
+            aria-label={t('subjects.dialog.name')}
+            maxLength={120}
             value={name}
             onChange={(e) => {
               setName(e.target.value);
@@ -181,7 +187,10 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
 
         <div>
           <p className="text-xs text-foreground-secondary">
-            URL: <code className="font-mono text-foreground">{effectiveSlug || t('subjects.dialog.slugFallback')}</code>
+            URL:{' '}
+            <code className="font-mono text-foreground">
+              {effectiveSlug || t('subjects.dialog.slugFallback')}
+            </code>
           </p>
           {!customizeOpen ? (
             <button
@@ -215,15 +224,19 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
         </div>
 
         <Field label={t('subjects.dialog.description')} hint={t('subjects.dialog.optional')}>
-          <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} />
+          <Textarea
+            aria-label={t('subjects.dialog.description')}
+            maxLength={500}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            rows={2}
+          />
         </Field>
 
+        <AppearancePicker value={appearance} onChange={setAppearance} disabled={mutation.isPending} />
+
         <Field label={t('subjects.dialog.augmentation')}>
-          <AugmentationField
-            value={augmentation}
-            onChange={setAugmentation}
-            disabled={mutation.isPending}
-          />
+          <AugmentationField value={augmentation} onChange={setAugmentation} disabled={mutation.isPending} />
         </Field>
 
         {error && <p className="text-xs text-danger">{error}</p>}
@@ -241,13 +254,7 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
   );
 }
 
-function EditSubjectBody({
-  subjectId,
-  onClose,
-}: {
-  subjectId: string | null;
-  onClose: () => boolean;
-}) {
+function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onClose: () => boolean }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -258,15 +265,13 @@ function EditSubjectBody({
     queryFn: fetchSubjects,
     staleTime: 10_000,
   });
-  const subject = useMemo(
-    () => subjects.find((s) => s.id === subjectId),
-    [subjects, subjectId],
-  );
+  const subject = useMemo(() => subjects.find((s) => s.id === subjectId), [subjects, subjectId]);
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [augmentation, setAugmentation] = useState<AugmentationLevel>(DEFAULT_AUGMENTATION_LEVEL);
   const [error, setError] = useState<string | null>(null);
+  const [appearance, setAppearance] = useState(DEFAULT_SUBJECT_APPEARANCE);
   const [confirmArmed, setConfirmArmed] = useState(false);
 
   // 只在目标或可编辑字段变化时回填，避免页面数更新覆盖未保存的编辑。
@@ -274,15 +279,18 @@ function EditSubjectBody({
   const initialName = subject?.name;
   const initialDescription = subject?.description;
   const initialLevel = subject?.augmentationLevel;
+  const initialIcon = subject?.icon ?? DEFAULT_SUBJECT_APPEARANCE.icon;
+  const initialColor = subject?.color ?? DEFAULT_SUBJECT_APPEARANCE.color;
   useEffect(() => {
     if (recordId && initialName !== undefined && initialLevel !== undefined) {
       setName(initialName);
       setDescription(initialDescription ?? '');
       setAugmentation(initialLevel);
+      setAppearance({ icon: initialIcon, color: initialColor });
       setError(null);
       setConfirmArmed(false);
     }
-  }, [recordId, initialName, initialDescription, initialLevel]);
+  }, [recordId, initialName, initialDescription, initialLevel, initialIcon, initialColor]);
 
   const patchMutation = useMutation({
     mutationFn: patchSubject,
@@ -301,9 +309,7 @@ function EditSubjectBody({
       // 删掉最后一个 project 时服务端自动补出接任者：先乐观写进列表缓存，
       // 否则后台 refetch 未回来前 SubjectsBootstrap 会把切换目标当"悬空选择"重置掉。
       const remaining = queryClient.getQueryData<SubjectListEntry[]>(SUBJECTS_QUERY_KEY) ?? [];
-      const nextList = replacement
-        ? [replacement]
-        : remaining.filter((s) => s.id !== deletedId);
+      const nextList = replacement ? [replacement] : remaining.filter((s) => s.id !== deletedId);
       queryClient.setQueryData<SubjectListEntry[]>(SUBJECTS_QUERY_KEY, nextList);
       queryClient.invalidateQueries({ queryKey: SUBJECTS_QUERY_KEY });
       onClose();
@@ -339,32 +345,46 @@ function EditSubjectBody({
     }
     patchMutation.mutate({
       id: subject.id,
-      name: name.trim(),
-      description: description.trim(),
-      augmentationLevel: augmentation,
+      ...(name.trim() !== subject.name && { name: name.trim() }),
+      ...(description.trim() !== subject.description && { description: description.trim() }),
+      ...(augmentation !== subject.augmentationLevel && { augmentationLevel: augmentation }),
+      ...(appearance.icon !== initialIcon && { icon: appearance.icon }),
+      ...(appearance.color !== initialColor && { color: appearance.color }),
     });
   };
 
   return (
     <>
       <DialogHeader title={t('subjects.dialog.settingsTitle')} onClose={onClose} />
-      <form onSubmit={handleSubmit} onKeyDown={blockImeEnterSubmit} className="p-5 space-y-5">
+      <form onSubmit={handleSubmit} onKeyDown={blockImeEnterSubmit} className="p-5 space-y-4">
         <Field label={t('subjects.dialog.name')}>
-          <Input data-initial-focus value={name} onChange={(e) => setName(e.target.value)} />
+          <Input
+            data-initial-focus
+            aria-label={t('subjects.dialog.name')}
+            maxLength={120}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
         </Field>
 
         <Field label={t('subjects.dialog.slug')}>
           <code className="block rounded-md bg-subtle px-2 py-1.5 font-mono text-xs text-foreground-secondary">
             {subject.slug}
           </code>
-          <p className="mt-1 text-[11px] text-foreground-tertiary">
-            {t('subjects.dialog.slugImmutable')}
-          </p>
+          <p className="mt-1 text-[11px] text-foreground-tertiary">{t('subjects.dialog.slugImmutable')}</p>
         </Field>
 
         <Field label={t('subjects.dialog.description')} hint={t('subjects.dialog.optional')}>
-          <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} />
+          <Textarea
+            aria-label={t('subjects.dialog.description')}
+            maxLength={500}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            rows={2}
+          />
         </Field>
+
+        <AppearancePicker value={appearance} onChange={setAppearance} disabled={patchMutation.isPending} />
 
         <Field label={t('subjects.dialog.augmentation')}>
           <AugmentationField
@@ -391,9 +411,7 @@ function EditSubjectBody({
           {t('subjects.dialog.export')}
         </p>
         <div className="flex items-center justify-between gap-3">
-          <p className="text-xs text-foreground-tertiary">
-            {t('subjects.dialog.exportDescription')}
-          </p>
+          <p className="text-xs text-foreground-tertiary">{t('subjects.dialog.exportDescription')}</p>
           {/* cookie 鉴权下浏览器直接下载；不用 fetch，避免手动组装 Blob。 */}
           <Button
             intent="outline"

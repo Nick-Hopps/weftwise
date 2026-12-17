@@ -14,16 +14,21 @@ afterEach(() => {
 });
 
 it('主题读取失败与空列表分开，允许在原地重试', async () => {
-  const fetch = vi.fn()
+  const fetch = vi
+    .fn()
     .mockResolvedValueOnce(Response.json({ error: 'unavailable' }, { status: 503 }))
-    .mockResolvedValueOnce(Response.json([
-      { id: 'a', name: '计算机网络', slug: 'network', pageCount: 23, augmentationLevel: 'standard' },
-    ]));
+    .mockResolvedValueOnce(
+      Response.json([
+        { id: 'a', name: '计算机网络', slug: 'network', pageCount: 23, augmentationLevel: 'standard' },
+      ]),
+    );
   vi.stubGlobal('fetch', fetch);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <I18nProvider initialLocale="zh-CN"><SubjectsPage /></I18nProvider>
+      <I18nProvider initialLocale="zh-CN">
+        <SubjectsPage />
+      </I18nProvider>
     </QueryClientProvider>,
   );
   expect((await screen.findByRole('alert')).textContent).toContain('无法加载主题');
@@ -32,4 +37,106 @@ it('主题读取失败与空列表分开，允许在原地重试', async () => {
   expect(await screen.findByText('计算机网络')).toBeTruthy();
   expect(screen.queryByRole('alert')).toBeNull();
   expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it('书架可按描述与 slug 搜索，列表偏好跨刷新，来源和标识取自主题', async () => {
+  const client = new QueryClient();
+  client.setQueryData(
+    ['subjects'],
+    [
+      {
+        id: 'a',
+        name: '基础',
+        slug: 'network',
+        pageCount: 23,
+        sourceCount: 5,
+        description: '通信',
+        augmentationLevel: 'deep',
+        icon: 'orbit',
+        color: 'blue',
+      },
+      {
+        id: 'b',
+        name: '基础',
+        slug: 'ai',
+        pageCount: 11,
+        sourceCount: 1,
+        description: '神经网络',
+        augmentationLevel: 'light',
+      },
+    ],
+  );
+  const mount = () =>
+    render(
+      <QueryClientProvider client={client}>
+        <I18nProvider initialLocale="zh-CN">
+          <SubjectsPage />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+  const view = mount();
+  expect(screen.getByRole('button', { name: '书架视图' }).getAttribute('aria-pressed')).toBe('true');
+  const filter = screen.getByRole('searchbox');
+  fireEvent.change(filter, { target: { value: ' NETWork ' } });
+  expect(
+    screen
+      .getByText('5 份来源')
+      .closest('button')
+      ?.querySelector('[data-subject-icon="orbit"][data-subject-color="blue"]'),
+  ).toBeTruthy();
+  expect(screen.queryByText('1 份来源')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '列表视图' }));
+  fireEvent.change(filter, { target: { value: '神经' } });
+  expect(screen.getByText('1 份来源')).toBeTruthy();
+  fireEvent.change(filter, { target: { value: 'xyz' } });
+  fireEvent.click(screen.getByRole('button', { name: '清空搜索' }));
+  expect(screen.getAllByText('基础')).toHaveLength(2);
+  view.unmount();
+  mount();
+  expect(screen.getByRole('button', { name: '列表视图' }).getAttribute('aria-pressed')).toBe('true');
+});
+
+it('新建只发一次请求，标识、名称和增强级别一起提交', async () => {
+  const { createSubject } = await import('@/components/subjects/subjects-api');
+  const request = vi.fn(async () => Response.json({ id: 'created' }));
+  vi.stubGlobal('fetch', request);
+  const payload = {
+    slug: 'abc',
+    name: '主题',
+    color: 'blue',
+    icon: 'orbit',
+    description: '测试',
+    augmentationLevel: 'deep',
+  } as const;
+  await createSubject(payload);
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(JSON.parse((request.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)).toEqual(
+    payload,
+  );
+});
+
+it('切换器先拿到缓存时，书架仍使用同一份骨架完成 hydration', async () => {
+  const { renderToString } = await import('react-dom/server');
+  const { hydrateRoot } = await import('react-dom/client');
+  const { act } = await import('@testing-library/react');
+  const view = (client: QueryClient) => (
+    <QueryClientProvider client={client}>
+      <SubjectsPage />
+    </QueryClientProvider>
+  );
+  const el = document.createElement('div');
+  el.innerHTML = renderToString(view(new QueryClient()));
+  const warmed = new QueryClient();
+  warmed.setQueryData(
+    ['subjects'],
+    [{ id: '1', name: 'Test', slug: 'test', pageCount: 2, augmentationLevel: 'standard' }],
+  );
+  const onRecoverableError = vi.fn();
+  let root!: ReturnType<typeof hydrateRoot>;
+  await act(async () => {
+    root = hydrateRoot(el, view(warmed), { onRecoverableError });
+  });
+  expect(el.textContent).toContain('Test');
+  await act(async () => root.unmount());
+  expect(onRecoverableError).not.toHaveBeenCalled();
 });

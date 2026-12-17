@@ -17,19 +17,28 @@ export async function GET(request: NextRequest) {
   const resolution = resolveSubjectFromRequest(request);
   if (resolution.error) return resolution.error;
 
-  const q = request.nextUrl.searchParams.get('q');
-  if (!q || q.trim().length === 0) {
+  const q = request.nextUrl.searchParams.get('q')?.trim() ?? '';
+  const recent = !q && request.nextUrl.searchParams.get('recent') === '1';
+  if (!q && !recent) {
     return NextResponse.json({ results: [] });
   }
 
   const all = request.nextUrl.searchParams.get('scope') === 'all';
   const subjects = new Map((all ? listSubjects() : [resolution.subject]).map((s) => [s.id, s]));
-  const hits = pagesRepo.searchWorkspacePages(
-    all ? { all: true } : { subjectId: resolution.subject.id }, q,
-  );
+  const scope = all ? { all: true as const } : { subjectId: resolution.subject.id };
+  const hits = recent ? pagesRepo.recentlyReadPages(scope) : pagesRepo.searchWorkspacePages(scope, q);
   const results = hits.flatMap((hit) => {
     const subject = subjects.get(hit.page.subjectId);
-    return subject ? [{ ...hit, subjectSlug: subject.slug, subjectName: subject.name }] : [];
+    return subject
+      ? [
+          {
+            ...hit,
+            subjectSlug: subject.slug,
+            subjectName: subject.name,
+            appearance: { icon: subject.icon, color: subject.color },
+          },
+        ]
+      : [];
   });
-  return NextResponse.json({ results });
+  return NextResponse.json({ results }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

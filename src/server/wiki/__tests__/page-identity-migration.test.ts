@@ -43,6 +43,9 @@ describe('migratePageIdentityCaches', () => {
       VALUES ('h1','s1','old-page','{}','orange','now','now')
     `).run();
 
+    db.prepare(`INSERT INTO page_reading_progress
+      (subject_id,slug,revision,location_json,location_version,furthest,current_version,updated_at)
+      VALUES ('s1','old-page','revision','{}','v',40,'v','now')`).run();
     migratePageIdentityCaches('s1', { fromSlug: 'old-page', toSlug: 'new-page' });
     migratePageIdentityCaches('s1', { fromSlug: 'old-page', toSlug: 'new-page' });
 
@@ -51,12 +54,14 @@ describe('migratePageIdentityCaches', () => {
       ['page_embeddings', 'slug'],
       ['page_evidence', 'slug'],
       ['page_highlights', 'page_slug'],
+      ['page_reading_progress', 'slug'],
     ]) {
       expect(db.prepare(`SELECT ${column} AS slug FROM ${table}`).all())
         .toEqual([{ slug: 'new-page' }]);
     }
 
     migratePageIdentityCaches('s1', { fromSlug: 'new-page', toSlug: 'old-page' });
+    expect(db.prepare('SELECT slug FROM page_reading_progress').all()).toEqual([{ slug: 'old-page' }]);
     expect(db.prepare(`SELECT page_slug AS slug FROM page_sources`).all())
       .toEqual([{ slug: 'old-page' }]);
   });

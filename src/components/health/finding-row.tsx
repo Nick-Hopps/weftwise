@@ -112,6 +112,8 @@ export function findingTypeLabel(type: LintFinding['type']): MessageKey {
 export function FindingRow({
   finding,
   plan,
+  pageTitle,
+  detail = false,
   showSubject = false,
   acting = NO_ACTING_ACTIONS,
   deleting = false,
@@ -126,6 +128,8 @@ export function FindingRow({
 }: {
   finding: EnrichedLintFinding;
   plan?: RemediationPlan;
+  pageTitle?: string;
+  detail?: boolean;
   showSubject?: boolean;
   acting?: ReadonlySet<ExecutableRemediationAction>;
   deleting?: boolean;
@@ -156,7 +160,7 @@ export function FindingRow({
   onOpenBrief?: () => void;
 }) {
   const { t } = useI18n();
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(detail);
   const [deleteArmed, setDeleteArmed] = useState(false);
   const Icon = TYPE_ICON[finding.type];
   const href = findingHref(finding);
@@ -179,8 +183,15 @@ export function FindingRow({
   }, [acting, deleting, planActionBusy]);
 
   return (
-    <article className="group bg-surface transition-colors hover:bg-subtle/40">
-      <div className="grid min-w-0 gap-3 px-4 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-5">
+    <article
+      className={cn('group bg-surface', detail ? 'finding-detail' : 'transition-colors hover:bg-subtle/40')}
+    >
+      <div
+        className={cn(
+          'grid min-w-0 gap-3',
+          detail ? 'grid-cols-1 gap-5 pb-4' : 'px-4 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-5',
+        )}
+      >
         <div className="flex min-w-0 gap-3">
           <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-subtle text-foreground-tertiary">
             <Icon className="h-4 w-4" aria-hidden />
@@ -203,9 +214,10 @@ export function FindingRow({
               {href ? (
                 <Link
                   href={href}
+                  title={finding.pageSlug}
                   className="inline-block max-w-full truncate text-sm font-semibold text-foreground hover:text-accent-strong hover:underline"
                 >
-                  {finding.pageSlug}
+                  {pageTitle || finding.pageSlug}
                 </Link>
               ) : finding.type === 'orphan-source' ? (
                 <span className="block truncate text-sm font-semibold text-foreground">
@@ -224,7 +236,9 @@ export function FindingRow({
             {/* 折叠时限两行；展开详情后描述也要完整可读（长描述是 contradiction 等类型的常态）。 */}
             <p
               className={cn(
-                'mt-1 text-sm leading-5 text-foreground-secondary',
+                detail
+                  ? 'mt-3 text-sm leading-7 text-foreground-secondary'
+                  : 'mt-1 text-sm leading-5 text-foreground-secondary',
                 detailsOpen ? 'whitespace-pre-wrap break-words' : 'line-clamp-2',
               )}
             >
@@ -233,13 +247,24 @@ export function FindingRow({
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-3 pl-11 sm:grid sm:w-[264px] sm:grid-cols-[104px_144px] sm:gap-4 sm:pl-0">
+        <div
+          className={cn(
+            'flex items-center justify-between gap-3',
+            detail
+              ? 'flex-wrap border-t border-border-subtle pt-4'
+              : 'pl-11 sm:grid sm:w-[264px] sm:grid-cols-[104px_144px] sm:gap-4 sm:pl-0',
+          )}
+        >
           <div className="min-w-[96px]">
             {plan ? (
               <>
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
                   <span className={cn('h-1.5 w-1.5 rounded-full', STATUS_DOT[plan.status])} />
-                  {t(STATUS_LABEL[plan.status])}
+                  {t(
+                    detail && (plan.status === 'skipped' || plan.status === 'failed')
+                      ? `health.filter.${plan.status}`
+                      : STATUS_LABEL[plan.status],
+                  )}
                 </span>
                 <span className="mt-0.5 block text-xs text-foreground-tertiary">
                   {t(WORKFLOW_LABEL[plan.workflow])}
@@ -253,7 +278,7 @@ export function FindingRow({
             )}
           </div>
 
-          <div className="flex shrink-0 items-center justify-end gap-1.5">
+          <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
             {reviewable && reviewRunId && (
               <Button
                 intent="outline"
@@ -353,7 +378,14 @@ export function FindingRow({
       </div>
 
       <MotionDisclosure open={detailsOpen && !!hasDetails}>
-        <div className="border-t border-border-subtle bg-canvas/60 px-4 py-3 pl-16 sm:grid sm:grid-cols-2 sm:gap-8">
+        <div
+          className={cn(
+            'bg-canvas/60 px-4 py-3',
+            detail
+              ? 'space-y-3 rounded-lg'
+              : 'border-t border-border-subtle pl-16 sm:grid sm:grid-cols-2 sm:gap-8',
+          )}
+        >
           {finding.suggestedFix && (
             <div>
               <h3 className="text-xs font-medium text-foreground">{t('health.recommended')}</h3>
@@ -363,7 +395,9 @@ export function FindingRow({
           {plan?.reason && (
             <div className={cn(finding.suggestedFix && 'mt-3 sm:mt-0')}>
               <h3 className="text-xs font-medium text-foreground">{t('health.why')}</h3>
-              <p className="mt-1 text-xs leading-5 text-foreground-secondary">{plan.reason}</p>
+              <p className="mt-1 text-xs leading-5 text-foreground-secondary">
+                {plan.reasonCode ? t(`health.reason.${plan.reasonCode}`) : plan.reason}
+              </p>
             </div>
           )}
         </div>

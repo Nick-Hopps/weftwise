@@ -13,10 +13,13 @@ import * as prod from 'react/jsx-runtime';
 import type { Root as MdastRoot, Text as MdastText, Node as MdastNode, Parent as MdastParent } from 'mdast';
 import type { Code as MdastCode, Blockquote as MdastBlockquote } from 'mdast';
 import type { Plugin } from 'unified';
+import { withSubjectParam } from './subject-nav';
 import WikiLinkComponent from '@/components/wiki/wiki-link';
 import MermaidDiagram from '@/components/wiki/mermaid-diagram';
 import { CalloutIcon } from '@/components/wiki/callout-icon';
 import { QuizBlock, type QuizInteractiveContext } from '@/components/wiki/quiz-block';
+import { ReadingCode, ReadingFormula, ReadingImage } from '@/components/wiki/reading-media';
+import { rehypeReadingMedia } from './reading-media';
 import { remarkArticleHeadings } from '@/lib/article-toc';
 import { normalizeMathDelimiters } from './math-delimiters';
 
@@ -97,7 +100,7 @@ function parseWikiLinkInner(inner: string): ParsedWikiLinkInner {
 
 function buildWikiLinkHref(target: string, subjectSlug: string | null): string {
   return subjectSlug
-    ? `/wiki/${target}?s=${subjectSlug}`
+    ? withSubjectParam(`/wiki/${target}`, subjectSlug)
     : `/wiki/${target}`;
 }
 
@@ -618,6 +621,7 @@ export function renderMarkdown(
   // 桥接到 hast 后进入 rehype 阶段：rehype-katex（可选）渲染 math 节点；
   // throwOnError:false 保证非法 LaTeX 不会让同步 processSync 抛错、整页崩溃。
   let rehype = remark.use(remarkRehype, { allowDangerousHtml: false });
+  if (interactive) rehype = rehype.use(rehypeReadingMedia, { math: enableMath });
   if (enableMath) rehype = rehype.use(rehypeKatex, { throwOnError: false });
 
   // LLM 产出常带 \[…\] / \(…\)，remark-math 不认；开启 math 时归一。selectionBlocks 依赖
@@ -632,6 +636,9 @@ export function renderMarkdown(
       elementAttributeNameCase: 'react',
       stylePropertyNameCase: 'dom',
       components: {
+        readingcode: ReadingCode,
+        readingformula: ReadingFormula,
+        readingimage: ReadingImage,
         // Map anchor tags that carry data-wiki-link to the WikiLink component
         a: function WikiLinkAnchorRenderer(
           props: React.ComponentPropsWithoutRef<'a'>
@@ -647,9 +654,9 @@ export function renderMarkdown(
             return createElement(
               WikiLinkComponent,
               {
-                href: buildWikiLinkHref(wikiSlug, wikiSubject),
+                href: buildWikiLinkHref(wikiSlug, wikiSubject ?? interactive?.subjectSlug ?? null),
                 slug: wikiSlug,
-                subjectSlug: wikiSubject ?? undefined,
+                subjectSlug: wikiSubject ?? interactive?.subjectSlug,
               },
               props.children,
             );
@@ -663,6 +670,8 @@ export function renderMarkdown(
         // 不能同时留 src：它算一个 1x 候选，1x 屏幕会选它，图就按整像素宽显示（预览实测 640）。
         img: function AssetImageRenderer(props: React.ComponentPropsWithoutRef<'img'>) {
           const { src, ...rest } = props;
+          // 编辑中的 ![说明]() 尚未有地址。保留说明，避免浏览器把空地址当成本页。
+          if (typeof src === 'string' && !src.trim()) return props.alt || null;
           // 地址带空白或首尾逗号时 srcset 会被拆成错误的候选，退回普通 src（按整像素显示）
           if (typeof src !== 'string' || !src.startsWith('/api/assets/') || /\s|^,|,$/.test(src)) {
             return createElement('img', props);

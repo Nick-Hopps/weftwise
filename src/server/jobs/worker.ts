@@ -1,5 +1,6 @@
 import * as queue from './queue';
 import * as events from './events';
+import { cancelJobWithEvent, recordTransition } from './transition';
 import type { Job } from '@/lib/contracts';
 import { describeErrorMessage } from '@/lib/error-format';
 import { pruneOldOperations } from '../db/repos/operations-repo';
@@ -199,15 +200,12 @@ function sleep(ms: number): Promise<void> {
 async function runJob(job: Job): Promise<void> {
   const handler = handlers.get(job.type);
   if (!handler) {
-    const failed = queue.fail(
-      job.id,
-      new Error(`No handler registered for job type: ${job.type}`),
-      job.attemptCount,
+    const message = `No handler registered for job type: ${job.type}`;
+    const failed = recordTransition(
+      () => queue.fail(job.id, new Error(message), job.attemptCount),
+      job.id, 'job:failed', message,
     );
-    if (failed) {
-      events.emit(job.id, 'job:failed', `No handler registered for job type: ${job.type}`);
-      reconcileTerminalJob(job.id);
-    }
+    if (failed) reconcileTerminalJob(job.id);
     return;
   }
 
@@ -232,8 +230,10 @@ async function runJob(job: Job): Promise<void> {
 
   try {
     const result = await handler(job, emit);
-    if (!queue.complete(job.id, result, attempt)) return;
-    events.emit(job.id, 'job:completed', 'Job completed successfully', { result });
+    if (!recordTransition(
+      () => queue.complete(job.id, result, attempt),
+      job.id, 'job:completed', 'Job completed successfully', { result },
+    )) return;
     reconcileTerminalJob(job.id);
   } catch (error) {
     const errorMessage = describeErrorMessage(error);
@@ -248,8 +248,7 @@ async function runJob(job: Job): Promise<void> {
     if (action === 'cancelled') {
       // 用户取消：cancel 路由通常已把 job 落终态(failed)+清检查点；这里幂等兜底
       // （若仍为 running 则 requestCancel 会落终态），并补发 job:cancelled 区别于失败。
-      if (queue.requestCancel(job.id) !== 'cancelled') return;
-      events.emit(job.id, 'job:cancelled', 'Job cancelled by user', { manual: true });
+      if (cancelJobWithEvent(job.id) !== 'cancelled') return;
       reconcileTerminalJob(job.id);
     } else if (action === 'retry') {
       try {
@@ -260,16 +259,18 @@ async function runJob(job: Job): Promise<void> {
       // Retry: requeue the SAME job (preserves job ID for SSE tracking)
       const delay = RETRY_DELAY_MS * attempt;
       await sleep(delay);
-      if (!queue.requeue(job.id, attempt)) return;
-      events.emit(
+      recordTransition(
+        () => queue.requeue(job.id, attempt),
         job.id,
         'job:retrying',
         `Retrying (attempt ${attempt + 1}/${MAX_RETRIES + 1}) after ${delay}ms...`,
         { attempt, maxRetries: MAX_RETRIES },
       );
     } else {
-      if (!queue.fail(job.id, error, attempt)) return;
-      events.emit(job.id, 'job:failed', errorMessage, errorData);
+      if (!recordTransition(
+        () => queue.fail(job.id, error, attempt),
+        job.id, 'job:failed', errorMessage, errorData,
+      )) return;
       reconcileTerminalJob(job.id);
     }
   } finally {

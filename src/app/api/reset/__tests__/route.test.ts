@@ -269,3 +269,22 @@ describe('POST /api/reset', () => {
     `).get(subject.id)).toEqual({ maintenance_state: 'active', mutation_epoch: 1 });
   });
 });
+
+it('重置保留 general 行时也要清理其阅读数据，单主题不影响其他主题', async () => {
+  const subjects = await import('@/server/db/repos/subjects-repo');
+  const db = (await import('@/server/db/client')).getRawDb();
+  const a = subjects.getBySlug('general')!;
+  const b = subjects.create({ slug: 'reading', name: 'Reading' });
+  const insert = db.prepare(`INSERT INTO page_reading_progress
+   (subject_id,slug,revision,location_json,location_version,furthest,current_version,updated_at)
+   VALUES (?,'same','rev','{}','v',55,'v','now')`);
+  insert.run(a.id);
+  insert.run(b.id);
+  mocks.resolveSubject.mockReturnValue({ subject: a, error: null });
+  const { POST } = await import('../route');
+  expect((await POST(request({ subjectId: a.id }))).status).toBe(200);
+  expect(db.prepare('select subject_id from page_reading_progress').all()).toEqual([{ subject_id: b.id }]);
+  insert.run(a.id);
+  expect((await POST(request({ allSubjects: true }))).status).toBe(200);
+  expect(db.prepare('select subject_id from page_reading_progress').all()).toEqual([]);
+});

@@ -19,6 +19,14 @@ const mockTouch = vi.fn();
 const mockEnqueue = vi.fn();
 const mockRunQuery = vi.fn();
 const mockGetPageBySlug = vi.fn();
+const mockGetSource = vi.fn();
+const readWikiBody = vi.fn();
+vi.mock('@/server/wiki/wiki-store', () => ({
+  readPageInSubject: (...args: unknown[]) => readWikiBody(...args),
+}));
+vi.mock('@/server/db/repos/sources-repo', () => ({
+  getSource: (id: string) => mockGetSource(id),
+}));
 const mockAppendEvidence = vi.fn();
 
 vi.mock('@/server/middleware/auth', () => ({ requireAuth: () => null, requireCsrf: () => null }));
@@ -780,4 +788,107 @@ describe('POST /api/query — 网页来源', () => {
       's1',
     );
   });
+});
+
+describe('显式引用不依附于当前文章', () => {
+  it('切换文章或移除当前页后，保留选文出处。来源文件不生成页面掌握度证据', async () => {
+    mockGetSource.mockReturnValue({ id: 'doc', subjectId: 's1', metadataJson: '{}', filename: 'Lecture.md' });
+    const result = await call({
+      question: 'Explain the excerpts',
+      userQuestion: 'Explain',
+      subjectId: 's1',
+      messageReferences: [
+        { pageSlug: 'page-a', section: 'Notes', excerpt: 'Original page' },
+        { sourceId: 'doc', section: null, excerpt: 'Original file' },
+      ],
+    });
+    expect(result.status).toBe(200);
+    await readSSE(result);
+    expect(mockGetPageBySlug).toHaveBeenCalledWith('s1', 'page-a');
+    const stored = JSON.parse(mockAppend.mock.calls[0][3]);
+    expect(stored).toEqual([
+      {
+        pageSlug: 'page-a',
+        pageTitle: 'Page A',
+        subjectSlug: 'general',
+        section: 'Notes',
+        excerpt: 'Original page',
+      },
+      {
+        sourceId: 'doc',
+        sourceTitle: 'Lecture.md',
+        subjectSlug: 'general',
+        section: null,
+        excerpt: 'Original file',
+      },
+    ]);
+    expect(
+      mockAppendEvidence.mock.calls.filter(([e]) => e.kind === 'selection-ask').map(([e]) => e.slug),
+    ).toEqual(['page-a']);
+  });
+
+  it('明确来源不错误归到一起发送的当前文章，标题以本主题文件为准', async () => {
+    mockGetSource.mockReturnValue({ id: 'doc', subjectId: 's1', filename: 'Lecture.md', metadataJson: '{}' });
+    const result = await call({
+      question: 'Why?',
+      subjectId: 's1',
+      pageSlug: 'other',
+      messageReferences: [{ sourceId: 'doc', section: null, excerpt: 'A passage' }],
+    });
+    expect(result.status).toBe(200);
+    await readSSE(result);
+    expect(JSON.parse(mockAppend.mock.calls[0][3])[0]).toMatchObject({ sourceTitle: 'Lecture.md' });
+    expect(mockAppendEvidence.mock.calls.some(([e]) => e.kind === 'selection-ask')).toBe(false);
+  });
+
+  it.each([
+    { sourceId: 'absent' },
+    { sourceId: 'foreign' },
+    { pageSlug: 'removed' },
+    { pageSlug: 'bad', sourceId: 'ambiguous' },
+  ])('拒绝缺失、跨主题或二义性引用 %o，不创建会话', async (identity) => {
+    mockGetSource.mockReturnValue(
+      identity.sourceId === 'foreign' ? { subjectId: 's2', filename: 'other.md' } : null,
+    );
+    mockGetPageBySlug.mockReturnValue(null);
+    const result = await call({
+      question: 'Why?',
+      subjectId: 's1',
+      pageSlug: 'current',
+      messageReferences: [{ ...identity, section: null, excerpt: 'Maybe' }],
+    });
+    expect(result.status).toBe(400);
+    if (identity.sourceId !== 'ambiguous')
+      expect(await result.json()).toMatchObject({ code: 'REFERENCE_UNAVAILABLE' });
+    expect(mockCreate).not.toHaveBeenCalled();
+    expect(mockAgentic).not.toHaveBeenCalled();
+  });
+});
+
+it('等长正文替换后拒绝旧坐标，未创建会话、调用模型或触发审批', async () => {
+  const { createHash } = await import('node:crypto');
+  const selection = { quote: 'AAAA', section: null, blockStart: 0, blockEnd: 4,
+    sourceVersion: createHash('sha256').update('AAAA').digest('hex') };
+  const query = { question: 'Draw', subjectId: 's1', pageSlug: 'page-a', selection };
+  readWikiBody.mockReturnValue({ body: 'BBBB' });
+  const res = await call(query);
+  expect(res.status).toBe(409);
+  expect((await res.json()).code).toBe('SELECTION_CHANGED');
+  expect(mockAgentic).not.toHaveBeenCalled();
+  expect(mockClassifyQueryIntent).not.toHaveBeenCalled();
+  expect(mockCreate).not.toHaveBeenCalled();
+  readWikiBody.mockReturnValue({ body: 'AAAA' });
+  await readSSE(await call(query));
+  expect(mockAgentic).toHaveBeenCalledWith(expect.objectContaining({ selection }));
+});
+
+it('一次性问答同时传入过期选文也先检查原文，没有调用模型或入队', async () => {
+  readWikiBody.mockReturnValue({ body: 'BBBB' });
+  mockRunQuery.mockResolvedValueOnce({ answer: 'unexpected', citations: [], webCitations: [] });
+  const res = await call({ saveAsPage: true, question: 'Explain', pageTitle: 'New article', pageSlug: 'page-a',
+    selection: { quote: 'AAAA', section: null, blockStart: 0, blockEnd: 4, sourceVersion: 'a'.repeat(64) },
+  });
+  expect(res.status).toBe(409);
+  expect(mockRunQuery).not.toHaveBeenCalled();
+  expect(mockEnqueue).not.toHaveBeenCalled();
 });

@@ -1,22 +1,22 @@
 'use client';
 
-import { MotionDisclosure } from '@/components/ui/motion-disclosure';
-import { useState } from 'react';
-import { ChevronDown, History as HistoryIcon } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import Link from 'next/link';
+import { ArrowUpRight, BookOpen, FileClock, History as HistoryIcon } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useApiFetch } from '@/lib/api-fetch';
 import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
-import { cn } from '@/lib/cn';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Tag } from '@/components/ui/tag';
-import {
-  WorkspaceMetric,
-  WorkspacePage,
-  WorkspacePageHeader,
-  WorkspaceState,
-  WorkspaceSummary,
-} from '@/components/ui/workspace-page';
-import type { HistoryEntry } from '@/lib/contracts';
+import { WorkspacePage, WorkspacePageHeader, WorkspaceState } from '@/components/ui/workspace-page';
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { ManagementBrowser } from '@/components/ui/management-browser';
+import { FilterInput } from '@/components/ui/filter-input';
+import type { HistoryEntry, ReadingSummary, WikiPage } from '@/lib/contracts';
+import { useReadingList } from '@/hooks/use-reading-list';
+import { usePageDirectory } from '@/hooks/use-page-directory';
+import { readingLabel, resumeHref } from '@/lib/reading-navigation';
+import { withSubjectParam } from '@/lib/subject-nav';
 import { OperationDiff } from './operation-diff';
 import { RevertButton } from './revert-button';
 import { useI18n } from '@/components/i18n-provider';
@@ -35,244 +35,331 @@ function operationTypeLabel(type: string, t: TranslationFunction): string {
   return type in keys ? t(keys[type as keyof typeof keys]) : type;
 }
 
-function entrySummary(entry: HistoryEntry, t: TranslationFunction) {
-  const shown = entry.affectedPages.slice(0, 5);
-  const extra = entry.affectedPages.length - shown.length;
-  return `${shown.map((page) => page.slug).join(', ') || t('history.noPageChanges')}${extra > 0 ? ` +${extra}` : ''}`;
+const dateOptions = { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' } as const;
+type Directory = Map<string, WikiPage>;
+
+function operationTitle(entry: HistoryEntry, pages: Directory, t: TranslationFunction) {
+  const first = entry.affectedPages[0];
+  return first ? pages.get(first.slug)?.title || first.slug : t('history.noPageChanges');
 }
 
-/** 窄屏使用行内详情，保持单手滚动上下文。 */
-function MobileRow({ entry }: { entry: HistoryEntry }) {
-  const { t, formatDate } = useI18n();
-  const [open, setOpen] = useState(false);
-  const typeLabel = operationTypeLabel(entry.type, t);
-  const when = entry.date ? formatDate(entry.date, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
-
-  return (
-    <li>
-      <button
-        type="button"
-        onClick={() => setOpen((current) => !current)}
-        aria-expanded={open}
-        className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-2 py-4 text-left focus-ring transition-colors hover:bg-subtle"
-      >
-        <span className="min-w-0">
-          <span className="flex items-center gap-2">
-            <Tag tone={entry.status === 'reverted' ? 'neutral' : 'accent'} size="sm">
-              {typeLabel}
-            </Tag>
-            {entry.status === 'reverted' && (
-              <span className="text-xs text-foreground-tertiary">{t('history.reverted')}</span>
-            )}
-          </span>
-          <span className="mt-1.5 block truncate text-sm text-foreground">{entrySummary(entry, t)}</span>
-          <span className="mt-1 block text-xs tabular-nums text-foreground-tertiary">
-            {when}
-          </span>
-        </span>
-        <ChevronDown
-          className={cn(
-            'h-4 w-4 text-foreground-tertiary transition-transform duration-base',
-            open && 'rotate-180',
-          )}
-          aria-hidden
-        />
-      </button>
-      <MotionDisclosure open={open}>
-        <div className="space-y-4 border-t border-border-subtle bg-canvas/60 px-2 py-4">
-          <OperationDiff operationId={entry.id} />
-          <RevertButton entry={entry} />
-        </div>
-      </MotionDisclosure>
-    </li>
-  );
-}
-
-function ListItem({
+function DetailPane({
   entry,
-  selected,
-  onSelect,
+  pages,
+  subjectSlug,
 }: {
   entry: HistoryEntry;
-  selected: boolean;
-  onSelect: () => void;
+  pages: Directory;
+  subjectSlug: string;
 }) {
   const { t, formatDate } = useI18n();
-  const typeLabel = operationTypeLabel(entry.type, t);
-
-  return (
-    <li>
-      <button
-        type="button"
-        onClick={onSelect}
-        aria-current={selected || undefined}
-        className={cn(
-          'w-full border-l-[3px] px-4 py-4 text-left focus-ring transition-colors',
-          selected
-            ? 'border-accent bg-accent-subtle'
-            : 'border-transparent hover:bg-subtle',
-        )}
-      >
-        <span className="flex items-center gap-2">
-          <Tag tone={entry.status === 'reverted' ? 'neutral' : 'accent'} size="sm">
-            {typeLabel}
-          </Tag>
-          {entry.status === 'reverted' && (
-            <span className="text-xs text-foreground-tertiary">{t('history.reverted')}</span>
-          )}
-          <span className="ml-auto shrink-0 text-xs tabular-nums text-foreground-tertiary">
-            {entry.date ? formatDate(entry.date, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
-          </span>
-        </span>
-        <span className="mt-1.5 block truncate text-sm font-medium text-foreground">
-          {entrySummary(entry, t)}
-        </span>
-        <span className="mt-1 block truncate text-xs text-foreground-tertiary">
-          {entry.message}
-        </span>
-      </button>
-    </li>
-  );
-}
-
-function DetailPane({ entry }: { entry: HistoryEntry }) {
-  const { t, formatDate } = useI18n();
-  const typeLabel = operationTypeLabel(entry.type, t);
-
   return (
     <div className="space-y-5">
-      <header className="border-b border-border-subtle pb-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <Tag tone={entry.status === 'reverted' ? 'neutral' : 'accent'} size="sm">
-                {typeLabel}
-              </Tag>
-              {entry.status === 'reverted' && (
-                <span className="text-xs text-foreground-tertiary">{t('history.reverted')}</span>
-              )}
-              <time className="text-xs tabular-nums text-foreground-tertiary" dateTime={entry.date ?? undefined}>
-                {entry.date ? formatDate(entry.date, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
-              </time>
-            </div>
-            <h2 className="mt-3 text-base font-semibold text-foreground">{t('history.changeDetails')}</h2>
-            <p className="mt-1 break-words text-sm leading-5 text-foreground-secondary">
+      <header className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-foreground-tertiary">
+          <Tag tone="accent">{operationTypeLabel(entry.type, t)}</Tag>
+          {entry.date && (
+            <time dateTime={entry.date}>{formatDate(entry.date, { year: 'numeric', ...dateOptions })}</time>
+          )}
+          {entry.sha && <code title={entry.sha}>{entry.sha.slice(0, 8)}</code>}
+        </div>
+        <h2 className="text-xl font-semibold">{operationTitle(entry, pages, t)}</h2>
+        {entry.message && (
+          <details className="text-xs text-foreground-secondary">
+            <summary className="focus-ring w-fit cursor-pointer rounded-sm hover:text-foreground">
+              {t('history.commitInfo')}
+            </summary>
+            <p className="mt-2 whitespace-pre-wrap rounded-md bg-subtle p-3 font-mono leading-relaxed">
               {entry.message}
             </p>
-          </div>
-          <div className="shrink-0"><RevertButton entry={entry} /></div>
-        </div>
-        {entry.affectedPages.length > 0 && (
-          <div className="mt-4 flex flex-wrap gap-1.5">
-            {entry.affectedPages.map((page) => (
-              <span
-                key={`${page.action}:${page.slug}`}
-                className="rounded-sm bg-subtle px-2 py-1 text-xs text-foreground-secondary"
-              >
-                {page.slug}
-              </span>
-            ))}
+          </details>
+        )}
+        {!!entry.affectedPages.length && (
+          <div className="flex flex-wrap gap-1.5">
+            {entry.affectedPages.map(({ slug, action }) => {
+              const page = pages.get(slug);
+              const chip = (
+                <Tag tone={action === 'delete' ? 'danger' : action === 'create' ? 'success' : 'neutral'}>
+                  {t(`history.action.${action}`)} · {page?.title || slug}
+                </Tag>
+              );
+              return page && action !== 'delete' ? (
+                <Link
+                  prefetch={false}
+                  key={action + slug}
+                  className="max-w-full rounded-sm hover:underline focus-ring"
+                  href={withSubjectParam('/wiki/' + slug, subjectSlug)}
+                  title={slug}
+                >
+                  {chip}
+                </Link>
+              ) : (
+                <span key={action + slug} className="max-w-full">
+                  {chip}
+                </span>
+              );
+            })}
           </div>
         )}
       </header>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-4">
+        <h3 className="text-sm font-semibold">{t('history.changeDetails')}</h3>
+        <div className="min-w-0 max-w-full">
+          <RevertButton entry={entry} />
+        </div>
+      </div>
       <OperationDiff operationId={entry.id} />
     </div>
   );
 }
 
-export function OperationList() {
+function ReadingDetail({
+  page,
+  record,
+  subjectSlug,
+}: {
+  page: WikiPage;
+  record: ReadingSummary;
+  subjectSlug: string;
+}) {
   const { t, formatDate } = useI18n();
-  const apiFetch = useApiFetch();
-  const { id: subjectId, name: subjectName } = useSubjectDirectory();
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-
-  const { data: entries = [], isLoading, isError, refetch } = useQuery({
-    queryKey: ['history', subjectId],
-    queryFn: async () => {
-      const res = await apiFetch('/api/history');
-      if (!res.ok) throw new Error('History ' + res.status);
-      return (await res.json()) as HistoryEntry[];
-    },
-    enabled: !!subjectId,
-    staleTime: 10_000,
-  });
-
-  const selected = entries.find((entry) => entry.id === selectedId) ?? entries[0] ?? null;
-  const revertedCount = entries.filter((entry) => entry.status === 'reverted').length;
-
   return (
-    <WorkspacePage>
+    <div className="space-y-5">
+      <div className="flex flex-wrap gap-2 text-xs text-foreground-tertiary">
+        <time dateTime={record.updatedAt}>
+          {formatDate(record.updatedAt, { year: 'numeric', ...dateOptions })}
+        </time>
+        <span>{readingLabel(t, record)}</span>
+      </div>
+      <h2 className="text-xl font-semibold">{page.title || page.slug}</h2>
+      <div
+        className="h-1.5 overflow-hidden rounded-full bg-subtle"
+        role="progressbar"
+        aria-label={t('reading.state')}
+        aria-valuenow={record.furthest}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
+        <div className="h-full rounded-full bg-accent" style={{ width: record.furthest + '%' }} />
+      </div>
+      {page.summary && <p className="text-sm leading-7 text-foreground-secondary">{page.summary}</p>}
+      <div className="flex flex-wrap gap-2">
+        {page.tags?.map((tag) => (
+          <Link
+            prefetch={false}
+            key={tag}
+            href={withSubjectParam('/tags/' + encodeURIComponent(tag), subjectSlug)}
+            className="focus-ring max-w-full rounded-md"
+          >
+            <Tag>#{tag}</Tag>
+          </Link>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {record.furthest < 100 && (
+          <Link href={resumeHref(page.slug, subjectSlug)} className={buttonVariants({ intent: 'primary' })}>
+            {t('explore.continue')}
+            <ArrowUpRight size={16} aria-hidden />
+          </Link>
+        )}
+        <Link
+          href={withSubjectParam('/wiki/' + page.slug, subjectSlug)}
+          className={buttonVariants({ intent: record.furthest === 100 ? 'primary' : 'outline' })}
+        >
+          {t('reading.restart')}
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+export function OperationList() {
+  const { id, slug, name } = useSubjectDirectory();
+  return <SubjectHistory key={id} subjectId={id} subjectName={name} subjectSlug={slug} />;
+}
+
+function SubjectHistory({
+  subjectId,
+  subjectName,
+  subjectSlug,
+}: {
+  subjectId: string | null;
+  subjectName: string;
+  subjectSlug: string;
+}) {
+  const { t, formatDate } = useI18n();
+  const api = useApiFetch();
+  const [tab, setTab] = useState('versions');
+  const [filter, setFilter] = useState('');
+  const reading = tab === 'reading';
+  const history = useQuery({
+    queryKey: ['history', subjectId],
+    enabled: !!subjectId && !reading,
+    staleTime: 10000,
+    queryFn: async ({ signal }) => {
+      const result = await api('/api/history', { signal });
+      if (!result.ok) throw new Error('History ' + result.status);
+      return (await result.json()) as HistoryEntry[];
+    },
+  });
+  const entries = history.data ?? [];
+  const progress = useReadingList(subjectId, reading);
+  const directory = usePageDirectory(reading || !!entries.length);
+  const pages = useMemo(() => new Map(directory.data?.map((page) => [page.slug, page])), [directory.data]);
+  const records = (progress.data?.items ?? []).flatMap((record) => {
+    const page = pages.get(record.slug);
+    return page && !page.tags?.includes('meta') ? [{ page, record }] : [];
+  });
+  const query = filter.trim().toLocaleLowerCase();
+  const matches = (texts: (string | undefined | null)[]) =>
+    texts.some((text) => text?.toLocaleLowerCase().includes(query));
+  const versions = entries.filter(
+    (entry) =>
+      !query ||
+      matches([
+        entry.message,
+        entry.sha,
+        operationTypeLabel(entry.type, t),
+        ...entry.affectedPages.flatMap(({ slug }) => [slug, pages.get(slug)?.title]),
+      ]),
+  );
+  const visits = records.filter(({ page }) => !query || matches([page.slug, page.title, ...(page.tags ?? [])]));
+  const loading = !subjectId || (reading ? progress.isLoading || directory.isLoading : history.isLoading);
+  const failed = reading ? progress.isError || directory.isError : history.isError;
+  const count = reading ? records.length : entries.length;
+  const reset = () => setFilter('');
+  const retry = () => {
+    if (!reading) void history.refetch();
+    else {
+      if (progress.isError) void progress.refetch();
+      if (directory.isError) void directory.refetch();
+    }
+  };
+  return (
+    <WorkspacePage className="sm:space-y-5">
       <WorkspacePageHeader
-        icon={<HistoryIcon className="h-5 w-5 text-foreground-tertiary" aria-hidden />}
         title={t('history.title')}
-        description={t('history.description', { subject: subjectName || t('history.currentSubject') })}
-        meta={subjectId && !isLoading && !isError ? t('history.operationCount', { count: entries.length }) : undefined}
+        description={
+          reading
+            ? t('history.readingIn', { subject: subjectName })
+            : t('history.description', { subject: subjectName || t('history.currentSubject') })
+        }
+        meta={
+          !loading && !failed
+            ? reading
+              ? t('subjects.pages', { count })
+              : t('history.operationCount', { count })
+            : undefined
+        }
       />
-
-      {!isLoading && entries.length > 0 && (
-        <WorkspaceSummary aria-label={t('history.summary')} className="grid-cols-2 sm:grid-cols-3">
-          <WorkspaceMetric
-            label={t('history.operations')}
-            value={entries.length}
-            className="border-b border-r border-border-subtle sm:border-b-0"
+      <Tabs
+        value={tab}
+        onValueChange={(value) => {
+          setTab(value);
+          reset();
+        }}
+        className="space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <TabsList aria-label={t('history.title')} className="h-10 rounded-lg p-1">
+            <TabsTrigger className="h-8 rounded-md" value="versions">
+              {t('history.versions')}
+            </TabsTrigger>
+            <TabsTrigger className="h-8 rounded-md" value="reading">
+              {t('explore.readings')}
+            </TabsTrigger>
+          </TabsList>
+          <FilterInput
+            label={t('filters.search')}
+            value={filter}
+            onChange={setFilter}
+            className="w-full sm:max-w-xs"
           />
-          <WorkspaceMetric
-            label={t('history.reverted')}
-            value={revertedCount}
-            className="border-b border-border-subtle sm:border-b-0 sm:border-r"
-          />
-          <WorkspaceMetric
-            label={t('history.latestChange')}
-            value={entries[0]?.date ? formatDate(entries[0].date, { month: 'short', day: 'numeric' }) : '—'}
-            className="col-span-2 sm:col-span-1"
-          />
-        </WorkspaceSummary>
-      )}
-
-      {!subjectId || isLoading ? (
-        <div className="divide-y divide-border-subtle border-y border-border-subtle">
-          {[1, 2, 3, 4, 5].map((item) => (
-            <div key={item} className="h-[72px] animate-pulse bg-subtle/60" />
-          ))}
         </div>
-      ) : isError ? (
-        <WorkspaceState role="alert" title={t('history.loadFailed')}
-          action={<Button intent="outline" onClick={() => void refetch()}>{t('common.retry')}</Button>} />
-      ) : entries.length === 0 ? (
-        <WorkspaceState
-          icon={<HistoryIcon className="h-5 w-5 text-foreground-tertiary" aria-hidden />}
-          title={t('history.empty.title')}
-          description={t('history.empty.description')}
-        />
-      ) : (
-        <>
-          <ul className="divide-y divide-border-subtle border-y border-border-subtle md:hidden">
-            {entries.map((entry) => <MobileRow key={entry.id} entry={entry} />)}
-          </ul>
-
-          <div className="hidden overflow-hidden rounded-xl border border-border bg-surface md:grid md:max-h-[max(440px,65dvh)] md:grid-cols-[minmax(240px,32%)_minmax(0,1fr)]">
-            <aside className="min-h-0 overflow-y-auto border-r border-border-subtle bg-canvas/70" aria-label={t('history.operations')}>
-              <div className="sticky top-0 z-[1] flex items-center justify-between border-b border-border-subtle bg-surface/95 px-4 py-3 backdrop-blur-sm">
-                <h2 className="text-xs font-semibold text-foreground-secondary">{t('history.operations')}</h2>
-                <span className="text-xs tabular-nums text-foreground-tertiary">{t('history.newestFirst')}</span>
-              </div>
-              <ul className="divide-y divide-border-subtle">
-                {entries.map((entry) => (
-                  <ListItem
-                    key={entry.id}
-                    entry={entry}
-                    selected={entry.id === selected.id}
-                    onSelect={() => setSelectedId(entry.id)}
-                  />
-                ))}
-              </ul>
-            </aside>
-            <section key={selected.id} className="motion-content min-w-0 overflow-y-auto px-5 py-5 sm:px-6" aria-label={t('history.operationDetail')}>
-              <DetailPane entry={selected} />
-            </section>
-          </div>
-        </>
-      )}
+        <TabsContent key={tab} value={tab}>
+          {failed && (
+            <WorkspaceState
+              role="alert"
+              className={count ? 'min-h-0 flex-row gap-3 bg-transparent py-2' : ''}
+              title={t('history.loadFailed')}
+              action={
+                <Button intent="outline" onClick={retry}>
+                  {t('common.retry')}
+                </Button>
+              }
+            />
+          )}
+          {loading ? (
+            <div className="h-60 animate-pulse rounded-xl bg-subtle" />
+          ) : !count ? (
+            failed ? null : (
+              <WorkspaceState
+                icon={<HistoryIcon size={22} aria-hidden />}
+                title={t(reading ? 'history.noReading' : 'history.empty.title')}
+                description={t(reading ? 'history.noReadingHint' : 'history.empty.description')}
+              />
+            )
+          ) : !(reading ? visits : versions).length ? (
+            <WorkspaceState
+              title={t('filters.none')}
+              action={
+                <Button intent="outline" onClick={reset}>
+                  {t('filters.reset')}
+                </Button>
+              }
+            />
+          ) : reading ? (
+            <ManagementBrowser
+              label={t('explore.readings')}
+              detailLabel={t('reading.state')}
+              items={visits}
+              identify={({ page }) => page.slug}
+              row={({ page, record }) => (
+                <span className="flex items-center gap-3">
+                  <BookOpen size={17} aria-hidden className="shrink-0" />
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium">{page.title || page.slug}</span>
+                    <span className="mt-1 block text-xs text-foreground-tertiary">
+                      {readingLabel(t, record)}
+                    </span>
+                  </span>
+                </span>
+              )}
+              detail={(item) => <ReadingDetail {...item} subjectSlug={subjectSlug} />}
+            />
+          ) : (
+            <ManagementBrowser
+              label={t('history.operations')}
+              detailLabel={t('history.operationDetail')}
+              items={versions}
+              identify={(entry) => entry.id}
+              row={(entry) => (
+                <span className="flex items-center gap-3">
+                  <FileClock size={17} aria-hidden className="shrink-0" />
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium">
+                      {operationTitle(entry, pages, t)}
+                      {entry.affectedPages.length > 1 && ' +' + (entry.affectedPages.length - 1)}
+                    </span>
+                    <span className="mt-1 block truncate text-xs text-foreground-tertiary">
+                      {operationTypeLabel(entry.type, t)}
+                      {entry.date && ' · ' + formatDate(entry.date, dateOptions)}
+                      {entry.status === 'reverted' && ' · ' + t('history.reverted')}
+                    </span>
+                    {entry.sha && (
+                      <span className="mt-1 block font-mono text-[11px] text-foreground-tertiary">
+                        {entry.sha.slice(0, 8)}
+                      </span>
+                    )}
+                    <span className="sr-only">{entry.message}</span>
+                  </span>
+                </span>
+              )}
+              detail={(entry) => <DetailPane entry={entry} pages={pages} subjectSlug={subjectSlug} />}
+            />
+          )}
+        </TabsContent>
+      </Tabs>
     </WorkspacePage>
   );
 }
