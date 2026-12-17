@@ -213,11 +213,19 @@ export function useExplainCards(pageSlug: string | null, subjectSlug?: string) {
 
   const mergeCard = useCallback(
     async (id: string) => {
+      const card = data?.cards.find((item) => item.id === id);
+      if (!subjectId || !card || card.status !== 'ready' || card.pageSlug !== pageSlug)
+        throw new Error(t('explainCard.mergeChanged'));
+      const base = { pageSlug: card.pageSlug, contentMd: card.contentMd };
       const res = await apiFetch(`/api/explain-cards/${id}/merge`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ subjectId }),
+        body: JSON.stringify({ subjectId, base }),
       });
+      if (res.status === 409) {
+        void queryClient.invalidateQueries({ queryKey });
+        throw new Error(t('explainCard.mergeChanged'));
+      }
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(body.error ?? `HTTP ${res.status}`);
@@ -225,8 +233,10 @@ export function useExplainCards(pageSlug: string | null, subjectSlug?: string) {
       // 正文已变：刷新卡片列表 + 页面缓存（页面组件由 router.refresh 承担，调用方负责）。
       queryClient.invalidateQueries({ queryKey });
       queryClient.invalidateQueries({ queryKey: ['pages'] });
+      const result = await res.json().catch(() => null);
+      return result?.cardRetained === true;
     },
-    [queryClient, queryKey, subjectId],
+    [data, pageSlug, queryClient, queryKey, subjectId, t],
   );
 
   return {

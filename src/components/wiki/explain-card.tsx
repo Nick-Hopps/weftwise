@@ -24,7 +24,7 @@ import type { ExplainCard as ExplainCardData, ExplainCardPatch } from '@/lib/con
 /**
  * 单张深入解释卡片（P2）：段落下方的浅色 aside。流式态只读增量文本；
  * ready 态可收起/编辑/删除/并入正文（后两者 armed 两步确认）。
- * 并入是终态：正文写入成功后卡片即被删除（vault 为唯一真源，追溯靠 git 历史）。
+ * 正文写入成功后移除已并入版本。写入期间发生的独立修改留在卡片上。
  *
  * 展开/收起走 `grid-template-rows: 0fr ↔ 1fr` 过渡：正文高度由内容决定，
  * 无法对 `height: auto` 做 transition，也不想为此测量 DOM。代价是正文在收起后
@@ -62,6 +62,7 @@ export function ExplainCardView({
   const [busy, setBusy] = useState(false);
   // 并入是覆盖式正文写入：armed 两步确认（先例：orphan-source 删除）。
   const [mergeArmed, setMergeArmed] = useState(false);
+  useEffect(() => setMergeArmed(false), [card.id, card.pageSlug, card.contentMd, card.status]);
   // 删除是物理删除（卡片 + 图片资产）且无撤销：同样 armed 两步确认。
   const [deleteArmed, setDeleteArmed] = useState(false);
   // 动作失败必须可见（评审 I-2）：尤其 merge 的锚点陈旧 422 若静默，用户以为已并入。

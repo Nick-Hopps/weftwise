@@ -192,6 +192,16 @@ export function getAsset(id: string): { id: string; cardId: string; mediaType: s
   return row ?? null;
 }
 
+/** Saga 只并入了读取时的快照。仅匹配原卡时删除，图片由 FK 在同一语句中级联清理。 */
+export function deleteMergedCard(card: ExplainCard): boolean {
+  const removed = getDb().delete(explainCards).where(and(
+    eq(explainCards.id, card.id), eq(explainCards.subjectId, card.subjectId),
+    eq(explainCards.pageSlug, card.pageSlug), eq(explainCards.status, 'ready'),
+    eq(explainCards.contentMd, card.contentMd),
+  )).run();
+  return removed.changes === 1 || !getCard(card.id);
+}
+
 export function deleteCard(id: string): void {
   const db = getDb();
   // FK CASCADE 已删 asset；显式先删一遍作双保险（与 deleteWithContents 同风格）。

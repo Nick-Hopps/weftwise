@@ -804,6 +804,8 @@ export const zhCN = {
   'common.edit': '编辑',
   'explainCard.title': '深入解释',
   'explainCard.action': '深入解释',
+  'explainCard.mergeChanged': '解释卡已更新，请核对最新版本后再并入。',
+  'explainCard.mergeRetained': '已并入正文，卡片仍保留。再次并入前请核对正文，避免重复。',
   'explainCard.merge': '并入正文',
   'explainCard.mergeConfirm': '并入并删卡？',
   'explainCard.deleteConfirm': '确认删除？',

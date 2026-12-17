@@ -12,7 +12,23 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }));
 const beacon = vi.hoisted(() => vi.fn());
 vi.mock('../use-page-read-beacon', () => ({ usePageReadBeacon: beacon }));
 vi.mock('../highlights-layer', () => ({ HighlightsLayer: () => null }));
-vi.mock('../explain-cards-layer', () => ({ ExplainCardsLayer: () => null }));
+vi.mock('../explain-cards-layer', () => ({
+  ExplainCardsLayer: ({
+    onMerge,
+    onRemove,
+    cards,
+  }: {
+    onMerge: (id: string) => Promise<void>;
+    onRemove: (id: string) => Promise<void>;
+    cards: { id: string }[];
+  }) =>
+    cards?.some((card) => card.id === 'x') ? (
+      <>
+        <button onClick={() => void onMerge('x')}>Merge current card</button>
+        <button onClick={() => void onRemove('x')}>Delete current card</button>
+      </>
+    ) : null,
+}));
 vi.mock('../page-renderer', () => ({
   default: ({ headerExtra }: { headerExtra: React.ReactNode }) => (
     <>
@@ -170,4 +186,27 @@ it('对比弹层覆盖短文章时不把查看变更的时间当作重新读完'
     vi.restoreAllMocks();
     vi.useRealTimers();
   }
+});
+
+it.each(['merge', 'remove'])('正文合入成功而新版卡保留时刷新正文，同卡 %s 后清除提醒', async (action) => {
+  const client = open();
+  const cards = [{ id: 'x', pageSlug: 'a', subjectId: 'one', status: 'ready', contentMd: '初稿' }];
+  await act(async () => {
+    client.setQueryData(['explain-cards', 'one', 'a'], { cards });
+  });
+  const button = await screen.findByText('Merge current card');
+  let retained = true;
+  request.mockImplementation(async (url: string) => {
+    if (url.endsWith('/x/merge')) return Response.json({ merged: true, cardId: 'x', cardRetained: retained });
+    if (url.includes('explain-cards')) return Response.json({ cards });
+    return Response.json(updated);
+  });
+  fireEvent.click(button);
+  expect((await screen.findByRole('alert')).textContent).toMatch(/merged.*card.*kept/i);
+  expect(refresh).toHaveBeenCalledOnce();
+  retained = false;
+  fireEvent.click(action === 'merge' ? button : screen.getByText('Delete current card'));
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  expect(refresh).toHaveBeenCalledTimes(action === 'merge' ? 2 : 1);
+  client.clear();
 });

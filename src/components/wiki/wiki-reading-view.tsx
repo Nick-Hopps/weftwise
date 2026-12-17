@@ -253,7 +253,12 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const explainCards = useExplainCards(slug, props.subjectSlug);
   const pageHighlights = usePageHighlights(canAnnotate ? slug : null);
   const [failure, setFailure] = useState<string | null>(null);
-  useEffect(() => setFailure(null), [props.subjectSlug, slug]);
+  const [retainedCard, setRetainedCard] = useState<string | null>(null);
+  const notice = failure || (retainedCard && t('explainCard.mergeRetained'));
+  useEffect(() => {
+    setFailure(null);
+    setRetainedCard(null);
+  }, [props.subjectSlug, slug]);
   const saveHighlight = async (operation: Promise<void>) => {
     setFailure(null);
     try {
@@ -271,7 +276,8 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     async (id: string) => {
       pendingAnchorRef.current = captureCardAnchor(articleRef.current, id);
       try {
-        await explainCards.mergeCard(id); // 失败由卡片组件的 run() 捕获展示
+        const retained = await explainCards.mergeCard(id);
+        setRetainedCard((current) => (retained ? id : current === id ? null : current));
       } catch (err) {
         pendingAnchorRef.current = null;
         throw err;
@@ -487,12 +493,12 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
         onRecolor={(id, color) => saveHighlight(pageHighlights.recolorHighlight(id, color))}
         onRemove={(id) => saveHighlight(pageHighlights.removeHighlight(id))}
       />
-      {tracking && !failure && !preparing && (
+      {tracking && !notice && !preparing && (
         <ReadingFeedback key={reading.bodyVersion} session={session} refresh={() => router.refresh()} />
       )}
-      {(failure || preparing) && (
+      {(notice || preparing) && (
         <div
-          role={failure ? 'alert' : 'status'}
+          role={preparing ? 'status' : 'alert'}
           className="fixed bottom-6 left-1/2 z-overlay flex w-max max-w-[90vw] -translate-x-1/2 items-center gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm shadow-lg"
         >
           {preparing ? (
@@ -505,8 +511,11 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
             </>
           ) : (
             <>
-              {failure}
-              <IconButton aria-label={t('common.close')} onClick={() => setFailure(null)}>
+              {notice}
+              <IconButton
+                aria-label={t('common.close')}
+                onClick={() => (failure ? setFailure(null) : setRetainedCard(null))}
+              >
                 <X />
               </IconButton>
             </>
@@ -546,7 +555,10 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
         onRetry={explainCards.generating ? undefined : explainCards.retryCard}
         onStop={explainCards.stop}
         onPatch={explainCards.patchCard}
-        onRemove={explainCards.removeCard}
+        onRemove={async (id) => {
+          await explainCards.removeCard(id);
+          setRetainedCard((current) => (current === id ? null : current));
+        }}
         onMerge={mergeCardAndRefresh}
       />
     </>

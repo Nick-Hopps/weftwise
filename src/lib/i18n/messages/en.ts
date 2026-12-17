@@ -811,6 +811,8 @@ export const en = {
   'common.edit': 'Edit',
   'explainCard.title': 'Deep explanation',
   'explainCard.action': 'Explain deeply',
+  'explainCard.mergeChanged': 'The card has changed. Review the latest version before merging.',
+  'explainCard.mergeRetained': 'Merged into the page. The card was kept. Check the page before merging again.',
   'explainCard.merge': 'Merge into page',
   'explainCard.mergeConfirm': 'Merge and remove card?',
   'explainCard.deleteConfirm': 'Confirm delete?',

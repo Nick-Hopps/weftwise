@@ -144,13 +144,18 @@ export function rewriteCardAssetImages(
  * 正文与例图资产同属一个 changeset，绝不出现「正文引用了不存在的资产」的中间态。
  * 内容是读者已阅读/编辑过的文本，非 LLM 即兴提案，故走直接写 + 前端二次确认，
  * 不借道 PendingAction（其 NULL-conversation 通道是 tag-batch 专用，见 plan 偏差记录）。
- * 成功后卡片直接删除（C1：并入即终态，vault 为唯一真源，追溯靠 git 历史）。
+ * 成功后仅删除并入的那个版本，另一窗口已保存的新版本不属于本次提交。
  */
-export async function mergeExplainCardIntoPage(subject: Subject, cardId: string): Promise<void> {
+export async function mergeExplainCardIntoPage(
+  subject: Subject,
+  cardId: string,
+  base: Pick<ExplainCard, 'pageSlug' | 'contentMd'>,
+): Promise<'changed' | 'removed' | 'retained'> {
   const card = cardsRepo.getCard(cardId);
   if (!card) throw new Error('Card not found.');
   if (card.subjectId !== subject.id) throw new Error('Card not found.');
   if (card.status !== 'ready') throw new Error('Card is not ready to merge.');
+  if (card.pageSlug !== base.pageSlug || card.contentMd !== base.contentMd) return 'changed';
   const document = readPageInSubject(subject.slug, card.pageSlug);
   if (!document) throw new Error(`Page "${card.pageSlug}" not found in this subject.`);
 
@@ -190,7 +195,13 @@ export async function mergeExplainCardIntoPage(subject: Subject, cardId: string)
     ...(assets.length > 0 ? { assets } : {}),
   });
   // 写成功之后才删卡：updatePageInSubject 抛错时卡片原样存活可重试（spec C6）。
-  cardsRepo.deleteCard(cardId);
+  try {
+    return cardsRepo.deleteMergedCard(card) ? 'removed' : 'retained';
+  } catch (error) {
+    // 正文和例图已提交。清理失败不能把成功返回成失败，诱导重复并入。
+    console.error('[explain-card] cleanup after merge failed', cardId, error instanceof Error ? error.name : 'unknown');
+    return 'retained';
+  }
 }
 
 export function failExplainCard(cardId: string, generation: string): void {

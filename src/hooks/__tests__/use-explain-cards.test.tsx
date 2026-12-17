@@ -177,3 +177,35 @@ it('编辑冲突刷新卡片状态并向保留的编辑框提示冲突', async (
   });
   await waitFor(() => expect(result.current.cards[0]?.contentMd).toBe('generated'));
 });
+
+it('并入传入读到的版本，提交后有更新的卡片时仍刷新页面并通知调用方', async () => {
+  rows = [{ ...card, status: 'ready', contentMd: '初稿' }];
+  const { result } = renderHook(() => useExplainCards('page'), { wrapper });
+  await waitFor(() => expect(result.current.cards).toHaveLength(1));
+  write.mockImplementationOnce(async () => {
+    rows = [{ ...card, status: 'ready', contentMd: '新稿' }];
+    return Response.json({ merged: true, cardId: 'same', cardRetained: true });
+  });
+  await act(async () => {
+    expect(await result.current.mergeCard('same')).toBe(true);
+  });
+  expect(JSON.parse(write.mock.calls[0][1].body)).toEqual({
+    subjectId: 's',
+    base: { pageSlug: 'page', contentMd: '初稿' },
+  });
+  await waitFor(() => expect(result.current.cards[0]?.contentMd).toBe('新稿'));
+  expect(write).toHaveBeenCalledOnce();
+});
+
+it('旧卡的确认收到冲突时重新获取内容，不会背着用户再次并入', async () => {
+  rows = [{ ...card, status: 'ready', contentMd: '确认时内容' }];
+  const { result } = renderHook(() => useExplainCards('page'), { wrapper });
+  await waitFor(() => expect(result.current.cards).toHaveLength(1));
+  rows = [{ ...card, status: 'ready', contentMd: '另一窗口保存' }];
+  write.mockResolvedValueOnce(Response.json({ code: 'CARD_CHANGED' }, { status: 409 }));
+  await act(async () => {
+    await expect(result.current.mergeCard('same')).rejects.toThrow(/review the latest/i);
+  });
+  await waitFor(() => expect(result.current.cards[0]?.contentMd).toBe('另一窗口保存'));
+  expect(write).toHaveBeenCalledOnce();
+});
