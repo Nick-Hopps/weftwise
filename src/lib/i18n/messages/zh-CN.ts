@@ -425,6 +425,8 @@ export const zhCN = {
   'edit.draft': '未保存 · 草稿已在本标签页暂存',
   'edit.chars': '{count} 字符',
   'edit.storageFailed': '无法暂存草稿，离开前请保存或复制正文。',
+  'edit.moved': '文章已移至 {slug}，保存将更新新地址的文章。',
+  'edit.otherDraft': '打开 {slug} 的另一份草稿',
   'edit.version': '文章已有新版本',
   'edit.versions': '对比版本',
   'edit.explain': '请核对差异。下方的选择只改变编辑区，重新保存后才会写入。',

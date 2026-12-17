@@ -346,6 +346,17 @@ export function resolvePageAlias(subjectId: SubjectId, slug: string): string | n
   return row && row.newSlug !== normalized ? row.newSlug : null;
 }
 
+/** 只返回真正会发生重定向的旧地址。若已建同名文章，GET 会优先返回实体页。 */
+export function previousPageSlugs(subjectId: SubjectId, canonicalSlug: string): string[] {
+  const rows = getRawDb().prepare(`
+    SELECT old_slug FROM page_aliases a
+    WHERE subject_id = ? AND new_slug = ?
+      AND NOT EXISTS (SELECT 1 FROM pages p WHERE p.subject_id = a.subject_id AND p.slug = a.old_slug)
+    ORDER BY old_slug
+  `).all(subjectId, canonicalSlug) as { old_slug: string }[];
+  return rows.map((row) => row.old_slug);
+}
+
 /** 用 vault frontmatter aliases 替换一个 canonical 页面的持久化 alias 集合。 */
 export function syncPageAliases(
   subjectId: SubjectId,

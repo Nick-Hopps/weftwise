@@ -431,6 +431,8 @@ export const en = {
   'edit.draft': 'Unsaved · Draft saved in this tab',
   'edit.chars': '{count} characters',
   'edit.storageFailed': 'Cannot store this draft. Save or copy your text before leaving.',
+  'edit.moved': 'This page has moved to {slug}. Saving will update that page.',
+  'edit.otherDraft': 'Open the separate draft at {slug}',
   'edit.version': 'A newer version is available',
   'edit.versions': 'Compare versions',
   'edit.explain': 'Review the changes. Nothing will be written until you save again.',

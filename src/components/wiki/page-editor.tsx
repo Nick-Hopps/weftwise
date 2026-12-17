@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, Columns2, Eye, PencilLine, FileDiff } from 'lucide-react';
@@ -23,6 +24,7 @@ import { useShortcuts } from '@/hooks/use-shortcuts';
 import { useI18n } from '@/components/i18n-provider';
 import {
   carryReadingPosition,
+  editorHeader,
   getDraft,
   removeDraft,
   storeDraft,
@@ -120,7 +122,7 @@ export function PageEditor({ slug, expectedSubject }: { slug: string; expectedSu
   }
   return (
     <EditorDocument
-      key={JSON.stringify([id, snapshot.slug])}
+      key={JSON.stringify([id, slug])}
       server={snapshot}
       subjectSlug={subjectSlug}
       requestedSlug={slug}
@@ -152,7 +154,14 @@ function EditorDocument({
   const client = useQueryClient();
   const api = useApiFetch();
   const router = useRouter();
-  const [initial] = useState(() => getDraft(subjectId, slug));
+  const [initial] = useState(() => getDraft(subjectId, requestedSlug));
+  const otherDrafts = useMemo(
+    () =>
+      [slug, ...(server.previousSlugs ?? [])].filter(
+        (path) => path !== requestedSlug && !!getDraft(subjectId, path),
+      ),
+    [subjectId, slug, server.previousSlugs, requestedSlug],
+  );
   const [work, setWork] = useState<EditorDraft | null>(initial);
   const latestWork = useRef(work);
   const mounted = useRef(true);
@@ -216,6 +225,7 @@ function EditorDocument({
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty, flushPosition]);
+  const [entrySource] = useState(current);
   const readPosition = useCallback(() => {
     if (!origin.current)
       origin.current = takeReadingPosition('editor', subjectId, requestedSlug) ?? emptyPosition;
@@ -229,9 +239,10 @@ function EditorDocument({
     const restore = () => {
       const editor = root.querySelector('textarea');
       if (!editor) return false;
-      const text = editor.value;
-      const bodyStart = text.match(/^\uFEFF?---[^\n]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/)?.[0].length ?? 0;
-      const caret = initial?.cursor ?? (position.block ? position.block.start + bodyStart : 0);
+      // 阅读块偏移针对原文件。textarea 把 CRLF 变成 LF，编辑位置要使用相同的坐标。
+      const offset = (editorHeader(entrySource)?.[0].length ?? 0) + (position.block?.start ?? 0);
+      const caret =
+        initial?.cursor ?? (position.block ? entrySource.slice(0, offset).replace(/\r\n?/g, '\n').length : 0);
       if (caret > 0) editor.setSelectionRange(caret, caret);
       editor.scrollTop = Math.max(0, editor.scrollHeight - editor.clientHeight) * ratio.current;
       return true;
@@ -242,7 +253,7 @@ function EditorDocument({
     });
     observer.observe(root, { subtree: true, childList: true });
     return () => observer.disconnect();
-  }, [initial, readPosition]);
+  }, [initial, readPosition, entrySource]);
   useLayoutEffect(() => {
     for (const viewport of [source.current?.querySelector('textarea'), preview.current]) {
       if (viewport && viewport.clientHeight)
@@ -253,7 +264,7 @@ function EditorDocument({
     if (!pane || !position.block || initial || moved.current) return;
     const align = () => {
       if (scrollIntent.current) return;
-      const prefix = server.raw.match(/^\uFEFF?---[^\n]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/)?.[0].length ?? 0;
+      const prefix = editorHeader(server.raw)?.[0].length ?? 0;
       const hit = pane.querySelector<HTMLElement>(
         '[data-md-block-start="' + (prefix + position.block!.start) + '"]',
       );
@@ -287,7 +298,13 @@ function EditorDocument({
   }
   function change(text: string, baseline = base) {
     const area = source.current?.querySelector('textarea');
-    const draft = { base: baseline, text, cursor: area?.selectionStart ?? 0, ratio: ratio.current };
+    const draft = {
+      base: baseline,
+      requestedSlug,
+      text,
+      cursor: area?.selectionStart ?? 0,
+      ratio: ratio.current,
+    };
     latestWork.current = draft;
     setWork(draft);
     setError('');
@@ -306,7 +323,7 @@ function EditorDocument({
     router.push(withSubjectParam('/wiki/' + slug, subjectSlug));
   }
   function discard() {
-    removeDraft(base);
+    removeDraft(base, undefined, requestedSlug);
     latestWork.current = null;
     setWork(null);
     setError('');
@@ -360,7 +377,7 @@ function EditorDocument({
         return;
       }
       const page = result.page;
-      removeDraft(sent.base, sent.text);
+      removeDraft(sent.base, sent.text, requestedSlug);
       if (active()) {
         client.setQueryData(queryKey, page);
         if (latestWork.current?.text === sent.text) discard();
@@ -387,7 +404,7 @@ function EditorDocument({
       // setQueryData 立即更新缓存，组件拿到对应的 server 属性要晚一次渲染。
       const latest = client.getQueryData<EditorSnapshot>(['editor', subjectId, requestedSlug]);
       if (latest?.version !== server.version) return;
-      removeDraft(work.base, work.text);
+      removeDraft(work.base, work.text, requestedSlug);
       latestWork.current = null;
       setWork(null);
       showCompare(false);
@@ -490,12 +507,30 @@ function EditorDocument({
           </Button>
         </div>
       </header>
-      {(visibleError || conflict) && (
+      {(visibleError || conflict || requestedSlug !== slug || otherDrafts.length > 0) && (
         <div
           className="flex max-h-[20dvh] shrink-0 items-center gap-2 overflow-auto border-b border-border bg-surface px-5 py-2 text-sm text-warning"
           role="alert"
         >
-          <span className="whitespace-pre-wrap break-words">{visibleError || t('edit.version')}</span>
+          <div className="min-w-0 break-words">
+            {requestedSlug !== slug && <p>{t('edit.moved', { slug })}</p>}
+            {(visibleError || conflict) && (
+              <p className="whitespace-pre-wrap">{visibleError || t('edit.version')}</p>
+            )}
+            {otherDrafts.map((path) => (
+              <Link
+                key={path}
+                prefetch={false}
+                href={withSubjectParam('/wiki/edit/' + path, subjectSlug)}
+                onClick={(event) => {
+                  if (storageError && !window.confirm(t('wiki.editor.discard'))) event.preventDefault();
+                }}
+                className="focus-ring block text-link underline"
+              >
+                {t('edit.otherDraft', { slug: path })}
+              </Link>
+            ))}
+          </div>
           {offline && (
             <Button intent="ghost" size="sm" onClick={retry}>
               {t('common.retry')}
@@ -536,9 +571,6 @@ function EditorDocument({
             onScroll={(e) => syncScroll(e.currentTarget, source.current?.querySelector('textarea') ?? null)}
             className="editor-preview"
           >
-            <h2 className="mx-auto max-w-[var(--reading-max-width)] break-words pt-8 text-[26px] font-semibold text-prose-heading">
-              {server.title}
-            </h2>
             <DeferredEditorPreview source={current} titleSlugMap={titleSlugMap} slug={slug} />
           </section>
         )}

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { EditorSnapshot, Subject } from '@/lib/contracts';
+import { previousPageSlugs } from '../db/repos/pages-repo';
 import { readPageRawInSubject } from './wiki-store';
 
 type Identity = Pick<Subject, 'id' | 'slug'>;
@@ -15,7 +16,15 @@ export function editorVersion(subjectId: string, slug: string, raw: string) {
 export function readEditorSnapshot(subject: Identity, slug: string, title: string): EditorSnapshot | null {
   const raw = readPageRawInSubject(subject.slug, slug);
   if (raw === null) return null;
-  return { subjectId: subject.id, slug, title, raw, version: editorVersion(subject.id, slug, raw) };
+  const previousSlugs = previousPageSlugs(subject.id, slug);
+  return {
+    subjectId: subject.id,
+    slug,
+    title,
+    raw,
+    version: editorVersion(subject.id, slug, raw),
+    ...(previousSlugs.length ? { previousSlugs } : {}),
+  };
 }
 
 export class EditorVersionConflict extends Error {

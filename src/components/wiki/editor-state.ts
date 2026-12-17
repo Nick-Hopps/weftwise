@@ -3,6 +3,8 @@ import type { EditorSnapshot, ReadingLocation } from '@/lib/contracts';
 export type EditorView = 'edit' | 'split' | 'preview';
 export interface EditorDraft {
   base: EditorSnapshot;
+  /** 请求的编辑地址保持不变，版本基准则会在用户核对后指向移动后的文章。 */
+  requestedSlug?: string;
   text: string;
   cursor: number;
   ratio: number;
@@ -16,7 +18,8 @@ export function getDraft(subjectId: string, slug: string): EditorDraft | null {
     const draft = JSON.parse(sessionStorage.getItem(key(subjectId, slug)) ?? 'null');
     if (
       draft?.base?.subjectId !== subjectId ||
-      draft.base.slug !== slug ||
+      typeof draft.base.slug !== 'string' ||
+      (draft.requestedSlug ?? draft.base.slug) !== slug ||
       typeof draft.text !== 'string' ||
       typeof draft.base.raw !== 'string' ||
       typeof draft.base.title !== 'string' ||
@@ -32,20 +35,25 @@ export function getDraft(subjectId: string, slug: string): EditorDraft | null {
 }
 export function storeDraft(draft: EditorDraft) {
   try {
-    sessionStorage.setItem(key(draft.base.subjectId, draft.base.slug), JSON.stringify(draft));
+    sessionStorage.setItem(key(draft.base.subjectId, draft.requestedSlug ?? draft.base.slug), JSON.stringify(draft));
     return true;
   } catch {
     return false;
   }
 }
-export function removeDraft(base: EditorSnapshot, saved?: string) {
+export function removeDraft(base: EditorSnapshot, saved?: string, requestedSlug = base.slug) {
   try {
-    const current = getDraft(base.subjectId, base.slug);
+    const current = getDraft(base.subjectId, requestedSlug);
     if (saved !== undefined && (current?.text !== saved || current.base.version !== base.version)) return;
-    sessionStorage.removeItem(key(base.subjectId, base.slug));
+    sessionStorage.removeItem(key(base.subjectId, requestedSlug));
   } catch {
     /* 禁用存储时由内存中的草稿继续工作。 */
   }
+}
+
+export function editorHeader(source: string) {
+  const header = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n|$)/m.exec(source);
+  return header?.index === 0 ? header : null;
 }
 
 /** 每边只取一个连续改动区间。多处改动合成外包区间，宁可让人比较，也不猜测重叠处意图。 */

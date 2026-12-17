@@ -154,3 +154,13 @@ it('无关页面更新不冲突，以数学归一实际结果推进下一次基�
   expect(operations()).toBe(1);
   expect(raw()).toBe(body.raw);
 });
+
+it('编辑快照只提供同主题仍指向该页、未被实体页面占用的旧路径', async () => {
+  const { a, b, read, write } = await setup();
+  const { syncPageAliases } = await import('@/server/db/repos/pages-repo');
+  write('reused', original);
+  syncPageAliases(a.id, slug, ['past', 'reused']);
+  syncPageAliases(b.id, slug, ['other']);
+  expect((await read()).previousSlugs).toEqual(['past']);
+  expect((await read(b.id)).previousSlugs).toEqual(['other']);
+});

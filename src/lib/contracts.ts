@@ -248,6 +248,8 @@ export interface WikiPage {
 }
 
 export interface EditorSnapshot {
+  /** 同主题内访问该页的旧路径，供编辑器寻找本标签页中独立保存的草稿。 */
+  previousSlugs?: string[];
   subjectId: SubjectId;
   slug: string;
   raw: string;

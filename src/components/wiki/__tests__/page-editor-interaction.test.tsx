@@ -335,3 +335,87 @@ it('保存入口标注平台快捷键，同时按下 Meta 和 Ctrl 或弹层盖�
     other.remove();
   }
 });
+
+it('轮询跟随移动时保留旧稿，两个地址的草稿可分别打开，比对后只更新提交对应的草稿', async () => {
+  cleanup();
+  const { storeDraft, getDraft } = await import('../editor-state');
+  const before = { subjectId: 'one', slug: 'alpha', title: 'Alpha', raw: 'Original', version: 'a'.repeat(64) };
+  const after = {
+    ...before,
+    slug: 'beta',
+    previousSlugs: ['alpha'],
+    title: 'Beta',
+    raw: 'Edited on another device',
+    version: 'b'.repeat(64),
+  };
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  client.setQueryData(['pages', 'one'], []);
+  client.setQueryData(['editor', 'one', 'alpha'], before);
+  client.setQueryData(['editor', 'one', 'beta'], after);
+  function open(slug: string) {
+    return render(
+      <QueryClientProvider client={client}>
+        <PageEditor slug={slug} />
+      </QueryClientProvider>,
+    );
+  }
+  const original = open('alpha');
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'My original draft' } });
+  storeDraft({ base: after, text: 'Other draft', cursor: 0, ratio: 0 });
+  act(() => {
+    client.setQueryData(['editor', 'one', 'alpha'], after);
+  });
+  expect(await screen.findByDisplayValue('My original draft')).toBeTruthy();
+  expect(screen.getByRole('alert').textContent).toContain('beta');
+  expect(screen.getByRole('button', { name: 'Compare versions' })).toBeTruthy();
+  expect(request.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false);
+  original.unmount();
+  const newer = open('beta');
+  expect(screen.getByDisplayValue('Other draft')).toBeTruthy();
+  expect(screen.getByRole('link', { name: /alpha/ }).getAttribute('href')).toBe('/wiki/edit/alpha?s=study');
+  newer.unmount();
+  open('alpha');
+  expect(screen.getByDisplayValue('My original draft')).toBeTruthy();
+  const dialog = await screen.findByRole('dialog');
+  expect(dialog.textContent).toContain('Edited on another device');
+  fireEvent.click(screen.getByRole('button', { name: 'Review my draft against latest' }));
+  expect(getDraft('one', 'beta')?.text).toBe('Other draft');
+  expect(getDraft('one', 'alpha')?.base.version).toBe(after.version);
+  request.mockResolvedValueOnce(Response.json({ ...after, raw: 'My original draft', version: 'c'.repeat(64) }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(router.push).toHaveBeenCalledWith('/wiki/beta?s=study'));
+  const saves = request.mock.calls.filter(([, init]) => init?.method === 'PUT');
+  expect(saves).toHaveLength(1);
+  expect(saves[0][0]).toBe('/api/pages/beta');
+  expect(JSON.parse(saves[0][1].body).baseVersion).toBe(after.version);
+  expect(getDraft('one', 'alpha')).toBeNull();
+  expect(getDraft('one', 'beta')?.text).toBe('Other draft');
+});
+
+it.each(['\n', '\r\n'])('阅读块原文偏移转到 textarea 时正确处理换行 %j', async (eol) => {
+  cleanup();
+  const { carryReadingPosition } = await import('../editor-state');
+  const head = ['---', 'title: A', '---', ''].join(eol);
+  const body = ('lead' + eol + eol).repeat(36) + 'TARGET' + eol;
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  client.setQueryData(['pages', 'one'], []);
+  client.setQueryData(['editor', 'one', 'alpha'], {
+    subjectId: 'one',
+    slug: 'alpha',
+    title: 'A',
+    raw: head + body,
+    version: 'a'.repeat(64),
+  });
+  carryReadingPosition('editor', 'one', 'alpha', {
+    ratio: 0.7,
+    headingId: null,
+    block: { start: body.indexOf('TARGET'), offset: 0, signature: 'a'.repeat(8) },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <PageEditor slug="alpha" />
+    </QueryClientProvider>,
+  );
+  const textarea = screen.getByRole<HTMLTextAreaElement>('textbox');
+  expect(textarea.selectionStart).toBe(textarea.value.indexOf('TARGET'));
+});
