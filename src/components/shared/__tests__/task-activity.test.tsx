@@ -35,9 +35,9 @@ const row = (
   requiresAuth: false,
 });
 function Dashboard() {
-  const { jobId, queued, status } = useTrackedIngest();
+  const { jobId, queued, status, phase, events } = useTrackedIngest();
   return (
-    <span data-testid="activity" data-status={status}>
+    <span data-testid="activity" data-status={status} data-phase={phase} data-events={events.length}>
       {jobId} {queued ? 'queued' : 'live'}
     </span>
   );
@@ -332,4 +332,56 @@ it('同一个任务第二次执行失败仍会提醒，旧轮次不会因再次�
     fireEvent.click(within(alert).getByRole('button'));
     firstSeen = true;
   }
+});
+
+it('后台任务菜单显示真实初稿数，点进具体采集，不新建 SSE', async () => {
+  overview.active = [{ ...row('studio', 'running'), ingestProgress: { written: 2, total: 4 } }];
+  mount();
+  await screen.findByText(/studio live/);
+  fireEvent.click(screen.getByRole('button', { name: 'Task center' }));
+  const pop = await screen.findByRole('dialog');
+  expect(
+    within(pop)
+      .getByRole('link', { name: /2.*4.*drafts/i })
+      .getAttribute('href'),
+  ).toBe('/ingest?task=studio');
+});
+it('完成通知提供本标签页仍有效的首读链接，标题仍回到采集', async () => {
+  const key = 'weftwise:ingest:first:a:pinned';
+  sessionStorage.setItem(key, 'chosen');
+  try {
+    overview.active = [row('pinned')];
+    mount();
+    await screen.findByText(/pinned queued/);
+    const original = request.getMockImplementation()!;
+    request.mockImplementation(async (path, ...rest) =>
+      String(path).includes('/pinned/preview?')
+        ? Response.json({ status: 'completed', pages: [{ slug: 'chosen' }] })
+        : original(path, ...rest),
+    );
+    overview = { active: [], attention: [], recent: [row('pinned', 'completed')] };
+    await update();
+    expect((await screen.findByRole('link', { name: 'Start reading' })).getAttribute('href')).toBe(
+      '/wiki/chosen?s=ml',
+    );
+    expect(screen.getByRole('link', { name: /pinned.md/ }).getAttribute('href')).toBe('/ingest?task=pinned');
+  } finally {
+    sessionStorage.removeItem(key);
+  }
+});
+
+it('重领后首页用任务轮次过滤无归属的旧小节，收到本轮信号才展示进度', async () => {
+  overview.active = [{ ...row('reclaimed', 'running'), attemptCount: 2 }];
+  mount();
+  await waitFor(() => expect(live.length).toBe(1));
+  const send = (type: string, data: Record<string, unknown>) =>
+    act(() => {
+      live[0].dispatchEvent(new MessageEvent(type, { lastEventId: type, data: JSON.stringify({ data }) }));
+    });
+  send('ingest:section', { heading: 'old' });
+  expect(screen.getByTestId('activity').dataset.phase).toBe('-1');
+  expect(screen.getByTestId('activity').dataset.events).toBe('0');
+  send('ingest:start', { attempt: 2 });
+  send('ingest:parsing', {});
+  expect(screen.getByTestId('activity').dataset.phase).toBe('0');
 });

@@ -31,3 +31,46 @@ it('仅有合成终态不推断写入提交，保留已经明确的阶段', () =
   expect(currentIngestPhase([{ type: 'ingest:verify', data: {} }, final])).toBe(4);
   expect(currentIngestPhase([{ ...final, id: 'real' }, final])).toBe(5);
 });
+
+it('区分等待保存和已经提交，识别图片及逐页进度阶段', () => {
+  for (const [type, stage, expected] of [
+    ['ingest:planned', '', 1],
+    ['ingest:working', 'writer-page', 2],
+    ['ingest:saved', 'enricher-page', 3],
+    ['ingest:figure', '', 3],
+    ['ingest:saved', 'verifier-page', 4],
+    ['ingest:saving', '', 5],
+  ] as const)
+    expect(currentIngestPhase([{ type, data: { data: { stage } } }])).toBe(expected);
+});
+it('长文规划信号先于分块摘要，模型实际启动再推进到规划', () => {
+  const events = [
+    { type: 'ingest:planning', data: { data: { path: 'map-reduce' } } },
+    { type: 'ingest:summarized', data: { data: { saved: 2, total: 4 } } },
+  ];
+  expect(currentIngestPhase(events)).toBe(0);
+  expect(currentIngestPhase([...events, { type: 'ingest:planned', data: {} }])).toBe(1);
+});
+
+it('租约重领没有 retrying 事件时，下一次开始仍应重置上轮阶段', () => {
+  const events = [
+    { type: 'ingest:verify', data: {} },
+    { type: 'ingest:start', data: {} },
+    { type: 'ingest:parsing', data: {} },
+  ];
+  expect(currentIngestPhase(events)).toBe(0);
+});
+
+it('重领后的时间线没有本轮证据时隐藏旧解析和残留小节，保留本轮开始与排队',async()=>{
+ const {attemptEvents}=await import('../ingest-studio');
+ const start={type:'ingest:start',data:{}};
+ const parsing={type:'ingest:parsing',data:{}};
+ const failed={type:'job:failed',data:{}};
+ const section={type:'ingest:section',data:{}};
+ expect(attemptEvents([start,parsing,failed],2)).toEqual([]);
+ expect(attemptEvents([section,failed],2)).toEqual([]);
+ const actual={type:'ingest:start',data:{data:{attempt:2}}};
+ expect(attemptEvents([section,actual,parsing],2)).toEqual([actual,parsing]);
+ const retry={type:'job:retrying',data:{data:{manual:true}}};
+ expect(attemptEvents([section,retry],2)).toEqual([retry]);
+});

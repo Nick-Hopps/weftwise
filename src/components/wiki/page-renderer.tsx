@@ -41,7 +41,7 @@ interface PageRendererProps {
 // 使用服务端阅读偏好，标题、表格、公式和代码各自保持独立字形。
 // break-words：长 URL / 长标识符允许折行；[&_pre]：callout 内嵌套的 ASCII 图也要能横滚——
 // 两者都是为了正文任何内容都不把 main 撑出横向滚动条（窄屏实测溢出最多 403px）。
-const proseClassName = `
+export const proseClassName = `
   wiki-prose font-prose text-[length:var(--wiki-body-font-size)] leading-[var(--wiki-line-height)] text-prose-body break-words
   [&>h1:first-child]:hidden
   [&>h1]:mb-5 [&>h1]:mt-12 [&>h1]:font-display [&>h1]:text-[28px] [&>h1]:font-semibold [&>h1]:leading-9 [&>h1]:tracking-normal [&>h1]:text-prose-heading

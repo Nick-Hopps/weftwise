@@ -1242,3 +1242,67 @@ describe('sectionedDeepDive（P4 逐节深挖档 wiring）', () => {
     expect(reserveSpy).toHaveBeenCalledWith(3000);
   });
 });
+
+it('采集的规划与页保存后通知前端刷新，不广播正文', async () => {
+  const checkpoint = fakeCheckpoint();
+  const ctx = ctxStub([], checkpoint);
+  ctx.job.type = 'ingest';
+  mockRun
+    .mockReset()
+    .mockResolvedValueOnce({ output: { plan: { pages: [{ slug: 'a' }] } } })
+    .mockResolvedValueOnce({ output: { path: 'wiki/general/a.md', content: 'private draft', action: 'create' } });
+  await runPipeline({
+    ctx,
+    resolveSkill: stubSkill,
+    initialInput: {},
+    steps: [
+      { kind: 'sequence', skillId: 'ingest-planner', checkpointAs: 'plan' },
+      { kind: 'fanout', skillId: 'ingest-writer', fromOutput: 'plan.pages', checkpointAs: 'writer-page' },
+    ],
+  });
+  expect(ctx.emit).toHaveBeenCalledWith('ingest:planned', expect.any(String), { total: 1 });
+  expect(ctx.emit).toHaveBeenCalledWith('ingest:saved', expect.any(String), { slug: 'a', stage: 'writer-page' });
+});
+it('长文通读只公开成功的分块数量，复用也计入当前总数', async () => {
+  const ctx = ctxStub(
+    [chunk('s', 'a', 'one'), chunk('s', 'b', 'two')],
+    fakeCheckpoint({ summaries: { 's:a': 'secret' } }),
+  );
+  ctx.job.type = 'ingest';
+  mockRun.mockReset().mockResolvedValueOnce({ output: { summary: 'private' } });
+  await runPipeline({
+    ctx,
+    resolveSkill: stubSkill,
+    initialInput: { chunkRefs: [{ key: 's:a' }, { key: 's:b' }] },
+    steps: [
+      {
+        kind: 'map',
+        skillId: 'ingest-chunk-summarizer',
+        fromOutput: 'chunkRefs',
+        intoOutput: 'chunkRefs',
+        checkpointAs: 'chunk-summary',
+      },
+    ],
+  });
+  expect(ctx.emit).toHaveBeenCalledWith('ingest:summarized', expect.any(String), { saved: 2, total: 2 });
+  expect(mockRun).toHaveBeenCalledTimes(1);
+});
+
+it('实际命中核查检查点时才声明复用，不重发推理或正文', async () => {
+  const ck = fakeCheckpoint();
+  ck.putVerifierPage('a', { action: 'create', path: 'wiki/general/a.md', content: 'private' });
+  const ctx = ctxStub([], ck);
+  ctx.job.type = 'ingest';
+  await runPipeline({
+    steps: [
+      { kind: 'verify', fromOutput: 'plan.pages', injectPriorPageAs: 'content', checkpointAs: 'verifier-page' },
+    ],
+    ctx,
+    resolveSkill: stubSkill,
+    initialInput: { plan: { pages: [{ slug: 'a' }] } },
+  });
+  expect(ctx.emit).toHaveBeenCalledWith('ingest:reused', expect.any(String), {
+    slug: 'a',
+    stage: 'verifier-page',
+  });
+});

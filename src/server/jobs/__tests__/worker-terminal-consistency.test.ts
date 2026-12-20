@@ -208,3 +208,31 @@ it('外层审批整体回滚时不能绕过审批另行取消', async () => {
   expect(() => db.transaction(() => cancelJobWithEvent(job.id))()).toThrow();
   expect(queue.get(job.id)).toMatchObject({ status: 'pending', resultJson: null });
 });
+
+it('采集租约被重新领取后，旧执行者不能发布迟到的核查事件或取消新执行者', async () => {
+  const queue = await import('../queue');
+  const worker = await import('../worker');
+  const jobs = await import('../../db/repos/jobs-repo');
+  const { getRawDb } = await import('../../db/client');
+  const task = queue.enqueue('ingest', {}, null);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  worker.registerHandler('ingest', async (_, emit) => {
+    emit('ingest:start', 'initial');
+    await gate;
+    emit('ingest:verify', 'late result', { slug: 'a', outcome: 'self' });
+    throw Object.assign(new Error('stale'), { name: 'AgentCancelled' });
+  });
+  stopWorker = worker.startWorker(10);
+  await vi.advanceTimersByTimeAsync(10);
+  expect(queue.get(task.id)?.attemptCount).toBe(1);
+  getRawDb().prepare("UPDATE jobs SET lease_expires_at='2000' WHERE id=?").run(task.id);
+  expect(queue.claim('ingest')?.attemptCount).toBe(2);
+  jobs.appendJobEvent(task.id, 'ingest:start', 'second');
+  release();
+  await vi.advanceTimersByTimeAsync(10);
+  expect.soft(jobs.getJobEvents(task.id).map((e) => e.message)).toEqual(['initial', 'second']);
+  expect(queue.get(task.id)).toMatchObject({ status: 'running', attemptCount: 2 });
+});

@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { PREVIEW_SOURCE_LIMIT } from './preview-version';
 import path from 'path';
 import { createHash, randomUUID } from 'crypto';
 import { vaultPath } from '../config/env';
@@ -478,5 +479,30 @@ export function deleteRawSourceFiles(
     } catch {
       // best-effort
     }
+  }
+}
+
+/** 高频预览不在请求线程加载整本书。只读本主题或旧版平铺文件，超限留给独立来源阅读页。 */
+export function readPreviewMetadata(
+  subject: Pick<Subject, 'id' | 'slug'>,
+  id: string,
+): Record<string, unknown> | null {
+  if (!id || path.basename(id) !== id) return null;
+  const scoped = path.join(sourcesMetaDirFor(subject.slug), id + '.json');
+  const file = fs.existsSync(scoped) ? scoped : vaultPath('.llm-wiki', 'sources', id + '.json');
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(file, 'r');
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > PREVIEW_SOURCE_LIMIT) return null;
+    const bytes = Buffer.alloc(stat.size);
+    if (fs.readSync(fd, bytes, 0, bytes.length, 0) !== bytes.length) return null;
+    const data = JSON.parse(bytes.toString('utf8'));
+    if (!data || (data.subjectId && data.subjectId !== subject.id) || (data.id && data.id !== id)) return null;
+    return data;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
   }
 }

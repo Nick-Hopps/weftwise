@@ -1,42 +1,37 @@
 'use client';
 
-import { isPlainEscape } from '@/lib/keyboard';
-import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Ban,
+  Bookmark,
   Check,
-  CircleCheck,
   Clock,
-  GitCommitHorizontal,
-  ListChecks,
-  KeyRound,
+  FileText,
   Loader2,
   Minimize2,
-  PenLine,
-  ScanText,
   RefreshCw,
-  ShieldCheck,
-  Sparkles,
   Square,
-  Wand2,
-  X,
-  type LucideIcon,
 } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { Tag } from '@/components/ui/tag';
-import { cn } from '@/lib/cn';
-import { SYNTHETIC_FINAL_ID } from '@/hooks/job-stream-logic';
-import type { JobStreamEvent, JobStreamStatus } from '@/hooks/use-job-stream';
 import { useI18n } from '@/components/i18n-provider';
-import type { MessageKey } from '@/lib/i18n/messages';
-import { verificationMessage } from '@/lib/ingest-verification';
-
-import { currentIngestPhase, phaseIndexForEvent } from '@/lib/ingest-phase';
-
-type Article = { title: string; href: string };
-const EMPTY_ARTICLES: Article[] = [];
+import { cn } from '@/lib/cn';
+import { isPlainEscape } from '@/lib/keyboard';
+import { currentIngestPhase } from '@/lib/ingest-phase';
+import {
+  activityText,
+  visibleIngestSteps,
+  verificationFor,
+  attemptEvents,
+  pageState,
+  payload,
+  firstRead,
+  rememberFirstRead,
+} from '@/lib/ingest-studio';
+import type { IngestPreview, JobStreamEvent } from '@/lib/contracts';
+import type { JobStreamStatus } from '@/hooks/use-job-stream';
+import { IngestPaper, pageHref, SourceExcerpts } from './ingest-paper';
 
 interface IngestLiveViewProps {
   jobId: string;
@@ -44,736 +39,454 @@ interface IngestLiveViewProps {
   status: JobStreamStatus;
   events: JobStreamEvent[];
   latestMessage: string;
-  articles?: Article[];
+  articles?: { title: string; href: string }[];
   reused: boolean;
   onBackground: () => void;
-  /** When true, render as a docked region filling its parent instead of a
-   *  fixed full-screen overlay (used by the dedicated /ingest workspace). */
   inline?: boolean;
-  /** Failure recovery — retry / resume the same job. */
   onRetry?: () => void;
   retrying?: boolean;
   retryLabel?: string;
   retryKind?: 'retry' | 'authenticate';
-  /** Manually terminate the job — stop a running ingest or abandon a failed one
-   *  (clears its checkpoints so it can't be resumed). */
   onTerminate?: () => void;
   terminating?: boolean;
-  /** 任务尚未被 worker claim 时显示真实排队状态。 */
   queued?: boolean;
   cancelled?: boolean;
+  subjectId?: string;
+  subjectSlug?: string | null;
+  preview?: IngestPreview;
+  onSelect?: (slug: string) => void;
+  onCompare?: (open: boolean) => void;
+  previewError?: boolean;
+  reloadPreview?: () => void;
+  disconnected?: boolean;
+  onReconnect?: () => void;
 }
 
-type PhaseState = 'pending' | 'done' | 'active' | 'stopped';
+const phases = [
+  'jobs.phase.parse',
+  'jobs.phase.plan',
+  'studio.draftPhase',
+  'jobs.phase.enrich',
+  'jobs.phase.verify',
+  'jobs.phase.commit',
+] as const;
+const card = 'rounded-xl border border-border bg-surface shadow-xs';
 
-interface Phase {
-  id: string;
-  labelKey: MessageKey;
-  Icon: LucideIcon;
-  verbKey: MessageKey;
+function Elapsed({ from }: { from: string }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const handle = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(handle);
+  }, []);
+  const seconds = Math.max(0, Math.floor((now - Date.parse(from)) / 1000));
+  return Number.isFinite(seconds) ? (
+    <span className="flex items-center gap-1 font-mono text-xs tabular-nums text-foreground-tertiary">
+      <Clock size={13} />
+      {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
+    </span>
+  ) : null;
 }
 
-/** The real ingest pipeline's six phases, in order. */
-const PHASES: readonly Phase[] = [
-  { id: 'parse', labelKey: 'jobs.phase.parse', Icon: ScanText, verbKey: 'ingest.phase.parsing' },
-  { id: 'plan', labelKey: 'jobs.phase.plan', Icon: ListChecks, verbKey: 'ingest.phase.planning' },
-  { id: 'write', labelKey: 'jobs.phase.write', Icon: PenLine, verbKey: 'ingest.phase.writing' },
-  { id: 'enrich', labelKey: 'jobs.phase.enrich', Icon: Wand2, verbKey: 'ingest.phase.enriching' },
-  { id: 'verify', labelKey: 'jobs.phase.verify', Icon: ShieldCheck, verbKey: 'ingest.phase.verifying' },
-  { id: 'commit', labelKey: 'jobs.phase.commit', Icon: GitCommitHorizontal, verbKey: 'ingest.phase.committing' },
-];
-
-const PAGE_SKILLS = new Set(['ingest-writer', 'ingest-enricher']);
-const MILESTONE_SKILLS = new Set([
-  'ingest-writer',
-  'ingest-enricher',
-  'ingest-planner',
-]);
-
-/** The raw stream has hundreds of low-level agent events; the timeline shows
- *  only meaningful milestones: phase signals, per-page starts, errors.
- *  NB: `agent:run-started` carries skillId+label; `agent:run-completed` does
- *  not (see agent-loop.ts), so we key per-page entries off run-started. */
-function isMilestone(evt: JobStreamEvent): boolean {
-  if (evt.id === SYNTHETIC_FINAL_ID) return false;
-  const t = evt.type;
-  if (t.startsWith('ingest:')) return true;
-  if (t === 'job:completed' || t === 'agent:error') return true;
-  if (t === 'agent:run-started') {
-    const sk = payloadOf(evt).skillId;
-    return typeof sk === 'string' && MILESTONE_SKILLS.has(sk);
-  }
-  return false;
-}
-
-/** The emitted payload is nested one level deeper by the SSE bridge
- *  (`evt.data = { message, data: <payload>, createdAt }`). */
-function payloadOf(evt: JobStreamEvent): Record<string, unknown> {
-  const inner = evt.data?.data;
-  return inner && typeof inner === 'object' ? (inner as Record<string, unknown>) : {};
-}
-
-interface GraphNode {
-  label: string;
-  x: number;
-  y: number;
-}
-
-/** Stable sunflower layout — a node's position depends only on its index, so
- *  adding later nodes never shifts the ones already on screen. */
-function layoutNode(i: number): { x: number; y: number } {
-  const angle = i * 2.399963267; // golden angle
-  const r = Math.min(38, 11 + Math.sqrt(i) * 9);
-  const x = Math.max(7, Math.min(93, 50 + Math.cos(angle) * r));
-  const y = Math.max(11, Math.min(84, 47 + Math.sin(angle) * r * 0.86));
-  return { x, y };
-}
-
-function fmtClock(totalSeconds: number): string {
-  const m = Math.floor(totalSeconds / 60);
-  const s = totalSeconds % 60;
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
-
-export function IngestLiveView({
-  jobId,
-  sourceName,
-  status,
-  events,
-  latestMessage,
-  articles,
-  reused,
-  onBackground,
-  inline = false,
-  onRetry,
-  retrying = false,
-  retryLabel,
-  retryKind = 'retry',
-  onTerminate,
-  terminating = false,
-  queued = false,
-  cancelled = false,
-}: IngestLiveViewProps) {
+export function IngestLiveView(props: IngestLiveViewProps) {
+  const {
+    jobId,
+    subjectId,
+    subjectSlug,
+    sourceName,
+    events,
+    status,
+    latestMessage,
+    articles,
+    reused,
+    onBackground,
+    inline,
+    onRetry,
+    retrying,
+    retryLabel,
+    onTerminate,
+    terminating,
+    cancelled,
+    queued,
+    disconnected,
+    preview,
+    onSelect,
+    onCompare,
+  } = props;
   const { t } = useI18n();
   const done = status === 'completed';
-  const failed = status === 'failed' && !cancelled;
-  const stopLabel = cancelled ? t('jobs.cancelled') : failed ? t('ingest.status.failed') : null;
-  const running = !queued && !done && !stopLabel;
-
-  // Elapsed — ticks while running, freezes on completion/failure.
-  const startedAt = useRef<number>(Date.now());
-  const [elapsed, setElapsed] = useState(0);
-  useEffect(() => {
-    if (!running) return;
-    const tick = () => setElapsed(Math.floor((Date.now() - startedAt.current) / 1000));
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
-  }, [running]);
-
-  // Escape sends the job to the background (overlay mode only — on the docked
-  // /ingest page Escape must not yank the user away).
+  const failed = status === 'failed' && !cancelled && !disconnected;
+  const stopped = failed || cancelled || disconnected;
+  const running = !stopped && !done && !queued;
+  // 失败摘要和授权入口独立保留。缺少快照时不能把上轮的孤立进度当成当前状态。
+  const current = !preview && (failed || disconnected) ? [] : attemptEvents(events, preview?.attempt);
+  const phase = currentIngestPhase(current);
+  const include = visibleIngestSteps(current, phase, running);
+  const visible = phases.map((label, i) => ({ label, i })).filter(({ i }) => include(i));
+  const pages = preview?.pages ?? [];
+  const selected = pages.find((p) => p.slug === preview?.selected);
+  const bySlug = new Map(pages.map((p) => [p.slug, p]));
+  const activity = new Map<string, JobStreamEvent>();
+  const updates: { message: string; at: string; id: string }[] = [];
+  for (const e of current) {
+    const data = payload(e);
+    if (typeof data.slug === 'string') {
+      if (e.type === 'ingest:working') activity.set(data.slug, e);
+      const active = activity.get(data.slug);
+      if (active && e.type === 'ingest:saved' && payload(active).stage === data.stage) activity.delete(data.slug);
+    }
+    const message = activityText(e, bySlug, t);
+    if (message) updates.push({ message, at: String(e.data.createdAt ?? ''), id: e.id ?? String(updates.length) });
+  }
+  updates.reverse();
+  const [first, setFirst] = useState(() => (subjectId ? firstRead(subjectId, jobId) : null));
+  function pin() {
+    const value = selected && first !== selected.slug ? selected.slug : null;
+    setFirst(value);
+    if (subjectId) rememberFirstRead(subjectId, jobId, value);
+  }
   useEffect(() => {
     if (inline) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (isPlainEscape(e)) { e.preventDefault(); onBackground(); }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onBackground, inline]);
-
-  // Current phase = the furthest phase any event has reached.
-  const curPhase = useMemo(() => currentIngestPhase(events), [events]);
-  const createdPages = articles ?? EMPTY_ARTICLES;
-  const summary = articles ? t(reused ? 'ingest.previous' : 'ingest.complete', { count: articles.length })
-    : t('ingest.status.completed');
-
-  // Knowledge graph nodes — one per unique page a writer/enricher run touched.
-  const nodes: GraphNode[] = useMemo(() => {
-    const seen = new Set<string>();
-    const out: GraphNode[] = [];
-    const fromEvents = (label: string) => {
-      if (!label || seen.has(label)) return;
-      seen.add(label);
-      const { x, y } = layoutNode(out.length);
-      out.push({ label, x, y });
-    };
-    if (done) return createdPages.map((page, index) => ({ label: page.title, ...layoutNode(index) }));
-    for (const e of events) {
-      const p = payloadOf(e);
-      const skillId = typeof p.skillId === 'string' ? p.skillId : '';
-      const label = typeof p.label === 'string' ? p.label : '';
-      if (PAGE_SKILLS.has(skillId) && label) fromEvents(label);
+    function escape(e: KeyboardEvent) {
+      if (isPlainEscape(e)) onBackground();
     }
-    return out;
-  }, [events, done, createdPages]);
-
-  const stepCount = useMemo(
-    () => events.filter((e) => e.type === 'agent:step').length,
-    [events],
-  );
-
-  const phase = PHASES[curPhase] ?? { ...PHASES[0], labelKey: 'ingest.starting' as const, Icon: Loader2 };
-  const phases = PHASES.map((_, order): PhaseState => {
-    if (queued) return 'pending';
-    if (done || order < curPhase) return 'done';
-    if (order !== curPhase) return 'pending';
-    return stopLabel ? 'stopped' : 'active';
-  });
-  const progress = queued ? 0 : done ? 1 : Math.max(0, curPhase) / PHASES.length;
-
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [onBackground, inline]);
+  const links =
+    done && preview && subjectSlug
+      ? pages.map((p) => ({ title: p.title, href: pageHref(p.slug, subjectSlug) }))
+      : (articles ?? []);
+  const preferred = first && subjectSlug ? links.find((x) => x.href === pageHref(first, subjectSlug)) : undefined;
+  const start = preferred ?? links[0];
+  const written = pages.filter((p) => p.stage !== 'planned' && p.stage !== 'sections').length;
+  const saved = pages.reduce((n, p) => n + p.saved, 0);
+  const updated = pages.filter((p) => p.update).length;
+  const last = current.at(-1);
+  const verification = selected && verificationFor(events, selected.slug);
+  function statusLabel() {
+    if (disconnected) return t('studio.connection');
+    if (cancelled) return t('jobs.cancelled');
+    if (failed) return t('ingest.status.failed');
+    if (done) {
+      if (!preview && !articles) return t('ingest.status.completed');
+      if (reused) return t('ingest.previous', { count: links.length });
+      if (pages.length) return t('studio.summary', { added: pages.length - updated, updated });
+      return t('ingest.complete', { count: links.length });
+    }
+    if (last?.type === 'job:retrying') return activityText(last, bySlug, t);
+    if (queued) return t('ingest.queued');
+    if (phase < 0) return t('ingest.starting');
+    if (phase === 2 && pages.length) return t('studio.drafts', { written, total: pages.length });
+    if (phase === 5) return t('studio.saving');
+    return updates[0]?.message || t(phases[phase]);
+  }
+  const label = statusLabel();
+  function eventLine({ id, message, at }: (typeof updates)[number]) {
+    return (
+      <li key={id} className="flex items-start gap-2 break-words text-xs leading-5 text-foreground-secondary">
+        <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-accent/60" />
+        <span className="min-w-0 flex-1">{message}</span>
+        {Number.isFinite(Date.parse(at)) && (
+          <time dateTime={at} className="tabular-nums text-foreground-tertiary">
+            {new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+          </time>
+        )}
+      </li>
+    );
+  }
   return (
     <div
-      {...(inline
-        ? { role: 'region', 'aria-label': t('ingest.progress') }
-        : { role: 'dialog', 'aria-modal': true, 'aria-label': t('ingest.progress') })}
-      className={cn('flex min-w-0 flex-col overflow-hidden bg-canvas', inline ? 'h-full min-h-0' : 'fixed inset-0 z-command')}
+      role={inline ? 'region' : 'dialog'}
+      aria-label={t('ingest.progress')}
+      className={cn(
+        'overflow-y-auto bg-canvas text-foreground [container-type:inline-size]',
+        inline ? 'h-full min-h-0' : 'fixed inset-0 z-command',
+      )}
     >
-      {/* top bar */}
-      <div className="shrink-0 border-b border-border bg-surface">
-        <div className="flex min-w-0 flex-wrap items-center gap-2 px-3 py-3 sm:gap-4 sm:px-6">
-          <span
-            className={cn(
-              'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md',
-              done
-                ? 'bg-success/12 text-success'
-                : failed
-                  ? 'bg-danger/12 text-danger'
-                  : queued || cancelled
-                    ? 'bg-subtle text-foreground-tertiary'
-                    : 'bg-accent/12 text-accent',
-            )}
-          >
-            {done ? (
-              <Check className="h-[18px] w-[18px]" />
-            ) : failed ? (
-              <X className="h-[18px] w-[18px]" />
-            ) : cancelled ? (
-              <Ban className="h-[18px] w-[18px]" />
-            ) : queued ? (
-              <Clock className="h-[18px] w-[18px]" />
-            ) : (
-              <Loader2 className="h-[18px] w-[18px] animate-spin" />
-            )}
+      <div className="mx-auto max-w-[1230px] space-y-4 p-3 sm:p-5">
+        <header className="flex flex-wrap items-center gap-3">
+          <span className="rounded-lg border border-border bg-surface p-2 text-accent-strong shadow-xs">
+            <FileText size={23} />
           </span>
-
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="truncate font-mono text-sm font-semibold text-foreground">{sourceName}</span>
-            </div>
-            <span className="text-xs text-foreground-secondary">
-              {done ? (
-                <>
-                  <strong className="font-semibold text-foreground">
-                    {summary}
-                  </strong>
-                </>
-              ) : stopLabel ? (
-                <span className={cn('block max-h-20 overflow-y-auto break-words', failed && 'text-danger')}>
-                  {latestMessage || stopLabel}
-                </span>
-              ) : queued ? (
-                <strong className="font-semibold text-foreground">{t('ingest.queued')}</strong>
-              ) : (
-                <>
-                  <strong className="font-semibold text-foreground">
-                    {curPhase < 0 ? t('ingest.starting') : t('ingest.phaseProgress', {
-                      verb: t(phase.verbKey),
-                      current: curPhase + 1,
-                      total: PHASES.length,
-                    })}
-                  </strong>
-                </>
+          <div className="min-w-[130px] flex-1">
+            <h1 className="truncate text-lg font-semibold sm:text-xl" title={sourceName}>
+              {sourceName}
+            </h1>
+            <p
+              role="status"
+              className={cn(
+                'mt-1 line-clamp-2 break-words text-sm text-foreground-secondary',
+                failed && 'text-danger',
               )}
-            </span>
+            >
+              {label}
+            </p>
           </div>
-
-          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 max-lg:w-full sm:gap-3">
-            <span className="mr-auto flex items-center gap-1.5 font-mono text-sm tabular-nums text-foreground-secondary">
-              {(running || elapsed > 0) && (
-                <>
-                  <Clock className="h-3.5 w-3.5 text-foreground-tertiary" /> {fmtClock(elapsed)}
-                </>
-              )}
-            </span>
-            <span className="hidden font-mono text-[11px] text-foreground-tertiary sm:inline">#{jobId.slice(0, 8)}</span>
-            <span className="hidden h-5 w-px bg-border lg:block" aria-hidden />
-            {done || stopLabel ? (
+          <div className="flex max-w-full flex-wrap items-center gap-2">
+            {running && current[0]?.data.createdAt != null && <Elapsed from={String(current[0].data.createdAt)} />}
+            {disconnected ? (
+              <Button size="sm" onClick={props.onReconnect}>
+                <RefreshCw size={14} />
+                {t('studio.reconnect')}
+              </Button>
+            ) : failed ? (
               <>
-                  {failed && onRetry && (
-                    <Button intent="primary" onClick={onRetry} loading={retrying} disabled={retrying}>
-                      {retryKind === 'authenticate'
-                        ? <KeyRound className="h-3.5 w-3.5" aria-hidden />
-                        : <RefreshCw className="h-3.5 w-3.5" aria-hidden />}
-                      {retryLabel ?? t('common.retry')}
-                    </Button>
-                  )}
-                {failed && onTerminate && (
-                  <Button
-                    intent="ghost"
-                    onClick={onTerminate}
-                    loading={terminating}
-                    disabled={terminating}
-                    data-tip={t('ingest.abandon')}
-                  >
-                    <Ban className="h-3.5 w-3.5" /> {t('ingest.end')}
+                {onRetry && (
+                  <Button size="sm" loading={retrying} onClick={onRetry}>
+                    {retryLabel ?? t('common.retry')}
                   </Button>
                 )}
-                {done && createdPages.length > 0 && (
-                  <Link href={createdPages[0].href} className={buttonVariants({ intent: 'primary' })}>
-                    <ArrowRight className="h-3.5 w-3.5" /> {t('ingest.viewPages')}
-                  </Link>
-                )}
-                {(stopLabel || createdPages.length === 0) && (
-                  <Button intent="ghost" onClick={onBackground}>
-                    {t('ingest.close')}
-                  </Button>
-                )}
-              </>
-            ) : (
-              <>
                 {onTerminate && (
                   <Button
+                    size="sm"
                     intent="ghost"
+                    loading={terminating}
                     onClick={onTerminate}
-                    disabled={terminating}
-                    data-tip={t('ingest.stop')}
+                    data-tip={t('ingest.abandon')}
                   >
-                    <Square className="h-3.5 w-3.5" /> {t('ingest.stopButton')}
+                    <Ban size={14} />
+                    {t('ingest.end')}
                   </Button>
                 )}
-                <Button intent="outline" onClick={onBackground}>
-                  <Minimize2 className="h-3.5 w-3.5" /> {t('ingest.background')}
-                </Button>
               </>
+            ) : !done && !cancelled && onTerminate ? (
+              <Button
+                size="sm"
+                intent="ghost"
+                onClick={onTerminate}
+                loading={terminating}
+                data-tip={t('ingest.stop')}
+              >
+                <Square size={14} />
+                {t('ingest.stopButton')}
+              </Button>
+            ) : null}
+            {(!done || !start) && (
+              <Button size="sm" intent="outline" onClick={onBackground}>
+                {!stopped && !done && <Minimize2 size={14} />}
+                {t(stopped || done ? 'ingest.close' : 'ingest.background')}
+              </Button>
             )}
           </div>
-        </div>
-
-        {/* phase stepper */}
-        <div className="flex items-stretch gap-1.5 overflow-x-auto px-6 pb-3">
-          {PHASES.map((p, order) => {
-            const state = phases[order];
-            return (
-              <div
-                key={p.id}
-                className={cn(
-                  'flex min-w-[92px] flex-1 items-center gap-2 rounded-md border px-2.5 py-[7px] transition-colors',
-                  state === 'active'
-                    ? 'border-accent/50 bg-accent/[0.07]'
-                    : state === 'done'
-                      ? 'border-border-subtle bg-success/[0.06]'
-                      : 'border-border-subtle bg-canvas',
-                )}
-              >
-                <span
-                  className={cn(
-                    'inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full',
-                    state === 'done'
-                      ? 'bg-success text-accent-fg'
-                      : state === 'active'
-                        ? 'bg-accent text-accent-fg'
-                        : 'bg-subtle text-foreground-tertiary',
-                  )}
-                >
-                  {state === 'done' ? (
-                    <Check className="h-3 w-3" />
-                  ) : state === 'active' ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <p.Icon className="h-3 w-3" />
-                  )}
-                </span>
-                <span className="flex min-w-0 flex-col leading-tight">
-                  <span
-                    className={cn(
-                      'truncate text-xs font-semibold',
-                      state === 'pending' ? 'text-foreground-tertiary' : 'text-foreground',
-                    )}
-                  >
-                    {t(p.labelKey)}
-                  </span>
-                  <span
-                    className={cn(
-                      'font-mono text-[10px]',
-                      state === 'active' ? 'text-accent-strong' : 'text-foreground-tertiary',
-                    )}
-                  >
-                    {state === 'done'
-                      ? t('ingest.phase.done')
-                      : state === 'active'
-                        ? t('ingest.phase.running')
-                        : state === 'stopped'
-                          ? stopLabel
-                          : '—'}
-                  </span>
-                </span>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* progress bar */}
-        <div className="h-[3px] bg-subtle">
+        </header>
+        {failed && (
           <div
-            className={cn('h-full transition-[width] duration-base ease-standard', done ? 'bg-success' : 'bg-accent')}
-            style={{ width: `${progress * 100}%` }}
-          />
-        </div>
-      </div>
-
-      {/* split body */}
-      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-2 lg:grid-cols-[minmax(330px,460px)_minmax(0,1fr)] lg:grid-rows-1">
-        <div className="min-h-0 overflow-y-auto border-b border-border bg-canvas lg:border-b-0 lg:border-r">
-          <IngestTimeline
-            events={events}
-            phases={phases}
-            done={done}
-            stopLabel={stopLabel}
-            createdPages={createdPages}
-          />
-        </div>
-        <div className="relative min-h-0 bg-graph-canvas">
-          <IngestGraph
-            nodes={nodes}
-            phase={phase}
-            done={done}
-            failed={failed}
-            stopLabel={stopLabel}
-            queued={queued}
-            latestMessage={latestMessage}
-            stepCount={stepCount}
-          />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ── Timeline (left) ─────────────────────────────────────────────────────────
-
-function IngestTimeline({
-  events,
-  phases,
-  done,
-  stopLabel,
-  createdPages,
-}: {
-  events: JobStreamEvent[];
-  phases: PhaseState[];
-  done: boolean;
-  stopLabel: string | null;
-  createdPages: Article[];
-}) {
-  const { t } = useI18n();
-  // Bucket events into phases for the rail.
-  const byPhase = useMemo(() => {
-    const buckets: JobStreamEvent[][] = PHASES.map(() => []);
-    events.forEach((e) => {
-      if (!isMilestone(e)) return;
-      const idx = phaseIndexForEvent(e);
-      if (idx !== null) buckets[idx].push(e);
-    });
-    return buckets;
-  }, [events]);
-
-  return (
-    <div className="px-6 py-5">
-      {done && createdPages.length > 0 && (
-        <div className="mb-4 flex flex-col gap-2 rounded-md border border-success-border/40 bg-success-bg px-3.5 py-3">
-          <span className="flex items-center gap-2 text-sm font-semibold text-success">
-            <CircleCheck className="h-[15px] w-[15px]" /> {t('ingest.status.completed')}
-          </span>
-          <div className="flex flex-wrap gap-1.5">
-            {createdPages.map(({ title, href }) => (
-              <Link key={href} href={href} className="min-w-0 break-all rounded-sm focus-ring">
-                <Tag tone="accent">{title}</Tag>
-              </Link>
-            ))}
+            role="alert"
+            className="max-h-40 overflow-auto break-words rounded-lg border border-danger-border bg-danger-bg p-3 text-sm text-danger"
+          >
+            {latestMessage}
+            {!!(written || saved) && <p>{t('studio.resume', { drafts: written, sections: saved })}</p>}
           </div>
-        </div>
-      )}
-
-      {PHASES.map((p, order) => {
-        const state = phases[order];
-        const entries = byPhase[order];
-        const isLast = order === PHASES.length - 1;
-        return (
-          <div key={p.id} className="grid grid-cols-[24px_1fr] gap-x-3">
-            {/* rail */}
-            <div className="flex flex-col items-center">
-              <span
-                className={cn(
-                  'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors',
-                  state === 'done'
-                    ? 'bg-success text-accent-fg'
-                    : state === 'active'
-                      ? 'bg-accent text-accent-fg ring-4 ring-accent/15'
-                      : 'border border-border bg-subtle text-foreground-tertiary',
-                )}
-              >
-                {state === 'done' ? <Check className="h-3.5 w-3.5" /> : <p.Icon className="h-3 w-3" />}
-              </span>
-              {!isLast && (
-                <span className={cn('my-1 w-0.5 flex-1', state === 'done' ? 'bg-success/50' : 'bg-border')} />
-              )}
-            </div>
-
-            {/* content */}
-            <div className={cn(isLast ? 'pb-0' : 'pb-3.5')}>
-              <div className="flex h-6 items-center gap-2">
-                <span
-                  className={cn('text-sm font-semibold', state === 'pending' ? 'text-foreground-tertiary' : 'text-foreground')}
+        )}
+        {(!done || current.some((e) => e.type.startsWith('ingest:'))) && (
+          <ol
+            className="studio-phases flex items-center justify-between gap-2 overflow-x-auto py-1.5"
+            aria-label={t('studio.activity')}
+          >
+            {visible.map(({ label, i }, index) => {
+              const past = done || phase > i;
+              const active = phase === i && running;
+              return (
+                <li
+                  key={i}
+                  className={cn(
+                    'flex shrink-0 items-center gap-2 text-xs',
+                    index > 0 && 'flex-1 before:h-px before:flex-1 before:bg-border-strong',
+                  )}
+                  aria-current={active ? 'step' : undefined}
                 >
-                  {t(p.labelKey)}
-                </span>
-                {state === 'active' && (
-                  <span className="text-[11px] font-medium text-accent-strong">{t('ingest.running')}</span>
-                )}
-                {state === 'stopped' && (
-                  <span className="text-[11px] font-medium text-foreground-secondary">{stopLabel}</span>
-                )}
-              </div>
-
-              {entries.length > 0 && (
-                <ul className="mt-1.5 flex flex-col gap-2">
-                  {entries.map((e, i) => {
-                    const live = state === 'active' && i === entries.length - 1;
-                    const isError = e.type === 'agent:error';
-                    const p = payloadOf(e);
-                    const verification = e.type === 'ingest:verify' ? verificationMessage(p, t) : undefined;
-                    const msg = verification || (e.data?.message as string) || e.type;
-                    const detail =
-                      (typeof p.detail === 'string' && p.detail) ||
-                      (typeof p.label === 'string' ? (p.label as string) : '');
+                  <span
+                    className={cn(
+                      'flex items-center gap-1.5 font-medium text-foreground-tertiary',
+                      active && 'text-accent-strong',
+                    )}
+                  >
+                    <i
+                      className={cn(
+                        'grid h-6 w-6 shrink-0 place-items-center rounded-full border border-border-strong bg-surface text-xs not-italic',
+                        past && 'border-success-border bg-success-bg text-success',
+                        active && 'border-accent bg-accent text-accent-fg',
+                      )}
+                    >
+                      {past ? (
+                        <Check size={14} />
+                      ) : active ? (
+                        <Loader2 className="animate-spin" size={14} />
+                      ) : (
+                        index + 1
+                      )}
+                    </i>
+                    {t(label)}
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+        {done && start && (
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/25 bg-accent-subtle p-4">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs text-accent-strong">{t(preferred ? 'studio.first' : 'studio.recommended')}</p>
+              <p className="truncate font-semibold">{start.title}</p>
+            </div>
+            <Link href={start.href} prefetch={false} className={buttonVariants({ size: 'sm' })}>
+              {t('studio.start')}
+              <ArrowRight size={15} />
+            </Link>
+          </section>
+        )}
+        {props.previewError && (
+          <div className="flex flex-wrap items-center gap-2 text-sm text-foreground-secondary">
+            {t('studio.unavailable')}
+            <Button intent="outline" size="sm" onClick={props.reloadPreview}>
+              {t('studio.retryPreview')}
+            </Button>
+          </div>
+        )}
+        <div className="studio-grid grid min-w-0 items-start gap-4">
+          <aside className="studio-side min-w-0 space-y-4">
+            {!!pages.length && (
+              <section className={cn(card, 'p-2.5')}>
+                <h2 className="flex items-baseline justify-between gap-2 px-2 pb-3 pt-1.5 text-sm font-semibold">
+                  {t(done ? 'studio.result' : 'studio.plan')}
+                  <span className="text-xs font-normal text-foreground-tertiary">
+                    {done ? pages.length : t('studio.drafts', { written, total: pages.length })}
+                  </span>
+                </h2>
+                <div className="studio-pages flex gap-1.5 overflow-auto">
+                  {pages.map((page, i) => {
+                    const event = running ? activity.get(page.slug) : undefined;
+                    const busy = event?.type === 'ingest:working';
+                    const ready = page.stage !== 'planned' && page.stage !== 'sections';
+                    const chosen = page.slug === selected?.slug;
                     return (
-                      <li key={i} className="animate-fade-in flex flex-col gap-0.5">
-                        <span className="flex items-start gap-2">
+                      <button
+                        key={page.slug}
+                        type="button"
+                        onClick={() => {
+                          if (!chosen) {
+                            onCompare?.(false);
+                            onSelect?.(page.slug);
+                          }
+                        }}
+                        aria-label={page.title + ' · ' + pageState(page, event, t)}
+                        aria-pressed={chosen}
+                        className={cn(
+                          'flex w-full min-w-0 items-start gap-2 rounded-lg border border-transparent p-3 text-left text-sm hover:bg-subtle focus-ring',
+                          chosen && 'border-accent/30 bg-accent-subtle',
+                        )}
+                      >
+                        {busy ? (
+                          <Loader2 size={16} className="mt-0.5 shrink-0 animate-spin text-accent-strong" />
+                        ) : ready ? (
+                          <Check className="mt-0.5 shrink-0 text-success" size={16} />
+                        ) : (
+                          <span aria-hidden className="mt-0.5 text-xs tabular-nums text-foreground-tertiary">
+                            {i + 1}
+                          </span>
+                        )}
+                        <span className="min-w-0 flex-1 break-words">
+                          <strong className="font-semibold">{page.title}</strong>
+                          {first === page.slug && (
+                            <Bookmark className="ml-1 inline fill-current text-accent-strong" size={13} />
+                          )}
                           <span
                             className={cn(
-                              'mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full',
-                              isError ? 'bg-danger' : live ? 'bg-accent ig-blink' : 'bg-foreground-tertiary/50',
+                              'mt-1.5 block text-xs text-foreground-secondary',
+                              busy && 'text-accent-strong',
+                              !busy && ready && 'text-success',
                             )}
-                          />
-                          <span className={cn('text-sm leading-[18px]', isError ? 'text-danger' : 'text-foreground')}>
-                            {msg}
+                          >
+                            {pageState(page, event, t)}
                           </span>
+                          {!!page.total && (
+                            <span className="mt-3 flex gap-1">
+                              {Array.from({ length: page.total }, (_, j) => (
+                                <span
+                                  key={j}
+                                  className={cn(
+                                    'h-1 flex-1 rounded-full bg-border-strong',
+                                    j < page.saved && 'bg-accent',
+                                    busy && j === page.saved && 'ig-blink bg-accent/60',
+                                  )}
+                                />
+                              ))}
+                            </span>
+                          )}
                         </span>
-                        {detail && msg !== detail && (
-                          <span className="ml-3.5 font-mono text-xs text-foreground-tertiary">{detail}</span>
-                        )}
-                      </li>
+                      </button>
                     );
                   })}
-                </ul>
-              )}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-// ── Knowledge graph (right) ──────────────────────────────────────────────────
-
-function IngestGraph({
-  nodes,
-  phase,
-  done,
-  failed,
-  stopLabel,
-  queued,
-  latestMessage,
-  stepCount,
-}: {
-  nodes: GraphNode[];
-  phase: Phase;
-  done: boolean;
-  failed: boolean;
-  stopLabel: string | null;
-  queued: boolean;
-  latestMessage: string;
-  stepCount: number;
-}) {
-  const { t } = useI18n();
-  const hub = { x: 50, y: 47 };
-  const activeIdx = nodes.length - 1;
-  const running = !done && !stopLabel && !queued;
-
-  return (
-    <div className="absolute inset-0 overflow-hidden">
-      {/* now card */}
-      <div
-        className={cn(
-          'absolute inset-x-4 top-4 z-[2] flex items-center gap-2.5 rounded-md border px-3 py-2.5 shadow-sm backdrop-blur',
-          done
-            ? 'border-success-border/50'
-            : failed
-              ? 'border-danger/40'
-              : queued || stopLabel
-                ? 'border-border'
-                : 'border-accent/30',
-          'bg-elevated/85',
-        )}
-      >
-        <span
-          className={cn(
-            'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md',
-            done
-              ? 'bg-success/12 text-success'
-              : failed
-                ? 'bg-danger/12 text-danger'
-                : queued || stopLabel
-                  ? 'bg-subtle text-foreground-tertiary'
-                  : 'bg-accent/12 text-accent',
-          )}
-        >
-          {done ? (
-            <CircleCheck className="h-[15px] w-[15px]" />
-          ) : failed ? (
-            <X className="h-[15px] w-[15px]" />
-          ) : stopLabel ? (
-            <Ban className="h-[15px] w-[15px]" />
-          ) : queued ? (
-            <Clock className="h-[15px] w-[15px]" />
-          ) : (
-            <phase.Icon className="h-[15px] w-[15px]" />
-          )}
-        </span>
-        <div className="min-w-0 flex-1">
-          <span
-            className={cn(
-              'block text-[10px] font-semibold uppercase tracking-wider',
-              done
-                ? 'text-success'
-                : failed
-                  ? 'text-danger'
-                  : queued || stopLabel
-                    ? 'text-foreground-tertiary'
-                    : 'text-accent-strong',
+                </div>
+              </section>
             )}
-          >
-            {done
-              ? t('ingest.status.completed')
-              : (stopLabel ?? (queued ? t('ingest.status.pending') : t(phase.labelKey)))}
-          </span>
-          <span className="block truncate text-sm font-medium text-foreground">
-            {done
-              ? t('ingest.pageCount', { count: nodes.length })
-              : queued
-                ? t('ingest.waitingWorker')
-                : latestMessage || t('ingest.starting')}
-            {running && <span className="ig-caret ml-0.5 text-accent">▍</span>}
-          </span>
-        </div>
-      </div>
-
-      {/* edges */}
-      <svg
-        viewBox="0 0 100 100"
-        preserveAspectRatio="none"
-        className="absolute inset-0 h-full w-full"
-        aria-hidden
-      >
-        {nodes.map((n, i) => {
-          const isActive = i === activeIdx && running;
-          return (
-            <line
-              key={n.label}
-              x1={hub.x}
-              y1={hub.y}
-              x2={n.x}
-              y2={n.y}
-              // While running every edge marches a dashed flow outward
-              // (hub → page); on completion they settle into solid lines.
-              className={cn(running && 'ig-edge-flow')}
-              stroke={isActive ? 'rgb(var(--color-accent-primary))' : 'rgb(var(--color-graph-edge))'}
-              strokeWidth={isActive ? 2 : 1.5}
-              strokeLinecap="round"
-              vectorEffect="non-scaling-stroke"
-            />
-          );
-        })}
-      </svg>
-
-      {/* hub (the source) */}
-      <div
-        className="absolute z-[1] -translate-x-1/2 -translate-y-1/2"
-        style={{ left: `${hub.x}%`, top: `${hub.y}%` }}
-      >
-        <span className="relative flex">
-          {/* sonar pulses behind the hub while working (centered via
-           *  inset-0 + m-auto so the scale animation can own `transform`). */}
-          {running && (
-            <>
-              <span className="ig-hub-pulse absolute inset-0 m-auto h-14 w-14 rounded-full bg-accent/25" />
-              <span
-                className="ig-hub-pulse absolute inset-0 m-auto h-14 w-14 rounded-full bg-accent/25"
-                style={{ animationDelay: '1s' }}
-              />
-            </>
-          )}
-          <span
-            className={cn(
-              'relative flex h-14 w-14 items-center justify-center rounded-full border-2 border-graph-node-border bg-graph-node text-accent-fg shadow-md',
-              running && 'ig-breathe',
-            )}
-          >
-            <Sparkles className="h-7 w-7" />
-          </span>
-        </span>
-      </div>
-
-      {/* page nodes */}
-      {nodes.map((n, i) => {
-        const active = i === activeIdx && running;
-        return (
-          <div
-            key={n.label}
-            className="absolute z-[1] -translate-x-1/2 -translate-y-1/2"
-            style={{ left: `${n.x}%`, top: `${n.y}%` }}
-          >
-            {/* 圆点本身作为居中锚点（与连线落在 n.x/n.y 的终点对齐）；
-             *  标签绝对定位浮在点正下方、脱离文档流，避免把圆点挤出连线
-             *  ——这正是 hub 能对齐的原因。*/}
-            <span className="ig-pop relative inline-flex">
-              {active && (
-                <span className="ig-ring absolute -inset-1.5 rounded-full border-2 border-accent/50" />
-              )}
-              <span
-                className={cn(
-                  'relative h-7 w-7 rounded-full border-2 border-graph-node-border bg-graph-node shadow-sm',
-                  active && 'ring-4 ring-accent/20',
+            {!!updates.length && (
+              <section className={cn(card, 'space-y-3 p-4')}>
+                <h2 className="flex items-center justify-between text-sm font-semibold">
+                  {t(done || stopped ? 'studio.log' : 'studio.feed')}
+                  {running && <span className="ig-blink h-2 w-2 rounded-full bg-accent" />}
+                </h2>
+                <ol className="space-y-3">{updates.slice(0, 3).map(eventLine)}</ol>
+                {updates.length > 3 && (
+                  <details className="border-t border-border pt-2 text-xs text-foreground-tertiary">
+                    <summary className="cursor-pointer">
+                      {t('studio.log')} ({updates.length - 3})
+                    </summary>
+                    <ol className="mt-3 max-h-72 space-y-2 overflow-auto">{updates.slice(3).map(eventLine)}</ol>
+                  </details>
                 )}
+              </section>
+            )}
+          </aside>
+          <div className="min-w-0">
+            {selected && preview && subjectSlug && subjectId ? (
+              <IngestPaper
+                key={selected.slug + ':' + done}
+                page={selected}
+                preview={preview}
+                subjectSlug={subjectSlug}
+                subjectId={subjectId}
+                jobId={jobId}
+                pinned={first === selected.slug}
+                pin={pin}
+                compare={onCompare ?? (() => {})}
+                verification={verification && activityText(verification, bySlug, t)}
+                running={running && activity.get(selected.slug)?.type === 'ingest:working'}
               />
-              <span
-                className="pointer-events-none absolute left-1/2 top-[calc(100%+6px)] max-w-[120px] -translate-x-1/2 truncate font-mono text-[11px] font-semibold text-graph-label"
-                style={{ textShadow: '0 1px 2px rgb(var(--color-graph-canvas)), 0 0 4px rgb(var(--color-graph-canvas))' }}
-              >
-                {n.label}
-              </span>
-            </span>
+            ) : done ? (
+              <div className="flex flex-wrap gap-3">
+                {links.map((link) => (
+                  <Link key={link.href} className="text-accent-strong underline" href={link.href}>
+                    {link.title}
+                  </Link>
+                ))}
+              </div>
+            ) : (
+              !cancelled && (
+                <section className={cn(card, 'space-y-4 p-5')}>
+                  <h2 className="font-semibold">
+                    {t(
+                      queued
+                        ? 'ingest.waitingWorker'
+                        : preview?.sources.length
+                          ? 'studio.early'
+                          : stopped
+                            ? 'studio.unavailable'
+                            : 'studio.preparing',
+                    )}
+                  </h2>
+                  {!!preview?.sources.length && <SourceExcerpts sources={preview.sources} />}
+                  {running && (
+                    <div className="h-1 overflow-hidden rounded-full bg-subtle">
+                      <div className="ingest-bar-indeterminate h-full w-1/4 bg-accent" />
+                    </div>
+                  )}
+                </section>
+              )
+            )}
           </div>
-        );
-      })}
-
-      {/* counters */}
-      <div className="absolute inset-x-4 bottom-3.5 z-[2] flex items-center justify-between gap-3">
-        <div className="flex gap-5">
-          <Counter value={nodes.length} label={t('ingest.pagesWritten')} />
-          <Counter value={stepCount} label={t('ingest.agentSteps')} />
         </div>
       </div>
     </div>
-  );
-}
-
-function Counter({ value, label }: { value: number; label: string }) {
-  return (
-    <span className="flex items-baseline gap-1.5">
-      <span className="text-xl font-semibold tabular-nums text-foreground">{value}</span>
-      <span className="text-[11px] text-foreground-tertiary">{label}</span>
-    </span>
   );
 }

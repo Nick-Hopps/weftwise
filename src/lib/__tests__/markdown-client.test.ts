@@ -191,3 +191,18 @@ it('阅读页的普通链接显式携带本页主题，新标签不受其他页�
   expect(html).toContain('href="/wiki/other-page?s=math"');
   expect(html).toContain('href="/wiki/other-page?s=science"');
 });
+
+it('未入库的预览不导航、不请求外站，图片必须由调用方映射', () => {
+  const html = toHtml(
+    renderMarkdown(
+      '[[secret]] [link](https://example.com) ![a](https://example.com/a.jpg) ![b](/api/assets/general/x.webp)',
+      undefined,
+      {
+        previewImage: (src) => (src === '/api/assets/general/x.webp' ? '/api/jobs/j/preview?asset=x.webp' : null),
+      },
+    ),
+  );
+  expect(html).not.toContain('href=');
+  expect(html).not.toContain('example.com');
+  expect(html).toContain('/api/jobs/j/preview?asset=x.webp');
+});

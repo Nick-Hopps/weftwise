@@ -58,6 +58,7 @@ export function TaskLabel({ item }: { item: TaskSummary }) {
       <span className="flex min-w-0 items-center gap-2 text-xs text-foreground-secondary">
         <span className="truncate">{item.subjectName ?? t('tasks.global')}</span>
         {item.label && <span className="shrink-0">{t(`tasks.type.${item.type}`)}</span>}
+        {item.ingestProgress && <span className="shrink-0 text-accent-strong">{t('studio.drafts', item.ingestProgress)}</span>}
         <TaskStatus item={item} />
       </span>
     </span>

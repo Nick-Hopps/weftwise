@@ -435,7 +435,30 @@ export interface TaskSummary extends Pick<
   subjectName: string | null;
   label: string | null;
   requiresAuth: boolean;
+  ingestProgress?: { written: number; total: number };
 }
+
+export interface IngestPreviewPage {
+  slug: string;
+  title: string;
+  summary: string;
+  update: boolean;
+  stage: 'planned' | 'sections' | 'draft' | 'illustrated' | 'enriched' | 'reviewed' | 'published';
+  saved: number;
+  total: number;
+}
+export interface IngestPreview {
+  status: Job['status'];
+  attempt: number;
+  pages: IngestPreviewPage[];
+  selected: string | null;
+  body: string;
+  headings: string[];
+  images: string[];
+  sources: { name: string; text: string; matched: boolean; url?: string }[];
+  links: { slug: string; title: string; subjectSlug: string }[];
+}
+
 /** 任务 SSE 中的单条记录。详情的批量回放与传统命名事件共用此结构。 */
 export interface JobStreamEvent {
   type: string;

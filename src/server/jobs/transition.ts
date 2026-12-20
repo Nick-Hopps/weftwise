@@ -37,8 +37,9 @@ export function recordTransition<T extends boolean | CancelResult>(
   }
 }
 
-export function cancelJobWithEvent(jobId: string) {
-  return recordTransition(() => queue.requestCancel(jobId), jobId, 'job:cancelled', 'Job cancelled by user', {
+export function cancelJobWithEvent(jobId: string, attempt?: number) {
+  const cancel = () => attempt === undefined ? queue.requestCancel(jobId) : queue.requestCancel(jobId, attempt);
+  return recordTransition(cancel, jobId, 'job:cancelled', 'Job cancelled by user', {
     manual: true,
   });
 }

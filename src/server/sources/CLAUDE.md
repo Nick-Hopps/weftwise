@@ -177,7 +177,8 @@ src/server/sources/
 ├── parser-registry.ts               # 扩展名分发 + ParsedSource 契约
 ├── source-cleaner.ts                # 按来源预清洗（PDF 清洗链）
 ├── source-chunker.ts                # 结构感知递归切分器（token 计长）
-├── source-store.ts                  # 持久化 + 去重 + page_sources
+├── preview-version.ts               # 来源预览字节上限及有序分块版本
+├── source-store.ts                  # 持久化、去重、page_sources 与 readPreviewMetadata 有界读取
 ├── source-reader.ts                 # 单来源和页面对照共用的有界读取
 ├── source-loader.ts                 # worker 侧 raw/URL 内容加载边界
 ├── source-auth-grant.ts             # URL 登录态短期 AES-GCM grant
@@ -197,6 +198,7 @@ src/server/sources/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-20 | 网页对照使用分块版本，不复用已变更的同号块。工作台只查目标主题及兼容平铺 sidecar。对同一文件描述符先检查大小，超过 512 KiB 不读正文。 |
 | 2026-12-17 | P5 复用对照读取管线支持单来源预览，过滤主题错配的旧关联。 |
 | 2026-12-16 | 对读清单提供展示标题，保留原始文件名和 URL，按采集时间与文件名排列。 |
 | 2026-12-16 | 同名不同内容使用独立版本。普通上传事务内复用在途或已有结果，包括仍有原文的历史平铺文件。链接型来源回滚只清除侧文件。 |

@@ -1,4 +1,5 @@
 import type { ChangesetEntry, IngestResult } from '@/lib/contracts';
+import { AgentCancelled } from './errors';
 import type { AgentContext } from '../types';
 import {
   applyChangeset,
@@ -171,7 +172,14 @@ export async function commitPending(
     };
   }
 
-  const applied = await applyChangeset(changeset, sourceOps);
+  // 领取后到真正写入之间可能等待 vault 锁。拿到锁并读取 HEAD 后再检查一次执行权。
+  const applied = ctx.job.type === 'ingest'
+    ? await applyChangeset(changeset, sourceOps, {
+        assertBaseVersion: () => {
+          if (ctx.cancelled()) throw new AgentCancelled();
+        },
+      })
+    : await applyChangeset(changeset, sourceOps);
   ctx.committed.value = true;
   const commitSha = applied.postHead ?? '';
 

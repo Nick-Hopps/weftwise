@@ -137,7 +137,7 @@ Worker 启动时（`worker-entry.ts`）由 `buildSkillRegistry()` 将 `examples/
 | `sectioned-writer.ts` | deep create 大纲含单字符串导语与贯穿示例 → 逐节顺序生成 → 拼装；复用 `derivePageDepthTier`，节级 checkpoint 支持续传 |
 | `budget.ts` | `createBudgetTracker`（job 级 token）+ `createRunStepTracker`（单实例 step）；超限抛 `BudgetExceededError`；`withReservation` 在子上下文绑定预留，`chargeTokens(n, reservation)` 可将本项预留逐次转为实耗。T1.5 起 tracker 额外提供 `reserve(estimated)`/`settle(handle, actual)` 预扣 API，维持不变式 `tokensUsed + reserved <= maxTokensPerJob`（`assertWithin` 判定时一并计入 reserved）；额度不足时 `reserve()` 排队等待其他预留 `settle` 释放，若排队后即便所有在飞预留都结算完仍不够则拒绝并抛 `BudgetExceededError`；`settle` 只释放预留、不重复记账（真实消费仍由 `chargeTokens` 单一入口计入，避免双计） |
 | `overlay-vault.ts` | 读写隔离层：agent 读操作走 vault 快照，写操作累积为内存 diff，commit 时才一次性落地 |
-| `checkpoint.ts` | `loadCheckpoint(jobId)` → `IngestCheckpoint`；内存索引 + 落盘双写（checkpoints-repo）；挂于 `AgentContext.checkpoint?`，缺省时 orchestrator 行为不变。kinds：chunk-summary/plan/writer-page/writer-outline/writer-section/enricher-page/verifier-page/`supplement-page`（re-enrich 专用，`getSupplementPage/putSupplementPage`）+ `cited-sources`（⑨ 续传补源：整张 `CitedSource[]` 单 blob，`getCitedSources/putCitedSources`，`verify-page` record 后 persist、`ingest-service` pipeline 前 rehydrate） |
+| `checkpoint.ts` | `loadCheckpoint(jobId, attempt?)` → `IngestCheckpoint`；内存索引 + 落盘双写（checkpoints-repo）；挂于 `AgentContext.checkpoint?`，缺省时 orchestrator 行为不变。kinds：chunk-summary/plan/writer-page/writer-outline/writer-section/enricher-page/verifier-page/`supplement-page`（re-enrich 专用，`getSupplementPage/putSupplementPage`）+ `cited-sources`（⑨ 续传补源：整张 `CitedSource[]` 单 blob，`getCitedSources/putCitedSources`，`verify-page` record 后 persist、`ingest-service` pipeline 前 rehydrate） |
 | `revision-sources.ts` | 核对增益、补讲与核查改稿的外链依据，保留输入页头 |
 | `verify-page.ts` | `selfCheckedEntry` 在同一份正文定位所有 before → after，未找到、多处或重叠则不应用并标未核查。页头、文件名和动作由服务端保留。兼容本地整篇技能。无资料时自检学习辅助内容与页内可复算的新增算式。`runPageVerification({ resolveSkill, ctx, input }): Promise<AgentRunResult>`（⑨）——逐页两段式联网核查：triage→编排层 `webSearch`→apply / 降级到 `ingest-verifier`(v5) 自检 / triage 空时 passthrough。**降级链（2026-08-18）**：未配 web 搜索 / 零证据 / **triage 自身抛错** 三处都经 `selfCheckOrPassthrough` 转自检，自检也抛错则原样通过（有返回时保留实际用量，无返回才记 `passthrough-unverified`）+ emit `ingest:warn`——核查是可降级步骤，而 orchestrator 的 fanout 是 fail-fast，让它裸奔会让一次核查失败废掉已产出的整本写页成果（真实事故：triage 的 `maxTokens` 8192 被 reasoning 吃光 → `NoObjectGeneratedError`，见 `docs/specs/2026-08-18-verifier-triage-output-budget.md`）。两个例外：**`AgentCancelled` / `BudgetExceededError` 穿透所有降级**（控制流异常，否则被中止或预算击穿的 job 会带着未核查页报 completed）；**`page.content` 缺失时抛原异常不 passthrough**（`ctx.pending` 按 path last-write-wins，空 content 会静默覆盖 enricher 整页）。**apply 阶段刻意不在降级范围内**——它已拿到证据，静默 passthrough 会丢掉已付费的核查结果；apply 的 citedSources URL 经 `parseFrontmatter/serializeFrontmatter` 确定性追加进页 frontmatter `sources`，并累积进 `ctx.citedSources`（按 url 去重、合并 citedBy、fallbackContent 取匹配 snippet）。全程无 tools |
 | `quiz-separator-guard.ts` 🆕 | `reconcileQuizSeparator({ first, rerun, emit, slug })`——enricher 产物的 quiz 答案分隔符护栏，与 `merge-update-fidelity.ts` 同构的「重写一次 → 回落」：违规（判定见 `wiki/quiz-separator.ts`）→ 把 `quizSeparatorViolations` 拼回输入重写一次 → 仍违规 → **确定性修复**（`repairQuizSeparator`，零 token）+ emit `ingest:warn`。**合规产物原样返回**（连 `AgentRunResult` 对象本体都不换），护栏不得改动守约产物的任何字节。回落选确定性修复而非保留原样：修复固化进 vault 后可 git diff 审阅、可回滚，比让答案继续剧透强 |
@@ -296,7 +296,7 @@ src/server/agents/
 ├── types.ts                        # 内部类型定义
 ├── runtime/
 │   ├── agent-loop.ts               # 单 agent 循环及 CLI 正文工具选择
-│   ├── orchestrator.ts             # 多 step 流水线驱动（含 checkpointAs 逐页续传）
+│   ├── orchestrator.ts             # 发出逐块摘要数量、规划就绪、逐页开始、保存和核查复用事件。 多 step 流水线驱动（含 checkpointAs 逐页续传）
 │   ├── budget.ts                   # BudgetTracker
 │   ├── overlay-vault.ts            # 读写隔离层
 │   ├── checkpoint.ts               # IngestCheckpoint 句柄（内存索引 + 落盘双写）
@@ -357,6 +357,9 @@ src/server/agents/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-20 | 采集检查点按尝试号写入、单条删除及清理。重领前保存的记录可复用，旧句柄后续写入中止。持锁读取 HEAD 后复核采集执行权。 |
+| 2026-12-20 | 实际命中核查检查点时发 ingest:reused，不复制旧稿或重新调用模型。 |
+| 2026-12-20 | 采集在缓存命中与新生成时提供规划和摘要进度。填图完成并保存检查点后刷新预览，不向事件附加图片或原文。 |
 | 2026-12-16 | 内置自检 v5 只返回改动。按原文唯一定位，整组失败保留上一稿，旧整篇技能仍可用。 |
 | 2026-12-16 | 多来源采集为各页选中的分块附上来源 ID 及文件名，避免不同资料的同号分块混淆。 |
 | 2026-12-16 | 增益模型可在现有背景块明确先修与应用，沿用原版摘要升级规则。 |

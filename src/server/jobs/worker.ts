@@ -1,4 +1,5 @@
 import * as queue from './queue';
+import { writeForAttempt } from '../db/repos/jobs-repo';
 import * as events from './events';
 import { cancelJobWithEvent, recordTransition } from './transition';
 import type { Job } from '@/lib/contracts';
@@ -214,7 +215,9 @@ async function runJob(job: Job): Promise<void> {
     message: string,
     data?: Record<string, unknown>
   ): void => {
-    events.emit(job.id, type, message, data);
+    const publish = () => events.emit(job.id, type, message, data);
+    if (job.type === 'ingest') writeForAttempt(job.id, job.attemptCount, publish);
+    else publish();
   };
 
   // Start heartbeat to extend lease during long-running jobs
@@ -248,7 +251,7 @@ async function runJob(job: Job): Promise<void> {
     if (action === 'cancelled') {
       // 用户取消：cancel 路由通常已把 job 落终态(failed)+清检查点；这里幂等兜底
       // （若仍为 running 则 requestCancel 会落终态），并补发 job:cancelled 区别于失败。
-      if (cancelJobWithEvent(job.id) !== 'cancelled') return;
+      if (cancelJobWithEvent(job.id, job.type === 'ingest' ? attempt : undefined) !== 'cancelled') return;
       reconcileTerminalJob(job.id);
     } else if (action === 'retry') {
       try {

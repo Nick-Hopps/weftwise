@@ -379,3 +379,31 @@ function rowToSource(row: typeof sources.$inferSelect): Source {
     metadataJson: row.metadataJson ?? '{}',
   };
 }
+
+/** 重建索引或导入主题后 metadata_json 可能含整本书。SQLite 在取出字段前检查字节数。 */
+export function previewSources(
+  subjectId: SubjectId,
+  scope: { page: string } | { ids: string[] },
+  maxBytes: number,
+) {
+  const page = 'page' in scope;
+  const from = page
+    ? 'page_sources p JOIN sources s ON p.source_id=s.id AND p.subject_id=s.subject_id'
+    : 'json_each(@ids) p JOIN sources s ON s.id=p.value';
+  const rows = getRawDb()
+    .prepare(
+      `
+    SELECT s.id, s.filename,
+      CASE WHEN octet_length(s.metadata_json) <= @limit THEN s.metadata_json END AS metadataJson
+    FROM ${from}
+    WHERE s.subject_id=@subjectId ${page ? 'AND p.page_slug=@page' : ''}
+    LIMIT 12
+  `,
+    )
+    .all({
+      subjectId,
+      limit: maxBytes,
+      ...(page ? { page: scope.page } : { ids: JSON.stringify(scope.ids.slice(0, 12)) }),
+    });
+  return rows as { id: string; filename: string; metadataJson: string | null }[];
+}

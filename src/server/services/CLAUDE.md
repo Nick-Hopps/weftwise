@@ -25,6 +25,10 @@ worker-entry.ts
 
 ## 对外接口（Handlers 与同步服务）
 
+### `ingest-preview.ts` — 只读采集快照
+
+正文按已保存的核查结果、增强结果、当前稿匹配的配图、整页初稿和连续小节顺序读取。只有已保存的分块或阅读文本可对照。优先计划引用的块，缺失则标明一般摘录。网页分块仅在本轮及复用的各轮 sourceVersions 均与有序块号和正文的摘要一致时可用，否则只显示来源入口。事件过期后不推断本次稿件状态。每份 SQLite 元数据与 sidecar 预览读取上限 512 KiB，超限提供来源入口。最多展示 12 个来源，每份至多 5 块、6,000 个字符。没有本地正文的网页只给原链接。查询不发起网络抓取，不执行模型，不写入 vault。
+
 ### `ingest-service.ts` — 任务类型 `'ingest'`
 
 `buildWebSourceImports` 使用 saveSource 返回的实际文件名构造 Git 路径，避免旧快照被覆盖。
@@ -62,7 +66,7 @@ job retry，完整提交成功后删除。凭证本身不进入事件、job resu
 
 元页面标题与项目名：`finalizeIngest` 渲染 index/log 前从 DB 现读 subject 当前名（不用 job 启动时捕获的名字），避免运行期间改名后把 `subject-meta-sync.ts` 同步好的标题盖回。改名路径本身见 `subject-meta-sync.ts::syncSubjectMetaTitles`（`PATCH /api/subjects/[id]` 带 `name` 时调用：领 epoch → 记 preHead → 现读 DB 名 → 锁外读 raw 定点换名 → Saga（`expectedPreHead` 校验，被并发提交推进则重读重试一次），无改动零写入；失败由路由记 `metaPagesSynced: false`，不回滚改名）。
 
-接入断点续传：上传文件启动时 `loadCheckpoint(job.id)` 载入检查点句柄并挂至 `AgentContext.checkpoint`；若 `ckpt.hasAny()` 则 emit `ingest:resuming`；steps 标注 `checkpointAs` 使 orchestrator 逐页续传；预算预检调 `reduceCostForResume(ingest-prep)` 按已写页比例折减估算值；pipeline 成功返回前 `checkpoint.clear()` 删除所有检查点行。URL Source 每次执行都会重新抓取活网页面；若检测到旧 checkpoint，先清空并发出 `ingest:url-refreshed`，防止把不同网页版本的阶段产物混合续传。
+接入断点续传：上传文件启动时 `loadCheckpoint(job.id, job.attemptCount)` 载入检查点句柄并挂至 `AgentContext.checkpoint`；若 `ckpt.hasAny()` 则 emit `ingest:resuming`；steps 标注 `checkpointAs` 使 orchestrator 逐页续传；预算预检调 `reduceCostForResume(ingest-prep)` 按已写页比例折减估算值；pipeline 成功返回前 `checkpoint.clear()` 删除所有检查点行。URL Source 每次执行都会重新抓取活网页面；若检测到旧 checkpoint，先清空并发出 `ingest:url-refreshed`，防止把不同网页版本的阶段产物混合续传。
 
 ### 阅读交互服务（Web 同步/SSE + 例图后台任务）
 
@@ -322,7 +326,8 @@ src/server/services/
 ├── research-approval-service.ts # run view、批准/忽略服务与安全错误映射
 ├── research-import-service.ts # 候选租约抓取、source+child Ingest 原子调度
 ├── research-provenance-reconciler.ts # delivery lineage、验证 lint 与终态对账
-├── ingest-service.ts    # 多阶段摄入、可选背景和空主题快照
+├── ingest-preview.ts    # 按任务读取计划、连续小节、已保存整页、原文摘录和成稿关系
+├── ingest-service.ts    # 带轮次的多阶段摄入、可选背景和空主题快照
 ├── ingest-prep.ts       # 预检/预算/常量纯函数
 ├── subject-meta-sync.ts # project 改名后经 Saga 同步 index/log 元页面标题（Web 同步调用）
 ├── reading-path-service.ts # 学习路线：pathSummary 生成 + computeReadingPath（整体重排 / 标题全景 / 检索兜底）
@@ -362,6 +367,9 @@ src/server/services/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-20 | 将尝试号传至开始、分块和规划事件、采集断点和取消轮询。异步取文返回后核对执行权。 |
+| 2026-12-20 | 当前尝试控制可见稿件和配图。多源与单 URL 分块时记录来源版本摘要。多源额外标记是否复用上次检查点。未入路线清单的成稿与主题页面采用相同排序。 |
+| 2026-12-20 | 采集预览按需从检查点和已保存资料读取，完成后按任务结果与主题目录交集、阅读路线和当前有效出链返回。 |
 | 2026-12-17 | 区分解释卡并入前内容冲突与并入后新版留存，清理失败不再诱导重复写入。 |
 | 2026-12-17 | 审批取消在最终化事务内记录 job:cancelled，回滚时一并撤回，对账在事务外。 |
 | 2026-12-17 | 高亮、解释与配图审批按创建锚点时的实际正文验证选区版本。 |

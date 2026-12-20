@@ -191,3 +191,22 @@ describe('resolveFigureSlotsForPage', () => {
     });
   });
 });
+
+it('整页填图落到检查点后才发布可读通知', async () => {
+  const putFigurePage = vi.fn();
+  const ctx = ctxStub({ putFigurePage });
+  ctx.job = { type: 'ingest' } as AgentContext['job'];
+  await resolveFigureSlotsForPage({
+    slug: 'fretboard',
+    draft: page(slot('abc')),
+    ctx,
+    generate: async (input) => pass(input),
+  });
+  expect(ctx.emit).toHaveBeenLastCalledWith('ingest:saved', expect.any(String), {
+    slug: 'fretboard',
+    stage: 'figure-page',
+  });
+  expect(putFigurePage.mock.invocationCallOrder[0]).toBeLessThan(
+    vi.mocked(ctx.emit).mock.invocationCallOrder.at(-1)!,
+  );
+});

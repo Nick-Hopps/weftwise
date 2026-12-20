@@ -11,11 +11,12 @@
 | 文件 | 说明 |
 |------|------|
 | `frontmatter-colons.ts` | 只修复首个文件头中 ASCII 键后的全角冒号，解析失败时由服务端和编辑预览共用 |
+| `ingest-studio.ts` / `contracts.ts` | 按来源区分网页重抓与断点续跑，校验预览轮次后生成里程碑，仅对明确命中的核查稿恢复历史范围，区分处理中和已保存。IngestPreview 仅携带所选正文及附件地址。首读按 subjectId、jobId 存在 sessionStorage。markdown-client 的 previewImage 模式禁用导航，只请求显式映射的图片，可由调用方提供带认证的只读组件 |
 | `ingest-input.ts` | 仅整行合法 HTTP(S) 链接进入 URL 模式。含正文时识别为文本或 Markdown。自动入口可手动纠正，`ingest-draft.ts` 兼容旧草稿 |
 | `health-snapshot.ts` | 校验并保留只读 `handledFindings`，要求处置任务、原始问题和真实终态。以主题 ID 与 finding ID 检查同一条记录不能同时挂在未解决和已处理列表 |
 | `contracts.ts` 的桌面契约 | `SubjectAppearanceSchema` 约束主题图标与色板。`EditorSnapshot` 的版本覆盖原始整文件，`previousSlugs` 可选且只列能解析到此页的旧地址。`ExplainCardPatch` 区分带原页和编辑基准的保存与显式结束旧生成。并入接口所见基准取 `ExplainCard` 的 pageSlug 和 contentMd。`SourceListEntry` 不含正文，`SourceDetail` 单独提供文档、关系与活动任务 |
 | `ingest-auth.ts` | 从当前重试的持久化事件取得挑战 ID。登录表单提交任务所属主题和用户确认的事件 ID，凭据只发给授权接口。 |
-| `ingest-draft.ts` / `ingest-task-list.ts` / `ingest-phase.ts` | 按工作主题暂存可恢复字段，成功后仅清理未变的快照。任务携带归档 ID，本标签页恢复此前的复用回执，按真实事件推导阶段，大纲和分节也属于写作，合成终态与非文本 skillId 不提供阶段证据，尚无阶段时为 -1 |
+| `ingest-draft.ts` / `ingest-task-list.ts` / `ingest-phase.ts` | 按工作主题暂存可恢复字段，成功后仅清理未变的快照。任务携带归档 ID，本标签页恢复此前的复用回执，按真实事件推导阶段，重试与重新领取均从新一轮起算，大纲和分节也属于写作，合成终态与非文本 skillId 不提供阶段证据，尚无阶段时为 -1 |
 | `contracts.ts` | **全应用领域类型单一真实源**：Subject/Wiki/Job/Source/Health/Changeset/Conversation，以及 PendingAction 与 Research run/candidate/approval/delivery/provenance 前后端契约 |
 | `cn.ts` | `tailwind-merge + clsx` 合并器（`cn(...)`） |
 | `stable-hash.ts` | 🆕 `fnv1a(text)`：同步、非加密的 32 位 FNV-1a（UTF-8 字节，8 位小写 hex）。用于 quiz 的跨会话身份——`crypto.subtle` 是异步的，而计算发生在 remark 插件的同步 transformer 里 |
@@ -221,6 +222,10 @@ src/lib/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-20 | ingestRetryLabel 按开始事件中的 sourceKind 识别可续跑来源，不从文件名推断。 |
+| 2026-12-20 | 首页与详情共用可选阶段判定，历史任务不推断已执行的核查。 |
+| 2026-12-20 | 区分手动续跑、认证续跑和自动重试。重领后若轮次缺失或不匹配则隐藏旧动态，收到新一轮开始事件也会重置阶段。旧事件不推定可选步骤已执行。 |
+| 2026-12-20 | 实时采集新增预览契约和双语文案。长文完成摘要后推进到规划，完成的合成事件不补造阶段。 |
 | 2026-12-17 | 新增并入前卡片冲突和并入后保留卡片的中英文反馈。 |
 | 2026-12-17 | 文件头全角冒号修复由前后端共用。 |
 | 2026-12-17 | 统一 JobStreamEvent 与研究候选状态文案。分节与大纲事件计入写作阶段，忽略异常的 skillId 与合成结束标记。 |

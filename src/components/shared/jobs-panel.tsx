@@ -10,6 +10,11 @@ import { IconButton } from '@/components/ui/icon-button';
 import { OverlayPortal, useOverlayMotion } from '@/components/ui/overlay-portal';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { isImeComposing } from '@/lib/keyboard';
+import { useQuery } from '@tanstack/react-query';
+import { firstRead } from '@/lib/ingest-studio';
+import { withSubjectParam } from '@/lib/subject-nav';
+import { useApiFetch } from '@/lib/api-fetch';
+import { ingestTaskHref } from '@/lib/ingest-phase';
 import { useTaskActivity } from './global-job-tracker';
 import { taskMenuRows } from './jobs-panel-state';
 import { TaskLabel, TaskStatus, taskTitle } from './task-status';
@@ -71,7 +76,7 @@ export function JobsPanel({ quiet = false }: { quiet?: boolean }) {
       {notice && !open && !quiet && pathname !== '/tasks' && (
         <div role={alert ? 'alert' : 'status'} className="task-notice">
           <Link
-            href={href(notice.id)}
+            href={notice.type === 'ingest' ? ingestTaskHref(notice.id) : href(notice.id)}
             prefetch={false}
             onClick={dismiss}
             className="focus-ring flex min-w-0 flex-1 items-center gap-2 rounded-sm py-1"
@@ -80,6 +85,9 @@ export function JobsPanel({ quiet = false }: { quiet?: boolean }) {
             <span className="truncate text-sm">{taskTitle(notice, t)}</span>
             <ChevronRight className="shrink-0" size={15} aria-hidden />
           </Link>
+          {notice.type === 'ingest' && notice.status === 'completed' && notice.subjectId && notice.subjectSlug && (
+            <FirstReadLink key={notice.id} id={notice.id} subjectId={notice.subjectId} subjectSlug={notice.subjectSlug} dismiss={dismiss}/>
+          )}
           <IconButton size="sm" aria-label={t('jobs.close')} onClick={dismiss}>
             <X />
           </IconButton>
@@ -139,7 +147,7 @@ function TaskPopover({ close, right }: { close: () => void; right: number }) {
           <Link
             prefetch={false}
             key={item.id}
-            href={href(item.id)}
+            href={item.ingestProgress || (item.type === 'ingest' && item.status === 'completed') ? ingestTaskHref(item.id) : href(item.id)}
             data-initial-focus={i === 0 || undefined}
             className="focus-ring mx-2 flex items-center gap-2 rounded-md px-2 py-3 hover:bg-subtle"
             onClick={close}
@@ -165,5 +173,48 @@ function TaskPopover({ close, right }: { close: () => void; right: number }) {
         </Link>
       </div>
     </div>
+  );
+}
+
+function FirstReadLink({
+  id,
+  subjectId,
+  subjectSlug,
+  dismiss,
+}: {
+  id: string;
+  subjectId: string;
+  subjectSlug: string;
+  dismiss: () => void;
+}) {
+  const { t } = useI18n();
+  const api = useApiFetch();
+  const slug = firstRead(subjectId, id);
+  const { data } = useQuery({
+    queryKey: ['ingest-first-read', id, subjectId, slug],
+    enabled: !!slug,
+    retry: false,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ subjectId, directory: '1' });
+      const response = await api('/api/jobs/' + encodeURIComponent(id) + '/preview?' + params, {
+        signal,
+        cache: 'no-store',
+      });
+      if (!response.ok) return false;
+      const result = (await response.json()) as { pages: { slug: string }[] };
+      return result.pages.some((p) => p.slug === slug);
+    },
+  });
+  if (!data || !slug) return null;
+  return (
+    <Link
+      onClick={dismiss}
+      prefetch={false}
+      className="shrink-0 rounded-sm text-xs font-medium text-accent-strong focus-ring"
+      href={withSubjectParam('/wiki/' + slug, subjectSlug)}
+    >
+      {t('studio.start')}
+    </Link>
   );
 }
