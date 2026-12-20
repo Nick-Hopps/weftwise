@@ -253,7 +253,14 @@ describe('ingest-service', () => {
     });
     mockCommitPending.mockClear();
     try {
-      await handlers.get('ingest')!(makeJob(), vi.fn());
+      const signals = vi.fn();
+      await handlers.get('ingest')!(makeJob(), signals);
+      expect(signals).toHaveBeenCalledWith(
+        'ingest:planning',
+        expect.any(String),
+        expect.objectContaining({ augment: true, attempt: 0 }),
+      );
+      expect(signals).toHaveBeenCalledWith('ingest:saving', expect.any(String));
     } finally {
       mockSubjectState.name = 'General';
     }
@@ -638,7 +645,8 @@ describe('ingest-service', () => {
     expect(mockUpdateUrlSourceReaderText).not.toHaveBeenCalled();
   });
 
-  it('多源 job：从 reader text 取正文、不抓取、统一规划，page_sources 与 pagesBySource 按 sourceRefs 归属', async () => {
+  it.each([false, true])('多源 job：复用=%s，从 reader text 取正文、按 sourceRefs 归属', async (resume) => {
+    mockCheckpointHasAny = resume;
     mockSkillVersion = 9;
     mockMaxTokens = 100_000;
     mockReaderText.mockImplementation((sourceId) => ({ text: `正文 ${sourceId}`, truncated: false }));
@@ -677,7 +685,10 @@ describe('ingest-service', () => {
     };
 
     expect(mockLoadSourceForIngest).not.toHaveBeenCalled();
-    expect(emit).toHaveBeenCalledWith('ingest:start', expect.any(String), expect.objectContaining({ sourceKind: 'multi', sourceCount: 2 }));
+    expect(emit).toHaveBeenCalledWith(
+      'ingest:chunking', expect.any(String), expect.objectContaining({ reuseSources: resume, attempt: job.attemptCount }),
+    );
+    expect(emit).toHaveBeenCalledWith('ingest:start', expect.any(String), expect.objectContaining({ sourceKind: 'multi', sourceCount: 2, attempt: job.attemptCount }));
     const opts = (mockRunPipeline.mock.calls as unknown as Array<[unknown]>)[0][0] as {
       initialInput: { sources: unknown[]; chunkRefs: Array<{ key: string; content: string }> };
     };
@@ -730,6 +741,14 @@ describe('ingest-service', () => {
 
     await handler(job, emit);
 
+    expect(emit).toHaveBeenCalledWith(
+      'ingest:chunking',
+      expect.any(String),
+      expect.objectContaining({
+        sourceVersions: { 'url-src': expect.stringMatching(/^[a-f0-9]{64}$/) },
+      }),
+    );
+    expect(emit).toHaveBeenCalledWith('ingest:start', expect.any(String), expect.objectContaining({ attempt: job.attemptCount }));
     expect(mockUpdateSourcePresentation).toHaveBeenCalledWith('url-src', {
       title: 'Remote title',
       description: 'Remote description',

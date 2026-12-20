@@ -235,3 +235,29 @@ describe('IngestCheckpoint — figure page', () => {
     expect(loadCheckpoint(jobId).getFigurePage?.('a')).toBeUndefined();
   });
 });
+
+it('重领后旧句柄不能写核查稿、删除单页、清空全部或覆盖已完成结果', async () => {
+  const jobs = await import('../../../db/repos/jobs-repo');
+  const { loadCheckpoint } = await import('../checkpoint');
+  const { getRawDb } = await import('../../../db/client');
+  const job = jobs.enqueueJob('ingest');
+  const first = jobs.claimNextJob('ingest')!;
+  const old = loadCheckpoint(job.id, first.attemptCount);
+  old.putPlan({ plan: { pages: [{ slug: 'a' }] } });
+  const draft = { action: 'create' as const, path: 'wiki/general/a.md', content: 'B' };
+  getRawDb().prepare("UPDATE jobs SET lease_expires_at='2000' WHERE id=?").run(job.id);
+  const second = jobs.claimNextJob('ingest')!;
+  const current = loadCheckpoint(job.id, second.attemptCount);
+  expect(current.getPlan()).toBeTruthy();
+  current.putWriterPage('a', draft);
+  expect.soft(() => old.putVerifierPage('a', { ...draft, content: 'A' })).toThrow();
+  expect.soft(() => old.deleteStagePage('writer-page', 'a')).toThrow();
+  expect.soft(() => old.clear()).toThrow();
+  const check = loadCheckpoint(job.id);
+  expect.soft(check.getWriterPage('a')).toEqual(draft);
+  expect.soft(check.getVerifierPage('a')).toBeUndefined();
+  current.clear();
+  jobs.completeJob(job.id, {}, second.attemptCount);
+  expect.soft(() => current.putWriterPage('a', draft)).toThrow();
+  expect(loadCheckpoint(job.id).hasAny()).toBe(false);
+});

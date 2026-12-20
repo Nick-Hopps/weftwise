@@ -14,6 +14,7 @@ import {
   normalizeSourcePresentation,
   type SourcePresentation,
 } from '../sources/source-presentation';
+import { chunkVersion } from '../sources/preview-version';
 import { loadSourceForIngest } from '../sources/source-loader';
 import { rollbackUnfetchedUrlSource } from '../sources/source-rollback';
 import { deriveUrlFilename, UrlAuthenticationRequiredError } from '../sources/url-fetcher';
@@ -185,6 +186,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     // 多源：正文已由 research-import 取文阶段写进 reader text；缺失即坏数据，不静默跳过。
     emit('ingest:start', `Ingest started for subject ${subject.slug}`, {
       subject: subject.slug,
+      attempt: job.attemptCount,
       filename,
       sourceKind: 'multi',
       sourceCount: multiSources.length,
@@ -214,6 +216,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
 
   emit('ingest:start', `Ingest started for subject ${subject.slug}`, {
     subject: subject.slug,
+    attempt: job.attemptCount,
     filename,
     sourceKind: readPromptSourceReference(source) ? 'prompt' : readUrlSourceReference(source) ? 'url' : 'raw',
   });
@@ -234,6 +237,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
         : undefined,
     });
   } catch (error) {
+    if (queue.isCancelRequested(job.id, job.attemptCount)) throw new AgentCancelled();
     if (error instanceof UrlAuthenticationRequiredError) {
       // 鉴权挑战不回滚：source 行是 url-auth 补凭据后重试的落点。
       emit('ingest:auth-required', error.message, {
@@ -270,6 +274,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     }
     throw error;
   }
+  if (queue.isCancelRequested(job.id, job.attemptCount)) throw new AgentCancelled();
   if (loadedSource.kind === 'url') {
     updateSourcePresentation(sourceId, {
       title: loadedSource.title,
@@ -291,7 +296,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   };
 
   // 断点续传：载入该 job 已有检查点（重试 = requeue 同一 job.id）
-  const checkpoint = loadCheckpoint(job.id);
+  const checkpoint = loadCheckpoint(job.id, job.attemptCount);
   const hadCheckpoint = checkpoint.hasAny();
   if (loadedKind === 'url' && hadCheckpoint) {
     checkpoint.clear();
@@ -315,9 +320,16 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   const fullEstimate = estimateIngestCost(prep.totalTokens, prep.chunkCount, inline);
   const estimatedCost = resumeProgress ? reduceCostForResume(fullEstimate, resumeProgress) : fullEstimate;
   emit('ingest:chunking', `Chunked into ${prep.chunkCount} chunks (~${prep.totalTokens} tokens)`, {
+    attempt: job.attemptCount,
     chunkCount: prep.chunkCount,
     totalTokens: prep.totalTokens,
     estimatedCost,
+    ...((loadedKind === 'url' || loadedKind === 'multi') && {
+      reuseSources: loadedKind === 'multi' && hadCheckpoint,
+      sourceVersions: Object.fromEntries(
+        Object.entries(prep.chunksBySource).map(([id, chunks]) => [id, chunkVersion(chunks)]),
+      ),
+    }),
   });
   if (estimatedCost > budgetSnapshot.maxTokensPerJob) {
     throw new Error(
@@ -364,7 +376,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     skillRegistry,
     rootRunId: randomUUID(),
     parentRunId: null,
-    cancelled: () => queue.isCancelRequested(job.id),
+    cancelled: () => queue.isCancelRequested(job.id, job.attemptCount),
     committed: { value: false },
     pending: { entries: [] },
     chunkStore: prep.chunkStore,
@@ -405,6 +417,8 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   const steps = buildIngestSteps({ inline, level: augmentationLevel, carryKeys });
 
   emit('ingest:planning', `Planning source: ${filename}`, {
+    attempt: job.attemptCount,
+    augment: augmentationLevel !== 'off',
     path: inline ? 'inline' : 'map-reduce',
     sourceCount: sourcesForRun.length,
   });
@@ -640,6 +654,7 @@ async function finalizeIngest(
   const linkOps = sourceLinks.length > 0
     ? { links: [...sourceLinks, ...(webSources?.links ?? [])], extraStagePaths: webSources?.extraStagePaths ?? [] }
     : webSources;
+  ctx.emit('ingest:saving', 'Saving articles');
   const result = await commitPending(ctx, metaEntries, linkOps);
 
   // 同 subject 的并发 ingest 可能在本次读清单之后提交了新页：本次提交的清单与 index 会漏掉它们。

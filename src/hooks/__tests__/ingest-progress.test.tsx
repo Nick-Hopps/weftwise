@@ -146,3 +146,31 @@ it('旧版逐条传输也能显示取文事件，详情保留第一条错误，�
   full.unmount();
   recent.unmount();
 });
+
+it('长任务的有界事件尾部保留本轮增强声明，不跨重试继承', () => {
+  const sources: EventTarget[] = [];
+  vi.stubGlobal(
+    'EventSource',
+    class extends EventTarget {
+      constructor() {
+        super();
+        sources.push(this);
+      }
+      close() {}
+    },
+  );
+  const { result, unmount } = renderHook(() => useJobStream('long'));
+  const [stream] = sources;
+  act(() => {
+    stream.dispatchEvent(
+      new MessageEvent('ingest:planning', { data: '{"data":{"augment":false}}', lastEventId: 'p' }),
+    );
+    for (let i = 0; i < 1220; i++)
+      stream.dispatchEvent(new MessageEvent('agent:step', { data: '{}', lastEventId: String(i) }));
+  });
+  expect(result.current.events.length).toBeLessThanOrEqual(1200);
+  expect(result.current.events.some((e) => e.type === 'ingest:planning')).toBe(true);
+  act(() => stream.dispatchEvent(new MessageEvent('job:retrying', { data: '{}', lastEventId: 'again' })));
+  expect(result.current.events[0]?.type).not.toBe('ingest:planning');
+  unmount();
+});

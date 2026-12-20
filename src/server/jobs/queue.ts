@@ -71,12 +71,12 @@ export function reclaimExpired(): number {
   return jobsRepo.reclaimExpiredJobs();
 }
 
-export function requestCancel(jobId: string): jobsRepo.CancelResult {
-  return jobsRepo.requestCancel(jobId);
+export function requestCancel(jobId: string, attempt?: number): jobsRepo.CancelResult {
+  return jobsRepo.requestCancel(jobId, attempt);
 }
 
-export function isCancelRequested(jobId: string): boolean {
-  return jobsRepo.isCancelRequested(jobId);
+export function isCancelRequested(jobId: string, attempt?: number): boolean {
+  return jobsRepo.isCancelRequested(jobId, attempt);
 }
 
 export function updateHeartbeat(jobId: string, expectedAttempt: number): boolean {

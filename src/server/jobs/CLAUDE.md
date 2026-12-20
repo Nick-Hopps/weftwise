@@ -119,7 +119,7 @@ Phase 3C 的 Ask AI 工作流命令不直接暴露 queue：`workflow.status` 通
 ```
 src/server/jobs/
 ├── queue.ts      # 对 jobs-repo 的薄封装
-├── transition.ts # 状态及对应事件同一事务提交
+├── transition.ts # Worker 兜底取消传入采集执行轮次。 状态及对应事件同一事务提交
 ├── worker.ts     # 轮询 + 租约 + 重试 + 并发调度（runningJobs + decideClaim）
 └── events.ts     # job_events 写入 + SSE 分发
 ```
@@ -128,6 +128,7 @@ src/server/jobs/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-20 | 采集运行事件写入时在同一 SQLite 写事务核对 running、attempt_count 和取消状态。迟到执行者不能取消后续轮次。 |
 | 2026-12-17 | 增加 transition.ts，同步提交 Worker 终结、自动重试与取消的状态及事件，CAS 未命中不发布。区分独立日志回滚与外层审批回滚。 |
 | 2026-12-17 | SSE 首屏和每次增量均读取一致快照。可选批量历史，保留传统命名事件协议与 final。 |
 | 2026-09-02 | 定期维护（成熟度阶梯 + sweep）整体退役：`page_maturity` 启动期 DROP、maintenance settings key 清理、sweep/成熟度回写/邻居唤醒全链删除；re-enrich 手动/对话触发保留。spec/plan 见 `docs/{specs,plans}/2026-09-02-maintenance-retirement.md` |

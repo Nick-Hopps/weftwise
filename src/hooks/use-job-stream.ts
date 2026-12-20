@@ -123,7 +123,14 @@ export function useJobStream(
         }
         setEvents((prev) => {
           const next = prev.concat(batch);
-          return history === 'recent' && next.length > MAX_EVENTS ? next.slice(-MAX_EVENTS) : next;
+          if (history !== 'recent' || next.length <= MAX_EVENTS) return next;
+          // 长文首页仍需本轮增强配置。切换尝试后不携带旧规划，保留总条数上限。
+          const tail = next.slice(-MAX_EVENTS);
+          const first = next[0];
+          if (first.type !== 'ingest:planning') return tail;
+          const reset = tail.some(e => e.type === 'job:retrying' || e.type === 'ingest:start' || e.type === 'ingest:planning');
+          if (!reset) tail[0] = first;
+          return tail;
         });
 
         let latest = '';
@@ -168,6 +175,11 @@ export function useJobStream(
         'ingest:reading-wiki',
         'ingest:llm',
         'ingest:planned',
+        'ingest:working',
+        'ingest:saved',
+        'ingest:reused',
+        'ingest:summarized',
+        'ingest:saving',
         'ingest:validating',
         'ingest:validation-failed',
         'ingest:applying',

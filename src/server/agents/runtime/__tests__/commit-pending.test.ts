@@ -288,3 +288,18 @@ describe('commitPending — 没被填上的图位兜底（spec 2026-12-01-figure
     expect(slotWarns(ctx)).toHaveLength(0);
   });
 });
+
+it('等待 vault 锁期间采集已被重领，应用前必须重新校验执行权', async () => {
+  const ctx = makeCtx({
+    job: { id: 'job', type: 'ingest', paramsJson: '{}', attemptCount: 1 } as AgentContext['job'],
+    cancelled: () => true,
+  });
+  txMocks.applyChangeset.mockImplementationOnce(
+    async (changeset, _, options?: { assertBaseVersion?: () => void }) => {
+      options?.assertBaseVersion?.();
+      return { ...changeset, postHead: 'bad', status: 'applied' };
+    },
+  );
+  await expect(commitPending(ctx, [])).rejects.toThrow();
+  expect(ctx.committed.value).toBe(false);
+});

@@ -281,11 +281,11 @@ src/server/db/
 └── repos/
     ├── subjects-repo.ts       # 主题和标识读写、countPages、countSources、删除及引用检查
     ├── pages-repo.ts          # 主题内读写和图谱，跨主题定位、搜索和最近阅读需显式调用
-    ├── task-center-repo.ts    # 顶栏摘要、已知任务补查和跨主题历史
-    ├── jobs-repo.ts           # 按主题写入、读取任务及采集摘要
-    ├── sources-repo.ts        # sourceReferences 返回当前主题可达页面及是否完全无引用
+    ├── task-center-repo.ts    # 顶栏摘要、运行中采集批量进度、已知任务补查和跨主题历史
+    ├── jobs-repo.ts           # 任务状态、采集摘要与 writeForAttempt 同步写保护
+    ├── sources-repo.ts        # previewSources 限制 12 行并按字节过滤大字段，sourceReferences 返回当前主题可达页面及是否完全无引用
     ├── settings-repo.ts       # 全局语言、阅读、自动化、并发和联网设置
-    ├── checkpoints-repo.ts    # ingest 断点 CRUD + getProgress（getCheckpoints / putCheckpoint / deleteCheckpoints）
+    ├── checkpoints-repo.ts    # previewPolicies 核对事件和任务的领取次数，按当前尝试统一限制顶栏和详情，previewVersions 按来源核对每轮复用的分块版本，previewCheckpoints 按键读取选中稿件及附件， ingest 断点 CRUD + getProgress（getCheckpoints / putCheckpoint / deleteCheckpoints）
     ├── operations-repo.ts     # 版本历史（listForSubject / getById / markReverted，⑥）
     ├── conversations-repo.ts  # 多轮对话 CRUD（⑦）
     ├── embeddings-repo.ts     # 向量语义检索（upsertEmbedding / listForSubject / deleteBySlug / pruneOrphans，⑧）
@@ -298,6 +298,9 @@ src/server/db/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-20 | writeForAttempt 只允许当前运行中的轮次执行同步写。显式用户取消保持原有语义，采集 Worker 取消校验执行轮次。 |
+| 2026-12-20 | 事件必须匹配当前领取次数。断点复用时取各轮一致的来源版本。预览专用 SQL 在传回 metadata_json 前限制字节数。预览策略按事件 rowid 取本轮的规划标志，重试、重新抓取网址时隔离上轮记录。 |
+| 2026-12-20 | 采集详情按键读检查点，取消状态复用 jobs-repo 的兼容判断。后台概览批量取数，不逐任务读取初稿，不改表。 |
 | 2026-12-17 | getPageAliases 提供当前主题旧地址，标题及别名与变更集校验复用相同构建规则。 |
 | 2026-12-17 | 解释卡并入完成时以同主题、页面、卡片、状态和原文为删除条件，图片按 FK 级联。 |
 | 2026-12-17 | getJobStreamSnapshot 以单个只读事务读取事件与任务终态，避免跨连接漏掉最后一条记录。 |

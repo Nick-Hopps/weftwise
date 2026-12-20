@@ -575,6 +575,8 @@ export { normalizeMathDelimiters };
 // ---------------------------------------------------------------------------
 
 export interface RenderOptions {
+  /** 采集草稿只读模式。禁止链接导航，图片仅允许预览接口提供的映射。 */
+  previewImage?: (src: string, alt: string) => string | React.ReactElement | null;
   math?: boolean;
   headingAnchors?: boolean;
   selectionBlocks?: boolean;
@@ -643,6 +645,7 @@ export function renderMarkdown(
         a: function WikiLinkAnchorRenderer(
           props: React.ComponentPropsWithoutRef<'a'>
         ) {
+          if (options?.previewImage) return createElement('span', { className: 'text-accent-strong' }, props.children);
           const wikiSlug = props['data-wiki-link' as keyof typeof props] as
             | string
             | undefined;
@@ -670,6 +673,11 @@ export function renderMarkdown(
         // 不能同时留 src：它算一个 1x 候选，1x 屏幕会选它，图就按整像素宽显示（预览实测 640）。
         img: function AssetImageRenderer(props: React.ComponentPropsWithoutRef<'img'>) {
           const { src, ...rest } = props;
+          if (options?.previewImage) {
+            const local = typeof src === 'string' ? options.previewImage(src, props.alt ?? '') : null;
+            if (React.isValidElement(local)) return local;
+            return local ? createElement('img', { src: local, alt: props.alt, loading: 'lazy' }) : props.alt || null;
+          }
           // 编辑中的 ![说明]() 尚未有地址。保留说明，避免浏览器把空地址当成本页。
           if (typeof src === 'string' && !src.trim()) return props.alt || null;
           // 地址带空白或首尾逗号时 srcset 会被拆成错误的候选，退回普通 src（按整像素显示）
@@ -679,6 +687,7 @@ export function renderMarkdown(
           return createElement('img', { ...rest, srcSet: `${src} 2x` });
         },
         mermaiddiagram: function MermaidRenderer(props: { code?: string }) {
+          if (options?.previewImage) return createElement('pre', null, props.code);
           return createElement(MermaidDiagram, { code: props.code ?? '' });
         },
         div: function CalloutRenderer(props: React.ComponentPropsWithoutRef<'div'>) {

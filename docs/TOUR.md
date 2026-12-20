@@ -73,6 +73,8 @@ AI SDK 5 底层使用 `streamObject` / `streamText`，一次性结果也先流�
 
 ## 9. Ingest 与 URL 失败恢复
 
+从 `src/app/(app)/_components/ingest-live-view.tsx` 进入实时工作台。`use-ingest-preview.ts` 用目标主题和任务读取 `/api/jobs/[id]/preview`。`ingest:summarized` 报告分块进度，`ingest:planned`、`ingest:outline`、`ingest:section`、`ingest:saved` 驱动快照刷新，`ingest:working` 只表示开始。`ingest:saving` 在提交前发出，已有 `ingest:committing` 在提交后发出。最终按 job 状态切换到正式目录。单 URL 在重新抓取成功后清空旧断点，失败时提示重新抓取。若需要登录，优先显示认证。单 URL 和多源任务记录分块版本摘要，多源复用检查点时按来源取整条复用链的一致版本，原文更新或证据过期后不回显旧摘录。复用核查检查点由 `ingest:reused` 确认。预览按尝试和最新里程碑读取，事件重放不累加完成数，详见[实时采集工作台](specs/2026-12-20-ingest-studio.md)。
+
 阅读 [services/ingest-service.ts](../src/server/services/ingest-service.ts) 的 `buildIngestSteps`、Ingest handler 与 `finalizeIngest`，配合 `ingest-prep.ts` 和 [Sources 模块说明](../src/server/sources/CLAUDE.md)。
 
 流程为：加载来源 → 清洗/切块 → 检查点与预算 → 大文件分块摘要 → Planner → Writer → 可选 Enricher/Verifier → service finalize。Writer 按难点分配讲解预算；deep create 先生成大纲再逐节生成，update 与非 deep 页面保持单发。Verifier 搜索预算复用 `derivePageDepthTier`。

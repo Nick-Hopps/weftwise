@@ -72,6 +72,7 @@
 | `/api/history/[id]/diff` | GET | 单次操作的 unified diff（从 preHead → postHead）；404 未知/跨 subject |
 | `/api/history/[id]/revert` | POST | 回滚操作（前向 Saga 还原：复用 `services/history-tools` 从 preHead 重建 inverse changeset、锁内核对当前 HEAD、apply、commit）；requireAuth+requireCsrf+resolveSubject；404 未知/跨 subject，409 已回滚，422 校验失败 |
 | `/api/jobs` | GET | 保留旧任务列表。`view=overview` 提供在途、最近和需登录摘要。`view=tracked` 分批补查至多 40 个已知 ID。`view=center` 支持 `status`、`q`（含中英文任务名称）、`subjectId`、`before` 游标与 `selected` 定位，显式主题走统一解析，摘要不含原始参数、完整结果或错误详情 |
+| `/api/jobs/[id]/preview` | GET | 登录和目标主题校验。按 slug 选篇，sources=1 附已保存的摘录，asset 按文章取临时 WebP，directory=1 只返回已完成任务的有效 slug。私有、禁止缓存，取消后不可访问 |
 | `/api/jobs/[id]` | GET | 取单个任务详情 |
 | `/api/jobs/[id]/events` | GET (SSE) | 默认使用命名事件。`format=history` 按批返回完整历史，每批至多 100 条。`Last-Event-Id` 优先于 `lastEventId` 查询参数，按上一批最后一条真实 ID 续播 |
 | `/api/pages` | GET | 列出当前 subject 的 wiki 页面：内容页按主题学习路线清单（`reading-path/store` + `sortByReadingPath`）排列、不在清单的按标题追加，meta 页（index/log）排在最后（此前文档写「排除 meta」与实现不符，实现一直是全量返回） |
@@ -173,11 +174,12 @@ src/app/
 │       ├── dashboard-hero.tsx           # 空主题引导
 │       ├── dashboard-ingest-hero.tsx    # 快速选文件与采集进度
 │       ├── source-viewer.tsx            # 按来源格式展示
-│       ├── ingest-workbench.tsx         # 自动与四种手动入口、草稿、归档目标及任务状态
+│       ├── ingest-workbench.tsx         # 自动与四种手动入口、草稿、归档目标、任务状态和按来源重试
 │       ├── ingest-entry.tsx             # 输入纠正与最近采集
 │       ├── use-research-brief-draft.ts   # 「研究主题」Tab 的提示词弹窗状态（生成 → 编辑 → 确认即 prompt ingest；提示词按 subject + 主题暂存 sessionStorage）
 │       ├── ingest-task-switcher.tsx      # 并行 Ingest 任务切换条
-│       └── ingest-live-view.tsx          # 单任务进度及每页核查范围
+│       ├── ingest-live-view.tsx          # 按预览轮次显示计划、阶段、首读和续跑，错误信息独立展示
+│       └── ingest-paper.tsx              # 只读草稿、实时大纲、带认证的配图、来源对照和成稿关联
 └── api/
     ├── subjects/route.ts                # 🆕 GET 列表 / POST 创建
     ├── subjects/[id]/route.ts           # 🆕 GET / PATCH / DELETE
@@ -223,6 +225,10 @@ src/app/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-20 | 采集失败时优先提供认证，单网页显示重新抓取，来源不明时只显示重试。 |
+| 2026-12-20 | 兼容 Bearer 部署时通过 apiFetch 读取受限预览图并释放对象地址，Cookie 模式仍使用原生图片。 |
+| 2026-12-20 | 首页按任务摘要轮次过滤活动，失败或断线且无法取得快照时隐藏旧进度。首页断线提示重连，有界事件保留本轮规划。配图保存不结束增强。预览降级时沿用主题阅读顺序。按本次事件隔离预览，目录切换保持推荐顺序，空目录不回退，打开中的大纲与正文同步。 |
+| 2026-12-20 | 采集工作台按真实任务和目标主题展示原文摘录、计划、进度、预览及成果。断线仅重连，保留独立的任务重试和网页授权。 |
 | 2026-12-17 | 浏览器和 Apple 图标改用双带 w，分享卡使用新横版组合。保留原有品牌色与口号。 |
 | 2026-12-17 | 单栏阅读页单独淡入，防止入场动画改变首次读取的段落高度和位置。 |
 | 2026-12-17 | 解释卡并入校验当前可见基准，返回本次是否保留卡片。 |

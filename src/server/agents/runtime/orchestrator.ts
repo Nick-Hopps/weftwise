@@ -67,6 +67,10 @@ export async function runPipeline(opts: {
         r = await runAgentLoop({ skill, ctx: opts.ctx, input });
         if (step.checkpointAs === 'plan') opts.ctx.checkpoint?.putPlan(r.output);
       }
+      if (opts.ctx.job.type === 'ingest' && step.checkpointAs === 'plan') {
+        const pages = readPath(r.output, 'plan.pages');
+        if (Array.isArray(pages)) opts.ctx.emit('ingest:planned', 'Article plan ready', { total: pages.length });
+      }
       carry = step.carryThrough && isPlainObject(carry) && isPlainObject(r.output)
         ? { ...pickKeys(carry, step.carryThrough), ...r.output }
         : r.output;
@@ -77,6 +81,12 @@ export async function runPipeline(opts: {
         throw new Error(`Map source at "${step.fromOutput}" is not an array (got ${typeof items})`);
       }
       const limit = opts.ctx.budgetSnapshot.maxParallelSubAgents;
+      let saved = 0;
+      const reportSummary = () => {
+        if (opts.ctx.job.type === 'ingest' && step.checkpointAs === 'chunk-summary' && opts.ctx.checkpoint) {
+          opts.ctx.emit('ingest:summarized', 'Source block summarized', { saved: ++saved, total: items.length });
+        }
+      };
       const results = await runWithSemaphore(items, limit, async (item) => {
         if (!isPlainObject(item) || typeof item.key !== 'string') {
           opts.ctx.emit('ingest:warn', 'Map item missing string key — skipping summarizer', { item });
@@ -90,7 +100,10 @@ export async function runPipeline(opts: {
         // 断点续传：命中已缓存摘要则跳过 summarizer（书本级 map 步是 N 次 LLM 调用）
         if (step.checkpointAs === 'chunk-summary') {
           const cached = opts.ctx.checkpoint?.getChunkSummary(item.key);
-          if (typeof cached === 'string') return { ...item, content: cached };
+          if (typeof cached === 'string') {
+            reportSummary();
+            return { ...item, content: cached };
+          }
         }
         // map 纯收集（summarizer 无 overlay 副作用），无需像 fanout 那样做 overlay snapshot 隔离
         const childCtx: AgentContext = { ...opts.ctx, parentRunId: opts.ctx.rootRunId };
@@ -122,6 +135,7 @@ export async function runPipeline(opts: {
           return item;
         }
         if (step.checkpointAs === 'chunk-summary') opts.ctx.checkpoint?.putChunkSummary(item.key, out.summary);
+        reportSummary();
         return { ...item, content: out.summary };
       });
       // intoOutput 只写顶层 key（点路径会被当作字面量键创建；当前用法仅顶层）
@@ -169,6 +183,9 @@ export async function runPipeline(opts: {
             } else {
               if (cachedPath) claimedPaths.set(cachedPath, slug);
               restoreCheckpointAttachments(opts.ctx.pending, cached);
+              if (opts.ctx.job.type === 'ingest' && step.checkpointAs === 'verifier-page') {
+                opts.ctx.emit('ingest:reused', 'Reused verification checkpoint', { slug, stage: step.checkpointAs });
+              }
               // P4 M-1：写盘与节级清理非原子，崩溃窗口可能残留大纲/节条目——缓存命中时补清。
               if (step.checkpointAs === 'writer-page') opts.ctx.checkpoint?.deleteWriterStage(slug);
               return { runId: 'cached-page', output: cached, tokensUsed: 0, stepCount: 0, cacheHitTokens: 0 } as AgentRunResult;
@@ -191,6 +208,9 @@ export async function runPipeline(opts: {
         const reservation = await opts.ctx.budget.reserve(amplified);
         let r: AgentRunResult;
         try {
+          if (opts.ctx.job.type === 'ingest' && slug && step.checkpointAs) {
+            opts.ctx.emit('ingest:working', 'Processing article', { slug, stage: step.checkpointAs });
+          }
           const childCtx: AgentContext = {
             ...opts.ctx,
             budget: withReservation(opts.ctx.budget, reservation),
@@ -350,6 +370,9 @@ export async function runPipeline(opts: {
                 slug,
                 attachments.length > 0 ? { ...entry, attachments } : entry,
               );
+              if (opts.ctx.job.type === 'ingest' && opts.ctx.checkpoint) {
+                opts.ctx.emit('ingest:saved', 'Article checkpoint saved', { slug, stage: step.checkpointAs });
+              }
               // P4：页级 writer-page 落盘后清理该页大纲/节级检查点，避免双份存储（R4）。
               if (step.checkpointAs === 'writer-page') opts.ctx.checkpoint?.deleteWriterStage(slug);
             }

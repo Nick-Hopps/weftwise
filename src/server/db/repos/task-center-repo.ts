@@ -1,5 +1,6 @@
 import type { TaskFilter, TaskOverview, TaskPage, TaskSummary } from '@/lib/contracts';
 import { taskTypesMatching } from '@/lib/task-search';
+import { previewPolicies } from './checkpoints-repo';
 import { getRawDb } from '../client';
 
 const registered = new WeakSet<ReturnType<typeof getRawDb>>();
@@ -48,11 +49,34 @@ export function taskOverview(): TaskOverview {
   function rows(where: string) {
     return (db.prepare(SELECT + ' WHERE ' + where).all() as Row[]).map(summary);
   }
-  return db.transaction(() => ({
-    active: rows("j.status IN ('pending','running')" + order),
-    recent: rows("j.status IN ('completed','failed')" + order + ' LIMIT 8'),
-    attention: rows("j.status='failed' AND j.type='ingest' AND " + AUTH + order + ' LIMIT 5'),
-  }))();
+  return db.transaction(() => {
+    const active = rows("j.status IN ('pending','running')" + order);
+    const ingests = new Map(
+      active.filter((item) => item.type === 'ingest' && item.status === 'running').map((item) => [item.id, item]),
+    );
+    // 批量查当前轮次，再按可见任务汇总。两次查询与任务数量无关，不读取正文和图片。
+    if (ingests.size) {
+      const visible = previewPolicies([...ingests.keys()]);
+      const counts = db
+        .prepare(
+          `SELECT job_id AS id, COUNT(*) FILTER (WHERE kind='writer-page') AS written,
+        MAX(CASE WHEN kind='plan' AND key='' AND json_valid(data_json)
+          THEN json_array_length(data_json, '$.plan.pages') END) AS total
+        FROM ingest_checkpoints WHERE job_id IN (SELECT value FROM json_each(?))
+        AND kind IN ('plan', 'writer-page') GROUP BY job_id`,
+        )
+        .all(JSON.stringify([...visible.keys()])) as { id: string; written: number; total: number | null }[];
+      for (const { id, written, total } of counts) {
+        const item = ingests.get(id);
+        if (item && total) item.ingestProgress = { written, total };
+      }
+    }
+    return {
+      active,
+      recent: rows("j.status IN ('completed','failed')" + order + ' LIMIT 8'),
+      attention: rows("j.status='failed' AND j.type='ingest' AND " + AUTH + order + ' LIMIT 5'),
+    };
+  })();
 }
 
 export function trackedTasks(ids: string[]): TaskSummary[] {

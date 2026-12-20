@@ -148,6 +148,9 @@ export async function resolveFigureSlotsForPage(opts: {
 
   const content = replaceFigureSlots(draft, replacements);
   ctx.checkpoint?.putFigurePage?.(slug, { draftHash, content, attachments });
+  if (ctx.job?.type === 'ingest' && ctx.checkpoint?.putFigurePage) {
+    ctx.emit('ingest:saved', 'Illustration checkpoint saved', { slug, stage: 'figure-page' });
+  }
   return content;
 }
 

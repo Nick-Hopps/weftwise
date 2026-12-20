@@ -4,10 +4,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookPlus, FileUp, Link2, Sparkles, X } from 'lucide-react';
+import { useIngestPreview } from '@/hooks/use-ingest-preview';
 import { useJobStream } from '@/hooks/use-job-stream';
 import { apiFetch, useApiFetch } from '@/lib/api-fetch';
 import { takePendingIngestFile } from '@/lib/pending-ingest-file';
 import { parseUrlLines } from '@/lib/url-list';
+import { ingestRetryLabel } from '@/lib/ingest-studio';
 import { currentUrlAuthChallenge } from '@/lib/ingest-auth';
 import { readIngestDraft, saveIngestDraft, settleIngestDraft } from '@/lib/ingest-draft';
 import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
@@ -96,12 +98,14 @@ function IngestTaskDetail({
   );
   const [error, setError] = useState<string | null>(null);
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
-  const { events, status, latestMessage, reset } = useJobStream(task.id, reconnectKey);
+  const { events, status, latestMessage, reset, disconnected } = useJobStream(task.id, reconnectKey, 'full');
   const authChallenge = useMemo(() => currentUrlAuthChallenge(events), [events]);
   const isDone = status === 'completed';
   const hasEvents = events.length > 0;
+  const waitingRetry = status === 'streaming' && events.at(-1)?.type === 'job:retrying';
   const failure = useMemo(() => (status === 'failed' ? ingestFailure(events) : null), [events, status]);
   const manuallyStopped = !!(task.cancelled || failure?.cancelled);
+  const studio = useIngestPreview(task.id, task.subjectId, status, events, manuallyStopped, reconnectKey);
   const message = manuallyStopped
     ? t('jobs.cancelled')
     : failure
@@ -109,12 +113,13 @@ function IngestTaskDetail({
       : latestMessage;
 
   useEffect(() => {
+    if (disconnected) return;
     if (status === 'completed' || status === 'failed') {
       onStatusChange(task.id, status, manuallyStopped);
     } else if (status === 'streaming' && hasEvents) {
-      onStatusChange(task.id, 'running');
+      onStatusChange(task.id, waitingRetry ? 'pending' : 'running');
     }
-  }, [hasEvents, manuallyStopped, onStatusChange, status, task.id]);
+  }, [waitingRetry, disconnected, hasEvents, manuallyStopped, onStatusChange, status, task.id]);
 
   useEffect(() => {
     if (!isDone) return;
@@ -132,7 +137,8 @@ function IngestTaskDetail({
     isFetching,
   } = useQuery({
     queryKey: ['ingest-articles', task.id, task.subjectId, subjectSlug],
-    enabled: isDone && !!task.subjectId && !!subjectSlug,
+    enabled: isDone && studio.previewError && !!task.subjectId && !!subjectSlug,
+    gcTime: 0,
     retry: false,
     queryFn: async () => {
       const [jobRes, pagesRes] = await Promise.all([
@@ -142,7 +148,9 @@ function IngestTaskDetail({
       if (!jobRes.ok || !pagesRes.ok) throw new Error('Cannot read ingest result');
       const { resultJson } = (await jobRes.json()) as Job;
       const pages = (await pagesRes.json()) as WikiPage[];
-      return taskArticleLinks(resultSlugs(JSON.parse(resultJson ?? '{}')), pages, subjectSlug!);
+      const slugs = resultSlugs(JSON.parse(resultJson ?? '{}'));
+      const ordered = new Set(pages.map(p => p.slug).filter(slug => slugs.has(slug)));
+      return taskArticleLinks(ordered, pages, subjectSlug!);
     },
   });
 
@@ -232,7 +240,7 @@ function IngestTaskDetail({
           {error}
         </p>
       )}
-      {isDone && resultFailed && (
+      {isDone && studio.previewError && resultFailed && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm">
           {t('ingest.resultError')}
           <Button intent="outline" loading={isFetching} onClick={() => void refetch()}>
@@ -243,33 +251,27 @@ function IngestTaskDetail({
       <div className="min-h-0 flex-1">
         <IngestLiveView
           inline
+          {...studio}
+          subjectId={task.subjectId}
+          subjectSlug={subjectSlug}
+          disconnected={disconnected}
+          onReconnect={() => setReconnectKey((key) => key + 1)}
           jobId={task.id}
           sourceName={task.sourceName}
           status={status}
           cancelled={manuallyStopped}
           events={events}
           latestMessage={message}
-          articles={articles}
+          articles={studio.previewError ? articles : undefined}
           reused={task.reused === 'completed'}
           onBackground={onBackground}
           onRetry={manuallyStopped ? undefined : authChallenge ? () => setAuthDialogOpen(true) : handleRetry}
           retrying={authChallenge ? false : retrying}
           retryKind={authChallenge ? 'authenticate' : 'retry'}
-          retryLabel={
-            authChallenge
-              ? t('ingest.auth.action')
-              : checkpointProgress
-                ? checkpointProgress.totalPages
-                  ? t('ingest.resumeProgress', {
-                      written: checkpointProgress.writerPages,
-                      total: checkpointProgress.totalPages,
-                    })
-                  : t('ingest.resume')
-                : t('common.retry')
-          }
+          retryLabel={authChallenge ? t('ingest.auth.action') : ingestRetryLabel(events, checkpointProgress, t)}
           onTerminate={manuallyStopped ? undefined : handleTerminate}
           terminating={terminating}
-          queued={task.queueStatus === 'pending' && !hasEvents}
+          queued={waitingRetry || (task.queueStatus === 'pending' && !hasEvents)}
         />
       </div>
       <IngestAuthDialog

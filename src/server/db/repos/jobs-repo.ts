@@ -273,13 +273,16 @@ export type CancelResult = 'cancelled' | 'already-terminal' | 'not-found';
  * 由 result_json.cancelled / job:cancelled 事件区分"取消"与"失败"。
  * running 任务的在途 LLM 调用由 worker 侧 ctx.cancelled() 轮询 cancel_requested 后中止。
  */
-export function requestCancel(jobId: string): CancelResult {
+export function requestCancel(jobId: string, expectedAttempt?: number): CancelResult {
   const sqlite = getRawDb();
   const tx = sqlite.transaction((): CancelResult => {
     const row = sqlite
-      .prepare(`SELECT status, result_json FROM jobs WHERE id = ?`)
-      .get(jobId) as { status: string; result_json: string | null } | undefined;
+      .prepare(`SELECT status, result_json, attempt_count FROM jobs WHERE id = ?`)
+      .get(jobId) as { status: string; result_json: string | null; attempt_count: number } | undefined;
     if (!row) return 'not-found';
+    if (expectedAttempt !== undefined && (row.status !== 'running' || row.attempt_count !== expectedAttempt)) {
+      return 'already-terminal';
+    }
     if (row.status === 'completed') return 'already-terminal';
 
     if (row.status === 'failed') {
@@ -318,12 +321,26 @@ export function requestCancel(jobId: string): CancelResult {
 }
 
 /** worker 侧轮询：该 job 是否被请求取消（ctx.cancelled() 的真实来源）。 */
-export function isCancelRequested(jobId: string): boolean {
+export function isCancelRequested(jobId: string, expectedAttempt?: number): boolean {
   const sqlite = getRawDb();
+  if (expectedAttempt !== undefined) {
+    return !sqlite.prepare(`SELECT 1 FROM jobs
+      WHERE id = ? AND status = 'running' AND attempt_count = ? AND cancel_requested = 0`)
+      .get(jobId, expectedAttempt);
+  }
   const row = sqlite
     .prepare(`SELECT cancel_requested FROM jobs WHERE id = ?`)
     .get(jobId) as { cancel_requested: number | null } | undefined;
   return !!row && row.cancel_requested === 1;
+}
+
+// 同步写入必须在校验执行权的同一写事务内完成，避免两个 worker 在读写间交接。
+export function writeForAttempt(jobId: string, attempt: number, write: () => void): boolean {
+  return getRawDb().transaction(() => {
+    if (isCancelRequested(jobId, attempt)) return false;
+    write();
+    return true;
+  }).immediate();
 }
 
 export function reclaimExpiredJobs(): number {
@@ -799,7 +816,7 @@ function parseRecord(json: string): Record<string, unknown> | null {
   }
 }
 
-function isCancelledResult(resultJson: string | null): boolean {
+export function isCancelledResult(resultJson: string | null): boolean {
   if (!resultJson) return false;
   return parseRecord(resultJson)?.cancelled === true;
 }

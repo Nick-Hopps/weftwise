@@ -89,3 +89,99 @@ export function getProgress(jobId: string): CheckpointProgress | null {
 
   return { plan, chunkSummaries, writerPages, totalPages };
 }
+
+// 快照只查目录和选中文章。禁止把其他文章的正文和 base64 附件全量载入 Web 进程。
+export function previewCheckpoints(jobId: string) {
+  const db = getRawDb();
+  const keys = db
+    .prepare(
+      "SELECT kind, key FROM ingest_checkpoints WHERE job_id=? AND kind NOT IN ('chunk-summary','cited-sources')",
+    )
+    .all(jobId) as { kind: string; key: string }[];
+  const byKey = db.prepare('SELECT data_json FROM ingest_checkpoints WHERE job_id=? AND kind=? AND key=?');
+  return {
+    keys,
+    read<T>(kind: string, key: string): T | undefined {
+      const row = byKey.get(jobId, kind, key) as { data_json: string } | undefined;
+      if (!row) return;
+      try {
+        return JSON.parse(row.data_json) as T;
+      } catch {
+        return;
+      }
+    },
+  };
+}
+
+/** 详情与顶栏从同一批事件判断本轮可用阶段。没有本轮证据时不放出旧检查点。 */
+export function previewPolicies(jobIds: string[]) {
+  const rows = getRawDb()
+    .prepare(
+      `
+    SELECT e.job_id AS id, e.type, e.data_json AS data, j.attempt_count AS attempt
+    FROM job_events e JOIN jobs j ON j.id = e.job_id
+    JOIN (
+      SELECT MAX(rowid) AS boundary FROM job_events
+      WHERE job_id IN (SELECT value FROM json_each(?))
+        AND type IN ('ingest:planning','ingest:chunking','ingest:start','job:retrying','ingest:url-refreshed')
+      GROUP BY job_id
+    ) latest ON e.rowid = latest.boundary
+  `,
+    )
+    .all(JSON.stringify(jobIds)) as { id: string; type: string; data: string | null; attempt: number }[];
+  const policies = new Map<string, { augment: boolean }>();
+  for (const row of rows) {
+    if (row.type !== 'ingest:planning' && row.type !== 'ingest:chunking') continue;
+    // claim 自增先于 ingest:start。旧事件没有轮次时，仅首次领取可确定没有上轮。
+    try {
+      const data = JSON.parse(row.data ?? '{}');
+      if ((data?.attempt ?? 1) !== row.attempt) continue;
+      policies.set(row.id, { augment: row.type === 'ingest:planning' && data?.augment === true });
+    } catch {
+      // 损坏的事件不能作为本轮已开始的证据。
+    }
+  }
+  return policies;
+}
+
+/** 多源续跑可复用更早的文章，只有从原始输入到本轮都相同的分块才能对照。 */
+export function previewVersions(jobId: string, multi: boolean): Map<string, string> {
+  const rows = getRawDb()
+    .prepare(
+      `
+    SELECT type, data_json AS data FROM job_events
+    WHERE job_id=? AND type IN ('ingest:chunking','ingest:start','job:retrying','ingest:url-refreshed')
+    ORDER BY rowid DESC
+  `,
+    )
+    .iterate(jobId) as Iterable<{ type: string; data: string | null }>;
+  const versions = new Map<string, string>();
+  let continuing = false;
+  for (const row of rows) {
+    if (row.type !== 'ingest:chunking') {
+      if (!continuing || row.type === 'ingest:url-refreshed') break;
+      continue;
+    }
+    let event: { sourceVersions?: Record<string, unknown>; reuseSources?: boolean };
+    try {
+      event = JSON.parse(row.data ?? '{}') ?? {};
+    } catch {
+      break;
+    }
+    const input = event.sourceVersions;
+    if (!input || (multi && typeof event.reuseSources !== 'boolean')) break;
+    if (!continuing) {
+      for (const [id, value] of Object.entries(input)) {
+        if (typeof value === 'string') versions.set(id, value);
+      }
+    } else {
+      for (const [id, value] of versions) {
+        if (input[id] !== value) versions.delete(id);
+      }
+    }
+    if (!event.reuseSources) return versions;
+    continuing = true;
+  }
+  // 复用链缺头（例如旧事件过期），不能以最新一次抓取的版本为准。
+  return new Map();
+}

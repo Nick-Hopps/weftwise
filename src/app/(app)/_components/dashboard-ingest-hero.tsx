@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { FileUp, Loader2, Maximize2, Plus } from 'lucide-react';
 import { useTrackedIngest } from '@/hooks/use-tracked-ingest';
 import { ingestTaskHref } from '@/lib/ingest-phase';
-import type { JobStreamEvent } from '@/hooks/use-job-stream';
+import { activityText, visibleIngestSteps } from '@/lib/ingest-studio';
 import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
 import { setPendingIngestFile } from '@/lib/pending-ingest-file';
 import { cn } from '@/lib/cn';
@@ -28,32 +28,12 @@ const PHASES: ReadonlyArray<{ labelKey: MessageKey; verbKey: MessageKey }> = [
 /** Accepted source file types — mirrors the ingest workbench. */
 const ACCEPT = '.md,.mdx,.txt,.html,.htm,.pdf';
 
-function payloadOf(evt: JobStreamEvent): Record<string, unknown> {
-  const inner = evt.data?.data;
-  return inner && typeof inner === 'object' ? (inner as Record<string, unknown>) : {};
-}
-
-/** Skills whose `label` payload names a page being written into the vault. */
-const PAGE_SKILLS = new Set(['ingest-writer', 'ingest-enricher']);
-
-/** Count of unique pages the run has drafted so far (mirrors the live view). */
-function pagesWritten(events: JobStreamEvent[]): number {
-  const seen = new Set<string>();
-  for (const e of events) {
-    const p = payloadOf(e);
-    const skillId = typeof p.skillId === 'string' ? p.skillId : '';
-    const label = typeof p.label === 'string' ? p.label : '';
-    if (PAGE_SKILLS.has(skillId) && label) seen.add(label);
-  }
-  return seen.size;
-}
-
 /** 空主题显示采集入口，有内容时收为工具按钮。实际上传与处理由 /ingest 接手。 */
 export function DashboardIngestHero({ compact = false }: { compact?: boolean }) {
   const { t } = useI18n();
   const { key } = useShortcuts();
   const router = useRouter();
-  const { jobId, status, events, latestMessage, phase: idx, queued } = useTrackedIngest();
+  const { jobId, status, events, progress, phase: idx, queued, disconnected } = useTrackedIngest();
   const { name } = useSubjectDirectory();
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -72,8 +52,20 @@ export function DashboardIngestHero({ compact = false }: { compact?: boolean }) 
   // ── Running strip ───────────────────────────────────────────────────────────
   if (running) {
 
+    if (disconnected) {
+      return (
+        <Button intent="outline" onClick={() => router.push(ingestTaskHref(jobId))}
+          className="h-auto max-w-full whitespace-normal py-3">
+          <Maximize2 size={16} /> {t('studio.connection')}
+        </Button>
+      );
+    }
     const phase = PHASES[idx];
-    const pages = pagesWritten(events);
+    const current = events;
+    const include = visibleIngestSteps(current, idx, !queued);
+    const steps = PHASES.filter((_, i) => include(i));
+    const position = phase ? steps.indexOf(phase) : -1;
+    const latestMessage = current.slice().reverse().map(e => activityText(e, new Map(), t)).find(Boolean);
     const status = queued ? t('ingest.status.pending') : latestMessage ? latestMessage.replace(/\[\[|\]\]/g, '') : t('ingest.starting');
     return (
       <button
@@ -97,23 +89,23 @@ export function DashboardIngestHero({ compact = false }: { compact?: boolean }) 
 
         {/* mini phase stepper */}
         <div className="relative z-[1] mt-3.5 flex gap-1">
-          {PHASES.map((p, i) => (
+          {steps.map((p, i) => (
             <span
               key={p.labelKey}
               className={cn(
                 'h-1 flex-1 rounded-full transition-colors',
-                i < idx ? 'bg-success' : i === idx ? 'bg-accent' : 'bg-subtle',
+                i < position ? 'bg-success' : i === position ? 'bg-accent' : 'bg-subtle',
               )}
             />
           ))}
         </div>
 
-        {/* status line: live step (left) · drafted-so-far + percent (right) */}
+        {/* status line: live step (left) · saved drafts + stage (right) */}
         <div className="relative z-[1] mt-3 flex items-center justify-between gap-3">
           <span className="min-w-0 truncate text-xs text-foreground-tertiary">{status}</span>
           <span className="shrink-0 text-xs text-foreground-secondary">
-            {t('ingest.pageCount', { count: pages })}
-            {idx >= 0 && <span className="font-mono tabular-nums"> · {idx + 1}/{PHASES.length}</span>}
+            {progress && <span>{t('studio.drafts', progress)}</span>}
+            {position >= 0 && <span className="font-mono tabular-nums">{progress && ' · '}{position + 1}/{steps.length}</span>}
           </span>
         </div>
       </button>

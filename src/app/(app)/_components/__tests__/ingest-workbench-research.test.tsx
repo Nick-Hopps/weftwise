@@ -129,6 +129,49 @@ describe('采集页', () => {
     vi.unstubAllGlobals();
   });
 
+  it('原文对照请求返回后仍停留在原文标签，来源按归档目标获取', async () => {
+    restoredJobs = [
+      {
+        id: 'studio',
+        subjectId: SUBJECT_ID,
+        paramsJson: JSON.stringify({ filename: 's.md' }),
+        status: 'running',
+        createdAt: '2026-12-18',
+      },
+    ];
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((url, init) => {
+      if (String(url).includes('/studio/preview?')) {
+        const params = new URL(String(url), 'http://localhost').searchParams;
+        return Promise.resolve(
+          json({
+            status: 'running',
+            attempt: 1,
+            selected: 'a',
+            pages: [
+              { slug: 'a', title: 'Title', summary: 'Intro', update: false, stage: 'draft', saved: 0, total: 0 },
+            ],
+            body: '已保存的初稿',
+            headings: [],
+            images: [],
+            links: [],
+            sources:
+              params.get('sources') === '1' && params.get('subjectId') === SUBJECT_ID
+                ? [{ name: 'demo', matched: true, text: '原文已经返回' }]
+                : [],
+          }),
+        );
+      }
+      return original(url, init);
+    });
+    stream.events = [{ type: 'ingest:planned', data: { data: { total: 1 } } }];
+    mount();
+    fireEvent.click(await screen.findByText('s.md'));
+    await screen.findByText('已保存的初稿');
+    fireEvent.click(screen.getByRole('button', { name: '原文对照' }));
+    expect(await screen.findByText('原文已经返回')).toBeTruthy();
+  });
+
   it('自动入口能纠正链接为纯文本，刷新保留选择和归档主题，确认前不发送', async () => {
     const view = mount();
     const field = screen.getByRole('textbox', { name: '添加资料' });
@@ -318,6 +361,33 @@ describe('采集页', () => {
     expect(!!screen.queryByRole('button', { name: '重试' })).toBe(canRetry);
   });
 
+  it.each([
+    ['url', '重新抓取并重试'],
+    ['raw', '继续 · 1/2 个页面'],
+    ['multi', '继续 · 1/2 个页面'],
+    ['prompt', '继续 · 1/2 个页面'],
+    [undefined, '重试'],
+  ] as const)('失败后按来源 %s 判断下次能否续跑，保留的草稿不代表能继续', async (sourceKind, label) => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    const checkpointProgress = { plan: true, chunkSummaries: 3, writerPages: 1, totalPages: 2 };
+    vi.mocked(fetch).mockImplementation((url, init) => {
+      if (String(url) === '/api/ingest?subjectId=' + SUBJECT_ID) return Promise.resolve(json([{
+        subjectId: SUBJECT_ID, id: 'retry', sourceName: '样本', queueStatus: 'failed', createdAt: '2026-12-16',
+        checkpointProgress,
+      }]));
+      if (String(url) === '/api/jobs/retry') return Promise.resolve(json({ checkpointProgress }));
+      return original(url, init);
+    });
+    stream.status = 'failed';
+    stream.events = [
+      { type: 'ingest:start', data: { data: { sourceKind } } },
+      { type: 'job:failed', data: { message: '抓取超时' } },
+    ];
+    mount();
+    fireEvent.click(await screen.findByText('样本'));
+    expect(screen.getByRole('button', { name: label })).toBeTruthy();
+  });
+
   it('用户取消的任务显示已取消，详情不再提供重试', async () => {
     stream.status = 'failed';
     restoredJobs = [
@@ -469,6 +539,7 @@ describe('采集页', () => {
     });
     stream.status = 'failed';
     stream.events = [
+      { type: 'ingest:start', data: { data: { sourceKind: 'url' } } },
       { type: 'ingest:auth-required', id: 'event-b', data: { data: {
         code: 'url-auth-required', status: 401, sourceId: 'src-b', authOrigin: 'https://example.invalid',
       } } },
@@ -556,6 +627,35 @@ describe('采集页', () => {
     expect(screen.getByText(/上次结果 · 1/)).toBeTruthy();
   });
 
+  it('预览失败降级时依照页面目录顺序推荐', async () => {
+    history.replaceState(null, '', '/ingest?task=old');
+    stream.status = 'completed';
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((url, init) => {
+      if (String(url).includes('/preview?')) return Promise.resolve(json({}, 503));
+      if (String(url) === '/api/jobs/old')
+        return Promise.resolve(
+          json({
+            id: 'old',
+            type: 'ingest',
+            subjectId: 'b',
+            status: 'completed',
+            paramsJson: '{}',
+            resultJson: JSON.stringify({ pagesCreated: ['a', 'b'] }),
+          }),
+        );
+      if (String(url).startsWith('/api/pages?subjectId=b'))
+        return Promise.resolve(
+          json([
+            { slug: 'b', title: 'B', tags: [] },
+            { slug: 'a', title: 'A', tags: [] },
+          ]),
+        );
+      return original(url, init);
+    });
+    mount();
+    expect((await screen.findByRole('link', { name: '开始阅读' })).getAttribute('href')).toBe('/wiki/b?s=books');
+  });
   it('文章目录读取失败可单独重试，不重新采集', async () => {
     history.replaceState(null, '', '/ingest?task=old');
     stream.status = 'completed';
