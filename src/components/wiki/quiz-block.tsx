@@ -18,13 +18,44 @@ import { useApiFetch } from '@/lib/api-fetch';
 import { fnv1a } from '@/lib/stable-hash';
 import type { EvidenceKind, EvidenceStrength, QuizBlockLocation, QuizVariant } from '@/lib/contracts';
 
+/** 只读回显的历史自评记录（由阅读页从 `/api/mastery?slug=` 映射而来）。 */
+export interface QuizEvidenceRecord {
+  anchor: string | null;
+  questionFingerprint?: string;
+  kind: 'quiz-correct' | 'quiz-wrong';
+  createdAt: string;
+}
+
 /**
- * 阅读页独占的能力：发证据。由**最外层知道语境的调用方**显式授予，
- * 不能由中间层或展示层推断（决策 9）。
+ * 阅读页独占的能力：发证据、富文本渲染与历史自评回显。由**最外层知道语境的调用方**显式授予，
+ * 不能由中间层或展示层推断（决策 9）。`renderRichText` 由 markdown-client 注入，
+ * 避免 quiz-block 反向静态 import markdown-client 形成循环依赖。
  */
 export interface QuizInteractiveContext {
   pageSlug: string;
   subjectSlug: string;
+  /** 只读富文本渲染（Markdown + KaTeX），不授予交互、选区或标题锚点能力。 */
+  renderRichText?: (text: string) => ReactNode;
+  /** 本页最近的自评证据，用于只读回显。 */
+  previousGrades?: QuizEvidenceRecord[];
+  /** 自评保存成功后通知上层刷新掌握度缓存。 */
+  onRecorded?: () => void;
+}
+
+/** 按 anchor 或题干指纹匹配最近一次测验自评。 */
+export function latestQuizGrade(
+  records: QuizEvidenceRecord[] | undefined,
+  match: { anchor: string; questionFingerprint?: string },
+): QuizEvidenceRecord | undefined {
+  let latest: QuizEvidenceRecord | undefined;
+  for (const record of records ?? []) {
+    const matched =
+      record.anchor === match.anchor ||
+      (match.questionFingerprint !== undefined && record.questionFingerprint === match.questionFingerprint);
+    if (!matched) continue;
+    if (!latest || record.createdAt > latest.createdAt) latest = record;
+  }
+  return latest;
 }
 
 export interface QuizBlockProps extends React.ComponentPropsWithoutRef<'div'> {
@@ -114,6 +145,17 @@ export function QuizBlock({ quizId, questionFingerprint, interactive, location, 
   );
 }
 
+function HistoryNote({ record }: { record: QuizEvidenceRecord }) {
+  const { t, formatDate } = useI18n();
+  const correct = record.kind === 'quiz-correct';
+  return (
+    <span data-quiz-history={correct ? 'correct' : 'wrong'} className="text-foreground-tertiary">
+      {t(correct ? 'wiki.quiz.lastCorrect' : 'wiki.quiz.lastWrong')} ·{' '}
+      {formatDate(record.createdAt, { dateStyle: 'medium' })}
+    </span>
+  );
+}
+
 function Grade({ interactive, anchor, hasAnswer, questionFingerprint, locked, onSaving }: {
   interactive: QuizInteractiveContext; anchor: string; hasAnswer: boolean;
   questionFingerprint?: string; locked?: boolean; onSaving?: (saving: boolean) => void;
@@ -123,6 +165,7 @@ function Grade({ interactive, anchor, hasAnswer, questionFingerprint, locked, on
   const [graded, setGraded] = useState<'correct' | 'wrong' | null>(null);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const previous = latestQuizGrade(interactive.previousGrades, { anchor, questionFingerprint });
   const grade = async (outcome: 'correct' | 'wrong') => {
     if (locked || saving || graded) return;
     onSaving?.(true);
@@ -134,12 +177,17 @@ function Grade({ interactive, anchor, hasAnswer, questionFingerprint, locked, on
     });
     setSaving(false);
     onSaving?.(false);
-    if (saved) setGraded(outcome);
-    else setFailed(true);
+    if (saved) {
+      setGraded(outcome);
+      interactive.onRecorded?.();
+    } else {
+      setFailed(true);
+    }
   };
   return (
     <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3 text-xs">
       {failed && <span role="alert" className="w-full text-danger">{t('wiki.quiz.saveError')}</span>}
+      {!graded && previous && <HistoryNote record={previous} />}
       {graded ? (
         <span role="status" data-quiz-result={graded}>
           {graded === 'correct' ? <Check aria-hidden className="h-4 w-4" /> : <RefreshCw aria-hidden className="h-4 w-4" />}
@@ -213,7 +261,11 @@ function Practice({ interactive, location, parent, questionFingerprint }: {
       {question && (
         <div className="mb-2 rounded-lg border border-border bg-subtle p-4">
           <div className="mb-1 text-xs font-medium text-foreground-secondary">{t('wiki.quiz.newQuestion')}</div>
-          <div className="whitespace-pre-wrap">{question.question}</div>
+          {interactive.renderRichText ? (
+            <div className="min-w-0 [&_p]:my-0">{interactive.renderRichText(question.question)}</div>
+          ) : (
+            <div className="whitespace-pre-wrap">{question.question}</div>
+          )}
           {!revealed ? (
             <button type="button" data-quiz-reveal onClick={() => setRevealed(true)} className="mt-2 text-xs font-medium text-link">
               {t('wiki.quiz.reveal')}
@@ -221,7 +273,11 @@ function Practice({ interactive, location, parent, questionFingerprint }: {
           ) : (
             <>
               <div className="mt-3 text-xs font-medium text-foreground-secondary">{t('wiki.quiz.answer')}</div>
-              <div className="whitespace-pre-wrap">{question.answer}</div>
+              {interactive.renderRichText ? (
+                <div className="min-w-0 [&_p]:my-0">{interactive.renderRichText(question.answer)}</div>
+              ) : (
+                <div className="whitespace-pre-wrap">{question.answer}</div>
+              )}
               <Grade interactive={interactive} locked={status === 'loading'} onSaving={setSaving}
                 questionFingerprint={questionFingerprint} anchor={`variant:${parent}:${fnv1a(question.question)}`} hasAnswer />
             </>

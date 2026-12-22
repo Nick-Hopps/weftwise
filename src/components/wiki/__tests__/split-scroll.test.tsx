@@ -12,6 +12,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
 const notes = vi.hoisted(() => vi.fn<() => object>(()=>({cards:[]})));
 vi.mock('@/hooks/use-explain-cards', () => ({ useExplainCards: notes }));
 vi.mock('@/hooks/use-highlights', () => ({ usePageHighlights: () => ({ highlights: [] }) }));
+vi.mock('@/hooks/use-page-mastery', () => ({ usePageMastery: () => ({ previousGrades: [], invalidate: () => {} }) }));
 const fetchSources = vi.hoisted(() => vi.fn(() => Promise.resolve(Response.json({ sources: [
   { id: '1', name: 'intro.md', format: 'text', added: '2026-12-16', text: 'First' },
   { id: '2', name: 'intro-v2.md', format: 'text', title: 'Corrections', added: '2026-12-16', text: 'Revised' },

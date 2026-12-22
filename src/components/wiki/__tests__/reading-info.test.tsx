@@ -68,12 +68,17 @@ it('信息随当前页面的高亮和解释更新，不重复请求。对照入�
   expect(screen.getByText('Deep explanations').nextElementSibling?.textContent).toBe('1');
   expect(screen.getByRole('link', { name: 'Subject history' }).getAttribute('href')).toBe('/history?s=ml');
   expect(await screen.findByText('Reading · 72%')).toBeTruthy();
-  expect(request).toHaveBeenCalledOnce();
+  const calls = (prefix: string) => request.mock.calls.filter(([url]) => url.startsWith(prefix)).map(([url]) => url);
+  expect(calls('/api/reading-progress')).toHaveLength(1);
+  expect(calls('/api/mastery?')).toHaveLength(1);
+  expect(calls('/api/sources?')).toEqual([]);
   client.setQueryData(['highlights', 'one', 'target'], { highlights: [{ id: '1' }] });
   await waitFor(() => expect(screen.getByText('Highlights').nextElementSibling?.textContent).toBe('1'));
+  expect(calls('/api/reading-progress')).toHaveLength(1);
+  expect(calls('/api/mastery?')).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: 'Compare with sources' }));
   await screen.findByRole('combobox');
-  expect(request).toHaveBeenCalledTimes(2);
+  expect(calls('/api/sources?')).toEqual(['/api/sources?slug=target&subjectId=one']);
   expect(request).toHaveBeenCalledWith('/api/sources?slug=target&subjectId=one', expect.anything());
 });
 

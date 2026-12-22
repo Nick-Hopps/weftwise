@@ -41,6 +41,7 @@ import { findScrollContainer, restoreViewportTop, viewportTopWithin } from '@/li
 import { extractArticleToc } from '@/lib/article-toc';
 import type { PageSourceDoc, ReadingConnectionsData, ReadingFooterData, ReadingScope } from '@/lib/contracts';
 import { useI18n } from '@/components/i18n-provider';
+import { usePageMastery } from '@/hooks/use-page-mastery';
 
 interface BacklinkItem {
   key: string;
@@ -216,6 +217,8 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const canAnnotate = Boolean(
     subject.id && subject.slug === props.subjectSlug && (!reading || subject.id === reading.subjectId),
   );
+  // 与阅读助手「信息」Tab 共用同一缓存键，避免重复请求。
+  const mastery = usePageMastery(subject.id, slug, canAnnotate && Boolean(reading));
   const key = JSON.stringify([props.subjectSlug, slug, reading?.subjectId, reading?.bodyVersion, attempt]);
   const ready = !reading || canAnnotate;
   const current = ready && result?.key === key ? result : undefined;
@@ -310,8 +313,13 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const tocHeadings = useMemo(() => extractArticleToc(props.content), [props.content]);
   // memo 化：renderMarkdown 的 useMemo 依赖它，每次渲染新建对象会让整篇正文重渲。
   const interactive = useMemo(
-    () => ({ pageSlug: slug, subjectSlug: props.subjectSlug }),
-    [slug, props.subjectSlug],
+    () => ({
+      pageSlug: slug,
+      subjectSlug: props.subjectSlug,
+      previousGrades: mastery.previousGrades,
+      onRecorded: mastery.invalidate,
+    }),
+    [slug, props.subjectSlug, mastery.previousGrades, mastery.invalidate],
   );
 
   // D5 读完埋点。挂一次即可——下面 split / 普通两个 return 分支互斥，

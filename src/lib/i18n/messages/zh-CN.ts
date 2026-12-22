@@ -748,6 +748,8 @@ export const zhCN = {
   'wiki.quiz.gotItWrong': '我答错了',
   'wiki.quiz.loggedCorrect': '已记录',
   'wiki.quiz.loggedWrong': '已记录，后续会多讲一些',
+  'wiki.quiz.lastCorrect': '上次自评：答对',
+  'wiki.quiz.lastWrong': '上次自评：需复习',
   'wiki.editor.loadError': '无法加载页面进行编辑。',
   'wiki.editor.loading': '正在加载编辑器…',
   'wiki.editor.back': '返回页面',

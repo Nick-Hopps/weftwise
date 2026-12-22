@@ -755,6 +755,8 @@ export const en = {
   'wiki.quiz.gotItWrong': 'I got it wrong',
   'wiki.quiz.loggedCorrect': 'Logged — nice',
   'wiki.quiz.loggedWrong': 'Logged — we’ll explain this more',
+  'wiki.quiz.lastCorrect': 'Last self-grade: Correct',
+  'wiki.quiz.lastWrong': 'Last self-grade: Needs review',
   'wiki.editor.loadError': 'Failed to load page for editing.',
   'wiki.editor.loading': 'Loading editor…',
   'wiki.editor.back': 'Back to page',
