@@ -330,6 +330,16 @@ it('原文对照在对照容器内分栏展示正文与原文摘录，小标题�
   expect(within(footer).getByRole('button', { name: 'Draft preview' })).toBeTruthy();
 });
 
+it('原文对照的容器查询挂在纸面外框上，避免内边距吃掉 1440 宽屏下的 760px 阈值', () => {
+  render(<IngestLiveView {...props} />);
+  const footer = document.querySelector('footer')!;
+  fireEvent.click(within(footer).getByRole('button', { name: 'Compare sources' }));
+  const compare = document.querySelector('[data-ingest-compare]') as HTMLElement;
+  const article = compare.closest('article')!;
+  expect(article.className).toContain('[container-type:inline-size]');
+  expect(compare.parentElement!.className).not.toContain('container-type');
+});
+
 it('原文对照在 760px 内容容器断点下才并排，并限制双栏高度独立滚动', () => {
   const css = readFileSync('src/app/globals.css', 'utf8');
   expect(css).toMatch(/\.ingest-compare\s*\{[^}]*display:\s*grid/);

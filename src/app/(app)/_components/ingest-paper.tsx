@@ -197,7 +197,7 @@ export function IngestPaper({
   const headings = preview.headings.length ? preview.headings : rendered;
   const active = running && page.total > 0 && page.saved < page.total ? preview.headings[page.saved] : null;
   return (
-    <article className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface shadow-xs">
+    <article className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface shadow-xs [container-type:inline-size]">
       <div className="flex flex-wrap items-center justify-between gap-x-3 border-b border-border px-3 sm:px-5">
         <div className="flex min-w-0 gap-4 overflow-x-auto">
           {(Object.keys(labels) as Tab[])
@@ -232,7 +232,7 @@ export function IngestPaper({
           </Button>
         )}
       </div>
-      <div className="ingest-content space-y-4 p-4 [container-type:inline-size] sm:p-6 xl:p-8">
+      <div className="ingest-content space-y-4 p-4 sm:p-6 xl:p-8">
         <div className="flex flex-wrap items-center gap-3 text-xs text-foreground-secondary">
           <span className="rounded-md bg-accent-subtle px-2 py-1 font-medium text-accent-strong">
             {t(
