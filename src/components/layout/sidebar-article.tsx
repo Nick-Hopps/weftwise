@@ -1,40 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import { Bookmark, Check, FileText } from 'lucide-react';
+import { Bookmark, FileText } from 'lucide-react';
 import type { ReadingSummary, WikiPage } from '@/lib/contracts';
 import { cn } from '@/lib/cn';
 import { readingLabel, resumeHref } from '@/lib/reading-navigation';
 import { useI18n } from '@/components/i18n-provider';
-
-function ReadingRing({ progress }: { progress: number }) {
-  if (progress === 100)
-    return (
-      <span
-        className="grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full bg-success text-surface"
-        aria-hidden
-      >
-        <Check className="h-2.5 w-2.5" strokeWidth={3} />
-      </span>
-    );
-  return (
-    <svg className="h-3.5 w-3.5 shrink-0 -rotate-90" aria-hidden viewBox="0 0 16 16" fill="none">
-      <circle cx="8" cy="8" r="6" className="stroke-foreground-tertiary/85" strokeWidth="1.3" />
-      {progress > 0 && (
-        <circle
-          cx="8"
-          cy="8"
-          r="6"
-          className="stroke-accent"
-          pathLength="100"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-          strokeDasharray={progress + ' 100'}
-        />
-      )}
-    </svg>
-  );
-}
+import { ReadingRing } from '@/components/shared/reading-ring';
 
 export function SidebarArticle({
   page,

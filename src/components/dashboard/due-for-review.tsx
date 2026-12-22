@@ -1,14 +1,15 @@
 'use client';
 
 import Link from 'next/link';
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { RotateCcw } from 'lucide-react';
-import { SectionLabel } from '@/components/ui/panel';
 import { useI18n } from '@/components/i18n-provider';
 import { useApiFetch } from '@/lib/api-fetch';
 import { useUIStore } from '@/stores/ui-store';
 import type { MasteryDueResult } from '@/lib/contracts';
 import { wikiPageHref } from '@/lib/subject-nav';
+import { cn } from '@/lib/cn';
 
 const DAY_MS = 86_400_000;
 
@@ -36,6 +37,7 @@ export function overdueDays(dueAt: string, now: Date): number {
  */
 export function DueForReview({ subjectSlug }: { subjectSlug?: string } = {}) {
   const { t } = useI18n();
+  const [expanded, setExpanded] = useState(false);
   const apiFetch = useApiFetch();
   const subjectId = useUIStore((s) => s.currentSubjectId);
   const storeSlug = useUIStore((s) => s.currentSubjectSlug);
@@ -56,33 +58,63 @@ export function DueForReview({ subjectSlug }: { subjectSlug?: string } = {}) {
 
   const now = new Date();
   const remaining = data.total - data.entries.length;
+  const collapsible = data.entries.length > 3;
+  const visible = expanded ? data.entries : data.entries.slice(0, 3);
+  const showRemaining = (!collapsible || expanded) && remaining > 0;
 
   return (
     <section aria-labelledby="due-for-review-heading">
-      <div className="mb-3 flex items-center justify-between">
-        <SectionLabel id="due-for-review-heading">{t('dashboard.review.title')}</SectionLabel>
-        <span className="font-mono text-xs text-foreground-tertiary">{data.total}</span>
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2
+            id="due-for-review-heading"
+            className="flex items-baseline gap-2 text-base font-semibold"
+          >
+            {t('dashboard.review.title')}
+            <span className="rounded-full bg-warning-bg px-2 py-0.5 text-xs font-medium tabular-nums text-warning">
+              {data.total}
+            </span>
+          </h2>
+          <p className="mt-1 text-xs text-foreground-tertiary">{t('dashboard.review.hint')}</p>
+        </div>
+        {collapsible && (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((value) => !value)}
+            className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-accent-strong transition-colors hover:bg-subtle focus-ring"
+          >
+            {t(expanded ? 'dashboard.review.collapse' : 'dashboard.review.expand', {
+              count: data.entries.length,
+            })}
+          </button>
+        )}
       </div>
-      <p className="mb-3 text-xs text-foreground-tertiary">{t('dashboard.review.hint')}</p>
-      <ul className="divide-y divide-border-subtle border-y border-border-subtle">
-        {data.entries.map((entry) => {
+      <ul className="rounded-xl border border-border bg-surface divide-y divide-border-subtle overflow-hidden">
+        {visible.map((entry) => {
           const days = overdueDays(entry.dueAt, now);
           return (
             <li key={entry.slug}>
               <Link
                 href={wikiReviewHref(entry.slug, resolvedSlug)}
-                className="group flex min-h-12 items-center gap-3 px-2 py-2 transition-colors hover:bg-subtle focus-ring sm:px-3"
+                className="group flex min-h-12 items-center gap-3 px-4 py-2.5 transition-colors hover:bg-subtle focus-ring sm:px-5"
               >
                 <RotateCcw
                   className="h-3.5 w-3.5 shrink-0 text-foreground-tertiary transition-colors group-hover:text-accent"
                   aria-hidden
                 />
-                <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground transition-colors group-hover:text-accent-strong">
+                <span
+                  title={entry.title}
+                  className="min-w-0 flex-1 truncate text-sm font-medium text-foreground transition-colors group-hover:text-accent-strong"
+                >
                   {entry.title}
                 </span>
-                {/* 不用 font-mono：这是中英混排的标签，等宽会把 CJK 拉散；
-                    只要 tabular-nums 保证数字列稳定即可。 */}
-                <span className="shrink-0 text-xs tabular-nums text-foreground-tertiary">
+                <span
+                  className={cn(
+                    'shrink-0 rounded-sm px-1.5 py-0.5 text-xs tabular-nums',
+                    days === 0 ? 'bg-accent-subtle text-accent-strong' : 'bg-warning-bg text-warning',
+                  )}
+                >
                   {days === 0
                     ? t('dashboard.review.dueToday')
                     : t('dashboard.review.overdueDays', { count: days })}
@@ -91,8 +123,8 @@ export function DueForReview({ subjectSlug }: { subjectSlug?: string } = {}) {
             </li>
           );
         })}
-        {remaining > 0 && (
-          <li className="px-2 py-2 text-xs text-foreground-tertiary sm:px-3">
+        {showRemaining && (
+          <li className="px-4 py-2 text-xs text-foreground-tertiary sm:px-5">
             {t('dashboard.review.more', { count: remaining })}
           </li>
         )}
