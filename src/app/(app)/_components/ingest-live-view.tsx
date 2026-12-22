@@ -57,6 +57,8 @@ interface IngestLiveViewProps {
   onSelect?: (slug: string) => void;
   onCompare?: (open: boolean) => void;
   previewError?: boolean;
+  loadingPage?: boolean;
+  loadingCompleted?: boolean;
   reloadPreview?: () => void;
   disconnected?: boolean;
   onReconnect?: () => void;
@@ -109,6 +111,8 @@ export function IngestLiveView(props: IngestLiveViewProps) {
     queued,
     disconnected,
     preview,
+    loadingPage,
+    loadingCompleted,
     onSelect,
     onCompare,
   } = props;
@@ -323,7 +327,7 @@ export function IngestLiveView(props: IngestLiveViewProps) {
             })}
           </ol>
         )}
-        {done && start && (
+        {done && start && !loadingCompleted && (
           <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/25 bg-accent-subtle p-4">
             <div className="min-w-0 flex-1">
               <p className="text-xs text-accent-strong">{t(preferred ? 'studio.first' : 'studio.recommended')}</p>
@@ -452,6 +456,7 @@ export function IngestLiveView(props: IngestLiveViewProps) {
                 compare={onCompare ?? (() => {})}
                 verification={verification && activityText(verification, bySlug, t)}
                 running={running && activity.get(selected.slug)?.type === 'ingest:working'}
+                loading={loadingPage || loadingCompleted}
               />
             ) : done ? (
               <div className="flex flex-wrap gap-3">

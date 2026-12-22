@@ -168,7 +168,7 @@ describe('采集页', () => {
     mount();
     fireEvent.click(await screen.findByText('s.md'));
     await screen.findByText('已保存的初稿');
-    fireEvent.click(screen.getByRole('button', { name: '原文对照' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '原文对照' })[0]);
     expect(await screen.findByText('原文已经返回')).toBeTruthy();
   });
 

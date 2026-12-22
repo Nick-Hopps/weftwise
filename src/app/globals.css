@@ -605,6 +605,13 @@
   .studio-pages { flex-direction: row; scroll-snap-type: x proximity; }
   .studio-pages > button { flex: 0 0 clamp(155px, 43%, 225px); scroll-snap-align: start; }
 }
+/* 采集原文对照：纸面内容区自身宽度 ≥ 760px 时才真并排，两栏各自限高独立滚动。 */
+.ingest-compare { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
+.ingest-compare > * { min-width: 0; }
+@container (min-width: 760px) {
+  .ingest-compare { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .ingest-compare .ingest-compare-scroll { max-height: 65vh; overflow-y: auto; }
+}
 @container (max-width: 540px) {
   .studio-phases { gap: 4px; }
   .studio-phases > li > span { flex-direction: column; font-size: 11px; }
