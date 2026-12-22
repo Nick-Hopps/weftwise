@@ -103,6 +103,8 @@ it('信息页复用掌握度缓存并展示状态、置信度、证据条数、�
   expect(toggle.getAttribute('aria-expanded')).toBe('true');
   expect(screen.getByText(/Self-test passed/)).toBeTruthy();
   expect(screen.getByText('Read to the end')).toBeTruthy();
+  // 内部证据锚点（题目哈希）不对用户展示。
+  expect(screen.queryByText(/第一段/)).toBeNull();
   fireEvent.click(toggle);
   expect(screen.queryByText(/Self-test passed/)).toBeNull();
   const masteryCalls = request.mock.calls.filter(([url]) => String(url).startsWith('/api/mastery'));

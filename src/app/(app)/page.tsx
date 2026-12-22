@@ -14,7 +14,6 @@ import { RecentPages } from '@/components/dashboard/recent-pages';
 import { Explorer } from '@/components/dashboard/explorer';
 import { buildExploration } from '@/components/dashboard/exploration';
 import { getServerI18n } from '@/lib/i18n/server';
-import { withSubjectParam } from '@/lib/subject-nav';
 import { DashboardHero } from './_components/dashboard-hero';
 import { DashboardIngestHero } from './_components/dashboard-ingest-hero';
 
@@ -23,7 +22,7 @@ export default async function DashboardPage({
 }: {
   searchParams?: Promise<{ s?: string | string[] }>;
 }) {
-  const { t, formatDate, formatNumber } = await getServerI18n();
+  const { t, formatNumber } = await getServerI18n();
   const requested = (await searchParams)?.s;
   const slug = Array.isArray(requested) ? requested[0] : requested;
   const cookie = (await cookies()).get('wiki_subject')?.value ?? GENERAL_SUBJECT_SLUG;

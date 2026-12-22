@@ -116,6 +116,36 @@ it('换题按变体锚点回显历史自评', async () => {
   expect(pane.querySelector('[data-quiz-history]')?.getAttribute('data-quiz-history')).toBe('wrong');
 });
 
+it('原题与变体的历史自评不按共享的父题指纹互相串显', async () => {
+  const quiz = { question: '举出另一种能量单位。', answer: '千瓦时' };
+  api.mockResolvedValueOnce(Response.json(quiz));
+  const probe = render(renderMarkdown(block));
+  const quizId = probe.container.querySelector('[data-quiz-id]')!.getAttribute('data-quiz-id')!;
+  const fingerprint = probe.container.querySelector('[data-question-fingerprint]')?.getAttribute('data-question-fingerprint');
+  cleanup();
+  expect(fingerprint).toMatch(/^[0-9a-f]{8}$/);
+
+  const withVariant = render(article({
+    previousGrades: [
+      { anchor: quizId, questionFingerprint: fingerprint!, kind: 'quiz-correct', createdAt: '2026-12-21T10:00:00.000Z' },
+    ],
+  }));
+  fireEvent.click(pick(withVariant.container, '[data-quiz-variant]'));
+  const pane = withVariant.container.querySelector<HTMLElement>('[data-practice]')!;
+  await waitFor(() => expect(pane.textContent).toContain(quiz.question));
+  fireEvent.click(pick(pane, '[data-quiz-reveal]'));
+  expect(pane.querySelector('[data-quiz-history]')).toBeNull();
+  cleanup();
+
+  const { fnv1a } = await import('@/lib/stable-hash');
+  const withVariantRecord = render(article({
+    previousGrades: [
+      { anchor: `variant:${quizId}:${fnv1a(quiz.question)}`, questionFingerprint: fingerprint!, kind: 'quiz-wrong', createdAt: '2026-12-21T10:00:00.000Z' },
+    ],
+  }));
+  expect(withVariantRecord.container.querySelector('[data-quiz-history]')).toBeNull();
+});
+
 it('自评保存成功后触发 onRecorded，失败不触发', async () => {
   const onRecorded = vi.fn();
   api.mockResolvedValueOnce(new Response('', { status: 503 })).mockResolvedValueOnce(Response.json({ ok: true }));

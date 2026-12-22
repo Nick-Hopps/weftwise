@@ -25,7 +25,7 @@
 | `subject-switcher.tsx` | 主题菜单按键和点击共用当前可见的入口。选择后由 `useSwitchSubject` 对齐 store 与 cookie，失效相关缓存并刷新。可进入新建或管理主题 |
 | `context-panel.tsx` / `reading-dock.tsx` | 目录、批注、关联、信息四页签（批注由正文经 portal 注入）。通过 Portal 复用正文目录和进度，桌面工具栏接收来源对照和编辑动作。阅读模式的调宽与复位不写设备偏好。信息页复用正文的阅读状态、高亮和解释数量、对照入口及主题历史 |
 | `context-panel-sheet.tsx` | 手机和窄桌面复用 ContextDrawer。切页或切换主题立即关闭，退场只保留原页面，避免切换期间用旧主题查询新路径。窄桌面抽屉暂时隐藏问答，不卸载对话。 |
-| `context-panel-context-tab.tsx` | 关联展示迷你图和出入链。信息展示字词数、时间、标签、来源、本页掌握度与最近证据；来源行按 `/api/sources` 对齐，命中可点击打开来源对照并选中文档，旁附 `/sources/<id>?s=` 外链，未关联文本保持只读。按主题 ID 和 slug 查询，失败可重试，跨主题链接显示所属主题，身份未解析时不跳转 |
+| `context-panel-context-tab.tsx` | 关联展示迷你图和出入链。信息展示字词数、时间、标签、来源、本页掌握度与最近证据（只显示证据类型与日期，不暴露内部锚点）；来源行按 `/api/sources` 对齐，命中可点击打开来源对照并选中文档，旁附 `/sources/<id>?s=` 外链，未关联文本保持只读。按主题 ID 和 slug 查询，失败可重试，跨主题链接显示所属主题，身份未解析时不跳转 |
 | `ask-ai-floating-panel.tsx` | 无锚点时默认右下，桌面可拖动、键盘调宽高和最小化。1280px 起可停靠在阅读助手处，保留原页签。对照、编辑与专注布局禁止停靠。进入专注或编辑仅在切换时收起停靠问答，仍可主动恢复为悬浮。手机使用底部面板。重复触发只聚焦，不替换聊天实例 |
 | `context-panel-chat-tab.tsx` | Ask AI 工作面 memo 边界：尺寸拖动时保持聊天子树稳定，内部复用 `chat-interface`，发问 body 含 subjectId |
 | `settings-dialog.tsx` | 桌面双栏、窄屏上下布局。统一 `app-settings` 查询和串行写入。保留未提交的表单，关闭前提醒。排版或内容语言提交失败即使在关闭窗口后仍可重试或还原 |
@@ -85,7 +85,7 @@
 - `tag-link.tsx` 普通标签使用纸签外观，保留原主题的标签链接。
 - `frontmatter-display.tsx` 显示标题、标签、最近日期、估算阅读分钟及来源入口。
 - `quiz-block.tsx` 中的 Practice 只接受阅读页显式传入的身份和顶层块位置。临时题在原文锚点之外显示。原题与换题共用 Grade，`useAppendEvidence` 用当前阅读页的 subjectSlug 归属自评，在写入成功后才显示已记录。临时题的题干和答案不写入证据。
-- `quiz-block.tsx` —— `[!quiz]` callout 的渲染形态：答案折叠开关（用 `hidden` 属性，**六个消费方一视同仁**——「不剧透」是内容呈现决定）+ 判分按钮（**仅传入 `interactive` 时**）。兼容有 / 无答案两种形态：存量页没有 `---`，退化为直接自评。`quizEvidenceFor(outcome, hasAnswer)` 纯函数承载决策 5 的 strength 不对称——揭晓后判对 strong、无答案自评答对 weak、判错恒 strong。揭晓前回显最近一次自评（含带答案折叠的原题）；变体题干/答案经 `renderRichText` 渲染公式，不依赖 React Query；自评成功后通过 `onRecorded` 失效掌握度查询
+- `quiz-block.tsx` —— `[!quiz]` callout 的渲染形态：答案折叠开关（用 `hidden` 属性，**六个消费方一视同仁**——「不剧透」是内容呈现决定）+ 判分按钮（**仅传入 `interactive` 时**）。兼容有 / 无答案两种形态：存量页没有 `---`，退化为直接自评。`quizEvidenceFor(outcome, hasAnswer)` 纯函数承载决策 5 的 strength 不对称——揭晓后判对 strong、无答案自评答对 weak、判错恒 strong。揭晓前回显最近一次自评（含带答案折叠的原题）；按锚点或题干指纹匹配时，指纹回退只用于原题，变体只按自身锚点匹配（变体证据仍带父题指纹供练习报告配对，但不在 UI 串显）；变体题干/答案经 `renderRichText` 渲染公式，不依赖 React Query；自评成功后通过 `onRecorded` 失效掌握度查询
 - `use-page-read-beacon.ts` 🆕 —— D5 读完埋点：滚动到底（复用 `reading-progress` 已导出的纯函数 `calculateReadingProgress`）**且**可见停留 ≥30s 才发一条 `page-read`，会话内按 `subject:slug` 去重。**不改 `ReadingProgress`**——它是纯展示组件，没有也不该有页面身份
 - `page-skeleton.tsx` —— loading skeleton
 - `page-editor.tsx` 用 `['editor', subjectId, requestedSlug]` 和 `view=edit` 取得完整原文。Ctrl/⌘ + S 与按钮共用带版本的 PUT，跳过空白、输入法组合、重复键和在途保存。保存回执只清除对应草稿，保存期间的新输入，包括撤销到原文，保留在新基准上。
@@ -286,7 +286,7 @@ src/components/
 
 | 日期 | 变更 |
 |------|------|
-| 2026-12-22 | 三档体验改进（P0–P2）：新增批注页签与 `page-notes-list`，高亮浮层补换色/AI/解释/复制/删除与键盘操作；信息页签展示掌握度与可点击来源；`quiz-block` 揭晓前回显最近自评、变体经 `renderRichText` 渲染公式；复习卡片默认 3 条可展开，最近更新复用 `reading-ring`；导入冲突改对话框；任务弹层支持首读直达并隔离嵌套链接；侧栏气泡统一、探索行直达；`⌘K` 支持来源与 `>` 指令。spec 见 `docs/specs/2026-12-22-ux-improvements.md` |
+| 2026-12-22 | 三档体验改进（P0–P2）：新增批注页签与 `page-notes-list`，原题历史自评指纹回退与变体锚点隔离，高亮浮层补换色/AI/解释/复制/删除与键盘操作；信息页签展示掌握度与可点击来源；`quiz-block` 揭晓前回显最近自评、变体经 `renderRichText` 渲染公式；复习卡片默认 3 条可展开，最近更新复用 `reading-ring`；导入冲突改对话框；任务弹层支持首读直达并隔离嵌套链接；侧栏气泡统一、探索行直达；`⌘K` 支持来源与 `>` 指令。spec 见 `docs/specs/2026-12-22-ux-improvements.md` |
 | 2026-12-20 | 顶栏复用任务摘要显示初稿进度和可选的首读链接。预览复用 page-renderer 的正文字体和排版。 |
 | 2026-12-17 | 更新 `WeftwiseMark` 双带轮廓，保留尺寸、样式及装饰性语义。新增与静态品牌资产的路径一致性测试。 |
 | 2026-12-17 | 恢复浏览器历史时仅在匹配到原段落时使用段前距离。进度请求及切换到编辑器仍用原有位置格式。 |

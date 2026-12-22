@@ -37,7 +37,7 @@
 
 ### 自评数据
 
-`evidence-repo.ts` 中 `listForSubject` 可选 `practice` 只为报告从 detail 取出 questionFingerprint。原题与换题继续沿用已有证据类型、权重和原题锚点，不保存原题明文。
+`evidence-repo.ts` 中 `listForPage` 与 `listForSubject(..., { practice: true })` 会为 `quiz-correct` / `quiz-wrong` 从 detail 解析 8 位十六进制 `questionFingerprint`：前者供单页掌握度的 `recent` 回显历史自评，后者供练习报告；默认 `listForSubject` 不读取 detail，也不带该字段。原题与换题继续沿用已有证据类型、权重和原题锚点，不保存原题明文。
 
 ### `pages-repo.ts`
 
@@ -298,6 +298,7 @@ src/server/db/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-22 | `evidence-repo.listForPage` 解析自评的 `questionFingerprint` 供阅读页回显历史自评（与练习报告共用同一套校验，非自评与损坏详情不携带）；默认 `listForSubject` 契约不变。spec 见 `docs/specs/2026-12-22-ux-improvements.md` |
 | 2026-12-20 | writeForAttempt 只允许当前运行中的轮次执行同步写。显式用户取消保持原有语义，采集 Worker 取消校验执行轮次。 |
 | 2026-12-20 | 事件必须匹配当前领取次数。断点复用时取各轮一致的来源版本。预览专用 SQL 在传回 metadata_json 前限制字节数。预览策略按事件 rowid 取本轮的规划标志，重试、重新抓取网址时隔离上轮记录。 |
 | 2026-12-20 | 采集详情按键读检查点，取消状态复用 jobs-repo 的兼容判断。后台概览批量取数，不逐任务读取初稿，不改表。 |

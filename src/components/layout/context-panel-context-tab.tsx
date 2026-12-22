@@ -259,9 +259,6 @@ export function ContextPanelContextTab({ slug, view, onNavigate }: ContextTabPro
                               >
                                 <span className="min-w-0 text-foreground-secondary">
                                   {t(`evidence.kind.${row.kind}`)}
-                                  {row.anchor && (
-                                    <span className="text-foreground-tertiary"> · {row.anchor}</span>
-                                  )}
                                 </span>
                                 <time className="shrink-0 tabular-nums text-foreground-tertiary">
                                   {formatDate(row.createdAt)}

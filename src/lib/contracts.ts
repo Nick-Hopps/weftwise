@@ -1517,7 +1517,7 @@ export type MasteryState = 'unknown' | 'exposed' | 'mastered' | 'struggling';
 export type MasteryConfidence = 'none' | 'low' | 'high';
 
 export interface EvidenceRow {
-  /** 仅练习报告按需读取。缺失时不推断跨次复习。 */
+  /** 自评记录按需解析：单页掌握度回显与练习报告共用。缺失时不推断跨次复习。 */
   questionFingerprint?: string;
   kind: EvidenceKind;
   polarity: EvidencePolarity;

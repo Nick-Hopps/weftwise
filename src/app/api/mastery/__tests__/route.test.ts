@@ -106,6 +106,12 @@ describe('GET /api/mastery?slug= —— 单页', () => {
     expect(mockListForSubject).not.toHaveBeenCalled();
   });
 
+  it('单页 recent 透传自评的题干指纹供阅读页回显', async () => {
+    mockListForPage.mockReturnValue([{ ...gradedCorrect(now()), questionFingerprint: 'abcd1234' }]);
+    const body = await (await call('http://localhost/api/mastery?slug=backprop')).json();
+    expect(body.mastery.recent[0].questionFingerprint).toBe('abcd1234');
+  });
+
   it('无证据的页返回 unknown/none 而非 404', async () => {
     const body = await (await call('http://localhost/api/mastery?slug=backprop')).json();
     expect(body.mastery).toMatchObject({ state: 'unknown', confidence: 'none', recent: [] });

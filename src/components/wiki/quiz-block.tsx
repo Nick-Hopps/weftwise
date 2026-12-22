@@ -42,7 +42,15 @@ export interface QuizInteractiveContext {
   onRecorded?: () => void;
 }
 
-/** 按 anchor 或题干指纹匹配最近一次测验自评。 */
+const isVariantAnchor = (anchor: string | null | undefined) =>
+  typeof anchor === 'string' && anchor.startsWith('variant:');
+
+/**
+ * 按 anchor 或题干指纹匹配最近一次测验自评。
+ *
+ * 变体证据沿用父题的 `questionFingerprint`（练习报告据此配对隔日复习），因此指纹回退只用于原题：
+ * 原题不取变体记录，变体也只按自己的精确锚点匹配，避免不同题目之间串显。
+ */
 export function latestQuizGrade(
   records: QuizEvidenceRecord[] | undefined,
   match: { anchor: string; questionFingerprint?: string },
@@ -51,7 +59,10 @@ export function latestQuizGrade(
   for (const record of records ?? []) {
     const matched =
       record.anchor === match.anchor ||
-      (match.questionFingerprint !== undefined && record.questionFingerprint === match.questionFingerprint);
+      (!isVariantAnchor(match.anchor) &&
+        match.questionFingerprint !== undefined &&
+        !isVariantAnchor(record.anchor) &&
+        record.questionFingerprint === match.questionFingerprint);
     if (!matched) continue;
     if (!latest || record.createdAt > latest.createdAt) latest = record;
   }
