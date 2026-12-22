@@ -32,8 +32,22 @@ it('信息随当前页面的高亮和解释更新，不重复请求。对照入�
     frontmatter: { tags: [], sources: ['lesson.md'] },
     backlinks: [],
   });
-  client.setQueryData(['highlights', 'one', 'target'], { highlights: [{ id: '1' }, { id: '2' }] });
-  client.setQueryData(['explain-cards', 'one', 'target'], { cards: [{ id: 'c', status: 'ready' }] });
+  const anchor = {
+    start: 0, end: 4, markdown: 'text', prefix: '', suffix: '', quote: 'text', section: null,
+  };
+  const highlight = (id: string) => ({
+    id, subjectId: 'one', pageSlug: 'target', color: 'yellow',
+    anchor: { ...anchor, occurrence: 0 },
+    createdAt: '2026-12-20T00:00:00.000Z', updatedAt: '2026-12-20T00:00:00.000Z',
+  });
+  client.setQueryData(['highlights', 'one', 'target'], { highlights: [highlight('1'), highlight('2')] });
+  client.setQueryData(['explain-cards', 'one', 'target'], {
+    cards: [{
+      id: 'c', subjectId: 'one', pageSlug: 'target', anchor, quote: 'text', section: null,
+      contentMd: '解释', status: 'ready', collapsed: false,
+      createdAt: '2026-12-20T00:00:00.000Z', updatedAt: '2026-12-20T00:00:00.000Z',
+    }],
+  });
   const reading = { subjectId: 'one', bodyVersion: 'a'.repeat(64), resume: false };
   const request = vi.fn(async (url: string) => url.startsWith('/api/reading-progress')
     ? Response.json({bodyVersion: reading.bodyVersion, record: {furthest: 72, hasUpdate: false}})
@@ -72,7 +86,7 @@ it('信息随当前页面的高亮和解释更新，不重复请求。对照入�
   expect(calls('/api/reading-progress')).toHaveLength(1);
   expect(calls('/api/mastery?')).toHaveLength(1);
   expect(calls('/api/sources?')).toEqual([]);
-  client.setQueryData(['highlights', 'one', 'target'], { highlights: [{ id: '1' }] });
+  client.setQueryData(['highlights', 'one', 'target'], { highlights: [highlight('1')] });
   await waitFor(() => expect(screen.getByText('Highlights').nextElementSibling?.textContent).toBe('1'));
   expect(calls('/api/reading-progress')).toHaveLength(1);
   expect(calls('/api/mastery?')).toHaveLength(1);

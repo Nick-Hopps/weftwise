@@ -4,7 +4,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useRef } from 'react';
 import { HighlightsLayer } from '@/components/wiki/highlights-layer';
-import type { PageHighlight } from '@/lib/contracts';
+import { useUIStore } from '@/stores/ui-store';
+import type { PageHighlight, SelectionAnchorInput } from '@/lib/contracts';
 
 /**
  * jsdom 无布局：`getClientRects()` 恒返回空、`getBoundingClientRect()` 恒为 0。
@@ -50,10 +51,16 @@ function Harness({
   highlights,
   onRecolor = async () => {},
   onRemove = async () => {},
+  sourceVersion,
+  explaining,
+  onExplain,
 }: {
   highlights: PageHighlight[];
   onRecolor?: (id: string, color: 'orange' | 'yellow' | 'blue' | 'green') => Promise<void>;
   onRemove?: (id: string) => Promise<void>;
+  sourceVersion?: string;
+  explaining?: boolean;
+  onExplain?: (selection: SelectionAnchorInput) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   return (
@@ -65,6 +72,9 @@ function Harness({
         highlights={highlights}
         onRecolor={onRecolor}
         onRemove={onRemove}
+        sourceVersion={sourceVersion}
+        explaining={explaining}
+        onExplain={onExplain}
       />
     </div>
   );
@@ -209,6 +219,41 @@ describe('HighlightsLayer 覆盖层', () => {
 
     fireEvent.click(bar, { clientX: 999, clientY: 999 });
     expect(screen.queryByRole('toolbar', { name: 'Edit highlight' })).not.toBeNull();
+  });
+
+  it('编辑态问 AI 携带原文版本与块范围，并收起浮层', () => {
+    const sourceVersion = 'b'.repeat(64);
+    render(<Harness highlights={[highlight]} sourceVersion={sourceVersion} />);
+    fireEvent.click(screen.getByTestId('article'), { clientX: 120, clientY: 210 });
+    fireEvent.click(screen.getByRole('button', { name: 'Ask AI' }));
+    expect(useUIStore.getState().pendingChatReference?.selection).toEqual({
+      sourceVersion,
+      quote: '线性代数',
+      section: null,
+      blockStart: 0,
+      blockEnd: BODY.length,
+    });
+    expect(useUIStore.getState().askAiOpen).toBe(true);
+    expect(screen.queryByRole('toolbar', { name: 'Edit highlight' })).toBeNull();
+  });
+
+  it('编辑态深入解释调用 onExplain 并收起浮层；生成中禁用', () => {
+    const onExplain = vi.fn();
+    render(<Harness highlights={[highlight]} onExplain={onExplain} sourceVersion={'c'.repeat(64)} />);
+    fireEvent.click(screen.getByTestId('article'), { clientX: 120, clientY: 210 });
+    fireEvent.click(screen.getByRole('button', { name: 'Explain deeply' }));
+    expect(onExplain).toHaveBeenCalledWith({
+      sourceVersion: 'c'.repeat(64),
+      quote: '线性代数',
+      section: null,
+      blockStart: 0,
+      blockEnd: BODY.length,
+    });
+    expect(screen.queryByRole('toolbar', { name: 'Edit highlight' })).toBeNull();
+    cleanup();
+    render(<Harness highlights={[highlight]} onExplain={onExplain} explaining />);
+    fireEvent.click(screen.getByTestId('article'), { clientX: 120, clientY: 210 });
+    expect((screen.getByRole('button', { name: 'Explain deeply' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('编辑态内点删除触发删除', () => {

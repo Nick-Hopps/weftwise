@@ -20,6 +20,7 @@ export function ExplainCardsLayer({
   onStop,
   onRetry,
   stoppedId,
+  onDetachedChange,
 }: {
   containerRef: RefObject<HTMLElement | null>;
   inColumn?: boolean;
@@ -32,6 +33,7 @@ export function ExplainCardsLayer({
   onStop?: () => void;
   onRetry?: (id: string) => Promise<void>;
   stoppedId?: string | null;
+  onDetachedChange?: (ids: string[]) => void;
 }) {
   const { t } = useI18n();
   const hosts = useRef(new Map<string, HTMLElement>());
@@ -89,7 +91,12 @@ export function ExplainCardsLayer({
     for (const [id, slot] of existing) if (!next.has(id)) slot.remove();
     hosts.current = next;
     setSlots(next);
-  }, [containerRef, inColumn, body, allCards]);
+    onDetachedChange?.(
+      Array.from(next.entries())
+        .filter(([, slot]) => slot.hasAttribute('data-detached'))
+        .map(([id]) => id),
+    );
+  }, [containerRef, inColumn, body, allCards, onDetachedChange]);
 
   let detached = false;
   return allCards.map((card) => {

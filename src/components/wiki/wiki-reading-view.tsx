@@ -28,6 +28,7 @@ import { SelectionAskButton } from './selection-ask-button';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
 import { ExplainCardControls } from './explain-card';
 import { ExplainCardsLayer } from './explain-cards-layer';
+import { PageNotesList } from './page-notes-list';
 import { HighlightsLayer } from './highlights-layer';
 import { useMatchesMobile } from '@/hooks/use-matches-mobile';
 import { useExplainCards } from '@/hooks/use-explain-cards';
@@ -128,6 +129,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const { slug } = rendererProps;
   const apiFetch = useApiFetch();
   const articleRef = useRef<HTMLDivElement>(null);
+  const dock = useReadingDock();
 
   const [split, setSplit] = useState<boolean | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -222,9 +224,17 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const key = JSON.stringify([props.subjectSlug, slug, reading?.subjectId, reading?.bodyVersion, attempt]);
   const ready = !reading || canAnnotate;
   const current = ready && result?.key === key ? result : undefined;
+  const [detachedCards, setDetachedCards] = useState<ReadonlySet<string>>(new Set());
+  const onDetachedChange = useCallback((ids: string[]) => {
+    setDetachedCards((current) => {
+      if (current.size === ids.length && ids.every((id) => current.has(id))) return current;
+      return new Set(ids);
+    });
+  }, []);
   useLayoutEffect(() => {
     setQuote('');
     setExpanded(false);
+    setDetachedCards(new Set());
   }, [props.subjectSlug, slug]);
   // 恢复上次对照时，工作区可能还处于另一个主题。先核对身份再取文件。
   useEffect(() => {
@@ -255,6 +265,12 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const tracking = reading && canAnnotate && subject.id === reading.subjectId;
   const explainCards = useExplainCards(slug, props.subjectSlug);
   const pageHighlights = usePageHighlights(canAnnotate ? slug : null);
+  const notesCount = pageHighlights.highlights.length + explainCards.cards.length;
+  const setNotesCount = dock?.setNotesCount;
+  useEffect(() => {
+    setNotesCount?.(notesCount);
+  }, [setNotesCount, notesCount]);
+  useEffect(() => () => setNotesCount?.(0), [setNotesCount]);
   const [failure, setFailure] = useState<string | null>(null);
   const [retainedCard, setRetainedCard] = useState<string | null>(null);
   const notice = failure || (retainedCard && t('explainCard.mergeRetained'));
@@ -332,6 +348,10 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     subjectSlug: props.subjectSlug,
   });
 
+  const expandedNotes = explainCards.cards.filter(
+    (card) => card.status !== 'generating' && !card.collapsed,
+  ).length;
+  const showPaperControls = expandedNotes >= 2 || !dock?.slots;
   const actions = (
     <PageActions
       editHref={editHref}
@@ -387,7 +407,9 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
                   </button>
                 </div>
               )}
-              <ExplainCardControls cards={explainCards.cards} onCollapseAll={explainCards.collapseAll} />
+              {showPaperControls && (
+                <ExplainCardControls cards={explainCards.cards} onCollapseAll={explainCards.collapseAll} />
+              )}
             </>
           }
         />
@@ -419,10 +441,24 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     />
   );
 
-  const dock = useReadingDock();
   const preparing = explainCards.generating && !explainCards.streaming;
   const annotations = (
     <>
+      {canAnnotate &&
+        dock?.notesSlot &&
+        createPortal(
+          <PageNotesList
+            highlights={pageHighlights.highlights}
+            cards={explainCards.cards}
+            detachedIds={detachedCards}
+            body={props.content}
+            containerRef={articleRef}
+            onCollapseAll={explainCards.collapseAll}
+            onExpandCard={(id) => explainCards.patchCard(id, { collapsed: false })}
+            onNavigate={dock.slots?.onNavigate ? () => dock.slots?.onNavigate?.() : undefined}
+          />,
+          dock.notesSlot,
+        )}
       {canAnnotate &&
         dock?.infoSlot &&
         createPortal(
@@ -498,6 +534,16 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
         containerRef={articleRef}
         body={props.content}
         highlights={pageHighlights.highlights}
+        sourceVersion={sourceVersion}
+        explaining={explainCards.generating}
+        onExplain={
+          canAnnotate
+            ? (selection) => {
+                setFailure(null);
+                void explainCards.explainSelection(selection).catch(() => setFailure(t('explainCard.failed')));
+              }
+            : undefined
+        }
         onRecolor={(id, color) => saveHighlight(pageHighlights.recolorHighlight(id, color))}
         onRemove={(id) => saveHighlight(pageHighlights.removeHighlight(id))}
       />
@@ -568,6 +614,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
           setRetainedCard((current) => (current === id ? null : current));
         }}
         onMerge={mergeCardAndRefresh}
+        onDetachedChange={onDetachedChange}
       />
     </>
   );

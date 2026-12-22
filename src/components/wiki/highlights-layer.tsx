@@ -11,7 +11,8 @@ import {
   type Band,
   type FlatRect,
 } from '@/lib/highlight-geometry';
-import type { HighlightColor, PageHighlight } from '@/lib/contracts';
+import type { HighlightColor, PageHighlight, SelectionAnchorInput } from '@/lib/contracts';
+import { useUIStore } from '@/stores/ui-store';
 import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { HighlightEditPopover, POPOVER_ATTR } from './highlight-edit-popover';
 
@@ -51,15 +52,22 @@ export function HighlightsLayer({
   containerRef,
   body,
   highlights,
+  sourceVersion,
+  explaining,
+  onExplain,
   onRecolor,
   onRemove,
 }: {
   containerRef: RefObject<HTMLElement | null>;
   body: string;
   highlights: PageHighlight[];
+  sourceVersion?: string;
+  explaining?: boolean;
+  onExplain?: (selection: SelectionAnchorInput) => void;
   onRecolor: (id: string, color: HighlightColor) => Promise<void>;
   onRemove: (id: string) => Promise<void>;
 }) {
+  const askAboutSelection = useUIStore((state) => state.askAboutSelection);
   const bandsRef = useRef<PlacedBand[]>([]);
   const [hit, setHit] = useState<HitTarget | null>(null);
 
@@ -234,11 +242,32 @@ export function HighlightsLayer({
 
   const { present, props } = useMotionPresence(hit);
   if (!present) return null;
+  const anchor = present.highlight.anchor;
+  const selection: SelectionAnchorInput = {
+    ...(sourceVersion ? { sourceVersion } : {}),
+    quote: anchor.quote,
+    section: anchor.section,
+    blockStart: anchor.start,
+    blockEnd: anchor.end,
+  };
   return (
     <HighlightEditPopover
       motion={props}
       highlight={present.highlight}
       point={present.point}
+      explaining={explaining}
+      onAsk={() => {
+        close();
+        askAboutSelection({ section: anchor.section, text: anchor.quote, selection }, present.point);
+      }}
+      onExplain={
+        onExplain
+          ? () => {
+              close();
+              onExplain(selection);
+            }
+          : undefined
+      }
       onRecolor={async (color) => {
         close();
         await onRecolor(present.highlight.id, color);

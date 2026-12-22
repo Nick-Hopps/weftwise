@@ -325,9 +325,11 @@ export function ExplainCardView({
 export function ExplainCardControls({
   cards,
   onCollapseAll,
+  className,
 }: {
   cards: ExplainCardData[];
   onCollapseAll: (collapsed: boolean) => Promise<void>;
+  className?: string;
 }) {
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
@@ -346,7 +348,7 @@ export function ExplainCardControls({
     }
   };
   return (
-    <div className="mb-5 flex flex-wrap items-center gap-3 font-sans text-xs">
+    <div className={cn('mb-5 flex flex-wrap items-center gap-3 font-sans text-xs', className)}>
       {[false, true].map((collapsed) => (
         <button
           key={String(collapsed)}

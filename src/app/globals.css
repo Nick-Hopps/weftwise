@@ -1187,3 +1187,21 @@
     margin-inline-start: -4px;
   }
 }
+
+/* 批注清单定位时的短暂高亮：只描边，不改正文文本与布局。 */
+@keyframes reading-note-flash {
+  from { outline-color: rgb(var(--color-accent-primary) / 0.95); }
+  to { outline-color: rgb(var(--color-accent-primary) / 0); }
+}
+.reading-note-flash {
+  border-radius: 4px;
+  outline: 2px solid rgb(var(--color-accent-primary) / 0.9);
+  outline-offset: 3px;
+  animation: reading-note-flash 1.2s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .reading-note-flash {
+    animation: none;
+    outline-color: rgb(var(--color-accent-primary) / 0.9);
+  }
+}
