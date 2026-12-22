@@ -231,6 +231,7 @@
 | `1593bcb5` | P2-3 | 统一侧栏气泡、探索行直达并扩展命令面板 |
 | `be2557e0` | P0-2 补充 | 带答案折叠的原题在揭晓前回显历史自评 |
 | `dc46d4bc` | P0-4 补充 | 原文对照容器查询改挂在纸面外框，修正 1440 宽屏不触发并排的问题 |
+| `ac453667` | 评审修复 | 单页掌握度读取自评指纹、隔离原题与变体回显，并处理评审 Minor |
 
 ### 6.2 实现摘要
 
@@ -251,7 +252,7 @@
 
 | 命令 | 结果 |
 |------|------|
-| `npm test -- --minWorkers=1 --maxWorkers=4` | 通过：513 个测试文件、5102 个测试全部通过（含新增回归测试） |
+| `npm test -- --minWorkers=1 --maxWorkers=4` | 通过：513 个测试文件、5105 个测试全部通过（含新增回归测试与评审修复用例） |
 | `npx --no-install tsc --noEmit` | 通过（退出码 0） |
 | `npm run lint` | 通过（退出码 0；仅既有 server 测试文件中的 `_` 前缀未使用变量警告，无新增错误） |
 | 隔离环境变量 `npm run build`（临时 `VAULT_PATH` / `DATABASE_PATH`） | 通过（退出码 0） |
@@ -280,6 +281,7 @@
 - 变体练习（`/api/quiz-variant`）与 `onRecorded` 变体路径需要真实 LLM 配置，隔离环境未配置模型，未做浏览器端真实生成；KaTeX 渲染与历史自评回显由单测覆盖。
 - P2-1 的二次冲突/其他服务端错误横幅未在浏览器中实际触发（客户端校验会先拦截已知冲突），由组件与页面单测覆盖。
 - 隔离验收使用播种的 job/event/checkpoint 数据，未运行真实 worker 采集流程；因此采集切篇/完成态只验证前端查询与渲染行为，未验证真实 LLM 写作进度。
+- 评审修复后的最终验证（`ac453667` 之后）未重跑浏览器端手动验收；改动集中在服务端指纹读取、变体匹配条件、信息页签文本与未使用导入，已由全量单测、类型检查、lint 与隔离构建覆盖。
 - 浏览器验收的 390×844 通过 CDP 设备模拟完成；普通窗口缩放受 Chrome 最小宽度限制，最小仅到 500px。
 - `npm run lint` 存在若干既有 server 测试文件未使用变量警告，本次未新增或处理。
 
@@ -288,3 +290,15 @@
 - `P2-1` 的 `sanitizeSubjectSlugInput` 会把非法字符替换为连字符，输入如 `bad slug!` 会得到 `bad-slug-` 并被视为合法（既有 `SUBJECT_SLUG_RE` 允许末尾连字符）；本次未改变既有 slug 规则。
 - `P0-4` 对照容器查询阈值保持 760px，但测量对象改为纸面外框（808px @1440）；极窄桌面抽屉打开时按实际容器宽度自动回退上下排列。
 - `P0-2` 变体练习的富文本渲染复用 `renderMarkdown`，不传 `interactive`，因此变体题干/答案内不会出现嵌套测验块或额外交互。
+- `P0-3` 完成态过渡占位依赖切到 completed 前已存在 preview 数据（规格内从 streaming 进入的路径满足）；若某查询从 queued 直接到 completed 且从未有 preview，理论上可能短暂落到 done 回退态，未构造出实际触发序列，后续留意。
+
+### 6.7 独立评审与修复
+
+- **初评**（不继承实施会话历史的子代理，基准 `d7083130`，范围至 `fe9fc094`）：无 Critical；1 条 Important、4 条 Minor；结论为需修复后合入。
+- **Important**：`GET /api/mastery?slug=` 的 `recent` 走 `listForPage`，而该查询未读取 `detail_json`，导致自评记录始终没有 `questionFingerprint`，`latestQuizGrade` 的指纹回退在生产链路不可达；原测试用手工注入字段掩盖。已在 `ac453667` 修复：`listForPage` 读取并校验 `questionFingerprint`（非自评、截断或非法详情安全降级），补充 `evidence-repo` 真实 SQLite 回归与 `/api/mastery?slug=` 透传契约测试。
+- **Minor**：
+  1. 首页遗留未使用的 `withSubjectParam` 导入与 `formatDate` 解构 —— 已删除。
+  2. 信息页签最近证据直接显示内部锚点（题目哈希 / `variant:` 结构）—— 已移除，仅显示证据类型与日期，并补断言。
+  3. 完成态过渡占位依赖 `prior`（推测项）—— 未构造出失败序列，记入 6.6 待留意。
+  4. 变体证据沿用父题指纹，指纹回退生效后原题与变体会互相串显 —— 已修复：指纹回退仅用于原题，变体仅按自身锚点匹配；变体证据仍保留父题指纹供练习报告配对。补充回归测试先失败后通过。
+- **修复后验证**：`npm test -- --minWorkers=1 --maxWorkers=4`（513 文件 / 5105 测试）、`npx --no-install tsc --noEmit`、`npm run lint`、隔离环境 `npm run build`、`git diff --check` 均通过。
