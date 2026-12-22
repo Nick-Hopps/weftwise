@@ -7,7 +7,7 @@ import type { MasteryVerdict } from '@/lib/contracts';
 import type { QuizEvidenceRecord } from '@/components/wiki/quiz-block';
 
 /** 单页掌握度的共享缓存键：阅读页历史自评与「信息」Tab 共用，避免重复请求。 */
-export function pageMasteryKey(subjectId: string | undefined, slug: string) {
+export function pageMasteryKey(subjectId: string | null | undefined, slug: string) {
   return ['mastery', subjectId, slug] as const;
 }
 
@@ -15,7 +15,7 @@ export function pageMasteryKey(subjectId: string | undefined, slug: string) {
  * 按需读取单页掌握度（`GET /api/mastery?slug=`）。
  * 只在阅读页和「信息」Tab 使用；QuizBlock 不经过这里，仍不依赖 React Query。
  */
-export function usePageMastery(subjectId: string | undefined, slug: string, enabled: boolean) {
+export function usePageMastery(subjectId: string | null | undefined, slug: string, enabled: boolean) {
   const apiFetch = useApiFetch();
   const queryClient = useQueryClient();
   const query = useQuery({
