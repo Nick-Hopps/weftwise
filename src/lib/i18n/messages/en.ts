@@ -1076,6 +1076,7 @@ export const en = {
   'studio.matched': 'From the planned source sections',
   'studio.missing': 'No saved excerpt available.',
   'studio.published': 'Article preview',
+  'studio.backToExplore': 'Back to explore',
   'studio.start': 'Start reading',
   'studio.read': 'Read this article',
   'studio.network': 'Connections',

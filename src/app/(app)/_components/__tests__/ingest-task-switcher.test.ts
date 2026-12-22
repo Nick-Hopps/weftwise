@@ -56,3 +56,43 @@ describe('IngestTaskSwitcher', () => {
     expect(html).toMatch(/role="tab" aria-selected="true"[^>]*>.*https:\/\/example\.com\/reference/);
   });
 });
+
+describe('IngestTaskSwitcher 单任务收紧', () => {
+  it('单任务不渲染多任务切换栏，仍保留归档目标、继续添加与错误', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(
+        IngestTaskSwitcher,
+        {
+          tasks: [tasks[0]],
+          selectedId: 'job-a',
+          onAdd: () => undefined,
+          onSelect: () => undefined,
+          error: 'Upload failed',
+          target: React.createElement('span', null, 'Filing into Demo'),
+        },
+        React.createElement('div', null, 'Selected task detail'),
+      ),
+    );
+
+    expect(html).not.toContain('role="tablist"');
+    expect(html).not.toContain('role="tab"');
+    expect(html).toContain('Filing into Demo');
+    expect(html).toContain('Add more');
+    expect(html).toContain('Upload failed');
+    expect(html).toContain('Selected task detail');
+  });
+
+  it('单任务已完成时提供继续采集按钮', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(IngestTaskSwitcher, {
+        tasks: [{ ...tasks[0], queueStatus: 'completed' }],
+        selectedId: 'job-a',
+        onAdd: () => undefined,
+        onSelect: () => undefined,
+      }),
+    );
+
+    expect(html).not.toContain('role="tablist"');
+    expect(html).toContain('Ingest another');
+  });
+});

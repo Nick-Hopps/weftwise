@@ -725,14 +725,16 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
         onSelect={selectTask}
         onAdd={reset}
         error={error}
+        target={
+          <>
+            <SubjectBadge subject={byId.get(selectedTask.subjectId ?? workspace)} />
+            <span>{t('ingest.filingInto')}</span>
+            <span className="truncate font-medium text-foreground">
+              {byId.get(selectedTask.subjectId ?? workspace)?.name ?? t('ingest.targetMissing')}
+            </span>
+          </>
+        }
       >
-        <div className="flex min-w-0 items-center gap-2 px-4 pt-3 text-sm text-foreground-secondary">
-          <SubjectBadge subject={byId.get(selectedTask.subjectId ?? workspace)} />
-          <span>{t('ingest.filingInto')}</span>
-          <span className="truncate font-medium text-foreground">
-            {byId.get(selectedTask.subjectId ?? workspace)?.name ?? t('ingest.targetMissing')}
-          </span>
-        </div>
         {selectedTask.reused === 'active' && selectedTask.queueStatus === 'completed' && (
           <p role="status" className="px-4 pt-3 text-sm text-foreground-secondary">
             {t('ingest.activeDone')}

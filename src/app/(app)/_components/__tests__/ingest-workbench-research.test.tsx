@@ -294,7 +294,8 @@ describe('采集页', () => {
     mount();
     expect(await screen.findByText('无法打开此采集任务。')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '重试' }));
-    expect(await screen.findByRole('tab', { name: /old.md/ })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: /old.md/ })).toBeTruthy();
+    expect(screen.queryByRole('tablist')).toBeNull();
     expect(ingestBodies.length).toBe(0);
   });
   it('停止请求失败保留任务和详情，允许再次停止', async () => {
@@ -329,7 +330,8 @@ describe('采集页', () => {
     ];
     mount();
     fireEvent.click(await screen.findByText('a.md'));
-    expect(await screen.findByRole('tab', { name: /已取消/ })).toBeTruthy();
+    expect(await screen.findByText('已取消')).toBeTruthy();
+    expect(screen.queryByRole('tablist')).toBeNull();
     expect(screen.queryByText('失败')).toBeNull();
     expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
   });
@@ -607,7 +609,8 @@ describe('采集页', () => {
     fireEvent.click(screen.getByRole('button', { name: '开始采集' }));
     await screen.findByRole('tab', { name: /b.md/ });
     await act(async () => { finish(json({ ok: true })); });
-    expect(screen.getByRole('tab', { name: /b.md/, selected: true })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: /b.md/ })).toBeTruthy();
+    expect(screen.queryByRole('tablist')).toBeNull();
     expect(location.search).toContain('task=job-prompt-1');
   });
 

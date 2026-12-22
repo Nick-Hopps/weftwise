@@ -265,12 +265,10 @@ export function IngestLiveView(props: IngestLiveViewProps) {
                 {t('ingest.stopButton')}
               </Button>
             ) : null}
-            {(!done || !start) && (
-              <Button size="sm" intent="outline" onClick={onBackground}>
-                {!stopped && !done && <Minimize2 size={14} />}
-                {t(stopped || done ? 'ingest.close' : 'ingest.background')}
-              </Button>
-            )}
+            <Button size="sm" intent="outline" onClick={onBackground}>
+              {!stopped && !done && <Minimize2 size={14} />}
+              {t(done && start ? 'studio.backToExplore' : stopped || done ? 'ingest.close' : 'ingest.background')}
+            </Button>
           </div>
         </header>
         {failed && (

@@ -337,3 +337,17 @@ it('原文对照在 760px 内容容器断点下才并排，并限制双栏高度
   expect(css).toMatch(/@container \(min-width: 760px\)[\s\S]*?max-height:\s*65vh/);
   expect(css).toMatch(/@container \(min-width: 760px\)[\s\S]*?overflow-y:\s*auto/);
 });
+
+it('完成态且已有首读时保留返回探索入口', () => {
+  const back = vi.fn();
+  render(
+    <IngestLiveView
+      {...props}
+      onBackground={back}
+      status="completed"
+      preview={{ ...preview, status: 'completed', pages: pages.map((p) => ({ ...p, stage: 'published' })) }}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Back to explore' }));
+  expect(back).toHaveBeenCalledOnce();
+});

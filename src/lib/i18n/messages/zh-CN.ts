@@ -1069,6 +1069,7 @@ export const zhCN = {
   'studio.matched': '来自规划引用的原文分块',
   'studio.missing': '暂无可对照的已保存原文。',
   'studio.published': '成稿预览',
+  'studio.backToExplore': '返回探索',
   'studio.start': '开始阅读',
   'studio.read': '阅读这篇',
   'studio.network': '知识关联',
