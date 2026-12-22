@@ -147,3 +147,19 @@ it('长文件换成短文件时，即使浏览器在卸载前将滚动条夹到�
   fireEvent.change(picker, { target: { value: 'one' } });
   expect(set).toHaveBeenLastCalledWith(458);
 });
+
+it('受控目标按 nonce 切换文档，加载完成后生效且不覆盖用户之后的手动切换', () => {
+  const props = panel();
+  const view = render(<SourcePanel {...props} loading docs={null} requestedSourceId="two" requestNonce={1} />);
+  view.rerender(<SourcePanel {...props} requestedSourceId="two" requestNonce={1} />);
+  const select = () => screen.getByRole('combobox', { name: 'Switch source' }) as HTMLSelectElement;
+  expect(select().value).toBe('two');
+  view.rerender(<SourcePanel {...props} requestedSourceId="one" requestNonce={1} />);
+  expect(select().value).toBe('two');
+  fireEvent.change(select(), { target: { value: 'one' } });
+  expect(select().value).toBe('one');
+  view.rerender(<SourcePanel {...props} requestedSourceId="two" requestNonce={1} />);
+  expect(select().value).toBe('one');
+  view.rerender(<SourcePanel {...props} requestedSourceId="two" requestNonce={2} />);
+  expect(select().value).toBe('two');
+});

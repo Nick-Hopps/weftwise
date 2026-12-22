@@ -85,15 +85,84 @@ it('信息随当前页面的高亮和解释更新，不重复请求。对照入�
   const calls = (prefix: string) => request.mock.calls.filter(([url]) => url.startsWith(prefix)).map(([url]) => url);
   expect(calls('/api/reading-progress')).toHaveLength(1);
   expect(calls('/api/mastery?')).toHaveLength(1);
-  expect(calls('/api/sources?')).toEqual([]);
+  expect(calls('/api/sources?')).toEqual(['/api/sources?slug=target&subjectId=one']);
   client.setQueryData(['highlights', 'one', 'target'], { highlights: [highlight('1')] });
   await waitFor(() => expect(screen.getByText('Highlights').nextElementSibling?.textContent).toBe('1'));
   expect(calls('/api/reading-progress')).toHaveLength(1);
   expect(calls('/api/mastery?')).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: 'Compare with sources' }));
   await screen.findByRole('combobox');
-  expect(calls('/api/sources?')).toEqual(['/api/sources?slug=target&subjectId=one']);
+  expect(calls('/api/sources?')).toEqual([
+    '/api/sources?slug=target&subjectId=one',
+    '/api/sources?slug=target&subjectId=one',
+  ]);
   expect(request).toHaveBeenCalledWith('/api/sources?slug=target&subjectId=one', expect.anything());
+});
+
+it('信息页点击真实来源直接打开对照并选中该文档', async () => {
+  useUIStore.setState({ currentSubjectId: 'one', currentSubjectSlug: 'ml' });
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+  client.setQueryData(['subjects'], [{ id: 'one', name: 'Machine learning', slug: 'ml' }]);
+  client.setQueryData(['page-detail', 'one', 'target'], {
+    subjectId: 'one',
+    slug: 'target',
+    content: 'text',
+    frontmatter: { tags: [], sources: ['lesson.md', 'other.md'] },
+    backlinks: [],
+  });
+  client.setQueryData(['mastery', 'one', 'target'], {
+    state: 'unknown',
+    confidence: 'none',
+    evidenceCount: 0,
+    lastEvidenceAt: null,
+    dueAt: null,
+    expiresAt: null,
+    recent: [],
+  });
+  const request = vi.fn(async (url: string) => {
+    if (url.startsWith('/api/reading-progress')) {
+      return Response.json({ bodyVersion: 'a'.repeat(64), record: null });
+    }
+    if (url.startsWith('/api/sources?')) {
+      return Response.json({
+        sources: [
+          { id: 'src-lesson', name: 'lesson.md', format: 'text', added: '2026-12-01', text: 'Lesson body' },
+          { id: 'src-other', name: 'other.md', format: 'text', added: '2026-12-02', text: 'Other body' },
+        ],
+      });
+    }
+    return Response.json({ highlights: [], cards: [] });
+  });
+  vi.stubGlobal('fetch', request);
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  render(
+    <QueryClientProvider client={client}>
+      <ReadingDockProvider>
+        <WikiReadingView
+          reading={{ subjectId: 'one', bodyVersion: 'a'.repeat(64), resume: false }}
+          title="Target"
+          slug="target"
+          subjectSlug="ml"
+          content="text"
+          tags={[]}
+          sourceCount={2}
+          sources={['lesson.md', 'other.md']}
+          created=""
+          updated=""
+          titleSlugMap={{}}
+          editHref="/wiki/edit/target"
+          backlinks={[]}
+        />
+        <ContextPanel />
+      </ReadingDockProvider>
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByRole('tab', { name: 'Info' }));
+  const rows = await screen.findAllByRole('button', { name: /\.md/ });
+  expect(rows).toHaveLength(2);
+  fireEvent.click(rows[1]);
+  const select = (await screen.findByRole('combobox', { name: 'Switch source' })) as HTMLSelectElement;
+  expect(select.value).toBe('src-other');
 });
 
 it('阅读主题恢复前不取错来源，切换主题立即中断旧请求，重试只请求当前文章', async () => {

@@ -176,6 +176,23 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     [isMobile, scrollInColumn],
   );
   const closeSources = useCallback(() => changeSplit(false), [changeSplit]);
+  const onNavigate = dock?.slots?.onNavigate;
+  const openSource = useCallback(
+    (sourceId: string) => {
+      if (!canSplit) return;
+      setSourceRequest((previous) => ({ id: sourceId, nonce: (previous?.nonce ?? 0) + 1 }));
+      setQuote('');
+      if (!showSplit) changeSplit(true);
+      onNavigate?.();
+    },
+    [canSplit, showSplit, changeSplit, onNavigate],
+  );
+  const setOpenSource = dock?.setOpenSource;
+  useEffect(() => {
+    if (!setOpenSource) return;
+    setOpenSource(canSplit ? () => openSource : null);
+    return () => setOpenSource(null);
+  }, [setOpenSource, canSplit, openSource]);
   // 临时单栏可能仍带着上一篇的滚动偏移，不能用它补偿第一帧分栏。
   const layoutReady = !canSplit || split !== null;
   useReadingResizeAnchor(articleRef, scrollInColumn, props.content, layoutAnchor, layoutReady);
@@ -225,6 +242,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const ready = !reading || canAnnotate;
   const current = ready && result?.key === key ? result : undefined;
   const [detachedCards, setDetachedCards] = useState<ReadonlySet<string>>(new Set());
+  const [sourceRequest, setSourceRequest] = useState<{ id: string; nonce: number } | null>(null);
   const onDetachedChange = useCallback((ids: string[]) => {
     setDetachedCards((current) => {
       if (current.size === ids.length && ids.every((id) => current.has(id))) return current;
@@ -235,6 +253,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     setQuote('');
     setExpanded(false);
     setDetachedCards(new Set());
+    setSourceRequest(null);
   }, [props.subjectSlug, slug]);
   // 恢复上次对照时，工作区可能还处于另一个主题。先核对身份再取文件。
   useEffect(() => {
@@ -425,6 +444,8 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const sources = (
     <SourcePanel
       key={key}
+      requestedSourceId={sourceRequest?.id}
+      requestNonce={sourceRequest?.nonce}
       docs={current?.docs ?? null}
       loading={!current}
       error={current?.error ?? null}

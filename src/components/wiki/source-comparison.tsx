@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useLayoutEffect, useRef, memo, type ReactNode } from 'react';
+import { useEffect, useState, useMemo, useLayoutEffect, useRef, memo, type ReactNode } from 'react';
 import {
   FileCode2,
   FileText,
@@ -111,6 +111,8 @@ interface SourcePanelProps {
   retry: () => void;
   toggle?: () => void;
   onQuote: (doc: PageSourceDoc, text: string) => void;
+  requestedSourceId?: string | null;
+  requestNonce?: number;
 }
 
 export function SourcePanel({
@@ -123,6 +125,8 @@ export function SourcePanel({
   retry,
   toggle,
   onQuote,
+  requestedSourceId,
+  requestNonce,
 }: SourcePanelProps) {
   const { t } = useI18n();
   const [choice, setChoice] = useState<{ id: string; quote: string }>();
@@ -132,6 +136,7 @@ export function SourcePanel({
   const [reader, setReader] = useState<boolean>();
   const scroll = useRef<HTMLDivElement>(null);
   const positions = useRef(new Map<string, number>());
+  const appliedRequest = useRef<number | null>(null);
   const suggestion = useMemo(() => (docs && quote ? suggestedSource(docs, quote) : undefined), [docs, quote]);
   const src =
     !loading && !error && docs?.length
@@ -150,6 +155,17 @@ export function SourcePanel({
         : '',
     );
   };
+
+  // 受控目标只在每次点击（nonce 变化）且文档就绪时生效一次，不覆盖之后的手动切换。
+  useEffect(() => {
+    if (requestNonce === undefined) return;
+    if (appliedRequest.current === requestNonce) return;
+    if (loading || error || !docs?.length) return;
+    appliedRequest.current = requestNonce;
+    if (!requestedSourceId || !docs.some((doc) => doc.id === requestedSourceId)) return;
+    setReader(undefined);
+    setChoice({ id: requestedSourceId, quote });
+  }, [requestNonce, requestedSourceId, docs, loading, error, quote]);
 
   useLayoutEffect(() => {
     setSelected('');
