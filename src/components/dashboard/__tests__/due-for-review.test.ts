@@ -21,3 +21,21 @@ describe('overdueDays', () => {
     expect(overdueDays(ago(-3), NOW)).toBe(0);
   });
 });
+
+import { wikiReviewHref } from '../due-for-review';
+
+describe('wikiReviewHref', () => {
+  it('嵌套 slug 逐段编码，保留路径分隔符并带主题参数', () => {
+    expect(wikiReviewHref('linear-algebra/eigenvalues', 'math')).toBe(
+      '/wiki/linear-algebra/eigenvalues?s=math',
+    );
+  });
+
+  it('段内特殊字符编码', () => {
+    expect(wikiReviewHref('a b/c#d', 'math')).toBe('/wiki/a%20b/c%23d?s=math');
+  });
+
+  it('没有 subjectSlug 时不追加 ?s=', () => {
+    expect(wikiReviewHref('linear-algebra/eigenvalues')).toBe('/wiki/linear-algebra/eigenvalues');
+  });
+});

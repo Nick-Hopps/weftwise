@@ -8,8 +8,12 @@ import { useI18n } from '@/components/i18n-provider';
 import { useApiFetch } from '@/lib/api-fetch';
 import { useUIStore } from '@/stores/ui-store';
 import type { MasteryDueResult } from '@/lib/contracts';
+import { wikiPageHref } from '@/lib/subject-nav';
 
 const DAY_MS = 86_400_000;
+
+/** 复习条目的 Wiki 地址：嵌套 slug 分段编码，并携带当前主题参数。 */
+export const wikiReviewHref = wikiPageHref;
 
 /**
  * 逾期整天数（下取整，最小 0）。
@@ -30,10 +34,12 @@ export function overdueDays(dueAt: string, now: Date): number {
  * **空 / 失败整体不渲染**：它是锦上添花的提醒，不该给首页添噪，也不该在冷启动
  * （零证据）时占位——那会破坏「零证据零回归」。
  */
-export function DueForReview() {
+export function DueForReview({ subjectSlug }: { subjectSlug?: string } = {}) {
   const { t } = useI18n();
   const apiFetch = useApiFetch();
   const subjectId = useUIStore((s) => s.currentSubjectId);
+  const storeSlug = useUIStore((s) => s.currentSubjectSlug);
+  const resolvedSlug = subjectSlug ?? storeSlug;
 
   const query = useQuery<MasteryDueResult>({
     queryKey: ['mastery-due', subjectId],
@@ -64,7 +70,7 @@ export function DueForReview() {
           return (
             <li key={entry.slug}>
               <Link
-                href={`/wiki/${encodeURIComponent(entry.slug)}`}
+                href={wikiReviewHref(entry.slug, resolvedSlug)}
                 className="group flex min-h-12 items-center gap-3 px-2 py-2 transition-colors hover:bg-subtle focus-ring sm:px-3"
               >
                 <RotateCcw

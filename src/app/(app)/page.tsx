@@ -84,7 +84,7 @@ export default async function DashboardPage({
         initial={{ items, continuing: continueReading(items) }}
       />
       <Explorer key={subject.id} subjectSlug={subject.slug} data={data} />
-      <DueForReview />
+      <DueForReview subjectSlug={subject.slug} />
       <section aria-labelledby="recent-pages-heading">
         <div className="mb-3 flex items-center justify-between gap-3">
           <h2 id="recent-pages-heading" className="text-base font-semibold">
