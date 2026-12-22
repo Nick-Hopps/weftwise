@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import '@/test/local-storage-shim';
+import { readFileSync } from 'node:fs';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildExploration } from '../exploration';
@@ -63,7 +64,40 @@ describe('探索首页', () => {
     expect(document.activeElement).toBe(within(preview).getByRole('heading', { name: 'BETA' }));
   });
 
-  it('可以从列表切到无链接页面，空项目不产生虚构关系', () => {
+  it('关联行可一步直达阅读，聚焦按钮与直达链接为兄弟且不嵌套交互元素', () => {
+  render(<Explorer data={model()} subjectSlug="ml" />);
+  const preview = screen.getByRole('region', { name: 'Page preview' });
+  const rows = Array.from(preview.querySelectorAll('.connected-pages li'));
+  expect(rows.length).toBeGreaterThan(0);
+  for (const row of rows) {
+    expect(row.querySelector('button a, a button, button button, a a')).toBeNull();
+    const focus = row.querySelector('button')!;
+    const direct = row.querySelector('a')!;
+    expect(focus.parentElement).toBe(direct.parentElement);
+    expect(focus.parentElement?.classList.contains('explore-neighbor')).toBe(true);
+    expect(direct.classList.contains('explore-direct')).toBe(true);
+  }
+  const focus = within(preview).getByRole('button', { name: 'Explore GAMMA' });
+  const row = focus.closest('li')!;
+  const direct = within(row).getByRole('link', { name: 'Read GAMMA' });
+  expect(direct.getAttribute('href')).toBe('/wiki/gamma?s=ml');
+  expect(row.querySelector('a button, button a')).toBeNull();
+  fireEvent.click(focus, { detail: 1 });
+  expect(within(preview).getByRole('heading', { name: 'GAMMA' })).toBeTruthy();
+  const related = within(preview).getByRole('button', { name: 'Explore BETA' });
+  related.focus();
+  fireEvent.click(related, { detail: 0 });
+  expect(document.activeElement).toBe(within(preview).getByRole('heading', { name: 'BETA' }));
+});
+
+it('直达图标在桌面悬停或聚焦时显示，触屏与窄屏始终可见', () => {
+  const css = readFileSync('src/app/exploration.css', 'utf8');
+  expect(css).toMatch(/@media \(hover: hover\) and \(min-width: 640px\)/);
+  expect(css).toContain('.explore-neighbor:hover .explore-direct');
+  expect(css).toContain('.explore-neighbor:focus-within .explore-direct');
+});
+
+it('可以从列表切到无链接页面，空项目不产生虚构关系', () => {
     const { rerender } = render(<Explorer data={model()} subjectSlug="ml" />);
     fireEvent.change(screen.getByRole('combobox', { name: 'Choose a page' }), { target: { value: 'island' } });
     expect(screen.getByText('No connections yet')).toBeTruthy();

@@ -5,9 +5,11 @@ import { ArrowRight, ArrowUpRight } from 'lucide-react';
 import { useI18n } from '@/components/i18n-provider';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
+import { Kbd } from '@/components/ui/kbd';
 import { useApiFetch } from '@/lib/api-fetch';
 import { parseSearchSnippet } from '@/lib/search-snippet';
-import type { SearchExcerpt, WorkspaceSearchHit } from '@/lib/contracts';
+import type { SearchExcerpt, SourceListEntry, WorkspaceSearchHit } from '@/lib/contracts';
+import type { PaletteCommand } from '@/lib/command-items';
 
 export function SearchMark({ text, query }: { text: string; query: string }) {
   const needle = query.trim();
@@ -148,6 +150,47 @@ export function SearchPreview({
         {t('explore.open')}
         <ArrowRight className="h-4 w-4" aria-hidden />
       </Button>
+    </>
+  );
+}
+
+/** 来源项预览只读列表缓存的元数据，不请求页面或来源接口。 */
+export function SourcePreview({ source, open }: { source: SourceListEntry; open: () => void }) {
+  const { t } = useI18n();
+  const title = source.title || source.filename;
+  return (
+    <>
+      <span className="flex-1 truncate text-xs text-foreground-tertiary">{t('search.sources')}</span>
+      <h2 className="text-[23px] font-semibold leading-snug [overflow-wrap:anywhere]">{title}</h2>
+      <p className="text-sm font-medium text-foreground-secondary">{source.format}</p>
+      {source.description && (
+        <p className="font-prose text-[16px] leading-[1.85] text-prose-body [overflow-wrap:anywhere]">
+          {source.description}
+        </p>
+      )}
+      <Button className="shrink-0 self-start" intent="outline" onClick={open}>
+        {t('search.openSource')}
+        <ArrowRight className="h-4 w-4" aria-hidden />
+      </Button>
+    </>
+  );
+}
+
+export function CommandPreview({ command }: { command: PaletteCommand }) {
+  const { t } = useI18n();
+  return (
+    <>
+      <span className="flex-1 truncate text-xs text-foreground-tertiary">{t('search.commands')}</span>
+      <h2 className="text-[23px] font-semibold leading-snug [overflow-wrap:anywhere]">{command.title}</h2>
+      <p className="text-[15px] leading-relaxed text-foreground-secondary [overflow-wrap:anywhere]">
+        {command.description}
+      </p>
+      {command.shortcut && (
+        <div className="flex items-center gap-2 text-xs text-foreground-tertiary">
+          {t('search.shortcut')}
+          <Kbd>{command.shortcut}</Kbd>
+        </div>
+      )}
     </>
   );
 }

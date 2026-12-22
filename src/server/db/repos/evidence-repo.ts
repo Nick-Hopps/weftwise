@@ -86,22 +86,45 @@ const ROW_COLUMNS = {
   createdAt: pageEvidence.createdAt,
 } as const;
 
-type RawRow = { kind: string; polarity: string; strength: string; anchor: string | null; createdAt: string };
+type RawRow = {
+  kind: string;
+  polarity: string;
+  strength: string;
+  anchor: string | null;
+  createdAt: string;
+  detail?: string | null;
+};
+
+/** 只接受 8 位小写十六进制题干指纹；旧详情或截断详情安全降级为 undefined。 */
+function parseQuestionFingerprint(detail: string | null | undefined): string | undefined {
+  if (!detail) return undefined;
+  try {
+    const fingerprint = JSON.parse(detail)?.questionFingerprint;
+    return typeof fingerprint === 'string' && /^[0-9a-f]{8}$/.test(fingerprint) ? fingerprint : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function toRow(r: RawRow): EvidenceRow {
-  return {
+  const row: EvidenceRow = {
     kind: r.kind as EvidenceRow['kind'],
     polarity: r.polarity as EvidenceRow['polarity'],
     strength: r.strength as EvidenceRow['strength'],
     anchor: r.anchor,
     createdAt: r.createdAt,
   };
+  if (r.detail && (r.kind === 'quiz-correct' || r.kind === 'quiz-wrong')) {
+    const fingerprint = parseQuestionFingerprint(r.detail);
+    if (fingerprint) row.questionFingerprint = fingerprint;
+  }
+  return row;
 }
 
 /** 单页全部证据，按时间正序（派生与审计面都按时间读）。 */
 export function listForPage(userId: string, subjectId: string, slug: string): EvidenceRow[] {
   return getDb()
-    .select(ROW_COLUMNS)
+    .select({ ...ROW_COLUMNS, detail: pageEvidence.detailJson })
     .from(pageEvidence)
     .where(
       and(
@@ -128,12 +151,6 @@ export function listForSubject(userId: string, subjectId: string, options?: { pr
   for (const r of rows) {
     const list = grouped.get(r.slug);
     const row = toRow(r);
-    if (r.detail && (r.kind === 'quiz-correct' || r.kind === 'quiz-wrong')) {
-      try {
-        const fingerprint = JSON.parse(r.detail)?.questionFingerprint;
-        if (typeof fingerprint === 'string' && /^[0-9a-f]{8}$/.test(fingerprint)) row.questionFingerprint = fingerprint;
-      } catch { /* 不完整的旧详情仍可计入自评总数。 */ }
-    }
     if (list) list.push(row);
     else grouped.set(r.slug, [row]);
   }

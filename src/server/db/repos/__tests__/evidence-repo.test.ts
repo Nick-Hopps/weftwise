@@ -232,3 +232,17 @@ it('自评报告按需只取题干指纹，不返回其他详情', async () => {
   const row = evidenceRepo.listForSubject(USER, subjectId, { practice: true }).get('p1')![0];
   expect(row).toEqual({ ...normal, questionFingerprint: '1234abcd' });
 });
+
+it('listForPage 为单页掌握度回显解析自评题干指纹，非自评与异常详情不携带', async () => {
+  const { evidenceRepo, subjectId } = await setup();
+  evidenceRepo.appendEvidence({ userId: USER, subjectId, slug: 'p1', kind: 'quiz-wrong',
+    anchor: 'aabbccdd', detail: { questionFingerprint: '1234abcd', unrelated: 'text' } });
+  evidenceRepo.appendEvidence({ userId: USER, subjectId, slug: 'p1', kind: 'page-read',
+    detail: { questionFingerprint: '5678abcd' } });
+  evidenceRepo.appendEvidence({ userId: USER, subjectId, slug: 'p1', kind: 'quiz-correct',
+    anchor: 'bad', detail: { questionFingerprint: 'NOTHEX!!' } });
+  const rows = evidenceRepo.listForPage(USER, subjectId, 'p1');
+  expect(rows.find((r) => r.kind === 'quiz-wrong')?.questionFingerprint).toBe('1234abcd');
+  expect(rows.find((r) => r.kind === 'page-read')).not.toHaveProperty('questionFingerprint');
+  expect(rows.find((r) => r.kind === 'quiz-correct')).not.toHaveProperty('questionFingerprint');
+});

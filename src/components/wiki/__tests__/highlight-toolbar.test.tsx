@@ -147,6 +147,99 @@ describe('高亮编辑浮层', () => {
     expect(onDelete).toHaveBeenCalledTimes(1);
   });
 
+  it('提供问 AI、深入解释、复制三个动作并回传对应回调', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+      const onAsk = vi.fn();
+      const onExplain = vi.fn();
+      render(
+        <HighlightEditPopover
+          highlight={highlight}
+          point={{ x: 100, y: 200 }}
+          onRecolor={vi.fn()}
+          onDelete={vi.fn()}
+          onDismiss={vi.fn()}
+          onAsk={onAsk}
+          onExplain={onExplain}
+        />,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Ask AI' }));
+      expect(onAsk).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Explain deeply' }));
+      expect(onExplain).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Copy highlight text' }));
+      await screen.findByRole('button', { name: 'Copied' });
+      expect(writeText).toHaveBeenCalledWith('原文');
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('本页正在生成解释卡时禁用深入解释并给出提示', () => {
+    const onExplain = vi.fn();
+    render(
+      <HighlightEditPopover
+        highlight={highlight}
+        point={{ x: 100, y: 200 }}
+        onRecolor={vi.fn()}
+        onDelete={vi.fn()}
+        onDismiss={vi.fn()}
+        onExplain={onExplain}
+        explaining
+      />,
+    );
+    const button = screen.getByRole('button', { name: 'Explain deeply' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.title).toBe('An explanation is being generated on this page. Try again shortly.');
+    fireEvent.click(button);
+    expect(onExplain).not.toHaveBeenCalled();
+  });
+
+  it('未提供问 AI 或解释回调时不渲染对应动作', () => {
+    render(
+      <HighlightEditPopover
+        highlight={highlight}
+        point={{ x: 100, y: 200 }}
+        onRecolor={vi.fn()}
+        onDelete={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Ask AI' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Explain deeply' })).toBeNull();
+  });
+
+  it('键盘可进入浮层、方向键与 Home/End 移动，Tab 首尾循环', () => {
+    render(
+      <HighlightEditPopover
+        highlight={highlight}
+        point={{ x: 100, y: 200 }}
+        onRecolor={vi.fn()}
+        onDelete={vi.fn()}
+        onDismiss={vi.fn()}
+        onAsk={vi.fn()}
+        onExplain={vi.fn()}
+      />,
+    );
+    const buttons = Array.from(screen.getByRole('toolbar').querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+    expect(buttons.length).toBeGreaterThan(4);
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(document.activeElement).toBe(buttons[0]);
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(buttons[1]);
+    fireEvent.keyDown(document.activeElement!, { key: 'End' });
+    expect(document.activeElement).toBe(buttons[buttons.length - 1]);
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
+    expect(document.activeElement).toBe(buttons[0]);
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
+    expect(document.activeElement).toBe(buttons[buttons.length - 1]);
+    fireEvent.keyDown(document.activeElement!, { key: 'Home' });
+    expect(document.activeElement).toBe(buttons[0]);
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(buttons[buttons.length - 1]);
+  });
+
   it('Esc 收起', () => {
     const onDismiss = vi.fn();
     render(

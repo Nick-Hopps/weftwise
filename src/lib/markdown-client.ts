@@ -574,6 +574,11 @@ export { normalizeMathDelimiters };
 // renderMarkdown
 // ---------------------------------------------------------------------------
 
+/** 测验变体题干的只读富文本渲染：开启公式与定界符归一，刻意不授予交互/选区/标题锚点。 */
+function renderQuizRichText(text: string): React.ReactElement {
+  return renderMarkdown(text, undefined, { math: true });
+}
+
 export interface RenderOptions {
   /** 采集草稿只读模式。禁止链接导航，图片仅允许预览接口提供的映射。 */
   previewImage?: (src: string, alt: string) => string | React.ReactElement | null;
@@ -705,7 +710,11 @@ export function renderMarkdown(
               : undefined;
             const key = [interactive?.subjectSlug, interactive?.pageSlug, quizId, blockStart, location?.fingerprint].join(':');
             const questionFingerprint = attrs['data-question-fingerprint'] as string | undefined;
-            return createElement(QuizBlock, { ...props, key, quizId, interactive, location, questionFingerprint }, props.children);
+            // 变体题干/答案的只读富文本渲染由这里注入：quiz-block 不能静态 import 本模块。
+            const quizInteractive = interactive
+              ? { ...interactive, renderRichText: interactive.renderRichText ?? renderQuizRichText }
+              : undefined;
+            return createElement(QuizBlock, { ...props, key, quizId, interactive: quizInteractive, location, questionFingerprint }, props.children);
           }
           return createElement(
             'div',

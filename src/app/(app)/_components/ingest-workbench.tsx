@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
 import { SubjectBadge } from '@/components/subjects/subject-badge';
 import { classifyInput, validLinkList, type InputKind } from '@/lib/ingest-input';
+import { appendSelectedFiles } from '@/lib/ingest-files';
 import { IngestEntry, RecentIngest } from './ingest-entry';
 import { IconButton } from '@/components/ui/icon-button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -406,10 +407,9 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
       setForce(false);
       if (!remaining) {
         setSubjectId(workspace);
-        if (draft.mode === 'auto') {
-          setInput('');
-          setKind('auto');
-        } else setMode('file');
+        setMode('auto');
+        setInput('');
+        setKind('auto');
       }
     },
     [selectTask, workspace, draft],
@@ -710,7 +710,7 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
     setMode('file');
     setForce(false);
     setReselect(false);
-    setSelectedFiles(files);
+    setSelectedFiles((current) => appendSelectedFiles(current, files));
     setFileResults(null);
     setError(null);
   }
@@ -725,14 +725,16 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
         onSelect={selectTask}
         onAdd={reset}
         error={error}
+        target={
+          <>
+            <SubjectBadge subject={byId.get(selectedTask.subjectId ?? workspace)} />
+            <span>{t('ingest.filingInto')}</span>
+            <span className="truncate font-medium text-foreground">
+              {byId.get(selectedTask.subjectId ?? workspace)?.name ?? t('ingest.targetMissing')}
+            </span>
+          </>
+        }
       >
-        <div className="flex min-w-0 items-center gap-2 px-4 pt-3 text-sm text-foreground-secondary">
-          <SubjectBadge subject={byId.get(selectedTask.subjectId ?? workspace)} />
-          <span>{t('ingest.filingInto')}</span>
-          <span className="truncate font-medium text-foreground">
-            {byId.get(selectedTask.subjectId ?? workspace)?.name ?? t('ingest.targetMissing')}
-          </span>
-        </div>
         {selectedTask.reused === 'active' && selectedTask.queueStatus === 'completed' && (
           <p role="status" className="px-4 pt-3 text-sm text-foreground-secondary">
             {t('ingest.activeDone')}
@@ -1007,29 +1009,44 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
               )}
 
               {mode === 'file' && selectedFiles.length > 0 && (
-                <ul className="max-h-56 divide-y divide-border-subtle overflow-y-auto rounded-lg border border-border">
-                  {selectedFiles.map((file, index) => (
-                    <li key={`${file.name}-${index}`} className="flex items-center gap-3 px-3 py-1.5 text-sm">
-                      <FileUp aria-hidden className="h-4 w-4 shrink-0 text-accent" />
-                      <span className="flex-1 truncate" title={file.name}>
-                        {file.name}
-                      </span>
-                      <span className="shrink-0 text-xs tabular-nums text-foreground-secondary">
-                        {formatBytes(file.size)}
-                      </span>
-                      <IconButton
-                        aria-label={t('ingest.removeFile', { name: file.name })}
-                        disabled={uploading}
-                        onClick={() => {
-                          setSelectedFiles((files) => files.filter((_, i) => i !== index));
-                          setError(null);
-                        }}
-                      >
-                        <X />
-                      </IconButton>
-                    </li>
-                  ))}
-                </ul>
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={uploading}
+                      onClick={() => {
+                        setSelectedFiles([]);
+                        setError(null);
+                      }}
+                      className="focus-ring rounded-md px-2 py-1 text-xs font-medium text-accent-strong transition-colors hover:bg-subtle disabled:opacity-50"
+                    >
+                      {t('ingest.clearFiles')}
+                    </button>
+                  </div>
+                  <ul className="max-h-56 divide-y divide-border-subtle overflow-y-auto rounded-lg border border-border">
+                    {selectedFiles.map((file, index) => (
+                      <li key={`${file.name}-${index}`} className="flex items-center gap-3 px-3 py-1.5 text-sm">
+                        <FileUp aria-hidden className="h-4 w-4 shrink-0 text-accent" />
+                        <span className="flex-1 truncate" title={file.name}>
+                          {file.name}
+                        </span>
+                        <span className="shrink-0 text-xs tabular-nums text-foreground-secondary">
+                          {formatBytes(file.size)}
+                        </span>
+                        <IconButton
+                          aria-label={t('ingest.removeFile', { name: file.name })}
+                          disabled={uploading}
+                          onClick={() => {
+                            setSelectedFiles((files) => files.filter((_, i) => i !== index));
+                            setError(null);
+                          }}
+                        >
+                          <X />
+                        </IconButton>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               )}
 
               {error && (

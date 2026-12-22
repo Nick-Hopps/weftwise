@@ -74,6 +74,17 @@ export function SourceExcerpts({ sources }: { sources: IngestPreview['sources'] 
   );
 }
 
+function PaperSkeleton() {
+  const { t } = useI18n();
+  return (
+    <div data-ingest-skeleton role="status" aria-label={t('common.loading')} className="space-y-3 py-1">
+      {['w-1/3', 'w-full', 'w-11/12', 'w-2/3'].map((width) => (
+        <div key={width} className={cn('h-3 animate-pulse rounded bg-subtle motion-reduce:animate-none', width)} />
+      ))}
+    </div>
+  );
+}
+
 function Connections({ links, title }: { links: IngestPreview['links']; title: string }) {
   const { t } = useI18n();
   if (!links.length) return <p className="text-foreground-secondary">{t('studio.emptyLinks')}</p>;
@@ -124,6 +135,7 @@ interface Props {
   compare: (value: boolean) => void;
   verification?: string;
   running: boolean;
+  loading?: boolean;
 }
 export function IngestPaper({
   preview,
@@ -136,6 +148,7 @@ export function IngestPaper({
   compare,
   verification,
   running,
+  loading = false,
 }: Props) {
   const { t } = useI18n();
   const [tab, change] = useState<Tab>('paper');
@@ -184,7 +197,7 @@ export function IngestPaper({
   const headings = preview.headings.length ? preview.headings : rendered;
   const active = running && page.total > 0 && page.saved < page.total ? preview.headings[page.saved] : null;
   return (
-    <article className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface shadow-xs">
+    <article className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface shadow-xs [container-type:inline-size]">
       <div className="flex flex-wrap items-center justify-between gap-x-3 border-b border-border px-3 sm:px-5">
         <div className="flex min-w-0 gap-4 overflow-x-auto">
           {(Object.keys(labels) as Tab[])
@@ -219,7 +232,7 @@ export function IngestPaper({
           </Button>
         )}
       </div>
-      <div className="space-y-4 p-4 sm:p-6 xl:p-8">
+      <div className="ingest-content space-y-4 p-4 sm:p-6 xl:p-8">
         <div className="flex flex-wrap items-center gap-3 text-xs text-foreground-secondary">
           <span className="rounded-md bg-accent-subtle px-2 py-1 font-medium text-accent-strong">
             {t(
@@ -242,11 +255,36 @@ export function IngestPaper({
             {verification}
           </p>
         )}
-        {tab === 'compare' && <SourceExcerpts sources={preview.sources} />}
-        {tab === 'network' && <Connections links={preview.links} title={page.title} />}
+        {tab === 'compare' ? (
+          <div data-ingest-compare className="ingest-compare">
+            <section data-ingest-pane="body" className="min-w-0">
+              <h3 className="mb-2 text-sm font-medium text-foreground-secondary">
+                {t(published ? 'studio.comparePublished' : 'studio.compareDraft')}
+              </h3>
+              <div
+                ref={article}
+                className={cn(
+                  proseClassName,
+                  'ingest-compare-scroll overflow-x-auto [&_img]:max-w-full [&_img]:rounded-lg',
+                )}
+              >
+                {loading ? <PaperSkeleton /> : content || <p>{page.summary || t('studio.waiting')}</p>}
+              </div>
+            </section>
+            <section data-ingest-pane="sources" className="min-w-0">
+              <h3 className="mb-2 text-sm font-medium text-foreground-secondary">{t('studio.compareSources')}</h3>
+              <div className="ingest-compare-scroll">
+                {loading ? <PaperSkeleton /> : <SourceExcerpts sources={preview.sources} />}
+              </div>
+            </section>
+          </div>
+        ) : null}
+        {tab === 'network' && (loading ? <PaperSkeleton /> : <Connections links={preview.links} title={page.title} />)}
         {tab === 'outline' && (
           <div>
-            {!headings.length ? (
+            {loading ? (
+              <PaperSkeleton />
+            ) : !headings.length ? (
               <p className="text-foreground-secondary">{t('studio.noOutline')}</p>
             ) : (
               headings.map((h, i) => {
@@ -280,13 +318,15 @@ export function IngestPaper({
             )}
           </div>
         )}
-        <div
-          hidden={tab === 'outline' || tab === 'network'}
-          ref={article}
-          className={cn(proseClassName, 'overflow-x-auto [&_img]:max-w-full [&_img]:rounded-lg')}
-        >
-          {content || <p>{page.summary || t('studio.waiting')}</p>}
-        </div>
+        {tab !== 'compare' && (
+          <div
+            hidden={tab === 'outline' || tab === 'network'}
+            ref={article}
+            className={cn(proseClassName, 'overflow-x-auto [&_img]:max-w-full [&_img]:rounded-lg')}
+          >
+            {loading ? <PaperSkeleton /> : content || <p>{page.summary || t('studio.waiting')}</p>}
+          </div>
+        )}
         {active && tab === 'paper' && (
           <p className="flex items-center gap-3 rounded-md bg-canvas p-3 text-sm text-accent-strong">
             <span className="ig-blink h-2 w-2 shrink-0 rounded-full bg-accent" />
@@ -311,7 +351,7 @@ export function IngestPaper({
           </span>
         )}
         <Button intent="ghost" size="sm" onClick={() => setTab(tab === 'paper' ? 'compare' : 'paper')}>
-          {t(tab === 'paper' ? 'studio.open' : labels.paper)}
+          {t(tab === 'paper' ? 'studio.compare' : labels.paper)}
           <ArrowUpRight size={14} />
         </Button>
       </footer>

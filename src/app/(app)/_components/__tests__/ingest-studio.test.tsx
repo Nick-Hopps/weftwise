@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import '@/test/local-storage-shim';
-import { cleanup, render, screen, fireEvent } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { cleanup, render, screen, fireEvent, within } from '@testing-library/react';
 import { afterEach, it, expect, vi } from 'vitest';
 import { IngestLiveView } from '../ingest-live-view';
 import type { IngestPreview } from '@/lib/contracts';
@@ -52,7 +53,7 @@ it('选篇、对照、大纲、首读在刷新后恢复，跳过没有执行的�
   expect(screen.getByText('visible draft')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Outline' }));
   expect(screen.getByText('Second')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Compare source' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Compare sources' })[0]);
   expect(screen.getByText('source text')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Read first' }));
   fireEvent.click(screen.getByRole('button', { name: /^A\b/ }));
@@ -253,4 +254,110 @@ it('失败时预览读取失败也不以孤立小节作为当前进度', () => {
   );
   expect(screen.getByRole('alert').textContent).toContain('source missing');
   expect(screen.queryByText(/orphaned/)).toBeNull();
+});
+
+
+it('切篇加载时保留标签与目标标题，正文与原文对照区显示骨架', () => {
+  const { rerender } = render(
+    <IngestLiveView
+      {...props}
+      loadingPage
+      preview={{ ...preview, selected: 'a', body: '', headings: [], sources: [], images: [], links: [] }}
+    />,
+  );
+  expect(screen.getByRole('button', { name: 'Outline' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'A' })).toBeTruthy();
+  expect(document.querySelector('[data-ingest-skeleton]')).toBeTruthy();
+  expect(screen.queryByText(/Waiting for the next saved result/)).toBeNull();
+  fireEvent.click(screen.getAllByRole('button', { name: 'Compare sources' })[0]);
+  expect(document.querySelector('[data-ingest-pane="sources"] [data-ingest-skeleton]')).toBeTruthy();
+  expect(screen.queryByText(/No saved excerpt available/)).toBeNull();
+  rerender(
+    <IngestLiveView
+      {...props}
+      loadingPage={false}
+      preview={{ ...preview, selected: 'a', body: '## Loaded\ncontent', headings: ['Loaded'] }}
+    />,
+  );
+  expect(screen.getByText('content')).toBeTruthy();
+});
+
+it('转完成态加载时保留纸面外壳与骨架，不显示旧稿或首读入口', () => {
+  const { rerender } = render(
+    <IngestLiveView
+      {...props}
+      status="completed"
+      loadingCompleted
+      preview={{ ...preview, body: '', headings: [], sources: [], images: [], links: [] }}
+    />,
+  );
+  expect(screen.getByRole('article')).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'B' })).toBeTruthy();
+  expect(document.querySelector('[data-ingest-skeleton]')).toBeTruthy();
+  expect(screen.queryByRole('link', { name: /Start reading/ })).toBeNull();
+  rerender(
+    <IngestLiveView
+      {...props}
+      status="completed"
+      loadingCompleted={false}
+      preview={{
+        ...preview,
+        status: 'completed',
+        body: '## Final\ndone',
+        pages: pages.map((p) => ({ ...p, stage: 'published' })),
+      }}
+    />,
+  );
+  expect(screen.getByText('done')).toBeTruthy();
+  expect(screen.getByRole('link', { name: /Start reading/ })).toBeTruthy();
+});
+
+it('原文对照在对照容器内分栏展示正文与原文摘录，小标题清晰且底部按钮切回预览', () => {
+  render(<IngestLiveView {...props} />);
+  const footer = document.querySelector('footer')!;
+  fireEvent.click(within(footer).getByRole('button', { name: 'Compare sources' }));
+  const compare = document.querySelector('[data-ingest-compare]') as HTMLElement;
+  expect(compare).toBeTruthy();
+  const body = compare.querySelector('[data-ingest-pane="body"]') as HTMLElement;
+  const sources = compare.querySelector('[data-ingest-pane="sources"]') as HTMLElement;
+  expect(body.textContent).toContain('visible draft');
+  expect(sources.textContent).toContain('source text');
+  expect(within(compare).getByRole('heading', { name: 'Draft body' })).toBeTruthy();
+  expect(within(compare).getByRole('heading', { name: 'Source excerpts' })).toBeTruthy();
+  expect(within(footer).getByRole('button', { name: 'Draft preview' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Outline' }));
+  expect(screen.getByText('Second')).toBeTruthy();
+  expect(within(footer).getByRole('button', { name: 'Draft preview' })).toBeTruthy();
+});
+
+it('原文对照的容器查询挂在纸面外框上，避免内边距吃掉 1440 宽屏下的 760px 阈值', () => {
+  render(<IngestLiveView {...props} />);
+  const footer = document.querySelector('footer')!;
+  fireEvent.click(within(footer).getByRole('button', { name: 'Compare sources' }));
+  const compare = document.querySelector('[data-ingest-compare]') as HTMLElement;
+  const article = compare.closest('article')!;
+  expect(article.className).toContain('[container-type:inline-size]');
+  expect(compare.parentElement!.className).not.toContain('container-type');
+});
+
+it('原文对照在 760px 内容容器断点下才并排，并限制双栏高度独立滚动', () => {
+  const css = readFileSync('src/app/globals.css', 'utf8');
+  expect(css).toMatch(/\.ingest-compare\s*\{[^}]*display:\s*grid/);
+  expect(css).toMatch(/@container \(min-width: 760px\)\s*\{[^@]*\.ingest-compare/);
+  expect(css).toMatch(/@container \(min-width: 760px\)[\s\S]*?max-height:\s*65vh/);
+  expect(css).toMatch(/@container \(min-width: 760px\)[\s\S]*?overflow-y:\s*auto/);
+});
+
+it('完成态且已有首读时保留返回探索入口', () => {
+  const back = vi.fn();
+  render(
+    <IngestLiveView
+      {...props}
+      onBackground={back}
+      status="completed"
+      preview={{ ...preview, status: 'completed', pages: pages.map((p) => ({ ...p, stage: 'published' })) }}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Back to explore' }));
+  expect(back).toHaveBeenCalledOnce();
 });

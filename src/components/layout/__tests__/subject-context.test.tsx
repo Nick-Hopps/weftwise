@@ -94,6 +94,9 @@ it('目录默认选中，方向键浏览关联与信息，来源和同名跨主�
   expect(tab.getAttribute('aria-selected')).toBe('true');
   expect(screen.queryByText('Words')).toBeNull();
   fireEvent.keyDown(tab, {key:'ArrowRight'});
+  expect(screen.getByRole('tab', { name: 'Notes' }).getAttribute('aria-selected')).toBe('true');
+  expect(screen.queryByText('lesson.md')).toBeNull();
+  fireEvent.keyDown(document.activeElement!, {key:'ArrowRight'});
   expect(screen.getByRole('tab', { name: 'Related' }).getAttribute('aria-selected')).toBe('true');
   expect(screen.getByText('Chapter').closest('a')?.getAttribute('href')).toBe('/wiki/chapter?s=mind');
   expect(screen.queryByText('lesson.md')).toBeNull();

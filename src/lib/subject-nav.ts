@@ -12,3 +12,14 @@ export function withSubjectParam(path: string, slug: string): string {
   params.append('s', slug);
   return `${pathname}?${params.toString()}${hash ? `#${hash}` : ''}`;
 }
+
+/** 逐段编码 Wiki 路径（保留 `/`），避免嵌套 slug 被整体编码成 `%2F`。 */
+export function wikiPagePath(slug: string): string {
+  return '/wiki/' + slug.split('/').map(encodeURIComponent).join('/');
+}
+
+/** Wiki 页面地址；有主题 slug 时始终携带 `?s=`。 */
+export function wikiPageHref(slug: string, subjectSlug?: string | null): string {
+  const path = wikiPagePath(slug);
+  return subjectSlug ? withSubjectParam(path, subjectSlug) : path;
+}

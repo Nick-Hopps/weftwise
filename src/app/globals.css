@@ -483,6 +483,7 @@
 /* =============================================================================
  * CSS-only tooltip for icon-only controls.
  *   Set `data-tip="…"` + class `tip` (above), `tip tip-b` (below),
+ *   `tip tip-tl` (above, left-aligned), `tip tip-tr` (above, right-aligned),
  *   `tip tip-br` (below, right-aligned) or `tip tip-l` (to the left).
  *   The last two are for controls pinned to the right edge of an
  *   overflow-clipping container, where a centered tip would be cut off:
@@ -544,6 +545,16 @@
   top: 50%;
   transform: translateY(-50%) translateX(4px);
 }
+/* 向上气泡的左右对齐变体：侧栏底部或贴边控件用，避免居中气泡被 overflow-hidden 裁切。 */
+.tip.tip-tl::after {
+  left: 0;
+  transform: translateY(4px);
+}
+.tip.tip-tr::after {
+  left: auto;
+  right: 0;
+  transform: translateY(4px);
+}
 .tip:hover::after,
 .tip:focus-visible::after {
   opacity: 1;
@@ -559,6 +570,12 @@
 .tip.tip-l:hover::after,
 .tip.tip-l:focus-visible::after {
   transform: translateY(-50%);
+}
+.tip.tip-tl:hover::after,
+.tip.tip-tl:focus-visible::after,
+.tip.tip-tr:hover::after,
+.tip.tip-tr:focus-visible::after {
+  transform: none;
 }
 @media (max-width: 639px) {
   /* 触屏窄视口没有稳定 hover，隐藏伪元素也可避免其长文本撑大滚动宽度。 */
@@ -604,6 +621,13 @@
   .studio-side > section:last-child { order: 3; margin: 0; }
   .studio-pages { flex-direction: row; scroll-snap-type: x proximity; }
   .studio-pages > button { flex: 0 0 clamp(155px, 43%, 225px); scroll-snap-align: start; }
+}
+/* 采集原文对照：纸面内容区自身宽度 ≥ 760px 时才真并排，两栏各自限高独立滚动。 */
+.ingest-compare { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
+.ingest-compare > * { min-width: 0; }
+@container (min-width: 760px) {
+  .ingest-compare { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .ingest-compare .ingest-compare-scroll { max-height: 65vh; overflow-y: auto; }
 }
 @container (max-width: 540px) {
   .studio-phases { gap: 4px; }
@@ -1178,5 +1202,23 @@
     grid-row: 2;
     grid-column: 2 / -1;
     margin-inline-start: -4px;
+  }
+}
+
+/* 批注清单定位时的短暂高亮：只描边，不改正文文本与布局。 */
+@keyframes reading-note-flash {
+  from { outline-color: rgb(var(--color-accent-primary) / 0.95); }
+  to { outline-color: rgb(var(--color-accent-primary) / 0); }
+}
+.reading-note-flash {
+  border-radius: 4px;
+  outline: 2px solid rgb(var(--color-accent-primary) / 0.9);
+  outline-offset: 3px;
+  animation: reading-note-flash 1.2s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .reading-note-flash {
+    animation: none;
+    outline-color: rgb(var(--color-accent-primary) / 0.9);
   }
 }

@@ -11,6 +11,7 @@ import { ShortcutsDialog } from '../shortcuts-dialog';
 import { SettingsDialog } from '../settings-dialog';
 import { CommandPalette } from '@/components/search/command-palette';
 import { workspaceKeys, shortcut, matchShortcut } from '@/lib/workspace-shortcuts';
+import { I18nProvider } from '@/components/i18n-provider';
 
 const path = vi.hoisted(() => vi.fn(() => '/wiki/article'));
 const push = vi.hoisted(() => vi.fn());
@@ -241,4 +242,23 @@ it('主页只触发一次快捷采集', () => {
   mount();
   press('i');
   expect(push.mock.calls).toEqual([['/ingest']]);
+});
+
+it('快捷键速查底部说明桌面双击空白处唤起问 AI（中英文）', () => {
+  useUIStore.setState({ shortcutsDialogOpen: true });
+  const view = render(<ShortcutsDialog />);
+  const enDialog = screen.getByRole('dialog', { name: 'Keyboard shortcuts' });
+  expect(enDialog.textContent).toMatch(/double-click/i);
+  expect(enDialog.textContent).toMatch(/desktop/i);
+  expect(enDialog.textContent).toMatch(/ask ai/i);
+  view.unmount();
+  render(
+    <I18nProvider initialLocale="zh-CN">
+      <ShortcutsDialog />
+    </I18nProvider>,
+  );
+  const zhDialog = screen.getByRole('dialog');
+  expect(zhDialog.textContent).toContain('桌面端');
+  expect(zhDialog.textContent).toContain('双击');
+  expect(zhDialog.textContent).toContain('问 AI');
 });

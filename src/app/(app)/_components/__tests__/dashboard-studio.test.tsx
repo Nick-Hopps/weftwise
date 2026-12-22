@@ -52,3 +52,16 @@ it('历史阶段缺少增强标志时，首页不把没有证据的步骤记入�
     state.legacy = false;
   }
 });
+
+it('首页运行与断线态都保留新建并行采集入口', () => {
+  render(<DashboardIngestHero />);
+  expect(screen.getByRole('link', { name: /New ingest/ }).getAttribute('href')).toBe('/ingest');
+  cleanup();
+  state.disconnected = true;
+  try {
+    render(<DashboardIngestHero />);
+    expect(screen.getByRole('link', { name: /New ingest/ }).getAttribute('href')).toBe('/ingest');
+  } finally {
+    state.disconnected = false;
+  }
+});

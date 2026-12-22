@@ -2,9 +2,14 @@
 
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { Link2, FileText } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Link2, FileText, ChevronDown, ExternalLink } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useApiFetch } from '@/lib/api-fetch';
+import { usePageMastery } from '@/hooks/use-page-mastery';
+import { describeMasteryDue } from '@/lib/mastery-due';
+import { Tag } from '@/components/ui/tag';
+import { cn } from '@/lib/cn';
 import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
 import { useReadingDock } from './reading-dock';
 import { readingMetrics } from '@/lib/reading-metrics';
@@ -14,6 +19,7 @@ import { WorkspaceState } from '@/components/ui/workspace-page';
 import { SectionLabel } from '@/components/ui/panel';
 import { TagLink } from '@/components/wiki/tag-link';
 import { useI18n } from '@/components/i18n-provider';
+import type { MasteryState, PageSourceDoc } from '@/lib/contracts';
 
 function GraphLoading() {
   const { t } = useI18n();
@@ -53,11 +59,27 @@ interface ContextTabProps {
   onNavigate?: () => void;
 }
 
+const MASTERY_TONE: Record<MasteryState, 'neutral' | 'accent' | 'success' | 'danger'> = {
+  unknown: 'neutral',
+  exposed: 'accent',
+  mastered: 'success',
+  struggling: 'danger',
+};
+
+function matchSource(docs: PageSourceDoc[], entry: string): PageSourceDoc | undefined {
+  const base = entry.split(/[\\/]/).pop();
+  return docs.find((doc) => doc.name === entry || doc.name === base || doc.title === entry);
+}
+
 export function ContextPanelContextTab({ slug, view, onNavigate }: ContextTabProps) {
   const { t, formatDate } = useI18n();
   const dock = useReadingDock();
   const apiFetch = useApiFetch();
   const { id: subjectId, slug: subjectSlug, byId } = useSubjectDirectory();
+  const [showRecent, setShowRecent] = useState(false);
+  useEffect(() => {
+    setShowRecent(false);
+  }, [slug, subjectId]);
   const {
     data: pageDetail,
     isLoading,
@@ -72,6 +94,25 @@ export function ContextPanelContextTab({ slug, view, onNavigate }: ContextTabPro
       return (await res.json()) as PageDetail;
     },
     enabled: !!slug && !!subjectId,
+    staleTime: 30_000,
+  });
+
+  const isMeta = Boolean(pageDetail?.frontmatter?.tags?.includes('meta'));
+  const infoVisible = view !== 'related';
+  const mastery = usePageMastery(
+    subjectId,
+    slug ?? '',
+    infoVisible && Boolean(slug && subjectId && pageDetail) && !isMeta,
+  );
+  const sourcesQuery = useQuery({
+    queryKey: ['page-sources', subjectId, slug],
+    queryFn: async ({ signal }) => {
+      const res = await apiFetch(`/api/sources?slug=${encodeURIComponent(slug!)}`, { signal });
+      if (!res.ok) throw new Error('Sources ' + res.status);
+      const data = (await res.json()) as { sources: PageSourceDoc[] };
+      return data.sources ?? [];
+    },
+    enabled: infoVisible && Boolean(slug && subjectId && pageDetail?.frontmatter?.sources?.length),
     staleTime: 30_000,
   });
 
@@ -105,6 +146,16 @@ export function ContextPanelContextTab({ slug, view, onNavigate }: ContextTabPro
   );
   const outgoing = pageDetail?.outgoing ?? [];
   const { words: wordCount } = readingMetrics(pageDetail?.content ?? '');
+  const verdict = mastery.data;
+  const due = verdict ? describeMasteryDue(verdict.dueAt, new Date()) : null;
+  const dueText = due
+    ? due.kind === 'today'
+      ? t('context.mastery.dueToday')
+      : due.kind === 'overdue'
+        ? t('context.mastery.overdue', { count: due.days })
+        : t('context.mastery.dueOn', { date: due.date })
+    : null;
+  const sourceDocs = sourcesQuery.data;
 
   return (
     <div className="flex flex-col h-full overflow-y-auto">
@@ -154,21 +205,136 @@ export function ContextPanelContextTab({ slug, view, onNavigate }: ContextTabPro
               )}
             </section>
 
+            {!isMeta && (
+              <section aria-labelledby="ctx-mastery">
+                <SectionLabel id="ctx-mastery" className="mb-2">
+                  {t('context.mastery.title')}
+                </SectionLabel>
+                {mastery.isError ? (
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center gap-2 rounded-md bg-canvas p-3 text-xs text-danger"
+                  >
+                    {t('context.mastery.loadFailed')}
+                    <button
+                      type="button"
+                      className="focus-ring text-link"
+                      onClick={() => void mastery.refetch()}
+                    >
+                      {t('common.retry')}
+                    </button>
+                  </div>
+                ) : verdict ? (
+                  <div className="space-y-2 rounded-md border border-border bg-canvas p-3 text-[13px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Tag tone={MASTERY_TONE[verdict.state]}>{t(`context.mastery.state.${verdict.state}`)}</Tag>
+                      <span className="text-xs text-foreground-tertiary">
+                        {t(`graph.mastery.confidence.${verdict.confidence}`)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-foreground-secondary">
+                      {t('context.mastery.evidence', { count: verdict.evidenceCount })}
+                    </p>
+                    {dueText && <p className="text-xs text-foreground-secondary">{dueText}</p>}
+                    {verdict.recent.length > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          aria-expanded={showRecent}
+                          onClick={() => setShowRecent((value) => !value)}
+                          className="focus-ring inline-flex items-center gap-1 text-xs font-medium text-link"
+                        >
+                          <ChevronDown
+                            aria-hidden
+                            className={cn('h-3.5 w-3.5 transition-transform', showRecent && 'rotate-180')}
+                          />
+                          {t('context.mastery.recent', { count: verdict.recent.length })}
+                        </button>
+                        {showRecent && (
+                          <ul className="space-y-1.5 border-t border-border-subtle pt-2">
+                            {verdict.recent.map((row, i) => (
+                              <li
+                                key={`${row.createdAt}-${i}`}
+                                className="flex items-baseline justify-between gap-2 text-xs"
+                              >
+                                <span className="min-w-0 text-foreground-secondary">
+                                  {t(`evidence.kind.${row.kind}`)}
+                                </span>
+                                <time className="shrink-0 tabular-nums text-foreground-tertiary">
+                                  {formatDate(row.createdAt)}
+                                </time>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <div className="h-16 animate-pulse rounded-md bg-subtle" />
+                )}
+              </section>
+            )}
+
             <section>
               <SectionLabel className="mb-2">{t('wiki.frontmatter.sources')}</SectionLabel>
               {isLoading ? (
                 <div className="h-6 animate-pulse rounded bg-subtle" />
               ) : fm?.sources?.length ? (
                 <ul className="space-y-2">
-                  {fm.sources.map((source, i) => (
-                    <li
-                      key={i}
-                      className="flex gap-2 rounded-md bg-canvas p-3 text-sm text-foreground-secondary"
-                    >
-                      <FileText className="h-4 w-4 shrink-0 text-accent" aria-hidden />
-                      <span className="min-w-0 [overflow-wrap:anywhere]">{source}</span>
-                    </li>
-                  ))}
+                  {fm.sources.map((source, i) => {
+                    const doc = sourceDocs ? matchSource(sourceDocs, source) : undefined;
+                    if (!doc) {
+                      return (
+                        <li
+                          key={i}
+                          className="flex gap-2 rounded-md bg-canvas p-3 text-sm text-foreground-secondary"
+                        >
+                          <FileText className="h-4 w-4 shrink-0 text-accent" aria-hidden />
+                          <span className="min-w-0 [overflow-wrap:anywhere]">{source}</span>
+                        </li>
+                      );
+                    }
+                    const label = (
+                      <>
+                        <FileText className="h-4 w-4 shrink-0 text-accent" aria-hidden />
+                        <span className="min-w-0 [overflow-wrap:anywhere]">{source}</span>
+                      </>
+                    );
+                    return (
+                      <li
+                        key={i}
+                        className="flex items-stretch gap-1 rounded-md bg-canvas text-sm text-foreground-secondary"
+                      >
+                        {dock?.openSource ? (
+                          <button
+                            type="button"
+                            className="focus-ring flex min-w-0 flex-1 items-center gap-2 rounded-md p-3 text-left transition-colors hover:bg-subtle hover:text-foreground"
+                            onClick={() => {
+                              dock.openSource?.(doc.id);
+                              onNavigate?.();
+                            }}
+                          >
+                            {label}
+                          </button>
+                        ) : (
+                          <div className="flex min-w-0 flex-1 items-center gap-2 p-3">{label}</div>
+                        )}
+                        <Link
+                          href={withSubjectParam('/sources/' + doc.id, subjectSlug)}
+                          aria-label={t('context.openSource')}
+                          title={t('context.openSource')}
+                          onClick={(event) => {
+                            if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey)
+                              onNavigate?.();
+                          }}
+                          className="focus-ring flex items-center rounded-md px-3 text-foreground-tertiary transition-colors hover:text-link"
+                        >
+                          <ExternalLink className="h-4 w-4" aria-hidden />
+                        </Link>
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : (
                 <p className="text-xs text-foreground-tertiary">{t('context.noSources')}</p>

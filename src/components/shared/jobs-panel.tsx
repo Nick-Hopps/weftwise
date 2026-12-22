@@ -10,16 +10,20 @@ import { IconButton } from '@/components/ui/icon-button';
 import { OverlayPortal, useOverlayMotion } from '@/components/ui/overlay-portal';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { isImeComposing } from '@/lib/keyboard';
+import { cn } from '@/lib/cn';
 import { useQuery } from '@tanstack/react-query';
 import { firstRead } from '@/lib/ingest-studio';
 import { withSubjectParam } from '@/lib/subject-nav';
 import { useApiFetch } from '@/lib/api-fetch';
 import { ingestTaskHref } from '@/lib/ingest-phase';
+import type { TaskSummary } from '@/lib/contracts';
 import { useTaskActivity } from './global-job-tracker';
 import { taskMenuRows } from './jobs-panel-state';
 import { TaskLabel, TaskStatus, taskTitle } from './task-status';
 
 const href = (id: string) => '/tasks?task=' + encodeURIComponent(id);
+const canFirstRead = (item: TaskSummary) =>
+  item.type === 'ingest' && item.status === 'completed' && !!item.subjectId && !!item.subjectSlug;
 export function JobsPanel({ quiet = false }: { quiet?: boolean }) {
   const { t } = useI18n();
   const { data, notice, dismiss, error } = useTaskActivity();
@@ -143,19 +147,37 @@ function TaskPopover({ close, right }: { close: () => void; right: number }) {
             </Button>
           </div>
         )}
-        {rows.map((item, i) => (
-          <Link
-            prefetch={false}
-            key={item.id}
-            href={item.ingestProgress || (item.type === 'ingest' && item.status === 'completed') ? ingestTaskHref(item.id) : href(item.id)}
-            data-initial-focus={i === 0 || undefined}
-            className="focus-ring mx-2 flex items-center gap-2 rounded-md px-2 py-3 hover:bg-subtle"
-            onClick={close}
-          >
-            <TaskLabel item={item} />
-            <ChevronRight size={14} className="shrink-0 text-foreground-tertiary" aria-hidden />
-          </Link>
-        ))}
+        {rows.map((item, i) => {
+          const main = (
+            <Link
+              key={item.id}
+              prefetch={false}
+              href={item.ingestProgress || (item.type === 'ingest' && item.status === 'completed') ? ingestTaskHref(item.id) : href(item.id)}
+              data-initial-focus={i === 0 || undefined}
+              className={cn(
+                'focus-ring flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-3 hover:bg-subtle',
+                !canFirstRead(item) && 'mx-2',
+              )}
+              onClick={close}
+            >
+              <TaskLabel item={item} />
+              <ChevronRight size={14} className="shrink-0 text-foreground-tertiary" aria-hidden />
+            </Link>
+          );
+          if (!canFirstRead(item)) return main;
+          return (
+            <div key={item.id} className="mx-2 flex items-center gap-2 pr-2">
+              {main}
+              <FirstReadLink
+                key={item.id}
+                id={item.id}
+                subjectId={item.subjectId!}
+                subjectSlug={item.subjectSlug!}
+                dismiss={close}
+              />
+            </div>
+          );
+        })}
         {!rows.length && !error && (
           <p className="px-4 py-6 text-center text-sm text-foreground-tertiary">
             {t(loading ? 'common.loading' : 'tasks.empty')}

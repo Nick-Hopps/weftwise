@@ -21,11 +21,11 @@
 | `use-workspace-shortcuts.ts` / `shortcuts-dialog.tsx` | Shell 按当前平台和页面分发快捷键。侧栏和通用设置均可打开速查，沿用弹层焦点栈。输入、合成、按住、其他弹层及已处理事件不会触发全局动作 |
 | `header.tsx` | 内容工具栏提供前进后退、面包屑、布局、任务中心、提问、明暗和阅读上下文。左栏收起与手机布局接管主题切换和搜索 |
 | `sidebar-article.tsx` | 按主题清单绘制状态环，当前页显示书签，正文更新用提示点。续读链接显式带目标主题和 `resume=1`。清单失败可重试，不把未加载显示为未读 |
-| `sidebar.tsx` | 桌面顶端合并品牌和主题切换，搜索、探索、采集常驻。来源、标签可分别展开，底部为体检、历史、快捷键和设置。页面按 `currentSubjectId` 隔离。页面**保持 `/api/pages` 返回的学习路线顺序、不按标题重排**，分组经 `sidebar-order.ts::groupPagesInOrder`（组内保序、组间按首篇位置）；Sources 对 URL Source 展示 worker 已持久化的网页标题与描述，普通文件也优先使用持久化展示元数据，缺失时回退 filename |
+| `sidebar.tsx` | 桌面顶端合并品牌和主题切换，搜索、探索、采集常驻。来源、标签可分别展开，底部为体检、历史、快捷键和设置。底部图标统一使用 `.tip` 上浮气泡（`aria-label`，不再依赖 `title`），窄屏隐藏。页面按 `currentSubjectId` 隔离。页面**保持 `/api/pages` 返回的学习路线顺序、不按标题重排**，分组经 `sidebar-order.ts::groupPagesInOrder`（组内保序、组间按首篇位置）；Sources 对 URL Source 展示 worker 已持久化的网页标题与描述，普通文件也优先使用持久化展示元数据，缺失时回退 filename |
 | `subject-switcher.tsx` | 主题菜单按键和点击共用当前可见的入口。选择后由 `useSwitchSubject` 对齐 store 与 cookie，失效相关缓存并刷新。可进入新建或管理主题 |
-| `context-panel.tsx` / `reading-dock.tsx` | 目录、关联、信息三页签。通过 Portal 复用正文目录和进度，桌面工具栏接收来源对照和编辑动作。阅读模式的调宽与复位不写设备偏好。信息页复用正文的阅读状态、高亮和解释数量、对照入口及主题历史 |
+| `context-panel.tsx` / `reading-dock.tsx` | 目录、批注、关联、信息四页签（批注由正文经 portal 注入）。通过 Portal 复用正文目录和进度，桌面工具栏接收来源对照和编辑动作。阅读模式的调宽与复位不写设备偏好。信息页复用正文的阅读状态、高亮和解释数量、对照入口及主题历史 |
 | `context-panel-sheet.tsx` | 手机和窄桌面复用 ContextDrawer。切页或切换主题立即关闭，退场只保留原页面，避免切换期间用旧主题查询新路径。窄桌面抽屉暂时隐藏问答，不卸载对话。 |
-| `context-panel-context-tab.tsx` | 关联展示迷你图和出入链。信息展示字词数、时间、标签、来源。按主题 ID 和 slug 查询，失败可重试，跨主题链接显示所属主题，身份未解析时不跳转 |
+| `context-panel-context-tab.tsx` | 关联展示迷你图和出入链。信息展示字词数、时间、标签、来源、本页掌握度与最近证据（只显示证据类型与日期，不暴露内部锚点）；来源行按 `/api/sources` 对齐，命中可点击打开来源对照并选中文档，旁附 `/sources/<id>?s=` 外链，未关联文本保持只读。按主题 ID 和 slug 查询，失败可重试，跨主题链接显示所属主题，身份未解析时不跳转 |
 | `ask-ai-floating-panel.tsx` | 无锚点时默认右下，桌面可拖动、键盘调宽高和最小化。1280px 起可停靠在阅读助手处，保留原页签。对照、编辑与专注布局禁止停靠。进入专注或编辑仅在切换时收起停靠问答，仍可主动恢复为悬浮。手机使用底部面板。重复触发只聚焦，不替换聊天实例 |
 | `context-panel-chat-tab.tsx` | Ask AI 工作面 memo 边界：尺寸拖动时保持聊天子树稳定，内部复用 `chat-interface`，发问 body 含 subjectId |
 | `settings-dialog.tsx` | 桌面双栏、窄屏上下布局。统一 `app-settings` 查询和串行写入。保留未提交的表单，关闭前提醒。排版或内容语言提交失败即使在关闭窗口后仍可重试或还原 |
@@ -85,7 +85,7 @@
 - `tag-link.tsx` 普通标签使用纸签外观，保留原主题的标签链接。
 - `frontmatter-display.tsx` 显示标题、标签、最近日期、估算阅读分钟及来源入口。
 - `quiz-block.tsx` 中的 Practice 只接受阅读页显式传入的身份和顶层块位置。临时题在原文锚点之外显示。原题与换题共用 Grade，`useAppendEvidence` 用当前阅读页的 subjectSlug 归属自评，在写入成功后才显示已记录。临时题的题干和答案不写入证据。
-- `quiz-block.tsx` —— `[!quiz]` callout 的渲染形态：答案折叠开关（用 `hidden` 属性，**六个消费方一视同仁**——「不剧透」是内容呈现决定）+ 判分按钮（**仅传入 `interactive` 时**）。兼容有 / 无答案两种形态：存量页没有 `---`，退化为直接自评。`quizEvidenceFor(outcome, hasAnswer)` 纯函数承载决策 5 的 strength 不对称——揭晓后判对 strong、无答案自评答对 weak、判错恒 strong
+- `quiz-block.tsx` —— `[!quiz]` callout 的渲染形态：答案折叠开关（用 `hidden` 属性，**六个消费方一视同仁**——「不剧透」是内容呈现决定）+ 判分按钮（**仅传入 `interactive` 时**）。兼容有 / 无答案两种形态：存量页没有 `---`，退化为直接自评。`quizEvidenceFor(outcome, hasAnswer)` 纯函数承载决策 5 的 strength 不对称——揭晓后判对 strong、无答案自评答对 weak、判错恒 strong。揭晓前回显最近一次自评（含带答案折叠的原题）；按锚点或题干指纹匹配时，指纹回退只用于原题，变体只按自身锚点匹配（变体证据仍带父题指纹供练习报告配对，但不在 UI 串显）；变体题干/答案经 `renderRichText` 渲染公式，不依赖 React Query；自评成功后通过 `onRecorded` 失效掌握度查询
 - `use-page-read-beacon.ts` 🆕 —— D5 读完埋点：滚动到底（复用 `reading-progress` 已导出的纯函数 `calculateReadingProgress`）**且**可见停留 ≥30s 才发一条 `page-read`，会话内按 `subject:slug` 去重。**不改 `ReadingProgress`**——它是纯展示组件，没有也不该有页面身份
 - `page-skeleton.tsx` —— loading skeleton
 - `page-editor.tsx` 用 `['editor', subjectId, requestedSlug]` 和 `view=edit` 取得完整原文。Ctrl/⌘ + S 与按钮共用带版本的 PUT，跳过空白、输入法组合、重复键和在途保存。保存回执只清除对应草稿，保存期间的新输入，包括撤销到原文，保留在新基准上。
@@ -97,7 +97,8 @@
 - `reading-connections.tsx` 在标题下呈现明确的先修和背景。`reading-footer.tsx` 在正文之外展示真实路线相邻篇目、摘要、估时和最多三条去重关联。跳转带目标主题，缺路线仍可返回探索。
 - `use-reading-resize-anchor.ts` —— 观察阅读列和吸顶目录尺寸。按正文块的位置补偿换行，避免面板开合改变阅读段落。
 - `wiki-reading-view.tsx` / `explain-cards-layer.tsx` / `explain-card.tsx` 使用稳定的段落挂载点，未匹配批注留在文末。生成支持停止和原卡重试，跨页取消。非本机流超过十分钟提供手动结束，迟到结果无效。编辑冲突保留草稿，卡片已移出原页时暂存为可复制文本直至主动取消。支持单独或全部折叠、编辑和附带引文的追问。删除、并入需二次确认。并入前卡片变化会撤回确认或要求重新查看。例图随正文转存 vault，恢复阅读位置。并入期间保存的新版保留并提示检查，避免重复并入。同卡再次并入成功或手动确认删除后清理对应提示，高亮错误独立保留。未并入卡片和高亮均由 DB 主存。
-- `highlight-swatches.tsx` / `highlight-edit-popover.tsx` / `highlights-layer.tsx` —— 选中文本四色高亮：通过划词工具栏展开色板（跨块、块内坐标算不出、或选区超 `HIGHLIGHT_QUOTE_MAX` 时禁用）；上色层按实际排版高度跟随批注伸缩，无高亮时不挂载。上色层是**几何覆盖层**——`Range.getClientRects()` → `lib/highlight-geometry` 按行聚类成等高色带 → 写进容器内一个`absolute/inset-0/z-0/pointer-events-none` 的 `[data-highlight-overlay]` 层（色带 div 由 effect 直接管理，不走 React 渲染）；正文侧 `wiki-reading-layout` 加 `relative z-[1]` 压在色带之上。锚点两级解析——`lib/block-anchor-resolve` 定块、`lib/highlight-range` 在块内按 `quote` + `occurrence` 找区间（搜索文本是**可见文本投影**，跳过 KaTeX 隐藏的 `.katex-mathml`），失配静默不渲染且记录保留；重绘时机 = `ResizeObserver` + `MutationObserver`（rAF 合并、忽略自身层）+ `document.fonts.ready` + 冒泡 `load`，覆盖 mermaid/图片/字体导致的重排。命中判定纯几何（`hitBand`），浮层自身的点击被命中监听放行（`data-highlight-popover`），否则真实浏览器里浮层会在 React 派发 onClick 前被拆掉
+- `highlight-swatches.tsx` / `highlight-edit-popover.tsx` / `highlights-layer.tsx` —— 选中文本四色高亮：通过划词工具栏展开色板（跨块、块内坐标算不出、或选区超 `HIGHLIGHT_QUOTE_MAX` 时禁用）；上色层按实际排版高度跟随批注伸缩，无高亮时不挂载。上色层是**几何覆盖层**——`Range.getClientRects()` → `lib/highlight-geometry` 按行聚类成等高色带 → 写进容器内一个`absolute/inset-0/z-0/pointer-events-none` 的 `[data-highlight-overlay]` 层（色带 div 由 effect 直接管理，不走 React 渲染）；正文侧 `wiki-reading-layout` 加 `relative z-[1]` 压在色带之上。锚点两级解析——`lib/block-anchor-resolve` 定块、`lib/highlight-range` 在块内按 `quote` + `occurrence` 找区间（搜索文本是**可见文本投影**，跳过 KaTeX 隐藏的 `.katex-mathml`），失配静默不渲染且记录保留；重绘时机 = `ResizeObserver` + `MutationObserver`（rAF 合并、忽略自身层）+ `document.fonts.ready` + 冒泡 `load`，覆盖 mermaid/图片/字体导致的重排。命中判定纯几何（`hitBand`），浮层自身的点击被命中监听放行（`data-highlight-popover`），否则真实浏览器里浮层会在 React 派发 onClick 前被拆掉。点击已有色带打开同一浮层（`role="toolbar"`），提供换色、Ask AI、深入解释、复制高亮文本与移除；支持 Tab、方向键、Home/End 与 Esc 键盘操作
+- `page-notes-list.tsx` —— 阅读助手「批注」页签列表：由阅读页汇总本页高亮与尚未并入的解释卡，经 portal 注入、可点击定位，不依赖独立查询。
 
 ### `chat/`
 
@@ -116,7 +117,7 @@
 
 - 搜索打开结果后，当前标签页可显式恢复上次关键词、范围和选中项。限域搜索只在原主题恢复。
 
-- `command-palette.tsx` 用 Ctrl/⌘ + K 打开。默认搜索全部主题，面板内可切回当前主题。结果按 `subjectId` 和 `slug` 标识，显示主题名称，同名主题额外显示 slug，带目标主题跳转。搜索词和命中片段交给阅读器一次性定位，同页由阅读器直接处理。跨页禁用路由的默认滚动，避免覆盖匹配段落。支持上下选择、回车、Esc 和失败重试。关闭时停止搜索请求，保留退出前的结果高度。
+- `command-palette.tsx` 用 Ctrl/⌘ + K 打开。默认搜索全部主题，面板内可切回当前主题。结果按 `subjectId` 和 `slug` 标识，显示主题名称，同名主题额外显示 slug，带目标主题跳转。搜索词和命中片段交给阅读器一次性定位，同页由阅读器直接处理。跨页禁用路由的默认滚动，避免覆盖匹配段落。支持上下选择、回车、Esc 和失败重试。无输入时同时展示 Pages 与 Sources（各至多 5 条）；输入 `>` 进入指令模式，列出 `lib/command-items.ts` 定义的快捷指令（新建采集、管理主题、体检、版本历史、任务中心、设置、快捷键、明暗切换）；普通输入附至多 4 条匹配指令。关闭时停止搜索请求，保留退出前的结果高度。
 - `search-preview.tsx` 在桌面显示实际命中片段，标题命中或最近阅读可按需取节选。新标签使用一次性同源通道传递目标，URL 不含搜索词。无结果时可把问题追加到当前主题输入框。窄于 768px 使用单列。
 - `hooks/use-wiki-search.ts` 空输入读取最近阅读。与首页共用同主题重名补路径规则。在 180 ms 防抖前即隔离旧结果。查询词、主题、范围或重试代次改变时取消旧请求。
 
@@ -137,13 +138,15 @@
 
 - `continue-reading.tsx` 与 `hooks/use-reading-list.ts` 共享侧栏的主题进度，排除无效记录后取前三篇未读完文章。阅读记录包括已读文章，`reading-art.tsx` 仅装饰卡片。
 - `exploration.ts` 按唯一邻居数选起点，同分时取最近更新。只发送标题、摘要、标签、slug、更新时间和有效边。
-- `explorer.tsx` 局部图支持拖动节点、平移、缩放、键盘和复位，直接展示最多八个邻居，关联列表保留全部。点选后可继续探索、回退、切页或阅读。按页面身份衔接圆点位置，保留文字和点击区域在目标位置，连续选择会取消旧动效。窄屏将预览移至下方，切主题按 ID 重挂。
+- `recent-pages.tsx` —— 首页「最近更新」列表：每行复用 `shared/reading-ring.tsx` 展示阅读进度环，记录缺失时省略环。
+- `explorer.tsx` 局部图支持拖动节点、平移、缩放、键盘和复位，直接展示最多八个邻居，关联列表保留全部。点选后可继续探索、回退、切页或阅读。按页面身份衔接圆点位置，保留文字和点击区域在目标位置，连续选择会取消旧动效。窄屏将预览移至下方，切主题按 ID 重挂。探索关联行直接链接到目标页（带主题参数），触摸设备上始终保持可见，不嵌套按钮。
 - `full-map.tsx` 打开完整图谱时才动态加载，突出当前选中的页面。
-- `due-for-review.tsx` 🆕 —— Dashboard「该复习了」清单：`dueAt` 的第一个消费者，React Query `['mastery-due', subjectId]` 拉 `GET /api/mastery?due=1`，列出已到复习期且尚未失效的页。**空 / 失败整体不渲染**（锦上添花的提醒不该给首页添噪，也不该在零证据时占位）。放 Dashboard 而非 Graph 图层：图层是**主动**审计动作（用完即走），承载不了**被动**送达的提醒。导出纯函数 `overdueDays` 便于单测
+- `due-for-review.tsx` 🆕 —— Dashboard「该复习了」清单：`dueAt` 的第一个消费者，React Query `['mastery-due', subjectId]` 拉 `GET /api/mastery?due=1`，列出已到复习期且尚未失效的页。**空 / 失败整体不渲染**（锦上添花的提醒不该给首页添噪，也不该在零证据时占位）。放 Dashboard 而非 Graph 图层：图层是**主动**审计动作（用完即走），承载不了**被动**送达的提醒。导出纯函数 `overdueDays` 便于单测。默认展示 3 条，超出时提供 `Show all (N)` / `Show less` 展开收起（`aria-expanded`）；卡片标题链接保留主题参数并正确编码嵌套 slug
 
 ### `subjects/`
 
 - `subject-badge.tsx` 负责主题图标、配色与选择器。`subject-dialog.tsx` 创建时整合名称、增强级别与标识，修改时只提交变化字段，统计刷新不覆盖输入。
+- `import-conflict-dialog.tsx` —— 主题 ZIP 导入冲突对话框：预填带后缀的可用 slug，实时校验（空值、非法字符、与现有主题冲突），提供 `suggestSubjectSlug` 与 `validateImportSlug` 纯函数；错误文本 `whitespace-pre-wrap break-words` 完整展示。
 - `use-subject-directory.ts` 复用 `subjects-api.ts::fetchSubjects` 和 `['subjects']` 缓存。顶栏、采集、体检、标签及历史使用同一主题名称，读取未完成时回退到 slug。反向链接按来源主题 ID 查表。
 
 ### `sources/`
@@ -189,7 +192,8 @@
 - `global-job-tracker.tsx` 为顶栏和首页共享五秒轮询。仅对离开当前摘要的已追踪任务分批补查 ID，包括任务列表每次实际读取到的在途记录。按任务 ID、领取次数和状态去重终态通知。列表没有在途请求时由 `jobs-panel-state.ts` 清理不再追踪的去重记录。成功补查后消费同一轮次的观察，不能让还在等待刷新的旧缓存反复触发终态。首次请求尚未返回时若需更新，取消那笔过时请求后再读。未关闭的失败提示移出近期记录后仍按 ID 核对，取消后收回，补查时正在重试的继续追踪。活动状态或持续补查的旧任务变化时刷新列表，采集结束失效来源，成功的插图触发 `router.refresh()`。失败提示优先于普通成功。
 - `task-status.tsx` 提供一致的类型、标题、提交时间和状态文案。`use-tracked-ingest.ts` 只为首页当前运行的任务订阅进度，回放期间以服务端最终标记为准。
 - `task-status.tsx` 展示后台已保存篇数，`jobs-panel.tsx` 在完成通知里按本标签页选择查验可读目录，主题、任务和文章匹配后才展示首读直达。
-- `jobs-panel.tsx` 与 `jobs-panel-state.ts` 提供顶栏入口、最近五项与任务定位。专注阅读和来源对照隐藏通知，保留需注意状态。登录和重试只能从实际任务详情主动触发。
+- `jobs-panel.tsx` 与 `jobs-panel-state.ts` 提供顶栏入口、最近五项与任务定位。专注阅读和来源对照隐藏通知，保留需注意状态。登录和重试只能从实际任务详情主动触发。完成行在目录校验通过后提供主链接与独立的首读直达链接（`FirstReadLink`，不嵌套 `<a>`），弹窗内方向键/Home/End 在链接间移动。
+- `reading-ring.tsx` —— 复用的阅读进度环 SVG，按最远进度绘制，首页最近更新与阅读入口共用。
 - `job-detail-dialog.tsx` 复用调用方的事件和 `tool-activity-icon.tsx` 展示完整日志。失败详情按任务与尝试次数查询，取消单独呈现。
 
 ### `tasks/`
@@ -264,24 +268,25 @@ src/components/
 ├── error-boundary.tsx
 ├── ui/           {button, icon-button, input, panel, tag, kbd, separator, tabs, switch, segmented, select, workspace-page, management-browser, filter-input, overlay-portal, motion-disclosure}
 ├── layout/       {shell, workspace-layout, panel-resizer, header, sidebar, sidebar-article, subject-switcher, context-panel*, ask-ai-floating-panel, settings-dialog, settings-nav, settings-content, settings-categories, settings-rows, settings-forms, settings-appearance, use-reading-preferences, use-workspace-shortcuts, shortcuts-dialog}
-├── wiki/         {wiki-reading-view, editor-tools, editor-state, editor-compare, source-comparison, source-position, use-reading-resize-anchor, reading-connections, reading-footer, reading-position, reading-tracker, reading-updates, reading-visit, page-renderer, page-actions, reading-media, use-reader-popover, article-toc, reading-progress, wiki-link, wiki-page-elsewhere, frontmatter-display, page-skeleton, page-editor, md-editor, tag-link, retitle-notice, selection-ask-button}
+├── wiki/         {wiki-reading-view, page-notes-list, editor-tools, editor-state, editor-compare, source-comparison, source-position, use-reading-resize-anchor, reading-connections, reading-footer, reading-position, reading-tracker, reading-updates, reading-visit, page-renderer, page-actions, reading-media, use-reader-popover, article-toc, reading-progress, wiki-link, wiki-page-elsewhere, frontmatter-display, page-skeleton, page-editor, md-editor, tag-link, retitle-notice, selection-ask-button}
 ├── chat/         {chat-interface, use-chat-draft, chat-toolbar, chat-message, reset-confirmation-state, conversation-switcher, message-list, message-scroll, message-stream-batcher, save-to-wiki-button}
 ├── search/       {command-palette, search-preview}
-├── subjects/     {subject-dialog, subject-badge, augmentation-field, subjects-api, use-subject-directory, page-subject-sync}
+├── subjects/     {subject-dialog, import-conflict-dialog, subject-badge, augmentation-field, subjects-api, use-subject-directory, page-subject-sync}
 ├── tags/         {tags-index-view, tag-review-queue, tag-pages-view, tag-governance-dialog, tag-governance-state}
 ├── health/       {health-view, finding-browser, finding-row, remediation-ui, research-backlog-section, research-candidates-dialog, postcondition-summary}
 ├── sources/      {sources-view}
 ├── history/      {operation-list, operation-diff, revert-button}
-├── dashboard/    {continue-reading, reading-art, exploration, explorer, full-map, due-for-review}
+├── dashboard/    {continue-reading, recent-pages, reading-art, exploration, explorer, full-map, due-for-review}
 ├── graph/        {graph-data, graph-navigator, graph-labels, label-placement, force-simulation, use-wiki-graph, mini-graph-view, fullscreen-graph, graph-stylesheet, mastery-layer, mastery-inspector, empty-graph-state}
 ├── tasks/        {task-center, task-detail, task-actions}
-└── shared/       {weftwise-mark, global-job-tracker, jobs-panel, jobs-panel-state, task-status, job-detail-dialog, scrollbar-autohide}
+└── shared/       {weftwise-mark, reading-ring, global-job-tracker, jobs-panel, jobs-panel-state, task-status, job-detail-dialog, scrollbar-autohide}
 ```
 
 ## 变更记录 (Changelog)
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-22 | 三档体验改进（P0–P2）：新增批注页签与 `page-notes-list`，原题历史自评指纹回退与变体锚点隔离，高亮浮层补换色/AI/解释/复制/删除与键盘操作；信息页签展示掌握度与可点击来源；`quiz-block` 揭晓前回显最近自评、变体经 `renderRichText` 渲染公式；复习卡片默认 3 条可展开，最近更新复用 `reading-ring`；导入冲突改对话框；任务弹层支持首读直达并隔离嵌套链接；侧栏气泡统一、探索行直达；`⌘K` 支持来源与 `>` 指令。spec 见 `docs/specs/2026-12-22-ux-improvements.md` |
 | 2026-12-20 | 顶栏复用任务摘要显示初稿进度和可选的首读链接。预览复用 page-renderer 的正文字体和排版。 |
 | 2026-12-17 | 更新 `WeftwiseMark` 双带轮廓，保留尺寸、样式及装饰性语义。新增与静态品牌资产的路径一致性测试。 |
 | 2026-12-17 | 恢复浏览器历史时仅在匹配到原段落时使用段前距离。进度请求及切换到编辑器仍用原有位置格式。 |

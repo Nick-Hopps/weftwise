@@ -27,7 +27,10 @@ export function ContextPanel({ variant = 'docked', onClose, activeTab, onTabChan
   const [tab, setTab] = useState('outline');
   const outline = useRef<HTMLDivElement>(null);
   const progress = useRef<HTMLDivElement>(null);
-  const setSlots = useReadingDock()?.setSlots;
+  const dock = useReadingDock();
+  const setSlots = dock?.setSlots;
+  const setNotesSlot = dock?.setNotesSlot;
+  const notesCount = dock?.notesCount ?? 0;
   const closeRef = useRef(close);
   useLayoutEffect(() => {
     closeRef.current = close;
@@ -59,13 +62,16 @@ export function ContextPanel({ variant = 'docked', onClose, activeTab, onTabChan
       <Tabs value={activeTab ?? tab} onValueChange={onTabChange ?? setTab} className="flex min-h-0 flex-1 flex-col">
         <header className="flex shrink-0 items-center gap-2 px-4 pb-2 pt-5">
           <TabsList aria-label={t('context.panel')} className="h-9 min-w-0 flex-1 bg-canvas p-[3px]">
-            {(['outline', 'related', 'info'] as const).map((key) => (
+            {(['outline', 'notes', 'related', 'info'] as const).map((key) => (
               <TabsTrigger
                 key={key}
                 value={key}
-                className="h-full min-w-0 flex-1 px-1 text-xs data-[state=active]:text-accent-strong"
+                className="h-full min-w-0 flex-1 gap-0.5 px-0.5 text-[11px] data-[state=active]:text-accent-strong sm:text-xs"
               >
                 {t(`context.${key}`)}
+                {key === 'notes' && notesCount > 0 && (
+                  <span className="tabular-nums text-foreground-tertiary"> {notesCount}</span>
+                )}
               </TabsTrigger>
             ))}
           </TabsList>
@@ -80,6 +86,13 @@ export function ContextPanel({ variant = 'docked', onClose, activeTab, onTabChan
         >
           <div ref={outline} />
         </TabsContent>
+        <TabsContent
+          value="notes"
+          keepMounted
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4"
+        >
+          <div ref={setNotesSlot} />
+        </TabsContent>
         <TabsContent value="related" className="min-h-0 flex-1 [overflow-wrap:anywhere]">
           <ContextPanelContextTab
             slug={slug}
@@ -88,7 +101,11 @@ export function ContextPanel({ variant = 'docked', onClose, activeTab, onTabChan
           />
         </TabsContent>
         <TabsContent value="info" className="min-h-0 flex-1 [overflow-wrap:anywhere]">
-          <ContextPanelContextTab slug={slug} view="info" />
+          <ContextPanelContextTab
+            slug={slug}
+            view="info"
+            onNavigate={variant === 'sheet' ? close : undefined}
+          />
         </TabsContent>
       </Tabs>
       <div ref={progress} className="shrink-0 empty:hidden" />

@@ -2,6 +2,7 @@
 
 import { useShortcuts } from '@/hooks/use-shortcuts';
 import { useCallback, useRef } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { FileUp, Loader2, Maximize2, Plus } from 'lucide-react';
 import { useTrackedIngest } from '@/hooks/use-tracked-ingest';
@@ -10,7 +11,7 @@ import { activityText, visibleIngestSteps } from '@/lib/ingest-studio';
 import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
 import { setPendingIngestFile } from '@/lib/pending-ingest-file';
 import { cn } from '@/lib/cn';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Kbd } from '@/components/ui/kbd';
 import { useI18n } from '@/components/i18n-provider';
 import type { MessageKey } from '@/lib/i18n/messages';
@@ -52,12 +53,26 @@ export function DashboardIngestHero({ compact = false }: { compact?: boolean }) 
   // ── Running strip ───────────────────────────────────────────────────────────
   if (running) {
 
+    const newIngest = (
+      <Link
+        href="/ingest"
+        prefetch={false}
+        className={cn(buttonVariants({ intent: 'outline', size: 'sm' }), 'shrink-0')}
+      >
+        <Plus className="h-4 w-4" aria-hidden />
+        {t('ingest.new')}
+      </Link>
+    );
+
     if (disconnected) {
       return (
-        <Button intent="outline" onClick={() => router.push(ingestTaskHref(jobId))}
-          className="h-auto max-w-full whitespace-normal py-3">
-          <Maximize2 size={16} /> {t('studio.connection')}
-        </Button>
+        <div className="flex max-w-full flex-wrap items-center gap-2">
+          <Button intent="outline" onClick={() => router.push(ingestTaskHref(jobId))}
+            className="h-auto w-auto max-w-full whitespace-normal py-3">
+            <Maximize2 size={16} /> {t('studio.connection')}
+          </Button>
+          {newIngest}
+        </div>
       );
     }
     const phase = PHASES[idx];
@@ -68,11 +83,12 @@ export function DashboardIngestHero({ compact = false }: { compact?: boolean }) 
     const latestMessage = current.slice().reverse().map(e => activityText(e, new Map(), t)).find(Boolean);
     const status = queued ? t('ingest.status.pending') : latestMessage ? latestMessage.replace(/\[\[|\]\]/g, '') : t('ingest.starting');
     return (
+      <div className="flex w-full max-w-lg items-start gap-2">
       <button
         type="button"
         onClick={() => router.push(ingestTaskHref(jobId))}
         aria-label={t('ingest.openRunning')}
-        className="ig-sheen group relative w-full max-w-lg overflow-hidden rounded-lg border border-accent/35 bg-surface p-5 text-left shadow-sm transition-colors hover:bg-subtle/40 focus-ring"
+        className="ig-sheen group relative min-w-0 flex-1 overflow-hidden rounded-lg border border-accent/35 bg-surface p-5 text-left shadow-sm transition-colors hover:bg-subtle/40 focus-ring"
       >
         <div className="relative z-[1] flex items-center gap-3">
           <Loader2 className="h-5 w-5 shrink-0 animate-spin text-accent" aria-hidden />
@@ -109,6 +125,8 @@ export function DashboardIngestHero({ compact = false }: { compact?: boolean }) 
           </span>
         </div>
       </button>
+      {newIngest}
+      </div>
     );
   }
 

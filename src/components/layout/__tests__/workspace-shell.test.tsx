@@ -2,12 +2,14 @@
 import '@/test/local-storage-shim';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useUIStore } from '@/stores/ui-store';
 import { Shell } from '../shell';
 import { useContext, useLayoutEffect } from 'react';
 import { ReaderLayoutContext } from '../workspace-layout';
 import { wikiSlugFromPath } from '@/lib/route-params';
+import { shortcut } from '@/lib/workspace-shortcuts';
 
 const pathname = vi.hoisted(() => vi.fn(() => '/'));
 const router = vi.hoisted(() => vi.fn(() => ({})));
@@ -66,6 +68,42 @@ it('侧栏同时说明搜索的是页面和默认范围，点击打开搜索', (
   expect(within(search).getByText('All subjects')).toBeTruthy();
   fireEvent.click(search);
   expect(useUIStore.getState().commandPaletteOpen).toBe(true);
+});
+
+it('侧栏底部桌面图标统一使用向上 .tip 气泡，移除原生 title 并保留无障碍属性', () => {
+  setup();
+  const nav = document.getElementById('desktop-navigation')!;
+  const apple = /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
+  const health = within(nav).getByRole('link', { name: 'Health' });
+  expect(health.getAttribute('title')).toBeNull();
+  expect(health.getAttribute('data-tip')).toBe('Health');
+  expect(health.classList.contains('tip')).toBe(true);
+  expect(health.classList.contains('tip-tl')).toBe(true);
+  expect(health.getAttribute('aria-label')).toBe('Health');
+  const history = within(nav).getByRole('link', { name: 'History' });
+  expect(history.getAttribute('title')).toBeNull();
+  expect(history.getAttribute('data-tip')).toBe('History');
+  expect(history.classList.contains('tip-tl')).toBe(true);
+  const shortcuts = within(nav).getByRole('button', { name: 'Keyboard shortcuts' });
+  expect(shortcuts.getAttribute('title')).toBeNull();
+  expect(shortcuts.getAttribute('data-tip')).toBe('Keyboard shortcuts · ' + shortcut('shortcuts', apple).display);
+  expect(shortcuts.classList.contains('tip')).toBe(true);
+  expect(shortcuts.classList.contains('tip-tr')).toBe(true);
+  expect(shortcuts.getAttribute('aria-keyshortcuts')).toBe(shortcut('shortcuts', apple).aria);
+  const settings = within(nav).getByRole('button', { name: 'Open settings' });
+  expect(settings.getAttribute('title')).toBeNull();
+  expect(settings.getAttribute('data-tip')).toBe('Settings · ' + shortcut('settings', apple).display);
+  expect(settings.classList.contains('tip')).toBe(true);
+  expect(settings.classList.contains('tip-tr')).toBe(true);
+  expect(settings.getAttribute('aria-keyshortcuts')).toBe(shortcut('settings', apple).aria);
+});
+
+it('侧栏顶部气泡变体覆盖 hover 位移，避免被侧栏边缘裁切', () => {
+  const css = readFileSync('src/app/globals.css', 'utf8');
+  expect(css).toContain('.tip.tip-tl::after');
+  expect(css).toContain('.tip.tip-tr::after');
+  expect(css).toMatch(/\.tip\.tip-tl:hover::after[\s\S]*?transform: none/);
+  expect(css).toMatch(/\.tip\.tip-tr:hover::after[\s\S]*?transform: none/);
 });
 
 it('移动抽屉可用 Esc 关闭，打开设置时同步关闭抽屉', () => {

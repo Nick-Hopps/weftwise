@@ -76,6 +76,7 @@ function open() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(['highlights', 'one', 'a'], { highlights: [] });
   client.setQueryData(['explain-cards', 'one', 'a'], { cards: [] });
+  client.setQueryData(['mastery', 'one', 'a'], { state: 'unknown', confidence: 'low', evidenceCount: 0, lastEvidenceAt: null, dueAt: null, expiresAt: null, recent: [] });
   render(
     <QueryClientProvider client={client}>
       <main id="main-content">
