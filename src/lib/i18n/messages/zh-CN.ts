@@ -1027,6 +1027,7 @@ export const zhCN = {
   'ingest.reusedDone': '该版本已收录，以下为上次采集结果。',
   'ingest.reusedActive': '该版本已在处理中，正在显示已有任务。',
   'ingest.filesSelected': '已选择 {count} 个文件',
+  'ingest.clearFiles': '清空已选',
   'ingest.chooseAgain': '{size} · 点击重新选择',
   'ingest.drop': '拖放文件，或点击浏览',
   'ingest.fileLimits': '.md · .txt · .html · .pdf — 每个最多 50 MB，可多选',

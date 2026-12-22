@@ -813,7 +813,7 @@ describe('采集页', () => {
     expect(briefCalls).toBe(0);
   });
 
-  it('入队后点「继续采集」：回到「文件」Tab，主题已清空', async () => {
+  it('入队后点「继续添加」：回到「自动」Tab，主题已清空', async () => {
     stream.status = 'completed';
     mount();
     fireEvent.click(screen.getByRole('tab', { name: '研究主题' }));
@@ -823,7 +823,8 @@ describe('采集页', () => {
     fireEvent.click(screen.getByRole('button', { name: '按提示词采集' }));
     await waitFor(() => expect(ingestBodies).toHaveLength(1));
     fireEvent.click(await screen.findByRole('button', { name: /继续采集/ }));
-    expect(screen.getByRole('tab', { name: '文件', selected: true })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: '自动', selected: true })).toBeTruthy();
+    expect((screen.getByRole('textbox', { name: '添加资料' }) as HTMLTextAreaElement).value).toBe('');
     fireEvent.click(screen.getByRole('tab', { name: '研究主题' }));
     expect((screen.getByRole('textbox', { name: '研究主题' }) as HTMLInputElement).value).toBe('');
   });
@@ -880,5 +881,92 @@ describe('采集页', () => {
     mount();
     fireEvent.click(screen.getByRole('tab', { name: '研究主题' }));
     expect((screen.getByRole('textbox', { name: '研究主题' }) as HTMLInputElement).value).toBe('');
+  });
+
+  it('分批选入文件追加去重并保留先选顺序，「清空已选」一次重置', () => {
+    const view = mount();
+    const input = view.container.querySelector('input[type="file"]') as HTMLInputElement;
+    const a = new File(['a'], 'a.md', { lastModified: 1 });
+    const b = new File(['bb'], 'b.md', { lastModified: 2 });
+    fireEvent.change(input, { target: { files: [a] } });
+    fireEvent.change(input, {
+      target: { files: [b, new File(['a'], 'a.md', { lastModified: 1 }), a] },
+    });
+    const titles = Array.from(view.container.querySelectorAll('ul li span[title]')).map((el) =>
+      el.getAttribute('title'),
+    );
+    expect(titles).toEqual(['a.md', 'b.md']);
+    expect(screen.getByRole('button', { name: '移除 a.md' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '移除 b.md' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '清空已选' }));
+    expect(screen.queryByRole('button', { name: '移除 a.md' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '移除 b.md' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '清空已选' })).toBeNull();
+  });
+
+  it('拖放及粘贴文件同样追加去重并切到文件模式', () => {
+    const view = mount();
+    const field = screen.getByRole('textbox', { name: '添加资料' });
+    const a = new File(['a'], 'a.md', { lastModified: 1 });
+    fireEvent.paste(field, { clipboardData: { files: [a] } });
+    expect(screen.getByRole('tab', { name: '文件' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.drop(view.container.querySelector('.ingest-composer')!, {
+      dataTransfer: { files: [new File(['b'], 'b.md', { lastModified: 2 }), a] },
+    });
+    expect(screen.getByText('已选择 2 个文件')).toBeTruthy();
+    const titles = Array.from(view.container.querySelectorAll('ul li span[title]')).map((el) =>
+      el.getAttribute('title'),
+    );
+    expect(titles).toEqual(['a.md', 'b.md']);
+  });
+
+  it('文件与文本提交成功后回到自动入口并清空输入', async () => {
+    const first = mount();
+    const input = first.container.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(['a'], 'a.md', { lastModified: 1 })] } });
+    fireEvent.click(screen.getByRole('button', { name: '开始采集' }));
+    fireEvent.click(await screen.findByRole('button', { name: /继续添加/ }));
+    expect(screen.getByRole('tab', { name: '自动' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('textbox', { name: '添加资料' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '移除 a.md' })).toBeNull();
+    first.unmount();
+
+    const second = mount();
+    fireEvent.click(screen.getByRole('tab', { name: '文本' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '正文' }), { target: { value: '一段正文' } });
+    fireEvent.click(screen.getByRole('button', { name: '开始采集' }));
+    fireEvent.click(await screen.findByRole('button', { name: /继续添加/ }));
+    expect(screen.getByRole('tab', { name: '自动' }).getAttribute('aria-selected')).toBe('true');
+    expect((screen.getByRole('textbox', { name: '添加资料' }) as HTMLTextAreaElement).value).toBe('');
+    second.unmount();
+  });
+
+  it('批量文件部分失败时保留文件模式与失败明细', async () => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    let uploads = 0;
+    vi.mocked(fetch).mockImplementation((url, init) => {
+      if (String(url) === '/api/ingest') {
+        uploads += 1;
+        if (uploads === 1) return Promise.resolve(json({ jobId: 'job-ok', sourceId: 's-1' }, 202));
+        return Promise.resolve(json({ error: '格式损坏' }, 415));
+      }
+      return original(url, init);
+    });
+    const view = mount();
+    const input = view.container.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File(['ok'], 'ok.md', { lastModified: 1 }),
+          new File(['bad'], 'bad.md', { lastModified: 2 }),
+        ],
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始采集' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('格式损坏');
+    fireEvent.click(screen.getByRole('button', { name: /继续添加/ }));
+    expect(screen.getByRole('tab', { name: '文件' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('button', { name: '移除 bad.md' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '移除 ok.md' })).toBeNull();
   });
 });

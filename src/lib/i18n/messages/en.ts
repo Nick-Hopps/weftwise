@@ -1034,6 +1034,7 @@ export const en = {
   'ingest.reusedDone': 'Already imported. Showing the previous result.',
   'ingest.reusedActive': 'Already in progress. Showing the existing task.',
   'ingest.filesSelected': '{count} files selected',
+  'ingest.clearFiles': 'Clear selection',
   'ingest.chooseAgain': '{size} · click to choose again',
   'ingest.drop': 'Drag & drop, or click to browse',
   'ingest.fileLimits': '.md · .txt · .html · .pdf — up to 50 MB each, multiple files OK',
