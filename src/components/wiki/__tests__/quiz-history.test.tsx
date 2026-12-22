@@ -80,6 +80,23 @@ it('原题按锚点与题干指纹回显最近一次自评，且不阻止再次�
   expect(folded.container.querySelector('[data-quiz-history]')?.textContent).toContain('Needs review');
 });
 
+it('带答案折叠的原题在揭晓前也显示历史自评', () => {
+  const foldedBlock = '> [!quiz] 测验\n> 能量单位是什么？\n>\n> ---\n>\n> 焦耳。';
+  const probe = render(renderMarkdown(foldedBlock));
+  const quizId = probe.container.querySelector('[data-quiz-id]')!.getAttribute('data-quiz-id')!;
+  cleanup();
+  const screen = render(renderMarkdown(foldedBlock, undefined, {
+    interactive: baseInteractive({
+      previousGrades: [{ anchor: quizId, kind: 'quiz-correct', createdAt: '2026-12-21T10:00:00.000Z' }],
+    }),
+    selectionBlocks: true,
+  }));
+  const root = screen.container.querySelector('[data-quiz-id]')!;
+  expect(root.querySelector('[data-quiz-history]')?.getAttribute('data-quiz-history')).toBe('correct');
+  expect(root.querySelector('[data-quiz-reveal]')).toBeTruthy();
+  expect(root.querySelector('[data-quiz-grade]')).toBeNull();
+});
+
 it('换题按变体锚点回显历史自评', async () => {
   const quiz = { question: '举出另一种能量单位。', answer: '千瓦时' };
   api.mockResolvedValueOnce(Response.json(quiz));

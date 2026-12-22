@@ -116,6 +116,10 @@ export function QuizBlock({ quizId, questionFingerprint, interactive, location, 
   // 有答案时，判分必须排在揭晓之后（决策 5：先答 → 揭晓 → 判分）。没看过标准答案
   // 就点「我答对了」，那条证据没有客观参照，却会被记成 strong。
   const canGrade = Boolean(interactive) && (!hasAnswer || revealed);
+  // 带答案折叠的原题在揭晓前也能看到上次自评，不要求先展开答案。
+  const previous = interactive
+    ? latestQuizGrade(interactive.previousGrades, { anchor: quizId, questionFingerprint })
+    : undefined;
 
   return (
     // `rest` 里带着 selectionBlocks 打的 data-md-block-*，吞掉它选区追问就锚不到这一块。
@@ -125,15 +129,18 @@ export function QuizBlock({ quizId, questionFingerprint, interactive, location, 
         {body}
 
         {hasAnswer && !revealed && (
-          <button
-            type="button"
-            data-quiz-reveal
-            onClick={() => setRevealed(true)}
-            className="mt-2 inline-flex items-center gap-1 text-xs text-foreground-tertiary transition-colors duration-fast hover:text-foreground-secondary"
-          >
-            <ChevronDown className="h-3.5 w-3.5" />
-            {t('wiki.quiz.reveal')}
-          </button>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              data-quiz-reveal
+              onClick={() => setRevealed(true)}
+              className="inline-flex items-center gap-1 text-foreground-tertiary transition-colors duration-fast hover:text-foreground-secondary"
+            >
+              <ChevronDown className="h-3.5 w-3.5" />
+              {t('wiki.quiz.reveal')}
+            </button>
+            {previous && <HistoryNote record={previous} />}
+          </div>
         )}
 
         {canGrade && interactive && <Grade interactive={interactive} anchor={quizId} questionFingerprint={questionFingerprint} hasAnswer={hasAnswer} />}
