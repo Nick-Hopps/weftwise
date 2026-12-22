@@ -2,12 +2,14 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Layers, Plus, Ellipsis, LayoutGrid, List, Upload } from 'lucide-react';
+import { AlertTriangle, Layers, Plus, Ellipsis, LayoutGrid, List, Upload, X } from 'lucide-react';
 import type { AugmentationLevel, SubjectListEntry } from '@/lib/contracts';
 import { useUIStore } from '@/stores/ui-store';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
 import { useSwitchSubject } from '@/hooks/use-switch-subject';
 import { fetchSubjects, importSubject, ImportSubjectError } from '@/components/subjects/subjects-api';
+import { ImportConflictDialog } from '@/components/subjects/import-conflict-dialog';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { WorkspacePage, WorkspacePageHeader, WorkspaceState } from '@/components/ui/workspace-page';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
@@ -162,58 +164,101 @@ export default function SubjectsPage() {
 
 /**
  * 导入归档 zip：选文件 → POST /api/subjects/import。
- * slug 冲突（409 slug-conflict）时用 prompt 请求新 slug 重试一次。
+ * slug 冲突（409 slug-conflict）时打开导入冲突对话框，换 slug 重试。
  */
 function ImportSubjectButton() {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<{ file: File; error: string | null } | null>(null);
+  const subjectsQuery = useQuery({
+    queryKey: SUBJECTS_QUERY_KEY,
+    queryFn: fetchSubjects,
+    staleTime: 10_000,
+  });
+  const existingSlugs = useMemo(
+    () => (subjectsQuery.data ?? []).map((subject) => subject.slug),
+    [subjectsQuery.data],
+  );
 
   const mutation = useMutation({
     mutationFn: ({ file, slug }: { file: File; slug?: string }) => importSubject(file, slug),
     onSuccess: () => {
       setError(null);
+      setConflict(null);
       queryClient.invalidateQueries({ queryKey: SUBJECTS_QUERY_KEY });
     },
-    onError: (err: Error, { file }) => {
-      if (err instanceof ImportSubjectError && err.code === 'slug-conflict') {
-        const slug = window.prompt(t('subjects.importConflict'));
-        if (slug?.trim()) {
-          mutation.mutate({ file, slug: slug.trim() });
-          return;
-        }
+    onError: (err: Error, { file, slug }) => {
+      if (!slug && err instanceof ImportSubjectError && err.code === 'slug-conflict') {
+        setConflict({ file, error: null });
+        return;
+      }
+      if (slug) {
+        setConflict((current) => (current ? { ...current, error: err.message } : current));
+        return;
       }
       setError(err.message);
     },
   });
 
   return (
-    <div className="flex max-w-full flex-wrap items-center gap-2">
-      {error && (
-        <p className="max-w-60 truncate text-xs text-danger" title={error}>
-          {error}
-        </p>
-      )}
-      <input
-        ref={inputRef}
-        type="file"
-        accept=".zip,application/zip"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = '';
-          if (file) {
-            setError(null);
-            mutation.mutate({ file });
-          }
-        }}
-      />
-      <Button intent="outline" loading={mutation.isPending} onClick={() => inputRef.current?.click()}>
-        <Upload className="h-3.5 w-3.5" />
-        {t('subjects.import')}
-      </Button>
-    </div>
+    <>
+      <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
+        {error && (
+          <div
+            role="alert"
+            className="flex max-w-md items-start gap-1.5 whitespace-normal break-words rounded-lg border border-danger-border bg-danger-bg px-2.5 py-1.5 text-xs text-danger"
+          >
+            <span className="min-w-0 flex-1 whitespace-normal break-words">{error}</span>
+            <IconButton
+              size="sm"
+              aria-label={t('common.close')}
+              onClick={() => setError(null)}
+              className="shrink-0"
+            >
+              <X />
+            </IconButton>
+          </div>
+        )}
+        <input
+          ref={inputRef}
+          type="file"
+          accept=".zip,application/zip"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) {
+              setError(null);
+              setConflict(null);
+              mutation.mutate({ file });
+            }
+          }}
+        />
+        <Button intent="outline" loading={mutation.isPending} onClick={() => inputRef.current?.click()}>
+          <Upload className="h-3.5 w-3.5" />
+          {t('subjects.import')}
+        </Button>
+      </div>
+      <OverlayPortal>
+        {conflict && (
+          <ImportConflictDialog
+            file={conflict.file}
+            existingSlugs={existingSlugs}
+            pending={mutation.isPending}
+            error={conflict.error}
+            onConfirm={(slug) => {
+              setConflict((current) => (current ? { ...current, error: null } : current));
+              mutation.mutate({ file: conflict.file, slug });
+            }}
+            onClose={() => {
+              if (!mutation.isPending) setConflict(null);
+            }}
+          />
+        )}
+      </OverlayPortal>
+    </>
   );
 }
 

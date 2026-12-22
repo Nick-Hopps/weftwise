@@ -253,6 +253,13 @@ export const en = {
   'subjects.page.description': 'Each subject is an isolated workspace with its own pages, sources, and graph.',
   'subjects.import': 'Import',
   'subjects.importConflict': 'A subject with this slug already exists. Import under a different slug:',
+  'subjects.importConflictTitle': 'Slug already in use',
+  'subjects.importSlugRequired': 'Enter a slug.',
+  'subjects.importSlugInvalid': 'Use lowercase letters, numbers and hyphens; start with a letter or number.',
+  'subjects.importSlugTooLong': 'Use at most {max} characters.',
+  'subjects.importSlugTaken': 'This slug is already used by another subject.',
+  'subjects.importSlugHint': 'Used in URLs and cross-subject links: {example}',
+  'subjects.importConfirm': 'Import with this slug',
   'subjects.empty.title': 'No subjects yet',
   'subjects.empty.description':
     'A subject is an isolated workspace for one area of knowledge. Create your first one to start adding content.',
