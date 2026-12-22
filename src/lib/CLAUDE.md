@@ -13,6 +13,10 @@
 | `frontmatter-colons.ts` | 只修复首个文件头中 ASCII 键后的全角冒号，解析失败时由服务端和编辑预览共用 |
 | `ingest-studio.ts` / `contracts.ts` | 按来源区分网页重抓与断点续跑，校验预览轮次后生成里程碑，仅对明确命中的核查稿恢复历史范围，区分处理中和已保存。IngestPreview 仅携带所选正文及附件地址。首读按 subjectId、jobId 存在 sessionStorage。markdown-client 的 previewImage 模式禁用导航，只请求显式映射的图片，可由调用方提供带认证的只读组件 |
 | `ingest-input.ts` | 仅整行合法 HTTP(S) 链接进入 URL 模式。含正文时识别为文本或 Markdown。自动入口可手动纠正，`ingest-draft.ts` 兼容旧草稿 |
+| `ingest-files.ts` | 多文件采集的纯函数：`fileKey` 按 name/size/lastModified 去重，`appendSelectedFiles` 追加并保序去重 |
+| `command-items.ts` | 命令面板快捷指令单一真实源：`buildPaletteCommands`、`parseCommandQuery`（`>` 指令前缀）与 `matchCommands`（按标题/关键词匹配，供 `command-palette.tsx` 消费） |
+| `reading-notes.ts` | 阅读助手批注页签纯逻辑：`buildReadingNotes` 汇总本页高亮与未并入解释卡，`findNoteTarget` 按锚点解析定位目标块，`NOTE_FLASH_CLASS` 高亮闪烁 |
+| `mastery-due.ts` | 复习到期纯文案/判定：`describeMasteryDue(dueAt, now)`，用于复习卡片与信息页签 |
 | `health-snapshot.ts` | 校验并保留只读 `handledFindings`，要求处置任务、原始问题和真实终态。以主题 ID 与 finding ID 检查同一条记录不能同时挂在未解决和已处理列表 |
 | `contracts.ts` 的桌面契约 | `SubjectAppearanceSchema` 约束主题图标与色板。`EditorSnapshot` 的版本覆盖原始整文件，`previousSlugs` 可选且只列能解析到此页的旧地址。`ExplainCardPatch` 区分带原页和编辑基准的保存与显式结束旧生成。并入接口所见基准取 `ExplainCard` 的 pageSlug 和 contentMd。`SourceListEntry` 不含正文，`SourceDetail` 单独提供文档、关系与活动任务 |
 | `ingest-auth.ts` | 从当前重试的持久化事件取得挑战 ID。登录表单提交任务所属主题和用户确认的事件 ID，凭据只发给授权接口。 |
@@ -26,14 +30,14 @@
 | `contracts.ts` 中的 `ModelSettings` / `ModelEdit` / `ModelConnections` | 脱敏路由、单行修改与客户端连接状态。授权取消使用 ModelLoginState 返回终态 |
 | `api-fetch.ts` | 全局模型设置免注入 subjectId。客户端 `fetch` 封装 + `useApiFetch()` hook（自动注入 `?subjectId`，POST 由调用方在 body 中显式带） |
 | `math-delimiters.ts` | 🆕 数学定界符归一的**单一真实源**（`normalizeMathDelimiters` / `normalizeMathDelimitersWithStats`）。**必须保持零依赖**：它同时被 `'use client'` 的 `markdown-client.ts` 与服务端落库链路（Saga `createChangeset`、Subject ZIP 导入、repair 脚本）import，而后者跑在 worker / Route Handler 这类 Node 进程里——从 `markdown-client.ts` 取这个函数会顺带拉进整棵 React 组件树。抽离的唯一目的就是切断那条依赖边 |
-| `markdown-client.ts` | 客户端 markdown 解析（供 hover peek 等轻量场景）；`createRemarkQuiz()` 按 blockquote 内**首个** `thematicBreak` 把 `[!quiz]` 切成问题段 / 答案段（语言无关，不依赖「答案：」这类会随 `wikiLanguage` 漂移的标记；**没有 `thematicBreak` 时不折叠是刻意设计，不是遗漏**——语言标记兜底只放在摄入侧 `server/wiki/quiz-separator.ts`，见 `docs/specs/2026-07-28-quiz-answer-separator-guard.md` 约束 C1），答案段包进 `data-quiz-answer` 容器、问题段文本 hash 写 `data-quiz-id`；`RenderOptions.interactive` 是正文交互块的能力接缝（`{ pageSlug, subjectSlug }`），**只有 Wiki 阅读页会传**（wikilink 的 `assumedKnown` 纠错入口已随 reshape 退役删除）；`[[subject:page]]` 跨主题语法的渲染镜像，跨主题链接 href 用 `?s=<subject-slug>` query；wikilink 扫描在**同一 parent 的兄弟序列**上进行而非逐 text 节点（别名里的 `$…$` / `**…**` / `` `…` `` 会被更早的插件切成独立节点，把 `[[` 与 `]]` 分开），`[[`…`]]` 之间的节点原样进链接 children（故公式在链接内照常渲染），**target 段必须完整落在起始节点内**否则不成链，不成链的 token 一律原样保留不吞；**token 内不得出现裸方括号、别名里不得含 `link`/`image` 系节点**——判据对齐提取侧 `server/wiki/wikilinks.ts` 的 `[^\[\]]+?`（行内代码除外，提取侧先 mask 它），链接图只按提取侧建，渲染侧更宽松就会造出健康检查永远发现不了的链接，`link` 还会渲染成非法的嵌套 `<a>`；不变量是**渲染侧成的链必须是提取侧的子集**（单向，反向的既有偏差不动）——见 `docs/specs/2026-09-12-wikilink-alias-inline-nodes.md`；已接入 `remark-gfm`，支持表格/删除线/任务列表/自动链接（所有共用 `renderMarkdown()` 的消费方一并获得该能力）；`img` 覆盖：`/api/assets/` 的图只输出 `srcSet="<地址> 2x"`（不输出 `src`），按像素的一半显示，地址带空白或首尾逗号时退回普通 `src` |
+| `markdown-client.ts` | 客户端 markdown 解析（供 hover peek 等轻量场景）；`createRemarkQuiz()` 按 blockquote 内**首个** `thematicBreak` 把 `[!quiz]` 切成问题段 / 答案段（语言无关，不依赖「答案：」这类会随 `wikiLanguage` 漂移的标记；**没有 `thematicBreak` 时不折叠是刻意设计，不是遗漏**——语言标记兜底只放在摄入侧 `server/wiki/quiz-separator.ts`，见 `docs/specs/2026-07-28-quiz-answer-separator-guard.md` 约束 C1），答案段包进 `data-quiz-answer` 容器、问题段文本 hash 写 `data-quiz-id`；`RenderOptions.interactive` 是正文交互块的能力接缝（`{ pageSlug, subjectSlug }`），**只有 Wiki 阅读页会传**（wikilink 的 `assumedKnown` 纠错入口已随 reshape 退役删除）；`[[subject:page]]` 跨主题语法的渲染镜像，跨主题链接 href 用 `?s=<subject-slug>` query；wikilink 扫描在**同一 parent 的兄弟序列**上进行而非逐 text 节点（别名里的 `$…$` / `**…**` / `` `…` `` 会被更早的插件切成独立节点，把 `[[` 与 `]]` 分开），`[[`…`]]` 之间的节点原样进链接 children（故公式在链接内照常渲染），**target 段必须完整落在起始节点内**否则不成链，不成链的 token 一律原样保留不吞；**token 内不得出现裸方括号、别名里不得含 `link`/`image` 系节点**——判据对齐提取侧 `server/wiki/wikilinks.ts` 的 `[^\[\]]+?`（行内代码除外，提取侧先 mask 它），链接图只按提取侧建，渲染侧更宽松就会造出健康检查永远发现不了的链接，`link` 还会渲染成非法的嵌套 `<a>`；不变量是**渲染侧成的链必须是提取侧的子集**（单向，反向的既有偏差不动）——见 `docs/specs/2026-09-12-wikilink-alias-inline-nodes.md`；已接入 `remark-gfm`，支持表格/删除线/任务列表/自动链接（所有共用 `renderMarkdown()` 的消费方一并获得该能力）；`img` 覆盖：`/api/assets/` 的图只输出 `srcSet="<地址> 2x"`（不输出 `src`），按像素的一半显示，地址带空白或首尾逗号时退回普通 `src`；`RenderOptions.interactive` 新增可选 `renderRichText`（默认复用 `renderQuizRichText`），供练习变体在无 React Query 依赖下渲染公式 |
 | `tags.ts` | Tags 工作台纯分析：标签摘要/覆盖率/格式变体/组合筛选，以及 `buildTagReviewQueue` / `filterTagReviewQueue` 即时投影格式变体、非重复单次标签与未标记页面；不持久化 Review 状态 |
 | `wiki-citation.ts` | Ask AI 来源纯函数：citation → 可点击 `/wiki/<slug>?s=` 路径、保存回答时的 current/cross Subject wikilink，以及**网页来源**侧的 `normalizeCitationUrl`（记录侧与解析侧必须共用同一把尺子）/ `isWebCitation` / `splitAnswerCitations`（混存数组 → `{wiki, web}`，同时是「不加迁移」的存量兼容层）|
 | `chat-reference.ts` | 选取时记录文章或文件身份，`SelectionAnchorInput.sourceVersion` 可携带原始正文指纹。发送时生成同主题有界引用，过滤空摘录并限制最多 40 条。后端复核身份和标题 |
 | `selection-text.ts` | 🆕 正文选区文本纯函数：`normalizeSelectionText`（trim/空→null）/`truncateForContext`（4000 字符上限）/`selectionRefId`（djb2 哈希去重）/`findNearestHeadingText`（`HeadingScanNode` 结构子集，供 `hooks/use-text-selection` 消费） |
 | `search-snippet.ts` | 搜索片段纯函数：只解析 FTS 生成的受控 `<mark>` 对，返回普通/高亮文本段供 React 安全渲染；其他 HTML 与损坏标记保持普通文本 |
 | `ask-ai-floating-panel.ts` | Ask AI 悬浮工作面纯逻辑：锚点定位、受控尺寸最小/最大约束、窗口变化时矩形回收、移动 Sheet 下滑关闭阈值 |
-| `subject-nav.ts` | 🆕 subject 切换的可记忆路径判定与 query 拼接：`isRememberablePath`（`/wiki/*` / `/sources/*` 判定）/ `withSubjectParam`（`?s=<subject-slug>` 拼接） + 单测 |
+| `subject-nav.ts` | 🆕 subject 切换的可记忆路径判定与 query 拼接：`isRememberablePath`（`/wiki/*` / `/sources/*` 判定）/ `withSubjectParam`（`?s=<subject-slug>` 拼接） / `wikiPagePath`（嵌套 slug 逐段编码，保留 `/`）/ `wikiPageHref`（有主题 slug 时始终带 `?s=`） + 单测 |
 | `subject-bootstrap.ts` | 🆕 `decideBootstrapSubject`：`SubjectsBootstrap` 的纯决策——`?s=` 深链接（**仅当参数相对上次处理值变化**）> 持久化选择 > general > 首个；返回 null 表示 no-op。守卫的是「切换 subject 时 store 先变、URL 仍是旧页 `?s=`」这个窗口。`consumedUrlSlug` 决定下一轮的「上次值」：`?s=` 未命中列表时**不记账**，否则新建 subject 后缓存过期窗口内深链接进入会永远追不上 |
 | `subject-follow.ts` | 🆕 `decidePageSubjectSync`（页面自报 subject 与 store 不同才写，避免抖 cookie）/ `isRememberablePagePath`（`isRememberablePath` 基础上排除 `/wiki/edit/`）：`components/subjects/page-subject-sync.tsx` 的纯决策。「当前 subject」的事实源是服务端实际渲染的页面，不是 URL `?s=` 也不是持久化的 store |
 | `ingest-task-list.ts` | 按 ID 合并任务，reused 区分在途和已完成复用，复用不派发新建事件。ingestFailure 只取当前尝试的失败摘要和手动取消标识，兼容只有 final 的回放 |
@@ -222,6 +226,7 @@ src/lib/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-22 | 三档体验改进（P0–P2）：新增 `command-items.ts`、`reading-notes.ts`、`mastery-due.ts`、`ingest-files.ts`；`subject-nav.ts` 新增逐段编码的 `wikiPagePath` / `wikiPageHref`，修复嵌套 slug 复习链接；`markdown-client.ts` 的 `interactive` 新增 `renderRichText` 供练习变体渲染公式。spec 见 `docs/specs/2026-12-22-ux-improvements.md` |
 | 2026-12-20 | ingestRetryLabel 按开始事件中的 sourceKind 识别可续跑来源，不从文件名推断。 |
 | 2026-12-20 | 首页与详情共用可选阶段判定，历史任务不推断已执行的核查。 |
 | 2026-12-20 | 区分手动续跑、认证续跑和自动重试。重领后若轮次缺失或不匹配则隐藏旧动态，收到新一轮开始事件也会重置阶段。旧事件不推定可选步骤已执行。 |

@@ -214,4 +214,77 @@
 
 ## 六、实现与验证记录
 
-> 待执行阶段补全。
+### 6.1 提交清单
+
+| 提交 | 对应条目 | 说明 |
+|------|----------|------|
+| `dbaf5720` | P0-1 | 复习链接保留主题参数并正确编码嵌套 slug |
+| `7ce7348f` | P0-2 | 换题支持 Markdown 公式渲染并回显历史自评 |
+| `a0bfc4c2` | P0-2 | 掌握度 hook 的主题 ID 接受空值 |
+| `0535fa29` | P0-3 / P0-4 | 切篇与完成态平滑过渡并升级原文对照 |
+| `6c963d08` | P1-1 | 新增批注页签、清单定位与高亮快捷动作 |
+| `1164c978` | P1-2 | 信息页展示掌握度回显与可点击来源 |
+| `bf7cbc94` | P1-3 | 单任务顶栏收紧并保留并行采集与首读直达 |
+| `9b5d124c` | P1-4 | 复习卡片化展开并复用阅读进度环 |
+| `b84edb8b` | P2-1 | 导入冲突改用对话框并完整展示错误 |
+| `c359cbe9` | P2-2 | 多文件分批追加去重并在提交后回到自动入口 |
+| `1593bcb5` | P2-3 | 统一侧栏气泡、探索行直达并扩展命令面板 |
+| `be2557e0` | P0-2 补充 | 带答案折叠的原题在揭晓前回显历史自评 |
+| `dc46d4bc` | P0-4 补充 | 原文对照容器查询改挂在纸面外框，修正 1440 宽屏不触发并排的问题 |
+
+### 6.2 实现摘要
+
+- **P0-1**：`DueForReview` 使用 `withSubjectParam` 与分段编码生成 `/wiki/<nested/slug>?s=<subjectSlug>`，`page.tsx` 透传当前主题 slug。
+- **P0-2**：`renderMarkdown` 为交互块注入 `renderRichText`（仅 `math: true`，不传 `interactive` / `selectionBlocks` / headingAnchors）；变体题使用富文本渲染，原题与变体在揭晓前通过 `previousGrade` 回显最近一次自评（含带答案折叠的原题，`be2557e0` 补齐）；`usePageMastery` 复用 `['mastery', subjectId, slug]` 并在自评成功后失效 `['mastery', subjectId, slug]` 与 `['mastery-due', subjectId]`；`QuizBlock` 仍不依赖 `QueryClientProvider`。
+- **P0-3**：`useIngestPreview` 在切篇时保留 `selected` 并清空正文/大纲/配图/来源/关联，暴露 `loadingPage` / `loadingCompleted`；`IngestPaper` 在加载态保持页签栏与标题挂载、内容区显示骨架，避免回落到占位卡或残留上一篇正文。
+- **P0-4**：`IngestPaper` 的 `article` 外框挂 `container-type: inline-size`；`.ingest-compare` 在 ≥760px 容器下左右双栏并给 `.ingest-compare-scroll` 限高 `65vh` 独立滚动，窄容器上下堆叠；底部按钮在 `paper` 态使用 `studio.compare`，外链仍用 `studio.open`。浏览器验收发现 1440 宽屏下内容区被内边距压到 742px 不触发并排，`dc46d4bc` 将容器查询改挂纸面外框后修正。
+- **P1-1**：`ContextPanel` 新增 `notes` 页签，由 `WikiReadingView` 通过 portal 注入 `page-notes-list.tsx`；`lib/reading-notes.ts` 合并高亮与解释卡、按锚点排序、未锚定归底并负责定位；点击仅滚动/展开/一次性高亮，不改正文 DOM；`HighlightEditPopover` 增加问 AI、深入解释与复制，支持 Tab/方向键/Home/End/Esc；桌面停靠且展开卡不足 2 张时隐藏批量折叠控件。
+- **P1-2**：信息页签复用 `['mastery', subjectId, slug]` 展示掌握度、置信度、证据数与最近证据；来源列表按 `GET /api/sources?slug=` 对齐，命中真实来源的行可点击打开来源对照并通过 `requestedSourceId` + nonce 选中该文档，旁附 `/sources/<id>?s=<subjectSlug>` 外链；未关联来源保持只读。
+- **P1-3**：`IngestTaskSwitcher` 仅在 `tasks.length > 1` 时渲染多任务 Tab 栏并保留方向键/Home/End；单任务收紧为紧凑一行（归档主题 + 继续添加/继续采集 + 错误提示）；完成态且有首读时 `IngestLiveView` 保留「返回探索」次级按钮；`DashboardIngestHero` 运行态旁保留「+ 新建采集」；`JobsPanel` 完成 ingest 行改为 `div` 包裹主链接与 `FirstReadLink`（仅在 sessionStorage 有首读记录时校验目录，避免嵌套 `<a>`）。
+- **P1-4**：`DueForReview` 卡片化并支持默认 3 条、展开全部与收起；新增 `shared/reading-ring.tsx` 供侧栏与首页最近更新共用，首页最近更新接入阅读进度与更新徽标，链接仍从头打开。
+- **P2-1**：新增 `subjects/import-conflict-dialog.tsx`（`OverlayPortal` + `useDialogFocus` + `useOverlayMotion`），按文件名与现有主题推导不冲突建议 slug，输入期用 `sanitizeSubjectSlugInput` 与 `validateImportSlug` 实时校验，确认携带新 slug 重试；错误横幅完整换行展示并可关闭；`subjects/page.tsx` 不再调用 `window.prompt()`。
+- **P2-2**：`chooseFiles` 追加并按 `${name}::${size}::${lastModified}` 去重（`lib/ingest-files.ts`），文件列表提供「清空已选」；`showAccepted` 无剩余失败时回到 `auto` 并清空输入与类型，部分失败保留当前模式与明细。
+- **P2-3**：侧栏底部图标统一 `data-tip` + `.tip` 向上气泡（无原生 `title`，保留 `aria-label` / `aria-keyshortcuts`）；探索邻居行改为聚焦按钮 + 直达链接的兄弟结构；`lib/command-items.ts` 定义快捷指令目录，`command-palette.tsx` 支持 `>` 指令、当前主题来源分组（≤5）与指令分组（≤4），右侧预览按类型渲染；快捷键弹窗补充桌面双击唤起问 AI 说明。
+- **不变量**：未新增 DB 迁移或 LLM 调用；未改动 `selectionBlocks` 坐标；编辑器预览仍不传 `interactive`。
+
+### 6.3 自动检查
+
+| 命令 | 结果 |
+|------|------|
+| `npm test -- --minWorkers=1 --maxWorkers=4` | 通过：513 个测试文件、5102 个测试全部通过（含新增回归测试） |
+| `npx --no-install tsc --noEmit` | 通过（退出码 0） |
+| `npm run lint` | 通过（退出码 0；仅既有 server 测试文件中的 `_` 前缀未使用变量警告，无新增错误） |
+| 隔离环境变量 `npm run build`（临时 `VAULT_PATH` / `DATABASE_PATH`） | 通过（退出码 0） |
+| `git diff --check` | 通过（无输出） |
+
+### 6.4 隔离浏览器验收
+
+使用独立临时目录（vault + SQLite 副本，不改主仓数据）启动生产构建，服务监听 `http://localhost:3211`；使用播种数据覆盖嵌套页、掌握度证据、高亮、解释卡、运行中/已完成 ingest 任务与来源。桌面 1440×900、手机 390×844（CDP 设备模拟）、浅色与暗色、中文与英文均已实测。
+
+| 条目 | 实测结果 |
+|------|----------|
+| P0-1 | `/wiki/advanced/nested-mastery-check?s=world-history` 正常命中真实页面，标题「嵌套路径复习验收页」，未落到「位于另一个主题」提示。 |
+| P0-2 | 浅色中文：`lead-guitar-articulation` 原题揭晓前显示两条历史自评（答对 / 需复习），无判分按钮；揭晓并点「我答错了」后结果提示出现，证据数 3→4，信息页签刷新为「卡壳 · 高置信度」。暗色英文：历史自评显示 `Last self-grade: Correct / Needs review`，揭晓按钮 `Show answer`。带答案折叠原题的揭晓前回显由 `quiz-history.test.tsx` 覆盖。变体题 KaTeX 真实渲染因隔离环境未配置 LLM，无法在浏览器触发，由 `renderMarkdown` 单测覆盖。 |
+| P0-3 | 切篇期间 SSE 稳定后预览请求数保持 2 次（2.2 秒观察不增长）；点击另一篇时仅出现 `[data-ingest-skeleton]`，外壳页签栏与标题保持，未出现「预览暂不可用」占位卡，正文正确切换为乙篇且不残留甲篇内容，再切回甲篇正常。 |
+| P0-4 | 1440×900：`article` 宽 808px，对照双栏左右并排（body x=645 / sources x=1024，各 363px），`.ingest-compare-scroll` `max-height: 585px`（65vh）、`overflow-y: auto`；正文栏 `scrollTop=300` 时窗口与主滚动区仍为 0，独立滚动成立；底部按钮显示「草稿预览」，原文外链仍为「打开原文」。390×844：两栏上下堆叠（y=629 / y=2446，宽 332px），`max-height: none`，无横向溢出；暗色英文下标题为 `Draft body` / `Source excerpts`，底部为 `Draft preview`。 |
+| P1-1 | 浅色中文桌面：批注页签列出高亮与解释卡、计数正确，点击可滚动定位并展开折叠卡片，「展开全部/收起全部」可用，高亮浮层 8 个动作（四色、问 AI、深入解释、复制、删除）可用，问 AI 引用 chip 正常。暗色英文 390×844：高亮浮层宽 245px、右缘 382px 位于 390 视口内，按钮标签为英文；Tab 聚焦首按钮，End/Home 移至末/首按钮，Esc 收起。 |
+| P1-2 | 浅色中文桌面：信息页签展示掌握度与证据，点击来源打开来源对照并选中对应文档，外链可跳转 `/sources/<id>?s=<subjectSlug>`。暗色英文：信息页签显示 `MASTERY / Not studied / Evidence: 0`；点击 `note-1784459017051.md` 后来源对照下拉选中该文档；外链 `Open source page` 指向 `/sources/314d...?s=social-related`；「课堂旧笔记（未关联来源）」保持纯文本。 |
+| P1-3 | 单任务顶栏为紧凑一行（归档主题 + 继续添加/继续采集 + 错误位），无 `role=tablist`；从最近采集进入多任务后出现 `role=tablist`（6 个任务），方向键/Home/End 切换选中项与焦点，地址栏 `task` 同步；完成态显示「返回探索」，点击回到 `/`，并展示首读推荐与「开始阅读」；首页运行态出现指向 `/ingest` 的「新建采集」；设置首读 sessionStorage 后任务弹层完成行渲染主链接 + 「开始阅读」（`/wiki/black-death?s=world-history`），无嵌套 `<a>`，方向键可在链接间移动。 |
+| P1-4 | 暗色英文首页：`Due for Review 5` 默认显示 3 条卡片，点击 `Show all (5)` 展开全部（按钮切为 `Show less`，`aria-expanded=true`）；`Recently updated` 列表复用阅读进度环，链接保持从头打开。 |
+| P2-1 | 通过界面选择导出的 `world-history.zip` 触发 409，弹出「主题标识已被占用」对话框并预填 `world-history-2`，提示合法；空值/中文/已占用 slug 禁用确认并显示对应原因；取消可关闭。二次冲突等错误展示路径由 `import-conflict-dialog.test.tsx` 与 `subjects-import.test.tsx` 覆盖。 |
+| P2-2 | 文件模式一次选入 a/b/a 三个文件后显示「已选择 2 个文件」（去重、保序），再追加 c 与重复 b 后顺序为 a/b/c；「清空已选」清空列表；提交后进入任务视图，点击「继续添加」回到「自动」页签且输入框为空。 |
+| P2-3 | 1440 浅色中文：侧栏底部按钮为 `.tip` 向上气泡且无 `title`，悬停未见裁切；探索关联行含直达链接且无嵌套交互元素；`⌘K` 输入 `>` 只显示 8 条快捷指令，输入「黑死病」显示 Wiki 页面与 Sources 分组。暗色英文 390×844：探索直达链接可见（`opacity: 1`），无横向溢出；命令面板英文指令与来源分组正常。 |
+
+### 6.5 未验证项与风险
+
+- 变体练习（`/api/quiz-variant`）与 `onRecorded` 变体路径需要真实 LLM 配置，隔离环境未配置模型，未做浏览器端真实生成；KaTeX 渲染与历史自评回显由单测覆盖。
+- P2-1 的二次冲突/其他服务端错误横幅未在浏览器中实际触发（客户端校验会先拦截已知冲突），由组件与页面单测覆盖。
+- 隔离验收使用播种的 job/event/checkpoint 数据，未运行真实 worker 采集流程；因此采集切篇/完成态只验证前端查询与渲染行为，未验证真实 LLM 写作进度。
+- 浏览器验收的 390×844 通过 CDP 设备模拟完成；普通窗口缩放受 Chrome 最小宽度限制，最小仅到 500px。
+- `npm run lint` 存在若干既有 server 测试文件未使用变量警告，本次未新增或处理。
+
+### 6.6 已知边界与 Minor
+
+- `P2-1` 的 `sanitizeSubjectSlugInput` 会把非法字符替换为连字符，输入如 `bad slug!` 会得到 `bad-slug-` 并被视为合法（既有 `SUBJECT_SLUG_RE` 允许末尾连字符）；本次未改变既有 slug 规则。
+- `P0-4` 对照容器查询阈值保持 760px，但测量对象改为纸面外框（808px @1440）；极窄桌面抽屉打开时按实际容器宽度自动回退上下排列。
+- `P0-2` 变体练习的富文本渲染复用 `renderMarkdown`，不传 `interactive`，因此变体题干/答案内不会出现嵌套测验块或额外交互。
