@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useUIStore } from '@/stores/ui-store';
 import { takeSearch } from '@/lib/reading-navigation';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { SourceListEntry } from '@/lib/contracts';
 import { CommandPalette } from '../command-palette';
 
 const push = vi.fn();
@@ -24,15 +26,30 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal('fetch', fetchPage.mockReset());
   push.mockReset();
-  useUIStore.setState({ currentSubjectId: 'id-ml', currentSubjectSlug: 'ml', commandPaletteOpen: true });
+  useUIStore.setState({
+    ...useUIStore.getInitialState(),
+    currentSubjectId: 'id-ml',
+    currentSubjectSlug: 'ml',
+    commandPaletteOpen: true,
+  });
 });
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
 
+function renderPalette(sources: SourceListEntry[] = []) {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  client.setQueryData(['sources', 'id-ml'], sources);
+  return render(
+    <QueryClientProvider client={client}>
+      <CommandPalette />
+    </QueryClientProvider>,
+  );
+}
+
 function open() {
-  render(<CommandPalette />);
+  renderPalette();
   const field = screen.getByRole('combobox');
   fireEvent.change(field, { target: { value: 'attention' } });
   return field;
@@ -80,7 +97,7 @@ describe('搜索面板', () => {
     expect(fetchPage.mock.calls[1][0]).not.toContain('scope=all');
     await act(async () => { release(response('mind')); });
     expect(screen.queryByText('mind')).toBeNull();
-    fireEvent.change(input, { target: { value: 'new' } });
+    fireEvent.change(input, { target: { value: 'zzz' } });
     expect(screen.queryAllByRole('option')).toHaveLength(0);
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(push).not.toHaveBeenCalled();
@@ -232,7 +249,7 @@ it('空查询显示最近阅读，点击未完成页面续读，点击已读页�
       ],
     }),
   );
-  render(<CommandPalette />);
+  renderPalette();
   await screen.findByRole('heading', { name: 'Recently read' });
   const opts = await screen.findAllByRole('option');
   expect(fetchPage.mock.calls[0][0]).toContain('recent=1');
@@ -292,4 +309,115 @@ it('同一主题同名文章在键盘列表和预览中标明路径，跨主题�
   await waitFor(() => expect(screen.getByRole('heading', { level: 2 }).textContent).toContain('latest/intro'));
   fireEvent.keyDown(field, { key: 'Enter' });
   expect(push).toHaveBeenCalledWith('/wiki/latest/intro?s=ml', { scroll: false });
+});
+
+it('> 开头只显示快捷指令且不请求页面搜索，空匹配不显示搜索报错或问 AI', async () => {
+  renderPalette();
+  const field = screen.getByRole('combobox');
+  fireEvent.change(field, { target: { value: '>' } });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  });
+  expect(fetchPage).not.toHaveBeenCalled();
+  expect(screen.getAllByRole('option')).toHaveLength(8);
+  expect(screen.getByRole('heading', { name: 'Commands' })).toBeTruthy();
+  const preview = within(screen.getByRole('region', { name: 'Search preview' }));
+  expect(preview.getByText('Add files, links, or a research topic')).toBeTruthy();
+  expect(preview.getByText('Ctrl+I')).toBeTruthy();
+  expect(preview.queryByRole('button', { name: 'Open page' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Ask AI about this' })).toBeNull();
+  fireEvent.change(field, { target: { value: '>zzzz' } });
+  expect(screen.queryAllByRole('option')).toHaveLength(0);
+  expect(screen.getByRole('status').textContent).toContain('No matching commands');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Ask AI about this' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  expect(fetchPage).not.toHaveBeenCalled();
+});
+
+it('> 指令可执行路由跳转与工作台动作', () => {
+  renderPalette();
+  const field = screen.getByRole('combobox');
+  fireEvent.change(field, { target: { value: '>ingest' } });
+  const option = screen.getAllByRole('option')[0];
+  expect(option.textContent).toContain('New ingest');
+  fireEvent.keyDown(field, { key: 'Enter' });
+  expect(push).toHaveBeenCalledWith('/ingest');
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  const before = useUIStore.getState().darkMode;
+  act(() => useUIStore.getState().toggleCommandPalette());
+  const theme = screen.getByRole('combobox');
+  fireEvent.change(theme, { target: { value: '>theme' } });
+  expect(screen.getAllByRole('option')[0].textContent).toContain('Toggle light / dark theme');
+  fireEvent.click(screen.getAllByRole('option')[0]);
+  expect(useUIStore.getState().darkMode).toBe(!before);
+  expect(useUIStore.getState().commandPaletteOpen).toBe(false);
+
+  act(() => useUIStore.getState().toggleCommandPalette());
+  const settings = screen.getByRole('combobox');
+  fireEvent.change(settings, { target: { value: '>settings' } });
+  fireEvent.click(screen.getAllByRole('option')[0]);
+  expect(useUIStore.getState().settingsDialogOpen).toBe(true);
+  expect(useUIStore.getState().commandPaletteOpen).toBe(false);
+
+  act(() => useUIStore.getState().toggleCommandPalette());
+  const shortcuts = screen.getByRole('combobox');
+  fireEvent.change(shortcuts, { target: { value: '>shortcuts' } });
+  fireEvent.click(screen.getAllByRole('option')[0]);
+  expect(useUIStore.getState().shortcutsDialogOpen).toBe(true);
+  expect(useUIStore.getState().commandPaletteOpen).toBe(false);
+});
+
+it('常规搜索在页面分组下追加当前主题来源与快捷指令，来源预览按类型渲染且不发页面请求', async () => {
+  const sources: SourceListEntry[] = Array.from({ length: 6 }, (_, index) => ({
+    id: 'src-' + index,
+    filename: 'history-notes-' + index + '.pdf',
+    format: 'PDF',
+    title: 'History notes ' + index,
+    description: 'Linear algebra ' + index,
+  }));
+  fetchPage.mockResolvedValue(response('ml'));
+  renderPalette(sources);
+  const field = screen.getByRole('combobox');
+  fireEvent.change(field, { target: { value: 'history' } });
+  await screen.findByText('ml');
+
+  const pages = screen.getByRole('group', { name: 'Pages' });
+  const sourceGroup = screen.getByRole('group', { name: 'Sources' });
+  const commandGroup = screen.getByRole('group', { name: 'Commands' });
+  expect(within(pages).getAllByRole('option')).toHaveLength(1);
+  expect(within(sourceGroup).getAllByRole('option')).toHaveLength(5);
+  expect(within(commandGroup).getAllByRole('option')).toHaveLength(1);
+  const options = screen.getAllByRole('option');
+  expect(options[0]).toBe(within(pages).getAllByRole('option')[0]);
+  expect(options[1]).toBe(within(sourceGroup).getAllByRole('option')[0]);
+  expect(options[options.length - 1]).toBe(within(commandGroup).getAllByRole('option')[0]);
+
+  fireEvent.keyDown(field, { key: 'ArrowDown' });
+  const preview = within(screen.getByRole('region', { name: 'Search preview' }));
+  expect(preview.getByRole('heading', { name: 'History notes 0' })).toBeTruthy();
+  expect(preview.getByText('PDF')).toBeTruthy();
+  expect(preview.getByText('Linear algebra 0')).toBeTruthy();
+  expect(preview.getByRole('button', { name: 'Open source' })).toBeTruthy();
+  expect(fetchPage.mock.calls.every(([url]) => !String(url).includes('search-preview'))).toBe(true);
+  fireEvent.click(preview.getByRole('button', { name: 'Open source' }));
+  expect(push).toHaveBeenCalledWith('/sources/src-0?s=ml');
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('常规搜索的来源最多 5 条、快捷指令最多 4 条', async () => {
+  const sources: SourceListEntry[] = Array.from({ length: 7 }, (_, index) => ({
+    id: 'src-' + index,
+    filename: 'linear-algebra-' + index + '.pdf',
+    format: 'PDF',
+    title: 'Linear algebra ' + index,
+  }));
+  fetchPage.mockResolvedValue(response('ml'));
+  renderPalette(sources);
+  const field = screen.getByRole('combobox');
+  fireEvent.change(field, { target: { value: 'e' } });
+  await screen.findByText('ml');
+  expect(within(screen.getByRole('group', { name: 'Sources' })).getAllByRole('option')).toHaveLength(5);
+  expect(within(screen.getByRole('group', { name: 'Commands' })).getAllByRole('option')).toHaveLength(4);
 });

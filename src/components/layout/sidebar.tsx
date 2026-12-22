@@ -152,10 +152,12 @@ export function Sidebar({ onNavigate, active = true, state }: SidebarProps) {
     const active = href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(href + '/');
     return (
       <Link href={href === '/' ? home : href} onClick={onNavigate} aria-current={active ? 'page' : undefined}
-        title={compact ? name : href === '/ingest' ? name + ' · ' + key('ingest').display : undefined}
+        aria-label={compact ? name : undefined}
+        data-tip={compact ? name : undefined}
+        title={compact ? undefined : href === '/ingest' ? name + ' · ' + key('ingest').display : undefined}
         aria-keyshortcuts={href === '/ingest' ? key('ingest').aria : undefined}
         className={cn('flex items-center rounded-md text-sm font-medium transition-colors focus-ring',
-          compact ? 'relative h-9 w-9 justify-center' : 'min-h-10 gap-2.5 px-3 lg:min-h-9 lg:text-base',
+          compact ? 'tip tip-tl relative h-9 w-9 justify-center' : 'min-h-10 gap-2.5 px-3 lg:min-h-9 lg:text-base',
           active ? 'bg-accent-subtle font-semibold text-accent-strong' : 'text-foreground-secondary hover:bg-subtle hover:text-foreground')}>
         <Icon className="h-[17px] w-[17px] shrink-0" aria-hidden />
         <span className={compact ? 'sr-only' : 'min-w-0 flex-1 truncate'}>{name}</span>
@@ -387,8 +389,8 @@ export function Sidebar({ onNavigate, active = true, state }: SidebarProps) {
           <IconButton
             aria-label={t('settings.shortcuts')}
             aria-keyshortcuts={key('shortcuts').aria}
-            title={t('settings.shortcuts') + ' · ' + key('shortcuts').display}
-            className="ml-auto"
+            data-tip={t('settings.shortcuts') + ' · ' + key('shortcuts').display}
+            className="tip tip-tr ml-auto"
             onClick={() => useUIStore.getState().setShortcutsDialogOpen(true)}
           >
             <Keyboard aria-hidden />
@@ -396,8 +398,11 @@ export function Sidebar({ onNavigate, active = true, state }: SidebarProps) {
         )}
         <button type="button" aria-label={t('nav.openSettings')}
           aria-keyshortcuts={key('settings').aria}
-          title={t('settings.title') + ' · ' + key('settings').display}
-          className="flex min-h-10 w-full items-center gap-3 rounded-md px-3 text-sm font-medium text-foreground-secondary transition-colors hover:bg-subtle hover:text-foreground focus-ring lg:min-h-9 lg:w-9 lg:justify-center lg:px-0"
+          data-tip={mobile ? undefined : t('settings.title') + ' · ' + key('settings').display}
+          className={cn(
+            'flex min-h-10 w-full items-center gap-3 rounded-md px-3 text-sm font-medium text-foreground-secondary transition-colors hover:bg-subtle hover:text-foreground focus-ring lg:min-h-9 lg:w-9 lg:justify-center lg:px-0',
+            !mobile && 'tip tip-tr',
+          )}
           onClick={() => { onNavigate?.(); openSettingsDialog(); }}>
           <Settings2 className="h-[17px] w-[17px]" aria-hidden /><span className="lg:sr-only">{t('settings.title')}</span>
         </button>

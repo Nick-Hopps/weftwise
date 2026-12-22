@@ -184,25 +184,35 @@ export function Explorer({ data, subjectSlug }: { data: Exploration; subjectSlug
               <ul className="connected-pages max-h-60 overflow-y-auto overscroll-contain px-3 sm:px-4">
                 {neighbors.map(({ page, direction }) => (
                   <li key={page.slug}>
-                    <button
-                      type="button"
-                      title={page.title}
-                      aria-label={t('explore.focus', { name: page.title })}
-                      className="flex min-h-9 w-full items-center gap-2.5 rounded-md px-2 text-left text-[13px] hover:bg-subtle focus-ring"
-                      onClick={(e) => {
-                        if (!e.detail) pendingFocus.current = 'preview';
-                        visit(page.slug);
-                      }}
-                    >
-                      <Waypoints
-                        aria-hidden
-                        className="h-3.5 w-3.5 shrink-0 stroke-[rgb(var(--node-color))]"
-                        data-direction={direction}
-                      />
-                      <span className="min-w-0 flex-1 truncate">{page.title}</span>
-                      <span className="text-xs text-foreground-tertiary">{t(directionKeys[direction])}</span>
-                      <ChevronRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-foreground-tertiary" />
-                    </button>
+                    <div className="explore-neighbor flex min-h-9 items-center rounded-md hover:bg-subtle focus-within:bg-subtle">
+                      <button
+                        type="button"
+                        title={page.title}
+                        aria-label={t('explore.focus', { name: page.title })}
+                        className="flex min-h-9 min-w-0 flex-1 items-center gap-2.5 rounded-md px-2 text-left text-[13px] focus-ring"
+                        onClick={(e) => {
+                          if (!e.detail) pendingFocus.current = 'preview';
+                          visit(page.slug);
+                        }}
+                      >
+                        <Waypoints
+                          aria-hidden
+                          className="h-3.5 w-3.5 shrink-0 stroke-[rgb(var(--node-color))]"
+                          data-direction={direction}
+                        />
+                        <span className="min-w-0 flex-1 truncate">{page.title}</span>
+                        <span className="text-xs text-foreground-tertiary">{t(directionKeys[direction])}</span>
+                        <ChevronRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-foreground-tertiary" />
+                      </button>
+                      <Link
+                        href={withSubjectParam('/wiki/' + page.slug, subjectSlug)}
+                        aria-label={t('explore.read', { name: page.title })}
+                        title={t('explore.read', { name: page.title })}
+                        className="explore-direct grid h-8 w-8 shrink-0 place-items-center rounded-md text-foreground-tertiary transition-colors hover:bg-subtle hover:text-accent-strong focus-ring"
+                      >
+                        <ArrowUpRight aria-hidden className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
                   </li>
                 ))}
               </ul>

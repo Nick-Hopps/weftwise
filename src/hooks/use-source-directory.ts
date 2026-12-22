@@ -4,12 +4,12 @@ import { useApiFetch } from '@/lib/api-fetch';
 import type { SourceListEntry } from '@/lib/contracts';
 import { useCurrentSubject } from './use-current-subject';
 
-export function useSourceDirectory() {
+export function useSourceDirectory({ cachedOnly = false }: { cachedOnly?: boolean } = {}) {
   const { id } = useCurrentSubject();
   const api = useApiFetch();
   return useQuery({
     queryKey: ['sources', id],
-    enabled: !!id,
+    enabled: !!id && !cachedOnly,
     staleTime: 30000,
     queryFn: async ({ signal }) => {
       const res = await api('/api/sources', { signal });

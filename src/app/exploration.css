@@ -170,3 +170,14 @@
   background-color: rgb(var(--color-highlight-yellow) / .55);
   color: inherit;
 }
+
+/* 关联行直达阅读：桌面端悬停/聚焦时显式显示，触屏与窄屏常显。 */
+@media (hover: hover) and (min-width: 640px) {
+  .explore-neighbor .explore-direct {
+    opacity: 0;
+  }
+  .explore-neighbor:hover .explore-direct,
+  .explore-neighbor:focus-within .explore-direct {
+    opacity: 1;
+  }
+}
