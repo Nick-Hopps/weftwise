@@ -746,11 +746,17 @@ it('Copilot 终态后取消，保留取消原因并结算已写入的用量与�
     setInterval(() => {}, 1000);
   `);
   const cancel = new AbortController();
+  const parsed = vi.spyOn(JSON, 'parse');
   const pending = createCliModel(provider, 'default', 5000, hooks).doGenerate({
     prompt: [{ role: 'user', content: [{ type: 'text', text: '问' }] }],
     abortSignal: cancel.signal,
   });
-  await vi.waitFor(() => expect(existsSync(marker)).toBe(true), { timeout: 3000 });
+  // 子进程写入用量文件和父进程解析 result 的顺序不固定，须同时满足再取消。
+  await vi.waitFor(() => {
+    expect(existsSync(marker)).toBe(true);
+    expect(parsed).toHaveReturnedWith(expect.objectContaining({ type: 'result', exitCode: 0 }));
+  }, { timeout: 3000 });
+  parsed.mockRestore();
   const reason = new Error('cancel after result');
   cancel.abort(reason);
   await expect(pending).rejects.toBe(reason);
