@@ -1,5 +1,5 @@
 import { and, asc, count, eq, gte, lt, lte, sql } from 'drizzle-orm';
-import { getDb } from '../client';
+import { getDb, getRawDb } from '../client';
 import { llmUsage } from '../schema';
 import type { UsagePoint, UsageReport, UsageSummaryRow } from '@/lib/contracts';
 
@@ -78,32 +78,47 @@ export function summarizeUsage(options: UsageFilter = {}): UsageSummaryRow[] {
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
-/** 按服务器日历补齐空档。当地时钟回拨时相同小时合并，跳过不存在的小时。 */
+function localPeriod(date: Date, hourly: boolean) {
+  return hourly
+    ? pad(date.getHours()) + ':00'
+    : [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join('-');
+}
+
+// 容器的系统时区数据可能与 Node 不同。分组、补零和路由的零点统一使用 Node Date。
+const registered = new WeakSet<ReturnType<typeof getRawDb>>();
+
+function registerUsagePeriod() {
+  const db = getRawDb();
+  if (registered.has(db)) return;
+  db.function('usage_period', (timestamp: number, hourly: number) => localPeriod(new Date(timestamp), !!hourly));
+  registered.add(db);
+}
+
+/** 只增加空时段，保留全部实际记录。回拨时合并同名小时。 */
 function fillPeriods(points: UsagePoint[], sinceMs: number | undefined, now: number, hourly: boolean) {
   if (!points.length) return [];
   const values = new Map(points.map((point) => [point.period, point]));
-  const cursor = sinceMs === undefined ? new Date(points[0].period + 'T00:00:00') : new Date(sinceMs);
+  const start = hourly ? now : sinceMs ?? points[0].period + 'T00:00:00';
+  const cursor = new Date(start);
   cursor.setHours(0, 0, 0, 0);
-  const trend: UsagePoint[] = [];
   while (cursor.getTime() <= now) {
-    const period = hourly
-      ? pad(cursor.getHours()) + ':00'
-      : [cursor.getFullYear(), pad(cursor.getMonth() + 1), pad(cursor.getDate())].join('-');
-    trend.push(values.get(period) ?? { period, calls: 0, inputTokens: 0, outputTokens: 0 });
-    if (hourly) cursor.setHours(cursor.getHours() + 1, 0, 0, 0);
+    const period = localPeriod(cursor, hourly);
+    if (!values.has(period)) values.set(period, { period, calls: 0, inputTokens: 0, outputTokens: 0 });
+    // 当天只遍历一个自然日。沿真实分钟推进，覆盖在非整点跳时后仅剩部分分钟的小时。
+    if (hourly) cursor.setTime(cursor.getTime() + 60_000);
     else cursor.setHours(24, 0, 0, 0);
   }
-  return trend;
+  return [...values.values()].sort((a, b) => a.period.localeCompare(b.period));
 }
 
 /** 两种聚合共用读快照，避免 worker 在两次查询间写入导致合计不一致。 */
 export function usageReport(
   options: UsageFilter & { untilMs: number; hourly: boolean },
 ): Pick<UsageReport, 'rows' | 'trend'> {
+  registerUsagePeriod();
   return getDb().transaction((tx) => {
     const rows = summarizeUsage(options);
-    const format = options.hourly ? '%H:00' : '%Y-%m-%d';
-    const period = sql<string>`strftime(${format}, ${llmUsage.createdAt} / 1000, 'unixepoch', 'localtime')`;
+    const period = sql<string>`usage_period(${llmUsage.createdAt}, ${options.hourly ? 1 : 0})`;
     const points = tx.select({ period, ...counters })
       .from(llmUsage)
       .where(usageWhere(options))

@@ -146,9 +146,15 @@ function UsageTrend({ points, hourly }: { points: UsagePoint[]; hourly: boolean 
               </div>
             ))}
           </div>
-          <div aria-hidden className={cn('mt-1 flex', last ? 'justify-between' : 'justify-center')}>
+          <div aria-hidden className="relative mt-1 h-4">
             {ticks.map((i) => (
-              <span key={i}>{hourly ? points[i].period : points[i].period.slice(5).replace('-', '/')}</span>
+              <span
+                key={i}
+                className="absolute -translate-x-1/2 whitespace-nowrap"
+                style={{ left: `clamp(1rem, ${((i + 0.5) / points.length) * 100}%, 100% - 1rem)` }}
+              >
+                {hourly ? points[i].period : points[i].period.slice(5).replace('-', '/')}
+              </span>
             ))}
           </div>
         </div>

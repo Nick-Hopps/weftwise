@@ -114,6 +114,37 @@ describe('usage-repo', () => {
     });
   });
 
+  it('SQLite 当地时区与 Node 不一致时，趋势沿用 Node 的时间边界', async () => {
+    const repo = await import('../usage-repo');
+    const { getRawDb } = await import('../../client');
+    const sinceMs = new Date(2026, 11, 23).getTime();
+    const untilMs = sinceMs + 3_600_000;
+    vi.useFakeTimers();
+    vi.setSystemTime(sinceMs + 900_000);
+    repo.recordUsage({ task: 'query', model: 'm', inputTokens: 12 });
+    // 模拟系统在 Node 零点时仍停留在前一日 16 点，限定在本用例的临时连接内。
+    getRawDb().function('strftime', { varargs: true }, (format) =>
+      format === '%H:00' ? '16:00' : '2026-12-22');
+    for (const hourly of [true, false]) {
+      const { rows, trend } = repo.usageReport({ sinceMs, untilMs, hourly });
+      expect(trend[0]).toEqual({
+        period: hourly ? '00:00' : '2026-12-23', calls: 1, inputTokens: 12, outputTokens: 0,
+      });
+      expect(trend.reduce((sum, point) => sum + point.calls, 0)).toBe(rows[0].calls);
+    }
+  });
+
+  it('保留不足一小时的当地时段，包括 Pacific/Chatham 夏令时从 02:45 跳到 03:45 的当天', async () => {
+    const repo = await import('../usage-repo');
+    const sinceMs = new Date(2026, 8, 27).getTime();
+    const untilMs = new Date(2026, 8, 27, 3, 55).getTime();
+    vi.useFakeTimers();
+    vi.setSystemTime(untilMs - 60_000);
+    repo.recordUsage({ task: 'query', model: 'm', inputTokens: 5 });
+    const { trend } = repo.usageReport({ sinceMs, untilMs, hourly: true });
+    expect(trend.at(-1)).toEqual({ period: '03:00', calls: 1, inputTokens: 5, outputTokens: 0 });
+  });
+
   it('按当地日期补齐空日，全部时间从首条记录开始，滚动窗口保留首尾的部分日期', async () => {
     const repo = await import('../usage-repo');
     vi.useFakeTimers();
