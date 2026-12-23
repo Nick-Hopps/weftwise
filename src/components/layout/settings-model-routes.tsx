@@ -34,6 +34,8 @@ import type {
 import { describeTask, modelTaskGroups, type ModelTaskGroup } from '@/lib/model-tasks';
 import { cn } from '@/lib/cn';
 
+const modelFieldClass = 'h-10 w-full rounded-lg px-3 py-2 text-base sm:text-sm';
+
 const icons = {
   reading: MessagesSquare,
   ingest: NotebookPen,
@@ -216,33 +218,40 @@ export function ModelRoutes({ data: latest, status, discovery, save, reload, rep
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="min-w-0 space-y-1">
                 <span>{t('settings.models.provider')}</span>
-                <Select
-                  className="h-8 w-full"
-                  value={draft.selection.profile}
-                  required
-                  disabled={busy}
-                  onChange={(event) => {
-                    const id = event.target.value;
-                    const next = data.profiles.find((p) => p.id === id);
-                    setDraft({
-                      ...draft,
-                      selection: {
-                        profile: id,
-                        model: id === profile ? model : next?.connection ? 'default' : (next?.models[0] ?? ''),
-                      },
-                    });
-                    setError(undefined);
-                  }}
-                >
-                  <option value="" disabled>
-                    {t('settings.models.choose')}
-                  </option>
-                  {data.profiles.map((p) => (
-                    <option value={p.id} key={p.id}>
-                      {p.id} · {p.connection ? t(`settings.models.${p.connection}`) : p.provider}
+                <span className="relative block">
+                  <Select
+                    className={cn(modelFieldClass, 'appearance-none pr-9')}
+                    value={draft.selection.profile}
+                    required
+                    disabled={busy}
+                    onChange={(event) => {
+                      const id = event.target.value;
+                      const next = data.profiles.find((p) => p.id === id);
+                      setDraft({
+                        ...draft,
+                        selection: {
+                          profile: id,
+                          model: id === profile ? model : next?.connection ? 'default' : (next?.models[0] ?? ''),
+                        },
+                      });
+                      setError(undefined);
+                    }}
+                  >
+                    <option value="" disabled>
+                      {t('settings.models.choose')}
                     </option>
-                  ))}
-                </Select>
+                    {data.profiles.map((p) => (
+                      <option value={p.id} key={p.id}>
+                        {p.id} · {p.connection ? t(`settings.models.${p.connection}`) : p.provider}
+                      </option>
+                    ))}
+                  </Select>
+                  <ChevronDown
+                    aria-hidden
+                    size={15}
+                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-foreground-secondary"
+                  />
+                </span>
               </label>
               <label className="min-w-0 space-y-1">
                 <span>{t('settings.models.model')}</span>
@@ -250,7 +259,7 @@ export function ModelRoutes({ data: latest, status, discovery, save, reload, rep
                   required
                   disabled={busy}
                   maxLength={256}
-                  className="text-xs"
+                  className={modelFieldClass}
                   list="model-ids"
                   value={draft.selection.model}
                   onChange={(event) => {
