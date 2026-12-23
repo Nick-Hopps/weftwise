@@ -4,13 +4,15 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@/components/i18n-provider';
+import { useUIStore } from '@/stores/ui-store';
 import SubjectsPage from '../page';
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  useUIStore.setState({ currentSubjectId: null });
 });
 
 it('主题读取失败与空列表分开，允许在原地重试', async () => {
@@ -139,4 +141,60 @@ it('切换器先拿到缓存时，书架仍使用同一份骨架完成 hydration
   expect(el.textContent).toContain('Test');
   await act(async () => root.unmount());
   expect(onRecoverableError).not.toHaveBeenCalled();
+});
+
+it('当前主题显示封面胶囊与高亮，切换后高亮跟随，列表视图把标记移到标题旁', async () => {
+  localStorage.setItem('weftwise:subject-view', 'shelf');
+  useUIStore.setState({ currentSubjectId: 'a' });
+  const client = new QueryClient();
+  client.setQueryData(
+    ['subjects'],
+    [
+      {
+        id: 'a',
+        name: '网络',
+        slug: 'network',
+        pageCount: 3,
+        sourceCount: 1,
+        description: '通信',
+        augmentationLevel: 'deep',
+        icon: 'orbit',
+        color: 'blue',
+      },
+      { id: 'b', name: 'AI', slug: 'ai', pageCount: 2, augmentationLevel: 'light' },
+    ],
+  );
+  render(
+    <QueryClientProvider client={client}>
+      <I18nProvider initialLocale="zh-CN">
+        <SubjectsPage />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+  const cardOf = (slug: string) =>
+    screen.getByText(slug).closest('.subject-card') as HTMLElement;
+  const network = () => cardOf('network');
+  const ai = () => cardOf('ai');
+
+  expect(network().getAttribute('data-subject-color')).toBe('blue');
+  expect(network().getAttribute('data-active')).toBe('true');
+  expect(network().querySelector('.subject-open')?.getAttribute('aria-current')).toBe('true');
+  expect(network().querySelector('.subject-cover .subject-active-pill')?.textContent).toContain('当前');
+  expect(network().querySelector('.subject-list-pill')).toBeNull();
+  expect(network().querySelector('.subject-level')?.textContent).toBe('深度');
+  expect(ai().getAttribute('data-active')).toBeNull();
+  expect(ai().querySelector('.subject-active-pill')).toBeNull();
+  expect(ai().querySelector('[aria-current="true"]')).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: '列表视图' }));
+  expect(network().querySelector('.subject-title-row .subject-list-pill')?.textContent).toContain('当前');
+  expect(network().querySelector('.subject-active-pill')).toBeNull();
+
+  fireEvent.click(ai().querySelector('.subject-open')!);
+  expect(useUIStore.getState().currentSubjectId).toBe('b');
+  expect(ai().getAttribute('data-active')).toBe('true');
+  expect(ai().querySelector('.subject-open')?.getAttribute('aria-current')).toBe('true');
+  expect(ai().querySelector('.subject-title-row .subject-list-pill')?.textContent).toContain('当前');
+  expect(network().getAttribute('data-active')).toBeNull();
+  expect(network().querySelector('.subject-active-pill, .subject-list-pill')).toBeNull();
 });

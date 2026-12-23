@@ -13,25 +13,34 @@ const SUBJECT = {
   createdAt: '', updatedAt: '', pageCount: 0,
 };
 
+const current = vi.hoisted(() => ({ id: 'id-other' }));
 const api = vi.hoisted(() => ({
   patchSubject: vi.fn(async (payload: Record<string, unknown>) => ({ ...payload, metaPagesSynced: true })),
+  deleteSubject: vi.fn(async (id: string) => ({ subjectId: id, replacement: null })),
+  subjectExportUrl: vi.fn(() => '#'),
+  downloadSubjectExport: vi.fn(),
 }));
 
 vi.mock('@/components/subjects/subjects-api', () => ({
   fetchSubjects: vi.fn(async () => [SUBJECT]),
   createSubject: vi.fn(),
   patchSubject: api.patchSubject,
-  deleteSubject: vi.fn(),
-  subjectExportUrl: () => '#',
+  deleteSubject: api.deleteSubject,
+  subjectExportUrl: api.subjectExportUrl,
+  downloadSubjectExport: api.downloadSubjectExport,
 }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
-vi.mock('@/hooks/use-current-subject', () => ({ useCurrentSubject: () => ({ id: 'id-other' }) }));
+vi.mock('@/hooks/use-current-subject', () => ({ useCurrentSubject: () => ({ id: current.id }) }));
 vi.mock('@/hooks/use-switch-subject', () => ({ useSwitchSubject: () => vi.fn() }));
 vi.mock('@/components/i18n-provider', () => ({ useI18n: () => ({ t: (k: string) => k }) }));
 
-describe('SubjectDialog 编辑保存', () => {
-  afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  current.id = 'id-other';
+  useUIStore.getState().closeSubjectDialog();
+});
 
+describe('SubjectDialog 编辑保存', () => {
   it('保存成功后刷新页面列表缓存，导航树显示同步后的元页面标题', async () => {
     const queryClient = new QueryClient();
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
@@ -79,4 +88,134 @@ it('主题设置能改标识，刷新统计不会重置输入或触发改名同�
   );
   expect(api.patchSubject.mock.calls[0][0]).not.toHaveProperty('name');
   cleanup();
+});
+
+it('编辑弹窗为单栏结构，头部徽标随图标和颜色实时变化', async () => {
+  const client = new QueryClient();
+  client.setQueryData(['subjects'], [{ ...SUBJECT, icon: 'orbit', color: 'blue' }]);
+  useUIStore.getState().openSubjectDialog({ mode: 'edit', subjectId: SUBJECT.id });
+  render(
+    <QueryClientProvider client={client}>
+      <SubjectDialog />
+    </QueryClientProvider>,
+  );
+  await screen.findByDisplayValue('旧名');
+  const dialog = screen.getByRole('dialog');
+  expect(dialog.querySelectorAll('section')).toHaveLength(4);
+  expect(dialog.querySelectorAll('[data-subject-icon]')).toHaveLength(1);
+  const headerBadge = () => dialog.querySelector('[data-dialog-header] [data-subject-icon]') as HTMLElement;
+  expect(headerBadge().getAttribute('data-subject-icon')).toBe('orbit');
+  expect(headerBadge().getAttribute('data-subject-color')).toBe('blue');
+  fireEvent.click(screen.getByRole('button', { name: 'subjects.icon.leaf' }));
+  fireEvent.click(screen.getByRole('button', { name: 'subjects.color.teal' }));
+  expect(headerBadge().getAttribute('data-subject-icon')).toBe('leaf');
+  expect(headerBadge().getAttribute('data-subject-color')).toBe('teal');
+  expect(dialog.textContent).toContain('subjects.dialog.sectionManage');
+  expect(screen.getByRole('button', { name: 'subjects.dialog.exportAction' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'subjects.dialog.delete' })).toBeTruthy();
+  cleanup();
+  useUIStore.getState().closeSubjectDialog();
+});
+
+it('新建弹窗为三段且头部徽标同样跟随外观选择', async () => {
+  useUIStore.getState().openSubjectDialog({ mode: 'create' });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SubjectDialog />
+    </QueryClientProvider>,
+  );
+  const dialog = await screen.findByRole('dialog');
+  expect(dialog.querySelectorAll('section')).toHaveLength(3);
+  expect(dialog.textContent).not.toContain('subjects.dialog.sectionManage');
+  expect(dialog.querySelectorAll('[data-subject-icon]')).toHaveLength(1);
+  const headerBadge = () => dialog.querySelector('[data-dialog-header] [data-subject-icon]') as HTMLElement;
+  fireEvent.click(screen.getByRole('button', { name: 'subjects.icon.music' }));
+  fireEvent.click(screen.getByRole('button', { name: 'subjects.color.rose' }));
+  expect(headerBadge().getAttribute('data-subject-icon')).toBe('music');
+  expect(headerBadge().getAttribute('data-subject-color')).toBe('rose');
+  cleanup();
+  useUIStore.getState().closeSubjectDialog();
+});
+
+it('删除需二次确认，首次点击只展开警告，确认后才提交删除', async () => {
+  const client = new QueryClient();
+  client.setQueryData(['subjects'], [SUBJECT]);
+  api.deleteSubject.mockClear();
+  useUIStore.getState().openSubjectDialog({ mode: 'edit', subjectId: SUBJECT.id });
+  render(
+    <QueryClientProvider client={client}>
+      <SubjectDialog />
+    </QueryClientProvider>,
+  );
+  await screen.findByDisplayValue('旧名');
+  fireEvent.click(screen.getByRole('button', { name: 'subjects.dialog.delete' }));
+  expect(screen.getByRole('button', { name: 'subjects.dialog.confirmDelete' })).toBeTruthy();
+  expect(screen.getByText('subjects.dialog.deleteWarning')).toBeTruthy();
+  expect(api.deleteSubject).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'subjects.dialog.confirmDelete' }));
+  await waitFor(() => expect(api.deleteSubject).toHaveBeenCalled());
+  expect(api.deleteSubject.mock.calls[0]?.[0]).toBe(SUBJECT.id);
+  cleanup();
+  useUIStore.getState().closeSubjectDialog();
+});
+
+it('导出管理行按主题 ID 触发下载', async () => {
+  const client = new QueryClient();
+  client.setQueryData(['subjects'], [SUBJECT]);
+  api.downloadSubjectExport.mockClear();
+  useUIStore.getState().openSubjectDialog({ mode: 'edit', subjectId: SUBJECT.id });
+  render(
+    <QueryClientProvider client={client}>
+      <SubjectDialog />
+    </QueryClientProvider>,
+  );
+  await screen.findByDisplayValue('旧名');
+  fireEvent.click(screen.getByRole('button', { name: 'subjects.dialog.exportAction' }));
+  expect(api.downloadSubjectExport).toHaveBeenCalledWith(SUBJECT.id);
+});
+
+it('新建主题时 slug 随名称生成，并可展开自定义', async () => {
+  useUIStore.getState().openSubjectDialog({ mode: 'create' });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SubjectDialog />
+    </QueryClientProvider>,
+  );
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.change(screen.getByPlaceholderText('subjects.dialog.namePlaceholder'), {
+    target: { value: 'Rust 学习' },
+  });
+  expect(dialog.querySelector('code')?.textContent).toBe('rust');
+  fireEvent.click(screen.getByRole('button', { name: 'subjects.dialog.customizeSlug' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'subjects.dialog.slug' }), {
+    target: { value: 'rust-notes' },
+  });
+  expect(dialog.querySelector('code')?.textContent).toBe('rust-notes');
+  cleanup();
+  useUIStore.getState().closeSubjectDialog();
+});
+
+it('编辑当前主题时头部显示当前标记，编辑其他主题不显示', async () => {
+  const client = new QueryClient();
+  client.setQueryData(['subjects'], [SUBJECT]);
+  current.id = SUBJECT.id;
+  useUIStore.getState().openSubjectDialog({ mode: 'edit', subjectId: SUBJECT.id });
+  render(
+    <QueryClientProvider client={client}>
+      <SubjectDialog />
+    </QueryClientProvider>,
+  );
+  const dialog = await screen.findByRole('dialog');
+  await screen.findByDisplayValue('旧名');
+  expect(dialog.querySelector('[data-dialog-header]')?.textContent).toContain('subjects.active');
+  cleanup();
+  current.id = 'id-other';
+  useUIStore.getState().openSubjectDialog({ mode: 'edit', subjectId: SUBJECT.id });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SubjectDialog />
+    </QueryClientProvider>,
+  );
+  await screen.findByDisplayValue('旧名');
+  expect(screen.getByRole('dialog').querySelector('[data-dialog-header]')?.textContent).not.toContain('subjects.active');
 });

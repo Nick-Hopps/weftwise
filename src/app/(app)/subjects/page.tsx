@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Layers, Plus, Ellipsis, LayoutGrid, List, Upload, X } from 'lucide-react';
+import { AlertTriangle, BookOpen, Check, Ellipsis, FileText, Layers, Plus, LayoutGrid, List, Upload, X } from 'lucide-react';
 import type { AugmentationLevel, SubjectListEntry } from '@/lib/contracts';
 import { useUIStore } from '@/stores/ui-store';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Tag } from '@/components/ui/tag';
 import { FilterInput } from '@/components/ui/filter-input';
-import { SubjectBadge } from '@/components/subjects/subject-badge';
+import { SubjectBadge, SubjectGlyph } from '@/components/subjects/subject-badge';
 import { useI18n } from '@/components/i18n-provider';
 import type { MessageKey } from '@/lib/i18n/messages';
 
@@ -119,7 +119,7 @@ export default function SubjectsPage() {
       {list === null || isLoading ? (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {[1, 2, 3].map((i) => (
-            <div key={i} className="h-36 animate-pulse rounded-xl border border-border bg-subtle" />
+            <div key={i} className="h-52 animate-pulse rounded-[14px] border border-border bg-subtle" />
           ))}
         </div>
       ) : isError && !subjects.length ? (
@@ -151,6 +151,7 @@ export default function SubjectsPage() {
               <SubjectCard
                 subject={subject}
                 isActive={subject.id === currentSubjectId}
+                listView={list}
                 onOpen={() => switchSubject({ id: subject.id, slug: subject.slug }, { navigateTo: '/' })}
                 onSettings={() => openSubjectDialog({ mode: 'edit', subjectId: subject.id })}
               />
@@ -282,11 +283,13 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
 function SubjectCard({
   subject,
   isActive,
+  listView,
   onOpen,
   onSettings,
 }: {
   subject: SubjectListEntry;
   isActive: boolean;
+  listView: boolean;
   onOpen: () => void;
   onSettings: () => void;
 }) {
@@ -294,53 +297,68 @@ function SubjectCard({
   return (
     <div
       data-subject-color={subject.color ?? 'indigo'}
-      className="subject-folder group relative h-full rounded-xl border border-border shadow-xs"
+      data-active={isActive ? 'true' : undefined}
+      className="subject-card"
     >
       <button
         type="button"
         onClick={onOpen}
         aria-current={isActive ? 'true' : undefined}
-        className="subject-open focus-ring w-full min-w-0 rounded-lg text-left"
+        className="subject-open"
       >
-        <SubjectBadge subject={subject} size="lg" />
-        <span className="min-w-0">
-          <span className="flex min-w-0 items-center gap-2">
-            <span title={subject.name} className="truncate text-lg font-semibold tracking-tight">
+        <span className="subject-cover">
+          <SubjectGlyph icon={subject.icon} strokeWidth={1.4} className="subject-cover-wm" />
+          <span className="subject-cover-top">
+            <SubjectBadge subject={subject} size="md" />
+          </span>
+          <span className="subject-cover-bottom">
+            <span className="subject-cover-slug" title={subject.slug}>
+              {subject.slug}
+            </span>
+            {isActive && !listView && (
+              <span className="subject-active-pill">
+                <Check aria-hidden />
+                {t('subjects.active')}
+              </span>
+            )}
+          </span>
+        </span>
+        <span className="subject-body">
+          <span className="subject-title-row">
+            <span className="subject-title" title={subject.name}>
               {subject.name}
             </span>
-            {isActive && (
-              <Tag tone="accent" size="sm">
+            {isActive && listView && (
+              <Tag tone="accent" size="sm" className="subject-list-pill">
+                <Check size={11} strokeWidth={3} aria-hidden />
                 {t('subjects.active')}
               </Tag>
             )}
           </span>
-          <span
-            title={subject.description}
-            className="mt-1 line-clamp-2 text-[13px] leading-5 text-foreground-secondary [overflow-wrap:anywhere]"
-          >
+          <span title={subject.description} className="subject-desc">
             {subject.description || t('subjects.noDescription')}
           </span>
-        </span>
-        <span className="subject-counts flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-foreground-tertiary">
-          <span>{t('subjects.pages', { count: subject.pageCount })}</span>
-          {subject.sourceCount !== undefined && (
-            <>
-              <span aria-hidden>·</span>
-              <span>{t('subjects.sources', { count: subject.sourceCount })}</span>
-            </>
-          )}
-          <span aria-hidden>·</span>
-          <span>{t(AUGMENTATION_LABEL_KEYS[subject.augmentationLevel])}</span>
-        </span>
-        <span
-          className="subject-slug min-w-0 truncate font-mono text-[11px] text-foreground-tertiary"
-          title={subject.slug}
-        >
-          {subject.slug}
+          <span className="subject-meta">
+            <span className="subject-meta-item">
+              <FileText aria-hidden />
+              {t('subjects.pages', { count: subject.pageCount })}
+            </span>
+            {subject.sourceCount !== undefined && (
+              <>
+                <span className="subject-meta-sep" aria-hidden />
+                <span className="subject-meta-item">
+                  <BookOpen aria-hidden />
+                  {t('subjects.sources', { count: subject.sourceCount })}
+                </span>
+              </>
+            )}
+            <span className="subject-level">{t(AUGMENTATION_LABEL_KEYS[subject.augmentationLevel])}</span>
+          </span>
         </span>
       </button>
       <IconButton
-        className="absolute right-3 top-3"
+        className="subject-dots"
+        size="sm"
         aria-label={t('subjects.settingsFor', { name: subject.name })}
         title={t('subjects.settingsFor', { name: subject.name })}
         onClick={onSettings}

@@ -3,36 +3,41 @@
 /**
  * SubjectDialog —— 创建/编辑 subject 的统一弹窗（含删除）。
  * 由 ui-store 的瞬态 subjectDialog 状态驱动，全局挂载一次（providers.tsx）。
- * 任何入口（切换器/管理页/空态）经 openSubjectDialog 唤起，已删掉 ?new=1 跳转。
+ * 单栏布局：基本信息 / 主题外观 / 内容增强；编辑模式追加管理与危险操作。
+ * 头部徽标跟随草稿外观实时变化，作为外观选择的即时反馈。
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { X, Trash2, ChevronRight, Download } from 'lucide-react';
+import { Check, ChevronRight, Download, Lock, Trash2, X } from 'lucide-react';
 import { normalizeSubjectSlug, sanitizeSubjectSlugInput } from '@/lib/slug';
-import { AppearancePicker } from './subject-badge';
+import { AppearancePicker, SubjectBadge } from './subject-badge';
 import {
   DEFAULT_SUBJECT_APPEARANCE,
   DEFAULT_AUGMENTATION_LEVEL,
   type AugmentationLevel,
+  type SubjectAppearance,
   type SubjectListEntry,
 } from '@/lib/contracts';
 import { useDialogSession, useMotionPresence } from '@/hooks/use-motion-presence';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { useUIStore } from '@/stores/ui-store';
+import { useCurrentSubject } from '@/hooks/use-current-subject';
 import { useSwitchSubject } from '@/hooks/use-switch-subject';
 import {
   fetchSubjects,
   createSubject,
   patchSubject,
   deleteSubject,
-  subjectExportUrl,
+  downloadSubjectExport,
 } from '@/components/subjects/subjects-api';
 import { AugmentationField } from '@/components/subjects/augmentation-field';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
 import { IconButton } from '@/components/ui/icon-button';
+import { Tag } from '@/components/ui/tag';
+import { cn } from '@/lib/cn';
 import { blockImeEnterSubmit } from '@/lib/keyboard';
 import { useI18n } from '@/components/i18n-provider';
 
@@ -68,7 +73,7 @@ export function SubjectDialog() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="subject-dialog-title"
-        className="w-full max-w-lg max-h-[92dvh] mx-3 flex flex-col bg-surface rounded-2xl shadow-lg border border-border overflow-y-auto overscroll-contain"
+        className="mx-3 flex max-h-[92dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-lg"
       >
         {present.mode === 'create' ? (
           <CreateSubjectBody key={session} onClose={closeCurrent} />
@@ -84,28 +89,99 @@ export function SubjectDialog() {
   );
 }
 
-function DialogHeader({ title, onClose }: { title: string; onClose: () => void }) {
+function DialogHeader({
+  title,
+  subtitle,
+  appearance,
+  active,
+  onClose,
+}: {
+  title: string;
+  subtitle: string;
+  appearance: SubjectAppearance;
+  active?: boolean;
+  onClose: () => void;
+}) {
   const { t } = useI18n();
   return (
-    <div className="flex items-center justify-between h-14 shrink-0 px-5 border-b border-border">
-      <h2 id="subject-dialog-title" className="text-base font-semibold text-foreground">
-        {title}
-      </h2>
-      <IconButton size="base" onClick={onClose} aria-label={t('subjects.dialog.close')}>
+    <div data-dialog-header className="flex shrink-0 items-start gap-3.5 border-b border-border px-6 py-5">
+      <SubjectBadge subject={appearance} size="lg" />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id="subject-dialog-title" className="text-lg font-semibold tracking-tight text-foreground">
+            {title}
+          </h2>
+          {active && (
+            <Tag tone="accent" size="sm">
+              <Check className="h-3 w-3" strokeWidth={3} aria-hidden />
+              {t('subjects.active')}
+            </Tag>
+          )}
+        </div>
+        <p className="mt-0.5 text-xs text-foreground-tertiary">{subtitle}</p>
+      </div>
+      <IconButton
+        className="h-[34px] w-[34px] shrink-0 rounded-[9px]"
+        onClick={onClose}
+        aria-label={t('subjects.dialog.close')}
+      >
         <X />
       </IconButton>
     </div>
   );
 }
 
+function DialogSection({ title, children }: { title: string; children: React.ReactNode }) {
+  const titleId = useId();
+  return (
+    <section aria-labelledby={titleId} className="flex flex-col gap-3 py-[18px]">
+      <h3 id={titleId} className="text-xs font-semibold tracking-[.01em] text-foreground-secondary">
+        {title}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
-    <div>
-      <label className="block text-sm font-medium text-foreground mb-1.5">
+    <label className="flex flex-col gap-1.5">
+      <span className="text-xs font-medium text-foreground-secondary">
         {label}
         {hint && <span className="ml-1 font-normal text-foreground-tertiary">({hint})</span>}
-      </label>
+      </span>
       {children}
+    </label>
+  );
+}
+
+function DialogFooter({
+  error,
+  onClose,
+  submitLabel,
+  pending,
+}: {
+  error: string | null;
+  onClose: () => void;
+  submitLabel: string;
+  pending: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="flex shrink-0 items-center gap-2.5 border-t border-border bg-surface px-6 py-3.5">
+      {error ? (
+        <p role="alert" className="min-w-0 flex-1 text-xs text-danger">
+          {error}
+        </p>
+      ) : (
+        <span className="flex-1" />
+      )}
+      <Button intent="ghost" type="button" className="shrink-0" onClick={onClose}>
+        {t('common.cancel')}
+      </Button>
+      <Button intent="primary" type="submit" className="shrink-0" loading={pending}>
+        {submitLabel}
+      </Button>
     </div>
   );
 }
@@ -169,86 +245,98 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
 
   return (
     <>
-      <DialogHeader title={t('subjects.dialog.createTitle')} onClose={onClose} />
-      <form onSubmit={handleSubmit} onKeyDown={blockImeEnterSubmit} className="p-5 space-y-4">
-        <Field label={t('subjects.dialog.name')}>
-          <Input
-            data-initial-focus
-            aria-label={t('subjects.dialog.name')}
-            maxLength={120}
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              if (!slugTouched) setSlug(normalizeSubjectSlug(e.target.value));
-            }}
-            placeholder={t('subjects.dialog.namePlaceholder')}
-          />
-        </Field>
-
-        <div>
-          <p className="text-xs text-foreground-secondary">
-            URL:{' '}
-            <code className="font-mono text-foreground">
-              {effectiveSlug || t('subjects.dialog.slugFallback')}
-            </code>
-          </p>
-          {!customizeOpen ? (
-            <button
-              type="button"
-              onClick={() => setCustomizeOpen(true)}
-              className="mt-1 inline-flex items-center gap-1 rounded text-[11px] text-foreground-tertiary hover:text-foreground focus-ring"
-            >
-              <ChevronRight className="h-3 w-3" />
-              {t('subjects.dialog.customizeSlug')}
-            </button>
-          ) : (
-            <div className="motion-content mt-2">
+      <DialogHeader
+        title={t('subjects.dialog.createTitle')}
+        subtitle={t('subjects.dialog.createSubtitle')}
+        appearance={appearance}
+        onClose={onClose}
+      />
+      <form onSubmit={handleSubmit} onKeyDown={blockImeEnterSubmit} className="flex min-h-0 flex-1 flex-col">
+        <div className="flex flex-col divide-y divide-border-subtle overflow-y-auto overscroll-contain px-6">
+          <DialogSection title={t('subjects.dialog.sectionIdentity')}>
+            <Field label={t('subjects.dialog.name')}>
               <Input
-                value={slug}
+                className="h-[38px]"
+                data-initial-focus
+                aria-label={t('subjects.dialog.name')}
+                maxLength={120}
+                value={name}
                 onChange={(e) => {
-                  // 宽松规范化保留末尾连字符，用户才能继续输入下一段（横杠可正常输入）。
-                  setSlug(sanitizeSubjectSlugInput(e.target.value));
-                  setSlugTouched(true);
+                  setName(e.target.value);
+                  if (!slugTouched) setSlug(normalizeSubjectSlug(e.target.value));
                 }}
-                placeholder="frontend-architecture"
-                className="font-mono text-xs"
-                aria-label={t('subjects.dialog.slug')}
+                placeholder={t('subjects.dialog.namePlaceholder')}
               />
-              <p className="mt-1 text-[11px] text-foreground-tertiary">
-                {t('subjects.dialog.slugDescription', {
-                  example: `[[${effectiveSlug || t('subjects.dialog.slugFallback')}:page]]`,
-                })}
-              </p>
+            </Field>
+
+            <div>
+              <div className="text-xs font-medium text-foreground-secondary">
+                {t('subjects.dialog.slug')}
+              </div>
+              <div className="mt-1.5 flex items-center gap-2 rounded-[9px] border border-border bg-subtle/40 px-3 py-2 text-xs text-foreground-secondary">
+                <span className="shrink-0">URL:</span>
+                <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
+                  {effectiveSlug || t('subjects.dialog.slugFallback')}
+                </code>
+                {!customizeOpen && (
+                  <button
+                    type="button"
+                    onClick={() => setCustomizeOpen(true)}
+                    className="focus-ring inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-xs font-medium text-accent-strong hover:underline"
+                  >
+                    <ChevronRight className="h-3 w-3" aria-hidden />
+                    {t('subjects.dialog.customizeSlug')}
+                  </button>
+                )}
+              </div>
+              {customizeOpen && (
+                <div className="motion-content mt-2 space-y-1">
+                  <Input
+                    value={slug}
+                    onChange={(e) => {
+                      // 宽松规范化保留末尾连字符，用户才能继续输入下一段（横杠可正常输入）。
+                      setSlug(sanitizeSubjectSlugInput(e.target.value));
+                      setSlugTouched(true);
+                    }}
+                    placeholder="frontend-architecture"
+                    className="h-9 font-mono text-xs"
+                    aria-label={t('subjects.dialog.slug')}
+                  />
+                  <p className="text-[11px] text-foreground-tertiary">
+                    {t('subjects.dialog.slugDescription', {
+                      example: `[[${effectiveSlug || t('subjects.dialog.slugFallback')}:page]]`,
+                    })}
+                  </p>
+                </div>
+              )}
             </div>
-          )}
+
+            <Field label={t('subjects.dialog.description')} hint={t('subjects.dialog.optional')}>
+              <Textarea
+                aria-label={t('subjects.dialog.description')}
+                maxLength={500}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                rows={3}
+              />
+            </Field>
+          </DialogSection>
+
+          <DialogSection title={t('subjects.dialog.sectionAppearance')}>
+            <AppearancePicker value={appearance} onChange={setAppearance} disabled={mutation.isPending} />
+          </DialogSection>
+
+          <DialogSection title={t('subjects.dialog.augmentation')}>
+            <AugmentationField value={augmentation} onChange={setAugmentation} disabled={mutation.isPending} />
+          </DialogSection>
         </div>
 
-        <Field label={t('subjects.dialog.description')} hint={t('subjects.dialog.optional')}>
-          <Textarea
-            aria-label={t('subjects.dialog.description')}
-            maxLength={500}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            rows={2}
-          />
-        </Field>
-
-        <AppearancePicker value={appearance} onChange={setAppearance} disabled={mutation.isPending} />
-
-        <Field label={t('subjects.dialog.augmentation')}>
-          <AugmentationField value={augmentation} onChange={setAugmentation} disabled={mutation.isPending} />
-        </Field>
-
-        {error && <p className="text-xs text-danger">{error}</p>}
-
-        <div className="flex justify-end gap-2">
-          <Button intent="ghost" type="button" onClick={onClose}>
-            {t('common.cancel')}
-          </Button>
-          <Button intent="primary" type="submit" loading={mutation.isPending}>
-            {t('subjects.dialog.create')}
-          </Button>
-        </div>
+        <DialogFooter
+          error={error}
+          onClose={onClose}
+          submitLabel={t('subjects.dialog.create')}
+          pending={mutation.isPending}
+        />
       </form>
     </>
   );
@@ -259,6 +347,7 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
   const queryClient = useQueryClient();
   const router = useRouter();
   const switchSubject = useSwitchSubject();
+  const { id: currentSubjectId } = useCurrentSubject();
 
   const { data: subjects = [] } = useQuery({
     queryKey: SUBJECTS_QUERY_KEY,
@@ -330,8 +419,13 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
   if (!subject) {
     return (
       <>
-        <DialogHeader title={t('subjects.dialog.settingsTitle')} onClose={onClose} />
-        <div className="p-4 text-sm text-foreground-tertiary">{t('common.loading')}</div>
+        <DialogHeader
+          title={t('subjects.dialog.settingsTitle')}
+          subtitle={t('subjects.dialog.editSubtitle')}
+          appearance={DEFAULT_SUBJECT_APPEARANCE}
+          onClose={onClose}
+        />
+        <div className="p-6 text-sm text-foreground-tertiary">{t('common.loading')}</div>
       </>
     );
   }
@@ -353,105 +447,161 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
     });
   };
 
+  const isActive = subject.id === currentSubjectId;
+
   return (
     <>
-      <DialogHeader title={t('subjects.dialog.settingsTitle')} onClose={onClose} />
-      <form onSubmit={handleSubmit} onKeyDown={blockImeEnterSubmit} className="p-5 space-y-4">
-        <Field label={t('subjects.dialog.name')}>
-          <Input
-            data-initial-focus
-            aria-label={t('subjects.dialog.name')}
-            maxLength={120}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </Field>
+      <DialogHeader
+        title={t('subjects.dialog.settingsTitle')}
+        subtitle={t('subjects.dialog.editSubtitle')}
+        appearance={appearance}
+        active={isActive}
+        onClose={onClose}
+      />
+      <form onSubmit={handleSubmit} onKeyDown={blockImeEnterSubmit} className="flex min-h-0 flex-1 flex-col">
+        <div className="flex flex-col divide-y divide-border-subtle overflow-y-auto overscroll-contain px-6">
+          <DialogSection title={t('subjects.dialog.sectionIdentity')}>
+            <Field label={t('subjects.dialog.name')}>
+              <Input
+                className="h-[38px]"
+                data-initial-focus
+                aria-label={t('subjects.dialog.name')}
+                maxLength={120}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </Field>
 
-        <Field label={t('subjects.dialog.slug')}>
-          <code className="block rounded-md bg-subtle px-2 py-1.5 font-mono text-xs text-foreground-secondary">
-            {subject.slug}
-          </code>
-          <p className="mt-1 text-[11px] text-foreground-tertiary">{t('subjects.dialog.slugImmutable')}</p>
-        </Field>
+            <div>
+              <div className="text-xs font-medium text-foreground-secondary">
+                {t('subjects.dialog.slug')}
+              </div>
+              <div className="mt-1.5 flex items-center gap-2 rounded-[9px] border border-border bg-subtle/40 px-3 py-2 text-xs text-foreground-secondary">
+                <Lock className="h-3.5 w-3.5 shrink-0 text-foreground-tertiary" aria-hidden />
+                <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground-secondary">
+                  {subject.slug}
+                </code>
+                <span className="shrink-0 text-[11px] text-foreground-tertiary">
+                  {t('subjects.dialog.slugLocked')}
+                </span>
+              </div>
+            </div>
 
-        <Field label={t('subjects.dialog.description')} hint={t('subjects.dialog.optional')}>
-          <Textarea
-            aria-label={t('subjects.dialog.description')}
-            maxLength={500}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            rows={2}
-          />
-        </Field>
+            <Field label={t('subjects.dialog.description')} hint={t('subjects.dialog.optional')}>
+              <Textarea
+                aria-label={t('subjects.dialog.description')}
+                maxLength={500}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                rows={3}
+              />
+            </Field>
+          </DialogSection>
 
-        <AppearancePicker value={appearance} onChange={setAppearance} disabled={patchMutation.isPending} />
+          <DialogSection title={t('subjects.dialog.sectionAppearance')}>
+            <AppearancePicker
+              value={appearance}
+              onChange={setAppearance}
+              disabled={patchMutation.isPending}
+            />
+          </DialogSection>
 
-        <Field label={t('subjects.dialog.augmentation')}>
-          <AugmentationField
-            value={augmentation}
-            onChange={setAugmentation}
-            disabled={patchMutation.isPending}
-          />
-        </Field>
+          <DialogSection title={t('subjects.dialog.augmentation')}>
+            <AugmentationField
+              value={augmentation}
+              onChange={setAugmentation}
+              disabled={patchMutation.isPending}
+            />
+          </DialogSection>
 
-        {error && <p className="text-xs text-danger">{error}</p>}
+          <DialogSection title={t('subjects.dialog.sectionManage')}>
+            <div className="divide-y divide-dashed divide-border-subtle">
+              <div className="flex items-center gap-3 pb-3.5">
+                <span className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[9px] border border-border bg-subtle/50 text-foreground-secondary">
+                  <Download className="h-4 w-4" aria-hidden />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[12.5px] font-semibold text-foreground">
+                    {t('subjects.dialog.exportTitle')}
+                  </div>
+                  <p className="text-[11.5px] leading-snug text-foreground-tertiary">
+                    {t('subjects.dialog.exportDescription')}
+                  </p>
+                </div>
+                {/* cookie 鉴权下浏览器直接下载；不用 fetch，避免手动组装 Blob。 */}
+                <Button
+                  intent="outline"
+                  size="sm"
+                  type="button"
+                  className="shrink-0"
+                  onClick={() => downloadSubjectExport(subject.id)}
+                >
+                  {t('subjects.dialog.exportAction')}
+                </Button>
+              </div>
 
-        <div className="flex justify-end gap-2">
-          <Button intent="ghost" type="button" onClick={onClose}>
-            {t('common.cancel')}
-          </Button>
-          <Button intent="primary" type="submit" loading={patchMutation.isPending}>
-            {t('subjects.dialog.save')}
-          </Button>
+              <div className="flex items-center gap-3 pt-3.5">
+                <span
+                  className={cn(
+                    'grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[9px] border',
+                    confirmArmed
+                      ? 'border-danger-border/40 bg-danger-bg/70 text-danger'
+                      : 'border-border bg-subtle/50 text-foreground-secondary',
+                  )}
+                >
+                  <Trash2 className="h-4 w-4" aria-hidden />
+                </span>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div
+                    className={cn(
+                      'text-[12.5px] font-semibold',
+                      confirmArmed ? 'text-danger' : 'text-foreground',
+                    )}
+                  >
+                    {t('subjects.dialog.delete')}
+                  </div>
+                  {confirmArmed ? (
+                    <p className="motion-content text-[11.5px] leading-snug text-danger">
+                      {t('subjects.dialog.deleteWarning', {
+                        name: subject.name,
+                        count: subject.pageCount,
+                      })}
+                    </p>
+                  ) : (
+                    <p className="text-[11.5px] leading-snug text-foreground-tertiary">
+                      {t('subjects.dialog.deleteDescription')}
+                    </p>
+                  )}
+                </div>
+                {/* 任何 project 都可删（含 general 与当前 active）：删完为零时服务端补出新 general。 */}
+                <Button
+                  intent={confirmArmed ? 'danger' : 'outline'}
+                  size="sm"
+                  type="button"
+                  loading={deleteMutation.isPending}
+                  className={cn('shrink-0', !confirmArmed && 'subject-delete-btn')}
+                  onClick={() => {
+                    if (!confirmArmed) {
+                      setConfirmArmed(true);
+                      return;
+                    }
+                    deleteMutation.mutate(subject.id);
+                  }}
+                >
+                  {confirmArmed ? t('subjects.dialog.confirmDelete') : t('subjects.dialog.delete')}
+                </Button>
+              </div>
+            </div>
+          </DialogSection>
         </div>
+
+        <DialogFooter
+          error={error}
+          onClose={onClose}
+          submitLabel={t('subjects.dialog.save')}
+          pending={patchMutation.isPending}
+        />
       </form>
-
-      <div className="border-t border-border px-4 py-3">
-        <p className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-foreground-tertiary">
-          {t('subjects.dialog.export')}
-        </p>
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-xs text-foreground-tertiary">{t('subjects.dialog.exportDescription')}</p>
-          {/* cookie 鉴权下浏览器直接下载；不用 fetch，避免手动组装 Blob。 */}
-          <Button
-            intent="outline"
-            size="sm"
-            type="button"
-            onClick={() => window.location.assign(subjectExportUrl(subject.id))}
-          >
-            <Download className="h-3.5 w-3.5" />
-            {t('subjects.dialog.export')}
-          </Button>
-        </div>
-      </div>
-
-      <div className="border-t border-border bg-subtle/40 px-4 py-3">
-        <p className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-foreground-tertiary">
-          {t('subjects.dialog.dangerZone')}
-        </p>
-        {/* 任何 project 都可删（含 general 与当前 active）：删完为零时服务端补出新 general。 */}
-        {confirmArmed && (
-          <p className="motion-content mb-2 text-xs text-danger">
-            {t('subjects.dialog.deleteWarning', { name: subject.name, count: subject.pageCount })}
-          </p>
-        )}
-        <Button
-          intent={confirmArmed ? 'danger' : 'outline'}
-          size="sm"
-          type="button"
-          loading={deleteMutation.isPending}
-          onClick={() => {
-            if (!confirmArmed) {
-              setConfirmArmed(true);
-              return;
-            }
-            deleteMutation.mutate(subject.id);
-          }}
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-          {confirmArmed ? t('subjects.dialog.confirmDelete') : t('subjects.dialog.delete')}
-        </Button>
-      </div>
     </>
   );
 }
