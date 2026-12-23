@@ -828,3 +828,40 @@ it.each(['retry', 'missing', 'result'])('Qwen Code 在消息后返回 %s 时保�
   expect(onUsage).toHaveBeenCalledOnce();
   expect(onUsage).toHaveBeenCalledWith(expect.objectContaining({ totalTokens: mode === 'result' ? 100 : 20 }));
 });
+
+it('Pi 已交付增量后取消，保留取消原因并且只扣最后一份累计用量', async () => {
+  const { createCliModel } = await import('../cli-model');
+  const { createCliRun } = await import('../cli-run');
+  const repo = await import('../../db/repos/usage-repo');
+  const record = vi.spyOn(repo, 'recordUsage').mockReturnValue(true);
+  const chargeTokens = vi.fn();
+  const { hooks } = createCliRun({
+    task: 'query', profileName: 'local-pi', provider: { provider: 'pi-cli' },
+    model: 'default', timeoutMs: 5000, maxTokens: 50, logLabel: 'pi-cli:default',
+  }, { chargeTokens })!;
+  fake('pi', `
+    emit({type:'session'});
+    emit({type:'agent_start'});
+    emit({type:'turn_start'});
+    emit({type:'message_start',message:{role:'assistant'}});
+    emit({type:'message_update',assistantMessageEvent:{type:'text_start'},usage:{input:100,output:1}});
+    emit({type:'message_update',assistantMessageEvent:{type:'text_delta',delta:'片段'},
+      usage:{input:100,cacheRead:10,output:2}});
+    setInterval(()=>{},1000);
+  `);
+  const cancel = new AbortController();
+  const { stream } = await createCliModel('pi-cli', 'default', 5000, hooks).doStream({
+    prompt: [{ role: 'user', content: [{ type: 'text', text: '问' }] }],
+    abortSignal: cancel.signal,
+  });
+  const reader = stream.getReader();
+  expect((await reader.read()).value?.type).toBe('stream-start');
+  expect((await reader.read()).value?.type).toBe('text-start');
+  expect((await reader.read()).value?.type).toBe('text-delta');
+  const reason = new Error('cancel after delta');
+  cancel.abort(reason);
+  await expect(reader.read()).rejects.toBe(reason);
+  expect(record).toHaveBeenCalledOnce();
+  expect(record).toHaveBeenCalledWith(expect.objectContaining({ inputTokens: 110, outputTokens: 2 }));
+  expect(chargeTokens.mock.calls).toEqual([[112]]);
+});

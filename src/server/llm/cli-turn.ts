@@ -2,6 +2,7 @@
 type Event = Record<string, unknown>;
 interface Callbacks {
   delta: (text: unknown) => void;
+  rememberUsage: (usage: unknown) => void;
   complete: (usage: unknown) => void;
   invalid: () => never;
   failure: (detail: unknown) => never;
@@ -26,7 +27,7 @@ function response(content: unknown, invalid: () => never) {
 }
 
 // Pi 在 message_end 后还可能重试或压缩。agent_settled 才是整个请求的终点。
-export function piTurn({ delta, complete, invalid, failure }: Callbacks) {
+export function piTurn({ delta, rememberUsage, complete, invalid, failure }: Callbacks) {
   let phase = 'session';
   let answer = '';
   return (event: Event) => {
@@ -40,6 +41,7 @@ export function piTurn({ delta, complete, invalid, failure }: Callbacks) {
     } else if (event.type === 'message_end' && phase === 'input') {
       if (message.role !== 'system' && message.role !== 'user') invalid();
     } else if (event.type === 'message_update' && phase === 'answer') {
+      rememberUsage(event.usage);
       const update = fields(event.assistantMessageEvent);
       if (update.type === 'text_delta') delta(update.delta);
       else if (!['text_start', 'text_end', 'thinking_start', 'thinking_delta', 'thinking_end'].includes(String(update.type))) invalid();
@@ -61,14 +63,13 @@ export function piTurn({ delta, complete, invalid, failure }: Callbacks) {
   };
 }
 
-export function qwenTurn(
-  { delta, complete, invalid, failure }: Callbacks,
-  rememberUsage: (usage: unknown) => void,
-) {
+export function qwenTurn({ delta, rememberUsage, complete, invalid, failure }: Callbacks) {
   let session: string | undefined;
   let id: string | undefined;
   let answer: string | undefined;
   let stopped = false;
+  let thinkingSeen = false;
+  let textStarted = false;
   return (event: Event) => {
     if (event.type === 'system' && event.subtype === 'init' && !session) {
       if (!empty(event.tools) || !empty(event.mcp_servers) || event.permission_mode !== 'default'
@@ -76,20 +77,33 @@ export function qwenTurn(
       session = event.session_id;
       return;
     }
+    if (!session || session !== event.session_id || event.parent_tool_use_id) invalid();
     if (event.type === 'result') {
       complete(event.usage);
       if (event.is_error !== false || event.subtype !== 'success' || event.terminal_reason !== 'completed') failure(event.result);
-      if (!session || event.session_id !== session || !stopped || event.num_turns !== 1
+      if (!stopped || event.num_turns !== 1
         || answer === undefined || event.result !== answer || !empty(event.permission_denials)) invalid();
       return answer;
     }
-    if (!session || session !== event.session_id || event.parent_tool_use_id || stopped) invalid();
+    if (stopped) invalid();
     if (event.type === 'assistant') {
       const message = fields(event.message);
-      if (!id || id !== message.id || message.role !== 'assistant' || answer !== undefined) invalid();
+      if (!id || message.role !== 'assistant' || answer !== undefined) invalid();
+      // Qwen Code 0.31 把纯思考和正文拆为两条 assistant，正文使用新 UUID。
+      // 只在同一轮出现纯思考快照并开启正文块后才接受第二个 ID。
+      if (thinkingSeen) {
+        if (!textStarted || typeof message.id !== 'string' || !message.id || message.id !== event.uuid) invalid();
+      } else if (id !== message.id) invalid();
       rememberUsage(message.usage);
       if (message.stop_reason != null && message.stop_reason !== 'end_turn') invalid();
-      answer = response(message.content, invalid);
+      const text = response(message.content, invalid);
+      if (!thinkingSeen && !textStarted && message.stop_reason == null && Array.isArray(message.content)
+        && message.content.length > 0 && message.content.every(block => fields(block).type === 'thinking')) {
+        thinkingSeen = true;
+        return;
+      }
+      if (!text) invalid();
+      answer = text;
       return;
     }
     if (event.type !== 'stream_event') invalid();
@@ -109,7 +123,8 @@ export function qwenTurn(
         else if (change.type !== 'thinking_delta' && change.type !== 'signature_delta') invalid();
       } else if (part.type === 'content_block_start') {
         const type = fields(part.content_block).type;
-        if (type !== 'text' && type !== 'thinking') invalid();
+        if (type === 'text') textStarted = true;
+        else if (type !== 'thinking' || thinkingSeen || textStarted) invalid();
       } else if (part.type !== 'content_block_stop') invalid();
     }
   };

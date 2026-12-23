@@ -94,19 +94,25 @@ export function cliEvents(
   function invalid(): never {
     throw new LLMProviderError(provider + ' 返回非单轮事件或请求了客户端工具');
   }
+  // Pi 增量、Qwen 消息都是快照，覆盖前值，不累加；无效或空白快照不能冲掉已报用量。
+  let snapshot: LanguageModelV2Usage | undefined;
+  function rememberUsage(raw: unknown) {
+    const next = cliUsage(provider, raw);
+    if (!next.inputTokens && !next.outputTokens) return;
+    if (next.totalTokens !== undefined || snapshot?.totalTokens === undefined) snapshot = next;
+  }
   function complete(raw: unknown) {
     // 终态确认这一轮的用量。后续协议校验失败也已发生推理。
-    usage = cliUsage(provider, raw);
+    const final = cliUsage(provider, raw);
+    usage = snapshot && (final.totalTokens === undefined || final.totalTokens === 0) ? snapshot : final;
     onUsage?.(usage);
   }
-  // Qwen 的 assistant 带有本条消息的用量。正常情况只采用 result 中的合计。
-  let messageUsage: unknown;
   const callbacks = {
-    delta, complete, invalid,
+    delta, rememberUsage, complete, invalid,
     failure(detail: unknown): never { throw cliFailure(provider, detail); },
   };
   const turn = provider === 'pi-cli' ? piTurn(callbacks)
-    : provider === 'qwen-code' ? qwenTurn(callbacks, raw => { messageUsage = raw; })
+    : provider === 'qwen-code' ? qwenTurn(callbacks)
     : provider === 'opencode-cli' ? openCodeTurn(callbacks) : undefined;
   let settled = false;
   function onEvent(event: Record<string, unknown>) {
@@ -228,7 +234,10 @@ export function cliEvents(
   }
   function close() {
     // 截断重试、取消或丢失终态时也结算已经报告的消息，不以此认定响应成功。
-    if (!usage && messageUsage) complete(messageUsage);
+    if (!usage && snapshot) {
+      usage = snapshot;
+      onUsage?.(usage);
+    }
   }
   return { onEvent, finish, close };
 }
