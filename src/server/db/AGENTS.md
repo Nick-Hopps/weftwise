@@ -49,4 +49,4 @@
 | `repos/settings-repo.ts` | `app_settings` 全局键值设置读写（wikiLanguage、阅读排版、Agent 预算/并发、自动策展与联网搜索配置） |
 | `repos/research-backlog-repo.ts` | `research_backlog` 待研究问题队列 CRUD（同主题归一化去重） |
 | `repos/research-provenance-repo.ts` | Research 五表 run/finding/candidate/approval/delivery 原子状态机与 lease CAS |
-| `repos/usage-repo.ts` | `llm_usage` 调用明细记录（可选 subject 归因）、按时间窗/项目聚合与 90 天 GC |
+| `repos/usage-repo.ts` | `llm_usage` 调用明细记录（可选 subject 归因）、`usageReport` 在同一读事务中按时间窗和项目汇总任务、模型及本地小时或日期趋势。SQLite 连接注册的 `usage_period` 和空时段补齐统一使用 Node 的本地日历。保留 90 天 GC |

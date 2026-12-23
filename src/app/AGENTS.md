@@ -136,6 +136,6 @@
 | `api/profile/route.ts` | GET / PUT | 读写本地读者背景与引导状态 |
 | `api/settings/route.ts` | GET / PUT | 读写全局设置（`?view=workspace` 返回脱敏工作台视图） |
 | `api/settings/models/route.ts` | GET / PUT / POST | 脱敏模型路由读写与本机 Codex 独立登录状态机（即使未配 `WIKI_API_KEY` 仍强制回环 Host、存在时的 `Sec-Fetch-Site: same-origin` 与同源 `Origin`；写请求仅接受同源 `application/json`；经本路由 `json()` 返回的响应（含认证链接）均设置 `Cache-Control: no-store, private`） |
-| `api/usage/route.ts` | GET | App 级或按 `subjectId` 聚合的 LLM 用量统计 |
+| `api/usage/route.ts` | GET | 全局或按 `subjectId` 查询 LLM 用量，返回任务和模型明细及趋势。`today` 从服务器本地零点按小时统计，滚动 7/30 天和全部时间按日统计，默认 30 天 |
 | `api/session/route.ts` | POST | 用 `WIKI_API_KEY` 换取 HttpOnly `wiki_session` cookie |
 | `api/reset/route.ts` | POST | 全局或单主题危险重置（全局重置确保 `general` 存在并清理全关联表） |

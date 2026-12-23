@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { useQuery, type UseMutationResult } from '@tanstack/react-query';
+import type { UseMutationResult } from '@tanstack/react-query';
 import { Keyboard } from 'lucide-react';
 import { useUIStore } from '@/stores/ui-store';
 import { useI18n } from '@/components/i18n-provider';
@@ -9,13 +9,11 @@ import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
 import { Segmented } from '@/components/ui/segmented';
 import type { Locale } from '@/lib/i18n/config';
-import { apiFetch } from '@/lib/api-fetch';
-import { formatTokenCount } from '@/lib/format';
-import type { WorkspaceSettings, SubjectListEntry, UsageWindow, UsageSummaryRow } from '@/lib/contracts';
-import { fetchSubjects } from '@/components/subjects/subjects-api';
+import type { WorkspaceSettings } from '@/lib/contracts';
+import { UsagePanel } from './settings-usage';
 import { APP_VERSION, type SettingsCategory } from './settings-categories';
 import { SettingsModels } from './settings-models';
-import { SettingRow, SettingsError, type ReportDraft } from './settings-rows';
+import { SettingRow, type ReportDraft } from './settings-rows';
 import { AppearanceSettings } from './settings-appearance';
 import { AutomationPanel, ReaderProfilePanel, WebPanel } from './settings-forms';
 import type { ReadingControl, WriteSettings } from './use-reading-preferences';
@@ -185,136 +183,5 @@ function General({ settings, language }: Pick<Props, 'settings' | 'language'>) {
         </p>
       )}
     </>
-  );
-}
-
-export function usageQueryPath(window: UsageWindow, projectId: 'all' | string): string {
-  const base = `/api/usage?window=${window}`;
-  return projectId === 'all' ? base : `${base}&subjectId=${encodeURIComponent(projectId)}`;
-}
-
-/** Usage 面板：工具栏（时间窗口 + 项目筛选）+ 表格卡片；弹窗打开时取数，无轮询。 */
-function UsagePanel() {
-  const { t } = useI18n();
-  const usageWindowOptions = [
-    { value: '7d', label: t('settings.usage.sevenDays') },
-    { value: '30d', label: t('settings.usage.thirtyDays') },
-    { value: 'all', label: t('settings.usage.allTime') },
-  ] satisfies Array<{ value: UsageWindow; label: string }>;
-  const [timeWindow, setTimeWindow] = useState<UsageWindow>('30d');
-  const [projectId, setProjectId] = useState<'all' | string>('all');
-  const subjectsQuery = useQuery<SubjectListEntry[]>({
-    queryKey: ['subjects'],
-    queryFn: fetchSubjects,
-    staleTime: 30_000,
-  });
-  const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['usage', timeWindow, projectId],
-    queryFn: async () => {
-      const res = await apiFetch(usageQueryPath(timeWindow, projectId));
-      if (!res.ok) throw new Error('Failed to load usage');
-      return (await res.json()) as { window: UsageWindow; rows: UsageSummaryRow[] };
-    },
-    staleTime: 30_000,
-  });
-
-  if (isError || subjectsQuery.isError)
-    return (
-      <SettingsError
-        title={t('settings.usage.error')}
-        onRetry={() => {
-          if (isError) void refetch();
-          if (subjectsQuery.isError) void subjectsQuery.refetch();
-        }}
-      />
-    );
-  const rows = data?.rows ?? [];
-  const totals = rows.reduce(
-    (acc, r) => ({
-      calls: acc.calls + r.calls,
-      inputTokens: acc.inputTokens + r.inputTokens,
-      outputTokens: acc.outputTokens + r.outputTokens,
-    }),
-    { calls: 0, inputTokens: 0, outputTokens: 0 },
-  );
-
-  return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Segmented
-          value={timeWindow}
-          options={usageWindowOptions}
-          onChange={setTimeWindow}
-          aria-label={t('settings.usage.windowLabel')}
-        />
-        <Select
-          value={projectId}
-          aria-label={t('settings.usage.project')}
-          disabled={subjectsQuery.isLoading}
-          className="min-w-36 max-w-full"
-          onChange={(e) => setProjectId(e.target.value)}
-        >
-          <option value="all">{t('settings.usage.allProjects')}</option>
-          {(subjectsQuery.data ?? []).map((subject) => (
-            <option key={subject.id} value={subject.id}>
-              {subject.name}
-            </option>
-          ))}
-        </Select>
-      </div>
-
-      <div className="overflow-hidden rounded-lg border border-border bg-surface">
-        {isLoading ? (
-          <p className="px-4 py-6 text-center text-xs text-foreground-tertiary">{t('common.loading')}</p>
-        ) : rows.length === 0 ? (
-          <p className="px-4 py-6 text-center text-xs text-foreground-tertiary">{t('settings.usage.empty')}</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="settings-usage w-full text-sm">
-              <thead>
-                <tr className="border-b border-border bg-subtle/60 text-left text-xs text-foreground-tertiary">
-                  <th className="py-2 pl-4 pr-2 font-medium">
-                    {t('settings.usage.task')}
-                    <span className="usage-compact"> · {t('settings.usage.model')}</span>
-                  </th>
-                  <th className="py-2 pr-2 font-medium">{t('settings.usage.model')}</th>
-                  <th className="py-2 pr-2 text-right font-medium">{t('settings.usage.calls')}</th>
-                  <th className="py-2 pr-2 text-right font-medium">{t('settings.usage.input')}</th>
-                  <th className="py-2 pr-4 text-right font-medium">{t('settings.usage.output')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={`${r.task}:${r.model}`} className="border-b border-border/50">
-                    <td className="py-1.5 pl-4 pr-2 font-mono text-xs">
-                      {r.task}
-                      <span className="usage-compact font-sans text-foreground-secondary">{r.model}</span>
-                    </td>
-                    <td
-                      className="max-w-[10rem] truncate py-1.5 pr-2 text-xs text-foreground-secondary"
-                      title={r.model}
-                    >
-                      {r.model}
-                    </td>
-                    <td className="py-1.5 pr-2 text-right tabular-nums">{r.calls}</td>
-                    <td className="py-1.5 pr-2 text-right tabular-nums">{formatTokenCount(r.inputTokens)}</td>
-                    <td className="py-1.5 pr-4 text-right tabular-nums">{formatTokenCount(r.outputTokens)}</td>
-                  </tr>
-                ))}
-                <tr className="bg-subtle/40 font-medium">
-                  <td className="py-2 pl-4 pr-2 text-xs">{t('settings.usage.total')}</td>
-                  <td className="py-2 pr-2" />
-                  <td className="py-2 pr-2 text-right tabular-nums">{totals.calls}</td>
-                  <td className="py-2 pr-2 text-right tabular-nums">{formatTokenCount(totals.inputTokens)}</td>
-                  <td className="py-2 pr-4 text-right tabular-nums">{formatTokenCount(totals.outputTokens)}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      <p className="text-xs text-foreground-tertiary">{t('settings.usage.retention')}</p>
-    </div>
   );
 }
