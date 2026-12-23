@@ -55,17 +55,21 @@ interface Props {
   reload: () => void;
 }
 
-export function ModelRoutes({ data, status, discovery, save, reload, report }: Props) {
+export function ModelRoutes({ data: latest, status, discovery, save, reload, report }: Props) {
   const { t } = useI18n();
   const [search, setSearch] = useState('');
   const [saved, setSaved] = useState('');
-  const [draft, setDraft] = useState<{ task: string; revision: string; selection: ModelSelection }>();
+  const [draft, setDraft] = useState<{ task: string; snapshot: ModelSettings; selection: ModelSelection }>();
   const editingRoute = !!draft;
   useEffect(() => {
     report?.('models', editingRoute);
   }, [editingRoute, report]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<'conflict' | 'locked' | 'headers' | 'saveError'>();
+  const [saveError, setError] = useState<'conflict' | 'locked' | 'headers' | 'saveError'>();
+  // 重试或网络恢复可带回另一版配置，甚至删除当前任务。编辑器始终基于打开时的版本。
+  const data = draft?.snapshot ?? latest;
+  const stale = data.revision !== latest.revision;
+  const error = stale ? 'conflict' : saveError;
   const [defaults, ...tasks] = data.routes;
   const [expanded, setExpanded] = useState<ModelTaskGroup[]>(['reading']);
   const [detail, setDetail] = useState('');
@@ -86,11 +90,11 @@ export function ModelRoutes({ data, status, discovery, save, reload, report }: P
     !discovery.installed.includes(selected.connection === 'claude' ? 'claude' : 'codex');
 
   async function submit(selection: ModelSelection | null) {
-    if (!draft) return;
+    if (!draft || stale || busy) return;
     setBusy(true);
     setError(undefined);
     try {
-      await save({ ...draft, selection });
+      await save({ task: draft.task, revision: draft.snapshot.revision, selection });
       setSaved(draft.task);
       setDraft(undefined);
     } catch (err) {
@@ -115,7 +119,7 @@ export function ModelRoutes({ data, status, discovery, save, reload, report }: P
       }
       if (draft) return;
       setDetail('');
-      setDraft({ task, revision: data.revision, selection: { profile, model } });
+      setDraft({ task, snapshot: data, selection: { profile, model } });
       setError(undefined);
       setSaved('');
     }
@@ -273,9 +277,10 @@ export function ModelRoutes({ data, status, discovery, save, reload, report }: P
                   <Button
                     intent="outline"
                     size="sm"
+                    disabled={busy}
                     onClick={() => {
                       setDraft(undefined);
-                      reload();
+                      if (!stale) reload();
                     }}
                     type="button"
                   >
@@ -290,7 +295,7 @@ export function ModelRoutes({ data, status, discovery, save, reload, report }: P
                   type="button"
                   intent="ghost"
                   size="sm"
-                  disabled={busy}
+                  disabled={busy || stale}
                   className="mr-auto"
                   onClick={() => submit(null)}
                 >
@@ -300,7 +305,7 @@ export function ModelRoutes({ data, status, discovery, save, reload, report }: P
               <Button type="button" intent="outline" size="sm" disabled={busy} onClick={() => setDraft(undefined)}>
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" size="sm" loading={busy} disabled={!selected || !draft.selection.model.trim()}>
+              <Button type="submit" size="sm" loading={busy} disabled={stale || !selected || !draft.selection.model.trim()}>
                 {t('settings.models.save')}
               </Button>
             </div>

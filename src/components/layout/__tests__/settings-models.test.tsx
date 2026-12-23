@@ -153,3 +153,32 @@ it('保存冲突后重载失败时显示错误，允许重试并更新旧配置'
   await screen.findByText('new-model');
   expect(screen.queryByRole('alert')).toBeNull();
 });
+
+it('重试读取时自定义任务已被移除，保留编辑中的草稿和取消入口并阻止过期写入', async () => {
+  send.mockResolvedValueOnce(Response.json({
+    ...data,
+    routes: [...data.routes, { ...defaultRoute, task: 'custom:test', source: 'custom' }],
+  }));
+  mount([]);
+  tab('Task models');
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit query' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const reload = await screen.findByRole('button', { name: 'Reload' });
+  send.mockResolvedValueOnce(Response.json({ error: 'config' }, { status: 422 }));
+  fireEvent.click(reload);
+  await screen.findByText(/llm-config.json/);
+  const filter = screen.getByRole('searchbox');
+  fireEvent.change(filter, { target: { value: 'custom:test' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Edit custom:test' }));
+  fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'draft-model' } });
+  send.mockResolvedValueOnce(Response.json({ ...data, revision: 'updated' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+  await waitFor(() => expect(screen.queryByText(/llm-config.json/)).toBeNull());
+  expect((screen.getByLabelText('Model') as HTMLInputElement).value).toBe('draft-model');
+  expect(screen.getByRole('alert').textContent).toContain('changed');
+  expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect((filter as HTMLInputElement).disabled).toBe(false);
+  expect(screen.queryByRole('button', { name: 'Edit custom:test' })).toBeNull();
+  expect(changes).toHaveLength(1);
+});
