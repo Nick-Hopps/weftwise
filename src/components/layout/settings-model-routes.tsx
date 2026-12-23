@@ -33,8 +33,9 @@ import type {
 } from '@/lib/contracts';
 import { describeTask, modelTaskGroups, type ModelTaskGroup } from '@/lib/model-tasks';
 import { cn } from '@/lib/cn';
+import { ModelFieldIcon } from './settings-model-icon';
 
-const modelFieldClass = 'h-10 w-full rounded-lg px-3 py-2 text-base sm:text-sm';
+const modelFieldClass = 'h-10 w-full rounded-lg pl-10 pr-3 py-2 text-base sm:text-sm';
 
 const icons = {
   reading: MessagesSquare,
@@ -246,6 +247,7 @@ export function ModelRoutes({ data: latest, status, discovery, save, reload, rep
                       </option>
                     ))}
                   </Select>
+                  <ModelFieldIcon provider={selected?.provider} />
                   <ChevronDown
                     aria-hidden
                     size={15}
@@ -255,18 +257,21 @@ export function ModelRoutes({ data: latest, status, discovery, save, reload, rep
               </label>
               <label className="min-w-0 space-y-1">
                 <span>{t('settings.models.model')}</span>
-                <Input
-                  required
-                  disabled={busy}
-                  maxLength={256}
-                  className={modelFieldClass}
-                  list="model-ids"
-                  value={draft.selection.model}
-                  onChange={(event) => {
-                    setDraft({ ...draft, selection: { ...draft.selection, model: event.target.value } });
-                    setError(undefined);
-                  }}
-                />
+                <span className="relative block">
+                  <Input
+                    required
+                    disabled={busy}
+                    maxLength={256}
+                    className={modelFieldClass}
+                    list="model-ids"
+                    value={draft.selection.model}
+                    onChange={(event) => {
+                      setDraft({ ...draft, selection: { ...draft.selection, model: event.target.value } });
+                      setError(undefined);
+                    }}
+                  />
+                  <ModelFieldIcon provider={selected?.provider} model={draft.selection.model} />
+                </span>
                 <datalist id="model-ids">
                   {selected?.models.map((id) => (
                     <option key={id} value={id} />
