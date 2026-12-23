@@ -134,3 +134,22 @@ it('按场景和 ID 搜索，展开只读任务可查看用途而不能编辑', 
   expect(screen.getByText('Wiki Q&A')).toBeTruthy();
   expect(screen.queryByText('Semantic embeddings')).toBeNull();
 });
+
+it('保存冲突后重载失败时显示错误，允许重试并更新旧配置', async () => {
+  mount([]);
+  tab('Task models');
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit query' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const reload = await screen.findByRole('button', { name: 'Reload' });
+  send.mockResolvedValueOnce(Response.json({ error: 'config' }, { status: 422 }));
+  fireEvent.click(reload);
+  expect((await screen.findByRole('alert')).textContent).toContain('llm-config.json');
+  send.mockResolvedValueOnce(Response.json({
+    ...data,
+    revision: 'new-rev',
+    routes: data.routes.map(row => row.task === 'query' ? { ...row, model: 'new-model' } : row),
+  }));
+  fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+  await screen.findByText('new-model');
+  expect(screen.queryByRole('alert')).toBeNull();
+});

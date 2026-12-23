@@ -205,6 +205,14 @@ export function SettingsModels({ report, settings, unavailable, write, discovery
         <TabsTrigger value="automation">{t('settings.category.automation.label')}</TabsTrigger>
       </TabsList>
       <TabsContent value="routes" keepMounted>
+        {!localOnly && models.isError && (
+          <div role="alert" className="mb-3 space-y-2 text-sm text-danger">
+            <p>{t('settings.models.config')}</p>
+            <Button size="sm" intent="outline" disabled={models.isFetching} onClick={() => models.refetch()}>
+              {t('settings.models.reload')}
+            </Button>
+          </div>
+        )}
         {localOnly ? (
           restricted
         ) : models.data ? (
@@ -225,16 +233,9 @@ export function SettingsModels({ report, settings, unavailable, write, discovery
               client.setQueryData(['model-settings'], updated);
             }}
           />
-        ) : models.isError ? (
-          <div role="alert" className="space-y-2 text-sm">
-            <p>{t('settings.models.config')}</p>
-            <Button size="sm" intent="outline" onClick={() => models.refetch()}>
-              {t('settings.models.reload')}
-            </Button>
-          </div>
-        ) : (
+        ) : models.isPending ? (
           <p role="status">{t('common.loading')}</p>
-        )}
+        ) : null}
       </TabsContent>
       <TabsContent value="connections" keepMounted>
         {localOnly ? (

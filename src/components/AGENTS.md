@@ -14,7 +14,7 @@
 - **通信与 Subject**：所有接口请求统一经 `@/lib/api-fetch` 与 `useApiFetch()`（GET 自动附 `?subjectId=`，POST/PUT/PATCH 在 body 显式传 `subjectId`），禁止手写裸 `fetch('/api/...')`。
 - **Subject 事实源**：页面路由以服务端渲染后挂载的 `subjects/page-subject-sync.tsx::PageSubjectSync` 为当前主题事实源，`providers.tsx::SubjectsBootstrap` 仅作兜底（守卫「store 先变、URL 后到」的竞态窗口）。
 - **状态分层**：本机 UI 偏好与工作区状态存 `stores/ui-store.ts`（版本以 `UI_STORE_VERSION` 为准）；全局设置、读者背景等服务端事实走 React Query，不镜像到 Zustand。
-- **AI 与模型** 每次打开设置由 `settings-dialog.tsx` 发起一次 CLI 发现，按弹窗会话隔离。仅正向匹配后展示「本地订阅」。`settings-models.tsx` 汇总任务与自动化两份独立草稿，保留跨页签编辑和关闭确认。分类和页签共用双语搜索索引。切换界面语言后保留正在编辑的任务行，专用任务同时显示只读和配置来源。模型访问受限时仍可保存自动化。连接目录的配置说明不得作为授权或订阅生效的依据。
+- **AI 与模型** 每次打开设置由 `settings-dialog.tsx` 发起一次 CLI 发现，按弹窗会话隔离。仅正向匹配后展示「本地订阅」。`settings-models.tsx` 汇总任务与自动化两份独立草稿，保留跨页签编辑和关闭确认。分类和页签共用双语搜索索引。切换界面语言后保留正在编辑的任务行，专用任务同时显示只读和配置来源。模型配置重载失败时，即使有缓存也要提示并提供重试入口。模型访问受限时仍可保存自动化。连接目录的配置说明不得作为授权或订阅生效的依据。
 - **设置中的用量统计**：`settings-usage.tsx` 用全局 `apiFetch` 查询全部或显式指定的项目，默认 30 天。`usage-charts.tsx` 展示服务器时间趋势及任务与模型的 Token 排行，时间刻度按柱子中心定位并限制在图内，切换表格复用同一查询与筛选条件。
 - **样式与遮罩**：样式一律走 Tailwind + `cn()` + CSS 变量主题令牌；写在页面 JSX 中的全屏弹窗必须包在 `ui/overlay-portal.tsx::OverlayPortal` 中挂载至 `document.body`，并通过 `hooks/use-dialog-focus.ts` 与 `hooks/use-motion-presence.ts` 维护焦点栈与退场动效。
 - **正文交互与渲染边界**：仅 Wiki 阅读页向 `wiki/page-renderer.tsx` 显式授予 `interactive` 能力（quiz 判分与换题）。QuizMasteryContext 按服务端页面的 subjectId 和 slug 取历史，掌握度请求及重试固定使用缓存键的主题，只为已授权测验提供历史与刷新回调，不触发正文重解析；高亮走独立几何覆盖层（`highlights-layer.tsx`），不改写正文 DOM 结构；未并入解释卡与高亮只写 DB。
