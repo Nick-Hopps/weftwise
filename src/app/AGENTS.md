@@ -6,6 +6,8 @@
 
 ## 模块职责
 
+阅读样式在 `globals.css` 中用空伪元素绘制行内复制图标与反馈，避免向选区注入文字。
+
 承载全应用的路由层与 HTTP 接口层，分为两部分：
 1. **页面路由**（`(app)/` 路由组）— 基于 `Shell` 布局的桌面/移动界面，所有私有子组件置于 `(app)/_components/`。
 2. **API 路由**（`api/`）— Next.js Route Handlers（全部声明 `export const runtime = 'nodejs'`）。后台长任务只入队交给独立 worker 并立即返回 `202 + jobId`；同步编辑、审批执行、应用状态写入由 Web 调 `src/server/*` 完成；Query 与解释卡片正文在 Web 侧流式生成。

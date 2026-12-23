@@ -8,7 +8,8 @@ import remarkGfm from 'remark-gfm';
 import remarkRehype from 'remark-rehype';
 import remarkMath from 'remark-math';
 import rehypeReact from 'rehype-react';
-import rehypeKatex from 'rehype-katex';
+import katex from 'katex';
+import { renderCache } from './render-cache';
 import * as prod from 'react/jsx-runtime';
 import type { Root as MdastRoot, Text as MdastText, Node as MdastNode, Parent as MdastParent } from 'mdast';
 import type { Code as MdastCode, Blockquote as MdastBlockquote } from 'mdast';
@@ -18,7 +19,7 @@ import WikiLinkComponent from '@/components/wiki/wiki-link';
 import MermaidDiagram from '@/components/wiki/mermaid-diagram';
 import { CalloutIcon } from '@/components/wiki/callout-icon';
 import { QuizBlock, type QuizInteractiveContext } from '@/components/wiki/quiz-block';
-import { ReadingCode, ReadingFormula, ReadingImage } from '@/components/wiki/reading-media';
+import { InlineMathButton, InlineMathTools, ReadingCode, ReadingFormula, ReadingImage } from '@/components/wiki/reading-media';
 import { rehypeReadingMedia } from './reading-media';
 import { remarkArticleHeadings } from '@/lib/article-toc';
 import { normalizeMathDelimiters } from './math-delimiters';
@@ -596,6 +597,35 @@ export interface RenderOptions {
   interactive?: QuizInteractiveContext;
 }
 
+const mathCache = renderCache(2000);
+
+// HAST 只传 TeX。注入点只接收 KaTeX 的输出，不接受 Markdown 提供的 HTML。
+const KatexLeaf = React.memo(function KatexLeaf({
+  tex, mode, ...block
+}: { tex: string; mode: 'inline' | 'copy' | 'display' }) {
+  const button = React.useContext(InlineMathButton);
+  const displayMode = mode === 'display';
+  const key = `${displayMode ? 'D' : 'I'}:${tex}`;
+  let html = mathCache.get(key);
+  if (html === undefined) {
+    try {
+      html = katex.renderToString(tex, { displayMode, throwOnError: false });
+      mathCache.set(key, html);
+    } catch {
+      // 非 ParseError 也不能阻断整篇正文；交给 React 转义。
+      return createElement('span', { ...block, className: 'katex-error' }, tex);
+    }
+  }
+  const formula = createElement('span', {
+    ...block,
+    className: displayMode ? 'contents' : undefined,
+    dangerouslySetInnerHTML: { __html: html },
+  });
+  return mode === 'copy'
+    ? createElement('span', { className: 'reader-inline-math', key: tex }, formula, button)
+    : formula;
+});
+
 const MarkdownRenderContext = React.createContext<
   Readonly<Pick<RenderOptions, 'interactive' | 'previewImage'> & { source: string }>
 >({ source: '' });
@@ -714,11 +744,11 @@ export function renderMarkdown(
   // 必须排在 selectionBlocks 之后：本插件会插入没有 position 的包装节点（决策 6）。
   remark = remark.use(createRemarkQuiz(content));
 
-  // 桥接到 hast 后进入 rehype 阶段：rehype-katex（可选）渲染 math 节点；
-  // throwOnError:false 保证非法 LaTeX 不会让同步 processSync 抛错、整页崩溃。
+  // 只识别 Markdown 生成的公式节点，原始 HTML 不进入渲染树。
   let rehype = remark.use(remarkRehype, { allowDangerousHtml: false });
-  if (interactive) rehype = rehype.use(rehypeReadingMedia, { math: enableMath });
-  if (enableMath) rehype = rehype.use(rehypeKatex, { throwOnError: false });
+  if (interactive || enableMath) {
+    rehype = rehype.use(rehypeReadingMedia, { math: enableMath, interactive: Boolean(interactive) });
+  }
 
   // LLM 产出常带 \[…\] / \(…\)，remark-math 不认；开启 math 时归一。selectionBlocks 依赖
   // 原文 offset，归一会改变字符串长度，两者互斥（见 normalizeMathDelimiters）。
@@ -732,6 +762,7 @@ export function renderMarkdown(
       elementAttributeNameCase: 'react',
       stylePropertyNameCase: 'dom',
       components: {
+        katexleaf: KatexLeaf,
         readingcode: ReadingCode,
         readingformula: ReadingFormula,
         readingimage: ReadingImage,
@@ -745,5 +776,7 @@ export function renderMarkdown(
 
   return createElement(MarkdownRenderContext.Provider, {
     value: { interactive, previewImage: options?.previewImage, source },
-  }, file.result as React.ReactElement);
+  }, interactive && enableMath
+    ? createElement(InlineMathTools, null, file.result as React.ReactElement)
+    : file.result as React.ReactElement);
 }

@@ -1161,6 +1161,28 @@
   border-block: 1px solid rgb(var(--color-border-subtle));
 }
 .wiki-prose .reader-equation .katex-display { flex: 1; min-width: 0; margin: 0; padding: 10px 0; }
+/* 行内公式按钮不含 SVG 或可选文字，状态由颜色与形状共同表达。 */
+[data-copy-math]::before {
+  content: "";
+  width: 10px;
+  height: 11px;
+  border: 1.5px solid;
+  border-radius: 2px;
+}
+[data-copy-math][data-copy="idle"]::before { box-shadow: 3px 3px 0 -1px rgb(var(--color-bg-surface)), 3px 3px; }
+[data-copy-math][data-copy="copied"]::before {
+  width: 7px;
+  height: 13px;
+  border-width: 0 2px 2px 0;
+  border-radius: 0;
+  transform: rotate(45deg);
+}
+[data-copy-math][data-copy="failed"]::before {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: linear-gradient(currentColor 60%, transparent 60% 80%, currentColor 80%) center / 2px 8px no-repeat;
+}
 .reader-inline-math { position: relative; }
 .reader-inline-math > button {
   position: absolute;

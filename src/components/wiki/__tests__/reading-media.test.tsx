@@ -103,3 +103,35 @@ it('Markdown 正在录入的空图片保留替代文字，避免生成空 src �
   expect(view.container.querySelector('img')).toBeNull();
   expect(log).not.toHaveBeenCalled();
 });
+
+it('同一 TeX 跨正文复用静态叶子，区分排版模式并保留 MathML 和 UTF-16 坐标', async () => {
+  const katex = (await import('katex')).default;
+  const draw = vi.spyOn(katex, 'renderToString');
+  const md = '😀 $v_7$ 和 $v_7$\n\n$$\nv_7\n$$';
+  const view = render(renderMarkdown(md, undefined, options));
+  view.rerender(renderMarkdown(md + '\n\n新段', undefined, options));
+  expect(draw).toHaveBeenCalledTimes(2);
+  expect(view.container.querySelectorAll('.katex-mathml annotation[encoding="application/x-tex"]')).toHaveLength(3);
+  expect(view.container.querySelectorAll('.katex-display .katex-html')).toHaveLength(1);
+  expect(view.container.querySelector('.reader-equation')?.getAttribute('data-md-block-start')).toBe(String(md.indexOf('$$')));
+  expect(view.container.querySelector('.reader-equation')?.getAttribute('data-md-block-end')).toBe(String(md.length));
+});
+
+it('行内按钮无 SVG 和文本，失败可重试且只更新当前按钮', async () => {
+  const writeText = vi.fn().mockRejectedValueOnce(new Error()).mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  render(renderMarkdown('$x$ 和 $y$', undefined, options));
+  const [first, second] = screen.getAllByRole('button', { name: 'Copy LaTeX' });
+  expect(first.childNodes).toHaveLength(0);
+  fireEvent.click(first);
+  fireEvent.click(await screen.findByRole('button', { name: 'Copy failed. Retry' }));
+  expect(await screen.findByRole('button', { name: 'Copied' })).toBe(first);
+  expect(second.getAttribute('title')).toBe('Copy LaTeX');
+  expect(writeText.mock.calls).toEqual([['x'], ['x']]);
+});
+
+it('链接内仍渲染公式，伪造的叶子和 TeX 内容不能注入 HTML', () => {
+  const view = render(renderMarkdown('[$x$](https://example.org) <katexleaf html="bad" /> $\\text{<img src=x>}$', undefined, options));
+  expect(view.container.querySelector('a .katex-html')).toBeTruthy();
+  expect(view.container.querySelector('a button, img, katexleaf')).toBeNull();
+});

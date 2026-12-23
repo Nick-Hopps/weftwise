@@ -39,7 +39,7 @@
 
 | 文件 | 职责 |
 |------|------|
-| `markdown-client.ts` | 客户端 unified/remark/rehype 渲染管线（GFM、KaTeX、Shiki、wikilink、callout、quiz、2x 资产图） |
+| `markdown-client.ts` | 客户端 unified/remark/rehype 渲染管线（GFM、KaTeX 静态叶子（仅注入 renderToString 输出，保留 MathML）、wikilink、callout、quiz、2x 资产图） |
 | `math-delimiters.ts` | 零依赖数学定界符归一（`normalizeMathDelimiters` / `normalizeMathDelimitersWithStats`） |
 | `frontmatter-colons.ts` | 首个 frontmatter 中 ASCII 键后全角冒号的轻量修复（服务端与编辑预览共用） |
 | `article-toc.ts` | mdast 标题标注与目录提取（`remarkArticleHeadings` / `extractArticleToc`） |
@@ -47,7 +47,8 @@
 | `highlight-range.ts` | 可见文本投影（跳过 KaTeX 隐藏 MathML）与块内 `quote + occurrence` DOM Range 解析 |
 | `highlight-geometry.ts` | `Range.getClientRects()` 行聚类等高色带合成与几何命中判定 |
 | `selection-text.ts` | 正文选区归一化、截断（4000 字）、去重 ID 与最近标题提取 |
-| `reading-media.ts` | 阅读媒体包装（代码/LaTeX 复制与图片缩放边界） |
+| `reading-media.ts` | 生成公式叶子，保留 UTF-16 锚点，隔离链接内媒体操作 |
+| `render-cache.ts` | 静态标记的有界 LRU 缓存 |
 | `reading-metrics.ts` | 中英文词数与阅读分钟估时（250 单位/分钟） |
 | `reading-navigation.ts` | 侧栏续读地址、未读完筛选与跨标签一次性搜索定位通道 |
 | `reading-notes.ts` | 阅读助手「批注」页签汇总（高亮 + 未并入解释卡）与锚点定位 |
