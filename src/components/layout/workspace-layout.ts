@@ -14,6 +14,7 @@ export type WorkspaceMode = 'standard' | 'reading' | 'focus';
 
 /** 仅由实际挂载的阅读页声明身份，避免导航过程中混用旧主题和新页面。 */
 export interface ReaderLayout {
+  subjectId?: string;
   slug: string;
   subjectSlug: string;
   comparing: boolean;

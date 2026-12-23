@@ -16,6 +16,7 @@
 - **状态分层**：本机 UI 偏好与工作区状态存 `stores/ui-store.ts`（版本以 `UI_STORE_VERSION` 为准）；全局设置、读者背景等服务端事实走 React Query，不镜像到 Zustand。
 - **样式与遮罩**：样式一律走 Tailwind + `cn()` + CSS 变量主题令牌；写在页面 JSX 中的全屏弹窗必须包在 `ui/overlay-portal.tsx::OverlayPortal` 中挂载至 `document.body`，并通过 `hooks/use-dialog-focus.ts` 与 `hooks/use-motion-presence.ts` 维护焦点栈与退场动效。
 - **正文交互与渲染边界**：仅 Wiki 阅读页向 `wiki/page-renderer.tsx` 显式授予 `interactive` 能力（quiz 判分与换题）。QuizMasteryContext 只为已授权测验提供历史与刷新回调，不触发正文重解析；高亮走独立几何覆盖层（`highlights-layer.tsx`），不改写正文 DOM 结构；未并入解释卡与高亮只写 DB。
+- **阅读切页**：Shell 和 Header 按字段订阅，rememberPage 同主题同路径跳过持久化。无来源页不读取分栏偏好。同主题过渡保留停靠检查器的槽位，身份就绪后才挂载关联和信息查询，跨主题或离开阅读立即清理。
 - **Mermaid**：正文在距离视口 300px 内触发绘图，预览和无 IntersectionObserver 的环境立即渲染。按源码与明暗主题缓存最近 32 张成功的图，挂载时区分实例 ID。
 - **公式复制**：块级公式保留 CopyTool，行内公式共用 InlineMathTools 的无文本按钮模板和点击处理。链接内禁用媒体增强。
 - **Health 门控边界**：`health/health-view.tsx` 与 `remediation-ui.ts` 按 `action + target` 粒度门控（逐条与批量互不阻塞），客户端仅渲染服务端 `HealthSnapshot.remediations` 返回的 plan 动作，不按 finding type 猜测动作。

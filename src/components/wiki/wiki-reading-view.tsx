@@ -132,7 +132,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const articleRef = useRef<HTMLDivElement>(null);
   const dock = useReadingDock();
 
-  const [split, setSplit] = useState<boolean | null>(null);
+  const [splitPreference, setSplit] = useState<boolean | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [quote, setQuote] = useState('');
   const [attempt, retry] = useState(0);
@@ -140,15 +140,16 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const ask = useUIStore((s) => s.askAboutSelection);
   const { t } = useI18n();
   const canSplit = sourceCount > 0;
-  const showSplit = split === true && canSplit;
+  const split = canSplit ? splitPreference : false;
+  const showSplit = split === true;
   const isMobile = useMatchesMobile();
   const scrollInColumn = showSplit && !isMobile;
   const covered = showSplit && (isMobile || expanded);
   const reportReader = useContext(ReaderLayoutContext);
   useLayoutEffect(() => {
-    reportReader({ slug, subjectSlug: props.subjectSlug, comparing: scrollInColumn });
+    reportReader({ slug, subjectSlug: props.subjectSlug, subjectId: reading?.subjectId, comparing: scrollInColumn });
     return () => reportReader(null);
-  }, [reportReader, slug, props.subjectSlug, scrollInColumn]);
+  }, [reportReader, slug, props.subjectSlug, reading?.subjectId, scrollInColumn]);
   const layoutAnchor = useRef<{ start: string; top: number } | null>(null);
   const changeSplit = useCallback(
     (next: boolean) => {
@@ -195,7 +196,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     return () => setOpenSource(null);
   }, [setOpenSource, canSplit, openSource]);
   // 临时单栏可能仍带着上一篇的滚动偏移，不能用它补偿第一帧分栏。
-  const layoutReady = !canSplit || split !== null;
+  const layoutReady = split !== null;
   useReadingResizeAnchor(articleRef, scrollInColumn, props.content, layoutAnchor, layoutReady);
   useEffect(() => {
     if (!scrollInColumn) return;
@@ -210,14 +211,18 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     return () => window.removeEventListener('keydown', escape);
   }, [scrollInColumn, closeSources, expanded]);
 
-  // Restore the reader's split preference after hydration (avoids SSR mismatch).
+  // 仅有来源时在 hydration 后读取，来源消失时清空内存值，保留本机偏好。
   useEffect(() => {
+    if (!canSplit) {
+      setSplit(null);
+      return;
+    }
     try {
       setSplit(window.localStorage.getItem(SPLIT_KEY) === '1');
     } catch {
       setSplit(false);
     }
-  }, []);
+  }, [canSplit]);
 
   useEffect(() => {
     if (split === null || !canSplit) return;
@@ -227,11 +232,6 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
       // 不支持本机存储时仍可临时切换。
     }
   }, [split, canSplit]);
-
-  // Reset the toggle when navigating to a page with no sources.
-  useEffect(() => {
-    if (!canSplit) setSplit(false);
-  }, [canSplit]);
 
   const subject = useCurrentSubject();
   const canAnnotate = Boolean(

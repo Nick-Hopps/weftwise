@@ -55,6 +55,7 @@ it('按需拉取单页掌握度并以共享缓存键回显历史自评，保存�
   });
   vi.stubGlobal('fetch', request);
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  const storageRead = vi.spyOn(localStorage, 'getItem');
   vi.mocked(renderMarkdown).mockClear();
   render(
     <QueryClientProvider client={client}>
@@ -78,6 +79,7 @@ it('按需拉取单页掌握度并以共享缓存键回显历史自评，保存�
     </QueryClientProvider>,
   );
   const diagram = document.querySelector('[data-diagram]');
+  expect(storageRead).not.toHaveBeenCalledWith('wiki:split');
   expect(diagram).toBeTruthy();
   await waitFor(() => expect(document.querySelector('[data-quiz-history]')?.getAttribute('data-quiz-history')).toBe('correct'));
   expect(renderMarkdown).toHaveBeenCalledTimes(1);

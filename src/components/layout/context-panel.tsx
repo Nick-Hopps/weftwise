@@ -13,13 +13,14 @@ import { useReadingDock } from './reading-dock';
 import { useI18n } from '@/components/i18n-provider';
 
 interface ContextPanelProps {
+  pageReady?: boolean;
   variant?: 'docked' | 'sheet';
   onClose?: () => void;
   activeTab?: string;
   onTabChange?: (tab: string) => void;
 }
 
-export function ContextPanel({ variant = 'docked', onClose, activeTab, onTabChange }: ContextPanelProps) {
+export function ContextPanel({ pageReady = true, variant = 'docked', onClose, activeTab, onTabChange }: ContextPanelProps) {
   const { t } = useI18n();
   const closeMobile = useUIStore((state) => state.closeContextPanel);
   const close = onClose ?? closeMobile;
@@ -94,18 +95,18 @@ export function ContextPanel({ variant = 'docked', onClose, activeTab, onTabChan
           <div ref={setNotesSlot} />
         </TabsContent>
         <TabsContent value="related" className="min-h-0 flex-1 [overflow-wrap:anywhere]">
-          <ContextPanelContextTab
+          {pageReady && <ContextPanelContextTab
             slug={slug}
             view="related"
             onNavigate={variant === 'sheet' ? close : undefined}
-          />
+          />}
         </TabsContent>
         <TabsContent value="info" className="min-h-0 flex-1 [overflow-wrap:anywhere]">
-          <ContextPanelContextTab
+          {pageReady && <ContextPanelContextTab
             slug={slug}
             view="info"
             onNavigate={variant === 'sheet' ? close : undefined}
-          />
+          />}
         </TabsContent>
       </Tabs>
       <div ref={progress} className="shrink-0 empty:hidden" />

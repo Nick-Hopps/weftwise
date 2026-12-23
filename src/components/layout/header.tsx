@@ -143,7 +143,11 @@ export function Header({
   const dock = useReadingDock();
   const router = useRouter();
   const { name, id, byId } = useSubjectDirectory();
-  const { toggleSidebar, toggleCommandPalette, toggleDarkMode, darkMode, openAskAi } = useUIStore();
+  const toggleSidebar = useUIStore((s) => s.toggleSidebar);
+  const toggleCommandPalette = useUIStore((s) => s.toggleCommandPalette);
+  const toggleDarkMode = useUIStore((s) => s.toggleDarkMode);
+  const darkMode = useUIStore((s) => s.darkMode);
+  const openAskAi = useUIStore((s) => s.openAskAi);
   const article = pathname.startsWith('/wiki/') && !pathname.startsWith('/wiki/edit/');
   const collapseLabel = t(navigation ? 'nav.collapse' : 'nav.expand');
   const modes = [
