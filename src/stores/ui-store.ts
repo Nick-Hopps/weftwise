@@ -326,8 +326,10 @@ export const useUIStore = create<UIState>()(
             ? { ...s.conversationBySubject, [s.currentSubjectId]: id }
             : s.conversationBySubject,
         })),
-      rememberPage: (subjectId, path) =>
-        set((s) => ({ lastPageBySubject: { ...s.lastPageBySubject, [subjectId]: path } })),
+      rememberPage: (subjectId, path) => {
+        if (get().lastPageBySubject[subjectId] === path) return;
+        set((s) => ({ lastPageBySubject: { ...s.lastPageBySubject, [subjectId]: path } }));
+      },
 
       setCurrentSubject: (subject) => {
         set((s) => {

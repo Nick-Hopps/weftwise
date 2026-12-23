@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import * as pagesRepo from '@/server/db/repos/pages-repo';
+import { readingMetrics } from '@/lib/reading-metrics';
 import { searchExcerpt } from '@/server/wiki/search-preview';
 import { readPageInSubject, readPageRawInSubject } from '@/server/wiki/wiki-store';
 import {
@@ -108,18 +109,27 @@ export async function GET(
   }
   const doc = readPageInSubject(subject.slug, slug);
 
+  const detail = {
+    frontmatter: doc?.frontmatter ?? null,
+    outgoing: outgoing.map(({ subjectId, slug, title }) => ({ subjectId, slug, title })),
+    backlinks: backlinks.map(({ subjectId, slug, title }) => ({ subjectId, slug, title })),
+  };
+  if (request.nextUrl.searchParams.get('view') === 'meta') {
+    return NextResponse.json({
+      slug,
+      subjectId: subject.id,
+      subjectSlug: subject.slug,
+      title: page.title,
+      wordCount: readingMetrics(doc?.body ?? '').words,
+      ...detail,
+    }, { headers: { 'Cache-Control': 'private, no-store' } });
+  }
   return NextResponse.json({
     ...page,
+    ...detail,
     content: doc?.body ?? '',
     raw: doc ? serializeWikiDocument(doc) : '',
-    frontmatter: doc?.frontmatter ?? null,
     links: doc?.links ?? [],
-    outgoing: outgoing.map(({ subjectId, slug, title }) => ({ subjectId, slug, title })),
-    backlinks: backlinks.map((b) => ({
-      slug: b.slug,
-      title: b.title,
-      subjectId: b.subjectId,
-    })),
   });
 }
 

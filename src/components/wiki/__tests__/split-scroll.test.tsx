@@ -2,6 +2,7 @@
 import '@/test/local-storage-shim';
 import { act, fireEvent, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import * as toc from '@/lib/article-toc';
 import { useReadingResizeAnchor } from '../use-reading-resize-anchor';
 import WikiReadingView from '../wiki-reading-view';
 
@@ -291,7 +292,11 @@ it('切换对照后等待批注重新挂载，补偿原段落被批注推下的�
   }
 });
 
-it('没有点击切换按钮时，跨断点重挂载也按同一个块恢复，刷新正文不继承旧偏移', () => {
+it.each([false, true])('跨断点重挂载按最后滚动块恢复，刷新正文不继承旧偏移（同帧变宽度 %s）', (resize) => {
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => frames.push(fn));
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  let width = 780;
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -303,13 +308,13 @@ it('没有点击切换按钮时，跨断点重挂载也按同一个块恢复，�
   const transfer = { current: null };
   const scroll = vi.fn();
   function Columns({ column, content }: { column: boolean; content: string }) {
-    useReadingResizeAnchor(ref, column, content, transfer);
+    const bindRoot = useReadingResizeAnchor(ref, column, content, transfer);
     return (
       <main id="main-content">
         <div
           key={String(column)}
           ref={(el) => {
-            ref.current = el;
+            bindRoot(el);
             if (el) el.scrollTo = scroll;
           }}
         >
@@ -321,7 +326,9 @@ it('没有点击切换按钮时，跨断点重挂载也按同一个块恢复，�
   const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: HTMLElement,
   ) {
-    if (!this.dataset.mdBlockStart) return new DOMRect(0, 0, 780, 700);
+    // 浏览器中已脱离文档的旧列没有布局，不能靠卸载后的测量恢复位置。
+    if (!this.isConnected) return new DOMRect();
+    if (!this.dataset.mdBlockStart) return new DOMRect(0, 0, width, 700);
     const offset = this.parentElement?.scrollTop || this.closest('main')?.scrollTop || 0;
     return new DOMRect(0, 640 - offset, 600, 120);
   });
@@ -329,10 +336,17 @@ it('没有点击切换按钮时，跨断点重挂载也按同一个块恢复，�
     const view = render(<Columns column={true} content="body" />);
     const main = screen.getByRole('main');
     main.scrollTo = scroll;
+    if (resize) {
+      ref.current!.scrollTop = 400;
+      fireEvent.scroll(ref.current!);
+      frames.shift()!(16);
+    }
     ref.current!.scrollTop = 655;
     fireEvent.scroll(ref.current!);
+    if (resize) width = 720;
     view.rerender(<Columns column={false} content="body" />);
     expect(scroll).toHaveBeenCalledWith({ top: 655, behavior: 'instant' });
+    expect(scroll).toHaveBeenCalledOnce();
     scroll.mockClear();
     fireEvent.wheel(main);
     main.scrollTop = 530;
@@ -412,4 +426,90 @@ it('对照开关不替换当前页面的解释卡编辑实例', async () => {
   expect(screen.getByTestId('card-layer')).toBe(draft);
   fireEvent.keyDown(window, { key: 'Escape' });
   expect(screen.getByTestId('card-layer')).toBe(draft);
+});
+
+it('滚动锚点一帧只量一次，卸载取消未执行帧', () => {
+  const frames: FrameRequestCallback[] = [];
+  const cancel = vi.fn();
+  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => frames.push(fn));
+  vi.stubGlobal('cancelAnimationFrame', cancel);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const root = { current: null as HTMLDivElement | null };
+  function Reader() {
+    const bindRoot = useReadingResizeAnchor(root, true, 'text', { current: null });
+    return <div ref={bindRoot}><p data-md-block-start="0">text</p></div>;
+  }
+  const view = render(<Reader />);
+  const rect = vi.spyOn(root.current!, 'getBoundingClientRect');
+  fireEvent.scroll(root.current!);
+  fireEvent.scroll(root.current!);
+  expect(rect).not.toHaveBeenCalled();
+  expect(frames).toHaveLength(1);
+  frames[0](16);
+  expect(rect).toHaveBeenCalledOnce();
+  fireEvent.scroll(root.current!);
+  view.unmount();
+  expect(cancel).toHaveBeenCalledWith(2);
+});
+
+it('收到服务端目录（含空数组）跳过二次解析，缺省按正文变化回退', () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  const parse = vi.spyOn(toc, 'extractArticleToc');
+  const props = {
+    slug: 'a', title: 'A', subjectSlug: 'study', sourceCount: 0, tags: [], sources: [],
+    created: '', updated: '', titleSlugMap: {}, editHref: '/wiki/edit/a', backlinks: [],
+  };
+  try {
+    const view = render(<WikiReadingView {...props} content="text" headings={[]} />);
+    expect(parse).not.toHaveBeenCalled();
+    view.rerender(<WikiReadingView {...props} content="text" />);
+    view.rerender(<WikiReadingView {...props} content="text" />);
+    expect(parse).toHaveBeenCalledOnce();
+    view.rerender(<WikiReadingView {...props} content="## New" />);
+    expect(parse).toHaveBeenLastCalledWith('## New');
+  } finally {
+    parse.mockRestore();
+  }
+});
+
+it.each(['rAF', 'ResizeObserver'])('原列滚动与改宽同帧时优先最新位置，%s 先执行', (first) => {
+  let runFrame!: FrameRequestCallback;
+  let resize!: () => void;
+  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => { runFrame = fn; return 1; });
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(fn: () => void) { resize = fn; }
+    observe() {}
+    disconnect() {}
+  });
+  const ref = { current: null as HTMLDivElement | null };
+  function Column() {
+    const bind = useReadingResizeAnchor(ref, true, 'text', { current: null });
+    return <div ref={bind}><p data-md-block-start="10">text</p></div>;
+  }
+  render(<Column />);
+  const column = ref.current!;
+  let width = 780, blockTop = 640;
+  vi.spyOn(column, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, width, 700));
+  vi.spyOn(column.firstElementChild!, 'getBoundingClientRect').mockImplementation(
+    () => new DOMRect(0, blockTop - column.scrollTop, 600, 120),
+  );
+  column.scrollTo = vi.fn((options: ScrollToOptions) => {
+    column.scrollTop = options.top!;
+  }) as typeof column.scrollTo;
+  column.scrollTop = 400;
+  fireEvent.scroll(column);
+  runFrame(16);
+  column.scrollTop = 655;
+  fireEvent.scroll(column);
+  width = 720;
+  if (first === 'ResizeObserver') resize();
+  else runFrame(32);
+  expect(column.scrollTo).not.toHaveBeenCalled();
+  expect(column.scrollTop).toBe(655);
+  // 后续只有宽度变化时，仍以新位置为基准补偿重排。
+  width = 700;
+  blockTop += 30;
+  resize();
+  expect(column.scrollTo).toHaveBeenCalledWith({ top: 685, behavior: 'instant' });
 });

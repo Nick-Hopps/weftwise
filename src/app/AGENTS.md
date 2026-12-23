@@ -6,6 +6,8 @@
 
 ## 模块职责
 
+阅读样式在 `globals.css` 中用空伪元素绘制行内复制图标与反馈，避免向选区注入文字。浮动滑块的固定原点为视口左上角。
+
 承载全应用的路由层与 HTTP 接口层，分为两部分：
 1. **页面路由**（`(app)/` 路由组）— 基于 `Shell` 布局的桌面/移动界面，所有私有子组件置于 `(app)/_components/`。
 2. **API 路由**（`api/`）— Next.js Route Handlers（全部声明 `export const runtime = 'nodejs'`）。后台长任务只入队交给独立 worker 并立即返回 `202 + jobId`；同步编辑、审批执行、应用状态写入由 Web 调 `src/server/*` 完成；Query 与解释卡片正文在 Web 侧流式生成。
@@ -41,7 +43,7 @@
 | `(app)/layout.tsx` | 主应用骨架（`Shell` + `ErrorBoundary`） |
 | `(app)/loading.tsx` | 导航过渡骨架屏（复用 `PageSkeleton`） |
 | `(app)/page.tsx` | 探索首页（Server Component）：统计、未读完续读、局部图、到期复习、最近更新与空主题引导 |
-| `(app)/wiki/[...slug]/page.tsx` | Wiki 阅读页（SSR）：统一定位、正文版本、学习路线导航与 `resume=1` 续读 |
+| `(app)/wiki/[...slug]/page.tsx` | Wiki 阅读页（SSR）：metadata 与正文按请求复用主题和页面定位，传单份正文与目录、正文版本、学习路线导航与 `resume=1` 续读 |
 | `(app)/wiki/edit/[...slug]/page.tsx` | 整文件编辑页：校验目标主题与规范 slug，源码/分屏/预览共用草稿与版本 |
 | `(app)/ingest/page.tsx` | 资料采集工作台（自动识别、文件、文本、URL、研究主题与 `?task=` 详情恢复） |
 | `(app)/sources/page.tsx` | 来源目录（按格式/关键词筛选、预览、关联与孤儿来源重采/删除） |
@@ -77,7 +79,7 @@
 | `api/subjects/[id]/export/route.ts` | GET | 持 vault 锁导出主题 ZIP 归档 |
 | `api/subjects/import/route.ts` | POST | 导入主题 ZIP 归档（上限 200MB，冲突 409） |
 | `api/pages/route.ts` | GET | 列出当前主题页面（按学习路线排序，meta 页置后） |
-| `api/pages/[...slug]/route.ts` | GET / PUT / DELETE | 读取（默认 / `view=preview\|edit\|search-preview`）/ 带版本整文件保存（标题联动 relink）/ 删除页面 |
+| `api/pages/[...slug]/route.ts` | GET / PUT / DELETE | 读取（默认 / `view=preview\|edit\|search-preview\|meta`，meta 仅返回身份、标题、frontmatter、字数与出入链）/ 带版本整文件保存（标题联动 relink）/ 删除页面 |
 | `api/assets/[...path]/route.ts` | GET | 读取 vault 内 subject-scoped 图片资产 |
 | `api/card-assets/[id]/route.ts` | GET | 读取 DB 中未并入正文的解释卡片例图 |
 | `api/sources/route.ts` | GET | 来源列表（无 `slug`）或页面 Sources 分栏文档 DTO（带 `slug`） |

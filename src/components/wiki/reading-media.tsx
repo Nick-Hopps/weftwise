@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, useEffect, type ReactNode } from 'react';
+import { createContext, useMemo, useRef, useState, useEffect, type ReactNode } from 'react';
 import { AlertCircle, Check, Copy } from 'lucide-react';
 import { useI18n } from '@/components/i18n-provider';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
@@ -68,11 +68,63 @@ export function ReadingCode({ children, language, ...block }: { children: ReactN
   );
 }
 
-export function ReadingFormula({ children, display, ...block }: { children: ReactNode; display?: string }) {
+export const InlineMathButton = createContext<ReactNode>(null);
+
+/** 全篇共用一个按钮模板和 React 委托事件。仅点击后才为目标按钮分配反馈计时器。 */
+export function InlineMathTools({ children }: { children?: ReactNode }) {
+  const { t } = useI18n();
+  const label = t('reader.copyMath');
+  const timers = useRef(new Map<HTMLButtonElement, number>());
+  useEffect(() => {
+    const active = timers.current;
+    return () => {
+      active.forEach((timer) => window.clearTimeout(timer));
+      active.clear();
+    };
+  }, []);
+  // 模板身份变化会穿透叶子的 memo，重写公式 DOM 并使已有 Range 失效。
+  const button = useMemo(() => (
+    <button
+      key={label}
+      type="button"
+      className="reader-copy focus-ring"
+      data-copy="idle"
+      data-copy-math=""
+      aria-label={label}
+      title={label}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={async ({ currentTarget: target }) => {
+        const tex = target.parentElement?.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
+        let success = false;
+        try {
+          if (tex) {
+            await navigator.clipboard.writeText(tex);
+            success = true;
+          }
+        } catch { /* 反馈失败，允许再次点击 */ }
+        if (!target.isConnected) return;
+        const feedback = (state: string, message: string) => {
+          target.dataset.copy = state;
+          target.title = message;
+          target.setAttribute('aria-label', message);
+        };
+        feedback(success ? 'copied' : 'failed', t(success ? 'jobs.copied' : 'reader.copyFailed'));
+        window.clearTimeout(timers.current.get(target));
+        timers.current.set(target, window.setTimeout(() => {
+          timers.current.delete(target);
+          feedback('idle', label);
+        }, 1800));
+      }}
+    />
+  ), [label, t]);
+  return <InlineMathButton.Provider value={button}>{children}</InlineMathButton.Provider>;
+}
+
+export function ReadingFormula({ children, ...block }: { children: ReactNode }) {
   const { t } = useI18n();
   const box = useRef<HTMLSpanElement>(null);
   return (
-    <span {...block} ref={box} className={display ? 'reader-equation' : 'reader-inline-math'}>
+    <span {...block} ref={box} className="reader-equation">
       {children}
       <CopyTool
         label={t('reader.copyMath')}

@@ -37,35 +37,40 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const viewport = useViewportWidth();
   const { name: subjectName } = useSubjectDirectory();
   const sidebarState = useSidebarSections();
-  const {
-    currentSubjectId,
-    currentSubjectSlug,
-    sidebarOpen,
-    sidebarWidth,
-    setSidebarWidth,
-    toggleSidebar,
-    openAskAi,
-    askAiOpen,
-    askAiDocked,
-    minimizeAskAi,
-    desktopCollapsed,
-    desktopContextOpen,
-    contextPanelWidth,
-    contextPanelOpen,
-    setDesktopCollapsed,
-    setDesktopContextOpen,
-    setContextPanelWidth,
-    closeContextPanel,
-    toggleContextPanel,
-  } = useUIStore();
+  const currentSubjectId = useUIStore((s) => s.currentSubjectId);
+  const currentSubjectSlug = useUIStore((s) => s.currentSubjectSlug);
+  const sidebarOpen = useUIStore((s) => s.sidebarOpen);
+  const sidebarWidth = useUIStore((s) => s.sidebarWidth);
+  const setSidebarWidth = useUIStore((s) => s.setSidebarWidth);
+  const toggleSidebar = useUIStore((s) => s.toggleSidebar);
+  const openAskAi = useUIStore((s) => s.openAskAi);
+  const askAiOpen = useUIStore((s) => s.askAiOpen);
+  const askAiDocked = useUIStore((s) => s.askAiDocked);
+  const minimizeAskAi = useUIStore((s) => s.minimizeAskAi);
+  const desktopCollapsed = useUIStore((s) => s.desktopCollapsed);
+  const desktopContextOpen = useUIStore((s) => s.desktopContextOpen);
+  const contextPanelWidth = useUIStore((s) => s.contextPanelWidth);
+  const contextPanelOpen = useUIStore((s) => s.contextPanelOpen);
+  const setDesktopCollapsed = useUIStore((s) => s.setDesktopCollapsed);
+  const setDesktopContextOpen = useUIStore((s) => s.setDesktopContextOpen);
+  const setContextPanelWidth = useUIStore((s) => s.setContextPanelWidth);
+  const closeContextPanel = useUIStore((s) => s.closeContextPanel);
+  const toggleContextPanel = useUIStore((s) => s.toggleContextPanel);
   const [mode, setMode] = useState<WorkspaceMode>('standard');
   const [reader, setReader] = useState<ReaderLayout | null>(null);
   const comparing = !!reader?.comparing;
   // 切主题时 store 和路由可能先后到达。退出动画期间同样不能查询错误的页面。
-  const readerReady =
-    !!currentSubjectId &&
-    reader?.subjectSlug === currentSubjectSlug &&
-    reader.slug === wikiSlugFromPath(pathname);
+  const sameSubject = reader?.subjectSlug === currentSubjectSlug &&
+    (reader.subjectId === undefined || reader.subjectId === currentSubjectId);
+  const readerReady = reading && !!currentSubjectId && sameSubject && reader.slug === wikiSlugFromPath(pathname);
+  // 同主题切页只保留停靠外壳和 portal 槽。新文章声明身份前不挂载按页查询。
+  const [panelSubject, setPanelSubject] = useState<string | null>(null);
+  const keepPanel = reading && !!currentSubjectId && panelSubject === currentSubjectId &&
+    (!reader || sameSubject);
+  useLayoutEffect(() => {
+    if (readerReady) setPanelSubject(currentSubjectId);
+    else if (!keepPanel) setPanelSubject(null);
+  }, [readerReady, currentSubjectId, keepPanel]);
   const [activeTab, setActiveTab] = useState('outline');
   const editing = pathname.startsWith('/wiki/edit/');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -260,8 +265,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
             >
               <div className="h-full w-full overflow-hidden">
                 <div className="h-full w-[var(--dock-width)]">
-                  {readerReady && (
-                    <ContextPanel onClose={toggleContext} activeTab={activeTab} onTabChange={setActiveTab} />
+                  {(readerReady || keepPanel) && (
+                    <ContextPanel key={currentSubjectId} pageReady={readerReady} onClose={toggleContext} activeTab={activeTab} onTabChange={setActiveTab} />
                   )}
                 </div>
               </div>

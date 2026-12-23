@@ -180,9 +180,11 @@ export function HighlightsLayer({
 
     container.addEventListener('load', schedule, true); // 图片 / iframe 加载完成
     // 内层横向滚动器（代码块 / 宽表格 / katex-display 都有 overflow-x-auto）横滚时
-    // 文字移动，却既无 mutation 也无 resize。捕获阶段收所有滚动；容器自身滚动重画
-    // 是幂等的（坐标系已跟随），多算一次无害。
-    container.addEventListener('scroll', schedule, true);
+    // 文字相对覆盖层移动。容器自身滚动时二者同移，无需重画。
+    const onScroll = (event: Event) => {
+      if (event.target !== container) schedule();
+    };
+    container.addEventListener('scroll', onScroll, true);
     let cancelled = false;
     doc.fonts?.ready
       .then(() => {
@@ -196,7 +198,7 @@ export function HighlightsLayer({
       resizeObserver.disconnect();
       mutationObserver.disconnect();
       container.removeEventListener('load', schedule, true);
-      container.removeEventListener('scroll', schedule, true);
+      container.removeEventListener('scroll', onScroll, true);
       overlay.remove();
       bandsRef.current = [];
     };

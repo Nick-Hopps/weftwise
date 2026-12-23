@@ -15,6 +15,7 @@ import { useRouter } from 'next/navigation';
 import { Columns2, History, Link2, Loader2, X } from 'lucide-react';
 import { ReadingFooter } from './reading-footer';
 import { ReadingConnections } from './reading-connections';
+import { QuizMasteryContext } from './quiz-block';
 import PageRenderer from './page-renderer';
 import { ComparisonColumns, SourcePanel } from './source-comparison';
 import { useUIStore } from '@/stores/ui-store';
@@ -39,7 +40,7 @@ import { ArticleToc } from './article-toc';
 import { SectionLabel } from '@/components/ui/panel';
 import { useApiFetch } from '@/lib/api-fetch';
 import { findScrollContainer, restoreViewportTop, viewportTopWithin } from '@/lib/scroll-anchor';
-import { extractArticleToc } from '@/lib/article-toc';
+import { extractArticleToc, type ArticleTocHeading } from '@/lib/article-toc';
 import type { PageSourceDoc, ReadingConnectionsData, ReadingFooterData, ReadingScope } from '@/lib/contracts';
 import { useI18n } from '@/components/i18n-provider';
 import { usePageMastery } from '@/hooks/use-page-mastery';
@@ -53,6 +54,7 @@ interface BacklinkItem {
 interface WikiReadingViewProps {
   content: string;
   rawContent?: string;
+  headings?: ArticleTocHeading[];
   slug: string;
   title: string;
   tags: string[];
@@ -125,13 +127,13 @@ function restoreCardAnchor(root: HTMLElement | null, pending: PendingAnchor): vo
 }
 
 export default function WikiReadingView(props: WikiReadingViewProps) {
-  const { backlinks, connections, reading, footer, sourceCount, sourceVersion, editHref, ...rendererProps } = props;
+  const { backlinks, connections, headings, reading, footer, sourceCount, sourceVersion, editHref, ...rendererProps } = props;
   const { slug } = rendererProps;
   const apiFetch = useApiFetch();
   const articleRef = useRef<HTMLDivElement>(null);
   const dock = useReadingDock();
 
-  const [split, setSplit] = useState<boolean | null>(null);
+  const [splitPreference, setSplit] = useState<boolean | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [quote, setQuote] = useState('');
   const [attempt, retry] = useState(0);
@@ -139,15 +141,16 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const ask = useUIStore((s) => s.askAboutSelection);
   const { t } = useI18n();
   const canSplit = sourceCount > 0;
-  const showSplit = split === true && canSplit;
+  const split = canSplit ? splitPreference : false;
+  const showSplit = split === true;
   const isMobile = useMatchesMobile();
   const scrollInColumn = showSplit && !isMobile;
   const covered = showSplit && (isMobile || expanded);
   const reportReader = useContext(ReaderLayoutContext);
   useLayoutEffect(() => {
-    reportReader({ slug, subjectSlug: props.subjectSlug, comparing: scrollInColumn });
+    reportReader({ slug, subjectSlug: props.subjectSlug, subjectId: reading?.subjectId, comparing: scrollInColumn });
     return () => reportReader(null);
-  }, [reportReader, slug, props.subjectSlug, scrollInColumn]);
+  }, [reportReader, slug, props.subjectSlug, reading?.subjectId, scrollInColumn]);
   const layoutAnchor = useRef<{ start: string; top: number } | null>(null);
   const changeSplit = useCallback(
     (next: boolean) => {
@@ -194,8 +197,8 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     return () => setOpenSource(null);
   }, [setOpenSource, canSplit, openSource]);
   // 临时单栏可能仍带着上一篇的滚动偏移，不能用它补偿第一帧分栏。
-  const layoutReady = !canSplit || split !== null;
-  useReadingResizeAnchor(articleRef, scrollInColumn, props.content, layoutAnchor, layoutReady);
+  const layoutReady = split !== null;
+  const bindArticle = useReadingResizeAnchor(articleRef, scrollInColumn, props.content, layoutAnchor, layoutReady);
   useEffect(() => {
     if (!scrollInColumn) return;
     const escape = (e: KeyboardEvent) => {
@@ -209,14 +212,18 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     return () => window.removeEventListener('keydown', escape);
   }, [scrollInColumn, closeSources, expanded]);
 
-  // Restore the reader's split preference after hydration (avoids SSR mismatch).
+  // 仅有来源时在 hydration 后读取，来源消失时清空内存值，保留本机偏好。
   useEffect(() => {
+    if (!canSplit) {
+      setSplit(null);
+      return;
+    }
     try {
       setSplit(window.localStorage.getItem(SPLIT_KEY) === '1');
     } catch {
       setSplit(false);
     }
-  }, []);
+  }, [canSplit]);
 
   useEffect(() => {
     if (split === null || !canSplit) return;
@@ -227,17 +234,12 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     }
   }, [split, canSplit]);
 
-  // Reset the toggle when navigating to a page with no sources.
-  useEffect(() => {
-    if (!canSplit) setSplit(false);
-  }, [canSplit]);
-
   const subject = useCurrentSubject();
   const canAnnotate = Boolean(
     subject.id && subject.slug === props.subjectSlug && (!reading || subject.id === reading.subjectId),
   );
-  // 与阅读助手「信息」Tab 共用同一缓存键，避免重复请求。
-  const mastery = usePageMastery(subject.id, slug, canAnnotate && Boolean(reading));
+  // 禁用查询仍会读取同键缓存。按服务端页面身份关联历史，避免切主题期间串显同名页证据。
+  const mastery = usePageMastery(reading?.subjectId, slug, canAnnotate && Boolean(reading));
   const key = JSON.stringify([props.subjectSlug, slug, reading?.subjectId, reading?.bodyVersion, attempt]);
   const ready = !reading || canAnnotate;
   const current = ready && result?.key === key ? result : undefined;
@@ -345,16 +347,18 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
       clearTimeout(timer);
     };
   }, [props.content, explainCards.cards]);
-  const tocHeadings = useMemo(() => extractArticleToc(props.content), [props.content]);
+  const tocHeadings = useMemo(() => headings ?? extractArticleToc(props.content), [headings, props.content]);
   // memo 化：renderMarkdown 的 useMemo 依赖它，每次渲染新建对象会让整篇正文重渲。
   const interactive = useMemo(
     () => ({
       pageSlug: slug,
       subjectSlug: props.subjectSlug,
-      previousGrades: mastery.previousGrades,
-      onRecorded: mastery.invalidate,
     }),
-    [slug, props.subjectSlug, mastery.previousGrades, mastery.invalidate],
+    [slug, props.subjectSlug],
+  );
+  const quizMastery = useMemo(
+    () => ({ previousGrades: mastery.previousGrades, onRecorded: mastery.invalidate }),
+    [mastery.previousGrades, mastery.invalidate],
   );
 
   // D5 读完埋点。挂一次即可——下面 split / 普通两个 return 分支互斥，
@@ -395,43 +399,45 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
         useContainerScroll={scrollInColumn}
       />
       <div className="wiki-reading-body min-w-0">
-        <PageRenderer
-          {...rendererProps}
-          // 全应用**唯一**构造 interactive 的地方：只有这里知道「当前语境是阅读」。
-          // 换成 PageRenderer 自己拼，编辑器预览会立刻长出判分按钮（决策 9）。
-          interactive={interactive}
-          content={props.content}
-          actions={actions}
-          headerExtra={
-            <>
-              {tracking && (
-                <ReadingUpdates
-                  key={reading.bodyVersion}
-                  reading={reading}
-                  session={session}
-                  slug={slug}
-                  title={props.title}
-                />
-              )}
-              <ReadingConnections links={connections} subjectSlug={props.subjectSlug} />
-              {explainCards.isError && (
-                <div role="alert" className="mb-4 flex items-center gap-2 font-sans text-sm text-danger">
-                  {t('explainCard.loadError')}
-                  <button
-                    type="button"
-                    className="focus-ring text-link"
-                    onClick={() => void explainCards.refetch()}
-                  >
-                    {t('common.retry')}
-                  </button>
-                </div>
-              )}
-              {showPaperControls && (
-                <ExplainCardControls cards={explainCards.cards} onCollapseAll={explainCards.collapseAll} />
-              )}
-            </>
-          }
-        />
+        <QuizMasteryContext.Provider value={quizMastery}>
+          <PageRenderer
+            {...rendererProps}
+            // 全应用**唯一**构造 interactive 的地方：只有这里知道「当前语境是阅读」。
+            // 换成 PageRenderer 自己拼，编辑器预览会立刻长出判分按钮（决策 9）。
+            interactive={interactive}
+            content={props.content}
+            actions={actions}
+            headerExtra={
+              <>
+                {tracking && (
+                  <ReadingUpdates
+                    key={reading.bodyVersion}
+                    reading={reading}
+                    session={session}
+                    slug={slug}
+                    title={props.title}
+                  />
+                )}
+                <ReadingConnections links={connections} subjectSlug={props.subjectSlug} />
+                {explainCards.isError && (
+                  <div role="alert" className="mb-4 flex items-center gap-2 font-sans text-sm text-danger">
+                    {t('explainCard.loadError')}
+                    <button
+                      type="button"
+                      className="focus-ring text-link"
+                      onClick={() => void explainCards.refetch()}
+                    >
+                      {t('common.retry')}
+                    </button>
+                  </div>
+                )}
+                {showPaperControls && (
+                  <ExplainCardControls cards={explainCards.cards} onCollapseAll={explainCards.collapseAll} />
+                )}
+              </>
+            }
+          />
+        </QuizMasteryContext.Provider>
         {footer ? (
           <ReadingFooter data={footer} subjectSlug={props.subjectSlug} />
         ) : (
@@ -605,14 +611,14 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     <>
       {scrollInColumn ? (
         <ComparisonColumns expanded={expanded} source={sources}>
-          <div ref={articleRef} className="wiki-reading-container relative min-w-0 overflow-y-auto">
+          <div ref={bindArticle} className="wiki-reading-container relative min-w-0 overflow-y-auto">
             <ReadingProgress containerRef={articleRef} useContainerScroll />
             {article}
             {annotations}
           </div>
         </ComparisonColumns>
       ) : (
-        <div ref={articleRef} className="wiki-reading-container relative flex min-h-full flex-col">
+        <div ref={bindArticle} className="wiki-reading-container relative flex min-h-full flex-col">
           <OverlayPortal>{showSplit && <SourceDrawer close={closeSources}>{sources}</SourceDrawer>}</OverlayPortal>
           <ReadingProgress containerRef={articleRef} />
           {article}

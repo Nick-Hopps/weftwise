@@ -43,11 +43,19 @@ export function ScrollbarAutohide() {
     let dragStartScrollTop = 0;
     let dragMetrics: Metrics | null = null;
 
+    // 仅滑块可见时跟踪模态层的结构与可见性。同步事件也需消费尚未派发的记录。
+    let modal: Element | null = null;
+    let modalDirty = true;
+    const observer = new MutationObserver(() => { modalDirty = true; });
+
     // 计算某容器的竖向滚动度量；不可滚动返回 null。
     const measure = (el: Element): Metrics | null => {
       // 共享滑块挂在 body 上。打开模态框后，底层编辑区的自动滚动不能盖住对比内容。
-      const modal = Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
-        .findLast(node => !node.closest('[inert], [hidden], [aria-hidden="true"]'));
+      if (!activeEl || modalDirty || observer.takeRecords().length) {
+        modal = Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
+          .findLast(node => !node.closest('[inert], [hidden], [aria-hidden="true"]')) ?? null;
+        modalDirty = false;
+      }
       if (modal && !modal.contains(el)) return null;
       const scrollH = el.scrollHeight;
       const clientH = el.clientHeight;
@@ -79,8 +87,9 @@ export function ScrollbarAutohide() {
     let last: Metrics | null = null;
     const draw = (m: Metrics) => {
       if (last?.thumbH !== m.thumbH) thumb.style.height = `${m.thumbH}px`;
-      if (last?.top !== m.top) thumb.style.top = `${m.top}px`;
-      if (last?.left !== m.left) thumb.style.left = `${m.left}px`;
+      if (last?.top !== m.top || last.left !== m.left) {
+        thumb.style.transform = `translate3d(${m.left}px, ${m.top}px, 0)`;
+      }
       last = m;
     };
 
@@ -88,6 +97,8 @@ export function ScrollbarAutohide() {
       if (frame) cancelAnimationFrame(frame);
       frame = 0;
       thumb.removeAttribute('data-show');
+      observer.disconnect();
+      modal = null;
       activeEl = null;
     };
 
@@ -126,11 +137,17 @@ export function ScrollbarAutohide() {
       if (!(el instanceof Element)) return;
       const m = measure(el);
       if (!m) return;
+      if (!activeEl) {
+        thumb.hidden = false;
+        thumb.setAttribute('data-show', '1');
+        observer.observe(document.body, {
+          subtree: true, childList: true,
+          attributeFilter: ['aria-modal', 'role', 'inert', 'hidden', 'aria-hidden'],
+        });
+      }
       activeEl = el;
-      thumb.hidden = false;
       draw(m);
       if (!frame) frame = requestAnimationFrame(follow);
-      thumb.setAttribute('data-show', '1');
       armIdle();
     };
 
@@ -195,6 +212,7 @@ export function ScrollbarAutohide() {
       window.removeEventListener('pointerup', onPointerUp);
       if (idleTimer) window.clearTimeout(idleTimer);
       if (frame) cancelAnimationFrame(frame);
+      observer.disconnect();
       thumb.remove();
     };
   }, []);

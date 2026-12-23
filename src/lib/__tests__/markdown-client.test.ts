@@ -206,3 +206,10 @@ it('未入库的预览不导航、不请求外站，图片必须由调用方映�
   expect(html).not.toContain('example.com');
   expect(html).toContain('/api/jobs/j/preview?asset=x.webp');
 });
+
+it('懒渲染的 Mermaid 占位图保留独立顶层块 UTF-16 范围', () => {
+  const md = '😀\n\n~~~mermaid\ngraph TD\n~~~';
+  const html = toHtml(renderMarkdown(md, undefined, { selectionBlocks: true }));
+  expect(html).toContain('data-md-block-start="4"');
+  expect(html).toContain(`data-md-block-end="${md.length}"`);
+});

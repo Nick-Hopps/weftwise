@@ -14,10 +14,32 @@ function takeBlock(...elements: Element[]) {
   return block;
 }
 
-export function rehypeReadingMedia({ math }: { math: boolean }) {
-  function visit(parent: Root | Element) {
+export function rehypeReadingMedia({ math, interactive }: { math: boolean; interactive: boolean }) {
+  function visit(parent: Root | Element, tools = interactive) {
     parent.children.forEach((node, index) => {
-      if (node.type !== 'element' || node.tagName === 'a' || node.tagName === 'button') return;
+      if (node.type !== 'element') return;
+      const display = node.tagName === 'pre';
+      const code = display ? node.children[0] : node;
+      if (math && code?.type === 'element' && code.tagName === 'code') {
+        const classes = code.properties.className;
+        if (Array.isArray(classes) && classes.some((c) => c === 'language-math' || c === 'math-inline' || c === 'math-display')) {
+          const block = takeBlock(node, code);
+          const tex = code.children.map((child) => child.type === 'text' ? child.value : '').join('');
+          const leaf: Element = {
+            type: 'element', tagName: 'katexleaf', children: [],
+            properties: { tex, mode: display ? 'display' : tools ? 'copy' : 'inline', ...(!tools && block) },
+          };
+          parent.children[index] = display && tools
+            ? { type: 'element', tagName: 'readingformula', properties: block, children: [leaf] }
+            : leaf;
+          return;
+        }
+      }
+      // 链接内照常排版，但整棵子树都不增强媒体。
+      if (!tools || node.tagName === 'a' || node.tagName === 'button') {
+        visit(node, false);
+        return;
+      }
       let tagName: string;
       let properties: Element['properties'];
       if (node.tagName === 'table') {
@@ -25,29 +47,14 @@ export function rehypeReadingMedia({ math }: { math: boolean }) {
         tagName = 'div';
         properties = { className: ['reader-table'], ...takeBlock(node) };
       } else if (node.tagName === 'pre') {
-        const child = node.children[0];
-        const code = child?.type === 'element' ? child : node;
-        const attrs = code.properties.className;
+        const source = code?.type === 'element' ? code : node;
+        const attrs = source.properties.className;
         const language = Array.isArray(attrs) ? attrs.find((c) => String(c).startsWith('language-')) : '';
-        const block = takeBlock(node, code);
-        if (math && language === 'language-math') {
-          tagName = 'readingformula';
-          properties = { display: 'block', ...block };
-        } else {
-          tagName = 'readingcode';
-          properties = { language: String(language || '').slice('language-'.length), ...block };
-        }
+        tagName = 'readingcode';
+        properties = { language: String(language || '').slice('language-'.length), ...takeBlock(node, source) };
       } else if (node.tagName === 'img') {
         tagName = 'readingimage';
         properties = { caption: node.properties.alt };
-      } else if (
-        math &&
-        node.tagName === 'code' &&
-        Array.isArray(node.properties.className) &&
-        node.properties.className.includes('math-inline')
-      ) {
-        tagName = 'readingformula';
-        properties = {};
       } else {
         visit(node);
         return;
@@ -55,5 +62,5 @@ export function rehypeReadingMedia({ math }: { math: boolean }) {
       parent.children[index] = { type: 'element', tagName, properties, children: [node] };
     });
   }
-  return visit;
+  return (tree: Root) => visit(tree);
 }

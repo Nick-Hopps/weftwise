@@ -19,12 +19,12 @@ it.each(['卸载', '失活', '移动'])('侧栏%s后，滚动条不悬停在正�
   fireEvent.scroll(list);
   const thumb = document.querySelector<HTMLElement>('.sb-thumb')!;
   expect(thumb.dataset.show).toBe('1');
-  expect(thumb.style.left).toBe('246px');
+  expect(thumb.style.transform).toBe('translate3d(246px, 102px, 0)');
   if (change === '卸载') list.remove();
   if (change === '失活') list.parentElement!.setAttribute('inert', '');
   if (change === '移动') rect.mockReturnValue(new DOMRect(0, 100, 210, 450));
   frames.splice(0).forEach(fn => fn(16));
-  if (change === '移动') expect(thumb.style.left).toBe('200px');
+  if (change === '移动') expect(thumb.style.transform).toBe('translate3d(200px, 102px, 0)');
   else expect(thumb.hasAttribute('data-show')).toBe(false);
 });
 
@@ -60,4 +60,33 @@ it('版本对比框打开时隐藏底层编辑滚动条，框内滚动仍能显�
   fireEvent.scroll(editor);
   frames.splice(0).forEach((fn) => fn(16));
   expect(thumb.hidden).toBe(false);
+});
+
+it('静止跟随帧不重新扫描模态框或写 DOM，滚动只更新位移', () => {
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => frames.push(fn));
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  const view = render(<><ScrollbarAutohide /><div data-testid="list" /></>);
+  const list = view.getByTestId('list');
+  Object.defineProperties(list, { scrollHeight: { value: 900 }, clientHeight: { value: 450 } });
+  vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 256, 450));
+  fireEvent.scroll(list);
+  const thumb = document.querySelector<HTMLElement>('.sb-thumb')!;
+  const scan = vi.spyOn(document, 'querySelectorAll');
+  const observer = new MutationObserver(() => {});
+  observer.observe(thumb, { attributes: true });
+  try {
+    frames.shift()!(16);
+    frames.shift()!(32);
+    expect(scan).not.toHaveBeenCalled();
+    expect(observer.takeRecords()).toHaveLength(0);
+    list.scrollTop = 450;
+    fireEvent.scroll(list);
+    expect(thumb.style.transform).toBe('translate3d(246px, 325px, 0)');
+    expect(thumb.style.height).toBe('223px');
+    expect(observer.takeRecords().map((r) => r.attributeName)).toEqual(['style']);
+  } finally {
+    scan.mockRestore();
+    observer.disconnect();
+  }
 });

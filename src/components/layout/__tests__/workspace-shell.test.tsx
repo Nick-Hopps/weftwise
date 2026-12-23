@@ -528,3 +528,70 @@ it('窄桌面抽屉退场动画中切到另一主题时不查询新路径', () =
   view.rerender(draw('books'));
   expect(screen.queryByText('Related to target')).toBeNull();
 });
+
+it('记住页面不触发 Shell 和 Header 重新读取路由，重复记忆不广播或写存储', () => {
+  setup();
+  pathname.mockClear();
+  router.mockClear();
+  const remember = useUIStore.getState().rememberPage;
+  act(() => remember('one', '/wiki/a'));
+  expect(pathname).not.toHaveBeenCalled();
+  expect(router).not.toHaveBeenCalled();
+  const write = vi.spyOn(localStorage, 'setItem');
+  const notify = vi.fn();
+  const unsubscribe = useUIStore.subscribe(notify);
+  try {
+    act(() => remember('one', '/wiki/a'));
+    expect(notify).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    act(() => remember('two', '/wiki/a'));
+    expect(useUIStore.getState().lastPageBySubject.two).toBe('/wiki/a');
+    expect(write).toHaveBeenCalledOnce();
+  } finally {
+    unsubscribe();
+    write.mockRestore();
+  }
+});
+
+it('同主题 loading 期间保留检查器及目录槽，暂停详情，跨主题立即撤下', () => {
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
+  const draw = (ready: boolean) => (
+    <QueryClientProvider client={client}>
+      <Shell>{ready ? <TestArticle subjectSlug="general" /> : <div>Loading</div>}</Shell>
+    </QueryClientProvider>
+  );
+  pathname.mockReturnValue('/wiki/a');
+  const view = render(draw(true));
+  const outline = screen.getByRole('tab', { name: 'Outline' });
+  fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+  expect(screen.getByText('Related to a')).toBeTruthy();
+  pathname.mockReturnValue('/wiki/b');
+  view.rerender(draw(false));
+  expect(outline.isConnected).toBe(true);
+  expect(screen.queryByText(/Related to/)).toBeNull();
+  view.rerender(draw(true));
+  expect(screen.getByText('Related to b')).toBeTruthy();
+  expect(screen.getByRole('tab', { name: 'Outline' })).toBe(outline);
+  view.rerender(draw(false));
+  act(() => useUIStore.setState({ currentSubjectId: 'two', currentSubjectSlug: 'books' }));
+  expect(outline.isConnected).toBe(false);
+  view.rerender(draw(true));
+  expect(screen.queryByRole('tab', { name: 'Outline' })).toBeNull();
+});
+
+it('即使主题 slug 相同也不能将旧阅读器的身份用于新 ID', () => {
+  pathname.mockReturnValue('/wiki/a');
+  function Article() {
+    const report = useContext(ReaderLayoutContext);
+    useLayoutEffect(() => {
+      report({ slug: 'a', subjectSlug: 'general', subjectId: 'one', comparing: false });
+      return () => report(null);
+    }, [report]);
+    return null;
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
+  render(<QueryClientProvider client={client}><Shell><Article /></Shell></QueryClientProvider>);
+  expect(screen.getByRole('tab', { name: 'Outline' })).toBeTruthy();
+  act(() => useUIStore.setState({ currentSubjectId: 'two' }));
+  expect(screen.queryByRole('tab', { name: 'Outline' })).toBeNull();
+});
