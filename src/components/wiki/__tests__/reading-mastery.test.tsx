@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@/test/local-storage-shim';
-import { cleanup, fireEvent, render, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReadingDockProvider } from '@/components/layout/reading-dock';
@@ -87,6 +87,16 @@ it('按需拉取单页掌握度并以共享缓存键回显历史自评，保存�
   const masteryCalls = request.mock.calls.filter(([url]) => url.startsWith('/api/mastery?'));
   expect(masteryCalls).toEqual([['/api/mastery?slug=target&subjectId=one', expect.anything()]]);
   expect(client.getQueryCache().find({ queryKey: ['mastery', 'one', 'target'] })).toBeTruthy();
+
+  // 路由尚未替换时 store 可能先行切换。禁用的查询仍可命中另一主题的缓存。
+  client.setQueryData(['mastery', 'two', 'target'], {
+    recent: [{ kind: 'quiz-wrong', anchor: document.querySelector('[data-quiz-id]')!.getAttribute('data-quiz-id'),
+      createdAt: '2026-12-22T10:00:00.000Z' }],
+  });
+  act(() => useUIStore.setState({ currentSubjectId: 'two', currentSubjectSlug: 'books' }));
+  expect(document.querySelector('[data-quiz-history="wrong"]')).toBeNull();
+  act(() => useUIStore.setState({ currentSubjectId: 'one', currentSubjectSlug: 'ml' }));
+  expect(renderMarkdown).toHaveBeenCalledTimes(1);
 
   const invalidate = vi.spyOn(client, 'invalidateQueries');
   fireEvent.click(document.querySelector('[data-quiz-grade="correct"]')!);

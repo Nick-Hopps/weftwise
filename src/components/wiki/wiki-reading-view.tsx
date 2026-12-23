@@ -238,8 +238,8 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const canAnnotate = Boolean(
     subject.id && subject.slug === props.subjectSlug && (!reading || subject.id === reading.subjectId),
   );
-  // 与阅读助手「信息」Tab 共用同一缓存键，避免重复请求。
-  const mastery = usePageMastery(subject.id, slug, canAnnotate && Boolean(reading));
+  // 禁用查询仍会读取同键缓存。按服务端页面身份关联历史，避免切主题期间串显同名页证据。
+  const mastery = usePageMastery(reading?.subjectId, slug, canAnnotate && Boolean(reading));
   const key = JSON.stringify([props.subjectSlug, slug, reading?.subjectId, reading?.bodyVersion, attempt]);
   const ready = !reading || canAnnotate;
   const current = ready && result?.key === key ? result : undefined;
