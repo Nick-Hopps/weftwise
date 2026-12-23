@@ -457,6 +457,15 @@
   right: 12px;
   translate: 0 -50%;
 }
+/* 列表视图下省略号落在内容区而非深色封面，当前态沿用常规底色与前景色，避免白底白图标。 */
+[data-view='list'] .subject-card[data-active='true'] .subject-dots {
+  color: rgb(var(--color-fg-secondary));
+  background: color-mix(in srgb, rgb(var(--color-bg-surface)) 66%, transparent);
+}
+[data-view='list'] .subject-card[data-active='true'] .subject-dots:hover {
+  background: rgb(var(--color-bg-surface));
+  color: rgb(var(--color-fg-primary));
+}
 
 /* 主题弹窗「删除主题」未确认态：红色描边按钮，悬停铺浅危险底色。 */
 .subject-delete-btn {

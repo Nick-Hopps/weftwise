@@ -101,7 +101,7 @@ it('编辑弹窗为单栏结构，头部徽标随图标和颜色实时变化', a
   const dialog = screen.getByRole('dialog');
   expect(dialog.querySelectorAll('section')).toHaveLength(4);
   expect(dialog.querySelectorAll('[data-subject-icon]')).toHaveLength(1);
-  const headerBadge = () => dialog.querySelector('header [data-subject-icon]') as HTMLElement;
+  const headerBadge = () => dialog.querySelector('[data-dialog-header] [data-subject-icon]') as HTMLElement;
   expect(headerBadge().getAttribute('data-subject-icon')).toBe('orbit');
   expect(headerBadge().getAttribute('data-subject-color')).toBe('blue');
   fireEvent.click(screen.getByRole('button', { name: 'subjects.icon.leaf' }));
@@ -126,7 +126,7 @@ it('新建弹窗为三段且头部徽标同样跟随外观选择', async () => {
   expect(dialog.querySelectorAll('section')).toHaveLength(3);
   expect(dialog.textContent).not.toContain('subjects.dialog.sectionManage');
   expect(dialog.querySelectorAll('[data-subject-icon]')).toHaveLength(1);
-  const headerBadge = () => dialog.querySelector('header [data-subject-icon]') as HTMLElement;
+  const headerBadge = () => dialog.querySelector('[data-dialog-header] [data-subject-icon]') as HTMLElement;
   fireEvent.click(screen.getByRole('button', { name: 'subjects.icon.music' }));
   fireEvent.click(screen.getByRole('button', { name: 'subjects.color.rose' }));
   expect(headerBadge().getAttribute('data-subject-icon')).toBe('music');
