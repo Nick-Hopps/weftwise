@@ -1,6 +1,6 @@
 'use client';
 
-import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
 import { restoreViewportTop, viewportTopWithin } from '@/lib/scroll-anchor';
 
 export function readingInset(root: HTMLElement | null) {
@@ -11,13 +11,19 @@ export function readingInset(root: HTMLElement | null) {
  * 面板过渡会逐帧改变行宽。记录最靠近阅读区上沿的正文块，扣掉吸顶目录，
  * 切换来源对照还会重新挂载正文。先沿用换列前的锚点，等批注、图片重新占位后再跟踪新位置。
  */
-export function useReadingResizeAnchor(
-  rootRef: RefObject<HTMLElement | null>,
+export function useReadingResizeAnchor<T extends HTMLElement>(
+  rootRef: RefObject<T | null>,
   inColumn: boolean,
   content: string,
   transfer: RefObject<{ start: string; top: number } | null>,
   ready = true,
 ) {
+  // React 会先移除旧列，再清理父组件的 layout effect。用 ref 解绑时机读取仍在文档中的块。
+  const beforeDetach = useRef<(() => void) | null>(null);
+  const bindRoot = useCallback((node: T | null) => {
+    if (!node) beforeDetach.current?.();
+    rootRef.current = node;
+  }, [rootRef]);
   // 跨断点自动切换滚动容器时没有按钮事件。从上一个容器带回最后可见的段落。
   const previous = useRef<{ start: string; top: number; content: string; inColumn: boolean } | null>(null);
   useLayoutEffect(() => {
@@ -96,13 +102,14 @@ export function useReadingResizeAnchor(
       });
     };
     scroll.addEventListener('scroll', onScroll, { passive: true });
+    beforeDetach.current = () => {
+      if (frame === undefined || transfer.current || !root.isConnected) return;
+      if (scroll.scrollTop > 0) measure();
+      else anchor = undefined;
+    };
     return () => {
-      if (frame !== undefined) {
-        cancelAnimationFrame(frame);
-        // 同帧跨断点切换时，保留刚滚到的位置。
-        if (scroll.scrollTop > 0) measure();
-        else anchor = undefined;
-      }
+      beforeDetach.current = null;
+      if (frame !== undefined) cancelAnimationFrame(frame);
       const start = anchor?.block.dataset.mdBlockStart;
       if (anchor && start) previous.current = { start, top: anchor.offset, inColumn, content };
       clearTimeout(timer);
@@ -111,4 +118,5 @@ export function useReadingResizeAnchor(
       scroll.removeEventListener('scroll', onScroll);
     };
   }, [rootRef, inColumn, content, transfer, ready]);
+  return bindRoot;
 }

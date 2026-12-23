@@ -198,7 +198,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   }, [setOpenSource, canSplit, openSource]);
   // 临时单栏可能仍带着上一篇的滚动偏移，不能用它补偿第一帧分栏。
   const layoutReady = split !== null;
-  useReadingResizeAnchor(articleRef, scrollInColumn, props.content, layoutAnchor, layoutReady);
+  const bindArticle = useReadingResizeAnchor(articleRef, scrollInColumn, props.content, layoutAnchor, layoutReady);
   useEffect(() => {
     if (!scrollInColumn) return;
     const escape = (e: KeyboardEvent) => {
@@ -611,14 +611,14 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     <>
       {scrollInColumn ? (
         <ComparisonColumns expanded={expanded} source={sources}>
-          <div ref={articleRef} className="wiki-reading-container relative min-w-0 overflow-y-auto">
+          <div ref={bindArticle} className="wiki-reading-container relative min-w-0 overflow-y-auto">
             <ReadingProgress containerRef={articleRef} useContainerScroll />
             {article}
             {annotations}
           </div>
         </ComparisonColumns>
       ) : (
-        <div ref={articleRef} className="wiki-reading-container relative flex min-h-full flex-col">
+        <div ref={bindArticle} className="wiki-reading-container relative flex min-h-full flex-col">
           <OverlayPortal>{showSplit && <SourceDrawer close={closeSources}>{sources}</SourceDrawer>}</OverlayPortal>
           <ReadingProgress containerRef={articleRef} />
           {article}

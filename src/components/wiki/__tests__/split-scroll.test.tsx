@@ -304,13 +304,13 @@ it('没有点击切换按钮时，跨断点重挂载也按同一个块恢复，�
   const transfer = { current: null };
   const scroll = vi.fn();
   function Columns({ column, content }: { column: boolean; content: string }) {
-    useReadingResizeAnchor(ref, column, content, transfer);
+    const bindRoot = useReadingResizeAnchor(ref, column, content, transfer);
     return (
       <main id="main-content">
         <div
           key={String(column)}
           ref={(el) => {
-            ref.current = el;
+            bindRoot(el);
             if (el) el.scrollTo = scroll;
           }}
         >
@@ -322,6 +322,8 @@ it('没有点击切换按钮时，跨断点重挂载也按同一个块恢复，�
   const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: HTMLElement,
   ) {
+    // 浏览器中已脱离文档的旧列没有布局，不能靠卸载后的测量恢复位置。
+    if (!this.isConnected) return new DOMRect();
     if (!this.dataset.mdBlockStart) return new DOMRect(0, 0, 780, 700);
     const offset = this.parentElement?.scrollTop || this.closest('main')?.scrollTop || 0;
     return new DOMRect(0, 640 - offset, 600, 120);
@@ -423,8 +425,8 @@ it('滚动锚点一帧只量一次，卸载取消未执行帧', () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   const root = { current: null as HTMLDivElement | null };
   function Reader() {
-    useReadingResizeAnchor(root, true, 'text', { current: null });
-    return <div ref={root}><p data-md-block-start="0">text</p></div>;
+    const bindRoot = useReadingResizeAnchor(root, true, 'text', { current: null });
+    return <div ref={bindRoot}><p data-md-block-start="0">text</p></div>;
   }
   const view = render(<Reader />);
   const rect = vi.spyOn(root.current!, 'getBoundingClientRect');
