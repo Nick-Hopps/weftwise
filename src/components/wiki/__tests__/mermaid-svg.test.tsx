@@ -71,3 +71,19 @@ it('暗色首绘只调用一次，切换主题分开缓存，回切复用', asyn
   await act(async () => { document.documentElement.classList.add('dark'); });
   expect(mermaid.render).toHaveBeenCalledTimes(2);
 });
+
+it('暗色绘制失败后回切，亮色缓存恢复图表和就绪状态', async () => {
+  const code = 'graph LR; Restore-->Cached';
+  const ready = vi.fn();
+  render(<MermaidSvg code={code} ariaLabel="restore" onReadyChange={ready} />);
+  await screen.findByRole('img', { name: 'restore' });
+  vi.mocked(mermaid.render).mockRejectedValueOnce(new Error('render failed'));
+  await act(async () => { document.documentElement.classList.add('dark'); });
+  expect((await screen.findByText(code)).tagName).toBe('PRE');
+  expect(ready).toHaveBeenLastCalledWith(false);
+  await act(async () => { document.documentElement.classList.remove('dark'); });
+  const restored = await screen.findByRole('img', { name: 'restore' });
+  expect(restored.parentElement?.getAttribute('aria-busy')).toBe('false');
+  expect(ready).toHaveBeenLastCalledWith(true);
+  expect(mermaid.render).toHaveBeenCalledTimes(2);
+});

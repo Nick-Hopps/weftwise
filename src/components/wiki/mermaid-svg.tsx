@@ -123,6 +123,7 @@ export function MermaidSvg({
         }
       } catch {
         if (!cancelled) {
+          ref.current?.replaceChildren();
           setFailed(true);
           readyCallbackRef.current?.(false);
         }
@@ -131,21 +132,22 @@ export function MermaidSvg({
     return () => { cancelled = true; };
   }, [ariaLabel, code, darkMode, naturalSize, reactId, eager, nearby]);
 
-  if (failed) {
-    return (
-      <pre className="my-4 overflow-x-auto rounded-md bg-prose-code-bg p-4 font-mono text-sm text-prose-code">
-        {code}
-      </pre>
-    );
-  }
-
+  // 失败时保持同一个绘图容器，回切主题可在同一次 effect 中同步恢复缓存。
   return (
-    <div
-      ref={ref}
-      data-mermaid-src={code}
-      data-ready={ready ? 'true' : 'false'}
-      aria-busy={!ready}
-      className={cn('mermaid-diagram flex min-h-24 justify-center py-2', className)}
-    />
+    <>
+      <div
+        ref={ref}
+        data-mermaid-src={code}
+        data-ready={ready ? 'true' : 'false'}
+        aria-busy={!failed && !ready}
+        style={failed ? { display: 'none' } : undefined}
+        className={cn('mermaid-diagram flex min-h-24 justify-center py-2', className)}
+      />
+      {failed && (
+        <pre className="my-4 overflow-x-auto rounded-md bg-prose-code-bg p-4 font-mono text-sm text-prose-code">
+          {code}
+        </pre>
+      )}
+    </>
   );
 }
