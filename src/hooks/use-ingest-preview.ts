@@ -81,8 +81,9 @@ export function useIngestPreview(
   let snapshot: IngestPreview | undefined;
   if (data) {
     if (data.loadingPlaceholder) {
-      const { loadingPlaceholder: _loading, ...rest } = data;
-      snapshot = rest;
+      const copy: PreviewSnapshot = { ...data };
+      delete copy.loadingPlaceholder;
+      snapshot = copy;
     } else {
       snapshot = data;
     }
