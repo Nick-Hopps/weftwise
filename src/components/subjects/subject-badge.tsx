@@ -4,7 +4,6 @@ import { BookOpen, BrainCircuit, Check, Feather, Globe, Leaf, Music, Orbit, Shap
 import { DEFAULT_SUBJECT_APPEARANCE, type SubjectAppearance, SubjectAppearanceSchema } from '@/lib/contracts';
 import { cn } from '@/lib/cn';
 import { useI18n } from '@/components/i18n-provider';
-import { IconButton } from '@/components/ui/icon-button';
 
 const icons = {
   brain: BrainCircuit,
@@ -47,6 +46,22 @@ export function SubjectBadge({
   );
 }
 
+/** 主题图标的独立字形，供卡片封面水印等装饰场景使用。 */
+export function SubjectGlyph({
+  icon,
+  size = 18,
+  strokeWidth = 1.8,
+  className,
+}: {
+  icon?: SubjectAppearance['icon'];
+  size?: number;
+  strokeWidth?: number;
+  className?: string;
+}) {
+  const Icon = icons[icon ?? DEFAULT_SUBJECT_APPEARANCE.icon] ?? BookOpen;
+  return <Icon size={size} strokeWidth={strokeWidth} className={className} aria-hidden />;
+}
+
 export function AppearancePicker({
   value,
   onChange,
@@ -58,61 +73,64 @@ export function AppearancePicker({
 }) {
   const { t } = useI18n();
   return (
-    <fieldset disabled={disabled} className="min-w-0 space-y-2">
-      <legend className="text-sm font-medium">{t('subjects.appearance')}</legend>
-      <div className="flex items-center gap-3">
-        <SubjectBadge subject={value} size="lg" />
-        <div className="w-full min-w-0 max-w-[284px] space-y-1">
-          <div
-            className="grid grid-cols-4 justify-items-center gap-1 min-[448px]:grid-cols-8"
-            role="group"
-            aria-label={t('subjects.icons')}
-          >
-            {SubjectAppearanceSchema.shape.icon.options.map((icon) => {
-              const Icon = icons[icon];
-              const label = t(`subjects.icon.${icon}`);
-              return (
-                <IconButton
-                  key={icon}
-                  type="button"
-                  aria-label={label}
-                  title={label}
-                  aria-pressed={value.icon === icon}
-                  onClick={() => onChange({ ...value, icon })}
-                  className="h-8 w-8 rounded-md aria-pressed:bg-accent-subtle aria-pressed:text-accent-strong"
+    <fieldset disabled={disabled} className="min-w-0 space-y-3">
+      <legend className="sr-only">{t('subjects.appearance')}</legend>
+      <div className="space-y-1.5">
+        <div className="text-xs font-medium text-foreground-secondary">{t('subjects.icons')}</div>
+        <div className="grid grid-cols-8 gap-1.5" role="group" aria-label={t('subjects.icons')}>
+          {SubjectAppearanceSchema.shape.icon.options.map((icon) => {
+            const Icon = icons[icon];
+            const label = t(`subjects.icon.${icon}`);
+            const active = value.icon === icon;
+            return (
+              <button
+                key={icon}
+                type="button"
+                aria-label={label}
+                title={label}
+                aria-pressed={active}
+                onClick={() => onChange({ ...value, icon })}
+                className={cn(
+                  'focus-ring grid h-9 place-items-center rounded-[9px] border transition-colors',
+                  active
+                    ? 'border-accent bg-accent-subtle text-accent-strong'
+                    : 'border-border bg-surface text-foreground-secondary hover:border-border-strong hover:bg-subtle',
+                )}
+              >
+                <Icon size={17} strokeWidth={1.8} aria-hidden />
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div className="space-y-1.5">
+        <div className="text-xs font-medium text-foreground-secondary">{t('subjects.colors')}</div>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('subjects.colors')}>
+          {SubjectAppearanceSchema.shape.color.options.map((color) => {
+            const label = t(`subjects.color.${color}`);
+            const active = value.color === color;
+            return (
+              <button
+                key={color}
+                type="button"
+                className="focus-ring grid h-9 w-9 place-items-center rounded-full hover:bg-subtle"
+                aria-label={label}
+                title={label}
+                aria-pressed={active}
+                onClick={() => onChange({ ...value, color })}
+              >
+                <span
+                  data-subject-color={color}
+                  className={cn(
+                    'grid h-6 w-6 place-items-center rounded-full bg-[var(--subject-art)] text-white',
+                    active && 'ring-2 ring-[var(--subject-art)] ring-offset-2 ring-offset-surface',
+                  )}
                 >
-                  <Icon aria-hidden />
-                </IconButton>
-              );
-            })}
-          </div>
-          <div
-            className="grid grid-cols-6 justify-items-center gap-0.5 min-[448px]:flex min-[448px]:gap-1"
-            role="group"
-            aria-label={t('subjects.colors')}
-          >
-            {SubjectAppearanceSchema.shape.color.options.map((color) => {
-              const label = t(`subjects.color.${color}`);
-              return (
-                <button
-                  key={color}
-                  type="button"
-                  className="focus-ring grid h-8 w-8 place-items-center rounded-full hover:bg-subtle"
-                  aria-label={label}
-                  title={label}
-                  aria-pressed={value.color === color}
-                  onClick={() => onChange({ ...value, color })}
-                >
-                  <span
-                    data-subject-color={color}
-                    className="grid h-[22px] w-[22px] place-items-center rounded-full bg-[var(--subject-art)] text-white"
-                  >
-                    {value.color === color && <Check size={14} strokeWidth={3} aria-hidden />}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                  {active && <Check size={13} strokeWidth={3} aria-hidden />}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
     </fieldset>

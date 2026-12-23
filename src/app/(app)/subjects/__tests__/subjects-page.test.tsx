@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@/components/i18n-provider';
+import { useUIStore } from '@/stores/ui-store';
 import SubjectsPage from '../page';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
@@ -11,6 +12,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  useUIStore.setState({ currentSubjectId: null });
 });
 
 it('主题读取失败与空列表分开，允许在原地重试', async () => {
@@ -139,4 +141,48 @@ it('切换器先拿到缓存时，书架仍使用同一份骨架完成 hydration
   expect(el.textContent).toContain('Test');
   await act(async () => root.unmount());
   expect(onRecoverableError).not.toHaveBeenCalled();
+});
+
+it('当前主题显示深色封面与当前胶囊，列表视图把标记移到标题旁', async () => {
+  useUIStore.setState({ currentSubjectId: 'a' });
+  const client = new QueryClient();
+  client.setQueryData(
+    ['subjects'],
+    [
+      {
+        id: 'a',
+        name: '网络',
+        slug: 'network',
+        pageCount: 3,
+        sourceCount: 1,
+        description: '通信',
+        augmentationLevel: 'deep',
+        icon: 'orbit',
+        color: 'blue',
+      },
+      { id: 'b', name: 'AI', slug: 'ai', pageCount: 2, augmentationLevel: 'light' },
+    ],
+  );
+  const { container } = render(
+    <QueryClientProvider client={client}>
+      <I18nProvider initialLocale="zh-CN">
+        <SubjectsPage />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+  const cards = Array.from(container.querySelectorAll('.subject-card'));
+  expect(cards).toHaveLength(2);
+  const active = container.querySelector('[data-active="true"]') as HTMLElement;
+  const other = cards.find((card) => card !== active)!;
+  expect(active.getAttribute('data-subject-color')).toBe('blue');
+  expect(active.querySelector('.subject-open')?.getAttribute('aria-current')).toBe('true');
+  expect(active.querySelector('.subject-cover')).toBeTruthy();
+  expect(active.querySelector('.subject-active-pill')?.textContent).toContain('当前');
+  expect(active.querySelector('.subject-level')?.textContent).toBe('深度');
+  expect(other.querySelector('.subject-active-pill')).toBeNull();
+  expect(other.querySelector('[aria-current="true"]')).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: '列表视图' }));
+  expect(active.querySelector('.subject-list-pill')?.textContent).toContain('当前');
+  expect(active.querySelector('.subject-open')?.getAttribute('aria-current')).toBe('true');
 });

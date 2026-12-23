@@ -109,9 +109,9 @@
     transform-origin: top;
     animation: bookmark-enter var(--duration-base) var(--ease-release);
   }
-  .subject-folder {
-    transition: border-color var(--duration-fast), background-color var(--duration-base),
-      box-shadow var(--duration-base), translate var(--duration-base) var(--ease-enter);
+  .subject-card {
+    transition: border-color var(--duration-fast), box-shadow var(--duration-base),
+      translate var(--duration-base) var(--ease-enter);
   }
   .paper-tag {
     transition: background-color var(--duration-base), translate var(--duration-base) var(--ease-enter);
@@ -119,7 +119,7 @@
   a:focus-visible .paper-tag { translate: 0 -1px; }
   @media (hover: hover) {
     a:hover .paper-tag { translate: 0 -1px; }
-    .subject-folder:hover {
+    .subject-card:not([data-active='true']):hover {
       translate: 0 -2px;
       box-shadow: var(--shadow-sm);
     }

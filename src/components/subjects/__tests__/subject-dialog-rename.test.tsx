@@ -80,3 +80,50 @@ it('主题设置能改标识，刷新统计不会重置输入或触发改名同�
   expect(api.patchSubject.mock.calls[0][0]).not.toHaveProperty('name');
   cleanup();
 });
+
+it('编辑弹窗为单栏结构，头部徽标随图标和颜色实时变化', async () => {
+  const client = new QueryClient();
+  client.setQueryData(['subjects'], [{ ...SUBJECT, icon: 'orbit', color: 'blue' }]);
+  useUIStore.getState().openSubjectDialog({ mode: 'edit', subjectId: SUBJECT.id });
+  render(
+    <QueryClientProvider client={client}>
+      <SubjectDialog />
+    </QueryClientProvider>,
+  );
+  const nameInput = await screen.findByDisplayValue('旧名');
+  const dialog = screen.getByRole('dialog');
+  expect(dialog.querySelectorAll('section')).toHaveLength(4);
+  expect(dialog.querySelector('.preview-card')).toBeNull();
+  const badge = () => dialog.querySelector('[data-subject-icon]') as HTMLElement;
+  expect(badge().getAttribute('data-subject-icon')).toBe('orbit');
+  expect(badge().getAttribute('data-subject-color')).toBe('blue');
+  fireEvent.click(screen.getByRole('button', { name: 'subjects.icon.leaf' }));
+  fireEvent.click(screen.getByRole('button', { name: 'subjects.color.teal' }));
+  expect(badge().getAttribute('data-subject-icon')).toBe('leaf');
+  expect(badge().getAttribute('data-subject-color')).toBe('teal');
+  expect(nameInput).toBeTruthy();
+  expect(dialog.textContent).toContain('subjects.dialog.sectionManage');
+  expect(screen.getByRole('button', { name: 'subjects.dialog.exportAction' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'subjects.dialog.delete' })).toBeTruthy();
+  cleanup();
+  useUIStore.getState().closeSubjectDialog();
+});
+
+it('新建弹窗为三段且头部徽标同样跟随外观选择', async () => {
+  useUIStore.getState().openSubjectDialog({ mode: 'create' });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SubjectDialog />
+    </QueryClientProvider>,
+  );
+  const dialog = await screen.findByRole('dialog');
+  expect(dialog.querySelectorAll('section')).toHaveLength(3);
+  expect(dialog.textContent).not.toContain('subjects.dialog.sectionManage');
+  const badge = () => dialog.querySelector('[data-subject-icon]') as HTMLElement;
+  fireEvent.click(screen.getByRole('button', { name: 'subjects.icon.music' }));
+  fireEvent.click(screen.getByRole('button', { name: 'subjects.color.rose' }));
+  expect(badge().getAttribute('data-subject-icon')).toBe('music');
+  expect(badge().getAttribute('data-subject-color')).toBe('rose');
+  cleanup();
+  useUIStore.getState().closeSubjectDialog();
+});
