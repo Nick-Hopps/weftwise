@@ -91,7 +91,10 @@ export function ContextPanelContextTab({ slug, view, onNavigate }: ContextTabPro
   } = useQuery({
     // 可复用聊天已读取的完整详情，反向复用会让聊天拿不到正文。
     queryKey: [...fullKey, 'meta'],
-    initialData: () => client.getQueryData<PageDetail>(fullKey),
+    initialData: () => {
+      const full = client.getQueryState<PageDetail>(fullKey);
+      return full?.status === 'success' && !full.isInvalidated ? full.data : undefined;
+    },
     initialDataUpdatedAt: () => client.getQueryState(fullKey)?.dataUpdatedAt,
     queryFn: async () => {
       if (!slug) return null;

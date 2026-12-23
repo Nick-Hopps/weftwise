@@ -115,3 +115,16 @@ it('信息页请求 meta 并使用服务端字数，不能占用聊天的完整�
   expect(screen.getByText('Words').nextElementSibling?.textContent).toBe('1234');
   expect(client.getQueryData(['page-detail', 'one', 'target'])).toBeUndefined();
 });
+
+it('聊天完整详情失效后首次打开信息页，立即请求最新 meta', async () => {
+  const fullKey = ['page-detail', 'one', 'target'];
+  client.setQueryData(fullKey, { ...page, frontmatter: { tags: ['meta'], sources: [] } });
+  await client.invalidateQueries({ queryKey: ['page-detail'] });
+  request.mockResolvedValueOnce(Response.json({
+    ...page, content: undefined, wordCount: 42, frontmatter: { tags: ['meta'], sources: [] },
+  }));
+  context();
+  expect(request.mock.calls.map(([url]) => url)).toEqual(['/api/pages/target?view=meta&subjectId=one']);
+  expect(await screen.findByText('42')).toBeTruthy();
+  expect(client.getQueryState(fullKey)?.isInvalidated).toBe(true);
+});

@@ -23,8 +23,11 @@ export function usePageMastery(subjectId: string | null | undefined, slug: strin
   const query = useQuery({
     queryKey: pageMasteryKey(subjectId, slug),
     enabled: Boolean(subjectId) && enabled,
-    queryFn: async ({ signal }) => {
-      const res = await apiFetch(`/api/mastery?slug=${encodeURIComponent(slug)}`, { signal });
+    queryFn: async ({ signal, queryKey: [, id, page] }) => {
+      // 切换主题不会终止已排队的重试，显式沿用缓存键中的身份。
+      if (!id) throw new Error('mastery subject unavailable');
+      const params = new URLSearchParams({ slug: page, subjectId: id });
+      const res = await apiFetch(`/api/mastery?${params}`, { signal });
       if (!res.ok) throw new Error(`mastery ${res.status}`);
       const body = (await res.json()) as { mastery?: MasteryVerdict };
       if (!body.mastery) throw new Error('mastery unavailable');

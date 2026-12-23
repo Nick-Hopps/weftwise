@@ -124,3 +124,25 @@ it('非测验记录到达后复用空历史引用', async () => {
   await waitFor(() => expect(result.current.isSuccess).toBe(true));
   expect(result.current.previousGrades).toBe(initial);
 });
+
+it('首次加载失败后切换主题，重试请求与缓存仍绑定原阅读主题', async () => {
+  useUIStore.setState({ currentSubjectId: 'one', currentSubjectSlug: 'ml' });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 0 } } });
+  const key = ['mastery', 'one', 'target'];
+  let fail!: (value: Response) => void;
+  const first = new Promise<Response>((resolve) => { fail = resolve; });
+  const request = vi.fn(async (url: string) => Response.json({
+    mastery: { recent: [], from: new URL(url, location.origin).searchParams.get('subjectId') },
+  })).mockReturnValueOnce(first);
+  vi.stubGlobal('fetch', request);
+  const { result } = renderHook(() => {
+    const current = useUIStore((s) => s.currentSubjectId);
+    return usePageMastery('one', 'target', current === 'one');
+  }, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+  expect(request).toHaveBeenCalledOnce();
+  act(() => useUIStore.setState({ currentSubjectId: 'two', currentSubjectSlug: 'books' }));
+  fail(new Response('', { status: 503 }));
+  await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  expect(request.mock.calls.map(([url]) => url)).toEqual(Array(2).fill('/api/mastery?slug=target&subjectId=one'));
+  expect(client.getQueryData(key)).toMatchObject({ from: 'one' });
+});
