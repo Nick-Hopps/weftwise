@@ -214,6 +214,7 @@ export function MermaidPreview({ code, open, onClose }: { code: string; open: bo
         >
           <div className="flex min-h-full min-w-full w-max items-start justify-center p-6 sm:p-10">
             <MermaidSvg
+              eager
               code={code}
               ariaLabel={t('wiki.diagram.ariaLabel')}
               naturalSize

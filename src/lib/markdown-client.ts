@@ -679,10 +679,10 @@ function AssetImageRenderer(props: React.ComponentPropsWithoutRef<'img'>) {
   return createElement('img', { ...rest, srcSet: `${src} 2x` });
 }
 
-function MermaidRenderer(props: { code?: string }) {
+function MermaidRenderer({ code = '', ...block }: { code?: string }) {
   const { previewImage } = React.useContext(MarkdownRenderContext);
-  if (previewImage) return createElement('pre', null, props.code);
-  return createElement(MermaidDiagram, { code: props.code ?? '' });
+  if (previewImage) return createElement('pre', block, code);
+  return createElement(MermaidDiagram, { ...block, key: code, code });
 }
 
 function CalloutRenderer(props: React.ComponentPropsWithoutRef<'div'>) {

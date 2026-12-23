@@ -1,10 +1,14 @@
 'use client';
 
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { renderCache } from '@/lib/render-cache';
 import { cn } from '@/lib/cn';
 import { createMermaidConfig } from './mermaid-theme';
 
+const diagrams = renderCache<{ svg: string; id: string }>(32);
+
 interface MermaidSvgProps {
+  eager?: boolean;
   code: string;
   ariaLabel: string;
   className?: string;
@@ -23,6 +27,7 @@ export function MermaidSvg({
   code,
   ariaLabel,
   className,
+  eager = false,
   naturalSize = false,
   scale = 1,
   onReadyChange,
@@ -34,7 +39,23 @@ export function MermaidSvg({
   const scaleRef = useRef(scale);
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
-  const [darkMode, setDarkMode] = useState(false);
+  const [darkMode, setDarkMode] = useState(
+    () => typeof document !== 'undefined' && document.documentElement.classList.contains('dark'),
+  );
+  const [nearby, setNearby] = useState(false);
+
+  useEffect(() => {
+    if (eager || nearby || !ref.current) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setNearby(true);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setNearby(true);
+    }, { rootMargin: '300px 0px' });
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, [eager, nearby]);
 
   useEffect(() => {
     readyCallbackRef.current = onReadyChange;
@@ -62,6 +83,7 @@ export function MermaidSvg({
   }, [naturalSize, ready, scale]);
 
   useEffect(() => {
+    if (!eager && !nearby) return;
     let cancelled = false;
     setFailed(false);
     setReady(false);
@@ -69,10 +91,20 @@ export function MermaidSvg({
     naturalWidthRef.current = null;
     (async () => {
       try {
-        const mermaid = (await import('mermaid')).default;
-        mermaid.initialize(createMermaidConfig(darkMode));
+        const key = (darkMode ? 'dark:' : 'light:') + code;
         const id = `mermaid-${reactId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
-        const { svg } = await mermaid.render(id, code);
+        const cached = diagrams.get(key);
+        let svg: string;
+        if (cached) {
+          // Mermaid 的样式和 marker 引用带渲染 ID。预览与正文同时存在时分开命名。
+          svg = cached.svg.replaceAll(cached.id, id);
+        } else {
+          const mermaid = (await import('mermaid')).default;
+          if (cancelled) return;
+          mermaid.initialize(createMermaidConfig(darkMode));
+          svg = (await mermaid.render(id, code)).svg;
+          if (!cancelled && !code.includes(id)) diagrams.set(key, { svg, id });
+        }
         if (!cancelled && ref.current) {
           ref.current.innerHTML = svg;
           const svgElement = ref.current.querySelector('svg');
@@ -97,7 +129,7 @@ export function MermaidSvg({
       }
     })();
     return () => { cancelled = true; };
-  }, [ariaLabel, code, darkMode, naturalSize, reactId]);
+  }, [ariaLabel, code, darkMode, naturalSize, reactId, eager, nearby]);
 
   if (failed) {
     return (

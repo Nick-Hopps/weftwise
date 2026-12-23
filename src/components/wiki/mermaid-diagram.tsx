@@ -18,7 +18,7 @@ import { MermaidSvg } from './mermaid-svg';
  * 由于 App Router 软导航不重置 body，这些孤儿节点会跨页累积、越攒越多。开启该选项后
  * render 失败只抛异常、不注入占位图，交由下方 catch 走 <pre> 源码回退。
  */
-export default function MermaidDiagram({ code }: { code: string }) {
+export default function MermaidDiagram({ code, ...block }: { code: string }) {
   const { t } = useI18n();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [ready, setReady] = useState(false);
@@ -29,7 +29,7 @@ export default function MermaidDiagram({ code }: { code: string }) {
   }, []);
 
   return (
-    <div className="group/diagram relative my-5 w-full">
+    <div {...block} className="group/diagram relative my-5 w-full">
       <MermaidSvg
         code={code}
         ariaLabel={t('wiki.diagram.ariaLabel')}

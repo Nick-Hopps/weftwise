@@ -1,16 +1,22 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import mermaid from 'mermaid';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MermaidSvg } from '../mermaid-svg';
 
 vi.mock('mermaid', () => ({
   default: {
     initialize: vi.fn(),
-    render: async () => ({ svg: '<svg viewBox="0 0 1110 57" style="max-width:1110px;width:100%"></svg>' }),
+    render: vi.fn(async (id: string) => ({ svg: `<svg id="${id}" viewBox="0 0 1110 57" style="max-width:1110px;width:100%"></svg>` })),
   },
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  document.documentElement.classList.remove('dark');
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
 
 it('仅放大预览解除 Mermaid 自带的内联宽度上限，实际图宽跟随缩放', async () => {
   const view = render(<MermaidSvg code="graph LR; A-->B" ariaLabel="flow" naturalSize scale={2} />);
@@ -21,4 +27,47 @@ it('仅放大预览解除 Mermaid 自带的内联宽度上限，实际图宽跟�
   await waitFor(() => expect(svg.style.width).toBe('1388px'));
   view.rerender(<MermaidSvg code="graph LR; A-->B" ariaLabel="flow" />);
   await waitFor(() => expect(screen.getByRole('img').style.maxWidth).toBe('1110px'));
+});
+
+it('正文接近视口后才绘图，离开不卸载；预览立即复用但各自拥有独立 ID', async () => {
+  let intersect!: (visible: boolean) => void;
+  const observe = vi.fn();
+  const disconnect = vi.fn();
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(cb: (entries: { isIntersecting: boolean }[]) => void) {
+      intersect = (visible) => cb([{ isIntersecting: visible }]);
+    }
+    observe = observe;
+    disconnect = disconnect;
+  });
+  const code = 'graph LR; Near-->View';
+  render(<MermaidSvg code={code} ariaLabel="inline" />);
+  await act(async () => {});
+  expect(observe).toHaveBeenCalledOnce();
+  act(() => intersect(false));
+  expect(mermaid.render).not.toHaveBeenCalled();
+  act(() => intersect(true));
+  const inline = await screen.findByRole('img', { name: 'inline' });
+  expect(disconnect).toHaveBeenCalled();
+  act(() => intersect(false));
+  render(<MermaidSvg code={code} ariaLabel="preview" eager />);
+  const preview = await screen.findByRole('img', { name: 'preview' });
+  expect(inline.isConnected).toBe(true);
+  expect(preview.id).not.toBe(inline.id);
+  expect(mermaid.render).toHaveBeenCalledOnce();
+});
+
+it('暗色首绘只调用一次，切换主题分开缓存，回切复用', async () => {
+  document.documentElement.classList.add('dark');
+  render(<MermaidSvg code="graph TD; Night-->Day" ariaLabel="theme" />);
+  await act(async () => {});
+  expect(mermaid.render).toHaveBeenCalledOnce();
+  await screen.findByRole('img');
+  expect(mermaid.initialize).toHaveBeenCalledWith(expect.objectContaining({
+    themeVariables: expect.objectContaining({ background: '#1a1a1d' }),
+  }));
+  await act(async () => { document.documentElement.classList.remove('dark'); });
+  await waitFor(() => expect(mermaid.render).toHaveBeenCalledTimes(2));
+  await act(async () => { document.documentElement.classList.add('dark'); });
+  expect(mermaid.render).toHaveBeenCalledTimes(2);
 });
