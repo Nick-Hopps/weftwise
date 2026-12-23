@@ -135,3 +135,19 @@ it('搜索预览只读目标主题，返回短正文节选，无 raw、隐藏 UR
   expect(JSON.stringify(body)).not.toMatch(/secret|https:|Already in summary|contentHash|frontmatter|raw/);
   expect(mockReadPage).toHaveBeenCalledWith('ml', 'x');
 });
+
+it('meta 只返回当前主题的展示字段与字数，不序列化正文或链接内部字段', async () => {
+  mockGetPage.mockReturnValue({ slug: 'a/b', title: 'Vector Spaces', contentHash: 'private' });
+  mockReadPage.mockReturnValue({ ...DOC, body: '读一本书。[Read one book](https://example.org)' });
+  mockBacklinks.mockReturnValue([{ subjectId: 's1', slug: 'back', title: 'Back', path: 'hidden' }]);
+  const res = await GET(new NextRequest('http://localhost/api/pages/a/b?view=meta&subjectId=s1'), {
+    params: Promise.resolve({ slug: ['a', 'b'] }),
+  });
+  expect(mockReadPage).toHaveBeenCalledWith('general', 'a/b');
+  expect(await res.json()).toEqual({
+    slug: 'a/b', title: 'Vector Spaces', subjectId: 's1', subjectSlug: 'general',
+    frontmatter: DOC.frontmatter, wordCount: 7,
+    outgoing: [{ subjectId: 's2', slug: 'next', title: 'Next' }],
+    backlinks: [{ subjectId: 's1', slug: 'back', title: 'Back' }],
+  });
+});

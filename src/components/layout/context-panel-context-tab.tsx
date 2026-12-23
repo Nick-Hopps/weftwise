@@ -2,9 +2,9 @@
 
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link2, FileText, ChevronDown, ExternalLink } from 'lucide-react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApiFetch } from '@/lib/api-fetch';
 import { usePageMastery } from '@/hooks/use-page-mastery';
 import { describeMasteryDue } from '@/lib/mastery-due';
@@ -41,7 +41,8 @@ const MiniGraphView = dynamic(
 interface PageDetail {
   slug: string;
   title: string;
-  content: string;
+  content?: string;
+  wordCount?: number;
   frontmatter: {
     title: string;
     created: string;
@@ -80,16 +81,21 @@ export function ContextPanelContextTab({ slug, view, onNavigate }: ContextTabPro
   useEffect(() => {
     setShowRecent(false);
   }, [slug, subjectId]);
+  const client = useQueryClient();
+  const fullKey = ['page-detail', subjectId, slug] as const;
   const {
     data: pageDetail,
     isLoading,
     isError,
     refetch,
   } = useQuery({
-    queryKey: ['page-detail', subjectId, slug],
+    // 可复用聊天已读取的完整详情，反向复用会让聊天拿不到正文。
+    queryKey: [...fullKey, 'meta'],
+    initialData: () => client.getQueryData<PageDetail>(fullKey),
+    initialDataUpdatedAt: () => client.getQueryState(fullKey)?.dataUpdatedAt,
     queryFn: async () => {
       if (!slug) return null;
-      const res = await apiFetch(`/api/pages/${slug}`);
+      const res = await apiFetch(`/api/pages/${slug}?view=meta`);
       if (!res.ok) throw new Error('Page ' + res.status);
       return (await res.json()) as PageDetail;
     },
@@ -97,6 +103,10 @@ export function ContextPanelContextTab({ slug, view, onNavigate }: ContextTabPro
     staleTime: 30_000,
   });
 
+  const wordCount = useMemo(
+    () => pageDetail?.wordCount ?? readingMetrics(pageDetail?.content ?? '').words,
+    [pageDetail?.wordCount, pageDetail?.content],
+  );
   const isMeta = Boolean(pageDetail?.frontmatter?.tags?.includes('meta'));
   const infoVisible = view !== 'related';
   const mastery = usePageMastery(
@@ -145,7 +155,6 @@ export function ContextPanelContextTab({ slug, view, onNavigate }: ContextTabPro
     (link) => link.subjectId !== subjectId || link.slug !== slug,
   );
   const outgoing = pageDetail?.outgoing ?? [];
-  const { words: wordCount } = readingMetrics(pageDetail?.content ?? '');
   const verdict = mastery.data;
   const due = verdict ? describeMasteryDue(verdict.dueAt, new Date()) : null;
   const dueText = due

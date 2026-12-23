@@ -104,3 +104,14 @@ it('目录默认选中，方向键浏览关联与信息，来源和同名跨主�
   expect(screen.getByText('lesson.md')).toBeTruthy();
   expect(screen.queryByText('Chapter')).toBeNull();
 });
+
+it('信息页请求 meta 并使用服务端字数，不能占用聊天的完整正文缓存', async () => {
+  request.mockResolvedValueOnce(Response.json({
+    ...page, content: undefined, wordCount: 1234, frontmatter: { tags: ['meta'], sources: [] },
+  }));
+  context();
+  await screen.findByText('Words');
+  expect(request.mock.calls[0][0]).toBe('/api/pages/target?view=meta&subjectId=one');
+  expect(screen.getByText('Words').nextElementSibling?.textContent).toBe('1234');
+  expect(client.getQueryData(['page-detail', 'one', 'target'])).toBeUndefined();
+});

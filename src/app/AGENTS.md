@@ -79,7 +79,7 @@
 | `api/subjects/[id]/export/route.ts` | GET | 持 vault 锁导出主题 ZIP 归档 |
 | `api/subjects/import/route.ts` | POST | 导入主题 ZIP 归档（上限 200MB，冲突 409） |
 | `api/pages/route.ts` | GET | 列出当前主题页面（按学习路线排序，meta 页置后） |
-| `api/pages/[...slug]/route.ts` | GET / PUT / DELETE | 读取（默认 / `view=preview\|edit\|search-preview`）/ 带版本整文件保存（标题联动 relink）/ 删除页面 |
+| `api/pages/[...slug]/route.ts` | GET / PUT / DELETE | 读取（默认 / `view=preview\|edit\|search-preview\|meta`，meta 仅返回身份、标题、frontmatter、字数与出入链）/ 带版本整文件保存（标题联动 relink）/ 删除页面 |
 | `api/assets/[...path]/route.ts` | GET | 读取 vault 内 subject-scoped 图片资产 |
 | `api/card-assets/[id]/route.ts` | GET | 读取 DB 中未并入正文的解释卡片例图 |
 | `api/sources/route.ts` | GET | 来源列表（无 `slug`）或页面 Sources 分栏文档 DTO（带 `slug`） |
