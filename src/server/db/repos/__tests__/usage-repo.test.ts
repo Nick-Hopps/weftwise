@@ -15,6 +15,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   process.env.DATABASE_PATH = prevDb;
   rmSync(dir, { recursive: true, force: true });
 });
@@ -136,9 +137,15 @@ describe('usage-repo', () => {
 
   it('保留不足一小时的当地时段，包括 Pacific/Chatham 夏令时从 02:45 跳到 03:45 的当天', async () => {
     const repo = await import('../usage-repo');
+    vi.stubEnv('TZ', 'Pacific/Chatham');
+    expect(new Date(2026, 8, 27, 2, 45).getHours()).toBe(3);
     const sinceMs = new Date(2026, 8, 27).getTime();
     const untilMs = new Date(2026, 8, 27, 3, 55).getTime();
     vi.useFakeTimers();
+    vi.setSystemTime(sinceMs);
+    repo.recordUsage({ task: 'query', model: 'm', inputTokens: 1 });
+    const empty = repo.usageReport({ sinceMs, untilMs, hourly: true });
+    expect(empty.trend.at(-1)).toEqual({ period: '03:00', calls: 0, inputTokens: 0, outputTokens: 0 });
     vi.setSystemTime(untilMs - 60_000);
     repo.recordUsage({ task: 'query', model: 'm', inputTokens: 5 });
     const { trend } = repo.usageReport({ sinceMs, untilMs, hourly: true });
