@@ -86,11 +86,10 @@ export function ModelRoutes({ data: latest, status, discovery, save, reload, rep
         .some((value) => value.toLowerCase().includes(term));
     });
   const selected = data.profiles.find((p) => p.id === draft?.selection.profile);
-  const connection = selected?.connection && status?.[selected.connection];
-  const missing =
-    selected?.connection &&
-    discovery &&
-    !discovery.installed.includes(selected.connection === 'claude' ? 'claude' : 'codex');
+  const account = selected?.connection;
+  const connection = account && account !== 'copilot' && status?.[account];
+  const executable = account === 'personal' || account === 'dedicated' ? 'codex' : account;
+  const missing = executable && discovery && !discovery.installed.includes(executable);
 
   async function submit(selection: ModelSelection | null) {
     if (!draft || stale || busy) return;

@@ -146,6 +146,8 @@
   "providers": {
     "weftwise-codex": { "provider": "codex-cli", "auth": "weftwise" },
     "local-codex": { "provider": "codex-cli" },
+    "local-agy": { "provider": "antigravity-cli" },
+    "local-copilot": { "provider": "github-copilot-cli" },
     "local-claude": { "provider": "claude-code" },
     "anthropic-default": {
       "provider": "anthropic",

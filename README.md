@@ -46,7 +46,7 @@
 ### 环境要求
 
 - Node.js 22.22+、npm、git
-- 至少一种可用的模型服务（API 密钥、Ollama / OpenAI-compatible 服务，或本机 Codex CLI / Claude Code）
+- 至少一种可用的模型服务（API 密钥、Ollama / OpenAI-compatible 服务，或本机 Codex CLI / Claude Code / Antigravity CLI / GitHub Copilot CLI）
 
 ### 本地运行
 
@@ -59,7 +59,7 @@ cp .env.example .env.local
 cp llm-config.example.json llm-config.json
 
 # 3. 在 llm-config.json 配置模型与任务路由，在 .env.local 填写对应 API 密钥
-#    若仅使用本机 Codex CLI / Claude Code，可改用 llm-config.cli.example.json
+#    若仅使用本机 Codex CLI / Claude Code / Antigravity CLI / GitHub Copilot CLI，可改用 llm-config.cli.example.json
 
 # 4. 初始化数据库
 npm run db:migrate
@@ -86,7 +86,7 @@ docker compose up --build
 
 ## 配置 LLM
 
-API 密钥放在 `.env.local`（Docker 使用 `.env`），模型与任务路由统一配置在 `llm-config.json`（均不提交到仓库）。支持 Anthropic、OpenAI、Google、DeepSeek、Mistral、xAI、Ollama、OpenAI-compatible，以及本机 Codex CLI / Claude Code。
+API 密钥放在 `.env.local`（Docker 使用 `.env`），模型与任务路由统一配置在 `llm-config.json`（均不提交到仓库）。支持 Anthropic、OpenAI、Google、DeepSeek、Mistral、xAI、Ollama、OpenAI-compatible，以及本机 Codex CLI / Claude Code / Antigravity CLI / GitHub Copilot CLI。
 
 ```jsonc
 {
@@ -112,6 +112,20 @@ API 密钥放在 `.env.local`（Docker 使用 `.env`），模型与任务路由�
 - **设置 → AI 与模型** 中，「任务模型」按用途分组，可搜索使用场景、模型或任务 ID，展开后可查看示例和调整分配。「自动化」集中设置采集并发、自动整理、智能体上限和技能覆盖模式。
 - **模型连接** 默认显示 OAuth 和单独计费的 API。每次打开设置都会检查 Web 服务进程的 PATH，检测到支持的 CLI 才显示「本地订阅」。容器部署检查的是容器内的工具。本机访问限制仍适用。安装状态不能证明已登录或拥有会员、Coding Plan 额度。标为「接入说明」的服务只提供适用范围和配置指引。
 - **使用本机 Codex / Claude Code**：可在应用内 **设置 → AI 与模型** 管理本机 Codex 独立授权与模型路由，或直接参考 [`llm-config.cli.example.json`](./llm-config.cli.example.json)。仅建议在个人受信任的本机环境启用；独立授权凭据位于 `data/codex-home/`，切勿共享或同步到 vault；图片生成、核查与向量嵌入仍需单独配置支持对应能力的模型。
+
+### 使用 Antigravity CLI 和 GitHub Copilot CLI
+
+在运行 Web 和 Worker 的环境中准备同一套可执行文件与登录配置。容器须在容器内配置，宿主机或编辑器能运行 CLI 并不保证服务也能调用。
+
+| 客户端 | 终端准备 | 任务模型中的配置 | Provider |
+|---|---|---|---|
+| [Antigravity CLI](https://antigravity.google/docs/cli/headless/) | `agy login`，用 `agy login --status` 检查 | `local-agy` | `antigravity-cli` |
+| [GitHub Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference) | `copilot login` 并确认账号有模型访问权限 | `local-copilot` | `github-copilot-cli` |
+
+在 **设置 → AI 与模型 → 任务模型** 选择默认文本模型或展开单项任务，选择服务商配置，模型名称填 `default` 或客户端支持的模型 ID，保存后下次调用生效。文本任务按字段继承默认值。只配置模型名称的任务仍跟随默认服务商，切换后请检查模型 ID 是否适用。要固定两者，需同时指定 `profile` 和 `model`。设置只读检测安装和支持查询的登录状态，Copilot 在调用时验证权限。使用 Copilot 专用环境变量时见 `.env.example`，不透传通用 GitHub 令牌。
+
+- 按 agy 1.6.2 和 copilot 1.0.129 的参数与事件格式适配。请使用支持相应选项的版本。旧版、仅编辑器内可用的转发程序或无账号权限的安装可能无法运行。
+- 应用从临时目录单轮启动 CLI，限制客户端工具。账号、使用额度、客户端全局 hooks、插件和历史记录受本机配置影响。仅在可信环境使用，先确认允许把资料交给该客户端。Copilot 关闭本次会话同步。未返回的用量不做估算。图片、核查和向量模型须另配。
 
 ## 数据目录
 

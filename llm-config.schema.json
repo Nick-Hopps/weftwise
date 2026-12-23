@@ -399,10 +399,10 @@
       "additionalProperties": false,
       "required": ["provider"],
       "properties": {
-        "provider": { "enum": ["codex-cli", "claude-code"] },
+        "provider": { "enum": ["codex-cli", "claude-code", "antigravity-cli", "github-copilot-cli"] },
         "auth": { "const": "weftwise", "description": "使用在 Models 内独立授权的 Codex 账号，省略时沿用终端登录。" }
       },
-      "if": { "properties": { "provider": { "const": "claude-code" } } },
+      "if": { "properties": { "provider": { "enum": ["claude-code", "antigravity-cli", "github-copilot-cli"] } } },
       "then": { "not": { "required": ["auth"] } },
       "description": "调用本机 CLI。model 设为 default 时不传模型参数，认证由客户端管理。"
     },

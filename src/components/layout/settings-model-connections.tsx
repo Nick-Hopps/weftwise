@@ -94,18 +94,20 @@ function LocalPlans({ installed, status }: { installed: ModelCli[]; status?: Mod
       <h4 className="mb-2 text-sm font-medium">{t('settings.models.localClients')}</h4>
       <Panel className="divide-y divide-border">
         {installed.map((id) => {
-          const account = id === 'codex' ? 'personal' : id === 'claude' ? 'claude' : undefined;
+          const account = id === 'codex' ? 'personal' : id === 'claude' || id === 'agy' ? id : undefined;
+          const supported = !!account || id === 'copilot';
           const state = account && status?.[account];
           const badge = state ? t(`settings.models.${state}`) : t('settings.models.installed');
           return (
             <Service
               item={clients[id]}
-              badge={account ? badge : badge + ' · ' + t('settings.models.reference')}
+              badge={supported ? badge : badge + ' · ' + t('settings.models.reference')}
               key={id}
             >
-              {!account && <p>{t('settings.models.cliOnly')}</p>}
+              <p>{t(supported ? 'settings.models.assignCli' : 'settings.models.cliOnly')}</p>
               {account && state === 'signedOut' && (
-                <code>{t(id === 'codex' ? 'settings.models.codexCommand' : 'settings.models.claudeCommand')}</code>
+                <code>{t(id === 'codex' ? 'settings.models.codexCommand'
+                  : id === 'agy' ? 'settings.models.agyCommand' : 'settings.models.claudeCommand')}</code>
               )}
             </Service>
           );

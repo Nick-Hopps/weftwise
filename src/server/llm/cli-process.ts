@@ -1,13 +1,14 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, lstat, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { existsSync, lstatSync, mkdirSync, realpathSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { getConfig } from '../config/env';
 import { assertCodexOutsideVault, dedicatedHomePath } from '../config/codex-home';
 import { LLMProviderError } from './errors';
+import type { CliProvider } from './config-schema';
 
-export type CliProvider = 'codex-cli' | 'claude-code';
+export type { CliProvider } from './config-schema';
 
 const MAX_STDOUT = 16 * 1024 * 1024;
 
@@ -52,7 +53,10 @@ export function clientEnv(provider: CliProvider, auth?: 'weftwise'): NodeJS.Proc
   ];
   if (provider === 'codex-cli') {
     names.push('CODEX_HOME');
-  } else {
+  } else if (provider === 'github-copilot-cli') {
+    // 不继承项目 CI 的通用 GitHub 令牌或自动批准开关。
+    names.push('COPILOT_HOME', 'COPILOT_GITHUB_TOKEN', 'COPILOT_GH_HOST');
+  } else if (provider === 'claude-code') {
     names.push('CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_BASE_URL',
       'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_MODEL',
       ...Object.keys(process.env).filter(k => /^ANTHROPIC_DEFAULT_[A-Z]+_MODEL(_NAME)?$/.test(k)));
@@ -60,6 +64,12 @@ export function clientEnv(provider: CliProvider, auth?: 'weftwise'): NodeJS.Proc
   const env: NodeJS.ProcessEnv = { NODE_ENV: process.env.NODE_ENV ?? 'production' };
   for (const name of names) if (process.env[name] !== undefined) env[name] = process.env[name];
   if (provider === 'codex-cli' && auth === 'weftwise') env.CODEX_HOME = codexHome();
+  if (provider === 'antigravity-cli') env.AGY_CLI_DISABLE_AUTO_UPDATE = 'true';
+  if (provider === 'github-copilot-cli') {
+    env.COPILOT_AUTO_UPDATE = 'false';
+    env.COPILOT_DISABLE_LOGIN_SHELL_ENV = '1';
+    env.COPILOT_PLUGIN_DIR_ONLY = 'true';
+  }
   return env;
 }
 
@@ -76,6 +86,32 @@ function commandFor(provider: CliProvider, model: string, auth?: 'weftwise') {
           .flatMap(feature => ['--disable', feature]),
         ...(auth === 'weftwise' ? CODEX_FILE_STORE : []),
         ...selection, '-',
+      ],
+    };
+  }
+  if (provider === 'antigravity-cli') {
+    const settings = {
+      agentMode: '', toolPermission: 'request-review', allowNonWorkspaceAccess: false,
+      permissions: { deny: [
+        'read_file(*)', 'write_file(*)', 'command(*)', 'read_url(*)', 'execute_url(*)', 'download_url(*)', 'mcp(*)',
+      ] },
+    };
+    return {
+      command: 'agy',
+      args: [
+        '--no-server', '--disable-slash-commands', '--sandbox', '--settings', JSON.stringify(settings),
+        '--input-format', 'stream-json', '--output-format', 'stream-json', ...selection,
+      ],
+    };
+  }
+  if (provider === 'github-copilot-cli') {
+    return {
+      command: 'copilot',
+      args: [
+        '--no-auto-update', '--no-custom-instructions', '--disable-builtin-mcps', '--no-ask-user',
+        // 空参数会恢复所有内置工具。仅允许一个未注册的保留名，使实际工具列表为空。
+        '--available-tools', 'weftwise_no_tools', '--output-format', 'json', '--stream', 'on',
+        '--sync-session=off', '--usage-output-file', 'usage.json', ...selection,
       ],
     };
   }
@@ -105,7 +141,10 @@ export async function runCli({ provider, auth, model, prompt, signal, onEvent }:
   const dir = await mkdtemp(join(tmpdir(), 'weftwise-cli-'));
   try {
     signal.throwIfAborted();
-    await new Promise<void>((resolve, reject) => {
+    // Copilot 的 result 不含 Token 明细。等进程退出、独立用量文件写完后再交付终态。
+    let copilotResult: Record<string, unknown> | undefined;
+    let exitError: LLMProviderError | undefined;
+    const streamError = await new Promise<Error | undefined>((resolve) => {
       const child = spawn(command, args, {
         env: clientEnv(provider, auth), cwd: dir, detached: useCliProcessGroup, windowsHide: true,
         stdio: ['pipe', 'pipe', 'ignore'],
@@ -127,8 +166,14 @@ export async function runCli({ provider, auth, model, prompt, signal, onEvent }:
         if (failure || !line.trim()) return;
         try {
           const event = JSON.parse(line);
-          if (!event || typeof event.type !== 'string') throw new Error();
-          onEvent(event);
+          if (provider === 'antigravity-cli') {
+            if (typeof event?.event !== 'string') throw new Error();
+            onEvent({ ...event, type: event.event });
+            return;
+          }
+          if (!event || typeof event.type !== 'string' || copilotResult) throw new Error();
+          if (provider === 'github-copilot-cli' && event.type === 'result') copilotResult = event;
+          else onEvent(event);
         } catch (err) {
           fail(err instanceof LLMProviderError ? err : new LLMProviderError(provider + ' 返回无效的 JSONL 事件'));
         }
@@ -150,14 +195,38 @@ export async function runCli({ provider, auth, model, prompt, signal, onEvent }:
       child.once('close', (code, exitSignal) => {
         signal.removeEventListener('abort', abort);
         parse(tail);
-        if (failure) reject(failure);
-        else if (code !== 0) reject(new LLMProviderError(
+        if (code !== 0) exitError = new LLMProviderError(
           provider + ' 异常退出 (' + (code ?? exitSignal) + ')，请检查 CLI 版本、登录和额度',
-        ));
-        else resolve();
+        );
+        resolve(failure);
       });
-      child.stdin.end(prompt);
+      // 提示词的动态内容位于 JSON 中。转义 @，避免 CLI 把原文中的路径当成文件引用。
+      const text = provider === 'antigravity-cli' || provider === 'github-copilot-cli'
+        ? prompt.replaceAll('@', '\\u0040') : prompt;
+      child.stdin.end(provider === 'antigravity-cli'
+        ? JSON.stringify({ event: 'user', message: { content: text } }) + '\n' : text);
     });
+    if (copilotResult) {
+      const file = join(dir, 'usage.json');
+      let metrics: unknown;
+      try {
+        const stat = await lstat(file);
+        if (stat.isFile() && stat.size <= 1024 * 1024) {
+          metrics = JSON.parse(await readFile(file, 'utf8'))?.modelMetrics;
+        }
+      } catch {
+        // 用量不可用时不从诊断文本猜测，也不丢弃已经完成的回答。
+      }
+      // 首条终态之后即使取消或出现异常事件，已产生的用量仍应结算一次。
+      try {
+        onEvent({ ...copilotResult, metrics });
+      } catch (error) {
+        throw streamError ?? error;
+      }
+    }
+    // 保留最初的失败原因，禁止上层据此轮结果交付工具请求。
+    if (streamError) throw streamError;
+    if (exitError) throw exitError;
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

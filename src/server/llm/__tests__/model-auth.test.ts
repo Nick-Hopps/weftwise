@@ -80,7 +80,7 @@ function start(scenario: string, timeout?: number) {
 }
 
 it('状态仅返回脱敏的账号类型，退出只操作专用目录', async () => {
-  expect(await getConnections()).toEqual({ personal: 'api', claude: 'api', dedicated: 'signedOut' });
+  expect(await getConnections()).toEqual({ agy: 'missing', personal: 'api', claude: 'api', dedicated: 'signedOut' });
   expect(statSync(join(dir,'data/codex-home')).mode & 0o777).toBe(0o700);
   await disconnectCodex();
   expect(readFileSync(join(dir,'data/codex-home/logout'),'utf8')).toBe('ok');
@@ -88,7 +88,7 @@ it('状态仅返回脱敏的账号类型，退出只操作专用目录', async (
 it('未安装、命令异常和登录信息缺失各自独立', async () => {
   rmSync(join(dir,'claude'));
   fake('codex', 'console.error("private");process.exit(2)');
-  expect(await getConnections()).toEqual({ personal: 'error', dedicated: 'error', claude: 'missing' });
+  expect(await getConnections()).toEqual({ agy: 'missing', personal: 'error', dedicated: 'error', claude: 'missing' });
 });
 it.each([['ok','connected'],['fail','failed'],['unconfirmed','failed']])('完成通知后重新验证账号 %s', async (scenario, expected) => {
   const result = await start(scenario);
@@ -183,3 +183,14 @@ it.skipIf(process.platform === 'win32')('注销超时清理启动器转交的子
   const pid = Number(readFileSync(join(dir,'data/codex-home/logout.pid'),'utf8'));
   await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(/ESRCH/));
 },8000);
+
+it.each([[0, 'connected'], [1, 'signedOut'], [2, 'error']] as const)('agy 仅查询登录退出码 %i', async (code, expected) => {
+  fake('agy', `
+    if (process.argv.slice(2).join(' ') !== 'login --status') process.exit(3);
+    console.log('private');
+    process.exit(${code});
+  `);
+  const result = await getConnections();
+  expect(result.agy).toBe(expected);
+  expect(JSON.stringify(result)).not.toContain('private');
+});

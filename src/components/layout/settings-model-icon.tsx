@@ -12,6 +12,8 @@ const providers = new Map([
   ['ollama', 'ollama'],
   ['codex-cli', 'codex'],
   ['claude-code', 'claude'],
+  ['antigravity-cli', 'antigravity'],
+  ['github-copilot-cli', 'githubcopilot'],
 ]);
 
 const families: [RegExp, string][] = [
@@ -38,13 +40,13 @@ const families: [RegExp, string][] = [
 function modelBrand(model: string, provider: string) {
   // 接受带命名空间的模型 ID 和 Ollama 标签，只匹配末段的模型族。
   const id = model.trim().toLowerCase().split('/').pop()!.replaceAll('_', '-');
-  if (id === 'default' && (provider === 'codex-cli' || provider === 'claude-code')) {
+  if (id === 'default' && (provider.endsWith('-cli') || provider === 'claude-code')) {
     return providers.get(provider);
   }
   return families.find(([pattern]) => pattern.test(id))?.[1];
 }
 
-const monochrome = new Set(['openai', 'anthropic', 'xai', 'grok', 'ollama', 'kimi']);
+const monochrome = new Set(['openai', 'anthropic', 'xai', 'grok', 'ollama', 'kimi', 'githubcopilot']);
 
 export function ModelFieldIcon({ provider = '', model }: { provider?: string; model?: string }) {
   const brand = model === undefined ? providers.get(provider) : modelBrand(model, provider);

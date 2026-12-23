@@ -8,7 +8,8 @@ import { LLMConfigFileSchema, LLMProviderProfileSchema, type ResolvedTaskRoute }
 import { getLanguageModel, getEmbeddingModel, getImageModel, resetProviderFactoryCache } from '../provider-factory';
 import { collectStreamObject, collectStreamText } from '../stream-aggregate';
 
-const providers = ['codex-cli', 'claude-code'] as const;
+const providers = ['codex-cli', 'claude-code', 'antigravity-cli', 'github-copilot-cli'] as const;
+const commands = { 'codex-cli': 'codex', 'claude-code': 'claude', 'antigravity-cli': 'agy', 'github-copilot-cli': 'copilot' };
 let dir: string;
 beforeEach(() => {
   resetProviderFactoryCache();
@@ -26,13 +27,30 @@ afterEach(() => {
 function fake(command: string, script: string) {
   writeFileSync(join(dir, command), `#!${process.execPath}
 const fs = require('node:fs');
-const stdin = fs.readFileSync(0, 'utf8');
+const wire = fs.readFileSync(0, 'utf8');
+const stdin = ${command === 'agy'} ? JSON.parse(wire).message.content : wire;
 const args = process.argv.slice(2);
 const emit = event => console.log(JSON.stringify(event));
 const reply = text => {
   if (${command === 'codex'}) {
     emit({type:'item.completed', item:{type:'agent_message',text}});
     emit({type:'turn.completed',usage:{input_tokens:10,cached_input_tokens:3,output_tokens:4}});
+  } else if (${command === 'agy'}) {
+    if (JSON.parse(wire).event !== 'user') process.exit(22);
+    emit({event:'init',init:{permission_mode:'request-review'}});
+    emit({event:'step_update',step_update:{step_type:'agent_response',text_delta:text.slice(0,2)}});
+    emit({event:'result',result:{status:'SUCCESS',num_turns:1,response:text,
+      usage:{input_tokens:10,cache_read_tokens:3,output_tokens:4,thinking_tokens:2}}});
+  } else if (${command === 'copilot'}) {
+    emit({type:'assistant.turn_start'});
+    emit({type:'assistant.message_delta',data:{messageId:'1',deltaContent:text.slice(0,2)}});
+    emit({type:'assistant.message',data:{messageId:'1',content:text,toolRequests:[]}});
+    emit({type:'assistant.turn_end'});
+    emit({type:'result',exitCode:0,usage:{premiumRequests:1}});
+    fs.writeFileSync(args[args.indexOf('--usage-output-file')+1],JSON.stringify({modelMetrics:{
+      one:{usage:{inputTokens:7,outputTokens:3,cacheReadTokens:3}},
+      two:{usage:{inputTokens:3,outputTokens:1,cacheReadTokens:0}},
+    }}));
   } else {
     emit({type:'result',subtype:'success',is_error:false,result:text,
       usage:{input_tokens:5,cache_creation_input_tokens:2,cache_read_input_tokens:3,output_tokens:4}});
@@ -42,7 +60,7 @@ ${script}`, { mode: 0o700 });
 }
 
 describe.each(providers)('%s', (provider) => {
-  const command = provider === 'codex-cli' ? 'codex' : 'claude';
+  const command = commands[provider];
   const route = (model = 'default', timeoutMs = 5000): ResolvedTaskRoute => ({
     task: 'query', profileName: provider, provider: LLMProviderProfileSchema.parse({ provider }),
     model, timeoutMs, maxTokens: 1000, logLabel: provider + ':' + model,
@@ -78,7 +96,7 @@ describe.each(providers)('%s', (provider) => {
   });
 
   it('用 stdin 传正文，隔离应用密钥、工具与工作目录，默认模型不传参', async () => {
-    for (const key of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'WIKI_API_KEY']) vi.stubEnv(key, 'app-secret');
+    for (const key of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'WIKI_API_KEY', 'GITHUB_TOKEN', 'GH_TOKEN', 'GEMINI_API_KEY']) vi.stubEnv(key, 'app-secret');
     vi.stubEnv('ANTHROPIC_BASE_URL', 'https://gateway.test');
     vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'gateway-token');
     fake(command, `
@@ -93,7 +111,11 @@ describe.each(providers)('%s', (provider) => {
     expect(data.args.join(' ')).not.toMatch(/私有原文|系统词|--model/);
     expect(data.cwd).not.toBe(process.cwd());
     expect(() => readFileSync(data.cwd)).toThrow(/ENOENT/);
-    expect(data.args).toEqual(expect.arrayContaining(command === 'codex'
+    expect(data.args).toEqual(expect.arrayContaining(command === 'agy'
+      ? ['--no-server','--sandbox','--disable-slash-commands','--input-format','stream-json']
+      : command === 'copilot'
+      ? ['--no-auto-update','--no-custom-instructions','--disable-builtin-mcps','--no-ask-user','--sync-session=off']
+      : command === 'codex'
       ? ['exec', '--json', '--ephemeral', 'read-only', 'shell_tool']
       : ['-p', '--safe-mode', '--tools', '', '--strict-mcp-config', '--no-session-persistence']));
     expect(data.gateway).toBe(command === 'claude' ? 'https://gateway.test' : undefined);
@@ -105,6 +127,13 @@ describe.each(providers)('%s', (provider) => {
       expect(args.flatMap((arg, i) => arg === '--disable' ? [args[i + 1]] : [])).toEqual(
         expect.arrayContaining(['shell_tool', 'apps', 'plugins', 'hooks', 'image_generation', 'multi_agent']),
       );
+    } else if (command === 'agy') {
+      const settings = JSON.parse(args[args.indexOf('--settings') + 1]);
+      expect(settings.permissions.deny).toEqual(expect.arrayContaining(['read_file(*)','write_file(*)','command(*)','mcp(*)']));
+      expect(settings.toolPermission).toBe('request-review');
+    } else if (command === 'copilot') {
+      expect(args[args.indexOf('--available-tools') + 1]).toBe('weftwise_no_tools');
+      expect(args).not.toContain('--allow-all-tools');
     } else {
       expect(args[args.indexOf('--tools') + 1]).toBe('');
       expect(args[args.indexOf('--setting-sources') + 1]).toBe('user');
@@ -468,7 +497,7 @@ it.each([13, 14])('前一步消耗 14 tokens，预算 %i 时不再启动第二�
 });
 
 describe.each(providers)('%s 结构化失败', provider => {
-  const command = provider === 'codex-cli' ? 'codex' : 'claude';
+  const command = commands[provider];
   it.each(['agent','registry'])('%s 两次失败都结算，原文不进错误、事件或日志', async mode => {
     const { registry, agent, record, emit, chargeTokens } = await setupRun(provider);
     const logs = ['warn','error','log'].map(key => vi.spyOn(console, key as 'warn').mockImplementation(() => {}));
@@ -525,7 +554,7 @@ it('同名 Codex profile 切换专用身份时隔离终端登录，并保留旧�
 });
 
 describe.each(providers)('%s 采集正文协议', provider => {
-  const command = provider === 'codex-cli' ? 'codex' : 'claude';
+  const command = commands[provider];
 
   async function writer(id: string, empty?: boolean) {
     const { runAgentLoop } = await import('../../agents/runtime/agent-loop');
@@ -663,4 +692,75 @@ describe.each(providers)('%s 采集正文协议', provider => {
     await expect(run()).rejects.toThrow();
     expect(record).toHaveBeenCalledOnce();
   });
+});
+
+it.each(['antigravity-cli', 'github-copilot-cli'] as const)('%s 输入中的文件引用只保留 JSON 字符语义', async provider => {
+  const { createCliModel } = await import('../cli-model');
+  fake(commands[provider], `
+    if (stdin.includes('@')) process.exit(2);
+    const req = JSON.parse(stdin.split('\\n').find(line => line.startsWith('{')));
+    reply(req.messages.at(-1).content[0].text);
+  `);
+  const prompt = 'someone@example.org @/private/file';
+  expect((await generateText({ model: createCliModel(provider, 'default', 5000), prompt })).text).toBe(prompt);
+});
+
+it.each(['duplicate', 'session.error', 'malformed'])('Copilot 终态后出现 %s 仍结算一次且不执行工具', async mode => {
+  const { createCliModel } = await import('../cli-model');
+  const onUsage = vi.fn();
+  const execute = vi.fn(async () => 'never');
+  fake('copilot', `
+    reply('WEFTWISE_CALL\\n{"name":"do","input":{}}');
+    if (${mode === 'duplicate'}) emit({type:'result',exitCode:0});
+    else if (${mode === 'session.error'}) emit({type:'session.error',data:{message:'private'}});
+    else console.log('private invalid JSON');
+  `);
+  const result = generateText({
+    model: createCliModel('github-copilot-cli', 'default', 5000, { onUsage }),
+    prompt: '问', maxRetries: 0,
+    tools: { do: tool({ inputSchema: z.object({}), execute }) },
+  });
+  await expect(result).rejects.toThrow(/JSONL|终态/);
+  expect(execute).not.toHaveBeenCalled();
+  expect(onUsage).toHaveBeenCalledOnce();
+  expect(onUsage).toHaveBeenCalledWith(expect.objectContaining({
+    inputTokens: 10, outputTokens: 4, cachedInputTokens: 3, totalTokens: 14,
+  }));
+});
+
+it('Copilot 终态后取消，保留取消原因并结算已写入的用量与预算', async () => {
+  const { createCliModel } = await import('../cli-model');
+  const { createCliRun } = await import('../cli-run');
+  const repo = await import('../../db/repos/usage-repo');
+  const record = vi.spyOn(repo, 'recordUsage').mockReturnValue(true);
+  const chargeTokens = vi.fn();
+  const provider = 'github-copilot-cli';
+  const { hooks } = createCliRun({
+    task: 'query', profileName: 'local-copilot', provider: { provider },
+    model: 'default', timeoutMs: 5000, maxTokens: 50, logLabel: provider + ':default',
+  }, { chargeTokens })!;
+  const marker = join(dir, 'usage-ready');
+  fake('copilot', `
+    reply('回答');
+    process.stdout.write('', () => fs.writeFileSync(${JSON.stringify(marker)}, 'ready'));
+    setInterval(() => {}, 1000);
+  `);
+  const cancel = new AbortController();
+  const parsed = vi.spyOn(JSON, 'parse');
+  const pending = createCliModel(provider, 'default', 5000, hooks).doGenerate({
+    prompt: [{ role: 'user', content: [{ type: 'text', text: '问' }] }],
+    abortSignal: cancel.signal,
+  });
+  // 子进程写入用量文件和父进程解析 result 的顺序不固定，须同时满足再取消。
+  await vi.waitFor(() => {
+    expect(existsSync(marker)).toBe(true);
+    expect(parsed).toHaveReturnedWith(expect.objectContaining({ type: 'result', exitCode: 0 }));
+  }, { timeout: 3000 });
+  parsed.mockRestore();
+  const reason = new Error('cancel after result');
+  cancel.abort(reason);
+  await expect(pending).rejects.toBe(reason);
+  expect(record).toHaveBeenCalledOnce();
+  expect(record).toHaveBeenCalledWith(expect.objectContaining({ inputTokens: 10, outputTokens: 4 }));
+  expect(chargeTokens.mock.calls).toEqual([[14]]);
 });

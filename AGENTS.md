@@ -26,7 +26,7 @@
 | 样式 | Tailwind CSS 3.4 + class-variance-authority + 自定义 CSS 变量主题 |
 | 状态 | Zustand（客户端 UI 状态，持久化版本以 `src/stores/ui-store.ts::UI_STORE_VERSION` 为准，当前 v9）+ TanStack React Query |
 | 数据库 | better-sqlite3 12 + Drizzle ORM 0.38 + FTS5 全文检索 + 向量语义检索（page_embeddings BLOB + JS cosine） |
-| LLM | Vercel AI SDK 5 + 10 种供应商（Anthropic / OpenAI / Google / DeepSeek / Mistral / xAI / Ollama / OpenAI-compatible / Codex CLI / Claude Code）|
+| LLM | Vercel AI SDK 5 + 12 种供应商（Anthropic / OpenAI / Google / DeepSeek / Mistral / xAI / Ollama / OpenAI-compatible / Codex CLI / Claude Code / Antigravity CLI / GitHub Copilot CLI）|
 | Markdown | unified / remark / rehype + gray-matter（frontmatter）+ rehype-pretty-code（Shiki 高亮）+ @uiw/react-md-editor |
 | 其它 | simple-git（Vault git 提交）、pdf-parse、turndown（HTML → MD）、cytoscape（图可视化）、zod（Schema）|
 
@@ -155,7 +155,7 @@ graph TD
 | `src/server/reading-path/` | 主题学习路线（容量推算/排序修复/文件存储/连接与文末导航）与跨设备阅读进度纯逻辑 | 见 `src/server/AGENTS.md` |
 | `src/server/search/` | 向量语义检索与联网搜索：vector-math / semantic-search / hybrid-retrieval / web-search / eval-metrics | 见 `src/server/AGENTS.md` |
 | `src/server/jobs/` | 任务队列（SQLite 持久化）+ worker 轮询 + 原子状态迁移 + SSE 事件发射 | [查看](./src/server/jobs/AGENTS.md) |
-| `src/server/llm/` | 10 家供应商路由（含本机 CLI）、task-router（defaults < task < override）、结构化输出、向量嵌入与 Prompts | [查看](./src/server/llm/AGENTS.md) |
+| `src/server/llm/` | 12 家供应商路由（含本机 CLI）、task-router（defaults < task < override）、结构化输出、向量嵌入与 Prompts | [查看](./src/server/llm/AGENTS.md) |
 | `src/server/services/` | 任务/工作流编排：ingest/query/lint/fix/curate/research/re-enrich/reading-path/embedding + PendingAction/Research 审批与 provenance 对账（强制 subjectId） | [查看](./src/server/services/AGENTS.md) |
 | `src/server/sources/` | 上传文件解析与持久化 + URL 引用实体 + worker 侧 SSRF-safe 临时抓取与加密认证 grant | [查看](./src/server/sources/AGENTS.md) |
 | `src/server/subjects/` | Subject ZIP 导入导出（manifest + wiki/raw/assets/sources/reading-path）；导入前校验路径，持锁写入、索引与提交，失败补偿 | `src/server/subjects/subject-archive{,-core}.ts` |
@@ -183,7 +183,7 @@ WIKI_API_KEY=<可选>              # 不设置 = 本地开发放行；设置 = �
 WORKER_POLL_INTERVAL_MS=2000     # worker 轮询间隔（默认 2s）
 ```
 
-LLM 配置存放于 `llm-config.json`（参考 `llm-config.example.json`；纯本机 Codex CLI / Claude Code 参考 `llm-config.cli.example.json`），不入版本库。
+LLM 配置存放于 `llm-config.json`（参考 `llm-config.example.json`；纯本机 Codex CLI / Claude Code / Antigravity CLI / GitHub Copilot CLI 参考 `llm-config.cli.example.json`），不入版本库。
 
 ### 常用脚本（来自 `package.json`）
 

@@ -9,15 +9,16 @@ import { clientEnv, CODEX_FILE_STORE, signalCli, useCliProcessGroup } from './cl
 const scratch = () => mkdtempSync(join(tmpdir(), 'weftwise-login-'));
 
 async function command(target: keyof ModelConnections, logout = false, timeoutMs = 10000): Promise<ModelConnection> {
+  const agy = target === 'agy';
   const claude = target === 'claude';
   const dedicated = target === 'dedicated';
-  const args = claude ? ['--safe-mode', '--setting-sources', 'user', 'auth', 'status']
+  const args = agy ? ['login', '--status'] : claude ? ['--safe-mode', '--setting-sources', 'user', 'auth', 'status']
     : [...(logout ? ['logout'] : ['login', 'status']), ...(dedicated ? CODEX_FILE_STORE : [])];
   const dir = scratch();
   try {
-    const env = clientEnv(claude ? 'claude-code' : 'codex-cli', dedicated ? 'weftwise' : undefined);
+    const env = clientEnv(agy ? 'antigravity-cli' : claude ? 'claude-code' : 'codex-cli', dedicated ? 'weftwise' : undefined);
     return await new Promise<ModelConnection>((resolve) => {
-      const child = spawn(claude ? 'claude' : 'codex', args, {
+      const child = spawn(agy ? 'agy' : claude ? 'claude' : 'codex', args, {
         env, cwd: dir, detached: useCliProcessGroup, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
       });
       let done = false;
@@ -51,6 +52,7 @@ async function command(target: keyof ModelConnections, logout = false, timeoutMs
         clearTimeout(timer);
         if (logout) return resolve(code === 0 ? 'signedOut' : 'error');
         if (code !== 0 && code !== 1) return resolve('error');
+        if (agy) return resolve(code === 0 ? 'connected' : 'signedOut');
         if (claude) {
           try {
             const result = JSON.parse(stdout);
@@ -73,11 +75,11 @@ async function command(target: keyof ModelConnections, logout = false, timeoutMs
 }
 
 export async function getConnections(): Promise<ModelConnections & { pending?: string }> {
-  const [personal, dedicated, claude] = await Promise.all([
-    command('personal'), command('dedicated'), command('claude'),
+  const [personal, dedicated, claude, agy] = await Promise.all([
+    command('personal'), command('dedicated'), command('claude'), command('agy'),
   ]);
   const current = runtime.weftwiseLogin;
-  return { personal, dedicated, claude, pending: current?.state === 'pending' ? current.id : undefined };
+  return { personal, dedicated, claude, agy, pending: current?.state === 'pending' ? current.id : undefined };
 }
 
 // 登录回调由同一 Web 实例中的官方 app-server 接收。只保留最近一次状态，链接不入缓存。

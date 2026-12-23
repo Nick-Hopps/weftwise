@@ -255,3 +255,26 @@ it('任务目录覆盖设置接口中的所有内置任务，历史配置仅按�
     expect(describeTask('custom:test', t)).toMatchObject({ label: 'custom:test', group: 'other' });
   }
 });
+
+it.each([
+  ['local-agy', 'antigravity-cli', 'agy'],
+  ['local-copilot', 'github-copilot-cli', 'copilot'],
+])('%s 选用前不写，保存后可实际路由，恢复默认不污染专用任务', (profile, provider, connection) => {
+  const view = readModels();
+  expect(view.profiles).toContainEqual(expect.objectContaining({ id: profile, provider, connection, missingKey: false }));
+  expect(raw().providers[profile]).toBeUndefined();
+  const saved = updateModels({ task: 'custom:test', selection: { profile, model: 'default' }, revision: view.revision });
+  expect(resolveTask('custom:test')).toMatchObject({ provider: { provider }, model: 'default' });
+  expect(raw().providers[profile]).toEqual({ provider });
+  updateModels({ task: 'custom:test', selection: null, revision: saved.revision });
+  expect(resolveTask('custom:test').profileName).toBe('a');
+  expect(raw().tasks['ingest:image']).toEqual(fixture().tasks['ingest:image']);
+});
+
+it('在两个新增 CLI 间切换，不向其他服务转发旧 API 的私有头', () => {
+  save('query', { profile: 'local-agy', model: 'default' });
+  save('query', { profile: 'local-copilot', model: 'default' });
+  expect(() => save('query', { profile: 'b', model: 'other' })).toThrow('headers');
+  save('query', { profile: 'a', model: 'text' });
+  expect(raw().tasks.query.headers).toEqual(fixture().tasks.query.headers);
+});

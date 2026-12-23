@@ -1603,7 +1603,8 @@ export type ModelDiscovery = z.infer<typeof ModelDiscoverySchema>;
 
 /** 设置页面只显示连接类型，不向浏览器传递账号详情或凭据。 */
 export type ModelConnection = 'missing' | 'error' | 'signedOut' | 'subscription' | 'api' | 'external' | 'connected';
-export type ModelConnections = Record<'personal' | 'dedicated' | 'claude', ModelConnection>;
+export type ModelConnections = Record<'personal' | 'dedicated' | 'claude' | 'agy', ModelConnection>;
+export type ModelAccount = keyof ModelConnections | 'copilot';
 export type ModelLoginState = 'pending' | 'connected' | 'failed' | 'cancelled' | 'expired';
 export type ModelLogin = { id: string; url: string };
 
@@ -1616,7 +1617,7 @@ export type ModelRouteView = ModelSelection & {
 export interface ModelProfileView {
   id: string;
   provider: string;
-  connection?: keyof ModelConnections;
+  connection?: ModelAccount;
   missingKey?: boolean;
   models: string[];
 }
