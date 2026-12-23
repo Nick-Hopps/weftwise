@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import '@/test/local-storage-shim';
-import { createRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { PageNotesList } from '@/components/wiki/page-notes-list';

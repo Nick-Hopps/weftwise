@@ -137,7 +137,6 @@ it('切换到目录中不存在的篇目时保持空选中，不虚构标题', a
 });
 
 it('转完成态时保留外壳与目标篇目，清空旧稿并暴露完成态加载标志', async () => {
-  const client = new QueryClient();
   const running = {
     pages: [
       { slug: 'b', title: 'B', summary: '', update: false, stage: 'draft', saved: 1, total: 1 },
@@ -190,7 +189,6 @@ it('转完成态时保留外壳与目标篇目，清空旧稿并暴露完成态�
 });
 
 it('完成态预览真正失败后不再保留加载占位', async () => {
-  const client = new QueryClient();
   const running = {
     pages: [{ slug: 'b', title: 'B', summary: '', update: false, stage: 'draft', saved: 1, total: 1 }],
     selected: 'b',

@@ -254,7 +254,7 @@
 |------|------|
 | `npm test -- --minWorkers=1 --maxWorkers=4` | 通过：513 个测试文件、5105 个测试全部通过（含新增回归测试与评审修复用例） |
 | `npx --no-install tsc --noEmit` | 通过（退出码 0） |
-| `npm run lint` | 通过（退出码 0；仅既有 server 测试文件中的 `_` 前缀未使用变量警告，无新增错误） |
+| `npm run lint` | 通过（退出码 0；22 条既有未使用变量警告，分布在 `src/hooks/use-profile.ts`、`src/server/db/repos/research-provenance-repo.ts` 及既有测试文件中，无新增警告或错误） |
 | 隔离环境变量 `npm run build`（临时 `VAULT_PATH` / `DATABASE_PATH`） | 通过（退出码 0） |
 | `git diff --check` | 通过（无输出） |
 
@@ -283,7 +283,7 @@
 - 隔离验收使用播种的 job/event/checkpoint 数据，未运行真实 worker 采集流程；因此采集切篇/完成态只验证前端查询与渲染行为，未验证真实 LLM 写作进度。
 - 评审修复后的最终验证（`ac453667` 之后）未重跑浏览器端手动验收；改动集中在服务端指纹读取、变体匹配条件、信息页签文本与未使用导入，已由全量单测、类型检查、lint 与隔离构建覆盖。
 - 浏览器验收的 390×844 通过 CDP 设备模拟完成；普通窗口缩放受 Chrome 最小宽度限制，最小仅到 500px。
-- `npm run lint` 存在若干既有 server 测试文件未使用变量警告，本次未新增或处理。
+- `npm run lint` 存在 22 条既有未使用变量警告（分布于 `src/hooks/use-profile.ts`、`src/server/db/repos/research-provenance-repo.ts` 及既有测试文件）；合并后复核清理了 4 条本次引入的未使用变量警告（`use-ingest-preview.ts`、`reading-notes.test.tsx`、`use-ingest-preview.test.tsx`）。
 
 ### 6.6 已知边界与 Minor
 
