@@ -22,7 +22,7 @@
 
 | 文件 | 职责 |
 |------|------|
-| `contracts.ts` | 全应用领域类型与 Zod schema 单一真实源 |
+| `contracts.ts` | 全应用领域类型与 Zod schema 单一真实源，含用量时间窗 `UsageWindow`、任务与模型分组及服务器时间趋势 `UsageReport` |
 | `api-fetch.ts` | 客户端 `apiFetch` 与自动注入 `subjectId` 的 `useApiFetch()` hook |
 | `cn.ts` | `tailwind-merge` + `clsx` 类名合并器 |
 | `slug.ts` | URL-safe slug 规范化与 `SUBJECT_SLUG_RE`（与 `server/wiki/page-identity.ts` 配合） |

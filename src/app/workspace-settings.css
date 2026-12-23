@@ -170,6 +170,10 @@
 }
 
 .settings-usage .usage-compact { display: none; }
+@container settings (max-width: 500px) {
+  .usage-rank > :last-child { width: 100%; justify-content: space-between; }
+  .settings-usage td:nth-child(n+3) { font-size: 11px; padding-inline: 2px; }
+}
 @container settings (max-width: 610px) {
   .settings-usage {
     table-layout: fixed;

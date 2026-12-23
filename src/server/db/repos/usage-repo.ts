@@ -1,7 +1,7 @@
-import { and, asc, count, eq, gte, lt, sql } from 'drizzle-orm';
+import { and, asc, count, eq, gte, lt, lte, sql } from 'drizzle-orm';
 import { getDb } from '../client';
 import { llmUsage } from '../schema';
-import type { UsageSummaryRow } from '@/lib/contracts';
+import type { UsagePoint, UsageReport, UsageSummaryRow } from '@/lib/contracts';
 
 /** llm_usage 保留窗口：90 天（worker sweep tick 按此清理）。 */
 export const USAGE_RETENTION_MS = 90 * 24 * 3600 * 1000;
@@ -45,30 +45,73 @@ export function recordUsage(entry: {
   }
 }
 
-/** 按 (task, model) 聚合；sinceMs 含边界，subjectId 为精确项目过滤。 */
-export function summarizeUsage(options: {
+type UsageFilter = {
   sinceMs?: number;
   subjectId?: string;
-} = {}): UsageSummaryRow[] {
-  const db = getDb();
-  const base = db
-    .select({
-      task: llmUsage.task,
-      model: llmUsage.model,
-      calls: count(),
-      inputTokens: sql<number>`sum(${llmUsage.inputTokens})`,
-      outputTokens: sql<number>`sum(${llmUsage.outputTokens})`,
-    })
-    .from(llmUsage);
-  const predicates = [
-    options.sinceMs !== undefined ? gte(llmUsage.createdAt, options.sinceMs) : undefined,
-    options.subjectId !== undefined ? eq(llmUsage.subjectId, options.subjectId) : undefined,
-  ].filter((predicate): predicate is NonNullable<typeof predicate> => predicate !== undefined);
-  const filtered = predicates.length > 0 ? base.where(and(...predicates)) : base;
-  return filtered
+  untilMs?: number;
+};
+
+function usageWhere({ sinceMs, subjectId, untilMs }: UsageFilter) {
+  return and(
+    sinceMs !== undefined ? gte(llmUsage.createdAt, sinceMs) : undefined,
+    untilMs !== undefined ? lte(llmUsage.createdAt, untilMs) : undefined,
+    subjectId !== undefined ? eq(llmUsage.subjectId, subjectId) : undefined,
+  );
+}
+
+const counters = {
+  calls: count(),
+  inputTokens: sql<number>`sum(${llmUsage.inputTokens})`,
+  outputTokens: sql<number>`sum(${llmUsage.outputTokens})`,
+};
+
+/** 按 (task, model) 聚合；sinceMs 含边界，subjectId 为精确项目过滤。 */
+export function summarizeUsage(options: UsageFilter = {}): UsageSummaryRow[] {
+  return getDb()
+    .select({ task: llmUsage.task, model: llmUsage.model, ...counters })
+    .from(llmUsage)
+    .where(usageWhere(options))
     .groupBy(llmUsage.task, llmUsage.model)
     .orderBy(asc(llmUsage.task), asc(llmUsage.model))
     .all();
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** 按服务器日历补齐空档。当地时钟回拨时相同小时合并，跳过不存在的小时。 */
+function fillPeriods(points: UsagePoint[], sinceMs: number | undefined, now: number, hourly: boolean) {
+  if (!points.length) return [];
+  const values = new Map(points.map((point) => [point.period, point]));
+  const cursor = sinceMs === undefined ? new Date(points[0].period + 'T00:00:00') : new Date(sinceMs);
+  cursor.setHours(0, 0, 0, 0);
+  const trend: UsagePoint[] = [];
+  while (cursor.getTime() <= now) {
+    const period = hourly
+      ? pad(cursor.getHours()) + ':00'
+      : [cursor.getFullYear(), pad(cursor.getMonth() + 1), pad(cursor.getDate())].join('-');
+    trend.push(values.get(period) ?? { period, calls: 0, inputTokens: 0, outputTokens: 0 });
+    if (hourly) cursor.setHours(cursor.getHours() + 1, 0, 0, 0);
+    else cursor.setHours(24, 0, 0, 0);
+  }
+  return trend;
+}
+
+/** 两种聚合共用读快照，避免 worker 在两次查询间写入导致合计不一致。 */
+export function usageReport(
+  options: UsageFilter & { untilMs: number; hourly: boolean },
+): Pick<UsageReport, 'rows' | 'trend'> {
+  return getDb().transaction((tx) => {
+    const rows = summarizeUsage(options);
+    const format = options.hourly ? '%H:00' : '%Y-%m-%d';
+    const period = sql<string>`strftime(${format}, ${llmUsage.createdAt} / 1000, 'unixepoch', 'localtime')`;
+    const points = tx.select({ period, ...counters })
+      .from(llmUsage)
+      .where(usageWhere(options))
+      .groupBy(period)
+      .orderBy(asc(period))
+      .all();
+    return { rows, trend: fillPeriods(points, options.sinceMs, options.untilMs, options.hourly) };
+  });
 }
 
 /** 删除 cutoffMs 之前的行，返回删除行数。 */

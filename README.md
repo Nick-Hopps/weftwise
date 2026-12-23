@@ -107,6 +107,7 @@ API 密钥放在 `.env.local`（Docker 使用 `.env`），模型与任务路由�
 ```
 
 - 完整示例见 [`llm-config.example.json`](./llm-config.example.json)，字段说明见 [`llm-config.schema.json`](./llm-config.schema.json)。未配置 `embedding` 时，检索自动回退为全文检索。
+- **设置 → 用量统计** 可按项目查看调用次数、输入和输出 Token。当天从服务器本地零点起按小时展示，滚动 7 天、30 天（默认）和全部时间按日期展示。图表下方按任务和模型排列用量，可切换到表格核对明细。记录保留 90 天。
 - 联网研究与事实核查的搜索引擎在应用内 **设置 → 联网搜索** 配置，保存后即时生效。
 - **使用本机 Codex / Claude Code**：可在应用内 **设置 → AI 与模型** 管理本机 Codex 独立授权与模型路由，或直接参考 [`llm-config.cli.example.json`](./llm-config.cli.example.json)。仅建议在个人受信任的本机环境启用；独立授权凭据位于 `data/codex-home/`，切勿共享或同步到 vault；图片生成、核查与向量嵌入仍需单独配置支持对应能力的模型。
 

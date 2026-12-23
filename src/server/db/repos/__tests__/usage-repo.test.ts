@@ -14,6 +14,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   process.env.DATABASE_PATH = prevDb;
   rmSync(dir, { recursive: true, force: true });
 });
@@ -87,6 +88,49 @@ describe('usage-repo', () => {
     expect(repo.summarizeUsage()).toEqual([
       { task: 'query', model: 'm1', calls: 3, inputTokens: 111, outputTokens: 56 },
     ]);
+  });
+
+  it('按服务器当地小时统计，排除零点前、截止后与其他项目记录，补齐空小时', async () => {
+    const repo = await import('../usage-repo');
+    const subjects = await import('../subjects-repo');
+    const subjectId = subjects.getBySlug('general')!.id;
+    const sinceMs = new Date(2026, 11, 23).getTime();
+    const untilMs = new Date(2026, 11, 23, 2, 30).getTime();
+    const filter = { subjectId, sinceMs, untilMs, hourly: true };
+    expect(repo.usageReport(filter)).toEqual({ rows: [], trend: [] });
+    vi.useFakeTimers();
+    for (const time of [sinceMs - 1, sinceMs, sinceMs + 1, untilMs, untilMs + 1]) {
+      vi.setSystemTime(time);
+      repo.recordUsage({ subjectId, task: 'query', model: 'm', inputTokens: 5, outputTokens: 2 });
+      repo.recordUsage({ task: 'query', model: 'm', inputTokens: 50 });
+    }
+    expect(repo.usageReport(filter)).toEqual({
+      rows: [{ task: 'query', model: 'm', calls: 3, inputTokens: 15, outputTokens: 6 }],
+      trend: [
+        { period: '00:00', calls: 2, inputTokens: 10, outputTokens: 4 },
+        { period: '01:00', calls: 0, inputTokens: 0, outputTokens: 0 },
+        { period: '02:00', calls: 1, inputTokens: 5, outputTokens: 2 },
+      ],
+    });
+  });
+
+  it('按当地日期补齐空日，全部时间从首条记录开始，滚动窗口保留首尾的部分日期', async () => {
+    const repo = await import('../usage-repo');
+    vi.useFakeTimers();
+    const untilMs = new Date(2026, 2, 9, 12).getTime();
+    const sinceMs = new Date(2026, 2, 7, 12).getTime();
+    for (const time of [sinceMs - 1, sinceMs, untilMs]) {
+      vi.setSystemTime(time);
+      repo.recordUsage({ task: 'query', model: 'm', inputTokens: 3 });
+    }
+    const { trend } = repo.usageReport({ sinceMs, untilMs, hourly: false });
+    expect(trend).toEqual([
+      { period: '2026-03-07', calls: 1, inputTokens: 3, outputTokens: 0 },
+      { period: '2026-03-08', calls: 0, inputTokens: 0, outputTokens: 0 },
+      { period: '2026-03-09', calls: 1, inputTokens: 3, outputTokens: 0 },
+    ]);
+    expect(repo.usageReport({ untilMs, hourly: false }).trend)
+      .toEqual([{ ...trend[0], calls: 2, inputTokens: 6 }, ...trend.slice(1)]);
   });
 
   it('删除项目时把历史用量归因置空而不是删除记录', async () => {

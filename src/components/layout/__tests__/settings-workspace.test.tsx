@@ -254,6 +254,65 @@ it('读取失败可恢复，禁止用默认配置覆盖服务端。用量失败�
   await screen.findByText('No usage recorded yet.');
 });
 
+it('用量默认展示趋势与按 Token 排序的任务，图表和表格共享筛选与查询结果', async () => {
+  client.setQueryData(['subjects'], [{ id: 's1', name: 'Notes' }]);
+  const small = { task: 'alpha', model: 'm1', calls: 3, inputTokens: 10, outputTokens: 5 };
+  const large = { task: 'beta', model: 'm2', calls: 1, inputTokens: 40, outputTokens: 20 };
+  const report = {
+    rows: [small, large],
+    trend: [{ period: '2026-12-22', ...small }, { period: '2026-12-23', ...large }],
+  };
+  const today = { rows: [large], trend: [{ period: '00:00', ...large }] };
+  request.mockResolvedValueOnce(Response.json(report))
+    .mockResolvedValueOnce(Response.json(today))
+    .mockResolvedValueOnce(Response.json(today));
+  mount();
+  click('Usage');
+  const slider = await screen.findByRole('slider', { name: 'Daily tokens' });
+  expect(slider.getAttribute('aria-valuetext')).toContain('2026-12-23');
+  fireEvent.keyDown(slider, { key: 'Home' });
+  expect(slider.getAttribute('aria-valuetext')).toBe('2026-12-22 · Calls 3 · Input 10 · Output 5');
+  const chart = within(screen.getByRole('tabpanel', { name: 'Chart' }));
+  expect(chart.getAllByRole('definition').map((node) => node.textContent)).toEqual(['4', '50', '25']);
+  const bars = chart.getAllByRole('img');
+  expect(bars[0].getAttribute('aria-label')).toContain('beta · m2');
+  const input = bars[1].firstElementChild as HTMLElement;
+  expect(parseFloat(input.style.width)).toBeCloseTo(100 * small.inputTokens / (large.inputTokens + large.outputTokens));
+  fireEvent.click(screen.getByRole('tab', { name: 'Table' }));
+  const table = within(screen.getByRole('table'));
+  expect(table.getAllByRole('row')[1].textContent).toContain('alpha');
+  const total = within(table.getAllByRole('row').at(-1)!);
+  expect(total.getAllByRole('cell').map((node) => node.textContent)).toEqual(['Total', '', '4', '50', '25']);
+  fireEvent.click(screen.getByRole('radio', { name: 'Today' }));
+  await waitFor(() => expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(3));
+  change(screen.getByRole('combobox', { name: 'Project' }), 's1');
+  await screen.findByRole('table');
+  fireEvent.keyDown(screen.getByRole('tab', { name: 'Table' }), { key: 'ArrowLeft' });
+  expect(screen.getByRole('slider', { name: 'Hourly tokens' }).getAttribute('aria-valuetext')).toContain('00:00');
+  expect(screen.getByRole('radio', { name: 'Today' }).getAttribute('aria-checked')).toBe('true');
+  expect((screen.getByRole('combobox', { name: 'Project' }) as HTMLSelectElement).value).toBe('s1');
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    '/api/usage?window=30d',
+    '/api/usage?window=today',
+    '/api/usage?window=today&subjectId=s1',
+  ]);
+});
+
+it('调用的 Token 为零仍展示调用次数，单时段无需除以零', async () => {
+  client.setQueryData(['subjects'], []);
+  const zero = { calls: 2, inputTokens: 0, outputTokens: 0 };
+  request.mockResolvedValueOnce(Response.json({
+    rows: [{ task: 'query', model: 'm', ...zero }],
+    trend: [{ period: '2026-12-23', ...zero }],
+  }));
+  mount('zh-CN');
+  click('用量统计');
+  const slider = await screen.findByRole('slider', { name: '每日 Token 用量' });
+  expect(slider.getAttribute('aria-valuetext')).toContain('调用 2 次');
+  expect(screen.getByRole('img', { name: /query · m/ }).firstElementChild?.getAttribute('style')).toBe('width: 0%;');
+  expect(slider.innerHTML).not.toMatch(/NaN|Infinity/);
+});
+
 it('统一使用工作台视图，界面仅拿到联网配置状态，清除之前不提交', async () => {
   client.removeQueries({ queryKey: ['app-settings'] });
   const path = '/api/settings?view=workspace';

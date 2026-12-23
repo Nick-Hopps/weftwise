@@ -1568,16 +1568,31 @@ export interface MasteryDueResult {
 // LLM 用量统计（设置页 Usage 面板）
 // ---------------------------------------------------------------------------
 
-/** Usage 统计时间窗。 */
-export type UsageWindow = '7d' | '30d' | 'all';
+/** today 从服务器本地零点起算，7d 和 30d 为滚动时间窗。 */
+export type UsageWindow = 'today' | '7d' | '30d' | 'all';
 
-/** GET /api/usage 聚合行：按 (task, model) 分组。 */
-export interface UsageSummaryRow {
-  task: string;
-  model: string;
+export interface UsageTotals {
   calls: number;
   inputTokens: number;
   outputTokens: number;
+}
+
+/** GET /api/usage 聚合行：按 (task, model) 分组。 */
+export interface UsageSummaryRow extends UsageTotals {
+  task: string;
+  model: string;
+}
+
+export interface UsagePoint extends UsageTotals {
+  /** 服务器本地时刻 HH:mm 或日期 YYYY-MM-DD，浏览器无需再换算时区。 */
+  period: string;
+}
+
+export interface UsageReport {
+  window: UsageWindow;
+  subjectId: string | null;
+  rows: UsageSummaryRow[];
+  trend: UsagePoint[];
 }
 
 /** 设置页面只显示连接类型，不向浏览器传递账号详情或凭据。 */
