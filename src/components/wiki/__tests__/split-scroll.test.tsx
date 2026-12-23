@@ -292,7 +292,11 @@ it('切换对照后等待批注重新挂载，补偿原段落被批注推下的�
   }
 });
 
-it('没有点击切换按钮时，跨断点重挂载也按同一个块恢复，刷新正文不继承旧偏移', () => {
+it.each([false, true])('跨断点重挂载按最后滚动块恢复，刷新正文不继承旧偏移（同帧变宽度 %s）', (resize) => {
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => frames.push(fn));
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  let width = 780;
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -324,7 +328,7 @@ it('没有点击切换按钮时，跨断点重挂载也按同一个块恢复，�
   ) {
     // 浏览器中已脱离文档的旧列没有布局，不能靠卸载后的测量恢复位置。
     if (!this.isConnected) return new DOMRect();
-    if (!this.dataset.mdBlockStart) return new DOMRect(0, 0, 780, 700);
+    if (!this.dataset.mdBlockStart) return new DOMRect(0, 0, width, 700);
     const offset = this.parentElement?.scrollTop || this.closest('main')?.scrollTop || 0;
     return new DOMRect(0, 640 - offset, 600, 120);
   });
@@ -332,10 +336,17 @@ it('没有点击切换按钮时，跨断点重挂载也按同一个块恢复，�
     const view = render(<Columns column={true} content="body" />);
     const main = screen.getByRole('main');
     main.scrollTo = scroll;
+    if (resize) {
+      ref.current!.scrollTop = 400;
+      fireEvent.scroll(ref.current!);
+      frames.shift()!(16);
+    }
     ref.current!.scrollTop = 655;
     fireEvent.scroll(ref.current!);
+    if (resize) width = 720;
     view.rerender(<Columns column={false} content="body" />);
     expect(scroll).toHaveBeenCalledWith({ top: 655, behavior: 'instant' });
+    expect(scroll).toHaveBeenCalledOnce();
     scroll.mockClear();
     fireEvent.wheel(main);
     main.scrollTop = 530;

@@ -16,7 +16,7 @@
 - **状态分层**：本机 UI 偏好与工作区状态存 `stores/ui-store.ts`（版本以 `UI_STORE_VERSION` 为准）；全局设置、读者背景等服务端事实走 React Query，不镜像到 Zustand。
 - **样式与遮罩**：样式一律走 Tailwind + `cn()` + CSS 变量主题令牌；写在页面 JSX 中的全屏弹窗必须包在 `ui/overlay-portal.tsx::OverlayPortal` 中挂载至 `document.body`，并通过 `hooks/use-dialog-focus.ts` 与 `hooks/use-motion-presence.ts` 维护焦点栈与退场动效。
 - **正文交互与渲染边界**：仅 Wiki 阅读页向 `wiki/page-renderer.tsx` 显式授予 `interactive` 能力（quiz 判分与换题）。QuizMasteryContext 按服务端页面的 subjectId 和 slug 取历史，掌握度请求及重试固定使用缓存键的主题，只为已授权测验提供历史与刷新回调，不触发正文重解析；高亮走独立几何覆盖层（`highlights-layer.tsx`），不改写正文 DOM 结构；未并入解释卡与高亮只写 DB。
-- **阅读滚动**：锚点测量按动画帧合并，同帧换栏在旧容器 ref 解绑、节点仍在文档时补取位置，只有内层滚动触发高亮重画。共享滑块用 transform 跟踪位置，显示期间按 DOM 变化刷新模态框判断。
+- **阅读滚动**：锚点测量按动画帧合并，同帧换栏在旧容器 ref 解绑、节点仍在文档时只采样当前位置，不执行旧列的尺寸补偿，只有内层滚动触发高亮重画。共享滑块用 transform 跟踪位置，显示期间按 DOM 变化刷新模态框判断。
 - **阅读切页**：Shell 和 Header 按字段订阅，rememberPage 同主题同路径跳过持久化。优先使用服务端下发的 headings，缺省才解析目录。无来源页不读取分栏偏好。同主题过渡保留停靠检查器的槽位，身份就绪后才挂载关联和信息查询，跨主题或离开阅读立即清理。关联和信息使用独立的 page-detail 元数据缓存，只可从成功且未失效的完整详情初始化，不能向聊天提供缺少正文的响应。
 - **Mermaid**：正文在距离视口 300px 内触发绘图，预览和无 IntersectionObserver 的环境立即渲染。按源码与明暗主题缓存最近 32 张成功的图，挂载时区分实例 ID。渲染失败显示源码，保留空绘图容器供切回主题时恢复。
 - **公式复制**：块级公式保留 CopyTool，行内公式共用 InlineMathTools 的无文本按钮模板和点击处理，模板引用保持稳定以保留未变公式的 Range。链接内禁用媒体增强。

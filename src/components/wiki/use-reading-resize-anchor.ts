@@ -43,6 +43,24 @@ export function useReadingResizeAnchor<T extends HTMLElement>(
     const initial = pending && Array.from(blocks).find(block => block.dataset.mdBlockStart === pending.start);
     let anchor = initial ? { block: initial, offset: pending.top } : undefined;
     let settling = !!initial;
+    const sampleAnchor = (currentInset: number) => {
+      if (scroll.scrollTop <= 0) {
+        anchor = undefined;
+        return;
+      }
+      // 块按正文顺序排列。长文章每次滚动只读取对数级别的几何信息。
+      const line = scroll.getBoundingClientRect().top + currentInset + 32;
+      let lo = 0;
+      let hi = blocks.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (blocks[mid].getBoundingClientRect().bottom <= line) lo = mid + 1;
+        else hi = mid;
+      }
+      const block = blocks[lo];
+      anchor = block ? { block, offset: viewportTopWithin(scroll, block) - currentInset } : undefined;
+    };
+
     const measure = () => {
       const nextWidth = root.getBoundingClientRect().width;
       const nextInset = readingInset(root);
@@ -54,21 +72,7 @@ export function useReadingResizeAnchor<T extends HTMLElement>(
           return;
         }
       }
-      if (scroll.scrollTop <= 0) {
-        anchor = undefined;
-        return;
-      }
-      // 块按正文顺序排列。长文章每次滚动只读取对数级别的几何信息。
-      const line = scroll.getBoundingClientRect().top + inset + 32;
-      let lo = 0;
-      let hi = blocks.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1;
-        if (blocks[mid].getBoundingClientRect().bottom <= line) lo = mid + 1;
-        else hi = mid;
-      }
-      const block = blocks[lo];
-      anchor = block ? { block, offset: viewportTopWithin(scroll, block) - inset } : undefined;
+      sampleAnchor(inset);
     };
 
     measure();
@@ -104,8 +108,8 @@ export function useReadingResizeAnchor<T extends HTMLElement>(
     scroll.addEventListener('scroll', onScroll, { passive: true });
     beforeDetach.current = () => {
       if (frame === undefined || transfer.current || !root.isConnected) return;
-      if (scroll.scrollTop > 0) measure();
-      else anchor = undefined;
+      // 此时列宽或目录高度可能已变，不能再把旧偏移补偿回即将移除的列。
+      sampleAnchor(readingInset(root));
     };
     return () => {
       beforeDetach.current = null;
