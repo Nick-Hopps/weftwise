@@ -15,6 +15,9 @@
     "local-codex": { "provider": "codex-cli" },
     "local-agy": { "provider": "antigravity-cli" },
     "local-copilot": { "provider": "github-copilot-cli" },
+    "local-pi": { "provider": "pi-cli" },
+    "local-qwen": { "provider": "qwen-code" },
+    "local-opencode": { "provider": "opencode-cli" },
     "local-claude": { "provider": "claude-code" }
   }
 }

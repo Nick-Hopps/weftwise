@@ -1,5 +1,6 @@
 import type { LanguageModelV2Usage } from '@ai-sdk/provider';
 import { LLMProviderError } from './errors';
+import { openCodeTurn, piTurn, qwenTurn } from './cli-turn';
 import type { CliProvider } from './cli-process';
 
 function fields(value: unknown): Record<string, unknown> {
@@ -12,6 +13,21 @@ function tokens(value: unknown) {
 
 function cliUsage(provider: CliProvider, raw: unknown): LanguageModelV2Usage {
   const usage = fields(raw);
+  if (provider === 'pi-cli' || provider === 'opencode-cli') {
+    // 两者的 input 不含缓存读写。OpenCode 还单列推理输出。
+    const cache = fields(usage.cache);
+    const pi = provider === 'pi-cli';
+    const read = tokens(pi ? usage.cacheRead : cache.read);
+    const write = tokens(pi ? usage.cacheWrite : cache.write);
+    const input = tokens(usage.input);
+    const output = tokens(usage.output);
+    const inputTokens = input === undefined ? undefined : input + (read ?? 0) + (write ?? 0);
+    const outputTokens = output === undefined ? undefined : output + (pi ? 0 : tokens(usage.reasoning) ?? 0);
+    return {
+      inputTokens, outputTokens, cachedInputTokens: read,
+      totalTokens: inputTokens === undefined || outputTokens === undefined ? undefined : inputTokens + outputTokens,
+    };
+  }
   const cachedInputTokens = tokens(provider === 'codex-cli' ? usage.cached_input_tokens
     : provider === 'antigravity-cli' ? usage.cache_read_tokens : usage.cache_read_input_tokens);
   let inputTokens = tokens(usage.input_tokens);
@@ -78,12 +94,37 @@ export function cliEvents(
   function invalid(): never {
     throw new LLMProviderError(provider + ' 返回非单轮事件或请求了客户端工具');
   }
+  // Pi 增量、Qwen 消息都是快照，覆盖前值，不累加；无效或空白快照不能冲掉已报用量。
+  let snapshot: LanguageModelV2Usage | undefined;
+  function rememberUsage(raw: unknown) {
+    const next = cliUsage(provider, raw);
+    if (!next.inputTokens && !next.outputTokens) return;
+    if (next.totalTokens !== undefined || snapshot?.totalTokens === undefined) snapshot = next;
+  }
   function complete(raw: unknown) {
     // 终态确认这一轮的用量。后续协议校验失败也已发生推理。
-    usage = cliUsage(provider, raw);
+    const final = cliUsage(provider, raw);
+    usage = snapshot && (final.totalTokens === undefined || final.totalTokens === 0) ? snapshot : final;
     onUsage?.(usage);
   }
+  const callbacks = {
+    delta, rememberUsage, complete, invalid,
+    failure(detail: unknown): never { throw cliFailure(provider, detail); },
+  };
+  const turn = provider === 'pi-cli' ? piTurn(callbacks)
+    : provider === 'qwen-code' ? qwenTurn(callbacks)
+    : provider === 'opencode-cli' ? openCodeTurn(callbacks) : undefined;
+  let settled = false;
   function onEvent(event: Record<string, unknown>) {
+    if (turn) {
+      if (settled) invalid();
+      const text = turn(event);
+      if (text !== undefined) {
+        finalText = text;
+        settled = true;
+      }
+      return;
+    }
     if (usage) {
       // 每个进程只有一轮。防止借用先前终态执行另一轮尚未完成的工具请求。
       if (provider !== 'claude-code' || event.type === 'result' || event.type === 'stream_event' ||
@@ -191,5 +232,12 @@ export function cliEvents(
     if (onDelta && finalText.length > partial.length) onDelta(finalText.slice(partial.length));
     return { text: finalText, usage };
   }
-  return { onEvent, finish };
+  function close() {
+    // 截断重试、取消或丢失终态时也结算已经报告的消息，不以此认定响应成功。
+    if (!usage && snapshot) {
+      usage = snapshot;
+      onUsage?.(usage);
+    }
+  }
+  return { onEvent, finish, close };
 }

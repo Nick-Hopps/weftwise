@@ -51,7 +51,9 @@ export function clientEnv(provider: CliProvider, auth?: 'weftwise'): NodeJS.Proc
     'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
     'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE',
   ];
-  if (provider === 'codex-cli') {
+  if (provider === 'pi-cli') {
+    names.push('PI_CODING_AGENT_DIR');
+  } else if (provider === 'codex-cli') {
     names.push('CODEX_HOME');
   } else if (provider === 'github-copilot-cli') {
     // 不继承项目 CI 的通用 GitHub 令牌或自动批准开关。
@@ -64,6 +66,20 @@ export function clientEnv(provider: CliProvider, auth?: 'weftwise'): NodeJS.Proc
   const env: NodeJS.ProcessEnv = { NODE_ENV: process.env.NODE_ENV ?? 'production' };
   for (const name of names) if (process.env[name] !== undefined) env[name] = process.env[name];
   if (provider === 'codex-cli' && auth === 'weftwise') env.CODEX_HOME = codexHome();
+  if (provider === 'opencode-cli') {
+    // 保留客户端的模型选择，使用本次进程专属的主代理。显式标题避免额外生成标题。
+    const permission = { '*': 'deny' };
+    env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+      permission, share: 'disabled', snapshot: false, compaction: { auto: false },
+      agent: { weftwise: { mode: 'primary', permission }, title: { disable: true }, summary: { disable: true } },
+    });
+    env.OPENCODE_DISABLE_AUTOUPDATE = '1';
+    env.OPENCODE_DISABLE_MODELS_FETCH = '1';
+    env.OPENCODE_DISABLE_PROJECT_CONFIG = '1';
+    env.OPENCODE_DISABLE_CLAUDE_CODE = '1';
+    env.OPENCODE_DISABLE_EXTERNAL_SKILLS = '1';
+    env.OPENCODE_DISABLE_DEFAULT_PLUGINS = '1';
+  }
   if (provider === 'antigravity-cli') env.AGY_CLI_DISABLE_AUTO_UPDATE = 'true';
   if (provider === 'github-copilot-cli') {
     env.COPILOT_AUTO_UPDATE = 'false';
@@ -73,9 +89,44 @@ export function clientEnv(provider: CliProvider, auth?: 'weftwise'): NodeJS.Proc
   return env;
 }
 
+// Qwen Code 0.31 的安全模式会忽略 --core-tools，--exclude-tools 不展开通配符。
+// 同时限制工具调用数为零，并校验 init，发现新增的工具就拒绝此次响应。
+const qwenExcludedTools = [
+  'web_fetch', 'get_goal', 'update_goal', 'tool_call', 'tool_search', 'skill', 'grep_search', 'glob',
+  'report_findings', 'enter_worktree', 'exit_worktree', 'record_artifact', 'cron_create', 'cron_list',
+  'cron_delete', 'loop_wakeup', 'read_mcp_resource', 'prune_tool_result', 'agent', 'list_agents',
+  'task_stop', 'send_message', 'read_file', 'manage_memory', 'search_memory', 'zoom_image',
+  'write_file', 'edit', 'run_shell_command', 'list_directory', 'web_search', 'todo_write', 'ask_user_question',
+];
+
 function commandFor(provider: CliProvider, model: string, auth?: 'weftwise') {
   if (model.startsWith('-') || /[\0\r\n]/.test(model)) throw new LLMProviderError('CLI 模型名无效');
   const selection = model === 'default' ? [] : ['--model', model];
+  if (provider === 'pi-cli') {
+    return {
+      command: 'pi',
+      args: [
+        '--mode', 'json', '--print', '--no-session', '--no-tools', '--no-extensions', '--no-mcp',
+        '--no-skills', '--no-prompt-templates', '--no-context-files', '--no-approve', '--offline', ...selection,
+      ],
+    };
+  }
+  if (provider === 'qwen-code') {
+    return {
+      command: 'qwen',
+      args: [
+        '--safe-mode', '--approval-mode', 'default', '--max-tool-calls', '0', '--exclude-tools', ...qwenExcludedTools,
+        '--max-session-turns', '1', '--advisor', 'off', '--output-format', 'stream-json',
+        '--include-partial-messages', ...selection,
+      ],
+    };
+  }
+  if (provider === 'opencode-cli') {
+    return {
+      command: 'opencode',
+      args: ['run', '--format', 'json', '--pure', '--title', 'Weftwise', '--agent', 'weftwise', ...selection],
+    };
+  }
   if (provider === 'codex-cli') {
     return {
       command: 'codex',
@@ -201,7 +252,7 @@ export async function runCli({ provider, auth, model, prompt, signal, onEvent }:
         resolve(failure);
       });
       // 提示词的动态内容位于 JSON 中。转义 @，避免 CLI 把原文中的路径当成文件引用。
-      const text = provider === 'antigravity-cli' || provider === 'github-copilot-cli'
+      const text = provider !== 'codex-cli' && provider !== 'claude-code'
         ? prompt.replaceAll('@', '\\u0040') : prompt;
       child.stdin.end(provider === 'antigravity-cli'
         ? JSON.stringify({ event: 'user', message: { content: text } }) + '\n' : text);

@@ -33,7 +33,7 @@
 | `agents/` | Multi-agent 流水线运行时、Skill 播种与 29 个 builtin 工具治理 | [AGENTS.md](./agents/AGENTS.md) |
 | `db/` | Drizzle schema、SQLite 单例、FTS5 与 20 个领域 repository | [AGENTS.md](./db/AGENTS.md) |
 | `jobs/` | SQLite 任务队列、Worker 并发调度、租约心跳与 SSE 事件流 | [AGENTS.md](./jobs/AGENTS.md) |
-| `llm/` | 12 家供应商抽象（含本机 CLI）、任务路由与全部 Prompt/Schema | [AGENTS.md](./llm/AGENTS.md) |
+| `llm/` | 15 种供应商抽象（含本机 CLI）、任务路由与全部 Prompt/Schema | [AGENTS.md](./llm/AGENTS.md) |
 | `services/` | Worker job handlers、审批状态机、Health/Research 编排与同步写入服务 | [AGENTS.md](./services/AGENTS.md) |
 | `sources/` | 上传文件解析、URL 引用持久化、SSRF-safe 抓取与加密认证 grant | [AGENTS.md](./sources/AGENTS.md) |
 | `wiki/` | Saga 事务核心、wikilink 单一真实源、编辑版本、窄写内核与重建恢复 | [AGENTS.md](./wiki/AGENTS.md) |

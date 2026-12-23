@@ -43,6 +43,14 @@ export const clients = {
     tone: 'neutral',
     mark: 'GH',
   },
+  pi: {
+    name: 'settings.models.pi',
+    summary: 'settings.models.pi.summary',
+    help: 'settings.models.pi.help',
+    url: 'https://github.com/earendil-works/pi/tree/main/packages/coding-agent',
+    tone: 'neutral',
+    mark: 'π',
+  },
   kimi: {
     name: 'settings.models.kimi.name',
     summary: 'settings.models.kimi.summary',

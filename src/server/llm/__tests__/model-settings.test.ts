@@ -259,6 +259,9 @@ it('任务目录覆盖设置接口中的所有内置任务，历史配置仅按�
 it.each([
   ['local-agy', 'antigravity-cli', 'agy'],
   ['local-copilot', 'github-copilot-cli', 'copilot'],
+  ['local-pi', 'pi-cli', 'pi'],
+  ['local-qwen', 'qwen-code', 'qwen'],
+  ['local-opencode', 'opencode-cli', 'opencode'],
 ])('%s 选用前不写，保存后可实际路由，恢复默认不污染专用任务', (profile, provider, connection) => {
   const view = readModels();
   expect(view.profiles).toContainEqual(expect.objectContaining({ id: profile, provider, connection, missingKey: false }));
@@ -271,9 +274,12 @@ it.each([
   expect(raw().tasks['ingest:image']).toEqual(fixture().tasks['ingest:image']);
 });
 
-it('在两个新增 CLI 间切换，不向其他服务转发旧 API 的私有头', () => {
+it('在多个 CLI 间切换，不向其他服务转发旧 API 的私有头', () => {
   save('query', { profile: 'local-agy', model: 'default' });
   save('query', { profile: 'local-copilot', model: 'default' });
+  save('query', { profile: 'local-pi', model: 'default' });
+  save('query', { profile: 'local-qwen', model: 'default' });
+  save('query', { profile: 'local-opencode', model: 'default' });
   expect(() => save('query', { profile: 'b', model: 'other' })).toThrow('headers');
   save('query', { profile: 'a', model: 'text' });
   expect(raw().tasks.query.headers).toEqual(fixture().tasks.query.headers);
