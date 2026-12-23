@@ -1,0 +1,139 @@
+[根目录](../../AGENTS.md) > [src](../) > **app**
+
+> 一旦本文件夹内的页面路由、API 契约、样式入口或架构边界发生变化，请同步更新本文档。
+
+# `src/app/` — Next.js App Router
+
+## 模块职责
+
+承载全应用的路由层与 HTTP 接口层，分为两部分：
+1. **页面路由**（`(app)/` 路由组）— 基于 `Shell` 布局的桌面/移动界面，所有私有子组件置于 `(app)/_components/`。
+2. **API 路由**（`api/`）— Next.js Route Handlers（全部声明 `export const runtime = 'nodejs'`）。后台长任务只入队交给独立 worker 并立即返回 `202 + jobId`；同步编辑、审批执行、应用状态写入由 Web 调 `src/server/*` 完成；Query 与解释卡片正文在 Web 侧流式生成。
+
+## 核心约束与边界
+
+- **鉴权与 CSRF**：写接口与敏感读接口顶部必须调用 `requireAuth(request)`；浏览器发起的 POST/PUT/PATCH/DELETE 同时调用 `requireCsrf(request)`。SSE 因 EventSource 无法发自定义 header，允许 `?apiKey=` 兜底（`src/server/middleware/auth.ts`）。
+- **Subject 解析**：工作区上下文路由统一调用 `resolveSubjectFromRequest(request, { required, body })`（ID 优先于 slug；未知 ID 404；缺失且 `required: true` 返回 400，非必填走只读 `getFallbackSubject()`）。路径资源 ID 路由按实体归属校验，跨 subject 统一 404。
+- **页面身份同步**：`(app)/page.tsx`、`(app)/wiki/[...slug]/page.tsx`、`(app)/sources/[id]/page.tsx` 由服务端解析主题后挂载 `PageSubjectSync` 同步客户端 store/cookie；Wiki 路由共用 `locatePage`（当前主题 → alias 重定向 → 无显式 `?s=` 且仅一个其他主题命中时直接渲染 → 多命中提示 → 404）。
+- **禁止客户端越界**：前端组件与页面客户端代码禁止直接 import `@/server/*`。
+- **加载与动效**：`(app)/loading.tsx` 复用 `PageSkeleton` 承担导航过渡态；`motion.css` 跟随系统减少动效偏好，单栏阅读页只做淡入避免扰动段落高度计算。
+- **`POST /api/health/remediations` 契约**：`lintJobId` 作 CAS token，`findingIds`（1–100 条 64 位小写 hex）去重排序后写入 `job.paramsJson.remediationContext`；仅接受 `fix | curate | re-ingest`（`research` 固定返回 400 `research-uses-brief-flow`，走 `/api/research/brief` → 弹窗确认 → `/api/research` 或 `/api/ingest`）；快照过期或 finding 缺失整体 409 `stale-snapshot`。
+
+## 成员清单
+
+### 根布局、资产与样式
+
+| 文件 | 职责 |
+|------|------|
+| `layout.tsx` | 根布局：服务端注入阅读字体/字号/行距/宽度，内联初始化配色与减少动效，挂载 `Providers` |
+| `icon.svg` / `apple-icon.png` / `opengraph-image.png` / `opengraph-image.alt.txt` | 自适应双带 w 图标、Apple touch icon 与分享图资产 |
+| `globals.css` | Tailwind、明暗配色、纸面、高亮混合与全局样式令牌 |
+| `exploration.css` | 探索首页、续读卡片与局部图容器样式 |
+| `workspace-tools.css` | 编辑、采集、书架与知识管理页布局样式 |
+| `workspace-settings.css` | 设置中心双栏布局、预览与小屏适配样式 |
+| `workspace-tasks.css` | 顶栏任务面板、消息提示与阶段指示样式 |
+| `motion.css` | 路由、弹窗、抽屉、侧栏与按钮过渡动画（110/180/220ms 令牌） |
+
+### 页面路由（`(app)/`）
+
+| 文件 | 职责 |
+|------|------|
+| `(app)/layout.tsx` | 主应用骨架（`Shell` + `ErrorBoundary`） |
+| `(app)/loading.tsx` | 导航过渡骨架屏（复用 `PageSkeleton`） |
+| `(app)/page.tsx` | 探索首页（Server Component）：统计、未读完续读、局部图、到期复习、最近更新与空主题引导 |
+| `(app)/wiki/[...slug]/page.tsx` | Wiki 阅读页（SSR）：统一定位、正文版本、学习路线导航与 `resume=1` 续读 |
+| `(app)/wiki/edit/[...slug]/page.tsx` | 整文件编辑页：校验目标主题与规范 slug，源码/分屏/预览共用草稿与版本 |
+| `(app)/ingest/page.tsx` | 资料采集工作台（自动识别、文件、文本、URL、研究主题与 `?task=` 详情恢复） |
+| `(app)/sources/page.tsx` | 来源目录（按格式/关键词筛选、预览、关联与孤儿来源重采/删除） |
+| `(app)/sources/[id]/page.tsx` | 单来源原文阅读页 |
+| `(app)/subjects/page.tsx` | 主题书架/列表管理、外观配置与 ZIP 导入导出 |
+| `(app)/health/page.tsx` | 知识库体检工作台（lint 触发、findings 筛选、逐条/批量处置与 Research backlog） |
+| `(app)/history/page.tsx` | 当前主题版本历史（diff / 确认回滚）与阅读记录 |
+| `(app)/tags/page.tsx` | 标签目录、覆盖统计与 Review 治理工作台 |
+| `(app)/tags/[tag]/page.tsx` | 单标签及多标签 AND/OR 组合浏览页 |
+| `(app)/tasks/page.tsx` | 跨主题任务中心（`?task=` 精确定位与日志详情） |
+
+### 路由私有组件（`(app)/_components/`）
+
+| 文件 | 职责 |
+|------|------|
+| `(app)/_components/dashboard-hero.tsx` | 空主题引导卡片 |
+| `(app)/_components/dashboard-ingest-hero.tsx` | 首页快速选文件与运行中采集进度 |
+| `(app)/_components/ingest-workbench.tsx` | 采集工作台主容器（自动/四手动入口、草稿、目标主题、多文件去重与并行切换） |
+| `(app)/_components/ingest-entry.tsx` | 自动输入识别/纠正与近期采集列表 |
+| `(app)/_components/ingest-task-switcher.tsx` | 并行 Ingest 任务切换条 |
+| `(app)/_components/ingest-live-view.tsx` | 实时采集视图（计划、阶段、首读选择、续跑与独立错误展示） |
+| `(app)/_components/ingest-paper.tsx` | 只读草稿纸面、实时大纲、带认证配图与原文对照（容器查询自适应双栏） |
+| `(app)/_components/ingest-auth-dialog.tsx` | URL 401/403 登录授权弹窗（按任务/挑战/来源隔离输入） |
+| `(app)/_components/use-research-brief-draft.ts` | 「研究主题」提示词弹窗状态与 sessionStorage 暂存/去重 |
+| `(app)/_components/source-viewer.tsx` | 按来源格式渲染原文与 Markdown 纸面视图 |
+
+### HTTP API 路由（`api/`）
+
+| 路径 | 方法 | 职责 |
+|------|------|------|
+| `api/subjects/route.ts` | GET / POST | 列出主题（含外观/页数/来源数）/ 创建主题 |
+| `api/subjects/[id]/route.ts` | GET / PATCH / DELETE | 主题详情 / 更新信息（改名经 Saga 同步元页面标题）/ 级联删除（零主题时补 `general`） |
+| `api/subjects/[id]/export/route.ts` | GET | 持 vault 锁导出主题 ZIP 归档 |
+| `api/subjects/import/route.ts` | POST | 导入主题 ZIP 归档（上限 200MB，冲突 409） |
+| `api/pages/route.ts` | GET | 列出当前主题页面（按学习路线排序，meta 页置后） |
+| `api/pages/[...slug]/route.ts` | GET / PUT / DELETE | 读取（默认 / `view=preview\|edit\|search-preview`）/ 带版本整文件保存（标题联动 relink）/ 删除页面 |
+| `api/assets/[...path]/route.ts` | GET | 读取 vault 内 subject-scoped 图片资产 |
+| `api/card-assets/[id]/route.ts` | GET | 读取 DB 中未并入正文的解释卡片例图 |
+| `api/sources/route.ts` | GET | 来源列表（无 `slug`）或页面 Sources 分栏文档 DTO（带 `slug`） |
+| `api/sources/[id]/route.ts` | GET / DELETE | 单来源有界预览 / 删除孤儿来源（零关联且无在途任务守卫） |
+| `api/sources/[id]/raw/route.ts` | GET | 读取原始上传文件（HTML 带沙箱限制） |
+| `api/sources/[id]/reingest/route.ts` | POST | 孤儿来源重采集（可续传则 requeue，否则新建 ingest job） |
+| `api/ingest/route.ts` | GET / POST | 近期采集摘要 / 文件、文本、批量 URL（≤20）或提示词简报持久化并入队 |
+| `api/query/route.ts` | POST | 流式 agentic 问答（统一意图分类、选区版本校验、引用落库、重置确认与 `save-to-wiki` 入队） |
+| `api/conversations/route.ts` | GET | 列出当前主题会话 |
+| `api/conversations/[id]/route.ts` | GET / PATCH / DELETE | 读取会话消息 / 重命名 / 删除会话 |
+| `api/pending-actions/route.ts` | GET | 按 `conversationId` 列出待审批操作 |
+| `api/pending-actions/error-response.ts` | — | `PendingActionError` 到 HTTP 响应的统一映射 |
+| `api/pending-actions/[id]/approve/route.ts` | POST | 重新规划并执行已持久化预览（Saga 或原子工作流启停，陈旧 409） |
+| `api/pending-actions/[id]/reject/route.ts` | POST | 拒绝 pending 审批操作 |
+| `api/tag-actions/route.ts` | GET / POST | Tags 工作台 `tag-batch` 预览创建与审批恢复 |
+| `api/lint/route.ts` | POST | 入队 `lint` 发现任务（单主题或 `{ allSubjects: true }`） |
+| `api/lint/latest/route.ts` | GET | 最近一次 completed lint 的 `HealthSnapshot`（含未解决项与只读 `handledFindings`） |
+| `api/health/remediations/route.ts` | POST | Health 统一处置入口（`fix \| curate \| re-ingest`，CAS 校验与原子去重） |
+| `api/curate/route.ts` | POST | 入队当前主题 `curate` 策展任务 |
+| `api/fix/route.ts` | POST | 入队当前主题 `fix` 修复任务 |
+| `api/research/route.ts` | POST | 入队联网研究任务（`findingIds + lintJobId` 或 `topic`，可选 `brief`） |
+| `api/research/brief/route.ts` | POST | 同步生成 1–10 条可编辑研究简报（不落库） |
+| `api/research-backlog/route.ts` | GET | 列出当前主题待研究问题队列 |
+| `api/research-backlog/[id]/route.ts` | PATCH | 更新待研究问题状态 |
+| `api/research-runs/error-response.ts` | — | `ResearchApprovalServiceError` 与非法选区响应映射 |
+| `api/research-runs/[id]/route.ts` | GET | 读取脱敏 `ResearchRunView` |
+| `api/research-runs/[id]/approve/route.ts` | POST | 按稳定 candidate ID 原子批准并入队取文 coordinator |
+| `api/research-runs/[id]/refetch/route.ts` | POST | `awaiting-ingest` 阶段重取失败/需登录候选（支持凭据 grant） |
+| `api/research-runs/[id]/ingest/route.ts` | POST | 确认已取文候选并入队单个多源 ingest job |
+| `api/research-runs/[id]/reselect/route.ts` | POST | 导入失败后归档旧审批并解冻原候选快照重选 |
+| `api/research-runs/[id]/retry/route.ts` | POST | 经 Research 专用状态机重试失败导入 |
+| `api/research-runs/[id]/dismiss/route.ts` | POST | 显式忽略 `awaiting-approval` 的 run |
+| `api/jobs/route.ts` | GET | 任务列表与 `view=overview\|tracked\|center` 摘要/分页查询 |
+| `api/jobs/[id]/route.ts` | GET | 读取单个任务详情 |
+| `api/jobs/[id]/events/route.ts` | GET | SSE 任务事件流（支持 `Last-Event-Id` 续播与 `format=history` 批量回放） |
+| `api/jobs/[id]/preview/route.ts` | GET | 采集任务只读预览（按 slug、来源摘录、临时 WebP 或已完成目录） |
+| `api/jobs/[id]/cancel/route.ts` | POST | 协作式取消任务（同事务写终态事件，提交后触发 Research 对账） |
+| `api/jobs/[id]/retry/route.ts` | POST | 失败 Ingest 重试（含回滚源重建与 Research child 原子恢复） |
+| `api/jobs/[id]/url-auth/route.ts` | POST | 401/403 URL 凭据授权（校验最新挑战事件、建加密 grant 并重排） |
+| `api/history/route.ts` | GET | 当前主题 Saga 操作时间线 |
+| `api/history/[id]/diff/route.ts` | GET | 单次操作 `preHead..postHead` unified diff |
+| `api/history/[id]/revert/route.ts` | POST | 前向 Saga 回滚操作 |
+| `api/search/route.ts` | GET | 当前主题或 `scope=all` 跨主题搜索（`recent=1` 返回最近阅读） |
+| `api/graph/route.ts` | GET | 当前主题有效页面与去重有向边图谱数据 |
+| `api/evidence/route.ts` | POST | 追加逐页掌握度证据（写前校验 slug 存在） |
+| `api/mastery/route.ts` | GET | 全量 lite / 单页完整 verdict / `due=1` 到期复习清单 |
+| `api/quiz-variant/route.ts` | POST | 校验测验块指纹后生成临时换情境练习题（无写入） |
+| `api/reading-progress/route.ts` | GET / POST | 跨设备阅读进度读取/差异对比与 `save`/`acknowledge` 写入 |
+| `api/explain-cards/route.ts` | GET / POST / PATCH | 列出、流式生成/重试或整页折叠深入解释卡片 |
+| `api/explain-cards/[id]/route.ts` | PATCH / DELETE | 带基准编辑、折叠、释放超时生成或删除解释卡片 |
+| `api/explain-cards/[id]/merge/route.ts` | POST | 带基准将解释卡片与引用例图经同一 Saga 并入正文 |
+| `api/highlights/route.ts` | GET / POST | 列出或创建单块选区高亮（DB 主存） |
+| `api/highlights/[id]/route.ts` | PATCH / DELETE | 修改高亮颜色或删除高亮 |
+| `api/profile/route.ts` | GET / PUT | 读写本地读者背景与引导状态 |
+| `api/settings/route.ts` | GET / PUT | 读写全局设置（`?view=workspace` 返回脱敏工作台视图） |
+| `api/settings/models/route.ts` | GET / PUT / POST | 脱敏模型路由读写与本机 Codex 独立登录状态机（即使未配 `WIKI_API_KEY` 仍强制回环 Host、存在时的 `Sec-Fetch-Site: same-origin` 与同源 `Origin`；写请求仅接受同源 `application/json`；经本路由 `json()` 返回的响应（含认证链接）均设置 `Cache-Control: no-store, private`） |
+| `api/usage/route.ts` | GET | App 级或按 `subjectId` 聚合的 LLM 用量统计 |
+| `api/session/route.ts` | POST | 用 `WIKI_API_KEY` 换取 HttpOnly `wiki_session` cookie |
+| `api/reset/route.ts` | POST | 全局或单主题危险重置（全局重置确保 `general` 存在并清理全关联表） |

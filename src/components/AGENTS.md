@@ -1,0 +1,48 @@
+[根目录](../../AGENTS.md) > [src](../) > **components**
+
+> 一旦本文件夹内的设计系统原语、工作台骨架、子目录划分或组件边界发生变化，请同步更新本文档。
+
+# `src/components/` — React UI 组件
+
+## 模块职责
+
+承载全应用的客户端 React 视图与交互组件，按职责分为无业务依赖的**设计系统原语**（`ui/`）与按领域划分的**业务组件**（`layout/`、`wiki/`、`chat/`、`search/`、`graph/`、`dashboard/`、`health/`、`history/`、`sources/`、`subjects/`、`tags/`、`tasks/`、`shared/`）。
+
+## 核心约束与边界
+
+- **客户端屏障**：所有使用 React state/effect 或浏览器 API 的文件顶部必须声明 `'use client'`；禁止直接 import `@/server/*`。
+- **通信与 Subject**：所有接口请求统一经 `@/lib/api-fetch` 与 `useApiFetch()`（GET 自动附 `?subjectId=`，POST/PUT/PATCH 在 body 显式传 `subjectId`），禁止手写裸 `fetch('/api/...')`。
+- **Subject 事实源**：页面路由以服务端渲染后挂载的 `subjects/page-subject-sync.tsx::PageSubjectSync` 为当前主题事实源，`providers.tsx::SubjectsBootstrap` 仅作兜底（守卫「store 先变、URL 后到」的竞态窗口）。
+- **状态分层**：本机 UI 偏好与工作区状态存 `stores/ui-store.ts`（版本以 `UI_STORE_VERSION` 为准）；全局设置、读者背景等服务端事实走 React Query，不镜像到 Zustand。
+- **样式与遮罩**：样式一律走 Tailwind + `cn()` + CSS 变量主题令牌；写在页面 JSX 中的全屏弹窗必须包在 `ui/overlay-portal.tsx::OverlayPortal` 中挂载至 `document.body`，并通过 `hooks/use-dialog-focus.ts` 与 `hooks/use-motion-presence.ts` 维护焦点栈与退场动效。
+- **正文交互与渲染边界**：仅 Wiki 阅读页向 `wiki/page-renderer.tsx` 显式授予 `interactive` 能力（quiz 判分与换题）；高亮走独立几何覆盖层（`highlights-layer.tsx`），不改写正文 DOM 结构；未并入解释卡与高亮只写 DB。
+- **Health 门控边界**：`health/health-view.tsx` 与 `remediation-ui.ts` 按 `action + target` 粒度门控（逐条与批量互不阻塞），客户端仅渲染服务端 `HealthSnapshot.remediations` 返回的 plan 动作，不按 finding type 猜测动作。
+
+## 成员清单
+
+### 顶层 Providers 与错误边界
+
+| 文件 | 职责 |
+|------|------|
+| `providers.tsx` | 根客户端容器：`QueryClientProvider`、`DeviceAppearance`、`SubjectsBootstrap`、`GlobalJobTracker` 与全局弹层 |
+| `i18n-provider.tsx` | 客户端国际化上下文（`I18nProvider` / `useI18n`）与 locale cookie 同步 |
+| `error-boundary.tsx` | React 错误边界，包裹 `(app)/layout.tsx` 主内容区 |
+
+### 领域子目录
+
+| 目录 | 成员文件 | 职责 |
+|------|----------|------|
+| `ui/` | `button.tsx`, `icon-button.tsx`, `input.tsx`, `filter-input.tsx`, `kbd.tsx`, `panel.tsx`, `tag.tsx`, `separator.tsx`, `tabs.tsx`, `switch.tsx`, `segmented.tsx`, `select.tsx`, `workspace-page.tsx`, `management-browser.tsx`, `motion-disclosure.tsx`, `overlay-portal.tsx` | 无业务逻辑设计系统原语（CVA + Tailwind + CSS 变量）、知识管理双栏骨架与全屏遮罩 portal |
+| `layout/` | `shell.tsx`, `workspace-layout.ts`, `panel-resizer.tsx`, `header.tsx`, `sidebar.tsx`, `sidebar-article.tsx`, `sidebar-order.ts`, `subject-switcher.tsx`, `context-panel.tsx`, `context-panel-sheet.tsx`, `context-panel-context-tab.tsx`, `context-panel-chat-tab.tsx`, `reading-dock.tsx`, `ask-ai-floating-panel.tsx`, `settings-dialog.tsx`, `settings-nav.tsx`, `settings-content.tsx`, `settings-categories.ts`, `settings-rows.tsx`, `settings-forms.tsx`, `settings-appearance.tsx`, `settings-models.tsx`, `settings-model-routes.tsx`, `use-reading-preferences.ts`, `use-workspace-shortcuts.ts`, `shortcuts-dialog.tsx` | 应用骨架（固定左栏、主工作区、可停靠/抽屉式 `ContextPanel` 与悬浮 Ask AI 面板）、八分类设置中心与全局快捷键 |
+| `wiki/` | `wiki-reading-view.tsx`, `page-renderer.tsx`, `page-actions.tsx`, `page-skeleton.tsx`, `page-notes-list.tsx`, `frontmatter-display.tsx`, `callout-icon.tsx`, `article-toc.tsx`, `reading-progress.tsx`, `reading-position.ts`, `reading-tracker.ts`, `reading-visit.ts`, `reading-updates.tsx`, `reading-connections.tsx`, `reading-footer.tsx`, `reading-media.tsx`, `use-page-read-beacon.ts`, `use-reader-popover.ts`, `use-reading-resize-anchor.ts`, `wiki-link.tsx`, `wiki-link-peek.tsx`, `tag-link.tsx`, `quiz-block.tsx`, `mermaid-diagram.tsx`, `mermaid-svg.tsx`, `mermaid-preview.tsx`, `mermaid-theme.ts`, `selection-ask-button.tsx`, `explain-cards-layer.tsx`, `explain-card.tsx`, `highlights-layer.tsx`, `highlight-swatches.tsx`, `highlight-edit-popover.tsx`, `source-comparison.tsx`, `source-position.ts`, `html-source-frame.tsx`, `url-source-preview.tsx`, `page-editor.tsx`, `page-editor-pages-query.ts`, `md-editor.tsx`, `editor-tools.tsx`, `editor-state.ts`, `editor-compare.tsx`, `editor-preview.tsx`, `deferred-editor-preview.tsx`, `retitle-notice.tsx` | Wiki 阅读器（进度追踪、目录、双链预览、Mermaid/KaTeX/媒体、测验自评与换题、四色高亮覆盖层、深入解释卡、原文对照）与版本化 Markdown 编辑器 |
+| `chat/` | `chat-interface.tsx`, `use-chat-draft.ts`, `chat-toolbar.tsx`, `conversation-switcher.tsx`, `chat-message.ts`, `message-list.tsx`, `message-scroll.ts`, `message-stream-batcher.ts`, `pending-action-card.tsx`, `pending-action-state.ts`, `reset-confirmation-state.ts`, `save-to-wiki-button.tsx` | Ask AI 多轮对话、选区/页面/来源引用管理、流式合帧渲染、审批预览卡片、重置二次确认与保存到 Wiki |
+| `search/` | `command-palette.tsx`, `search-preview.tsx` | `⌘K` 跨/单主题搜索、最近阅读、`>` 快捷指令模式与右侧实时片段预览 |
+| `dashboard/` | `explorer.tsx`, `exploration.ts`, `full-map.tsx`, `continue-reading.tsx`, `recent-pages.tsx`, `due-for-review.tsx`, `reading-art.tsx` | 探索首页：未读完续读、局部知识图探索器、全图入口、到期复习清单与最近更新 |
+| `graph/` | `use-wiki-graph.ts`, `graph-data.ts`, `graph-layout.ts`, `force-simulation.ts`, `graph-stylesheet.ts`, `graph-labels.tsx`, `label-placement.ts`, `graph-navigator.tsx`, `mini-graph-view.tsx`, `fullscreen-graph.tsx`, `mastery-layer.ts`, `mastery-inspector.tsx`, `empty-graph-state.tsx` | Cytoscape 迷你图与全屏图谱、避让标签布局及结构/掌握度双模式图层与证据检视器 |
+| `health/` | `health-view.tsx`, `finding-browser.tsx`, `finding-row.tsx`, `lint-findings.ts`, `remediation-ui.ts`, `postcondition-summary.ts`, `research-backlog-section.tsx`, `research-brief-dialog.tsx`, `research-candidates-dialog.tsx` | 知识库体检工作台、按 `action+target` 门控的逐条/批量处置、研究提示词弹窗与候选审批/取文确认 |
+| `history/` | `operation-list.tsx`, `operation-diff.tsx`, `revert-button.tsx` | 版本历史与阅读记录双栏视图、按文件分类 diff 与前向 Saga 确认回滚 |
+| `sources/` | `sources-view.tsx` | 来源目录、格式筛选、有界预览及孤儿来源重采/删除 |
+| `subjects/` | `subject-badge.tsx`, `subject-dialog.tsx`, `import-conflict-dialog.tsx`, `augmentation-field.tsx`, `page-subject-sync.tsx`, `subjects-api.ts`, `use-subject-directory.ts` | 主题外观、创建/编辑弹窗、ZIP 导入冲突处理、目录查询与页面声明主题同步 |
+| `tags/` | `tags-index-view.tsx`, `tag-pages-view.tsx`, `tag-review-queue.tsx`, `tag-governance-dialog.tsx`, `tag-governance-state.ts`, `use-tag-search-params.ts`, `tags-route-fallback.tsx` | 标签索引、多标签 AND/OR 组合浏览、Review 队列与 Rename/Merge/Delete 审批治理 |
+| `tasks/` | `task-center.tsx`, `task-detail.tsx`, `task-actions.tsx` | 跨主题任务中心列表、全量历史 SSE 日志详情及取消/重试/URL 认证动作 |
+| `shared/` | `weftwise-mark.tsx`, `reading-ring.tsx`, `global-job-tracker.tsx`, `jobs-panel.tsx`, `jobs-panel-state.ts`, `task-status.tsx`, `job-detail-dialog.tsx`, `tool-activity-icon.tsx`, `url-auth-recovery-state.ts`, `scrollbar-autohide.tsx` | 双带 w 标志、阅读进度环、全局任务轮询/通知面板、工具活动图标与浮动滚动条 |

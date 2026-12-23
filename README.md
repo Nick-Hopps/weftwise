@@ -171,7 +171,7 @@ flowchart TB
 4. **工具权限按运行上下文收缩**：Query 只能读取或提案；Fix、Curate 等写工具还需要匹配的 profile、页面范围和 job capability。
 5. **Subject 贯穿全链路**：API、任务、检索、页面身份、文件路径和提交记录都携带 Subject，跨主题链接必须显式声明。
 
-更深入的代码导览见 [`docs/TOUR.md`](./docs/TOUR.md)，完整架构导航见 [`CLAUDE.md`](./CLAUDE.md)。
+完整架构导航见 [`AGENTS.md`](./AGENTS.md)。
 
 ## 快速开始
 
@@ -386,16 +386,19 @@ src/
 └── stores/          # Zustand 客户端 UI 状态
 ```
 
-各模块的边界和开发约定记录在对应目录的 `CLAUDE.md` 中：
+各模块的边界和开发约定记录在对应目录的 `AGENTS.md` 中（同目录 `CLAUDE.md` 指向 `./AGENTS.md`）：
 
-- [`src/app/CLAUDE.md`](./src/app/CLAUDE.md)
-- [`src/components/CLAUDE.md`](./src/components/CLAUDE.md)
-- [`src/server/CLAUDE.md`](./src/server/CLAUDE.md)
-- [`src/server/agents/CLAUDE.md`](./src/server/agents/CLAUDE.md)
-- [`src/server/db/CLAUDE.md`](./src/server/db/CLAUDE.md)
-- [`src/server/jobs/CLAUDE.md`](./src/server/jobs/CLAUDE.md)
-- [`src/server/llm/CLAUDE.md`](./src/server/llm/CLAUDE.md)
-- [`src/server/wiki/CLAUDE.md`](./src/server/wiki/CLAUDE.md)
+- [`src/app/AGENTS.md`](./src/app/AGENTS.md)
+- [`src/components/AGENTS.md`](./src/components/AGENTS.md)
+- [`src/lib/AGENTS.md`](./src/lib/AGENTS.md)
+- [`src/server/AGENTS.md`](./src/server/AGENTS.md)
+- [`src/server/agents/AGENTS.md`](./src/server/agents/AGENTS.md)
+- [`src/server/db/AGENTS.md`](./src/server/db/AGENTS.md)
+- [`src/server/jobs/AGENTS.md`](./src/server/jobs/AGENTS.md)
+- [`src/server/llm/AGENTS.md`](./src/server/llm/AGENTS.md)
+- [`src/server/services/AGENTS.md`](./src/server/services/AGENTS.md)
+- [`src/server/sources/AGENTS.md`](./src/server/sources/AGENTS.md)
+- [`src/server/wiki/AGENTS.md`](./src/server/wiki/AGENTS.md)
 
 ## 开发约定
 
@@ -405,4 +408,4 @@ src/
 - 修改检索算法或参数时，必须附带 `npm run eval:retrieval` 的前后指标；修改 writer/enricher 讲解指令时，附带 `npm run eval:comprehensibility` 同源样本前后评分。
 - 修复缺陷先写失败测试；完成前至少运行相关测试、类型检查和 `git diff --check`。
 
-欢迎从 [`docs/TOUR.md`](./docs/TOUR.md) 开始阅读代码。品牌资产与使用规范位于 [`docs/brand/`](./docs/brand/README.md)。
+欢迎从 [`AGENTS.md`](./AGENTS.md) 开始了解代码结构。品牌资产与使用规范位于 [`docs/brand/`](./docs/brand/README.md)。

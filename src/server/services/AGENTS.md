@@ -1,0 +1,101 @@
+[根目录](../../../AGENTS.md) > [src](../../) > [server](../) > **services**
+
+> 一旦本文件夹内的任务处理器、审批状态机、Health/Research 编排或同步写入服务发生变化，请同步更新本文档。
+
+# `src/server/services/` — 业务编排与任务处理器
+
+## 模块职责
+
+编排 LLM、多 Agent 流水线、持久化写入审批、Health 体检修复、Research 联网研究与独立应用状态。后台任务型 service 通过 `worker-entry.ts` 的 side-effect import 注册 handler；其余文件为 Web/Worker 共用的同步服务、纯函数与状态机。
+
+## 核心约束与边界
+
+- **Worker Handler 注册**：`worker-entry.ts` 共注册 12 个任务处理器——`ingest`、`lint`、`save-to-wiki`（`query-service`）、`embed-index`、`curate`、`re-enrich`、`fix`、`research`、`research-import`、`image-insert`、`card-image`、`reading-path`；新增任务类型必须同步扩展 `contracts.ts::Job['type']` 并在 `worker-entry.ts` 引入。
+- **强 Subject 校验**：除显式全量 `lint` 外，所有业务编排强制校验 `subjectId`，按当前 Subject 隔离页面、来源、操作与证据。
+- **Query 只读与提案边界**：`query-service.ts` 经 `classifyQueryIntent` 收窄为 `read / propose / image-insert`，永不持有真实写工具；引用经 `citation-extract.ts` 流后确定性解析（零二次 LLM 调用），coverage 缺口异步写入 `research_backlog`。
+- **PendingAction 审批闭环**：`pending-action-service.ts` 规范化并哈希服务端 payload，批准前零写入/零生图；批准时原子 claim、重算 plan 与 `expectedPreHead`，陈旧返回 409 并刷新预览；workflow 启停与 `applied` 在同一 SQLite IMMEDIATE 事务提交。
+- **Health 处置与归因**：`remediation-service.ts` 对 `lintJobId` 做 CAS 与原子去重；`remediation-status.ts` 只移除已确认 `fixed` 的 finding，`skipped` / `failed` 留在未解决列表标注真实状态；Fix 写白名单对 `contradiction` 并入 `evidence[].pageSlug`，`missing-crossref` 复检走确定性 `hasSameSubjectLinkTo`，Curate 孤页归因走入链检查而非 `touchedSlugs`。
+- **Research 两段审批（Phase 2C）**：discovery 持久化稳定 run/candidate 快照 → 用户按 candidate ID 批准取文（`research-import-service` 置 `awaiting-ingest`）→ 用户确认已取文候选入队单个多源 `ingest` job；reconciler 幂等对账 delivery lineage 与逐 finding 终态。
+- **Ingest 收口边界**：`ingest-service.ts::finalizeIngest` 在 service 层确定性渲染 `index.md` / `log.md`（零 LLM）、刷新 `pathSummary` 与主题学习路线清单、导入核查网页源，并经 `commitPending` 一次 Saga 提交。
+
+## 成员清单
+
+### Ingest、Re-enrich、学习路线与元页面
+
+| 文件 | 职责 |
+|------|------|
+| `ingest-service.ts` | `'ingest'` handler：来源加载、预检、4 阶段 Agent 流水线、断点续传、学习路线与 `finalizeIngest` 提交 |
+| `ingest-prep.ts` | Ingest 预算预检、分块/内联阈值、单页 token 估算与续传折减纯函数 |
+| `ingest-preview.ts` | 只读采集快照服务：按优先级读取核查/增强/配图/初稿、来源对照摘录与已完成目录 |
+| `ingest-difficulty.ts` | 从 planner 计划条目提取并规范化概念难点先验（`extractDifficultyPriors`） |
+| `prompt-ingest-service.ts` | 提示词简报落盘为 `prompt` 来源并入队单源 `ingest` job |
+| `source-reingest.ts` | 孤儿来源重采集服务（可续传则原子 requeue，否则新建 `ingest` job） |
+| `reenrich-service.ts` | `'re-enrich'` handler：难点探针驱动三阶段流水线（`supplement` → `enricher` → `verify`） |
+| `reenrich-enqueue.ts` | `validateReenrichTarget` 与 `enqueueReenrich` 无副作用入队 helper |
+| `reading-path-service.ts` | 学习路线核心：`pathSummary` 生成与 `computeReadingPath`（整体重排 / 标题全景 / 检索兜底） |
+| `reading-path-pending.ts` | Ingest / Re-enrich 共用：为 `ctx.pending` 本批页回写 `pathSummary` |
+| `reading-path-enqueue.ts` | 无 handler 副作用的 `reading-path` 去重入队 helper（`tryEnqueueReadingPath`） |
+| `reading-path-job.ts` | `'reading-path'` handler：补缺摘要 → 重排 → 现读正文一次 Saga 落地 |
+| `subject-meta-sync.ts` | Subject 改名后经 Saga 同步 `index.md` / `log.md` 标题（Web 同步调用） |
+| `embedding-service.ts` | `'embed-index'` handler：Saga 外增量回填页面向量嵌入并清理孤儿向量 |
+| `embedding-enqueue.ts` | 无 handler 副作用的 `embed-index` 持久化入队 helper（支持嵌套事务） |
+
+### Query、阅读交互、审批与通用写服务
+
+| 文件 | 职责 |
+|------|------|
+| `query-service.ts` | 流式/非流式 agentic 问答、异步 coverage 评估与 `'save-to-wiki'` handler |
+| `query-intent.ts` | 统一结构化意图分类（`read / propose / direct-reenrich / image-insert / reset-*`） |
+| `query-tools.ts` | Query 侧 `ToolContext`（当前/跨 Subject 证据、可选 `web.search` 与 `AccessedPages`） |
+| `citation-extract.ts` | Ask AI 内联 `[[wikilink]]` 与联网 URL 来源的流后确定性解析纯函数 |
+| `conversation-title.ts` | 确定性会话标题派生纯函数 |
+| `page-write.ts` | 页面写入共享包装：系统页保护、create/update/patch/delete/metadata/link 与 embed 回填 |
+| `history-tools.ts` | History 时间线、diff 与前向 Saga 回滚规划/执行（API 与 Query 共用） |
+| `workflow-tools.ts` | Active Subject 脱敏任务状态与工作流启停/取消规划服务 |
+| `pending-action-payload.ts` | 审批 payload strict 规范化与 canonical SHA-256 hash |
+| `pending-action-service.ts` | PendingAction 创建预览、原子批准/拒绝与陈旧重算状态机 |
+| `pending-action-finalizer.ts` | Embedding/工作流启停与 `action applied` 的 SQLite 原子最终化 |
+| `pending-action-maintenance.ts` | PendingAction TTL 过期、崩溃恢复、finalizer 重试与 GC |
+| `image-insert-service.ts` | `'image-insert'` handler：已批准 canonical 选区配图生成与页面/资产原子 Saga |
+| `explain-card-service.ts` | 深入解释卡片准备/重试/定稿与 `mergeExplainCardIntoPage` 同 Saga 并入 |
+| `card-image-service.ts` | `'card-image'` handler：生成解释卡片例图并暂存 DB 资产表 |
+| `highlight-service.ts` | 选区四色高亮校验与 CRUD（纯 DB，不写正文与掌握度证据） |
+| `record-evidence.ts` | best-effort 追加 `page_evidence` 包装（失败只记日志，不中断主流程） |
+
+### Lint、Health 处置、Fix 与 Curate
+
+| 文件 | 职责 |
+|------|------|
+| `lint-service.ts` | `'lint'` handler：单主题或全量确定性 + 语义体检发现与事件统计汇总 |
+| `lint-deterministic.ts` | 确定性检查（broken-link / orphan / missing-frontmatter / stale-source / orphan-source / thin-page / malformed-math） |
+| `lint-semantic.ts` | 分批 LLM 语义发现（contradiction / missing-crossref / coverage-gap） |
+| `lint-semantic-validation.ts` | 语义 finding 服务端二次事实核验（逐条引文、链接存在性与证据页计数） |
+| `lint-latest.ts` | 从已完成 lint 任务提取最新规范化 findings 快照的纯函数 |
+| `finding-identity.ts` | Health finding 64 位 SHA-256 稳定身份（v1 确定性 / v2 语义结构化元组）与去重 |
+| `remediation-router.ts` | 十类 finding 到处置工作流、安全边界与 `reasonCode` 的纯路由 |
+| `remediation-context.ts` | `RemediationContext` 规范化、解析与幂等键匹配 |
+| `remediation-service.ts` | Health 统一处置校验、CAS 快照核对、原子去重与工作流委托 |
+| `remediation-status.ts` | 合成 `HealthSnapshot`：逐条 plan、未解决项保留与只读 `handledFindings` 投影 |
+| `fix-service.ts` | `'fix'` handler：确定性 pre-pass（missing-frontmatter / malformed-math）+ LLM 工具循环 + 写后复检归因 |
+| `fix-deterministic.ts` | Fix 工作清单构建、`fixMissingFrontmatter`、`fixWritableSlugs` 与 `createFixGuard` |
+| `fix-tools.ts` | Fix worker 侧 `ToolContext`（证据读取 + 串行 Guard 写能力） |
+| `fix-crossref-postcondition.ts` | `missing-crossref` 零 LLM 确定性复检（复用 `wikilinks::hasSameSubjectLinkTo`） |
+| `fix-semantic-prompt-budget.ts` | `contradiction` 复检正文的 max-min 预算分配与证据引文开窗纯函数 |
+| `fix-semantic-postcondition.ts` | Fix 写后语义复检编排（crossref 确定性与 contradiction LLM 分流互不污染） |
+| `curate-service.ts` | `'curate'` handler：tool-loop 驱动结构策展、孤页候选源扩展与写后入链归因 |
+| `curate-tools.ts` | Curate worker 侧 `ToolContext`（含 `wiki.patch` 忠实度护栏与串行 Guard） |
+| `operation-scope-collector.ts` | 从 applied operations 收集本次任务真实影响范围（`PostconditionScope`） |
+| `postcondition-verifier.ts` | 写后确定性后置校验（断链、新孤页与悬空 `page_sources`） |
+| `postcondition-service.ts` | 统一写后校验编排（`verifyJobPostconditions`），产出 `PostconditionReport` |
+
+### Research 联网研究与 Provenance
+
+| 文件 | 职责 |
+|------|------|
+| `research-brief-service.ts` | 同步为 1–10 个主题生成可编辑研究提示词简报（不落库） |
+| `research-scope.ts` | 基于稳定 `findingIds + lintJobId` 解析合法 Research 范围（仅 `coverage-gap` / `thin-page`） |
+| `research-provenance.ts` | Research 稳定 candidate ID、selection hash 与 finding snapshot 纯规则 |
+| `research-service.ts` | `'research'` handler：查询生成、Tavily 检索、triage 评分与 run/candidate 快照持久化 |
+| `research-approval-service.ts` | `ResearchRunView` 脱敏投影、原子批准/忽略/重取/重选/多源采集与失败重试服务 |
+| `research-import-service.ts` | `'research-import'` coordinator：候选租约取文、`awaiting-ingest` 转换与 `remediationContext` 继承 |
+| `research-provenance-reconciler.ts` | Delivery lineage、逐 source 页面归属与 finding 验证终态的幂等对账原语 |

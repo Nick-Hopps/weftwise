@@ -1,6 +1,6 @@
 /**
  * 改页面标题时，把别处正文里以「旧标题」书写的同-subject wikilink 文本刷成新标题。
- * 纯函数、无副作用。详见 docs/superpowers/specs/2026-06-21-page-retitle-relink-design.md。
+ * 纯函数、无副作用。详见 docs/specs/2026-06-21-page-retitle-relink-design.md。
  */
 import { extractWikiLinks } from './wikilinks';
 import { SUBJECT_SLUG_RE } from '@/lib/slug';

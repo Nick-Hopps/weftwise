@@ -1,0 +1,72 @@
+[根目录](../../../AGENTS.md) > [src](../../) > [server](../) > **wiki**
+
+> 一旦本文件夹内的 Saga 事务契约、wikilink/frontmatter 规则、窄写内核或文件成员发生变化，请同步更新本文档。
+
+# `src/server/wiki/` — Vault 事务核心（Saga）
+
+## 模块职责
+
+将页面内容与随附资产的变更以**可回滚 Saga 事务**落地到 `vault/`、SQLite 索引与 git 历史，并承载全应用唯一的 wikilink、frontmatter、slug/path 身份、保真护栏、编辑版本与灾难重建内核。
+
+## 核心约束与边界
+
+- **Saga 执行顺序与补偿边界**：`createChangeset(jobId, subject, entries)`（内含数学定界符归一）→ `validateChangeset` → `applyChangeset` 获取 `acquireVaultLock` 后先执行前置检查（`assertCanApply` / `expectedPreHead` / 主题维护态与 `mutationEpoch` / `assertBaseVersion`；前置检查失败直接抛错并在外层 `finally` 释放锁，**不进入回滚补偿**）→ 写 `operations.pending` + `preHead` → 进入写入区：写 fs → SQLite 事务（pages / wiki_links / pages_fts）→ `commitVaultChanges`（带 `[subject:<slug>]` 与 `[cs:<id>]` 标记）→ 标记 `applied` → 释放锁。进入写入区后任一步失败由 `applyChangeset` 内部自动调用 `rollbackChangeset` 补偿（恢复 Git 至 `preHead`、清理未跟踪文件并重索引本主题）并外层释放锁，调用方不得重复回滚。
+- **崩溃恢复（roll-forward）**：Worker 启动时由 `recovery.ts::recoverPendingOperation` 在 `preHead..HEAD` 查找 `[cs:<id>]` 标记：找到则前滚（写 `postHead` + `applied` + 幂等 reindex）；未找到且 `HEAD === preHead` 则回滚；`HEAD !== preHead` 时绝不 `restoreToHead`，仅标 `rolled-back` 并告警。
+- **写入边界**：Subject ZIP 导入/删除、孤儿来源清理与 `/api/reset` 走各自受 `vault-mutex` 保护的生命周期流程；阅读进度、高亮与未并入解释卡片只写 DB。
+- **单一真实源**：
+  - `wikilinks.ts` 是 `[[Target]]` 与 `[[other-subject:Page|Alias]]` 解析及 `hasSameSubjectLinkTo` 的唯一实现，前端 `lib/markdown-client.ts` 只做子集镜像。
+  - `frontmatter.ts` 是白名单实现（必填 `title/created/updated/tags/sources`，可选 `summary/aliases/pathSummary`），未声明键会在往返中丢弃。
+  - `page-identity.ts` 是 `wiki/<subject>/<slug>.md`、`assertCanonicalPageSlug`、`deriveUniqueSlug` 与 `META_PAGE_SLUGS`（`index`/`log`）唯一源。
+  - `rewrite-fidelity.ts` 集中定义 `supplement` / `merge-update` / `fix` 三档保真阈值。
+- **Saga auxiliary 种类**：默认 `source-sidecar`（`.llm-wiki/sources/<subject>/*.json`）、`asset`（`assets/<subject>/…`）、`reading-path`（`.llm-wiki/reading-path/<subject>/order.json`）。
+
+## 成员清单
+
+### 事务、锁、恢复与重建
+
+| 文件 | 职责 |
+|------|------|
+| `wiki-transaction.ts` | Saga 主控：`createChangeset`（含数学定界符归一）、`validateChangeset`、`applyChangeset`、`rollbackChangeset` |
+| `wiki-store.ts` | 纯文件系统读写：`readPageInSubject`、`readPageRawInSubject`、`readVaultAsset`、`writeVaultFiles`、`deleteVaultFile`、`scanWikiPages` |
+| `vault-mutex.ts` | 进程内互斥队列 + 跨进程 `.vault.lock`（O_EXCL + 30s mtime 心跳 + 双条件 stale 判定） |
+| `recovery.ts` | Pending operation 三分支崩溃恢复（`rolled-forward` / `rolled-back` / `orphaned`） |
+| `maintenance-files.ts` | 删除/重置等维护流程的暂存备份与中断恢复（`stageVaultPaths` / `recoverInterruptedVaultMaintenance`） |
+| `indexer.ts` | `indexTouchedPages` / `rebuildPageIndex` / `rebuildSearchIndex`（写 pages、wiki_links、FTS5 并联动阅读进度版本与删页清理） |
+| `rebuild.ts` | `rebuildDatabaseFromVault`：从 vault 全量重建 SQLite 内容索引与来源侧车关联 |
+
+### 文档格式、链接与身份
+
+| 文件 | 职责 |
+|------|------|
+| `frontmatter.ts` | gray-matter 白名单解析/序列化/校验（失败时复用 `lib/frontmatter-colons.ts`） |
+| `markdown.ts` | `parseWikiDocument` / `serializeWikiDocument` 组合 frontmatter 与 wikilinks |
+| `wikilinks.ts` | 全应用 wikilink 解析、规范化与 `hasSameSubjectLinkTo` 单一真实源 |
+| `title-resolver.ts` | `buildTitleResolver` / `projectedPageDirectory`：按目标主题隔离并支持同批投影的标题查找 |
+| `page-identity.ts` | path ↔ `(subject, slug)` 互转、`assertCanonicalPageSlug`、`deriveUniqueSlug`、`META_PAGE_SLUGS` |
+| `locate-page.ts` | `/wiki/<slug>` 页面定位组合逻辑（当前主题 → alias → 唯一跨主题回退 → elsewhere → 404） |
+| `page-subject-fallback.ts` | 无显式 `?s=` 且恰有唯一其他主题命中时的纯回退判定 |
+| `meta-pages.ts` | `index.md` / `log.md` 确定性渲染（按学习路线排序、零 LLM）与改名换标题 `retitleMetaPage` |
+| `markdown-block-anchor.ts` | 选区块级锚点构造与原始正文指纹校验（`createMarkdownBlockAnchor`） |
+| `editor-version.ts` | 整文件编辑快照、SHA-256 版本标识与锁内版本断言（`readEditorSnapshot` / `assertEditorVersions`） |
+| `search-preview.ts` | 搜索列表摘要（`searchPreview`）与按需首段短摘录（`searchExcerpt`） |
+
+### 写入规划、窄写、护栏与历史
+
+| 文件 | 职责 |
+|------|------|
+| `page-operation-plan.ts` | `create/update/patch/delete/metadata/link/move/tag-batch` 共享 plan/apply 与 `expectedPreHead` 校验 |
+| `page-ops.ts` | Direct 页面写入内核（含 merge/split 及资产附带，无 emit/enqueue） |
+| `narrow-write.ts` | `metadata-patch` 与 `link-ensure` 纯内核（含 `link` 模式 40 字与跨句/方括号锚点约束） |
+| `relink.ts` | 改标题、合并/拆分与页面 move 的 token 级反向链接重写纯函数 |
+| `split-plan.ts` | 拆分页唯一 slug 派生与恰一 `isPrimary` 规划纯函数 |
+| `curate-plan.ts` | Curate scope 邻居扩展与 `createCurateGuard`（caps/seed/allowedSet/保护页） |
+| `page-identity-migration.ts` | 页面 move 时幂等迁移 `page_sources` / embedding / evidence / reading-progress / explain-cards / highlights |
+| `unified-diff.ts` | 审批预览 unified diff 生成 |
+| `history.ts` | `buildHistoryEntries` 合成版本时间线（API 与 `history.list` 共用） |
+| `revert.ts` | `buildRevertEntries` 构造逆向 changeset（保留 `auxiliary` 资产与页面还原） |
+| `rewrite-fidelity.ts` | 统一保真护栏（长度、wikilink、heading、frontmatter，三档 `FIDELITY_PROFILES`） |
+| `quiz-separator.ts` | `[!quiz]` 答案分隔符确定性判定与行级修复（`findQuizSeparatorViolations` / `repairQuizSeparator`） |
+| `bare-callout.ts` | 裸 callout 缺 `> ` 标记的确定性判定与保守修复（`findBareCalloutViolations` / `repairBareCallouts`） |
+| `asset-image-lines.ts` | 确定性还原被改坏或删除的 `/api/assets/` 图片行（`findAssetImageBlocks` / `restoreAssetImageLines`） |
+| `figure-slot.ts` | `figure` 围栏图位的解析、替换与失败降级文字说明（`parseFigureSlots` / `degradeAllFigureSlots`） |
+| `figure-trim.ts` | 白底示意图裁留白并缩至 640px 长边（`fitDiagramForStorage` / `findFigureCrop` / `isWhiteBackgroundFigure`） |

@@ -1,0 +1,27 @@
+[根目录](../../../AGENTS.md) > [src](../../) > [server](../) > **jobs**
+
+> 一旦本文件夹内的队列契约、并发调度、租约心跳、事务边界或 SSE 协议发生变化，请同步更新本文档。
+
+# `src/server/jobs/` — 异步任务队列
+
+## 模块职责
+
+基于 SQLite `jobs` / `job_events` 表提供持久化任务队列、独立 Worker 进程调度与 SSE 实时/历史事件流，支撑所有长耗时后台任务，无需外部消息中间件。
+
+## 核心约束与边界
+
+- **进程边界**：独立 Worker（`src/server/worker-entry.ts`）通过 `startWorker(pollMs)` 轮询执行；Web 仅通过 `queue.enqueue(...)` 入队，不启动轮询。
+- **并发调度**：`runningJobs` Map + 纯函数 `decideClaim(runningTypes, ingestLimit)` 三态决策——Ingest 之间可并发（上限实时读取 `app_settings.ingestConcurrency`，默认 2、范围 1–4），非 Ingest 任务独占执行；vault 写入安全由 `wiki/vault-mutex.ts` 串行保护。
+- **租约 fencing**：`claim` 原子自增 `attempt_count` 作为执行 token；每 30s 心跳、完成、失败与重排均校验 `running + attempt_count`，迟到旧 worker 无法续租或覆盖新 attempt；`lease_expires_at <= now` 统一作为到期边界。
+- **状态与事件原子性**：`transition.ts::recordTransition` 与 `cancelJobWithEvent` 在同一 SQLite 写事务内先迁移状态再写入对应 `job:*` 事件；CAS 未命中时静默退出，不发冲突事件。Research provenance 对账在事务提交后执行。
+- **重试与终态**：`MAX_RETRIES = 2`，仅对可识别瞬时错误（及 `AI_RetryError` 的 `maxRetriesExceeded`）调用 `queue.requeue(jobId, attemptCount)` 保留原 job ID；`job_events` 按 SQLite `rowid` 顺序持久化，`Last-Event-Id` 续播不依赖时间戳或随机 UUID；`format=history` 按批每帧至多 100 条 `JobStreamEvent` 回放。
+- **新增任务类型**：扩展 `src/lib/contracts.ts::Job['type']` → 在 `src/server/services/` 顶部 `registerHandler` → 在 `worker-entry.ts` side-effect import → 路由层入队。
+
+## 成员清单
+
+| 文件 | 职责 |
+|------|------|
+| `queue.ts` | 对 `db/repos/jobs-repo.ts` 的薄封装：`enqueue` / `claim` / `complete` / `fail` / `requeue` / `reclaimExpired` / `updateHeartbeat` / 原子去重与最新 lint 查询 |
+| `worker.ts` | Worker 轮询、并发调度（`runningJobs` + `decideClaim`）、30s 心跳续租、瞬时错误重试、事件清扫与 Research provenance 终态/维护对账 |
+| `transition.ts` | `recordTransition` 与 `cancelJobWithEvent`：状态迁移与 `job:*` 事件同事务提交（含独立日志回滚兜底与嵌套审批事务透传） |
+| `events.ts` | `emit` 持久化写入 `job_events`；`createEventStream` 按统一读快照推送命名 SSE 事件或 `format=history` 批量历史与 `final` 终态 |
