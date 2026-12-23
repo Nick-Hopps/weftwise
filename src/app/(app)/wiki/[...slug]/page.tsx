@@ -17,7 +17,8 @@ import {
   type ElsewhereHint,
   type PageLocation,
 } from '@/server/wiki/locate-page';
-import { serializeWikiDocument } from '@/server/wiki/markdown';
+import { cache } from 'react';
+import { extractArticleToc } from '@/lib/article-toc';
 import WikiReadingView from '@/components/wiki/wiki-reading-view';
 import { RetitleNotice } from '@/components/wiki/retitle-notice';
 import { PageSubjectSync } from '@/components/subjects/page-subject-sync';
@@ -49,7 +50,7 @@ async function resolveActiveSubject(
 }
 
 /** 组合逻辑与测试在 `server/wiki/locate-page.ts`；这里只注入真实 repo。*/
-async function locatePage(slug: string, searchSubjectSlug?: string): Promise<PageLocation> {
+const locatePage = cache(async (slug: string, searchSubjectSlug?: string): Promise<PageLocation> => {
   const { subject, explicit } = await resolveActiveSubject(searchSubjectSlug);
   return locatePageWithDeps(
     { slug, activeSubject: subject, explicitSubject: explicit },
@@ -60,7 +61,7 @@ async function locatePage(slug: string, searchSubjectSlug?: string): Promise<Pag
       getSubjectById: subjectsRepo.getById,
     },
   );
-}
+});
 
 export async function generateMetadata({ params, searchParams }: WikiPageProps): Promise<Metadata> {
   const { slug: slugParts } = await params;
@@ -146,7 +147,7 @@ export default async function WikiPage({ params, searchParams }: WikiPageProps) 
         sourceVersion={selectionVersion(doc.body)}
         footer={footer}
         content={doc.body}
-        rawContent={serializeWikiDocument(doc)}
+        headings={extractArticleToc(doc.body)}
         slug={slug}
         title={doc.frontmatter.title ?? page.title}
         tags={doc.frontmatter.tags ?? page.tags}

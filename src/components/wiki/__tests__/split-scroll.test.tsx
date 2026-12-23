@@ -2,6 +2,7 @@
 import '@/test/local-storage-shim';
 import { act, fireEvent, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import * as toc from '@/lib/article-toc';
 import { useReadingResizeAnchor } from '../use-reading-resize-anchor';
 import WikiReadingView from '../wiki-reading-view';
 
@@ -436,4 +437,24 @@ it('滚动锚点一帧只量一次，卸载取消未执行帧', () => {
   fireEvent.scroll(root.current!);
   view.unmount();
   expect(cancel).toHaveBeenCalledWith(2);
+});
+
+it('收到服务端目录（含空数组）跳过二次解析，缺省按正文变化回退', () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  const parse = vi.spyOn(toc, 'extractArticleToc');
+  const props = {
+    slug: 'a', title: 'A', subjectSlug: 'study', sourceCount: 0, tags: [], sources: [],
+    created: '', updated: '', titleSlugMap: {}, editHref: '/wiki/edit/a', backlinks: [],
+  };
+  try {
+    const view = render(<WikiReadingView {...props} content="text" headings={[]} />);
+    expect(parse).not.toHaveBeenCalled();
+    view.rerender(<WikiReadingView {...props} content="text" />);
+    view.rerender(<WikiReadingView {...props} content="text" />);
+    expect(parse).toHaveBeenCalledOnce();
+    view.rerender(<WikiReadingView {...props} content="## New" />);
+    expect(parse).toHaveBeenLastCalledWith('## New');
+  } finally {
+    parse.mockRestore();
+  }
 });

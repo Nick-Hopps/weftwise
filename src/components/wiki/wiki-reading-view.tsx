@@ -40,7 +40,7 @@ import { ArticleToc } from './article-toc';
 import { SectionLabel } from '@/components/ui/panel';
 import { useApiFetch } from '@/lib/api-fetch';
 import { findScrollContainer, restoreViewportTop, viewportTopWithin } from '@/lib/scroll-anchor';
-import { extractArticleToc } from '@/lib/article-toc';
+import { extractArticleToc, type ArticleTocHeading } from '@/lib/article-toc';
 import type { PageSourceDoc, ReadingConnectionsData, ReadingFooterData, ReadingScope } from '@/lib/contracts';
 import { useI18n } from '@/components/i18n-provider';
 import { usePageMastery } from '@/hooks/use-page-mastery';
@@ -54,6 +54,7 @@ interface BacklinkItem {
 interface WikiReadingViewProps {
   content: string;
   rawContent?: string;
+  headings?: ArticleTocHeading[];
   slug: string;
   title: string;
   tags: string[];
@@ -126,7 +127,7 @@ function restoreCardAnchor(root: HTMLElement | null, pending: PendingAnchor): vo
 }
 
 export default function WikiReadingView(props: WikiReadingViewProps) {
-  const { backlinks, connections, reading, footer, sourceCount, sourceVersion, editHref, ...rendererProps } = props;
+  const { backlinks, connections, headings, reading, footer, sourceCount, sourceVersion, editHref, ...rendererProps } = props;
   const { slug } = rendererProps;
   const apiFetch = useApiFetch();
   const articleRef = useRef<HTMLDivElement>(null);
@@ -346,7 +347,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
       clearTimeout(timer);
     };
   }, [props.content, explainCards.cards]);
-  const tocHeadings = useMemo(() => extractArticleToc(props.content), [props.content]);
+  const tocHeadings = useMemo(() => headings ?? extractArticleToc(props.content), [headings, props.content]);
   // memo 化：renderMarkdown 的 useMemo 依赖它，每次渲染新建对象会让整篇正文重渲。
   const interactive = useMemo(
     () => ({

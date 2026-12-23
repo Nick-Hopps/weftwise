@@ -60,3 +60,51 @@ it('服务端将真实主题、正文版本和明确续读意图交给阅读器�
   expect((await props('a')).footer).toMatchObject({ next: { slug: 'b', minutes: 1 } });
   expect((await props('index', '1')).reading).toBeUndefined();
 });
+
+it('服务端交付目录和单份正文，metadata 与页面在同一请求按 slug 和主题复用定位', async () => {
+  // Vitest 没有 RSC dispatcher。为单次请求模拟 cache，验证接线和缓存参数。
+  vi.doMock('react', async (original) => ({
+    ...await original<typeof import('react')>(),
+    cache: (fn: (...args: string[]) => unknown) => {
+      const values = new Map<string, unknown>();
+      return (...args: string[]) => {
+        const key = JSON.stringify(args);
+        if (!values.has(key)) values.set(key, fn(...args));
+        return values.get(key);
+      };
+    },
+  }));
+  try {
+    const { getBySlug, create } = await import('@/server/db/repos/subjects-repo');
+    const subject = getBySlug('general')!;
+    const { writeVaultFiles } = await import('@/server/wiki/wiki-store');
+    const { indexTouchedPages } = await import('@/server/wiki/indexer');
+    const locate = vi.spyOn(await import('@/server/wiki/locate-page'), 'locatePage');
+    const { default: Page, generateMetadata } = await import('../page');
+    const content = '## Intro\n\n### Intro\n';
+    writeVaultFiles([{ path: 'wiki/general/target.md', content }]);
+    indexTouchedPages(subject.id, ['target']);
+    const route = () => ({
+      params: Promise.resolve({ slug: ['target'] }),
+      searchParams: Promise.resolve({ s: 'general' }),
+    });
+    const [, result] = await Promise.all([generateMetadata(route()), Page(route())]);
+    const view = Children.toArray(result.props.children).at(-1);
+    if (!isValidElement(view)) throw new Error('missing reader');
+    expect.soft(locate).toHaveBeenCalledTimes(1);
+    const other = create({ slug: 'other', name: 'Other' });
+    writeVaultFiles([{ path: 'wiki/other/target.md', content: 'Second' }]);
+    indexTouchedPages(other.id, ['target']);
+    const metadata = await generateMetadata({ ...route(), searchParams: Promise.resolve({ s: 'other' }) });
+    expect(metadata.title).toContain('— Other');
+    expect(locate).toHaveBeenCalledTimes(2);
+    expect.soft(view.props).not.toHaveProperty('rawContent');
+    expect(view.props).toMatchObject({
+      content,
+      headings: [{ depth: 2, id: 'intro', text: 'Intro' }, { depth: 3, id: 'intro-2', text: 'Intro' }],
+    });
+  } finally {
+    vi.doUnmock('react');
+    vi.restoreAllMocks();
+  }
+});

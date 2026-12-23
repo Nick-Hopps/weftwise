@@ -43,7 +43,7 @@
 | `(app)/layout.tsx` | 主应用骨架（`Shell` + `ErrorBoundary`） |
 | `(app)/loading.tsx` | 导航过渡骨架屏（复用 `PageSkeleton`） |
 | `(app)/page.tsx` | 探索首页（Server Component）：统计、未读完续读、局部图、到期复习、最近更新与空主题引导 |
-| `(app)/wiki/[...slug]/page.tsx` | Wiki 阅读页（SSR）：统一定位、正文版本、学习路线导航与 `resume=1` 续读 |
+| `(app)/wiki/[...slug]/page.tsx` | Wiki 阅读页（SSR）：metadata 与正文按请求复用主题和页面定位，传单份正文与目录、正文版本、学习路线导航与 `resume=1` 续读 |
 | `(app)/wiki/edit/[...slug]/page.tsx` | 整文件编辑页：校验目标主题与规范 slug，源码/分屏/预览共用草稿与版本 |
 | `(app)/ingest/page.tsx` | 资料采集工作台（自动识别、文件、文本、URL、研究主题与 `?task=` 详情恢复） |
 | `(app)/sources/page.tsx` | 来源目录（按格式/关键词筛选、预览、关联与孤儿来源重采/删除） |
