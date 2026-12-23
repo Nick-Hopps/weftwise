@@ -61,14 +61,22 @@ export function useReadingResizeAnchor<T extends HTMLElement>(
       anchor = block ? { block, offset: viewportTopWithin(scroll, block) - currentInset } : undefined;
     };
 
+    let frame: number | undefined;
+    let measuredTop = scroll.scrollTop;
     const measure = () => {
+      // ResizeObserver 可能先于预约的滚动帧到达。仅当位置确实变化时才丢弃旧偏移。
+      const top = scroll.scrollTop;
+      const moved = frame !== undefined && top !== measuredTop;
+      frame = undefined;
+      measuredTop = top;
       const nextWidth = root.getBoundingClientRect().width;
       const nextInset = readingInset(root);
       if (settling || width !== nextWidth || inset !== nextInset) {
         width = nextWidth;
         inset = nextInset;
-        if (anchor && anchor.block.isConnected) {
+        if (!moved && anchor && anchor.block.isConnected) {
           restoreViewportTop(scroll, anchor.block, anchor.offset + inset);
+          measuredTop = scroll.scrollTop;
           return;
         }
       }
@@ -77,7 +85,10 @@ export function useReadingResizeAnchor<T extends HTMLElement>(
 
     measure();
     if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      measure();
+    });
     observer.observe(root);
     const layout = root.querySelector('.wiki-reading-layout');
     const release = () => {
@@ -97,13 +108,8 @@ export function useReadingResizeAnchor<T extends HTMLElement>(
     }
     const toc = root.querySelector('.wiki-article-toc-compact');
     if (toc) observer.observe(toc);
-    let frame: number | undefined;
     const onScroll = () => {
-      if (frame !== undefined) return;
-      frame = requestAnimationFrame(() => {
-        frame = undefined;
-        measure();
-      });
+      if (frame === undefined) frame = requestAnimationFrame(measure);
     };
     scroll.addEventListener('scroll', onScroll, { passive: true });
     beforeDetach.current = () => {

@@ -471,3 +471,45 @@ it('收到服务端目录（含空数组）跳过二次解析，缺省按正文�
     parse.mockRestore();
   }
 });
+
+it.each(['rAF', 'ResizeObserver'])('原列滚动与改宽同帧时优先最新位置，%s 先执行', (first) => {
+  let runFrame!: FrameRequestCallback;
+  let resize!: () => void;
+  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => { runFrame = fn; return 1; });
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(fn: () => void) { resize = fn; }
+    observe() {}
+    disconnect() {}
+  });
+  const ref = { current: null as HTMLDivElement | null };
+  function Column() {
+    const bind = useReadingResizeAnchor(ref, true, 'text', { current: null });
+    return <div ref={bind}><p data-md-block-start="10">text</p></div>;
+  }
+  render(<Column />);
+  const column = ref.current!;
+  let width = 780, blockTop = 640;
+  vi.spyOn(column, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, width, 700));
+  vi.spyOn(column.firstElementChild!, 'getBoundingClientRect').mockImplementation(
+    () => new DOMRect(0, blockTop - column.scrollTop, 600, 120),
+  );
+  column.scrollTo = vi.fn((options: ScrollToOptions) => {
+    column.scrollTop = options.top!;
+  }) as typeof column.scrollTo;
+  column.scrollTop = 400;
+  fireEvent.scroll(column);
+  runFrame(16);
+  column.scrollTop = 655;
+  fireEvent.scroll(column);
+  width = 720;
+  if (first === 'ResizeObserver') resize();
+  else runFrame(32);
+  expect(column.scrollTo).not.toHaveBeenCalled();
+  expect(column.scrollTop).toBe(655);
+  // 后续只有宽度变化时，仍以新位置为基准补偿重排。
+  width = 700;
+  blockTop += 30;
+  resize();
+  expect(column.scrollTo).toHaveBeenCalledWith({ top: 685, behavior: 'instant' });
+});
