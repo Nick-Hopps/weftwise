@@ -87,14 +87,28 @@ export function useReadingResizeAnchor(
     }
     const toc = root.querySelector('.wiki-article-toc-compact');
     if (toc) observer.observe(toc);
-    scroll.addEventListener('scroll', measure, { passive: true });
+    let frame: number | undefined;
+    const onScroll = () => {
+      if (frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        measure();
+      });
+    };
+    scroll.addEventListener('scroll', onScroll, { passive: true });
     return () => {
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame);
+        // 同帧跨断点切换时，保留刚滚到的位置。
+        if (scroll.scrollTop > 0) measure();
+        else anchor = undefined;
+      }
       const start = anchor?.block.dataset.mdBlockStart;
       if (anchor && start) previous.current = { start, top: anchor.offset, inColumn, content };
       clearTimeout(timer);
       release();
       observer.disconnect();
-      scroll.removeEventListener('scroll', measure);
+      scroll.removeEventListener('scroll', onScroll);
     };
   }, [rootRef, inColumn, content, transfer, ready]);
 }

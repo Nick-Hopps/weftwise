@@ -391,3 +391,16 @@ it('解释收起后覆盖层不把旧的 scrollHeight 固化为页面高度', as
   await new Promise((r) => requestAnimationFrame(r));
   expect(overlay.style.height).toBe('900px');
 });
+
+it('正文容器滚动复用色带，内层横滚仍重新测量', async () => {
+  render(<Harness highlights={[highlight]} />);
+  const container = screen.getByTestId('article');
+  const band = bands()[0];
+  expect(band).toBeTruthy();
+  fireEvent.scroll(container);
+  await new Promise(requestAnimationFrame);
+  expect(bands()[0]).toBe(band);
+  fireEvent.scroll(container.querySelector('p')!);
+  await new Promise(requestAnimationFrame);
+  expect(bands()[0]).not.toBe(band);
+});

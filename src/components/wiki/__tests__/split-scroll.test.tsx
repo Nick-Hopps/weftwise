@@ -413,3 +413,27 @@ it('对照开关不替换当前页面的解释卡编辑实例', async () => {
   fireEvent.keyDown(window, { key: 'Escape' });
   expect(screen.getByTestId('card-layer')).toBe(draft);
 });
+
+it('滚动锚点一帧只量一次，卸载取消未执行帧', () => {
+  const frames: FrameRequestCallback[] = [];
+  const cancel = vi.fn();
+  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => frames.push(fn));
+  vi.stubGlobal('cancelAnimationFrame', cancel);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const root = { current: null as HTMLDivElement | null };
+  function Reader() {
+    useReadingResizeAnchor(root, true, 'text', { current: null });
+    return <div ref={root}><p data-md-block-start="0">text</p></div>;
+  }
+  const view = render(<Reader />);
+  const rect = vi.spyOn(root.current!, 'getBoundingClientRect');
+  fireEvent.scroll(root.current!);
+  fireEvent.scroll(root.current!);
+  expect(rect).not.toHaveBeenCalled();
+  expect(frames).toHaveLength(1);
+  frames[0](16);
+  expect(rect).toHaveBeenCalledOnce();
+  fireEvent.scroll(root.current!);
+  view.unmount();
+  expect(cancel).toHaveBeenCalledWith(2);
+});
