@@ -534,7 +534,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
           dock.infoSlot,
         )}
       <SelectionAskButton
-        key={sourceVersion}
+        key={`selection:${sourceVersion}`}
         sourceVersion={sourceVersion}
         containerRef={articleRef}
         onCompare={
@@ -575,7 +575,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
         onRemove={(id) => saveHighlight(pageHighlights.removeHighlight(id))}
       />
       {tracking && !notice && !preparing && (
-        <ReadingFeedback key={reading.bodyVersion} session={session} refresh={() => router.refresh()} />
+        <ReadingFeedback key={`feedback:${reading.bodyVersion}`} session={session} refresh={() => router.refresh()} />
       )}
       {(notice || preparing) && (
         <div

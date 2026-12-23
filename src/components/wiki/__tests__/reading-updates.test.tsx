@@ -82,6 +82,7 @@ function open() {
       <main id="main-content">
         <WikiReadingView
           reading={reading}
+          sourceVersion={version}
           content="some text"
           slug="a"
           title="Test"
@@ -100,6 +101,17 @@ function open() {
   );
   return client;
 }
+
+it('选区版本和阅读版本相同时，选区工具与阅读反馈不会触发重复 key 报错', async () => {
+  const error = vi.spyOn(console, 'error');
+  try {
+    open();
+    await screen.findByRole('button', { name: 'View changes' });
+    expect(error).not.toHaveBeenCalled();
+  } finally {
+    error.mockRestore();
+  }
+});
 
 it('主动打开才获取真实正文差异，按文本显示，Esc 关闭后回到入口，不自动确认', async () => {
   open();
