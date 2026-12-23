@@ -14,14 +14,13 @@ describe('设置分类信息架构', () => {
     expect(APP_VERSION).toBe(packageJson.version);
   });
 
-  it('八个一级入口默认进入 General', () => {
+  it('七个一级入口默认进入 General', () => {
     expect(DEFAULT_CATEGORY).toBe('general');
     expect(SETTINGS_CATEGORY_DEFINITIONS.map((category) => category.id)).toEqual([
       'general',
       'appearance',
       'personalization',
       'models',
-      'automation',
       'web',
       'usage',
       'about',
@@ -37,7 +36,6 @@ describe('设置分类信息架构', () => {
       'Appearance & reading',
       'Personalization',
       'AI & models',
-      'Automation',
       'Web search',
       'Usage',
       'About',
@@ -47,22 +45,20 @@ describe('设置分类信息架构', () => {
       '外观与阅读',
       '个性化',
       'AI 与模型',
-      '自动化',
       '联网搜索',
       '用量统计',
       '关于织识',
     ]);
   });
 
-  it('将原有设置完整收纳到八个入口中', () => {
+  it('将原有设置完整收纳到七个入口中', () => {
     expect(SETTINGS_SECTIONS).toEqual({
       general: ['language', 'workspace'],
       appearance: ['reading'],
       personalization: ['reader-profile'],
-      automation: ['agents'],
       web: ['web-search'],
       about: ['about'],
-      models: ['models'],
+      models: ['models', 'agents'],
       usage: ['usage'],
     });
   });

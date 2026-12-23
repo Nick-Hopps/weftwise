@@ -1,6 +1,5 @@
 import {
   BarChart3,
-  Bot,
   Brain,
   Boxes,
   BookOpenText,
@@ -18,8 +17,7 @@ export const SETTINGS_SECTIONS = {
   general: ['language', 'workspace'],
   appearance: ['reading'],
   personalization: ['reader-profile'],
-  models: ['models'],
-  automation: ['agents'],
+  models: ['models', 'agents'],
   web: ['web-search'],
   usage: ['usage'],
   about: ['about'],
@@ -32,7 +30,6 @@ const icons: Record<CategoryId, LucideIcon> = {
   appearance: BookOpenText,
   personalization: Brain,
   models: Boxes,
-  automation: Bot,
   web: Globe2,
   usage: BarChart3,
   about: Info,
@@ -63,3 +60,13 @@ export function getSettingsCategories(t: TranslationFunction, query = '') {
   }));
 }
 export type SettingsCategory = ReturnType<typeof getSettingsCategories>[number];
+
+/** 只有明确匹配子页签的搜索才跳转，清空搜索时保留当前页签。 */
+export function modelTabForSearch(query: string) {
+  const word = query.trim().toLowerCase();
+  if (!word) return;
+  if (Object.values(messages).some(m =>
+    [m['settings.category.automation.label'], m['settings.keywords.automation']].join(' ').toLowerCase().includes(word)
+  )) return 'automation';
+  if (/oauth|cli|api|codex|claude|连接|授权|登录|订阅|connection|login|plan|subscription/.test(word)) return 'connections';
+}

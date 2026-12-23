@@ -2,38 +2,87 @@
 
 import type { ReportDraft } from './settings-rows';
 import { useEffect, useState } from 'react';
-import { Check, LockKeyhole, Pencil, Search } from 'lucide-react';
+import {
+  Box,
+  Check,
+  ChevronDown,
+  ClipboardCheck,
+  FileCog,
+  Globe2,
+  ImageIcon,
+  ListChecks,
+  LockKeyhole,
+  MessagesSquare,
+  NotebookPen,
+  Route,
+  Search,
+  Wrench,
+} from 'lucide-react';
 import { useI18n } from '@/components/i18n-provider';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Panel, SectionLabel } from '@/components/ui/panel';
+import { Panel } from '@/components/ui/panel';
 import { Select } from '@/components/ui/select';
-import type { ModelConnections, ModelEdit, ModelRouteView, ModelSelection, ModelSettings } from '@/lib/contracts';
+import type {
+  ModelDiscovery,
+  ModelConnections,
+  ModelEdit,
+  ModelRouteView,
+  ModelSelection,
+  ModelSettings,
+} from '@/lib/contracts';
+import { describeTask, modelTaskGroups, type ModelTaskGroup } from '@/lib/model-tasks';
+import { cn } from '@/lib/cn';
+
+const icons = {
+  reading: MessagesSquare,
+  ingest: NotebookPen,
+  verification: ListChecks,
+  research: Globe2,
+  maintenance: Wrench,
+  path: Route,
+  special: ImageIcon,
+  evaluation: ClipboardCheck,
+  other: FileCog,
+};
 
 interface Props {
   report?: ReportDraft;
   data: ModelSettings;
   status?: ModelConnections;
+  discovery?: ModelDiscovery | null;
   save: (edit: ModelEdit) => Promise<void>;
   reload: () => void;
 }
 
-export function ModelRoutes({ data, status, save, reload, report }: Props) {
+export function ModelRoutes({ data, status, discovery, save, reload, report }: Props) {
   const { t } = useI18n();
   const [search, setSearch] = useState('');
   const [saved, setSaved] = useState('');
   const [draft, setDraft] = useState<{ task: string; revision: string; selection: ModelSelection }>();
   const editingRoute = !!draft;
-  useEffect(() => { report?.('models', editingRoute); }, [editingRoute, report]);
+  useEffect(() => {
+    report?.('models', editingRoute);
+  }, [editingRoute, report]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<'conflict' | 'locked' | 'headers' | 'saveError'>();
   const [defaults, ...tasks] = data.routes;
-  const filtered = tasks.filter(row => [row.task, row.profile, row.model]
-    .some(value => value.toLowerCase().includes(search.toLowerCase().trim())));
-  const text = filtered.filter(r => !r.locked);
-  const special = filtered.filter(r => r.locked);
-  const selected = data.profiles.find(p => p.id === draft?.selection.profile);
+  const [expanded, setExpanded] = useState<ModelTaskGroup[]>(['reading']);
+  const [detail, setDetail] = useState('');
+  const term = search.trim().toLowerCase();
+  const filtered = tasks
+    .map((route) => ({ route, ...describeTask(route.task, t) }))
+    .filter(({ route, label, purpose, example, group }) =>
+      [route.task, route.profile, route.model, label, purpose, example, t(`settings.models.group.${group}`)].some(
+        (value) => value.toLowerCase().includes(term),
+      ),
+    );
+  const selected = data.profiles.find((p) => p.id === draft?.selection.profile);
   const connection = selected?.connection && status?.[selected.connection];
+  const missing =
+    selected?.connection &&
+    discovery &&
+    !discovery.installed.includes(selected.connection === 'claude' ? 'claude' : 'codex');
 
   async function submit(selection: ModelSelection | null) {
     if (!draft) return;
@@ -46,84 +95,210 @@ export function ModelRoutes({ data, status, save, reload, report }: Props) {
     } catch (err) {
       const code = err instanceof Error ? err.message : '';
       setError(code === 'conflict' || code === 'locked' || code === 'headers' ? code : 'saveError');
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
   }
 
   function row(r: ModelRouteView) {
     const { task, profile, model, source } = r;
     const editing = draft?.task === task;
-    const title = task === 'defaults' ? t('settings.models.default') : task;
+    const isDefault = task === 'defaults';
+    const info = describeTask(task, t);
+    const title = isDefault ? t('settings.models.default') : info.label;
+    const open = editing || (r.locked && detail === task);
+    function toggle() {
+      if (r.locked) {
+        setDetail(open ? '' : task);
+        return;
+      }
+      if (draft) return;
+      setDetail('');
+      setDraft({ task, revision: data.revision, selection: { profile, model } });
+      setError(undefined);
+      setSaved('');
+    }
     return (
-      <div key={task} className="min-w-0 space-y-2 px-4 py-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="break-all text-sm font-medium">{title}</span>
-              {source !== 'default' && <span className="text-xs text-foreground-tertiary">{t(`settings.models.${source}`)}</span>}
-              {saved === task && <span role="status" className="inline-flex items-center gap-1 text-xs text-accent-strong">
-                <Check size={12} />{t('settings.models.saved')}
-              </span>}
+      <div key={task}>
+        <button
+          type="button"
+          className={cn(
+            'focus-ring w-full px-3.5 py-3 text-left hover:bg-subtle/60 disabled:opacity-60',
+            isDefault ? 'flex items-center gap-3' : 'model-route-row',
+            open && 'bg-accent-subtle/50 disabled:opacity-100',
+          )}
+          disabled={!!draft}
+          aria-label={t(r.locked ? 'settings.models.view' : 'settings.models.edit', {
+            task: isDefault ? title : task,
+          })}
+          aria-expanded={open}
+          aria-description={isDefault ? undefined : title + ' · ' + info.purpose + ' · ' + model}
+          onClick={toggle}
+        >
+          {isDefault && (
+            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent text-accent-fg">
+              <Box size={22} />
+            </span>
+          )}
+          <span className="min-w-0 flex-1">
+            <span className={isDefault ? 'text-xs text-foreground-secondary' : 'text-sm font-medium'}>
+              {title}
+            </span>
+            {saved === task && (
+              <span role="status" className="ml-2 inline-flex items-center gap-1 text-xs text-accent-strong">
+                <Check size={12} />
+                {t('settings.models.saved')}
+              </span>
+            )}
+            {isDefault ? (
+              <span className="block break-all text-sm">
+                <strong>{model}</strong>
+                {profile && <span className="text-xs text-foreground-secondary"> · {profile}</span>}
+              </span>
+            ) : (
+              <span className="mt-1 block text-xs leading-5 text-foreground-secondary">{info.purpose}</span>
+            )}
+          </span>
+          {isDefault ? (
+            <span className="shrink-0 rounded-md border border-border bg-surface px-3 py-1.5 text-xs">
+              {t('settings.models.change')}
+            </span>
+          ) : (
+            <>
+              <span className="model-route-value">
+                {model && <span className="break-all text-[13px] font-medium">{model}</span>}
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1 text-xs text-foreground-secondary',
+                    source === 'custom' &&
+                      !r.locked &&
+                      'rounded bg-accent-subtle px-1.5 py-0.5 text-accent-strong',
+                  )}
+                >
+                  {r.locked && <LockKeyhole size={12} aria-hidden />}
+                  {r.locked && model ? t('settings.models.readOnly') : t(`settings.models.${source}`)}
+                </span>
+              </span>
+              <ChevronDown
+                aria-hidden
+                size={15}
+                className={cn('text-foreground-tertiary', open && 'rotate-180')}
+              />
+            </>
+          )}
+        </button>
+        {open && !isDefault && (
+          <div className="space-y-2 bg-canvas px-4 py-3 text-xs leading-5">
+            <div className="flex flex-wrap justify-between gap-1 text-foreground-secondary">
+              <code>{task}</code>
+              <span>{profile}</span>
             </div>
-            {profile && <p className="break-all font-mono text-xs text-foreground-secondary">{profile} · {model}</p>}
+            <p>{info.example}</p>
+            {r.locked && <p className="text-foreground-secondary">{t('settings.models.readonly')}</p>}
           </div>
-          {r.locked ? <LockKeyhole size={14} className="text-foreground-tertiary" aria-hidden />
-            : !editing && <Button intent="ghost" size="sm" disabled={!!draft}
-              aria-label={t('settings.models.edit', { task: title })}
-              onClick={() => {
-                setDraft({ task, revision: data.revision, selection: { profile, model } });
-                setError(undefined);
-                setSaved('');
-              }}>
-              <Pencil size={14} />
-            </Button>}
-        </div>
+        )}
         {editing && (
-          <form className="space-y-3 pt-1 text-xs" onSubmit={event => { event.preventDefault(); void submit(draft.selection); }}>
+          <form
+            className="space-y-3 bg-canvas px-4 pb-4 pt-2 text-xs"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submit(draft.selection);
+            }}
+          >
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="min-w-0 space-y-1">
                 <span>{t('settings.models.provider')}</span>
-                <Select className="h-8 w-full" value={draft.selection.profile} required disabled={busy}
-                  onChange={event => {
+                <Select
+                  className="h-8 w-full"
+                  value={draft.selection.profile}
+                  required
+                  disabled={busy}
+                  onChange={(event) => {
                     const id = event.target.value;
-                    const next = data.profiles.find(p => p.id === id);
-                    setDraft({ ...draft, selection: { profile: id,
-                      model: id === profile ? model : next?.connection ? 'default' : next?.models[0] ?? '' } });
+                    const next = data.profiles.find((p) => p.id === id);
+                    setDraft({
+                      ...draft,
+                      selection: {
+                        profile: id,
+                        model: id === profile ? model : next?.connection ? 'default' : (next?.models[0] ?? ''),
+                      },
+                    });
                     setError(undefined);
-                  }}>
-                  <option value="" disabled>{t('settings.models.choose')}</option>
-                  {data.profiles.map(p => <option value={p.id} key={p.id}>
-                    {p.id} · {p.connection ? t(`settings.models.${p.connection}`) : p.provider}
-                  </option>)}
+                  }}
+                >
+                  <option value="" disabled>
+                    {t('settings.models.choose')}
+                  </option>
+                  {data.profiles.map((p) => (
+                    <option value={p.id} key={p.id}>
+                      {p.id} · {p.connection ? t(`settings.models.${p.connection}`) : p.provider}
+                    </option>
+                  ))}
                 </Select>
               </label>
               <label className="min-w-0 space-y-1">
                 <span>{t('settings.models.model')}</span>
-                <Input required disabled={busy} maxLength={256} className="text-xs" list="model-ids"
-                  value={draft.selection.model} onChange={event => {
+                <Input
+                  required
+                  disabled={busy}
+                  maxLength={256}
+                  className="text-xs"
+                  list="model-ids"
+                  value={draft.selection.model}
+                  onChange={(event) => {
                     setDraft({ ...draft, selection: { ...draft.selection, model: event.target.value } });
                     setError(undefined);
-                  }} />
+                  }}
+                />
                 <datalist id="model-ids">
-                  {selected?.models.map(id => <option key={id} value={id} />)}
+                  {selected?.models.map((id) => (
+                    <option key={id} value={id} />
+                  ))}
                 </datalist>
               </label>
             </div>
             {selected?.connection && <p className="text-foreground-secondary">{t('settings.models.cli')}</p>}
             {selected?.missingKey && <p className="text-danger">{t('settings.models.keyMissing')}</p>}
-            {connection && ['missing', 'signedOut', 'error'].includes(connection) &&
-              <p className="text-danger">{t('settings.models.notReady')}</p>}
-            {error && <div role="alert" className="space-x-2 text-danger">
-              <span>{t(`settings.models.${error}`)}</span>
-              {error === 'conflict' && <Button intent="outline" size="sm" onClick={() => { setDraft(undefined); reload(); }}
-                type="button">{t('settings.models.reload')}</Button>}
-            </div>}
+            {(missing || (connection && ['missing', 'signedOut', 'error'].includes(connection))) && (
+              <p className="text-danger">{t('settings.models.notReady')}</p>
+            )}
+            {error && (
+              <div role="alert" className="space-x-2 text-danger">
+                <span>{t(`settings.models.${error}`)}</span>
+                {error === 'conflict' && (
+                  <Button
+                    intent="outline"
+                    size="sm"
+                    onClick={() => {
+                      setDraft(undefined);
+                      reload();
+                    }}
+                    type="button"
+                  >
+                    {t('settings.models.reload')}
+                  </Button>
+                )}
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-end gap-2">
-              {['custom', 'partial'].includes(source) && <Button type="button" intent="ghost" size="sm"
-                disabled={busy} className="mr-auto" onClick={() => submit(null)}>{t('settings.models.useDefault')}</Button>}
-              <Button type="button" intent="outline" size="sm" disabled={busy}
-                onClick={() => setDraft(undefined)}>{t('common.cancel')}</Button>
-              <Button type="submit" size="sm" loading={busy}
-                disabled={!selected || !draft.selection.model.trim()}>{t('settings.models.save')}</Button>
+              {['custom', 'partial'].includes(source) && (
+                <Button
+                  type="button"
+                  intent="ghost"
+                  size="sm"
+                  disabled={busy}
+                  className="mr-auto"
+                  onClick={() => submit(null)}
+                >
+                  {t('settings.models.useDefault')}
+                </Button>
+              )}
+              <Button type="button" intent="outline" size="sm" disabled={busy} onClick={() => setDraft(undefined)}>
+                {t('common.cancel')}
+              </Button>
+              <Button type="submit" size="sm" loading={busy} disabled={!selected || !draft.selection.model.trim()}>
+                {t('settings.models.save')}
+              </Button>
             </div>
           </form>
         )}
@@ -132,27 +307,73 @@ export function ModelRoutes({ data, status, save, reload, report }: Props) {
   }
 
   return (
-    <section className="mt-6 space-y-3">
-      <SectionLabel>{t('settings.models.routes')}</SectionLabel>
-      <p className="text-xs leading-relaxed text-foreground-secondary">{t(data.exists ? 'settings.models.keys' : 'settings.models.init')}</p>
-      <Panel>{row(defaults)}</Panel>
-      {data.exists && (
+    <section className="space-y-3">
+      <Panel className="border-accent/25 bg-gradient-to-r from-accent-subtle/70 to-surface">{row(defaults)}</Panel>
+      {!data.exists ? (
+        <p className="text-xs text-foreground-secondary">{t('settings.models.init')}</p>
+      ) : (
         <>
-          <div className="relative">
-            <Search size={14} className="pointer-events-none absolute left-3 top-2.5 text-foreground-tertiary" />
-            <Input type="search" value={search} onChange={e => setSearch(e.target.value)} disabled={!!draft}
-              aria-label={t('settings.models.search')} placeholder={t('settings.models.search')} className="pl-9 text-xs" />
+          <div className="flex items-center gap-3">
+            <div className="relative min-w-0 flex-1">
+              <Search size={14} className="pointer-events-none absolute left-3 top-2.5 text-foreground-tertiary" />
+              <Input
+                type="search"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setDetail('');
+                }}
+                disabled={!!draft}
+                aria-label={t('settings.models.search')}
+                placeholder={t('settings.models.searchShort')}
+                className="w-full pl-9 text-xs"
+              />
+            </div>
+            <span className="shrink-0 text-xs text-foreground-secondary">
+              {t('common.items', { count: filtered.length })}
+            </span>
           </div>
-          {text.length > 0 && <>
-            <SectionLabel>{t('settings.models.text')} · {text.length}</SectionLabel>
-            <Panel className="divide-y divide-border">{text.map(row)}</Panel>
-          </>}
-          {special.length > 0 && <>
-            <SectionLabel className="pt-2">{t('settings.models.special')}</SectionLabel>
-            <p className="text-xs text-foreground-secondary">{t('settings.models.readonly')}</p>
-            <Panel className="divide-y divide-border">{special.map(row)}</Panel>
-          </>}
-          {!filtered.length && <p className="py-3 text-center text-sm text-foreground-secondary">{t('settings.models.noMatch')}</p>}
+          <div className="space-y-2">
+            {(Object.keys(modelTaskGroups) as ModelTaskGroup[]).map((group) => {
+              const matches = filtered.filter((item) => item.group === group);
+              if (!matches.length) return null;
+              const Icon = icons[group];
+              const open = !!term || expanded.includes(group);
+              return (
+                <Panel key={group} className="divide-y divide-border">
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    disabled={!!term || matches.some((item) => item.route.task === draft?.task)}
+                    className={cn(
+                      'focus-ring flex w-full items-center gap-2.5 px-3.5 py-3 text-[13px] font-semibold hover:bg-subtle',
+                      open && 'bg-canvas',
+                    )}
+                    onClick={() => setExpanded(open ? expanded.filter((k) => k !== group) : [...expanded, group])}
+                  >
+                    <Icon size={17} aria-hidden className="text-accent-strong" />
+                    {t(`settings.models.group.${group}`)}
+                    <span className="ml-auto text-xs font-normal text-foreground-secondary">
+                      {t('common.items', { count: matches.length })}
+                    </span>
+                    {!term && <ChevronDown size={14} aria-hidden className={cn(open && 'rotate-180')} />}
+                  </button>
+                  {open && matches.map((item) => row(item.route))}
+                </Panel>
+              );
+            })}
+          </div>
+          {!filtered.length && (
+            <p className="py-3 text-center text-sm text-foreground-secondary">{t('settings.models.noMatch')}</p>
+          )}
+          <p className="text-xs leading-5 text-foreground-secondary">
+            {t('settings.models.inheritedCount', {
+              count: tasks.filter(
+                (r) => !r.locked && r.source === 'inherit' && describeTask(r.task, t).group !== 'other',
+              ).length,
+            })}{' '}
+            {t('settings.models.keys')}
+          </p>
         </>
       )}
     </section>

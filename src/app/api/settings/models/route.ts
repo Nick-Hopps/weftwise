@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
+import { discoverModelClis } from '@/server/llm/model-discovery';
 import { readModels, updateModels } from '@/server/llm/model-settings';
 import { cancelLogin, disconnectCodex, getConnections, loginState, startLogin } from '@/server/llm/model-auth';
 
 export const runtime = 'nodejs';
 
 const actionSchema = z.union([
-  z.object({ action: z.enum(['start', 'logout', 'status']) }).strict(),
+  z.object({ action: z.enum(['start', 'logout', 'status', 'discover']) }).strict(),
   z.object({ action: z.enum(['poll', 'cancel']), id: z.string().uuid() }).strict(),
 ]);
 
@@ -63,6 +64,7 @@ export async function POST(request: NextRequest) {
     if (!parsed.success) return json({ error: 'invalid' }, 400);
     const op = parsed.data;
     switch (op.action) {
+      case 'discover': return json(await discoverModelClis());
       case 'status': return json(await getConnections());
       case 'start': return json(await startLogin());
       case 'poll': return json({ state: loginState(op.id) });

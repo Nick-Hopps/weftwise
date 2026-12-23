@@ -39,6 +39,7 @@
 | `cli-events.ts` | Codex / Claude Code JSONL 流解析、终态选取与用量提取 |
 | `cli-model.ts` | 本机 CLI 的 `LanguageModelV2` 适配、`WEFTWISE_CALL`/`WEFTWISE_TEXT` 协议与 `writerBody` 模式 |
 | `cli-run.ts` | 单次 CLI 业务调用内的取消传播、预算扣减、用量累计与校验错误脱敏 |
+| `model-discovery.ts` | 在 Web 进程 PATH 的绝对目录中检查八种固定 CLI 的文件类型和执行权限。只返回工具标识，不执行命令、不读取凭据或判断订阅 |
 | `model-auth.ts` | 本机 CLI 状态探测与 Codex App Server stdio 登录/轮询/取消/注销状态机 |
 | `model-settings.ts` | 脱敏模型视图投影、SHA-256 revision 冲突检查与加锁原子写回 |
 

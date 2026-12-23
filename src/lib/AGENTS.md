@@ -22,7 +22,7 @@
 
 | 文件 | 职责 |
 |------|------|
-| `contracts.ts` | 全应用领域类型与 Zod schema 单一真实源，含用量时间窗 `UsageWindow`、任务与模型分组及服务器时间趋势 `UsageReport` |
+| `contracts.ts` | 全应用领域类型与 Zod schema 单一真实源，含用量时间窗 `UsageWindow`、任务与模型分组及服务器时间趋势 `UsageReport`、CLI 白名单 `MODEL_CLI_IDS` 与发现响应 `ModelDiscoverySchema` |
 | `api-fetch.ts` | 客户端 `apiFetch` 与自动注入 `subjectId` 的 `useApiFetch()` hook |
 | `cn.ts` | `tailwind-merge` + `clsx` 类名合并器 |
 | `slug.ts` | URL-safe slug 规范化与 `SUBJECT_SLUG_RE`（与 `server/wiki/page-identity.ts` 配合） |
@@ -68,6 +68,7 @@
 | `search-snippet.ts` | 受控 FTS `<mark>` 片段安全分段解析 |
 | `tags.ts` | 标签目录、覆盖率、组合筛选与 Review 清理队列纯分析 |
 | `device-appearance.ts` | 首屏明暗配色、跟随系统与本机减少动效判定 |
+| `model-tasks.ts` | 任务模型分组和双语用途、场景示例索引。仅供展示，实际任务和读写权限由服务端决定 |
 | `workspace-settings.ts` | 工作台脱敏设置查询键与按字段提交逻辑 |
 | `workspace-shortcuts.ts` | 12 项全局快捷键定义、平台显示与分发映射 |
 | `settings-validation.ts` | 设置表单整数范围校验（`validateIntInRange`） |

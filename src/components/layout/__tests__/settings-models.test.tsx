@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createI18n } from '@/lib/i18n/translator';
+import type { ModelCli } from '@/lib/contracts';
 import { SettingsModels } from '../settings-models';
 
 vi.mock('@/components/i18n-provider', () => ({ useI18n: () => createI18n('en') }));
@@ -20,8 +21,11 @@ const data = {
   routes:[defaultRoute, { ...defaultRoute,task:'query',source:'inherit' }, { ...defaultRoute,task:'embedding',locked:true }],
 };
 const changes: object[] = [];
-function mount() {
-  render(<QueryClientProvider client={new QueryClient()}><SettingsModels /></QueryClientProvider>);
+const tab = (name: string) => fireEvent.click(screen.getByRole('tab', { name }));
+function mount(installed: ModelCli[] = ['codex', 'claude']) {
+  render(<QueryClientProvider client={new QueryClient()}>
+    <SettingsModels discovery={{ installed }} unavailable={false} report={vi.fn()} write={vi.fn()} />
+  </QueryClientProvider>);
 }
 beforeEach(() => {
   changes.length = 0;
@@ -43,6 +47,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 it('只在点击后发起授权，提供可重开的官方链接和取消操作', async () => {
   mount();
+  tab('Connections');
   const start = await screen.findByRole('button',{name:'Connect'});
   expect(changes).toEqual([{action:'status'}]);
   fireEvent.click(start);
@@ -53,6 +58,7 @@ it('只在点击后发起授权，提供可重开的官方链接和取消操作'
 });
 it('挑选本地模型前不写文件，保存提交修订号，冲突保留草稿并提示重载', async () => {
   mount();
+  tab('Task models');
   fireEvent.click(await screen.findByRole('button',{name:'Edit query'}));
   expect(screen.getByText(/skill.*override/i)).toBeTruthy();
   expect(screen.queryByRole('button',{name:'Edit embedding'})).toBeNull();
@@ -69,6 +75,7 @@ it('挑选本地模型前不写文件，保存提交修订号，冲突保留草�
 
 it('取消晚于实际授权时提示已经连接，不能误报已取消', async () => {
   mount();
+  tab('Connections');
   fireEvent.click(await screen.findByRole('button',{name:'Connect'}));
   const cancel = await screen.findByRole('button',{name:'Cancel'});
   send.mockResolvedValueOnce(Response.json({state:'connected'}))
@@ -79,10 +86,48 @@ it('取消晚于实际授权时提示已经连接，不能误报已取消', asyn
 });
 it('占锁时保留草稿并允许重试，不提示重新加载', async () => {
   mount();
+  tab('Task models');
   fireEvent.click(await screen.findByRole('button',{name:'Edit query'}));
   send.mockResolvedValueOnce(Response.json({error:'locked'},{status:423}));
   fireEvent.click(screen.getByRole('button',{name:'Save'}));
   expect((await screen.findByRole('alert')).textContent).toMatch(/being saved/i);
   expect(screen.queryByRole('button',{name:'Reload'})).toBeNull();
   expect(screen.getByRole('button',{name:'Save'})).toBeTruthy();
+});
+
+it('未安装工具时只显示 OAuth 和按量 API，连接指引不伪造登录', async () => {
+  mount([]);
+  expect(screen.getByRole('tab', { name: 'Connections' }).getAttribute('aria-selected')).toBe('true');
+  expect(screen.queryByRole('tab', { name: 'Local plans' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
+  fireEvent.click(screen.getByText('Google Cloud'));
+  expect(screen.getByText(/OAuth sign-in for this provider is unavailable/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Show all 18 providers' }));
+  fireEvent.click(screen.getByText('DeepSeek'));
+  expect(screen.getByText(/Add a deepseek profile/)).toBeTruthy();
+  expect(changes).toEqual([]);
+});
+
+it('按实际工具筛选本地客户端和套餐，只有 Qwen 时不运行 Codex 授权检查', () => {
+  mount(['qwen']);
+  tab('Connections');
+  tab('Local plans');
+  expect(screen.getByText('Qwen Code')).toBeTruthy();
+  expect(screen.getByText('Alibaba Cloud Coding Plan')).toBeTruthy();
+  expect(screen.queryByText('Claude Code')).toBeNull();
+  expect(screen.queryByText('GLM Coding Plan')).toBeNull();
+  expect(changes).toEqual([]);
+});
+
+it('按场景和 ID 搜索，展开只读任务可查看用途而不能编辑', async () => {
+  mount();
+  tab('Task models');
+  const filter = await screen.findByRole('searchbox');
+  fireEvent.change(filter, {target:{value:'semantic retrieval'}});
+  fireEvent.click(screen.getByRole('button', { name: 'View embedding' }));
+  expect(screen.getByText(/Find related pages/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  fireEvent.change(filter, {target:{value:'query'}});
+  expect(screen.getByText('Wiki Q&A')).toBeTruthy();
+  expect(screen.queryByText('Semantic embeddings')).toBeNull();
 });
