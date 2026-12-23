@@ -1,0 +1,73 @@
+[根目录](../../AGENTS.md) > [src](../) > **server**
+
+> 一旦本文件夹内的子模块划分、启动链路或共享服务端基础设施发生变化，请同步更新本文档。
+
+# `src/server/` — 后端业务逻辑总入口
+
+## 模块职责
+
+承载全应用的 `server-only` 业务逻辑，纵向分层为服务编排、多 Agent 运行时、LLM 抽象、Vault Saga 事务、原始资料摄入、异步任务队列与 SQLite 数据访问层。**客户端代码一律不得直接 import 本目录下的文件。**
+
+## 核心约束与边界
+
+- **进程分工**：Web（Next.js Route Handler）处理同步页面/状态写入、流式 Query/解释卡片以及后台任务入队；独立 Worker（`worker-entry.ts`）轮询 `jobs` 表执行长任务，Web 进程不启动 worker 轮询。
+- **Worker 启动序列**：加载 `.env`/`.env.local` → 初始化 SQLite（WAL + `foreign_keys=ON` + `busy_timeout=5000`）→ 零 project 时兜底建 `general` → FTS 空索引自愈 → 回收过期租约 → 持 vault 锁恢复中断维护与 pending operations（`[cs:<id>]` 前滚/回滚/告警）→ 清理重复 source sidecar → 为各主题入队 `embed-index` 自愈 → 引导内置 skills/tools 注册表 → 启动轮询与 30s drain 优雅关停。
+- **Vault 并发保护**：进程内互斥队列 + 跨进程文件锁（`wiki/vault-mutex.ts`）串行保护所有 vault/git 写入；Worker 的 Ingest 可有界并发，非 Ingest 任务独占执行。
+- **Subject 唯一真实源**：工作区 API 必须经 `middleware/subject.ts::resolveSubjectFromRequest` 解析主题；缺省兜底走只读 `subjectsRepo.getFallbackSubject()`。
+- **恢复边界**：`db:rebuild` 仅从 vault 恢复页面、链接、FTS 与来源关联；阅读进度、会话、设置、证据、高亮与未并入解释卡片以 DB 为主存。
+
+## 成员清单
+
+### 顶层入口与运行时
+
+| 文件 | 职责 |
+|------|------|
+| `worker-entry.ts` | 独立 Worker 进程入口：DB/vault 初始化、崩溃恢复、handler 注册与轮询关停 |
+| `worker-runtime.ts` | Worker 进程级 `skillRegistry` / `toolRegistry` 单例访问器 |
+| `logging.ts` | 服务端统一日志 facade（`createLogger(module)`，带模块前缀） |
+
+### 带独立文档的核心子模块
+
+| 目录 | 职责 | 文档 |
+|------|------|------|
+| `agents/` | Multi-agent 流水线运行时、Skill 播种与 29 个 builtin 工具治理 | [AGENTS.md](./agents/AGENTS.md) |
+| `db/` | Drizzle schema、SQLite 单例、FTS5 与 20 个领域 repository | [AGENTS.md](./db/AGENTS.md) |
+| `jobs/` | SQLite 任务队列、Worker 并发调度、租约心跳与 SSE 事件流 | [AGENTS.md](./jobs/AGENTS.md) |
+| `llm/` | 10 家供应商抽象（含本机 CLI）、任务路由与全部 Prompt/Schema | [AGENTS.md](./llm/AGENTS.md) |
+| `services/` | Worker job handlers、审批状态机、Health/Research 编排与同步写入服务 | [AGENTS.md](./services/AGENTS.md) |
+| `sources/` | 上传文件解析、URL 引用持久化、SSRF-safe 抓取与加密认证 grant | [AGENTS.md](./sources/AGENTS.md) |
+| `wiki/` | Saga 事务核心、wikilink 单一真实源、编辑版本、窄写内核与重建恢复 | [AGENTS.md](./wiki/AGENTS.md) |
+
+### 轻量功能子模块
+
+| 文件 | 职责 |
+|------|------|
+| `config/env.ts` | Zod 校验 `VAULT_PATH` / `DATABASE_PATH` / `WIKI_API_KEY` 与 `vaultPath()` |
+| `config/codex-home.ts` | Web/Worker 共用的 Codex 独立登录目录路径与 vault 重叠安全检查 |
+| `eval/comprehensibility-metrics.ts` | 可理解性五维 rubric 聚合与前后对比纯函数 |
+| `git/git-service.ts` | simple-git 封装：vault 初始化、提交、diff、历史日志、标记提交查找与回滚 |
+| `git/vault-runtime-excludes.ts` | 维护 repo-local `.git/info/exclude`，排除 `.llm-wiki/maintenance/` 临时目录 |
+| `middleware/auth.ts` | `requireAuth`（Bearer / cookie / SSE query）、`requireCsrf` 与回环 Host 校验 |
+| `middleware/subject.ts` | `resolveSubjectFromRequest` 服务端主题解析单一真实源 |
+| `middleware/user.ts` | 单租户占位用户标识（`LOCAL_USER_ID` / `resolveUserId`） |
+| `profile/difficulty.ts` | 从 `page_evidence` 读时派生概念后验难度（只升不降，不写回先验表） |
+| `profile/difficulty-io.ts` | 组合 planner 先验与证据后验，输出页面难点表（`buildPageDifficulties`） |
+| `profile/mastery.ts` | 从 `page_evidence` 读时派生逐页掌握度与到期复习时间的纯函数 |
+| `profile/mastery-io.ts` | 单页/全主题掌握度与到期复习清单的 DB 读取适配 |
+| `profile/mastery-report.ts` | 掌握度与自评练习报告聚合（`summarizeMasteryReport`，按题干指纹与 24h 归组） |
+| `profile/style.ts` | 读者背景风格偏好 schema 与默认值（`StylePrefsSchema`） |
+| `reading-path/body-version.ts` | 正文换行归一版本（阅读进度用）与原始指纹 `selectionVersion`（选区锚点用） |
+| `reading-path/capacity.ts` | 学习路线整体重排容量估算（`contextWindow` / `maxTokens` / `fullRerankLimit`） |
+| `reading-path/connections.ts` | 从正文标注与学习路线派生页面先修/背景连接 |
+| `reading-path/footer.ts` | 派生文末学习路线前后篇与去重关联推荐 |
+| `reading-path/order.ts` | 确定性修剪、补齐与插入，保证学习路线恒为有效页面的完整排列 |
+| `reading-path/progress.ts` | 阅读进度读写、版本冲突检查、最远进度合并与正文差异对比 |
+| `reading-path/sort.ts` | `sortByReadingPath` 软顺序排列页面（缺省按标题追加末尾） |
+| `reading-path/store.ts` | 读写 `vault/.llm-wiki/reading-path/<subject>/order.json` 与 Saga entry 构造 |
+| `search/eval-metrics.ts` | 检索基线评估纯函数（`recallAtK` / `reciprocalRank` / `summarizeEval`） |
+| `search/hybrid-retrieval.ts` | FTS5 + 向量 RRF 混合排序（未配置 embedding 时退化纯 FTS） |
+| `search/semantic-search.ts` | 按当前模型做 subject 内向量 topK cosine 检索 |
+| `search/vector-math.ts` | Float32 Buffer 编解码、cosine 相似度与 RRF 融合纯函数 |
+| `search/web-search.ts` | Tavily HTTP 联网检索与正文抽取（实时读取 `app_settings`） |
+| `subjects/subject-archive-core.ts` | Subject ZIP 归档的 manifest 校验、路径安全检查与打包/解包纯逻辑 |
+| `subjects/subject-archive.ts` | 持 vault 锁执行 Subject ZIP 导出与事务性导入（含数学定界符归一与失败补偿） |

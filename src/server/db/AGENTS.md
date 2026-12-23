@@ -1,0 +1,52 @@
+[根目录](../../../AGENTS.md) > [src](../../) > [server](../) > **db**
+
+> 一旦本文件夹内的表结构、自迁移逻辑、索引或 repository 成员发生变化，请同步更新本文档。
+
+# `src/server/db/` — 数据访问层（Drizzle + SQLite）
+
+## 模块职责
+
+持有每进程单例 better-sqlite3 连接、声明 Drizzle schema 并在启动期执行建表与自迁移，同时通过 `repos/*` 对外提供面向领域的 SQLite CRUD、FTS5 检索、事务与状态机持久化能力。
+
+## 核心约束与边界
+
+- **连接与 PRAGMA**：`client.ts::getDb()` / `getRawDb()` 懒初始化单例连接，启用 `journal_mode=WAL`、`foreign_keys=ON`、`busy_timeout=5000`；直接读 `process.env.DATABASE_PATH` 以支持最早启动。
+- **建表与自迁移**：实际建表和 legacy schema 迁移由 `client.ts::ensureTables()` 幂等执行；启动期 `ensureSubjectsAndGeneral()` 的判据是「零 project 才建 `general`」，`general` 本身可被删除；读路径统一用只读 `subjectsRepo.getFallbackSubject()`。
+- **FTS5 手动维护**：`pages_fts(title, summary, body, subject_id UNINDEXED, slug UNINDEXED)` 无 SQLite 触发器，一致性完全由 `pages-repo.ts::updateFtsEntry` / `deleteFtsEntry` 及 `wiki/indexer.ts` 显式维护；禁止绕过 repo 直接裸改 `pages` 表。
+- **Subject 隔离**：`pages` 为复合主键 `(subject_id, slug)` 且 `path UNIQUE`；`page_aliases` 约束 `(subject_id, old_slug) UNIQUE`；所有 subject-scoped repo 必须显式传 `subjectId`，跨主题查询走独立显式接口。
+- **热路径索引与事务**：复杂并发变更（如 job claim/requeue、PendingAction 消费、Research 批准、reading-progress 写入）在 `IMMEDIATE` 事务内执行；`jobs` 使用受 `json_valid` 保护的 JSON 表达式索引服务同源查询；`page_evidence` 仅 append-only，不建物化掌握度表。
+- **恢复边界**：`db:rebuild` 仅从 vault 重建 `pages` / `pages_fts` / `wiki_links` / `page_aliases` / `sources` / `page_sources`；阅读进度、会话、设置、证据、高亮、未并入解释卡片、用量与 Research provenance 以 SQLite 为主存。
+
+## 成员清单
+
+### 核心连接与 Schema
+
+| 文件 | 职责 |
+|------|------|
+| `client.ts` | 每进程单例 SQLite/Drizzle 连接、`ensureTables` 建表与自迁移、零 project 兜底建 `general` |
+| `schema.ts` | Drizzle 表定义（subjects、subject_appearance、pages、page_aliases、wiki_links、sources、page_sources、jobs、job_events、operations、ingest_checkpoints、app_settings、user_profiles、conversations、messages、page_embeddings、pending_actions、research_* 五表、research_backlog、llm_usage、page_evidence、concept_difficulties、explain_cards/assets、page_highlights、page_reading_progress） |
+
+### 领域 Repositories（`repos/`）
+
+| 文件 | 职责 |
+|------|------|
+| `repos/subjects-repo.ts` | Subject 与 `subject_appearance` 事务读写、统计、入站引用检查、级联删除与 `getFallbackSubject` / `ensureDefaultSubject` / `ensureGeneralSubject` |
+| `repos/pages-repo.ts` | 页面 CRUD、FTS5 手动同步、图谱查询（`getSubjectGraph`）、工作区跨/单主题搜索（`searchWorkspacePages`）、最近阅读与目录/别名映射 |
+| `repos/sources-repo.ts` | Source 持久化、同主题 hash 查重、页面关联（`page_sources`）、孤儿来源查询与完整性核查 |
+| `repos/jobs-repo.ts` | 任务入队/领取/心跳 fencing/终态/重排/取消、采集概览、原子去重创建、同源 JSON 表达式查询与 `getJobStreamSnapshot` / `job_events` rowid 续播 |
+| `repos/task-center-repo.ts` | 顶栏任务摘要（`taskOverview`）、批量补查（`trackedTasks`）与跨主题分页/中英文搜索（`taskPage`） |
+| `repos/checkpoints-repo.ts` | Ingest/re-enrich 断点 CRUD、尝试轮次隔离与只读采集预览断点读取 |
+| `repos/operations-repo.ts` | Saga 操作记录查询（`listForSubject` / `listAppliedForJob`）、条件回滚标记与 500 条保留 GC |
+| `repos/conversations-repo.ts` | Subject-scoped 多轮会话与消息 CRUD（`citations_json` 兼存 user references / assistant citations） |
+| `repos/pending-actions-repo.ts` | 审批预览持久化、TTL 与条件 UPDATE 原子消费（支持 Chat 与 `tag-batch`） |
+| `repos/embeddings-repo.ts` | 按 `(subject_id, slug)` 与 `model` 读写页面向量 BLOB 及孤儿清理 |
+| `repos/evidence-repo.ts` | `page_evidence` 证据流追加（含 4096B detail 截断保护）、按页/按主题查询（含自评题干指纹提取）与删页/move 生命周期联动 |
+| `repos/difficulty-repo.ts` | `concept_difficulties` 表存取 planner 产出的页面概念难点先验 |
+| `repos/explain-cards-repo.ts` | 解释卡片与例图暂存 CRUD、并发版本基线校验（`patchCard` / `settleGeneration` / `deleteMergedCard`）与失败重试 |
+| `repos/highlights-repo.ts` | `page_highlights` 四色选区高亮 CRUD 及删页/move 生命周期清理 |
+| `repos/reading-progress-repo.ts` | `page_reading_progress` 跨设备位置、最远进度、gzip 已确认正文基准与 revision CAS 写入 |
+| `repos/profiles-repo.ts` | `user_profiles` 本地读者背景与风格偏好读写 |
+| `repos/settings-repo.ts` | `app_settings` 全局键值设置读写（wikiLanguage、阅读排版、Agent 预算/并发、自动策展与联网搜索配置） |
+| `repos/research-backlog-repo.ts` | `research_backlog` 待研究问题队列 CRUD（同主题归一化去重） |
+| `repos/research-provenance-repo.ts` | Research 五表 run/finding/candidate/approval/delivery 原子状态机与 lease CAS |
+| `repos/usage-repo.ts` | `llm_usage` 调用明细记录（可选 subject 归因）、按时间窗/项目聚合与 90 天 GC |

@@ -1,0 +1,77 @@
+[根目录](../../../AGENTS.md) > [src](../../) > [server](../) > **agents**
+
+> 一旦本文件夹内的多 Agent 流水线、Skill 机制、ToolProfile 策略或 builtin 工具成员发生变化，请同步更新本文档。
+
+# `src/server/agents/` — Multi-agent Runtime
+
+## 模块职责
+
+为 Ingest 与 Re-enrich 提供多阶段 Agent 流水线运行时（规划 → 生成 → 增益 → 核查），并为全应用所有 runner（Ingest / Query / Fix / Curate）提供统一的 29 个 builtin 工具注册表、9 个 `ToolProfile` 与 `ToolExecutionPolicy` 权限编译边界。
+
+## 核心约束与边界
+
+- **写入边界与同阶段冲突**：流水线内 Agent 无任意写盘工具，**跨阶段**（writer → enricher → verifier）产出经编排层组装校验后按 path（last-write-wins）暂存 `ctx.pending`；真正落盘由 service 层经 `runtime/commit-pending.ts::commitPending` 统一走 Saga，builtin registry 不注册通用 commit 或动态 dispatch 工具。**同阶段并发 fanout 内的同 path 冲突严禁按覆盖处理**：`orchestrator.ts` 在复用已读缓存与写入新 stage checkpoint 前均经 `claimedPaths` 检查并认领路径——续传命中缓存冲突时丢弃后到者缓存（`deleteStagePage`）并重新生成；生成落盘冲突时不写后到者且撤销先到者已落盘的 checkpoint，随后统一抛出 `WriterConflictError`，防止冲突页留存检查点导致重试死循环。
+- **执行路径分支**：
+  - 有 tools + 有 outputSchema → 组合路径（`compile.ts::synthesizeFinishTool` 合成 `finish` 工具捕获结构化输出，如 Planner / Enricher）；
+  - 无 tools + 有 outputSchema → `streamObject` 聚合路径（含恢复与单次 schema 重试，如 Verifier）；
+  - 无 outputSchema → 文本路径（Writer 输出正文文本，经 `assembleWriterPage` 确定性组装 frontmatter/path 并做往返校验；deep create 走 `sectioned-writer.ts` 大纲→逐节生成）。
+- **授权与脱敏边界**：所有 runner 必须经 `resolveToolProfile` + `ToolExecutionPolicy` 调用 `compileToolSet`；编译器强制过滤 allowlist、校验 `sideEffect` / `subjectId` / `jobCapability`、包装 `allowedPageSlugs` 范围并对审计参数中的正文/diff/patch/metadata 值递归脱敏。Query 永远不持有真实写工具（仅 read/propose/image-insert）。
+- **预算与并发预扣**：`budget.ts` 维护 job 级 token 预算与 `reserve` / `settle` 预扣不变式（`tokensUsed + reserved <= maxTokensPerJob`），防止并发 fanout 在记账前击穿上限；`AgentCancelled` 与 `BudgetExceededError` 穿透核查降级链。
+- **Skill 播种与升级**：Worker 启动时由 `skills/registry.ts::buildSkillRegistry` 将 `examples/skills/` 播种到 `vault/.llm-wiki/skills/`；仅对 SHA-256 精确命中 `builtin-manifest.ts` 历史原版的文件原子升级，始终保留用户改版，retired ID 永久 tombstone。
+- **核查降级与护栏**：`verify-page.ts` 联网核查在未配置/零证据/triage 异常时降级自检，自检再失败才 passthrough + `ingest:warn`（apply 已持证据不静默降级）；enricher/verifier 产物依次受 `bare-callout-guard`、`quiz-separator-guard`、`asset-image-guard` 与 `revision-sources` 约束。
+
+## 成员清单
+
+### 顶层类型与运行时（`runtime/`）
+
+| 文件 | 职责 |
+|------|------|
+| `types.ts` | Agent 内部契约（`AgentStep` / `SkillDef` / `ToolDef` / `ToolContext` / `BudgetSnapshot` / `CitedSource`） |
+| `runtime/orchestrator.ts` | 多阶段流水线驱动（`sequence` / `fanout` / `map` / `verify` / `supplement`、checkpoint 续传、读写两端 `claimedPaths` 同路径冲突防死循环失效、跨阶段注入与预算预扣） |
+| `runtime/agent-loop.ts` | 单 Agent 工具循环与结构化/文本调用封装（含 CLI 正文工具裁剪与 `skillTaskKey` 派生） |
+| `runtime/budget.ts` | Job 级 token 预算、并发 `reserve`/`settle` 预扣与单实例 step 跟踪 |
+| `runtime/errors.ts` | 叶子错误类型 `AgentCancelled`（打破 `provider-registry` ↔ `agent-loop` 循环依赖） |
+| `runtime/overlay-vault.ts` | 读写隔离层：Agent 读走 vault 快照、写累积内存 diff |
+| `runtime/checkpoint.ts` | `loadCheckpoint` 句柄（内存索引 + `checkpoints-repo` 双写，支持 chunk/plan/writer/outline/section/enricher/verifier/supplement/cited-sources，并提供 `deleteStagePage` 供同路径冲突失效清理） |
+| `runtime/assemble-writer-page.ts` | Writer 正文文本 → 确定性 frontmatter/path 组装与 parse 往返校验 |
+| `runtime/sectioned-writer.ts` | Deep create 页大纲 → 逐节顺序生成 → 确定性拼装与节级 checkpoint 续传 |
+| `runtime/merge-update-fidelity.ts` | 增量更新既有页的保真护栏（违规重写一次 → 仍违规则保守文末拼接回落） |
+| `runtime/figure-slot-resolver.ts` | Enrich 阶段前解析正文 `figure` 图位并并发调用 `generateCheckedFigure` 填图或降级 |
+| `runtime/bare-callout-guard.ts` | Enricher 裸 callout 形状护栏（`reconcileBareCallouts` / `finalizeCalloutShape`） |
+| `runtime/quiz-separator-guard.ts` | Enricher `[!quiz]` 答案分隔符护栏（违规重写一次 → 仍违规则确定性修复） |
+| `runtime/asset-image-guard.ts` | Enricher / Verifier 产物中 `/api/assets/` 图片行的确定性还原护栏 |
+| `runtime/revision-sources.ts` | 核对增益、补讲与核查改稿的新增外链依据并保留输入页头 |
+| `runtime/verify-page.ts` | 两段式联网核查（triage → Tavily 搜索 → apply）、`selfCheckedEntry` 定位编辑与降级链 |
+| `runtime/supplement-page.ts` | Re-enrich 难点探针驱动正文缺口补全（校验 → 重写一次 → 回落原文） |
+| `runtime/supplement-guard.ts` | Re-enrich 补讲保真护栏（转发 `wiki/rewrite-fidelity.ts`） |
+| `runtime/commit-pending.ts` | Service-level 暂存提交入口：合并 `ctx.pending ∪ [index, log]` 并调用 Saga |
+
+### Skill 加载与注册（`skills/`）
+
+| 文件 | 职责 |
+|------|------|
+| `skills/schema.ts` | `SkillFrontmatterSchema`（Zod `.strict()` 校验 skill YAML frontmatter） |
+| `skills/builtin-manifest.ts` | 内置 skill 清单与可自动升级 / retired 历史 SHA-256 白名单 |
+| `skills/loader.ts` | 从 vault 加载 Markdown skill 并在读取前跳过 retired ID |
+| `skills/registry.ts` | `buildSkillRegistry` 播种、原版自动升级、retired 清理归档与内存注册表 |
+
+### 工具治理与 29 个 Builtin（`tools/`）
+
+| 文件 | 职责 |
+|------|------|
+| `tools/registry.ts` | `ToolRegistry` 容器（进程无关构造，无全局单例） |
+| `tools/tool-context.ts` | `ToolContext` 能力接口定义（不暴露原始 `AgentContext`） |
+| `tools/profiles.ts` | 9 个 `ToolProfile`（`query:{read,propose}` / `fix:{links,contradiction}` / `curate:{auto,manual}` / `ingest:{planner,writer,enricher}`）与 `descriptionOverrides` |
+| `tools/compile.ts` | `compileToolSet`（policy 强校验、page scope 包装、审计脱敏）与 `synthesizeFinishTool` |
+| `tools/evidence-reader.ts` | Subject-scoped 页面关系/来源/健康、source chunk 检索与 keyset 分页读取 |
+| `tools/evidence-results.ts` | Scope 外与不存在页共用的纯空 `WikiInspection` 契约 helper |
+| `tools/builtin/index.ts` | `createBuiltinToolRegistry()` 聚合注册全部 29 个 builtin 工具 |
+| `tools/builtin/checked-figure.ts` | 公共「生成 → 视觉核查 → 不合格重画 → WebP」能力与 job 级生图预算 |
+| `tools/builtin/{wiki-read,wiki-search,wiki-list,wiki-inspect}.ts` | 当前 Subject 页面读取、检索、分页列出与元数据/关系/健康检查 |
+| `tools/builtin/{source-search,source-read}.ts` | 当前 Subject 已解析来源 chunk 检索与有界文本窗口读取 |
+| `tools/builtin/{subject-list,wiki-search-cross-subject,wiki-read-cross-subject}.ts` | Query 专用跨 Subject 列表与显式只读检索/读取 |
+| `tools/builtin/{history-list,history-diff,history-revert}.ts` | Active Subject 操作时间线/diff 只读查询与回滚提案（`propose`） |
+| `tools/builtin/{workflow-status,workflow-reenrich-start,workflow-research-start,workflow-cancel}.ts` | Active Subject 脱敏任务状态与工作流启停提案（`propose`） |
+| `tools/builtin/{wiki-preview-change,wiki-move,wiki-image-insert}.ts` | Query 专用审批预览工具（`PreviewChangeToolInputSchema` 扁平 object、页面迁移与选区配图提案） |
+| `tools/builtin/{wiki-create,wiki-update,wiki-patch,wiki-metadata-patch,wiki-link-ensure,wiki-delete,wiki-merge,wiki-split}.ts` | Fix / Curate 写动作工具（受 Profile、job capability、allowedSet 与 Guard 多重约束） |
+| `tools/builtin/{web-search,image-generate}.ts` | Query 联网只读检索（结果留痕 `webResults`）与 Enricher 核查配图生成 |

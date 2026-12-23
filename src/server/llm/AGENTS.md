@@ -1,0 +1,60 @@
+[根目录](../../../AGENTS.md) > [src](../../) > [server](../) > **llm**
+
+> 一旦本文件夹内的供应商适配、路由字段、CLI 协议、模型设置或 Prompt 契约发生变化，请同步更新本文档。
+
+# `src/server/llm/` — 多供应商 LLM 抽象
+
+## 模块职责
+
+在 Vercel AI SDK 5 之上提供**多供应商 Profile + 按任务路由 + 结构化/流式统一调用 + 本机 CLI 适配**，支持 10 种 Provider（Anthropic / OpenAI / Google / DeepSeek / Mistral / xAI / Ollama / OpenAI-compatible / Codex CLI / Claude Code）以及全应用 Prompt/Schema 集中管理。
+
+## 核心约束与边界
+
+- **任务路由合并序**：`defaults < tasks[key] < call-site override`（`task-router.ts::resolveTask`）；仅匹配精确顶层 key，无前缀回退。`LLMTaskSchema` 接受 7 个内置任务（`query` / `lint` / `merge` / `split` / `curate` / `fix` / `embedding`）及开放 `<pipeline>:<stage>` 阶段键（如 `ingest:*`、`research:*`、`reading-path:*`、`reenrich:supplement`、`explain:card`、`eval:rubric`）。
+- **新增路由字段三处同步**：新增任务路由配置项时，必须同步更新 `config-schema.ts`、`task-router.ts` 的显式拷贝以及仓库根目录 `llm-config.schema.json`（`additionalProperties: false`）。
+- **流式聚合与用量**：`generateStructuredOutput` / `generateTextWithTools` / `streamTextResponse` / `streamTextWithTools` / `generateEmbeddings` 底层统一流式聚合与超时控制，并在成功路径经 `usage-repo` 记账；`generateStructuredOutput` 可选开启 `schemaRetries`（上限 2，仅重试 JSON/Zod 校验失败）。
+- **生图与视觉核查**：`getImageModel` 支持 openai / google Imagen / xai / openai-compatible（openai gpt-image 型号经 `stripImageResponseFormat` 去 `response_format`），Gemini image 走 `getLanguageModel` + IMAGE 模态；`ingest:image-check` 必须显式配置、不继承 `defaults`。
+- **本机 CLI 供应商（`codex-cli` / `claude-code`）**：不经 shell 启动，使用环境变量白名单与 16 MiB stdout 上限；通过 `cli-model.ts` 实现 `LanguageModelV2`（工具模式经 `WEFTWISE_CALL` / `WEFTWISE_TEXT` 协议交回 SDK 校验执行，不直触 vault）；专用 Codex 登录态存放在 `data/codex-home/`（0700 权限，拒绝与 vault 重叠）。
+- **热重载与原子写回**：`config-loader.ts` 按文件元数据判断版本刷新缓存；`model-settings.ts` 用 SHA-256 修订号防冲突，借 `llm-config.json.mutex.db` SQLite IMMEDIATE 事务与临时文件 rename 原子写回，禁止把私有请求头迁往其他 API。
+- **语言与上下文注入**：`prompts/prompt-context.ts` 统一注入 `wikiLanguage`（实时读取 `app_settings`）与主题上下文，明确禁止翻译 slug、`[[wikilink]]` 目标、frontmatter 键与代码块。
+
+## 成员清单
+
+### 路由、配置、调用与 CLI 适配
+
+| 文件 | 职责 |
+|------|------|
+| `config-schema.ts` | Zod schema：`LLMProviderKindSchema`（10 种）、`LLMTaskSchema`、各 provider profile 与路由覆盖 |
+| `config-loader.ts` | 按文件元数据版本缓存并加载 `llm-config.json` |
+| `task-router.ts` | `resolveTask` 三层合并（defaults / task / override）与路由字段拷贝 |
+| `route-options.ts` | 设置页与运行时共用的文本/向量/生图/核查路由规则与启用判定 |
+| `provider-factory.ts` | `getLanguageModel` / `getEmbeddingModel` / `getImageModel` 模型实例工厂 |
+| `provider-registry.ts` | 统一调用入口（`resolveModel`、`generateStructuredOutput`、`streamTextResponse`、`streamTextWithTools`、`generateTextWithTools`、`generateEmbeddings`）与用量记账 |
+| `stream-aggregate.ts` | 流式文本/对象聚合、取消/超时完整性校验（`checkedTextStream`）与头信息脱敏（`sanitizeHead`） |
+| `client.ts` | 低层 LLM 客户端封装 |
+| `errors.ts` | `LLMConfigError` 等配置错误类型 |
+| `generation-error.ts` | 结构化输出失败的稳定错误摘要与可选脱敏 |
+| `json-value.ts` | 首个配平 JSON 片段提取与结构化输出恢复 |
+| `cli-process.ts` | 本机 CLI 子进程启动、环境变量白名单、专用 `codex-home`、取消与进程组清理 |
+| `cli-events.ts` | Codex / Claude Code JSONL 流解析、终态选取与用量提取 |
+| `cli-model.ts` | 本机 CLI 的 `LanguageModelV2` 适配、`WEFTWISE_CALL`/`WEFTWISE_TEXT` 协议与 `writerBody` 模式 |
+| `cli-run.ts` | 单次 CLI 业务调用内的取消传播、预算扣减、用量累计与校验错误脱敏 |
+| `model-auth.ts` | 本机 CLI 状态探测与 Codex App Server stdio 登录/轮询/取消/注销状态机 |
+| `model-settings.ts` | 脱敏模型视图投影、SHA-256 revision 冲突检查与加锁原子写回 |
+
+### 任务 Prompt 与输出 Schema（`prompts/`）
+
+| 文件 | 职责 |
+|------|------|
+| `prompts/prompt-context.ts` | `PromptContext`、语言指令、讲解深度、简报展开与增益指令构建 |
+| `prompts/ingest-prompt.ts` | Ingest 规划、正文与元页相关 prompt/schema |
+| `prompts/query-prompt.ts` | Ask AI 工具循环 system/user prompt、统一意图分类（`QueryIntentSchema`）与 coverage 判定 |
+| `prompts/lint-prompt.ts` | 语义体检发现 prompt 与带 `targetSlug + evidence` 的 schema |
+| `prompts/fix-prompt.ts` | Agentic 修复 system/user prompt（含可写页面白名单声明） |
+| `prompts/curate-prompt.ts` | Agentic 策展 system/user prompt（支持注入 Health 孤页工单） |
+| `prompts/merge-prompt.ts` | 页面融合 prompt 与 `MergeResultSchema`（由 `wiki/page-ops.ts` 调用） |
+| `prompts/split-prompt.ts` | 页面拆分 prompt 与 `SplitResultSchema`（由 `wiki/page-ops.ts` 调用） |
+| `prompts/research-prompt.ts` | Research 查询生成（`ResearchQueriesSchema`）、候选评分（`ResearchTriageSchema`）与简报生成 |
+| `prompts/reading-path-prompt.ts` | 学习路线摘要（`reading-path:summary`）与排序/锚点选择（`reading-path:order`）三组 prompt/schema |
+| `prompts/explain-card-prompt.ts` | 选区深入解释卡片流式 prompt、文末例图指令解析（`parseImageDirective`）与换情境练习 prompt |
+| `prompts/figure-check-prompt.ts` | 视觉核查 prompt（`FigureCheckSchema`）与逐项规格判定（`figureCheckVerdict`） |

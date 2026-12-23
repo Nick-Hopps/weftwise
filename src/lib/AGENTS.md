@@ -1,0 +1,113 @@
+[根目录](../../AGENTS.md) > [src](../) > **lib**
+
+> 一旦本文件夹内的契约类型、纯函数工具或子目录成员发生变化，请同步更新本文档。
+
+# `src/lib/` — 共享工具与契约
+
+## 模块职责
+
+存放**前后端共用**的领域类型契约与纯函数工具，任何 `src/*` 模块均可 import。原则：**不依赖 DB、不依赖 LLM、不依赖 server-only 逻辑**（仅 `i18n/server.ts` 例外用于服务端 locale 读取）。
+
+## 核心约束与边界
+
+- **契约单一真实源**：`contracts.ts` 定义所有跨前后端共享的类型与 Zod schema（Subject、WikiPage、Job、Source、HealthSnapshot、PendingAction、ResearchRun、ReadingProgress、ExplainCard、Highlight、ModelSettings 等），不得在 `src/server/` 下定义跨端契约。
+- **客户端通信**：`api-fetch.ts` 统一封装 `apiFetch` 与 `useApiFetch()`（GET 自动附 `?subjectId=`，跳过 `SUBJECT_AGNOSTIC` 路径；POST/PUT/PATCH 由调用方在 body 显式传 `subjectId`），禁止组件手写裸 `fetch('/api/...')`。
+- **数学定界符零依赖**：`math-delimiters.ts` 必须保持零 React / 零 DOM 依赖，因为服务端 Saga（`createChangeset`）、Subject ZIP 导入与 repair 脚本都会在 Node 进程中 import 它。
+- **正文交互显式授予**：`markdown-client.ts::renderMarkdown` 的 `interactive` 能力只由 Wiki 阅读页显式传入；`createRemarkQuiz` 按 blockquote 内首个 `thematicBreak` 切分问题与答案（语言无关）；wikilink 扫描成链范围保证是提取侧 `server/wiki/wikilinks.ts` 的子集。
+- **Subject 同步决策**：`subject-bootstrap.ts` 与 `subject-follow.ts` 以服务端页面自报 subject 为事实源，守卫「切换 subject 时 store 先变、URL 后到」的竞态窗口。
+
+## 成员清单
+
+### 契约、通信与核心基础设施
+
+| 文件 | 职责 |
+|------|------|
+| `contracts.ts` | 全应用领域类型与 Zod schema 单一真实源 |
+| `api-fetch.ts` | 客户端 `apiFetch` 与自动注入 `subjectId` 的 `useApiFetch()` hook |
+| `cn.ts` | `tailwind-merge` + `clsx` 类名合并器 |
+| `slug.ts` | URL-safe slug 规范化与 `SUBJECT_SLUG_RE`（与 `server/wiki/page-identity.ts` 配合） |
+| `route-params.ts` | `wikiSlugFromPath` 逐段解码阅读/编辑路径 slug |
+| `path-display.ts` | 安全解码路径 slug，并在同批结果中给同主题同名页补路径 |
+| `title-slug-map.ts` | 构建大小写兼容的 `title → slug` 映射 |
+| `stable-hash.ts` | 同步非加密 32 位 FNV-1a（`fnv1a`），用于 remark 同步插件内的 quiz 身份 |
+| `sse-parser.ts` | 客户端 SSE 帧解析器（`/api/query` 与 `/api/explain-cards` 共用） |
+| `error-format.ts` | `describeErrorMessage` 补全 AI SDK `RetryError` 丢失的 `.lastError` 真因 |
+| `format.ts` | token 计数等通用数值/文本格式化纯函数 |
+| `keyboard.ts` | 键盘事件判定（过滤输入法组合、修饰键与重复按键） |
+
+### Markdown、阅读与批注
+
+| 文件 | 职责 |
+|------|------|
+| `markdown-client.ts` | 客户端 unified/remark/rehype 渲染管线（GFM、KaTeX、Shiki、wikilink、callout、quiz、2x 资产图） |
+| `math-delimiters.ts` | 零依赖数学定界符归一（`normalizeMathDelimiters` / `normalizeMathDelimitersWithStats`） |
+| `frontmatter-colons.ts` | 首个 frontmatter 中 ASCII 键后全角冒号的轻量修复（服务端与编辑预览共用） |
+| `article-toc.ts` | mdast 标题标注与目录提取（`remarkArticleHeadings` / `extractArticleToc`） |
+| `block-anchor-resolve.ts` | 客户端 Markdown 块锚点定位（解释卡片与高亮共用） |
+| `highlight-range.ts` | 可见文本投影（跳过 KaTeX 隐藏 MathML）与块内 `quote + occurrence` DOM Range 解析 |
+| `highlight-geometry.ts` | `Range.getClientRects()` 行聚类等高色带合成与几何命中判定 |
+| `selection-text.ts` | 正文选区归一化、截断（4000 字）、去重 ID 与最近标题提取 |
+| `reading-media.ts` | 阅读媒体包装（代码/LaTeX 复制与图片缩放边界） |
+| `reading-metrics.ts` | 中英文词数与阅读分钟估时（250 单位/分钟） |
+| `reading-navigation.ts` | 侧栏续读地址、未读完筛选与跨标签一次性搜索定位通道 |
+| `reading-notes.ts` | 阅读助手「批注」页签汇总（高亮 + 未并入解释卡）与锚点定位 |
+| `scroll-anchor.ts` | 重排/切栏位置补偿与 `SCROLLBAR_DRAG` 事件定义 |
+| `body-font-size.ts` | 阅读字号/行距/宽度 CSS 值与偏好应用（首屏与设置预览共用） |
+| `mastery-due.ts` | 复习到期状态与文案派生（`describeMasteryDue`） |
+
+### Subject、搜索、标签与工作台
+
+| 文件 | 职责 |
+|------|------|
+| `subject-nav.ts` | 可记忆路径判定、`withSubjectParam` 与逐段编码的 `wikiPagePath` / `wikiPageHref` |
+| `subject-bootstrap.ts` | `SubjectsBootstrap` 的纯决策（`decideBootstrapSubject`） |
+| `subject-follow.ts` | `PageSubjectSync` 的纯决策（`decidePageSubjectSync` / `isRememberablePagePath`） |
+| `augmentation.ts` | `AugmentationLevel` 选项表与展示文案 |
+| `command-items.ts` | 命令面板快捷指令表与 `>` 指令模式解析/匹配 |
+| `search-snippet.ts` | 受控 FTS `<mark>` 片段安全分段解析 |
+| `tags.ts` | 标签目录、覆盖率、组合筛选与 Review 清理队列纯分析 |
+| `device-appearance.ts` | 首屏明暗配色、跟随系统与本机减少动效判定 |
+| `workspace-settings.ts` | 工作台脱敏设置查询键与按字段提交逻辑 |
+| `workspace-shortcuts.ts` | 12 项全局快捷键定义、平台显示与分发映射 |
+| `settings-validation.ts` | 设置表单整数范围校验（`validateIntInRange`） |
+
+### 对话、采集、体检与任务
+
+| 文件 | 职责 |
+|------|------|
+| `chat-reference.ts` | Ask AI 选区与页面/来源有界引用构造（上限 40 条） |
+| `wiki-citation.ts` | Ask AI 内联引用路径、`normalizeCitationUrl` 与 wiki/web 混存拆分 |
+| `ask-ai-floating-panel.ts` | 悬浮问答面板定位、尺寸约束与移动 Sheet 手势阈值 |
+| `ingest-input.ts` | 自动采集输入识别（纯 URL / Markdown / 文本） |
+| `ingest-draft.ts` | 按工作主题暂存与恢复采集草稿 |
+| `ingest-files.ts` | 多文件选择去重与追加（`fileKey` / `appendSelectedFiles`） |
+| `pending-ingest-file.ts` | 首页快捷选文件到 `/ingest` 的一次性内存交接 |
+| `url-list.ts` | 多行 URL 解析、去重与 `http(s)` 前缀校验 |
+| `ingest-auth.ts` | 从持久化事件提取最新 URL 401/403 登录挑战 ID |
+| `ingest-phase.ts` | 按持久化事件流推导采集阶段与重试轮次 |
+| `ingest-studio.ts` | 采集工作台里程碑、预览轮次校验、核查稿恢复与首读存储 |
+| `ingest-task-list.ts` | 采集任务列表合并、复用回执恢复与失败摘要提取 |
+| `ingest-verification.ts` | 采集核查范围与结果的时间线文案格式化 |
+| `health-snapshot.ts` | Health 快照校验与未解决/只读 `handledFindings` 互斥检查 |
+| `research-plan.ts` | Research query/候选去重、截断、降级排序与共享上限常量 |
+| `research-question.ts` | 待研究问题去重归一化（`normalizeResearchQuestion`） |
+| `research-brief-storage.ts` | 研究提示词 sessionStorage 暂存与状态读取（隐私模式安全降级） |
+| `research-run-updated-event.ts` | Research run 更新自定义浏览器事件派发与匹配 |
+| `job-log.ts` | 任务事件日志裁剪与格式化纯函数 |
+| `job-started-event.ts` | 客户端后台任务启动事件契约与类型映射 |
+| `tool-activity.ts` | 工具活动语义图标键、可读日志行与敏感参数脱敏 |
+| `task-search.ts` | 任务中心中英文类型匹配与摘要缺项核对 |
+| `task-results.ts` | 任务结果页面身份提取、去重与研究候选状态文案 |
+
+### 子目录：`i18n/` 与 `theme/`
+
+| 文件 | 职责 |
+|------|------|
+| `i18n/config.ts` | 支持的 locale（`en` / `zh-CN`）、cookie 名与规范化 |
+| `i18n/server.ts` | 服务端读取 cookie / header locale 与 `getServerI18n()`（`server-only`） |
+| `i18n/translator.ts` | 翻译器 `createI18n` 与占位符完整性校验 |
+| `i18n/messages/index.ts` | 语言包聚合导出与 `MessageKey` 类型 |
+| `i18n/messages/en.ts` | 英文界面文案目录 |
+| `i18n/messages/zh-CN.ts` | 简体中文界面文案目录 |
+| `theme/graph-groups.ts` | 图谱三组标签色变量定义（独立于掌握度） |
+| `theme/read-theme-vars.ts` | 从 `document.documentElement` 读取运行时 CSS 变量 |
