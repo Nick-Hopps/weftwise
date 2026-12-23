@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useRef, useState, useEffect, type ReactNode } from 'react';
+import { createContext, useMemo, useRef, useState, useEffect, type ReactNode } from 'react';
 import { AlertCircle, Check, Copy } from 'lucide-react';
 import { useI18n } from '@/components/i18n-provider';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
@@ -82,7 +82,8 @@ export function InlineMathTools({ children }: { children?: ReactNode }) {
       active.clear();
     };
   }, []);
-  const button = (
+  // 模板身份变化会穿透叶子的 memo，重写公式 DOM 并使已有 Range 失效。
+  const button = useMemo(() => (
     <button
       key={label}
       type="button"
@@ -115,7 +116,7 @@ export function InlineMathTools({ children }: { children?: ReactNode }) {
         }, 1800));
       }}
     />
-  );
+  ), [label, t]);
   return <InlineMathButton.Provider value={button}>{children}</InlineMathButton.Provider>;
 }
 

@@ -19,7 +19,7 @@
 - **阅读滚动**：锚点测量按动画帧合并，只有内层滚动触发高亮重画。共享滑块用 transform 跟踪位置，显示期间按 DOM 变化刷新模态框判断。
 - **阅读切页**：Shell 和 Header 按字段订阅，rememberPage 同主题同路径跳过持久化。优先使用服务端下发的 headings，缺省才解析目录。无来源页不读取分栏偏好。同主题过渡保留停靠检查器的槽位，身份就绪后才挂载关联和信息查询，跨主题或离开阅读立即清理。关联和信息使用独立的 page-detail 元数据缓存，兼容完整详情，不能向聊天提供缺少正文的响应。
 - **Mermaid**：正文在距离视口 300px 内触发绘图，预览和无 IntersectionObserver 的环境立即渲染。按源码与明暗主题缓存最近 32 张成功的图，挂载时区分实例 ID。
-- **公式复制**：块级公式保留 CopyTool，行内公式共用 InlineMathTools 的无文本按钮模板和点击处理。链接内禁用媒体增强。
+- **公式复制**：块级公式保留 CopyTool，行内公式共用 InlineMathTools 的无文本按钮模板和点击处理，模板引用保持稳定以保留未变公式的 Range。链接内禁用媒体增强。
 - **Health 门控边界**：`health/health-view.tsx` 与 `remediation-ui.ts` 按 `action + target` 粒度门控（逐条与批量互不阻塞），客户端仅渲染服务端 `HealthSnapshot.remediations` 返回的 plan 动作，不按 finding type 猜测动作。
 
 ## 成员清单

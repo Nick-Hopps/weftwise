@@ -135,3 +135,17 @@ it('链接内仍渲染公式，伪造的叶子和 TeX 内容不能注入 HTML', 
   expect(view.container.querySelector('a .katex-html')).toBeTruthy();
   expect(view.container.querySelector('a button, img, katexleaf')).toBeNull();
 });
+
+it('正文末尾增加段落时，未变的公式保留 MathML 节点和原有选区', () => {
+  const md = '计算 $p+q$';
+  const view = render(renderMarkdown(md, undefined, options));
+  const annotation = view.container.querySelector('.katex-mathml annotation');
+  expect(annotation).toBeTruthy();
+  const range = document.createRange();
+  range.selectNodeContents(view.container.querySelector('.katex-html')!);
+  const selected = range.toString();
+  expect(selected).toContain('p');
+  view.rerender(renderMarkdown(md + '\n\n附注', undefined, options));
+  expect(range.toString()).toBe(selected);
+  expect(view.container.querySelector('.katex-mathml annotation')).toBe(annotation);
+});
