@@ -596,6 +596,95 @@ export interface RenderOptions {
   interactive?: QuizInteractiveContext;
 }
 
+const MarkdownRenderContext = React.createContext<
+  Readonly<Pick<RenderOptions, 'interactive' | 'previewImage'> & { source: string }>
+>({ source: '' });
+
+// Map anchor tags that carry data-wiki-link to the WikiLink component
+function WikiLinkAnchorRenderer(
+  props: React.ComponentPropsWithoutRef<'a'>
+) {
+  const { previewImage, interactive } = React.useContext(MarkdownRenderContext);
+  if (previewImage) return createElement('span', { className: 'text-accent-strong' }, props.children);
+  const wikiSlug = props['data-wiki-link' as keyof typeof props] as
+    | string
+    | undefined;
+  if (wikiSlug) {
+    const wikiSubject =
+      (props['data-wiki-subject' as keyof typeof props] as
+        | string
+        | undefined) ?? null;
+    return createElement(
+      WikiLinkComponent,
+      {
+        href: buildWikiLinkHref(wikiSlug, wikiSubject ?? interactive?.subjectSlug ?? null),
+        slug: wikiSlug,
+        subjectSlug: wikiSubject ?? interactive?.subjectSlug,
+      },
+      props.children,
+    );
+  }
+  // Regular external / internal link
+  return createElement('a', props);
+}
+
+// vault 资产图只给一个 2x 候选：浏览器按像素的一半作为固有尺寸，Retina 下仍是 1:1 清晰。
+// 示意图入库时已缩到小像素（长边 640），靠这条才显示成约 320 宽；
+// 插画像素大，一半仍宽于正文栏，照旧由 max-width 约束。站外图片不动。
+// 不能同时留 src：它算一个 1x 候选，1x 屏幕会选它，图就按整像素宽显示（预览实测 640）。
+function AssetImageRenderer(props: React.ComponentPropsWithoutRef<'img'>) {
+  const { previewImage } = React.useContext(MarkdownRenderContext);
+  const { src, ...rest } = props;
+  if (previewImage) {
+    const local = typeof src === 'string' ? previewImage(src, props.alt ?? '') : null;
+    if (React.isValidElement(local)) return local;
+    return local ? createElement('img', { src: local, alt: props.alt, loading: 'lazy' }) : props.alt || null;
+  }
+  // 编辑中的 ![说明]() 尚未有地址。保留说明，避免浏览器把空地址当成本页。
+  if (typeof src === 'string' && !src.trim()) return props.alt || null;
+  // 地址带空白或首尾逗号时 srcset 会被拆成错误的候选，退回普通 src（按整像素显示）
+  if (typeof src !== 'string' || !src.startsWith('/api/assets/') || /\s|^,|,$/.test(src)) {
+    return createElement('img', props);
+  }
+  return createElement('img', { ...rest, srcSet: `${src} 2x` });
+}
+
+function MermaidRenderer(props: { code?: string }) {
+  const { previewImage } = React.useContext(MarkdownRenderContext);
+  if (previewImage) return createElement('pre', null, props.code);
+  return createElement(MermaidDiagram, { code: props.code ?? '' });
+}
+
+function CalloutRenderer(props: React.ComponentPropsWithoutRef<'div'>) {
+  const { interactive, source } = React.useContext(MarkdownRenderContext);
+  const calloutType = props['data-callout' as keyof typeof props];
+  if (typeof calloutType !== 'string') return createElement('div', props);
+  const quizId = props['data-quiz-id' as keyof typeof props];
+  if (calloutType === 'quiz' && typeof quizId === 'string') {
+    // 能力只从这里流入：`interactive` 是 renderMarkdown 的入参，
+    // QuizBlock 自己既不知道也无从推断当前是阅读页还是编辑器预览。
+    const attrs = props as Record<string, unknown>;
+    const blockStart = Number(attrs['data-md-block-start']);
+    const blockEnd = Number(attrs['data-md-block-end']);
+    const location = interactive && Number.isInteger(blockStart) && blockEnd > blockStart
+      ? { blockStart, blockEnd, fingerprint: fnv1a(source.slice(blockStart, blockEnd)) }
+      : undefined;
+    const key = [interactive?.subjectSlug, interactive?.pageSlug, quizId, blockStart, location?.fingerprint].join(':');
+    const questionFingerprint = attrs['data-question-fingerprint'] as string | undefined;
+    // 变体题干/答案的只读富文本渲染由这里注入：quiz-block 不能静态 import 本模块。
+    const quizInteractive = interactive
+      ? { ...interactive, renderRichText: interactive.renderRichText ?? renderQuizRichText }
+      : undefined;
+    return createElement(QuizBlock, { ...props, key, quizId, interactive: quizInteractive, location, questionFingerprint }, props.children);
+  }
+  return createElement(
+    'div',
+    props,
+    createElement(CalloutIcon, { type: calloutType }),
+    props.children,
+  );
+}
+
 /**
  * Render a markdown string (potentially with Obsidian-style YAML frontmatter
  * and [[wikilinks]]) into a React element.
@@ -646,86 +735,15 @@ export function renderMarkdown(
         readingcode: ReadingCode,
         readingformula: ReadingFormula,
         readingimage: ReadingImage,
-        // Map anchor tags that carry data-wiki-link to the WikiLink component
-        a: function WikiLinkAnchorRenderer(
-          props: React.ComponentPropsWithoutRef<'a'>
-        ) {
-          if (options?.previewImage) return createElement('span', { className: 'text-accent-strong' }, props.children);
-          const wikiSlug = props['data-wiki-link' as keyof typeof props] as
-            | string
-            | undefined;
-          if (wikiSlug) {
-            const wikiSubject =
-              (props['data-wiki-subject' as keyof typeof props] as
-                | string
-                | undefined) ?? null;
-            return createElement(
-              WikiLinkComponent,
-              {
-                href: buildWikiLinkHref(wikiSlug, wikiSubject ?? interactive?.subjectSlug ?? null),
-                slug: wikiSlug,
-                subjectSlug: wikiSubject ?? interactive?.subjectSlug,
-              },
-              props.children,
-            );
-          }
-          // Regular external / internal link
-          return createElement('a', props);
-        },
-        // vault 资产图只给一个 2x 候选：浏览器按像素的一半作为固有尺寸，Retina 下仍是 1:1 清晰。
-        // 示意图入库时已缩到小像素（长边 640），靠这条才显示成约 320 宽；
-        // 插画像素大，一半仍宽于正文栏，照旧由 max-width 约束。站外图片不动。
-        // 不能同时留 src：它算一个 1x 候选，1x 屏幕会选它，图就按整像素宽显示（预览实测 640）。
-        img: function AssetImageRenderer(props: React.ComponentPropsWithoutRef<'img'>) {
-          const { src, ...rest } = props;
-          if (options?.previewImage) {
-            const local = typeof src === 'string' ? options.previewImage(src, props.alt ?? '') : null;
-            if (React.isValidElement(local)) return local;
-            return local ? createElement('img', { src: local, alt: props.alt, loading: 'lazy' }) : props.alt || null;
-          }
-          // 编辑中的 ![说明]() 尚未有地址。保留说明，避免浏览器把空地址当成本页。
-          if (typeof src === 'string' && !src.trim()) return props.alt || null;
-          // 地址带空白或首尾逗号时 srcset 会被拆成错误的候选，退回普通 src（按整像素显示）
-          if (typeof src !== 'string' || !src.startsWith('/api/assets/') || /\s|^,|,$/.test(src)) {
-            return createElement('img', props);
-          }
-          return createElement('img', { ...rest, srcSet: `${src} 2x` });
-        },
-        mermaiddiagram: function MermaidRenderer(props: { code?: string }) {
-          if (options?.previewImage) return createElement('pre', null, props.code);
-          return createElement(MermaidDiagram, { code: props.code ?? '' });
-        },
-        div: function CalloutRenderer(props: React.ComponentPropsWithoutRef<'div'>) {
-          const calloutType = props['data-callout' as keyof typeof props];
-          if (typeof calloutType !== 'string') return createElement('div', props);
-          const quizId = props['data-quiz-id' as keyof typeof props];
-          if (calloutType === 'quiz' && typeof quizId === 'string') {
-            // 能力只从这里流入：`interactive` 是 renderMarkdown 的入参，
-            // QuizBlock 自己既不知道也无从推断当前是阅读页还是编辑器预览。
-            const attrs = props as Record<string, unknown>;
-            const blockStart = Number(attrs['data-md-block-start']);
-            const blockEnd = Number(attrs['data-md-block-end']);
-            const location = interactive && Number.isInteger(blockStart) && blockEnd > blockStart
-              ? { blockStart, blockEnd, fingerprint: fnv1a(source.slice(blockStart, blockEnd)) }
-              : undefined;
-            const key = [interactive?.subjectSlug, interactive?.pageSlug, quizId, blockStart, location?.fingerprint].join(':');
-            const questionFingerprint = attrs['data-question-fingerprint'] as string | undefined;
-            // 变体题干/答案的只读富文本渲染由这里注入：quiz-block 不能静态 import 本模块。
-            const quizInteractive = interactive
-              ? { ...interactive, renderRichText: interactive.renderRichText ?? renderQuizRichText }
-              : undefined;
-            return createElement(QuizBlock, { ...props, key, quizId, interactive: quizInteractive, location, questionFingerprint }, props.children);
-          }
-          return createElement(
-            'div',
-            props,
-            createElement(CalloutIcon, { type: calloutType }),
-            props.children,
-          );
-        },
+        a: WikiLinkAnchorRenderer,
+        img: AssetImageRenderer,
+        mermaiddiagram: MermaidRenderer,
+        div: CalloutRenderer,
       },
     })
     .processSync(source);
 
-  return file.result as React.ReactElement;
+  return createElement(MarkdownRenderContext.Provider, {
+    value: { interactive, previewImage: options?.previewImage, source },
+  }, file.result as React.ReactElement);
 }

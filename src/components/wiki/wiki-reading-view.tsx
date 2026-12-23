@@ -15,6 +15,7 @@ import { useRouter } from 'next/navigation';
 import { Columns2, History, Link2, Loader2, X } from 'lucide-react';
 import { ReadingFooter } from './reading-footer';
 import { ReadingConnections } from './reading-connections';
+import { QuizMasteryContext } from './quiz-block';
 import PageRenderer from './page-renderer';
 import { ComparisonColumns, SourcePanel } from './source-comparison';
 import { useUIStore } from '@/stores/ui-store';
@@ -351,10 +352,12 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
     () => ({
       pageSlug: slug,
       subjectSlug: props.subjectSlug,
-      previousGrades: mastery.previousGrades,
-      onRecorded: mastery.invalidate,
     }),
-    [slug, props.subjectSlug, mastery.previousGrades, mastery.invalidate],
+    [slug, props.subjectSlug],
+  );
+  const quizMastery = useMemo(
+    () => ({ previousGrades: mastery.previousGrades, onRecorded: mastery.invalidate }),
+    [mastery.previousGrades, mastery.invalidate],
   );
 
   // D5 读完埋点。挂一次即可——下面 split / 普通两个 return 分支互斥，
@@ -395,43 +398,45 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
         useContainerScroll={scrollInColumn}
       />
       <div className="wiki-reading-body min-w-0">
-        <PageRenderer
-          {...rendererProps}
-          // 全应用**唯一**构造 interactive 的地方：只有这里知道「当前语境是阅读」。
-          // 换成 PageRenderer 自己拼，编辑器预览会立刻长出判分按钮（决策 9）。
-          interactive={interactive}
-          content={props.content}
-          actions={actions}
-          headerExtra={
-            <>
-              {tracking && (
-                <ReadingUpdates
-                  key={reading.bodyVersion}
-                  reading={reading}
-                  session={session}
-                  slug={slug}
-                  title={props.title}
-                />
-              )}
-              <ReadingConnections links={connections} subjectSlug={props.subjectSlug} />
-              {explainCards.isError && (
-                <div role="alert" className="mb-4 flex items-center gap-2 font-sans text-sm text-danger">
-                  {t('explainCard.loadError')}
-                  <button
-                    type="button"
-                    className="focus-ring text-link"
-                    onClick={() => void explainCards.refetch()}
-                  >
-                    {t('common.retry')}
-                  </button>
-                </div>
-              )}
-              {showPaperControls && (
-                <ExplainCardControls cards={explainCards.cards} onCollapseAll={explainCards.collapseAll} />
-              )}
-            </>
-          }
-        />
+        <QuizMasteryContext.Provider value={quizMastery}>
+          <PageRenderer
+            {...rendererProps}
+            // 全应用**唯一**构造 interactive 的地方：只有这里知道「当前语境是阅读」。
+            // 换成 PageRenderer 自己拼，编辑器预览会立刻长出判分按钮（决策 9）。
+            interactive={interactive}
+            content={props.content}
+            actions={actions}
+            headerExtra={
+              <>
+                {tracking && (
+                  <ReadingUpdates
+                    key={reading.bodyVersion}
+                    reading={reading}
+                    session={session}
+                    slug={slug}
+                    title={props.title}
+                  />
+                )}
+                <ReadingConnections links={connections} subjectSlug={props.subjectSlug} />
+                {explainCards.isError && (
+                  <div role="alert" className="mb-4 flex items-center gap-2 font-sans text-sm text-danger">
+                    {t('explainCard.loadError')}
+                    <button
+                      type="button"
+                      className="focus-ring text-link"
+                      onClick={() => void explainCards.refetch()}
+                    >
+                      {t('common.retry')}
+                    </button>
+                  </div>
+                )}
+                {showPaperControls && (
+                  <ExplainCardControls cards={explainCards.cards} onCollapseAll={explainCards.collapseAll} />
+                )}
+              </>
+            }
+          />
+        </QuizMasteryContext.Provider>
         {footer ? (
           <ReadingFooter data={footer} subjectSlug={props.subjectSlug} />
         ) : (

@@ -2,6 +2,8 @@
 
 import {
   Children,
+  createContext,
+  useContext,
   cloneElement,
   isValidElement,
   useEffect,
@@ -41,6 +43,8 @@ export interface QuizInteractiveContext {
   /** 自评保存成功后通知上层刷新掌握度缓存。 */
   onRecorded?: () => void;
 }
+
+export const QuizMasteryContext = createContext<Pick<QuizInteractiveContext, 'previousGrades' | 'onRecorded'> | null>(null);
 
 const isVariantAnchor = (anchor: string | null | undefined) =>
   typeof anchor === 'string' && anchor.startsWith('variant:');
@@ -112,7 +116,13 @@ function isAnswerElement(child: ReactNode): child is ReactElement<{ hidden?: boo
  * - 兼容有 / 无答案两种形态：存量页（v6 及以前的 enricher 产物）没有 `---`，
  *   退化为直接自评，不是没有交互。
  */
-export function QuizBlock({ quizId, questionFingerprint, interactive, location, children, ...rest }: QuizBlockProps) {
+export function QuizBlock({ quizId, questionFingerprint, interactive: capability, location, children, ...rest }: QuizBlockProps) {
+  const mastery = useContext(QuizMasteryContext);
+  const interactive = capability && {
+    ...capability,
+    previousGrades: capability.previousGrades ?? mastery?.previousGrades,
+    onRecorded: capability.onRecorded ?? mastery?.onRecorded,
+  };
   const { t } = useI18n();
   const [revealed, setRevealed] = useState(false);
 

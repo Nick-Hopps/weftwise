@@ -6,6 +6,8 @@ import { useApiFetch } from '@/lib/api-fetch';
 import type { MasteryVerdict } from '@/lib/contracts';
 import type { QuizEvidenceRecord } from '@/components/wiki/quiz-block';
 
+const EMPTY_GRADES: QuizEvidenceRecord[] = [];
+
 /** 单页掌握度的共享缓存键：阅读页历史自评与「信息」Tab 共用，避免重复请求。 */
 export function pageMasteryKey(subjectId: string | null | undefined, slug: string) {
   return ['mastery', subjectId, slug] as const;
@@ -31,12 +33,14 @@ export function usePageMastery(subjectId: string | null | undefined, slug: strin
   });
   const mastery = query.data;
   const previousGrades = useMemo<QuizEvidenceRecord[]>(
-    () =>
-      (mastery?.recent ?? []).flatMap((row) =>
+    () => {
+      const grades = (mastery?.recent ?? []).flatMap<QuizEvidenceRecord>((row) =>
         row.kind === 'quiz-correct' || row.kind === 'quiz-wrong'
           ? [{ anchor: row.anchor, questionFingerprint: row.questionFingerprint, kind: row.kind, createdAt: row.createdAt }]
           : [],
-      ),
+      );
+      return grades.length ? grades : EMPTY_GRADES;
+    },
     [mastery],
   );
   const invalidate = useCallback(() => {
