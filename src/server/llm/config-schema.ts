@@ -13,6 +13,9 @@ export const LLMTaskSchema = z.string().refine(
   { message: "Task must be 'query', 'lint', 'merge', 'split', 'curate', 'fix', 'embedding', or a pipeline stage '<pipeline>:<stage>' (e.g. 'ingest:planner')" },
 );
 
+export const CLI_PROVIDER_KINDS = ['codex-cli', 'claude-code', 'antigravity-cli', 'github-copilot-cli'] as const;
+export type CliProvider = typeof CLI_PROVIDER_KINDS[number];
+
 export const LLMProviderKindSchema = z.enum([
   'anthropic',
   'openai',
@@ -22,8 +25,7 @@ export const LLMProviderKindSchema = z.enum([
   'xai',
   'ollama',
   'openai-compatible',
-  'codex-cli',
-  'claude-code',
+  ...CLI_PROVIDER_KINDS,
 ]);
 
 // ---------------------------------------------------------------------------
@@ -80,6 +82,9 @@ export const CodexCliProfileSchema = z.object({
 }).strict();
 export const ClaudeCodeProfileSchema = z.object({ provider: z.literal('claude-code') }).strict();
 
+export const AntigravityProfileSchema = z.object({ provider: z.literal('antigravity-cli') }).strict();
+export const CopilotProfileSchema = z.object({ provider: z.literal('github-copilot-cli') }).strict();
+
 export const LLMProviderProfileSchema = z.discriminatedUnion('provider', [
   AnthropicProfileSchema,
   OpenAIProfileSchema,
@@ -91,6 +96,8 @@ export const LLMProviderProfileSchema = z.discriminatedUnion('provider', [
   OpenAICompatibleProfileSchema,
   CodexCliProfileSchema,
   ClaudeCodeProfileSchema,
+  AntigravityProfileSchema,
+  CopilotProfileSchema,
 ]);
 
 // ---------------------------------------------------------------------------
@@ -187,7 +194,11 @@ export const LLMConfigFileSchema = z
 export type LLMTask = z.infer<typeof LLMTaskSchema>;
 /** 本机 CLI 的上下文由客户端管理，按每次调用返回的实际用量记账。 */
 export function isCliRoute(route: ResolvedTaskRoute): boolean {
-  return route.provider?.provider === 'codex-cli' || route.provider?.provider === 'claude-code';
+  return isCliProvider(route.provider?.provider);
+}
+
+export function isCliProvider(kind: string): kind is CliProvider {
+  return CLI_PROVIDER_KINDS.some(provider => provider === kind);
 }
 
 export type LLMProviderKind = z.infer<typeof LLMProviderKindSchema>;

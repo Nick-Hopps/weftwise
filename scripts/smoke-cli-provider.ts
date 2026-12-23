@@ -1,16 +1,17 @@
 /**
  * 只使用合成输入，会消耗指定 CLI 的额度。一次 text / object 各调一次，tool 最多两次。
- * node --import tsx scripts/smoke-cli-provider.ts codex-cli|claude-code text|object|tool
+ * node --import tsx scripts/smoke-cli-provider.ts codex-cli|claude-code|antigravity-cli|github-copilot-cli text|object|tool
  */
 import assert from 'node:assert/strict';
 import { stepCountIs, streamObject, streamText, tool } from 'ai';
 import { z } from 'zod';
+import { isCliProvider, CLI_PROVIDER_KINDS } from '../src/server/llm/config-schema';
 import { createCliModel } from '../src/server/llm/cli-model';
 import { collectStreamObject, collectStreamText } from '../src/server/llm/stream-aggregate';
 
 async function main() {
   const [, , provider, task] = process.argv;
-  assert(provider === 'codex-cli' || provider === 'claude-code', '请选择 codex-cli 或 claude-code');
+  assert(isCliProvider(provider), '请选择 ' + CLI_PROVIDER_KINDS.join(' / '));
   const opts = { model: createCliModel(provider, 'default', 90_000), maxRetries: 0 };
   if (task === 'object') {
     const result = await collectStreamObject(streamObject({

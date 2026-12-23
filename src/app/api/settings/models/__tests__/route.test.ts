@@ -64,7 +64,7 @@ it('授权、刷新和取消互相独立，不回显服务器异常', async () =
 it.each(['127.0.0.1:4382','[::1]:4382'])('启用登录后以浏览器实际的同源回环地址校验 %s', async host => {
   vi.stubEnv('WIKI_API_KEY','test');
   const headers = {cookie:'wiki_session=' + (await import('node:crypto')).createHash('sha256').update('test').digest('hex')};
-  vi.mocked(getConnections).mockResolvedValue({dedicated:'signedOut',personal:'subscription',claude:'api'});
+  vi.mocked(getConnections).mockResolvedValue({dedicated:'signedOut',personal:'subscription',claude:'api',agy:'connected'});
   expect((await POST(request('POST',{action:'status'},headers,host))).status).toBe(200);
   const foreign = {...headers, origin:'http://localhost:4382'};
   expect((await POST(request('POST',{action:'status'},foreign,host))).status).toBe(403);

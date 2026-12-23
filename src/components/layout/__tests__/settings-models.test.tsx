@@ -225,3 +225,31 @@ it('默认模型使用兼容网关时仅按模型 ID 匹配品牌', async () => 
   expect(logos).toHaveLength(1);
   expect((logos[0] as HTMLElement).style.backgroundImage).toContain('/model-icons/zhipu.svg');
 });
+
+it('Antigravity 与 Copilot 可直接分配，安装不等同于已登录', async () => {
+  const profiles = [
+    { id: 'local-agy', provider: 'antigravity-cli', connection: 'agy', models: [] },
+    { id: 'local-copilot', provider: 'github-copilot-cli', connection: 'copilot', models: [] },
+  ];
+  send.mockResolvedValueOnce(Response.json({ ...data, profiles: [...data.profiles, ...profiles] }))
+    .mockResolvedValueOnce(Response.json({ agy: 'signedOut' }));
+  mount(['agy', 'copilot']);
+  tab('Local plans');
+  fireEvent.click(await screen.findByText('Antigravity CLI'));
+  await screen.findByText('agy login');
+  fireEvent.click(screen.getByText('GitHub Copilot CLI'));
+  expect(screen.getByText(/Sign-in and model access are checked on use/)).toBeTruthy();
+  expect(screen.queryByText(/cannot be assigned to tasks/i)).toBeNull();
+  tab('Task models');
+  fireEvent.click(screen.getByRole('button', { name: 'Edit query' }));
+  const provider = screen.getByLabelText('Provider');
+  fireEvent.change(provider, { target: { value: 'local-agy' } });
+  expect((screen.getByLabelText('Model') as HTMLInputElement).value).toBe('default');
+  expect(screen.getByText(/Check this connection/i)).toBeTruthy();
+  fireEvent.change(provider, { target: { value: 'local-copilot' } });
+  expect(screen.queryByText(/Check this connection/i)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(changes).toContainEqual({
+    task: 'query', revision: 'rev', selection: { profile: 'local-copilot', model: 'default' },
+  }));
+});

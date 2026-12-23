@@ -81,7 +81,7 @@ export function SettingsModels({ report, settings, unavailable, write, discovery
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
-    enabled: !!discovery?.installed.some((id) => id === 'codex' || id === 'claude'),
+    enabled: !!discovery?.installed.some((id) => id === 'codex' || id === 'claude' || id === 'agy'),
     queryFn: () => account<ModelConnections & { pending?: string }>('status'),
   });
   const { refetch } = status;

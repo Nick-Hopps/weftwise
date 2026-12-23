@@ -12,7 +12,8 @@ function tokens(value: unknown) {
 
 function cliUsage(provider: CliProvider, raw: unknown): LanguageModelV2Usage {
   const usage = fields(raw);
-  const cachedInputTokens = tokens(provider === 'codex-cli' ? usage.cached_input_tokens : usage.cache_read_input_tokens);
+  const cachedInputTokens = tokens(provider === 'codex-cli' ? usage.cached_input_tokens
+    : provider === 'antigravity-cli' ? usage.cache_read_tokens : usage.cache_read_input_tokens);
   let inputTokens = tokens(usage.input_tokens);
   // Codex 的 input 已含命中，Claude 则把缓存读、写各列一项。
   if (provider === 'claude-code' && inputTokens !== undefined) {
@@ -25,6 +26,24 @@ function cliUsage(provider: CliProvider, raw: unknown): LanguageModelV2Usage {
   };
 }
 
+// modelMetrics 已覆盖各 agent。不能再叠加 agentMetrics 或把 premiumRequests 当成 Token。
+function copilotUsage(metrics: unknown) {
+  const rows = Object.values(fields(metrics)).map(row => fields(fields(row).usage));
+  function sum(key: string) {
+    if (!rows.length) return undefined;
+    let total = 0;
+    for (const row of rows) {
+      const value = tokens(row[key]);
+      if (value === undefined) return undefined;
+      total += value;
+    }
+    return total;
+  }
+  return {
+    input_tokens: sum('inputTokens'), output_tokens: sum('outputTokens'), cache_read_input_tokens: sum('cacheReadTokens'),
+  };
+}
+
 // 不将任意 CLI 诊断、提示词和推理内容转入页面或 job_events。
 function cliFailure(provider: CliProvider, detail: unknown) {
   const message = typeof detail === 'string' ? detail : '';
@@ -32,6 +51,9 @@ function cliFailure(provider: CliProvider, detail: unknown) {
     return new LLMProviderError(provider + ' 认证失败，请在终端检查当前登录和网关');
   }
   if (/limit|quota|credit|429/i.test(message)) return new LLMProviderError(provider + ' 额度不足或达到限流上限');
+  if (provider === 'github-copilot-cli') {
+    return new LLMProviderError('GitHub Copilot CLI 调用失败，请检查 copilot login、账号权限和模型可用性');
+  }
   return new LLMProviderError(provider + ' 生成失败，请检查 CLI 模型、登录和服务状态');
 }
 
@@ -45,6 +67,17 @@ export function cliEvents(
   let error: LLMProviderError | undefined;
   let partial = '';
   let turnStarted = false;
+  let messageSeen = false;
+  let turnEnded = false;
+  let messageId: unknown;
+  function delta(value: unknown) {
+    if (!onDelta || typeof value !== 'string') return;
+    partial += value;
+    onDelta(value);
+  }
+  function invalid(): never {
+    throw new LLMProviderError(provider + ' 返回非单轮事件或请求了客户端工具');
+  }
   function complete(raw: unknown) {
     // 终态确认这一轮的用量。后续协议校验失败也已发生推理。
     usage = cliUsage(provider, raw);
@@ -53,7 +86,7 @@ export function cliEvents(
   function onEvent(event: Record<string, unknown>) {
     if (usage) {
       // 每个进程只有一轮。防止借用先前终态执行另一轮尚未完成的工具请求。
-      if (provider === 'codex-cli' || event.type === 'result' || event.type === 'stream_event' ||
+      if (provider !== 'claude-code' || event.type === 'result' || event.type === 'stream_event' ||
           event.type === 'assistant') throw new LLMProviderError(provider + ' 在终态后返回额外事件');
       return;
     }
@@ -77,6 +110,64 @@ export function cliEvents(
       } else if (event.type === 'error') {
         // Codex 的中间重连通知也是 error，仍以最终 turn 状态为准。
         error = cliFailure(provider, event.message);
+      }
+      return;
+    }
+    if (provider === 'antigravity-cli') {
+      if (event.type === 'init') {
+        if (turnStarted || fields(event.init).permission_mode !== 'request-review') invalid();
+        turnStarted = true;
+      } else if (event.type === 'step_update') {
+        const step = fields(event.step_update);
+        if (!turnStarted || step.step_type === 'tool' || step.tool_info || step.subagent_info) invalid();
+        if (step.step_type === 'user_input' && step.state === 'DONE') {
+          if (messageSeen) invalid();
+          messageSeen = true;
+        }
+        if (step.step_type === 'agent_response') delta(step.text_delta);
+      } else if (event.type === 'result') {
+        const result = fields(event.result);
+        complete(result.usage);
+        if (result.status !== 'SUCCESS') throw cliFailure(provider, fields(result.error).message);
+        if (!turnStarted || result.num_turns !== 1) invalid();
+        finalText = typeof result.response === 'string' ? result.response : '';
+      } else if (event.type === 'error') throw cliFailure(provider, fields(event.error).message);
+      return;
+    }
+    if (provider === 'github-copilot-cli') {
+      const data = fields(event.data);
+      switch (event.type) {
+        case 'session.error':
+          throw cliFailure(provider, data.message);
+        case 'tool.execution_start':
+        case 'tool.execution_complete':
+        case 'subagent.started':
+          return invalid();
+        case 'assistant.turn_start':
+          if (turnStarted) invalid();
+          turnStarted = true;
+          break;
+        case 'assistant.message_delta':
+        case 'assistant.message':
+          if (!turnStarted || messageSeen || turnEnded || (messageId && data.messageId !== messageId)) invalid();
+          messageId = data.messageId;
+          if (event.type === 'assistant.message_delta') {
+            delta(data.deltaContent);
+          } else {
+            if (data.toolRequests && (!Array.isArray(data.toolRequests) || data.toolRequests.length)) invalid();
+            messageSeen = true;
+            finalText = typeof data.content === 'string' ? data.content : '';
+          }
+          break;
+        case 'assistant.turn_end':
+          if (!messageSeen || turnEnded) invalid();
+          turnEnded = true;
+          break;
+        case 'result':
+          complete(copilotUsage(event.metrics));
+          if (event.exitCode !== 0) throw cliFailure(provider, event.error);
+          if (!turnEnded) invalid();
+          break;
       }
       return;
     }
