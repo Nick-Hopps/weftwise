@@ -144,7 +144,7 @@ export async function runCli({ provider, auth, model, prompt, signal, onEvent }:
     // Copilot 的 result 不含 Token 明细。等进程退出、独立用量文件写完后再交付终态。
     let copilotResult: Record<string, unknown> | undefined;
     let exitError: LLMProviderError | undefined;
-    await new Promise<void>((resolve, reject) => {
+    const streamError = await new Promise<Error | undefined>((resolve) => {
       const child = spawn(command, args, {
         env: clientEnv(provider, auth), cwd: dir, detached: useCliProcessGroup, windowsHide: true,
         stdio: ['pipe', 'pipe', 'ignore'],
@@ -195,11 +195,10 @@ export async function runCli({ provider, auth, model, prompt, signal, onEvent }:
       child.once('close', (code, exitSignal) => {
         signal.removeEventListener('abort', abort);
         parse(tail);
-        if (failure) return reject(failure);
         if (code !== 0) exitError = new LLMProviderError(
           provider + ' 异常退出 (' + (code ?? exitSignal) + ')，请检查 CLI 版本、登录和额度',
         );
-        resolve();
+        resolve(failure);
       });
       // 提示词的动态内容位于 JSON 中。转义 @，避免 CLI 把原文中的路径当成文件引用。
       const text = provider === 'antigravity-cli' || provider === 'github-copilot-cli'
@@ -218,9 +217,15 @@ export async function runCli({ provider, auth, model, prompt, signal, onEvent }:
       } catch {
         // 用量不可用时不从诊断文本猜测，也不丢弃已经完成的回答。
       }
-      onEvent({ ...copilotResult, metrics });
+      // 首条终态之后即使取消或出现异常事件，已产生的用量仍应结算一次。
+      try {
+        onEvent({ ...copilotResult, metrics });
+      } catch (error) {
+        throw streamError ?? error;
+      }
     }
-    // 即便先收到有效终态再异常退出，也必须结算用量，但不得执行其工具请求。
+    // 保留最初的失败原因，禁止上层据此轮结果交付工具请求。
+    if (streamError) throw streamError;
     if (exitError) throw exitError;
   } finally {
     await rm(dir, { recursive: true, force: true });

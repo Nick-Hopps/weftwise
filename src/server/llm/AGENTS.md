@@ -15,7 +15,7 @@
 - **流式聚合与用量**：`generateStructuredOutput` / `generateTextWithTools` / `streamTextResponse` / `streamTextWithTools` / `generateEmbeddings` 底层统一流式聚合与超时控制，并在成功路径经 `usage-repo` 记账；`generateStructuredOutput` 可选开启 `schemaRetries`（上限 2，仅重试 JSON/Zod 校验失败）。
 - **生图与视觉核查**：`getImageModel` 支持 openai / google Imagen / xai / openai-compatible（openai gpt-image 型号经 `stripImageResponseFormat` 去 `response_format`），Gemini image 走 `getLanguageModel` + IMAGE 模态；`ingest:image-check` 必须显式配置、不继承 `defaults`。
 - **本机 CLI 供应商（`codex-cli` / `claude-code` / `antigravity-cli` / `github-copilot-cli`）**：不经 shell 启动，使用环境变量白名单与 16 MiB stdout 上限；通过 `cli-model.ts` 实现 `LanguageModelV2`（工具模式经 `WEFTWISE_CALL` / `WEFTWISE_TEXT` 协议交回 SDK 校验执行，不直触 vault）；专用 Codex 登录态存放在 `data/codex-home/`（0700 权限，拒绝与 vault 重叠）。
-- **单轮 CLI** Antigravity 仅收 stream-json 单条 user 消息，用会话 deny 规则禁止文件、命令、URL 及 MCP。Copilot 从 stdin 读入，工具白名单使用未注册保留名（空参数会恢复内置工具）。两者只接受回答增量、成功终态和正常退出。拒绝客户端工具事件。Copilot 仅从私有临时目录的用量文件读取 modelMetrics，不能重复计算 agentMetrics 或以 premiumRequests 代替 Token。客户端的用户级 hooks 和历史仍属于本机信任边界。
+- **单轮 CLI** Antigravity 仅收 stream-json 单条 user 消息，用会话 deny 规则禁止文件、命令、URL 及 MCP。Copilot 从 stdin 读入，工具白名单使用未注册保留名（空参数会恢复内置工具）。两者只接受回答增量、成功终态和正常退出。拒绝客户端工具事件。Copilot 仅从私有临时目录的用量文件读取 modelMetrics，不能重复计算 agentMetrics 或以 premiumRequests 代替 Token。收到首条 Copilot result 后若取消、出现异常事件或进程异常退出，仍需在 close 后结算一次已写入的用量，再抛出原错误，禁止交付工具请求。客户端的用户级 hooks 和历史仍属于本机信任边界。
 - **热重载与原子写回**：`config-loader.ts` 按文件元数据判断版本刷新缓存；`model-settings.ts` 用 SHA-256 修订号防冲突，借 `llm-config.json.mutex.db` SQLite IMMEDIATE 事务与临时文件 rename 原子写回，禁止把私有请求头迁往其他 API。
 - **语言与上下文注入**：`prompts/prompt-context.ts` 统一注入 `wikiLanguage`（实时读取 `app_settings`）与主题上下文，明确禁止翻译 slug、`[[wikilink]]` 目标、frontmatter 键与代码块。
 

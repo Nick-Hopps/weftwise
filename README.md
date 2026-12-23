@@ -122,7 +122,7 @@ API 密钥放在 `.env.local`（Docker 使用 `.env`），模型与任务路由�
 | [Antigravity CLI](https://antigravity.google/docs/cli/headless/) | `agy login`，用 `agy login --status` 检查 | `local-agy` | `antigravity-cli` |
 | [GitHub Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference) | `copilot login` 并确认账号有模型访问权限 | `local-copilot` | `github-copilot-cli` |
 
-在 **设置 → AI 与模型 → 任务模型** 选择默认文本模型或展开单项任务，选择服务商配置，模型名称填 `default` 或客户端支持的模型 ID，保存后下次调用生效。已有单项覆盖不会随默认模型改变。设置只读检测安装和支持查询的登录状态，Copilot 在调用时验证权限。使用 Copilot 专用环境变量时见 `.env.example`，不透传通用 GitHub 令牌。
+在 **设置 → AI 与模型 → 任务模型** 选择默认文本模型或展开单项任务，选择服务商配置，模型名称填 `default` 或客户端支持的模型 ID，保存后下次调用生效。文本任务按字段继承默认值。只配置模型名称的任务仍跟随默认服务商，切换后请检查模型 ID 是否适用。要固定两者，需同时指定 `profile` 和 `model`。设置只读检测安装和支持查询的登录状态，Copilot 在调用时验证权限。使用 Copilot 专用环境变量时见 `.env.example`，不透传通用 GitHub 令牌。
 
 - 按 agy 1.6.2 和 copilot 1.0.129 的参数与事件格式适配。请使用支持相应选项的版本。旧版、仅编辑器内可用的转发程序或无账号权限的安装可能无法运行。
 - 应用从临时目录单轮启动 CLI，限制客户端工具。账号、使用额度、客户端全局 hooks、插件和历史记录受本机配置影响。仅在可信环境使用，先确认允许把资料交给该客户端。Copilot 关闭本次会话同步。未返回的用量不做估算。图片、核查和向量模型须另配。

@@ -704,3 +704,57 @@ it.each(['antigravity-cli', 'github-copilot-cli'] as const)('%s 输入中的文�
   const prompt = 'someone@example.org @/private/file';
   expect((await generateText({ model: createCliModel(provider, 'default', 5000), prompt })).text).toBe(prompt);
 });
+
+it.each(['duplicate', 'session.error', 'malformed'])('Copilot 终态后出现 %s 仍结算一次且不执行工具', async mode => {
+  const { createCliModel } = await import('../cli-model');
+  const onUsage = vi.fn();
+  const execute = vi.fn(async () => 'never');
+  fake('copilot', `
+    reply('WEFTWISE_CALL\\n{"name":"do","input":{}}');
+    if (${mode === 'duplicate'}) emit({type:'result',exitCode:0});
+    else if (${mode === 'session.error'}) emit({type:'session.error',data:{message:'private'}});
+    else console.log('private invalid JSON');
+  `);
+  const result = generateText({
+    model: createCliModel('github-copilot-cli', 'default', 5000, { onUsage }),
+    prompt: '问', maxRetries: 0,
+    tools: { do: tool({ inputSchema: z.object({}), execute }) },
+  });
+  await expect(result).rejects.toThrow(/JSONL|终态/);
+  expect(execute).not.toHaveBeenCalled();
+  expect(onUsage).toHaveBeenCalledOnce();
+  expect(onUsage).toHaveBeenCalledWith(expect.objectContaining({
+    inputTokens: 10, outputTokens: 4, cachedInputTokens: 3, totalTokens: 14,
+  }));
+});
+
+it('Copilot 终态后取消，保留取消原因并结算已写入的用量与预算', async () => {
+  const { createCliModel } = await import('../cli-model');
+  const { createCliRun } = await import('../cli-run');
+  const repo = await import('../../db/repos/usage-repo');
+  const record = vi.spyOn(repo, 'recordUsage').mockReturnValue(true);
+  const chargeTokens = vi.fn();
+  const provider = 'github-copilot-cli';
+  const { hooks } = createCliRun({
+    task: 'query', profileName: 'local-copilot', provider: { provider },
+    model: 'default', timeoutMs: 5000, maxTokens: 50, logLabel: provider + ':default',
+  }, { chargeTokens })!;
+  const marker = join(dir, 'usage-ready');
+  fake('copilot', `
+    reply('回答');
+    process.stdout.write('', () => fs.writeFileSync(${JSON.stringify(marker)}, 'ready'));
+    setInterval(() => {}, 1000);
+  `);
+  const cancel = new AbortController();
+  const pending = createCliModel(provider, 'default', 5000, hooks).doGenerate({
+    prompt: [{ role: 'user', content: [{ type: 'text', text: '问' }] }],
+    abortSignal: cancel.signal,
+  });
+  await vi.waitFor(() => expect(existsSync(marker)).toBe(true), { timeout: 3000 });
+  const reason = new Error('cancel after result');
+  cancel.abort(reason);
+  await expect(pending).rejects.toBe(reason);
+  expect(record).toHaveBeenCalledOnce();
+  expect(record).toHaveBeenCalledWith(expect.objectContaining({ inputTokens: 10, outputTokens: 4 }));
+  expect(chargeTokens.mock.calls).toEqual([[14]]);
+});
