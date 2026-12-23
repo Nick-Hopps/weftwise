@@ -29,8 +29,9 @@ it.skipIf(process.platform === 'win32')(
       writeFileSync(join(second, 'codex'), body, { mode: 0o755 });
       writeFileSync(join(second, 'unlisted'), body, { mode: 0o755 });
       symlinkSync(join(second, 'unlisted'), join(dir, 'agy'));
+      for (const name of ['pi', 'qwen', 'opencode']) writeFileSync(join(second, name), body, { mode: 0o755 });
       vi.stubEnv('PATH', [dir, second, dir].join(delimiter));
-      expect(await discoverModelClis()).toEqual({ installed: ['codex', 'agy'] });
+      expect(await discoverModelClis()).toEqual({ installed: ['codex', 'agy', 'pi', 'qwen', 'opencode'] });
       expect(existsSync(marker)).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -95,7 +95,7 @@ function LocalPlans({ installed, status }: { installed: ModelCli[]; status?: Mod
       <Panel className="divide-y divide-border">
         {installed.map((id) => {
           const account = id === 'codex' ? 'personal' : id === 'claude' || id === 'agy' ? id : undefined;
-          const supported = !!account || id === 'copilot';
+          const supported = !!account || id === 'copilot' || id === 'pi' || id === 'qwen' || id === 'opencode';
           const state = account && status?.[account];
           const badge = state ? t(`settings.models.${state}`) : t('settings.models.installed');
           return (
@@ -105,6 +105,7 @@ function LocalPlans({ installed, status }: { installed: ModelCli[]; status?: Mod
               key={id}
             >
               <p>{t(supported ? 'settings.models.assignCli' : 'settings.models.cliOnly')}</p>
+              {id === 'opencode' && <p>{t('settings.models.openCodeTrust')}</p>}
               {account && state === 'signedOut' && (
                 <code>{t(id === 'codex' ? 'settings.models.codexCommand'
                   : id === 'agy' ? 'settings.models.agyCommand' : 'settings.models.claudeCommand')}</code>

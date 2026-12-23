@@ -117,7 +117,11 @@ export function createCliModel(provider: CliProvider, modelId: string, timeoutMs
         buffer = '';
       }
     } : undefined, hooks?.onUsage);
-    await runCli({ provider, auth, model: modelId, prompt: request.prompt, signal, onEvent: events.onEvent });
+    try {
+      await runCli({ provider, auth, model: modelId, prompt: request.prompt, signal, onEvent: events.onEvent });
+    } finally {
+      events.close();
+    }
     signal.throwIfAborted();
     // 不等下一次轮询。工具请求一旦交给 SDK，就可能立即执行。
     hooks?.checkCancelled?.();

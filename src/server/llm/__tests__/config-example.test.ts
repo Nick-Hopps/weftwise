@@ -28,6 +28,9 @@ describe('llm-config.example.json', () => {
       expect(providers['local-codex']).toEqual({provider:'codex-cli'});
       expect(providers['local-agy']).toEqual({provider:'antigravity-cli'});
       expect(providers['local-copilot']).toEqual({provider:'github-copilot-cli'});
+      expect(providers['local-pi']).toEqual({provider:'pi-cli'});
+      expect(providers['local-qwen']).toEqual({provider:'qwen-code'});
+      expect(providers['local-opencode']).toEqual({provider:'opencode-cli'});
       expect(providers['local-claude']).toEqual({provider:'claude-code'});
     }
   });
@@ -120,7 +123,7 @@ describe('llm-config.example.json', () => {
 it('个人 CLI 示例让主线文本任务使用 CLI，区分问答和默认路由且不声明多模态服务', () => {
   const config = LLMConfigFileSchema.parse(JSON.parse(readFileSync('llm-config.cli.example.json', 'utf8')));
   const provider = (task: string) => config.providers[config.tasks[task]?.profile ?? config.defaults.profile].provider;
-  expect(new Set(Object.values(config.providers).map(p => p.provider))).toEqual(new Set(['codex-cli', 'claude-code', 'antigravity-cli', 'github-copilot-cli']));
+  expect(new Set(Object.values(config.providers).map(p => p.provider))).toEqual(new Set(['codex-cli', 'claude-code', 'antigravity-cli', 'github-copilot-cli', 'pi-cli', 'qwen-code', 'opencode-cli']));
   expect(provider('query')).toBe('codex-cli');
   expect(provider('ingest:writer')).toBe('claude-code');
   expect(Object.keys(config.tasks)).toEqual(['query']);

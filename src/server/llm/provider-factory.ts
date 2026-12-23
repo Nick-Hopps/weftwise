@@ -152,6 +152,9 @@ function buildFactory(
       case 'codex-cli':
       case 'antigravity-cli':
       case 'github-copilot-cli':
+      case 'pi-cli':
+      case 'qwen-code':
+      case 'opencode-cli':
       case 'claude-code':
         return (id, timeoutMs, hooks) => createCliModel(
           profile.provider, id, timeoutMs, hooks, profile.provider === 'codex-cli' ? profile.auth : undefined,

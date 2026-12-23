@@ -6,7 +6,7 @@
 
 ## 模块职责
 
-在 Vercel AI SDK 5 之上提供**多供应商 Profile + 按任务路由 + 结构化/流式统一调用 + 本机 CLI 适配**，支持 12 种 Provider（Anthropic / OpenAI / Google / DeepSeek / Mistral / xAI / Ollama / OpenAI-compatible / Codex CLI / Claude Code / Antigravity CLI / GitHub Copilot CLI）以及全应用 Prompt/Schema 集中管理。
+在 Vercel AI SDK 5 之上提供**多供应商 Profile + 按任务路由 + 结构化/流式统一调用 + 本机 CLI 适配**，支持 15 种 Provider（Anthropic / OpenAI / Google / DeepSeek / Mistral / xAI / Ollama / OpenAI-compatible / Codex CLI / Claude Code / Antigravity CLI / GitHub Copilot CLI / Pi / Qwen Code / OpenCode）以及全应用 Prompt/Schema 集中管理。
 
 ## 核心约束与边界
 
@@ -14,8 +14,9 @@
 - **新增路由字段三处同步**：新增任务路由配置项时，必须同步更新 `config-schema.ts`、`task-router.ts` 的显式拷贝以及仓库根目录 `llm-config.schema.json`（`additionalProperties: false`）。
 - **流式聚合与用量**：`generateStructuredOutput` / `generateTextWithTools` / `streamTextResponse` / `streamTextWithTools` / `generateEmbeddings` 底层统一流式聚合与超时控制，并在成功路径经 `usage-repo` 记账；`generateStructuredOutput` 可选开启 `schemaRetries`（上限 2，仅重试 JSON/Zod 校验失败）。
 - **生图与视觉核查**：`getImageModel` 支持 openai / google Imagen / xai / openai-compatible（openai gpt-image 型号经 `stripImageResponseFormat` 去 `response_format`），Gemini image 走 `getLanguageModel` + IMAGE 模态；`ingest:image-check` 必须显式配置、不继承 `defaults`。
-- **本机 CLI 供应商（`codex-cli` / `claude-code` / `antigravity-cli` / `github-copilot-cli`）**：不经 shell 启动，使用环境变量白名单与 16 MiB stdout 上限；通过 `cli-model.ts` 实现 `LanguageModelV2`（工具模式经 `WEFTWISE_CALL` / `WEFTWISE_TEXT` 协议交回 SDK 校验执行，不直触 vault）；专用 Codex 登录态存放在 `data/codex-home/`（0700 权限，拒绝与 vault 重叠）。
+- **本机 CLI 供应商（`codex-cli` / `claude-code` / `antigravity-cli` / `github-copilot-cli` / `pi-cli` / `qwen-code` / `opencode-cli`）**：不经 shell 启动，使用环境变量白名单与 16 MiB stdout 上限；通过 `cli-model.ts` 实现 `LanguageModelV2`（工具模式经 `WEFTWISE_CALL` / `WEFTWISE_TEXT` 协议交回 SDK 校验执行，不直触 vault）；专用 Codex 登录态存放在 `data/codex-home/`（0700 权限，拒绝与 vault 重叠）。
 - **单轮 CLI** Antigravity 仅收 stream-json 单条 user 消息，用会话 deny 规则禁止文件、命令、URL 及 MCP。Copilot 从 stdin 读入，工具白名单使用未注册保留名（空参数会恢复内置工具）。两者只接受回答增量、成功终态和正常退出。拒绝客户端工具事件。Copilot 仅从私有临时目录的用量文件读取 modelMetrics，不能重复计算 agentMetrics 或以 premiumRequests 代替 Token。收到首条 Copilot result 后若取消、出现异常事件或进程异常退出，仍需在 close 后结算一次已写入的用量，再抛出原错误，禁止交付工具请求。客户端的用户级 hooks 和历史仍属于本机信任边界。
+- **Pi、Qwen Code、OpenCode** Pi 禁工具、扩展、上下文和落盘会话。message_end 确认用量，agent_settled 才确认结束。Qwen Code 安全模式下逐项排除原生工具，限制调用数为零，init 仍有工具或 MCP 时拒绝。Qwen 仅按 result 记总量，丢失终态时在 close 结算已收到的 assistant 消息用量，不接受重试拼接。OpenCode 用 pure 模式、专用主代理和拒绝所有工具的权限，仅接收同一次 step 的文本与 stop 终态。OpenCode 可能启动全局配置中的 MCP 进程，不能把权限拒绝等同于进程隔离。三者只复用 CLI 登录和配置，文本任务仍由应用授予工具权限。
 - **热重载与原子写回**：`config-loader.ts` 按文件元数据判断版本刷新缓存；`model-settings.ts` 用 SHA-256 修订号防冲突，借 `llm-config.json.mutex.db` SQLite IMMEDIATE 事务与临时文件 rename 原子写回，禁止把私有请求头迁往其他 API。
 - **语言与上下文注入**：`prompts/prompt-context.ts` 统一注入 `wikiLanguage`（实时读取 `app_settings`）与主题上下文，明确禁止翻译 slug、`[[wikilink]]` 目标、frontmatter 键与代码块。
 
@@ -37,11 +38,12 @@
 | `generation-error.ts` | 结构化输出失败的稳定错误摘要与可选脱敏 |
 | `json-value.ts` | 首个配平 JSON 片段提取与结构化输出恢复 |
 | `cli-process.ts` | 本机 CLI 子进程启动、环境变量白名单、专用 `codex-home`、取消与进程组清理 |
-| `cli-events.ts` | 四种 CLI 的 JSONL 流解析、终态选取与用量提取 |
+| `cli-events.ts` | 七种 CLI 的 JSONL 流解析、终态选取与用量提取 |
+| `cli-turn.ts` | Pi、Qwen Code 与 OpenCode 的单轮事件顺序、消息身份、原生工具拒绝及成功条件 |
 | `cli-model.ts` | 本机 CLI 的 `LanguageModelV2` 适配、`WEFTWISE_CALL`/`WEFTWISE_TEXT` 协议与 `writerBody` 模式 |
 | `cli-run.ts` | 单次 CLI 业务调用内的取消传播、预算扣减、用量累计与校验错误脱敏 |
-| `model-discovery.ts` | 在 Web 进程 PATH 的绝对目录中检查八种固定 CLI 的文件类型和执行权限。只返回工具标识，不执行命令、不读取凭据或判断订阅 |
-| `model-auth.ts` | Codex、Claude、agy 本机 CLI 状态探测（Copilot 仅检测安装）与 Codex App Server stdio 登录/轮询/取消/注销状态机 |
+| `model-discovery.ts` | 在 Web 进程 PATH 的绝对目录中检查九种固定 CLI 的文件类型和执行权限。只返回工具标识，不执行命令、不读取凭据或判断订阅 |
+| `model-auth.ts` | Codex、Claude、agy 本机 CLI 状态探测（Copilot、Pi、Qwen Code、OpenCode 仅检测安装）与 Codex App Server stdio 登录/轮询/取消/注销状态机 |
 | `model-settings.ts` | 脱敏模型视图投影、SHA-256 revision 冲突检查与加锁原子写回 |
 
 ### 任务 Prompt 与输出 Schema（`prompts/`）

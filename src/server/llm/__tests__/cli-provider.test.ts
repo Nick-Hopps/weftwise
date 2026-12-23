@@ -8,8 +8,9 @@ import { LLMConfigFileSchema, LLMProviderProfileSchema, type ResolvedTaskRoute }
 import { getLanguageModel, getEmbeddingModel, getImageModel, resetProviderFactoryCache } from '../provider-factory';
 import { collectStreamObject, collectStreamText } from '../stream-aggregate';
 
-const providers = ['codex-cli', 'claude-code', 'antigravity-cli', 'github-copilot-cli'] as const;
-const commands = { 'codex-cli': 'codex', 'claude-code': 'claude', 'antigravity-cli': 'agy', 'github-copilot-cli': 'copilot' };
+const providers = ['codex-cli', 'claude-code', 'antigravity-cli', 'github-copilot-cli', 'pi-cli', 'qwen-code', 'opencode-cli'] as const;
+const commands = { 'codex-cli': 'codex', 'claude-code': 'claude', 'antigravity-cli': 'agy', 'github-copilot-cli': 'copilot',
+  'pi-cli': 'pi', 'qwen-code': 'qwen', 'opencode-cli': 'opencode' };
 let dir: string;
 beforeEach(() => {
   resetProviderFactoryCache();
@@ -41,6 +42,33 @@ const reply = text => {
     emit({event:'step_update',step_update:{step_type:'agent_response',text_delta:text.slice(0,2)}});
     emit({event:'result',result:{status:'SUCCESS',num_turns:1,response:text,
       usage:{input_tokens:10,cache_read_tokens:3,output_tokens:4,thinking_tokens:2}}});
+  } else if (${command === 'pi'}) {
+    const message = {role:'assistant',content:[{type:'text',text}],stopReason:'stop',
+      usage:{input:5,output:4,cacheRead:3,cacheWrite:2}};
+    emit({type:'session'});
+    emit({type:'agent_start'});
+    emit({type:'turn_start'});
+    emit({type:'message_start',message:{role:'assistant'}});
+    emit({type:'message_update',assistantMessageEvent:{type:'text_delta',delta:text.slice(0,2)}});
+    emit({type:'message_end',message});
+    emit({type:'turn_end',message,toolResults:[]});
+    emit({type:'agent_end',willRetry:false});
+    emit({type:'agent_settled',aborted:false});
+  } else if (${command === 'qwen'}) {
+    const message = {role:'assistant',id:'a',content:[{type:'text',text}]};
+    const send = event => emit({session_id:'s',...event});
+    send({type:'system',subtype:'init',tools:[],mcp_servers:[],permission_mode:'default'});
+    send({type:'stream_event',event:{type:'message_start',message:{role:'assistant',id:'a'}}});
+    send({type:'stream_event',event:{type:'content_block_delta',delta:{type:'text_delta',text:text.slice(0,2)}}});
+    send({type:'assistant',message});
+    send({type:'stream_event',event:{type:'message_stop'}});
+    send({type:'result',subtype:'success',is_error:false,terminal_reason:'completed',num_turns:1,
+      permission_denials:[],result:text,usage:{input_tokens:10,cache_read_input_tokens:3,output_tokens:4}});
+  } else if (${command === 'opencode'}) {
+    const send = (type,part) => emit({type,sessionID:'s',part:{sessionID:'s',messageID:'a',...part}});
+    send('step_start',{type:'step-start'});
+    send('text',{type:'text',text});
+    send('step_finish',{type:'step-finish',reason:'stop',tokens:{input:5,output:4,cache:{read:3,write:2}}});
   } else if (${command === 'copilot'}) {
     emit({type:'assistant.turn_start'});
     emit({type:'assistant.message_delta',data:{messageId:'1',deltaContent:text.slice(0,2)}});
@@ -115,6 +143,12 @@ describe.each(providers)('%s', (provider) => {
       ? ['--no-server','--sandbox','--disable-slash-commands','--input-format','stream-json']
       : command === 'copilot'
       ? ['--no-auto-update','--no-custom-instructions','--disable-builtin-mcps','--no-ask-user','--sync-session=off']
+      : command === 'pi'
+      ? ['--print','--mode','json','--no-tools','--no-session','--no-extensions','--no-mcp','--no-context-files']
+      : command === 'qwen'
+      ? ['--safe-mode','--max-tool-calls','--exclude-tools','read_file','--include-partial-messages']
+      : command === 'opencode'
+      ? ['run','--format','json','--pure','--agent','weftwise']
       : command === 'codex'
       ? ['exec', '--json', '--ephemeral', 'read-only', 'shell_tool']
       : ['-p', '--safe-mode', '--tools', '', '--strict-mcp-config', '--no-session-persistence']));
@@ -134,7 +168,12 @@ describe.each(providers)('%s', (provider) => {
     } else if (command === 'copilot') {
       expect(args[args.indexOf('--available-tools') + 1]).toBe('weftwise_no_tools');
       expect(args).not.toContain('--allow-all-tools');
-    } else {
+    } else if (command === 'qwen') {
+      expect(args[args.indexOf('--max-tool-calls') + 1]).toBe('0');
+      expect(args[args.indexOf('--max-session-turns') + 1]).toBe('1');
+    } else if (command === 'opencode') {
+      expect(args).not.toContain('--auto');
+    } else if (command === 'claude') {
       expect(args[args.indexOf('--tools') + 1]).toBe('');
       expect(args[args.indexOf('--setting-sources') + 1]).toBe('user');
     }
@@ -694,7 +733,7 @@ describe.each(providers)('%s 采集正文协议', provider => {
   });
 });
 
-it.each(['antigravity-cli', 'github-copilot-cli'] as const)('%s 输入中的文件引用只保留 JSON 字符语义', async provider => {
+it.each(['antigravity-cli', 'github-copilot-cli', 'pi-cli', 'qwen-code', 'opencode-cli'] as const)('%s 输入中的文件引用只保留 JSON 字符语义', async provider => {
   const { createCliModel } = await import('../cli-model');
   fake(commands[provider], `
     if (stdin.includes('@')) process.exit(2);
@@ -763,4 +802,29 @@ it('Copilot 终态后取消，保留取消原因并结算已写入的用量与�
   expect(record).toHaveBeenCalledOnce();
   expect(record).toHaveBeenCalledWith(expect.objectContaining({ inputTokens: 10, outputTokens: 4 }));
   expect(chargeTokens.mock.calls).toEqual([[14]]);
+});
+
+it.each(['retry', 'missing', 'result'])('Qwen Code 在消息后返回 %s 时保留一次用量，拒绝不完整的工具请求', async mode => {
+  const { createCliModel } = await import('../cli-model');
+  const onUsage = vi.fn();
+  const execute = vi.fn(async () => 'never');
+  fake('qwen', `
+    const send = event => emit({session_id:'s',...event});
+    const text = 'WEFTWISE_CALL\\n{"name":"read","input":{}}';
+    const usage = {input_tokens:17,output_tokens:3,cache_read_input_tokens:5};
+    send({type:'system',subtype:'init',tools:[],mcp_servers:[],permission_mode:'default'});
+    send({type:'stream_event',event:{type:'message_start',message:{role:'assistant',id:'a'}}});
+    send({type:'assistant',message:{role:'assistant',id:'a',content:[{type:'text',text}],usage}});
+    send({type:'stream_event',event:{type:'message_stop'}});
+    if (${mode === 'retry'}) send({type:'system',subtype:'retry'});
+    if (${mode === 'result'}) send({type:'result',subtype:'success',is_error:false,terminal_reason:'max_tokens',
+      result:text,num_turns:1,permission_denials:[],usage:{input_tokens:85,output_tokens:15}});
+  `);
+  await expect(generateText({
+    model: createCliModel('qwen-code', 'default', 5000, { onUsage }), prompt: 'test', maxRetries: 0,
+    tools: { read: tool({ inputSchema: z.object({}), execute }) },
+  })).rejects.toThrow();
+  expect(execute).not.toHaveBeenCalled();
+  expect(onUsage).toHaveBeenCalledOnce();
+  expect(onUsage).toHaveBeenCalledWith(expect.objectContaining({ totalTokens: mode === 'result' ? 100 : 20 }));
 });

@@ -13,7 +13,7 @@ export const LLMTaskSchema = z.string().refine(
   { message: "Task must be 'query', 'lint', 'merge', 'split', 'curate', 'fix', 'embedding', or a pipeline stage '<pipeline>:<stage>' (e.g. 'ingest:planner')" },
 );
 
-export const CLI_PROVIDER_KINDS = ['codex-cli', 'claude-code', 'antigravity-cli', 'github-copilot-cli'] as const;
+export const CLI_PROVIDER_KINDS = ['codex-cli', 'claude-code', 'antigravity-cli', 'github-copilot-cli', 'pi-cli', 'qwen-code', 'opencode-cli'] as const;
 export type CliProvider = typeof CLI_PROVIDER_KINDS[number];
 
 export const LLMProviderKindSchema = z.enum([
@@ -98,6 +98,9 @@ export const LLMProviderProfileSchema = z.discriminatedUnion('provider', [
   ClaudeCodeProfileSchema,
   AntigravityProfileSchema,
   CopilotProfileSchema,
+  z.object({ provider: z.literal('pi-cli') }).strict(),
+  z.object({ provider: z.literal('qwen-code') }).strict(),
+  z.object({ provider: z.literal('opencode-cli') }).strict(),
 ]);
 
 // ---------------------------------------------------------------------------

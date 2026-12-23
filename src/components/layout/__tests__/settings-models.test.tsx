@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@/test/local-storage-shim';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createI18n } from '@/lib/i18n/translator';
@@ -251,5 +251,37 @@ it('Antigravity 与 Copilot 可直接分配，安装不等同于已登录', asyn
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(changes).toContainEqual({
     task: 'query', revision: 'rev', selection: { profile: 'local-copilot', model: 'default' },
+  }));
+});
+
+it.each([
+  ['pi', 'pi-cli', 'Pi'],
+  ['qwen', 'qwen-code', 'Qwen Code'],
+  ['opencode', 'opencode-cli', 'OpenCode'],
+] as const)('%s 安装后有配置指引、可分配和识别图标，不探测授权', async (id, provider, name) => {
+  const profile = 'local-' + id;
+  send.mockResolvedValueOnce(Response.json({
+    ...data, profiles: [...data.profiles, { id: profile, provider, connection: id, models: [] }],
+  }));
+  mount([id]);
+  tab('Local plans');
+  fireEvent.click(screen.getByText(name));
+  expect(screen.getByText(/Open a text task in Task models/)).toBeTruthy();
+  if (id === 'opencode') expect(screen.getByText(/MCP servers/)).toBeTruthy();
+  expect(screen.queryByText(/cannot be assigned to tasks/i)).toBeNull();
+  tab('Task models');
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit query' }));
+  const field = screen.getByLabelText('Provider');
+  fireEvent.change(field, { target: { value: profile } });
+  const model = screen.getByLabelText('Model') as HTMLInputElement;
+  expect(model.value).toBe('default');
+  if (id === 'opencode') expect(within(model.closest('form')!).getByText(/MCP servers/)).toBeTruthy();
+  for (const input of [field, model]) {
+    expect((input.nextElementSibling as HTMLElement).style.backgroundImage).toContain('/model-icons/' + id + '.svg');
+  }
+  expect(changes).toEqual([]);
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(changes).toContainEqual({
+    task: 'query', revision: 'rev', selection: { profile, model: 'default' },
   }));
 });

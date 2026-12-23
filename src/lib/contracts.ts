@@ -1596,7 +1596,7 @@ export interface UsageReport {
 }
 
 /** 只传递已安装工具的标识，不向前端暴露可执行文件路径或账号信息。 */
-export const MODEL_CLI_IDS = ['codex', 'claude', 'agy', 'copilot', 'kimi', 'vibe', 'qwen', 'opencode'] as const;
+export const MODEL_CLI_IDS = ['codex', 'claude', 'agy', 'copilot', 'pi', 'kimi', 'vibe', 'qwen', 'opencode'] as const;
 export type ModelCli = (typeof MODEL_CLI_IDS)[number];
 export const ModelDiscoverySchema = z.object({ installed: z.array(z.enum(MODEL_CLI_IDS)) });
 export type ModelDiscovery = z.infer<typeof ModelDiscoverySchema>;
@@ -1604,7 +1604,7 @@ export type ModelDiscovery = z.infer<typeof ModelDiscoverySchema>;
 /** 设置页面只显示连接类型，不向浏览器传递账号详情或凭据。 */
 export type ModelConnection = 'missing' | 'error' | 'signedOut' | 'subscription' | 'api' | 'external' | 'connected';
 export type ModelConnections = Record<'personal' | 'dedicated' | 'claude' | 'agy', ModelConnection>;
-export type ModelAccount = keyof ModelConnections | 'copilot';
+export type ModelAccount = keyof ModelConnections | 'copilot' | 'pi' | 'qwen' | 'opencode';
 export type ModelLoginState = 'pending' | 'connected' | 'failed' | 'cancelled' | 'expired';
 export type ModelLogin = { id: string; url: string };
 

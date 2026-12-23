@@ -87,7 +87,8 @@ export function ModelRoutes({ data: latest, status, discovery, save, reload, rep
     });
   const selected = data.profiles.find((p) => p.id === draft?.selection.profile);
   const account = selected?.connection;
-  const connection = account && account !== 'copilot' && status?.[account];
+  const connection = account === 'personal' || account === 'dedicated' || account === 'claude' || account === 'agy'
+    ? status?.[account] : undefined;
   const executable = account === 'personal' || account === 'dedicated' ? 'codex' : account;
   const missing = executable && discovery && !discovery.installed.includes(executable);
 
@@ -278,7 +279,12 @@ export function ModelRoutes({ data: latest, status, discovery, save, reload, rep
                 </datalist>
               </label>
             </div>
-            {selected?.connection && <p className="text-foreground-secondary">{t('settings.models.cli')}</p>}
+            {account && (
+              <p className="text-foreground-secondary">
+                {t(account === 'pi' || account === 'opencode' ? 'settings.models.providerModel' : 'settings.models.cli')}
+              </p>
+            )}
+            {account === 'opencode' && <p className="text-foreground-secondary">{t('settings.models.openCodeTrust')}</p>}
             {selected?.missingKey && <p className="text-danger">{t('settings.models.keyMissing')}</p>}
             {(missing || (connection && ['missing', 'signedOut', 'error'].includes(connection))) && (
               <p className="text-danger">{t('settings.models.notReady')}</p>

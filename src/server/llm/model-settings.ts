@@ -22,6 +22,9 @@ const cliProfiles: [string, LLMProviderProfile][] = [
   ['local-claude', { provider: 'claude-code' }],
   ['local-agy', { provider: 'antigravity-cli' }],
   ['local-copilot', { provider: 'github-copilot-cli' }],
+  ['local-pi', { provider: 'pi-cli' }],
+  ['local-qwen', { provider: 'qwen-code' }],
+  ['local-opencode', { provider: 'opencode-cli' }],
 ];
 
 const editSchema = z.object({
@@ -59,6 +62,9 @@ function connection(p: LLMProviderProfile): ModelProfileView['connection'] {
   if (p.provider === 'claude-code') return 'claude';
   if (p.provider === 'antigravity-cli') return 'agy';
   if (p.provider === 'github-copilot-cli') return 'copilot';
+  if (p.provider === 'pi-cli') return 'pi';
+  if (p.provider === 'qwen-code') return 'qwen';
+  if (p.provider === 'opencode-cli') return 'opencode';
   if (p.provider === 'codex-cli') return p.auth === 'weftwise' ? 'dedicated' : 'personal';
 }
 
