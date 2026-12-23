@@ -22,9 +22,9 @@
 
 - 书架默认视图：有且仅有一张当前卡片带深色封面、当前胶囊与 `aria-current="true"`；切换后高亮与胶囊随之移动。
 - 列表视图：封面变左侧色块，当前标记显示在标题旁；窄屏不溢出（手工核查，自动化未覆盖）。
-- 弹窗：单栏、无预览卡；切换图标/颜色时头部徽标实时变化；保存后卡片与列表同步更新（缓存失效与 DOM 刷新部分由既有测试覆盖，卡片/列表同步刷新为手工核查）；新建主题含 slug 自动生成与自定义；删除二次确认；导出触发下载地址；Esc/遮罩关闭不保存。
+- 弹窗：单栏、无预览卡；编辑当前主题时头部显示「当前」标记；切换图标/颜色时头部徽标实时变化；保存后卡片与列表同步更新（缓存失效与 DOM 刷新部分由既有测试覆盖，卡片/列表同步刷新为手工核查）；新建主题含 slug 自动生成与自定义；删除二次确认；导出触发下载地址；Esc/遮罩关闭不保存。
 - 现有 `subjects-page`、`subject-dialog-rename`、`workspace-dialogs`、`motion-review` 测试全部通过；新增断言覆盖当前胶囊、列表标记、头部徽标实时预览与单栏结构。
-- `tsc --noEmit`、`npm run lint` 与相关 Vitest 通过。
+- `tsc --noEmit`、改动文件 ESLint（`ESLINT_USE_FLAT_CONFIG=false npx eslint <改动文件>`，因 `next lint` 在当前 ESLint 9 下不可用）与相关 Vitest 通过。
 
 ## 实现与验证记录（2026-12-24）
 
@@ -65,3 +65,15 @@
 | Minor | 弹窗头部改用 `<header>` 可能引入多余 banner landmark（存疑） | 已改为带 `data-dialog-header` 的 `<div>`，测试锚点同步更新。 |
 
 复评修复后重新验证：`npx tsc --noEmit` 通过；`npx vitest run 'src/app/(app)/subjects' src/components/subjects src/components/layout src/lib/i18n` 23 个文件、198 项通过；改动文件 ESLint 无错误警告；`git diff --check` 通过。
+
+## 独立复评通过记录（2026-12-24）
+
+复评结论「通过」，前两轮 Critical / Important 均已核实修复，无新增 Critical / Important。剩余 Minor 处置：
+
+- 弹窗头部「当前」Tag 属设计稿内容但此前未写入 spec/测试：已补入验收并新增「编辑当前主题显示当前标记、编辑其他主题不显示」测试。
+- 验收仍写 `npm run lint`：已改为实际执行的改动文件 ESLint 命令。
+- 编辑弹窗首帧外观可能先显示默认值再回填（存疑，React 离散事件下通常绘制前冲刷）：记录为已知风险，暂不改初始化逻辑。
+- `AppearancePicker` 的 sr-only legend「主题标识 / Subject badge」与分段标题「主题外观 / Appearance」不一致：legend 改为复用 `subjects.dialog.sectionAppearance`，并删除无引用的 `subjects.appearance` key。
+- 测试小缺口（新建 slug 提交给 `createSubject` 的参数、`DialogSection` 的 `aria-labelledby` 关联、卡片省略号点击打开编辑弹窗）记入本 spec，后续可按需补强。
+
+复评后 Minor 收尾验证：`npx tsc --noEmit` 通过；`npx vitest run 'src/app/(app)/subjects' src/components/subjects src/components/layout src/lib/i18n` 23 个文件、199 项通过；改动文件 ESLint 无错误警告；`git diff --check` 通过。

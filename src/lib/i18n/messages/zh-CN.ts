@@ -735,7 +735,6 @@ export const zhCN = {
   'edit.full': '查看全文',
   'edit.changes': '仅看改动',
   'edit.scope': '正在等待目标主题。',
-  'subjects.appearance': '主题标识',
   'subjects.icons': '图标',
   'subjects.colors': '颜色',
   'subjects.icon.brain': '思维',

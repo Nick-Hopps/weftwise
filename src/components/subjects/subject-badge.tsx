@@ -74,7 +74,7 @@ export function AppearancePicker({
   const { t } = useI18n();
   return (
     <fieldset disabled={disabled} className="min-w-0 space-y-3">
-      <legend className="sr-only">{t('subjects.appearance')}</legend>
+      <legend className="sr-only">{t('subjects.dialog.sectionAppearance')}</legend>
       <div className="space-y-1.5">
         <div className="text-xs font-medium text-foreground-secondary">{t('subjects.icons')}</div>
         <div className="grid grid-cols-8 gap-1.5" role="group" aria-label={t('subjects.icons')}>

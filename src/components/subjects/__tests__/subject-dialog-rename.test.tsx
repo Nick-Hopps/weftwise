@@ -13,6 +13,7 @@ const SUBJECT = {
   createdAt: '', updatedAt: '', pageCount: 0,
 };
 
+const current = vi.hoisted(() => ({ id: 'id-other' }));
 const api = vi.hoisted(() => ({
   patchSubject: vi.fn(async (payload: Record<string, unknown>) => ({ ...payload, metaPagesSynced: true })),
   deleteSubject: vi.fn(async (id: string) => ({ subjectId: id, replacement: null })),
@@ -29,12 +30,13 @@ vi.mock('@/components/subjects/subjects-api', () => ({
   downloadSubjectExport: api.downloadSubjectExport,
 }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
-vi.mock('@/hooks/use-current-subject', () => ({ useCurrentSubject: () => ({ id: 'id-other' }) }));
+vi.mock('@/hooks/use-current-subject', () => ({ useCurrentSubject: () => ({ id: current.id }) }));
 vi.mock('@/hooks/use-switch-subject', () => ({ useSwitchSubject: () => vi.fn() }));
 vi.mock('@/components/i18n-provider', () => ({ useI18n: () => ({ t: (k: string) => k }) }));
 
 afterEach(() => {
   cleanup();
+  current.id = 'id-other';
   useUIStore.getState().closeSubjectDialog();
 });
 
@@ -191,4 +193,29 @@ it('新建主题时 slug 随名称生成，并可展开自定义', async () => {
   expect(dialog.querySelector('code')?.textContent).toBe('rust-notes');
   cleanup();
   useUIStore.getState().closeSubjectDialog();
+});
+
+it('编辑当前主题时头部显示当前标记，编辑其他主题不显示', async () => {
+  const client = new QueryClient();
+  client.setQueryData(['subjects'], [SUBJECT]);
+  current.id = SUBJECT.id;
+  useUIStore.getState().openSubjectDialog({ mode: 'edit', subjectId: SUBJECT.id });
+  render(
+    <QueryClientProvider client={client}>
+      <SubjectDialog />
+    </QueryClientProvider>,
+  );
+  const dialog = await screen.findByRole('dialog');
+  await screen.findByDisplayValue('旧名');
+  expect(dialog.querySelector('[data-dialog-header]')?.textContent).toContain('subjects.active');
+  cleanup();
+  current.id = 'id-other';
+  useUIStore.getState().openSubjectDialog({ mode: 'edit', subjectId: SUBJECT.id });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SubjectDialog />
+    </QueryClientProvider>,
+  );
+  await screen.findByDisplayValue('旧名');
+  expect(screen.getByRole('dialog').querySelector('[data-dialog-header]')?.textContent).not.toContain('subjects.active');
 });

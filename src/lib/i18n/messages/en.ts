@@ -741,7 +741,6 @@ export const en = {
   'edit.full': 'Show full text',
   'edit.changes': 'Show changes',
   'edit.scope': 'Waiting for the requested subject.',
-  'subjects.appearance': 'Subject badge',
   'subjects.icons': 'Icon',
   'subjects.colors': 'Color',
   'subjects.icon.brain': 'Brain',
