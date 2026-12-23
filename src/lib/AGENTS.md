@@ -109,7 +109,7 @@
 | `i18n/server.ts` | 服务端读取 cookie / header locale 与 `getServerI18n()`（`server-only`） |
 | `i18n/translator.ts` | 翻译器 `createI18n` 与占位符完整性校验 |
 | `i18n/messages/index.ts` | 语言包聚合导出与 `MessageKey` 类型 |
-| `i18n/messages/en.ts` | 英文界面文案目录 |
-| `i18n/messages/zh-CN.ts` | 简体中文界面文案目录 |
+| `i18n/messages/en.ts` | 英文界面文案目录，含设置分类与模型页签搜索关键词 |
+| `i18n/messages/zh-CN.ts` | 简体中文界面文案目录，含设置分类与模型页签搜索关键词 |
 | `theme/graph-groups.ts` | 图谱三组标签色变量定义（独立于掌握度） |
 | `theme/read-theme-vars.ts` | 从 `document.documentElement` 读取运行时 CSS 变量 |

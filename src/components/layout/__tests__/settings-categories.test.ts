@@ -5,6 +5,7 @@ import {
   SETTINGS_CATEGORY_DEFINITIONS,
   SETTINGS_SECTIONS,
   getSettingsCategories,
+  modelTabForSearch,
 } from '../settings-categories';
 import { createI18n } from '@/lib/i18n/translator';
 import packageJson from '../../../../package.json';
@@ -62,4 +63,16 @@ describe('设置分类信息架构', () => {
       usage: ['usage'],
     });
   });
+});
+
+it.each([
+  ['并发 预算', 'automation'],
+  ['agents budget', 'automation'],
+  ['任务模型', 'routes'],
+  ['Task models', 'routes'],
+  ['模型连接', 'connections'],
+  ['Connections', 'connections'],
+])('按中英文页签名或多个关键词定位模型设置 %s', (query, tab) => {
+  expect(getSettingsCategories(createI18n('zh-CN').t, query).map(item => item.id)).toContain('models');
+  expect(modelTabForSearch(query)).toBe(tab);
 });

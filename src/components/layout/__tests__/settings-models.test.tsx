@@ -18,7 +18,7 @@ const data = {
     { id:'local-codex',provider:'codex-cli',connection:'personal',models:[] },
     { id:'weftwise-codex',provider:'codex-cli',connection:'dedicated',models:[] },
   ],
-  routes:[defaultRoute, { ...defaultRoute,task:'query',source:'inherit' }, { ...defaultRoute,task:'embedding',locked:true }],
+  routes:[defaultRoute, { ...defaultRoute,task:'query',source:'inherit' }, { ...defaultRoute,task:'embedding',source:'partial',locked:true }],
 };
 const changes: object[] = [];
 const tab = (name: string) => fireEvent.click(screen.getByRole('tab', { name }));
@@ -124,7 +124,10 @@ it('按场景和 ID 搜索，展开只读任务可查看用途而不能编辑', 
   tab('Task models');
   const filter = await screen.findByRole('searchbox');
   fireEvent.change(filter, {target:{value:'semantic retrieval'}});
-  fireEvent.click(screen.getByRole('button', { name: 'View embedding' }));
+  const embedding = screen.getByRole('button', { name: 'View embedding' });
+  expect(embedding.textContent).toContain('Read only');
+  expect(embedding.textContent).toContain('Partly inherited');
+  fireEvent.click(embedding);
   expect(screen.getByText(/Find related pages/)).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   fireEvent.change(filter, {target:{value:'query'}});

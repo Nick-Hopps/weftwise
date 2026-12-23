@@ -502,3 +502,21 @@ it('检测响应中含未知工具时不显示本地订阅或查询登录状态'
   expect(screen.queryByRole('tab', { name: 'Local plans' })).toBeNull();
   expect(request.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
 });
+
+it('按场景搜索并编辑任务后切换界面语言，原草稿仍能继续编辑或取消', async () => {
+  mount();
+  click('AI & models');
+  fireEvent.click(screen.getByRole('tab', { name: 'Task models' }));
+  const filter = await screen.findByRole('searchbox', { name: /Search tasks/ });
+  change(filter, 'conclusions');
+  click('Edit query');
+  change(screen.getByLabelText('Model'), 'keep-my-draft');
+  click('General');
+  fireEvent.click(screen.getByRole('radio', { name: '简体中文' }));
+  click('AI 与模型');
+  expect((screen.getByLabelText('模型名称') as HTMLInputElement).value).toBe('keep-my-draft');
+  expect((screen.getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(false);
+  click('取消');
+  expect((screen.getByRole('searchbox', { name: /搜索任务/ }) as HTMLInputElement).disabled).toBe(false);
+  expect(put()).toHaveLength(0);
+});

@@ -15,6 +15,7 @@ import type {
 import { useI18n } from '@/components/i18n-provider';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import type { ModelTab } from './settings-categories';
 import { AutomationPanel } from './settings-forms';
 import { ModelConnectionsPanel } from './settings-model-connections';
 import type { WriteSettings } from './use-reading-preferences';
@@ -29,7 +30,7 @@ interface Props {
   unavailable: boolean;
   write: WriteSettings;
   discovery?: ModelDiscovery | null;
-  searchTab?: 'connections' | 'automation';
+  searchTab?: ModelTab;
 }
 
 async function result<T>(res: Response): Promise<T> {

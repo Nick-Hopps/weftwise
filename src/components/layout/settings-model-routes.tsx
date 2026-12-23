@@ -72,11 +72,12 @@ export function ModelRoutes({ data, status, discovery, save, reload, report }: P
   const term = search.trim().toLowerCase();
   const filtered = tasks
     .map((route) => ({ route, ...describeTask(route.task, t) }))
-    .filter(({ route, label, purpose, example, group }) =>
-      [route.task, route.profile, route.model, label, purpose, example, t(`settings.models.group.${group}`)].some(
-        (value) => value.toLowerCase().includes(term),
-      ),
-    );
+    .filter(({ route, label, purpose, example, group }) => {
+      // 编辑期间搜索框被禁用。切换界面语言后仍须保留当前行和保存、取消入口。
+      if (route.task === draft?.task) return true;
+      return [route.task, route.profile, route.model, label, purpose, example, t(`settings.models.group.${group}`)]
+        .some((value) => value.toLowerCase().includes(term));
+    });
   const selected = data.profiles.find((p) => p.id === draft?.selection.profile);
   const connection = selected?.connection && status?.[selected.connection];
   const missing =
@@ -175,8 +176,11 @@ export function ModelRoutes({ data, status, discovery, save, reload, report }: P
                       'rounded bg-accent-subtle px-1.5 py-0.5 text-accent-strong',
                   )}
                 >
-                  {r.locked && <LockKeyhole size={12} aria-hidden />}
-                  {r.locked && model ? t('settings.models.readOnly') : t(`settings.models.${source}`)}
+                  {r.locked && <LockKeyhole className="shrink-0" size={12} aria-hidden />}
+                  <span>
+                    {r.locked && t('settings.models.readOnly') + ' · '}
+                    {t(`settings.models.${source}`)}
+                  </span>
                 </span>
               </span>
               <ChevronDown
