@@ -516,17 +516,14 @@ export const en = {
   'subjects.dialog.slugError': 'Could not derive a URL slug from the name — customize it below.',
   'subjects.dialog.customizeSlug': 'Customize slug',
   'subjects.dialog.slugDescription': 'Used in URLs and cross-subject links: {example}',
-  'subjects.dialog.slugImmutable': 'The slug can’t be changed after creation.',
   'subjects.dialog.slugLocked': 'Locked after creation',
   'subjects.dialog.description': 'Description',
   'subjects.dialog.optional': 'optional',
   'subjects.dialog.augmentation': 'Augmentation',
   'subjects.dialog.create': 'Create',
   'subjects.dialog.save': 'Save',
-  'subjects.dialog.export': 'Export',
   'subjects.dialog.exportDescription':
     'Download this subject’s pages, sources and assets as a zip archive. It can be imported on the Subjects page.',
-  'subjects.dialog.dangerZone': 'Danger zone',
   'subjects.dialog.deleteWarning':
     'This permanently deletes “{name}” and its {count} pages and all sources. This can’t be undone.',
   'subjects.dialog.confirmDelete': 'Click again to confirm',

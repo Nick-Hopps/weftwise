@@ -7,7 +7,7 @@ import { I18nProvider } from '@/components/i18n-provider';
 import { useUIStore } from '@/stores/ui-store';
 import SubjectsPage from '../page';
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 
 afterEach(() => {
   cleanup();
@@ -143,7 +143,8 @@ it('切换器先拿到缓存时，书架仍使用同一份骨架完成 hydration
   expect(onRecoverableError).not.toHaveBeenCalled();
 });
 
-it('当前主题显示深色封面与当前胶囊，列表视图把标记移到标题旁', async () => {
+it('当前主题显示封面胶囊与高亮，切换后高亮跟随，列表视图把标记移到标题旁', async () => {
+  localStorage.setItem('weftwise:subject-view', 'shelf');
   useUIStore.setState({ currentSubjectId: 'a' });
   const client = new QueryClient();
   client.setQueryData(
@@ -163,26 +164,37 @@ it('当前主题显示深色封面与当前胶囊，列表视图把标记移到�
       { id: 'b', name: 'AI', slug: 'ai', pageCount: 2, augmentationLevel: 'light' },
     ],
   );
-  const { container } = render(
+  render(
     <QueryClientProvider client={client}>
       <I18nProvider initialLocale="zh-CN">
         <SubjectsPage />
       </I18nProvider>
     </QueryClientProvider>,
   );
-  const cards = Array.from(container.querySelectorAll('.subject-card'));
-  expect(cards).toHaveLength(2);
-  const active = container.querySelector('[data-active="true"]') as HTMLElement;
-  const other = cards.find((card) => card !== active)!;
-  expect(active.getAttribute('data-subject-color')).toBe('blue');
-  expect(active.querySelector('.subject-open')?.getAttribute('aria-current')).toBe('true');
-  expect(active.querySelector('.subject-cover')).toBeTruthy();
-  expect(active.querySelector('.subject-active-pill')?.textContent).toContain('当前');
-  expect(active.querySelector('.subject-level')?.textContent).toBe('深度');
-  expect(other.querySelector('.subject-active-pill')).toBeNull();
-  expect(other.querySelector('[aria-current="true"]')).toBeNull();
+  const cardOf = (slug: string) =>
+    screen.getByText(slug).closest('.subject-card') as HTMLElement;
+  const network = () => cardOf('network');
+  const ai = () => cardOf('ai');
+
+  expect(network().getAttribute('data-subject-color')).toBe('blue');
+  expect(network().getAttribute('data-active')).toBe('true');
+  expect(network().querySelector('.subject-open')?.getAttribute('aria-current')).toBe('true');
+  expect(network().querySelector('.subject-cover .subject-active-pill')?.textContent).toContain('当前');
+  expect(network().querySelector('.subject-list-pill')).toBeNull();
+  expect(network().querySelector('.subject-level')?.textContent).toBe('深度');
+  expect(ai().getAttribute('data-active')).toBeNull();
+  expect(ai().querySelector('.subject-active-pill')).toBeNull();
+  expect(ai().querySelector('[aria-current="true"]')).toBeNull();
 
   fireEvent.click(screen.getByRole('button', { name: '列表视图' }));
-  expect(active.querySelector('.subject-list-pill')?.textContent).toContain('当前');
-  expect(active.querySelector('.subject-open')?.getAttribute('aria-current')).toBe('true');
+  expect(network().querySelector('.subject-title-row .subject-list-pill')?.textContent).toContain('当前');
+  expect(network().querySelector('.subject-active-pill')).toBeNull();
+
+  fireEvent.click(ai().querySelector('.subject-open')!);
+  expect(useUIStore.getState().currentSubjectId).toBe('b');
+  expect(ai().getAttribute('data-active')).toBe('true');
+  expect(ai().querySelector('.subject-open')?.getAttribute('aria-current')).toBe('true');
+  expect(ai().querySelector('.subject-title-row .subject-list-pill')?.textContent).toContain('当前');
+  expect(network().getAttribute('data-active')).toBeNull();
+  expect(network().querySelector('.subject-active-pill, .subject-list-pill')).toBeNull();
 });

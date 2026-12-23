@@ -30,5 +30,23 @@
 
 - 按确认的交互稿实现：卡片改为封面区 + 内容区，当前态为深色主题封面 + 白底「当前」胶囊 + 上浮与主题色投影；列表视图封面缩为左侧色块、当前标记移到标题旁；旧描边与左侧色条样式移除。弹窗改为 540px 单栏四段，去掉预览卡，头部徽标跟随草稿图标/颜色实时更新，编辑模式管理区含导出与删除两行。
 - 保留既有提交、删除二次确认、导出下载、焦点栈、Esc/遮罩关闭、退场动效、快速重开重置表单与缓存刷新逻辑；`AppearancePicker` 保留 `subjects.icon.*` / `subjects.color.*` 可访问名称与 `aria-pressed`。
-- 测试：`npx vitest run 'src/app/(app)/subjects' src/components/subjects src/components/layout src/lib/i18n` 共 22 个文件、193 项通过（含新增卡片当前态/列表标记、弹窗单栏结构与头部徽标实时更新断言）。`npx tsc --noEmit`、`git diff --check` 通过；`npm run lint` 无新增错误，仅既有测试文件警告。
+- 测试：`npx vitest run 'src/app/(app)/subjects' src/components/subjects src/components/layout src/lib/i18n` 共 22 个文件、196 项通过（含新增卡片当前态与切换后高亮移动、列表视图标记切换、弹窗单栏结构、头部徽标实时更新锚定断言，以及删除二次确认、导出触发下载、新建 slug 自动与自定义覆盖）。`npx tsc --noEmit`、`git diff --check` 通过；`ESLINT_USE_FLAT_CONFIG=false npx eslint <改动文件>` 无错误警告（`next lint` 在当前 ESLint 9 下不可用）。
 - 在运行中的开发服务器上用 Chromium 实机核查：默认书架与列表视图、当前主题卡片、主题设置弹窗顶部与底部管理区；切换图标与颜色时头部徽标实时变为所选图标/颜色；未改动真实主题数据（关闭弹窗未保存）。
+
+## 独立评审处置（2026-12-24）
+
+初评结论「需修正后再评」，逐条核实并处理如下：
+
+| 级别 | 问题 | 核实与处理 |
+| --- | --- | --- |
+| Important | 深色模式 `.subject-level` 文字对比度 3.70–4.15，低于 4.5 | 确认。新增 `.dark .subject-level`，用 `color-mix(in srgb, var(--subject-art), white 39%)` 提亮，复核对比度 5.69–6.08。 |
+| Important | 头部徽标实时预览断言未锚定到头部，任意处出现图标即可通过 | 确认。断言改为 `dialog.querySelectorAll('[data-subject-icon]')` 唯一且命中 `header [data-subject-icon]`。 |
+| Important | 列表标记、切换高亮移动、删除二次确认、导出下载、新建 slug 自动/自定义缺少有效测试 | 确认。列表当前标记改为按 `listView` 条件渲染，并新增交互测试覆盖切换后高亮移动、列表标记、删除二次确认、导出调用 `downloadSubjectExport(id)`、slug 自动生成与自定义。 |
+| Minor | 省略号按钮 DOM/Tab 顺序被插到卡片打开按钮之前 | 已恢复为打开按钮在前、省略号在后。 |
+| Minor | 当前态封面 slug 透明白 .78 对比度约 3.72–4.23 | 已改为 `rgba(255,255,255,.95)`，约 4.65–5.4。 |
+| Minor | 当前态保留 1px 主题色边框，与「不使用描边」字面可能冲突 | 设计稿本身有意保留 1px `border-color: color-mix(in srgb, var(--subject-art) 62%, #10111a)` 作为封面边界，高亮靠深色封面、白胶囊、上浮与投影承担，不是描边高亮；不改代码，特此记录取舍。 |
+| Minor | `subjects.dialog.slugImmutable` / `export` / `dangerZone` 已无引用 | 已从 `zh-CN` / `en` 删除。 |
+| Minor | `container`、`[data-view='list'] .subject-card { min-height: 0 }` 及靠 `display:none` 切换的列表/封面胶囊样式为死代码 | 已移除，改由 `listView` 条件渲染。 |
+| Minor | `DialogSection` 无可访问名称 | 已用 `useId()` + `<section aria-labelledby>` + `<h3 id>` 关联。 |
+
+修复后重新验证：`npx tsc --noEmit` 通过；`npx vitest run 'src/app/(app)/subjects' src/components/subjects src/components/layout src/lib/i18n` 22 个文件、196 项通过；改动文件 ESLint 无错误警告；`git diff --check` 通过。

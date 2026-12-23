@@ -58,6 +58,11 @@ export function subjectExportUrl(id: string): string {
   return `/api/subjects/${id}/export`;
 }
 
+/** 触发导出下载：浏览器直接导航，走 cookie 鉴权。 */
+export function downloadSubjectExport(id: string): void {
+  window.location.assign(subjectExportUrl(id));
+}
+
 export class ImportSubjectError extends Error {
   constructor(
     message: string,

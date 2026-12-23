@@ -7,7 +7,7 @@
  * 头部徽标跟随草稿外观实时变化，作为外观选择的即时反馈。
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronRight, Download, Lock, Trash2, X } from 'lucide-react';
@@ -30,7 +30,7 @@ import {
   createSubject,
   patchSubject,
   deleteSubject,
-  subjectExportUrl,
+  downloadSubjectExport,
 } from '@/components/subjects/subjects-api';
 import { AugmentationField } from '@/components/subjects/augmentation-field';
 import { Button } from '@/components/ui/button';
@@ -104,7 +104,7 @@ function DialogHeader({
 }) {
   const { t } = useI18n();
   return (
-    <div className="flex shrink-0 items-start gap-3.5 border-b border-border px-6 py-5">
+    <header className="flex shrink-0 items-start gap-3.5 border-b border-border px-6 py-5">
       <SubjectBadge subject={appearance} size="lg" />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
@@ -127,14 +127,17 @@ function DialogHeader({
       >
         <X />
       </IconButton>
-    </div>
+    </header>
   );
 }
 
 function DialogSection({ title, children }: { title: string; children: React.ReactNode }) {
+  const titleId = useId();
   return (
-    <section className="flex flex-col gap-3 py-[18px]">
-      <h3 className="text-xs font-semibold tracking-[.01em] text-foreground-secondary">{title}</h3>
+    <section aria-labelledby={titleId} className="flex flex-col gap-3 py-[18px]">
+      <h3 id={titleId} className="text-xs font-semibold tracking-[.01em] text-foreground-secondary">
+        {title}
+      </h3>
       {children}
     </section>
   );
@@ -531,7 +534,7 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
                   size="sm"
                   type="button"
                   className="shrink-0"
-                  onClick={() => window.location.assign(subjectExportUrl(subject.id))}
+                  onClick={() => downloadSubjectExport(subject.id)}
                 >
                   {t('subjects.dialog.exportAction')}
                 </Button>

@@ -151,6 +151,7 @@ export default function SubjectsPage() {
               <SubjectCard
                 subject={subject}
                 isActive={subject.id === currentSubjectId}
+                listView={list}
                 onOpen={() => switchSubject({ id: subject.id, slug: subject.slug }, { navigateTo: '/' })}
                 onSettings={() => openSubjectDialog({ mode: 'edit', subjectId: subject.id })}
               />
@@ -282,11 +283,13 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
 function SubjectCard({
   subject,
   isActive,
+  listView,
   onOpen,
   onSettings,
 }: {
   subject: SubjectListEntry;
   isActive: boolean;
+  listView: boolean;
   onOpen: () => void;
   onSettings: () => void;
 }) {
@@ -295,17 +298,8 @@ function SubjectCard({
     <div
       data-subject-color={subject.color ?? 'indigo'}
       data-active={isActive ? 'true' : undefined}
-      className="subject-card group"
+      className="subject-card"
     >
-      <IconButton
-        className="subject-dots"
-        size="sm"
-        aria-label={t('subjects.settingsFor', { name: subject.name })}
-        title={t('subjects.settingsFor', { name: subject.name })}
-        onClick={onSettings}
-      >
-        <Ellipsis aria-hidden />
-      </IconButton>
       <button
         type="button"
         onClick={onOpen}
@@ -321,7 +315,7 @@ function SubjectCard({
             <span className="subject-cover-slug" title={subject.slug}>
               {subject.slug}
             </span>
-            {isActive && (
+            {isActive && !listView && (
               <span className="subject-active-pill">
                 <Check aria-hidden />
                 {t('subjects.active')}
@@ -334,7 +328,7 @@ function SubjectCard({
             <span className="subject-title" title={subject.name}>
               {subject.name}
             </span>
-            {isActive && (
+            {isActive && listView && (
               <Tag tone="accent" size="sm" className="subject-list-pill">
                 <Check size={11} strokeWidth={3} aria-hidden />
                 {t('subjects.active')}
@@ -362,6 +356,15 @@ function SubjectCard({
           </span>
         </span>
       </button>
+      <IconButton
+        className="subject-dots"
+        size="sm"
+        aria-label={t('subjects.settingsFor', { name: subject.name })}
+        title={t('subjects.settingsFor', { name: subject.name })}
+        onClick={onSettings}
+      >
+        <Ellipsis aria-hidden />
+      </IconButton>
     </div>
   );
 }

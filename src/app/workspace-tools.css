@@ -120,7 +120,6 @@
   color: color-mix(in srgb, var(--subject-art), white 39%);
 }
 .subject-shelf {
-  container: shelf/inline-size;
   display: grid;
   gap: 16px;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 274px), 1fr));
@@ -252,9 +251,6 @@
   height: 12px;
   stroke-width: 3;
 }
-.subject-list-pill {
-  display: none;
-}
 .subject-card[data-active='true'] .subject-cover {
   background:
     radial-gradient(120% 130% at 100% 0%, rgba(255, 255, 255, .22), transparent 56%),
@@ -275,7 +271,7 @@
   opacity: .18;
 }
 .subject-card[data-active='true'] .subject-cover-slug {
-  color: rgba(255, 255, 255, .78);
+  color: rgba(255, 255, 255, .95);
 }
 
 /* 内容区 */
@@ -381,6 +377,9 @@
   color: color-mix(in srgb, var(--subject-art), rgb(var(--color-fg-primary)) 18%);
   background: color-mix(in srgb, var(--subject-art) 12%, rgb(var(--color-bg-surface)));
 }
+.dark .subject-level {
+  color: color-mix(in srgb, var(--subject-art), white 39%);
+}
 
 .subject-dots {
   position: absolute;
@@ -410,9 +409,6 @@
 .subject-shelf[data-view='list'] {
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
-}
-[data-view='list'] .subject-card {
-  min-height: 0;
 }
 [data-view='list'] .subject-open {
   flex-direction: row;
@@ -444,12 +440,6 @@
 [data-view='list'] .subject-cover-wm {
   right: -20px;
   bottom: -30px;
-}
-[data-view='list'] .subject-active-pill {
-  display: none;
-}
-[data-view='list'] .subject-list-pill {
-  display: inline-flex;
 }
 [data-view='list'] .subject-body {
   padding: 12px 52px 12px 16px;
