@@ -1,9 +1,11 @@
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { GET, POST, PUT } from '../route';
+import { discoverModelClis } from '@/server/llm/model-discovery';
 import { readModels, updateModels } from '@/server/llm/model-settings';
 import { cancelLogin, startLogin, getConnections, disconnectCodex } from '@/server/llm/model-auth';
 
+vi.mock('@/server/llm/model-discovery', () => ({ discoverModelClis: vi.fn() }));
 vi.mock('@/server/llm/model-settings', () => ({ readModels: vi.fn(), updateModels: vi.fn() }));
 vi.mock('@/server/llm/model-auth', () => ({
   getConnections:vi.fn(), startLogin:vi.fn(), cancelLogin:vi.fn(), loginState:()=>'pending', disconnectCodex:vi.fn(),
@@ -76,4 +78,20 @@ it('区分占锁与版本已变，取消接口返回真实的登录终态', asyn
   vi.mocked(cancelLogin).mockResolvedValueOnce('connected');
   const cancel = await POST(request('POST',{action:'cancel',id:'f34db827-c262-47a2-8993-7f53b5b260d0'}));
   expect(await cancel.json()).toEqual({state:'connected'});
+});
+
+it('只允许本机同源发现固定 CLI，拒绝额外参数，扫描不触发登录或账号探测', async () => {
+  const body = { action: 'discover' };
+  expect((await POST(request('POST', body, {}, 'example.com'))).status).toBe(403);
+  expect((await POST(request('POST', body, { origin: 'http://other.test' }))).status).toBe(403);
+  expect((await POST(request('POST', { ...body, command: 'custom' }))).status).toBe(400);
+  vi.stubEnv('WIKI_API_KEY', 'test');
+  expect((await POST(request('POST', body))).status).toBe(401);
+  expect(discoverModelClis).not.toHaveBeenCalled();
+  vi.mocked(discoverModelClis).mockResolvedValue({ installed: ['codex', 'agy'] });
+  const result = await POST(request('POST', body, { authorization: 'Bearer test' }));
+  expect(await result.json()).toEqual({ installed: ['codex', 'agy'] });
+  expect(result.headers.get('cache-control')).toContain('no-store');
+  expect(getConnections).not.toHaveBeenCalled();
+  expect(startLogin).not.toHaveBeenCalled();
 });

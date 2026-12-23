@@ -233,3 +233,25 @@ it('遇到新创建的旧版暂存文件时单独提示占锁，保留该文件'
   expect(() => save('query',{profile:'local-codex',model:'default'})).toThrow('locked');
   expect(readFileSync(file+'.lock','utf8')).toBe('pending');
 });
+
+it('任务目录覆盖设置接口中的所有内置任务，历史配置仅按需出现，扩展键不借用内置说明', async () => {
+  const { describeTask, modelTaskGroups } = await import('@/lib/model-tasks');
+  const { createI18n } = await import('@/lib/i18n/translator');
+  const { other, ...builtins } = modelTaskGroups;
+  const routes = readModels().routes.slice(1);
+  const ids = routes.map(row => row.task).filter(id => id !== 'custom:test');
+  expect(Object.values(builtins).flat().sort()).toEqual(ids.sort());
+  expect(routes.filter(row => row.locked).map(row => row.task).sort()).toEqual([...builtins.special].sort());
+  expect(other.every(task => !ids.includes(task))).toBe(true);
+  for (const locale of ['en', 'zh-CN'] as const) {
+    const { t } = createI18n(locale);
+    for (const task of [...ids, ...other]) {
+      const info = describeTask(task, t);
+      expect(info.label).not.toBe(task);
+      expect(info.purpose.length).toBeGreaterThan(5);
+      expect(info.example.length).toBeGreaterThan(5);
+      expect(info.example).not.toBe(info.purpose);
+    }
+    expect(describeTask('custom:test', t)).toMatchObject({ label: 'custom:test', group: 'other' });
+  }
+});

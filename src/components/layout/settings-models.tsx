@@ -2,44 +2,86 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, KeyRound, RefreshCw, SquareTerminal, Terminal } from 'lucide-react';
+import { ExternalLink } from 'lucide-react';
 import { useApiFetch } from '@/lib/api-fetch';
-import type { ModelConnections, ModelLogin, ModelLoginState, ModelSettings } from '@/lib/contracts';
+import type {
+  ModelConnections,
+  ModelLogin,
+  ModelLoginState,
+  ModelSettings,
+  ModelDiscovery,
+  WorkspaceSettings,
+} from '@/lib/contracts';
 import { useI18n } from '@/components/i18n-provider';
 import { Button } from '@/components/ui/button';
-import { Panel, SectionLabel } from '@/components/ui/panel';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import type { ModelTab } from './settings-categories';
+import { AutomationPanel } from './settings-forms';
+import { ModelConnectionsPanel } from './settings-model-connections';
+import type { WriteSettings } from './use-reading-preferences';
 import { cn } from '@/lib/cn';
 import type { ReportDraft } from './settings-rows';
 import { ModelRoutes } from './settings-model-routes';
 
 const endpoint = '/api/settings/models';
-const accounts = [
-  { id: 'dedicated', icon: KeyRound, help: 'isolated' },
-  { id: 'personal', icon: Terminal, help: 'local' },
-  { id: 'claude', icon: SquareTerminal, help: 'claudeHelp' },
-] as const;
+interface Props {
+  report: ReportDraft;
+  settings?: WorkspaceSettings;
+  unavailable: boolean;
+  write: WriteSettings;
+  discovery?: ModelDiscovery | null;
+  searchTab?: ModelTab;
+}
 
 async function result<T>(res: Response): Promise<T> {
   if (!res.ok) throw new Error((await res.json()).error);
   return res.json();
 }
 
-export function SettingsModels({report}:{report?:ReportDraft}) {
+export function SettingsModels({ report, settings, unavailable, write, discovery, searchTab }: Props) {
+  const [tab, setTab] = useState<string>(searchTab ?? 'connections');
+  useEffect(() => {
+    if (searchTab) setTab(searchTab);
+  }, [searchTab]);
+
+  // 两个表单独立保存，任意一份未保存时都保留整个分类。
+  const [routeDirty, setRouteDirty] = useState(false);
+  const [automationDirty, setAutomationDirty] = useState(false);
+  const routeReport = useCallback<ReportDraft>((_, dirty) => setRouteDirty(dirty), []);
+  const automationReport = useCallback<ReportDraft>((_, dirty) => setAutomationDirty(dirty), []);
+  useEffect(() => {
+    report('models', routeDirty || automationDirty);
+  }, [report, routeDirty, automationDirty]);
   const { t } = useI18n();
   const api = useApiFetch();
   const client = useQueryClient();
   const [login, setLogin] = useState<ModelLogin>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<'success' | 'alreadyConnected' | 'authError' | 'expired' | 'busy'>();
-  const account = useCallback(async <T,>(action: string, id?: string) => result<T>(await api(endpoint, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, id }),
-  })), [api]);
+  const account = useCallback(
+    async <T,>(action: string, id?: string) =>
+      result<T>(
+        await api(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action, id }),
+        }),
+      ),
+    [api],
+  );
   const models = useQuery({
-    queryKey: ['model-settings'], retry: false, gcTime: 0, refetchOnWindowFocus: false,
+    queryKey: ['model-settings'],
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
     queryFn: async () => result<ModelSettings>(await api(endpoint)),
   });
   const status = useQuery({
-    queryKey: ['model-connections'], retry: false, gcTime: 0, refetchOnWindowFocus: false,
+    queryKey: ['model-connections'],
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    enabled: !!discovery?.installed.some((id) => id === 'codex' || id === 'claude'),
     queryFn: () => account<ModelConnections & { pending?: string }>('status'),
   });
   const { refetch } = status;
@@ -56,8 +98,15 @@ export function SettingsModels({report}:{report?:ReportDraft}) {
           timer = setTimeout(poll, 1500);
           return;
         }
-        setMessage(state === 'connected' ? 'success' : state === 'expired' ? 'expired'
-          : state === 'cancelled' ? undefined : 'authError');
+        setMessage(
+          state === 'connected'
+            ? 'success'
+            : state === 'expired'
+              ? 'expired'
+              : state === 'cancelled'
+                ? undefined
+                : 'authError',
+        );
       } catch {
         if (stopped) return;
         setMessage('authError');
@@ -66,7 +115,10 @@ export function SettingsModels({report}:{report?:ReportDraft}) {
       void refetch();
     }
     timer = setTimeout(poll, 1200);
-    return () => { stopped = true; clearTimeout(timer); };
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }, [account, busy, loginId, refetch]);
 
   async function act(action: 'start' | 'cancel' | 'logout') {
@@ -81,8 +133,15 @@ export function SettingsModels({report}:{report?:ReportDraft}) {
       } else {
         if (action === 'cancel') {
           const { state } = await account<{ state: ModelLoginState }>(action, loginId);
-          setMessage(state === 'connected' ? 'alreadyConnected' : state === 'expired' ? 'expired'
-            : state === 'cancelled' ? undefined : 'authError');
+          setMessage(
+            state === 'connected'
+              ? 'alreadyConnected'
+              : state === 'expired'
+                ? 'expired'
+                : state === 'cancelled'
+                  ? undefined
+                  : 'authError',
+          );
         } else await account(action);
         setLogin(undefined);
         await refetch();
@@ -91,83 +150,125 @@ export function SettingsModels({report}:{report?:ReportDraft}) {
       const code = err instanceof Error ? err.message : '';
       setMessage(code === 'busy' || code === 'expired' ? code : code === 'cancelled' ? undefined : 'authError');
       await refetch();
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
   }
 
-  if (models.error?.message === 'local' || status.error?.message === 'local') {
-    return <p role="alert" className="text-sm">{t('settings.models.localOnly')}</p>;
-  }
-
-  return (
+  const localOnly = models.error?.message === 'local' || status.error?.message === 'local';
+  const restricted = (
+    <p role="alert" className="text-sm">
+      {t('settings.models.localOnly')}
+    </p>
+  );
+  const state = status.data?.dedicated;
+  const ready = state && !['signedOut', 'missing', 'error'].includes(state);
+  const authorization = (
     <>
-      <section className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <SectionLabel>{t('settings.models.accounts')}</SectionLabel>
-          <Button intent="ghost" size="sm" disabled={busy || status.isFetching}
-            onClick={() => { setMessage(undefined); void refetch(); }}>
-            <RefreshCw className={cn('h-3.5 w-3.5', status.isFetching && 'animate-spin')} />
-            {t('settings.models.refresh')}
+      {!loginId && (ready || state === 'signedOut') && (
+        <Button
+          size="sm"
+          intent={ready ? 'outline' : 'primary'}
+          loading={busy}
+          disabled={status.isFetching}
+          onClick={() => act(ready ? 'logout' : 'start')}
+        >
+          {t(ready ? 'settings.models.disconnect' : 'settings.models.connect')}
+        </Button>
+      )}
+      {loginId && (
+        <div className="flex w-full flex-wrap items-center gap-2 text-xs">
+          <span role="status">{t('settings.models.waiting')}</span>
+          {login && (
+            <a
+              className="inline-flex items-center gap-1 font-medium text-accent-strong underline"
+              href={login.url}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {t('settings.models.continue')} <ExternalLink size={12} />
+            </a>
+          )}
+          <Button size="sm" intent="ghost" disabled={busy} onClick={() => act('cancel')}>
+            {t('common.cancel')}
           </Button>
         </div>
-        <Panel className="divide-y divide-border">
-          {accounts.map(({ id, icon: Icon, help }) => {
-            const state = status.data?.[id];
-            const ready = state && !['signedOut', 'missing', 'error'].includes(state);
-            return (
-              <div key={id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-                <div className="hidden rounded-md bg-subtle p-2 text-foreground-secondary sm:block"><Icon size={16} /></div>
-                <div className="min-w-0 flex-1 basis-48">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span className="text-sm font-medium">{t(`settings.models.${id}`)}</span>
-                    <span className={cn('flex items-center gap-1.5 text-xs', ready ? 'text-accent-strong' : 'text-foreground-tertiary')}>
-                      <span className="h-1.5 w-1.5 rounded-full bg-current" />
-                      {state ? t(`settings.models.${state}`) : t(status.isFetching ? 'common.loading' : 'common.unavailable')}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed text-foreground-secondary">{t(`settings.models.${help}`)}</p>
-                  {id === 'claude' && <code className="mt-1 inline-block rounded-sm bg-subtle px-1.5 text-xs">{t('settings.models.claudeCommand')}</code>}
-                  {id === 'personal' && state === 'signedOut' && <code className="text-xs">{t('settings.models.codexCommand')}</code>}
-                </div>
-                {id === 'dedicated' && !loginId && (ready || state === 'signedOut') && (
-                  <Button size="sm" intent={ready ? 'outline' : 'primary'} loading={busy} disabled={status.isFetching}
-                    onClick={() => act(ready ? 'logout' : 'start')}>
-                    {t(ready ? 'settings.models.disconnect' : 'settings.models.connect')}
-                  </Button>
-                )}
-                {id === 'dedicated' && loginId && (
-                  <div className="flex w-full flex-wrap items-center gap-2 text-xs">
-                    <span role="status">{t('settings.models.waiting')}</span>
-                    {login && <a className="inline-flex items-center gap-1 font-medium text-accent-strong underline"
-                      href={login.url} target="_blank" rel="noopener noreferrer">
-                      {t('settings.models.continue')} <ExternalLink size={12} />
-                    </a>}
-                    <Button size="sm" intent="ghost" disabled={busy} onClick={() => act('cancel')}>{t('common.cancel')}</Button>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </Panel>
-        {(message || status.isError) && (
-          <p role="status" className={cn('text-xs', message === 'success' || message === 'alreadyConnected' ? 'text-accent-strong' : 'text-danger')}>
-            {t(`settings.models.${message ?? 'authError'}`)}
-          </p>
-        )}
-      </section>
-      {models.isError ? (
-        <div role="alert" className="space-y-2 text-sm">
-          <p>{t('settings.models.config')}</p>
-          <Button size="sm" intent="outline" onClick={() => models.refetch()}>{t('settings.models.reload')}</Button>
-        </div>
-      ) : models.data ? (
-        <ModelRoutes report={report} data={models.data} status={status.data} reload={() => models.refetch()}
-          save={async edit => {
-            const updated = await result<ModelSettings>(await api(endpoint, {
-              method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(edit),
-            }));
-            client.setQueryData(['model-settings'], updated);
-          }} />
-      ) : <p role="status">{t('common.loading')}</p>}
+      )}
     </>
+  );
+
+  return (
+    <Tabs value={tab} onValueChange={setTab}>
+      <TabsList className="ai-settings-tabs" aria-label={t('settings.category.models.label')}>
+        <TabsTrigger value="routes">{t('settings.models.routes')}</TabsTrigger>
+        <TabsTrigger value="connections">{t('settings.models.accounts')}</TabsTrigger>
+        <TabsTrigger value="automation">{t('settings.category.automation.label')}</TabsTrigger>
+      </TabsList>
+      <TabsContent value="routes" keepMounted>
+        {!localOnly && models.isError && (
+          <div role="alert" className="mb-3 space-y-2 text-sm text-danger">
+            <p>{t('settings.models.config')}</p>
+            <Button size="sm" intent="outline" disabled={models.isFetching} onClick={() => models.refetch()}>
+              {t('settings.models.reload')}
+            </Button>
+          </div>
+        )}
+        {localOnly ? (
+          restricted
+        ) : models.data ? (
+          <ModelRoutes
+            report={routeReport}
+            discovery={discovery}
+            data={models.data}
+            status={status.data}
+            reload={() => models.refetch()}
+            save={async (edit) => {
+              const updated = await result<ModelSettings>(
+                await api(endpoint, {
+                  method: 'PUT',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(edit),
+                }),
+              );
+              client.setQueryData(['model-settings'], updated);
+            }}
+          />
+        ) : models.isPending ? (
+          <p role="status">{t('common.loading')}</p>
+        ) : null}
+      </TabsContent>
+      <TabsContent value="connections" keepMounted>
+        {localOnly ? (
+          restricted
+        ) : (
+          <ModelConnectionsPanel
+            discovery={discovery}
+            status={status.data}
+            profiles={models.data?.profiles}
+            authorization={authorization}
+            message={
+              message || status.isError ? (
+                <p
+                  role="status"
+                  className={cn(
+                    'text-xs',
+                    message === 'success' || message === 'alreadyConnected' ? 'text-accent-strong' : 'text-danger',
+                  )}
+                >
+                  {t(`settings.models.${message ?? 'authError'}`)}
+                </p>
+              ) : null
+            }
+          />
+        )}
+      </TabsContent>
+      <TabsContent value="automation" keepMounted>
+        {settings ? (
+          <AutomationPanel settings={settings} write={write} report={automationReport} />
+        ) : (
+          !unavailable && <p role="status">{t('common.loading')}</p>
+        )}
+      </TabsContent>
+    </Tabs>
   );
 }

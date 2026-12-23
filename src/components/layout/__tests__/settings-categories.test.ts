@@ -5,6 +5,7 @@ import {
   SETTINGS_CATEGORY_DEFINITIONS,
   SETTINGS_SECTIONS,
   getSettingsCategories,
+  modelTabForSearch,
 } from '../settings-categories';
 import { createI18n } from '@/lib/i18n/translator';
 import packageJson from '../../../../package.json';
@@ -14,14 +15,13 @@ describe('设置分类信息架构', () => {
     expect(APP_VERSION).toBe(packageJson.version);
   });
 
-  it('八个一级入口默认进入 General', () => {
+  it('七个一级入口默认进入 General', () => {
     expect(DEFAULT_CATEGORY).toBe('general');
     expect(SETTINGS_CATEGORY_DEFINITIONS.map((category) => category.id)).toEqual([
       'general',
       'appearance',
       'personalization',
       'models',
-      'automation',
       'web',
       'usage',
       'about',
@@ -37,7 +37,6 @@ describe('设置分类信息架构', () => {
       'Appearance & reading',
       'Personalization',
       'AI & models',
-      'Automation',
       'Web search',
       'Usage',
       'About',
@@ -47,23 +46,33 @@ describe('设置分类信息架构', () => {
       '外观与阅读',
       '个性化',
       'AI 与模型',
-      '自动化',
       '联网搜索',
       '用量统计',
       '关于织识',
     ]);
   });
 
-  it('将原有设置完整收纳到八个入口中', () => {
+  it('将原有设置完整收纳到七个入口中', () => {
     expect(SETTINGS_SECTIONS).toEqual({
       general: ['language', 'workspace'],
       appearance: ['reading'],
       personalization: ['reader-profile'],
-      automation: ['agents'],
       web: ['web-search'],
       about: ['about'],
-      models: ['models'],
+      models: ['models', 'agents'],
       usage: ['usage'],
     });
   });
+});
+
+it.each([
+  ['并发 预算', 'automation'],
+  ['agents budget', 'automation'],
+  ['任务模型', 'routes'],
+  ['Task models', 'routes'],
+  ['模型连接', 'connections'],
+  ['Connections', 'connections'],
+])('按中英文页签名或多个关键词定位模型设置 %s', (query, tab) => {
+  expect(getSettingsCategories(createI18n('zh-CN').t, query).map(item => item.id)).toContain('models');
+  expect(modelTabForSearch(query)).toBe(tab);
 });

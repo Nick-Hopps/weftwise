@@ -14,6 +14,7 @@ let data: Record<string, unknown>;
 let writes: Record<string, unknown>[];
 let profile: string;
 const request = vi.fn<typeof fetch>();
+const discover = vi.fn<() => Promise<Response>>();
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   useUIStore.setState({ ...useUIStore.getInitialState(), currentSubjectId: 'a', settingsDialogOpen: true });
@@ -36,23 +37,33 @@ beforeEach(() => {
     webSearchMaxResults: 5,
   };
   client.setQueryData(['app-settings'], data);
-  vi.stubGlobal(
-    'fetch',
-    request.mockReset().mockImplementation(async (url, init) => {
-      if (init?.method === 'PUT') {
-        const patch = JSON.parse(String(init.body));
-        writes.push(patch);
-        if ('backgroundSummary' in patch) profile = patch.backgroundSummary;
-        else data = { ...data, ...patch };
-      }
-      if (String(url).startsWith('/api/profile'))
-        return Response.json({ profile: { backgroundSummary: profile } });
-      if (String(url).startsWith('/api/usage')) return Response.json({ rows: [] });
-      if (String(url).startsWith('/api/subjects')) return Response.json([]);
-      if (String(url) === '/api/settings?view=workspace') return Response.json(data);
-      throw Error('Unexpected call ' + url);
-    }),
-  );
+  discover.mockReset().mockImplementation(async () => Response.json({ installed: [] }));
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+    if (url === '/api/settings/models' && init?.body && JSON.parse(String(init.body)).action === 'discover') {
+      expect(init.method).toBe('POST');
+      return discover();
+    }
+    return request(url, init);
+  });
+  request.mockReset().mockImplementation(async (url, init) => {
+    if (url === '/api/settings/models') return Response.json({
+      profiles: [{ id: 'profile', provider: 'google', models: ['gemini'] }],
+      routes: ['defaults', 'query'].map(task => ({ task, model: 'gemini', profile: 'profile', source: 'default' })),
+      exists: true, revision: 'rev',
+    });
+    if (init?.method === 'PUT') {
+      const patch = JSON.parse(String(init.body));
+      writes.push(patch);
+      if ('backgroundSummary' in patch) profile = patch.backgroundSummary;
+      else data = { ...data, ...patch };
+    }
+    if (String(url).startsWith('/api/profile'))
+      return Response.json({ profile: { backgroundSummary: profile } });
+    if (String(url).startsWith('/api/usage')) return Response.json({ rows: [] });
+    if (String(url).startsWith('/api/subjects')) return Response.json([]);
+    if (String(url) === '/api/settings?view=workspace') return Response.json(data);
+    throw Error('Unexpected call ' + url);
+  });
 });
 
 afterEach(() => {
@@ -84,7 +95,7 @@ const put = () => request.mock.calls.filter(([, init]) => init?.method === 'PUT'
 it('通用只有语言、布局与快捷键。分类按功能关键词过滤、无结果可恢复并能键盘切换', () => {
   mount();
   const nav = screen.getByRole('navigation', { name: 'Settings categories' });
-  expect(within(nav).getAllByRole('button')).toHaveLength(8);
+  expect(within(nav).getAllByRole('button')).toHaveLength(7);
   expect(screen.getByText('Interface language')).toBeTruthy();
   expect(screen.getByText('Wiki language')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Reset layout' })).toBeTruthy();
@@ -192,7 +203,8 @@ it('保存失败显式保留阅读预览，重试使用同一数值；明暗和�
 
 it('自动化和联网配置显式保存，校验失败不写；跨分类、搜索不丢输入，关闭前确认', async () => {
   mount();
-  click('Automation');
+  click('AI & models');
+  fireEvent.click(screen.getByRole('tab', { name: 'Automation' }));
   const steps = screen.getByRole('spinbutton', { name: 'Max steps per agent' });
   change(steps, '0');
   fireEvent.blur(steps);
@@ -206,7 +218,8 @@ it('自动化和联网配置显式保存，校验失败不写；跨分类、搜�
   expect((screen.getByPlaceholderText('Configured · Leave blank to keep') as HTMLInputElement).value).toBe('');
   change(search(), 'zzmissing');
   change(search(), '');
-  click('Automation');
+  click('AI & models');
+  fireEvent.click(screen.getByRole('tab', { name: 'Automation' }));
   expect((screen.getByRole('spinbutton', { name: 'Max steps per agent' }) as HTMLInputElement).value).toBe(
     '33',
   );
@@ -403,4 +416,107 @@ it('关窗后才收到内容语言写入失败时可撤回，重开仍以已保�
   act(() => useUIStore.getState().openSettingsDialog());
   expect((screen.getByLabelText('Wiki language') as HTMLSelectElement).value).toBe('Chinese');
   expect(put()).toHaveLength(1);
+});
+
+it('打开设置即自动探测，切换不重复。重开后旧请求即使迟到也不能恢复本地订阅', async () => {
+  let complete!: (response: Response) => void;
+  discover.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+  mount();
+  expect(discover).toHaveBeenCalledOnce();
+  click('AI & models');
+  fireEvent.click(screen.getByRole('tab', { name: 'Connections' }));
+  expect(screen.queryByRole('tab', { name: 'Local plans' })).toBeNull();
+  click('General');
+  expect(discover).toHaveBeenCalledOnce();
+  click('Close settings');
+  act(() => useUIStore.getState().openSettingsDialog());
+  expect(discover).toHaveBeenCalledTimes(2);
+  click('AI & models');
+  fireEvent.click(screen.getByRole('tab', { name: 'Connections' }));
+  await screen.findByText(/No supported CLI/);
+  await act(async () => { complete(Response.json({ installed: ['codex'] })); });
+  expect(screen.queryByRole('tab', { name: 'Local plans' })).toBeNull();
+  expect(discover).toHaveBeenCalledTimes(2);
+});
+
+it('模型和自动化的草稿独立，自动化保存后模型草稿仍受保护', async () => {
+  mount();
+  change(search(), 'automation');
+  const steps = screen.getByRole('spinbutton', { name: 'Max steps per agent' });
+  change(steps, '31');
+  fireEvent.click(screen.getByRole('tab', { name: 'Task models' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit query' }));
+  change(screen.getByLabelText('Model'), 'draft-model');
+  fireEvent.click(screen.getByRole('tab', { name: 'Automation' }));
+  click('Save changes');
+  await waitFor(() => expect(writes).toEqual([{ agentMaxSteps: 31 }]));
+  change(search(), '');
+  click('General');
+  click('AI & models');
+  fireEvent.click(screen.getByRole('tab', { name: 'Task models' }));
+  expect((screen.getByLabelText('Model') as HTMLInputElement).value).toBe('draft-model');
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  click('Close settings');
+  expect(confirm).toHaveBeenCalledOnce();
+});
+
+it('自动检测完成后才展示本地订阅，重新打开后失败时隐藏，并可继续调整自动化', async () => {
+  let done!: (r: Response) => void;
+  discover.mockReturnValueOnce(new Promise(resolve => { done = resolve; }))
+    .mockResolvedValueOnce(Response.json({ error: 'failed' }, { status: 500 }));
+  mount('zh-CN');
+  click('AI 与模型');
+  expect(screen.queryByRole('tab', { name: '本地订阅' })).toBeNull();
+  expect(screen.getByText('正在检测本机 CLI…')).toBeTruthy();
+  await act(async () => { done(Response.json({ installed: ['agy'] })); });
+  fireEvent.click(await screen.findByRole('tab', { name: '本地订阅' }));
+  expect(screen.getByText('Antigravity CLI')).toBeTruthy();
+  expect(screen.queryByText('Claude Code')).toBeNull();
+  click('关闭设置');
+  act(() => useUIStore.getState().openSettingsDialog());
+  click('AI 与模型');
+  await screen.findByText(/无法检测本机 CLI/);
+  expect(screen.queryByRole('tab', { name: '本地订阅' })).toBeNull();
+  fireEvent.click(screen.getByRole('tab', { name: '自动化' }));
+  expect(screen.getAllByRole('spinbutton')).toHaveLength(4);
+  expect(discover).toHaveBeenCalledTimes(2);
+});
+
+it('远程访问限制只影响模型管理，保留独立的自动化保存能力', async () => {
+  discover.mockResolvedValueOnce(Response.json({ error: 'local' }, { status: 403 }));
+  mount();
+  request.mockResolvedValueOnce(Response.json({ error: 'local' }, { status: 403 }));
+  click('AI & models');
+  expect((await screen.findByRole('alert')).textContent).toMatch(/to manage models/);
+  fireEvent.click(screen.getByRole('tab', { name: 'Automation' }));
+  change(screen.getByRole('spinbutton', { name: 'Max steps per agent' }), '48');
+  click('Save changes');
+  await waitFor(() => expect(writes).toEqual([{ agentMaxSteps: 48 }]));
+});
+
+it('检测响应中含未知工具时不显示本地订阅或查询登录状态', async () => {
+  discover.mockResolvedValueOnce(Response.json({ installed: ['unexpected'] }));
+  mount();
+  click('AI & models');
+  await screen.findByText(/Could not check for CLI tools/);
+  expect(screen.queryByRole('tab', { name: 'Local plans' })).toBeNull();
+  expect(request.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
+});
+
+it('按场景搜索并编辑任务后切换界面语言，原草稿仍能继续编辑或取消', async () => {
+  mount();
+  click('AI & models');
+  fireEvent.click(screen.getByRole('tab', { name: 'Task models' }));
+  const filter = await screen.findByRole('searchbox', { name: /Search tasks/ });
+  change(filter, 'conclusions');
+  click('Edit query');
+  change(screen.getByLabelText('Model'), 'keep-my-draft');
+  click('General');
+  fireEvent.click(screen.getByRole('radio', { name: '简体中文' }));
+  click('AI 与模型');
+  expect((screen.getByLabelText('模型名称') as HTMLInputElement).value).toBe('keep-my-draft');
+  expect((screen.getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(false);
+  click('取消');
+  expect((screen.getByRole('searchbox', { name: /搜索任务/ }) as HTMLInputElement).disabled).toBe(false);
+  expect(put()).toHaveLength(0);
 });

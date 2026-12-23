@@ -1,6 +1,5 @@
 import {
   BarChart3,
-  Bot,
   Brain,
   Boxes,
   BookOpenText,
@@ -10,7 +9,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { TranslationFunction } from '@/lib/i18n/translator';
-import { messages } from '@/lib/i18n/messages';
+import { messages, type MessageKey } from '@/lib/i18n/messages';
 import packageJson from '../../../package.json';
 
 export const APP_VERSION = packageJson.version;
@@ -18,8 +17,7 @@ export const SETTINGS_SECTIONS = {
   general: ['language', 'workspace'],
   appearance: ['reading'],
   personalization: ['reader-profile'],
-  models: ['models'],
-  automation: ['agents'],
+  models: ['models', 'agents'],
   web: ['web-search'],
   usage: ['usage'],
   about: ['about'],
@@ -32,7 +30,6 @@ const icons: Record<CategoryId, LucideIcon> = {
   appearance: BookOpenText,
   personalization: Brain,
   models: Boxes,
-  automation: Bot,
   web: Globe2,
   usage: BarChart3,
   about: Info,
@@ -46,15 +43,25 @@ export const SETTINGS_CATEGORY_DEFINITIONS = (Object.keys(SETTINGS_SECTIONS) as 
   keywords: `settings.keywords.${id}` as const,
 }));
 
+const catalogs = Object.values(messages);
+const modelTabs = {
+  automation: ['settings.category.automation.label', 'settings.keywords.automation'],
+  routes: ['settings.models.routes', 'settings.keywords.routes'],
+  connections: ['settings.models.accounts', 'settings.keywords.models'],
+} as const;
+export type ModelTab = keyof typeof modelTabs;
+const tabs = Object.keys(modelTabs) as ModelTab[];
+
+function matches(query: string, keys: readonly MessageKey[]) {
+  const text = catalogs.flatMap((catalog) => keys.map((key) => catalog[key])).join(' ').toLowerCase();
+  return query.trim().toLowerCase().split(/\s+/).every((word) => text.includes(word));
+}
+
 /** 仅索引静态双语文案，不读取或检索个人输入、密钥、模型账号等运行时内容。 */
 export function getSettingsCategories(t: TranslationFunction, query = '') {
-  const words = query.trim().toLowerCase().split(/\s+/);
-  return SETTINGS_CATEGORY_DEFINITIONS.filter(({ labelKey, keywords }) => {
-    const text = Object.values(messages)
-      .map((catalog) => catalog[labelKey] + ' ' + catalog[keywords])
-      .join(' ')
-      .toLowerCase();
-    return words.every((word) => text.includes(word));
+  return SETTINGS_CATEGORY_DEFINITIONS.filter(({ id, labelKey, keywords }) => {
+    const keys = id === 'models' ? Object.values(modelTabs).flat() : [keywords];
+    return matches(query, [labelKey, ...keys]);
   }).map(({ id, icon, labelKey, descriptionKey }) => ({
     id,
     icon,
@@ -63,3 +70,9 @@ export function getSettingsCategories(t: TranslationFunction, query = '') {
   }));
 }
 export type SettingsCategory = ReturnType<typeof getSettingsCategories>[number];
+
+/** 子页签与分类共用同一份双语索引。清空搜索时保留当前页签。 */
+export function modelTabForSearch(query: string) {
+  if (!query.trim()) return;
+  return tabs.find((tab) => matches(query, modelTabs[tab]));
+}

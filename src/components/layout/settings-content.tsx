@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import type { UseMutationResult } from '@tanstack/react-query';
-import { Keyboard } from 'lucide-react';
+import { Keyboard, Layers3 } from 'lucide-react';
 import { useUIStore } from '@/stores/ui-store';
 import { useI18n } from '@/components/i18n-provider';
 import { WeftwiseMark } from '@/components/shared/weftwise-mark';
@@ -9,13 +9,13 @@ import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
 import { Segmented } from '@/components/ui/segmented';
 import type { Locale } from '@/lib/i18n/config';
-import type { WorkspaceSettings } from '@/lib/contracts';
+import type { ModelDiscovery, WorkspaceSettings } from '@/lib/contracts';
 import { UsagePanel } from './settings-usage';
-import { APP_VERSION, type SettingsCategory } from './settings-categories';
+import { APP_VERSION, modelTabForSearch, type SettingsCategory } from './settings-categories';
 import { SettingsModels } from './settings-models';
 import { SettingRow, type ReportDraft } from './settings-rows';
 import { AppearanceSettings } from './settings-appearance';
-import { AutomationPanel, ReaderProfilePanel, WebPanel } from './settings-forms';
+import { ReaderProfilePanel, WebPanel } from './settings-forms';
 import type { ReadingControl, WriteSettings } from './use-reading-preferences';
 
 const WIKI_LANGUAGE_PRESETS = [
@@ -66,6 +66,8 @@ export function WikiLanguageFailure({ language }: { language: WikiLanguageSave }
 type Props = {
   language: WikiLanguageSave;
   category: SettingsCategory;
+  search: string;
+  discovery?: ModelDiscovery | null;
   settings?: WorkspaceSettings;
   unavailable: boolean;
   write: WriteSettings;
@@ -73,15 +75,19 @@ type Props = {
   report: ReportDraft;
 };
 
-export function SettingsContent({ category, settings, unavailable, write, reading, language, report }: Props) {
+export function SettingsContent({ category, search, discovery, settings, unavailable, write, reading, language, report }: Props) {
   const { t } = useI18n();
   const id = category.id;
-  const loading = !settings && !unavailable && ['general', 'appearance', 'automation', 'web'].includes(id);
+  const loading = !settings && !unavailable && ['general', 'appearance', 'web'].includes(id);
   return (
     <div className="settings-content motion-content">
-      <header className="mb-4">
+      <header className={id === 'models' ? 'mb-2 flex flex-wrap items-center justify-between gap-2' : 'mb-4'}>
         <h3 className="text-[21px] font-semibold tracking-tight">{category.label}</h3>
-        <p className="mt-1 text-[13px] leading-5 text-foreground-secondary">{category.description}</p>
+        {id === 'models' ? (
+          <span className="flex items-center gap-1.5 text-xs text-foreground-secondary">
+            <Layers3 size={14} aria-hidden />{t('settings.models.scope')}
+          </span>
+        ) : <p className="mt-1 text-[13px] leading-5 text-foreground-secondary">{category.description}</p>}
       </header>
       {loading && (
         <div role="status" className="my-3 h-12 animate-pulse rounded-md bg-subtle">
@@ -90,9 +96,11 @@ export function SettingsContent({ category, settings, unavailable, write, readin
       )}
       {id === 'general' && <General settings={settings} language={language} />}
       {id === 'appearance' && <AppearanceSettings prefs={settings} control={reading} />}
-      {id === 'models' && <SettingsModels report={report} />}
+      {id === 'models' && (
+        <SettingsModels report={report} settings={settings} unavailable={unavailable} write={write}
+          discovery={discovery} searchTab={modelTabForSearch(search)} />
+      )}
       {id === 'personalization' && <ReaderProfilePanel report={report} />}
-      {id === 'automation' && settings && <AutomationPanel settings={settings} report={report} write={write} />}
       {id === 'web' && settings && <WebPanel settings={settings} report={report} write={write} />}
       {id === 'usage' && <UsagePanel />}
       {id === 'about' && (

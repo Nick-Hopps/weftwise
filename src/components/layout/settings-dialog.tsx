@@ -5,11 +5,12 @@ import { X } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useDialogSession, useMotionPresence, type MotionProps } from '@/hooks/use-motion-presence';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
+import { useApiFetch } from '@/lib/api-fetch';
 import { requestSettings, settingsKey } from '@/lib/workspace-settings';
 import { useUIStore } from '@/stores/ui-store';
 import { IconButton } from '@/components/ui/icon-button';
 import { Button } from '@/components/ui/button';
-import { type AppSettings, type WorkspaceSettings } from '@/lib/contracts';
+import { type AppSettings, type WorkspaceSettings, ModelDiscoverySchema, type ModelDiscovery } from '@/lib/contracts';
 import { applyReadingPreferences } from '@/lib/body-font-size';
 import { useI18n } from '@/components/i18n-provider';
 import { ReadingSaveFailure } from './settings-appearance';
@@ -29,6 +30,26 @@ export function SettingsDialog() {
     enabled: open,
     staleTime: 30000,
     retry: false,
+  });
+  const api = useApiFetch();
+  // 每次打开独立取数。切换设置分类不重查，旧会话的迟到响应不会覆盖新会话。
+  const discovery = useQuery({
+    queryKey: ['model-discovery', session],
+    enabled: open,
+    gcTime: 0,
+    staleTime: Infinity,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    queryFn: async (): Promise<ModelDiscovery> => {
+      const response = await api('/api/settings/models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'discover' }),
+      });
+      if (!response.ok) throw new Error('CLI discovery failed');
+      return ModelDiscoverySchema.parse(await response.json());
+    },
   });
   const { mutateAsync: write } = useMutation({
     scope: { id: 'app-settings' },
@@ -71,6 +92,7 @@ export function SettingsDialog() {
       open={open}
       motion={presence.props}
       settings={query.data}
+      discovery={discovery.isError ? null : discovery.data}
       failed={query.isError}
       retry={() => void query.refetch()}
       write={write}
@@ -82,6 +104,7 @@ export function SettingsDialog() {
 
 function SettingsSurface({
   session,
+  discovery,
   open,
   motion,
   settings,
@@ -92,6 +115,7 @@ function SettingsSurface({
   language,
 }: {
   session: number;
+  discovery?: ModelDiscovery | null;
   open: boolean;
   motion: MotionProps;
   settings?: WorkspaceSettings;
@@ -131,7 +155,7 @@ function SettingsSurface({
   // 保留有编辑草稿的分区，其余只在当前可见时加载。
   const mounted = getSettingsCategories(t).filter((item) => item.id === active || dirty.has(item.id));
   const problem =
-    failed && (!settings || (!!active && ['general', 'appearance', 'automation', 'web'].includes(active)));
+    failed && (!settings || (!!active && ['general', 'appearance', 'models', 'web'].includes(active)));
   return (
     <div
       {...motion}
@@ -204,6 +228,8 @@ function SettingsSurface({
               >
                 <SettingsContent
                   category={item}
+                  search={query}
+                  discovery={discovery}
                   settings={settings}
                   unavailable={failed}
                   reading={reading}

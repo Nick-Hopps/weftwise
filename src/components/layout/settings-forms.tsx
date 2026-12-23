@@ -4,6 +4,7 @@ import { useI18n } from '@/components/i18n-provider';
 import { useProfile, useUpdateProfile } from '@/hooks/use-profile';
 import { Input, Textarea } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
+import { Panel } from '@/components/ui/panel';
 import { Switch } from '@/components/ui/switch';
 import { validateIntInRange } from '@/lib/settings-validation';
 import type { AppSettings, WorkspaceSettings } from '@/lib/contracts';
@@ -71,7 +72,7 @@ function NumberField({
   const invalid = validateIntInRange(raw, min, max) === null;
   return (
     <SettingRow label={label} description={description}>
-      <div className="min-w-0 sm:text-right">
+      <div className={max >= 1_000_000 ? 'min-w-32 sm:text-right' : 'min-w-0 sm:text-right'}>
         <Input
           type="number"
           aria-label={label}
@@ -89,7 +90,7 @@ function NumberField({
 }
 
 const agentNumbers = [
-  ['agentMaxSteps', 'settings.agent.maxSteps', 1, 200],
+  ['agentMaxSteps', 'settings.agent.maxSteps', 1, 200, 'settings.agent.stepHint'],
   [
     'agentMaxTokensPerJob',
     'settings.agent.tokenBudget',
@@ -97,7 +98,7 @@ const agentNumbers = [
     5000000,
     'settings.agent.tokenBudgetDescription',
   ],
-  ['agentMaxParallelSubAgents', 'settings.agent.parallel', 1, 10],
+  ['agentMaxParallelSubAgents', 'settings.agent.parallel', 1, 10, 'settings.agent.parallelHint'],
   [
     'ingestConcurrency',
     'settings.agent.ingestConcurrency',
@@ -126,49 +127,62 @@ export function AutomationPanel({ settings, write, report }: Props) {
     patch.agentTaskRouterMode = draft.agentTaskRouterMode;
   if (draft.agentAutoCurate !== undefined && draft.agentAutoCurate !== settings.agentAutoCurate)
     patch.agentAutoCurate = draft.agentAutoCurate;
+  const field = ([key, name, min, max, hint]: (typeof agentNumbers)[number]) => (
+    <NumberField
+      key={key}
+      label={t(name)}
+      description={t(hint)}
+      min={min}
+      max={max}
+      raw={draft[key] ?? String(settings[key])}
+      onChange={(value) => setDraft({ ...draft, [key]: value })}
+    />
+  );
+  const mode = draft.agentTaskRouterMode ?? settings.agentTaskRouterMode;
   return (
     <SettingsForm
-      id="automation"
+      id="models"
       dirty={!valid || Object.keys(patch).length > 0}
       valid={valid}
       report={report}
       reset={() => setDraft({})}
       save={() => write(patch)}
     >
-      {agentNumbers.map(([key, name, min, max, hint]) => (
-        <NumberField
-          key={key}
-          label={t(name)}
-          description={hint && t(hint)}
-          min={min}
-          max={max}
-          raw={draft[key] ?? String(settings[key])}
-          onChange={(value) => setDraft({ ...draft, [key]: value })}
-        />
-      ))}
-      <SettingRow label={t('settings.agent.selectionMode')}>
-        <Select
-          aria-label={t('settings.agent.selectionMode')}
-          className="max-w-full text-sm"
-          value={draft.agentTaskRouterMode ?? settings.agentTaskRouterMode}
-          onChange={(e) =>
-            setDraft({ ...draft, agentTaskRouterMode: e.target.value as AppSettings['agentTaskRouterMode'] })
-          }
+      <h4 className="mb-2 text-[13px] font-semibold">{t('settings.agent.flow')}</h4>
+      <Panel className="px-3.5 [&>.setting-row:last-child]:border-0">
+        <SettingRow
+          label={t('settings.agent.autoCurate')}
+          description={t('settings.agent.autoCurateDescription')}
         >
-          <option value="task-router-only">{t('settings.agent.taskRouterOnly')}</option>
-          <option value="frontmatter-override">{t('settings.agent.frontmatterOverride')}</option>
-        </Select>
-      </SettingRow>
-      <SettingRow
-        label={t('settings.agent.autoCurate')}
-        description={t('settings.agent.autoCurateDescription')}
-      >
-        <Switch
-          aria-label={t('settings.agent.autoCurate')}
-          checked={draft.agentAutoCurate ?? settings.agentAutoCurate}
-          onCheckedChange={(v) => setDraft({ ...draft, agentAutoCurate: v })}
-        />
-      </SettingRow>
+          <Switch
+            aria-label={t('settings.agent.autoCurate')}
+            checked={draft.agentAutoCurate ?? settings.agentAutoCurate}
+            onCheckedChange={(v) => setDraft({ ...draft, agentAutoCurate: v })}
+          />
+        </SettingRow>
+        {field(agentNumbers[3])}
+      </Panel>
+      <h4 className="mb-2 mt-5 text-[13px] font-semibold">{t('settings.agent.limits')}</h4>
+      <Panel className="px-3.5 [&>.setting-row:last-child]:border-0">
+        {agentNumbers.slice(0, 3).map(field)}
+      </Panel>
+      <h4 className="mb-2 mt-5 text-[13px] font-semibold">{t('settings.agent.routing')}</h4>
+      <Panel className="px-3.5 [&>.setting-row]:border-0">
+        <SettingRow label={t('settings.agent.selectionMode')}
+          description={t(mode === 'frontmatter-override' ? 'settings.agent.overrideHint' : 'settings.agent.routerHint')}>
+          <Select
+            aria-label={t('settings.agent.selectionMode')}
+            className="max-w-full text-sm"
+            value={mode}
+            onChange={(e) =>
+              setDraft({ ...draft, agentTaskRouterMode: e.target.value as AppSettings['agentTaskRouterMode'] })
+            }
+          >
+            <option value="task-router-only">{t('settings.agent.taskRouterOnly')}</option>
+            <option value="frontmatter-override">{t('settings.agent.frontmatterOverride')}</option>
+          </Select>
+        </SettingRow>
+      </Panel>
     </SettingsForm>
   );
 }
