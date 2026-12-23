@@ -182,3 +182,46 @@ it('重试读取时自定义任务已被移除，保留编辑中的草稿和取�
   expect(screen.queryByRole('button', { name: 'Edit custom:test' })).toBeNull();
   expect(changes).toHaveLength(1);
 });
+
+it('切换服务商或输入模型 ID 时独立更新图标，未知名称不用于拼接资源路径', async () => {
+  mount([]);
+  tab('Task models');
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit query' }));
+  const provider = screen.getByLabelText('Provider');
+  const model = screen.getByLabelText('Model');
+  const icon = (field: HTMLElement) => (field.nextElementSibling as HTMLElement).style.backgroundImage;
+  expect(icon(provider)).toContain('/model-icons/google.svg');
+  expect(icon(model)).toBe('');
+  for (const [id, brand] of [
+    ['deepseek-flash', 'deepseek'],
+    ['Anthropic/CLAUDE-opus-4', 'claude'],
+    ['qwen2.5:7b', 'qwen'],
+    ['google/gemini-2.5-pro', 'gemini'],
+    ['gpt-5-mini', 'openai'],
+    ['meta-llama/Llama-3.1-8B', 'meta'],
+  ]) {
+    fireEvent.change(model, { target: { value: id } });
+    expect(icon(model)).toContain('/model-icons/' + brand + '.svg');
+    expect(icon(provider)).toContain('/model-icons/google.svg');
+  }
+  fireEvent.change(provider, { target: { value: 'local-codex' } });
+  expect(icon(provider)).toContain('/model-icons/codex.svg');
+  expect(icon(model)).toContain('/model-icons/codex.svg');
+  fireEvent.change(model, { target: { value: 'private-gpt-test' } });
+  expect(icon(model)).toBe('');
+  expect(changes).toEqual([]);
+});
+
+it('默认模型使用兼容网关时仅按模型 ID 匹配品牌', async () => {
+  send.mockResolvedValueOnce(Response.json({
+    ...data,
+    profiles: [{ id: 'deepseek', provider: 'openai-compatible', models: ['glm-4'] }],
+    routes: [{ ...defaultRoute, profile: 'deepseek', model: 'glm-4' }],
+  }));
+  mount([]);
+  tab('Task models');
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit Default text model' }));
+  const logos = document.querySelectorAll('form [style*="background-image"]');
+  expect(logos).toHaveLength(1);
+  expect((logos[0] as HTMLElement).style.backgroundImage).toContain('/model-icons/zhipu.svg');
+});
