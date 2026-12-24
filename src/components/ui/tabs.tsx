@@ -104,7 +104,7 @@ export function TabsTrigger({ className, value, children, ...props }: TabsTrigge
         'transition-colors duration-fast ease-standard',
         'focus-ring',
         isActive
-          ? 'bg-surface text-foreground shadow-xs'
+          ? 'bg-elevated text-foreground shadow-xs'
           : 'text-foreground-secondary hover:text-foreground',
         className,
       )}

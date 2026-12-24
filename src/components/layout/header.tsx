@@ -227,7 +227,7 @@ export function Header({
         <div
           role="group"
           aria-label={t('nav.layout')}
-          className="mr-1 flex shrink-0 gap-0.5 rounded-md bg-canvas p-[3px]"
+          className="mr-1 flex shrink-0 items-center gap-0.5"
         >
           {modes.map(([value, label, Icon]) => (
             <IconButton
@@ -239,8 +239,9 @@ export function Header({
               aria-keyshortcuts={value === 'focus' ? key('focus').aria : undefined}
               data-tip={value === 'focus' ? t(label) + ' · ' + key('focus').display : t(label)}
               className={cn(
-                'tip tip-b w-8 [&>svg]:h-4 [&>svg]:w-4',
-                mode === value && 'bg-surface text-accent-strong shadow-sm hover:bg-surface',
+                'tip tip-b h-8 w-8 [&>svg]:h-[17px] [&>svg]:w-[17px]',
+                mode === value &&
+                  'bg-accent-subtle text-accent-strong hover:bg-accent-subtle hover:text-accent-strong',
               )}
             >
               <Icon />
@@ -272,7 +273,7 @@ export function Header({
           aria-label={askLabel}
           aria-keyshortcuts={key('ask').aria}
           data-tip={askLabel}
-          className="tip tip-br inline-flex h-9 items-center gap-1.5 rounded-md bg-accent px-2.5 text-sm font-medium text-accent-fg shadow-xs transition-colors hover:bg-accent-hover focus-ring sm:mx-1 sm:px-3 lg:h-[33px]"
+          className="tip tip-br inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-2.5 text-[13px] font-semibold text-accent-fg transition-colors hover:bg-accent-hover focus-ring sm:mx-1 sm:px-3"
         >
           <Sparkles className="h-4 w-4" aria-hidden />
           <span className="hidden sm:inline">{t('nav.ask')}</span>
@@ -284,7 +285,10 @@ export function Header({
             aria-label={contextOpen ? t('nav.closeContext') : t('nav.openContext')}
             aria-keyshortcuts={key('context').aria}
             data-tip={t(contextOpen ? 'nav.hideContext' : 'nav.showContext') + ' · ' + key('context').display}
-            className={cn('tip tip-br', contextOpen && 'bg-accent-subtle text-accent-strong')}
+            className={cn(
+              'tip tip-br',
+              contextOpen && 'bg-accent-subtle text-accent-strong hover:bg-accent-subtle hover:text-accent-strong',
+            )}
           >
             <PanelRight />
           </IconButton>

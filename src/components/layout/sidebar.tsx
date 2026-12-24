@@ -200,7 +200,7 @@ export function Sidebar({ onNavigate, active = true, state }: SidebarProps) {
         {!mobile && active && (
           <button type="button" onClick={openSearch} aria-label={t('nav.openSearch', { keys: key('search').display })} aria-keyshortcuts={key('search').aria}
             aria-describedby="search-default-scope" title={t('search.all')}
-            className="mb-3 flex h-9 w-full items-center gap-2.5 rounded-md border border-border bg-surface px-3 text-sm text-foreground-tertiary shadow-xs transition-colors hover:border-border-strong focus-ring">
+            className="mb-3 flex h-9 w-full items-center gap-2.5 rounded-[9px] border border-border bg-elevated px-3 text-sm text-foreground-tertiary shadow-xs transition-colors hover:border-border-strong focus-ring">
             <Search className="h-4 w-4 shrink-0" aria-hidden />
             <span className="min-w-0 flex-1 truncate text-left">{t('nav.searchPrompt')}</span>
             <span id="search-default-scope" className="sr-only">{t('search.all')}</span>
