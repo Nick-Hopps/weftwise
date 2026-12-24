@@ -603,6 +603,10 @@ it('主题失效后刷新选项，阻止将草稿写到其他主题', async () =
     }));
   click('Save changes');
   await screen.findByText(/A subject with unsaved changes was deleted/);
+  const select = screen.getByLabelText('Choose subject') as HTMLSelectElement;
+  expect(select.value).toBe('');
+  expect(screen.queryByLabelText('Teaching starting point')).toBeNull();
+  change(select, 'b');
   expect(screen.getByDisplayValue('Cells')).toBeTruthy();
   expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(true);
   click('Revert changes');
@@ -655,5 +659,29 @@ it('一份主题草稿失效时能保留其他主题和个人背景，确认移�
   click('Save changes');
   await waitFor(() => expect(writes).toEqual([{
     backgroundSummary: 'New background', teachingStarts: [{ subjectId: 'b', startingPoint: 'Biology draft' }],
+  }]));
+});
+
+it.each([false, true])('工作区主题初始化前不默认编辑首项，显式选择优先 %s', async manual => {
+  useUIStore.setState({ currentSubjectId: null });
+  mount();
+  click('Personalization');
+  const select = await screen.findByLabelText('Choose subject') as HTMLSelectElement;
+  expect(select.value).toBe('');
+  expect(screen.queryByLabelText('Teaching starting point')).toBeNull();
+  if (manual) {
+    change(select, 'b');
+    change(screen.getByLabelText('Teaching starting point'), 'Biology draft');
+  }
+  act(() => useUIStore.setState({ currentSubjectId: 'a' }));
+  expect(select.value).toBe(manual ? 'b' : 'a');
+  const point = screen.getByLabelText('Teaching starting point') as HTMLTextAreaElement;
+  expect(point.value).toBe(manual ? 'Biology draft' : '');
+  if (!manual) change(point, 'Algebra draft');
+  click('Save changes');
+  await waitFor(() => expect(writes).toEqual([{
+    teachingStarts: [manual
+      ? { subjectId: 'b', startingPoint: 'Biology draft' }
+      : { subjectId: 'a', startingPoint: 'Algebra draft' }],
   }]));
 });

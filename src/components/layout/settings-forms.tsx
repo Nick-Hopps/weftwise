@@ -30,12 +30,9 @@ export function ReaderProfilePanel({ report }: { report: ReportDraft }) {
   const saved = data.profile.backgroundSummary;
   const value = draft ?? saved;
   const subjects = data.teachingStarts;
-  const current = subjects.find(row => row.subjectId === currentId);
-  // 新建主题可能尚未进入缓存。等本次刷新确认后才能回退，避免把输入绑定到旧主题。
-  const waitingForCurrent = currentId && !current && (!isFetchedAfterMount || isFetching || isError);
-  const selected = subjects.find(row => row.subjectId === selectedId)
-    ?? current
-    ?? (waitingForCurrent ? undefined : subjects[0]);
+  // 工作区尚未初始化或当前主题已删除时，不把列表首项当成编辑目标。
+  const selected = subjects.find(row => row.subjectId === (selectedId ?? currentId));
+  const waitingForCurrent = !selected && currentId && (!isFetchedAfterMount || isFetching || isError);
   const point = selected ? starts.get(selected.subjectId) ?? selected.startingPoint : '';
   const changes = Array.from(starts, ([subjectId, startingPoint]) => ({ subjectId, startingPoint }));
   const available = new Set(subjects.map(row => row.subjectId));
@@ -76,12 +73,11 @@ export function ReaderProfilePanel({ report }: { report: ReportDraft }) {
         />
         <span className="text-right text-xs tabular-nums text-foreground-tertiary">{value.length} / 2000</span>
       </SettingRow>
-      {!selected && waitingForCurrent && (
+      {waitingForCurrent ? (
         isError
           ? <SettingsError title={t('settings.loadError')} onRetry={() => void refetch()} />
           : <p className="text-sm text-foreground-secondary" role="status">{t('common.loading')}</p>
-      )}
-      {selected && (
+      ) : (
         <SettingRow
           layout="stack"
           label={t('settings.profile.start.label')}
@@ -89,30 +85,36 @@ export function ReaderProfilePanel({ report }: { report: ReportDraft }) {
         >
           <Select
             aria-label={t('settings.profile.start.subject')}
-            value={selected.subjectId}
+            value={selected?.subjectId ?? ''}
             onChange={e => selectSubject(e.target.value)}
           >
+            {!selected && <option value="" disabled>{t('settings.profile.start.subject')}</option>}
             {subjects.map(row => (
               <option key={row.subjectId} value={row.subjectId}>
                 {row.name} · {row.slug}{starts.has(row.subjectId) ? ' *' : ''}
               </option>
             ))}
           </Select>
-          <Textarea
-            key={selected.subjectId}
-            rows={4}
-            maxLength={2000}
-            aria-label={t('settings.profile.start.label')}
-            placeholder={t('settings.profile.start.placeholder')}
-            value={point}
-            onChange={e => {
-              const next = new Map(starts);
-              if (e.target.value === selected.startingPoint) next.delete(selected.subjectId);
-              else next.set(selected.subjectId, e.target.value);
-              setStarts(next);
-            }}
-          />
-          <span className="text-right text-xs tabular-nums text-foreground-tertiary">{point.length} / 2000</span>
+          {selected && (
+            <>
+              <Textarea
+                key={selected.subjectId}
+                rows={4}
+                maxLength={2000}
+                aria-label={t('settings.profile.start.label')}
+                placeholder={t('settings.profile.start.placeholder')}
+                value={point}
+                onChange={e => {
+                  selectSubject(selected.subjectId);
+                  const next = new Map(starts);
+                  if (e.target.value === selected.startingPoint) next.delete(selected.subjectId);
+                  else next.set(selected.subjectId, e.target.value);
+                  setStarts(next);
+                }}
+              />
+              <span className="text-right text-xs tabular-nums text-foreground-tertiary">{point.length} / 2000</span>
+            </>
+          )}
         </SettingRow>
       )}
       {missing && <p role="alert" className="text-sm text-danger">{t('settings.profile.start.missing')}</p>}
