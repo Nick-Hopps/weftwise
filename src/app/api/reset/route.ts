@@ -46,7 +46,7 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  const resolution = resolveSubjectFromRequest(request, { body });
+  const resolution = resolveSubjectFromRequest(request, { required: true, body });
   if (resolution.error) return resolution.error;
   const { subject } = resolution;
 
@@ -106,6 +106,7 @@ export async function POST(request: NextRequest) {
     sqlite.prepare(`
       UPDATE subjects SET mutation_epoch = mutation_epoch + 1 WHERE id = ?
     `).run(subject.id);
+    clearGeneratedDescription(subject.id);
     sqlite.prepare(`DELETE FROM research_candidate_ingests WHERE run_id IN (SELECT id FROM research_runs WHERE subject_id = ?)`).run(subject.id);
     sqlite.prepare(`DELETE FROM research_candidates WHERE run_id IN (SELECT id FROM research_runs WHERE subject_id = ?)`).run(subject.id);
     sqlite.prepare(`DELETE FROM research_approvals WHERE run_id IN (SELECT id FROM research_runs WHERE subject_id = ?)`).run(subject.id);
@@ -239,7 +240,7 @@ async function resetAllSubjects(now: string): Promise<NextResponse> {
     `).run(now);
   });
 
-  const purge = sqlite.transaction(() => {
+  const purge = sqlite.transaction((generalId: string) => {
     const invalidState = sqlite.prepare(`
       SELECT id FROM subjects WHERE maintenance_state != 'resetting' LIMIT 1
     `).get();
@@ -277,6 +278,7 @@ async function resetAllSubjects(now: string): Promise<NextResponse> {
     sqlite.exec('DELETE FROM ingest_checkpoints');
     sqlite.exec('DELETE FROM jobs');
     sqlite.exec(`DELETE FROM subjects WHERE slug != 'general'`);
+    clearGeneratedDescription(generalId);
     rebuildPageIndex();
   });
   let staged: ReturnType<typeof stageVaultPaths> | null = null;
@@ -311,7 +313,7 @@ async function resetAllSubjects(now: string): Promise<NextResponse> {
       `---\ntitle: General — Change Log\ncreated: ${now}\nupdated: ${now}\ntags: [meta]\nsources: []\n---\n\n# Change Log\n\nAll wiki changes are recorded here.\n`,
     );
 
-    purge.immediate();
+    purge.immediate(generalMarker.id);
 
     try {
       await commitVaultChanges(
@@ -350,6 +352,15 @@ async function resetAllSubjects(now: string): Promise<NextResponse> {
     message: 'All ingested data has been cleared',
     timestamp: now,
   });
+}
+
+// 与正文清理共用 purge 事务，按写入时的来源标记保护手填和旧版描述。
+function clearGeneratedDescription(subjectId: string): void {
+  const sqlite = getRawDb();
+  const removed = sqlite.prepare('DELETE FROM subject_generated_descriptions WHERE subject_id = ?').run(subjectId);
+  if (removed.changes) {
+    sqlite.prepare("UPDATE subjects SET description = '' WHERE id = ?").run(subjectId);
+  }
 }
 
 function restoreAllSubjectsActive(now: string): void {

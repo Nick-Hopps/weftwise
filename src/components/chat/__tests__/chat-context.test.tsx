@@ -67,7 +67,7 @@ function submit(question: string) {
 }
 
 async function pendingConfirmation() {
-  mount('/');
+  const { client } = mount('/');
   let resolve!: (response: Response) => void;
   const delayed = new Promise<Response>((accept) => {
     resolve = accept;
@@ -85,7 +85,7 @@ async function pendingConfirmation() {
     subjectId: 'one',
     intentContext: 'reset-confirmation',
   });
-  return { fetch, resolve };
+  return { fetch, resolve, client };
 }
 
 it('切换主题后即使旧请求忽略 abort 并送达确认，也不会重置新主题或恢复旧会话', async () => {
@@ -100,14 +100,16 @@ it('切换主题后即使旧请求忽略 abort 并送达确认，也不会重置
   expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy();
 });
 
-it('确认仍在原主题且请求有效时，仅针对原主题提交一次', async () => {
-  const { fetch, resolve } = await pendingConfirmation();
+it('确认仍在原主题时仅提交一次，重置成功后刷新主题列表', async () => {
+  const { fetch, resolve, client } = await pendingConfirmation();
+  client.setQueryData(['subjects'], [{ id: 'one', description: '旧简介' }]);
   await act(async () => {
     resolve(new Response(decision('confirm') + completed));
   });
   expect(
     fetch.mock.calls.filter(([url]) => url === '/api/reset').map(([, init]) => JSON.parse(String(init?.body))),
   ).toEqual([{ subjectId: 'one' }]);
+  expect(client.getQueryState(['subjects'])?.isInvalidated).toBe(true);
   expect(useUIStore.getState().currentConversationId).toBe('previous');
 });
 
