@@ -25,9 +25,9 @@
   --base-weft-700: 145  44  27;   /* #912C1B */
 
   /* ─── BASE · Brand warp (经线靛 — 产品交互/连接/结构) ───────────────────── */
-  --base-warp-50:  231 233 255;
-  --base-warp-100: 217 221 255;
-  --base-warp-200: 197 209 255;
+  --base-warp-50:  234 234 249;
+  --base-warp-100: 219 221 247;
+  --base-warp-200: 199 204 246;
   --base-warp-400: 167 170 255;
   --base-warp-500:  85 90 200;
   --base-warp-600:  72 76 181;
@@ -35,10 +35,22 @@
   --base-warp-900:  42  52  90;
 
   --paper-face: 255 254 250;
-  --paper-edge: 220 222 225;
-  --paper-tag:  246 239 218;
+  --paper-edge: 233 229 220;
+  --paper-tag:  244 236 216;
   --paper-ink:  116  81  29;
-  --ribbon:      73  86 194;
+  --ribbon:      74  80 194;
+  --paper-stamp: 166 84 58;
+  --paper-chip: 243 239 230;
+  --paper-chip-border: 228 220 201;
+  --paper-chip-ink: 78 70 56;
+  --paper-note: 251 246 232;
+  --paper-note-border: 234 224 200;
+  --paper-tape: 74 80 194;
+  --paper-fold: 239 231 214;
+  --paper-stack-1: 248 243 230;
+  --paper-stack-2: 241 234 218;
+  --paper-crease: 46 40 26;
+  --paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.06'/%3E%3C/svg%3E");
   --map-out:  86 107 222;
   --map-in:   15 157 142;
   --map-both: 154  92 207;
@@ -47,20 +59,20 @@
   --brand-warp:  62  74 109;   /* #3E4A6D */
   --brand-weft: 217  72  47;   /* #D9482F */
 
-  /* ─── BASE · Neutral (cool gray) ────────────────────────────────────────── */
+  /* ─── BASE · Neutral (warm gray) ────────────────────────────────────────── */
   --base-neutral-0:   255 255 255;
-  --base-neutral-50:  248 249 252;
-  --base-neutral-100: 232 234 242;
-  --base-neutral-150: 230 232 239;
-  --base-neutral-200: 224 227 236;
-  --base-neutral-300: 195 201 216;
-  --base-neutral-400: 210 210 220;
-  --base-neutral-500: 170 173 189;
-  --base-neutral-600:  95 101 120;
-  --base-neutral-700:  80 86 104;
-  --base-neutral-800:  53 55 66;
-  --base-neutral-900:  36 38 50;
-  --base-neutral-950:  15  21  40;
+  --base-neutral-50:  251 250 247;
+  --base-neutral-100: 237 235 229;
+  --base-neutral-150: 234 231 224;
+  --base-neutral-200: 228 224 215;
+  --base-neutral-300: 200 194 182;
+  --base-neutral-400: 172 168 157;
+  --base-neutral-500: 168 164 152;
+  --base-neutral-600: 106 104  95;
+  --base-neutral-700:  76  74  67;
+  --base-neutral-800:  56  54  48;
+  --base-neutral-900:  35  34  29;
+  --base-neutral-950:  18  17  14;
 
   /* ─── BASE · Status ─────────────────────────────────────────────────────── */
   --base-success-50:  236 250 243;
@@ -111,12 +123,12 @@
   --ease-standard: cubic-bezier(0.16, 1, 0.3, 1);
 
   /* ─── SEMANTIC · Surface / Background ───────────────────────────────────── */
-  --color-bg-sidebar:  240 242 247;
-  --color-bg-canvas:   246 247 250;
-  --color-bg-surface:  var(--base-neutral-0);
+  --color-bg-sidebar:  250 249 246;
+  --color-bg-canvas:   242 241 237;
+  --color-bg-surface:  250 249 246;
   --color-bg-subtle:   var(--base-neutral-100);
-  --color-bg-elevated: var(--base-neutral-0);
-  --color-bg-overlay:   14  24  49;
+  --color-bg-elevated: 255 254 250;
+  --color-bg-overlay:   24  22  18;
 
   /* ─── SEMANTIC · Foreground ─────────────────────────────────────────────── */
   --color-fg-primary:   var(--base-neutral-900);
@@ -152,10 +164,10 @@
   --color-info-fg:        var(--base-info-500);
 
   /* ─── SEMANTIC · Input & Focus ──────────────────────────────────────────── */
-  --color-input-bg:           var(--base-neutral-0);
+  --color-input-bg:          255 254 250;
   --color-input-border:       var(--base-neutral-200);
   --color-input-border-focus: var(--base-warp-500);
-  --color-input-placeholder:   98 110 134;
+  --color-input-placeholder:   118 114 104;
   --color-focus-ring:         var(--base-warp-500);
   --color-selection-bg:       var(--base-warp-100);
 
@@ -233,25 +245,37 @@
   --paper-tag:   66 57 40;
   --paper-ink:  246 208 145;
   --ribbon:     142 161 246;
+  --paper-stamp: 214 138 112;
+  --paper-chip: 52 49 43;
+  --paper-chip-border: 72 68 58;
+  --paper-chip-ink: 224 219 208;
+  --paper-note: 45 42 36;
+  --paper-note-border: 70 65 54;
+  --paper-tape: 142 161 246;
+  --paper-fold: 53 50 44;
+  --paper-stack-1: 42 40 37;
+  --paper-stack-2: 37 35 32;
+  --paper-crease: 0 0 0;
+  --paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
   --map-out: 144 165 255;
   --map-in: 65 203 182;
   --map-both: 199 147 255;
-  --color-bg-sidebar:   28 29 33;
-  --color-bg-canvas:    23 24 27;
-  --color-bg-surface:   34 35 41;
-  --color-bg-subtle:    50 51 61;
-  --color-bg-elevated:  43 44 48;
+  --color-bg-sidebar:   28 27 25;
+  --color-bg-canvas:    22 21 19;
+  --color-bg-surface:   34 33 30;
+  --color-bg-subtle:    50 48 44;
+  --color-bg-elevated:  43 41 37;
   --color-bg-overlay:    0   0   0;
 
-  --color-fg-primary:   232 231 228;
+  --color-fg-primary:   232 230 225;
   --color-fg-secondary: var(--base-neutral-400);
   --color-fg-tertiary:  var(--base-neutral-500);
   --color-fg-disabled:  var(--base-neutral-700);
   --color-fg-inverse:   var(--base-neutral-900);
 
-  --color-border-default:  58 60 70;
-  --color-border-subtle:   53 54 63;
-  --color-border-strong:   81 84 99;
+  --color-border-default:  60 57 52;
+  --color-border-subtle:   54 52 47;
+  --color-border-strong:   84 80 72;
 
   --color-border-accent:         var(--base-warp-400);
 
@@ -271,10 +295,10 @@
   --color-danger-bg:         62  32  47;
   --color-danger-border:    212  77  99;
 
-  --color-input-bg:          34 35 41;
+  --color-input-bg:          34 33 30;
   --color-input-border:       var(--color-border-default);
   --color-input-border-focus: var(--base-warp-400);
-  --color-input-placeholder:   159 171 197;
+  --color-input-placeholder:   155 149 136;
   --color-focus-ring:         var(--base-warp-400);
   --color-selection-bg:       var(--color-accent-subtle);
 
@@ -310,8 +334,8 @@
   --shadow-md: 0 4px 12px rgb(0 0 0 / 0.55), 0 1px 2px rgb(0 0 0 / 0.3);
   --shadow-lg: 0 12px 32px rgb(0 0 0 / 0.6), 0 4px 12px rgb(0 0 0 / 0.4);
 
-  --color-scrollbar-thumb:       82 82 91;
-  --color-scrollbar-thumb-hover: 113 113 122;
+  --color-scrollbar-thumb:       80 76 68;
+  --color-scrollbar-thumb-hover: 110 105 94;
 }
 
 /* =============================================================================
@@ -843,60 +867,82 @@
 
 /* 纸张和书签只作视觉定位。保持正文 DOM 和选区偏移不变，窄屏不占用额外阅读宽度。 */
 .wiki-reading-container {
+  --paper-pad: clamp(24px, 5.2cqi, 88px);
+  /* 宽度设置表示文字行宽；纸页本身可扩展到 1180px，正文列仍按设置居中。 */
+  --reading-max-width: calc(var(--wiki-reading-width, 740px) + 2 * var(--paper-pad) + 2px);
   background: rgb(var(--paper-face));
+  container: wiki-reader / inline-size;
 }
 .wiki-reading-body {
-  /* 宽度设置表示文字行宽，纸边和正文内距另外计算。 */
-  --reading-max-width: calc(var(--wiki-reading-width, 740px) + 2 * clamp(20px, 5.8cqi, 50px) + 2px);
   position: relative;
   width: 100%;
   max-width: var(--reading-max-width);
   margin-inline: auto;
   background-color: rgb(var(--paper-face));
+  background-image: var(--paper-grain),
+    radial-gradient(120% 70% at 50% 0%, rgb(var(--paper-face)) 0%, rgb(var(--paper-face)) 55%, rgb(var(--paper-crease) / .04) 100%);
 }
+/* 上沿丝带书签：仅作视觉定位，不占正文布局。 */
 .wiki-reading-body::before {
   content: "";
   position: absolute;
   pointer-events: none;
-  background-color: rgb(var(--ribbon));
-  background-image: linear-gradient(90deg, rgb(0 0 0 / .09), transparent 14%, rgb(255 255 255 / .1) 60%, transparent 90%, rgb(0 0 0 / .07));
-  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%);
-}
-.wiki-reading-body::before {
   display: none;
-  top: -1px;
-  left: 32px;
-  width: 18px;
-  height: 30px;
+  top: -5px;
+  right: 58px;
+  width: 34px;
+  height: 84px;
+  background:
+    linear-gradient(180deg, rgb(0 0 0 / .22) 0 9px, transparent 9px),
+    repeating-linear-gradient(90deg, rgb(255 255 255 / .14) 0 2px, transparent 2px 5px),
+    linear-gradient(180deg, rgb(var(--ribbon)) 0%, rgb(var(--ribbon)) 100%);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%);
+  filter: drop-shadow(0 2px 2px rgb(var(--paper-crease) / .20));
+}
+/* 右下折角 */
+.wiki-reading-body::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  display: none;
+  right: -1px;
+  bottom: -1px;
+  width: 40px;
+  height: 40px;
+  border-bottom-right-radius: 14px;
+  background: linear-gradient(135deg, transparent 49.5%, rgb(var(--paper-fold)) 50%, rgb(var(--paper-edge)) 100%);
+  filter: drop-shadow(-2px -2px 2px rgb(var(--paper-crease) / .10));
 }
 .source-paper,
-.explorer-preview,
-.wiki-reading-body {
+.explorer-preview {
   background-color: rgb(var(--paper-face));
   background-image: linear-gradient(100deg, rgb(var(--paper-ink) / .018), transparent 22%);
 }
 .paper-tag {
   gap: 6px;
-  padding-inline: 9px 10px;
-  border-radius: 3px 5px 5px 3px;
+  height: 28px;
+  padding-inline: 10px 11px;
+  border-radius: 5px;
+  border: 1px solid rgb(var(--paper-ink) / .16);
   background-color: rgb(var(--paper-tag));
   color: rgb(var(--paper-ink));
-  clip-path: polygon(7px 0, 100% 0, 100% 100%, 7px 100%, 0 50%);
-  box-shadow: inset 0 -1px rgb(var(--paper-ink) / .11);
+  box-shadow: 0 1px 0 rgb(var(--paper-ink) / .16), inset 0 1px 0 rgb(255 255 255 / .55);
+  rotate: var(--tag-tilt, 0deg);
 }
 .paper-tag::before {
   content: "";
   flex: none;
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background-color: rgb(var(--paper-face));
-  box-shadow: inset 0 1px 1px rgb(var(--paper-ink) / .28), 0 0 0 1px rgb(var(--paper-ink) / .18);
+  box-shadow: inset 0 1px 1px rgb(var(--paper-ink) / .38), 0 0 0 1px rgb(var(--paper-ink) / .16);
 }
-/* 阅读目录按中央工作区的实际宽度响应，不依赖整个 viewport。 */
-.wiki-reading-container {
-  container: wiki-reader / inline-size;
-}
+.paper-tags > *:nth-child(1) .paper-tag { --tag-tilt: -1.1deg; }
+.paper-tags > *:nth-child(2) .paper-tag { --tag-tilt: .7deg; }
+.paper-tags > *:nth-child(3) .paper-tag { --tag-tilt: -.5deg; }
+.paper-tags > *:nth-child(4) .paper-tag { --tag-tilt: 1deg; }
+
 /* 视口缩小时，在 ResizeObserver 重绘前约束旧色带的横向范围，保留正文全高。 */
 .wiki-reading-container [data-highlight-overlay] {
   max-width: 100%;
@@ -907,7 +953,7 @@
   min-width: 0;
 }
 
-/* 文章两侧有足够余量时，纸边和第二张纸的投影才出现。 */
+/* 文章两侧有足够余量时，纸边、叠页和折角才出现。 */
 @media (min-width: 690px) {
   .wiki-reading-container {
     background: rgb(var(--color-bg-canvas));
@@ -915,16 +961,24 @@
 }
 @container wiki-reader (min-width: 690px) {
   .wiki-reading-body {
-    width: min(calc(100% - 48px), var(--reading-max-width));
-    margin-block: 24px 40px;
+    width: min(calc(100% - 64px), 1180px);
+    max-width: none;
+    margin-block: 28px 52px;
     border: 1px solid rgb(var(--paper-edge));
-    border-radius: 5px 10px 10px 5px;
-    box-shadow: inset 4px 0 rgb(var(--paper-ink) / .035),
-      inset 5px 0 rgb(var(--paper-edge) / .45),
-      0 3px 0 -1px rgb(var(--paper-face)), 0 3px 0 0 rgb(var(--paper-edge)),
-      0 8px 22px rgb(16 28 54 / .05);
+    border-radius: 14px;
+    box-shadow:
+      inset 4px 0 rgb(var(--paper-ink) / .04),
+      inset 5px 0 rgb(var(--paper-edge) / .5),
+      0 2px 0 -1px rgb(var(--paper-face)),
+      0 3px 0 0 rgb(var(--paper-edge)),
+      0 9px 0 -3px rgb(var(--paper-stack-1)),
+      0 10px 0 -3px rgb(var(--paper-edge)),
+      0 16px 0 -7px rgb(var(--paper-stack-2)),
+      0 17px 0 -7px rgb(var(--paper-edge) / .8),
+      0 26px 34px -18px rgb(var(--paper-crease) / .26);
   }
   .wiki-reading-body::before { display: block; }
+  .wiki-reading-body::after { display: block; }
 }
 /* =============================================================================
  * Ingested-source rendered HTML (split reading view, "Sources" pane).
@@ -1062,7 +1116,7 @@
 /* 正文和文末导航共用纸面留白，分栏时窄列仍可正常阅读。 */
 .wiki-article,
 [data-reading-footer] {
-  --paper-gutter: clamp(20px, 5.8cqi, 50px);
+  --paper-gutter: var(--paper-pad, clamp(24px, 5.2cqi, 88px));
   padding-inline: var(--paper-gutter);
 }
 .wiki-prose :is(h1,h2,h3,h4,h5,h6,table) {
@@ -1070,15 +1124,153 @@
 }
 .wiki-prose :is(h2,h3,h4) { text-wrap: pretty; }
 .wiki-prose > p { margin-bottom: 1em; }
-@container wiki-reader (min-width: 690px) {
-  .wiki-reading-body {
-    border-radius: 8px 14px 14px 8px;
-    box-shadow: inset 4px 0 rgb(var(--paper-ink) / .05), 0 2px 6px rgb(22 25 44 / .035), 0 12px 30px rgb(22 25 44 / .025);
-  }
-  .wiki-reading-body::before { left: clamp(20px, 5.8cqi, 50px); }
-  .wiki-article { padding-top: 44px; }
-  .wiki-article > header h1 { font-size: 35px; }
+
+/* 文章头部：贴纸标签 + 印章日期 + 虚线分隔。 */
+.paper-frontmatter {
+  border-bottom: 1px dashed rgb(var(--color-border-strong));
+  padding-bottom: 22px;
+  margin-bottom: 26px;
 }
+.paper-frontmatter .meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.paper-frontmatter .meta-row > * { flex: none; }
+.paper-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.paper-stamp {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 1px 8px 2px;
+  margin: 0 5px;
+  border: 1.5px solid rgb(var(--paper-stamp) / .48);
+  border-radius: 4px;
+  background: rgb(var(--paper-face) / .55);
+  box-shadow: 0 0 0 2px rgb(var(--paper-face)), 0 0 0 3px rgb(var(--paper-stamp) / .20);
+  color: rgb(var(--paper-stamp));
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: .05em;
+  white-space: nowrap;
+  rotate: -1.6deg;
+}
+.paper-stamp time { font-variant-numeric: tabular-nums; }
+.paper-minutes { white-space: nowrap; }
+.paper-meta-divider { width: 1px; height: 14px; background: rgb(var(--color-border-strong)); }
+.paper-source-link { white-space: nowrap; }
+.wiki-article > header h1 {
+  text-shadow: 0 1px 0 rgb(255 255 255 / .7);
+  letter-spacing: .005em;
+}
+.dark .wiki-article > header h1 { text-shadow: none; }
+@container wiki-reader (min-width: 690px) {
+  .wiki-article { padding-top: 52px; }
+  .wiki-article > header h1 { font-size: 40px; line-height: 1.28; }
+}
+
+/* 相关背景：回形针便签（沿用既有先修/背景链接数据）。 */
+.paper-notes {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+.paper-note {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  max-width: 100%;
+  padding: 9px 15px 9px 12px;
+  background: rgb(var(--paper-note));
+  border: 1px solid rgb(var(--paper-note-border));
+  border-radius: 8px;
+  box-shadow: 0 2px 6px -2px rgb(var(--paper-crease) / .20), inset 0 1px 0 rgb(255 255 255 / .5);
+  rotate: -.35deg;
+  font-size: 13px;
+  color: rgb(var(--color-fg-tertiary));
+}
+.paper-note:nth-child(2n) { rotate: .25deg; }
+.paper-note-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  color: rgb(var(--color-fg-tertiary));
+  letter-spacing: .02em;
+}
+.paper-note-label svg { width: 15px; height: 15px; color: rgb(var(--color-fg-tertiary)); }
+.paper-note a {
+  min-width: 0;
+  padding-block: 1px;
+  color: rgb(var(--color-fg-primary));
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: rgb(var(--color-fg-tertiary) / .45);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  overflow-wrap: anywhere;
+}
+.paper-note a:hover, .paper-note a:focus-visible {
+  color: rgb(var(--color-accent-strong-fg));
+  text-decoration-color: rgb(var(--color-accent-primary));
+}
+
+/* 二级标题荧光笔底纹：只覆盖文字宽度，长标题折行时落在末行下方。 */
+.wiki-prose > h2 {
+  width: fit-content;
+  max-width: 100%;
+  padding-bottom: 3px;
+  background-image: linear-gradient(180deg, transparent 66%, rgb(238 209 138 / .52) 66%, rgb(238 209 138 / .52) 95%, transparent 95%);
+  background-repeat: no-repeat;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.dark .wiki-prose > h2 {
+  background-image: linear-gradient(180deg, transparent 66%, rgb(246 208 145 / .18) 66%, rgb(246 208 145 / .18) 95%, transparent 95%);
+}
+/* 行内代码纸片 */
+.wiki-prose :not(pre) > code {
+  padding: 1px 6px;
+  border: 1px solid rgb(var(--paper-chip-border));
+  border-radius: 5px;
+  background-color: rgb(var(--paper-chip));
+  color: rgb(var(--paper-chip-ink));
+  box-shadow: 0 1px 0 rgb(var(--paper-ink) / .12);
+  font-size: .82em;
+}
+/* 公式便签卡：胶带贴住上沿 */
+.wiki-prose .reader-equation {
+  position: relative;
+  margin-block: 34px 30px;
+  padding: 22px 48px 22px 24px;
+  border: 1px solid rgb(var(--paper-note-border));
+  border-block: 1px solid rgb(var(--paper-note-border));
+  border-radius: 10px;
+  background: rgb(var(--paper-note));
+  box-shadow: 0 3px 10px -3px rgb(var(--paper-crease) / .16), inset 0 1px 0 rgb(255 255 255 / .55);
+  overflow: visible;
+}
+.wiki-prose .reader-equation::before,
+.wiki-prose .reader-equation::after {
+  content: "";
+  position: absolute;
+  top: -11px;
+  width: 76px;
+  height: 23px;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(90deg, rgb(255 255 255 / .20) 0 6px, transparent 6px 12px),
+    linear-gradient(180deg, rgb(var(--paper-tape) / .34), rgb(var(--paper-tape) / .26));
+  box-shadow: 0 1px 2px rgb(var(--paper-crease) / .14);
+  clip-path: polygon(0 10%, 4% 0, 96% 5%, 100% 0, 100% 90%, 96% 100%, 4% 95%, 0 100%);
+}
+.wiki-prose .reader-equation::before { left: 30px; rotate: -3.5deg; }
+.wiki-prose .reader-equation::after { right: 36px; rotate: 2.5deg; }
+.wiki-prose .reader-equation .katex-display { overflow: visible; overflow-x: auto; overflow-y: hidden; }
 
 /* 正文保持行宽，长代码、公式和表格各自在局部滚动。 */
 .wiki-prose table {
@@ -1104,13 +1296,29 @@
   font-size: 14px;
   line-height: 1.65;
 }
-.wiki-prose table th { white-space: nowrap; background: rgb(var(--color-bg-subtle)); }
-.wiki-prose table :is(td, th) {
+.wiki-prose table th {
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  border-bottom: 1.5px solid rgb(var(--color-border-strong));
+  padding: 10px 12px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: rgb(var(--color-fg-tertiary));
+  text-align: left;
+}
+.wiki-prose table td {
   min-width: min(9em, 35cqi);
   vertical-align: top;
-  border-inline: none;
-  border-color: rgb(var(--color-border-subtle));
-  padding: 11px 14px;
+  border: 0;
+  border-bottom: 1px dashed rgb(var(--color-border-strong) / .8);
+  padding: 13px 12px;
+  background: transparent;
+}
+.wiki-prose table th:first-child,
+.wiki-prose table td:first-child {
+  padding-left: 4px;
 }
 .reader-code {
   margin: 24px 0;

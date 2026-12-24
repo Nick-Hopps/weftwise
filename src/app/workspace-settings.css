@@ -102,29 +102,29 @@
   padding: 9px 9px 0;
   border-radius: 9px;
   border: 1px solid rgb(var(--color-border-default));
-  background: #e8ebf2;
-  --sample-ink: #a3aac4;
+  background: #f2f1ed;
+  --sample-ink: #a8a296;
   --sample-accent: #6468ce;
 }
 .theme-choices label:hover .theme-sample { border-color: rgb(var(--color-accent-primary)); }
 .theme-choices input:checked + .theme-sample { outline: 2px solid rgb(var(--color-accent-primary)); outline-offset: 2px; }
 .theme-choices input:focus-visible + .theme-sample { box-shadow: 0 0 0 5px rgb(var(--color-accent-primary) / .24); }
 .theme-sample span { display: grid; gap: 6px; align-content: start; padding: 14px 12%; }
-.theme-sample > span:first-child { background: #f5f6fb; border-radius: 5px 0 0; }
+.theme-sample > span:first-child { background: #faf9f6; border-radius: 5px 0 0; }
 .theme-sample > span:nth-child(2) { background: #fffefa; border-radius: 0 5px 0 0; }
 .theme-sample i { width: 100%; height: 4px; border-radius: 6px; background: var(--sample-ink); opacity: .35; }
 .theme-sample i:first-child { width: 52%; background: var(--sample-accent); opacity: .92; }
 .theme-sample i:last-child { width: 74%; }
 .theme-sample b { position: absolute; right: 5px; top: 5px; border-radius: 50%; padding: 2px; background: rgb(var(--color-accent-primary)); color: rgb(var(--color-accent-fg)); }
-[data-appearance="dark"] .theme-sample { background: #17191f; --sample-accent: #acb2ff; --sample-ink: #b0b8d1; }
-[data-appearance="dark"] .theme-sample span:first-child { background: #232530; }
-[data-appearance="dark"] .theme-sample span:nth-child(2) { background: #2c2c30; }
+[data-appearance="dark"] .theme-sample { background: #161513; --sample-accent: #acb2ff; --sample-ink: #b6b0a3; }
+[data-appearance="dark"] .theme-sample span:first-child { background: #1c1b19; }
+[data-appearance="dark"] .theme-sample span:nth-child(2) { background: #242321; }
 /* 双栏样本中左栏占 28%，正文栏在 (50 - 28) / 72 处与外框一同切换配色。 */
 [data-appearance="system"] .theme-sample {
-  background: linear-gradient(to right, #e8ebf2 50%, #17191f 50%);
+  background: linear-gradient(to right, #f2f1ed 50%, #161513 50%);
 }
 [data-appearance="system"] .theme-sample > span:nth-child(2) {
-  background: linear-gradient(to right, #fffefa 30.56%, #2c2c30 30.56%);
+  background: linear-gradient(to right, #fffefa 30.56%, #242321 30.56%);
   --sample-accent: #8588eb;
 }
 .reading-options .setting-row { min-height: 48px; padding-block: 9px; }
