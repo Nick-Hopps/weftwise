@@ -15,4 +15,4 @@
 - 使用 `lxgw-wenkai-webfont@1.7.0` 的 Regular CSS，字体为 LXGW WenKai 1.250。版权声明与许可随应用放在 `public/fonts/lxgw-wenkai-LICENSE.txt`。复用 `ReadingFontSchema` 和 `--wiki-prose-font`，没有新增存储字段。
 - 设置组件、设置 API、设置仓库和阅读样式四组 Vitest 用例在接入前 4 项失败，接入后 57 项全部通过。`npm run build` 通过，包含类型检查，已有未使用变量等警告。
 - 在独立测试库用 Chromium 验证生产构建。宋体下无文楷字体请求，选择后测试文章与样张合计请求 15 个同源分片。浏览器报告样张与正文均使用 LXGW WenKai，刷新后首屏保留该字体，行内代码仍为 JetBrains Mono。在 375px 宽度下选项可见，设置窗口未横向溢出，切回宋体成功。
-- 未偏离计划，尚未独立评审。
+- 实现与计划一致。独立评审覆盖 `9284335a..e7a221ad` 全部 18 个文件，未发现 Critical、Important 或 Minor 问题，无需修复。复核时加入高亮覆盖层测试，共 79 项通过。字体加载失败时的回退仅核对 CSS，未模拟网络失败。
