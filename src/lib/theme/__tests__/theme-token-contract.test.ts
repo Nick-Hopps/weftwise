@@ -80,6 +80,15 @@ describe('theme token semantic contract', () => {
     }
   });
 
+  it('单页暖纸在明暗模式下保留正文和元信息的对比度', () => {
+    for (const theme of [root, dark]) {
+      const sheet = resolveColor(theme, '--paper-sheet');
+      expect(contrast(resolveColor(theme, '--color-prose-body'), sheet)).toBeGreaterThanOrEqual(7);
+      expect(contrast(resolveColor(theme, '--color-fg-tertiary'), sheet)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(resolveColor(theme, '--paper-stamp'), sheet)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it('桌面浅底与暖墨模式的导航、控件和文字保持可读', () => {
     for (const theme of [root, dark]) {
       const color = (token: string) => resolveColor(theme, token);
