@@ -38,6 +38,8 @@ describe('阅读内导航', () => {
     const html = renderToStaticMarkup(<ReadingConnections links={links} subjectSlug="math" />);
     expect(html).toContain('class="paper-notes"');
     expect(html.match(/class="paper-note"/g)).toHaveLength(2);
+    expect(html.match(/aria-label="(?:Prerequisites|Related background)"/g)).toHaveLength(2);
+    expect(html).toContain('class="focus-ring"');
     expect(html).not.toContain('border-l-2');
     expect(html).toContain('href="/wiki/one?s=math"');
     expect(html).toContain('href="/wiki/zero?s=math"');
