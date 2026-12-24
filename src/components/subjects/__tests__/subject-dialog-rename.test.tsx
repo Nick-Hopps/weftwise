@@ -299,3 +299,80 @@ it('编辑头部保留已保存的名称，统计刷新和外观预览互不覆�
   expect(header.querySelector('h2')?.textContent).toContain('旧名');
   expect(screen.getByDisplayValue('未保存的新名')).toBe(input);
 });
+
+it.each([false, true])('提交期间锁定创建内容且失败后恢复，已展开自定义=%s', async (custom) => {
+  let fail!: (error: Error) => void;
+  api.createSubject.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+  useUIStore.getState().openSubjectDialog({ mode: 'create' });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SubjectDialog />
+    </QueryClientProvider>,
+  );
+  const name = screen.getByPlaceholderText('subjects.dialog.namePlaceholder');
+  const description = screen.getByLabelText('subjects.dialog.description');
+  const customize = screen.getByRole('button', { name: 'subjects.dialog.customizeSlug' });
+  fireEvent.change(name, { target: { value: '机器学习' } });
+  fireEvent.change(description, { target: { value: '基础概念' } });
+  if (custom) fireEvent.click(customize);
+  const slugControl = custom ? screen.getByRole('textbox', { name: 'subjects.dialog.slug' }) : customize;
+  const submit = screen.getByRole('button', { name: 'subjects.dialog.create' });
+  fireEvent.click(submit);
+  await screen.findByRole('button', { name: 'subjects.dialog.generatingSlug' });
+  for (const control of [name, description, slugControl, submit]) {
+    expect(control.matches(':disabled')).toBe(true);
+  }
+  expect(screen.getByRole('button', { name: 'subjects.dialog.close' }).matches(':disabled')).toBe(false);
+  expect(screen.getByRole('button', { name: 'common.cancel' }).matches(':disabled')).toBe(false);
+  fail(new api.SubjectSlugGenerationError());
+  await screen.findByRole('alert');
+  for (const control of [name, description, screen.getByRole('textbox', { name: 'subjects.dialog.slug' }), submit]) {
+    expect(control.matches(':disabled')).toBe(false);
+  }
+  expect(screen.getByDisplayValue('机器学习')).toBe(name);
+  expect(screen.getByDisplayValue('基础概念')).toBe(description);
+});
+
+it('同一轮渲染前连续提交也只请求创建一次', async () => {
+  api.createSubject.mockReturnValue(new Promise(() => {}));
+  useUIStore.getState().openSubjectDialog({ mode: 'create' });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SubjectDialog />
+    </QueryClientProvider>,
+  );
+  const name = screen.getByPlaceholderText('subjects.dialog.namePlaceholder');
+  fireEvent.change(name, { target: { value: '机器学习' } });
+  const form = name.closest('form')!;
+  fireEvent.submit(form);
+  fireEvent.submit(form);
+  await screen.findByRole('button', { name: 'subjects.dialog.generatingSlug' });
+  expect(api.createSubject).toHaveBeenCalledTimes(1);
+});
+
+it('其他窗口更新后保留已改字段，未改字段跟随刷新且不随保存回写', async () => {
+  const client = new QueryClient();
+  const initial = { ...SUBJECT, color: 'blue', icon: 'book' };
+  client.setQueryData(['subjects'], [initial]);
+  useUIStore.getState().openSubjectDialog({ mode: 'edit', subjectId: SUBJECT.id });
+  render(
+    <QueryClientProvider client={client}>
+      <SubjectDialog />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(await screen.findByDisplayValue('旧名'), { target: { value: '草稿名称' } });
+  fireEvent.click(screen.getByRole('button', { name: 'subjects.icon.leaf' }));
+  fireEvent.click(screen.getByRole('radio', { name: /augmentation.deep.label/ }));
+  client.setQueryData(['subjects'], [{ ...initial, color: 'teal', description: '后台描述' }]);
+  await screen.findByDisplayValue('后台描述');
+  const badge = () => screen.getByRole('dialog').querySelector('[data-dialog-header] [data-subject-icon]');
+  await waitFor(() => expect(badge()?.getAttribute('data-subject-color')).toBe('teal'));
+  expect(badge()?.getAttribute('data-subject-icon')).toBe('leaf');
+  expect(screen.getByDisplayValue('草稿名称')).toBeTruthy();
+  api.patchSubject.mockClear();
+  fireEvent.click(screen.getByText('subjects.dialog.save'));
+  await waitFor(() => expect(api.patchSubject).toHaveBeenCalledTimes(1));
+  expect(api.patchSubject.mock.calls[0][0]).toEqual({
+    id: initial.id, name: '草稿名称', icon: 'leaf', augmentationLevel: 'deep',
+  });
+});

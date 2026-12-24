@@ -31,6 +31,7 @@ import {
   createSubject,
   SubjectSlugGenerationError,
   patchSubject,
+  type PatchSubjectPayload,
   deleteSubject,
   downloadSubjectExport,
 } from '@/components/subjects/subjects-api';
@@ -282,6 +283,7 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
             <Field label={t('subjects.dialog.name')}>
               <Input
                 className="h-[38px]"
+                disabled={mutation.isPending}
                 data-initial-focus
                 aria-label={t('subjects.dialog.name')}
                 maxLength={120}
@@ -300,6 +302,7 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
                 {!customizeOpen && (
                   <button
                     type="button"
+                    disabled={mutation.isPending}
                     onClick={() => setCustomizeOpen(true)}
                     className="focus-ring inline-flex items-center gap-0.5 rounded py-0.5 font-medium text-accent-strong hover:underline"
                   >
@@ -311,6 +314,7 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
               {customizeOpen && (
                 <div className="motion-content mt-2 space-y-1">
                   <Input
+                    disabled={mutation.isPending}
                     value={slug}
                     onChange={(e) => setSlug(sanitizeSubjectSlugInput(e.target.value))}
                     placeholder="frontend-architecture"
@@ -330,6 +334,7 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
               <Textarea
                 aria-label={t('subjects.dialog.description')}
                 placeholder={t('subjects.dialog.descriptionAuto')}
+                disabled={mutation.isPending}
                 maxLength={500}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
@@ -372,30 +377,21 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
   });
   const subject = useMemo(() => subjects.find((s) => s.id === subjectId), [subjects, subjectId]);
 
-  const [name, setName] = useState('');
-  // 描述异步补全时只更新未动过的字段，不重置其他草稿。
-  const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null);
-  const description = descriptionDraft ?? subject?.description ?? '';
-  const [augmentation, setAugmentation] = useState<AugmentationLevel>(DEFAULT_AUGMENTATION_LEVEL);
+  // 每次打开由 session + subjectId 重新挂载。仅保存改过的字段，其余直接读取最新缓存。
+  const [draft, setDraft] = useState<Omit<PatchSubjectPayload, 'id'>>({});
   const [error, setError] = useState<string | null>(null);
-  const [appearance, setAppearance] = useState(DEFAULT_SUBJECT_APPEARANCE);
   const [confirmArmed, setConfirmArmed] = useState(false);
-
-  // 只在目标或可编辑字段变化时回填，避免页面数更新覆盖未保存的编辑。
-  const recordId = subject?.id;
-  const initialName = subject?.name;
-  const initialLevel = subject?.augmentationLevel;
   const initialIcon = subject?.icon ?? DEFAULT_SUBJECT_APPEARANCE.icon;
   const initialColor = subject?.color ?? DEFAULT_SUBJECT_APPEARANCE.color;
+  const appearance = { icon: draft.icon ?? initialIcon, color: draft.color ?? initialColor };
+  const name = draft.name ?? subject?.name ?? '';
+  const description = draft.description ?? subject?.description ?? '';
+  const augmentation = draft.augmentationLevel ?? subject?.augmentationLevel ?? DEFAULT_AUGMENTATION_LEVEL;
+
+  // 另一窗口更新了主题后仍需重新确认删除。
   useEffect(() => {
-    if (recordId && initialName !== undefined && initialLevel !== undefined) {
-      setName(initialName);
-      setAugmentation(initialLevel);
-      setAppearance({ icon: initialIcon, color: initialColor });
-      setError(null);
-      setConfirmArmed(false);
-    }
-  }, [recordId, initialName, initialLevel, initialIcon, initialColor]);
+    setConfirmArmed(false);
+  }, [subject?.id, subject?.name, subject?.description, subject?.augmentationLevel, initialIcon, initialColor]);
 
   const patchMutation = useMutation({
     mutationFn: patchSubject,
@@ -456,7 +452,7 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
     patchMutation.mutate({
       id: subject.id,
       ...(name.trim() !== subject.name && { name: name.trim() }),
-      ...(descriptionDraft !== null && description.trim() !== subject.description && { description: description.trim() }),
+      ...(draft.description !== undefined && description.trim() !== subject.description && { description: description.trim() }),
       ...(augmentation !== subject.augmentationLevel && { augmentationLevel: augmentation }),
       ...(appearance.icon !== initialIcon && { icon: appearance.icon }),
       ...(appearance.color !== initialColor && { color: appearance.color }),
@@ -485,7 +481,7 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
                   aria-label={t('subjects.dialog.name')}
                   maxLength={120}
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                 />
               </Field>
               <div className="min-w-0">
@@ -508,7 +504,7 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
                 placeholder={t('subjects.dialog.descriptionAuto')}
                 maxLength={500}
                 value={description}
-                onChange={(e) => setDescriptionDraft(e.target.value)}
+                onChange={(e) => setDraft({ ...draft, description: e.target.value })}
                 rows={2}
               />
             </Field>
@@ -517,7 +513,11 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
           <DialogSection title={t('subjects.dialog.sectionAppearance')}>
             <AppearancePicker
               value={appearance}
-              onChange={setAppearance}
+              onChange={({ icon, color }) => setDraft({
+                ...draft,
+                ...(icon !== appearance.icon && { icon }),
+                ...(color !== appearance.color && { color }),
+              })}
               disabled={patchMutation.isPending}
             />
           </DialogSection>
@@ -525,7 +525,7 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
           <DialogSection title={t('subjects.dialog.augmentation')}>
             <AugmentationField
               value={augmentation}
-              onChange={setAugmentation}
+              onChange={(augmentationLevel) => setDraft({ ...draft, augmentationLevel })}
               disabled={patchMutation.isPending}
             />
           </DialogSection>
