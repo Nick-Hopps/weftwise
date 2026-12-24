@@ -161,6 +161,23 @@ describe('POST /api/reset', () => {
     expect(existsSync(join(dir, '.vault.lock'))).toBe(false);
   });
 
+  it('指定的主题 slug 已失效时返回 404，不能重置兜底主题及其自动简介', async () => {
+    const { resolveSubjectFromRequest } = await vi.importActual<typeof import('@/server/middleware/subject')>(
+      '@/server/middleware/subject',
+    );
+    mocks.resolveSubject.mockImplementationOnce(resolveSubjectFromRequest);
+    const repo = await import('@/server/db/repos/subjects-repo');
+    const general = repo.getBySlug('general')!;
+    repo.saveGeneratedDescription(general.id, '通用简介');
+    const { POST } = await import('../route');
+
+    const result = await POST(request({ subjectSlug: 'missing' }));
+    expect(result.status).toBe(404);
+    expect(repo.getById(general.id)).toMatchObject({ description: '通用简介', descriptionGenerated: true });
+    expect(mocks.rebuild).not.toHaveBeenCalled();
+    expect(mocks.commit).not.toHaveBeenCalled();
+  });
+
   it('单主题重置只移除目标自动简介，新增正文后可重新生成', async () => {
     const repo = await import('@/server/db/repos/subjects-repo');
     const { POST } = await import('../route');

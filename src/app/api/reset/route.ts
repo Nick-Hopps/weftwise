@@ -46,7 +46,7 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  const resolution = resolveSubjectFromRequest(request, { body });
+  const resolution = resolveSubjectFromRequest(request, { required: true, body });
   if (resolution.error) return resolution.error;
   const { subject } = resolution;
 
