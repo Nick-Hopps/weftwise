@@ -1400,6 +1400,18 @@ export interface UserProfileDTO {
   onboardedAt: string | null;
 }
 
+export const TeachingStartSchema = z.object({
+  subjectId: z.string().min(1),
+  startingPoint: z.string().max(2000).trim(),
+});
+export type TeachingStart = z.infer<typeof TeachingStartSchema>;
+
+export interface ReaderSettings {
+  profile: UserProfileDTO;
+  onboarded: boolean;
+  teachingStarts: Array<TeachingStart & Pick<Subject, 'name' | 'slug'>>;
+}
+
 // ── 逐页掌握度（证据流 + 读时派生）─────────────────────────────────
 // 证据类型枚举是**单一真实源**：`page_evidence.kind` 的取值域、`POST /api/evidence` 的
 // 校验依据、掌握度派生的权重表都从这里出发，任何一方不得各自扩充。

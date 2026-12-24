@@ -39,6 +39,7 @@ export function SettingsForm({
   report,
   save,
   reset,
+  revertLabel,
   children,
 }: {
   id: CategoryId;
@@ -47,6 +48,7 @@ export function SettingsForm({
   report: ReportDraft;
   save: () => Promise<unknown>;
   reset: () => void;
+  revertLabel?: string;
   children: ReactNode;
 }) {
   const { t } = useI18n();
@@ -77,7 +79,7 @@ export function SettingsForm({
       </fieldset>
       <div className="settings-savebar">
         <div className="min-w-0 flex-1 text-xs leading-5 text-foreground-secondary">
-          {state === 'error' ? (
+          {state === 'error' && valid ? (
             <p role="alert" className="text-danger">
               {t('settings.saveError')}
             </p>
@@ -104,7 +106,7 @@ export function SettingsForm({
               setState('idle');
             }}
           >
-            {t('settings.revert')}
+            {revertLabel ?? t('settings.revert')}
           </Button>
         )}
         <Button type="button" loading={busy} disabled={!valid || !dirty || busy} onClick={() => void commit()}>

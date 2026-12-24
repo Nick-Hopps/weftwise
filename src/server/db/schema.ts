@@ -273,6 +273,17 @@ export const userProfiles = sqliteTable('user_profiles', {
   stylePrefsUpdatedAt: text('style_prefs_updated_at'),
 });
 
+// 未设置起点时不建行。独立于主题描述和全局个人背景。
+export const teachingStarts = sqliteTable(
+  'teaching_starts',
+  {
+    userId: text('user_id').notNull(),
+    subjectId: text('subject_id').notNull().references(() => subjects.id, { onDelete: 'cascade' }),
+    startingPoint: text('starting_point').notNull(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.userId, t.subjectId] }) }),
+);
+
 // 逐页掌握度的唯一真实源：append-only 证据流，掌握度读时由 deriveMastery 纯函数派生。
 // polarity / strength 由 kind 确定性派生后冗余落列——新增 kind 不必回填历史行。
 // 挂 subjects FK CASCADE（与已退役的 page_renditions 相反）：证据是 user-owned 事实

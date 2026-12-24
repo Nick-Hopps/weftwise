@@ -4,6 +4,7 @@ import { countTokens } from '../../sources/source-chunker';
 import { estimateIngestCost, estimatePerPageTokens } from '../ingest-prep';
 
 let mockMaxTokens = 3_000_000;
+const mockStart = vi.hoisted(() => vi.fn<() => string | undefined>());
 let mockDescription = '';
 let mockGenerated = false;
 let mockMarkdown = '# Small page\n\nBody.';
@@ -26,6 +27,7 @@ vi.mock('../../db/repos/pages-repo', () => ({
 }));
 
 vi.mock('../../db/repos/profiles-repo', () => ({
+  getTeachingStart: mockStart,
   getProfileOrDefault: () => ({
     backgroundSummary: '个人背景',
     stylePrefs: { readingLevel: 'intermediate', verbosity: 'balanced', exampleDensity: 'some' },
@@ -127,6 +129,7 @@ describe('re-enrich service 预算', () => {
   });
 
   beforeEach(() => {
+    mockStart.mockReset();
     mockDescription = '';
     mockGenerated = false;
     mockMaxTokens = 3_000_000;
@@ -135,9 +138,9 @@ describe('re-enrich service 预算', () => {
     mockCheckpointClear.mockClear();
   });
 
-  it('自动主题简介不替代个人背景', async () => {
-    mockDescription = '自动简介';
-    mockGenerated = true;
+  it.each([false, true])('没有起点时补讲仅回退个人背景，描述自动生成 %s', async generated => {
+    mockDescription = '主题简介';
+    mockGenerated = generated;
     await handlers.get('re-enrich')!(makeJob(), vi.fn());
     const [opts] = mockRunPipeline.mock.calls[0] as unknown as [{ initialInput: { profileHint: string } }];
     expect(opts.initialInput.profileHint).toContain('个人背景');
@@ -145,10 +148,14 @@ describe('re-enrich service 预算', () => {
   });
 
   it('补讲用更具体的主题背景定位难点', async () => {
-    mockDescription = '了解概念但缺乏实操';
+    mockDescription = '手填简介';
+    mockStart.mockReturnValue('了解概念但缺乏实操');
     await handlers.get('re-enrich')!(makeJob(), vi.fn());
     const [opts] = mockRunPipeline.mock.calls[0] as unknown as [{ initialInput: { profileHint: string } }];
-    expect(opts.initialInput.profileHint).toContain(mockDescription);
+    expect(mockStart).toHaveBeenCalledWith('local', 'subject-1');
+    expect(opts.initialInput.profileHint).toContain('了解概念但缺乏实操');
+    expect(opts.initialInput.profileHint).not.toContain(mockDescription);
+    expect(opts.initialInput.profileHint).not.toContain('个人背景');
     expect(opts.initialInput.profileHint).toContain('neutral');
   });
 

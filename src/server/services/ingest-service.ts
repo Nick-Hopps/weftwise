@@ -426,7 +426,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
 
   // 内容阶段（planner → writer → enricher → verifier）把每页暂存进 ctx.pending；
   // runPipeline 返回末阶段 carry（含 plan/sources/languageDirective），不在 agent 内提交。
-  const readerContext = subjectReaderContext(subject);
+  const readerContext = subjectReaderContext(subject.id);
   const carry = await runPipeline({
     steps,
     resolveSkill: (id) => {

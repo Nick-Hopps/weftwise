@@ -10,7 +10,9 @@ const finalize = vi.fn().mockReturnValue({ imageQueued: false });
 const fail = vi.fn();
 const stream = vi.fn();
 vi.mock('@/server/middleware/auth', () => ({ requireAuth: () => null, requireCsrf: () => null }));
-const subject = vi.hoisted(() => ({ id: 's', description: '初学者', descriptionGenerated: false }));
+const mockStart = vi.hoisted(() => vi.fn<() => string | undefined>().mockReturnValue('初学者'));
+vi.mock('@/server/db/repos/profiles-repo', () => ({ getTeachingStart: mockStart }));
+const subject = vi.hoisted(() => ({ id: 's', description: '手填简介', descriptionGenerated: false }));
 vi.mock('@/server/middleware/subject', () => ({
   resolveSubjectFromRequest: () => ({ subject }),
 }));
@@ -60,6 +62,7 @@ it.each(['abort', 'error', 'truncated', 'finish'])('解释卡片收到部分正�
   );
   const sse = await res.text();
   expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ readerContext: '初学者' }));
+  expect(mockStart).toHaveBeenCalledWith('local', 's');
   expect(sse).toContain('event: delta');
   if (terminal === 'finish') {
     expect(sse).toContain('event: done');
@@ -171,8 +174,9 @@ it('解释卡把原始正文指纹交给锚点校验', async () => {
   await response.text();
 });
 
-it('自动主题简介不作为解释卡片的读者背景', async () => {
-  subject.descriptionGenerated = true;
+it.each([true, false])('起点留空时解释卡片不使用描述，自动生成 %s', async generated => {
+  mockStart.mockReturnValueOnce(undefined);
+  subject.descriptionGenerated = generated;
   prompt.mockClear();
   stream.mockReturnValue({ fullStream: (async function* () {
     yield { type: 'text-delta', text: '说明' };

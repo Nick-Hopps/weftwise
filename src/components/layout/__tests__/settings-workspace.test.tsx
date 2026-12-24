@@ -20,6 +20,10 @@ beforeEach(() => {
   useUIStore.setState({ ...useUIStore.getInitialState(), currentSubjectId: 'a', settingsDialogOpen: true });
   writes = [];
   profile = 'Engineering';
+  const teachingStarts = [
+    { subjectId: 'b', name: 'Biology', slug: 'biology', startingPoint: 'Cells' },
+    { subjectId: 'a', name: 'Algebra', slug: 'algebra', startingPoint: '' },
+  ];
   data = {
     readingFont: 'serif',
     bodyFontSize: 18,
@@ -54,11 +58,14 @@ beforeEach(() => {
     if (init?.method === 'PUT') {
       const patch = JSON.parse(String(init.body));
       writes.push(patch);
+      for (const change of patch.teachingStarts ?? []) {
+        teachingStarts.find(row => row.subjectId === change.subjectId)!.startingPoint = change.startingPoint.trim();
+      }
       if ('backgroundSummary' in patch) profile = patch.backgroundSummary;
       else data = { ...data, ...patch };
     }
     if (String(url).startsWith('/api/profile'))
-      return Response.json({ profile: { backgroundSummary: profile } });
+      return Response.json({ profile: { backgroundSummary: profile }, teachingStarts });
     if (String(url).startsWith('/api/usage')) return Response.json({ rows: [] });
     if (String(url).startsWith('/api/subjects')) return Response.json([]);
     if (String(url) === '/api/settings?view=workspace') return Response.json(data);
@@ -532,4 +539,149 @@ it('按场景搜索并编辑任务后切换界面语言，原草稿仍能继续�
   click('取消');
   expect((screen.getByRole('searchbox', { name: /搜索任务/ }) as HTMLInputElement).disabled).toBe(false);
   expect(put()).toHaveLength(0);
+});
+
+
+it('个性化默认当前主题，切换不丢草稿，失败重试只提交改过的起点', async () => {
+  mount();
+  change(search(), '讲解起点');
+  const select = await screen.findByLabelText('Choose subject') as HTMLSelectElement;
+  const point = () => screen.getByLabelText('Teaching starting point') as HTMLTextAreaElement;
+  expect(select.value).toBe('a');
+  expect(point().value).toBe('');
+  change(point(), 'Equations');
+  change(select, 'b');
+  expect(point().value).toBe('Cells');
+  change(point(), '');
+  change(select, 'a');
+  expect(point().value).toBe('Equations');
+  expect(useUIStore.getState().currentSubjectId).toBe('a');
+  expect(put()).toHaveLength(0);
+  request.mockResolvedValueOnce(Response.json({}, { status: 500 }));
+  click('Save changes');
+  await screen.findByRole('alert');
+  expect(point().value).toBe('Equations');
+  click('Save changes');
+  await waitFor(() => expect(writes).toEqual([{ teachingStarts: [
+    { subjectId: 'a', startingPoint: 'Equations' },
+    { subjectId: 'b', startingPoint: '' },
+  ] }]));
+  await waitFor(() => expect(screen.queryByText('Revert changes')).toBeNull());
+  expect(point().value).toBe('Equations');
+  change(select, 'b');
+  expect(point().value).toBe('');
+  change(point(), 'Draft');
+  change(screen.getByDisplayValue('Engineering'), 'Other');
+  click('Revert changes');
+  expect(point().value).toBe('');
+  expect(screen.getByDisplayValue('Engineering')).toBeTruthy();
+});
+
+it('英文搜索找到中文讲解起点，改回原值后保存不覆盖其他主题', async () => {
+  mount('zh-CN');
+  change(screen.getByRole('searchbox'), 'teaching starting point');
+  const point = await screen.findByLabelText('讲解起点');
+  change(point, '临时内容');
+  change(point, '');
+  change(screen.getByLabelText('选择主题'), 'b');
+  change(screen.getByLabelText('讲解起点'), '细胞');
+  change(screen.getByDisplayValue('Engineering'), '技术背景');
+  click('保存更改');
+  await waitFor(() => expect(writes).toEqual([{
+    backgroundSummary: '技术背景', teachingStarts: [{ subjectId: 'b', startingPoint: '细胞' }],
+  }]));
+});
+
+it('主题失效后刷新选项，阻止将草稿写到其他主题', async () => {
+  mount();
+  click('Personalization');
+  change(await screen.findByLabelText('Teaching starting point'), 'Only for algebra');
+  request.mockResolvedValueOnce(Response.json({}, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({
+      profile: { backgroundSummary: 'Engineering' },
+      teachingStarts: [{ subjectId: 'b', name: 'Biology', slug: 'biology', startingPoint: 'Cells' }],
+    }));
+  click('Save changes');
+  await screen.findByText(/A subject with unsaved changes was deleted/);
+  const select = screen.getByLabelText('Choose subject') as HTMLSelectElement;
+  expect(select.value).toBe('');
+  expect(screen.queryByLabelText('Teaching starting point')).toBeNull();
+  change(select, 'b');
+  expect(screen.getByDisplayValue('Cells')).toBeTruthy();
+  expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(true);
+  click('Revert changes');
+  expect(screen.queryByText(/A subject with unsaved changes was deleted/)).toBeNull();
+  expect(put()).toHaveLength(1);
+});
+
+it('缓存缺少新建的当前主题时等待刷新，刷新失败不能编辑其他主题，重试后只写当前主题', async () => {
+  client.setQueryData(['profile'], {
+    profile: { backgroundSummary: 'Engineering' },
+    teachingStarts: [{ subjectId: 'b', name: 'Biology', slug: 'biology', startingPoint: 'Cells' }],
+  });
+  mount();
+  let finish!: (response: Response) => void;
+  request.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  click('Personalization');
+  expect(screen.queryByLabelText('Teaching starting point')).toBeNull();
+  await act(async () => finish(Response.json({}, { status: 503 })));
+  await screen.findByText('Could not load settings.');
+  expect(screen.queryByLabelText('Teaching starting point')).toBeNull();
+  expect(put()).toHaveLength(0);
+  click('Retry');
+  const point = await screen.findByLabelText('Teaching starting point');
+  expect((screen.getByLabelText('Choose subject') as HTMLSelectElement).value).toBe('a');
+  change(point, 'Only for algebra');
+  click('Save changes');
+  await waitFor(() => expect(writes).toEqual([{
+    teachingStarts: [{ subjectId: 'a', startingPoint: 'Only for algebra' }],
+  }]));
+});
+
+it('一份主题草稿失效时能保留其他主题和个人背景，确认移除失效项后再保存', async () => {
+  mount();
+  click('Personalization');
+  change(await screen.findByLabelText('Teaching starting point'), 'Algebra draft');
+  change(screen.getByLabelText('Choose subject'), 'b');
+  change(screen.getByLabelText('Teaching starting point'), 'Biology draft');
+  change(screen.getByDisplayValue('Engineering'), 'New background');
+  request.mockResolvedValueOnce(Response.json({}, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({
+      profile: { backgroundSummary: 'Engineering' },
+      teachingStarts: [{ subjectId: 'b', name: 'Biology', slug: 'biology', startingPoint: 'Cells' }],
+    }));
+  click('Save changes');
+  await screen.findByText(/A subject with unsaved changes was deleted/);
+  click('Discard deleted subjects’ drafts');
+  expect(screen.getByDisplayValue('Biology draft')).toBeTruthy();
+  expect(screen.getByDisplayValue('New background')).toBeTruthy();
+  expect(put()).toHaveLength(1);
+  click('Save changes');
+  await waitFor(() => expect(writes).toEqual([{
+    backgroundSummary: 'New background', teachingStarts: [{ subjectId: 'b', startingPoint: 'Biology draft' }],
+  }]));
+});
+
+it.each([false, true])('工作区主题初始化前不默认编辑首项，显式选择优先 %s', async manual => {
+  useUIStore.setState({ currentSubjectId: null });
+  mount();
+  click('Personalization');
+  const select = await screen.findByLabelText('Choose subject') as HTMLSelectElement;
+  expect(select.value).toBe('');
+  expect(screen.queryByLabelText('Teaching starting point')).toBeNull();
+  if (manual) {
+    change(select, 'b');
+    change(screen.getByLabelText('Teaching starting point'), 'Biology draft');
+  }
+  act(() => useUIStore.setState({ currentSubjectId: 'a' }));
+  expect(select.value).toBe(manual ? 'b' : 'a');
+  const point = screen.getByLabelText('Teaching starting point') as HTMLTextAreaElement;
+  expect(point.value).toBe(manual ? 'Biology draft' : '');
+  if (!manual) change(point, 'Algebra draft');
+  click('Save changes');
+  await waitFor(() => expect(writes).toEqual([{
+    teachingStarts: [manual
+      ? { subjectId: 'b', startingPoint: 'Biology draft' }
+      : { subjectId: 'a', startingPoint: 'Algebra draft' }],
+  }]));
 });

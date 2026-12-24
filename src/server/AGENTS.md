@@ -55,7 +55,7 @@
 | `profile/mastery.ts` | 从 `page_evidence` 读时派生逐页掌握度与到期复习时间的纯函数 |
 | `profile/mastery-io.ts` | 单页/全主题掌握度与到期复习清单的 DB 读取适配 |
 | `profile/mastery-report.ts` | 掌握度与自评练习报告聚合（`summarizeMasteryReport`，按题干指纹与 24h 归组） |
-| `profile/subject-reader-context.ts` | 读者背景只使用手填主题描述，自动生成的内容简介不参与 |
+| `profile/subject-reader-context.ts` | 按本地用户和主题 ID 读取独立的讲解起点，缺省为空，不读取主题描述 |
 | `profile/style.ts` | 读者背景风格偏好 schema 与默认值（`StylePrefsSchema`） |
 | `reading-path/body-version.ts` | 正文换行归一版本（阅读进度用）与原始指纹 `selectionVersion`（选区锚点用） |
 | `reading-path/capacity.ts` | 学习路线整体重排容量估算（`contextWindow` / `maxTokens` / `fullRerankLimit`） |

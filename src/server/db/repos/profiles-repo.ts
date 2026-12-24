@@ -1,6 +1,7 @@
-import { eq } from 'drizzle-orm';
-import { getDb } from '../client';
-import { userProfiles } from '../schema';
+import { and, asc, eq } from 'drizzle-orm';
+import { getDb, getRawDb } from '../client';
+import type { TeachingStart } from '@/lib/contracts';
+import { subjects, teachingStarts, userProfiles } from '../schema';
 import { type StylePrefs, StylePrefsSchema, DEFAULT_STYLE_PREFS } from '@/server/profile/style';
 
 export interface UserProfile {
@@ -101,4 +102,50 @@ export function upsertProfile(
     })
     .run();
   return next;
+}
+
+export function getTeachingStart(userId: string, subjectId: string): string | undefined {
+  const row = getDb().select().from(teachingStarts)
+    .where(and(eq(teachingStarts.userId, userId), eq(teachingStarts.subjectId, subjectId))).get();
+  return row?.startingPoint;
+}
+
+/** 仅个性化设置列出全部主题。空起点无需预先为存量主题建行。 */
+export function listTeachingStarts(userId: string) {
+  return getDb().select({
+    subjectId: subjects.id,
+    name: subjects.name,
+    slug: subjects.slug,
+    startingPoint: teachingStarts.startingPoint,
+  }).from(subjects).leftJoin(teachingStarts, and(
+    eq(teachingStarts.userId, userId), eq(teachingStarts.subjectId, subjects.id),
+  )).orderBy(asc(subjects.name), asc(subjects.slug)).all()
+    .map(row => ({ ...row, startingPoint: row.startingPoint ?? '' }));
+}
+
+/** 在同一写锁内确认所有主题仍存在，再一起保存全局与分主题草稿。 */
+export function saveReaderSettings(
+  userId: string,
+  patch: Parameters<typeof upsertProfile>[1] & { teachingStarts?: TeachingStart[] },
+): UserProfile | null {
+  return getRawDb().transaction(() => {
+    const db = getDb();
+    const changes = patch.teachingStarts ?? [];
+    for (const { subjectId } of changes) {
+      if (!db.select({ id: subjects.id }).from(subjects).where(eq(subjects.id, subjectId)).get()) return null;
+    }
+    for (const { subjectId, startingPoint } of changes) {
+      if (!startingPoint) {
+        db.delete(teachingStarts)
+          .where(and(eq(teachingStarts.userId, userId), eq(teachingStarts.subjectId, subjectId))).run();
+      } else {
+        db.insert(teachingStarts).values({ userId, subjectId, startingPoint }).onConflictDoUpdate({
+          target: [teachingStarts.userId, teachingStarts.subjectId], set: { startingPoint },
+        }).run();
+      }
+    }
+    return patch.backgroundSummary !== undefined || patch.stylePrefs !== undefined || patch.markOnboarded !== undefined
+      ? upsertProfile(userId, patch)
+      : getProfileOrDefault(userId);
+  }).immediate();
 }

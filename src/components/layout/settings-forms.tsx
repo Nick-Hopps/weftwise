@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { useI18n } from '@/components/i18n-provider';
+import { useUIStore } from '@/stores/ui-store';
 import { useProfile, useUpdateProfile } from '@/hooks/use-profile';
 import { Input, Textarea } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
@@ -13,9 +14,12 @@ import { SettingsError, SettingsForm, SettingRow, type ReportDraft } from './set
 
 export function ReaderProfilePanel({ report }: { report: ReportDraft }) {
   const { t } = useI18n();
-  const { data, isError, refetch } = useProfile();
+  const { data, isError, isFetching, isFetchedAfterMount, refetch } = useProfile();
   const update = useUpdateProfile();
   const [draft, setDraft] = useState<string>();
+  const currentId = useUIStore(s => s.currentSubjectId);
+  const [selectedId, selectSubject] = useState<string>();
+  const [starts, setStarts] = useState(new Map<string, string>());
   if (isError && !data) return <SettingsError title={t('settings.loadError')} onRetry={() => void refetch()} />;
   if (!data)
     return (
@@ -25,13 +29,34 @@ export function ReaderProfilePanel({ report }: { report: ReportDraft }) {
     );
   const saved = data.profile.backgroundSummary;
   const value = draft ?? saved;
+  const subjects = data.teachingStarts;
+  // 工作区尚未初始化或当前主题已删除时，不把列表首项当成编辑目标。
+  const selected = subjects.find(row => row.subjectId === (selectedId ?? currentId));
+  const waitingForCurrent = !selected && currentId && (!isFetchedAfterMount || isFetching || isError);
+  const point = selected ? starts.get(selected.subjectId) ?? selected.startingPoint : '';
+  const changes = Array.from(starts, ([subjectId, startingPoint]) => ({ subjectId, startingPoint }));
+  const available = new Set(subjects.map(row => row.subjectId));
+  const missing = changes.some(change => !available.has(change.subjectId));
+  const keepOtherDrafts = missing && (value !== saved || changes.some(change => available.has(change.subjectId)));
   return (
     <SettingsForm
       id="personalization"
-      dirty={value !== saved}
+      dirty={value !== saved || changes.length > 0}
+      valid={!missing}
       report={report}
-      reset={() => setDraft(undefined)}
-      save={() => update.mutateAsync({ backgroundSummary: value })}
+      revertLabel={keepOtherDrafts ? t('settings.profile.start.discardMissing') : undefined}
+      reset={() => {
+        if (keepOtherDrafts) {
+          setStarts(new Map([...starts].filter(([id]) => available.has(id))));
+          return;
+        }
+        setDraft(undefined);
+        setStarts(new Map());
+      }}
+      save={() => update.mutateAsync({
+        ...(value !== saved && { backgroundSummary: value }),
+        ...(changes.length > 0 && { teachingStarts: changes }),
+      })}
     >
       <SettingRow
         layout="stack"
@@ -39,15 +64,60 @@ export function ReaderProfilePanel({ report }: { report: ReportDraft }) {
         description={t('settings.profile.description')}
       >
         <Textarea
-          rows={7}
+          rows={4}
           aria-label={t('settings.profile.background.label')}
           placeholder={t('settings.profile.background.placeholder')}
           value={value}
           maxLength={2000}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => setDraft(e.target.value === saved ? undefined : e.target.value)}
         />
         <span className="text-right text-xs tabular-nums text-foreground-tertiary">{value.length} / 2000</span>
       </SettingRow>
+      {waitingForCurrent ? (
+        isError
+          ? <SettingsError title={t('settings.loadError')} onRetry={() => void refetch()} />
+          : <p className="text-sm text-foreground-secondary" role="status">{t('common.loading')}</p>
+      ) : (
+        <SettingRow
+          layout="stack"
+          label={t('settings.profile.start.label')}
+          description={t('settings.profile.start.description')}
+        >
+          <Select
+            aria-label={t('settings.profile.start.subject')}
+            value={selected?.subjectId ?? ''}
+            onChange={e => selectSubject(e.target.value)}
+          >
+            {!selected && <option value="" disabled>{t('settings.profile.start.subject')}</option>}
+            {subjects.map(row => (
+              <option key={row.subjectId} value={row.subjectId}>
+                {row.name} · {row.slug}{starts.has(row.subjectId) ? ' *' : ''}
+              </option>
+            ))}
+          </Select>
+          {selected && (
+            <>
+              <Textarea
+                key={selected.subjectId}
+                rows={4}
+                maxLength={2000}
+                aria-label={t('settings.profile.start.label')}
+                placeholder={t('settings.profile.start.placeholder')}
+                value={point}
+                onChange={e => {
+                  selectSubject(selected.subjectId);
+                  const next = new Map(starts);
+                  if (e.target.value === selected.startingPoint) next.delete(selected.subjectId);
+                  else next.set(selected.subjectId, e.target.value);
+                  setStarts(next);
+                }}
+              />
+              <span className="text-right text-xs tabular-nums text-foreground-tertiary">{point.length} / 2000</span>
+            </>
+          )}
+        </SettingRow>
+      )}
+      {missing && <p role="alert" className="text-sm text-danger">{t('settings.profile.start.missing')}</p>}
     </SettingsForm>
   );
 }
