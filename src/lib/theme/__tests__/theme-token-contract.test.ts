@@ -80,6 +80,20 @@ describe('theme token semantic contract', () => {
     }
   });
 
+  it('阅读容器将通用纸色映射到阅读纸色', () => {
+    expect(declaration(cssBlock('.wiki-reading-container'), '--paper-face')).toBe('var(--paper-sheet)');
+    expect(declaration(cssBlock('.wiki-reading-body'), 'background-color')).toBe('rgb(var(--paper-face))');
+  });
+
+  it('单页暖纸在明暗模式下保留正文和元信息的对比度', () => {
+    for (const theme of [root, dark]) {
+      const sheet = resolveColor(theme, '--paper-sheet');
+      expect(contrast(resolveColor(theme, '--color-prose-body'), sheet)).toBeGreaterThanOrEqual(7);
+      expect(contrast(resolveColor(theme, '--color-fg-tertiary'), sheet)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(resolveColor(theme, '--paper-stamp'), sheet)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it('桌面浅底与暖墨模式的导航、控件和文字保持可读', () => {
     for (const theme of [root, dark]) {
       const color = (token: string) => resolveColor(theme, token);
@@ -99,7 +113,9 @@ describe('theme token semantic contract', () => {
       const combine = theme === dark ? Math.max : Math.min;
       const blend = (rgb: string) => rgb.split(' ').map((v, i) => combine(Number(v), band[i])).join(' ');
       expect(blend(ink)).toBe(ink);
-      expect(contrast(ink, blend(color('--paper-face')))).toBeGreaterThanOrEqual(4.5);
+      for (const paper of ['--paper-face', '--paper-sheet']) {
+        expect(contrast(ink, blend(color(paper))), paper).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 

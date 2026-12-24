@@ -38,23 +38,28 @@
   --paper-edge: 233 229 220;
   --paper-tag:  244 236 216;
   --paper-ink:  116  81  29;
-  --ribbon:      74  80 194;
+  --ribbon:      161 173 158;
   --paper-stamp: 166 84 58;
   --paper-chip: 243 239 230;
   --paper-chip-border: 228 220 201;
   --paper-chip-ink: 78 70 56;
   --paper-note: 251 246 232;
   --paper-note-border: 234 224 200;
-  --paper-tape: 74 80 194;
-  --paper-fold: 239 231 214;
-  --paper-stack-1: 248 243 230;
-  --paper-stack-2: 241 234 218;
+  --paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23f)' opacity='0.035'/%3E%3C/svg%3E");
+  --paper-fibers: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='260'%3E%3Cfilter id='m'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.015 0.45' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23m)' opacity='0.028'/%3E%3C/svg%3E");
+  --paper-sheet: 255 253 245;
+  --paper-light: 255 255 249;
+  --paper-light-alpha: .72;
+  --paper-rule: 181 164 134;
+  --paper-stack-1: 249 246 237;
+  --paper-stack-2: 241 237 226;
+  --paper-cut-1: 221 216 203;
+  --paper-cut-2: 217 212 200;
   --paper-crease: 46 40 26;
   --paper-gloss: 255 255 255;
   --paper-gloss-strength: 1;
   --paper-highlight: 238 209 138;
   --paper-highlight-alpha: .52;
-  --paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.06'/%3E%3C/svg%3E");
   --map-out:  86 107 222;
   --map-in:   15 157 142;
   --map-both: 154  92 207;
@@ -252,23 +257,26 @@
   --paper-edge:  62 61 60;
   --paper-tag:   66 57 40;
   --paper-ink:  246 208 145;
-  --ribbon:     142 161 246;
+  --ribbon:      96 108 98;
   --paper-stamp: 214 138 112;
   --paper-chip: 52 49 43;
   --paper-chip-border: 72 68 58;
   --paper-chip-ink: 224 219 208;
   --paper-note: 45 42 36;
   --paper-note-border: 70 65 54;
-  --paper-tape: 142 161 246;
-  --paper-fold: 53 50 44;
-  --paper-stack-1: 42 40 37;
-  --paper-stack-2: 37 35 32;
+  --paper-sheet: 43 42 39;
+  --paper-light: 255 229 179;
+  --paper-light-alpha: .079;
+  --paper-rule: 97 90 78;
+  --paper-stack-1: 53 51 47;
+  --paper-stack-2: 46 44 41;
+  --paper-cut-1: 75 71 64;
+  --paper-cut-2: 68 65 60;
   --paper-crease: 0 0 0;
   --paper-gloss: 246 208 145;
   --paper-gloss-strength: .35;
   --paper-highlight: 246 208 145;
   --paper-highlight-alpha: .18;
-  --paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
   --map-out: 144 165 255;
   --map-in: 65 203 182;
   --map-both: 199 147 255;
@@ -879,6 +887,7 @@
 
 /* 纸张和书签只作视觉定位。保持正文 DOM 和选区偏移不变，窄屏不占用额外阅读宽度。 */
 .wiki-reading-container {
+  --paper-face: var(--paper-sheet);
   --paper-pad: clamp(24px, 5.2cqi, 88px);
   --paper-width: min(calc(100cqi - 64px), 1180px);
   /* 宽度设置表示文字行宽；纸页本身可扩展到 1180px，正文列仍按设置居中。 */
@@ -894,39 +903,7 @@
   max-width: var(--reading-max-width);
   margin-inline: auto;
   background-color: rgb(var(--paper-face));
-  background-image: var(--paper-grain),
-    radial-gradient(120% 70% at 50% 0%, rgb(var(--paper-face)) 0%, rgb(var(--paper-face)) 55%, rgb(var(--paper-crease) / .04) 100%);
-}
-/* 上沿丝带书签：仅作视觉定位，不占正文布局。 */
-.wiki-reading-body::before {
-  content: "";
-  position: absolute;
-  pointer-events: none;
-  display: none;
-  top: -5px;
-  right: clamp(8px, calc(var(--ribbon-space, 58px) - 44px), 58px);
-  width: 34px;
-  height: 84px;
-  background:
-    linear-gradient(180deg, rgb(0 0 0 / .22) 0 9px, transparent 9px),
-    repeating-linear-gradient(90deg, rgb(var(--paper-gloss) / calc(.14 * var(--paper-gloss-strength))) 0 2px, transparent 2px 5px),
-    linear-gradient(180deg, rgb(var(--ribbon)) 0%, rgb(var(--ribbon)) 100%);
-  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%);
-  filter: drop-shadow(0 2px 2px rgb(var(--paper-crease) / .20));
-}
-/* 右下折角 */
-.wiki-reading-body::after {
-  content: "";
-  position: absolute;
-  pointer-events: none;
-  display: none;
-  right: -1px;
-  bottom: -1px;
-  width: 40px;
-  height: 40px;
-  border-bottom-right-radius: 14px;
-  background: linear-gradient(135deg, transparent 49.5%, rgb(var(--paper-fold)) 50%, rgb(var(--paper-edge)) 100%);
-  filter: drop-shadow(-2px -2px 2px rgb(var(--paper-crease) / .10));
+  background-image: var(--paper-grain);
 }
 .source-paper,
 .explorer-preview {
@@ -968,32 +945,51 @@
   min-width: 0;
 }
 
-/* 文章两侧有足够余量时，纸边、叠页和折角才出现。 */
-@media (min-width: 690px) {
-  .wiki-reading-container {
-    background: rgb(var(--color-bg-canvas));
-  }
-}
+/* 以实际阅读栏宽度决定是否露出页边，分栏对照时正文仍居中。 */
 @container wiki-reader (min-width: 690px) {
+  .wiki-reading-layout {
+    background: rgb(var(--color-bg-canvas));
+    display: flow-root;
+    flex: 1;
+  }
   .wiki-reading-body {
     width: var(--paper-width);
     max-width: none;
-    margin-block: 28px 52px;
-    border: 1px solid rgb(var(--paper-edge));
-    border-radius: 14px;
+    margin-block: 28px 44px;
+    border: 1px solid rgb(var(--paper-crease) / .105);
+    border-radius: 5px;
+    background-image: var(--paper-grain), var(--paper-fibers),
+      radial-gradient(ellipse at 48% 0%, rgb(var(--paper-light) / var(--paper-light-alpha)), transparent 85%);
+    background-size: auto, auto, 100% 760px;
+    background-repeat: repeat, repeat, no-repeat;
+    /* 两层纸边只向右、向下露出，不挤占正文或改变选区坐标。 */
     box-shadow:
-      inset 4px 0 rgb(var(--paper-ink) / .04),
-      inset 5px 0 rgb(var(--paper-edge) / .5),
-      0 2px 0 -1px rgb(var(--paper-face)),
-      0 3px 0 0 rgb(var(--paper-edge)),
-      0 9px 0 -3px rgb(var(--paper-stack-1)),
-      0 10px 0 -3px rgb(var(--paper-edge)),
-      0 16px 0 -7px rgb(var(--paper-stack-2)),
-      0 17px 0 -7px rgb(var(--paper-edge) / .8),
-      0 26px 34px -18px rgb(var(--paper-crease) / .26);
+      0 1px 2px rgb(var(--paper-crease) / .055),
+      2px 4px 0 -1px rgb(var(--paper-stack-1)),
+      2px 4px 0 rgb(var(--paper-cut-1)),
+      5px 9px 0 -2px rgb(var(--paper-stack-2)),
+      5px 9px 0 -1px rgb(var(--paper-cut-2)),
+      3px 12px 9px -6px rgb(var(--paper-crease) / .09),
+      3px 18px 25px -13px rgb(var(--paper-crease) / .14);
   }
-  .wiki-reading-body::before { display: block; }
-  .wiki-reading-body::after { display: block; }
+  .wiki-reading-body::before {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    top: -3px;
+    right: clamp(20px, calc(var(--ribbon-space) - 48px), 63px);
+    width: 18px;
+    height: 68px;
+    rotate: .55deg;
+    border-radius: 1px 1px 0 0;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 91%, 0 100%);
+    background:
+      linear-gradient(180deg, #28372850, #ffffe636 2px, #1e2a221f 6px, transparent 11px),
+      repeating-linear-gradient(35deg, #ffffff15 0 .6px, #00000008 .6px 1.4px, transparent 1.4px 2.2px),
+      linear-gradient(90deg, #30423748, #fff2 9%, transparent 16% 81%, #fff2 92%, #30423742),
+      linear-gradient(155deg, transparent 30%, #fff2 50%, #17271817 93%),
+      rgb(var(--ribbon));
+  }
 }
 /* =============================================================================
  * Ingested-source rendered HTML (split reading view, "Sources" pane).
@@ -1181,10 +1177,29 @@
 }
 .dark .wiki-article > header h1 { text-shadow: none; }
 @container wiki-reader (min-width: 690px) {
-  .wiki-article { padding-top: 52px; }
-  /* 丝带进入纸边留白不足的宽度时，标题区让出右侧空间，避免遮挡首行。 */
-  .wiki-article > header { padding-right: max(0px, calc(52px - var(--ribbon-space, 52px))); }
-  .wiki-article > header h1 { font-size: 40px; line-height: 1.28; }
+  .wiki-article { padding-block: 54px 42px; }
+  .wiki-article > header h1 {
+    margin-right: max(0px, calc(52px - var(--ribbon-space)));
+    font-size: 40px;
+    line-height: 1.28;
+  }
+}
+@container wiki-reader (width < 690px) {
+  .wiki-article { padding-block: 32px 40px; }
+  .wiki-article > header h1 { text-wrap: balance; word-break: keep-all; }
+}
+/* 元信息还受用户所选正文宽度限制，按实际可用行宽分组。 */
+.wiki-reading-body .meta-row {
+  container: paper-meta / inline-size;
+  gap: 14px 10px;
+}
+@container paper-meta (width < 690px) {
+  .paper-frontmatter .paper-tags { flex-basis: 100%; }
+  .paper-meta-divider { display: none; }
+}
+@container paper-meta (690px <= width < 730px) {
+  .paper-tags { gap: 6px; }
+  .paper-tag { padding-inline: 6px; }
 }
 
 /* 相关背景：回形针便签（沿用既有先修/背景链接数据）。 */
@@ -1267,35 +1282,28 @@
   box-shadow: 0 1px 0 rgb(var(--paper-ink) / .12);
   font-size: .82em;
 }
-/* 公式便签卡：胶带贴住上沿 */
+/* 块级公式沿版心居中，长算式只在公式内部滚动。 */
 .wiki-prose .reader-equation {
+  --equation-rule: linear-gradient(90deg, transparent, rgb(var(--paper-rule) / .68) 12% 88%, transparent);
   position: relative;
-  margin-block: 34px 30px;
-  padding: 22px 24px;
-  border: 1px solid rgb(var(--paper-note-border));
-  border-block: 1px solid rgb(var(--paper-note-border));
-  border-radius: 10px;
-  background: rgb(var(--paper-note));
-  box-shadow: 0 3px 10px -3px rgb(var(--paper-crease) / .16), inset 0 1px 0 rgb(var(--paper-gloss) / calc(.55 * var(--paper-gloss-strength)));
-  overflow: visible;
-}
-.wiki-prose .reader-equation::before,
-.wiki-prose .reader-equation::after {
-  content: "";
-  position: absolute;
-  top: -11px;
-  width: 76px;
-  height: 23px;
-  pointer-events: none;
+  margin-block: 28px 25px;
+  padding: 17px 44px;
+  border: 0;
   background:
-    repeating-linear-gradient(90deg, rgb(var(--paper-gloss) / calc(.20 * var(--paper-gloss-strength))) 0 6px, transparent 6px 12px),
-    linear-gradient(180deg, rgb(var(--paper-tape) / .34), rgb(var(--paper-tape) / .26));
-  box-shadow: 0 1px 2px rgb(var(--paper-crease) / .14);
-  clip-path: polygon(0 10%, 4% 0, 96% 5%, 100% 0, 100% 90%, 96% 100%, 4% 95%, 0 100%);
+    var(--equation-rule) top / 100% 1px no-repeat,
+    var(--equation-rule) bottom / 100% 1px no-repeat,
+    linear-gradient(90deg, transparent, rgb(var(--paper-ink) / .036) 25% 75%, transparent);
 }
-.wiki-prose .reader-equation::before { left: 30px; rotate: -3.5deg; }
-.wiki-prose .reader-equation::after { right: 36px; rotate: 2.5deg; }
-.wiki-prose .reader-equation .katex-display { overflow: visible; overflow-x: auto; overflow-y: hidden; }
+.wiki-prose .reader-equation .reader-copy {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+@container wiki-reader (width < 690px) {
+  .wiki-prose .reader-equation { padding: 12px 34px 12px 0; }
+  .wiki-prose .reader-equation .reader-copy { right: 0; }
+}
 
 /* 正文保持行宽，长代码、公式和表格各自在局部滚动。 */
 .wiki-prose table {
@@ -1395,7 +1403,14 @@
   padding: 10px;
   border-block: 1px solid rgb(var(--color-border-subtle));
 }
-.wiki-prose .reader-equation .katex-display { flex: 1; min-width: 0; margin: 0; padding: 10px 0; }
+.wiki-prose .reader-equation .katex-display {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
 /* 行内公式按钮不含 SVG 或可选文字，状态由颜色与形状共同表达。 */
 [data-copy-math]::before {
   content: "";
