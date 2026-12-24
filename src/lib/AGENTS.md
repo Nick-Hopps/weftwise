@@ -11,6 +11,7 @@
 ## 核心约束与边界
 
 - **契约单一真实源**：`contracts.ts` 定义所有跨前后端共享的类型与 Zod schema（Subject、WikiPage、Job、Source、HealthSnapshot、PendingAction、ResearchRun、ReadingProgress、ExplainCard、Highlight、ModelSettings 等），不得在 `src/server/` 下定义跨端契约。
+- **正文字体**：`ReadingFontSchema` 在设置接口和全局偏好存储中共用，允许 `serif`（默认宋体）、`sans`（黑体）和 `wenkai`（霞鹜文楷）。
 - **客户端通信**：`api-fetch.ts` 统一封装 `apiFetch` 与 `useApiFetch()`（GET 自动附 `?subjectId=`，跳过 `SUBJECT_AGNOSTIC` 路径；POST/PUT/PATCH 由调用方在 body 显式传 `subjectId`），禁止组件手写裸 `fetch('/api/...')`。
 - **数学定界符零依赖**：`math-delimiters.ts` 必须保持零 React / 零 DOM 依赖，因为服务端 Saga（`createChangeset`）、Subject ZIP 导入与 repair 脚本都会在 Node 进程中 import 它。
 - **正文交互显式授予**：`markdown-client.ts::renderMarkdown` 通过模块级稳定组件与每次渲染独立的 MarkdownRenderContext 传递参数，`interactive` 能力只由 Wiki 阅读页显式传入；`createRemarkQuiz` 按 blockquote 内首个 `thematicBreak` 切分问题与答案（语言无关）；wikilink 扫描成链范围保证是提取侧 `server/wiki/wikilinks.ts` 的子集。

@@ -56,7 +56,7 @@ describe('/api/settings bodyFontSize', () => {
   });
 });
 
-it('字体缺省宋体，切换黑体保留旧字号，非法字体拒写', async () => {
+it('字体缺省宋体，切换黑体和霞鹜文楷保留旧字号，非法字体拒写', async () => {
   const { GET, PUT } = await import('../route');
   const read = async () => (await GET(new NextRequest('http://localhost/api/settings'))).json();
   const patch = (body: object) => PUT(new NextRequest('http://localhost/api/settings', {
@@ -64,6 +64,8 @@ it('字体缺省宋体，切换黑体保留旧字号，非法字体拒写', asyn
   }));
   expect(await read()).toMatchObject({ readingFont: 'serif', bodyFontSize: 18 });
   await patch({ bodyFontSize: 16 });
+  expect((await patch({ readingFont: 'wenkai' })).status).toBe(200);
+  expect(await read()).toMatchObject({ readingFont: 'wenkai', bodyFontSize: 16 });
   expect((await patch({ readingFont: 'sans' })).status).toBe(200);
   expect((await patch({ readingFont: 'custom', bodyFontSize: 22 })).status).toBe(400);
   expect(await read()).toMatchObject({ readingFont: 'sans', bodyFontSize: 16 });

@@ -107,6 +107,7 @@ export function AppearanceSettings({
                 options={[
                   { value: 'serif', label: t('settings.serif') },
                   { value: 'sans', label: t('settings.sans') },
+                  { value: 'wenkai', label: t('settings.wenkai') },
                 ]}
                 onChange={(font) => control.change({ readingFont: font })}
               />
