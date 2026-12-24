@@ -15,6 +15,7 @@
 - **Subject 事实源**：页面路由以服务端渲染后挂载的 `subjects/page-subject-sync.tsx::PageSubjectSync` 为当前主题事实源，`providers.tsx::SubjectsBootstrap` 仅作兜底（守卫「store 先变、URL 后到」的竞态窗口）。
 - **状态分层**：本机 UI 偏好与工作区状态存 `stores/ui-store.ts`（版本以 `UI_STORE_VERSION` 为准）；全局设置、读者背景等服务端事实走 React Query，不镜像到 Zustand。
 - **AI 与模型** 每次打开设置由 `settings-dialog.tsx` 发起一次 CLI 发现，按弹窗会话隔离。仅正向匹配后展示「本地订阅」。`settings-models.tsx` 汇总任务与自动化两份独立草稿，保留跨页签编辑和关闭确认。分类和页签共用双语搜索索引。切换界面语言后保留正在编辑的任务行，专用任务同时显示只读和配置来源。默认模型与任务模型的编辑表单共用字段尺寸和排版，服务商与模型名称两栏保持等高。`settings-model-icon.tsx` 根据服务商类型和模型 ID 分别选择 `public/model-icons/` 内的本地图标。兼容网关不根据配置名猜测品牌，未知名称显示通用图标。模型配置重载失败时，即使有缓存也要提示并提供重试入口。编辑期间固定脱敏配置快照，重载导致版本变化时保留草稿并阻止过期提交。模型访问受限时仍可保存自动化。Codex、Claude Code、Antigravity、Copilot、Pi、Qwen Code 和 OpenCode 可用于文本任务。后四者仅标记安装，Antigravity 通过 agy login --status 显示连接。连接目录的配置说明不得作为授权或订阅生效的依据。
+- **外观与阅读**：`settings-appearance.tsx` 提供宋体、黑体和霞鹜文楷，双语设置搜索支持字体名。样张即时预览，`use-reading-preferences.ts` 合并调整并自动保存。
 - **设置中的用量统计**：`settings-usage.tsx` 用全局 `apiFetch` 查询全部或显式指定的项目，默认 30 天。`usage-charts.tsx` 展示服务器时间趋势及任务与模型的 Token 排行，时间刻度按柱子中心定位并限制在图内，切换表格复用同一查询与筛选条件。
 - **样式与遮罩**：样式一律走 Tailwind + `cn()` + CSS 变量主题令牌；写在页面 JSX 中的全屏弹窗必须包在 `ui/overlay-portal.tsx::OverlayPortal` 中挂载至 `document.body`，并通过 `hooks/use-dialog-focus.ts` 与 `hooks/use-motion-presence.ts` 维护焦点栈与退场动效。
 - **暖纸视觉与拟物纸面**：全站中性色使用暖灰令牌，强调色统一复用 `warp` 靛蓝。阅读纸面的纸纹、丝带书签、叠页、折角、贴纸标签、印章日期、回形针便签、荧光笔标题、行内代码纸片、线条化表格与胶带公式卡由 `globals.css` 的 `--paper-*` 令牌和 unlayered 样式驱动，深色模式在 `.dark` 补齐同名令牌；组件只挂 `paper-*` 类名并保留既有语义结构，不在 JSX 写死颜色。丝带位置按纸边留白避让标题，窄容器（<690px）不显示纸边、丝带与折角。

@@ -73,6 +73,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   document.documentElement.removeAttribute('style');
+  document.documentElement.removeAttribute('data-reading-font');
   document.documentElement.removeAttribute('data-reduce-motion');
   document.documentElement.classList.remove('dark');
 });
@@ -126,6 +127,8 @@ it('通用只有语言、布局与快捷键。分类按功能关键词过滤、�
 it('中文按控件名也能检索，关闭后恢复默认分类和空搜索', () => {
   mount('zh-CN');
   const field = screen.getByRole('searchbox', { name: '搜索设置' });
+  change(field, '霞鹜文楷');
+  expect(screen.getByRole('radio', { name: '霞鹜文楷' })).toBeTruthy();
   change(field, '字号');
   expect(screen.getByRole('slider', { name: '正文字号' })).toBeTruthy();
   change(field, '并发');
@@ -135,6 +138,16 @@ it('中文按控件名也能检索，关闭后恢复默认分类和空搜索', (
   expect((screen.getByRole('searchbox', { name: '搜索设置' }) as HTMLInputElement).value).toBe('');
   expect(screen.getByRole('heading', { name: '通用' })).toBeTruthy();
   expect(writes).toHaveLength(0);
+});
+
+it('搜索霞鹜文楷后即时预览，自动保存后应用到正文', async () => {
+  mount();
+  change(search(), 'LXGW WenKai');
+  fireEvent.click(screen.getByRole('radio', { name: 'LXGW WenKai' }));
+  expect(screen.getByLabelText('Reading preview').dataset.readingFont).toBe('wenkai');
+  expect(put()).toHaveLength(0);
+  await waitFor(() => expect(document.documentElement.dataset.readingFont).toBe('wenkai'));
+  expect(writes).toEqual([{ readingFont: 'wenkai' }]);
 });
 
 it('阅读预览随拖动立即改变，合并快速调整，关闭也会提交最后一次偏好', async () => {

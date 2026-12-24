@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { Inter, JetBrains_Mono, Space_Grotesk } from 'next/font/google';
+import 'lxgw-wenkai-webfont/lxgwwenkai-regular.css';
 import './globals.css';
 import './exploration.css';
 import './workspace-tools.css';

@@ -239,6 +239,10 @@
   --wiki-prose-font: var(--reading-sans);
 }
 
+[data-reading-font="wenkai"] {
+  --wiki-prose-font: "LXGW WenKai", var(--reading-serif);
+}
+
 /* Dark theme ------------------------------------------------------------------ */
 .dark {
   --brand-warp: 147 163 207;   /* #93A3CF */

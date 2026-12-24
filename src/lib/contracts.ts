@@ -1293,7 +1293,7 @@ export const WikiLanguageSchema = z
 
 /** 阅读偏好仅控制正文，显式保存的旧字号保持不变。 */
 export const DEFAULT_BODY_FONT_SIZE = 18;
-export const ReadingFontSchema = z.enum(['serif', 'sans']);
+export const ReadingFontSchema = z.enum(['serif', 'sans', 'wenkai']);
 export type ReadingFont = z.infer<typeof ReadingFontSchema>;
 export const DEFAULT_READING_FONT: ReadingFont = 'serif';
 export const BodyFontSizeSchema = z.number().int().min(14).max(22);

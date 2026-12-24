@@ -145,15 +145,17 @@ describe('bodyFontSize', () => {
   });
 });
 
-it('正文字体只允许两种字体族，遇到旧脏值回退宋体', async () => {
+it('正文字体只允许预设字体族，遇到旧脏值回退宋体', async () => {
   const repo = await import('../settings-repo');
   const { getDb } = await import('../../client');
   const { appSettings } = await import('../../schema');
   getDb().insert(appSettings).values({ key: 'readingFont', value: 'junk', updatedAt: new Date().toISOString() }).run();
   expect(repo.getReadingFont()).toBe('serif');
   expect(() => repo.setReadingFont('inherit' as never)).toThrow();
-  repo.setReadingFont('sans');
-  expect(repo.getReadingFont()).toBe('sans');
+  for (const font of ['sans', 'wenkai', 'serif'] as const) {
+    repo.setReadingFont(font);
+    expect(repo.getReadingFont()).toBe(font);
+  }
 });
 
 it('排版偏好逐键校验，无效历史值回落，不回写其它键', async () => {
