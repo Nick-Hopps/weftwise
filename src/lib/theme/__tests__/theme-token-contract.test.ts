@@ -69,10 +69,13 @@ describe('theme token semantic contract', () => {
     expect(declaration(dark, '--color-graph-active')).toBe('var(--base-warp-400)');
   });
 
-  it('明暗纸签与选中结果的次级文字保留足够对比度', () => {
+  it('明暗纸签、纸片、印章与便签的文字保持足够对比度', () => {
     for (const theme of [root, dark]) {
       const color = (token: string) => resolveColor(theme, token);
       expect(contrast(color('--paper-ink'), color('--paper-tag'))).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(color('--paper-chip-ink'), color('--paper-chip'))).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(color('--paper-stamp'), color('--paper-face'))).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(color('--color-fg-tertiary'), color('--paper-note'))).toBeGreaterThanOrEqual(4.5);
       expect(contrast(color('--color-fg-tertiary'), color('--color-accent-subtle'))).toBeGreaterThanOrEqual(4.5);
     }
   });

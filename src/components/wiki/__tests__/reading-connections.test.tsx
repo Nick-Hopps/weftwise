@@ -29,6 +29,21 @@ describe('阅读内导航', () => {
     expect(html('after')).toContain('/wiki/two?s=math');
     expect(html('after')).not.toContain('起点');
   });
+  it('先修与背景以纸片便签呈现，链接和主题参数保持不变', () => {
+    const links = {
+      ...empty,
+      prerequisites: [{ slug: 'one', title: '起点' }],
+      background: [{ slug: 'zero', title: '背景' }],
+    };
+    const html = renderToStaticMarkup(<ReadingConnections links={links} subjectSlug="math" />);
+    expect(html).toContain('class="paper-notes"');
+    expect(html.match(/class="paper-note"/g)).toHaveLength(2);
+    expect(html.match(/aria-label="(?:Prerequisites|Related background)"/g)).toHaveLength(2);
+    expect(html).toContain('class="focus-ring"');
+    expect(html).not.toContain('border-l-2');
+    expect(html).toContain('href="/wiki/one?s=math"');
+    expect(html).toContain('href="/wiki/zero?s=math"');
+  });
 });
 
 it('文末提供真实摘要、估时、上一页和探索入口，跨主题显示主题名，普通跳转不请求续读', () => {

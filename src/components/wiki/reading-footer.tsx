@@ -14,7 +14,7 @@ export function ReadingFooter({ data, subjectSlug }: { data: ReadingFooterData; 
   const { t } = useI18n();
   const { previous, next, related } = data;
   return (
-    <footer className="pb-8 sm:pb-10" data-reading-footer="">
+    <footer className="mx-auto w-full max-w-[var(--reading-max-width)] pb-8 sm:pb-10" data-reading-footer="">
       {next && (
         <Link
           href={article(next.slug, subjectSlug)}
