@@ -31,7 +31,7 @@
 | `icon.svg` / `apple-icon.png` / `opengraph-image.png` / `opengraph-image.alt.txt` | 自适应双带 w 图标、Apple touch icon 与分享图资产 |
 | `globals.css` | Tailwind、明暗配色、纸面、高亮混合与全局样式令牌。正文与设置样张用 `data-reading-font` 切换字体。霞鹜文楷由根布局引入 `lxgw-wenkai-webfont` 常规体，浏览器按需加载本地分片，许可见 `public/fonts/lxgw-wenkai-LICENSE.txt` |
 | `exploration.css` | 探索首页、续读卡片与局部图容器样式 |
-| `workspace-tools.css` | 编辑、采集、书架与知识管理页布局样式 |
+| `workspace-tools.css` | 编辑、采集、书架与知识管理页布局样式，含按容器宽度排布的主题列表和主题弹窗样式 |
 | `workspace-settings.css` | 设置中心双栏布局、预览、AI 与模型页签、任务行与 API 列表的小屏适配样式 |
 | `workspace-tasks.css` | 顶栏任务面板、消息提示与阶段指示样式 |
 | `motion.css` | 路由、弹窗、抽屉、侧栏与按钮过渡动画（110/180/220ms 令牌） |

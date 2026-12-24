@@ -219,3 +219,26 @@ it('编辑当前主题时头部显示当前标记，编辑其他主题不显示'
   await screen.findByDisplayValue('旧名');
   expect(screen.getByRole('dialog').querySelector('[data-dialog-header]')?.textContent).not.toContain('subjects.active');
 });
+
+it('编辑头部保留已保存的名称，统计刷新和外观预览互不覆盖', async () => {
+  const client = new QueryClient();
+  client.setQueryData(['subjects'], [SUBJECT]);
+  useUIStore.getState().openSubjectDialog({ mode: 'edit', subjectId: SUBJECT.id });
+  render(
+    <QueryClientProvider client={client}>
+      <SubjectDialog />
+    </QueryClientProvider>,
+  );
+  const input = await screen.findByDisplayValue('旧名');
+  const header = screen.getByRole('dialog').querySelector('[data-dialog-header]')!;
+  expect(header.querySelector('h2')?.textContent).toContain('旧名');
+  expect(header.textContent).toContain('subjects.pages');
+  expect(header.textContent).not.toContain('subjects.sources');
+  fireEvent.change(input, { target: { value: '未保存的新名' } });
+  fireEvent.click(screen.getByRole('button', { name: 'subjects.color.teal' }));
+  client.setQueryData(['subjects'], [{ ...SUBJECT, sourceCount: 0 }]);
+  await waitFor(() => expect(header.textContent).toContain('subjects.sources'));
+  expect(header.getAttribute('data-subject-color')).toBe('teal');
+  expect(header.querySelector('h2')?.textContent).toContain('旧名');
+  expect(screen.getByDisplayValue('未保存的新名')).toBe(input);
+});

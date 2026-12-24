@@ -4,7 +4,7 @@
  * SubjectDialog —— 创建/编辑 subject 的统一弹窗（含删除）。
  * 由 ui-store 的瞬态 subjectDialog 状态驱动，全局挂载一次（providers.tsx）。
  * 单栏布局：基本信息 / 主题外观 / 内容增强；编辑模式追加管理与危险操作。
- * 头部徽标跟随草稿外观实时变化，作为外观选择的即时反馈。
+ * 编辑时头部保留已保存的名称和统计，徽标与底纹跟随草稿外观。
  */
 
 import { useEffect, useId, useMemo, useState } from 'react';
@@ -12,6 +12,7 @@ import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronRight, Download, Lock, Trash2, X } from 'lucide-react';
 import { normalizeSubjectSlug, sanitizeSubjectSlugInput } from '@/lib/slug';
+import { SubjectCounts } from './subject-counts';
 import { AppearancePicker, SubjectBadge } from './subject-badge';
 import {
   DEFAULT_SUBJECT_APPEARANCE,
@@ -92,33 +93,54 @@ export function SubjectDialog() {
 function DialogHeader({
   title,
   subtitle,
+  subject,
   appearance,
   active,
   onClose,
 }: {
   title: string;
-  subtitle: string;
+  subtitle?: string;
+  subject?: SubjectListEntry;
   appearance: SubjectAppearance;
   active?: boolean;
   onClose: () => void;
 }) {
   const { t } = useI18n();
   return (
-    <div data-dialog-header className="flex shrink-0 items-start gap-3.5 border-b border-border px-6 py-5">
+    <div
+      data-dialog-header
+      data-subject-color={appearance.color}
+      className="subject-dialog-header flex shrink-0 items-center gap-3 px-4 py-4 sm:px-6"
+    >
       <SubjectBadge subject={appearance} size="lg" />
       <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 id="subject-dialog-title" className="text-lg font-semibold tracking-tight text-foreground">
-            {title}
+        <div className="flex items-center gap-2">
+          <h2
+            id="subject-dialog-title"
+            className="line-clamp-2 text-base font-semibold leading-tight tracking-tight text-foreground [overflow-wrap:anywhere] sm:text-lg"
+            title={subject?.name}
+          >
+            {subject ? (
+              <>
+                <span className="sr-only">{title} </span>
+                {subject.name}
+              </>
+            ) : title}
           </h2>
           {active && (
-            <Tag tone="accent" size="sm">
+            <Tag tone="accent" size="sm" className="shrink-0">
               <Check className="h-3 w-3" strokeWidth={3} aria-hidden />
               {t('subjects.active')}
             </Tag>
           )}
         </div>
-        <p className="mt-0.5 text-xs text-foreground-tertiary">{subtitle}</p>
+        {subject ? (
+          <p className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs tabular-nums sm:gap-x-3 text-foreground-secondary">
+            <SubjectCounts subject={subject} />
+          </p>
+        ) : (
+          <p className="mt-0.5 text-xs text-foreground-secondary">{subtitle}</p>
+        )}
       </div>
       <IconButton
         className="h-[34px] w-[34px] shrink-0 rounded-[9px]"
@@ -134,8 +156,8 @@ function DialogHeader({
 function DialogSection({ title, children }: { title: string; children: React.ReactNode }) {
   const titleId = useId();
   return (
-    <section aria-labelledby={titleId} className="flex flex-col gap-3 py-[18px]">
-      <h3 id={titleId} className="text-xs font-semibold tracking-[.01em] text-foreground-secondary">
+    <section aria-labelledby={titleId} className="flex flex-col gap-3 py-4">
+      <h3 id={titleId} className="text-sm font-semibold tracking-tight text-foreground">
         {title}
       </h3>
       {children}
@@ -168,9 +190,9 @@ function DialogFooter({
 }) {
   const { t } = useI18n();
   return (
-    <div className="flex shrink-0 items-center gap-2.5 border-t border-border bg-surface px-6 py-3.5">
+    <div className="flex shrink-0 items-center gap-2.5 border-t border-border bg-surface px-4 py-3 sm:px-6">
       {error ? (
-        <p role="alert" className="min-w-0 flex-1 text-xs text-danger">
+        <p role="alert" className="max-h-20 min-w-0 flex-1 overflow-y-auto text-xs text-danger [overflow-wrap:anywhere]">
           {error}
         </p>
       ) : (
@@ -252,7 +274,7 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
         onClose={onClose}
       />
       <form onSubmit={handleSubmit} onKeyDown={blockImeEnterSubmit} className="flex min-h-0 flex-1 flex-col">
-        <div className="flex flex-col divide-y divide-border-subtle overflow-y-auto overscroll-contain px-6">
+        <div className="flex flex-col divide-y divide-border-subtle overflow-y-auto overscroll-contain px-4 sm:px-6">
           <DialogSection title={t('subjects.dialog.sectionIdentity')}>
             <Field label={t('subjects.dialog.name')}>
               <Input
@@ -302,7 +324,7 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
                     className="h-9 font-mono text-xs"
                     aria-label={t('subjects.dialog.slug')}
                   />
-                  <p className="text-[11px] text-foreground-tertiary">
+                  <p className="text-[11px] text-foreground-tertiary [overflow-wrap:anywhere]">
                     {t('subjects.dialog.slugDescription', {
                       example: `[[${effectiveSlug || t('subjects.dialog.slugFallback')}:page]]`,
                     })}
@@ -317,7 +339,7 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
                 maxLength={500}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                rows={3}
+                rows={2}
               />
             </Field>
           </DialogSection>
@@ -453,37 +475,36 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
     <>
       <DialogHeader
         title={t('subjects.dialog.settingsTitle')}
-        subtitle={t('subjects.dialog.editSubtitle')}
+        subject={subject}
         appearance={appearance}
         active={isActive}
         onClose={onClose}
       />
       <form onSubmit={handleSubmit} onKeyDown={blockImeEnterSubmit} className="flex min-h-0 flex-1 flex-col">
-        <div className="flex flex-col divide-y divide-border-subtle overflow-y-auto overscroll-contain px-6">
+        <div className="flex flex-col divide-y divide-border-subtle overflow-y-auto overscroll-contain px-4 sm:px-6">
           <DialogSection title={t('subjects.dialog.sectionIdentity')}>
-            <Field label={t('subjects.dialog.name')}>
-              <Input
-                className="h-[38px]"
-                data-initial-focus
-                aria-label={t('subjects.dialog.name')}
-                maxLength={120}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </Field>
-
-            <div>
-              <div className="text-xs font-medium text-foreground-secondary">
-                {t('subjects.dialog.slug')}
-              </div>
-              <div className="mt-1.5 flex items-center gap-2 rounded-[9px] border border-border bg-subtle/40 px-3 py-2 text-xs text-foreground-secondary">
-                <Lock className="h-3.5 w-3.5 shrink-0 text-foreground-tertiary" aria-hidden />
-                <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground-secondary">
-                  {subject.slug}
-                </code>
-                <span className="shrink-0 text-[11px] text-foreground-tertiary">
-                  {t('subjects.dialog.slugLocked')}
-                </span>
+            <div className="grid gap-3 min-[500px]:grid-cols-2">
+              <Field label={t('subjects.dialog.name')}>
+                <Input
+                  className="h-[38px]"
+                  data-initial-focus
+                  aria-label={t('subjects.dialog.name')}
+                  maxLength={120}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </Field>
+              <div className="min-w-0">
+                <div className="flex items-center justify-between gap-1 text-xs font-medium text-foreground-secondary">
+                  {t('subjects.dialog.slug')}
+                  <span className="text-[11px] font-normal">{t('subjects.dialog.slugLocked')}</span>
+                </div>
+                <div className="mt-1.5 flex min-h-[38px] items-center gap-2 rounded-lg border border-border bg-subtle/50 px-3 py-2 text-foreground-secondary">
+                  <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  <code className="min-w-0 font-mono text-xs [overflow-wrap:anywhere]">
+                    {subject.slug}
+                  </code>
+                </div>
               </div>
             </div>
 
@@ -493,7 +514,7 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
                 maxLength={500}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                rows={3}
+                rows={2}
               />
             </Field>
           </DialogSection>
@@ -516,15 +537,15 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
 
           <DialogSection title={t('subjects.dialog.sectionManage')}>
             <div className="divide-y divide-dashed divide-border-subtle">
-              <div className="flex items-center gap-3 pb-3.5">
+              <div className="subject-manage-row pb-3.5">
                 <span className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[9px] border border-border bg-subtle/50 text-foreground-secondary">
                   <Download className="h-4 w-4" aria-hidden />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="text-[12.5px] font-semibold text-foreground">
+                  <div className="text-[13px] font-semibold text-foreground">
                     {t('subjects.dialog.exportTitle')}
                   </div>
-                  <p className="text-[11.5px] leading-snug text-foreground-tertiary">
+                  <p className="text-xs leading-relaxed text-foreground-secondary">
                     {t('subjects.dialog.exportDescription')}
                   </p>
                 </div>
@@ -540,7 +561,7 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
                 </Button>
               </div>
 
-              <div className="flex items-center gap-3 pt-3.5">
+              <div className="subject-manage-row pt-3.5">
                 <span
                   className={cn(
                     'grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[9px] border',
@@ -554,21 +575,21 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <div
                     className={cn(
-                      'text-[12.5px] font-semibold',
+                      'text-[13px] font-semibold',
                       confirmArmed ? 'text-danger' : 'text-foreground',
                     )}
                   >
                     {t('subjects.dialog.delete')}
                   </div>
                   {confirmArmed ? (
-                    <p className="motion-content text-[11.5px] leading-snug text-danger">
+                    <p className="motion-content text-xs leading-relaxed text-danger [overflow-wrap:anywhere]">
                       {t('subjects.dialog.deleteWarning', {
                         name: subject.name,
                         count: subject.pageCount,
                       })}
                     </p>
                   ) : (
-                    <p className="text-[11.5px] leading-snug text-foreground-tertiary">
+                    <p className="text-xs leading-relaxed text-foreground-secondary">
                       {t('subjects.dialog.deleteDescription')}
                     </p>
                   )}
