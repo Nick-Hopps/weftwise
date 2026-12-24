@@ -161,6 +161,76 @@ describe('POST /api/reset', () => {
     expect(existsSync(join(dir, '.vault.lock'))).toBe(false);
   });
 
+  it('单主题重置只移除目标自动简介，新增正文后可重新生成', async () => {
+    const repo = await import('@/server/db/repos/subjects-repo');
+    const { POST } = await import('../route');
+    const subject = repo.create({ slug: 'books', name: '文学' });
+    const general = repo.getBySlug('general')!;
+    repo.saveGeneratedDescription(subject.id, '旧简介');
+    repo.saveGeneratedDescription(general.id, '其他主题简介');
+    mocks.resolveSubject.mockReturnValue({ subject, error: null });
+
+    expect((await POST(request({ subjectId: subject.id }))).status).toBe(200);
+    expect(repo.getById(subject.id)?.description).toBe('');
+    expect(repo.getById(subject.id)?.descriptionGenerated).toBeUndefined();
+    expect(repo.getById(general.id)).toMatchObject({ description: '其他主题简介', descriptionGenerated: true });
+
+    const { tryEnqueueSubjectDescription } = await import('@/server/services/subject-description-enqueue');
+    const { claim } = await import('@/server/jobs/queue');
+    tryEnqueueSubjectDescription(subject.id);
+    expect(claim('subject-description')).toBeNull();
+    const { upsertPage } = await import('@/server/db/repos/pages-repo');
+    upsertPage({
+      subjectId: subject.id, slug: 'poetry', title: '唐诗', summary: '诗歌赏析', tags: [],
+      path: 'wiki/books/poetry.md', contentHash: 'new', createdAt: '', updatedAt: '',
+    });
+    const metadata = await import('@/server/services/subject-metadata');
+    const generate = vi.spyOn(metadata, 'generateSubjectDescription').mockResolvedValue('唐诗赏析');
+    const { runSubjectDescriptionJob } = await import('@/server/services/subject-description-job');
+    tryEnqueueSubjectDescription(subject.id);
+    await runSubjectDescriptionJob(claim('subject-description')!);
+    expect(generate.mock.calls[0][2]).toEqual([{ title: '唐诗', summary: '诗歌赏析' }]);
+    expect(repo.getById(subject.id)).toMatchObject({ description: '唐诗赏析', descriptionGenerated: true });
+    generate.mockRestore();
+  });
+
+  it('全局重置清空保留的 general 的自动简介与来源', async () => {
+    const repo = await import('@/server/db/repos/subjects-repo');
+    const { POST } = await import('../route');
+    const general = repo.getBySlug('general')!;
+    repo.saveGeneratedDescription(general.id, '旧简介');
+    expect((await POST(request({ allSubjects: true }))).status).toBe(200);
+    expect(repo.getById(general.id)?.description).toBe('');
+    expect(repo.getById(general.id)?.descriptionGenerated).toBeUndefined();
+  });
+
+  it.each([false, true])('保留手动改写的简介（全局重置 %s）', async (allSubjects) => {
+    const repo = await import('@/server/db/repos/subjects-repo');
+    const { POST } = await import('../route');
+    const { id } = repo.getBySlug('general')!;
+    repo.saveGeneratedDescription(id, '旧简介');
+    mocks.resolveSubject.mockReturnValue({ subject: repo.getById(id), error: null });
+    repo.rename(id, { description: '手写背景' });
+    expect((await POST(request(allSubjects ? { allSubjects } : { subjectId: id }))).status).toBe(200);
+    expect(repo.getById(id)?.description).toBe('手写背景');
+    expect(repo.getById(id)?.descriptionGenerated).toBeUndefined();
+  });
+
+  it.each([false, true])('重建失败回滚自动简介和来源（全局重置 %s）', async (allSubjects) => {
+    const repo = await import('@/server/db/repos/subjects-repo');
+    const { POST } = await import('../route');
+    const subject = repo.getBySlug('general')!;
+    repo.saveGeneratedDescription(subject.id, '原简介');
+    mocks.resolveSubject.mockReturnValue({ subject, error: null });
+    mocks.rebuild.mockImplementation(() => {
+      expect(repo.getById(subject.id)?.description).toBe('');
+      expect(repo.getById(subject.id)?.descriptionGenerated).toBeUndefined();
+      throw new Error('rebuild failed');
+    });
+    await expect(POST(request(allSubjects ? { allSubjects } : { subjectId: subject.id }))).rejects.toThrow('rebuild failed');
+    expect(repo.getById(subject.id)).toMatchObject({ description: '原简介', descriptionGenerated: true });
+  });
+
   it('单 subject 与全局 reset 都清掉学习路线清单并纳入 commit', async () => {
     const subjectsRepo = await import('@/server/db/repos/subjects-repo');
     const subject = subjectsRepo.getBySlug('general')!;

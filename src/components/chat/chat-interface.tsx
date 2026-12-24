@@ -303,7 +303,7 @@ function ChatSession({
           throw new Error(body.error ?? `HTTP ${res.status}`);
         }
         await Promise.all(
-          ['pages', 'page-detail', 'graph', 'search', 'jobs', 'backlinks', 'context', 'frontmatter'].map(
+          ['subjects', 'pages', 'page-detail', 'graph', 'search', 'jobs', 'backlinks', 'context', 'frontmatter'].map(
             (key) => queryClient.invalidateQueries({ queryKey: [key] }),
           ),
         );
