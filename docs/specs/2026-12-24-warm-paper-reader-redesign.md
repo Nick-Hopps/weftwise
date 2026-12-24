@@ -28,8 +28,8 @@
 
 ## 实现记录
 
-- 样式落在 `src/app/globals.css`（暖灰 base/semantic 令牌、`.dark` 暖暗部、`.wiki-reading-*` 纸面与叠层、`paper-*` 拟物组件、表格/公式/代码覆盖），组件仅补类名与结构：`frontmatter-display.tsx`、`reading-connections.tsx`、`page-actions.tsx`、`article-toc.tsx`、`header.tsx`、`sidebar.tsx`、`tabs.tsx`、`html-source-frame.tsx`。
-- 配色同步：`mermaid-theme.ts`、`workspace-settings.css` 主题样张。
+- 样式落在 `src/app/globals.css`（暖灰 base/semantic 令牌、`.dark` 暖暗部、`.wiki-reading-*` 纸面与叠层、`paper-*` 拟物组件、表格/公式/代码覆盖），组件仅补类名与结构：`frontmatter-display.tsx`、`reading-connections.tsx`、`reading-footer.tsx`、`wiki-reading-view.tsx`、`page-actions.tsx`、`article-toc.tsx`、`header.tsx`、`sidebar.tsx`、`tabs.tsx`、`html-source-frame.tsx`。
+- 配色同步：`mermaid-theme.ts`、`workspace-settings.css` 主题样张、`workspace-tools.css` 主题书架激活态与封面混色。
 - 未改动：API、数据模型、路由、阅读偏好、高亮/批注/解释卡、对照、编辑与快捷键；侧栏默认宽度保持 256px。
 
 ## 评审与修复记录
@@ -42,6 +42,7 @@
   3. 新增 `--paper-gloss` 与 `--paper-gloss-strength` 令牌，标签、便签、公式卡、胶带与丝带高光在暗色下改为低强度暖金，不再出现亮白线。
   4. `PageActions` 对照按钮激活态补 `hover:bg-accent-subtle hover:text-accent-strong`，与顶栏按钮一致。
   5. `HtmlSourceFrame` 恢复白色 iframe 画布，避免暗色下无自带背景的 HTML 文档黑字压深色底。
-- **Minor 已修**：阴影令牌改暖棕基色；主题书架激活卡/胶囊的冷蓝混色改暖墨色；`TabsTrigger` 暗色激活改 `dark:bg-surface` 提升与轨道的区分；标签倾斜选择器覆盖无 `subjectSlug` 的回退分支；公式卡改为左右对称内距；相关背景链接补 `focus-ring` 与显式 outline；Mermaid secondary 色族对齐 warp 令牌并更新测试；补 `TagLink`、对照按钮 hover、便签 aria-label 与纸片/印章/便签对比度断言。
+- **Minor 已修**：阴影令牌改暖棕基色；主题书架激活卡/胶囊的冷蓝混色改暖墨色；`TabsTrigger` 暗色激活改 `dark:bg-surface`，恢复到改造前的胶囊对比（约 1.22:1，未超过基线）；标签倾斜选择器覆盖无 `subjectSlug` 的回退分支，并把 `sr-only` 移出 `.paper-tags` 避免 `nth-child` 错位；公式卡改为左右对称内距；相关背景链接补 `focus-ring` 与显式 outline；Mermaid secondary 色族对齐 warp 令牌并更新测试；H2 荧光笔底纹改 `--paper-highlight` 令牌；补 `TagLink`、对照按钮 hover、便签 aria-label 与纸片/印章/便签对比度断言。
 - **Minor 记入后续**：元信息分隔线在极窄宽度换行时可能孤悬，后续改为与日期同组；健康/命令面板/采集页签等既有分段控件保持现状（沿用既有状态逻辑）；`proseClassName` 的 H2/代码/表格/公式纸面样式同时作用于采集与编辑预览，视为统一的文章预览排版；AI 按钮保持 `h-8` 以对齐模式按钮。
 - **修复后实机复核**：1728 / 1440 / 1250 / 800 / 680 宽度与深色模式下，丝带与标题保持 10–89px 间距、680 隐藏纸边与丝带、文末文字左缘与正文一致，暗色高光无亮白线。
+- **复评**（`f3057b9f..b3941c5b`）：0 Critical、0 Important；首轮 5 条 Important 全部确认修复，11 条 Minor 的已修/已记录项核实属实。复评新增 3 条 Minor 已处理：标签倾斜 `nth-child` 错位（已修并补断言）、页签暗色对比措辞（已校正）、实现记录文件清单（已补全）。

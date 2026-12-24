@@ -52,6 +52,8 @@
   --paper-crease: 46 40 26;
   --paper-gloss: 255 255 255;
   --paper-gloss-strength: 1;
+  --paper-highlight: 238 209 138;
+  --paper-highlight-alpha: .52;
   --paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.06'/%3E%3C/svg%3E");
   --map-out:  86 107 222;
   --map-in:   15 157 142;
@@ -260,6 +262,8 @@
   --paper-crease: 0 0 0;
   --paper-gloss: 246 208 145;
   --paper-gloss-strength: .35;
+  --paper-highlight: 246 208 145;
+  --paper-highlight-alpha: .18;
   --paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
   --map-out: 144 165 255;
   --map-in: 65 203 182;
@@ -1238,13 +1242,16 @@
   width: fit-content;
   max-width: 100%;
   padding-bottom: 3px;
-  background-image: linear-gradient(180deg, transparent 66%, rgb(238 209 138 / .52) 66%, rgb(238 209 138 / .52) 95%, transparent 95%);
+  background-image: linear-gradient(
+    180deg,
+    transparent 66%,
+    rgb(var(--paper-highlight) / var(--paper-highlight-alpha)) 66%,
+    rgb(var(--paper-highlight) / var(--paper-highlight-alpha)) 95%,
+    transparent 95%
+  );
   background-repeat: no-repeat;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
-}
-.dark .wiki-prose > h2 {
-  background-image: linear-gradient(180deg, transparent 66%, rgb(246 208 145 / .18) 66%, rgb(246 208 145 / .18) 95%, transparent 95%);
 }
 /* 行内代码纸片 */
 .wiki-prose :not(pre) > code {

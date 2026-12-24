@@ -37,18 +37,20 @@ export default function FrontmatterDisplay({
       {(visible.length > 0 || date || minutes || actions) && (
         <div className="meta-row mt-4 text-xs text-foreground-tertiary">
           {visible.length > 0 && (
-            <div className="paper-tags min-w-0 max-w-full">
+            <>
               <span className="sr-only">{t('wiki.frontmatter.tags')}</span>
-              {visible.map((tag) =>
-                subjectSlug ? (
-                  <TagLink key={tag} tag={tag} subjectSlug={subjectSlug} size="base" />
-                ) : (
-                  <Tag key={tag} tone="neutral" size="base" className="paper-tag">
-                    {tag}
-                  </Tag>
-                ),
-              )}
-            </div>
+              <div className="paper-tags min-w-0 max-w-full">
+                {visible.map((tag) =>
+                  subjectSlug ? (
+                    <TagLink key={tag} tag={tag} subjectSlug={subjectSlug} size="base" />
+                  ) : (
+                    <Tag key={tag} tone="neutral" size="base" className="paper-tag">
+                      {tag}
+                    </Tag>
+                  ),
+                )}
+              </div>
+            </>
           )}
           {visible.length > 0 && (date || minutes || actions) && (
             <span aria-hidden className="paper-meta-divider" />

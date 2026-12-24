@@ -38,6 +38,7 @@ it('页头只显示一次日期、预计时长和来源入口，桌面工具栏�
   expect(article.queryByText('long-file-name.pdf')).toBeNull();
   expect(document.querySelector('header.paper-frontmatter')).toBeTruthy();
   expect(article.getAllByText(/transformers|attention/, { selector: '.paper-tag' })).toHaveLength(2);
+  expect(document.querySelector('.paper-tags')?.firstElementChild?.textContent).toBe('transformers');
   expect(document.querySelectorAll('.paper-frontmatter .paper-meta-divider')).toHaveLength(1);
   expect(document.querySelector('.paper-frontmatter .paper-minutes')?.textContent).toBe('About 2 min');
   expect(document.querySelectorAll('time')).toHaveLength(1);
