@@ -2,9 +2,9 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IngestResult } from '@/lib/contracts';
 import { UrlAuthenticationRequiredError } from '../../sources/url-fetcher';
 
-const mockSubjectState = vi.hoisted(() => ({ name: 'General', description: '' }));
+const mockSubjectState = vi.hoisted(() => ({ name: 'General', description: '', descriptionGenerated: false }));
 vi.mock('../../db/repos/subjects-repo', () => ({
-  getById: () => ({ id: 's1', slug: 'general', name: mockSubjectState.name, description: mockSubjectState.description, createdAt: '', updatedAt: '' }),
+  getById: () => ({ id: 's1', slug: 'general', ...mockSubjectState, createdAt: '', updatedAt: '' }),
 }));
 
 const pagesState = vi.hoisted(() => ({
@@ -216,6 +216,7 @@ describe('ingest-service', () => {
 
   beforeEach(() => {
     mockSubjectState.description = '';
+    mockSubjectState.descriptionGenerated = false;
     mockLoadedKind = 'raw';
     mockCheckpointHasAny = false;
     mockCheckpointClear.mockClear();
@@ -598,6 +599,15 @@ describe('ingest-service', () => {
     const planner = opts.steps.find(step => step.kind === 'sequence');
     expect(opts.initialInput.readerContext).toBe(description.trim() || undefined);
     expect(planner?.carryThrough).toContain('readerContext');
+  });
+
+  it('主题自动简介不作为读者自述传给采集流水线', async () => {
+    mockSubjectState.description = '主题自动简介';
+    mockSubjectState.descriptionGenerated = true;
+    mockRunPipeline.mockClear();
+    await handlers.get('ingest')!(makeJob(), vi.fn());
+    const [opts] = mockRunPipeline.mock.calls[0] as unknown as [{ initialInput: object }];
+    expect(opts.initialInput).not.toHaveProperty('readerContext');
   });
 
   it('initialInput 包含非空 languageDirective', async () => {

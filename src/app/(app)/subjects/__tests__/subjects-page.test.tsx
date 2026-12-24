@@ -13,6 +13,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   useUIStore.setState({ currentSubjectId: null });
+  useUIStore.getState().closeSubjectDialog();
 });
 
 it('主题读取失败与空列表分开，允许在原地重试', async () => {
@@ -197,4 +198,31 @@ it('当前主题显示封面胶囊与高亮，切换后高亮跟随，列表视�
   expect(ai().querySelector('.subject-title-row .subject-list-pill')?.textContent).toContain('当前');
   expect(network().getAttribute('data-active')).toBeNull();
   expect(network().querySelector('.subject-active-pill, .subject-list-pill')).toBeNull();
+});
+
+it('书架和列表的省略号只打开对应主题设置，缺失的来源数不补零', () => {
+  useUIStore.setState({ currentSubjectId: 'a' });
+  const client = new QueryClient();
+  client.setQueryData(['subjects'], [
+    { id: 'a', name: '网络', slug: 'network', pageCount: 3, sourceCount: 0, augmentationLevel: 'deep' },
+    { id: 'b', name: '音乐', slug: 'music', pageCount: 0, augmentationLevel: 'light' },
+  ]);
+  render(
+    <QueryClientProvider client={client}>
+      <I18nProvider initialLocale="zh-CN">
+        <SubjectsPage />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+
+  for (const view of ['书架视图', '列表视图']) {
+    fireEvent.click(screen.getByRole('button', { name: view }));
+    expect(screen.getAllByText('0 份来源')).toHaveLength(1);
+    const settings = screen.getByRole('button', { name: '音乐 的设置' });
+    expect(settings.getAttribute('aria-haspopup')).toBe('dialog');
+    fireEvent.click(settings);
+    expect(useUIStore.getState().subjectDialog).toMatchObject({ open: true, mode: 'edit', subjectId: 'b' });
+    expect(useUIStore.getState().currentSubjectId).toBe('a');
+    useUIStore.getState().closeSubjectDialog();
+  }
 });

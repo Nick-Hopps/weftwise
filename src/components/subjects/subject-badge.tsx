@@ -73,11 +73,11 @@ export function AppearancePicker({
 }) {
   const { t } = useI18n();
   return (
-    <fieldset disabled={disabled} className="min-w-0 space-y-3">
+    <fieldset disabled={disabled} className="grid min-w-0 gap-3" data-subject-color={value.color}>
       <legend className="sr-only">{t('subjects.dialog.sectionAppearance')}</legend>
-      <div className="space-y-1.5">
+      <div className="grid gap-1.5 min-[480px]:grid-cols-[52px_1fr] min-[480px]:items-center">
         <div className="text-xs font-medium text-foreground-secondary">{t('subjects.icons')}</div>
-        <div className="grid grid-cols-8 gap-1.5" role="group" aria-label={t('subjects.icons')}>
+        <div className="grid grid-cols-4 gap-1.5 min-[400px]:grid-cols-8" role="group" aria-label={t('subjects.icons')}>
           {SubjectAppearanceSchema.shape.icon.options.map((icon) => {
             const Icon = icons[icon];
             const label = t(`subjects.icon.${icon}`);
@@ -93,7 +93,7 @@ export function AppearancePicker({
                 className={cn(
                   'focus-ring grid h-9 place-items-center rounded-[9px] border transition-colors',
                   active
-                    ? 'border-accent bg-accent-subtle text-accent-strong'
+                    ? 'subject-icon-selected'
                     : 'border-border bg-surface text-foreground-secondary hover:border-border-strong hover:bg-subtle',
                 )}
               >
@@ -103,9 +103,9 @@ export function AppearancePicker({
           })}
         </div>
       </div>
-      <div className="space-y-1.5">
+      <div className="grid gap-1.5 min-[480px]:grid-cols-[52px_1fr] min-[480px]:items-center">
         <div className="text-xs font-medium text-foreground-secondary">{t('subjects.colors')}</div>
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('subjects.colors')}>
+        <div className="flex flex-wrap gap-1 min-[400px]:gap-2" role="group" aria-label={t('subjects.colors')}>
           {SubjectAppearanceSchema.shape.color.options.map((color) => {
             const label = t(`subjects.color.${color}`);
             const active = value.color === color;

@@ -1,7 +1,7 @@
 import * as queue from './queue';
 import { writeForAttempt } from '../db/repos/jobs-repo';
 import * as events from './events';
-import { cancelJobWithEvent, recordTransition } from './transition';
+import { cancelJobWithEvent, completeJobWithEvent, recordTransition } from './transition';
 import type { Job } from '@/lib/contracts';
 import { describeErrorMessage } from '@/lib/error-format';
 import { pruneOldOperations } from '../db/repos/operations-repo';
@@ -13,6 +13,9 @@ import {
 } from '../services/research-provenance-reconciler';
 import { getIngestConcurrency } from '../db/repos/settings-repo';
 
+// 已在业务事务中调用 completeJobWithEvent 的 handler 无需再次提交终态。
+export const COMPLETED_IN_TRANSACTION = Symbol('completed-in-transaction');
+
 type JobHandler = (
   job: Job,
   emit: (
@@ -20,7 +23,7 @@ type JobHandler = (
     message: string,
     data?: Record<string, unknown>
   ) => void
-) => Promise<Record<string, unknown>>;
+) => Promise<Record<string, unknown> | typeof COMPLETED_IN_TRANSACTION>;
 
 const handlers = new Map<string, JobHandler>();
 
@@ -210,13 +213,14 @@ async function runJob(job: Job): Promise<void> {
     return;
   }
 
+  const guardAttempt = job.type === 'ingest' || job.type === 'subject-description';
   const emit = (
     type: string,
     message: string,
     data?: Record<string, unknown>
   ): void => {
     const publish = () => events.emit(job.id, type, message, data);
-    if (job.type === 'ingest') writeForAttempt(job.id, job.attemptCount, publish);
+    if (guardAttempt) writeForAttempt(job.id, job.attemptCount, publish);
     else publish();
   };
 
@@ -233,10 +237,7 @@ async function runJob(job: Job): Promise<void> {
 
   try {
     const result = await handler(job, emit);
-    if (!recordTransition(
-      () => queue.complete(job.id, result, attempt),
-      job.id, 'job:completed', 'Job completed successfully', { result },
-    )) return;
+    if (result !== COMPLETED_IN_TRANSACTION && !completeJobWithEvent(job, result)) return;
     reconcileTerminalJob(job.id);
   } catch (error) {
     const errorMessage = describeErrorMessage(error);
@@ -251,7 +252,7 @@ async function runJob(job: Job): Promise<void> {
     if (action === 'cancelled') {
       // 用户取消：cancel 路由通常已把 job 落终态(failed)+清检查点；这里幂等兜底
       // （若仍为 running 则 requestCancel 会落终态），并补发 job:cancelled 区别于失败。
-      if (cancelJobWithEvent(job.id, job.type === 'ingest' ? attempt : undefined) !== 'cancelled') return;
+      if (cancelJobWithEvent(job.id, guardAttempt ? attempt : undefined) !== 'cancelled') return;
       reconcileTerminalJob(job.id);
     } else if (action === 'retry') {
       try {

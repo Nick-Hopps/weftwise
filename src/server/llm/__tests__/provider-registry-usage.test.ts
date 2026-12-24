@@ -102,6 +102,14 @@ describe('provider-registry usage 记账', () => {
     });
   });
 
+  it('默认模型调用保留实际任务的用量标签', async () => {
+    mocks.streamObject.mockReturnValue(streamObjectResultStub({ object: { slug: 'math' } }));
+    await generateStructuredOutput('subject:slug', z.object({ slug: z.string() }), 'sys', 'user',
+      { maxRetries: 0 }, { useDefaultRoute: true });
+    expect(mocks.resolveTask).toHaveBeenLastCalledWith('defaults', { maxRetries: 0 });
+    expect(mocks.recordUsage).toHaveBeenCalledWith(expect.objectContaining({ task: 'subject:slug' }));
+  });
+
   it('把调用方提供的 subjectId 写入用量归因', async () => {
     mocks.streamObject.mockReturnValue(streamObjectResultStub({
       object: { ok: true },

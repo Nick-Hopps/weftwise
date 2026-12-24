@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, BookOpen, Check, Ellipsis, FileText, Layers, Plus, LayoutGrid, List, Upload, X } from 'lucide-react';
+import { AlertTriangle, Check, Ellipsis, Layers, Plus, LayoutGrid, List, Upload, X } from 'lucide-react';
 import type { AugmentationLevel, SubjectListEntry } from '@/lib/contracts';
 import { useUIStore } from '@/stores/ui-store';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Tag } from '@/components/ui/tag';
 import { FilterInput } from '@/components/ui/filter-input';
+import { SubjectCounts } from '@/components/subjects/subject-counts';
 import { SubjectBadge, SubjectGlyph } from '@/components/subjects/subject-badge';
 import { useI18n } from '@/components/i18n-provider';
 import type { MessageKey } from '@/lib/i18n/messages';
@@ -307,20 +308,18 @@ function SubjectCard({
         className="subject-open"
       >
         <span className="subject-cover">
-          <SubjectGlyph icon={subject.icon} strokeWidth={1.4} className="subject-cover-wm" />
+          <SubjectGlyph icon={subject.icon} strokeWidth={1.2} className="subject-cover-wm" />
           <span className="subject-cover-top">
             <SubjectBadge subject={subject} size="md" />
-          </span>
-          <span className="subject-cover-bottom">
-            <span className="subject-cover-slug" title={subject.slug}>
-              {subject.slug}
-            </span>
             {isActive && !listView && (
               <span className="subject-active-pill">
                 <Check aria-hidden />
                 {t('subjects.active')}
               </span>
             )}
+          </span>
+          <span className="subject-cover-slug" title={subject.slug}>
+            {subject.slug}
           </span>
         </span>
         <span className="subject-body">
@@ -339,26 +338,14 @@ function SubjectCard({
             {subject.description || t('subjects.noDescription')}
           </span>
           <span className="subject-meta">
-            <span className="subject-meta-item">
-              <FileText aria-hidden />
-              {t('subjects.pages', { count: subject.pageCount })}
-            </span>
-            {subject.sourceCount !== undefined && (
-              <>
-                <span className="subject-meta-sep" aria-hidden />
-                <span className="subject-meta-item">
-                  <BookOpen aria-hidden />
-                  {t('subjects.sources', { count: subject.sourceCount })}
-                </span>
-              </>
-            )}
+            <SubjectCounts subject={subject} />
             <span className="subject-level">{t(AUGMENTATION_LABEL_KEYS[subject.augmentationLevel])}</span>
           </span>
         </span>
       </button>
       <IconButton
         className="subject-dots"
-        size="sm"
+        aria-haspopup="dialog"
         aria-label={t('subjects.settingsFor', { name: subject.name })}
         title={t('subjects.settingsFor', { name: subject.name })}
         onClick={onSettings}

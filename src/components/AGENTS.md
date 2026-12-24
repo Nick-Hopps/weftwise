@@ -25,7 +25,8 @@
 - **阅读切页**：Shell 和 Header 按字段订阅，rememberPage 同主题同路径跳过持久化。优先使用服务端下发的 headings，缺省才解析目录。无来源页不读取分栏偏好。同主题过渡保留停靠检查器的槽位，身份就绪后才挂载关联和信息查询，跨主题或离开阅读立即清理。关联和信息使用独立的 page-detail 元数据缓存，只可从成功且未失效的完整详情初始化，不能向聊天提供缺少正文的响应。
 - **Mermaid**：正文在距离视口 300px 内触发绘图，预览和无 IntersectionObserver 的环境立即渲染。按源码与明暗主题缓存最近 32 张成功的图，挂载时区分实例 ID。渲染失败显示源码，保留空绘图容器供切回主题时恢复。
 - **公式复制**：块级公式保留 CopyTool，行内公式共用 InlineMathTools 的无文本按钮模板和点击处理，模板引用保持稳定以保留未变公式的 Range。链接内禁用媒体增强。
-- **主题卡片与弹窗**：书架卡片采用「封面区 + 内容区」，当前主题用深色主题封面、白底「当前」胶囊与主题色投影标识，不另加描边高亮，仅保留卡片自身 1px 主题色边框；列表视图把封面缩为左侧色块并把当前标记移到标题旁。主题设置弹窗为单栏四段（编辑模式含「管理与危险操作」），不放卡片预览，头部徽标跟随图标/颜色草稿实时变化。
+- **主题信息生成** 新建时留空 slug 由服务端在提交时生成，提交时同步拦截重复请求，等待创建时锁定表单内容并允许关闭，失败恢复编辑并展开自定义框。编辑弹窗按字段保存草稿，后台补全和跨窗口刷新仅更新未改字段，图标与颜色分别处理。改回缓存值的字段退出草稿，后续更新不回写旧值。`GlobalJobTracker` 对描述完成静默刷新主题缓存，包括两轮查询之间结束的任务。同轮有其他完成任务时共用一次主题列表刷新。
+- **主题卡片与弹窗**：书架采用带纸纹和图标水印的封面，当前主题用深色封面、徽标旁的白底「当前」胶囊与主题色投影标识，仅保留自身 1px 主题色边框。列表将标记移到标题旁，宽列表统计靠右，窄列表统计独占底行。设置弹窗为单栏四段（编辑模式含「管理与危险操作」），编辑时固定显示已保存的名称和统计，徽标与底纹跟随草稿外观。卡片与弹窗共用 `SubjectCounts`，来源数未知时省略，零值照常显示。
 - **Health 门控边界**：`health/health-view.tsx` 与 `remediation-ui.ts` 按 `action + target` 粒度门控（逐条与批量互不阻塞），客户端仅渲染服务端 `HealthSnapshot.remediations` 返回的 plan 动作，不按 finding type 猜测动作。
 
 ## 成员清单
@@ -52,7 +53,7 @@
 | `health/` | `health-view.tsx`, `finding-browser.tsx`, `finding-row.tsx`, `lint-findings.ts`, `remediation-ui.ts`, `postcondition-summary.ts`, `research-backlog-section.tsx`, `research-brief-dialog.tsx`, `research-candidates-dialog.tsx` | 知识库体检工作台、按 `action+target` 门控的逐条/批量处置、研究提示词弹窗与候选审批/取文确认 |
 | `history/` | `operation-list.tsx`, `operation-diff.tsx`, `revert-button.tsx` | 版本历史与阅读记录双栏视图、按文件分类 diff 与前向 Saga 确认回滚 |
 | `sources/` | `sources-view.tsx` | 来源目录、格式筛选、有界预览及孤儿来源重采/删除 |
-| `subjects/` | `subject-badge.tsx`, `subject-dialog.tsx`, `import-conflict-dialog.tsx`, `augmentation-field.tsx`, `page-subject-sync.tsx`, `subjects-api.ts`, `use-subject-directory.ts` | 主题外观、创建/编辑弹窗、ZIP 导入冲突处理、目录查询与页面声明主题同步 |
+| `subjects/` | `subject-badge.tsx`, `subject-counts.tsx`, `subject-dialog.tsx`, `import-conflict-dialog.tsx`, `augmentation-field.tsx`, `page-subject-sync.tsx`, `subjects-api.ts`, `use-subject-directory.ts` | 主题外观、创建/编辑弹窗、ZIP 导入冲突处理、目录查询与页面声明主题同步 |
 | `tags/` | `tags-index-view.tsx`, `tag-pages-view.tsx`, `tag-review-queue.tsx`, `tag-governance-dialog.tsx`, `tag-governance-state.ts`, `use-tag-search-params.ts`, `tags-route-fallback.tsx` | 标签索引、多标签 AND/OR 组合浏览、Review 队列与 Rename/Merge/Delete 审批治理 |
 | `tasks/` | `task-center.tsx`, `task-detail.tsx`, `task-actions.tsx` | 跨主题任务中心列表、全量历史 SSE 日志详情及取消/重试/URL 认证动作 |
 | `shared/` | `weftwise-mark.tsx`, `reading-ring.tsx`, `global-job-tracker.tsx`, `jobs-panel.tsx`, `jobs-panel-state.ts`, `task-status.tsx`, `job-detail-dialog.tsx`, `tool-activity-icon.tsx`, `url-auth-recovery-state.ts`, `scrollbar-autohide.tsx` | 双带 w 标志、阅读进度环、全局任务轮询/通知面板、工具活动图标与浮动滚动条 |

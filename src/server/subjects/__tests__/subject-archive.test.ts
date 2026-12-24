@@ -141,7 +141,9 @@ describe('export → import round-trip', () => {
     const original = subjectsRepo.create({ slug: 'no-rp', name: 'No RP' });
     seedVault('no-rp');
     indexTouchedPages(original.id, ['index', 'alpha']);
-    await importSubjectArchive(exportSubjectArchive(original), { slugOverride: 'no-rp-copy' });
+    const { subject } = await importSubjectArchive(exportSubjectArchive(original), { slugOverride: 'no-rp-copy' });
+    const { list } = await import('@/server/jobs/queue');
+    expect(list({ type: 'subject-description' }).map(job => job.subjectId)).toEqual([subject.id]);
     const { simpleGit } = await import('simple-git');
     const tracked = await simpleGit(vaultDir).raw(['ls-files', 'wiki/no-rp-copy']);
     expect(tracked).toContain('wiki/no-rp-copy/alpha.md');
@@ -212,4 +214,21 @@ it('新 ZIP 往返保留主题标识，旧清单缺省使用默认标识，不�
   archive.updateFile('manifest.json', Buffer.from(JSON.stringify(data)));
   const legacy = await importSubjectArchive(archive.toBuffer(), { slugOverride: 'legacy' });
   expect(legacy.subject).toMatchObject({ icon: 'book', color: 'indigo' });
+});
+
+it('自动简介来源随 ZIP 往返，旧清单按手填读取', async () => {
+  const { subjectsRepo, exportSubjectArchive, importSubjectArchive } = await setup();
+  const source = subjectsRepo.create({ slug: 'auto', name: '自动' });
+  seedVault(source.slug);
+  subjectsRepo.saveGeneratedDescription(source.id, '音乐史');
+  const zip = exportSubjectArchive(subjectsRepo.getById(source.id)!);
+  const { subject } = await importSubjectArchive(zip, { slugOverride: 'copied' });
+  expect(subjectsRepo.getById(subject.id)).toMatchObject({ description: '音乐史', descriptionGenerated: true });
+  const legacy = new AdmZip(zip);
+  const manifest = JSON.parse(legacy.readAsText('manifest.json'));
+  delete manifest.subject.descriptionGenerated;
+  legacy.updateFile('manifest.json', Buffer.from(JSON.stringify(manifest)));
+  const copy = await importSubjectArchive(legacy.toBuffer(), { slugOverride: 'legacy-desc' });
+  expect(copy.subject.description).toBe('音乐史');
+  expect(copy.subject.descriptionGenerated).toBeFalsy();
 });

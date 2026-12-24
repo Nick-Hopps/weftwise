@@ -11,6 +11,7 @@
 ## 核心约束与边界
 
 - **契约单一真实源**：`contracts.ts` 定义所有跨前后端共享的类型与 Zod schema（Subject、WikiPage、Job、Source、HealthSnapshot、PendingAction、ResearchRun、ReadingProgress、ExplainCard、Highlight、ModelSettings 等），不得在 `src/server/` 下定义跨端契约。
+- **主题描述** `Job.type` 包含 `subject-description`，中英文任务名称同步维护。`Subject` 与列表项的 `descriptionGenerated` 仅自动生成时为 true，旧数据缺省视为手填。
 - **正文字体**：`ReadingFontSchema` 在设置接口和全局偏好存储中共用，允许 `serif`（默认宋体）、`sans`（黑体）和 `wenkai`（霞鹜文楷）。
 - **客户端通信**：`api-fetch.ts` 统一封装 `apiFetch` 与 `useApiFetch()`（GET 自动附 `?subjectId=`，跳过 `SUBJECT_AGNOSTIC` 路径；POST/PUT/PATCH 由调用方在 body 显式传 `subjectId`），禁止组件手写裸 `fetch('/api/...')`。
 - **数学定界符零依赖**：`math-delimiters.ts` 必须保持零 React / 零 DOM 依赖，因为服务端 Saga（`createChangeset`）、Subject ZIP 导入与 repair 脚本都会在 Node 进程中 import 它。
@@ -26,7 +27,7 @@
 | `contracts.ts` | 全应用领域类型与 Zod schema 单一真实源，含用量时间窗 `UsageWindow`、任务与模型分组及服务器时间趋势 `UsageReport`、九种 CLI 白名单 `MODEL_CLI_IDS` 与发现响应 `ModelDiscoverySchema`，以 `ModelAccount` 区分可路由的七种客户端（含 Pi、Qwen Code、OpenCode）与 `ModelConnections` 中可主动查询的登录状态 |
 | `api-fetch.ts` | 客户端 `apiFetch` 与自动注入 `subjectId` 的 `useApiFetch()` hook |
 | `cn.ts` | `tailwind-merge` + `clsx` 类名合并器 |
-| `slug.ts` | URL-safe slug 规范化与 `SUBJECT_SLUG_RE`（与 `server/wiki/page-identity.ts` 配合） |
+| `slug.ts` | 生成值和手填值共用的主题 slug 规范化、长度上限与 `SUBJECT_SLUG_RE`（与 `server/wiki/page-identity.ts` 配合） |
 | `route-params.ts` | `wikiSlugFromPath` 逐段解码阅读/编辑路径 slug |
 | `path-display.ts` | 安全解码路径 slug，并在同批结果中给同主题同名页补路径 |
 | `title-slug-map.ts` | 构建大小写兼容的 `title → slug` 映射 |

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { SelectionVersionSchema } from '@/lib/contracts';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
+import { subjectReaderContext } from '@/server/profile/subject-reader-context';
 import { resolveSubjectFromRequest } from '@/server/middleware/subject';
 import { getWikiLanguage } from '@/server/db/repos/settings-repo';
 import * as cardsRepo from '@/server/db/repos/explain-cards-repo';
@@ -133,7 +134,7 @@ export async function POST(request: NextRequest) {
           pageSummary: prepared.pageSummary,
           section: card.section,
           difficulties: prepared.difficulties,
-          readerContext: subject!.description?.trim() || undefined,
+          readerContext: subjectReaderContext(subject!),
           ctx: { language: getWikiLanguage() },
         });
         const result = streamTextResponse(

@@ -7,7 +7,7 @@ import {
 } from '@/lib/contracts';
 
 export interface CreateSubjectPayload extends Partial<SubjectAppearance> {
-  slug: string;
+  slug?: string;
   name: string;
   description: string;
   augmentationLevel: AugmentationLevel;
@@ -43,13 +43,19 @@ export async function patchSubject(payload: PatchSubjectPayload): Promise<Subjec
   return res.json();
 }
 
+export class SubjectSlugGenerationError extends Error {}
+
 export async function createSubject(payload: CreateSubjectPayload): Promise<SubjectListEntry> {
   const res = await apiFetch('/api/subjects', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error(await readError(res));
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    if (body?.code === 'slug-generation-failed') throw new SubjectSlugGenerationError(body.error);
+    throw new Error(body?.error ?? `HTTP ${res.status}`);
+  }
   return res.json();
 }
 

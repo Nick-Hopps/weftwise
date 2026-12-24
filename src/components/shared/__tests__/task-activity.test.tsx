@@ -385,3 +385,30 @@ it('重领后首页用任务轮次过滤无归属的旧小节，收到本轮信�
   send('ingest:parsing', {});
   expect(screen.getByTestId('activity').dataset.phase).toBe('0');
 });
+
+it('两次轮询间完成的主题描述只刷新一次主题列表', async () => {
+  client.setQueryData(['subjects'], []);
+  mount();
+  await waitFor(() => expect(client.getQueryData(['job-overview'])).toBeTruthy());
+  const invalidate = vi.spyOn(client, 'invalidateQueries');
+  overview.recent = [row('describe', 'completed', 'subject-description')];
+  await update();
+  const refreshes = () => invalidate.mock.calls.filter(([options]) => options?.queryKey?.[0] === 'subjects');
+  await waitFor(() => expect(refreshes()).toHaveLength(1));
+  await update();
+  expect(refreshes()).toHaveLength(1);
+  expect(router.refresh).not.toHaveBeenCalled();
+});
+
+it('采集和轮询间的主题描述同时完成时，主题列表只刷新一次', async () => {
+  overview.active = [row('collect')];
+  mount();
+  await screen.findByText(/collect queued/);
+  const invalidate = vi.spyOn(client, 'invalidateQueries');
+  overview.active = [];
+  overview.recent = [row('describe', 'completed', 'subject-description'), row('collect', 'completed')];
+  await update();
+  const count = (key: string) => invalidate.mock.calls.filter(([options]) => options?.queryKey?.[0] === key).length;
+  await waitFor(() => expect(count('sources')).toBe(1));
+  expect(count('subjects')).toBe(1);
+});

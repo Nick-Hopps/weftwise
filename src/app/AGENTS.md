@@ -31,7 +31,7 @@
 | `icon.svg` / `apple-icon.png` / `opengraph-image.png` / `opengraph-image.alt.txt` | 自适应双带 w 图标、Apple touch icon 与分享图资产 |
 | `globals.css` | Tailwind、明暗配色、纸面、高亮混合与全局样式令牌。正文与设置样张用 `data-reading-font` 切换字体。霞鹜文楷由根布局引入 `lxgw-wenkai-webfont` 常规体，浏览器按需加载本地分片，许可见 `public/fonts/lxgw-wenkai-LICENSE.txt` |
 | `exploration.css` | 探索首页、续读卡片与局部图容器样式 |
-| `workspace-tools.css` | 编辑、采集、书架与知识管理页布局样式 |
+| `workspace-tools.css` | 编辑、采集、书架与知识管理页布局样式，含按容器宽度排布的主题列表和主题弹窗样式 |
 | `workspace-settings.css` | 设置中心双栏布局、预览、AI 与模型页签、任务行与 API 列表的小屏适配样式 |
 | `workspace-tasks.css` | 顶栏任务面板、消息提示与阶段指示样式 |
 | `motion.css` | 路由、弹窗、抽屉、侧栏与按钮过渡动画（110/180/220ms 令牌） |
@@ -74,8 +74,8 @@
 
 | 路径 | 方法 | 职责 |
 |------|------|------|
-| `api/subjects/route.ts` | GET / POST | 列出主题（含外观/页数/来源数）/ 创建主题 |
-| `api/subjects/[id]/route.ts` | GET / PATCH / DELETE | 主题详情 / 更新信息（改名经 Saga 同步元页面标题）/ 级联删除（零主题时补 `general`） |
+| `api/subjects/route.ts` | GET / POST | 列出主题（含外观/页数/来源数）/ 创建时省略 slug 则由默认模型生成并自动避重，失败返回 502；手填重名返回 409 |
+| `api/subjects/[id]/route.ts` | GET / PATCH / DELETE | 主题详情 / 更新信息（改名经 Saga 同步元页面标题，清空描述按正文情况入队补全）/ 级联删除（零主题时补 `general`） |
 | `api/subjects/[id]/export/route.ts` | GET | 持 vault 锁导出主题 ZIP 归档 |
 | `api/subjects/import/route.ts` | POST | 导入主题 ZIP 归档（上限 200MB，冲突 409） |
 | `api/pages/route.ts` | GET | 列出当前主题页面（按学习路线排序，meta 页置后） |
@@ -128,7 +128,7 @@
 | `api/mastery/route.ts` | GET | 全量 lite / 单页完整 verdict / `due=1` 到期复习清单 |
 | `api/quiz-variant/route.ts` | POST | 校验测验块指纹后生成临时换情境练习题（无写入） |
 | `api/reading-progress/route.ts` | GET / POST | 跨设备阅读进度读取/差异对比与 `save`/`acknowledge` 写入 |
-| `api/explain-cards/route.ts` | GET / POST / PATCH | 列出、流式生成/重试或整页折叠深入解释卡片 |
+| `api/explain-cards/route.ts` | GET / POST / PATCH | 读者背景排除自动生成的主题简介。列出、流式生成/重试或整页折叠深入解释卡片 |
 | `api/explain-cards/[id]/route.ts` | PATCH / DELETE | 带基准编辑、折叠、释放超时生成或删除解释卡片 |
 | `api/explain-cards/[id]/merge/route.ts` | POST | 带基准将解释卡片与引用例图经同一 Saga 并入正文 |
 | `api/highlights/route.ts` | GET / POST | 列出或创建单块选区高亮（DB 主存） |

@@ -1,15 +1,15 @@
 import { randomUUID } from 'crypto';
-import { eq, asc, sql } from 'drizzle-orm';
+import { eq, asc, sql, and, notInArray } from 'drizzle-orm';
 import { getDb, getRawDb } from '../client';
-import { subjects, subjectAppearance, pages, sources } from '../schema';
+import { subjects, subjectAppearance, subjectGeneratedDescriptions, pages, sources } from '../schema';
 import {
   DEFAULT_SUBJECT_APPEARANCE,
   SubjectAppearanceSchema,
   type Subject,
   type SubjectAppearance,
 } from '@/lib/contracts';
-import { SUBJECT_SLUG_RE } from '@/lib/slug';
-import { GENERAL_SUBJECT_SLUG } from '@/server/wiki/page-identity';
+import { MAX_SUBJECT_SLUG_LENGTH, SUBJECT_SLUG_RE } from '@/lib/slug';
+import { GENERAL_SUBJECT_SLUG, META_PAGE_SLUGS } from '@/server/wiki/page-identity';
 
 /** 自动生成兜底 project 时用的显示名（slug 固定为 GENERAL_SUBJECT_SLUG）。 */
 const DEFAULT_SUBJECT_NAME = 'General';
@@ -34,9 +34,10 @@ export class SubjectError extends Error {
 // 老主题没有外观行，读取时补默认值，避免启动时为全部历史主题写入。
 function subjectQuery() {
   return getDb()
-    .select({ subject: subjects, appearance: subjectAppearance })
+    .select({ subject: subjects, appearance: subjectAppearance, generatedId: subjectGeneratedDescriptions.subjectId })
     .from(subjects)
-    .leftJoin(subjectAppearance, eq(subjectAppearance.subjectId, subjects.id));
+    .leftJoin(subjectAppearance, eq(subjectAppearance.subjectId, subjects.id))
+    .leftJoin(subjectGeneratedDescriptions, eq(subjectGeneratedDescriptions.subjectId, subjects.id));
 }
 
 export function listSubjects(): Subject[] {
@@ -66,6 +67,21 @@ export interface CreateSubjectInput extends Partial<SubjectAppearance> {
   slug: string;
   name: string;
   description?: string;
+  /** 仅 ZIP 导入可恢复来源，公开创建接口不接收此字段。 */
+  descriptionGenerated?: boolean;
+}
+
+/** 模型返回之后才加写锁，名称相同的并发请求也能各自取得唯一 slug。 */
+export function createWithGeneratedSlug(input: CreateSubjectInput): Subject {
+  return getRawDb().transaction(() => {
+    const taken = getRawDb().prepare('SELECT 1 FROM subjects WHERE slug = ?');
+    let slug = input.slug;
+    for (let i = 2; taken.get(slug); i++) {
+      const suffix = '-' + i;
+      slug = input.slug.slice(0, MAX_SUBJECT_SLUG_LENGTH - suffix.length).replace(/-+$/, '') + suffix;
+    }
+    return create({ ...input, slug });
+  }).immediate();
 }
 
 export function create(input: CreateSubjectInput): Subject {
@@ -96,6 +112,10 @@ export function create(input: CreateSubjectInput): Subject {
   getDb().transaction((tx) => {
     const { icon, color, ...row } = subject;
     tx.insert(subjects).values(row).run();
+    if (input.descriptionGenerated && subject.description) {
+      tx.insert(subjectGeneratedDescriptions).values({ subjectId: subject.id }).run();
+      subject.descriptionGenerated = true;
+    }
     if (input.icon || input.color) {
       tx.insert(subjectAppearance).values({ subjectId: subject.id, icon, color }).run();
     }
@@ -208,6 +228,9 @@ export function rename(id: string, input: RenameSubjectInput): Subject {
 
   return getDb().transaction((tx) => {
     tx.update(subjects).set(updates).where(eq(subjects.id, id)).run();
+    if (input.description !== undefined) {
+      tx.delete(subjectGeneratedDescriptions).where(eq(subjectGeneratedDescriptions.subjectId, id)).run();
+    }
     const { icon, color } = input;
     if (icon || color) {
       tx.insert(subjectAppearance)
@@ -219,18 +242,48 @@ export function rename(id: string, input: RenameSubjectInput): Subject {
   });
 }
 
+/** 在描述任务的写回事务中调用，不覆盖已经填写的描述。 */
+export function saveGeneratedDescription(id: string, description: string): boolean {
+  return getDb().transaction((tx) => {
+    const changed = tx.update(subjects).set({ description, updatedAt: new Date().toISOString() })
+      .where(and(eq(subjects.id, id), eq(subjects.description, ''), eq(subjects.maintenanceState, 'active')))
+      .run();
+    if (!changed.changes) return false;
+    tx.insert(subjectGeneratedDescriptions).values({ subjectId: id }).run();
+    return true;
+  });
+}
+
+const nonMetaPage = sql`NOT EXISTS (
+  SELECT 1 FROM json_each(CASE WHEN json_valid(${pages.tags}) THEN ${pages.tags} ELSE '[]' END)
+  WHERE value = 'meta'
+)`;
+
+/** 仅取当前主题的标题和摘要，限制读取量，避免向模型发送整篇原文。 */
+export function descriptionSeed(subjectId: string, limit = 32) {
+  const db = getDb();
+  const subject = db.select({ name: subjects.name, epoch: subjects.mutationEpoch })
+    .from(subjects)
+    .where(and(eq(subjects.id, subjectId), eq(subjects.description, ''), eq(subjects.maintenanceState, 'active')))
+    .get();
+  if (!subject) return null;
+  const samples = db.select({
+    title: sql<string>`substr(${pages.title}, 1, 120)`,
+    summary: sql<string>`substr(coalesce(${pages.summary}, ''), 1, 180)`,
+  }).from(pages)
+    .where(and(eq(pages.subjectId, subjectId), nonMetaPage, notInArray(pages.slug, [...META_PAGE_SLUGS])))
+    .orderBy(asc(pages.slug))
+    .limit(limit)
+    .all();
+  return samples.length ? { ...subject, pages: samples } : null;
+}
+
 export function countPages(subjectId: string): number {
   const db = getDb();
   const result = db
     .select({ count: sql<number>`count(*)` })
     .from(pages)
-    .where(
-      sql`${pages.subjectId} = ${subjectId}
-      AND NOT EXISTS (
-        SELECT 1 FROM json_each(CASE WHEN json_valid(${pages.tags}) THEN ${pages.tags} ELSE '[]' END)
-        WHERE value = 'meta'
-      )`,
-    )
+    .where(and(eq(pages.subjectId, subjectId), nonMetaPage))
     .get();
   return Number(result?.count ?? 0);
 }
@@ -248,7 +301,9 @@ export function countSources(subjectId: string): number {
 function rowToSubject({
   subject: row,
   appearance,
+  generatedId,
 }: {
+  generatedId: string | null;
   subject: typeof subjects.$inferSelect;
   appearance: typeof subjectAppearance.$inferSelect | null;
 }): Subject {
@@ -259,6 +314,7 @@ function rowToSubject({
     slug: row.slug,
     name: row.name,
     description: row.description,
+    ...(generatedId && { descriptionGenerated: true }),
     augmentationLevel: (row.augmentationLevel ?? 'standard') as Subject['augmentationLevel'],
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

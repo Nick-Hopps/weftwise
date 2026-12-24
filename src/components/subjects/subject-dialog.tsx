@@ -4,14 +4,15 @@
  * SubjectDialog —— 创建/编辑 subject 的统一弹窗（含删除）。
  * 由 ui-store 的瞬态 subjectDialog 状态驱动，全局挂载一次（providers.tsx）。
  * 单栏布局：基本信息 / 主题外观 / 内容增强；编辑模式追加管理与危险操作。
- * 头部徽标跟随草稿外观实时变化，作为外观选择的即时反馈。
+ * 编辑时头部保留已保存的名称和统计，徽标与底纹跟随草稿外观。
  */
 
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronRight, Download, Lock, Trash2, X } from 'lucide-react';
 import { normalizeSubjectSlug, sanitizeSubjectSlugInput } from '@/lib/slug';
+import { SubjectCounts } from './subject-counts';
 import { AppearancePicker, SubjectBadge } from './subject-badge';
 import {
   DEFAULT_SUBJECT_APPEARANCE,
@@ -28,7 +29,9 @@ import { useSwitchSubject } from '@/hooks/use-switch-subject';
 import {
   fetchSubjects,
   createSubject,
+  SubjectSlugGenerationError,
   patchSubject,
+  type PatchSubjectPayload,
   deleteSubject,
   downloadSubjectExport,
 } from '@/components/subjects/subjects-api';
@@ -92,33 +95,54 @@ export function SubjectDialog() {
 function DialogHeader({
   title,
   subtitle,
+  subject,
   appearance,
   active,
   onClose,
 }: {
   title: string;
-  subtitle: string;
+  subtitle?: string;
+  subject?: SubjectListEntry;
   appearance: SubjectAppearance;
   active?: boolean;
   onClose: () => void;
 }) {
   const { t } = useI18n();
   return (
-    <div data-dialog-header className="flex shrink-0 items-start gap-3.5 border-b border-border px-6 py-5">
+    <div
+      data-dialog-header
+      data-subject-color={appearance.color}
+      className="subject-dialog-header flex shrink-0 items-center gap-3 px-4 py-4 sm:px-6"
+    >
       <SubjectBadge subject={appearance} size="lg" />
       <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 id="subject-dialog-title" className="text-lg font-semibold tracking-tight text-foreground">
-            {title}
+        <div className="flex items-center gap-2">
+          <h2
+            id="subject-dialog-title"
+            className="line-clamp-2 text-base font-semibold leading-tight tracking-tight text-foreground [overflow-wrap:anywhere] sm:text-lg"
+            title={subject?.name}
+          >
+            {subject ? (
+              <>
+                <span className="sr-only">{title} </span>
+                {subject.name}
+              </>
+            ) : title}
           </h2>
           {active && (
-            <Tag tone="accent" size="sm">
+            <Tag tone="accent" size="sm" className="shrink-0">
               <Check className="h-3 w-3" strokeWidth={3} aria-hidden />
               {t('subjects.active')}
             </Tag>
           )}
         </div>
-        <p className="mt-0.5 text-xs text-foreground-tertiary">{subtitle}</p>
+        {subject ? (
+          <p className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs tabular-nums sm:gap-x-3 text-foreground-secondary">
+            <SubjectCounts subject={subject} />
+          </p>
+        ) : (
+          <p className="mt-0.5 text-xs text-foreground-secondary">{subtitle}</p>
+        )}
       </div>
       <IconButton
         className="h-[34px] w-[34px] shrink-0 rounded-[9px]"
@@ -134,8 +158,8 @@ function DialogHeader({
 function DialogSection({ title, children }: { title: string; children: React.ReactNode }) {
   const titleId = useId();
   return (
-    <section aria-labelledby={titleId} className="flex flex-col gap-3 py-[18px]">
-      <h3 id={titleId} className="text-xs font-semibold tracking-[.01em] text-foreground-secondary">
+    <section aria-labelledby={titleId} className="flex flex-col gap-3 py-4">
+      <h3 id={titleId} className="text-sm font-semibold tracking-tight text-foreground">
         {title}
       </h3>
       {children}
@@ -168,9 +192,9 @@ function DialogFooter({
 }) {
   const { t } = useI18n();
   return (
-    <div className="flex shrink-0 items-center gap-2.5 border-t border-border bg-surface px-6 py-3.5">
+    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2.5 border-t border-border bg-surface px-4 py-3 sm:px-6">
       {error ? (
-        <p role="alert" className="min-w-0 flex-1 text-xs text-danger">
+        <p role="alert" className="max-h-20 min-w-0 basis-full overflow-y-auto text-xs text-danger [overflow-wrap:anywhere] min-[480px]:flex-1">
           {error}
         </p>
       ) : (
@@ -193,18 +217,22 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
 
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
-  const [slugTouched, setSlugTouched] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [appearance, setAppearance] = useState(DEFAULT_SUBJECT_APPEARANCE);
   const [description, setDescription] = useState('');
   const [augmentation, setAugmentation] = useState<AugmentationLevel>(DEFAULT_AUGMENTATION_LEVEL);
   const [error, setError] = useState<string | null>(null);
 
-  // 提交/预览口径：把宽松输入态（可能带末尾连字符）收口为最终规范 slug。
-  const effectiveSlug = normalizeSubjectSlug(slug || name);
+  // 手填框留空或清空时，提交时再由默认模型生成。
+  const effectiveSlug = normalizeSubjectSlug(slug);
 
+  // 同一批提交事件可能先于 isPending 的渲染，需同步拦截。
+  const creating = useRef(false);
   const mutation = useMutation({
     mutationFn: createSubject,
+    onSettled: () => {
+      creating.current = false;
+    },
     onSuccess: (subject) => {
       // 乐观写入 ['subjects'] 缓存：确保切到新 subject 时 SubjectsBootstrap 能在列表里找到它，
       // 否则后台 refetch 未回来前 bootstrap 会把它当"悬空选择"强制重置回 general。
@@ -219,24 +247,28 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
       // 创建后自动切入新 subject 并落到仪表盘（空态 ingest hero 引导加内容）。
       switchSubject({ id: subject.id, slug: subject.slug }, { navigateTo: '/' });
     },
-    onError: (err: Error) => setError(err.message),
+    onError: (err: Error) => {
+      if (err instanceof SubjectSlugGenerationError) {
+        setCustomizeOpen(true);
+        setError(t('subjects.dialog.slugError'));
+      } else {
+        setError(err.message);
+      }
+    },
   });
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (creating.current) return;
     setError(null);
     if (!name.trim()) {
       setError(t('subjects.dialog.nameRequired'));
       return;
     }
-    if (!effectiveSlug) {
-      setError(t('subjects.dialog.slugError'));
-      setCustomizeOpen(true);
-      return;
-    }
+    creating.current = true;
     mutation.mutate({
       ...appearance,
-      slug: effectiveSlug,
+      ...(effectiveSlug && { slug: effectiveSlug }),
       name: name.trim(),
       description: description.trim(),
       augmentationLevel: augmentation,
@@ -252,19 +284,17 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
         onClose={onClose}
       />
       <form onSubmit={handleSubmit} onKeyDown={blockImeEnterSubmit} className="flex min-h-0 flex-1 flex-col">
-        <div className="flex flex-col divide-y divide-border-subtle overflow-y-auto overscroll-contain px-6">
+        <div className="flex flex-col divide-y divide-border-subtle overflow-y-auto overscroll-contain px-4 sm:px-6">
           <DialogSection title={t('subjects.dialog.sectionIdentity')}>
             <Field label={t('subjects.dialog.name')}>
               <Input
                 className="h-[38px]"
+                disabled={mutation.isPending}
                 data-initial-focus
                 aria-label={t('subjects.dialog.name')}
                 maxLength={120}
                 value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  if (!slugTouched) setSlug(normalizeSubjectSlug(e.target.value));
-                }}
+                onChange={(e) => setName(e.target.value)}
                 placeholder={t('subjects.dialog.namePlaceholder')}
               />
             </Field>
@@ -273,16 +303,14 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
               <div className="text-xs font-medium text-foreground-secondary">
                 {t('subjects.dialog.slug')}
               </div>
-              <div className="mt-1.5 flex items-center gap-2 rounded-[9px] border border-border bg-subtle/40 px-3 py-2 text-xs text-foreground-secondary">
-                <span className="shrink-0">URL:</span>
-                <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
-                  {effectiveSlug || t('subjects.dialog.slugFallback')}
-                </code>
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-foreground-secondary">
+                <span>{t('subjects.dialog.slugAuto')}</span>
                 {!customizeOpen && (
                   <button
                     type="button"
+                    disabled={mutation.isPending}
                     onClick={() => setCustomizeOpen(true)}
-                    className="focus-ring inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-xs font-medium text-accent-strong hover:underline"
+                    className="focus-ring inline-flex items-center gap-0.5 rounded py-0.5 font-medium text-accent-strong hover:underline"
                   >
                     <ChevronRight className="h-3 w-3" aria-hidden />
                     {t('subjects.dialog.customizeSlug')}
@@ -292,21 +320,18 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
               {customizeOpen && (
                 <div className="motion-content mt-2 space-y-1">
                   <Input
+                    disabled={mutation.isPending}
                     value={slug}
-                    onChange={(e) => {
-                      // 宽松规范化保留末尾连字符，用户才能继续输入下一段（横杠可正常输入）。
-                      setSlug(sanitizeSubjectSlugInput(e.target.value));
-                      setSlugTouched(true);
-                    }}
+                    onChange={(e) => setSlug(sanitizeSubjectSlugInput(e.target.value))}
                     placeholder="frontend-architecture"
                     className="h-9 font-mono text-xs"
                     aria-label={t('subjects.dialog.slug')}
                   />
-                  <p className="text-[11px] text-foreground-tertiary">
-                    {t('subjects.dialog.slugDescription', {
-                      example: `[[${effectiveSlug || t('subjects.dialog.slugFallback')}:page]]`,
-                    })}
-                  </p>
+                  {effectiveSlug && (
+                    <p className="text-xs text-foreground-secondary [overflow-wrap:anywhere]">
+                      {t('subjects.dialog.slugDescription', { example: `[[${effectiveSlug}:page]]` })}
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -314,10 +339,12 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
             <Field label={t('subjects.dialog.description')} hint={t('subjects.dialog.optional')}>
               <Textarea
                 aria-label={t('subjects.dialog.description')}
+                placeholder={t('subjects.dialog.descriptionAuto')}
+                disabled={mutation.isPending}
                 maxLength={500}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                rows={3}
+                rows={2}
               />
             </Field>
           </DialogSection>
@@ -334,13 +361,15 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
         <DialogFooter
           error={error}
           onClose={onClose}
-          submitLabel={t('subjects.dialog.create')}
+          submitLabel={t(mutation.isPending && !effectiveSlug ? 'subjects.dialog.generatingSlug' : 'subjects.dialog.create')}
           pending={mutation.isPending}
         />
       </form>
     </>
   );
 }
+
+type SubjectDraft = Omit<PatchSubjectPayload, 'id'>;
 
 function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onClose: () => boolean }) {
   const { t } = useI18n();
@@ -356,30 +385,21 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
   });
   const subject = useMemo(() => subjects.find((s) => s.id === subjectId), [subjects, subjectId]);
 
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [augmentation, setAugmentation] = useState<AugmentationLevel>(DEFAULT_AUGMENTATION_LEVEL);
+  // 每次打开由 session + subjectId 重新挂载。仅保存改过的字段，其余直接读取最新缓存。
+  const [draft, setDraft] = useState<SubjectDraft>({});
   const [error, setError] = useState<string | null>(null);
-  const [appearance, setAppearance] = useState(DEFAULT_SUBJECT_APPEARANCE);
   const [confirmArmed, setConfirmArmed] = useState(false);
-
-  // 只在目标或可编辑字段变化时回填，避免页面数更新覆盖未保存的编辑。
-  const recordId = subject?.id;
-  const initialName = subject?.name;
-  const initialDescription = subject?.description;
-  const initialLevel = subject?.augmentationLevel;
   const initialIcon = subject?.icon ?? DEFAULT_SUBJECT_APPEARANCE.icon;
   const initialColor = subject?.color ?? DEFAULT_SUBJECT_APPEARANCE.color;
+  const appearance = { icon: draft.icon ?? initialIcon, color: draft.color ?? initialColor };
+  const name = draft.name ?? subject?.name ?? '';
+  const description = draft.description ?? subject?.description ?? '';
+  const augmentation = draft.augmentationLevel ?? subject?.augmentationLevel ?? DEFAULT_AUGMENTATION_LEVEL;
+
+  // 另一窗口更新了主题后仍需重新确认删除。
   useEffect(() => {
-    if (recordId && initialName !== undefined && initialLevel !== undefined) {
-      setName(initialName);
-      setDescription(initialDescription ?? '');
-      setAugmentation(initialLevel);
-      setAppearance({ icon: initialIcon, color: initialColor });
-      setError(null);
-      setConfirmArmed(false);
-    }
-  }, [recordId, initialName, initialDescription, initialLevel, initialIcon, initialColor]);
+    setConfirmArmed(false);
+  }, [subject?.id, subject?.name, subject?.description, subject?.augmentationLevel, initialIcon, initialColor]);
 
   const patchMutation = useMutation({
     mutationFn: patchSubject,
@@ -430,6 +450,18 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
     );
   }
 
+  // 与当前缓存相同的值不再属于草稿，后续查询可继续更新该字段。
+  const baseline = { ...subject, icon: initialIcon, color: initialColor };
+  function changeDraft(changes: SubjectDraft) {
+    setDraft(previous => {
+      const next = { ...previous, ...changes };
+      for (const key of Object.keys(changes) as (keyof SubjectDraft)[]) {
+        if (changes[key] === baseline[key]) delete next[key];
+      }
+      return next;
+    });
+  }
+
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
@@ -440,7 +472,7 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
     patchMutation.mutate({
       id: subject.id,
       ...(name.trim() !== subject.name && { name: name.trim() }),
-      ...(description.trim() !== subject.description && { description: description.trim() }),
+      ...(draft.description !== undefined && description.trim() !== subject.description && { description: description.trim() }),
       ...(augmentation !== subject.augmentationLevel && { augmentationLevel: augmentation }),
       ...(appearance.icon !== initialIcon && { icon: appearance.icon }),
       ...(appearance.color !== initialColor && { color: appearance.color }),
@@ -453,47 +485,47 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
     <>
       <DialogHeader
         title={t('subjects.dialog.settingsTitle')}
-        subtitle={t('subjects.dialog.editSubtitle')}
+        subject={subject}
         appearance={appearance}
         active={isActive}
         onClose={onClose}
       />
       <form onSubmit={handleSubmit} onKeyDown={blockImeEnterSubmit} className="flex min-h-0 flex-1 flex-col">
-        <div className="flex flex-col divide-y divide-border-subtle overflow-y-auto overscroll-contain px-6">
+        <div className="flex flex-col divide-y divide-border-subtle overflow-y-auto overscroll-contain px-4 sm:px-6">
           <DialogSection title={t('subjects.dialog.sectionIdentity')}>
-            <Field label={t('subjects.dialog.name')}>
-              <Input
-                className="h-[38px]"
-                data-initial-focus
-                aria-label={t('subjects.dialog.name')}
-                maxLength={120}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </Field>
-
-            <div>
-              <div className="text-xs font-medium text-foreground-secondary">
-                {t('subjects.dialog.slug')}
-              </div>
-              <div className="mt-1.5 flex items-center gap-2 rounded-[9px] border border-border bg-subtle/40 px-3 py-2 text-xs text-foreground-secondary">
-                <Lock className="h-3.5 w-3.5 shrink-0 text-foreground-tertiary" aria-hidden />
-                <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground-secondary">
-                  {subject.slug}
-                </code>
-                <span className="shrink-0 text-[11px] text-foreground-tertiary">
-                  {t('subjects.dialog.slugLocked')}
-                </span>
+            <div className="grid gap-3 min-[500px]:grid-cols-2">
+              <Field label={t('subjects.dialog.name')}>
+                <Input
+                  className="h-[38px]"
+                  data-initial-focus
+                  aria-label={t('subjects.dialog.name')}
+                  maxLength={120}
+                  value={name}
+                  onChange={(e) => changeDraft({ name: e.target.value })}
+                />
+              </Field>
+              <div className="min-w-0">
+                <div className="flex items-center justify-between gap-1 text-xs font-medium text-foreground-secondary">
+                  {t('subjects.dialog.slug')}
+                  <span className="text-[11px] font-normal">{t('subjects.dialog.slugLocked')}</span>
+                </div>
+                <div className="mt-1.5 flex min-h-[38px] items-center gap-2 rounded-lg border border-border bg-subtle/50 px-3 py-2 text-foreground-secondary">
+                  <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  <code className="min-w-0 font-mono text-xs [overflow-wrap:anywhere]">
+                    {subject.slug}
+                  </code>
+                </div>
               </div>
             </div>
 
             <Field label={t('subjects.dialog.description')} hint={t('subjects.dialog.optional')}>
               <Textarea
                 aria-label={t('subjects.dialog.description')}
+                placeholder={t('subjects.dialog.descriptionAuto')}
                 maxLength={500}
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                rows={3}
+                onChange={(e) => changeDraft({ description: e.target.value })}
+                rows={2}
               />
             </Field>
           </DialogSection>
@@ -501,7 +533,7 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
           <DialogSection title={t('subjects.dialog.sectionAppearance')}>
             <AppearancePicker
               value={appearance}
-              onChange={setAppearance}
+              onChange={changeDraft}
               disabled={patchMutation.isPending}
             />
           </DialogSection>
@@ -509,22 +541,22 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
           <DialogSection title={t('subjects.dialog.augmentation')}>
             <AugmentationField
               value={augmentation}
-              onChange={setAugmentation}
+              onChange={(augmentationLevel) => changeDraft({ augmentationLevel })}
               disabled={patchMutation.isPending}
             />
           </DialogSection>
 
           <DialogSection title={t('subjects.dialog.sectionManage')}>
             <div className="divide-y divide-dashed divide-border-subtle">
-              <div className="flex items-center gap-3 pb-3.5">
+              <div className="subject-manage-row pb-3.5">
                 <span className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[9px] border border-border bg-subtle/50 text-foreground-secondary">
                   <Download className="h-4 w-4" aria-hidden />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="text-[12.5px] font-semibold text-foreground">
+                  <div className="text-[13px] font-semibold text-foreground">
                     {t('subjects.dialog.exportTitle')}
                   </div>
-                  <p className="text-[11.5px] leading-snug text-foreground-tertiary">
+                  <p className="text-xs leading-relaxed text-foreground-secondary">
                     {t('subjects.dialog.exportDescription')}
                   </p>
                 </div>
@@ -540,7 +572,7 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
                 </Button>
               </div>
 
-              <div className="flex items-center gap-3 pt-3.5">
+              <div className="subject-manage-row pt-3.5">
                 <span
                   className={cn(
                     'grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[9px] border',
@@ -554,21 +586,21 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <div
                     className={cn(
-                      'text-[12.5px] font-semibold',
+                      'text-[13px] font-semibold',
                       confirmArmed ? 'text-danger' : 'text-foreground',
                     )}
                   >
                     {t('subjects.dialog.delete')}
                   </div>
                   {confirmArmed ? (
-                    <p className="motion-content text-[11.5px] leading-snug text-danger">
+                    <p className="motion-content text-xs leading-relaxed text-danger [overflow-wrap:anywhere]">
                       {t('subjects.dialog.deleteWarning', {
                         name: subject.name,
                         count: subject.pageCount,
                       })}
                     </p>
                   ) : (
-                    <p className="text-[11.5px] leading-snug text-foreground-tertiary">
+                    <p className="text-xs leading-relaxed text-foreground-secondary">
                       {t('subjects.dialog.deleteDescription')}
                     </p>
                   )}

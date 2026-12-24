@@ -218,14 +218,19 @@ export function GlobalJobTracker({ children }: { children: ReactNode }) {
         (prior?.status === 'failed'
           ? prior
           : (finished.find(
-              (item) => item.status === 'completed' && !['embed-index', 'reading-path'].includes(item.type),
+              (item) => item.status === 'completed' && !['embed-index', 'reading-path', 'subject-description'].includes(item.type),
             ) ?? prior))
       );
     });
+    const completed = finished.some((task) => task.status === 'completed');
+    // 两次轮询间完成的简介可能未被追踪。其他完成任务已触发刷新时无需重复请求。
+    if (!completed && prior && data.recent.some((item) =>
+      item.type === 'subject-description' && item.status === 'completed' &&
+      !prior.recent.some((old) => old.id === item.id && old.status === 'completed'),
+    )) void client.invalidateQueries({ queryKey: ['subjects'] });
     if (!finished.length) return;
     const keys = ['history'];
-    if (finished.some((task) => task.status === 'completed'))
-      keys.push('pages', 'page-detail', 'graph', 'subjects');
+    if (completed) keys.push('pages', 'page-detail', 'graph', 'subjects');
     if (finished.some((task) => task.type === 'ingest')) keys.push('sources');
     for (const key of keys) void client.invalidateQueries({ queryKey: [key] });
     if (

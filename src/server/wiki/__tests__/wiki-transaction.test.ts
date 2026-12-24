@@ -8,6 +8,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Changeset, ChangesetEntry } from '@/lib/contracts';
 
+const enqueueDescription = vi.hoisted(() => vi.fn());
+vi.mock('../../services/subject-description-enqueue', () => ({ tryEnqueueSubjectDescription: enqueueDescription }));
+
 const gitMocks = vi.hoisted(() => ({
   getVaultHead: vi.fn(async () => 'pre-sha'),
   commitVaultChanges: vi.fn(async () => 'post-sha'),
@@ -537,6 +540,10 @@ describe('applyChangeset', () => {
     expect(applied.status).toBe('applied');
     expect(applied.preHead).toBe('pre-sha');
     expect(applied.postHead).toBe('post-sha');
+    expect(enqueueDescription).toHaveBeenCalledWith(cs.subjectId);
+    expect(gitMocks.commitVaultChanges.mock.invocationCallOrder[0]).toBeLessThan(
+      enqueueDescription.mock.invocationCallOrder[0],
+    );
     expect(storeMocks.writeVaultFiles).toHaveBeenCalledWith([
       { path: 'wiki/general/a.md', content: VALID_CONTENT },
     ]);
@@ -636,6 +643,7 @@ describe('applyChangeset', () => {
       { action: 'create', path: 'wiki/general/a.md', content: VALID_CONTENT },
     ]);
     await expect(applyChangeset(cs)).rejects.toThrow('git boom');
+    expect(enqueueDescription).not.toHaveBeenCalled();
     expect(gitMocks.restoreToHead).toHaveBeenCalledWith('pre-sha');
     // 失败路径同样必须释放锁
     expect(mutexMocks.release).toHaveBeenCalledTimes(1);

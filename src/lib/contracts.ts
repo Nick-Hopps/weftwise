@@ -18,6 +18,7 @@ export interface Subject extends Partial<SubjectAppearance> {
   slug: string;
   name: string;
   description: string;
+  descriptionGenerated?: boolean;
   augmentationLevel: AugmentationLevel;
   createdAt: string;
   updatedAt: string;
@@ -30,6 +31,7 @@ export interface SubjectListEntry extends Partial<SubjectAppearance> {
   slug: string;
   name: string;
   description: string;
+  descriptionGenerated?: boolean;
   augmentationLevel: AugmentationLevel;
   pageCount: number;
 }
@@ -409,7 +411,7 @@ export interface PageListResult {
 
 export interface Job {
   id: string;
-  type: 'ingest' | 'lint' | 'save-to-wiki' | 'embed-index' | 'curate' | 're-enrich' | 'fix' | 'research' | 'research-import' | 'image-insert' | 'card-image' | 'reading-path';
+  type: 'ingest' | 'lint' | 'save-to-wiki' | 'embed-index' | 'curate' | 're-enrich' | 'fix' | 'research' | 'research-import' | 'image-insert' | 'card-image' | 'reading-path' | 'subject-description';
   status: 'pending' | 'running' | 'completed' | 'failed';
   paramsJson: string;
   resultJson: string | null;

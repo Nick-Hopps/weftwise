@@ -11,6 +11,7 @@
  * to a different subject's vault.
  */
 
+import { tryEnqueueSubjectDescription } from '../services/subject-description-enqueue';
 import { randomUUID } from 'crypto';
 import {
   getVaultHead,
@@ -493,6 +494,7 @@ export async function applyChangeset(
         }
       }
 
+      if (touchedSlugs.length) tryEnqueueSubjectDescription(working.subjectId);
       return { ...working, postHead, status: 'applied' };
     } catch (err) {
       await rollbackChangeset(

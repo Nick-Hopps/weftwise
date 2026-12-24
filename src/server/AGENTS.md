@@ -11,7 +11,7 @@
 ## 核心约束与边界
 
 - **进程分工**：Web（Next.js Route Handler）处理同步页面/状态写入、流式 Query/解释卡片以及后台任务入队；独立 Worker（`worker-entry.ts`）轮询 `jobs` 表执行长任务，Web 进程不启动 worker 轮询。
-- **Worker 启动序列**：加载 `.env`/`.env.local` → 初始化 SQLite（WAL + `foreign_keys=ON` + `busy_timeout=5000`）→ 零 project 时兜底建 `general` → FTS 空索引自愈 → 回收过期租约 → 持 vault 锁恢复中断维护与 pending operations（`[cs:<id>]` 前滚/回滚/告警）→ 清理重复 source sidecar → 为各主题入队 `embed-index` 自愈 → 引导内置 skills/tools 注册表 → 启动轮询与 30s drain 优雅关停。
+- **Worker 启动序列**：加载 `.env`/`.env.local` → 初始化 SQLite（WAL + `foreign_keys=ON` + `busy_timeout=5000`）→ 零 project 时兜底建 `general` → FTS 空索引自愈 → 回收过期租约 → 持 vault 锁恢复中断维护与 pending operations（`[cs:<id>]` 前滚/回滚/告警）→ 清理重复 source sidecar → 为各主题入队 `embed-index` 自愈并检查有正文的存量主题是否需要补空描述 → 引导内置 skills/tools 注册表 → 启动轮询与 30s drain 优雅关停。
 - **Vault 并发保护**：进程内互斥队列 + 跨进程文件锁（`wiki/vault-mutex.ts`）串行保护所有 vault/git 写入；Worker 的 Ingest 可有界并发，非 Ingest 任务独占执行。
 - **Subject 唯一真实源**：工作区 API 必须经 `middleware/subject.ts::resolveSubjectFromRequest` 解析主题；缺省兜底走只读 `subjectsRepo.getFallbackSubject()`。
 - **恢复边界**：`db:rebuild` 仅从 vault 恢复页面、链接、FTS 与来源关联；阅读进度、会话、设置、证据、高亮与未并入解释卡片以 DB 为主存。
@@ -55,6 +55,7 @@
 | `profile/mastery.ts` | 从 `page_evidence` 读时派生逐页掌握度与到期复习时间的纯函数 |
 | `profile/mastery-io.ts` | 单页/全主题掌握度与到期复习清单的 DB 读取适配 |
 | `profile/mastery-report.ts` | 掌握度与自评练习报告聚合（`summarizeMasteryReport`，按题干指纹与 24h 归组） |
+| `profile/subject-reader-context.ts` | 读者背景只使用手填主题描述，自动生成的内容简介不参与 |
 | `profile/style.ts` | 读者背景风格偏好 schema 与默认值（`StylePrefsSchema`） |
 | `reading-path/body-version.ts` | 正文换行归一版本（阅读进度用）与原始指纹 `selectionVersion`（选区锚点用） |
 | `reading-path/capacity.ts` | 学习路线整体重排容量估算（`contextWindow` / `maxTokens` / `fullRerankLimit`） |
@@ -69,5 +70,5 @@
 | `search/semantic-search.ts` | 按当前模型做 subject 内向量 topK cosine 检索 |
 | `search/vector-math.ts` | Float32 Buffer 编解码、cosine 相似度与 RRF 融合纯函数 |
 | `search/web-search.ts` | Tavily HTTP 联网检索与正文抽取（实时读取 `app_settings`） |
-| `subjects/subject-archive-core.ts` | Subject ZIP 归档的 manifest 校验、路径安全检查与打包/解包纯逻辑 |
-| `subjects/subject-archive.ts` | 持 vault 锁执行 Subject ZIP 导出与事务性导入（含数学定界符归一与失败补偿） |
+| `subjects/subject-archive-core.ts` | Subject ZIP 归档的 manifest 校验（含可选的自动描述来源标记）、路径安全检查与打包/解包纯逻辑 |
+| `subjects/subject-archive.ts` | 持 vault 锁执行 Subject ZIP 导出与事务性导入（含数学定界符归一、失败补偿及成功后按需补空描述） |

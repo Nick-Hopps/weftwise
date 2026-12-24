@@ -80,6 +80,7 @@
 - 跨设备阅读按主题与页面在 `page_reading_progress` 独立记录最后位置、最远进度与已确认正文基准。侧栏恢复未完成位置，阅读状态与掌握度分开。详见 [桌面工作台 P3](docs/specs/2026-12-16-desktop-workspace.md)。
 - 阅读页支持选区深入解释卡片、四色高亮、quiz 判分、掌握度图层与到期复习清单。解释卡片及例图通过同一 Saga 并入 vault。成功后仅删除与并入版本一致的卡片，另一窗口保存的新稿仍保留。失败可核对后重试。
 - `db:rebuild` 只恢复 vault 可推导的数据；Subject ZIP 只迁移 manifest、Wiki、raw、vault 资产和来源 sidecar，不包含独立 DB 应用状态或 git 历史。备份边界见 [README](./README.md#数据目录)。
+- 主题创建未指定 slug 时由 Web 调默认模型生成，冲突自动加数字后缀。Worker 以 `subject-description` 任务为已有正文的主题补空描述，包含启动时的存量检查。见 [主题信息自动生成](docs/specs/2026-12-24-subject-metadata.md)。
 - Web 直接处理流式 Query/解释卡片以及同步页面与应用状态写入；Ingest、Lint、Curate、Research、Fix、Save-to-Wiki、re-enrich、embedding 和生图等 job 交给 Worker。页面/资产写入共用 Saga；Subject 导入/删除、来源清理与 reset 有各自受锁保护的生命周期流程。
 - Cognitive Lens / reshape 和定期维护 sweep 已退役；手动/对话触发 re-enrich 保留。
 
