@@ -67,7 +67,7 @@ export function HtmlSourceFrame({ src, title, safety, remote = false, className 
         title={title}
         sandbox={runScripts ? 'allow-scripts' : ''}
         referrerPolicy="no-referrer"
-        className="min-h-0 w-full flex-1 border-0 bg-elevated"
+        className="min-h-0 w-full flex-1 border-0 bg-white"
       />
     </div>
   );

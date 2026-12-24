@@ -22,7 +22,7 @@ export function ReadingConnections({ links, subjectSlug }: {
           <Paperclip aria-hidden />{label}
         </span>
         {pages.map(({ slug, title }) => (
-          <Link key={slug} href={`/wiki/${slug.split('/').map(encodeURIComponent).join('/')}?s=${encodeURIComponent(subjectSlug)}`}>
+          <Link key={slug} href={`/wiki/${slug.split('/').map(encodeURIComponent).join('/')}?s=${encodeURIComponent(subjectSlug)}`} className="focus-ring">
             {title || slug}
           </Link>
         ))}

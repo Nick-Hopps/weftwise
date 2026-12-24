@@ -56,7 +56,11 @@ export function PageActions({ editHref, onEdit, sourceCount, splitOn, onToggleSp
                 aria-pressed={splitOn}
                 data-tip={compare}
                 aria-label={compare}
-                className={cn('tip tip-b', splitOn && 'bg-accent-subtle text-accent-strong')}
+                className={cn(
+                  'tip tip-b',
+                  splitOn &&
+                    'bg-accent-subtle text-accent-strong hover:bg-accent-subtle hover:text-accent-strong',
+                )}
               >
                 <Columns2 aria-hidden />
               </IconButton>

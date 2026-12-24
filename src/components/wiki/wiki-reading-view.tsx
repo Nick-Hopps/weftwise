@@ -673,7 +673,7 @@ function Backlinks({ backlinks }: { backlinks: BacklinkItem[] }) {
   const { t } = useI18n();
   if (backlinks.length === 0) return null;
   return (
-    <div className="mx-auto w-full max-w-[var(--reading-max-width)] px-5 pb-14 sm:px-8">
+    <div className="mx-auto w-full max-w-[var(--reading-max-width)] pb-14" data-reading-footer="">
       <div className="border-t border-border-subtle pt-6">
         <SectionLabel className="mb-2 flex items-center gap-1.5">
           <Link2 className="h-3 w-3" />
