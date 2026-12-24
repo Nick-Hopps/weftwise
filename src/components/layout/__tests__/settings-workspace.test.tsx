@@ -609,3 +609,51 @@ it('主题失效后刷新选项，阻止将草稿写到其他主题', async () =
   expect(screen.queryByText(/A subject with unsaved changes was deleted/)).toBeNull();
   expect(put()).toHaveLength(1);
 });
+
+it('缓存缺少新建的当前主题时等待刷新，刷新失败不能编辑其他主题，重试后只写当前主题', async () => {
+  client.setQueryData(['profile'], {
+    profile: { backgroundSummary: 'Engineering' },
+    teachingStarts: [{ subjectId: 'b', name: 'Biology', slug: 'biology', startingPoint: 'Cells' }],
+  });
+  mount();
+  let finish!: (response: Response) => void;
+  request.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  click('Personalization');
+  expect(screen.queryByLabelText('Teaching starting point')).toBeNull();
+  await act(async () => finish(Response.json({}, { status: 503 })));
+  await screen.findByText('Could not load settings.');
+  expect(screen.queryByLabelText('Teaching starting point')).toBeNull();
+  expect(put()).toHaveLength(0);
+  click('Retry');
+  const point = await screen.findByLabelText('Teaching starting point');
+  expect((screen.getByLabelText('Choose subject') as HTMLSelectElement).value).toBe('a');
+  change(point, 'Only for algebra');
+  click('Save changes');
+  await waitFor(() => expect(writes).toEqual([{
+    teachingStarts: [{ subjectId: 'a', startingPoint: 'Only for algebra' }],
+  }]));
+});
+
+it('一份主题草稿失效时能保留其他主题和个人背景，确认移除失效项后再保存', async () => {
+  mount();
+  click('Personalization');
+  change(await screen.findByLabelText('Teaching starting point'), 'Algebra draft');
+  change(screen.getByLabelText('Choose subject'), 'b');
+  change(screen.getByLabelText('Teaching starting point'), 'Biology draft');
+  change(screen.getByDisplayValue('Engineering'), 'New background');
+  request.mockResolvedValueOnce(Response.json({}, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({
+      profile: { backgroundSummary: 'Engineering' },
+      teachingStarts: [{ subjectId: 'b', name: 'Biology', slug: 'biology', startingPoint: 'Cells' }],
+    }));
+  click('Save changes');
+  await screen.findByText(/A subject with unsaved changes was deleted/);
+  click('Discard deleted subjects’ drafts');
+  expect(screen.getByDisplayValue('Biology draft')).toBeTruthy();
+  expect(screen.getByDisplayValue('New background')).toBeTruthy();
+  expect(put()).toHaveLength(1);
+  click('Save changes');
+  await waitFor(() => expect(writes).toEqual([{
+    backgroundSummary: 'New background', teachingStarts: [{ subjectId: 'b', startingPoint: 'Biology draft' }],
+  }]));
+});

@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
 const PutBody = z.object({
   teachingStarts: z.array(TeachingStartSchema)
     .refine(rows => new Set(rows.map(row => row.subjectId)).size === rows.length).optional(),
-  backgroundSummary: z.string().max(2000).optional(),
+  backgroundSummary: z.string().max(2000).transform(value => value.trim() ? value : '').optional(),
   stylePrefs: StylePrefsSchema.optional(),
   markOnboarded: z.boolean().optional(),
 });

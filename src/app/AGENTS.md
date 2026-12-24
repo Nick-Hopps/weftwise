@@ -133,7 +133,7 @@
 | `api/explain-cards/[id]/merge/route.ts` | POST | 带基准将解释卡片与引用例图经同一 Saga 并入正文 |
 | `api/highlights/route.ts` | GET / POST | 列出或创建单块选区高亮（DB 主存） |
 | `api/highlights/[id]/route.ts` | PATCH / DELETE | 修改高亮颜色或删除高亮 |
-| `api/profile/route.ts` | GET / PUT | 全局读者设置，返回个人背景、引导状态和各主题讲解起点。PUT 按显式主题 ID 差量提交，重复 ID 返回 400，失效 ID 返回 404，整批原子保存 |
+| `api/profile/route.ts` | GET / PUT | 全局读者设置，返回个人背景、引导状态和各主题讲解起点。PUT 将纯空白个人背景清空，其他文本保留原格式。按显式主题 ID 差量提交，重复 ID 返回 400，失效 ID 返回 404，整批原子保存 |
 | `api/settings/route.ts` | GET / PUT | 读写全局设置（`?view=workspace` 返回脱敏工作台视图） |
 | `api/settings/models/route.ts` | GET / PUT / POST | 脱敏模型路由读写、本机 Codex 独立登录状态机与只读的 POST `discover` 操作，后者只接受 action 并返回已安装的 CLI 标识。status 另含 agy 连接状态，Copilot、Pi、Qwen Code 和 OpenCode 仅检测安装，不通过推理探测登录（即使未配 `WIKI_API_KEY` 仍强制回环 Host、存在时的 `Sec-Fetch-Site: same-origin` 与同源 `Origin`；写请求仅接受同源 `application/json`；经本路由 `json()` 返回的响应（含认证链接）均设置 `Cache-Control: no-store, private`） |
 | `api/usage/route.ts` | GET | 全局或按 `subjectId` 查询 LLM 用量，返回任务和模型明细及趋势。`today` 从服务器本地零点按小时统计，滚动 7/30 天和全部时间按日统计，默认 30 天 |

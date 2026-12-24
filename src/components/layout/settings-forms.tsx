@@ -14,7 +14,7 @@ import { SettingsError, SettingsForm, SettingRow, type ReportDraft } from './set
 
 export function ReaderProfilePanel({ report }: { report: ReportDraft }) {
   const { t } = useI18n();
-  const { data, isError, refetch } = useProfile();
+  const { data, isError, isFetching, isFetchedAfterMount, refetch } = useProfile();
   const update = useUpdateProfile();
   const [draft, setDraft] = useState<string>();
   const currentId = useUIStore(s => s.currentSubjectId);
@@ -30,19 +30,29 @@ export function ReaderProfilePanel({ report }: { report: ReportDraft }) {
   const saved = data.profile.backgroundSummary;
   const value = draft ?? saved;
   const subjects = data.teachingStarts;
+  const current = subjects.find(row => row.subjectId === currentId);
+  // 新建主题可能尚未进入缓存。等本次刷新确认后才能回退，避免把输入绑定到旧主题。
+  const waitingForCurrent = currentId && !current && (!isFetchedAfterMount || isFetching || isError);
   const selected = subjects.find(row => row.subjectId === selectedId)
-    ?? subjects.find(row => row.subjectId === currentId)
-    ?? subjects[0];
+    ?? current
+    ?? (waitingForCurrent ? undefined : subjects[0]);
   const point = selected ? starts.get(selected.subjectId) ?? selected.startingPoint : '';
   const changes = Array.from(starts, ([subjectId, startingPoint]) => ({ subjectId, startingPoint }));
-  const missing = changes.some(change => !subjects.some(row => row.subjectId === change.subjectId));
+  const available = new Set(subjects.map(row => row.subjectId));
+  const missing = changes.some(change => !available.has(change.subjectId));
+  const keepOtherDrafts = missing && (value !== saved || changes.some(change => available.has(change.subjectId)));
   return (
     <SettingsForm
       id="personalization"
       dirty={value !== saved || changes.length > 0}
       valid={!missing}
       report={report}
+      revertLabel={keepOtherDrafts ? t('settings.profile.start.discardMissing') : undefined}
       reset={() => {
+        if (keepOtherDrafts) {
+          setStarts(new Map([...starts].filter(([id]) => available.has(id))));
+          return;
+        }
         setDraft(undefined);
         setStarts(new Map());
       }}
@@ -66,6 +76,11 @@ export function ReaderProfilePanel({ report }: { report: ReportDraft }) {
         />
         <span className="text-right text-xs tabular-nums text-foreground-tertiary">{value.length} / 2000</span>
       </SettingRow>
+      {!selected && waitingForCurrent && (
+        isError
+          ? <SettingsError title={t('settings.loadError')} onRetry={() => void refetch()} />
+          : <p className="text-sm text-foreground-secondary" role="status">{t('common.loading')}</p>
+      )}
       {selected && (
         <SettingRow
           layout="stack"

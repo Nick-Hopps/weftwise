@@ -325,7 +325,8 @@ export const en = {
   'settings.profile.start.subject': 'Choose subject',
   'settings.profile.start.description': 'Tell us what you know and where to begin for each subject. Imports, selection explanations and page supplements use this to choose the level and examples.',
   'settings.profile.start.placeholder': 'I can solve equations but have never studied functions. Start with graphs and everyday examples.',
-  'settings.profile.start.missing': 'A subject with unsaved changes was deleted. Revert changes to continue.',
+  'settings.profile.start.missing': 'A subject with unsaved changes was deleted. Discard its draft to continue.',
+  'settings.profile.start.discardMissing': 'Discard deleted subjects’ drafts',
   'settings.profile.background.label': 'Background',
   'settings.profile.background.description': 'Your background and goals (free text)',
   'settings.profile.background.placeholder':

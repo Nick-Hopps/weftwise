@@ -58,3 +58,13 @@ it('拒绝重复、超长或已删除的主题，整次保存不部分生效', a
   expect(profiles.getTeachingStart('local', a.id)).toBeUndefined();
   expect(profiles.getProfile('local')).toBeNull();
 });
+
+it('个人背景纯空白时清空，普通文本保留原格式', async () => {
+  const { read, save } = await setup();
+  const text = '  第一行\n  第二行  ';
+  await save({ backgroundSummary: text });
+  expect((await read()).profile.backgroundSummary).toBe(text);
+  const response = await save({ backgroundSummary: '  \n\t　' });
+  expect((await response.json()).profile.backgroundSummary).toBe('');
+  expect((await read()).profile.backgroundSummary).toBe('');
+});
