@@ -30,35 +30,40 @@ export default function FrontmatterDisplay({
   const visible = tags.filter((tag) => tag !== 'meta');
   const date = updated || created;
   return (
-    <header className="mb-5 border-b border-border-subtle pb-4 sm:mb-6 sm:pb-5">
+    <header className="paper-frontmatter">
       <h1 className="font-display text-[26px] font-semibold leading-[1.3] tracking-tight text-prose-heading [overflow-wrap:anywhere] sm:text-[34px]">
         {title}
       </h1>
       {(visible.length > 0 || date || minutes || actions) && (
-        <div className="mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-foreground-tertiary">
+        <div className="meta-row mt-4 text-xs text-foreground-tertiary">
           {visible.length > 0 && (
-            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+            <div className="paper-tags min-w-0 max-w-full">
               <span className="sr-only">{t('wiki.frontmatter.tags')}</span>
               {visible.map((tag) =>
                 subjectSlug ? (
                   <TagLink key={tag} tag={tag} subjectSlug={subjectSlug} size="base" />
                 ) : (
-                  <Tag key={tag} tone="neutral" size="base">
+                  <Tag key={tag} tone="neutral" size="base" className="paper-tag">
                     {tag}
                   </Tag>
                 ),
               )}
             </div>
           )}
+          {visible.length > 0 && (date || minutes || actions) && (
+            <span aria-hidden className="paper-meta-divider" />
+          )}
           {date && (
-            <span className="inline-flex items-center gap-1.5">
+            <span className="paper-stamp">
               {t(updated ? 'wiki.frontmatter.updated' : 'wiki.frontmatter.created')}
               <time dateTime={date} className="tabular-nums">
                 {formatDate(date, { year: 'numeric', month: 'short', day: 'numeric' })}
               </time>
             </span>
           )}
-          {Boolean(minutes) && <span>{t('reader.minutes', { count: minutes! })}</span>}
+          {Boolean(minutes) && (
+            <span className="paper-minutes">{t('reader.minutes', { count: minutes! })}</span>
+          )}
           {actions}
         </div>
       )}

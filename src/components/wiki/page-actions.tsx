@@ -81,7 +81,7 @@ export function PageActions({ editHref, onEdit, sourceCount, splitOn, onToggleSp
                   ? t('wiki.actions.hideSourceDocuments')
                   : t('wiki.actions.showSourceDocuments', { count: sourceCount })
               }
-              className="tip tip-br focus-ring inline-flex min-h-7 items-center gap-1.5 rounded-sm text-xs font-medium text-link hover:underline"
+              className="tip tip-br paper-source-link focus-ring inline-flex min-h-7 items-center gap-1.5 rounded-sm text-xs font-medium text-link hover:underline"
             >
               <FileStack className="h-3.5 w-3.5" aria-hidden />
               {t('wiki.sources.count', { count: sourceCount })}

@@ -243,15 +243,25 @@ function TocLinks({
               aria-current={active ? 'location' : undefined}
               onClick={(event) => onNavigate(event, heading)}
               className={cn(
-                'flex items-baseline gap-3 rounded-md border-l-2 py-2.5 pr-2 text-sm leading-5 transition-colors focus-ring',
-                heading.depth === 2 ? 'pl-3' : heading.depth === 3 ? 'pl-10' : 'pl-12',
-                active
-                  ? 'border-accent bg-accent-subtle text-accent-strong font-medium'
-                  : 'border-transparent text-foreground-tertiary hover:border-border-strong hover:text-foreground-secondary',
+                'flex items-baseline gap-3 rounded-lg py-2 pr-2 text-[13px] leading-5 transition-colors focus-ring',
+                heading.depth === 2 ? 'pl-2.5 font-semibold' : heading.depth === 3 ? 'pl-9' : 'pl-12',
+                heading.depth === 2
+                  ? active
+                    ? 'bg-accent-subtle text-accent-strong'
+                    : 'text-foreground-secondary hover:bg-subtle hover:text-foreground'
+                  : active
+                    ? 'text-accent-strong font-medium'
+                    : 'text-foreground-tertiary hover:bg-subtle hover:text-foreground-secondary',
               )}
             >
               {heading.depth === 2 && (
-                <span aria-hidden className="shrink-0 text-xs tabular-nums">
+                <span
+                  aria-hidden
+                  className={cn(
+                    'w-[18px] shrink-0 font-mono text-[11px] font-medium tabular-nums',
+                    active ? 'text-accent' : 'text-foreground-tertiary',
+                  )}
+                >
                   {String(++chapter).padStart(2, '0')}
                 </span>
               )}
