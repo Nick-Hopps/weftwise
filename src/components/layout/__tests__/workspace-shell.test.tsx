@@ -275,6 +275,14 @@ it('阅读与专注模式临时调整两栏，Esc 尊重上层弹窗并恢复现
   fireEvent.click(screen.getByRole('button', {name:'Reading mode'}));
   expect(document.getElementById('desktop-navigation')).toBeNull();
   expect(screen.getByText('Outline')).toBeTruthy();
+  const readingButton = screen.getByRole('button', { name: 'Reading mode' });
+  expect(readingButton.getAttribute('aria-pressed')).toBe('true');
+  expect(readingButton.className).toContain('bg-accent-subtle');
+  expect(readingButton.className).toContain('text-accent-strong');
+  expect(readingButton.className).not.toContain('bg-surface');
+  const standardButton = screen.getByRole('button', { name: 'Standard mode' });
+  expect(standardButton.getAttribute('aria-pressed')).toBe('false');
+  expect(standardButton.className).not.toContain('bg-accent-subtle');
   fireEvent.click(screen.getByRole('button', {name:'Focus mode'}));
   expect(screen.queryByText('Outline')).toBeNull();
   const popup = document.createElement('div');

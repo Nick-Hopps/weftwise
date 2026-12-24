@@ -22,6 +22,7 @@ it('页头只显示一次日期、预计时长和来源入口，桌面工具栏�
         slug="p"
         title="Title"
         sources={['long-file-name.pdf']}
+        tags={['transformers', 'attention']}
         created="2025-01-01"
         updated="2026-12-01"
         actions={<PageActions editHref="/edit" splitOn={false} sourceCount={1} onToggleSplit={toggle} />}
@@ -35,7 +36,12 @@ it('页头只显示一次日期、预计时长和来源入口，桌面工具栏�
   expect(article.queryByRole('link')).toBeNull();
   expect(article.getByText('About 2 min')).toBeTruthy();
   expect(article.queryByText('long-file-name.pdf')).toBeNull();
+  expect(document.querySelector('header.paper-frontmatter')).toBeTruthy();
+  expect(article.getAllByText(/transformers|attention/, { selector: '.paper-tag' })).toHaveLength(2);
+  expect(document.querySelectorAll('.paper-frontmatter .paper-meta-divider')).toHaveLength(1);
+  expect(document.querySelector('.paper-frontmatter .paper-minutes')?.textContent).toBe('About 2 min');
   expect(document.querySelectorAll('time')).toHaveLength(1);
+  expect((document.querySelector('.paper-stamp time') as HTMLTimeElement | null)?.dateTime).toBe('2026-12-01');
   expect(document.querySelector('time')?.dateTime).toBe('2026-12-01');
   fireEvent.click(top.getByRole('button', { name: 'Compare sources' }));
   fireEvent.click(article.getByRole('button', { name: 'Show 1 source documents' }));

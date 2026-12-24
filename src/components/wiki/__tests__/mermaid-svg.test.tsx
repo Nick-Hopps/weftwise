@@ -64,7 +64,7 @@ it('暗色首绘只调用一次，切换主题分开缓存，回切复用', asyn
   expect(mermaid.render).toHaveBeenCalledOnce();
   await screen.findByRole('img');
   expect(mermaid.initialize).toHaveBeenCalledWith(expect.objectContaining({
-    themeVariables: expect.objectContaining({ background: '#1a1a1d' }),
+    themeVariables: expect.objectContaining({ background: '#1c1b19' }),
   }));
   await act(async () => { document.documentElement.classList.remove('dark'); });
   await waitFor(() => expect(mermaid.render).toHaveBeenCalledTimes(2));

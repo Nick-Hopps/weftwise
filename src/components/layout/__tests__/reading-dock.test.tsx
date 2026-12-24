@@ -41,12 +41,28 @@ it('右栏复用正文目录、当前章节和进度，抽屉目录点击后关�
   );
   const tree = render(ui(true));
   const aside = screen.getByRole('complementary');
+  const openingLink = within(aside).getByRole('link', { name: 'Opening' });
+  expect(openingLink.getAttribute('aria-current')).toBe('location');
+  expect(openingLink.className).toContain('bg-accent-subtle');
+  expect(openingLink.className).toContain('text-accent-strong');
+  expect(openingLink.className).not.toContain('border-l-2');
+  expect(openingLink.querySelector('.font-mono')?.textContent).toBe('01');
+  const detailLink = within(aside).getByRole('link', { name: 'Detail' });
+  expect(detailLink.getAttribute('aria-current')).toBeNull();
+  expect(detailLink.className).not.toContain('bg-accent-subtle');
   const scroller = screen.getByRole('main');
   Object.defineProperties(scroller, { scrollHeight: { value: 1000 }, clientHeight: { value: 400 } });
   scroller.scrollTop = 150;
   fireEvent.scroll(scroller);
   expect(await within(aside).findByText('25%')).toBeTruthy();
   expect(scroller.querySelector('.wiki-article-toc-compact')).toBeNull();
+  await vi.waitFor(() =>
+    expect(within(aside).getByRole('link', { name: 'Detail' }).getAttribute('aria-current')).toBe('location'),
+  );
+  const activeDetail = within(aside).getByRole('link', { name: 'Detail' });
+  expect(activeDetail.className).toContain('text-accent-strong');
+  expect(activeDetail.className).not.toContain('bg-accent-subtle');
+  expect(within(aside).getByRole('link', { name: 'Opening' }).className).not.toContain('bg-accent-subtle');
   screen.getByText('Second').scrollIntoView = scroll;
   fireEvent.click(within(aside).getByRole('link', { name: 'Detail' }));
   expect(scroll).toHaveBeenCalledOnce();
