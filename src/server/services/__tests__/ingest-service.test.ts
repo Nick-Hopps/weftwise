@@ -2,6 +2,9 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IngestResult } from '@/lib/contracts';
 import { UrlAuthenticationRequiredError } from '../../sources/url-fetcher';
 
+const mockStart = vi.hoisted(() => vi.fn<() => string | undefined>());
+vi.mock('../../db/repos/profiles-repo', () => ({ getTeachingStart: mockStart }));
+
 const mockSubjectState = vi.hoisted(() => ({ name: 'General', description: '', descriptionGenerated: false }));
 vi.mock('../../db/repos/subjects-repo', () => ({
   getById: () => ({ id: 's1', slug: 'general', ...mockSubjectState, createdAt: '', updatedAt: '' }),
@@ -215,6 +218,7 @@ describe('ingest-service', () => {
   });
 
   beforeEach(() => {
+    mockStart.mockReset();
     mockSubjectState.description = '';
     mockSubjectState.descriptionGenerated = false;
     mockLoadedKind = 'raw';
@@ -585,8 +589,9 @@ describe('ingest-service', () => {
     mockSkillVersion = 9; // 恢复
   });
 
-  it.each(['  熟悉基础，复习易混点  ', '  '])('主题描述只在有内容时提供给规划和写作 %s', async description => {
-    mockSubjectState.description = description;
+  it.each(['熟悉基础，复习易混点', undefined])('规划和写作只取当前主题的讲解起点 %s', async start => {
+    mockSubjectState.description = '手填内容简介';
+    mockStart.mockReturnValue(start);
     mockSkillVersion = 9;
     mockCleanText = '短内容。';
     mockMaxTokens = 100_000;
@@ -597,7 +602,8 @@ describe('ingest-service', () => {
       steps: { kind: string; carryThrough?: string[] }[];
     }];
     const planner = opts.steps.find(step => step.kind === 'sequence');
-    expect(opts.initialInput.readerContext).toBe(description.trim() || undefined);
+    expect(opts.initialInput.readerContext).toBe(start);
+    expect(mockStart).toHaveBeenCalledWith('local', 's1');
     expect(planner?.carryThrough).toContain('readerContext');
   });
 

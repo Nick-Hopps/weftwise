@@ -11,7 +11,7 @@
 ## 核心约束与边界
 
 - **Worker Handler 注册**：`worker-entry.ts` 共注册 13 个任务处理器——`ingest`、`lint`、`save-to-wiki`（`query-service`）、`embed-index`、`curate`、`re-enrich`、`fix`、`research`、`research-import`、`image-insert`、`card-image`、`reading-path`、`subject-description`；新增任务类型必须同步扩展 `contracts.ts::Job['type']` 并在 `worker-entry.ts` 引入。
-- **读者背景** 采集、解释卡片和补讲只从手填主题描述提取读者背景，补讲在没有手填描述时仍使用个人背景。
+- **读者背景** 采集、解释卡片和补讲按主题 ID 读取讲解起点，只有补讲在没有起点时使用全局个人背景。手填描述和自动简介均不参与。
 - **强 Subject 校验**：除显式全量 `lint` 外，所有业务编排强制校验 `subjectId`，按当前 Subject 隔离页面、来源、操作与证据。
 - **Query 只读与提案边界**：`query-service.ts` 经 `classifyQueryIntent` 收窄为 `read / propose / image-insert`，永不持有真实写工具；引用经 `citation-extract.ts` 流后确定性解析（零二次 LLM 调用），coverage 缺口异步写入 `research_backlog`。
 - **PendingAction 审批闭环**：`pending-action-service.ts` 规范化并哈希服务端 payload，批准前零写入/零生图；批准时原子 claim、重算 plan 与 `expectedPreHead`，陈旧返回 409 并刷新预览；workflow 启停与 `applied` 在同一 SQLite IMMEDIATE 事务提交。

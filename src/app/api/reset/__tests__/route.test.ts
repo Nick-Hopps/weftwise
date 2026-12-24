@@ -183,6 +183,8 @@ describe('POST /api/reset', () => {
     const { POST } = await import('../route');
     const subject = repo.create({ slug: 'books', name: '文学' });
     const general = repo.getBySlug('general')!;
+    const profiles = await import('@/server/db/repos/profiles-repo');
+    profiles.saveReaderSettings('local', { teachingStarts: [{ subjectId: subject.id, startingPoint: '读过唐诗' }] });
     repo.saveGeneratedDescription(subject.id, '旧简介');
     repo.saveGeneratedDescription(general.id, '其他主题简介');
     mocks.resolveSubject.mockReturnValue({ subject, error: null });
@@ -208,6 +210,7 @@ describe('POST /api/reset', () => {
     await runSubjectDescriptionJob(claim('subject-description')!);
     expect(generate.mock.calls[0][2]).toEqual([{ title: '唐诗', summary: '诗歌赏析' }]);
     expect(repo.getById(subject.id)).toMatchObject({ description: '唐诗赏析', descriptionGenerated: true });
+    expect(profiles.getTeachingStart('local', subject.id)).toBe('读过唐诗');
     generate.mockRestore();
   });
 

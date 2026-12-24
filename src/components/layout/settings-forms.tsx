@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { useI18n } from '@/components/i18n-provider';
+import { useUIStore } from '@/stores/ui-store';
 import { useProfile, useUpdateProfile } from '@/hooks/use-profile';
 import { Input, Textarea } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
@@ -16,6 +17,9 @@ export function ReaderProfilePanel({ report }: { report: ReportDraft }) {
   const { data, isError, refetch } = useProfile();
   const update = useUpdateProfile();
   const [draft, setDraft] = useState<string>();
+  const currentId = useUIStore(s => s.currentSubjectId);
+  const [selectedId, selectSubject] = useState<string>();
+  const [starts, setStarts] = useState(new Map<string, string>());
   if (isError && !data) return <SettingsError title={t('settings.loadError')} onRetry={() => void refetch()} />;
   if (!data)
     return (
@@ -25,13 +29,27 @@ export function ReaderProfilePanel({ report }: { report: ReportDraft }) {
     );
   const saved = data.profile.backgroundSummary;
   const value = draft ?? saved;
+  const subjects = data.teachingStarts;
+  const selected = subjects.find(row => row.subjectId === selectedId)
+    ?? subjects.find(row => row.subjectId === currentId)
+    ?? subjects[0];
+  const point = selected ? starts.get(selected.subjectId) ?? selected.startingPoint : '';
+  const changes = Array.from(starts, ([subjectId, startingPoint]) => ({ subjectId, startingPoint }));
+  const missing = changes.some(change => !subjects.some(row => row.subjectId === change.subjectId));
   return (
     <SettingsForm
       id="personalization"
-      dirty={value !== saved}
+      dirty={value !== saved || changes.length > 0}
+      valid={!missing}
       report={report}
-      reset={() => setDraft(undefined)}
-      save={() => update.mutateAsync({ backgroundSummary: value })}
+      reset={() => {
+        setDraft(undefined);
+        setStarts(new Map());
+      }}
+      save={() => update.mutateAsync({
+        ...(value !== saved && { backgroundSummary: value }),
+        ...(changes.length > 0 && { teachingStarts: changes }),
+      })}
     >
       <SettingRow
         layout="stack"
@@ -39,15 +57,50 @@ export function ReaderProfilePanel({ report }: { report: ReportDraft }) {
         description={t('settings.profile.description')}
       >
         <Textarea
-          rows={7}
+          rows={4}
           aria-label={t('settings.profile.background.label')}
           placeholder={t('settings.profile.background.placeholder')}
           value={value}
           maxLength={2000}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => setDraft(e.target.value === saved ? undefined : e.target.value)}
         />
         <span className="text-right text-xs tabular-nums text-foreground-tertiary">{value.length} / 2000</span>
       </SettingRow>
+      {selected && (
+        <SettingRow
+          layout="stack"
+          label={t('settings.profile.start.label')}
+          description={t('settings.profile.start.description')}
+        >
+          <Select
+            aria-label={t('settings.profile.start.subject')}
+            value={selected.subjectId}
+            onChange={e => selectSubject(e.target.value)}
+          >
+            {subjects.map(row => (
+              <option key={row.subjectId} value={row.subjectId}>
+                {row.name} · {row.slug}{starts.has(row.subjectId) ? ' *' : ''}
+              </option>
+            ))}
+          </Select>
+          <Textarea
+            key={selected.subjectId}
+            rows={4}
+            maxLength={2000}
+            aria-label={t('settings.profile.start.label')}
+            placeholder={t('settings.profile.start.placeholder')}
+            value={point}
+            onChange={e => {
+              const next = new Map(starts);
+              if (e.target.value === selected.startingPoint) next.delete(selected.subjectId);
+              else next.set(selected.subjectId, e.target.value);
+              setStarts(next);
+            }}
+          />
+          <span className="text-right text-xs tabular-nums text-foreground-tertiary">{point.length} / 2000</span>
+        </SettingRow>
+      )}
+      {missing && <p role="alert" className="text-sm text-danger">{t('settings.profile.start.missing')}</p>}
     </SettingsForm>
   );
 }

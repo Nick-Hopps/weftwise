@@ -24,7 +24,7 @@
 | 文件 | 职责 |
 |------|------|
 | `client.ts` | 每进程单例 SQLite/Drizzle 连接、`ensureTables` 建表与自迁移、零 project 兜底建 `general` |
-| `schema.ts` | Drizzle 表定义（subjects、subject_appearance、subject_generated_descriptions、pages、page_aliases、wiki_links、sources、page_sources、jobs、job_events、operations、ingest_checkpoints、app_settings、user_profiles、conversations、messages、page_embeddings、pending_actions、research_* 五表、research_backlog、llm_usage、page_evidence、concept_difficulties、explain_cards/assets、page_highlights、page_reading_progress） |
+| `schema.ts` | Drizzle 表定义（subjects、subject_appearance、subject_generated_descriptions、pages、page_aliases、wiki_links、sources、page_sources、jobs、job_events、operations、ingest_checkpoints、app_settings、user_profiles、teaching_starts、conversations、messages、page_embeddings、pending_actions、research_* 五表、research_backlog、llm_usage、page_evidence、concept_difficulties、explain_cards/assets、page_highlights、page_reading_progress） |
 
 ### 领域 Repositories（`repos/`）
 
@@ -45,7 +45,7 @@
 | `repos/explain-cards-repo.ts` | 解释卡片与例图暂存 CRUD、并发版本基线校验（`patchCard` / `settleGeneration` / `deleteMergedCard`）与失败重试 |
 | `repos/highlights-repo.ts` | `page_highlights` 四色选区高亮 CRUD 及删页/move 生命周期清理 |
 | `repos/reading-progress-repo.ts` | `page_reading_progress` 跨设备位置、最远进度、gzip 已确认正文基准与 revision CAS 写入 |
-| `repos/profiles-repo.ts` | `user_profiles` 本地读者背景与风格偏好读写 |
+| `repos/profiles-repo.ts` | `user_profiles` 全局个人背景与风格偏好、`teaching_starts` 按用户和主题独立保存起点，缺省无行，清空删行，删除主题时级联清除。差量更新共用 IMMEDIATE 事务 |
 | `repos/settings-repo.ts` | `app_settings` 全局键值设置读写（wikiLanguage、阅读排版、Agent 预算/并发、自动策展与联网搜索配置） |
 | `repos/research-backlog-repo.ts` | `research_backlog` 待研究问题队列 CRUD（同主题归一化去重） |
 | `repos/research-provenance-repo.ts` | Research 五表 run/finding/candidate/approval/delivery 原子状态机与 lease CAS |

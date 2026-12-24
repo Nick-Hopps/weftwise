@@ -120,6 +120,12 @@ function ensureSubjectsAndGeneral(): string {
     CREATE TABLE IF NOT EXISTS subject_generated_descriptions (
       subject_id TEXT PRIMARY KEY NOT NULL REFERENCES subjects(id) ON DELETE CASCADE
     );
+    CREATE TABLE IF NOT EXISTS teaching_starts (
+      user_id TEXT NOT NULL,
+      subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+      starting_point TEXT NOT NULL,
+      PRIMARY KEY (user_id, subject_id)
+    );
     CREATE TABLE IF NOT EXISTS subject_appearance (
       subject_id TEXT PRIMARY KEY NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
       icon TEXT NOT NULL DEFAULT 'book',

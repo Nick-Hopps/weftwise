@@ -134,7 +134,7 @@ export async function POST(request: NextRequest) {
           pageSummary: prepared.pageSummary,
           section: card.section,
           difficulties: prepared.difficulties,
-          readerContext: subjectReaderContext(subject!),
+          readerContext: subjectReaderContext(subject!.id),
           ctx: { language: getWikiLanguage() },
         });
         const result = streamTextResponse(

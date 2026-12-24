@@ -1,15 +1,16 @@
 'use client';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useApiFetch } from '@/lib/api-fetch';
-import { useUIStore } from '@/stores/ui-store';
-import type { UserProfileDTO, StylePrefs } from '@/lib/contracts';
+import type { ReaderSettings, StylePrefs, TeachingStart } from '@/lib/contracts';
 
 export function useProfile() {
   const apiFetch = useApiFetch();
   return useQuery({
     queryKey: ['profile'],
-    queryFn: async (): Promise<{ profile: UserProfileDTO; onboarded: boolean }> => {
-      const res = await apiFetch('/api/profile');
+    // 新建、改名或删除主题后再打开设置时，主题列表必须重新读取。
+    refetchOnMount: 'always',
+    queryFn: async ({ signal }): Promise<ReaderSettings> => {
+      const res = await apiFetch('/api/profile', { signal });
       if (!res.ok) throw new Error(`profile ${res.status}`);
       return res.json();
     },
@@ -22,6 +23,7 @@ export function useUpdateProfile() {
   return useMutation({
     mutationFn: async (patch: {
       backgroundSummary?: string;
+      teachingStarts?: TeachingStart[];
       stylePrefs?: StylePrefs;
       markOnboarded?: boolean;
     }) => {
@@ -30,15 +32,13 @@ export function useUpdateProfile() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
       });
+      if (res.status === 404) await qc.invalidateQueries({ queryKey: ['profile'] });
       if (!res.ok) throw new Error(`profile PUT ${res.status}`);
-      return res.json() as Promise<{ profile: UserProfileDTO }>;
+      return res.json() as Promise<ReaderSettings>;
     },
-    onSuccess: (data) => {
-      qc.setQueryData(
-        ['profile'],
-        (prev: { profile: UserProfileDTO; onboarded: boolean } | undefined) =>
-          prev ? { ...prev, profile: data.profile } : prev
-      );
+    onSuccess: async (data) => {
+      await qc.cancelQueries({ queryKey: ['profile'] });
+      qc.setQueryData(['profile'], data);
       qc.invalidateQueries({ queryKey: ['profile'] });
     },
   });
