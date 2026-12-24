@@ -363,6 +363,8 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
   );
 }
 
+type SubjectDraft = Omit<PatchSubjectPayload, 'id'>;
+
 function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onClose: () => boolean }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -378,7 +380,7 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
   const subject = useMemo(() => subjects.find((s) => s.id === subjectId), [subjects, subjectId]);
 
   // 每次打开由 session + subjectId 重新挂载。仅保存改过的字段，其余直接读取最新缓存。
-  const [draft, setDraft] = useState<Omit<PatchSubjectPayload, 'id'>>({});
+  const [draft, setDraft] = useState<SubjectDraft>({});
   const [error, setError] = useState<string | null>(null);
   const [confirmArmed, setConfirmArmed] = useState(false);
   const initialIcon = subject?.icon ?? DEFAULT_SUBJECT_APPEARANCE.icon;
@@ -442,6 +444,18 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
     );
   }
 
+  // 与当前缓存相同的值不再属于草稿，后续查询可继续更新该字段。
+  const baseline = { ...subject, icon: initialIcon, color: initialColor };
+  function changeDraft(changes: SubjectDraft) {
+    setDraft(previous => {
+      const next = { ...previous, ...changes };
+      for (const key of Object.keys(changes) as (keyof SubjectDraft)[]) {
+        if (changes[key] === baseline[key]) delete next[key];
+      }
+      return next;
+    });
+  }
+
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
@@ -481,7 +495,7 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
                   aria-label={t('subjects.dialog.name')}
                   maxLength={120}
                   value={name}
-                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                  onChange={(e) => changeDraft({ name: e.target.value })}
                 />
               </Field>
               <div className="min-w-0">
@@ -504,7 +518,7 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
                 placeholder={t('subjects.dialog.descriptionAuto')}
                 maxLength={500}
                 value={description}
-                onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                onChange={(e) => changeDraft({ description: e.target.value })}
                 rows={2}
               />
             </Field>
@@ -513,11 +527,7 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
           <DialogSection title={t('subjects.dialog.sectionAppearance')}>
             <AppearancePicker
               value={appearance}
-              onChange={({ icon, color }) => setDraft({
-                ...draft,
-                ...(icon !== appearance.icon && { icon }),
-                ...(color !== appearance.color && { color }),
-              })}
+              onChange={changeDraft}
               disabled={patchMutation.isPending}
             />
           </DialogSection>
@@ -525,7 +535,7 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
           <DialogSection title={t('subjects.dialog.augmentation')}>
             <AugmentationField
               value={augmentation}
-              onChange={(augmentationLevel) => setDraft({ ...draft, augmentationLevel })}
+              onChange={(augmentationLevel) => changeDraft({ augmentationLevel })}
               disabled={patchMutation.isPending}
             />
           </DialogSection>

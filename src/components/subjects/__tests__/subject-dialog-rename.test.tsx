@@ -376,3 +376,38 @@ it('其他窗口更新后保留已改字段，未改字段跟随刷新且不随�
     id: initial.id, name: '草稿名称', icon: 'leaf', augmentationLevel: 'deep',
   });
 });
+
+it('改回原值后继续接收其他窗口更新，保存名称时不回写旧值', async () => {
+  const client = new QueryClient();
+  const initial = { ...SUBJECT, icon: 'book', color: 'blue' };
+  client.setQueryData(['subjects'], [initial]);
+  useUIStore.getState().openSubjectDialog({ mode: 'edit', subjectId: SUBJECT.id });
+  render(
+    <QueryClientProvider client={client}>
+      <SubjectDialog />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(await screen.findByDisplayValue('旧名'), { target: { value: '新名' } });
+  const choose = (key: string) => fireEvent.click(screen.getByRole('button', { name: 'subjects.' + key }));
+  choose('color.teal');
+  choose('color.blue');
+  choose('icon.leaf');
+  choose('icon.book');
+  const description = screen.getByLabelText('subjects.dialog.description');
+  fireEvent.change(description, { target: { value: '临时输入' } });
+  fireEvent.change(description, { target: { value: '' } });
+  fireEvent.click(screen.getByRole('radio', { name: /augmentation.deep.label/ }));
+  fireEvent.click(screen.getByRole('radio', { name: /augmentation.standard.label/ }));
+  client.setQueryData(['subjects'], [{
+    ...initial, description: '新简介', color: 'rose', icon: 'music', augmentationLevel: 'light', sourceCount: 2,
+  }]);
+  await screen.findByText('subjects.sources');
+  expect(screen.getByRole('button', { name: 'subjects.color.rose' }).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('button', { name: 'subjects.icon.music' }).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByDisplayValue('新简介')).toBe(description);
+  expect(screen.getByRole('radio', { name: /augmentation.light.label/ }).getAttribute('aria-checked')).toBe('true');
+  api.patchSubject.mockClear();
+  fireEvent.click(screen.getByText('subjects.dialog.save'));
+  await waitFor(() => expect(api.patchSubject).toHaveBeenCalledTimes(1));
+  expect(api.patchSubject.mock.calls[0][0]).toEqual({ id: initial.id, name: '新名' });
+});
