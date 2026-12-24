@@ -399,3 +399,16 @@ it('两次轮询间完成的主题描述只刷新一次主题列表', async () =
   expect(refreshes()).toHaveLength(1);
   expect(router.refresh).not.toHaveBeenCalled();
 });
+
+it('采集和轮询间的主题描述同时完成时，主题列表只刷新一次', async () => {
+  overview.active = [row('collect')];
+  mount();
+  await screen.findByText(/collect queued/);
+  const invalidate = vi.spyOn(client, 'invalidateQueries');
+  overview.active = [];
+  overview.recent = [row('describe', 'completed', 'subject-description'), row('collect', 'completed')];
+  await update();
+  const count = (key: string) => invalidate.mock.calls.filter(([options]) => options?.queryKey?.[0] === key).length;
+  await waitFor(() => expect(count('sources')).toBe(1));
+  expect(count('subjects')).toBe(1);
+});
