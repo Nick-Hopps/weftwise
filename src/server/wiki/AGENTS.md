@@ -26,7 +26,7 @@
 
 | 文件 | 职责 |
 |------|------|
-| `wiki-transaction.ts` | Saga 主控：`createChangeset`（含数学定界符归一）、`validateChangeset`、`applyChangeset`、`rollbackChangeset` |
+| `wiki-transaction.ts` | Saga 主控：`createChangeset`（含数学定界符归一）、`validateChangeset`、`applyChangeset`、`rollbackChangeset`。页面成功提交后按需入队补空描述，入队失败不回滚 |
 | `wiki-store.ts` | 纯文件系统读写：`readPageInSubject`、`readPageRawInSubject`、`readVaultAsset`、`writeVaultFiles`、`deleteVaultFile`、`scanWikiPages` |
 | `vault-mutex.ts` | 进程内互斥队列 + 跨进程 `.vault.lock`（O_EXCL + 30s mtime 心跳 + 双条件 stale 判定） |
 | `recovery.ts` | Pending operation 三分支崩溃恢复（`rolled-forward` / `rolled-back` / `orphaned`） |

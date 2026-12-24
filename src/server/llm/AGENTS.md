@@ -11,6 +11,7 @@
 ## 核心约束与边界
 
 - **任务路由合并序**：`defaults < tasks[key] < call-site override`（`task-router.ts::resolveTask`）；仅匹配精确顶层 key，无前缀回退。`LLMTaskSchema` 接受 7 个内置任务（`query` / `lint` / `merge` / `split` / `curate` / `fix` / `embedding`）及开放 `<pipeline>:<stage>` 阶段键（如 `ingest:*`、`research:*`、`reading-path:*`、`reenrich:supplement`、`explain:card`、`eval:rubric`）。
+- **默认模型调用** `generateStructuredOutput` 的 `useDefaultRoute` 直接解析 `defaults`，保留业务 task 用于日志和用量。主题信息使用 `subject:slug` 和 `subject:description` 记账，无单独任务路由或配置项。
 - **新增路由字段三处同步**：新增任务路由配置项时，必须同步更新 `config-schema.ts`、`task-router.ts` 的显式拷贝以及仓库根目录 `llm-config.schema.json`（`additionalProperties: false`）。
 - **流式聚合与用量**：`generateStructuredOutput` / `generateTextWithTools` / `streamTextResponse` / `streamTextWithTools` / `generateEmbeddings` 底层统一流式聚合与超时控制，并在成功路径经 `usage-repo` 记账；`generateStructuredOutput` 可选开启 `schemaRetries`（上限 2，仅重试 JSON/Zod 校验失败）。
 - **生图与视觉核查**：`getImageModel` 支持 openai / google Imagen / xai / openai-compatible（openai gpt-image 型号经 `stripImageResponseFormat` 去 `response_format`），Gemini image 走 `getLanguageModel` + IMAGE 模态；`ingest:image-check` 必须显式配置、不继承 `defaults`。
@@ -50,6 +51,7 @@
 
 | 文件 | 职责 |
 |------|------|
+| `prompts/subject-metadata.ts` | 主题 slug 与短描述的结构化提示和校验 |
 | `prompts/prompt-context.ts` | `PromptContext`、语言指令、讲解深度、简报展开与增益指令构建 |
 | `prompts/ingest-prompt.ts` | Ingest 规划、正文与元页相关 prompt/schema |
 | `prompts/query-prompt.ts` | Ask AI 工具循环 system/user prompt、统一意图分类（`QueryIntentSchema`）与 coverage 判定 |

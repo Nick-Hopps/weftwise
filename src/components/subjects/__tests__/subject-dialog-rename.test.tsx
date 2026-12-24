@@ -15,6 +15,8 @@ const SUBJECT = {
 
 const current = vi.hoisted(() => ({ id: 'id-other' }));
 const api = vi.hoisted(() => ({
+  createSubject: vi.fn(),
+  SubjectSlugGenerationError: class extends Error {},
   patchSubject: vi.fn(async (payload: Record<string, unknown>) => ({ ...payload, metaPagesSynced: true })),
   deleteSubject: vi.fn(async (id: string) => ({ subjectId: id, replacement: null })),
   subjectExportUrl: vi.fn(() => '#'),
@@ -23,7 +25,8 @@ const api = vi.hoisted(() => ({
 
 vi.mock('@/components/subjects/subjects-api', () => ({
   fetchSubjects: vi.fn(async () => [SUBJECT]),
-  createSubject: vi.fn(),
+  createSubject: api.createSubject,
+  SubjectSlugGenerationError: api.SubjectSlugGenerationError,
   patchSubject: api.patchSubject,
   deleteSubject: api.deleteSubject,
   subjectExportUrl: api.subjectExportUrl,
@@ -37,6 +40,7 @@ vi.mock('@/components/i18n-provider', () => ({ useI18n: () => ({ t: (k: string) 
 afterEach(() => {
   cleanup();
   current.id = 'id-other';
+  api.createSubject.mockReset();
   useUIStore.getState().closeSubjectDialog();
 });
 
@@ -174,25 +178,78 @@ it('导出管理行按主题 ID 触发下载', async () => {
   expect(api.downloadSubjectExport).toHaveBeenCalledWith(SUBJECT.id);
 });
 
-it('新建主题时 slug 随名称生成，并可展开自定义', async () => {
+it('新建时只在提交后请求自动生成，失败保留草稿并支持手填', async () => {
+  api.createSubject.mockRejectedValueOnce(new api.SubjectSlugGenerationError()).mockResolvedValueOnce(SUBJECT);
   useUIStore.getState().openSubjectDialog({ mode: 'create' });
   render(
     <QueryClientProvider client={new QueryClient()}>
       <SubjectDialog />
     </QueryClientProvider>,
   );
-  const dialog = await screen.findByRole('dialog');
+  const name = screen.getByPlaceholderText('subjects.dialog.namePlaceholder');
+  fireEvent.change(name, { target: { value: '机器学习' } });
+  expect(api.createSubject).not.toHaveBeenCalled();
+  const submit = () => fireEvent.click(screen.getByRole('button', { name: 'subjects.dialog.create' }));
+  submit();
+  expect((await screen.findByRole('alert')).textContent).toContain('subjects.dialog.slugError');
+  expect(api.createSubject.mock.calls[0][0]).toMatchObject({ name: '机器学习', description: '' });
+  expect(api.createSubject.mock.calls[0][0]).not.toHaveProperty('slug');
+  expect(screen.getByDisplayValue('机器学习')).toBe(name);
+  fireEvent.change(screen.getByRole('textbox', { name: 'subjects.dialog.slug' }), {
+    target: { value: 'ML-Notes-' },
+  });
+  submit();
+  await waitFor(() => expect(api.createSubject).toHaveBeenCalledTimes(2));
+  expect(api.createSubject.mock.calls[1][0]).toMatchObject({ name: '机器学习', slug: 'ml-notes' });
+});
+
+it('自定义 slug 清空后可直接重试自动生成，保持描述', async () => {
+  api.createSubject.mockRejectedValueOnce(new api.SubjectSlugGenerationError()).mockResolvedValueOnce(SUBJECT);
+  useUIStore.getState().openSubjectDialog({ mode: 'create' });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SubjectDialog />
+    </QueryClientProvider>,
+  );
   fireEvent.change(screen.getByPlaceholderText('subjects.dialog.namePlaceholder'), {
     target: { value: 'Rust 学习' },
   });
-  expect(dialog.querySelector('code')?.textContent).toBe('rust');
+  fireEvent.change(screen.getByLabelText('subjects.dialog.description'), { target: { value: '备注' } });
   fireEvent.click(screen.getByRole('button', { name: 'subjects.dialog.customizeSlug' }));
-  fireEvent.change(screen.getByRole('textbox', { name: 'subjects.dialog.slug' }), {
-    target: { value: 'rust-notes' },
-  });
-  expect(dialog.querySelector('code')?.textContent).toBe('rust-notes');
-  cleanup();
-  useUIStore.getState().closeSubjectDialog();
+  const slug = screen.getByRole('textbox', { name: 'subjects.dialog.slug' });
+  fireEvent.change(slug, { target: { value: 'rust-notes' } });
+  expect(screen.getByDisplayValue('rust-notes')).toBe(slug);
+  fireEvent.change(slug, { target: { value: '' } });
+  const submit = () => fireEvent.click(screen.getByRole('button', { name: 'subjects.dialog.create' }));
+  submit();
+  await screen.findByRole('alert');
+  submit();
+  await waitFor(() => expect(api.createSubject).toHaveBeenCalledTimes(2));
+  for (const [payload] of api.createSubject.mock.calls) {
+    expect(payload).not.toHaveProperty('slug');
+    expect(payload.description).toBe('备注');
+  }
+});
+
+it.each([true, false])('自动描述回填不覆盖其他草稿或手填描述，已手填=%s', async (typed) => {
+  const client = new QueryClient();
+  client.setQueryData(['subjects'], [SUBJECT]);
+  useUIStore.getState().openSubjectDialog({ mode: 'edit', subjectId: SUBJECT.id });
+  render(
+    <QueryClientProvider client={client}>
+      <SubjectDialog />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(await screen.findByDisplayValue('旧名'), { target: { value: '草稿' } });
+  if (typed) fireEvent.change(screen.getByLabelText('subjects.dialog.description'), { target: { value: '手填' } });
+  client.setQueryData(['subjects'], [{ ...SUBJECT, description: '自动生成', sourceCount: 1 }]);
+  await screen.findByText('subjects.sources');
+  expect(screen.getByDisplayValue(typed ? '手填' : '自动生成')).toBeTruthy();
+  expect(screen.getByDisplayValue('草稿')).toBeTruthy();
+  api.patchSubject.mockClear();
+  fireEvent.click(screen.getByText('subjects.dialog.save'));
+  await waitFor(() => expect(api.patchSubject).toHaveBeenCalledTimes(1));
+  expect(api.patchSubject.mock.calls[0][0]).toEqual({ id: SUBJECT.id, name: '草稿', ...(typed && { description: '手填' }) });
 });
 
 it('编辑当前主题时头部显示当前标记，编辑其他主题不显示', async () => {

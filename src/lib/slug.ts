@@ -16,7 +16,7 @@ export const MAX_SUBJECT_SLUG_LENGTH = 60;
 /**
  * 将 subject 名称规范化为 ASCII slug。与 normalizeSlug 不同：subject slug
  * 不保留 Unicode 字符（见 SUBJECT_SLUG_RE）。CJK 等非 ASCII 名称会得到空串，
- * 调用方应要求用户手动填写 slug。
+ * 因此自动生成交给默认模型，本函数仅负责规范化。
  */
 export function normalizeSubjectSlug(input: string): string {
   return input

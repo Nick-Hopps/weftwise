@@ -385,3 +385,17 @@ it('重领后首页用任务轮次过滤无归属的旧小节，收到本轮信�
   send('ingest:parsing', {});
   expect(screen.getByTestId('activity').dataset.phase).toBe('0');
 });
+
+it('两次轮询间完成的主题描述只刷新一次主题列表', async () => {
+  client.setQueryData(['subjects'], []);
+  mount();
+  await waitFor(() => expect(client.getQueryData(['job-overview'])).toBeTruthy());
+  const invalidate = vi.spyOn(client, 'invalidateQueries');
+  overview.recent = [row('describe', 'completed', 'subject-description')];
+  await update();
+  const refreshes = () => invalidate.mock.calls.filter(([options]) => options?.queryKey?.[0] === 'subjects');
+  await waitFor(() => expect(refreshes()).toHaveLength(1));
+  await update();
+  expect(refreshes()).toHaveLength(1);
+  expect(router.refresh).not.toHaveBeenCalled();
+});

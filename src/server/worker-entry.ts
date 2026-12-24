@@ -41,6 +41,8 @@ import './services/research-import-service';
 import './services/image-insert-service';
 import './services/card-image-service';
 import './services/reading-path-job';
+import './services/subject-description-job';
+import { enqueueMissingSubjectDescriptions } from './services/subject-description-enqueue';
 
 const log = createLogger('worker');
 
@@ -200,6 +202,12 @@ async function main() {
     for (const s of subjectsRepo.listSubjects()) enqueueEmbedIndex(s.id);
   } catch (err) {
     log.warn('embed-index self-heal enqueue failed', err);
+  }
+
+  try {
+    enqueueMissingSubjectDescriptions();
+  } catch (err) {
+    log.warn('subject-description backfill enqueue failed', err);
   }
 
   // Boot agent runtime (skills + tools)

@@ -29,6 +29,7 @@ import { useSwitchSubject } from '@/hooks/use-switch-subject';
 import {
   fetchSubjects,
   createSubject,
+  SubjectSlugGenerationError,
   patchSubject,
   deleteSubject,
   downloadSubjectExport,
@@ -190,9 +191,9 @@ function DialogFooter({
 }) {
   const { t } = useI18n();
   return (
-    <div className="flex shrink-0 items-center gap-2.5 border-t border-border bg-surface px-4 py-3 sm:px-6">
+    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2.5 border-t border-border bg-surface px-4 py-3 sm:px-6">
       {error ? (
-        <p role="alert" className="max-h-20 min-w-0 flex-1 overflow-y-auto text-xs text-danger [overflow-wrap:anywhere]">
+        <p role="alert" className="max-h-20 min-w-0 basis-full overflow-y-auto text-xs text-danger [overflow-wrap:anywhere] min-[480px]:flex-1">
           {error}
         </p>
       ) : (
@@ -215,15 +216,14 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
 
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
-  const [slugTouched, setSlugTouched] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [appearance, setAppearance] = useState(DEFAULT_SUBJECT_APPEARANCE);
   const [description, setDescription] = useState('');
   const [augmentation, setAugmentation] = useState<AugmentationLevel>(DEFAULT_AUGMENTATION_LEVEL);
   const [error, setError] = useState<string | null>(null);
 
-  // 提交/预览口径：把宽松输入态（可能带末尾连字符）收口为最终规范 slug。
-  const effectiveSlug = normalizeSubjectSlug(slug || name);
+  // 手填框留空或清空时，提交时再由默认模型生成。
+  const effectiveSlug = normalizeSubjectSlug(slug);
 
   const mutation = useMutation({
     mutationFn: createSubject,
@@ -241,7 +241,14 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
       // 创建后自动切入新 subject 并落到仪表盘（空态 ingest hero 引导加内容）。
       switchSubject({ id: subject.id, slug: subject.slug }, { navigateTo: '/' });
     },
-    onError: (err: Error) => setError(err.message),
+    onError: (err: Error) => {
+      if (err instanceof SubjectSlugGenerationError) {
+        setCustomizeOpen(true);
+        setError(t('subjects.dialog.slugError'));
+      } else {
+        setError(err.message);
+      }
+    },
   });
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
@@ -251,14 +258,10 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
       setError(t('subjects.dialog.nameRequired'));
       return;
     }
-    if (!effectiveSlug) {
-      setError(t('subjects.dialog.slugError'));
-      setCustomizeOpen(true);
-      return;
-    }
+    if (mutation.isPending) return;
     mutation.mutate({
       ...appearance,
-      slug: effectiveSlug,
+      ...(effectiveSlug && { slug: effectiveSlug }),
       name: name.trim(),
       description: description.trim(),
       augmentationLevel: augmentation,
@@ -283,10 +286,7 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
                 aria-label={t('subjects.dialog.name')}
                 maxLength={120}
                 value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  if (!slugTouched) setSlug(normalizeSubjectSlug(e.target.value));
-                }}
+                onChange={(e) => setName(e.target.value)}
                 placeholder={t('subjects.dialog.namePlaceholder')}
               />
             </Field>
@@ -295,16 +295,13 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
               <div className="text-xs font-medium text-foreground-secondary">
                 {t('subjects.dialog.slug')}
               </div>
-              <div className="mt-1.5 flex items-center gap-2 rounded-[9px] border border-border bg-subtle/40 px-3 py-2 text-xs text-foreground-secondary">
-                <span className="shrink-0">URL:</span>
-                <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
-                  {effectiveSlug || t('subjects.dialog.slugFallback')}
-                </code>
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-foreground-secondary">
+                <span>{t('subjects.dialog.slugAuto')}</span>
                 {!customizeOpen && (
                   <button
                     type="button"
                     onClick={() => setCustomizeOpen(true)}
-                    className="focus-ring inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-xs font-medium text-accent-strong hover:underline"
+                    className="focus-ring inline-flex items-center gap-0.5 rounded py-0.5 font-medium text-accent-strong hover:underline"
                   >
                     <ChevronRight className="h-3 w-3" aria-hidden />
                     {t('subjects.dialog.customizeSlug')}
@@ -315,20 +312,16 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
                 <div className="motion-content mt-2 space-y-1">
                   <Input
                     value={slug}
-                    onChange={(e) => {
-                      // 宽松规范化保留末尾连字符，用户才能继续输入下一段（横杠可正常输入）。
-                      setSlug(sanitizeSubjectSlugInput(e.target.value));
-                      setSlugTouched(true);
-                    }}
+                    onChange={(e) => setSlug(sanitizeSubjectSlugInput(e.target.value))}
                     placeholder="frontend-architecture"
                     className="h-9 font-mono text-xs"
                     aria-label={t('subjects.dialog.slug')}
                   />
-                  <p className="text-[11px] text-foreground-tertiary [overflow-wrap:anywhere]">
-                    {t('subjects.dialog.slugDescription', {
-                      example: `[[${effectiveSlug || t('subjects.dialog.slugFallback')}:page]]`,
-                    })}
-                  </p>
+                  {effectiveSlug && (
+                    <p className="text-xs text-foreground-secondary [overflow-wrap:anywhere]">
+                      {t('subjects.dialog.slugDescription', { example: `[[${effectiveSlug}:page]]` })}
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -336,6 +329,7 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
             <Field label={t('subjects.dialog.description')} hint={t('subjects.dialog.optional')}>
               <Textarea
                 aria-label={t('subjects.dialog.description')}
+                placeholder={t('subjects.dialog.descriptionAuto')}
                 maxLength={500}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
@@ -356,7 +350,7 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
         <DialogFooter
           error={error}
           onClose={onClose}
-          submitLabel={t('subjects.dialog.create')}
+          submitLabel={t(mutation.isPending && !effectiveSlug ? 'subjects.dialog.generatingSlug' : 'subjects.dialog.create')}
           pending={mutation.isPending}
         />
       </form>
@@ -379,7 +373,9 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
   const subject = useMemo(() => subjects.find((s) => s.id === subjectId), [subjects, subjectId]);
 
   const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
+  // 描述异步补全时只更新未动过的字段，不重置其他草稿。
+  const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null);
+  const description = descriptionDraft ?? subject?.description ?? '';
   const [augmentation, setAugmentation] = useState<AugmentationLevel>(DEFAULT_AUGMENTATION_LEVEL);
   const [error, setError] = useState<string | null>(null);
   const [appearance, setAppearance] = useState(DEFAULT_SUBJECT_APPEARANCE);
@@ -388,20 +384,18 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
   // 只在目标或可编辑字段变化时回填，避免页面数更新覆盖未保存的编辑。
   const recordId = subject?.id;
   const initialName = subject?.name;
-  const initialDescription = subject?.description;
   const initialLevel = subject?.augmentationLevel;
   const initialIcon = subject?.icon ?? DEFAULT_SUBJECT_APPEARANCE.icon;
   const initialColor = subject?.color ?? DEFAULT_SUBJECT_APPEARANCE.color;
   useEffect(() => {
     if (recordId && initialName !== undefined && initialLevel !== undefined) {
       setName(initialName);
-      setDescription(initialDescription ?? '');
       setAugmentation(initialLevel);
       setAppearance({ icon: initialIcon, color: initialColor });
       setError(null);
       setConfirmArmed(false);
     }
-  }, [recordId, initialName, initialDescription, initialLevel, initialIcon, initialColor]);
+  }, [recordId, initialName, initialLevel, initialIcon, initialColor]);
 
   const patchMutation = useMutation({
     mutationFn: patchSubject,
@@ -462,7 +456,7 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
     patchMutation.mutate({
       id: subject.id,
       ...(name.trim() !== subject.name && { name: name.trim() }),
-      ...(description.trim() !== subject.description && { description: description.trim() }),
+      ...(descriptionDraft !== null && description.trim() !== subject.description && { description: description.trim() }),
       ...(augmentation !== subject.augmentationLevel && { augmentationLevel: augmentation }),
       ...(appearance.icon !== initialIcon && { icon: appearance.icon }),
       ...(appearance.color !== initialColor && { color: appearance.color }),
@@ -511,9 +505,10 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
             <Field label={t('subjects.dialog.description')} hint={t('subjects.dialog.optional')}>
               <Textarea
                 aria-label={t('subjects.dialog.description')}
+                placeholder={t('subjects.dialog.descriptionAuto')}
                 maxLength={500}
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                onChange={(e) => setDescriptionDraft(e.target.value)}
                 rows={2}
               />
             </Field>

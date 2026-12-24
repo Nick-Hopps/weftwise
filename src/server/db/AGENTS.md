@@ -30,7 +30,7 @@
 
 | 文件 | 职责 |
 |------|------|
-| `repos/subjects-repo.ts` | Subject 与 `subject_appearance` 事务读写、统计、入站引用检查、级联删除与 `getFallbackSubject` / `ensureDefaultSubject` / `ensureGeneralSubject` |
+| `repos/subjects-repo.ts` | Subject 与 `subject_appearance` 事务读写、生成 slug 在 IMMEDIATE 事务内避重、描述生成候选页抽样、统计、入站引用检查、级联删除与 `getFallbackSubject` / `ensureDefaultSubject` / `ensureGeneralSubject` |
 | `repos/pages-repo.ts` | 页面 CRUD、FTS5 手动同步、图谱查询（`getSubjectGraph`）、工作区跨/单主题搜索（`searchWorkspacePages`）、最近阅读与目录/别名映射 |
 | `repos/sources-repo.ts` | Source 持久化、同主题 hash 查重、页面关联（`page_sources`）、孤儿来源查询与完整性核查 |
 | `repos/jobs-repo.ts` | 任务入队/领取/心跳 fencing/终态/重排/取消、采集概览、原子去重创建、同源 JSON 表达式查询与 `getJobStreamSnapshot` / `job_events` rowid 续播 |

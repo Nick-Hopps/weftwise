@@ -10,7 +10,7 @@
 
 ## 核心约束与边界
 
-- **Worker Handler 注册**：`worker-entry.ts` 共注册 12 个任务处理器——`ingest`、`lint`、`save-to-wiki`（`query-service`）、`embed-index`、`curate`、`re-enrich`、`fix`、`research`、`research-import`、`image-insert`、`card-image`、`reading-path`；新增任务类型必须同步扩展 `contracts.ts::Job['type']` 并在 `worker-entry.ts` 引入。
+- **Worker Handler 注册**：`worker-entry.ts` 共注册 13 个任务处理器——`ingest`、`lint`、`save-to-wiki`（`query-service`）、`embed-index`、`curate`、`re-enrich`、`fix`、`research`、`research-import`、`image-insert`、`card-image`、`reading-path`、`subject-description`；新增任务类型必须同步扩展 `contracts.ts::Job['type']` 并在 `worker-entry.ts` 引入。
 - **强 Subject 校验**：除显式全量 `lint` 外，所有业务编排强制校验 `subjectId`，按当前 Subject 隔离页面、来源、操作与证据。
 - **Query 只读与提案边界**：`query-service.ts` 经 `classifyQueryIntent` 收窄为 `read / propose / image-insert`，永不持有真实写工具；引用经 `citation-extract.ts` 流后确定性解析（零二次 LLM 调用），coverage 缺口异步写入 `research_backlog`。
 - **PendingAction 审批闭环**：`pending-action-service.ts` 规范化并哈希服务端 payload，批准前零写入/零生图；批准时原子 claim、重算 plan 与 `expectedPreHead`，陈旧返回 409 并刷新预览；workflow 启停与 `applied` 在同一 SQLite IMMEDIATE 事务提交。
@@ -36,6 +36,9 @@
 | `reading-path-pending.ts` | Ingest / Re-enrich 共用：为 `ctx.pending` 本批页回写 `pathSummary` |
 | `reading-path-enqueue.ts` | 无 handler 副作用的 `reading-path` 去重入队 helper（`tryEnqueueReadingPath`） |
 | `reading-path-job.ts` | `'reading-path'` handler：补缺摘要 → 重排 → 现读正文一次 Saga 落地 |
+| `subject-metadata.ts` | 通过默认模型生成主题 slug 和描述，创建时不借用当前主题记账 |
+| `subject-description-enqueue.ts` | 仅为有正文且描述为空的主题去重入队，支持启动回填 |
+| `subject-description-job.ts` | 锁外生成，写回时核对输入快照、空描述和执行轮次 |
 | `subject-meta-sync.ts` | Subject 改名后经 Saga 同步 `index.md` / `log.md` 标题（Web 同步调用） |
 | `embedding-service.ts` | `'embed-index'` handler：Saga 外增量回填页面向量嵌入并清理孤儿向量 |
 | `embedding-enqueue.ts` | 无 handler 副作用的 `embed-index` 持久化入队 helper（支持嵌套事务） |

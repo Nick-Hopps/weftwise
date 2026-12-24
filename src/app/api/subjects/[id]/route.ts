@@ -5,6 +5,7 @@ import { SubjectError } from '@/server/db/repos/subjects-repo';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 import { vaultPath } from '@/server/config/env';
 import { commitVaultChanges } from '@/server/git/git-service';
+import { tryEnqueueSubjectDescription } from '@/server/services/subject-description-enqueue';
 import { syncSubjectMetaTitles } from '@/server/services/subject-meta-sync';
 import { AugmentationLevelSchema, SubjectAppearanceSchema, type Subject } from '@/lib/contracts';
 import { acquireVaultLock } from '@/server/wiki/vault-mutex';
@@ -74,6 +75,9 @@ export async function PATCH(request: NextRequest, { params }: SubjectRouteContex
     }
     if (augmentationLevel !== undefined) {
       subject = subjectsRepo.setAugmentationLevel(id, augmentationLevel);
+    }
+    if (renameFields.description !== undefined && !subject.description) {
+      tryEnqueueSubjectDescription(id);
     }
     if (renameFields.name === undefined) return NextResponse.json(subject);
 

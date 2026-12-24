@@ -74,8 +74,8 @@
 
 | 路径 | 方法 | 职责 |
 |------|------|------|
-| `api/subjects/route.ts` | GET / POST | 列出主题（含外观/页数/来源数）/ 创建主题 |
-| `api/subjects/[id]/route.ts` | GET / PATCH / DELETE | 主题详情 / 更新信息（改名经 Saga 同步元页面标题）/ 级联删除（零主题时补 `general`） |
+| `api/subjects/route.ts` | GET / POST | 列出主题（含外观/页数/来源数）/ 创建时省略 slug 则由默认模型生成并自动避重，失败返回 502；手填重名返回 409 |
+| `api/subjects/[id]/route.ts` | GET / PATCH / DELETE | 主题详情 / 更新信息（改名经 Saga 同步元页面标题，清空描述按正文情况入队补全）/ 级联删除（零主题时补 `general`） |
 | `api/subjects/[id]/export/route.ts` | GET | 持 vault 锁导出主题 ZIP 归档 |
 | `api/subjects/import/route.ts` | POST | 导入主题 ZIP 归档（上限 200MB，冲突 409） |
 | `api/pages/route.ts` | GET | 列出当前主题页面（按学习路线排序，meta 页置后） |

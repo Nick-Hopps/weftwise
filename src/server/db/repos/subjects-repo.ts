@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { eq, asc, sql } from 'drizzle-orm';
+import { eq, asc, sql, and, notInArray } from 'drizzle-orm';
 import { getDb, getRawDb } from '../client';
 import { subjects, subjectAppearance, pages, sources } from '../schema';
 import {
@@ -8,8 +8,8 @@ import {
   type Subject,
   type SubjectAppearance,
 } from '@/lib/contracts';
-import { SUBJECT_SLUG_RE } from '@/lib/slug';
-import { GENERAL_SUBJECT_SLUG } from '@/server/wiki/page-identity';
+import { MAX_SUBJECT_SLUG_LENGTH, SUBJECT_SLUG_RE } from '@/lib/slug';
+import { GENERAL_SUBJECT_SLUG, META_PAGE_SLUGS } from '@/server/wiki/page-identity';
 
 /** 自动生成兜底 project 时用的显示名（slug 固定为 GENERAL_SUBJECT_SLUG）。 */
 const DEFAULT_SUBJECT_NAME = 'General';
@@ -66,6 +66,19 @@ export interface CreateSubjectInput extends Partial<SubjectAppearance> {
   slug: string;
   name: string;
   description?: string;
+}
+
+/** 模型返回之后才加写锁，名称相同的并发请求也能各自取得唯一 slug。 */
+export function createWithGeneratedSlug(input: CreateSubjectInput): Subject {
+  return getRawDb().transaction(() => {
+    const taken = getRawDb().prepare('SELECT 1 FROM subjects WHERE slug = ?');
+    let slug = input.slug;
+    for (let i = 2; taken.get(slug); i++) {
+      const suffix = '-' + i;
+      slug = input.slug.slice(0, MAX_SUBJECT_SLUG_LENGTH - suffix.length).replace(/-+$/, '') + suffix;
+    }
+    return create({ ...input, slug });
+  }).immediate();
 }
 
 export function create(input: CreateSubjectInput): Subject {
@@ -219,18 +232,36 @@ export function rename(id: string, input: RenameSubjectInput): Subject {
   });
 }
 
+const nonMetaPage = sql`NOT EXISTS (
+  SELECT 1 FROM json_each(CASE WHEN json_valid(${pages.tags}) THEN ${pages.tags} ELSE '[]' END)
+  WHERE value = 'meta'
+)`;
+
+/** 仅取当前主题的标题和摘要，限制读取量，避免向模型发送整篇原文。 */
+export function descriptionSeed(subjectId: string, limit = 32) {
+  const db = getDb();
+  const subject = db.select({ name: subjects.name, epoch: subjects.mutationEpoch })
+    .from(subjects)
+    .where(and(eq(subjects.id, subjectId), eq(subjects.description, ''), eq(subjects.maintenanceState, 'active')))
+    .get();
+  if (!subject) return null;
+  const samples = db.select({
+    title: sql<string>`substr(${pages.title}, 1, 120)`,
+    summary: sql<string>`substr(coalesce(${pages.summary}, ''), 1, 180)`,
+  }).from(pages)
+    .where(and(eq(pages.subjectId, subjectId), nonMetaPage, notInArray(pages.slug, [...META_PAGE_SLUGS])))
+    .orderBy(asc(pages.slug))
+    .limit(limit)
+    .all();
+  return samples.length ? { ...subject, pages: samples } : null;
+}
+
 export function countPages(subjectId: string): number {
   const db = getDb();
   const result = db
     .select({ count: sql<number>`count(*)` })
     .from(pages)
-    .where(
-      sql`${pages.subjectId} = ${subjectId}
-      AND NOT EXISTS (
-        SELECT 1 FROM json_each(CASE WHEN json_valid(${pages.tags}) THEN ${pages.tags} ELSE '[]' END)
-        WHERE value = 'meta'
-      )`,
-    )
+    .where(and(eq(pages.subjectId, subjectId), nonMetaPage))
     .get();
   return Number(result?.count ?? 0);
 }

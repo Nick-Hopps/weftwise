@@ -218,10 +218,16 @@ export function GlobalJobTracker({ children }: { children: ReactNode }) {
         (prior?.status === 'failed'
           ? prior
           : (finished.find(
-              (item) => item.status === 'completed' && !['embed-index', 'reading-path'].includes(item.type),
+              (item) => item.status === 'completed' && !['embed-index', 'reading-path', 'subject-description'].includes(item.type),
             ) ?? prior))
       );
     });
+    // 描述可能在两次轮询之间完成，未出现在 active 时也要刷新已打开的主题列表。
+    if (prior && data.recent.some((item) =>
+      item.type === 'subject-description' && item.status === 'completed' &&
+      !prior.recent.some((old) => old.id === item.id && old.status === 'completed') &&
+      !finished.some((done) => done.id === item.id),
+    )) void client.invalidateQueries({ queryKey: ['subjects'] });
     if (!finished.length) return;
     const keys = ['history'];
     if (finished.some((task) => task.status === 'completed'))

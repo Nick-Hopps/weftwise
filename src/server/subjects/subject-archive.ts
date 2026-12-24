@@ -12,6 +12,7 @@ import fs from 'fs';
 import path from 'path';
 import AdmZip from 'adm-zip';
 import { vaultPath } from '../config/env';
+import { tryEnqueueSubjectDescription } from '../services/subject-description-enqueue';
 import * as subjectsRepo from '../db/repos/subjects-repo';
 import * as sourcesRepo from '../db/repos/sources-repo';
 import { indexTouchedPages } from '../wiki/indexer';
@@ -211,6 +212,7 @@ export async function importSubjectArchive(
       // git 失败非致命，与既有路由一致
     }
 
+    tryEnqueueSubjectDescription(subject.id);
     return { subject, stats: { pages: pages.length, sources, assets } };
   } catch (error) {
     // 回滚：删 vault 目录 + 删新建 subject（含已写入的索引行）

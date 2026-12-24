@@ -3,13 +3,15 @@ import { z } from 'zod';
 import { AugmentationLevelSchema, SubjectAppearanceSchema } from '@/lib/contracts';
 import * as subjectsRepo from '@/server/db/repos/subjects-repo';
 import { SubjectError } from '@/server/db/repos/subjects-repo';
+import { MAX_SUBJECT_SLUG_LENGTH } from '@/lib/slug';
+import { generateSubjectSlug } from '@/server/services/subject-metadata';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 
 export const runtime = 'nodejs';
 
 const CreateSubjectSchema = SubjectAppearanceSchema.partial().extend({
   augmentationLevel: AugmentationLevelSchema.optional(),
-  slug: z.string().trim().min(1).max(60),
+  slug: z.string().trim().min(1).max(MAX_SUBJECT_SLUG_LENGTH).optional(),
   name: z.string().trim().min(1).max(120),
   description: z.string().max(500).optional(),
 });
@@ -33,7 +35,7 @@ export async function GET(request: NextRequest) {
 
 /**
  * POST /api/subjects
- * Body: { slug, name, description?, augmentationLevel?, icon?, color? }
+ * Body: { slug?, name, description?, augmentationLevel?, icon?, color? }
  */
 export async function POST(request: NextRequest) {
   const authError = requireAuth(request);
@@ -56,8 +58,23 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const { slug, ...fields } = parsed.data;
   try {
-    const subject = subjectsRepo.create(parsed.data);
+    if (slug !== undefined) {
+      return NextResponse.json(subjectsRepo.create({ ...fields, slug }), { status: 201 });
+    }
+
+    let generated: string;
+    try {
+      generated = await generateSubjectSlug(fields.name, request.signal);
+      request.signal.throwIfAborted();
+    } catch {
+      return NextResponse.json(
+        { code: 'slug-generation-failed', error: 'Could not generate a slug. Retry or enter one manually.' },
+        { status: 502 },
+      );
+    }
+    const subject = subjectsRepo.createWithGeneratedSlug({ ...fields, slug: generated });
     return NextResponse.json(subject, { status: 201 });
   } catch (err) {
     if (err instanceof SubjectError) {

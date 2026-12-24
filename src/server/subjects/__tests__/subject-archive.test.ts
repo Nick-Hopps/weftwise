@@ -141,7 +141,9 @@ describe('export → import round-trip', () => {
     const original = subjectsRepo.create({ slug: 'no-rp', name: 'No RP' });
     seedVault('no-rp');
     indexTouchedPages(original.id, ['index', 'alpha']);
-    await importSubjectArchive(exportSubjectArchive(original), { slugOverride: 'no-rp-copy' });
+    const { subject } = await importSubjectArchive(exportSubjectArchive(original), { slugOverride: 'no-rp-copy' });
+    const { list } = await import('@/server/jobs/queue');
+    expect(list({ type: 'subject-description' }).map(job => job.subjectId)).toEqual([subject.id]);
     const { simpleGit } = await import('simple-git');
     const tracked = await simpleGit(vaultDir).raw(['ls-files', 'wiki/no-rp-copy']);
     expect(tracked).toContain('wiki/no-rp-copy/alpha.md');

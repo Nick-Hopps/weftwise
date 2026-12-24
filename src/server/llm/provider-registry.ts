@@ -133,6 +133,8 @@ export function withProviderDefaults(
 }
 
 export interface StructuredOutputOptions {
+  /** 只从 defaults 选模型和请求参数，task 仍用于记录用量。 */
+  useDefaultRoute?: boolean;
   /** 仅在 JSON 解析或 schema 校验失败时重试；上限 2 次。 */
   schemaRetries?: number;
   /** Usage 项目归因；已知 Subject 的调用必须传入。 */
@@ -199,7 +201,9 @@ export async function generateStructuredOutput<T>(
   overrides: LLMRouteOverride = {},
   options: StructuredOutputOptions = {},
 ): Promise<T> {
-  const route = resolveTask(task, overrides);
+  const route = options.useDefaultRoute
+    ? { ...resolveTask('defaults', overrides), task }
+    : resolveTask(task, overrides);
   const prefix = `[LLM][Task: ${route.task}][Model: ${route.logLabel}]`;
 
   const controller = new AbortController();
