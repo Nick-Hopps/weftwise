@@ -16,6 +16,7 @@ import { registerHandler } from '../jobs/worker';
 import * as queue from '../jobs/queue';
 import * as subjectsRepo from '../db/repos/subjects-repo';
 import * as pagesRepo from '../db/repos/pages-repo';
+import { subjectReaderContext } from '../profile/subject-reader-context';
 import { getProfileOrDefault } from '../db/repos/profiles-repo';
 import { buildPageDifficulties, type PageDifficultyEntry } from '../profile/difficulty-io';
 import { LOCAL_USER_ID } from '../middleware/user';
@@ -192,7 +193,7 @@ registerHandler('re-enrich', async (job: Job, emit): Promise<Record<string, unkn
   const languageDirective = renderLanguageDirective(getWikiLanguage());
   const augmentationDirective = renderAugmentationDirective(level);
   const profileHint = buildProfileHint(
-    subject.description?.trim() || getProfileOrDefault(LOCAL_USER_ID).backgroundSummary,
+    subjectReaderContext(subject) || getProfileOrDefault(LOCAL_USER_ID).backgroundSummary,
     buildPageDifficulties(subject.id, slug),
   );
 

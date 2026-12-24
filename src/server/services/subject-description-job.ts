@@ -3,9 +3,10 @@ import type { Job } from '@/lib/contracts';
 import { AgentCancelled } from '../agents/runtime/errors';
 import { isCancelRequested, writeForAttempt } from '../db/repos/jobs-repo';
 import { getWikiLanguage } from '../db/repos/settings-repo';
-import { descriptionSeed, rename } from '../db/repos/subjects-repo';
+import { descriptionSeed, saveGeneratedDescription } from '../db/repos/subjects-repo';
 import { startCancelPolling } from '../llm/provider-registry';
-import { registerHandler } from '../jobs/worker';
+import { completeJobWithEvent } from '../jobs/transition';
+import { COMPLETED_IN_TRANSACTION, registerHandler } from '../jobs/worker';
 import { acquireVaultLock } from '../wiki/vault-mutex';
 import { tryEnqueueSubjectDescription } from './subject-description-enqueue';
 import { generateSubjectDescription } from './subject-metadata';
@@ -55,12 +56,16 @@ export async function runSubjectDescriptionJob(job: Job) {
         tryEnqueueSubjectDescription(subjectId, id);
         return;
       }
-      rename(subjectId, { description });
-      updated = true;
+      updated = saveGeneratedDescription(subjectId, description);
+      // 此处仍在 writeForAttempt 的 IMMEDIATE 事务内，迟到的取消只能看到已完成状态。
+      if (updated && !completeJobWithEvent(job, { updated })) throw new AgentCancelled();
     });
     if (!owned) throw new AgentCancelled();
     return { updated };
   });
 }
 
-registerHandler('subject-description', runSubjectDescriptionJob);
+registerHandler('subject-description', async (job) => {
+  const result = await runSubjectDescriptionJob(job);
+  return result.updated ? COMPLETED_IN_TRANSACTION : result;
+});

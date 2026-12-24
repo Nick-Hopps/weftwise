@@ -10,8 +10,9 @@ const finalize = vi.fn().mockReturnValue({ imageQueued: false });
 const fail = vi.fn();
 const stream = vi.fn();
 vi.mock('@/server/middleware/auth', () => ({ requireAuth: () => null, requireCsrf: () => null }));
+const subject = vi.hoisted(() => ({ id: 's', description: '初学者', descriptionGenerated: false }));
 vi.mock('@/server/middleware/subject', () => ({
-  resolveSubjectFromRequest: () => ({ subject: { id: 's', description: '初学者' } }),
+  resolveSubjectFromRequest: () => ({ subject }),
 }));
 vi.mock('@/server/db/repos/settings-repo', () => ({ getWikiLanguage: () => 'zh' }));
 vi.mock('@/server/db/repos/explain-cards-repo', () => ({
@@ -168,4 +169,20 @@ it('解释卡把原始正文指纹交给锚点校验', async () => {
   expect(response.status).toBe(200);
   expect(prepare).toHaveBeenCalledWith(expect.any(Object), 'page', selection);
   await response.text();
+});
+
+it('自动主题简介不作为解释卡片的读者背景', async () => {
+  subject.descriptionGenerated = true;
+  prompt.mockClear();
+  stream.mockReturnValue({ fullStream: (async function* () {
+    yield { type: 'text-delta', text: '说明' };
+    yield { type: 'finish', finishReason: 'stop' };
+  })() });
+  try {
+    const res = await POST(makeRequest({ selection: { quote: '选区', section: null, blockStart: 0, blockEnd: 2 } }));
+    await res.text();
+    expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ readerContext: undefined }));
+  } finally {
+    subject.descriptionGenerated = false;
+  }
 });

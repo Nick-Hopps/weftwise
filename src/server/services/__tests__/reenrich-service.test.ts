@@ -5,6 +5,7 @@ import { estimateIngestCost, estimatePerPageTokens } from '../ingest-prep';
 
 let mockMaxTokens = 3_000_000;
 let mockDescription = '';
+let mockGenerated = false;
 let mockMarkdown = '# Small page\n\nBody.';
 
 vi.mock('../../db/repos/subjects-repo', () => ({
@@ -13,6 +14,7 @@ vi.mock('../../db/repos/subjects-repo', () => ({
     slug: 'general',
     name: 'General',
     description: mockDescription,
+    descriptionGenerated: mockGenerated,
     augmentationLevel: 'standard',
     createdAt: '',
     updatedAt: '',
@@ -25,7 +27,7 @@ vi.mock('../../db/repos/pages-repo', () => ({
 
 vi.mock('../../db/repos/profiles-repo', () => ({
   getProfileOrDefault: () => ({
-    backgroundSummary: '',
+    backgroundSummary: '个人背景',
     stylePrefs: { readingLevel: 'intermediate', verbosity: 'balanced', exampleDensity: 'some' },
   }),
 }));
@@ -126,10 +128,20 @@ describe('re-enrich service 预算', () => {
 
   beforeEach(() => {
     mockDescription = '';
+    mockGenerated = false;
     mockMaxTokens = 3_000_000;
     mockMarkdown = '# Small page\n\nBody.';
     mockRunPipeline.mockClear();
     mockCheckpointClear.mockClear();
+  });
+
+  it('自动主题简介不替代个人背景', async () => {
+    mockDescription = '自动简介';
+    mockGenerated = true;
+    await handlers.get('re-enrich')!(makeJob(), vi.fn());
+    const [opts] = mockRunPipeline.mock.calls[0] as unknown as [{ initialInput: { profileHint: string } }];
+    expect(opts.initialInput.profileHint).toContain('个人背景');
+    expect(opts.initialInput.profileHint).not.toContain(mockDescription);
   });
 
   it('补讲用更具体的主题背景定位难点', async () => {

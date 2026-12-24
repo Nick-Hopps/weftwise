@@ -117,6 +117,9 @@ function ensureSubjectsAndGeneral(): string {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS subject_generated_descriptions (
+      subject_id TEXT PRIMARY KEY NOT NULL REFERENCES subjects(id) ON DELETE CASCADE
+    );
     CREATE TABLE IF NOT EXISTS subject_appearance (
       subject_id TEXT PRIMARY KEY NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
       icon TEXT NOT NULL DEFAULT 'book',

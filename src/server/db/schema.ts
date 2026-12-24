@@ -23,6 +23,11 @@ export const subjects = sqliteTable('subjects', {
   updatedAt: text('updated_at').notNull(),
 });
 
+// 仅记录自动生成的主题 ID。描述文本仍由 subjects.description 唯一保存。
+export const subjectGeneratedDescriptions = sqliteTable('subject_generated_descriptions', {
+  subjectId: text('subject_id').primaryKey().references(() => subjects.id, { onDelete: 'cascade' }),
+});
+
 export const subjectAppearance = sqliteTable('subject_appearance', {
   subjectId: text('subject_id')
     .primaryKey()

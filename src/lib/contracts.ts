@@ -18,6 +18,7 @@ export interface Subject extends Partial<SubjectAppearance> {
   slug: string;
   name: string;
   description: string;
+  descriptionGenerated?: boolean;
   augmentationLevel: AugmentationLevel;
   createdAt: string;
   updatedAt: string;
@@ -30,6 +31,7 @@ export interface SubjectListEntry extends Partial<SubjectAppearance> {
   slug: string;
   name: string;
   description: string;
+  descriptionGenerated?: boolean;
   augmentationLevel: AugmentationLevel;
   pageCount: number;
 }

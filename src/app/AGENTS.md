@@ -128,7 +128,7 @@
 | `api/mastery/route.ts` | GET | 全量 lite / 单页完整 verdict / `due=1` 到期复习清单 |
 | `api/quiz-variant/route.ts` | POST | 校验测验块指纹后生成临时换情境练习题（无写入） |
 | `api/reading-progress/route.ts` | GET / POST | 跨设备阅读进度读取/差异对比与 `save`/`acknowledge` 写入 |
-| `api/explain-cards/route.ts` | GET / POST / PATCH | 列出、流式生成/重试或整页折叠深入解释卡片 |
+| `api/explain-cards/route.ts` | GET / POST / PATCH | 读者背景排除自动生成的主题简介。列出、流式生成/重试或整页折叠深入解释卡片 |
 | `api/explain-cards/[id]/route.ts` | PATCH / DELETE | 带基准编辑、折叠、释放超时生成或删除解释卡片 |
 | `api/explain-cards/[id]/merge/route.ts` | POST | 带基准将解释卡片与引用例图经同一 Saga 并入正文 |
 | `api/highlights/route.ts` | GET / POST | 列出或创建单块选区高亮（DB 主存） |

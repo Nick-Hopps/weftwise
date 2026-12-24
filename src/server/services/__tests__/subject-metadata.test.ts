@@ -10,7 +10,7 @@ vi.mock('@/server/llm/provider-registry', async (importOriginal) => ({
   generateStructuredOutput: generate,
 }));
 vi.mock('@/server/middleware/auth', () => ({ requireAuth: () => null, requireCsrf: () => null }));
-vi.mock('@/server/jobs/worker', () => ({ registerHandler: vi.fn() }));
+vi.mock('@/server/jobs/worker', () => ({ registerHandler: vi.fn(), COMPLETED_IN_TRANSACTION: Symbol() }));
 
 let dir: string;
 beforeEach(() => {
@@ -112,7 +112,7 @@ it('存量回填排除空主题、索引、日志、meta 和非空描述，执�
     JSON.stringify({ name: '文学', pages: [{ title: 'poetry', summary: '解读poetry' }] }),
     { maxRetries: 0 }, expect.objectContaining({ useDefaultRoute: true, usageSubjectId: id }));
   expect(repo.getById(id)?.description).toBe('唐诗 赏析');
-  queue.complete(job.id, {}, job.attemptCount);
+  expect(queue.get(job.id)?.status).toBe('completed');
   scan();
   expect(claim()).toBeNull();
   expect(generate).toHaveBeenCalledTimes(1);
@@ -179,4 +179,56 @@ it('清空有正文的主题描述时排队，浏览列表不触发模型或重�
   await GET(new NextRequest('http://localhost/api/subjects'));
   expect(claim()).toBeNull();
   expect(generate).not.toHaveBeenCalled();
+});
+
+it('生成来源只跟随自动描述，其他字段修改保留标记，手填恢复为读者背景', async () => {
+  const { id, page, enqueue, claim, run, repo } = await setup();
+  page(id, 'poetry');
+  enqueue(id);
+  generate.mockResolvedValue({ description: '唐诗概述' });
+  await run(claim());
+  expect(repo.getById(id)).toMatchObject({ description: '唐诗概述', descriptionGenerated: true });
+  expect(repo.rename(id, { name: '诗集' })).toMatchObject({ descriptionGenerated: true });
+  expect(repo.getBySlug('books')?.descriptionGenerated).toBe(true);
+  expect(repo.listSubjects().find(s => s.id === id)?.descriptionGenerated).toBe(true);
+  repo.rename(id, { description: '读者自述' });
+  expect(repo.getById(id)?.descriptionGenerated).toBeFalsy();
+  expect(repo.getById(id)?.description).toBe('读者自述');
+});
+
+it('描述写回时完成事件和终态已经对独立连接可见，迟到取消被拒绝', async () => {
+  const { id, page, enqueue, claim, run, queue } = await setup();
+  page(id, 'poetry');
+  enqueue(id);
+  const job = claim();
+  generate.mockResolvedValue({ description: '唐诗概述' });
+  await run(job);
+  const Database = (await import('better-sqlite3')).default;
+  const reader = new Database(join(dir, 'test.db'), { readonly: true });
+  try {
+    const row = reader.prepare(`
+      SELECT s.description, j.status, (SELECT COUNT(*) FROM job_events e
+        WHERE e.job_id=j.id AND e.type='job:completed') AS completions
+      FROM jobs j JOIN subjects s ON j.subject_id=s.id WHERE j.id=?
+    `).get(job.id);
+    expect(row).toEqual({ description: '唐诗概述', status: 'completed', completions: 1 });
+    expect(queue.requestCancel(job.id)).toBe('already-terminal');
+  } finally {
+    reader.close();
+  }
+});
+
+it('完成事件落库失败时回滚描述、自动来源及任务终态', async () => {
+  const { id, page, enqueue, claim, run, queue, repo } = await setup();
+  page(id, 'poetry');
+  enqueue(id);
+  const job = claim();
+  const { getRawDb } = await import('../../db/client');
+  getRawDb().exec(`CREATE TRIGGER reject_completion BEFORE INSERT ON job_events
+    WHEN NEW.type='job:completed' BEGIN SELECT RAISE(ABORT, 'injected failure'); END;`);
+  generate.mockResolvedValue({ description: '唐诗概述' });
+  await expect(run(job)).rejects.toThrow('injected failure');
+  expect(queue.get(job.id)?.status).toBe('running');
+  expect(repo.getById(id)?.description).toBe('');
+  expect(repo.getById(id)?.descriptionGenerated).toBeFalsy();
 });

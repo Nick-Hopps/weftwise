@@ -35,6 +35,7 @@ export interface SubjectArchiveManifest {
     slug: string;
     name: string;
     description: string;
+    descriptionGenerated?: boolean;
     augmentationLevel: Subject['augmentationLevel'];
   };
 }
@@ -47,6 +48,7 @@ export function buildManifest(subject: Subject, exportedAt: string): SubjectArch
       slug: subject.slug,
       name: subject.name,
       description: subject.description,
+      ...(subject.descriptionGenerated === true && { descriptionGenerated: true }),
       augmentationLevel: subject.augmentationLevel,
       icon: subject.icon,
       color: subject.color,
@@ -94,6 +96,7 @@ export function parseManifest(json: string): SubjectArchiveManifest {
       slug: subject.slug,
       name: subject.name,
       description: typeof subject.description === 'string' ? subject.description : '',
+      ...(subject.descriptionGenerated === true && { descriptionGenerated: true }),
       augmentationLevel: subject.augmentationLevel ?? 'standard',
       ...appearance.data,
     },

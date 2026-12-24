@@ -81,3 +81,24 @@ describe('启动期默认 project 兜底', () => {
     expect(readSubjects()).toEqual([{ id: generalId, slug: 'general' }]);
   });
 });
+
+it('旧库描述默认仍为手填，自动来源表幂等创建并随主题删除', async () => {
+  await bootThenMutate(sqlite => {
+    sqlite.exec("UPDATE subjects SET description='读者自述'; DROP TABLE subject_generated_descriptions;");
+  });
+  const repo = await import('../repos/subjects-repo');
+  const { getRawDb } = await import('../client');
+  const legacy = repo.getBySlug('general')!;
+  expect(legacy.description).toBe('读者自述');
+  expect(legacy.descriptionGenerated).toBeFalsy();
+  const next = repo.create({ slug: 'new', name: 'New' });
+  expect(repo.saveGeneratedDescription(next.id, '自动简介')).toBe(true);
+  const sqlite = getRawDb();
+  sqlite.close();
+  vi.resetModules();
+  const fresh = await import('../repos/subjects-repo');
+  expect(fresh.getById(next.id)?.descriptionGenerated).toBe(true);
+  fresh.deleteWithContents(next.id);
+  const reopened = (await import('../client')).getRawDb();
+  expect(reopened.prepare('SELECT * FROM subject_generated_descriptions').all()).toEqual([]);
+});

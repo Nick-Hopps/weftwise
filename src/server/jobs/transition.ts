@@ -1,4 +1,5 @@
 import { getRawDb } from '../db/client';
+import type { Job } from '@/lib/contracts';
 import type { CancelResult } from '../db/repos/jobs-repo';
 import * as events from './events';
 import * as queue from './queue';
@@ -20,6 +21,8 @@ export function recordTransition<T extends boolean | CancelResult>(
       // 单条日志失败不反转已落盘的业务，也不把结果内容写入服务端错误日志。
       const category = error instanceof Error ? error.name : 'UnknownError';
       console.error('[jobs] event write failed', event[0], event[1], category);
+      // 在业务写回事务内完成时，业务尚未提交，事件写入失败应交给外层一并回滚。
+      if (nested && event[1] === 'job:completed') throw error;
       if (!db.inTransaction) {
         rolledBackByEvent = true;
         throw error;
@@ -35,6 +38,13 @@ export function recordTransition<T extends boolean | CancelResult>(
     if (!rolledBackByEvent || nested || db.inTransaction) throw error;
     return change();
   }
+}
+
+export function completeJobWithEvent(job: Job, result: Record<string, unknown>) {
+  return recordTransition(
+    () => queue.complete(job.id, result, job.attemptCount),
+    job.id, 'job:completed', 'Job completed successfully', { result },
+  );
 }
 
 export function cancelJobWithEvent(jobId: string, attempt?: number) {

@@ -127,6 +127,13 @@
       "when": 1797443036325,
       "tag": "0017_subject_appearance",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1798106751035,
+      "tag": "0018_subject_generated_descriptions",
+      "breakpoints": true
     }
   ]
 }

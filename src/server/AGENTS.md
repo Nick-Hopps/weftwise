@@ -55,6 +55,7 @@
 | `profile/mastery.ts` | 从 `page_evidence` 读时派生逐页掌握度与到期复习时间的纯函数 |
 | `profile/mastery-io.ts` | 单页/全主题掌握度与到期复习清单的 DB 读取适配 |
 | `profile/mastery-report.ts` | 掌握度与自评练习报告聚合（`summarizeMasteryReport`，按题干指纹与 24h 归组） |
+| `profile/subject-reader-context.ts` | 读者背景只使用手填主题描述，自动生成的内容简介不参与 |
 | `profile/style.ts` | 读者背景风格偏好 schema 与默认值（`StylePrefsSchema`） |
 | `reading-path/body-version.ts` | 正文换行归一版本（阅读进度用）与原始指纹 `selectionVersion`（选区锚点用） |
 | `reading-path/capacity.ts` | 学习路线整体重排容量估算（`contextWindow` / `maxTokens` / `fullRerankLimit`） |
@@ -69,5 +70,5 @@
 | `search/semantic-search.ts` | 按当前模型做 subject 内向量 topK cosine 检索 |
 | `search/vector-math.ts` | Float32 Buffer 编解码、cosine 相似度与 RRF 融合纯函数 |
 | `search/web-search.ts` | Tavily HTTP 联网检索与正文抽取（实时读取 `app_settings`） |
-| `subjects/subject-archive-core.ts` | Subject ZIP 归档的 manifest 校验、路径安全检查与打包/解包纯逻辑 |
+| `subjects/subject-archive-core.ts` | Subject ZIP 归档的 manifest 校验（含可选的自动描述来源标记）、路径安全检查与打包/解包纯逻辑 |
 | `subjects/subject-archive.ts` | 持 vault 锁执行 Subject ZIP 导出与事务性导入（含数学定界符归一、失败补偿及成功后按需补空描述） |

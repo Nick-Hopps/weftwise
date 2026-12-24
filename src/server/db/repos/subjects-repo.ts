@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { eq, asc, sql, and, notInArray } from 'drizzle-orm';
 import { getDb, getRawDb } from '../client';
-import { subjects, subjectAppearance, pages, sources } from '../schema';
+import { subjects, subjectAppearance, subjectGeneratedDescriptions, pages, sources } from '../schema';
 import {
   DEFAULT_SUBJECT_APPEARANCE,
   SubjectAppearanceSchema,
@@ -34,9 +34,10 @@ export class SubjectError extends Error {
 // 老主题没有外观行，读取时补默认值，避免启动时为全部历史主题写入。
 function subjectQuery() {
   return getDb()
-    .select({ subject: subjects, appearance: subjectAppearance })
+    .select({ subject: subjects, appearance: subjectAppearance, generatedId: subjectGeneratedDescriptions.subjectId })
     .from(subjects)
-    .leftJoin(subjectAppearance, eq(subjectAppearance.subjectId, subjects.id));
+    .leftJoin(subjectAppearance, eq(subjectAppearance.subjectId, subjects.id))
+    .leftJoin(subjectGeneratedDescriptions, eq(subjectGeneratedDescriptions.subjectId, subjects.id));
 }
 
 export function listSubjects(): Subject[] {
@@ -66,6 +67,8 @@ export interface CreateSubjectInput extends Partial<SubjectAppearance> {
   slug: string;
   name: string;
   description?: string;
+  /** 仅 ZIP 导入可恢复来源，公开创建接口不接收此字段。 */
+  descriptionGenerated?: boolean;
 }
 
 /** 模型返回之后才加写锁，名称相同的并发请求也能各自取得唯一 slug。 */
@@ -109,6 +112,10 @@ export function create(input: CreateSubjectInput): Subject {
   getDb().transaction((tx) => {
     const { icon, color, ...row } = subject;
     tx.insert(subjects).values(row).run();
+    if (input.descriptionGenerated && subject.description) {
+      tx.insert(subjectGeneratedDescriptions).values({ subjectId: subject.id }).run();
+      subject.descriptionGenerated = true;
+    }
     if (input.icon || input.color) {
       tx.insert(subjectAppearance).values({ subjectId: subject.id, icon, color }).run();
     }
@@ -221,6 +228,9 @@ export function rename(id: string, input: RenameSubjectInput): Subject {
 
   return getDb().transaction((tx) => {
     tx.update(subjects).set(updates).where(eq(subjects.id, id)).run();
+    if (input.description !== undefined) {
+      tx.delete(subjectGeneratedDescriptions).where(eq(subjectGeneratedDescriptions.subjectId, id)).run();
+    }
     const { icon, color } = input;
     if (icon || color) {
       tx.insert(subjectAppearance)
@@ -229,6 +239,18 @@ export function rename(id: string, input: RenameSubjectInput): Subject {
         .run();
     }
     return getById(id)!;
+  });
+}
+
+/** 在描述任务的写回事务中调用，不覆盖已经填写的描述。 */
+export function saveGeneratedDescription(id: string, description: string): boolean {
+  return getDb().transaction((tx) => {
+    const changed = tx.update(subjects).set({ description, updatedAt: new Date().toISOString() })
+      .where(and(eq(subjects.id, id), eq(subjects.description, ''), eq(subjects.maintenanceState, 'active')))
+      .run();
+    if (!changed.changes) return false;
+    tx.insert(subjectGeneratedDescriptions).values({ subjectId: id }).run();
+    return true;
   });
 }
 
@@ -279,7 +301,9 @@ export function countSources(subjectId: string): number {
 function rowToSubject({
   subject: row,
   appearance,
+  generatedId,
 }: {
+  generatedId: string | null;
   subject: typeof subjects.$inferSelect;
   appearance: typeof subjectAppearance.$inferSelect | null;
 }): Subject {
@@ -290,6 +314,7 @@ function rowToSubject({
     slug: row.slug,
     name: row.name,
     description: row.description,
+    ...(generatedId && { descriptionGenerated: true }),
     augmentationLevel: (row.augmentationLevel ?? 'standard') as Subject['augmentationLevel'],
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
