@@ -7,7 +7,7 @@
  * 编辑时头部保留已保存的名称和统计，徽标与底纹跟随草稿外观。
  */
 
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronRight, Download, Lock, Trash2, X } from 'lucide-react';
@@ -226,8 +226,13 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
   // 手填框留空或清空时，提交时再由默认模型生成。
   const effectiveSlug = normalizeSubjectSlug(slug);
 
+  // 同一批提交事件可能先于 isPending 的渲染，需同步拦截。
+  const creating = useRef(false);
   const mutation = useMutation({
     mutationFn: createSubject,
+    onSettled: () => {
+      creating.current = false;
+    },
     onSuccess: (subject) => {
       // 乐观写入 ['subjects'] 缓存：确保切到新 subject 时 SubjectsBootstrap 能在列表里找到它，
       // 否则后台 refetch 未回来前 bootstrap 会把它当"悬空选择"强制重置回 general。
@@ -254,12 +259,13 @@ function CreateSubjectBody({ onClose }: { onClose: () => boolean }) {
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (creating.current) return;
     setError(null);
     if (!name.trim()) {
       setError(t('subjects.dialog.nameRequired'));
       return;
     }
-    if (mutation.isPending) return;
+    creating.current = true;
     mutation.mutate({
       ...appearance,
       ...(effectiveSlug && { slug: effectiveSlug }),

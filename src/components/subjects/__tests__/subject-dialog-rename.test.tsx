@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -344,8 +344,10 @@ it('同一轮渲染前连续提交也只请求创建一次', async () => {
   const name = screen.getByPlaceholderText('subjects.dialog.namePlaceholder');
   fireEvent.change(name, { target: { value: '机器学习' } });
   const form = name.closest('form')!;
-  fireEvent.submit(form);
-  fireEvent.submit(form);
+  act(() => {
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+  });
   await screen.findByRole('button', { name: 'subjects.dialog.generatingSlug' });
   expect(api.createSubject).toHaveBeenCalledTimes(1);
 });
