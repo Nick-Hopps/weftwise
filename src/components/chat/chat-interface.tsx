@@ -26,7 +26,7 @@ import { useMotionPresence, type MotionProps } from '@/hooks/use-motion-presence
 import { useCurrentSubject } from '@/hooks/use-current-subject';
 import { cn } from '@/lib/cn';
 import { wikiSlugFromPath } from '@/lib/route-params';
-import { isImeComposing } from '@/lib/keyboard';
+import { isImeComposing, isPlainEscape } from '@/lib/keyboard';
 import { dispatchJobStarted, jobStartedDetailForAction } from '@/lib/job-started-event';
 import {
   buildUserMessageReferences,
@@ -655,8 +655,7 @@ function ChatSession({
     <div
       className={containerClass}
       onKeyDown={(event) => {
-        if (!pickerOpen || event.key !== 'Escape' || event.nativeEvent.isComposing || event.defaultPrevented)
-          return;
+        if (!pickerOpen || !isPlainEscape(event.nativeEvent)) return;
         event.preventDefault();
         setPickerOpen(false);
         textareaRef.current?.focus();
@@ -787,7 +786,7 @@ function ChatSession({
             </button>
           )}
           {refs.length > 0 && (
-            <div className="flex max-h-[min(100px,14dvh)] flex-wrap gap-1.5 overflow-y-auto px-2.5 pt-2.5">
+            <div className="chat-references flex max-h-[min(100px,14dvh)] flex-wrap gap-1.5 overflow-y-auto px-2.5 pt-2.5">
               {refs.map((r) => (
                 <span
                   key={r.id}
@@ -832,7 +831,12 @@ function ChatSession({
             <button
               type="button"
               aria-expanded={pickerOpen}
-              onClick={() => canRef && setPickerOpen((o) => !o)}
+              onClick={(event) => {
+                if (!canRef) return;
+                // WebKit 轻触按钮时默认不聚焦，Escape 会跳过引用列表直接关闭问答。
+                event.currentTarget.focus({ preventScroll: true });
+                setPickerOpen((o) => !o);
+              }}
               disabled={!canRef}
               title={canRef ? undefined : t('chat.referenceUnavailable')}
               className={cn(

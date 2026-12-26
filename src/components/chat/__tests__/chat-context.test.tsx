@@ -15,11 +15,11 @@ afterEach(() => {
   useUIStore.setState(useUIStore.getInitialState());
 });
 
-function mount(pathname: string) {
+function mount(pathname: string, content = 'Body text.') {
   path.mockReturnValue(pathname);
   useUIStore.setState({ currentSubjectId: 'one', currentSubjectSlug: 'first' });
   const request = vi.fn(async (url: string) =>
-    Response.json(url.startsWith('/api/pages/') ? { title: 'Record', content: 'Body text.' } : []),
+    Response.json(url.startsWith('/api/pages/') ? { title: 'Record', content } : []),
   );
   vi.stubGlobal('fetch', request);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -43,6 +43,24 @@ it('探索页推荐针对主题的提问，不提示总结不存在的当前页�
   mount('/');
   expect(screen.getByRole('button', { name: 'What should I read first in this subject?' })).toBeTruthy();
   expect(screen.queryByText('Summarize this page')).toBeNull();
+});
+
+it('轻触引用入口后焦点留在问答内，普通 Escape 只退出引用并保留草稿', async () => {
+  mount('/wiki/shared', 'Motion describes how the position of a body changes with time.');
+  const field = screen.getByRole('textbox') as HTMLTextAreaElement;
+  fireEvent.change(field, { target: { value: 'What is motion?' } });
+  const button = screen.getByRole('button', { name: 'Reference' }) as HTMLButtonElement;
+  await waitFor(() => expect(button.disabled).toBe(false));
+  // WebKit 轻触按钮时不会自动聚焦。模拟默认焦点落在 body 的情形。
+  fireEvent.click(button);
+  expect(button.getAttribute('aria-expanded')).toBe('true');
+  expect(document.activeElement === button).toBe(true);
+  fireEvent.keyDown(button, { key: 'Escape', keyCode: 229 });
+  expect(button.getAttribute('aria-expanded')).toBe('true');
+  expect(fireEvent.keyDown(button, { key: 'Escape' })).toBe(false);
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+  expect(document.activeElement === field).toBe(true);
+  expect(field.value).toBe('What is motion?');
 });
 
 it('跨主题打开同 slug 页面后，不再引用原主题选区', async () => {
