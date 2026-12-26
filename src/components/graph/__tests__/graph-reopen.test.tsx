@@ -32,6 +32,7 @@ const { request, runs, makeGraph } = vi.hoisted(() => {
         positions: (place: (node: unknown, index: number) => { x: number; y: number }) =>
           nodes.forEach((node, i) => Object.assign(node.position(), place(node, i))),
       }),
+      container: () => container,
       width: () => container.clientWidth || 1000, height: () => container.clientHeight || 700,
       edges: () => [], fit: vi.fn(),
       autolock: vi.fn(), panningEnabled: vi.fn(), zoomingEnabled: vi.fn(),

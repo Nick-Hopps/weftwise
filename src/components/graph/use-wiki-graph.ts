@@ -184,8 +184,21 @@ export function useWikiGraph(
 
         cyRef.current = cy;
 
+        // Cytoscape 先移除旧画布，再通知迁移或销毁。提前记住本次渲染的图层，
+        // 在退场末帧用完后将像素面积归零，避免多轮高分屏画布同时等候 GC。
+        let layers: NodeListOf<HTMLCanvasElement> | undefined = container.querySelectorAll('canvas');
+        const releaseLayers = () => {
+          layers?.forEach(canvas => {
+            if (!canvas.isConnected) canvas.width = 0;
+          });
+          layers = undefined;
+        };
+        cy.on('unmount destroy', releaseLayers);
+
         // 阅读小图进出全屏时，Cytoscape.mount 会重新安装构造时的样式。
         cy.on('mount', () => {
+          releaseLayers();
+          layers = cy.container()?.querySelectorAll('canvas');
           if (initialDark !== useUIStore.getState().darkMode || initialMode !== modeRef.current) {
             cy.style(buildStylesheet(readGraphTheme(), modeRef.current));
           }
