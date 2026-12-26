@@ -224,7 +224,8 @@ export function applyHighlight(
   view: 'overview' | 'page' = 'page',
 ): void {
   cy.batch(() => {
-    cy.elements().removeClass('focused neighbor incident dimmed');
+    // Cytoscape 对没有对应类的元素也会触发 class 事件，整图清除会使所有样式缓存失效。
+    cy.elements('.focused, .neighbor, .incident, .dimmed').removeClass('focused neighbor incident dimmed');
     if (!slug) return;
     const current = cy.getElementById(slug);
     if (current.empty()) return;

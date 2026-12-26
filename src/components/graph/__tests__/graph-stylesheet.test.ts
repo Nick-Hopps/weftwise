@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { buildStylesheet } from '../graph-stylesheet';
+import cytoscape from 'cytoscape';
+import { applyHighlight, buildStylesheet } from '../graph-stylesheet';
 import type { ThemeSnapshot } from '@/lib/theme/read-theme-vars';
 
 const THEME: ThemeSnapshot = {
@@ -19,6 +20,39 @@ const THEME: ThemeSnapshot = {
 
 const selectors = (mode?: 'structure' | 'mastery') =>
   buildStylesheet(THEME, mode).map((s) => s.selector);
+
+it('全图连续选点不更新无关节点与连线，切换阅读视图仍完整清除弱化样式', () => {
+  const cy = cytoscape({
+    headless: true,
+    elements: {
+      nodes: ['a', 'b', 'c', 'd', 'e'].map(id => ({ data: { id } })),
+      edges: ['ab', 'bc', 'de'].map(id => ({ data: { id, source: id[0], target: id[1] } })),
+    },
+  });
+  try {
+    const touched = new Set<string>();
+    cy.on('class', (event) => { touched.add(event.target.id()); });
+    const ids = (selector: string) => cy.elements(selector).map(el => el.id()).sort();
+    cy.getElementById('e').addClass('labelled');
+    touched.clear();
+    applyHighlight(cy, 'a', 'overview');
+    applyHighlight(cy, 'c', 'overview');
+    expect(ids('.focused')).toEqual(['c']);
+    expect(ids('.neighbor')).toEqual(['b']);
+    expect(ids('.incident')).toEqual(['bc']);
+    expect([...touched].sort()).toEqual(['a', 'ab', 'b', 'bc', 'c']);
+    applyHighlight(cy, 'a', 'page');
+    expect(ids('.dimmed')).toEqual(['bc', 'c', 'd', 'de', 'e']);
+    applyHighlight(cy, 'e', 'overview');
+    expect(ids('.dimmed')).toEqual([]);
+    expect(ids('.focused')).toEqual(['e']);
+    applyHighlight(cy, 'missing');
+    expect(ids('.focused, .neighbor, .incident, .dimmed')).toEqual([]);
+    expect(ids('.labelled')).toEqual(['e']);
+  } finally {
+    cy.destroy();
+  }
+});
 
 const styleFor = (selector: string, mode?: 'structure' | 'mastery') =>
   buildStylesheet(THEME, mode).find((s) => s.selector === selector)?.style as
