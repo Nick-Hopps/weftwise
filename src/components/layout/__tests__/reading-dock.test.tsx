@@ -196,6 +196,43 @@ it('深读后展开紧凑目录时直接看到所在章节，只移动下拉列�
   }
 });
 
+it('入场动画缩放中的紧凑目录按布局高度滚动，深处的当前行在动画结束后仍完整可见', async () => {
+  const ref = createRef<HTMLDivElement>();
+  const headings = ['Start', 'Later'].map(id => ({ id, text: id, depth: 2 as const }));
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.tagName === 'NAV') return new DOMRect(0, 100, 350, 420 * 0.985);
+    if (this.tagName === 'A') return new DOMRect(0, 100 + 5508 * 0.985, 350, 44 * 0.985);
+    return new DOMRect(0, 0, 350, 44);
+  });
+  const layout = [
+    vi.spyOn(HTMLElement.prototype, 'offsetParent', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.closest('nav');
+    }),
+    vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockReturnValue(5508),
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(44),
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(420),
+  ];
+  try {
+    render(
+      <main id="main-content">
+        <div ref={ref}>
+          <ArticleToc headings={headings} containerRef={ref} />
+          {headings.map(h => <h2 key={h.id} id={h.id}>{h.id}</h2>)}
+        </div>
+      </main>,
+    );
+    const main = screen.getByRole('main');
+    main.scrollTop = 86000;
+    fireEvent.scroll(main);
+    fireEvent.click(await screen.findByRole('button', { name: /Later$/ }));
+    expect(screen.getByRole('navigation').scrollTop).toBe(5508 + 44 - 420);
+    expect(main.scrollTop).toBe(86000);
+  } finally {
+    rect.mockRestore();
+    layout.forEach(spy => spy.mockRestore());
+  }
+});
+
 it('目录跟随只调整右栏刚好超出上下边缘的距离，正文不动', async () => {
   const ref = createRef<HTMLDivElement>();
   const headings = ['Top', 'Middle', 'Last'].map(id => ({ id, text: id, depth: 2 as const }));

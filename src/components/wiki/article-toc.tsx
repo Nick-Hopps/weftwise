@@ -24,8 +24,16 @@ const compactBar = 'sticky top-0 z-[9] border-b border-border-subtle bg-surface 
 
 // 只滚动目录自身。scrollIntoView 会为每个祖先计算可见范围，包括整个阅读工作台。
 function revealSection(panel: HTMLElement, outline = panel) {
-  const link = outline.querySelector('[aria-current="location"]');
+  const link = outline.querySelector<HTMLElement>('[aria-current="location"]');
   if (!link) return;
+  // 紧凑目录打开时带有缩放动画。按未缩放的布局坐标定位，长列表不会累积误差。
+  if (link.offsetParent === panel) {
+    const top = link.offsetTop - panel.scrollTop;
+    const bottom = top + link.offsetHeight;
+    if (top < 0) followOutlineBy(panel, top);
+    else if (bottom > panel.clientHeight) followOutlineBy(panel, bottom - panel.clientHeight);
+    return;
+  }
   const bounds = panel.getBoundingClientRect();
   const rect = link.getBoundingClientRect();
   if (rect.top < bounds.top) followOutlineBy(panel, rect.top - bounds.top);

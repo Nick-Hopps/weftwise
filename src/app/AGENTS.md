@@ -27,6 +27,7 @@
 - **软键盘** `useMobileViewport` 在窄屏且未缩放时向根节点同步视觉视口的偏移与高度。弹层只调整自身，主栏内聚焦输入时调整工作台。横屏输入时保留一行，位移需兼顾 Safari 已滚动的文档距离。手动缩放、切回宽屏或键盘收起时清除覆盖值。
 - **窄屏工作台** 采集页使用主栏滚动区，避免键盘收窄主栏后表单留在另一个看不到的滚动区域。横屏输入时主题选择器左右并排显示筛选框和列表。顶栏的容器查询边界放在主题按钮上，避免移动浏览器按按钮父元素定位浮层。
 - **标签路由** `/tags` 和 `/tags/[tag]` 从客户端目录计算筛选、组合和排序。若将来服务端也依赖这些查询条件，须同步调整客户端的历史记录更新方式。窄屏标签列表按行延后屏外排版。
+- **原文与公式** 窄屏原文面板的切换、引用和缩放控件与正文滚动区分开设置触控范围。块级公式右侧为复制按钮保留等宽的独立空间。
 - **`POST /api/health/remediations` 契约**：`lintJobId` 作 CAS token，`findingIds`（1–100 条 64 位小写 hex）去重排序后写入 `job.paramsJson.remediationContext`；仅接受 `fix | curate | re-ingest`（`research` 固定返回 400 `research-uses-brief-flow`，走 `/api/research/brief` → 弹窗确认 → `/api/research` 或 `/api/ingest`）；快照过期或 finding 缺失整体 409 `stale-snapshot`。
 
 ## 成员清单
