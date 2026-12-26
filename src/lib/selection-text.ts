@@ -62,9 +62,13 @@ export function findNearestHeadingText(start: HeadingScanNode | null): string | 
   return null;
 }
 
+// 原地换题时保留正文块外壳供阅读进度和批注定位，临时题和操作区不属于 Markdown 原文。
+const TRANSIENT_ATTR = 'data-md-transient';
+
 function blockOffsets(start: SelectionBlockScanNode | null): SelectionBlockRange | null {
   let node = start;
   while (node) {
+    if (node.getAttribute(TRANSIENT_ATTR) !== null) return null;
     const startRaw = node.getAttribute('data-md-block-start');
     const endRaw = node.getAttribute('data-md-block-end');
     if (startRaw !== null && endRaw !== null) {
@@ -107,6 +111,7 @@ export interface TextScanNode {
   readonly nodeType: number;
   readonly textContent: string | null;
   readonly childNodes: ArrayLike<TextScanNode>;
+  getAttribute?(name: string): string | null;
   /** 元素节点的 class；用于识别 KaTeX 的隐藏 MathML 子树。 */
   readonly className?: unknown;
 }
@@ -122,19 +127,18 @@ const TEXT_NODE = 3;
 const HIDDEN_TEXT_CLASS = 'katex-mathml';
 
 /**
- * 只跳这一个类，**不**泛化成「所有隐藏内容」：判据必须是「永久不可见且是同一段
- * 文本的重复」。quiz 的折叠答案（`[data-quiz-answer][hidden]`，就在块内）是
- * 可切换的——把它排除，读者一点「显示答案」投影就变长，同一高亮的 occurrence
- * 随之失效、色带错位或消失。`className` 非字符串（SVG 的 SVGAnimatedString）时
- * 一律按可见处理，不抛错。
+ * 临时内容和重复的 MathML 不参与正文坐标计算。原题的折叠答案
+ * （`[data-quiz-answer][hidden]`）仍保留在投影里，避免展开时改变高亮的 occurrence。
+ * SVG 的 className 可能是 SVGAnimatedString，仅对字符串检查类名。
  */
 export function isHiddenTextSubtree(node: TextScanNode): boolean {
   if (node.nodeType === TEXT_NODE) return false;
+  if (node.getAttribute?.(TRANSIENT_ATTR) != null) return true;
   const cls = node.className;
   return typeof cls === 'string' && cls.split(/\s+/).includes(HIDDEN_TEXT_CLASS);
 }
 
-/** 块的**可见**文本：跳过 KaTeX 隐藏的 MathML 子树。 */
+/** 块的正文文本，跳过临时内容和 KaTeX 隐藏的 MathML 子树。 */
 export function visibleTextOf(root: TextScanNode): string {
   if (isHiddenTextSubtree(root)) return '';
   if (root.nodeType === TEXT_NODE) return root.textContent ?? '';
