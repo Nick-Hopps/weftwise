@@ -31,7 +31,7 @@ export function SettingRow({
   );
 }
 
-export type ReportDraft = (category: CategoryId, dirty: boolean) => void;
+export type ReportDraft = (category: CategoryId, dirty: boolean, keepNotice?: boolean) => void;
 
 export function SettingsForm({
   id,
@@ -60,8 +60,8 @@ export function SettingsForm({
   const conflict = state === 'conflict' || (accountChanged && !busy);
   const review = conflict && dirty;
   useEffect(() => {
-    report(id, dirty || busy);
-  }, [report, id, dirty, busy]);
+    report(id, dirty || busy, conflict && !dirty);
+  }, [report, id, dirty, busy, conflict]);
   async function commit() {
     if (!valid || !dirty || busy) return;
     setState('saving');

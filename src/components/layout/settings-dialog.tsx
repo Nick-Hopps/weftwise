@@ -134,14 +134,17 @@ function SettingsSurface({
   const [query, search] = useState('');
   const [selected, select] = useState<CategoryId>(DEFAULT_CATEGORY);
   const [dirty, setDirty] = useState<Set<CategoryId>>(new Set());
+  const [pendingWebNotice, setPendingWebNotice] = useState(false);
   const [lastSession, setLastSession] = useState(session);
   if (session !== lastSession) {
     setLastSession(session);
     search('');
     select(DEFAULT_CATEGORY);
     setDirty(new Set());
+    setPendingWebNotice(false);
   }
-  const report = useCallback((id: CategoryId, value: boolean) => {
+  const report = useCallback((id: CategoryId, value: boolean, keepNotice = false) => {
+    if (id === 'web') setPendingWebNotice(keepNotice);
     setDirty((old) => {
       if (old.has(id) === value) return old;
       const next = new Set(old);
@@ -156,8 +159,11 @@ function SettingsSurface({
     if (!dirty.size || window.confirm(t('settings.discard'))) close();
   };
   const focusRef = useDialogFocus(open, true, dismiss);
-  // 保留有编辑草稿的分区，其余只在当前可见时加载。
-  const mounted = getSettingsCategories(t).filter((item) => item.id === active || dirty.has(item.id));
+  // 隐藏期间被撤销的最后一项草稿仍需提示一次，不能算作未保存修改。
+  if (pendingWebNotice && active === 'web') setPendingWebNotice(false);
+  const mounted = getSettingsCategories(t).filter((item) =>
+    item.id === active || dirty.has(item.id) || (item.id === 'web' && pendingWebNotice),
+  );
   const problem =
     failed && (!settings || (!!active && ['general', 'appearance', 'models', 'web'].includes(active)));
   return (

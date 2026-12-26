@@ -1015,7 +1015,7 @@ it('非本机保存遇到 503 后刷新为另一计费账号，重试前必须�
   }]));
 });
 
-it('撤销过期清除后没有其他草稿，说明已撤销，无需点击保存', async () => {
+it.each([false, true])('撤销过期清除后没有其他草稿，说明已撤销，无需点击保存，面板隐藏 %s', async hidden => {
   Object.assign(data, {
     webSearchProvider: 'deepseek', webSearchConfigured: false, webSearchAccountRevisions: { deepseek: 'paused' },
     webSearchModelAccounts: [{ provider: 'deepseek', profiles: [], missing: true, hasIndependentKey: true }],
@@ -1023,10 +1023,14 @@ it('撤销过期清除后没有其他草稿，说明已撤销，无需点击保�
   mount();
   click('Web search');
   fireEvent.click(screen.getByLabelText('Remove saved search key'));
+  if (hidden) click('General');
+  expect(screen.getByTitle('Unsaved changes')).toBeTruthy();
   data = {
     ...data, webSearchConfigured: true, webSearchModelAccounts: [], webSearchAccountRevisions: { deepseek: 'active' },
   };
   act(() => { client.setQueryData(['app-settings'], data); });
+  await waitFor(() => expect(screen.queryByTitle('Unsaved changes')).toBeNull());
+  if (hidden) click('Web search');
   expect((await screen.findByRole('alert')).textContent).toMatch(/discarded.*edit again/i);
   expect(screen.queryByRole('button', { name: 'Confirm and save' })).toBeNull();
   expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(true);
