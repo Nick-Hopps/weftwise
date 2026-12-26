@@ -88,7 +88,7 @@
 | `api/subjects/[id]/route.ts` | GET / PATCH / DELETE | 主题详情 / 更新信息（改名经 Saga 同步元页面标题，清空描述按正文情况入队补全）/ 级联删除（零主题时补 `general`） |
 | `api/subjects/[id]/export/route.ts` | GET | 持 vault 锁导出主题 ZIP 归档 |
 | `api/subjects/import/route.ts` | POST | 导入主题 ZIP 归档（上限 200MB，冲突 409） |
-| `api/pages/route.ts` | GET | 列出当前主题页面（按学习路线排序，meta 页置后）。原始 JSON ≥ 8 KiB 且明确接受 gzip、未优先 identity 时异步快速压缩。明确接受 gzip 并禁用 identity 时小响应也压缩。成功响应均带 Vary: Accept-Encoding，字段与顺序不变 |
+| `api/pages/route.ts` | GET | 列出当前主题页面（按学习路线排序，meta 页置后）。原始 JSON ≥ 8 KiB 且明确接受 gzip、未优先 identity 时异步快速压缩。明确接受 gzip 并禁用 identity 时小响应也压缩，`*;q=0` 只排除未单列的 identity。成功响应均带 Vary: Accept-Encoding，字段与顺序不变 |
 | `api/pages/[...slug]/route.ts` | GET / PUT / DELETE | 读取（默认 / `view=preview\|edit\|search-preview\|meta`，meta 仅返回身份、标题、frontmatter、字数与出入链）/ 带版本整文件保存（标题联动 relink）/ 删除页面 |
 | `api/assets/[...path]/route.ts` | GET | 读取 vault 内 subject-scoped 图片资产 |
 | `api/card-assets/[id]/route.ts` | GET | 读取 DB 中未并入正文的解释卡片例图 |

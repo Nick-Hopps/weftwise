@@ -12,23 +12,26 @@ export const runtime = 'nodejs';
 const gzip = promisify(compress);
 const MIN_GZIP_BYTES = 8 * 1024;
 
-// 只在客户端明确接受 gzip 时启用。通配符和未知编码沿用原来的 JSON 响应。
+// 只在客户端明确接受 gzip 时启用。*;q=0 也排除未单列的 identity。
 function shouldGzip(header: string | null, size: number) {
   let gzipWeight = 0;
   let identityWeight: number | undefined;
+  let wildcardDisabled = false;
   for (const item of header?.split(',') ?? []) {
-    const match = /^(gzip|identity)(?:\s*;\s*q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?$/i.exec(item.trim());
+    const match = /^(gzip|identity|\*)(?:\s*;\s*q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?$/i.exec(item.trim());
     if (!match) continue;
     const weight = Number(match[2] ?? 1);
     if (match[1].toLowerCase() === 'gzip') {
       if (!weight) return false;
       gzipWeight = weight;
+    } else if (match[1] === '*') {
+      wildcardDisabled = weight === 0;
     } else {
       identityWeight = weight;
     }
   }
   if (!gzipWeight || gzipWeight < (identityWeight ?? 0)) return false;
-  return size >= MIN_GZIP_BYTES || identityWeight === 0;
+  return size >= MIN_GZIP_BYTES || (identityWeight === undefined ? wildcardDisabled : identityWeight === 0);
 }
 
 /**

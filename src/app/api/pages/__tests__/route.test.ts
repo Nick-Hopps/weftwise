@@ -102,6 +102,21 @@ describe('GET /api/pages', () => {
     expect(await plain.json()).toHaveLength(5);
   });
 
+  it.each([
+    ['gzip, *;q=0', 'gzip'],
+    ['*;q=0, gzip;q=0.5', 'gzip'],
+    ['identity, gzip, *;q=0', null],
+    ['*;q=0, gzip, identity;q=1', null],
+    ['gzip, *;q=0.5', null],
+  ] as const)('小目录区分通配符禁用与单独声明的 identity（%s）', async (encoding, expected) => {
+    const response = await GET(new NextRequest('http://localhost/api/pages', {
+      headers: { 'Accept-Encoding': encoding },
+    }));
+    expect(response.headers.get('content-encoding')).toBe(expected);
+    const body = Buffer.from(await response.arrayBuffer());
+    expect(JSON.parse((expected ? gunzipSync(body) : body).toString())).toHaveLength(5);
+  });
+
   it('普通浏览器接受 gzip 时只压缩大目录', async () => {
     const request = () => GET(new NextRequest('http://localhost/api/pages', {
       headers: { 'Accept-Encoding': 'gzip, deflate, br' },
