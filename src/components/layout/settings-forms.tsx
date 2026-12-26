@@ -267,6 +267,14 @@ export function WebPanel({ settings, write, report }: Props) {
   const [limit, setLimit] = useState<string>();
   const raw = limit ?? String(settings.webSearchMaxResults);
   const max = validateIntInRange(raw, 1, 10);
+
+  // 操作已撤销或另一窗口已完成相同变更时，释放草稿，让后续刷新接管该字段。
+  if (draft && !key.trim() && (!remove || !configured)) {
+    if (provider === settings.webSearchProvider) setDraft(undefined);
+    else if (remove) setDraft({ ...draft, remove: false });
+  }
+  if (limit !== undefined && max === settings.webSearchMaxResults) setLimit(undefined);
+
   const patch: Partial<AppSettings> = {};
   if (remove) patch.webSearchApiKey = '';
   else if (key.trim()) patch.webSearchApiKey = key.trim();

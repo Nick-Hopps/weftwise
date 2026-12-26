@@ -728,3 +728,42 @@ it('编辑中的密钥固定到开始输入时的服务，设置刷新不会改�
   click('保存更改');
   await waitFor(() => expect(writes[0]).toEqual({ webSearchProvider: 'tavily', webSearchApiKey: 'tavily-key' }));
 });
+
+it.each(['switch', 'clear', 'undo', 'limit'] as const)('撤销搜索草稿后跟随其他窗口的服务选择，单改条数不切回旧服务 %s', async action => {
+  mount();
+  click('Web search');
+  const provider = screen.getByRole('combobox', { name: 'Search provider' }) as HTMLSelectElement;
+  if (action === 'switch') {
+    change(provider, 'deepseek');
+    change(provider, 'tavily');
+  } else if (action === 'clear') {
+    change(screen.getByLabelText('API key'), 'discard');
+    change(screen.getByLabelText('API key'), '');
+  } else if (action === 'limit') {
+    change(screen.getByRole('spinbutton'), '8');
+    change(screen.getByRole('spinbutton'), '5');
+  } else {
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('checkbox'));
+  }
+  expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(true);
+  data = { ...data, webSearchProvider: 'exa', webSearchMaxResults: 6 };
+  act(() => { client.setQueryData(['app-settings'], data); });
+  const limit = screen.getByRole('spinbutton') as HTMLInputElement;
+  await waitFor(() => expect(limit.value).toBe('6'));
+  expect(provider.value).toBe('exa');
+  change(limit, '7');
+  click('Save changes');
+  await waitFor(() => expect(writes).toEqual([{ webSearchMaxResults: 7 }]));
+});
+
+it('另一窗口已移除本次要清空的密钥时，刷新后可以直接输入新密钥', async () => {
+  mount();
+  click('Web search');
+  fireEvent.click(screen.getByRole('checkbox'));
+  data = { ...data, webSearchConfigured: false, webSearchConfiguredProviders: [] };
+  act(() => { client.setQueryData(['app-settings'], data); });
+  await waitFor(() => expect(screen.queryByRole('checkbox')).toBeNull());
+  expect((screen.getByLabelText('API key') as HTMLInputElement).disabled).toBe(false);
+  expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(true);
+});
