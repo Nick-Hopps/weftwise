@@ -3,8 +3,17 @@
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
 import { restoreViewportTop, viewportTopWithin } from '@/lib/scroll-anchor';
 
+// 目录在容器或阅读布局的直接子级。停靠时不应为了确认它缺席而逐帧搜索整篇正文。
+function compactToc(root: Element): Element | null {
+  for (const child of root.children) {
+    if (child.classList.contains('wiki-article-toc-compact')) return child;
+    if (child.classList.contains('wiki-reading-layout')) return compactToc(child);
+  }
+  return null;
+}
+
 export function readingInset(root: HTMLElement | null) {
-  return root?.querySelector('.wiki-article-toc-compact')?.getBoundingClientRect().height ?? 0;
+  return root ? compactToc(root)?.getBoundingClientRect().height ?? 0 : 0;
 }
 
 /**
@@ -106,7 +115,7 @@ export function useReadingResizeAnchor<T extends HTMLElement>(
       scroll.addEventListener('wheel', release, { passive: true });
       timer = window.setTimeout(release, 1500);
     }
-    const toc = root.querySelector('.wiki-article-toc-compact');
+    const toc = compactToc(root);
     if (toc) observer.observe(toc);
     const onScroll = () => {
       if (frame === undefined) frame = requestAnimationFrame(measure);

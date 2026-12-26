@@ -48,6 +48,18 @@ export interface ReadingSnapshot {
   blockGap?: number;
 }
 
+/** 正文标题按阅读顺序排列。每次取实时坐标，避免图片或分栏改变排版后使用旧高度。 */
+export function headingAtLine<T>(headings: ArrayLike<T>, line: number, topOf: (heading: T) => number) {
+  let lo = 0;
+  let hi = headings.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (topOf(headings[mid]) <= line) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo ? headings[lo - 1] : undefined;
+}
+
 export function capturePosition(root: HTMLElement, scroll: HTMLElement, content: string): ReadingLocation {
   return captureReadingSnapshot(root, scroll, content).location;
 }
@@ -73,10 +85,10 @@ export function captureReadingSnapshot(
   const { top, height } = block.getBoundingClientRect();
   // 上方仍是标题区或很长的解释卡片时，避免恢复到视口外尚未读到的段落。
   if (top > line + maxBlockGap) return { location };
-  for (const heading of root.querySelectorAll<HTMLElement>(headingSelector)) {
-    if (heading.getBoundingClientRect().top > Math.max(line, top)) break;
-    location.headingId = heading.id && heading.id.length <= 512 ? heading.id : null;
-  }
+  const heading = headingAtLine(
+    root.querySelectorAll<HTMLElement>(headingSelector), Math.max(line, top), el => el.getBoundingClientRect().top,
+  );
+  if (heading?.id && heading.id.length <= 512) location.headingId = heading.id;
   const hash = signature(block, content);
   if (hash && height > 0)
     location.block = {

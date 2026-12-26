@@ -33,8 +33,9 @@ export function ReadingProgress({ containerRef, useContainerScroll = false }: Re
 
     let frame = 0;
     const update = () => {
-      cancelAnimationFrame(frame);
+      if (frame) return;
       frame = requestAnimationFrame(() => {
+        frame = 0;
         setProgress(measureBody(article, scroller).progress);
       });
     };
@@ -80,7 +81,7 @@ export function ReadingProgress({ containerRef, useContainerScroll = false }: Re
               aria-valuenow={Math.round(progress)}
               className="h-1 overflow-hidden rounded-full bg-subtle"
             >
-              <div className="h-full rounded-full bg-accent" style={{ width: progress + '%' }} />
+              <div className="h-full origin-left rounded-full bg-accent" style={{ transform: `scaleX(${progress / 100})` }} />
             </div>
           </div>,
           slots.progress,
@@ -88,8 +89,8 @@ export function ReadingProgress({ containerRef, useContainerScroll = false }: Re
       <div className="sticky top-0 z-10 h-0 w-full" data-reading-progress aria-hidden>
         <div className="h-0.5 w-full bg-transparent">
           <div
-            className="h-full bg-accent transition-[width] duration-fast ease-standard"
-            style={{ width: `${progress}%` }}
+            className="h-full origin-left bg-accent transition-transform duration-fast ease-standard"
+            style={{ transform: `scaleX(${progress / 100})` }}
           />
         </div>
       </div>

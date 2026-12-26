@@ -98,6 +98,26 @@ it('在文末确认进度，不把关联和推荐算入分母，当前短文可�
   expect(measureBody(root, outer).scrollable).toBe(true);
 });
 
+it('保存靠近文末的位置只测量对数级标题，未抵达首个标题时不附加章节', () => {
+  const { root, outer, prose, h } = setup();
+  h.removeAttribute('id');
+  let reads = 0;
+  for (let index = 0; index < 256; index++) {
+    const heading = document.createElement('h3');
+    heading.id = 'section-' + index;
+    heading.getBoundingClientRect = () => {
+      reads++;
+      return new DOMRect(0, index * 3 + 261 - outer.scrollTop, 400, 3);
+    };
+    prose.append(heading);
+  }
+  outer.scrollTop = 880;
+  expect(capturePosition(root, outer, content).headingId).toBe('section-250');
+  expect(reads).toBeLessThanOrEqual(9);
+  outer.scrollTop = 100;
+  expect(capturePosition(root, outer, content).headingId).toBeNull();
+});
+
 it('优先匹配可见文本中的整句，其次命中片段，不修改嵌套标记', () => {
   const { root, a, b } = setup();
   expect(findSearchBlock(root, ['ＢｅＴａ', 'alpha'])).toBe(b);

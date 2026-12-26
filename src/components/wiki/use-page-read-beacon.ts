@@ -93,9 +93,10 @@ const TICK_MS = 1_000;
 
 /** 从滚动容器读一次观测。`scrollable:false` 表示内容不足一屏、根本无从滚动。 */
 function observeScroller(el: HTMLElement): { scrollable: boolean; progress: number } {
+  const { scrollHeight, clientHeight, scrollTop } = el;
   return {
-    scrollable: el.scrollHeight > el.clientHeight,
-    progress: calculateReadingProgress(el.scrollTop, el.scrollHeight, el.clientHeight),
+    scrollable: scrollHeight > clientHeight,
+    progress: calculateReadingProgress(scrollTop, scrollHeight, clientHeight),
   };
 }
 
@@ -136,6 +137,7 @@ export function usePageReadBeacon({
     const stop = () => {
       if (timer !== null) clearInterval(timer);
       timer = null;
+      scroller.removeEventListener('scroll', onScroll);
     };
 
     const fireIfReady = () => {
@@ -166,9 +168,6 @@ export function usePageReadBeacon({
     }, TICK_MS);
 
     scroller.addEventListener('scroll', onScroll, { passive: true });
-    return () => {
-      stop();
-      scroller.removeEventListener('scroll', onScroll);
-    };
+    return stop;
   }, [containerRef, useContainerScroll, slug, subjectSlug]);
 }

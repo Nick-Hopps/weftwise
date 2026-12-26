@@ -1,9 +1,10 @@
 'use client';
 
 import { prefersReducedMotion } from '@/lib/device-appearance';
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { readingInset } from './use-reading-resize-anchor';
+import { headingAtLine } from './reading-position';
 import { useReadingDock } from '@/components/layout/reading-dock';
 import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { Bookmark, ChevronDown, ListTree } from 'lucide-react';
@@ -33,12 +34,7 @@ export function getActiveHeadingId(
     if (target && target.top >= threshold - 8) return target.id;
     if (end.scrolled) return positions[positions.length - 1].id;
   }
-  let activeId = positions[0].id;
-  for (const position of positions) {
-    if (position.top > threshold) break;
-    activeId = position.id;
-  }
-  return activeId;
+  return (headingAtLine(positions, threshold, p => p.top) ?? positions[0]).id;
 }
 
 interface ArticleTocProps {
@@ -70,16 +66,24 @@ export function ArticleToc({ headings, containerRef, useContainerScroll = false,
     const scroller = useContainerScroll ? article : document.getElementById('main-content');
     if (!article || !scroller) return;
 
+    // 只保留 ID，等高替换正文也不持有旧 DOM。仅在排版变化时重新过滤缺失的标题。
+    const resolve = (id: string) => {
+      const el = document.getElementById(id);
+      return el && article.contains(el) ? el : null;
+    };
+    const entries = headings.map(({ id }) => ({
+      id,
+      get top() { return resolve(id)?.getBoundingClientRect().top ?? Infinity; },
+    }));
+    const collect = () => entries.filter(({ id }) => resolve(id));
+    let positions = collect();
     let frame = 0;
     const update = () => {
-      cancelAnimationFrame(frame);
+      if (frame) return;
       frame = requestAnimationFrame(() => {
+        frame = 0;
         // 与换栏位置补偿共用可读区起点，再为标题的 80px 滚动留白保留少量容差。
         const threshold = scroller.getBoundingClientRect().top + readingInset(article) + 88;
-        const positions = headings.flatMap((heading) => {
-          const element = document.getElementById(heading.id);
-          return element ? [{ id: heading.id, top: element.getBoundingClientRect().top }] : [];
-        });
         const atEnd = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1;
         const next = getActiveHeadingId(
           positions,
@@ -98,7 +102,10 @@ export function ArticleToc({ headings, containerRef, useContainerScroll = false,
     update();
     scroller.addEventListener('scroll', update, { passive: true });
     window.addEventListener('resize', update);
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+      positions = collect();
+      update();
+    });
     observer?.observe(article);
     const layout = article.querySelector('.wiki-reading-layout');
     if (layout) observer?.observe(layout);
@@ -124,18 +131,27 @@ export function ArticleToc({ headings, containerRef, useContainerScroll = false,
     if (managedAnchor || !headings.length || !window.location.hash) return;
     const hash = currentAnchor();
     if (!headings.some((heading) => heading.id === hash)) return;
-    requestAnimationFrame(() => document.getElementById(hash)?.scrollIntoView({ block: 'start' }));
+    const frame = requestAnimationFrame(() => document.getElementById(hash)?.scrollIntoView({ block: 'start' }));
+    return () => cancelAnimationFrame(frame);
   }, [headings, managedAnchor]);
 
   useEffect(() => {
     if (!slots) return;
     setOpen(false);
-    slots.outline.querySelector('[aria-current="location"]')?.scrollIntoView?.({ block: 'nearest' });
+    // 只滚动目录页签。scrollIntoView 会为每个祖先计算可见范围，包括整个阅读工作台。
+    const panel = slots.outline.closest<HTMLElement>('[role="tabpanel"]');
+    if (!panel || panel.hidden) return;
+    const link = slots.outline.querySelector('[aria-current="location"]');
+    if (!link) return;
+    const bounds = panel.getBoundingClientRect();
+    const rect = link.getBoundingClientRect();
+    if (rect.top < bounds.top) panel.scrollTop += rect.top - bounds.top;
+    else if (rect.bottom > bounds.bottom) panel.scrollTop += rect.bottom - bounds.bottom;
   }, [activeId, slots]);
 
   const activeHeading = headings.find((heading) => heading.id === activeId) ?? headings[0];
 
-  const navigate = (event: MouseEvent<HTMLAnchorElement>, heading: ArticleTocHeading) => {
+  const navigate = useCallback((event: MouseEvent<HTMLAnchorElement>, heading: ArticleTocHeading) => {
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.button !== 0) return;
     event.preventDefault();
     const target = document.getElementById(heading.id);
@@ -155,7 +171,7 @@ export function ArticleToc({ headings, containerRef, useContainerScroll = false,
     setActiveId(heading.id);
     slots?.onNavigate?.();
     setOpen(false);
-  };
+  }, [slots]);
 
   const handleKeyDown = (event: KeyboardEvent) => {
     if (event.key !== 'Escape' || !open) return;
@@ -221,6 +237,8 @@ export function ArticleToc({ headings, containerRef, useContainerScroll = false,
   );
 }
 
+type Navigate = (event: MouseEvent<HTMLAnchorElement>, heading: ArticleTocHeading) => void;
+
 function TocLinks({
   headings,
   activeId,
@@ -228,48 +246,63 @@ function TocLinks({
 }: {
   headings: ArticleTocHeading[];
   activeId: string;
-  onNavigate: (event: MouseEvent<HTMLAnchorElement>, heading: ArticleTocHeading) => void;
+  onNavigate: Navigate;
 }) {
   let chapter = 0;
   return (
     <ol className="space-y-0.5">
-      {headings.map((heading) => {
-        const active = heading.id === activeId;
-        return (
-          <li key={heading.id}>
-            <a
-              href={`#${encodeURIComponent(heading.id)}`}
-              title={heading.text}
-              aria-current={active ? 'location' : undefined}
-              onClick={(event) => onNavigate(event, heading)}
-              className={cn(
-                'flex items-baseline gap-3 rounded-lg py-2 pr-2 text-[13px] leading-5 transition-colors focus-ring',
-                heading.depth === 2 ? 'pl-2.5 font-semibold' : heading.depth === 3 ? 'pl-9' : 'pl-12',
-                heading.depth === 2
-                  ? active
-                    ? 'bg-accent-subtle text-accent-strong'
-                    : 'text-foreground-secondary hover:bg-subtle hover:text-foreground'
-                  : active
-                    ? 'text-accent-strong font-medium'
-                    : 'text-foreground-tertiary hover:bg-subtle hover:text-foreground-secondary',
-              )}
-            >
-              {heading.depth === 2 && (
-                <span
-                  aria-hidden
-                  className={cn(
-                    'w-[18px] shrink-0 font-mono text-[11px] font-medium tabular-nums',
-                    active ? 'text-accent' : 'text-foreground-tertiary',
-                  )}
-                >
-                  {String(++chapter).padStart(2, '0')}
-                </span>
-              )}
-              <span className="line-clamp-2 [overflow-wrap:anywhere]">{heading.text}</span>
-            </a>
-          </li>
-        );
-      })}
+      {headings.map(heading => (
+        <TocLink
+          key={heading.id}
+          heading={heading}
+          chapter={heading.depth === 2 ? ++chapter : undefined}
+          active={heading.id === activeId}
+          onNavigate={onNavigate}
+        />
+      ))}
     </ol>
   );
 }
+
+// 滚动只改变新旧两个活动项。长目录其他行保留链接、样式和点击处理器。
+const TocLink = memo(function TocLink({ heading, chapter, active, onNavigate }: {
+  heading: ArticleTocHeading;
+  chapter?: number;
+  active: boolean;
+  onNavigate: Navigate;
+}) {
+  return (
+    <li>
+      <a
+        href={`#${encodeURIComponent(heading.id)}`}
+        title={heading.text}
+        aria-current={active ? 'location' : undefined}
+        onClick={event => onNavigate(event, heading)}
+        className={cn(
+          'flex items-baseline gap-3 rounded-lg py-2 pr-2 text-[13px] leading-5 transition-colors focus-ring',
+          heading.depth === 2 ? 'pl-2.5 font-semibold' : heading.depth === 3 ? 'pl-9' : 'pl-12',
+          heading.depth === 2
+            ? active
+              ? 'bg-accent-subtle text-accent-strong'
+              : 'text-foreground-secondary hover:bg-subtle hover:text-foreground'
+            : active
+              ? 'text-accent-strong font-medium'
+              : 'text-foreground-tertiary hover:bg-subtle hover:text-foreground-secondary',
+        )}
+      >
+        {chapter !== undefined && (
+          <span
+            aria-hidden
+            className={cn(
+              'w-[18px] shrink-0 font-mono text-[11px] font-medium tabular-nums',
+              active ? 'text-accent' : 'text-foreground-tertiary',
+            )}
+          >
+            {String(chapter).padStart(2, '0')}
+          </span>
+        )}
+        <span className="line-clamp-2 [overflow-wrap:anywhere]">{heading.text}</span>
+      </a>
+    </li>
+  );
+});
