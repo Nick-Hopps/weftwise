@@ -110,6 +110,12 @@ function isAnswerElement(child: ReactNode): child is ReactElement<{ hidden?: boo
   );
 }
 
+// 内题可能位于题干、答案或其他 Markdown 容器内。外题切换时要保留内题的组件状态。
+function containsQuiz(child: ReactNode): child is ReactElement<{ hidden?: boolean }> {
+  if (!isValidElement<{ 'data-quiz-id'?: string; children?: ReactNode }>(child)) return false;
+  return child.props['data-quiz-id'] !== undefined || Children.toArray(child.props.children).some(containsQuiz);
+}
+
 type GradeState = 'saving' | 'failed' | 'correct' | 'wrong';
 type GenerationState = 'idle' | 'loading' | 'error';
 
@@ -151,9 +157,8 @@ export function QuizBlock({ quizId, questionFingerprint, interactive: capability
 
   // 原题保留折叠答案的 DOM 和正文坐标。临时题只在揭晓后才渲染答案。
   let hasAnswer = !!variant;
-  const body = variant ? (
-    <VariantBody variant={variant} revealed={revealed} renderRichText={interactive?.renderRichText} />
-  ) : Children.map(children, child => {
+  const original = Children.map(children, child => {
+    if (variant) return containsQuiz(child) ? cloneElement(child, { hidden: true }) : null;
     if (!isAnswerElement(child)) return child;
     hasAnswer = true;
     return cloneElement(child, { hidden: !revealed });
@@ -185,7 +190,10 @@ export function QuizBlock({ quizId, questionFingerprint, interactive: capability
         </div>
       )}
       <CalloutIcon type="quiz" />
-      {body}
+      {original}
+      {variant && (
+        <VariantBody key={index} variant={variant} revealed={revealed} renderRichText={interactive?.renderRichText} />
+      )}
 
       {(folded || interactive) && (
         <div data-md-transient className="mt-3 flex select-none flex-wrap items-center gap-2 border-t border-border-subtle pt-3 text-xs">

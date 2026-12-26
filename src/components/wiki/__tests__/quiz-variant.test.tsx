@@ -228,3 +228,29 @@ it('同页各练习独立，等待生成时展开的原题答案也能恢复', a
   expect(pick(first, '[data-quiz-grade="wrong"]').disabled).toBe(false);
   expect(api).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  '> [!quiz] 外题\n>\n> > [!quiz] 内题',
+  '> [!quiz] 外题\n>\n> ---\n>\n> > [!quiz] 内题',
+])('外题换题再返回，嵌套练习已保存的自评不会重置：%s', async source => {
+  api.mockResolvedValueOnce(Response.json({ ok: true })).mockResolvedValueOnce(Response.json(quiz));
+  const screen = render(renderMarkdown(source, undefined, {
+    interactive: { pageSlug: 'unit', subjectSlug: 'science' }, selectionBlocks: true,
+  }));
+  const outer = screen.container.querySelector<HTMLElement>('[data-practice]')!;
+  const reveal = outer.querySelector<HTMLButtonElement>('[data-quiz-reveal]');
+  if (reveal) fireEvent.click(reveal);
+  const inner = () => outer.querySelector<HTMLElement>('[data-quiz-id]')!;
+  fireEvent.click(pick(inner(), '[data-quiz-grade="correct"]'));
+  await waitFor(() => expect(inner().querySelector('[data-quiz-result="correct"]')).toBeTruthy());
+
+  fireEvent.click(pick(outer, '[data-quiz-variant]'));
+  await screen.findByText(quiz.question);
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(findQuoteRange(outer, '内题', 0)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Previous question' }));
+  expect(inner().querySelector('[data-quiz-result="correct"]')).toBeTruthy();
+  expect(inner().querySelector('[data-quiz-grade]')).toBeNull();
+  expect(screen.getByRole('status')).toBeTruthy();
+  expect(api).toHaveBeenCalledTimes(2);
+});
