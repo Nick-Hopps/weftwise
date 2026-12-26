@@ -408,6 +408,15 @@
 }
 @container ask-window (height < 420px) {
   .chat-input textarea { max-height: 3lh; }
+  /* 引用超限时仍可阅读整个警告。长文案只在提示区域内滚动。 */
+  .chat-composer > [role="alert"] {
+    line-height: 16px;
+    max-height: clamp(16px, 100cqh - 153px, 32px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    margin-bottom: 2px;
+  }
+  [data-ask-ai-sheet-handle]:has(~ * .chat-composer > :is(.chat-draft-switch, [role="alert"])) { display: none; }
 }
 @container ask-window (height >= 360px) {
   [data-motion="sheet"] div:has(> [data-ask-ai-toolbar] [role="dialog"]) { position: relative; }
@@ -442,11 +451,15 @@
 }
 @container ask-window (height < 312px) {
   .chat-input textarea { max-height: 2lh; }
+  [data-ask-ai-toolbar]:not(:has([role="dialog"])):has(~ .chat-composer > :is(.chat-draft-switch, [role="alert"])) { display: none; }
+  [data-ask-ai-toolbar] + div:has(~ .chat-composer > :is(.chat-draft-switch, [role="alert"])) { padding-block: 0; }
 }
 
 /* 短而窄的竖屏先给输入框让出宽度，避免工具按钮挤得每行只能放两三个字。 */
 @container ask-window (height < 236px) {
   [data-ask-ai-sheet-handle] { display: none; }
+  .chat-composer > .chat-draft-switch { margin-bottom: 0; }
+  .chat-composer:has(> [role="alert"]) > .chat-draft-switch { display: none; }
   .chat-pending:has(+ .chat-composer:focus-within) { display: none; }
   .chat-input textarea { margin-block: 0; line-height: 20px; }
   [data-motion="sheet"] .chat-composer [data-motion="popover"] {
@@ -475,11 +488,27 @@
   .chat-input > textarea { min-width: 0; flex: 1; padding-inline: 8px; }
   [data-viewport-reduced] .chat-input .chat-actions { padding: 2px; }
 }
+@container ask-window (height < 170px) {
+  .chat-composer > [role="alert"] { max-height: min(48px, 100cqh - 63px); }
+  .chat-composer:has(> [role="alert"]) .chat-actions button[aria-expanded]:disabled { display: none; }
+  .chat-input > textarea { min-width: 48px; }
+  .chat-input .chat-actions { gap: 2px; }
+}
+@container ask-window (height < 170px) and (width < 400px) {
+  .chat-input > textarea { padding-inline: 2px; }
+  .chat-input > :not(textarea, .chat-actions) { margin-left: 2px; }
+}
 @container ask-window (height < 135px) {
   [data-ask-ai-toolbar], [data-ask-ai-toolbar] + div:not(.chat-composer) { display: none; }
-  .chat-composer > :is(.chat-draft-switch, [role="alert"]) { display: none; }
+  .chat-composer > .chat-draft-switch { display: none; }
   [data-motion="sheet"] .chat-composer { margin-top: auto; }
   [data-motion="sheet"] .chat-input textarea { height: 44px; }
+}
+@container ask-window (height < 86px) {
+  /* 只剩一行时把警告移到输入框旁，保留移除引用与发送操作。 */
+  .chat-composer:has(> [role="alert"]) { display: flex; align-items: center; }
+  .chat-composer > [role="alert"] { flex: 0 0 clamp(62px, 18%, 184px); max-height: 32px; margin: 0 2px 0 0; }
+  .chat-composer:has(> [role="alert"]) .chat-input { flex: 1; min-width: 0; }
 }
 @container ask-window (height <= 52px) {
   /* 把发送键和输入行对齐到最上方，避开 Safari 悬浮的键盘辅助条。 */
