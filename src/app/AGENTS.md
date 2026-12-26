@@ -21,7 +21,8 @@
 - **页面身份同步**：`(app)/page.tsx`、`(app)/wiki/[...slug]/page.tsx`、`(app)/sources/[id]/page.tsx` 由服务端解析主题后挂载 `PageSubjectSync` 同步客户端 store/cookie；Wiki 路由共用 `locatePage`（当前主题 → alias 重定向 → 无显式 `?s=` 且仅一个其他主题命中时直接渲染 → 多命中提示 → 404）。
 - **禁止客户端越界**：前端组件与页面客户端代码禁止直接 import `@/server/*`。
 - **加载与动效**：`(app)/loading.tsx` 复用 `PageSkeleton` 承担导航过渡态。`motion.css` 跟随系统减少动效偏好，单栏阅读页只做淡入避免扰动段落高度计算。两侧停靠栏仅由动画外壳消费 `--dock-width`，子树重置该变量，内容宽度由 Shell 单独传入。
-- **手机导航** `globals.css` 的顶栏按可用宽度收起主题徽章。手机侧栏将非当前文章分块交给 `content-visibility: auto`，占位高度须与 `SidebarArticle` 的固定行高同步。低于或等于 540 px 高时整栏滚动。
+- **手机导航** `globals.css` 的顶栏按可用宽度收起主题徽章。手机侧栏将非当前文章分块交给 `content-visibility: auto`，占位高度须与 `SidebarArticle` 的固定行高同步。高度不超过 540 px 且宽度足够时，工具和文章并排，来源独立滚动。
+- **软键盘** `useMobileViewport` 在窄屏且未缩放时向根节点同步视觉视口的偏移与高度。弹层只调整自身，主栏内聚焦输入时调整工作台。手动缩放、切回宽屏或键盘收起时清除覆盖值。
 - **`POST /api/health/remediations` 契约**：`lintJobId` 作 CAS token，`findingIds`（1–100 条 64 位小写 hex）去重排序后写入 `job.paramsJson.remediationContext`；仅接受 `fix | curate | re-ingest`（`research` 固定返回 400 `research-uses-brief-flow`，走 `/api/research/brief` → 弹窗确认 → `/api/research` 或 `/api/ingest`）；快照过期或 finding 缺失整体 409 `stale-snapshot`。
 
 ## 成员清单
@@ -38,6 +39,7 @@
 | `workspace-settings.css` | 设置中心双栏布局、预览、AI 与模型页签、任务行与 API 列表的小屏适配样式 |
 | `workspace-tasks.css` | 顶栏任务面板、消息提示与阶段指示样式 |
 | `motion.css` | 路由、弹窗、抽屉、侧栏与按钮过渡动画（110/180/220ms 令牌） |
+| `mobile-workspace.css` | 窄屏抽屉、表单字号和触控区，按键盘上方可见空间调整问答、搜索、设置和编辑布局 |
 
 ### 页面路由（`(app)/`）
 

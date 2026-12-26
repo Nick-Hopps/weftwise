@@ -726,7 +726,7 @@ function ChatSession({
         </div>
       )}
 
-      <div className="relative shrink-0 p-3 pt-2">
+      <div className="chat-composer relative shrink-0 p-3 pt-2">
         {limitReached && (
           <p role="alert" className="mb-2 text-xs text-warning">
             {t('chat.referenceLimit', { count: MAX_USER_MESSAGE_REFERENCES })}
@@ -765,7 +765,7 @@ function ChatSession({
             action row, with a focus ring on the whole container. */}
         <div
           className={cn(
-            'overflow-hidden rounded-xl border bg-canvas transition-[border-color,box-shadow] duration-fast ease-standard',
+            'chat-input overflow-hidden rounded-xl border bg-canvas transition-[border-color,box-shadow] duration-fast ease-standard',
             composerFocused ? 'border-accent ring-[3px] ring-accent/10' : 'border-border',
           )}
         >
@@ -828,7 +828,7 @@ function ChatSession({
             className="block w-full resize-none border-0 bg-transparent px-3.5 pb-1 pt-3 text-base leading-6 sm:text-sm text-foreground placeholder:text-input-placeholder focus:outline-none"
           />
 
-          <div className="flex items-center justify-between px-2 pb-2 pt-0.5">
+          <div className="chat-actions flex items-center justify-between px-2 pb-2 pt-0.5">
             <button
               type="button"
               aria-expanded={pickerOpen}

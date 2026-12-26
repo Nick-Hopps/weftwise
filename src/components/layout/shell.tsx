@@ -12,6 +12,7 @@ import {
 } from '@/stores/ui-store';
 import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
+import { useMobileViewport } from '@/hooks/use-mobile-viewport';
 import { wikiSlugFromPath } from '@/lib/route-params';
 import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
 import { useI18n } from '@/components/i18n-provider';
@@ -35,6 +36,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const reading = pathname.startsWith('/wiki/') && !pathname.startsWith('/wiki/edit/');
   const viewport = useViewportWidth();
+  useMobileViewport(viewport > 0 && viewport < 1024);
   const { name: subjectName } = useSubjectDirectory();
   const sidebarState = useSidebarSections();
   const currentSubjectId = useUIStore((s) => s.currentSubjectId);

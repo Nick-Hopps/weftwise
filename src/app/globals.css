@@ -229,7 +229,7 @@
   /* 正文保持舒适行长，宽表格和代码块仍可在文章内部横向滚动。 */
   --reading-max-width:        calc(var(--wiki-reading-width, 740px) + 100px);
   --wiki-prose-font: var(--reading-serif);
-  --reading-sans: var(--font-inter), -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --reading-sans: var(--font-inter), "PingFang SC", -apple-system, "Microsoft YaHei", system-ui, sans-serif;
   --reading-serif: "Iowan Old Style", "Palatino Linotype", "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", STSong, SimSun, serif;
 
   /* ─── COMPONENT · z-index ───────────────────────────────────────────────── */
@@ -369,7 +369,7 @@
   body {
     background-color: rgb(var(--color-bg-canvas));
     color: rgb(var(--color-fg-primary));
-    font-family: var(--font-inter), -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    font-family: var(--reading-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     transition:
@@ -554,7 +554,7 @@
   z-index: var(--z-tooltip);
   background: rgb(var(--color-fg-primary));
   color: rgb(var(--color-bg-surface));
-  font-family: var(--font-inter), -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  font-family: var(--reading-sans);
   font-size: 11px;
   font-weight: 500;
   line-height: 1;
@@ -1086,7 +1086,7 @@
   line-height: 1.7 !important;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 1023.98px) {
   .wiki-md-editor .w-md-editor-text-input,
   .wiki-md-editor .w-md-editor-text-pre,
   .wiki-md-editor .w-md-editor-text-pre > code,
@@ -1131,8 +1131,8 @@
   [data-subject-switcher] .subject-badge { display: none; }
 }
 
-/* 横屏手机和低矮窗口让整条导航一起滚动，给页面和来源留出空间。 */
-@media (max-height: 540px) {
+/* 特别低矮且放不下两栏的窗口需要让整条导航一起滚动。 */
+@media (max-width: 539.98px) and (max-height: 410px), (min-width: 1024px) and (max-height: 540px) {
   .workspace-sidebar {
     overflow: hidden auto;
     overscroll-behavior: contain;
@@ -1155,7 +1155,7 @@
     background: rgb(var(--color-border-strong) / .65);
     pointer-events: none;
   }
-  [data-workspace-mode="focus"] .wiki-article-toc-compact {
+  [data-workspace-mode="focus"] :is(.wiki-article-toc-compact, [data-toc-spacer]) {
     display: none;
   }
 

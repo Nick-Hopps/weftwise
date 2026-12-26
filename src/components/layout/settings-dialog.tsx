@@ -16,6 +16,7 @@ import { useI18n } from '@/components/i18n-provider';
 import { ReadingSaveFailure } from './settings-appearance';
 import { SettingsContent, WikiLanguageFailure, type WikiLanguageSave } from './settings-content';
 import { SettingsNav } from './settings-nav';
+import { useViewportWidth } from './workspace-layout';
 import { DEFAULT_CATEGORY, getSettingsCategories, type CategoryId } from './settings-categories';
 import { useReadingPreferences, type ReadingControl, type WriteSettings } from './use-reading-preferences';
 
@@ -151,6 +152,7 @@ function SettingsSurface({
   const dismiss = () => {
     if (!dirty.size || window.confirm(t('settings.discard'))) close();
   };
+  const viewport = useViewportWidth();
   const focusRef = useDialogFocus(open, true, dismiss);
   // 保留有编辑草稿的分区，其余只在当前可见时加载。
   const mounted = getSettingsCategories(t).filter((item) => item.id === active || dirty.has(item.id));
@@ -177,7 +179,11 @@ function SettingsSurface({
           <h2 id="settings-dialog-title" className="text-base font-semibold">
             {t('settings.title')}
           </h2>
-          <IconButton onClick={dismiss} aria-label={t('settings.close')}>
+          <IconButton
+            data-initial-focus={viewport > 0 && viewport < 1024 || undefined}
+            onClick={dismiss}
+            aria-label={t('settings.close')}
+          >
             <X />
           </IconButton>
         </header>

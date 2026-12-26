@@ -1,0 +1,95 @@
+// @vitest-environment jsdom
+import { cleanup, renderHook } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { useMobileViewport } from '../use-mobile-viewport';
+
+const root = document.documentElement;
+const size = () => root.style.getPropertyValue('--visible-height');
+const offset = () => root.style.getPropertyValue('--visible-top');
+
+function setup() {
+  const viewport = Object.assign(new EventTarget(), { height: 780, offsetTop: 0, scale: 1 });
+  vi.stubGlobal('innerHeight', 780);
+  vi.stubGlobal('visualViewport', viewport);
+  vi.useFakeTimers();
+  const hook = renderHook((active) => useMobileViewport(active), { initialProps: true });
+  return { viewport, ...hook };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it('仅在可见高度变小时适应实际可见区域，合并同帧的键盘动画和上移通知', () => {
+  const { viewport } = setup();
+  expect(size()).toBe('');
+  viewport.height = 630;
+  viewport.dispatchEvent(new Event('resize'));
+  viewport.height = 470.3;
+  viewport.offsetTop = 245;
+  viewport.dispatchEvent(new Event('scroll'));
+  expect(size()).toBe('');
+  vi.advanceTimersByTime(20);
+  expect([offset(), size()]).toEqual(['245px', '470.3px']);
+  expect(root.dataset.viewportReduced).toBe('overlay');
+  viewport.offsetTop = -3;
+  viewport.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(20);
+  expect(offset()).toBe('0px');
+  viewport.height = 779.99;
+  window.dispatchEvent(new Event('resize'));
+  vi.advanceTimersByTime(20);
+  expect([offset(), size(), root.dataset.viewportReduced]).toEqual(['', '', undefined]);
+});
+
+it('编辑页可缩短工作台，弹层输入保持其背后的阅读视口，双指放大交给浏览器', () => {
+  const { viewport } = setup();
+  const main = document.createElement('main');
+  main.id = 'main-content';
+  const editor = document.createElement('textarea');
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  const field = document.createElement('input');
+  dialog.append(field);
+  main.append(editor, dialog);
+  document.body.append(main);
+  try {
+    editor.focus();
+    viewport.height = 360;
+    viewport.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(20);
+    expect(root.dataset.viewportReduced).toBe('inline');
+    field.focus();
+    vi.advanceTimersByTime(20);
+    expect(root.dataset.viewportReduced).toBe('overlay');
+    viewport.scale = 1.8;
+    viewport.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(20);
+    expect([offset(), size(), root.dataset.viewportReduced]).toEqual(['', '', undefined]);
+  } finally {
+    main.remove();
+  }
+});
+
+it('横竖屏切换和卸载时取消迟到的帧，旧监听不能写回桌面样式', () => {
+  const { viewport, rerender, unmount } = setup();
+  viewport.height = 391;
+  viewport.dispatchEvent(new Event('resize'));
+  rerender(false);
+  vi.advanceTimersByTime(20);
+  expect(size()).toBe('');
+  rerender(true);
+  expect(size()).toBe('391px');
+  unmount();
+  viewport.dispatchEvent(new Event('resize'));
+  vi.advanceTimersByTime(20);
+  expect([offset(), size(), root.dataset.viewportReduced]).toEqual(['', '', undefined]);
+});
+
+it('没有 VisualViewport 时完全交给 CSS', () => {
+  vi.stubGlobal('visualViewport', null);
+  renderHook(() => useMobileViewport(true));
+  expect(size()).toBe('');
+});

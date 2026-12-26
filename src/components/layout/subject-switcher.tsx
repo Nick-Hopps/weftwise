@@ -99,7 +99,7 @@ export function SubjectSwitcher({ branded = false }: { branded?: boolean }) {
           role="dialog"
           aria-label={t('subjects.label')}
           className={cn(
-            'fixed left-3 top-header z-tooltip w-[min(320px,calc(100vw-24px))]',
+            'subject-popover fixed left-3 top-header z-tooltip w-[min(320px,calc(100vw-24px))]',
             !branded && 'sm:absolute sm:left-0 sm:top-full sm:mt-1',
             'bg-surface border border-border rounded-xl shadow-lg overflow-hidden',
           )}

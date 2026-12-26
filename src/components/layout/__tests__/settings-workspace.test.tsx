@@ -131,6 +131,14 @@ it('通用只有语言、布局与快捷键。分类按功能关键词过滤、�
   expect(writes).toEqual([]);
 });
 
+it('窄屏打开设置先聚焦关闭按钮，点搜索时才需要软件键盘', () => {
+  vi.stubGlobal('innerWidth', 390);
+  mount();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close settings' }));
+  search().focus();
+  expect(document.activeElement).toBe(search());
+});
+
 it('中文按控件名也能检索，关闭后恢复默认分类和空搜索', () => {
   mount('zh-CN');
   const field = screen.getByRole('searchbox', { name: '搜索设置' });

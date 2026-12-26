@@ -10,6 +10,7 @@ import './motion.css';
 import '@uiw/react-md-editor/markdown-editor.css';
 import '@uiw/react-markdown-preview/markdown.css';
 import 'katex/dist/katex.min.css';
+import './mobile-workspace.css';
 import { Providers } from '@/components/providers';
 import { getServerI18n, getServerLocale } from '@/lib/i18n/server';
 import { getReadingPreferences } from '@/server/db/repos/settings-repo';
