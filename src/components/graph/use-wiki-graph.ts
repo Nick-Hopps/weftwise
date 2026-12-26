@@ -24,7 +24,7 @@ import {
 } from './mastery-layer';
 import { buildGraphElements } from './graph-data';
 import { computeLayoutPreset, coseOptions, layoutKey, layoutSchedule, type LayoutSnapshot } from './graph-layout';
-import { layoutOffThread } from './layout-thread';
+import { layoutInput, layoutOffThread, sameLayoutDimensions } from './layout-thread';
 import { startForceSimulation, type SimulationHandle } from './force-simulation';
 
 export interface GraphStats {
@@ -231,9 +231,9 @@ export function useWikiGraph(
         if (saved) return ready();
 
         // 小图的启动开销大于调度收益。大图只在首次布局时启用独立线程。
-        if (stats.nodes >= 180) {
-          const grid = key ? { width: cy.width(), height: cy.height() } : null;
-          const xy = await layoutOffThread(cy, signal);
+        if (stats.nodes >= 180 && typeof Worker !== 'undefined') {
+          const input = layoutInput(cy);
+          const xy = await layoutOffThread(input, signal);
           if (signal.aborted) return;
           if (xy) {
             cy.nodes().positions((_, i) => ({ x: xy[2 * i], y: xy[2 * i + 1] }));
@@ -241,8 +241,8 @@ export function useWikiGraph(
             if (key && initialLayout) initialLayout.current = { key, xy };
             return ready();
           }
-          // 回退 COSE 在此刻读取视口，若与初始网格不同，混合尺寸的坐标不能复用。
-          if (grid && (cy.width() !== grid.width || cy.height() !== grid.height)) key = null;
+          // 回退 COSE 会重新读取尺寸，不能缓存与初始网格混用不同尺寸的结果。
+          if (key && !sameLayoutDimensions(cy, input)) key = null;
         }
         const layout = cy.layout({
           ...coseOptions(preset),

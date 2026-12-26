@@ -1,10 +1,10 @@
-import cytoscape, { type Core } from 'cytoscape';
+import cytoscape from 'cytoscape';
 import { afterEach, expect, it, vi } from 'vitest';
 import { readGraphTheme } from '@/lib/theme/read-theme-vars';
 import { buildGraphElements } from '../graph-data';
 import { buildStylesheet } from '../graph-stylesheet';
 import { computeLayoutPreset, coseOptions } from '../graph-layout';
-import { layoutInput, layoutOffThread, type LayoutInput } from '../layout-thread';
+import { layoutInput, layoutOffThread, sameLayoutDimensions, type LayoutInput } from '../layout-thread';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -52,17 +52,36 @@ it('用相同的随机序列计算不同尺寸、孤立和多连通分量的节�
   }
 });
 
+it('切换掌握度图层时按实际外径核对网格，单纯换色仍可复用', () => {
+  const cy = cytoscape({
+    headless: true, styleEnabled: true, style: buildStylesheet(readGraphTheme()),
+    elements: [{ data: { id: 'a', label: 'A', size: 34 } }],
+  });
+  try {
+    const input = layoutInput(cy);
+    const node = cy.getElementById('a');
+    cy.style(buildStylesheet(readGraphTheme(), 'mastery'));
+    node.data('mastery', 'mastered');
+    expect(sameLayoutDimensions(cy, input)).toBe(true);
+    node.data('mastery', 'struggling');
+    expect(node.outerWidth()).toBeGreaterThan(input.sizes[0]);
+    expect(sameLayoutDimensions(cy, input)).toBe(false);
+  } finally {
+    cy.destroy();
+  }
+});
+
 it('线程启动超时才回退，已经开始计算的线程不会超时重算', async () => {
   vi.useFakeTimers();
-  const cy = { width: () => 800, height: () => 600, nodes: () => [], edges: () => [] } as unknown as Core;
+  const input: LayoutInput = { width: 800, height: 600, sizes: [], edges: [] };
   const worker = { terminate: vi.fn(), postMessage: vi.fn(), onmessage: vi.fn() };
   vi.stubGlobal('Worker', vi.fn(() => worker));
   const controller = new AbortController();
-  const stuck = layoutOffThread(cy, controller.signal);
+  const stuck = layoutOffThread(input, controller.signal);
   vi.advanceTimersByTime(2000);
   expect(await stuck).toBeNull();
   expect(worker.terminate).toHaveBeenCalledOnce();
-  const slow = layoutOffThread(cy, controller.signal);
+  const slow = layoutOffThread(input, controller.signal);
   worker.onmessage({ data: 'ready' });
   vi.advanceTimersByTime(5000);
   expect(worker.terminate).toHaveBeenCalledOnce();

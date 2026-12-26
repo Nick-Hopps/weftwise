@@ -21,10 +21,16 @@ export function layoutInput(cy: Core): LayoutInput {
   };
 }
 
+/** 同一实例的节点顺序和拓扑固定，切换掌握度描边仍可能改变节点外径。 */
+export function sameLayoutDimensions(cy: Core, input: LayoutInput): boolean {
+  if (cy.width() !== input.width || cy.height() !== input.height) return false;
+  const nodes = cy.nodes();
+  return nodes.length === input.sizes.length && input.sizes.every((size, i) => nodes[i].outerWidth() === size);
+}
+
 /** 一次布局使用一个临时线程。浏览器不允许或加载失败时由调用方分帧完成。 */
-export function layoutOffThread(cy: Core, signal: AbortSignal): Promise<Float64Array | null> {
-  if (signal.aborted || typeof Worker === 'undefined') return Promise.resolve(null);
-  const input = layoutInput(cy);
+export function layoutOffThread(input: LayoutInput, signal: AbortSignal): Promise<Float64Array | null> {
+  if (signal.aborted) return Promise.resolve(null);
   return new Promise(resolve => {
     let worker: Worker;
     try {

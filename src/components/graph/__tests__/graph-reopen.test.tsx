@@ -338,7 +338,7 @@ it('阅读图迁移画布时恢复当前配色与图层，之后切页只改变�
   expect(runs).toHaveBeenCalledOnce();
 });
 
-it.each(['width', 'height'] as const)('线程等待期间改变 %s 后回退，混合尺寸的布局不写缓存', async axis => {
+it.each(['width', 'height', '节点外径'] as const)('线程等待期间改变 %s 后回退，混合尺寸的布局不写缓存', async axis => {
   useUIStore.setState({ currentSubjectId: 'alpha' });
   const snapshot = { current: null };
   const size = { width: 1000, height: 700 };
@@ -347,6 +347,7 @@ it.each(['width', 'height'] as const)('线程等待期间改变 %s 后回退，�
     clientWidth: { get: () => size.width }, clientHeight: { get: () => size.height },
   });
   const nodes = Array.from({ length: 220 }, (_, i) => ({ id: String(i), label: String(i), linkCount: 0 }));
+  const edges: { source: string; target: string }[] = [];
   const workers: LayoutWorker[] = [];
   vi.stubGlobal('Worker', vi.fn(() => {
     const worker = new LayoutWorker();
@@ -354,19 +355,26 @@ it.each(['width', 'height'] as const)('线程等待期间改变 %s 后回退，�
     return worker;
   }));
   const open = () => {
-    request.mockResolvedValueOnce(Response.json({ nodes, edges: [] }));
+    request.mockResolvedValueOnce(Response.json({ nodes, edges }));
     return renderHook(() => useWikiGraph(host, undefined, 'overview', { initialLayout: snapshot }));
   };
   const first = open();
   await waitFor(() => expect(workers).toHaveLength(1));
-  size[axis] -= 100;
+  if (axis === '节点外径') {
+    request.mockResolvedValueOnce(Response.json({ masteryBySlug: { '6': { state: 'struggling' } } }));
+    await act(() => first.result.current.setMode('mastery'));
+    // 模拟掌握度样式将该节点描边从 1.5 加粗至 3，画布宽高不变。
+    const node = makeGraph.mock.results[0].value.getElementById('6');
+    node.outerWidth = () => 17;
+    expect(workers[0].postMessage.mock.calls[0][0].sizes[6]).toBe(15.5);
+  } else size[axis] -= 100;
   await act(async () => workers[0].onerror!());
   expect(first.result.current.readyGraph).not.toBeNull();
   expect(runs).toHaveBeenCalledOnce();
   expect(snapshot.current).toBeNull();
   first.unmount();
 
-  size[axis] += 100;
+  if (axis !== '节点外径') size[axis] += 100;
   const second = open();
   await waitFor(() => expect(workers).toHaveLength(2));
   await act(async () => workers[1].onerror!());
@@ -379,7 +387,8 @@ it.each(['width', 'height'] as const)('线程等待期间改变 %s 后回退，�
   expect(workers).toHaveLength(2);
   third.unmount();
 
-  size[axis] -= 100;
+  if (axis === '节点外径') edges.push({ source: '0', target: '6' });
+  else size[axis] -= 100;
   const changed = open();
   await waitFor(() => expect(workers).toHaveLength(3));
   changed.unmount();
