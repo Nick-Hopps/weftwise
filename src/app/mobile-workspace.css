@@ -171,6 +171,8 @@
   .search-results [aria-pressed] { min-height: 40px; }
   .settings-nav { overscroll-behavior: contain; }
   .settings-nav li button { min-height: 40px; }
+  .settings-panel { container-type: size; overflow-anchor: none; }
+  [data-viewport-reduced] .settings-savebar { position: static; }
   [data-viewport-reduced] .settings-window { height: 100%; }
   [data-viewport-reduced] .fixed:has(> .settings-window) { container: settings-window / size; }
 
@@ -549,11 +551,15 @@
 @container form-window (height < 80px) {
   .form-dialog textarea { padding-block: 2px; }
 }
-@container settings-window (height < 420px) {
+/* 旋转收起键盘后也按分类栏下方的实际空间布局。 */
+@container settings (height < 320px) {
   .settings-savebar { position: static; }
+  .settings-panel textarea { max-height: calc(100cqh - 4px); }
+}
+@container settings (height < 80px) {
+  .settings-panel textarea { padding-block: 2px; }
 }
 @container settings-window (height < 320px) {
-  .settings-panel textarea { max-height: calc(100cqh - 4px); }
   .settings-window { flex-direction: row; }
   .settings-window > header { height: 100%; padding: 0; order: 1; }
   .settings-window > header h2 { display: none; }
@@ -561,7 +567,4 @@
   .settings-body:has(.settings-nav:is(:focus-within, [data-keyboard-editing])) > :not(.settings-nav),
   .settings-body:not(:has(.settings-nav:is(:focus-within, [data-keyboard-editing]))) > .settings-nav { display: none; }
   [data-viewport-reduced] .settings-nav { padding-block: 4px; max-height: 100%; }
-}
-@container settings-window (height < 80px) {
-  .settings-panel textarea { padding-block: 2px; }
 }

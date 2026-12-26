@@ -98,7 +98,10 @@ export function useMobileViewport(active: boolean) {
         lastField = field;
         lastHeight = height;
         lastWidth = width;
-        const scroller = main ?? (diff > 1 && field?.closest('.settings-panel, .form-dialog, .chat-pending'));
+        // 转为短横屏时，即便键盘已收起，分类栏下方的表单也可能缩到不足一整行。
+        const scroller = main ?? (diff > 1
+          ? field?.closest('.settings-panel, .form-dialog, .chat-pending')
+          : field instanceof HTMLTextAreaElement && field.closest('.settings-panel'));
         if (scroller && field && typing && !field.closest('.workspace-editor')) {
           revealFrame = requestAnimationFrame(() => {
             revealDraftEnd(field);

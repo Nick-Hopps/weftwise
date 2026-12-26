@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useDialogSession, useMotionPresence, type MotionProps } from '@/hooks/use-motion-presence';
@@ -158,6 +158,48 @@ function SettingsSurface({
   const mounted = getSettingsCategories(t).filter((item) => item.id === active || dirty.has(item.id));
   const problem =
     failed && (!settings || (!!active && ['general', 'appearance', 'models', 'web'].includes(active)));
+  const mobile = viewport > 0 && viewport < 1024;
+  const noticeRef = useRef<HTMLDivElement>(null);
+  const previousHeight = useRef(0);
+  useLayoutEffect(() => {
+    // 跨分类保存可能在开始编辑后才失败。抵消提示的高度差，保留光标与手动滚动位置。
+    const notice = noticeRef.current;
+    const panel = notice?.parentElement;
+    const height = notice?.childElementCount ? notice.offsetHeight : 0;
+    const delta = height - previousHeight.current;
+    previousHeight.current = height;
+    if (!notice || !panel || !delta) return;
+    if (panel.contains(document.activeElement) && !notice.contains(document.activeElement)) {
+      panel.scrollTop += delta;
+    } else if (delta > 0) {
+      panel.scrollTop = 0;
+    }
+  }, [active, viewport, problem, language.isError, reading.status]);
+  const notices = (
+    <>
+      {language.isError && (
+        <div className="border-b border-border px-4">
+          <WikiLanguageFailure language={language} />
+        </div>
+      )}
+      {active !== 'appearance' && reading.status === 'error' && (
+        <div className="border-b border-border px-4">
+          <ReadingSaveFailure control={reading} />
+        </div>
+      )}
+      {problem && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-6 py-2 text-sm text-danger"
+        >
+          {t('settings.loadError')}
+          <Button size="sm" intent="outline" onClick={retry}>
+            {t('common.retry')}
+          </Button>
+        </div>
+      )}
+    </>
+  );
   return (
     <div
       {...motion}
@@ -180,7 +222,7 @@ function SettingsSurface({
             {t('settings.title')}
           </h2>
           <IconButton
-            data-initial-focus={viewport > 0 && viewport < 1024 || undefined}
+            data-initial-focus={mobile || undefined}
             onClick={dismiss}
             aria-label={t('settings.close')}
           >
@@ -196,28 +238,8 @@ function SettingsSurface({
             query={query}
             onSearch={search}
           />
-          <div className="flex min-h-0 min-w-0 flex-col">
-            {language.isError && (
-              <div className="border-b border-border px-4">
-                <WikiLanguageFailure language={language} />
-              </div>
-            )}
-            {active !== 'appearance' && reading.status === 'error' && (
-              <div className="border-b border-border px-4">
-                <ReadingSaveFailure control={reading} />
-              </div>
-            )}
-            {problem && (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-6 py-2 text-sm text-danger"
-              >
-                {t('settings.loadError')}
-                <Button size="sm" intent="outline" onClick={retry}>
-                  {t('common.retry')}
-                </Button>
-              </div>
-            )}
+          <div className="flex min-h-0 min-w-0 flex-col overflow-y-auto">
+            {(!mobile || !active) && notices}
             {!active && (
               <div className="m-auto px-4 text-center">
                 <h3 className="mb-3 font-semibold">{t('settings.empty')}</h3>
@@ -232,6 +254,7 @@ function SettingsSurface({
                 hidden={active !== item.id}
                 className="settings-panel min-h-0 flex-1 overflow-y-auto overscroll-contain"
               >
+                {mobile && active === item.id && <div ref={noticeRef}>{notices}</div>}
                 <SettingsContent
                   category={item}
                   search={query}

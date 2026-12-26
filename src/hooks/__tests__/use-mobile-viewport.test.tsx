@@ -283,6 +283,33 @@ it.each(['settings-panel', 'form-dialog', 'main-content', 'chat-pending'])('%s �
   }
 });
 
+it('短横屏收起键盘时，设置表单缩短仍露出末行，滚动后不回拉', () => {
+  const { viewport } = setup();
+  const panel = document.createElement('div');
+  panel.className = 'settings-panel';
+  const field = document.createElement('textarea');
+  field.value = '第一行\n最后一行';
+  Object.defineProperty(field, 'scrollHeight', { value: 160 });
+  panel.append(field);
+  document.body.append(panel);
+  try {
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+    vi.stubGlobal('innerHeight', 240);
+    viewport.height = 240;
+    viewport.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(150);
+    expect(root.dataset.viewportReduced).toBeUndefined();
+    expect(field.scrollTop).toBeGreaterThan(0);
+    field.scrollTop = 7;
+    viewport.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(150);
+    expect(field.scrollTop).toBe(7);
+  } finally {
+    panel.remove();
+  }
+});
+
 it.each(['settings-panel', 'main-content'])('%s 在首帧之后又被输入法滚动时补足一次，手动接管后不回拉', (name) => {
   const { viewport } = setup();
   const panel = document.createElement('div');
