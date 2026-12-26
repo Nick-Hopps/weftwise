@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import '@/test/local-storage-shim';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createI18n } from '@/lib/i18n/translator';
 import type { ModelCli } from '@/lib/contracts';
 import { SettingsModels } from '../settings-models';
+import { OAuthActions } from '../settings-model-oauth';
 
 vi.mock('@/components/i18n-provider', () => ({ useI18n: () => createI18n('en') }));
 const send = vi.fn();
@@ -449,6 +450,24 @@ it('云授权不需要 CLI，轮询完成后可手动复验，断开需确认且
   await group.findByRole('button', { name: 'Connect OpenRouter' });
   expect(changes).toEqual([{ action: 'oauthDisconnect', provider: router }]);
   expect(send.mock.calls.every(([, init]) => init?.method !== 'PUT')).toBe(true);
+});
+
+it.each(['connected', 'expired'])('重开设置后轮询短暂失败仍能收到终态 %s，卸载后停止', async state => {
+  vi.useFakeTimers();
+  try {
+    const refresh = vi.fn(async () => {});
+    const saved = { state: 'signedOut' as const, stored: false, pending: 'same-id', callback: '' };
+    send.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(Response.json({ state }));
+    const view = render(<OAuthActions label="OpenRouter" provider={router} status={saved} refresh={refresh} />);
+    await act(() => vi.advanceTimersByTimeAsync(1200));
+    expect(send).toHaveBeenCalledOnce();
+    await act(() => vi.advanceTimersByTimeAsync(3500));
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(refresh).toHaveBeenCalledOnce();
+    view.unmount();
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
 });
 
 it('丢失密钥时仅允许确认断开，之后可以重新连接', async () => {

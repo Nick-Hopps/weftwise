@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { LanguageModelV2StreamPart } from '@ai-sdk/provider';
 import { APICallError, type LanguageModelMiddleware } from 'ai';
 import { z } from 'zod';
 import type { ModelOAuthProvider, ModelOAuthStatus } from '@/lib/contracts';
@@ -206,6 +207,54 @@ function hasCompletionError(body: unknown) {
     body.choices.some(choice => choice?.finish_reason === 'error');
 }
 
+// 数次增量即可凑出合法的工具参数，但 SDK 可能在后续帧才收到报错。
+// 等正常终态再交付工具，避免失败步执行工具甚至触发下一次计费调用。
+function checkedCompletionStream(stream: ReadableStream<LanguageModelV2StreamPart>) {
+  const reader = stream.getReader();
+  const tools: LanguageModelV2StreamPart[] = [];
+  let failed = false;
+  return new ReadableStream<LanguageModelV2StreamPart>({
+    async pull(controller) {
+      const fail = (cause?: unknown) => {
+        if (!failed) controller.enqueue({ type: 'error', error: safeModelError(cause) });
+        failed = true;
+        tools.length = 0;
+      };
+      try {
+        // 过滤原始帧时继续读，直到有可交付的事件。
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            fail();
+            return controller.close();
+          }
+          if (value.type === 'finish') {
+            // 未收到终帧时兼容 SDK 会在 EOF 合成 unknown，不能保存半截结果。
+            if (value.finishReason !== 'stop' && value.finishReason !== 'tool-calls') fail();
+            for (const part of tools) controller.enqueue(part);
+            controller.enqueue(failed ? { ...value, finishReason: 'error' } : value);
+            controller.close();
+            reader.releaseLock();
+            return;
+          }
+          if (failed) continue;
+          if (value.type === 'error') return fail(value.error);
+          if (value.type === 'raw') {
+            if (hasCompletionError(value.rawValue)) return fail();
+            continue;
+          }
+          if (value.type.startsWith('tool-')) {
+            tools.push(value);
+            continue;
+          }
+          return controller.enqueue(value);
+        }
+      } catch (error) { controller.error(safeModelError(error)); }
+    },
+    cancel: reason => reader.cancel(reason),
+  });
+}
+
 export const oauthErrors: LanguageModelMiddleware = {
   async transformParams({ type, params }) {
     return type === 'stream' ? { ...params, includeRawChunks: true } : params;
@@ -213,41 +262,17 @@ export const oauthErrors: LanguageModelMiddleware = {
   async wrapGenerate({ doGenerate }) {
     try {
       const result = await doGenerate();
-      if (hasCompletionError(result.response?.body)) throw new LLMProviderError('OAuth model request failed');
+      if (hasCompletionError(result.response?.body) ||
+        (result.finishReason !== 'stop' && result.finishReason !== 'tool-calls')) {
+        throw new LLMProviderError('OAuth model request failed');
+      }
       return result;
     } catch (error) { throw safeModelError(error); }
   },
   async wrapStream({ doStream }) {
     try {
       const result = await doStream();
-      const reader = result.stream.getReader();
-      let failed = false;
-      return {
-        ...result,
-        stream: new ReadableStream({
-          async pull(controller) {
-            try {
-              // 被过滤的帧不能结束本次 pull，否则等待下一个增量的读者会挂起。
-              while (true) {
-                const { done, value } = await reader.read();
-                if (done) return controller.close();
-                if (failed) {
-                  // 不再交付普通增量或 SDK 在流末尾补发的工具调用，仍结算用量。
-                  if (value.type === 'finish') return controller.enqueue({ ...value, finishReason: 'error' });
-                  continue;
-                }
-                if (value.type === 'error' || (value.type === 'raw' && hasCompletionError(value.rawValue))) {
-                  failed = true;
-                  const error = safeModelError(value.type === 'error' ? value.error : undefined);
-                  return controller.enqueue({ type: 'error', error });
-                }
-                if (value.type !== 'raw') return controller.enqueue(value);
-              }
-            } catch (error) { controller.error(safeModelError(error)); }
-          },
-          cancel: reason => reader.cancel(reason),
-        }),
-      };
+      return { ...result, stream: checkedCompletionStream(result.stream) };
     } catch (error) { throw safeModelError(error); }
   },
 };

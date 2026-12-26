@@ -167,7 +167,7 @@ docker compose up --build
 | [Hugging Face](https://huggingface.co/docs/hub/oauth) | 注册 OAuth 应用并登记回调 URI，允许 `openid` 和 `inference-api`。配置 `HF_OAUTH_CLIENT_ID`，私密应用还要填 `HF_OAUTH_CLIENT_SECRET` | `huggingface-oauth`，填 [Inference Providers](https://huggingface.co/docs/inference-providers/en/tasks/chat-completion) 支持的完整模型 ID |
 
 - Web 与 Worker 读取相同的环境变量和 `DATABASE_PATH`。改动环境变量后重启两者。示例回调为 `http://localhost:3000/api/settings/models/oauth/google-cloud-oauth` 和 `http://localhost:3000/api/settings/models/oauth/huggingface-oauth`。主机名和端口请以展开后的显示为准。
-- 云授权窗口有效期 10 分钟。关闭后可以在设置中取消并重试。已保存表示本地有授权，点击「验证授权」可重新检查。余额、特定模型访问权、结构化输出和工具调用能力需另行确认。
+- 云授权窗口有效期 10 分钟。短暂断网后会自动重试查询授权状态。关闭后可以在设置中取消并重试。已保存表示本地有授权，点击「验证授权」可重新检查。余额、特定模型访问权、结构化输出和工具调用能力需另行确认。
 - 云服务按需刷新令牌。服务商明确拒绝刷新授权后，设置会提示重新连接，无法再把任务分配给该连接。授权过期且无法续期、变更客户端或计费项目时，先断开再重新连接。断开仅移除织识本地授权，使用它的任务将失败。彻底撤销请到服务商账户设置移除授权或删除密钥。
 - 云凭据加密存放在 `<DATABASE_PATH>.oauth/`，默认是 `data/wiki.db.oauth/`。解密密钥也在此私有目录中，能读取整个目录的用户可以使用这些账号。请勿分享、提交或放入 vault。仅丢失本地密钥时，可恢复备份的原密钥，或在「模型连接」逐个断开无法解密的授权并重新连接。
 

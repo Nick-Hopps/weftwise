@@ -84,6 +84,7 @@ export const en = {
   'settings.models.notReady': 'Check this connection under Connections before use.',
   'settings.models.defaultNotReady': 'Check the default model connection under Connections before removing this override.',
   'settings.models.oauthUnreadable': 'Cannot decrypt saved access. Restore the local key or disconnect and reconnect.',
+  'settings.models.oauthPolling': 'Could not check sign-in status. Retrying automatically…',
   'settings.models.group.reading': 'Reading and Q&A',
   'settings.task.query.label': 'Wiki Q&A',
   'settings.task.query.purpose': 'Searches your wiki and sources to answer questions in Ask AI.',

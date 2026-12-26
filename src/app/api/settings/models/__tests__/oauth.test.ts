@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { generateText, streamObject, streamText, tool } from 'ai';
+import { generateText, stepCountIs, streamObject, streamText, tool } from 'ai';
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -243,6 +243,62 @@ it('OpenRouter 错误帧同时有 choices 时不得把空回答、半截文本�
   const result = await collectStreamText(streamText(args));
   expect(result.text).toBe('answer');
   expect(result.usage.totalTokens).toBe(3);
+});
+
+it('未收到明确结束原因时，普通 JSON、提前断流和完整对象都必须报错', async () => {
+  const login = await start(router);
+  authorize(router);
+  await login.finish();
+  const model = getLanguageModel({ ...resolveTask('query'), profileName: router, provider: { provider: router } });
+  const args = { model, prompt: 'test', maxRetries: 0, onError: vi.fn() };
+  const early = (content: string) => new Response(
+    'data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content }, finish_reason: null }] }) + '\n\n',
+    { headers: { 'Content-Type': 'text/event-stream' } },
+  );
+  const consume = async () => {
+    for await (const part of checkedTextStream(streamText(args).fullStream)) {
+      expect(part.type).not.toBe('finish');
+    }
+  };
+  fetchMock.mockResolvedValueOnce(Response.json({ error: { message: 'private provider detail' } }));
+  await expect(consume()).rejects.toThrow(/^OAuth model request failed$/);
+  fetchMock.mockResolvedValueOnce(early('partial'));
+  await expect(collectStreamText(streamText(args))).rejects.toThrow(/^OAuth model request failed$/);
+  fetchMock.mockResolvedValueOnce(early('{"ok":true}'));
+  await expect(collectStreamObject(streamObject({ ...args, schema: z.object({ ok: z.boolean() }) })))
+    .rejects.toThrow(/^OAuth model request failed$/);
+});
+
+it('流式工具仅在收到正常结束帧后执行，提前断流和明确错误均不执行', async () => {
+  const login = await start(router);
+  authorize(router);
+  await login.finish();
+  const model = getLanguageModel({ ...resolveTask('query'), profileName: router, provider: { provider: router } });
+  const lookup = vi.fn(async () => 'answer');
+  const run = (reason?: string) => {
+    fetchMock.mockClear();
+    const call = { index: 0, id: 'call1', type: 'function', function: { name: 'lookup', arguments: '{"q":"ok"}' } };
+    const first = { choices: [{ index: 0, delta: { tool_calls: [call] }, finish_reason: null }] };
+    const last = { choices: [{ index: 0, delta: {}, finish_reason: reason }],
+      ...(reason === 'error' ? { error: { message: 'private provider detail' } } : {}) };
+    const data = 'data: ' + JSON.stringify(first) + '\n\n' +
+      (reason ? 'data: ' + JSON.stringify(last) + '\n\ndata: [DONE]\n\n' : '');
+    fetchMock.mockResolvedValueOnce(new Response(data, { headers: { 'Content-Type': 'text/event-stream' } }));
+    const stop = { choices: [{ index: 0, delta: { content: 'answer' }, finish_reason: 'stop' }] };
+    fetchMock.mockImplementation(async () => new Response('data: ' + JSON.stringify(stop) + '\n\ndata: [DONE]\n\n',
+      { headers: { 'Content-Type': 'text/event-stream' } }));
+    return collectStreamText(streamText({ model, prompt: 'test', onError: vi.fn(), maxRetries: 0, stopWhen: stepCountIs(3),
+      tools: { lookup: tool({ inputSchema: z.object({ q: z.string() }), execute: lookup }) } }));
+  };
+  await expect(run('error')).rejects.toThrow(/^OAuth model request failed$/);
+  expect(lookup).not.toHaveBeenCalled();
+  expect(fetchMock).toHaveBeenCalledOnce();
+  await expect(run()).rejects.toThrow(/^OAuth model request failed$/);
+  expect(lookup).not.toHaveBeenCalled();
+  expect(fetchMock).toHaveBeenCalledOnce();
+  expect((await run('tool_calls')).text).toBe('answer');
+  expect(lookup).toHaveBeenCalledOnce();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
 it('回调只接收同一浏览器、来源、供应商和 state，取消时不接受迟到的验证', async () => {

@@ -20,7 +20,7 @@ const states = {
 const messages = {
   connected: 'success', cancelled: 'oauthCancelled', expired: 'expired', failed: 'oauthFailed',
 } as const;
-type Notice = typeof messages[keyof typeof messages] | 'verified' | 'oauthBusy' | 'oauthDisconnected';
+type Notice = typeof messages[keyof typeof messages] | 'verified' | 'oauthBusy' | 'oauthDisconnected' | 'oauthPolling';
 
 export function OAuthActions({ provider, label, status, refresh }: Props) {
   const { t } = useI18n();
@@ -44,19 +44,26 @@ export function OAuthActions({ provider, label, status, refresh }: Props) {
   useEffect(() => {
     if (!id || busy) return;
     let stopped = false;
+    let retryMs = 1500;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
         const { state } = await send<{ state: ModelLoginState }>('oauthPoll', id);
         if (stopped) return;
         if (state === 'pending') {
-          timer = setTimeout(poll, 1500);
+          retryMs = 1500;
+          setNotice(undefined);
+          timer = setTimeout(poll, retryMs);
           return;
         }
         setNotice(messages[state]);
       } catch {
         if (stopped) return;
-        setNotice('oauthFailed');
+        // 网络中断时仍保留本次登录和继续授权的链接。ID 不变时 effect 不会自行重启。
+        retryMs = Math.min(retryMs * 2, 15000);
+        timer = setTimeout(poll, retryMs);
+        setNotice('oauthPolling');
+        return;
       }
       setLogin(undefined);
       void refresh();
