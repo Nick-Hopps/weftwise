@@ -228,11 +228,12 @@ export function ScrollbarAutohide() {
         const m = measure(el);
         if (!m) return deactivate();
         const ratio = metrics.maxTravel > 0 ? (event.clientY - clientY) / metrics.maxTravel : 0;
-        el.dispatchEvent(new Event(SCROLLBAR_DRAG));
         const before = el.scrollTop;
         el.scrollTop = startTop + ratio * metrics.scrollRange;
         const actual = el.scrollTop;
         if (actual !== before) dragWrites.set(el, actual);
+        // 同步通知拖动后的真实位置，避免流式内容在原生 scroll 之前改变滚动上限。
+        el.dispatchEvent(new Event(SCROLLBAR_DRAG));
         draw(m, actual);
       };
       const end = (event: PointerEvent) => {

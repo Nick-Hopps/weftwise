@@ -55,7 +55,7 @@
 | `reading-metrics.ts` | 中英文词数与阅读分钟估时（250 单位/分钟） |
 | `reading-navigation.ts` | 侧栏续读地址、未读完筛选与跨标签一次性搜索定位通道 |
 | `reading-notes.ts` | 阅读助手「批注」页签汇总（高亮 + 未并入解释卡）与锚点定位 |
-| `scroll-anchor.ts` | `firstBlockBelow` 按有序正文块的实时底边二分定位，重排/切栏位置补偿与 `SCROLLBAR_DRAG` 事件定义。`followOutlineBy` 和 `consumeOutlineScroll` 按元素和实际位置区分目录自动跟随与手动滚动 |
+| `scroll-anchor.ts` | `firstBlockBelow` 按有序正文块的实时底边二分定位，重排/切栏位置补偿与 `SCROLLBAR_DRAG` 事件定义。按下时通知阅读意图，移动时在写入位置后同步通知当前容器。`followOutlineBy` 和 `consumeOutlineScroll` 按元素和实际位置区分目录自动跟随与手动滚动 |
 | `body-font-size.ts` | 阅读字号/行距/宽度 CSS 值与偏好应用（首屏与设置预览共用） |
 | `mastery-due.ts` | 复习到期状态与文案派生（`describeMasteryDue`） |
 

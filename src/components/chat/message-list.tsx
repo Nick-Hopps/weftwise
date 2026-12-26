@@ -9,6 +9,7 @@ import { ToolActivityIcon } from '@/components/shared/tool-activity-icon';
 import { withSubjectParam } from '@/lib/subject-nav';
 import { citationHref } from '@/lib/wiki-citation';
 import { displayTitleForSlug } from '@/lib/path-display';
+import { SCROLLBAR_DRAG } from '@/lib/scroll-anchor';
 import {
   didScrollUpFromBottom,
   didTouchGestureScrollUp,
@@ -287,10 +288,21 @@ export function MessageList({ messages, isStreaming = false, hasPage = false, on
 
   useEffect(() => {
     const list = listRef.current;
-    if (!list || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => followBottom(list, scrollFollowStateRef.current));
-    observer.observe(list);
-    return () => observer.disconnect();
+    if (!list) return;
+    const recordPosition = () => {
+      scrollFollowStateRef.current = updateMessageScrollFollowState(scrollFollowStateRef.current, list);
+    };
+    // 拖回底部与追加回答可能发生在同一帧，先记录拖动时的底部。
+    list.addEventListener(SCROLLBAR_DRAG, recordPosition);
+    list.addEventListener('scroll', recordPosition, { passive: true });
+    const observer = typeof ResizeObserver === 'undefined' ? null
+      : new ResizeObserver(() => followBottom(list, scrollFollowStateRef.current));
+    observer?.observe(list);
+    return () => {
+      list.removeEventListener(SCROLLBAR_DRAG, recordPosition);
+      list.removeEventListener('scroll', recordPosition);
+      observer?.disconnect();
+    };
   }, [hasMessages]);
 
   useEffect(() => {
@@ -364,12 +376,6 @@ export function MessageList({ messages, isStreaming = false, hasPage = false, on
       }}
       onTouchCancel={() => {
         previousTouchYRef.current = null;
-      }}
-      onScroll={(event) => {
-        scrollFollowStateRef.current = updateMessageScrollFollowState(
-          scrollFollowStateRef.current,
-          event.currentTarget,
-        );
       }}
     >
       {messages.map((msg, idx) => {

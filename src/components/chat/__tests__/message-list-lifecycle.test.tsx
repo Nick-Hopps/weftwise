@@ -2,6 +2,7 @@
 import '@/test/local-storage-shim';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { SCROLLBAR_DRAG } from '@/lib/scroll-anchor';
 import { ScrollbarAutohide } from '@/components/shared/scrollbar-autohide';
 import { MessageList, type ChatMessage } from '../message-list';
 
@@ -31,6 +32,22 @@ it('从空态开始观察首条消息，后续消息复用观察器，清空和�
   expect(observe).toHaveBeenCalledTimes(2);
   view.unmount();
   expect(disconnect).toHaveBeenCalledTimes(2);
+});
+
+it('没有尺寸观察器时也会在列表被清空和卸载时移除两种位置监听', () => {
+  vi.stubGlobal('ResizeObserver', undefined);
+  const view = render(<MessageList messages={[message]} />);
+  const list = () => view.container.querySelector<HTMLElement>('[data-ask-ai-message-list]')!;
+  const first = vi.spyOn(list(), 'removeEventListener');
+  view.rerender(<MessageList messages={[]} />);
+  view.rerender(<MessageList messages={[message]} />);
+  const second = vi.spyOn(list(), 'removeEventListener');
+  view.unmount();
+  for (const removed of [first, second]) {
+    const drag = removed.mock.calls.find(([name]) => name === SCROLLBAR_DRAG);
+    expect(drag).toBeDefined();
+    expect(removed).toHaveBeenCalledWith('scroll', drag![1]);
+  }
 });
 
 it('排队的跟随帧不能打断刚开始的向上翻阅，发送新消息后恢复跟随', () => {
@@ -120,6 +137,36 @@ it.each(['跟随帧', '尺寸观察器'])('共享滑块上拖后，早于 scroll
   update(1100);
   step();
   expect(list.scrollTop).toBe(800);
+});
+
+it.each([true, false])('共享滑块下拖到实际底部为 %s，通知前追加也按拖动时的位置判断跟随', reached => {
+  const { list, update, step } = streamingList();
+  const thumb = document.querySelector<HTMLElement>('.sb-thumb')!;
+  const drag = (from: number, to: number) => {
+    for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
+      const clientY = type === 'pointerdown' ? from : to;
+      fireEvent(thumb, Object.assign(new MouseEvent(type, { bubbles: true, clientY }), { pointerId: 9 }));
+    }
+  };
+  drag(252, 145);
+  fireEvent.scroll(list);
+  const paused = list.scrollTop;
+  update(950);
+  step();
+  expect(list.scrollTop).toBe(paused);
+  drag(145, reached ? 290 : 250);
+  const destination = list.scrollTop;
+  expect(destination).toBeGreaterThan(paused);
+  if (reached) expect(destination).toBe(650);
+  else expect(destination).toBeLessThan(649);
+  // 实际拖动已经结束，浏览器在列表增长之后才派发 scroll。
+  update(1000);
+  fireEvent.scroll(list);
+  step();
+  expect(list.scrollTop).toBe(reached ? 700 : destination);
+  update(1100);
+  step();
+  expect(list.scrollTop).toBe(reached ? 800 : destination);
 });
 
 it('消息变短自动收紧到底部时不误判为上翻，再次增长仍跟随', () => {
