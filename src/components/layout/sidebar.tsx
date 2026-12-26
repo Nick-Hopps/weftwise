@@ -1,9 +1,9 @@
 'use client';
 
 import { MotionDisclosure } from '@/components/ui/motion-disclosure';
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import {
   Activity,
   Bookmark,
@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { useSourceDirectory } from '@/hooks/use-source-directory';
 import { usePageDirectory } from '@/hooks/use-page-directory';
+import { useListNavigation } from '@/hooks/use-list-navigation';
 import { withSubjectParam } from '@/lib/subject-nav';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
 import { IconButton } from '@/components/ui/icon-button';
@@ -115,15 +116,7 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
   const pathname = usePathname();
   const { collapsedGroups, setCollapsedGroups, sections, setSections } = state;
   const mobile = !!onNavigate;
-  const router = useRouter();
-  const openArticle = useCallback((event: MouseEvent<HTMLAnchorElement>) => {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    const href = event.currentTarget.getAttribute('href');
-    if (!href) return;
-    event.preventDefault();
-    router.push(href);
-    onNavigate?.();
-  }, [onNavigate, router]);
+  const openArticle = useListNavigation(onNavigate);
   const openSearch = useUIStore((s) => s.toggleCommandPalette);
   const openSettingsDialog = useUIStore((s) => s.openSettingsDialog);
   const { id: subjectId, slug: subjectSlug } = useCurrentSubject();

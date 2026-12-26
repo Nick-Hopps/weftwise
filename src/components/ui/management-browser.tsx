@@ -153,7 +153,7 @@ function DetailDrawer({ label, close, children }: { label: string; close: () => 
       >
         <div className="flex shrink-0 items-center justify-between border-b border-border-subtle px-4 py-2">
           <span className="text-sm font-semibold">{label}</span>
-          <IconButton data-initial-focus aria-label={t('common.close')} onClick={close}>
+          <IconButton data-initial-focus className="h-11 w-11 lg:h-8 lg:w-8" aria-label={t('common.close')} onClick={close}>
             <X aria-hidden />
           </IconButton>
         </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AlertTriangle, ArrowUpRight, Hash, MoreHorizontal } from 'lucide-react';
@@ -21,6 +21,7 @@ import { IconButton } from '@/components/ui/icon-button';
 import { ManagementBrowser } from '@/components/ui/management-browser';
 import { FilterInput } from '@/components/ui/filter-input';
 import { usePageDirectory } from '@/hooks/use-page-directory';
+import { useListNavigation } from '@/hooks/use-list-navigation';
 import { withSubjectParam } from '@/lib/subject-nav';
 import { Segmented } from '@/components/ui/segmented';
 import { Select } from '@/components/ui/select';
@@ -31,7 +32,7 @@ import {
   WorkspaceToolbar,
 } from '@/components/ui/workspace-page';
 import { OverlayPortal } from '@/components/ui/overlay-portal';
-import type { PendingActionView } from '@/lib/contracts';
+import type { PendingActionView, WikiPage } from '@/lib/contracts';
 import { PendingActionCard } from '@/components/chat/pending-action-card';
 import { useI18n } from '@/components/i18n-provider';
 import { TagGovernanceDialog } from './tag-governance-dialog';
@@ -47,13 +48,11 @@ export function TagsIndexView() {
   const queryClient = useQueryClient();
   const router = useRouter();
   const { id: subjectId, slug: subjectSlug, name: subjectName } = useSubjectDirectory();
-  const { searchParams, updateSearchParams } = useTagSearchParams();
-  const queryParam = searchParams.get('q') ?? '';
+  const { searchParams, updateSearchParams, query } = useTagSearchParams();
   const sortParam = searchParams.get('sort');
   const scopeParam = searchParams.get('scope');
   const sort: TagSort = sortParam === 'name' || sortParam === 'recent' ? sortParam : 'count';
   const scope: DirectoryScope = scopeParam === 'review' ? 'review' : 'all';
-  const [query, setQuery] = useState(queryParam);
   const [governanceIntent, setGovernanceIntent] = useState<{
     sourceTag: string;
     suggestedTarget?: string;
@@ -62,7 +61,6 @@ export function TagsIndexView() {
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  useEffect(() => setQuery(queryParam), [queryParam]);
   useEffect(() => {
     setGovernanceIntent(null);
     setLocalAction(null);
@@ -109,7 +107,6 @@ export function TagsIndexView() {
   );
 
   function updateQuery(value: string) {
-    setQuery(value);
     updateSearchParams({ q: value || null });
   }
 
@@ -294,10 +291,7 @@ export function TagsIndexView() {
               <Button
                 intent="ghost"
                 size="sm"
-                onClick={() => {
-                  setQuery('');
-                  updateSearchParams({ q: null });
-                }}
+                onClick={() => updateQuery('')}
               >
                 {t('tags.clearFilters')}
               </Button>
@@ -374,33 +368,7 @@ export function TagsIndexView() {
                   <Hash size={20} aria-hidden className="mt-1 shrink-0 text-accent" />
                   <span className="min-w-0">{summary.tag}</span>
                 </h2>
-                <ul className="divide-y divide-border-subtle border-t border-border-subtle">
-                  {summary.pages.map((page) => (
-                    <li key={page.slug}>
-                      <Link
-                        prefetch={false}
-                        href={withSubjectParam('/wiki/' + page.slug, subjectSlug)}
-                        className="focus-ring group flex min-w-0 items-center gap-3 rounded-md py-4 pr-1"
-                      >
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-sm font-medium group-hover:text-accent-strong">
-                            {page.title || page.slug}
-                          </span>
-                          {page.summary && (
-                            <span className="mt-1 line-clamp-2 text-[13px] leading-6 text-foreground-secondary">
-                              {page.summary}
-                            </span>
-                          )}
-                        </span>
-                        <ArrowUpRight
-                          size={15}
-                          aria-hidden
-                          className="shrink-0 text-foreground-tertiary group-hover:text-accent-strong"
-                        />
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
+                <TagPreviewPages pages={summary.pages} subjectSlug={subjectSlug} />
               </div>
             )}
           />
@@ -429,3 +397,39 @@ export function TagsIndexView() {
     </WorkspacePage>
   );
 }
+
+const TagPreviewPages = memo(function TagPreviewPages({ pages, subjectSlug }: {
+  pages: WikiPage[];
+  subjectSlug: string;
+}) {
+  const navigate = useListNavigation();
+  return (
+    <ul className="tag-preview-pages divide-y divide-border-subtle border-t border-border-subtle">
+      {pages.map((page) => (
+        <li key={page.slug}>
+          <a
+            onClick={navigate}
+            href={withSubjectParam('/wiki/' + page.slug, subjectSlug)}
+            className="focus-ring group flex min-w-0 items-center gap-3 rounded-md py-4 pr-1"
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-medium group-hover:text-accent-strong">
+                {page.title || page.slug}
+              </span>
+              {page.summary && (
+                <span className="mt-1 line-clamp-2 text-[13px] leading-6 text-foreground-secondary">
+                  {page.summary}
+                </span>
+              )}
+            </span>
+            <ArrowUpRight
+              size={15}
+              aria-hidden
+              className="shrink-0 text-foreground-tertiary group-hover:text-accent-strong"
+            />
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
+});

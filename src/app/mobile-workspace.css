@@ -23,8 +23,17 @@
     background: rgb(var(--color-bg-surface));
     backdrop-filter: none;
   }
-  .tag-matches > li { padding-block: 4px 8px; }
+  .tag-matches > li {
+    padding-block: 4px 8px;
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 168px;
+  }
   .tag-matches .lucide-arrow-up-right { margin-top: 15px; }
+  .management-detail :is(.motion-icon, .motion-press) { min-height: 44px; min-width: 44px; }
+  .tag-preview-pages > li {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 105px;
+  }
 
   /* 标签仍沿用纸面尺寸，行内空白也可点击。 */
   .paper-frontmatter h1 { text-wrap: balance; }
