@@ -51,6 +51,9 @@ export function ScrollbarAutohide() {
       if (records.some(record => record.target !== thumb)) schedule();
     });
     const layoutEvents = ['transitionend', 'load', 'error'] as const;
+    // 字体替换能让正文重新换行，无需修改 DOM 或改变外层容器尺寸。
+    const fonts = document.fonts;
+    const fontEvents = ['loadingdone', 'loadingerror'] as const;
     const onLayoutChange = (event: Event) => {
       const target = event.target;
       if (!activeEl || !(target instanceof Element) || target === thumb) return;
@@ -59,6 +62,7 @@ export function ScrollbarAutohide() {
     const stopWatchingPlacement = () => {
       placement.disconnect();
       for (const type of layoutEvents) document.removeEventListener(type, onLayoutChange, true);
+      for (const type of fontEvents) fonts?.removeEventListener(type, schedule);
     };
 
     // 仅滑块可见时跟踪模态层的结构与可见性。同步事件也需消费尚未派发的记录。
@@ -169,6 +173,7 @@ export function ScrollbarAutohide() {
           placement.observe(node, { attributeFilter });
         }
         for (const type of layoutEvents) document.addEventListener(type, onLayoutChange, true);
+        for (const type of fontEvents) fonts?.addEventListener(type, schedule);
       }, IDLE_MS);
       schedule();
     };

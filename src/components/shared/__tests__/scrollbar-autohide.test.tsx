@@ -127,6 +127,38 @@ it.each(['文字换行', '图片加载', '图片失败', '展开原生详情'])(
   expect(rect).toHaveBeenCalledOnce();
 });
 
+it.each(['loadingdone', 'loadingerror'])('字体 %s 导致换行时按帧更新，静止悬停结束后解除监听', type => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const fonts = new EventTarget();
+  const add = vi.spyOn(fonts, 'addEventListener');
+  const remove = vi.spyOn(fonts, 'removeEventListener');
+  const original = Object.getOwnPropertyDescriptor(document, 'fonts');
+  Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+  try {
+    const { list, thumb, move, tick } = dragThumb();
+    move('pointerup');
+    expect(add).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(800);
+    const rect = vi.mocked(list.getBoundingClientRect);
+    rect.mockClear();
+    Object.defineProperty(list, 'scrollHeight', { value: 1800 });
+    fonts.dispatchEvent(new Event(type));
+    fonts.dispatchEvent(new Event(type));
+    tick();
+    expect(thumb.style.height).toBe('111.5px');
+    tick();
+    expect(rect).toHaveBeenCalledOnce();
+    const listener = add.mock.calls.find(([name]) => name === type);
+    expect(listener).toBeDefined();
+    remove.mockClear();
+    fireEvent.pointerLeave(thumb);
+    expect(remove).toHaveBeenCalledWith(type, listener![1]);
+  } finally {
+    if (original) Object.defineProperty(document, 'fonts', original);
+    else Reflect.deleteProperty(document, 'fonts');
+  }
+});
+
 it('悬停时祖先仅平移而尺寸不变，样式变化和过渡结束均能更新位置', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const { list, thumb, move, tick } = dragThumb();
