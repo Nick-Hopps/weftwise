@@ -149,7 +149,8 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
   const currentSlug = wikiSlugFromPath(pathname);
   const pageList = useRef<HTMLDivElement>(null);
   const aligned = useRef<{
-    link: Element;
+    subjectId: string | null;
+    slug: string;
     scroller: HTMLElement;
     top: number;
     height: number;
@@ -175,9 +176,14 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
     const sidebar = list.closest('aside');
     // 旋转后滚动区可能换成整栏，浏览器也会把末尾位置限制到新的上限。
     // 只有同一滚动区尺寸未变时的位移才代表用户已开始浏览其他条目。
-    const rememberScroll = () => {
+    // 目录刷新可能跨过分批边界，链接节点会重建，文章身份仍然相同。
+    const previous = () => {
       const prev = aligned.current;
-      if (!prev || prev.link !== link || prev.manual) return;
+      return prev?.subjectId === subjectId && prev.slug === currentSlug ? prev : null;
+    };
+    const rememberScroll = () => {
+      const prev = previous();
+      if (!prev || prev.manual) return;
       if (prev.scroller.scrollTop !== prev.top && prev.scroller.clientHeight === prev.height) {
         prev.manual = true;
       }
@@ -185,12 +191,12 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
     const align = () => {
       const scroller = sidebar && getComputedStyle(sidebar).overflowY === 'auto' ? sidebar : list;
       if (aligned.current?.scroller === scroller) rememberScroll();
-      if (aligned.current?.link === link && aligned.current.manual) return;
+      if (previous()?.manual) return;
       const bounds = scroller.getBoundingClientRect();
       const row = link.getBoundingClientRect();
       if (row.top < bounds.top) scroller.scrollTop += Math.floor(row.top - bounds.top);
       else if (row.bottom > bounds.bottom) scroller.scrollTop += Math.ceil(row.bottom - bounds.bottom);
-      aligned.current = { link, scroller, top: scroller.scrollTop, height: scroller.clientHeight, manual: false };
+      aligned.current = { subjectId, slug: currentSlug, scroller, top: scroller.scrollTop, height: scroller.clientHeight, manual: false };
     };
     align();
     if (typeof ResizeObserver === 'undefined') return;
