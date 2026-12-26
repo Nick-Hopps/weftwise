@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { readingInset } from './use-reading-resize-anchor';
 import { headingAtLine } from './reading-position';
 import { useReadingDock } from '@/components/layout/reading-dock';
+import { useDistinctState } from '@/hooks/use-distinct-state';
 import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { Bookmark, ChevronDown, ListTree } from 'lucide-react';
 import { cn } from '@/lib/cn';
@@ -54,12 +55,12 @@ export function ArticleToc({ headings, containerRef, useContainerScroll = false,
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const menu = useMotionPresence(open);
-  const [activeId, setActiveId] = useState(headings[0]?.id ?? '');
+  const [activeId, setActiveId] = useDistinctState(headings[0]?.id ?? '');
 
   useEffect(() => {
     setActiveId(headings[0]?.id ?? '');
     setOpen(false);
-  }, [headings]);
+  }, [headings, setActiveId]);
 
   useEffect(() => {
     if (headings.length < 2) return;
@@ -117,7 +118,7 @@ export function ArticleToc({ headings, containerRef, useContainerScroll = false,
       window.removeEventListener('resize', update);
       observer?.disconnect();
     };
-  }, [containerRef, headings, useContainerScroll]);
+  }, [containerRef, headings, useContainerScroll, setActiveId]);
 
   useEffect(() => {
     if (!open) return;
@@ -172,7 +173,7 @@ export function ArticleToc({ headings, containerRef, useContainerScroll = false,
     setActiveId(heading.id);
     slots?.onNavigate?.();
     setOpen(false);
-  }, [slots]);
+  }, [slots, setActiveId]);
 
   const handleKeyDown = (event: KeyboardEvent) => {
     if (event.key !== 'Escape' || !open) return;

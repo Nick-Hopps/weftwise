@@ -3,8 +3,9 @@
 import { createPortal } from 'react-dom';
 import { measureBody } from './reading-position';
 import { useReadingDock } from '@/components/layout/reading-dock';
+import { useDistinctState } from '@/hooks/use-distinct-state';
 import { useI18n } from '@/components/i18n-provider';
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, type RefObject } from 'react';
 
 export function calculateReadingProgress(
   scrollTop: number,
@@ -24,7 +25,7 @@ interface ReadingProgressProps {
 export function ReadingProgress({ containerRef, useContainerScroll = false }: ReadingProgressProps) {
   const { t } = useI18n();
   const slots = useReadingDock()?.slots;
-  const [progress, setProgress] = useState(0);
+  const [progress, setProgress] = useDistinctState(0);
 
   useEffect(() => {
     const article = containerRef.current;
@@ -63,7 +64,7 @@ export function ReadingProgress({ containerRef, useContainerScroll = false }: Re
       window.removeEventListener('resize', update);
       observer?.disconnect();
     };
-  }, [containerRef, useContainerScroll]);
+  }, [containerRef, useContainerScroll, setProgress]);
 
   return (
     <>
