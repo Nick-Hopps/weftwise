@@ -15,7 +15,8 @@ export interface OAuthCredential {
 
 // 每家独立文件，Web 与 Worker 争用刷新权时不占 Wiki 写锁。只读探测不得创建目录或密钥。
 function open(provider: ModelOAuthProvider, create: boolean) {
-  assertCredentialsOutsideVault(process.env.VAULT_PATH || './data/vault', 'oauth');
+  // 与 env.ts 的 Zod default 一致，空串解析为当前目录，仅未设置时使用默认值。
+  assertCredentialsOutsideVault(process.env.VAULT_PATH ?? './data/vault', 'oauth');
   const dir = modelOAuthHome();
   if (create) mkdirSync(dir, { recursive: true, mode: 0o700 });
   const home = lstatSync(dir, { throwIfNoEntry: false });

@@ -7,7 +7,7 @@ export function dedicatedHomePath() {
 }
 
 export function modelOAuthHome() {
-  return resolve(process.env.DATABASE_PATH || './data/wiki.db') + '.oauth';
+  return resolve(process.env.DATABASE_PATH ?? './data/wiki.db') + '.oauth';
 }
 
 export function assertCredentialsOutsideVault(vaultPath: string, caller: 'vault' | 'codex' | 'oauth') {

@@ -9,9 +9,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { MODEL_OAUTH_PROVIDERS, type ModelOAuthProvider } from '@/lib/contracts';
 import { modelOAuthHome } from '@/server/config/codex-home';
-import { readCredential } from '@/server/llm/oauth-store';
+import { connectCredential, readCredential } from '@/server/llm/oauth-store';
 import { LLMProviderProfileSchema } from '@/server/llm/config-schema';
-import { checkedTextStream, collectStreamObject } from '@/server/llm/stream-aggregate';
+import { checkedTextStream, collectStreamObject, collectStreamText } from '@/server/llm/stream-aggregate';
 import { getLanguageModel } from '@/server/llm/provider-factory';
 import { resolveTask } from '@/server/llm/task-router';
 import { resetLLMConfigCache } from '@/server/llm/config-loader';
@@ -205,6 +205,46 @@ it('HTTP 成功时也不透传流内错误、异常响应和解码失败的原�
   await expect(consume()).rejects.toThrow(/^OAuth model request failed \(HTTP 503\)$/);
 });
 
+it('OpenRouter 错误帧同时有 choices 时不得把空回答、半截文本或已有对象当作成功', async () => {
+  const login = await start(router);
+  authorize(router);
+  await login.finish();
+  const model = getLanguageModel({ ...resolveTask('query'), profileName: router, provider: { provider: router } });
+  const frame = (content: string, reason: string | null = null) => ({
+    choices: [{ index: 0, delta: { content }, finish_reason: reason }],
+  });
+  const failure = { ...frame('', 'error'), error: { code: 502, message: 'private provider detail' } };
+  function reply(...events: object[]) {
+    const data = events.map(e => 'data: ' + JSON.stringify(e) + '\n\n').join('') + 'data: [DONE]\n\n';
+    fetchMock.mockResolvedValueOnce(new Response(data, { headers: { 'Content-Type': 'text/event-stream' } }));
+  }
+  const args = { model, prompt: 'test', maxRetries: 0, onError: vi.fn() };
+  const consume = async () => {
+    for await (const part of checkedTextStream(streamText(args).fullStream)) {
+      expect(part.type).not.toBe('raw');
+    }
+  };
+  reply(failure);
+  await expect(consume()).rejects.toThrow(/^OAuth model request failed$/);
+  reply(frame('part'), failure);
+  await expect(collectStreamText(streamText(args))).rejects.toThrow(/^OAuth model request failed$/);
+  reply(frame('{"ok":true}'), failure);
+  await expect(collectStreamObject(streamObject({ ...args, schema: z.object({ ok: z.boolean() }) })))
+    .rejects.toThrow(/^OAuth model request failed$/);
+  reply(frame('part'), frame('', 'error'));
+  await expect(consume()).rejects.toThrow(/^OAuth model request failed$/);
+  fetchMock.mockResolvedValueOnce(Response.json({
+    error: failure.error,
+    choices: [{ index: 0, finish_reason: 'error', message: { role: 'assistant', content: 'part' } }],
+  }));
+  await expect(generateText({ model, prompt: 'test', maxRetries: 0 })).rejects.toThrow(/^OAuth model request failed$/);
+  reply(frame('answer'), frame('', 'stop'), { ...frame('', 'stop'),
+    usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 } });
+  const result = await collectStreamText(streamText(args));
+  expect(result.text).toBe('answer');
+  expect(result.usage.totalTokens).toBe(3);
+});
+
 it('回调只接收同一浏览器、来源、供应商和 state，取消时不接受迟到的验证', async () => {
   const { body, cookie, id, finish } = await start(router);
   for (const invalid of [
@@ -298,6 +338,25 @@ it.each([google, hf])('%s 并发验证只刷新一次，保留旧 refresh_token 
   expect(fetchMock).toHaveBeenCalledTimes(5);
 });
 
+it('临时刷新失败可重试，明确 invalid_grant 后提示重连并阻止新分配', async () => {
+  const login = await start(hf);
+  fetchMock.mockResolvedValueOnce(Response.json({ ...bearer, expires_in: 10 }))
+    .mockResolvedValueOnce(Response.json({ sub: 'id' }));
+  await login.finish();
+  const { revision } = await GET(request()).json();
+  fetchMock.mockResolvedValueOnce(Response.json({ error: 'invalid_grant' }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ error: 'invalid_grant' }, { status: 400 }));
+  expect((await post('oauthVerify', hf)).ok).toBe(false);
+  expect((await status())[hf].state).toBe('saved');
+  expect((await post('oauthVerify', hf)).ok).toBe(false);
+  expect((await status())[hf]).toMatchObject({ state: 'expired', stored: true });
+  expect((await post('oauthVerify', hf)).ok).toBe(false);
+  expect(fetchMock).toHaveBeenCalledTimes(4);
+  const selection = { profile: hf, model: 'org/chat' };
+  expect((await PUT(request({ task: 'query', selection, revision }, '', origin, 'PUT'))).status).toBe(409);
+  expect(readFileSync(join(dir, 'llm-config.json'), 'utf8')).toBe(JSON.stringify(config));
+});
+
 it('轮换令牌后另一连接短暂持有读锁，同一事务等待提交且不重复刷新', async () => {
   const login = await start(hf);
   fetchMock.mockResolvedValueOnce(Response.json({ ...bearer, expires_in: 10 }))
@@ -333,10 +392,11 @@ it('仅丢失本地密钥时可确认断开，再重新连接', async () => {
   expect(await (await retry.finish()).json()).toEqual({ state: 'connected' });
 });
 
-it('读写均拒绝与 vault 重叠，配置中不出现凭据和回调参数', async () => {
-  vi.stubEnv('VAULT_PATH', dir);
+it.each(['absolute', 'empty'])('读写均拒绝与 vault 重叠，配置中不出现凭据和回调参数 %s', async input => {
+  vi.stubEnv('VAULT_PATH', input === 'empty' ? '' : dir);
   expect((await status())[router]).toMatchObject({ state: 'error', stored: false });
   expect((await post('oauthStart', router)).ok).toBe(false);
+  expect(() => connectCredential(router, { binding: router, token })).toThrow(/vault/);
   expect(existsSync(modelOAuthHome())).toBe(false);
   expect(fetchMock).not.toHaveBeenCalled();
 });

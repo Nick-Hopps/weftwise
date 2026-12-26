@@ -44,7 +44,7 @@
 |------|------|
 | `config/env.ts` | Zod 校验 `VAULT_PATH` / `DATABASE_PATH` / `WIKI_API_KEY` 与 `vaultPath()` |
 | `config/private-paths.ts` | 规范化凭据目录，确定独立模型解密密钥位置，阻止与 vault 重叠 |
-| `config/codex-home.ts` | Web/Worker 共用的 Codex 与云模型凭据目录及 vault 重叠安全检查 |
+| `config/codex-home.ts` | Web/Worker 共用的 Codex 与云模型凭据目录及 vault 重叠安全检查。路径与 env.ts 同步，仅未设置时使用默认值，显式空串解析为当前目录 |
 | `eval/comprehensibility-metrics.ts` | 可理解性五维 rubric 聚合与前后对比纯函数 |
 | `git/git-service.ts` | simple-git 封装：vault 初始化、提交、diff、历史日志、标记提交查找与回滚。初始化及全量暂存前检查 Codex 目录和模型解密密钥不在 vault 中 |
 | `git/vault-runtime-excludes.ts` | 维护 repo-local `.git/info/exclude`，排除 `.llm-wiki/maintenance/` 临时目录 |

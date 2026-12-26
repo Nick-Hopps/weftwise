@@ -42,7 +42,8 @@ export function oauthAvailability(provider: ModelOAuthProvider): Pick<ModelOAuth
     const value = readCredential(provider);
     if (!config) return { state: 'unconfigured', stored: !!value };
     if (!value) return { state: 'signedOut', stored: false };
-    const expired = value.binding !== config.binding || (value.expires && value.expires <= Date.now() && !value.refresh);
+    const expired = !value.token || value.binding !== config.binding ||
+      (value.expires && value.expires <= Date.now() && !value.refresh);
     return { state: expired ? 'expired' : 'saved', stored: true };
   } catch (error) {
     return { state: 'error', stored: error instanceof UnreadableCredential };
@@ -76,11 +77,19 @@ export function authorizationUrl(provider: ModelOAuthProvider, callback: string,
   return { url: url.href, binding: config.binding };
 }
 
+class InvalidGrant extends Error {}
+
 async function request(url: string, init: RequestInit): Promise<unknown> {
   const response = await fetch(url, {
     ...init, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(12_000),
   });
-  if (!response.ok) throw new Error('verification');
+  if (!response.ok) {
+    if (response.status === 400 && init.body instanceof URLSearchParams && init.body.get('grant_type') === 'refresh_token') {
+      const result = await response.json().catch(() => null);
+      if (result?.error === 'invalid_grant') throw new InvalidGrant();
+    }
+    throw new Error('verification');
+  }
   return response.json();
 }
 
@@ -150,15 +159,22 @@ export async function exchangeCode(
 async function accessToken(provider: ModelOAuthProvider, config: Config) {
   const current = readCredential(provider);
   if (!current || current.binding !== config.binding) throw new Error('signedOut');
-  const valid = (v: OAuthCredential) => !v.expires || v.expires > Date.now() + (v.refresh ? 60_000 : 0);
+  const valid = (v: OAuthCredential) => !!v.token && (!v.expires || v.expires > Date.now() + (v.refresh ? 60_000 : 0));
   if (valid(current)) return current.token;
   if (!current.refresh) throw new Error('expired');
   const next = await refreshCredential(provider, async latest => {
     if (latest.binding !== config.binding) throw new Error('signedOut');
     if (valid(latest)) return latest;
     if (!latest.refresh) throw new Error('expired');
-    return tokens(config, { grant_type: 'refresh_token', refresh_token: latest.refresh });
+    try {
+      return await tokens(config, { grant_type: 'refresh_token', refresh_token: latest.refresh });
+    } catch (error) {
+      if (!(error instanceof InvalidGrant)) throw error;
+      // 仅在服务商确认授权失效后清掉令牌，保留过期记录供用户断开。
+      return { binding: latest.binding, token: '', expires: Date.now() };
+    }
   });
+  if (!next.token) throw new Error('expired');
   return next.token;
 }
 
@@ -181,24 +197,52 @@ function safeModelError(error: unknown) {
   });
 }
 
+// OpenRouter 的错误帧可同时包含 choices。兼容 SDK 按普通增量解析时会丢弃 error，
+// 并把 finish_reason=error 归为 unknown。只在适配层检查原始帧，不向调用方转发。
+function hasCompletionError(body: unknown) {
+  if (!body || typeof body !== 'object') return false;
+  if ('error' in body && body.error != null) return true;
+  return 'choices' in body && Array.isArray(body.choices) &&
+    body.choices.some(choice => choice?.finish_reason === 'error');
+}
+
 export const oauthErrors: LanguageModelMiddleware = {
+  async transformParams({ type, params }) {
+    return type === 'stream' ? { ...params, includeRawChunks: true } : params;
+  },
   async wrapGenerate({ doGenerate }) {
-    try { return await doGenerate(); }
-    catch (error) { throw safeModelError(error); }
+    try {
+      const result = await doGenerate();
+      if (hasCompletionError(result.response?.body)) throw new LLMProviderError('OAuth model request failed');
+      return result;
+    } catch (error) { throw safeModelError(error); }
   },
   async wrapStream({ doStream }) {
     try {
       const result = await doStream();
       const reader = result.stream.getReader();
+      let failed = false;
       return {
         ...result,
         stream: new ReadableStream({
           async pull(controller) {
             try {
-              const { done, value } = await reader.read();
-              if (done) controller.close();
-              else if (value.type === 'error') controller.enqueue({ type: 'error', error: safeModelError(value.error) });
-              else if (value.type !== 'raw') controller.enqueue(value);
+              // 被过滤的帧不能结束本次 pull，否则等待下一个增量的读者会挂起。
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) return controller.close();
+                if (failed) {
+                  // 不再交付普通增量或 SDK 在流末尾补发的工具调用，仍结算用量。
+                  if (value.type === 'finish') return controller.enqueue({ ...value, finishReason: 'error' });
+                  continue;
+                }
+                if (value.type === 'error' || (value.type === 'raw' && hasCompletionError(value.rawValue))) {
+                  failed = true;
+                  const error = safeModelError(value.type === 'error' ? value.error : undefined);
+                  return controller.enqueue({ type: 'error', error });
+                }
+                if (value.type !== 'raw') return controller.enqueue(value);
+              }
             } catch (error) { controller.error(safeModelError(error)); }
           },
           cancel: reason => reader.cancel(reason),
