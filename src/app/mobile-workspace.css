@@ -41,6 +41,12 @@
   :is(main, [role="dialog"]) button:is([data-quiz-reveal], [data-quiz-grade], [data-quiz-variant]) {
     min-height: 44px;
   }
+  .wiki-prose [data-quiz-nav] button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  /* 翻页栏上下各外扩 6px，标题留足余下高度，题干从下一整行开始。 */
+  .wiki-prose [data-quiz-nav] + .callout-icon { min-height: 32px; }
   .tag-preview-pages > li {
     content-visibility: auto;
     contain-intrinsic-block-size: auto 105px;
@@ -80,7 +86,7 @@
   [data-viewport-reduced] [data-motion="dialog"].grid {
     grid-template-rows: minmax(0, 1fr);
   }
-  [data-viewport-reduced] .subject-dialog-overlay { container: subject-window / size; }
+  [data-viewport-reduced] .form-dialog-overlay { container: form-window / size; }
   .subject-popover [cmdk-list] {
     max-height: min(360px, calc(var(--visible-height, 100dvh) - var(--subject-top, var(--header-height)) - 62px));
     overscroll-behavior: contain;
@@ -374,13 +380,16 @@
     line-height: 24px;
   }
 }
+/* 上下分屏按扣除顶栏、标题和提示后的实际面板空间取舍，避免顶栏恢复时挤掉源码。 */
+@container editor (max-width: 680px) {
+  [data-viewport-reduced="inline"] .editor-panes[data-view="split"] { container: stacked-panes / size; }
+}
+@container stacked-panes (height < 300px) {
+  .editor-source { grid-row: 1 / -1; }
+  .editor-preview { display: none; }
+}
 @container editing-window (height < 320px) {
   .workspace-header, .editor-views, .editor-source > :last-child { display: none; }
-  /* 上下分屏放不下一行源码时临时让出预览区，保留已选视图和滚动状态。 */
-  @container editor (max-width: 680px) {
-    .editor-panes[data-view="split"] { grid-template-rows: minmax(0, 1fr); }
-    .editor-panes[data-view="split"] .editor-preview { display: none; }
-  }
   .workspace-page .workspace-toolbar { position: static; }
   .ingest-composer textarea {
     min-height: 44px;
@@ -400,9 +409,13 @@
   /* iOS 横屏的输入辅助条会覆盖第二行，令光标始终靠着可见的第一行。 */
   .workspace-editor .editor-panes { max-height: 30px; }
 }
-@container subject-window (height < 320px) {
+@container form-window (height < 460px) {
   /* 标题和页脚一起滚走，表单不再缩成零高的内层滚动区。 */
-  .subject-dialog { display: block; }
+  .form-dialog { display: block; }
+  .form-dialog textarea { max-height: calc(100cqh - 4px); }
+}
+@container form-window (height < 80px) {
+  .form-dialog textarea { padding-block: 2px; }
 }
 @container settings-window (height < 420px) {
   .settings-savebar { position: static; }

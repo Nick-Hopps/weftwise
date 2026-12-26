@@ -73,7 +73,7 @@ it('编辑页可缩短工作台，弹层输入保持其背后的阅读视口，�
   }
 });
 
-it.each(['settings-panel', 'subject-dialog'])('键盘挤压 %s 后露出焦点，不带动正文或打断手动滚动', (name) => {
+it.each(['settings-panel', 'form-dialog'])('键盘挤压 %s 后露出焦点，不带动正文或打断手动滚动', (name) => {
   const { viewport } = setup();
   const main = document.createElement('main');
   main.id = 'main-content';

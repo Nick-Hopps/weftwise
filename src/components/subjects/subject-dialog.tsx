@@ -69,14 +69,14 @@ export function SubjectDialog() {
       onClick={(e) => {
         if (e.target === e.currentTarget) close();
       }}
-      className="subject-dialog-overlay fixed inset-0 z-command flex items-center justify-center bg-overlay/40 backdrop-blur-sm"
+      className="form-dialog-overlay fixed inset-0 z-command flex items-center justify-center bg-overlay/40 backdrop-blur-sm"
     >
       <div
         ref={focusRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="subject-dialog-title"
-        className="subject-dialog mx-3 flex max-h-[92dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-lg"
+        className="form-dialog mx-3 flex max-h-[92dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-lg"
       >
         {present.mode === 'create' ? (
           <CreateSubjectBody key={session} onClose={closeCurrent} />

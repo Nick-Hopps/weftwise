@@ -66,14 +66,14 @@ export function ResearchBriefDialog({
       onClick={(event) => {
         if (!confirming && event.target === event.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-command flex items-start justify-center pt-[10vh] bg-overlay/40 backdrop-blur-sm"
+      className="form-dialog-overlay fixed inset-0 z-command flex items-start justify-center pt-[10vh] bg-overlay/40 backdrop-blur-sm"
     >
       <div
         ref={focus}
         role="dialog"
         aria-modal="true"
         aria-labelledby="research-brief-title"
-        className="w-full max-w-2xl mx-4 flex flex-col bg-surface rounded-lg shadow-lg border border-border overflow-hidden max-h-[80vh]"
+        className="form-dialog w-full max-w-2xl mx-4 flex flex-col bg-surface rounded-lg shadow-lg border border-border overflow-hidden max-h-[80vh]"
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-border">
           <h2 id="research-brief-title" className="text-sm font-semibold text-foreground">
