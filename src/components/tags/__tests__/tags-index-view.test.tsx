@@ -44,12 +44,14 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   client.clear();
   vi.restoreAllMocks();
   history.replaceState(null, '', '/');
   vi.unstubAllGlobals();
 });
 it('标签显示真实关联文章，过滤和详情链接保留工作区与排序，预览不发治理请求', () => {
+  vi.useFakeTimers();
   open();
   const details = within(screen.getByRole('region', { name: 'Tag details' }));
   expect(details.getByRole('link', { name: /First page/ }).getAttribute('href')).toBe('/wiki/one?s=books');
@@ -59,20 +61,97 @@ it('标签显示真实关联文章，过滤和详情链接保留工作区与排�
   expect(screen.queryByRole('link', { name: /First page/ })).toBeNull();
   expect(screen.queryByRole('link', { name: /Index/ })).toBeNull();
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Excerpt' } });
+  expect(screen.getByRole('button', { name: 'Manage alpha' })).toBeTruthy();
+  act(() => vi.advanceTimersByTime(400));
   expect(location.pathname + location.search).toBe('/tags?s=books&sort=name&q=Excerpt');
   expect(replace).not.toHaveBeenCalled();
   expect(screen.getByRole('button', { name: 'Manage alpha' })).toBeTruthy();
   expect(request).not.toHaveBeenCalled();
 });
 
-it('浏览器限制历史写入时仍以原有站内路由同步筛选，保留排序和位置', () => {
+it('持续限制历史写入时保留可用的筛选和排序，避免让路由再次触发同一错误', () => {
+  vi.useFakeTimers();
   open();
-  vi.spyOn(history, 'replaceState').mockImplementationOnce(() => { throw new DOMException('Too frequent', 'SecurityError'); });
-  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Excerpt' } });
-  expect(replace).toHaveBeenCalledWith('/tags?s=books&sort=name&q=Excerpt', { scroll: false });
+  const write = vi.spyOn(history, 'replaceState').mockImplementation(() => {
+    throw new DOMException('Too frequent', 'SecurityError');
+  });
+  const field = screen.getByRole('searchbox');
+  field.focus();
+  fireEvent.change(field, { target: { value: 'Excerpt' } });
+  act(() => vi.advanceTimersByTime(5000));
+  expect(document.activeElement).toBe(field);
+  expect(screen.queryByRole('button', { name: /^beta/ })).toBeNull();
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(replace).not.toHaveBeenCalled();
+  write.mockRestore();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Sort tags' }), { target: { value: 'recent' } });
+  expect(new URLSearchParams(location.search).get('q')).toBe('Excerpt');
+  expect(new URLSearchParams(location.search).get('sort')).toBe('recent');
+  expect(new URLSearchParams(location.search).get('s')).toBe('books');
+  expect(request).not.toHaveBeenCalled();
+});
+
+it('输入框失焦时带上末次搜索，短暂限流后自动恢复且不增加历史条目', () => {
+  vi.useFakeTimers();
+  open();
+  const length = history.length;
+  const write = vi.spyOn(history, 'replaceState').mockImplementationOnce(() => {
+    throw new DOMException('Too frequent', 'SecurityError');
+  });
+  const field = screen.getByRole('searchbox');
+  field.focus();
+  fireEvent.change(field, { target: { value: 'Excerpt' } });
+  fireEvent.blur(field);
+  expect(write).toHaveBeenCalledOnce();
+  expect(replace).not.toHaveBeenCalled();
+  act(() => vi.advanceTimersByTime(1200));
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(location.pathname + location.search).toBe('/tags?s=books&sort=name&q=Excerpt');
+  expect(history.length).toBe(length);
+});
+
+it('快速输入就地筛选，合并写入地址并保留当前历史状态', () => {
+  vi.useFakeTimers();
+  const state = { tree: 'current' };
+  history.replaceState(state, '', '/tags?s=books&extra=1#top');
+  const write = vi.spyOn(history, 'replaceState');
+  const { result } = renderHook(useTagSearchParams);
+  for (let i = 1; i <= 170; i++) {
+    act(() => result.current.updateSearchParams({ q: '运动' + i }));
+    act(() => vi.advanceTimersByTime(12));
+  }
+  expect(result.current.query).toBe('运动170');
+  expect(write).not.toHaveBeenCalled();
+  act(() => vi.advanceTimersByTime(400));
+  expect(write).toHaveBeenCalledOnce();
+  expect(history.state).toEqual(state);
+  expect(location.hash).toBe('#top');
+  expect(new URLSearchParams(location.search).get('extra')).toBe('1');
+  expect(new URLSearchParams(location.search).get('q')).toBe('运动170');
+});
+
+it('后退、跨页和卸载时取消迟到的搜索地址写入', () => {
+  vi.useFakeTimers();
+  const { result, unmount } = renderHook(useTagSearchParams);
+  act(() => result.current.updateSearchParams({ q: 'draft' }));
+  history.replaceState(null, '', '/tags?s=books&q=back');
+  fireEvent.popState(window);
+  act(() => vi.advanceTimersByTime(500));
+  expect(location.search).toBe('?s=books&q=back');
+  expect(result.current.query).toBe('back');
+  act(() => result.current.updateSearchParams({ q: 'new' }));
+  history.replaceState(null, '', '/wiki/two?s=books');
+  act(() => vi.advanceTimersByTime(500));
+  expect(location.pathname + location.search).toBe('/wiki/two?s=books');
+  history.replaceState(null, '', '/tags?s=books');
+  act(() => result.current.updateSearchParams({ q: 'old' }));
+  unmount();
+  act(() => vi.advanceTimersByTime(500));
+  expect(location.search).toBe('?s=books');
 });
 
 it('连续筛选只替换本条地址，保留未知参数、组合条件和同主题原生链接', () => {
+  vi.useFakeTimers();
   history.replaceState(null, '', '/tags/alpha?s=books&sort=title&with=beta&mode=or&extra=1');
   const length = history.length;
   const days = vi.spyOn(Intl, 'DateTimeFormat');
@@ -83,6 +162,8 @@ it('连续筛选只替换本条地址，保留未知参数、组合条件和同�
   const search = screen.getByRole('textbox', { name: 'Search matching pages' });
   fireEvent.change(search, { target: { value: 'N' } });
   fireEvent.change(search, { target: { value: 'Notes' } });
+  expect(matches.queryByRole('link', { name: 'First page' })).toBeNull();
+  act(() => vi.advanceTimersByTime(400));
   expect(location.pathname + location.search).toBe('/tags/alpha?s=books&sort=title&with=beta&mode=or&extra=1&q=Notes');
   expect(history.length).toBe(length);
   expect(replace).not.toHaveBeenCalled();
@@ -101,6 +182,7 @@ it('连续筛选只替换本条地址，保留未知参数、组合条件和同�
   expect(push).toHaveBeenCalledWith('/wiki/two?s=books');
   fireEvent.change(search, { target: { value: '' } });
   expect(matches.getAllByRole('link')).toHaveLength(2);
+  act(() => vi.advanceTimersByTime(400));
   expect(days).toHaveBeenCalledTimes(1);
   expect(location.search).toBe('?s=books&sort=title&with=beta&mode=or&extra=1');
   expect(request).not.toHaveBeenCalled();

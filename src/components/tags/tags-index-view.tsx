@@ -48,7 +48,7 @@ export function TagsIndexView() {
   const queryClient = useQueryClient();
   const router = useRouter();
   const { id: subjectId, slug: subjectSlug, name: subjectName } = useSubjectDirectory();
-  const { searchParams, updateSearchParams, query } = useTagSearchParams();
+  const { searchParams, updateSearchParams, query, flush } = useTagSearchParams();
   const sortParam = searchParams.get('sort');
   const scopeParam = searchParams.get('scope');
   const sort: TagSort = sortParam === 'name' || sortParam === 'recent' ? sortParam : 'count';
@@ -211,6 +211,7 @@ export function TagsIndexView() {
           placeholder={t('tags.searchPlaceholder')}
           value={query}
           onChange={updateQuery}
+          onBlur={flush}
           className="min-w-0 flex-[1_1_210px] sm:max-w-xs"
         />
         <div className="flex max-w-full flex-wrap items-center justify-between gap-2 sm:justify-start">

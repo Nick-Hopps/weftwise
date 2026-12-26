@@ -13,6 +13,7 @@ export function FilterInput({
   initialFocus,
   value,
   onChange,
+  onBlur,
   className,
 }: {
   label: string;
@@ -20,6 +21,7 @@ export function FilterInput({
   initialFocus?: boolean;
   value: string;
   onChange: (text: string) => void;
+  onBlur?: () => void;
   className?: string;
 }) {
   const ref = useRef<HTMLInputElement>(null);
@@ -37,6 +39,7 @@ export function FilterInput({
         aria-label={label}
         placeholder={placeholder}
         value={value}
+        onBlur={onBlur}
         onChange={(e) => onChange(e.target.value)}
         className="h-9 pl-9 pr-8 [&::-webkit-search-cancel-button]:hidden"
       />

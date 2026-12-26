@@ -26,7 +26,7 @@ type PageSort = 'recent' | 'title';
 export function TagPagesView({ tag }: { tag: string }) {
   const { t } = useI18n();
   const { id: subjectId, slug: subjectSlug } = useCurrentSubject();
-  const { searchParams, updateSearchParams, query } = useTagSearchParams();
+  const { searchParams, updateSearchParams, query, flush } = useTagSearchParams();
   const mode: TagMatchMode = searchParams.get('mode') === 'or' ? 'or' : 'and';
   const sort: PageSort = searchParams.get('sort') === 'title' ? 'title' : 'recent';
   const extraTags = useMemo(
@@ -129,6 +129,7 @@ export function TagPagesView({ tag }: { tag: string }) {
           <Input
             value={query}
             onChange={(event) => updateSearchParams({ q: event.target.value || null })}
+            onBlur={flush}
             placeholder={t('tags.searchMatchingPlaceholder')}
             className="pl-9"
           />
