@@ -60,7 +60,7 @@
 ### 环境要求
 
 - Node.js 22.22+、npm、git
-- 至少一种可用的模型服务（API 密钥、Ollama / OpenAI-compatible 服务，或本机 Codex CLI / Claude Code / Antigravity CLI / GitHub Copilot CLI）
+- 至少一种可用的模型服务（模型 OAuth、API 密钥、Ollama / OpenAI-compatible 服务，或本机 Codex CLI / Claude Code / Antigravity CLI / GitHub Copilot CLI）
 
 ### 本地运行
 
@@ -134,7 +134,7 @@ docker compose up --build
 - 在 **设置 → 联网搜索** 选择 Tavily（默认）、DeepSeek、Brave Search、Exa、Serper、博查或智谱，输入所选服务的 API key 并保存。问答、研究和采集核查每次查询只调用选中的服务。每家密钥单独保存在服务端 SQLite，保存后即时生效，切回时可直接复用。选中未配置的服务或移除其密钥会停用联网搜索。
 - DeepSeek 使用[官方独立 Search API](https://api-docs.deepseek.com/zh-cn/guides/search/)，按成功搜索请求计费。可搭配任意问答模型，搜索密钥需单独配置。采集核查的引用保存链接和搜索摘要，只有 Tavily 会尝试提取全文。Research 仍在批准候选后取文。
 - **设置 → AI 与模型** 中，「任务模型」按用途分组，可搜索使用场景、模型或任务 ID，展开后可查看示例和调整分配。「自动化」集中设置采集并发、自动整理、智能体上限和技能覆盖模式。
-- **模型连接** 默认显示 OAuth 和单独计费的 API。每次打开设置都会检查 Web 服务进程的 PATH，检测到支持的 CLI 才显示「本地订阅」。容器部署检查的是容器内的工具。本机访问限制仍适用。安装状态不能证明已登录或拥有会员、Coding Plan 额度。标为「接入说明」的服务只提供适用范围和配置指引。
+- **模型连接** 默认显示 OAuth 和单独计费的 API。每次打开设置都会检查 Web 服务进程的 PATH，检测到支持的 CLI 才显示「本地订阅」。容器部署检查的是容器内的工具。本机访问限制仍适用。安装状态不能证明已登录或拥有会员、Coding Plan 额度。云服务授权不依赖 CLI。
 - **使用本机 Codex / Claude Code**：可在应用内 **设置 → AI 与模型** 管理本机 Codex 独立授权与模型路由，或直接参考 [`llm-config.cli.example.json`](./llm-config.cli.example.json)。仅建议在个人受信任的本机环境启用；独立授权凭据位于 `data/codex-home/`，切勿共享或同步到 vault；图片生成、核查与向量嵌入仍需单独配置支持对应能力的模型。
 
 ### 使用本机 CLI 分配文本任务
@@ -155,6 +155,22 @@ docker compose up --build
 - Pi 支持通过 `PI_CODING_AGENT_DIR` 选择配置目录。Qwen Code 在安全模式下运行，若新版本仍宣布有可用的原生工具，调用会失败。OpenCode 按完整文本块输出，可能在请求结束时才看到回答。OpenCode 的本次代理禁止模型调用原生工具，但客户端启动时仍可能启动用户全局配置的 MCP 服务。三者均不透传应用的通用 API Key，请在客户端配置凭据。使用客户端默认模型前，请确认实际服务商和计费方式。
 - 应用从临时目录单轮启动 CLI，限制客户端工具。账号、使用额度、客户端全局 hooks、插件和历史记录受本机配置影响。仅在可信环境使用，先确认允许把资料交给该客户端。Copilot 关闭本次会话同步。未返回的用量不做估算。图片、核查和向量模型须另配。
 
+### OAuth 模型授权
+
+在受信任的本机打开 **设置 → AI 与模型 → 模型连接**，展开服务可查看当前地址对应的回调 URI。使用同一浏览器完成授权。连接和验证都不会发送推理请求。要开始使用，请在 **任务模型** 选择默认或单项文本任务，选择对应配置，填写服务支持的模型 ID 后保存。图片、视觉核查和向量嵌入仍需独立配置。
+
+| 连接 | 准备工作 | 默认配置名及模型 ID |
+|------|----------|---------------------|
+| ChatGPT | 安装 Codex CLI，在应用内通过原有专用账号授权 | `weftwise-codex`，填 `default` 或 Codex 模型名 |
+| [Google Cloud](https://developers.google.com/identity/protocols/oauth2/web-server) | 注册 Web 应用并登记回调 URI。配置 `GOOGLE_OAUTH_CLIENT_ID`、`GOOGLE_OAUTH_CLIENT_SECRET`、`GOOGLE_CLOUD_PROJECT`。启用 Vertex AI 与 Cloud Resource Manager API。授权使用 `cloud-platform`，检查项目的 `aiplatform.endpoints.predict` 权限 | `google-cloud-oauth`，使用 [global 端点](https://cloud.google.com/vertex-ai/generative-ai/docs/start/openai)支持的 `google/模型名`，按云项目计费 |
+| [OpenRouter](https://openrouter.ai/docs/guides/overview/auth/oauth) | 直接连接。授权会生成专用 API Key，可在授权时设置额度。验证会查询当前密钥 | `openrouter-oauth`，填 `组织名/模型名`，使用 OpenRouter 余额 |
+| [Hugging Face](https://huggingface.co/docs/hub/oauth) | 注册 OAuth 应用并登记回调 URI，允许 `openid` 和 `inference-api`。配置 `HF_OAUTH_CLIENT_ID`，私密应用还要填 `HF_OAUTH_CLIENT_SECRET` | `huggingface-oauth`，填 [Inference Providers](https://huggingface.co/docs/inference-providers/en/tasks/chat-completion) 支持的完整模型 ID |
+
+- Web 与 Worker 读取相同的环境变量和 `DATABASE_PATH`。改动环境变量后重启两者。示例回调为 `http://localhost:3000/api/settings/models/oauth/google-cloud-oauth` 和 `http://localhost:3000/api/settings/models/oauth/huggingface-oauth`。主机名和端口请以展开后的显示为准。
+- 云授权窗口有效期 10 分钟。关闭后可以在设置中取消并重试。已保存表示本地有授权，点击「验证授权」可重新检查。余额、特定模型访问权、结构化输出和工具调用能力需另行确认。
+- 云服务按需刷新令牌。授权过期且无法续期、变更客户端或计费项目时，先断开再重新连接。断开仅移除织识本地授权，使用它的任务将失败。彻底撤销请到服务商账户设置移除授权或删除密钥。
+- 云凭据加密存放在 `<DATABASE_PATH>.oauth/`，默认是 `data/wiki.db.oauth/`。解密密钥也在此私有目录中，能读取整个目录的用户可以使用这些账号。请勿分享、提交或放入 vault。丢失凭据时可重新授权。
+
 ## 数据目录
 
 ```text
@@ -165,6 +181,7 @@ data/
 │   ├── assets/<subject>/...       # Wiki 图片资产
 │   └── .llm-wiki/                 # 来源元数据、学习路线与技能配置
 ├── .model-api-key                 # 可选，页面保存的模型 API 密钥的解密文件，随 DATABASE_PATH 所在目录移动
+├── wiki.db.oauth/                 # 可选的云模型凭据和本地密钥
 └── wiki.db                        # SQLite 索引、任务记录与应用状态
 ```
 

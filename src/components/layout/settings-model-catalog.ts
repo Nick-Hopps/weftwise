@@ -143,17 +143,19 @@ export const codingPlans: { info: ConnectionInfo; tools: ModelCli[] }[] = [
   },
 ];
 
-export const oauthGuides = [
+export const oauthServices = [
   {
+    provider: 'google-cloud-oauth',
     name: 'settings.models.googlecloud.name',
     summary: 'settings.models.googlecloud.summary',
     help: 'settings.models.googlecloud.help',
-    url: 'https://docs.cloud.google.com/vertex-ai/generative-ai/docs/start/gcp-auth',
+    url: 'https://developers.google.com/identity/protocols/oauth2/web-server',
     tone: 'blue',
     mark: 'G',
     billing: 'settings.models.metered',
   },
   {
+    provider: 'openrouter-oauth',
     name: 'settings.models.openrouter.name',
     summary: 'settings.models.openrouter.summary',
     help: 'settings.models.openrouter.help',
@@ -163,6 +165,7 @@ export const oauthGuides = [
     billing: 'settings.models.metered',
   },
   {
+    provider: 'huggingface-oauth',
     name: 'settings.models.hf.name',
     summary: 'settings.models.hf.summary',
     help: 'settings.models.hf.help',

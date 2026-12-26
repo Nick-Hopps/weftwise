@@ -1,7 +1,7 @@
 import type { JSONValue } from '@ai-sdk/provider';
 import { routeLabel, taskOptions } from './route-options';
 import { getLLMConfig } from './config-loader';
-import type { LLMRouteOverride, LLMTask, ResolvedTaskRoute } from './config-schema';
+import { isOAuthProvider, type LLMRouteOverride, type LLMTask, type ResolvedTaskRoute } from './config-schema';
 import { LLMConfigError } from './errors';
 
 const DEFAULT_MAX_TOKENS = 8192;
@@ -47,6 +47,7 @@ export function resolveTask(
     );
   }
 
+  const oauth = isOAuthProvider(provider.provider);
   return {
     task,
     profileName: merged.profile,
@@ -63,10 +64,10 @@ export function resolveTask(
     stopSequences: merged.stopSequences,
     seed: merged.seed,
     maxRetries: merged.maxRetries,
-    headers: merged.headers,
+    headers: oauth ? undefined : merged.headers,
 
     // Provider-specific
-    providerOptions: merged.providerOptions as unknown as Record<string, Record<string, JSONValue>> | undefined,
+    providerOptions: oauth ? undefined : merged.providerOptions as unknown as Record<string, Record<string, JSONValue>> | undefined,
 
     // App-level
     timeoutMs: merged.timeoutMs ?? DEFAULT_TIMEOUT_MS,

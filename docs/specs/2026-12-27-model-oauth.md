@@ -1,0 +1,25 @@
+# 模型连接的四项 OAuth 授权
+
+## 目标与范围
+
+Nick 确认保留 ChatGPT 专用 Codex 登录，接通设置里 Google Cloud、OpenRouter、Hugging Face 的授权、验证、断开和文本调用。用户在任务模型里手动选定服务和模型 ID 后才改变路由。保持自动成文、内容校验和 Wiki 工具权限不变，符合项目三项原则。
+
+- 沿用个人本机场景。管理动作要求鉴权、回环地址、同源 JSON 和 CSRF 防护。回调页只清理地址并同源提交，绑定浏览器、服务、来源、一次性 state 和 PKCE S256。用户可取消、拒绝、等待过期和重试。Web 重启后未完成授权失效。
+- [Google Web OAuth](https://developers.google.com/identity/protocols/oauth2/web-server) 需要服务端客户端信息及项目，申请 cloud-platform 与离线访问。用 [testIamPermissions](https://docs.cloud.google.com/resource-manager/reference/rest/v1/projects/testIamPermissions) 检查项目预测权限，模型走 [Vertex AI 兼容接口](https://cloud.google.com/vertex-ai/generative-ai/docs/start/openai)。
+- [OpenRouter](https://openrouter.ai/docs/guides/overview/auth/oauth) 交换专属 API Key，用当前密钥接口检查。[Hugging Face](https://huggingface.co/docs/hub/oauth) 使用已注册应用、inference-api 授权范围与用户信息接口，模型走 Inference Providers。验证不生成内容，不承诺余额和具体模型能力。
+- 凭据加密保存于独立私有目录，Web/Worker 共用，禁止 vault 路径重叠。客户端不接触令牌、密钥和原始异常。到期按需刷新，无法刷新须重新连接。断开只移除本地凭据，明确告知用户需要在服务商处另行撤销。取消和断开后迟到结果不能恢复连接。
+- 三种新 profile 限定官方文本端点，禁用自定义请求头和端点。保留原 API、CLI、独立图片、核查和向量设置。无凭据时明确失败，无隐式降级或切换计费方。
+
+## 验收
+
+中英双语支持配置缺失提示、回调地址、连接与重新验证、取消、断开和任务分配。无 CLI 仍可使用云授权。用临时目录和模拟服务检查状态机、凭据边界、刷新并发、SDK 调用、配置热加载和旧路由。执行类型检查、lint、测试、生产构建及浏览器检查。不开通外部应用，不登录真实账户，不发付费调用。
+
+## 实现与验证记录
+
+- 保留 ChatGPT 的 Codex App Server 交互。三家云授权用同一个受保护的模型管理入口和各自的回调地址。授权有效期十分钟，发起登录的浏览器需要保留 HttpOnly 绑定 cookie。拒绝或缺少有效回调参数时不保存凭据，服务商若未返回 state，可在原窗口取消。
+- 凭据加密存放在 `<DATABASE_PATH>.oauth/`。每家有独立的 SQLite 文件，私有目录还保存本地密钥。整个目录按敏感信息保护。刷新持有单家写锁，期间断开会告知稍后重试。模型工厂只缓存适配器，按请求读取授权。切换路由时不向云服务发送自定义头或原配置的 providerOptions。
+- 复核时发现另一窗口断开后，旧编辑器仍能写入失效服务。回归先得到 HTTP 200，修正后返回 409 notReady，客户端重读授权状态并保留草稿。增加验证默认模型变更不会切换图片、视觉和向量任务的用例。
+- `npm test -- --maxWorkers=4 --minWorkers=1` 通过 529 个文件、5669 项。使用临时数据和模拟远端响应，覆盖三家服务的 PKCE、权限验证、拒绝与过期、重放、并发刷新、断开、显式路由保存以及 AI SDK 文本、流式结构化与工具调用。已有 Codex 登录测试通过。
+- `npx --no-install tsc --noEmit`、`npm run lint`、`git diff --check` 通过，lint 只有旧文件已有警告。独立评审与合并尚未进行。
+- `npm run build` 最终通过。第一次沙箱构建因既有 Google Fonts 无法解析失败，联网重跑成功。Next 提示父仓库和 worktree 均有 lockfile。
+- 生产构建下用独立 Chromium、临时数据库及模拟供应商页面和网络响应，分别在无登录保护和有测试会话的环境验证三家连接、回调清除查询串、手动验证与断开。开启登录保护后从任务页明确选择 OpenRouter、保存并读回测试模型。中英文在 1320、375、320 像素下核对，无水平溢出。测试服务已停止，测试配置已移出工作区。未验证真实第三方账号、付费请求、Windows 和 Docker。

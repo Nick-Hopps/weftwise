@@ -155,7 +155,7 @@
         "headersProfile": {
           "type": "string",
           "minLength": 1,
-          "description": "Managed by Models while using a CLI. Identifies the original API profile for this route's own HTTP headers."
+          "description": "Managed by Models while using a CLI or OAuth. Identifies the original API profile for this route's own HTTP headers."
         },
         "headersFingerprint": {
           "type": "string",
@@ -407,6 +407,15 @@
         }
       }
     },
+    "oauthProvider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider"],
+      "properties": {
+        "provider": { "enum": ["google-cloud-oauth", "openrouter-oauth", "huggingface-oauth"] }
+      },
+      "description": "使用模型连接中授权的账号和官方文本端点，需填写模型 ID。"
+    },
     "cliProvider": {
       "type": "object",
       "additionalProperties": false,
@@ -423,6 +432,7 @@
       "not": { "required": ["apiConnection", "apiKeyEnv"] },
       "oneOf": [
         { "$ref": "#/$defs/cliProvider" },
+        { "$ref": "#/$defs/oauthProvider" },
         { "$ref": "#/$defs/anthropicProvider" },
         { "$ref": "#/$defs/openaiProvider" },
         { "$ref": "#/$defs/googleProvider" },

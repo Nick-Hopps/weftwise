@@ -1,0 +1,306 @@
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { generateText, streamObject, tool } from 'ai';
+import { NextRequest } from 'next/server';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import { MODEL_OAUTH_PROVIDERS, type ModelOAuthProvider } from '@/lib/contracts';
+import { modelOAuthHome } from '@/server/config/codex-home';
+import { readCredential } from '@/server/llm/oauth-store';
+import { LLMProviderProfileSchema } from '@/server/llm/config-schema';
+import { collectStreamObject } from '@/server/llm/stream-aggregate';
+import { getLanguageModel } from '@/server/llm/provider-factory';
+import { resolveTask } from '@/server/llm/task-router';
+import { resetLLMConfigCache } from '@/server/llm/config-loader';
+import { GET, POST, PUT } from '../route';
+import { GET as callbackPage } from '../oauth/[provider]/route';
+
+const [google, router, hf] = MODEL_OAUTH_PROVIDERS;
+const origin = 'http://127.0.0.1:3321';
+const fetchMock = vi.fn<typeof fetch>();
+let dir: string;
+const token = 'secret-test-token';
+const bearer = { access_token: token, token_type: 'Bearer', expires_in: 3600, refresh_token: 'private-refresh' };
+const config = {
+  version: 1, defaults: { profile: 'old', model: 'model' }, providers: { old: { provider: 'google' } },
+  tasks: { query: { headers: { 'x-private': 'old-key' }, providerOptions: { google: { private: 'old-key' } } } },
+};
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'ww-oauth-'));
+  vi.spyOn(process, 'cwd').mockReturnValue(dir);
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.stubEnv('DATABASE_PATH', join(dir, 'wiki.db'));
+  vi.stubEnv('VAULT_PATH', join(dir, 'vault'));
+  vi.stubEnv('WIKI_API_KEY', '');
+  vi.stubEnv('GOOGLE_CLOUD_PROJECT', 'test-project');
+  vi.stubEnv('GOOGLE_OAUTH_CLIENT_ID', 'google-id');
+  vi.stubEnv('GOOGLE_OAUTH_CLIENT_SECRET', 'private-client');
+  vi.stubEnv('HF_OAUTH_CLIENT_ID', 'hf-id');
+  vi.stubEnv('HF_OAUTH_CLIENT_SECRET', '');
+  vi.stubGlobal('fetch', fetchMock.mockReset());
+  writeFileSync(join(dir, 'llm-config.json'), JSON.stringify(config));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  resetLLMConfigCache();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function request(body?: object, cookie = '', host = origin, method = 'POST', query = '') {
+  return new NextRequest(host + '/api/settings/models' + query, {
+    method: body ? method : 'GET', body: body && JSON.stringify(body),
+    headers: { host: new URL(host).host, origin: host, 'content-type': 'application/json', cookie },
+  });
+}
+const status = () => GET(request(undefined, '', origin, 'GET', '?view=oauth')).json();
+const post = (action: string, provider: ModelOAuthProvider, fields = {}) => POST(request({ action, provider, ...fields }));
+async function start(provider: ModelOAuthProvider) {
+  const response = await post('oauthStart', provider);
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toContain('no-store');
+  const header = response.headers.get('set-cookie')!;
+  expect(header).toMatch(/HttpOnly/i);
+  expect(header).toMatch(/SameSite=strict/i);
+  const cookie = header.split(';')[0];
+  const data = await response.json();
+  expect(JSON.stringify(data)).not.toMatch(/private|verifier|browser/);
+  const url = new URL(data.url);
+  const state = url.searchParams.get('state');
+  expect(state).toHaveLength(43);
+  expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+  const body = { action: 'oauthFinish', provider, state, code: 'private-code' };
+  return { url, body, cookie, id: data.id, finish: () => POST(request(body, cookie)) };
+}
+
+function authorize(provider: ModelOAuthProvider) {
+  if (provider === router) {
+    fetchMock.mockResolvedValueOnce(Response.json({ key: token }))
+      .mockResolvedValueOnce(Response.json({ data: { label: 'private' } }));
+  } else {
+    fetchMock.mockResolvedValueOnce(Response.json(bearer)).mockResolvedValueOnce(Response.json(provider === google
+      ? { permissions: ['aiplatform.endpoints.predict'] } : { sub: 'private' }));
+  }
+}
+
+it.each([
+  [google, 'https://accounts.google.com/o/oauth2/v2/auth', 'https://aiplatform.googleapis.com/v1/projects/test-project/locations/global/endpoints/openapi'],
+  [router, 'https://openrouter.ai/auth', 'https://openrouter.ai/api/v1'],
+  [hf, 'https://huggingface.co/oauth/authorize', 'https://router.huggingface.co/v1'],
+] as const)('%s 授权、校验、显式切换文本模型、真实 SDK 请求与断开', async (provider, auth, baseURL) => {
+  const login = await start(provider);
+  const params = login.url.searchParams;
+  expect(login.url.href.split('?')[0]).toBe(auth);
+  expect(params.get(provider === router ? 'callback_url' : 'redirect_uri')).toBe((await status())[provider].callback);
+  expect((await status())[provider].pending).toBe(login.id);
+  expect((await post('oauthStart', provider)).status).toBe(409);
+  expect(fetchMock).not.toHaveBeenCalled();
+  authorize(provider);
+  expect(await (await login.finish()).json()).toEqual({ state: 'connected' });
+  const [[exchange, init], [check, probe]] = fetchMock.mock.calls;
+  const form = init?.body as URLSearchParams;
+  const verifier = provider === router ? JSON.parse(String(form)).code_verifier : form.get('code_verifier');
+  expect(createHash('sha256').update(verifier).digest('base64url')).toBe(params.get('code_challenge'));
+  expect(init?.redirect).toBe('error');
+  expect(new Headers(probe?.headers).get('authorization')).toBe('Bearer ' + token);
+  if (provider === google) {
+    expect(params.get('access_type')).toBe('offline');
+    expect(form.get('client_secret')).toBe('private-client');
+    expect(check).toBe('https://cloudresourcemanager.googleapis.com/v1/projects/test-project:testIamPermissions');
+  } else if (provider === router) {
+    expect(exchange).toBe(baseURL + '/auth/keys');
+    expect(check).toBe(baseURL + '/key');
+  } else {
+    expect(params.get('scope')).toBe('openid inference-api');
+    expect(form.get('client_id')).toBe('hf-id');
+    expect(check).toBe('https://huggingface.co/oauth/userinfo');
+  }
+  expect((await login.finish()).status).toBe(409);
+  expect((await post('oauthStart', provider)).status).toBe(409);
+  expect((await status())[provider]).toMatchObject({ state: 'saved', stored: true });
+  expect(JSON.stringify(await status())).not.toMatch(/private|secret/);
+  expect(readFileSync(join(modelOAuthHome(), provider + '.db')).includes(token)).toBe(false);
+  if (process.platform !== 'win32') expect(statSync(join(modelOAuthHome(), 'key')).mode & 0o777).toBe(0o600);
+  const settings = await GET(request()).json();
+  expect(settings.profiles.find((p: { id: string }) => p.id === provider)).toMatchObject({ oauth: provider, missingKey: false });
+  expect(readFileSync(join(dir, 'llm-config.json'), 'utf8')).toBe(JSON.stringify(config));
+  const selection = { profile: provider, model: 'org/chat' };
+  const saved = await PUT(request({ task: 'query', selection, revision: settings.revision }, '', origin, 'PUT'));
+  expect(saved.status).toBe(200);
+  expect(await saved.text()).not.toMatch(/private|secret|old-key/);
+  const route = resolveTask('query');
+  expect(route.headers).toBeUndefined();
+  expect(route.providerOptions).toBeUndefined();
+  expect(resolveTask('lint').profileName).toBe('old');
+  expect(() => getLanguageModel({ ...route, task: 'ingest:image-check' })).toThrow(/文本/);
+  const model = getLanguageModel(route);
+  fetchMock.mockResolvedValueOnce(Response.json({
+    choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop', index: 0 }],
+    usage: { prompt_tokens: 2, completion_tokens: 1, total_tokens: 3 },
+  }));
+  const run = () => generateText({ model, prompt: 'test', headers: { 'x-private': 'old-key' }, maxRetries: 0 });
+  expect((await run()).text).toBe('ok');
+  const [endpoint, call] = fetchMock.mock.calls[2];
+  expect(endpoint).toBe(baseURL + '/chat/completions');
+  expect(call?.redirect).toBe('error');
+  expect(JSON.parse(String(call?.body)).model).toBe('org/chat');
+  expect(new Headers(call?.headers).get('authorization')).toBe('Bearer ' + token);
+  expect(new Headers(call?.headers).has('x-private')).toBe(false);
+  const chunk = { choices: [{ index: 0, delta: { content: '{"ok":true}' }, finish_reason: 'stop' }] };
+  fetchMock.mockResolvedValueOnce(new Response('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n',
+    { headers: { 'Content-Type': 'text/event-stream' } }));
+  const stream = streamObject({ model, schema: z.object({ ok: z.boolean() }), prompt: 'test', maxRetries: 0 });
+  expect((await collectStreamObject(stream)).object).toEqual({ ok: true });
+  expect(JSON.parse(String(fetchMock.mock.calls[3][1]?.body)).response_format.type).toBe('json_schema');
+  fetchMock.mockResolvedValueOnce(Response.json({
+    choices: [{ message: { role: 'assistant', content: null, tool_calls: [
+      { type: 'function', id: 'call1', function: { name: 'lookup', arguments: '{"q":"ok"}' } },
+    ] }, finish_reason: 'tool_calls', index: 0 }],
+  }));
+  const lookup = vi.fn(async () => 'answer');
+  await generateText({ model, prompt: 'test', maxRetries: 0, tools: {
+    lookup: tool({ inputSchema: z.object({ q: z.string() }), execute: lookup }),
+  } });
+  expect(lookup).toHaveBeenCalledOnce();
+  expect((await post('oauthDisconnect', provider)).status).toBe(200);
+  expect(readCredential(provider)).toBeUndefined();
+  await expect(run()).rejects.toThrow(/模型授权不可用/);
+  expect(fetchMock).toHaveBeenCalledTimes(5);
+  expect(resolveTask('query').profileName).toBe(provider);
+});
+
+it('回调只接收同一浏览器、来源、供应商和 state，取消时不接受迟到的验证', async () => {
+  const { body, cookie, id, finish } = await start(router);
+  for (const invalid of [
+    request(body), request({ ...body, state: '0'.repeat(43) }, cookie),
+    request({ ...body, provider: hf }, cookie), request(body, cookie, 'http://localhost:3321'),
+  ]) expect((await POST(invalid)).status).toBe(409);
+  vi.stubEnv('WIKI_API_KEY', 'required');
+  expect((await finish()).status).toBe(401);
+  vi.stubEnv('WIKI_API_KEY', '');
+  expect(fetchMock).not.toHaveBeenCalled();
+  let release!: (value: Response) => void;
+  fetchMock.mockResolvedValueOnce(Response.json({ key: token }))
+    .mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  const pending = finish();
+  await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  expect((await finish()).status).toBe(409);
+  expect(await (await post('oauthCancel', router, { id })).json()).toEqual({ state: 'cancelled' });
+  release(Response.json({ data: { label: 'private' } }));
+  expect(await (await pending).json()).toEqual({ state: 'cancelled' });
+  expect(readCredential(router)).toBeUndefined();
+});
+
+it('拒绝、旧会话和过期回调不写入，登录页不回显授权码', async () => {
+  vi.useFakeTimers();
+  const { body, cookie, finish } = await start(hf);
+  expect(await (await POST(request({ ...body, code: null }, cookie))).json()).toEqual({ state: 'cancelled' });
+  const next = await start(hf);
+  expect((await finish()).status).toBe(409);
+  await vi.advanceTimersByTimeAsync(601000);
+  expect((await next.finish()).status).toBe(409);
+  expect(await (await post('oauthPoll', hf, { id: next.id })).json()).toEqual({ state: 'expired' });
+  const page = await callbackPage(new Request(origin + '/?code=private'), { params: Promise.resolve({ provider: hf }) });
+  expect(page.headers.get('referrer-policy')).toBe('no-referrer');
+  expect(page.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+  expect(await page.text()).not.toContain('private');
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('缺少配置、非法服务名、额外字段和自定义地址全部拒绝', async () => {
+  vi.stubEnv('GOOGLE_OAUTH_CLIENT_ID', '');
+  vi.stubEnv('HF_OAUTH_CLIENT_ID', '');
+  const view = await status();
+  expect(view[google].state).toBe('unconfigured');
+  expect(view[hf].state).toBe('unconfigured');
+  expect(view[router].state).toBe('signedOut');
+  expect((await post('oauthStart', google)).ok).toBe(false);
+  expect((await post('oauthStart', router, { callback: 'https://example.com' })).status).toBe(400);
+  expect((await post('oauthStart', router, { provider: 'unknown' })).status).toBe(400);
+  for (const provider of MODEL_OAUTH_PROVIDERS) {
+    expect(LLMProviderProfileSchema.safeParse({ provider, baseURL: 'https://example.com' }).success).toBe(false);
+  }
+  expect(existsSync(modelOAuthHome())).toBe(false);
+});
+
+it('权限不足和远端错误均不保存凭据，错误不透传', async () => {
+  for (const provider of MODEL_OAUTH_PROVIDERS) {
+    const login = await start(provider);
+    if (provider === hf) fetchMock.mockResolvedValueOnce(Response.json({ ...bearer, scope: 'openid' }));
+    if (provider === google) fetchMock.mockResolvedValueOnce(Response.json(bearer))
+      .mockResolvedValueOnce(Response.json({ permissions: [] }));
+    if (provider === router) fetchMock.mockResolvedValueOnce(new Response('private', { status: 401 }));
+    expect(await (await login.finish()).json()).toEqual({ state: 'failed' });
+    expect(readCredential(provider)).toBeUndefined();
+  }
+});
+
+it.each([google, hf])('%s 并发验证只刷新一次，保留旧 refresh_token 或接收轮换值', async provider => {
+  const login = await start(provider);
+  const verified = () => Response.json(provider === google ? { permissions: ['aiplatform.endpoints.predict'] } : { sub: 'id' });
+  fetchMock.mockResolvedValueOnce(Response.json({ ...bearer, expires_in: 10 })).mockResolvedValueOnce(verified());
+  expect(await (await login.finish()).json()).toEqual({ state: 'connected' });
+  let release!: (response: Response) => void;
+  fetchMock.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }))
+    .mockResolvedValueOnce(verified()).mockResolvedValueOnce(verified());
+  const first = post('oauthVerify', provider);
+  await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+  const second = post('oauthVerify', provider);
+  expect((await post('oauthDisconnect', provider)).status).toBe(409);
+  const rotated = provider === hf ? 'rotated' : undefined;
+  release(Response.json({ ...bearer, access_token: 'new', refresh_token: rotated }));
+  for (const response of await Promise.all([first, second])) expect(await response.json()).toEqual({ ok: true });
+  expect(fetchMock).toHaveBeenCalledTimes(5);
+  const form = fetchMock.mock.calls[2][1]?.body as URLSearchParams;
+  expect(form.get('grant_type')).toBe('refresh_token');
+  expect(form.get('refresh_token')).toBe(bearer.refresh_token);
+  for (const [, init] of fetchMock.mock.calls.slice(3)) expect(new Headers(init?.headers).get('authorization')).toBe('Bearer new');
+  expect(readCredential(provider)?.refresh).toBe(rotated ?? bearer.refresh_token);
+  vi.stubEnv(provider === google ? 'GOOGLE_CLOUD_PROJECT' : 'HF_OAUTH_CLIENT_ID', 'changed');
+  expect((await status())[provider].state).toBe('expired');
+  expect((await post('oauthVerify', provider)).ok).toBe(false);
+  expect(fetchMock).toHaveBeenCalledTimes(5);
+});
+
+it('读写均拒绝与 vault 重叠，配置中不出现凭据和回调参数', async () => {
+  vi.stubEnv('VAULT_PATH', dir);
+  expect((await status())[router].state).toBe('error');
+  expect((await post('oauthStart', router)).ok).toBe(false);
+  expect(existsSync(modelOAuthHome())).toBe(false);
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('另一窗口断开后，旧任务草稿不能写入已断开的服务', async () => {
+  const login = await start(router);
+  authorize(router);
+  expect(await (await login.finish()).json()).toEqual({ state: 'connected' });
+  const { revision } = await GET(request()).json();
+  await post('oauthDisconnect', router);
+  const selection = { profile: router, model: 'org/chat' };
+  const result = await PUT(request({ task: 'query', selection, revision }, '', origin, 'PUT'));
+  expect(result.status).toBe(409);
+  expect(await result.json()).toEqual({ error: 'notReady' });
+  expect(readFileSync(join(dir, 'llm-config.json'), 'utf8')).toBe(JSON.stringify(config));
+});
+
+it('设置改用云服务作为默认值后，图片、向量和核查仍使用原配置', async () => {
+  const login = await start(hf);
+  authorize(hf);
+  await login.finish();
+  const tasks = { ...config.tasks, 'ingest:image-check': { model: 'vision' }, embedding: { model: 'vector' } };
+  writeFileSync(join(dir, 'llm-config.json'), JSON.stringify({ ...config, tasks }));
+  const { revision } = await GET(request()).json();
+  const selection = { profile: hf, model: 'org/chat' };
+  const result = await PUT(request({ task: 'defaults', selection, revision }, '', origin, 'PUT'));
+  expect(result.status).toBe(200);
+  expect(resolveTask('query').profileName).toBe(hf);
+  expect(resolveTask('query').headers).toBeUndefined();
+  for (const key of ['embedding', 'ingest:image', 'ingest:image-check']) expect(resolveTask(key).profileName).toBe('old');
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});

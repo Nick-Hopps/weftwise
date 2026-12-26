@@ -14,9 +14,10 @@ import { useI18n } from '@/components/i18n-provider';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Panel } from '@/components/ui/panel';
 import { Button } from '@/components/ui/button';
-import type { ModelApiProvider, ModelCli, ModelConnections, ModelDiscovery, ModelProfileView } from '@/lib/contracts';
+import type { ModelApiProvider, ModelCli, ModelConnections, ModelDiscovery, ModelOAuthConnections, ModelProfileView } from '@/lib/contracts';
+import { OAuthActions } from './settings-model-oauth';
 import { cn } from '@/lib/cn';
-import { apiCatalog, clients, codingPlans, oauthGuides, type ConnectionInfo } from './settings-model-catalog';
+import { apiCatalog, clients, codingPlans, oauthServices, type ConnectionInfo } from './settings-model-catalog';
 
 const tones = {
   teal: 'bg-success-bg text-success',
@@ -262,11 +263,14 @@ function MeteredApis({ profiles, onAdd }: CatalogProps) {
 type Props = CatalogProps & {
   discovery?: ModelDiscovery | null;
   status?: ModelConnections;
+  oauthStatus?: ModelOAuthConnections;
+  oauthError: boolean;
+  refreshOAuth: () => Promise<unknown>;
   authorization: ReactNode;
   message: ReactNode;
 };
 
-export function ModelConnectionsPanel({ discovery, status, profiles, onAdd, authorization, message }: Props) {
+export function ModelConnectionsPanel({ discovery, status, profiles, onAdd, authorization, message, oauthStatus, oauthError, refreshOAuth }: Props) {
   const { t } = useI18n();
   const [method, setMethod] = useState('oauth');
   const installed = discovery?.installed ?? [];
@@ -299,11 +303,31 @@ export function ModelConnectionsPanel({ discovery, status, profiles, onAdd, auth
         {codex && authorization}
         {message && <div className="w-full">{message}</div>}
       </div>
-      {oauthGuides.map((item) => (
-        <Service item={item} key={item.name} badge={t('settings.models.reference') + ' · ' + t(item.billing)}>
-          <p>{t('settings.models.noOauth')}</p>
-        </Service>
-      ))}
+      {oauthError && (
+        <div className="flex items-center gap-3 p-3 text-xs text-danger" role="alert">
+          {t('settings.models.error')}
+          <Button size="sm" intent="outline" onClick={() => refreshOAuth()}>{t('settings.models.reload')}</Button>
+        </div>
+      )}
+      {oauthServices.map(item => {
+        const status = oauthStatus?.[item.provider];
+        return (
+          <div key={item.provider}>
+            <Service item={item} badge={t(item.billing)}>
+              {item.provider !== 'openrouter-oauth' && (
+                <>
+                  <p>{t(item.provider === 'google-cloud-oauth' ? 'settings.models.cloudSetup' : 'settings.models.hfSetup')}</p>
+                  {status && <p>{t('settings.models.redirectUri')} <code className="break-all">{status.callback}</code></p>}
+                </>
+              )}
+              <p>{t('settings.models.oauthUsage')}</p>
+            </Service>
+            {status && (
+              <OAuthActions provider={item.provider} label={t(item.name)} status={status} refresh={refreshOAuth} />
+            )}
+          </div>
+        );
+      })}
     </Panel>
   );
   return (
@@ -325,7 +349,7 @@ export function ModelConnectionsPanel({ discovery, status, profiles, onAdd, auth
         </p>
         {installed.length ? (
           <>
-            <TabsContent value="oauth">{oauth}</TabsContent>
+            <TabsContent value="oauth" keepMounted>{oauth}</TabsContent>
             <TabsContent value="local">
               <LocalPlans installed={installed} status={status} />
             </TabsContent>

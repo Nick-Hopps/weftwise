@@ -8,6 +8,7 @@ import type {
   ModelApiEdit,
   ModelEdit,
   ModelConnections,
+  ModelOAuthConnections,
   ModelLogin,
   ModelLoginState,
   ModelSettings,
@@ -87,6 +88,13 @@ export function SettingsModels({ report, settings, unavailable, write, discovery
     refetchOnWindowFocus: false,
     enabled: !!discovery?.installed.some((id) => id === 'codex' || id === 'claude' || id === 'agy'),
     queryFn: () => account<ModelConnections & { pending?: string }>('status'),
+  });
+  const oauth = useQuery({
+    queryKey: ['model-oauth'],
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    queryFn: async () => result<ModelOAuthConnections>(await api(endpoint + '?view=oauth')),
   });
   const { refetch } = status;
   const loginId = login?.id ?? status.data?.pending;
@@ -172,7 +180,7 @@ export function SettingsModels({ report, settings, unavailable, write, discovery
   }
 
   const snapshot = models.data;
-  const localOnly = models.error?.message === 'local' || status.error?.message === 'local';
+  const localOnly = models.error?.message === 'local' || status.error?.message === 'local' || oauth.error?.message === 'local';
   const configError = !localOnly && models.isError && (
     <div role="alert" className="mb-3 space-y-2 text-sm text-danger">
       <p>{t('settings.models.config')}</p>
@@ -239,6 +247,7 @@ export function SettingsModels({ report, settings, unavailable, write, discovery
             discovery={discovery}
             data={models.data}
             status={status.data}
+            oauthStatus={oauth.data}
             reload={() => models.refetch()}
             save={save}
           />
@@ -263,6 +272,9 @@ export function SettingsModels({ report, settings, unavailable, write, discovery
           <ModelConnectionsPanel
             discovery={discovery}
             status={status.data}
+            oauthStatus={oauth.data}
+            refreshOAuth={oauth.refetch}
+            oauthError={oauth.isError}
             profiles={models.data?.profiles}
             onAdd={snapshot && !editor ? provider => setEditor({ provider, snapshot }) : undefined}
             authorization={authorization}

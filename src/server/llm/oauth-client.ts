@@ -1,0 +1,194 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import type { ModelOAuthProvider, ModelOAuthStatus } from '@/lib/contracts';
+import { readCredential, refreshCredential, type OAuthCredential } from './oauth-store';
+import { LLMProviderError } from './errors';
+
+const cloudScope = 'https://www.googleapis.com/auth/cloud-platform';
+const predict = 'aiplatform.endpoints.predict';
+const secret = z.string().min(1).max(16384).regex(/^\S+$/);
+const tokenSchema = z.object({
+  access_token: secret,
+  token_type: z.string().regex(/^bearer$/i),
+  refresh_token: secret.optional(),
+  expires_in: z.number().int().positive().optional(),
+  scope: z.string().optional(),
+});
+
+function oauthConfig(provider: ModelOAuthProvider) {
+  if (provider === 'openrouter-oauth') {
+    return { binding: provider, baseURL: 'https://openrouter.ai/api/v1' };
+  }
+  const google = provider === 'google-cloud-oauth';
+  const id = (google ? process.env.GOOGLE_OAUTH_CLIENT_ID : process.env.HF_OAUTH_CLIENT_ID)?.trim();
+  const clientSecret = (google ? process.env.GOOGLE_OAUTH_CLIENT_SECRET : process.env.HF_OAUTH_CLIENT_SECRET)?.trim();
+  const project = google ? process.env.GOOGLE_CLOUD_PROJECT?.trim() : undefined;
+  if (!id || (google && (!clientSecret || !project || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(project)))) return;
+  return {
+    id, clientSecret, project,
+    // 变更客户端或计费项目必须重新连接，不能把旧授权静默移到新项目。
+    binding: JSON.stringify([provider, id, project]),
+    baseURL: google
+      ? 'https://aiplatform.googleapis.com/v1/projects/' + project + '/locations/global/endpoints/openapi'
+      : 'https://router.huggingface.co/v1',
+  };
+}
+
+// 读设置和保存路由共用本地判定。只有显式验证或换码时才联网检查授权。
+export function oauthAvailability(provider: ModelOAuthProvider): Pick<ModelOAuthStatus, 'state' | 'stored'> {
+  try {
+    const config = oauthConfig(provider);
+    const value = readCredential(provider);
+    if (!config) return { state: 'unconfigured', stored: !!value };
+    if (!value) return { state: 'signedOut', stored: false };
+    const expired = value.binding !== config.binding || (value.expires && value.expires <= Date.now() && !value.refresh);
+    return { state: expired ? 'expired' : 'saved', stored: true };
+  } catch {
+    return { state: 'error', stored: false };
+  }
+}
+
+type Config = NonNullable<ReturnType<typeof oauthConfig>>;
+
+function configured(provider: ModelOAuthProvider) {
+  const config = oauthConfig(provider);
+  if (!config) throw new Error('unconfigured');
+  return config;
+}
+
+export function authorizationUrl(provider: ModelOAuthProvider, callback: string, state: string, verifier: string) {
+  const config = configured(provider);
+  const google = provider === 'google-cloud-oauth';
+  const router = provider === 'openrouter-oauth';
+  const url = new URL(router ? 'https://openrouter.ai/auth' : google
+    ? 'https://accounts.google.com/o/oauth2/v2/auth' : 'https://huggingface.co/oauth/authorize');
+  url.search = new URLSearchParams({
+    state,
+    code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+    code_challenge_method: 'S256',
+    ...(router ? { callback_url: callback, key_label: 'Weftwise' } : {
+      client_id: config.id!, redirect_uri: callback, response_type: 'code',
+      scope: google ? cloudScope : 'openid inference-api',
+      ...(google ? { access_type: 'offline', prompt: 'consent' } : {}),
+    }),
+  }).toString();
+  return { url: url.href, binding: config.binding };
+}
+
+async function request(url: string, init: RequestInit): Promise<unknown> {
+  const response = await fetch(url, {
+    ...init, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(12_000),
+  });
+  if (!response.ok) throw new Error('verification');
+  return response.json();
+}
+
+async function tokens(config: Config, grant: Record<string, string>): Promise<OAuthCredential> {
+  const google = !!config.project;
+  const body = new URLSearchParams({ ...grant, client_id: config.id! });
+  const headers = new Headers();
+  if (google) body.set('client_secret', config.clientSecret!);
+  else if (config.clientSecret) {
+    headers.set('Authorization', 'Basic ' + Buffer.from(config.id + ':' + config.clientSecret).toString('base64'));
+  }
+  const result = tokenSchema.parse(await request(google
+    ? 'https://oauth2.googleapis.com/token' : 'https://huggingface.co/oauth/token', { method: 'POST', body, headers }));
+  // OAuth 只在实际授权范围与请求一致时允许省略 scope。
+  if (result.scope !== undefined && !result.scope.split(/\s+/).includes(google ? cloudScope : 'inference-api')) {
+    throw new Error('scope');
+  }
+  return {
+    binding: config.binding,
+    token: result.access_token,
+    refresh: result.refresh_token ?? grant.refresh_token,
+    expires: result.expires_in ? Date.now() + result.expires_in * 1000 : undefined,
+  };
+}
+
+async function verify(provider: ModelOAuthProvider, config: Config, token: string) {
+  const headers = { Authorization: 'Bearer ' + token };
+  if (provider === 'google-cloud-oauth') {
+    const result = await request('https://cloudresourcemanager.googleapis.com/v1/projects/' + config.project + ':testIamPermissions', {
+      method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ permissions: [predict] }),
+    });
+    if (!z.object({ permissions: z.array(z.string()) }).parse(result).permissions.includes(predict)) throw new Error('scope');
+  } else if (provider === 'huggingface-oauth') {
+    z.object({ sub: z.string().min(1) }).parse(await request('https://huggingface.co/oauth/userinfo', { headers }));
+  } else {
+    const { data } = z.object({ data: z.object({
+      label: z.string().min(1), expires_at: z.string().nullish(),
+    }) }).parse(await request(config.baseURL + '/key', { headers }));
+    if (data.expires_at) {
+      const expiry = Date.parse(data.expires_at);
+      if (!(expiry > Date.now())) throw new Error('expired');
+      return expiry;
+    }
+  }
+}
+
+export async function exchangeCode(
+  provider: ModelOAuthProvider, binding: string, callback: string, code: string, verifier: string,
+): Promise<OAuthCredential> {
+  const config = configured(provider);
+  if (binding !== config.binding) throw new Error('expired');
+  if (provider === 'openrouter-oauth') {
+    const { key } = z.object({ key: secret }).parse(await request(config.baseURL + '/auth/keys', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, code_verifier: verifier, code_challenge_method: 'S256' }),
+    }));
+    return { binding, token: key, expires: await verify(provider, config, key) };
+  }
+  const value = await tokens(config, {
+    grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: callback,
+  });
+  await verify(provider, config, value.token);
+  return value;
+}
+
+async function accessToken(provider: ModelOAuthProvider, config: Config) {
+  const current = readCredential(provider);
+  if (!current || current.binding !== config.binding) throw new Error('signedOut');
+  const valid = (v: OAuthCredential) => !v.expires || v.expires > Date.now() + (v.refresh ? 60_000 : 0);
+  if (valid(current)) return current.token;
+  if (!current.refresh) throw new Error('expired');
+  const next = await refreshCredential(provider, async latest => {
+    if (latest.binding !== config.binding) throw new Error('signedOut');
+    if (valid(latest)) return latest;
+    if (!latest.refresh) throw new Error('expired');
+    return tokens(config, { grant_type: 'refresh_token', refresh_token: latest.refresh });
+  });
+  return next.token;
+}
+
+export async function verifyOAuth(provider: ModelOAuthProvider) {
+  const config = configured(provider);
+  await verify(provider, config, await accessToken(provider, config));
+}
+
+/** SDK 可缓存工厂，凭据必须按请求获取。只向固定文本端点发送自建请求头。 */
+export function oauthTransport(provider: ModelOAuthProvider) {
+  const baseURL = oauthConfig(provider)?.baseURL;
+  if (!baseURL) throw new LLMProviderError('请先配置模型 OAuth 客户端。');
+  const send: typeof fetch = async (input, init) => {
+    const config = oauthConfig(provider);
+    if (!config || baseURL !== config.baseURL || String(input) !== baseURL + '/chat/completions' || init?.method !== 'POST') {
+      throw new LLMProviderError('OAuth 模型端点不匹配。');
+    }
+    let token: string;
+    try { token = await accessToken(provider, config); }
+    catch { throw new LLMProviderError('模型授权不可用，请在「模型连接」中验证或重新连接。'); }
+    const response = await fetch(input, {
+      method: 'POST', body: init.body, signal: init.signal, redirect: 'error', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    });
+    // 失败响应可能包含供应商返回的账号、密钥片段等信息。
+    if (!response.ok) {
+      await response.body?.cancel();
+      return Response.json({ error: { message: 'OAuth model request failed (HTTP ' + response.status + ')' } },
+        { status: response.status });
+    }
+    return response;
+  };
+  return { baseURL, fetch: send };
+}

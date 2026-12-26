@@ -144,6 +144,9 @@
     }
   },
   "providers": {
+    "google-cloud-oauth": { "provider": "google-cloud-oauth" },
+    "openrouter-oauth": { "provider": "openrouter-oauth" },
+    "huggingface-oauth": { "provider": "huggingface-oauth" },
     "weftwise-codex": { "provider": "codex-cli", "auth": "weftwise" },
     "local-codex": { "provider": "codex-cli" },
     "local-agy": { "provider": "antigravity-cli" },

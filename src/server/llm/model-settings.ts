@@ -2,12 +2,13 @@ import Database from 'better-sqlite3';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { z } from 'zod';
-import { ModelApiEditSchema, ModelIdSchema, type ModelEdit, type ModelProfileView, type ModelRouteView, type ModelSettings } from '@/lib/contracts';
+import { MODEL_OAUTH_PROVIDERS, ModelApiEditSchema, ModelIdSchema, type ModelEdit, type ModelProfileView, type ModelRouteView, type ModelSettings } from '@/lib/contracts';
 import { apiView, missingApiKey, prepareApiProfile } from './model-api-settings';
 import { sealApiKey } from './model-api-key';
 import { hasEmbeddingModel, taskOptions } from './route-options';
 import { getLLMConfigPath } from './config-loader';
-import { LLMConfigFileSchema, type LLMConfigFile, type LLMProviderProfile, type LLMRouteOverride } from './config-schema';
+import { oauthAvailability } from './oauth-client';
+import { isOAuthProvider, LLMConfigFileSchema, type LLMConfigFile, type LLMProviderProfile, type LLMRouteOverride } from './config-schema';
 
 const locked = ['embedding', 'ingest:image', 'ingest:image-check'];
 const tasks = [
@@ -18,7 +19,7 @@ const tasks = [
   'explain:card', 'reenrich:supplement', 'reading-path:summary', 'reading-path:order',
   'eval:rubric', ...locked,
 ];
-const cliProfiles: [string, LLMProviderProfile][] = [
+const managedProfiles: [string, LLMProviderProfile][] = [
   ['weftwise-codex', { provider: 'codex-cli', auth: 'weftwise' }],
   ['local-codex', { provider: 'codex-cli' }],
   ['local-claude', { provider: 'claude-code' }],
@@ -27,6 +28,7 @@ const cliProfiles: [string, LLMProviderProfile][] = [
   ['local-pi', { provider: 'pi-cli' }],
   ['local-qwen', { provider: 'qwen-code' }],
   ['local-opencode', { provider: 'opencode-cli' }],
+  ...MODEL_OAUTH_PROVIDERS.map((provider): [string, LLMProviderProfile] => [provider, { provider }]),
 ];
 
 const editSchema = z.object({
@@ -51,8 +53,8 @@ function read() {
   if (text !== null) LLMConfigFileSchema.parse(raw);
   raw.tasks ??= {};
   const available = new Map(Object.entries(raw.providers));
-  for (const [id, profile] of cliProfiles) {
-    if ([...available.values()].some(p => connection(p) === connection(profile))) continue;
+  for (const [id, profile] of managedProfiles) {
+    if ([...available.values()].some(p => managed(p) === managed(profile))) continue;
     let name = id;
     for (let i = 2; available.has(name); i++) name = id + '-' + i;
     available.set(name, profile);
@@ -68,6 +70,10 @@ function connection(p: LLMProviderProfile): ModelProfileView['connection'] {
   if (p.provider === 'qwen-code') return 'qwen';
   if (p.provider === 'opencode-cli') return 'opencode';
   if (p.provider === 'codex-cli') return p.auth === 'weftwise' ? 'dedicated' : 'personal';
+}
+
+function managed(p: LLMProviderProfile) {
+  return isOAuthProvider(p.provider) ? p.provider : connection(p);
 }
 
 function route(config: LLMConfigFile, task: string): ModelRouteView {
@@ -91,10 +97,11 @@ export function readModels(): ModelSettings {
   const profiles: ModelProfileView[] = Array.from(available, ([id, p]) => {
     const models = routes.filter(r => r.profile === id && !r.locked).map(r => r.model);
     const cli = connection(p);
+    const oauth = isOAuthProvider(p.provider) ? p.provider : undefined;
     const api = apiView(p);
     if (api) models.unshift(api.model);
-    const missingKey = !cli && missingApiKey(id, p);
-    return { id, provider: p.provider, connection: cli, missingKey, models: [...new Set(models)], api };
+    const missingKey = !cli && !oauth && missingApiKey(id, p);
+    return { id, provider: p.provider, connection: cli, oauth, missingKey, models: [...new Set(models)], api };
   });
   return { revision, exists, profiles, routes };
 }
@@ -113,11 +120,11 @@ function fingerprint(config: LLMConfigFile, profile: string, entry: LLMRouteOver
   return createHash('sha256').update(text).digest('hex');
 }
 
-/** API 的头归当前服务。仅在 CLI 暂存期间检查原服务和头是否仍与切换时相符。 */
+/** API 的头归当前服务。仅在 CLI 或 OAuth 暂存期间检查原服务和头是否仍与切换时相符。 */
 function headerOwner(config: LLMConfigFile, profile: string, entry: LLMRouteOverride) {
-  if (!connection(config.providers[profile])) return profile;
+  if (!managed(config.providers[profile])) return profile;
   const saved = entry.headersProfile;
-  if (saved && config.providers[saved] && !connection(config.providers[saved])
+  if (saved && config.providers[saved] && !managed(config.providers[saved])
     && entry.headersFingerprint === fingerprint(config, saved, entry)) return saved;
 }
 
@@ -129,9 +136,9 @@ function protectHeaders(before: LLMConfigFile, after: LLMConfigFile, task: strin
   const entry = task === 'defaults' ? after.defaults : after.tasks[task];
   if (entry?.headers) {
     if (!Object.keys(entry.headers).length) return;
-    // CLI 不消费 HTTP 头。只在离开 API 时记录归属，经过多个 CLI 也不改变它。
-    if (connection(after.providers[dest.profile])) {
-      if (from && !connection(before.providers[from])) {
+    // CLI 和 OAuth 不消费自定义 HTTP 头。只在离开 API 时记录归属，经过多个托管账号也不改变它。
+    if (managed(after.providers[dest.profile])) {
+      if (from && !managed(before.providers[from])) {
         entry.headersProfile = from;
         entry.headersFingerprint = fingerprint(before, from, entry);
       }
@@ -145,7 +152,7 @@ function protectHeaders(before: LLMConfigFile, after: LLMConfigFile, task: strin
     delete entry.headersFingerprint;
     return;
   }
-  if (connection(after.providers[dest.profile]) || task === 'defaults') return;
+  if (managed(after.providers[dest.profile]) || task === 'defaults') return;
   // 任务继承的私有请求头只能交给原有服务。
   const effective = taskOptions(after, task).headers ?? after.defaults.headers;
   if (!Object.keys(effective ?? {}).length) return;
@@ -166,6 +173,10 @@ function applyRoute(
   if (selection) {
     const profile = available.get(selection.profile);
     if (!profile) throw new Error('invalid');
+    // 凭据变化不会改变配置文件的 revision，另一个窗口可能已经断开。
+    if (isOAuthProvider(profile.provider) && oauthAvailability(profile.provider).state !== 'saved') {
+      throw new Error('notReady');
+    }
     raw.providers[selection.profile] = profile;
     if (defaults) {
       // 部分覆盖的图片/向量任务要固定它们原先继承的字段。
