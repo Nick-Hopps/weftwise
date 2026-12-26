@@ -348,6 +348,68 @@ describe('搜索使用本地模型账号', () => {
     expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get('Authorization')).toBe('Bearer model-secret-b');
   });
 
+  it('切换服务时只校验展示的账号，不把自动复用变成手选或接受过期账号', async () => {
+    const { GET, PUT } = await import('../route');
+    const repo = await import('@/server/db/repos/settings-repo');
+    const provider = 'deepseek';
+    config({ home: deep });
+    const single = { webSearchProvider: provider, webSearchExpectedProfile: 'home' };
+    expect((await PUT(request(single))).status).toBe(200);
+    expect(repo.getWebSearchModelProfile(provider)).toBeUndefined();
+    expect((await PUT(request(single, 'example.org'))).status).toBe(403);
+    expect((await PUT(request({ webSearchExpectedProfile: 'home' }))).status).toBe(400);
+    expect((await PUT(request({ ...single, webSearchModelProfile: 'home' }))).status).toBe(409);
+    repo.setWebSearchApiKey('standalone', provider);
+    config({ home: deep, team: second });
+    const choose = (webSearchModelProfile: string) => PUT(request({ webSearchProvider: provider, webSearchModelProfile }));
+    await choose('home');
+    await PUT(request({ webSearchProvider: 'tavily' }));
+    const before = await (await GET(request())).json();
+    expect(before.webSearchModelAccounts[0].selected).toBe('home');
+    await choose('team');
+    await PUT(request({ webSearchProvider: 'tavily' }));
+    const stale = { ...single, webSearchMaxResults: 9 };
+    expect((await PUT(request(stale))).status).toBe(409);
+    expect(repo.getWebSearchModelProfile(provider)).toBe('team');
+    repo.setWebSearchModelProfile(provider, null);
+    config({ team: second });
+    expect((await PUT(request(stale))).status).toBe(409);
+    expect((await PUT(request({ ...stale, webSearchExpectedProfile: null }))).status).toBe(409);
+    config({ other: glm });
+    expect((await PUT(request(stale))).status).toBe(409);
+    expect(repo.getWebSearchProvider()).toBe('tavily');
+    expect(repo.getWebSearchMaxResults()).toBe(5);
+    expect(repo.getWebSearchApiKey(provider)).toBe('standalone');
+  });
+
+  it('暂停时只删除独立密钥，保留失效的手选账号和暂停状态', async () => {
+    const { GET, PUT } = await import('../route');
+    const repo = await import('@/server/db/repos/settings-repo');
+    const { isWebSearchConfigured, webSearch } = await import('@/server/search/web-search');
+    const provider = 'deepseek';
+    repo.setWebSearchApiKey('saved', provider);
+    config({ home: deep, team: second });
+    expect((await PUT(request({ webSearchProvider: provider, webSearchModelProfile: 'team' }))).status).toBe(200);
+    const clear = { webSearchProvider: provider, webSearchApiKey: '' };
+    config({ home: deep });
+    expect((await PUT(request(clear))).status).toBe(409);
+    expect(repo.getWebSearchApiKey(provider)).toBe('saved');
+    config({ other: glm });
+    const response = await PUT(request(clear));
+    expect(response.status).toBe(200);
+    expect((await response.json()).webSearchModelAccounts[0]).toMatchObject({
+      provider, missing: true, profiles: [], hasIndependentKey: false,
+    });
+    expect(repo.getWebSearchApiKey(provider)).toBe('');
+    expect(repo.getWebSearchModelProfile(provider)).toBe('team');
+    expect((await PUT(request({ ...clear, webSearchModelProfile: null }))).status).toBe(409);
+    config({ home: deep });
+    expect(isWebSearchConfigured()).toBe(false);
+    expect((await (await GET(request())).json()).webSearchConfigured).toBe(false);
+    await expect(webSearch('q')).rejects.toThrow(/configured/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])('手选账号失效后不改用另一账号或独立密钥，需重选或明确恢复，已有独立值 %s', async saved => {
     const { GET, PUT } = await import('../route');
     const repo = await import('@/server/db/repos/settings-repo');

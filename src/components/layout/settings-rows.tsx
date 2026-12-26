@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useI18n } from '@/components/i18n-provider';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
+import { SettingsConflictError } from '@/lib/workspace-settings';
 import type { CategoryId } from './settings-categories';
 
 export function SettingRow({
@@ -52,7 +53,7 @@ export function SettingsForm({
   children: ReactNode;
 }) {
   const { t } = useI18n();
-  const [state, setState] = useState<'idle' | 'saving' | 'error' | 'saved'>('idle');
+  const [state, setState] = useState<'idle' | 'saving' | 'error' | 'conflict' | 'saved'>('idle');
   const busy = state === 'saving';
   useEffect(() => {
     report(id, dirty || busy);
@@ -64,8 +65,8 @@ export function SettingsForm({
       await save();
       reset();
       setState('saved');
-    } catch {
-      setState('error');
+    } catch (error) {
+      setState(id === 'web' && error instanceof SettingsConflictError ? 'conflict' : 'error');
     }
   }
   return (
@@ -79,9 +80,9 @@ export function SettingsForm({
       </fieldset>
       <div className="settings-savebar">
         <div className="min-w-0 flex-1 text-xs leading-5 text-foreground-secondary">
-          {state === 'error' && valid ? (
+          {state === 'conflict' || (state === 'error' && valid) ? (
             <p role="alert" className="text-danger">
-              {t('settings.saveError')}
+              {t(state === 'conflict' ? 'settings.web.accountChanged' : 'settings.saveError')}
             </p>
           ) : (
             <span role="status">

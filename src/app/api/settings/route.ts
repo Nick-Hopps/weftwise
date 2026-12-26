@@ -93,14 +93,21 @@ export async function GET(request: NextRequest) {
 
 /** 旧窗口不能改写被模型接管的独立密钥或解除暂停。 */
 function searchConflict(provider: WebSearchProvider, patch: AppSettingsPatch, accounts: Accounts) {
-  const { webSearchModelProfile: profile, webSearchApiKey: key } = patch;
+  const { webSearchModelProfile: profile, webSearchApiKey: key, webSearchExpectedProfile: expected } = patch;
   const current = credentials(provider, accounts);
+  if (expected !== undefined) {
+    // 切换时沿用界面展示的来源。重新解析到其他账号或独立密钥时要求刷新后再保存。
+    if (profile !== undefined || key !== undefined) return true;
+    return expected === null ? current.missing || current.profiles.length > 0 : current.selected !== expected;
+  }
   if (profile === null) {
     const usableKey = key === undefined ? current.hasIndependentKey : !!key;
     return !current.missing || current.profiles.length > 0 || !usableKey;
   }
   if (profile !== undefined) return key !== undefined || !current.profiles.includes(profile);
-  if (key !== undefined && (current.missing || current.profiles.length > 0)) return true;
+  // 无可用账号时可以清掉旧独立密钥，失效的绑定仍然保留。
+  if (key !== undefined && current.missing) return key !== '' || current.profiles.length > 0 || !current.hasIndependentKey;
+  if (key !== undefined && current.profiles.length > 0) return true;
   return provider !== getWebSearchProvider() && current.profiles.length > 0 && !current.selected;
 }
 
@@ -126,8 +133,11 @@ export async function PUT(request: NextRequest) {
   }
 
   const d = parsed.data;
-  const { webSearchProvider: provider, webSearchModelProfile: profile } = d;
-  if (profile !== undefined && (!provider || !isLocalModelRequest(request))) {
+  const { webSearchProvider: provider, webSearchModelProfile: profile, webSearchExpectedProfile: expected } = d;
+  if (expected !== undefined && !provider) {
+    return NextResponse.json({ error: 'Specify webSearchProvider when checking the account' }, { status: 400 });
+  }
+  if ((profile !== undefined || typeof expected === 'string') && (!provider || !isLocalModelRequest(request))) {
     return NextResponse.json({ error: 'Choose a model account locally with its provider' }, { status: 403 });
   }
   const workspace = request.nextUrl.searchParams.get('view') === 'workspace';

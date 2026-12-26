@@ -285,9 +285,10 @@ export function WebPanel({ settings, write, report }: Props) {
   // 操作已撤销或另一窗口已完成相同变更时，释放草稿，让后续刷新接管该字段。
   if (selection && selection === settings.webSearchProvider) setSelection(undefined);
   const independent = !account || account.profiles?.length === 0;
+  const canRemove = independent && (account ? account.hasIndependentKey : configured);
   if (profile && (!account?.profiles?.includes(profile) || account.selected === profile)) setDraft(undefined);
   if (confirmKey && !(independent && account?.missing && account.hasIndependentKey)) setDraft(undefined);
-  if (remove && (!configured || account)) setDraft(undefined);
+  if (remove && !canRemove) setDraft(undefined);
   if (draft?.kind === 'key' && (!independent || !key.trim() || draft.restore !== !!account?.missing)) setDraft(undefined);
   if (limit !== undefined && max === settings.webSearchMaxResults) setLimit(undefined);
 
@@ -296,10 +297,13 @@ export function WebPanel({ settings, write, report }: Props) {
   else if (key.trim()) patch.webSearchApiKey = key.trim();
   if (profile) patch.webSearchModelProfile = profile;
   else if (confirmKey || (account?.missing && key.trim())) patch.webSearchModelProfile = null;
-  if (provider !== settings.webSearchProvider || patch.webSearchApiKey !== undefined || patch.webSearchModelProfile !== undefined) {
-    patch.webSearchProvider = provider;
+  const switching = provider !== settings.webSearchProvider;
+  if (switching || draft) patch.webSearchProvider = provider;
+  // 本机有账号时核对其标识，没有连接时也要防止旧窗口意外启用新账号。
+  if (switching && !draft && (provider === 'deepseek' || provider === 'zhipu') && (!account || account.profiles)) {
+    patch.webSearchExpectedProfile = account?.selected ?? null;
   }
-  const needsAccount = !!account && !configured && patch.webSearchModelProfile === undefined;
+  const needsAccount = switching && !!account && !configured && !draft;
   if (max !== null && max !== settings.webSearchMaxResults) patch.webSearchMaxResults = max;
   const reset = () => {
     setSelection(undefined);
@@ -386,7 +390,7 @@ export function WebPanel({ settings, write, report }: Props) {
           {!account && !configured && !key.trim() && provider !== settings.webSearchProvider && (
             <p role="status" className="text-xs text-foreground-secondary">{t('settings.web.noKey')}</p>
           )}
-          {configured && (
+          {canRemove && (
             <label className="flex items-center gap-2 text-xs text-foreground-secondary">
               <input
                 type="checkbox"
@@ -394,7 +398,7 @@ export function WebPanel({ settings, write, report }: Props) {
                 checked={remove}
                 onChange={e => setDraft(e.target.checked ? { provider, kind: 'remove' } : undefined)}
               />
-              {t('settings.keyClear')}
+              {t(account?.missing ? 'settings.web.removeKey' : 'settings.keyClear')}
             </label>
           )}
         </SettingRow>

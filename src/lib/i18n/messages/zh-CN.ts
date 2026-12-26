@@ -406,6 +406,8 @@ export const zhCN = {
   'settings.web.reuseRemote': '已复用本地模型账号',
   'settings.web.choose': '请选择模型账号',
   'settings.web.paused': '原模型账号已不可用，搜索已暂停。请重新选择账号并保存。',
+  'settings.web.accountChanged': '搜索设置已变化，本次更改未保存。请核对服务和计费账号后重新保存。',
+  'settings.web.removeKey': '移除已保存的独立搜索密钥',
   'settings.web.confirmKey': '使用已保存的独立搜索密钥',
   'settings.web.missingKey': '原模型账号已不可用，搜索已暂停。请确认独立搜索密钥或输入新密钥后保存。',
   'settings.web.enterNewKey': '原模型账号已不可用，搜索已暂停。请输入独立搜索密钥并保存。',

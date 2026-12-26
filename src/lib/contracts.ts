@@ -1377,6 +1377,8 @@ export const AppSettingsSchema = z.object({
 /** 仅写请求可提交手选账号。null 用于账号失效后显式切回独立密钥。 */
 export const AppSettingsPatchSchema = AppSettingsSchema.partial().extend({
   webSearchModelProfile: z.string().min(1).nullable().optional(),
+  // 仅校验切换服务时展示的账号，null 表示当时没有模型连接。不会写入手选绑定。
+  webSearchExpectedProfile: z.string().min(1).nullable().optional(),
 });
 export type AppSettingsPatch = z.infer<typeof AppSettingsPatchSchema>;
 

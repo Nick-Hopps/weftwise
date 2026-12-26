@@ -408,6 +408,8 @@ export const en = {
   'settings.web.reuseRemote': 'Using a local model account',
   'settings.web.choose': 'Choose a model account',
   'settings.web.paused': 'Search is paused because the previous account is unavailable. Choose an account and save.',
+  'settings.web.accountChanged': 'Search settings changed. Review the provider and billing account before saving again.',
+  'settings.web.removeKey': 'Remove saved search key',
   'settings.web.confirmKey': 'Use the saved search key',
   'settings.web.missingKey': 'Search is paused because the previous account is unavailable. Confirm the saved key or enter a new one and save.',
   'settings.web.enterNewKey': 'Search is paused because the previous account is unavailable. Enter a search key and save.',
