@@ -10,7 +10,7 @@ import { requestSettings, settingsKey } from '@/lib/workspace-settings';
 import { useUIStore } from '@/stores/ui-store';
 import { IconButton } from '@/components/ui/icon-button';
 import { Button } from '@/components/ui/button';
-import { type AppSettings, type WorkspaceSettings, ModelDiscoverySchema, type ModelDiscovery } from '@/lib/contracts';
+import { type AppSettingsPatch, type WorkspaceSettings, ModelDiscoverySchema, type ModelDiscovery } from '@/lib/contracts';
 import { applyReadingPreferences } from '@/lib/body-font-size';
 import { useI18n } from '@/components/i18n-provider';
 import { ReadingSaveFailure } from './settings-appearance';
@@ -53,13 +53,17 @@ export function SettingsDialog() {
   });
   const { mutateAsync: write } = useMutation({
     scope: { id: 'app-settings' },
-    mutationFn: async (patch: Partial<AppSettings>) => {
+    mutationFn: async (patch: AppSettingsPatch) => {
       await client.cancelQueries({ queryKey: settingsKey });
       return requestSettings({
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
       });
+    },
+    onError: async (_error, patch) => {
+      // 提交时连接可能已发生变化，刷新账号选项，避免重复提交失效的选择。
+      if (patch.webSearchProvider) await client.invalidateQueries({ queryKey: settingsKey });
     },
     onSuccess: async (data) => {
       await client.cancelQueries({ queryKey: settingsKey });
@@ -130,14 +134,17 @@ function SettingsSurface({
   const [query, search] = useState('');
   const [selected, select] = useState<CategoryId>(DEFAULT_CATEGORY);
   const [dirty, setDirty] = useState<Set<CategoryId>>(new Set());
+  const [pendingWebNotice, setPendingWebNotice] = useState(false);
   const [lastSession, setLastSession] = useState(session);
   if (session !== lastSession) {
     setLastSession(session);
     search('');
     select(DEFAULT_CATEGORY);
     setDirty(new Set());
+    setPendingWebNotice(false);
   }
-  const report = useCallback((id: CategoryId, value: boolean) => {
+  const report = useCallback((id: CategoryId, value: boolean, keepNotice = false) => {
+    if (id === 'web') setPendingWebNotice(keepNotice);
     setDirty((old) => {
       if (old.has(id) === value) return old;
       const next = new Set(old);
@@ -152,8 +159,11 @@ function SettingsSurface({
     if (!dirty.size || window.confirm(t('settings.discard'))) close();
   };
   const focusRef = useDialogFocus(open, true, dismiss);
-  // 保留有编辑草稿的分区，其余只在当前可见时加载。
-  const mounted = getSettingsCategories(t).filter((item) => item.id === active || dirty.has(item.id));
+  // 隐藏期间被撤销的最后一项草稿仍需提示一次，不能算作未保存修改。
+  if (pendingWebNotice && active === 'web') setPendingWebNotice(false);
+  const mounted = getSettingsCategories(t).filter((item) =>
+    item.id === active || dirty.has(item.id) || (item.id === 'web' && pendingWebNotice),
+  );
   const problem =
     failed && (!settings || (!!active && ['general', 'appearance', 'models', 'web'].includes(active)));
   return (

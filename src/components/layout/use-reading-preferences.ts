@@ -1,9 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AppSettings, ReadingPreferences, WorkspaceSettings } from '@/lib/contracts';
+import type { AppSettingsPatch, ReadingPreferences, WorkspaceSettings } from '@/lib/contracts';
 
-export type WriteSettings = (patch: Partial<AppSettings>) => Promise<WorkspaceSettings>;
+export type WriteSettings = (patch: AppSettingsPatch) => Promise<WorkspaceSettings>;
 type Patch = Partial<ReadingPreferences>;
 type Status = 'idle' | 'pending' | 'error' | 'saved';
 

@@ -8,7 +8,7 @@ import { Select } from '@/components/ui/select';
 import { Panel } from '@/components/ui/panel';
 import { Switch } from '@/components/ui/switch';
 import { validateIntInRange } from '@/lib/settings-validation';
-import { WebSearchProviderSchema, type AppSettings, type WorkspaceSettings, type WebSearchProvider } from '@/lib/contracts';
+import { WebSearchProviderSchema, type AppSettings, type AppSettingsPatch, type WorkspaceSettings, type WebSearchProvider } from '@/lib/contracts';
 import type { WriteSettings } from './use-reading-preferences';
 import { SettingsError, SettingsForm, SettingRow, type ReportDraft } from './settings-rows';
 
@@ -257,14 +257,28 @@ export function AutomationPanel({ settings, write, report }: Props) {
   );
 }
 
+type SearchTarget = { provider: WebSearchProvider; revision?: string };
+type SearchDraft = SearchTarget & (
+  | { kind: 'account'; profile: string }
+  | { kind: 'key'; value: string; restore: boolean }
+  | { kind: 'remove' }
+  | { kind: 'confirm' }
+);
+
 export function WebPanel({ settings, write, report }: Props) {
   const { t } = useI18n();
   // 密钥编辑只在未撤销时固定目标，主动选择的服务独立保留。
-  const [selection, setSelection] = useState<WebSearchProvider>();
-  const [keyDraft, setKeyDraft] = useState<{ provider: WebSearchProvider; key: string; remove: boolean }>();
-  const provider = keyDraft?.provider ?? selection ?? settings.webSearchProvider;
-  const key = keyDraft?.key ?? '';
-  const remove = keyDraft?.remove ?? false;
+  const [selection, setSelection] = useState<SearchTarget>();
+  const [draft, setDraft] = useState<SearchDraft>();
+  const [notice, setNotice] = useState<'review' | 'discarded'>();
+  const target = draft ?? selection;
+  const provider = target?.provider ?? settings.webSearchProvider;
+  const revision = settings.webSearchAccountRevisions?.[provider];
+  const account = settings.webSearchModelAccounts?.find(row => row.provider === provider);
+  const key = draft?.kind === 'key' ? draft.value : '';
+  const remove = draft?.kind === 'remove';
+  const confirmKey = draft?.kind === 'confirm';
+  const profile = draft?.kind === 'account' ? draft.profile : undefined;
   const configured = settings.webSearchConfiguredProviders?.includes(provider)
     ?? (provider === settings.webSearchProvider && settings.webSearchConfigured);
   const service = t(`settings.web.service.${provider}`);
@@ -273,25 +287,58 @@ export function WebPanel({ settings, write, report }: Props) {
   const max = validateIntInRange(raw, 1, 10);
 
   // 操作已撤销或另一窗口已完成相同变更时，释放草稿，让后续刷新接管该字段。
-  if (selection && selection === settings.webSearchProvider) setSelection(undefined);
-  if (keyDraft && !key.trim() && (!remove || !configured)) setKeyDraft(undefined);
+  if (target && target.revision !== revision) {
+    // 后台刷新也可能切换计费账号。旧勾选、密钥或手选草稿不可转用于新配置。
+    setDraft(undefined);
+    if (selection) setSelection({ provider, revision });
+    setNotice('review');
+  }
+  if (selection?.provider === settings.webSearchProvider) setSelection(undefined);
+  const independent = !account || account.profiles?.length === 0;
+  const canRemove = independent ? (account ? account.hasIndependentKey : configured) : account?.canRemoveIndependentKey;
+  if (profile && (!account?.profiles?.includes(profile) || account.selected === profile)) setDraft(undefined);
+  if (confirmKey && !(independent && account?.missing && account.hasIndependentKey)) setDraft(undefined);
+  if (remove && !canRemove) setDraft(undefined);
+  if (draft?.kind === 'key' && (!independent || !key.trim() || draft.restore !== !!account?.missing)) setDraft(undefined);
   if (limit !== undefined && max === settings.webSearchMaxResults) setLimit(undefined);
 
-  const patch: Partial<AppSettings> = {};
+  const patch: AppSettingsPatch = {};
   if (remove) patch.webSearchApiKey = '';
   else if (key.trim()) patch.webSearchApiKey = key.trim();
-  if (provider !== settings.webSearchProvider || patch.webSearchApiKey !== undefined) patch.webSearchProvider = provider;
+  if (profile) patch.webSearchModelProfile = profile;
+  else if (confirmKey || (account?.missing && key.trim())) patch.webSearchModelProfile = null;
+  const switching = provider !== settings.webSearchProvider;
+  if (switching || draft) patch.webSearchProvider = provider;
+  if (patch.webSearchProvider && target?.revision) patch.webSearchAccountRevision = target.revision;
+  const needsAccount = switching && !!account && !configured && !draft;
   if (max !== null && max !== settings.webSearchMaxResults) patch.webSearchMaxResults = max;
+  const dirty = max === null || Object.keys(patch).length > 0;
+  // 草稿已全部撤销时只提示结果。之后的新编辑无需再次确认这次变更。
+  if (notice === 'review' && !dirty) setNotice('discarded');
+  if (notice === 'discarded' && dirty) setNotice(undefined);
   const reset = () => {
     setSelection(undefined);
-    setKeyDraft(undefined);
+    setDraft(undefined);
+    setNotice(undefined);
     setLimit(undefined);
   };
+  const clearKey = canRemove && (
+    <label className="flex items-center gap-2 text-xs text-foreground-secondary">
+      <input
+        type="checkbox"
+        className="accent-accent"
+        checked={remove}
+        onChange={e => setDraft(e.target.checked ? { provider, revision, kind: 'remove' } : undefined)}
+      />
+      {t(account?.missing ? 'settings.web.removeKey' : 'settings.keyClear')}
+    </label>
+  );
   return (
     <SettingsForm
       id="web"
-      dirty={max === null || Object.keys(patch).length > 0}
-      valid={max !== null}
+      accountChanged={!!notice}
+      dirty={dirty}
+      valid={max !== null && !needsAccount}
       report={report}
       reset={reset}
       save={() => write(patch)}
@@ -301,8 +348,10 @@ export function WebPanel({ settings, write, report }: Props) {
           aria-label={t('settings.web.provider')}
           value={provider}
           onChange={e => {
-            setSelection(WebSearchProviderSchema.parse(e.target.value));
-            setKeyDraft(undefined);
+            const next = WebSearchProviderSchema.parse(e.target.value);
+            setSelection({ provider: next, revision: settings.webSearchAccountRevisions?.[next] });
+            setDraft(undefined);
+            setNotice(undefined);
           }}
         >
           {WebSearchProviderSchema.options.map(id => (
@@ -310,37 +359,68 @@ export function WebPanel({ settings, write, report }: Props) {
           ))}
         </Select>
       </SettingRow>
-      <SettingRow
-        label={t('settings.web.apiKey')}
-        description={t('settings.web.apiKeyDescription')}
-        layout="stack"
-      >
-        <Input
-          type="password"
-          autoComplete="new-password"
-          spellCheck={false}
-          aria-label={t('settings.web.apiKey')}
-          value={key}
-          maxLength={200}
-          disabled={remove}
-          placeholder={configured ? t('settings.keyKeep') : t('settings.web.enterKey', { service })}
-          onChange={e => setKeyDraft({ provider, key: e.target.value, remove: false })}
-        />
-        {!configured && !key.trim() && provider !== settings.webSearchProvider && (
-          <p role="status" className="text-xs text-foreground-secondary">{t('settings.web.noKey')}</p>
-        )}
-        {configured && (
-          <label className="flex items-center gap-2 text-xs text-foreground-secondary">
-            <input
-              type="checkbox"
-              className="accent-accent"
-              checked={remove}
-              onChange={e => setKeyDraft({ provider, key: '', remove: e.target.checked })}
-            />
-            {t('settings.keyClear')}
-          </label>
-        )}
-      </SettingRow>
+      {account && !account.profiles ? (
+        <SettingRow label={t('settings.web.account')} description={account.missing ? undefined : t('settings.models.localOnly')} layout="stack">
+          {account.missing && <p role="status" className="text-xs text-danger">{t('settings.web.pausedRemote')}</p>}
+          {configured && <span className="text-sm">{t('settings.web.reuseRemote')}</span>}
+          {clearKey}
+        </SettingRow>
+      ) : account?.profiles?.length ? (
+        <SettingRow
+          label={t('settings.web.account')}
+          description={t('settings.web.accountBilling')}
+          layout="stack"
+        >
+          {account.missing && <p role="status" className="text-xs text-danger">{t('settings.web.paused')}</p>}
+          {account.profiles.length === 1 && account.selected ? (
+            <span className="break-all text-sm">{t('settings.web.reuse', { profile: account.selected })}</span>
+          ) : (
+            <Select
+              aria-label={t('settings.web.account')}
+              value={profile ?? account.selected ?? ''}
+              onChange={e => setDraft({ provider, revision, kind: 'account', profile: e.target.value })}
+            >
+              {!account.selected && <option value="" disabled>{t('settings.web.choose')}</option>}
+              {account.profiles.map(id => <option key={id} value={id}>{id}</option>)}
+            </Select>
+          )}
+        </SettingRow>
+      ) : (
+        <SettingRow
+          label={t('settings.web.apiKey')}
+          description={account?.missing
+            ? t(account.hasIndependentKey ? 'settings.web.missingKey' : 'settings.web.enterNewKey')
+            : t('settings.web.apiKeyDescription')}
+          layout="stack"
+        >
+          <Input
+            type="password"
+            autoComplete="new-password"
+            spellCheck={false}
+            aria-label={t('settings.web.apiKey')}
+            value={key}
+            maxLength={200}
+            disabled={remove || confirmKey}
+            placeholder={configured ? t('settings.keyKeep') : t('settings.web.enterKey', { service })}
+            onChange={e => setDraft({ provider, revision, kind: 'key', value: e.target.value, restore: !!account?.missing })}
+          />
+          {account?.missing && account.hasIndependentKey && (
+            <label className="flex items-center gap-2 text-xs text-foreground-secondary">
+              <input
+                type="checkbox"
+                className="accent-accent"
+                checked={confirmKey}
+                onChange={e => setDraft(e.target.checked ? { provider, revision, kind: 'confirm' } : undefined)}
+              />
+              {t('settings.web.confirmKey')}
+            </label>
+          )}
+          {!account && !configured && !key.trim() && provider !== settings.webSearchProvider && (
+            <p role="status" className="text-xs text-foreground-secondary">{t('settings.web.noKey')}</p>
+          )}
+          {clearKey}
+        </SettingRow>
+      )}
       <NumberField label={t('settings.web.maxResults')} min={1} max={10} raw={raw} onChange={setLimit} />
     </SettingsForm>
   );

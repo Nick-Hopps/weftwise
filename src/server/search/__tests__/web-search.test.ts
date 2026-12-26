@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+// 协议用例固定使用测试密钥，不受开发机模型连接影响。
+vi.mock('../../llm/config-loader', () => ({ getLLMConfig: () => ({ providers: {} }) }));
 vi.mock('../../db/repos/settings-repo', () => ({
   getWebSearchConfig: vi.fn(),
 }));

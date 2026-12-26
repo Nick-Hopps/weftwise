@@ -301,8 +301,13 @@ export function setWebSearchApiKey(value: string, provider = getWebSearchProvide
   return v;
 }
 
-export function getConfiguredWebSearchProviders(): WebSearchProvider[] {
-  return WebSearchProviderSchema.options.filter(provider => getWebSearchApiKey(provider).trim());
+/** 仅记录手选的模型连接名。空串表示没有绑定，模型密钥从不写入设置表。 */
+export function getWebSearchModelProfile(provider: WebSearchProvider): string | undefined {
+  return readKey(`webSearchModelProfile:${provider}`) || undefined;
+}
+
+export function setWebSearchModelProfile(provider: WebSearchProvider, profile: string | null): void {
+  writeKey(`webSearchModelProfile:${provider}`, profile ?? '');
 }
 
 export function getWebSearchMaxResults(): number {
@@ -316,15 +321,19 @@ export function setWebSearchMaxResults(value: number): number {
   return v;
 }
 
-/** 一次读取三字段，供 web-search.ts 使用。 */
+/** 在同一快照读取所选服务、独立密钥和模型引用，调用侧再解析实际凭据。 */
 export function getWebSearchConfig(): {
   provider: WebSearchProvider;
   apiKey: string;
+  modelProfile?: string;
   maxResults: number;
 } {
   return getRawDb().transaction(() => {
     const provider = getWebSearchProvider();
-    return { provider, apiKey: getWebSearchApiKey(provider), maxResults: getWebSearchMaxResults() };
+    return {
+      provider, apiKey: getWebSearchApiKey(provider),
+      modelProfile: getWebSearchModelProfile(provider), maxResults: getWebSearchMaxResults(),
+    };
   })();
 }
 

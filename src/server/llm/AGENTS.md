@@ -48,7 +48,7 @@
 | `model-discovery.ts` | 在 Web 进程 PATH 的绝对目录中检查九种固定 CLI 的文件类型和执行权限。只返回工具标识，不执行命令、不读取凭据或判断订阅 |
 | `model-auth.ts` | Codex、Claude、agy 本机 CLI 状态探测（Copilot、Pi、Qwen Code、OpenCode 仅检测安装）与 Codex App Server stdio 登录/轮询/取消/注销状态机 |
 | `model-api-settings.ts` | 页面连接的脱敏投影、凭据状态、编辑边界与地址切换检查 |
-| `model-api-key.ts` | 读取环境变量或解密页面凭据，按需创建本机解密密钥 |
+| `model-api-key.ts` | 读取环境变量或解密页面凭据，按需创建本机解密密钥。联网搜索仅对匹配官方地址的连接调用只读的 `profileApiKey` |
 | `model-oauth.ts` | 三家云模型的十分钟单次授权、取消、浏览器绑定与状态投影 |
 | `oauth-client.ts` | 固定授权地址、PKCE、换码、验证、令牌续期及 SDK 请求适配 |
 | `oauth-store.ts` | 云凭据的加密保存、断开和跨进程刷新互斥 |
