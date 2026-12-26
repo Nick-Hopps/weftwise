@@ -58,6 +58,13 @@ export function useMobileViewport(active: boolean) {
         lastHeight = height;
         if (main && field && typing && !field.closest('.workspace-editor')) {
           revealFrame = requestAnimationFrame(() => revealField(main, field));
+        } else if (height <= 52 && field instanceof HTMLTextAreaElement && field.closest('.chat-input')) {
+          // 转到只剩一行的横屏时，Safari 可能仍停在草稿首行。选区和中段光标交给系统。
+          revealFrame = requestAnimationFrame(() => {
+            if (field === document.activeElement && field.selectionStart === field.value.length) {
+              field.scrollTop = field.scrollHeight;
+            }
+          });
         }
       }
     };

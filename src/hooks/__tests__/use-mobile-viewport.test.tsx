@@ -154,3 +154,47 @@ it('横屏 Safari 同时缩短窗口并移动页面时，保留完整位移和�
     editor.remove();
   }
 });
+
+it('横屏问答只剩一行时露出末尾光标，不打断中段修改、手动回看或已失焦的草稿', () => {
+  const { viewport } = setup();
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  dialog.className = 'chat-input';
+  const draft = document.createElement('textarea');
+  draft.value = '一段长问题\n最后一行';
+  Object.defineProperty(draft, 'scrollHeight', { value: 160 });
+  dialog.append(draft);
+  document.body.append(dialog);
+  const resize = (height: number) => {
+    viewport.height = height;
+    viewport.dispatchEvent(new Event('resize'));
+  };
+  try {
+    draft.focus();
+    draft.setSelectionRange(draft.value.length, draft.value.length);
+    resize(376);
+    vi.advanceTimersByTime(50);
+    expect(draft.scrollTop).toBe(0);
+    resize(19);
+    vi.advanceTimersByTime(50);
+    expect(draft.scrollTop).toBeGreaterThan(0);
+
+    draft.scrollTop = 5;
+    viewport.offsetTop = 40;
+    viewport.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(50);
+    expect(draft.scrollTop).toBe(5);
+    draft.setSelectionRange(1, draft.value.length);
+    resize(45);
+    vi.advanceTimersByTime(50);
+    expect(draft.scrollTop).toBe(5);
+    draft.setSelectionRange(draft.value.length, draft.value.length);
+    resize(44);
+    vi.advanceTimersByTime(17);
+    draft.blur();
+    vi.advanceTimersByTime(50);
+    expect(draft.scrollTop).toBe(5);
+  } finally {
+    dialog.remove();
+  }
+});

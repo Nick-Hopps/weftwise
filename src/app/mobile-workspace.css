@@ -301,6 +301,13 @@
   [data-motion="sheet"] .chat-composer,
   [data-viewport-reduced] .chat-input .chat-actions { padding-block: 0; }
   .chat-composer .chat-input { height: 42px; border-block: 0; }
+  [data-viewport-reduced] .chat-input textarea {
+    align-self: flex-start;
+    margin-top: 3px;
+    max-height: 24px;
+    padding-block: 0;
+    line-height: 24px;
+  }
 }
 @container editing-window (height < 320px) {
   .workspace-header, .editor-views, .editor-source > :last-child { display: none; }
