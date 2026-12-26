@@ -943,6 +943,7 @@ it('非本机页面能清除暂停服务的独立密钥，不能改绑或确认�
   });
   mount();
   click('Web search');
+  expect(screen.getByText(/Search is paused.*localhost.*choose another account.*confirm a separate search key/)).toBeTruthy();
   expect(screen.queryByLabelText('API key')).toBeNull();
   expect(screen.queryByLabelText('Use the saved search key')).toBeNull();
   fireEvent.click(screen.getByLabelText('Remove saved search key'));

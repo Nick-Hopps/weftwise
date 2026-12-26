@@ -343,7 +343,8 @@ export function WebPanel({ settings, write, report }: Props) {
         </Select>
       </SettingRow>
       {account && !account.profiles ? (
-        <SettingRow label={t('settings.web.account')} description={t('settings.models.localOnly')} layout="stack">
+        <SettingRow label={t('settings.web.account')} description={account.missing ? undefined : t('settings.models.localOnly')} layout="stack">
+          {account.missing && <p role="status" className="text-xs text-danger">{t('settings.web.pausedRemote')}</p>}
           {configured && <span className="text-sm">{t('settings.web.reuseRemote')}</span>}
           {clearKey}
         </SettingRow>
