@@ -141,12 +141,14 @@ export function useWikiGraph(
             elements[i].position = { x: saved[2 * i], y: saved[2 * i + 1] };
           }
         }
+        const initialDark = useUIStore.getState().darkMode;
+        const initialMode = modeRef.current;
         const cy = cytoscape({
           container,
           elements,
           // COSE 随机化前先读取节点包围盒，第一轮斥力仍依赖原来的网格起点。
           layout: saved ? { name: 'preset', fit: true, padding: preset.padding } : { name: 'grid', fit: false },
-          style: buildStylesheet(readGraphTheme(), modeRef.current),
+          style: buildStylesheet(readGraphTheme(), initialMode),
           minZoom: 0.25,
           maxZoom: 4,
           userZoomingEnabled: true,
@@ -156,6 +158,13 @@ export function useWikiGraph(
         });
 
         cyRef.current = cy;
+
+        // 阅读小图进出全屏时，Cytoscape.mount 会重新安装构造时的样式。
+        cy.on('mount', () => {
+          if (initialDark !== useUIStore.getState().darkMode || initialMode !== modeRef.current) {
+            cy.style(buildStylesheet(readGraphTheme(), modeRef.current));
+          }
+        });
 
         cy.on('tap', 'node', (evt) => {
           const slug = evt.target.id();

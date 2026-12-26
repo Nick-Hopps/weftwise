@@ -9,7 +9,7 @@ import { applyHighlight } from '../graph-stylesheet';
 
 const { request, runs, makeGraph } = vi.hoisted(() => {
   const runs = vi.fn();
-  const makeGraph = vi.fn(({ elements }: { elements: ElementDefinition[] }) => {
+  const makeGraph = vi.fn(({ elements }: { elements: ElementDefinition[]; style: unknown }) => {
     const nodes = elements.filter(e => e.data.id).map((e, i) => {
       const point = e.position ?? { x: i + 0.25, y: -i };
       return { id: () => e.data.id, position: () => point, nonempty: () => true, outerWidth: () => 15.5 };
@@ -36,7 +36,9 @@ const { request, runs, makeGraph } = vi.hoisted(() => {
 vi.mock('cytoscape', () => ({ default: makeGraph }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
 vi.mock('@/lib/api-fetch', () => ({ useApiFetch: () => request }));
-vi.mock('@/lib/theme/read-theme-vars', () => ({ readGraphTheme: () => ({}) }));
+vi.mock('@/lib/theme/read-theme-vars', () => ({
+  readGraphTheme: () => ({ node: useUIStore.getState().darkMode ? '#1e1f20' : '#e0ddda' }),
+}));
 vi.mock('../force-simulation', () => ({ startForceSimulation: () => ({ stop: vi.fn() }) }));
 vi.mock('../graph-stylesheet', async (original) => ({
   ...await original<typeof import('../graph-stylesheet')>(), applyHighlight: vi.fn(),
@@ -150,6 +152,40 @@ it('结构图选择只更新高亮，加载期间换页取最新焦点，明暗�
   expect(cy.style).toHaveBeenCalledTimes(2);
   act(() => result.current.resetMode());
   expect(cy.style).toHaveBeenCalledTimes(3);
+  expect(runs).toHaveBeenCalledOnce();
+});
+
+it('阅读图迁移画布时恢复当前配色与图层，之后切页只改变高亮', async () => {
+  useUIStore.setState({ darkMode: false });
+  const nodes = ['a', 'b'].map(id => ({ id, label: id, linkCount: 0 }));
+  request.mockResolvedValueOnce(Response.json({ nodes, edges: [] }));
+  const host = { current: document.createElement('div') };
+  const { result, rerender } = renderHook(slug => useWikiGraph(host, slug), { initialProps: 'a' });
+  await waitFor(() => expect(result.current.readyGraph).not.toBeNull());
+  const cy = makeGraph.mock.results[0].value;
+  const options = makeGraph.mock.calls[0][0];
+  const mount = () => {
+    // Cytoscape 3.33.1 的 mount 先装回构造时的样式，再同步通知 mount 监听。
+    cy.style(options.style);
+    for (const [name, callback] of cy.on.mock.calls) if (name === 'mount') callback();
+    return cy.style.mock.calls.at(-1)[0];
+  };
+  expect(mount()).toBe(options.style);
+  expect(cy.style).toHaveBeenCalledOnce();
+  act(() => useUIStore.setState({ darkMode: true }));
+  const dark = cy.style.mock.calls.at(-1)[0];
+  expect(dark).not.toEqual(options.style);
+  expect(mount()).toEqual(dark);
+  const installed = cy.style.mock.calls.length;
+  rerender('b');
+  expect(cy.style).toHaveBeenCalledTimes(installed);
+  request.mockResolvedValueOnce(Response.json({ masteryBySlug: {} }));
+  await act(() => result.current.setMode('mastery'));
+  const mastery = cy.style.mock.calls.at(-1)[0];
+  expect(mastery).not.toEqual(dark);
+  expect(mount()).toEqual(mastery);
+  act(() => result.current.resetMode());
+  expect(mount()).toEqual(dark);
   expect(runs).toHaveBeenCalledOnce();
 });
 
