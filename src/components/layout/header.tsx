@@ -2,7 +2,6 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
 import {
   BookOpen,
   ChevronLeft,
@@ -21,7 +20,7 @@ import {
 import { useUIStore } from '@/stores/ui-store';
 import { IconButton } from '@/components/ui/icon-button';
 import { Kbd } from '@/components/ui/kbd';
-import { useApiFetch } from '@/lib/api-fetch';
+import { usePageDirectory } from '@/hooks/use-page-directory';
 import { withSubjectParam } from '@/lib/subject-nav';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
 import { SubjectBadge } from '@/components/subjects/subject-badge';
@@ -36,25 +35,10 @@ import { wikiSlugFromPath, decodeRouteSegment } from '@/lib/route-params';
 import { useShortcuts } from '@/hooks/use-shortcuts';
 import { useI18n } from '@/components/i18n-provider';
 
-interface PageLite {
-  slug: string;
-  title: string;
-}
-
 function Breadcrumb({ pathname }: { pathname: string }) {
   const { t } = useI18n();
-  const apiFetch = useApiFetch();
-  const { id: subjectId, slug: subjectSlug } = useCurrentSubject();
-  const { data: pages } = useQuery({
-    queryKey: ['pages', subjectId],
-    queryFn: async () => {
-      const res = await apiFetch('/api/pages');
-      if (!res.ok) return [] as PageLite[];
-      return (await res.json()) as PageLite[];
-    },
-    staleTime: 30_000,
-    enabled: !!subjectId,
-  });
+  const { slug: subjectSlug } = useCurrentSubject();
+  const { data: pages } = usePageDirectory(pathname.startsWith('/wiki/'));
 
   const segments: Array<{ label: string; href?: string }> = [];
   if (pathname === '/' || pathname === '') {
@@ -157,7 +141,7 @@ export function Header({
   ] as const;
 
   return (
-    <header className="relative z-header flex h-header shrink-0 items-center gap-1 border-b border-border-subtle bg-surface px-2 sm:gap-2 sm:px-4 lg:pr-5">
+    <header className="workspace-header relative z-header flex h-header shrink-0 items-center border-b border-border-subtle bg-surface px-1 sm:gap-2 sm:px-4 lg:pr-5">
       <IconButton onClick={toggleSidebar} aria-keyshortcuts={key('navigation').aria} aria-label={t('nav.openNavigation')} className="lg:hidden">
         <Menu />
       </IconButton>
@@ -186,7 +170,7 @@ export function Header({
           <ChevronRight />
         </IconButton>
       </div>
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="workspace-title flex min-w-0 flex-1 items-center gap-2">
         {navigation ? (
           <span className="flex max-w-[35%] shrink-0 items-center gap-1.5 text-sm text-foreground-secondary" title={name}>
             <SubjectBadge subject={id ? byId.get(id) : undefined} size="xs" />
@@ -196,9 +180,11 @@ export function Header({
           <SubjectSwitcher />
         )}
         <ChevronRight aria-hidden className="hidden h-3.5 w-3.5 shrink-0 text-foreground-tertiary lg:block" />
-        <div className="hidden min-w-0 lg:flex">
-          <Breadcrumb pathname={pathname} />
-        </div>
+        {desktop && (
+          <div className="hidden min-w-0 lg:flex">
+            <Breadcrumb pathname={pathname} />
+          </div>
+        )}
       </div>
       {!navigation &&
         (desktop ? (
@@ -253,7 +239,7 @@ export function Header({
         <div ref={dock?.setActionSlot} className="flex shrink-0 items-center gap-1 border-r border-border-subtle pr-2 empty:hidden"/>
       )}
       <JobsPanel quiet={mode === 'focus' || comparing} />
-      <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+      <div className="flex shrink-0 items-center sm:gap-1">
         {!desktop && (
           <IconButton onClick={toggleCommandPalette} aria-label={t('nav.search')} className="sm:hidden">
             <Search />
@@ -273,7 +259,7 @@ export function Header({
           aria-label={askLabel}
           aria-keyshortcuts={key('ask').aria}
           data-tip={askLabel}
-          className="tip tip-br inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-2.5 text-[13px] font-semibold text-accent-fg transition-colors hover:bg-accent-hover focus-ring sm:mx-1 sm:px-3"
+          className="workspace-ask tip tip-br inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-accent px-2.5 text-[13px] font-semibold text-accent-fg transition-colors hover:bg-accent-hover focus-ring sm:mx-1 sm:px-3"
         >
           <Sparkles className="h-4 w-4" aria-hidden />
           <span className="hidden sm:inline">{t('nav.ask')}</span>

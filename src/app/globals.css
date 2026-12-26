@@ -624,7 +624,7 @@
 .tip.tip-tr:focus-visible::after {
   transform: none;
 }
-@media (max-width: 639px) {
+@media (max-width: 639px), (hover: none) {
   /* 触屏窄视口没有稳定 hover，隐藏伪元素也可避免其长文本撑大滚动宽度。 */
   .tip::after {
     display: none;
@@ -1095,8 +1095,44 @@
   }
 }
 
+/* 保持图标的视觉大小，扩大顶栏命中范围。窄屏先为主题名留位置。 */
+@media (max-width: 1023.98px) {
+  .workspace-header {
+    --tap-width: clamp(40px, 12vw, 44px);
+  }
+  .workspace-header :is(.motion-icon, .workspace-ask) {
+    width: var(--tap-width);
+    height: 44px;
+    flex-shrink: 0;
+  }
+  .workspace-header .motion-icon > svg { width: 19px; height: 19px; }
+  .workspace-header .workspace-ask {
+    width: auto;
+    min-width: var(--tap-width);
+    border: 4px solid transparent;
+    padding-inline: 6px;
+    border-radius: 15px;
+    background-clip: padding-box;
+  }
+  .workspace-header .task-count { top: 1px; right: 1px; }
+  .workspace-header [data-subject-switcher] {
+    gap: 4px;
+    padding-inline: 4px;
+    height: 44px;
+  }
+  .workspace-header [data-subject-switcher] > svg { width: 12px; }
+  .workspace-title { container: workspace-title / inline-size; }
+  .article-batch:not(:has([aria-current="page"])) {
+    content-visibility: auto;
+    overflow-clip-margin: 4px;
+  }
+}
+@container workspace-title (max-width: 128px) {
+  [data-subject-switcher] .subject-badge { display: none; }
+}
+
 /* 横屏手机和低矮窗口让整条导航一起滚动，给页面和来源留出空间。 */
-@media (max-height: 540px), (max-width: 1023.98px) and (max-height: 700px) {
+@media (max-height: 540px) {
   .workspace-sidebar {
     overflow: hidden auto;
     overscroll-behavior: contain;
