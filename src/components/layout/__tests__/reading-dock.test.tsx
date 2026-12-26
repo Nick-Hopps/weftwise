@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, within, fireEvent } from '@testing-library/react';
 import { ArticleToc } from '@/components/wiki/article-toc';
 import { ReadingProgress } from '@/components/wiki/reading-progress';
+import { ScrollbarAutohide } from '@/components/shared/scrollbar-autohide';
 import { ContextPanel } from '../context-panel';
 import { ReadingDockProvider } from '../reading-dock';
 
@@ -161,6 +162,7 @@ it('目录跟随只调整右栏刚好超出上下边缘的距离，正文不动'
   const headings = ['Top', 'Middle', 'Last'].map(id => ({ id, text: id, depth: 2 as const }));
   render(
     <ReadingDockProvider>
+      <ScrollbarAutohide />
       <main id="main-content">
         <div ref={ref}>
           <ArticleToc headings={headings} containerRef={ref} />
@@ -173,7 +175,10 @@ it('目录跟随只调整右栏刚好超出上下边缘的距离，正文不动'
   const main = screen.getByRole('main');
   const panel = screen.getByRole('tabpanel');
   Object.defineProperties(main, { scrollHeight: { value: 1600 }, clientHeight: { value: 400 } });
-  panel.getBoundingClientRect = () => new DOMRect(0, 100, 150, 200);
+  Object.defineProperties(panel, { scrollHeight: { value: 600 }, clientHeight: { value: 200 } });
+  main.getBoundingClientRect = () => new DOMRect(0, 0, 600, 400);
+  panel.getBoundingClientRect = () => new DOMRect(600, 100, 150, 200);
+  const thumb = document.querySelector<HTMLElement>('.sb-thumb')!;
   const links = screen.getAllByRole('link');
   const reveal = vi.fn();
   headings.forEach(({ id }, i) => {
@@ -187,7 +192,12 @@ it('目录跟随只调整右栏刚好超出上下边缘的距离，正文不动'
     await vi.waitFor(() => expect(links[i].getAttribute('aria-current')).toBe('location'));
     expect(panel.scrollTop).toBe(i === 0 ? 0 : 30);
     expect(main.scrollTop).toBe(400 * i);
+    if (i !== 1) fireEvent.scroll(panel);
+    expect(thumb.style.transform).toMatch(/^translate3d\(590px,/);
   }
+  panel.scrollTop += 5;
+  fireEvent.scroll(panel);
+  expect(thumb.style.transform).toMatch(/^translate3d\(740px,/);
   expect(reveal).not.toHaveBeenCalled();
 });
 

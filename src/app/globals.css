@@ -443,6 +443,7 @@
   /* 浮层竖向滚动条 thumb：fixed 定位，覆盖在「正在滚动」的容器右缘，可拖拽。 */
   .sb-thumb {
     position: fixed;
+    touch-action: none;
     left: 0;
     top: 0;
     z-index: var(--z-tooltip);

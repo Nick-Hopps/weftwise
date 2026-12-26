@@ -10,6 +10,7 @@ import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { Bookmark, ChevronDown, ListTree } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { decodeRouteSegment } from '@/lib/route-params';
+import { followOutlineBy } from '@/lib/scroll-anchor';
 import type { ArticleTocHeading } from '@/lib/article-toc';
 import { useI18n } from '@/components/i18n-provider';
 
@@ -145,8 +146,8 @@ export function ArticleToc({ headings, containerRef, useContainerScroll = false,
     if (!link) return;
     const bounds = panel.getBoundingClientRect();
     const rect = link.getBoundingClientRect();
-    if (rect.top < bounds.top) panel.scrollTop += rect.top - bounds.top;
-    else if (rect.bottom > bounds.bottom) panel.scrollTop += rect.bottom - bounds.bottom;
+    if (rect.top < bounds.top) followOutlineBy(panel, rect.top - bounds.top);
+    else if (rect.bottom > bounds.bottom) followOutlineBy(panel, rect.bottom - bounds.bottom);
   }, [activeId, slots]);
 
   const activeHeading = headings.find((heading) => heading.id === activeId) ?? headings[0];

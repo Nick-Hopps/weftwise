@@ -9,6 +9,24 @@
 /** 共享滚动条挂在 body。拖动只通知本次实际操作的滚动容器，事件不冒泡。 */
 export const SCROLLBAR_DRAG = 'weftwise:scrollbar-drag';
 
+// 目录跟随也会派发 scroll。只忽略对应位置的一次通知，同帧手动滚动到别处仍应接管滑块。
+const outlineTargets = new WeakMap<Element, number>();
+
+export function followOutlineBy(panel: HTMLElement, delta: number) {
+  const before = panel.scrollTop;
+  panel.scrollTop = before + delta;
+  // 浏览器会取整并限制到滚动范围，以实际值为准。
+  const after = panel.scrollTop;
+  if (after !== before) outlineTargets.set(panel, after);
+}
+
+export function consumeOutlineScroll(element: Element) {
+  const top = outlineTargets.get(element);
+  if (top === undefined) return false;
+  outlineTargets.delete(element);
+  return element.scrollTop === top;
+}
+
 /** 正文块按阅读顺序排列。用当前坐标找底边尚未越过阅读线的第一段。 */
 export function firstBlockBelow(blocks: ArrayLike<HTMLElement>, line: number): HTMLElement | undefined {
   let lo = 0;
