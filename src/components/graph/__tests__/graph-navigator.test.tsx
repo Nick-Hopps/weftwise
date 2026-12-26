@@ -36,6 +36,26 @@ function setup() {
   return { cy, tap, close, tree, center };
 }
 afterEach(cleanup);
+it('点按全屏图谱的清空按钮不先移走焦点，保留结果区且不导航', () => {
+  const { cy, tap } = setup();
+  try {
+    const input = screen.getByRole<HTMLInputElement>('combobox');
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: 'other' } });
+    const clear = screen.getByRole('button', { name: 'Clear node search' });
+    // 未阻止浏览器的默认行为时，输入框会在 click 前失焦并收起浮层。
+    if (fireEvent.mouseDown(clear)) act(() => input.blur());
+    expect(document.activeElement).toBe(input);
+    fireEvent.click(clear);
+    expect(input.value).toBe('');
+    expect(document.activeElement).toBe(input);
+    expect(screen.getAllByRole('option')).toHaveLength(nodes.length);
+    expect(tap).not.toHaveBeenCalled();
+  } finally {
+    cy.destroy();
+  }
+});
+
 it.each([false, true])('选择节点后仅在软键盘压缩视口时释放输入焦点（缩短 %s）', (reduced) => {
   const { cy, tap, close } = setup();
   if (reduced) document.documentElement.dataset.viewportReduced = 'overlay';

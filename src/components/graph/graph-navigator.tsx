@@ -109,6 +109,7 @@ export function GraphNavigator({ cy, selected, subjectSlug, mastery, onClose }: 
             <IconButton
               size="sm"
               aria-label={t('graph.clearFind')}
+              onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
                 setQuery('');
                 setActive(0);
