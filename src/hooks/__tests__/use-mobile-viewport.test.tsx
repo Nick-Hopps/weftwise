@@ -94,6 +94,39 @@ it('没有 VisualViewport 时完全交给 CSS', () => {
   expect(size()).toBe('');
 });
 
+it('键盘遮住采集或筛选框时只滚动主栏，平移视口和主动滚动不会被拉回', () => {
+  const { viewport } = setup();
+  const main = document.createElement('main');
+  main.id = 'main-content';
+  const input = document.createElement('input');
+  main.append(input);
+  document.body.append(main);
+  main.getBoundingClientRect = () => new DOMRect(0, 72, 360, 120);
+  input.getBoundingClientRect = () => new DOMRect(16, 258 - main.scrollTop, 240, 44);
+  try {
+    input.focus();
+    viewport.height = 120;
+    viewport.offsetTop = 72;
+    viewport.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(50);
+    expect(input.getBoundingClientRect().bottom).toBeLessThanOrEqual(192);
+    expect(input.getBoundingClientRect().top).toBeGreaterThanOrEqual(72);
+    main.scrollTop = 20;
+    viewport.offsetTop = 65;
+    viewport.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(50);
+    expect(main.scrollTop).toBe(20);
+    viewport.height = 86;
+    viewport.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(17);
+    input.blur();
+    vi.advanceTimersByTime(50);
+    expect(main.scrollTop).toBe(20);
+  } finally {
+    main.remove();
+  }
+});
+
 it('横屏 Safari 同时缩短窗口并移动页面时，保留完整位移和输入行', () => {
   const { viewport } = setup();
   const editor = document.createElement('textarea');

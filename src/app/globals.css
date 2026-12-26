@@ -1121,7 +1121,10 @@
     height: 44px;
   }
   .workspace-header [data-subject-switcher] > svg { width: 12px; }
-  .workspace-title { container: workspace-title / inline-size; }
+  /* 早期移动浏览器把容器查询的祖先当成 fixed 的定位基准。将容器限制在触发按钮内，
+     让同级的主题弹层始终对齐视口。 */
+  .workspace-title > :has(> [data-subject-switcher]) { width: min(100%, 232px); }
+  .workspace-title [data-subject-switcher] { container: workspace-title / inline-size; width: 100%; }
   .article-batch:not(:has([aria-current="page"])) {
     content-visibility: auto;
     overflow-clip-margin: 4px;

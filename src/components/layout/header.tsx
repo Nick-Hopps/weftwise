@@ -202,7 +202,7 @@ export function Header({
             onClick={toggleCommandPalette}
             aria-label={searchLabel}
             aria-keyshortcuts={key('search').aria}
-            className="hidden h-9 items-center gap-2 rounded-md border border-border bg-canvas px-3 text-sm text-foreground-tertiary hover:bg-subtle focus-ring sm:flex"
+            className="hidden h-11 items-center gap-2 rounded-md border border-border bg-canvas px-3 text-sm text-foreground-tertiary hover:bg-subtle focus-ring sm:flex"
           >
             <Search className="h-4 w-4" aria-hidden />
             {t('nav.searchPrompt')}

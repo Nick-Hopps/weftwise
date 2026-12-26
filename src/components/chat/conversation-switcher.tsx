@@ -86,7 +86,7 @@ export function ConversationSwitcher() {
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex h-7 w-full min-w-0 items-center gap-1 rounded-md px-2 text-left text-xs text-foreground hover:bg-subtle focus-ring"
+        className="flex h-11 w-full min-w-0 items-center gap-1 rounded-md px-2 text-left text-xs text-foreground hover:bg-subtle focus-ring lg:h-7"
       >
         <span className="truncate">{current?.title ?? t('chat.newConversation')}</span>
         <ChevronDown className={cn(

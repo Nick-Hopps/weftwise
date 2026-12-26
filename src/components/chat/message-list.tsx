@@ -340,7 +340,7 @@ export function MessageList({ messages, isStreaming = false, hasPage = false, on
             <button
               key={suggestion}
               onClick={() => onSuggestionClick?.(suggestion)}
-              className="flex min-h-9 items-center gap-1.5 rounded-md bg-accent-subtle px-2.5 py-2 text-left text-[13px] leading-snug text-accent-strong hover:bg-accent/15 focus-ring"
+              className="flex min-h-11 items-center gap-1.5 rounded-md bg-accent-subtle px-2.5 py-2 text-left text-[13px] leading-snug text-accent-strong hover:bg-accent/15 focus-ring lg:min-h-9"
             >
               {suggestion}
               <ArrowUpRight className="h-4 w-4 shrink-0 text-accent" aria-hidden />

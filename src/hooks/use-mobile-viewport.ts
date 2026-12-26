@@ -2,6 +2,19 @@
 
 import { useLayoutEffect } from 'react';
 
+/** 等主栏适配键盘之后，只补足仍被遮住的距离。编辑器内部自行跟踪光标。 */
+function revealField(main: Element, field: Element) {
+  if (!field.isConnected || field !== document.activeElement) return;
+  const bounds = main.getBoundingClientRect();
+  const rect = field.getBoundingClientRect();
+  const margin = Math.min(8, Math.max(0, (bounds.height - rect.height) / 2));
+  if (rect.top < bounds.top || rect.height > bounds.height) {
+    main.scrollTop += rect.top - bounds.top - margin;
+  } else if (rect.bottom > bounds.bottom) {
+    main.scrollTop += rect.bottom - bounds.bottom + margin;
+  }
+}
+
 /**
  * 软键盘可能只改变 visualViewport，浏览器还会平移它来露出光标。
  * 只调整可见区域里的浮层或正在编辑的主栏，保留背后的正文尺寸与阅读锚点。
@@ -12,7 +25,12 @@ export function useMobileViewport(active: boolean) {
     if (!active || !viewport) return;
     const root = document.documentElement;
     let frame = 0;
+    let revealFrame = 0;
+    let lastField: Element | null = null;
+    let lastHeight = 0;
     const clear = () => {
+      cancelAnimationFrame(revealFrame);
+      lastField = null;
       if (!root.hasAttribute('data-viewport-reduced')) return;
       delete root.dataset.viewportReduced;
       root.style.removeProperty('--visible-height');
@@ -28,11 +46,20 @@ export function useMobileViewport(active: boolean) {
       const typing = field?.matches('input, textarea, [contenteditable="true"]');
       if (Math.abs(scale - 1) > 0.01 || diff <= 1 || (height <= 0 && !typing)) return clear();
       const top = Math.max(0, Math.min(Math.max(window.scrollY, diff), offsetTop));
-      const inline = field?.closest('#main-content') && !field.closest('[role="dialog"]');
-      const mode = inline ? 'inline' : 'overlay';
+      const main = field?.closest('[role="dialog"]') ? null : field?.closest('#main-content');
+      const mode = main ? 'inline' : 'overlay';
       if (root.dataset.viewportReduced !== mode) root.dataset.viewportReduced = mode;
       root.style.setProperty('--visible-height', (typing ? Math.max(44, height) : height) + 'px');
       root.style.setProperty('--visible-top', top + 'px');
+      // 不追随浏览器平移或手动滚动，避免用户想滑到下方按钮时被拉回输入框。
+      if (field !== lastField || height !== lastHeight) {
+        cancelAnimationFrame(revealFrame);
+        lastField = field;
+        lastHeight = height;
+        if (main && field && typing && !field.closest('.workspace-editor')) {
+          revealFrame = requestAnimationFrame(() => revealField(main, field));
+        }
+      }
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(update);

@@ -78,7 +78,7 @@ export function SourceViewer({
           href="/"
           aria-label={t('source.back')}
           data-tip={t('source.back')}
-          className="tip tip-b inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-foreground-secondary hover:bg-subtle hover:text-foreground transition-colors focus-ring"
+          className="tip tip-b inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-foreground-secondary hover:bg-subtle hover:text-foreground transition-colors focus-ring lg:h-9 lg:w-9"
         >
           <ArrowLeft className="h-4 w-4" />
         </Link>
@@ -95,7 +95,7 @@ export function SourceViewer({
           href={viewUrl}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium sm:text-sm text-foreground-secondary hover:bg-subtle transition-colors focus-ring"
+          className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium sm:text-sm text-foreground-secondary hover:bg-subtle transition-colors focus-ring lg:h-9"
         >
           <ExternalLink className="h-3.5 w-3.5" />
           {sourceUrl ? t('source.openOriginal') : t('source.openRaw')}

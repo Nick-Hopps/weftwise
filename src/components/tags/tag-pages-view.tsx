@@ -89,7 +89,7 @@ export function TagPagesView({ tag }: { tag: string }) {
       <div className="space-y-4">
         <Link
           href={allTagsHref}
-          className="inline-flex items-center gap-1.5 text-xs text-foreground-tertiary transition-colors hover:text-foreground focus-ring"
+          className="inline-flex min-h-11 items-center gap-1.5 text-xs text-foreground-tertiary transition-colors hover:text-foreground focus-ring lg:min-h-0"
         >
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
           {t('tags.allTags')}
@@ -203,7 +203,7 @@ export function TagPagesView({ tag }: { tag: string }) {
                 )}
               </div>
             ) : (
-              <ul className="divide-y divide-border-subtle border-y border-border-subtle">
+              <ul className="tag-matches divide-y divide-border-subtle border-y border-border-subtle">
                 {matched.map((page) => {
                   const otherTags = (page.tags ?? []).filter((pageTag) => !selectedTags.includes(pageTag) && pageTag !== 'meta');
                   return (
@@ -215,7 +215,7 @@ export function TagPagesView({ tag }: { tag: string }) {
                             <Link
                               prefetch={false}
                               href={`/wiki/${page.slug}?s=${encodeURIComponent(subjectSlug)}`}
-                              className="truncate text-sm font-medium text-foreground transition-colors group-hover:text-accent-strong focus-ring"
+                              className="min-w-0 truncate py-3 text-sm font-medium text-foreground transition-colors group-hover:text-accent-strong focus-ring lg:py-0"
                             >
                               {page.title}
                             </Link>
@@ -233,7 +233,7 @@ export function TagPagesView({ tag }: { tag: string }) {
                                   prefetch={false}
                                   key={pageTag}
                                   href={`/tags/${encodeURIComponent(pageTag)}?s=${encodeURIComponent(subjectSlug)}`}
-                                  className="focus-ring"
+                                  className="inline-flex min-h-10 min-w-0 max-w-full items-center focus-ring lg:min-h-0"
                                 >
                                   <Tag>{pageTag}</Tag>
                                 </Link>
