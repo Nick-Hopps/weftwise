@@ -12,7 +12,7 @@ const { request, runs, makeGraph } = vi.hoisted(() => {
   const makeGraph = vi.fn(({ elements }: { elements: ElementDefinition[] }) => {
     const nodes = elements.filter(e => e.data.id).map((e, i) => {
       const point = e.position ?? { x: i + 0.25, y: -i };
-      return { id: () => e.data.id, position: () => point, nonempty: () => true };
+      return { id: () => e.data.id, position: () => point, nonempty: () => true, outerWidth: () => 15.5 };
     });
     return {
       layout: () => {
@@ -22,7 +22,11 @@ const { request, runs, makeGraph } = vi.hoisted(() => {
           run() { runs(); finish(); },
         };
       },
-      nodes: () => nodes,
+      nodes: () => Object.assign(nodes, {
+        positions: (place: (node: unknown, index: number) => { x: number; y: number }) =>
+          nodes.forEach((node, i) => Object.assign(node.position(), place(node, i))),
+      }),
+      width: () => 1000, height: () => 700, edges: () => [], fit: vi.fn(),
       getElementById: (id: string) => nodes.find(node => node.id() === id),
       batch: vi.fn(), center: vi.fn(), on: vi.fn(), style: vi.fn(), destroy: vi.fn(),
     };
@@ -41,7 +45,67 @@ vi.mock('../graph-stylesheet', async (original) => ({
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
   useUIStore.setState(useUIStore.getInitialState());
+});
+
+class LayoutWorker {
+  terminate = vi.fn();
+  postMessage = vi.fn();
+  onmessage?: (event: { data: unknown }) => void;
+  onerror?: () => void;
+}
+
+async function pendingGraph() {
+  const worker = new LayoutWorker();
+  vi.stubGlobal('Worker', vi.fn(() => worker));
+  const nodes = Array.from({ length: 220 }, (_, i) => ({ id: 'page-' + i, label: 'private title', linkCount: 0 }));
+  request.mockResolvedValueOnce(Response.json({ nodes, edges: [] }));
+  const host = { current: document.createElement('div') };
+  const hook = renderHook(() => useWikiGraph(host));
+  await waitFor(() => expect(makeGraph).toHaveBeenCalledOnce());
+  expect(worker.postMessage).toHaveBeenCalledOnce();
+  expect(JSON.stringify(worker.postMessage.mock.calls)).not.toMatch(/private title|page-/);
+  expect(runs).not.toHaveBeenCalled();
+  expect(hook.result.current.readyGraph).toBeNull();
+  return { ...hook, worker, cy: makeGraph.mock.results[0].value };
+}
+
+it('大图只传几何信息，完成后释放线程并一次性应用坐标', async () => {
+  const { worker, cy, result, unmount } = await pendingGraph();
+  const xy = Float64Array.from({ length: 440 }, (_, i) => i / 2);
+  await act(async () => worker.onmessage?.({ data: xy }));
+  expect(result.current.readyGraph).toBe(cy);
+  expect(cy.getElementById('page-219').position()).toEqual({ x: 219, y: 219.5 });
+  expect(cy.fit).toHaveBeenCalledOnce();
+  expect(runs).not.toHaveBeenCalled();
+  unmount();
+  expect(worker.terminate).toHaveBeenCalledOnce();
+  expect(worker.onmessage).toBeNull();
+  expect(worker.onerror).toBeNull();
+});
+
+it('关闭时立即停止后台布局，晚到的结果不会重启绘图或分帧回退', async () => {
+  const { worker, cy, unmount } = await pendingGraph();
+  const late = worker.onmessage!;
+  unmount();
+  expect(worker.terminate).toHaveBeenCalledOnce();
+  await act(async () => late({ data: new Float64Array(440) }));
+  expect(worker.terminate).toHaveBeenCalledOnce();
+  expect(cy.fit).not.toHaveBeenCalled();
+  expect(cy.destroy).toHaveBeenCalledOnce();
+  expect(runs).not.toHaveBeenCalled();
+});
+
+it.each(['error', 'length', 'NaN'])('后台布局 %s 时释放线程并回退到分帧 COSE', async kind => {
+  const { worker, result, cy } = await pendingGraph();
+  await act(async () => {
+    if (kind === 'error') worker.onerror?.();
+    else worker.onmessage?.({ data: kind === 'length' ? new Float64Array(2) : new Float64Array(440).fill(NaN) });
+  });
+  expect(worker.terminate).toHaveBeenCalledOnce();
+  expect(result.current.readyGraph).toBe(cy);
+  expect(runs).toHaveBeenCalledOnce();
 });
 
 it('阅读小图加载期间切页使用最新文章居中，完成后不再覆盖手动视口', async () => {

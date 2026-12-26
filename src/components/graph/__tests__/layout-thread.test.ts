@@ -1,0 +1,69 @@
+import cytoscape, { type Core } from 'cytoscape';
+import { afterEach, expect, it, vi } from 'vitest';
+import { readGraphTheme } from '@/lib/theme/read-theme-vars';
+import { buildGraphElements } from '../graph-data';
+import { buildStylesheet } from '../graph-stylesheet';
+import { computeLayoutPreset, coseOptions } from '../graph-layout';
+import { layoutInput, layoutOffThread, type LayoutInput } from '../layout-thread';
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it('用相同的随机序列计算不同尺寸、孤立和多连通分量的节点，后台坐标与画布 COSE 一致', async () => {
+  const nodes = Array.from({ length: 57 }, (_, i) => ({
+    id: 'page-' + i, label: 'Title ' + i, linkCount: 0,
+  }));
+  const edges = nodes.slice(0, 50).flatMap(({ id: source }, i) => [
+    { source, target: nodes[i % 2].id },
+    { source, target: nodes[(i + 4) % 50].id },
+  ]);
+  const { elements, stats } = buildGraphElements({ nodes, edges });
+  const scope = { postMessage: vi.fn(), onmessage: null as null | ((e: { data: LayoutInput }) => void) };
+  vi.stubGlobal('self', scope);
+  await import('../cose.worker');
+  expect(scope.postMessage).toHaveBeenCalledWith('ready');
+  let seed = 42;
+  vi.spyOn(Math, 'random').mockImplementation(() => (seed = (1664525 * seed + 1013904223) >>> 0) / 2 ** 32);
+  const cy = cytoscape({
+    headless: true, styleEnabled: true, elements,
+    style: buildStylesheet(readGraphTheme()), layout: { name: 'preset', fit: false },
+  });
+  try {
+    cy.width = () => 1050;
+    cy.height = () => 740;
+    const input = layoutInput(cy);
+    expect(new Set(input.sizes).size).toBeGreaterThan(1);
+    expect(JSON.stringify(input)).not.toContain('page-');
+    cy.layout({ ...coseOptions(computeLayoutPreset(stats.nodes, stats.edges)), animate: false, fit: true }).run();
+    const expected = cy.nodes().toArray().flatMap(n => [n.position().x, n.position().y]);
+    seed = 42;
+    scope.onmessage!({ data: input });
+    const [xy, options] = scope.postMessage.mock.calls[1];
+    expect(Array.from(xy)).toEqual(expected);
+    expect(options.transfer[0]).toBe(xy.buffer);
+  } finally {
+    cy.destroy();
+  }
+});
+
+it('线程启动超时才回退，已经开始计算的线程不会超时重算', async () => {
+  vi.useFakeTimers();
+  const cy = { width: () => 800, height: () => 600, nodes: () => [], edges: () => [] } as unknown as Core;
+  const worker = { terminate: vi.fn(), postMessage: vi.fn(), onmessage: vi.fn() };
+  vi.stubGlobal('Worker', vi.fn(() => worker));
+  const controller = new AbortController();
+  const stuck = layoutOffThread(cy, controller.signal);
+  vi.advanceTimersByTime(2000);
+  expect(await stuck).toBeNull();
+  expect(worker.terminate).toHaveBeenCalledOnce();
+  const slow = layoutOffThread(cy, controller.signal);
+  worker.onmessage({ data: 'ready' });
+  vi.advanceTimersByTime(5000);
+  expect(worker.terminate).toHaveBeenCalledOnce();
+  controller.abort();
+  expect(await slow).toBeNull();
+  expect(worker.terminate).toHaveBeenCalledTimes(2);
+});

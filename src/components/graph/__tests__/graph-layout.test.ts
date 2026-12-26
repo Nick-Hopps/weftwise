@@ -22,6 +22,7 @@ it('小图一次完成，大图按节点对和边数收紧每帧计算量，至�
   expect(medium.animate).toBe(true);
   expect(layoutSchedule(100, 500).refresh).toBeLessThan(medium.refresh!);
   expect(layoutSchedule(220, 440).refresh).toBeLessThan(medium.refresh!);
+  expect(layoutSchedule(600, 1200).refresh).toBe(2);
   expect(layoutSchedule(5000, 10000).refresh).toBe(1);
 });
 

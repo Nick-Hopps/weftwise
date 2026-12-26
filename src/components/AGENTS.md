@@ -31,7 +31,7 @@
 - **阅读切页**：Shell 和 Header 按字段订阅，rememberPage 同主题同路径跳过持久化。优先使用服务端下发的 headings，缺省才解析目录。无来源页不读取分栏偏好。同主题过渡保留停靠检查器的槽位，身份就绪后才挂载关联和信息查询，跨主题或离开阅读立即清理。关联和信息使用独立的 page-detail 元数据缓存，只可从成功且未失效的完整详情初始化，不能向聊天提供缺少正文的响应。
 - **Mermaid**：正文在距离视口 300px 内触发绘图，预览和无 IntersectionObserver 的环境立即渲染。按源码与明暗主题缓存最近最多 32 张成功的图，键、SVG 与渲染 ID 合计不超过 2,097,152 个 UTF-16 码元，超大图正常展示但跳过缓存。挂载时区分实例 ID。渲染失败显示源码，保留空绘图容器供切回主题时恢复。
 - **公式复制**：块级公式保留 CopyTool，行内公式共用 InlineMathTools 的无文本按钮模板和点击处理，模板引用保持稳定以保留未变公式的 Range。链接内禁用媒体增强。
-- **关系图谱** 小图直接完成 COSE，大图按节点对和边数分帧计算，布局完成后才显示画布。退出、重试或启动失败要先取消请求与未完成布局，再停止模拟、销毁实例。主动停止同样会触发 layoutstop，不能再启动模拟。
+- **关系图谱** 小图直接完成 COSE。较大图按节点对和边数分帧，达到 180 节点且未复用初始位置时，优先交给浏览器临时 Web Worker。线程只接收视口、节点外径和按序号表示的边。脚本 1.5 秒未启动、线程出错或结果无效时回退到分帧计算。两条路径共用布局参数，完成后才显示画布。退出、重试或启动失败要先取消请求、线程和未完成布局，再停止模拟、销毁实例。主动停止同样会触发 layoutstop，不能再启动模拟。
 - **图谱焦点** 仅主题配色和结构/掌握度模式变更时替换样式表。切换焦点仅改变高亮类。小图加载完成时根据最新文章居中一次，后续选择保留手动视口。
 - **首页重开全图** 每次都取最新数据。Explorer 在当前主题内只保留一份完成的 COSE 坐标，按主题 ID、画布尺寸、节点 ID 和大小、连线端点及顺序核对。超过 8,192 个元素或键长超过 131,072 个 UTF-16 码元时不缓存。只复制模拟开始前的数值，不能保留实例、标签、DOM 或拖动状态。
 - **图谱动画** 单个实例的节点和边在布局后固定，每帧读一次各节点坐标，批量更新未被拖动的节点。标签按候选上沿分行查找障碍，保留优先级、宽度与四个方向的尝试顺序。隐藏状态、宽度和位置改变时才写 DOM。
@@ -59,7 +59,7 @@
 | `chat/` | `chat-interface.tsx`, `use-chat-draft.ts`, `chat-toolbar.tsx`, `conversation-switcher.tsx`, `chat-message.ts`, `message-list.tsx`, `markdown-text.tsx`, `message-scroll.ts`, `message-stream-batcher.ts`, `pending-action-card.tsx`, `pending-action-state.ts`, `reset-confirmation-state.ts`, `save-to-wiki-button.tsx` | Ask AI 多轮对话、选区/页面/来源引用管理、流式合帧渲染、审批预览卡片、重置二次确认与保存到 Wiki |
 | `search/` | `command-palette.tsx`, `search-preview.tsx` | `⌘K` 跨/单主题搜索、最近阅读、`>` 快捷指令模式与右侧实时片段预览 |
 | `dashboard/` | `explorer.tsx`, `exploration.ts`, `full-map.tsx`, `continue-reading.tsx`, `recent-pages.tsx`, `due-for-review.tsx`, `reading-art.tsx` | 探索首页：未读完续读、局部知识图探索器、全图入口、到期复习清单与最近更新 |
-| `graph/` | `use-wiki-graph.ts`, `graph-data.ts`, `graph-layout.ts`, `force-simulation.ts`, `graph-stylesheet.ts`, `graph-labels.tsx`, `label-placement.ts`, `graph-navigator.tsx`, `mini-graph-view.tsx`, `fullscreen-graph.tsx`, `mastery-layer.ts`, `mastery-inspector.tsx`, `empty-graph-state.tsx` | Cytoscape 迷你图与全屏图谱、避让标签布局及结构/掌握度双模式图层与证据检视器 |
+| `graph/` | `use-wiki-graph.ts`, `graph-data.ts`, `graph-layout.ts`, `layout-thread.ts`, `cose.worker.ts`, `force-simulation.ts`, `graph-stylesheet.ts`, `graph-labels.tsx`, `label-placement.ts`, `graph-navigator.tsx`, `mini-graph-view.tsx`, `fullscreen-graph.tsx`, `mastery-layer.ts`, `mastery-inspector.tsx`, `empty-graph-state.tsx` | Cytoscape 迷你图与全屏图谱、避让标签布局及结构/掌握度双模式图层与证据检视器 |
 | `health/` | `health-view.tsx`, `finding-browser.tsx`, `finding-row.tsx`, `lint-findings.ts`, `remediation-ui.ts`, `postcondition-summary.ts`, `research-backlog-section.tsx`, `research-brief-dialog.tsx`, `research-candidates-dialog.tsx` | 知识库体检工作台、按 `action+target` 门控的逐条/批量处置、研究提示词弹窗与候选审批/取文确认 |
 | `history/` | `operation-list.tsx`, `operation-diff.tsx`, `revert-button.tsx` | 版本历史与阅读记录双栏视图、按文件分类 diff 与前向 Saga 确认回滚 |
 | `sources/` | `sources-view.tsx` | 来源目录、格式筛选、有界预览及孤儿来源重采/删除 |

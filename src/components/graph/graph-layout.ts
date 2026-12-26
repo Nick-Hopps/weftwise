@@ -1,7 +1,7 @@
 /**
  * 图布局参数与几何计算 —— 纯函数/常量，无 React 依赖。
  */
-import type { ElementDefinition } from 'cytoscape';
+import type { CoseLayoutOptions, ElementDefinition } from 'cytoscape';
 
 const MIN_NODE_SIZE = 14;
 const MAX_NODE_SIZE = 34;
@@ -44,7 +44,21 @@ export function layoutSchedule(nodes: number, edges: number) {
   return {
     animate: true,
     animationThreshold: Infinity,
-    refresh: Math.max(1, Math.floor(640_000 / work)),
+    refresh: Math.max(1, Math.round(640_000 / work)),
+  };
+}
+
+/** 画布与后台线程共用同一套 COSE 参数，只有调度和视口适配由调用方决定。 */
+export function coseOptions(preset: LayoutPreset): CoseLayoutOptions {
+  return {
+    name: 'cose',
+    randomize: true,
+    nodeRepulsion: () => preset.nodeRepulsion,
+    idealEdgeLength: () => preset.idealEdgeLength,
+    edgeElasticity: () => 80,
+    gravity: preset.gravity,
+    numIter: 800,
+    padding: preset.padding,
   };
 }
 

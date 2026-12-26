@@ -23,7 +23,8 @@ import {
   type MasteryDistribution,
 } from './mastery-layer';
 import { buildGraphElements } from './graph-data';
-import { computeLayoutPreset, layoutKey, layoutSchedule, type LayoutSnapshot } from './graph-layout';
+import { computeLayoutPreset, coseOptions, layoutKey, layoutSchedule, type LayoutSnapshot } from './graph-layout';
+import { layoutOffThread } from './layout-thread';
 import { startForceSimulation, type SimulationHandle } from './force-simulation';
 
 export interface GraphStats {
@@ -116,7 +117,7 @@ export function useWikiGraph(
         if (!res.ok) throw new Error(`graph ${res.status}`);
         return res.json();
       })
-      .then((data) => {
+      .then(async (data) => {
         if (signal.aborted) return;
         if (!compactRef.current) return;
 
@@ -192,18 +193,22 @@ export function useWikiGraph(
         };
         if (saved) return ready();
 
+        // 小图的启动开销大于调度收益。大图只在首次布局时启用独立线程。
+        if (stats.nodes >= 180) {
+          const xy = await layoutOffThread(cy, signal);
+          if (signal.aborted) return;
+          if (xy) {
+            cy.nodes().positions((_, i) => ({ x: xy[2 * i], y: xy[2 * i + 1] }));
+            cy.fit(undefined, preset.padding);
+            if (key && initialLayout) initialLayout.current = { key, xy };
+            return ready();
+          }
+        }
         const layout = cy.layout({
-          name: 'cose',
+          ...coseOptions(preset),
           ...schedule,
-          randomize: true,
-          nodeRepulsion: () => preset.nodeRepulsion,
-          idealEdgeLength: () => preset.idealEdgeLength,
-          edgeElasticity: () => 80,
-          gravity: preset.gravity,
-          numIter: 800,
           fit: true,
-          padding: preset.padding,
-        } as cytoscape.LayoutOptions);
+        });
 
         if (schedule.animate) pendingLayout = layout;
         layout.one('layoutstop', () => {
