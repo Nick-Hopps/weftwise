@@ -28,7 +28,8 @@ export function PanelResizer({
 }: PanelResizerProps) {
   const start = usePointerDrag(active);
   const direction = side === 'left' ? 1 : -1;
-  const resize = (value: number) => onChange(Math.min(max, Math.max(min, Math.round(value))));
+  const clamp = (value: number) => Math.min(max, Math.max(min, Math.round(value)));
+  const resize = (value: number) => onChange(clamp(value));
   return (
     <div
       role="separator"
@@ -50,13 +51,33 @@ export function PanelResizer({
         const x = event.clientX;
         event.preventDefault();
         onDrag(true);
+        // 首次移动立即响应。高频输入只提交每帧最后的有效宽度，收尾时不丢最后一次移动。
+        let frame: number | undefined;
+        let pending: number | undefined;
+        let applied: number | undefined;
+        const flush = () => {
+          if (pending === undefined || pending === applied) return;
+          applied = pending;
+          onChange(applied);
+        };
+        const update = () => {
+          frame = undefined;
+          if (pending === applied) return;
+          frame = requestAnimationFrame(update);
+          flush();
+        };
         start(
           event.pointerId,
           'col-resize',
           (move) => {
-            resize(initial + direction * (move.clientX - x));
+            pending = clamp(initial + direction * (move.clientX - x));
+            if (frame === undefined) update();
           },
-          () => onDrag(false),
+          () => {
+            if (frame !== undefined) cancelAnimationFrame(frame);
+            flush();
+            onDrag(false);
+          },
         );
       }}
       onDoubleClick={() => onChange(defaultWidth)}

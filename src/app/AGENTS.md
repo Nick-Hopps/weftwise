@@ -18,7 +18,7 @@
 - **Subject 解析**：工作区上下文路由统一调用 `resolveSubjectFromRequest(request, { required, body })`（ID 优先于 slug；未知 ID 404；缺失且 `required: true` 返回 400，非必填走只读 `getFallbackSubject()`）。路径资源 ID 路由按实体归属校验，跨 subject 统一 404。
 - **页面身份同步**：`(app)/page.tsx`、`(app)/wiki/[...slug]/page.tsx`、`(app)/sources/[id]/page.tsx` 由服务端解析主题后挂载 `PageSubjectSync` 同步客户端 store/cookie；Wiki 路由共用 `locatePage`（当前主题 → alias 重定向 → 无显式 `?s=` 且仅一个其他主题命中时直接渲染 → 多命中提示 → 404）。
 - **禁止客户端越界**：前端组件与页面客户端代码禁止直接 import `@/server/*`。
-- **加载与动效**：`(app)/loading.tsx` 复用 `PageSkeleton` 承担导航过渡态；`motion.css` 跟随系统减少动效偏好，单栏阅读页只做淡入避免扰动段落高度计算。
+- **加载与动效**：`(app)/loading.tsx` 复用 `PageSkeleton` 承担导航过渡态。`motion.css` 跟随系统减少动效偏好，单栏阅读页只做淡入避免扰动段落高度计算。两侧停靠栏仅由动画外壳消费 `--dock-width`，子树重置该变量，内容宽度由 Shell 单独传入。
 - **`POST /api/health/remediations` 契约**：`lintJobId` 作 CAS token，`findingIds`（1–100 条 64 位小写 hex）去重排序后写入 `job.paramsJson.remediationContext`；仅接受 `fix | curate | re-ingest`（`research` 固定返回 400 `research-uses-brief-flow`，走 `/api/research/brief` → 弹窗确认 → `/api/research` 或 `/api/ingest`）；快照过期或 finding 缺失整体 409 `stale-snapshot`。
 
 ## 成员清单

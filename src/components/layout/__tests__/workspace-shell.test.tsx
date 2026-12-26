@@ -164,6 +164,20 @@ it('打开与收起导航不重挂原页面，抽屉退场不阻挡目标操作'
   }
 });
 
+it('调整宽度时不重读文章，列表刷新后仍能看到新标题', async () => {
+  const client = setup();
+  const key = ['pages', 'one'];
+  const pages = client.getQueryData<{ title: string }[]>(key)!;
+  const title = vi.fn(() => 'Concept');
+  Object.defineProperty(pages[0], 'title', { get: title });
+  const handle = screen.getByRole('separator', { name: 'Resize sidebar' });
+  fireEvent.keyDown(handle, { key: 'ArrowRight' });
+  expect(handle.getAttribute('aria-valuenow')).toBe('272');
+  expect(title).not.toHaveBeenCalled();
+  act(() => { client.setQueryData(key, [{ ...pages[0], title: 'New concept' }, pages[1]]); });
+  expect(await screen.findByRole('link', { name: 'New concept' })).toBeTruthy();
+});
+
 it('侧栏宽度变化中途接手拖动，以当前渲染宽度为起点', () => {
   vi.stubGlobal('PointerEvent', MouseEvent);
   try {
