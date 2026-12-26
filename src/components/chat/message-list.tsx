@@ -268,6 +268,7 @@ export function MessageList({ messages, isStreaming = false, hasPage = false, on
   });
   const previousTouchYRef = useRef<number | null>(null);
   const previousMessageCountRef = useRef(0);
+  const hasMessages = messages.length > 0;
 
   useEffect(() => {
     const list = listRef.current;
@@ -279,7 +280,7 @@ export function MessageList({ messages, isStreaming = false, hasPage = false, on
     });
     observer.observe(list);
     return () => observer.disconnect();
-  }, []);
+  }, [hasMessages]);
 
   useEffect(() => {
     const previousCount = previousMessageCountRef.current;
@@ -287,17 +288,18 @@ export function MessageList({ messages, isStreaming = false, hasPage = false, on
       scrollFollowStateRef.current.followsBottom = true;
     }
     previousMessageCountRef.current = messages.length;
-    if (!scrollFollowStateRef.current.followsBottom) return;
+    if (!messages.length || !scrollFollowStateRef.current.followsBottom) return;
     const frame = requestAnimationFrame(() => {
       const list = listRef.current;
-      if (!list) return;
+      // 安排帧后用户仍可能用滚轮或触摸向上翻阅。
+      if (!list || !scrollFollowStateRef.current.followsBottom) return;
       list.scrollTop = list.scrollHeight;
       scrollFollowStateRef.current.previousScrollTop = list.scrollTop;
     });
     return () => cancelAnimationFrame(frame);
   }, [messages, isStreaming]);
 
-  if (messages.length === 0) {
+  if (!hasMessages) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-start overflow-y-auto overscroll-contain px-6 py-7">
         <div className="mb-3 flex shrink-0 items-center text-accent">

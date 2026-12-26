@@ -48,6 +48,59 @@ function live() {
   return cancel;
 }
 
+it.each(['done', 'stop', 'switch', 'error'])('解释同帧增量只提交一次，%s 后无遗留帧和过期文本', async terminal => {
+  let pending: FrameRequestCallback | undefined;
+  const request = vi.fn((fn: FrameRequestCallback) => { pending = fn; return 8; });
+  vi.stubGlobal('requestAnimationFrame', request);
+  vi.stubGlobal('cancelAnimationFrame', vi.fn(() => { pending = undefined; }));
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  const cancel = vi.fn();
+  write.mockResolvedValueOnce(new Response(new ReadableStream({ start(controller) { stream = controller; }, cancel })));
+  const send = (event: string, value: object) => stream.enqueue(new TextEncoder().encode(frame(event, value)));
+  const { result, rerender } = renderHook((slug: string) => useExplainCards(slug), { wrapper, initialProps: 'page' });
+  let job!: Promise<void>;
+  await act(async () => {
+    job = result.current.explainSelection(selection);
+    send('card-created', { card });
+  });
+  expect(result.current.streaming?.card.id).toBe('same');
+  for (const delta of ['第一', '段', '。']) {
+    await act(async () => { send('delta', { delta }); });
+  }
+  expect(result.current.streaming?.text).toBe('');
+  expect(request).toHaveBeenCalledOnce();
+  act(() => { pending?.(10); });
+  expect(result.current.streaming?.text).toBe('第一段。');
+  await act(async () => { send('delta', { delta: '第二段。' }); });
+  expect(request).toHaveBeenCalledTimes(2);
+  const late = pending;
+  await act(async () => {
+    if (terminal === 'done') {
+      rows = [{ ...card, status: 'ready', contentMd: '服务端完整结果' }];
+      send('done', { card: rows[0] });
+      stream.close();
+    } else if (terminal === 'error') {
+      send('error', { message: 'bad stream' });
+      await expect(job).rejects.toThrow('bad stream');
+      return;
+    } else if (terminal === 'switch') {
+      rerender('another');
+    } else {
+      result.current.stop();
+    }
+    if (terminal !== 'switch') await job;
+  });
+  if (terminal === 'switch') await act(async () => { await job; });
+  expect(pending).toBeUndefined();
+  act(() => { late?.(25); });
+  expect(result.current.streaming).toBeNull();
+  if (terminal === 'done') {
+    await waitFor(() => expect(result.current.cards[0]?.contentMd).toBe('服务端完整结果'));
+  } else {
+    expect(cancel).toHaveBeenCalledOnce();
+  }
+});
+
 it('本页中止取消 reader 与请求并重新取回失败卡，再次点击只发送原卡 ID', async () => {
   const cancel = live();
   const { result } = renderHook(() => useExplainCards('page'), { wrapper });

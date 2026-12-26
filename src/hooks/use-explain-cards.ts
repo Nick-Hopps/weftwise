@@ -6,11 +6,12 @@ import { apiFetch, useApiFetch } from '@/lib/api-fetch';
 import { createSSEParser } from '@/lib/sse-parser';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
 import { useI18n } from '@/components/i18n-provider';
+import { createMessageStreamBatcher } from '@/components/chat/message-stream-batcher';
 import type { ExplainCard, ExplainCardPatch, SelectionAnchorInput } from '@/lib/contracts';
 
 /**
  * 深入解释卡片（P2）：某页卡片列表 + 选区流式生成 + 编辑/收起/删除。
- * 流式期间增量文本放本地 state（streamingText），done 后 invalidate 列表；
+ * 增量文本按帧合并，创建和完成直接写入查询缓存，done 后 invalidate 列表；
  * 例图异步落地经有界轮询刷新（imageQueued 后每 5s，最多 12 次）。
  */
 export function useExplainCards(pageSlug: string | null, subjectSlug?: string) {
@@ -109,7 +110,13 @@ export function useExplainCards(pageSlug: string | null, subjectSlug?: string) {
           throw new Error(body.error ?? 'HTTP ' + response.status);
         }
         const reader = response.body.getReader();
+        let text = '';
+        const batcher = createMessageStreamBatcher(content => {
+          if (active.current !== controller || signal.aborted) return;
+          setStreaming(s => s ? { ...s, text: content } : s);
+        });
         const stopReader = () => {
+          batcher.cancel();
           void reader.cancel().catch(() => {});
         };
         signal.addEventListener('abort', stopReader, { once: true });
@@ -127,9 +134,10 @@ export function useExplainCards(pageSlug: string | null, subjectSlug?: string) {
                 receive(card);
                 setStreaming({ card, text: '' });
               } else if (event === 'delta') {
-                const delta = (data as { delta: string }).delta;
-                setStreaming((s) => (s ? { ...s, text: s.text + delta } : s));
+                text += (data as { delta: string }).delta;
+                batcher.push(text);
               } else if (event === 'done') {
+                batcher.cancel();
                 const { card } = data as { card?: ExplainCard };
                 if (card) receive(card);
                 completed = true;
@@ -139,10 +147,14 @@ export function useExplainCards(pageSlug: string | null, subjectSlug?: string) {
                 error = new Error((data as { message?: string }).message ?? 'Generation failed');
               }
             });
-            if (error) throw error;
+            if (error) {
+              stopReader();
+              throw error;
+            }
           }
           if (!signal.aborted && !completed) throw new Error('Incomplete explanation stream');
         } finally {
+          batcher.cancel();
           signal.removeEventListener('abort', stopReader);
           reader.releaseLock();
         }
