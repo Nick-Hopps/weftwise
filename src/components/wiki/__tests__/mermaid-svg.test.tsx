@@ -87,3 +87,16 @@ it('暗色绘制失败后回切，亮色缓存恢复图表和就绪状态', asyn
   expect(ready).toHaveBeenLastCalledWith(true);
   expect(mermaid.render).toHaveBeenCalledTimes(2);
 });
+
+it('超出字符串预算的图仍完整展示，卸载后不缓存', async () => {
+  const code = 'graph TD; Large-->Diagram';
+  const svg = '<svg><title>Large</title></svg>' + ' '.repeat(2 * 1024 * 1024);
+  vi.mocked(mermaid.render).mockResolvedValueOnce({ svg, diagramType: 'flowchart' });
+  const view = render(<MermaidSvg code={code} ariaLabel="large" />);
+  const first = await screen.findByRole('img', { name: 'large' });
+  expect(first.querySelector('title')?.textContent).toBe('Large');
+  view.unmount();
+  render(<MermaidSvg code={code} ariaLabel="again" />);
+  await screen.findByRole('img', { name: 'again' });
+  expect(mermaid.render).toHaveBeenCalledTimes(2);
+});

@@ -597,7 +597,7 @@ export interface RenderOptions {
   interactive?: QuizInteractiveContext;
 }
 
-const mathCache = renderCache(2000);
+const mathCache = renderCache<string>(2000, 4 * 1024 * 1024, html => html.length);
 
 // HAST 只传 TeX。注入点只接收 KaTeX 的输出，不接受 Markdown 提供的 HTML。
 const KatexLeaf = React.memo(function KatexLeaf({

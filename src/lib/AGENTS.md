@@ -51,7 +51,7 @@
 | `highlight-geometry.ts` | `Range.getClientRects()` 行聚类等高色带合成与几何命中判定 |
 | `selection-text.ts` | 正文选区归一化、截断（4000 字）、去重 ID 与最近标题提取 |
 | `reading-media.ts` | 生成公式叶子，保留 UTF-16 锚点，隔离链接内媒体操作 |
-| `render-cache.ts` | 静态标记的有界 LRU 缓存 |
+| `render-cache.ts` | 静态标记 LRU 同时限制条数与键值合计的 UTF-16 码元数，超限单项只展示不缓存。KaTeX 上限为 2,000 项、4,194,304 码元 |
 | `reading-metrics.ts` | 中英文词数与阅读分钟估时（250 单位/分钟） |
 | `reading-navigation.ts` | 侧栏续读地址、未读完筛选与跨标签一次性搜索定位通道 |
 | `reading-notes.ts` | 阅读助手「批注」页签汇总（高亮 + 未并入解释卡）与锚点定位 |

@@ -5,7 +5,9 @@ import { renderCache } from '@/lib/render-cache';
 import { cn } from '@/lib/cn';
 import { createMermaidConfig } from './mermaid-theme';
 
-const diagrams = renderCache<{ svg: string; id: string }>(32);
+const diagrams = renderCache<{ svg: string; id: string }>(
+  32, 2 * 1024 * 1024, ({ svg, id }) => svg.length + id.length,
+);
 
 interface MermaidSvgProps {
   eager?: boolean;
