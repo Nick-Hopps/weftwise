@@ -2,6 +2,16 @@
 
 import { useLayoutEffect } from 'react';
 
+// 缩短或重新折行时仅跟随末尾光标，选区和中段编辑交给系统。
+function revealDraftEnd(field: Element) {
+  if (
+    field instanceof HTMLTextAreaElement && field === document.activeElement &&
+    field.selectionStart === field.value.length
+  ) {
+    field.scrollTop = field.scrollHeight;
+  }
+}
+
 /** 等滚动区适配键盘之后，只补足仍被遮住的距离。编辑器内部自行跟踪光标。 */
 function revealField(scroller: Element, field: Element) {
   if (!field.isConnected || field !== document.activeElement) return;
@@ -26,6 +36,14 @@ export function useMobileViewport(active: boolean) {
     const root = document.documentElement;
     let frame = 0;
     let revealFrame = 0;
+    let settleTimer = 0;
+    let intent: AbortController | undefined;
+    const cancelReveal = () => {
+      cancelAnimationFrame(revealFrame);
+      window.clearTimeout(settleTimer);
+      intent?.abort();
+      intent = undefined;
+    };
     let lastField: Element | null = null;
     let lastHeight = 0;
     let lastWidth = 0;
@@ -44,7 +62,7 @@ export function useMobileViewport(active: boolean) {
       // 保留浏览器实际滚过的距离。仅在输入时为最短窗口留出一行。
       const typing = field?.matches('input, textarea, [contenteditable="true"]');
       if (Math.abs(scale - 1) > 0.01 || (height <= 0 && !typing)) {
-        cancelAnimationFrame(revealFrame);
+        cancelReveal();
         lastField = null;
         return clear();
       }
@@ -61,20 +79,31 @@ export function useMobileViewport(active: boolean) {
       // 不追随浏览器平移或手动滚动，避免用户想滑到下方按钮时被拉回输入框。
       const sameField = field === lastField;
       if (!sameField || height !== lastHeight || width !== lastWidth) {
-        cancelAnimationFrame(revealFrame);
+        cancelReveal();
         lastField = field;
         lastHeight = height;
         lastWidth = width;
         const scroller = main ?? (diff > 1 && field?.closest('.settings-panel, .form-dialog'));
         if (scroller && field && typing && !field.closest('.workspace-editor')) {
-          revealFrame = requestAnimationFrame(() => revealField(scroller, field));
-        } else if ((sameField || height <= 52) && field instanceof HTMLTextAreaElement && field.closest('.chat-input')) {
-          // 旋转后草稿重新折行，Chrome 还可能收起键盘。只跟随末尾光标，选区和中段交给系统。
           revealFrame = requestAnimationFrame(() => {
-            if (field === document.activeElement && field.selectionStart === field.value.length) {
-              field.scrollTop = field.scrollHeight;
+            if (!main) revealDraftEnd(field);
+            revealField(scroller, field);
+            if (main || !(field instanceof HTMLTextAreaElement) || field !== document.activeElement) return;
+            // 浏览器可能在布局稳定后才滚动光标和外层面板。只补查一次，用户操作优先。
+            intent = new AbortController();
+            for (const type of ['pointerdown', 'touchmove', 'wheel', 'keydown']) {
+              document.addEventListener(type, cancelReveal, { capture: true, passive: true, signal: intent.signal });
             }
+            settleTimer = window.setTimeout(() => {
+              cancelReveal();
+              if (field.selectionStart !== field.value.length) return;
+              revealDraftEnd(field);
+              revealField(scroller, field);
+            }, 80);
           });
+        } else if ((sameField || height <= 52) && field instanceof HTMLTextAreaElement && field.closest('.chat-input')) {
+          // 旋转后 Chrome 还可能收起键盘。
+          revealFrame = requestAnimationFrame(() => revealDraftEnd(field));
         }
       }
     };
@@ -89,7 +118,7 @@ export function useMobileViewport(active: boolean) {
     document.addEventListener('focusout', schedule);
     return () => {
       cancelAnimationFrame(frame);
-      cancelAnimationFrame(revealFrame);
+      cancelReveal();
       viewport.removeEventListener('resize', schedule);
       viewport.removeEventListener('scroll', schedule);
       window.removeEventListener('resize', schedule);

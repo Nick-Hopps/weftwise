@@ -193,23 +193,18 @@
   [data-viewport-reduced] .chat-actions { padding: 2px 6px 6px; }
   [data-viewport-reduced] [data-ask-ai-sheet-handle] { height: 22px; }
 
-  /* 编辑时保留返回和保存。格式操作横向滚动，极矮时给源码让位。 */
+  /* 两层都有明确的可用高度。即使键盘没弹出，短屏也要能点到源码。 */
+  .workspace-editor, .editor-source:not([hidden]) { container-type: size; }
+  .workspace-editor > [role="alert"] {
+    align-items: flex-start;
+    max-height: 20cqh;
+    padding-block: 4px;
+  }
   [data-viewport-reduced="inline"] [data-workspace-mode] {
     container: editing-window / size;
   }
   [data-viewport-reduced="inline"] .editor-header { padding-block: 4px; gap: 4px; }
   [data-viewport-reduced="inline"] .editor-panes { padding-bottom: 4px; }
-  [data-viewport-reduced="inline"] .editor-tools {
-    display: flex;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    padding: 2px;
-  }
-  [data-viewport-reduced="inline"] .editor-tools button {
-    width: 42px;
-    height: 42px;
-    flex-shrink: 0;
-  }
   [data-viewport-reduced="inline"] .editor-source > :last-child {
     padding-block: 3px;
   }
@@ -381,6 +376,28 @@
   }
 }
 /* 上下分屏按扣除顶栏、标题和提示后的实际面板空间取舍，避免顶栏恢复时挤掉源码。 */
+@container editor (height < 430px) {
+  .editor-header { padding-block: 4px; gap: 4px; }
+  .editor-panes { padding-bottom: 4px; }
+}
+/* 按源码格实际剩余空间逐级收起辅助内容，预览和错误都能独立滚动。 */
+@container editor-source (height < 220px) {
+  .editor-tools {
+    display: flex;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    padding: 2px;
+  }
+  .editor-tools button { width: 42px; height: 42px; flex-shrink: 0; }
+  .editor-source .wiki-md-editor .w-md-editor-text { padding: 6px 10px; }
+}
+@container editor-source (height < 146px) {
+  .editor-source > :last-child { display: none; }
+}
+@container editor-source (height < 94px) {
+  .editor-tools { display: none; }
+  .editor-source .wiki-md-editor .w-md-editor-text { padding: 1px 8px; }
+}
 @container editor (max-width: 680px) {
   [data-viewport-reduced="inline"] .editor-panes[data-view="split"] { container: stacked-panes / size; }
 }
@@ -389,13 +406,12 @@
   .editor-preview { display: none; }
 }
 @container editing-window (height < 320px) {
-  .workspace-header, .editor-views, .editor-source > :last-child { display: none; }
+  .workspace-header, .editor-views { display: none; }
   .workspace-page .workspace-toolbar { position: static; }
   .ingest-composer textarea {
     min-height: 44px;
     max-height: max(44px, 100cqh - 10px);
   }
-  .editor-source .wiki-md-editor .w-md-editor-text { padding: 6px 10px; }
 }
 @container editing-window (height < 180px) {
   .workspace-editor { flex-direction: row; }
@@ -421,6 +437,7 @@
   .settings-savebar { position: static; }
 }
 @container settings-window (height < 320px) {
+  .settings-panel textarea { max-height: calc(100cqh - 4px); }
   .settings-window { flex-direction: row; }
   .settings-window > header { height: 100%; padding: 0; order: 1; }
   .settings-window > header h2 { display: none; }
@@ -428,4 +445,7 @@
   .settings-body:has(.settings-nav :focus) > :not(.settings-nav),
   .settings-body:not(:has(.settings-nav :focus)) > .settings-nav { display: none; }
   [data-viewport-reduced] .settings-nav { padding-block: 4px; max-height: 100%; }
+}
+@container settings-window (height < 80px) {
+  .settings-panel textarea { padding-block: 2px; }
 }

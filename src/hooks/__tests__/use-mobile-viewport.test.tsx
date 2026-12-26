@@ -186,6 +186,68 @@ it('横屏 Safari 同时缩短窗口并移动页面时，保留完整位移和�
   }
 });
 
+it.each(['settings-panel', 'form-dialog'])('%s 缩短多行输入时露出末行，保留中段光标和手动回看', (name) => {
+  const { viewport } = setup();
+  const panel = document.createElement('div');
+  panel.className = name;
+  panel.setAttribute('role', 'dialog');
+  const field = document.createElement('textarea');
+  field.value = '第一行\n最后一行';
+  Object.defineProperty(field, 'scrollHeight', { value: 160 });
+  panel.append(field);
+  document.body.append(panel);
+  const resize = (height: number) => {
+    viewport.height = height;
+    viewport.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(50);
+  };
+  try {
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+    resize(66);
+    expect(field.scrollTop).toBeGreaterThan(0);
+    field.scrollTop = 7;
+    viewport.offsetTop = 30;
+    viewport.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(50);
+    expect(field.scrollTop).toBe(7);
+    field.setSelectionRange(1, 1);
+    resize(52);
+    expect(field.scrollTop).toBe(7);
+    field.setSelectionRange(1, field.value.length);
+    resize(46);
+    expect(field.scrollTop).toBe(7);
+  } finally {
+    panel.remove();
+  }
+});
+
+it('设置面板在首帧之后又被输入法滚动时补足一次，手动接管后不回拉', () => {
+  const { viewport } = setup();
+  const panel = document.createElement('div');
+  panel.className = 'settings-panel';
+  const field = document.createElement('textarea');
+  field.value = '末行';
+  Object.defineProperty(field, 'scrollHeight', { value: 160 });
+  panel.append(field);
+  document.body.append(panel);
+  try {
+    field.focus();
+    for (const height of [66, 52]) {
+      viewport.height = height;
+      viewport.dispatchEvent(new Event('resize'));
+      vi.advanceTimersByTime(50);
+      expect(field.scrollTop).toBeGreaterThan(0);
+      if (height === 52) field.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      field.scrollTop = 5;
+      vi.advanceTimersByTime(150);
+      expect(field.scrollTop).toBe(height === 66 ? 160 : 5);
+    }
+  } finally {
+    panel.remove();
+  }
+});
+
 it('横屏问答只剩一行时露出末尾光标，不打断中段修改、手动回看或已失焦的草稿', () => {
   const { viewport } = setup();
   const dialog = document.createElement('div');
