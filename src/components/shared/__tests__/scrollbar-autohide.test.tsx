@@ -2,16 +2,18 @@
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ScrollbarAutohide } from '../scrollbar-autohide';
+import { SCROLLBAR_DRAG } from '@/lib/scroll-anchor';
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 function dragThumb() {
-  const cancel = vi.fn();
-  let frame: FrameRequestCallback;
+  let frame: FrameRequestCallback | undefined;
+  const cancel = vi.fn(() => { frame = undefined; });
   vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => { frame = fn; return 7; });
   vi.stubGlobal('cancelAnimationFrame', cancel);
   const view = render(<><ScrollbarAutohide /><div data-testid="list" /></>);
@@ -43,8 +45,138 @@ function dragThumb() {
       expect(remove).toHaveBeenCalledWith(type, bound![1]);
     }
   };
-  return { view, list, thumb, move, cancel, expectReleased, tick: () => frame(16) };
+  const tick = () => {
+    const pending = frame;
+    frame = undefined;
+    pending?.(16);
+  };
+  return { view, list, thumb, move, cancel, expectReleased, tick };
 }
+
+it('松手后静止悬停不再逐帧测量，尺寸变化按需更新，离开后仍会自动隐藏', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  let resize!: () => void;
+  const disconnect = vi.fn();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(fn: () => void) { resize = fn; }
+    observe() {}
+    disconnect = disconnect;
+  });
+  const { list, thumb, move, tick } = dragThumb();
+  move('pointerup');
+  vi.advanceTimersByTime(800);
+  const rect = vi.mocked(list.getBoundingClientRect);
+  rect.mockClear();
+  for (let i = 0; i < 100; i++) tick();
+  expect(rect).not.toHaveBeenCalled();
+  expect(thumb.dataset.show).toBe('1');
+  rect.mockReturnValue(new DOMRect(0, 100, 420, 450));
+  resize();
+  resize();
+  tick();
+  expect(thumb.style.transform).toContain('410px');
+  tick();
+  expect(rect).toHaveBeenCalledOnce();
+  fireEvent.pointerLeave(thumb);
+  vi.advanceTimersByTime(800);
+  expect(thumb.hasAttribute('data-show')).toBe(false);
+  expect(disconnect).toHaveBeenCalled();
+});
+
+it('悬停时祖先仅平移而尺寸不变，样式变化和过渡结束均能更新位置', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const { list, thumb, move, tick } = dragThumb();
+  move('pointerup');
+  vi.advanceTimersByTime(800);
+  await Promise.resolve();
+  tick();
+  const rect = vi.mocked(list.getBoundingClientRect);
+  rect.mockClear();
+  rect.mockReturnValue(new DOMRect(20, 100, 256, 450));
+  list.parentElement!.style.transform = 'translateX(50px)';
+  await Promise.resolve();
+  tick();
+  expect(thumb.style.transform).toContain('266px');
+  rect.mockReturnValue(new DOMRect(50, 100, 256, 450));
+  fireEvent.transitionEnd(list.parentElement!);
+  tick();
+  expect(thumb.style.transform).toContain('296px');
+  tick();
+  expect(rect).toHaveBeenCalledTimes(2);
+});
+
+it('静止悬停期间容器隐藏会撤下滑块，卸载后不再重新调度', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const { list, thumb, move, tick, view } = dragThumb();
+  move('pointerup');
+  vi.advanceTimersByTime(800);
+  list.setAttribute('hidden', '');
+  await Promise.resolve();
+  tick();
+  expect(thumb.hidden).toBe(true);
+  expect(thumb.hasAttribute('data-show')).toBe(false);
+  view.unmount();
+  const rect = vi.mocked(list.getBoundingClientRect);
+  rect.mockClear();
+  fireEvent.resize(window);
+  tick();
+  expect(rect).not.toHaveBeenCalled();
+});
+
+it.each(['inert', 'hidden', 'aria-hidden', '卸载', '模态框'])(
+  '拖动时发生 %s 后同帧移动，不再通知阅读意图或写入旧容器',
+  reason => {
+    const { list, thumb, move, expectReleased, view } = dragThumb();
+    const intent = vi.fn();
+    list.addEventListener(SCROLLBAR_DRAG, intent);
+    const top = list.scrollTop;
+    if (reason === '卸载') view.rerender(<><ScrollbarAutohide /></>);
+    else if (reason === '模态框') {
+      const modal = document.createElement('div');
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+      view.container.appendChild(modal);
+    } else list.parentElement!.setAttribute(reason, 'true');
+    move('pointermove', 9, 120);
+    expect(intent).not.toHaveBeenCalled();
+    expect(list.scrollTop).toBe(top);
+    expect(thumb.hidden).toBe(true);
+    expectReleased();
+  },
+);
+
+it.each(['pointercancel', 'lostpointercapture', 'blur'])(
+  '%s 后迟到的拖动通知不能重新显示滑块或启动跟随，下一次手动滚动仍生效',
+  reason => {
+    const { list, thumb, move, tick } = dragThumb();
+    if (reason === 'blur') fireEvent.blur(window);
+    else move(reason);
+    const rect = vi.mocked(list.getBoundingClientRect);
+    rect.mockClear();
+    fireEvent.scroll(list);
+    for (let i = 0; i < 10; i++) tick();
+    expect(rect).not.toHaveBeenCalled();
+    expect(thumb.hasAttribute('data-show')).toBe(false);
+    list.scrollTop += 20;
+    fireEvent.scroll(list);
+    expect(thumb.dataset.show).toBe('1');
+  },
+);
+
+it('取消后其他容器和同容器不同位置的首次滚动都能接管滑块', () => {
+  const { list, thumb, move, view } = dragThumb();
+  move('pointercancel');
+  const other = document.createElement('div');
+  Object.defineProperties(other, { scrollHeight: { value: 900 }, clientHeight: { value: 450 } });
+  vi.spyOn(other, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 200, 450));
+  view.container.appendChild(other);
+  other.scrollTop = list.scrollTop;
+  fireEvent.scroll(other);
+  expect(thumb.style.transform).toContain('190px');
+  list.scrollTop++;
+  fireEvent.scroll(list);
+  expect(thumb.style.transform).toContain('246px');
+});
 
 it.each(['pointercancel', 'lostpointercapture', 'blur', '切栏', '卸载'])(
   '拖动滚动条遇到 %s，释放指针、跟随帧和临时窗口监听',

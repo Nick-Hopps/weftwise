@@ -39,14 +39,34 @@ export function ScrollbarAutohide() {
     let frame = 0;
     let releaseDrag: (() => void) | undefined;
     let hovering = false;
+    // 拖动已经立即绘制。取消捕获后，浏览器仍可能补发最后一次写入的滚动通知。
+    const dragWrites = new WeakMap<Element, number>();
+
+    const schedule = () => {
+      if (activeEl && !frame) frame = requestAnimationFrame(follow);
+    };
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
+    // 祖先平移不触发 ResizeObserver。静止悬停时仅跟踪容器和祖先的样式。
+    const placement = new MutationObserver(schedule);
+    const onTransitionEnd = (event: Event) => {
+      if (activeEl && event.target instanceof Element && event.target.contains(activeEl)) schedule();
+    };
+    const stopWatchingPlacement = () => {
+      placement.disconnect();
+      document.removeEventListener('transitionend', onTransitionEnd, true);
+    };
 
     // 仅滑块可见时跟踪模态层的结构与可见性。同步事件也需消费尚未派发的记录。
     let modal: Element | null = null;
     let modalDirty = true;
-    const observer = new MutationObserver(() => { modalDirty = true; });
+    const observer = new MutationObserver(() => {
+      modalDirty = true;
+      schedule();
+    });
 
     // 计算某容器的竖向滚动度量；不可滚动返回 null。
     const measure = (el: Element): Metrics | null => {
+      if (!el.isConnected || el.closest('[inert], [hidden], [aria-hidden="true"]')) return null;
       // 共享滑块挂在 body 上。打开模态框后，底层编辑区的自动滚动不能盖住对比内容。
       if (!activeEl || modalDirty || observer.takeRecords().length) {
         modal = Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
@@ -71,9 +91,8 @@ export function ScrollbarAutohide() {
       const trackH = rect.height - INSET * 2;
       const thumbH = Math.max(MIN_THUMB, Math.min(trackH, (clientH / scrollH) * trackH));
       const maxTravel = trackH - thumbH;
-      const ratio = scrollRange > 0 ? el.scrollTop / scrollRange : 0;
       return {
-        top: rect.top + INSET + ratio * maxTravel,
+        top: rect.top + INSET,
         left: rect.right - WIDTH - GAP,
         thumbH,
         maxTravel,
@@ -81,61 +100,87 @@ export function ScrollbarAutohide() {
       };
     };
 
-    let last: Metrics | null = null;
-    const draw = (m: Metrics) => {
+    let last: Pick<Metrics, 'top' | 'left' | 'thumbH'> | null = null;
+    const draw = (m: Metrics, scrollTop: number) => {
+      const top = m.top + scrollTop / m.scrollRange * m.maxTravel;
       if (last?.thumbH !== m.thumbH) thumb.style.height = `${m.thumbH}px`;
-      if (last?.top !== m.top || last.left !== m.left) {
-        thumb.style.transform = `translate3d(${m.left}px, ${m.top}px, 0)`;
+      if (last?.top !== top || last.left !== m.left) {
+        thumb.style.transform = `translate3d(${m.left}px, ${top}px, 0)`;
       }
-      last = m;
+      last = { top, left: m.left, thumbH: m.thumbH };
+    };
+
+    const stopFollowing = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
     };
 
     const hide = () => {
       releaseDrag?.();
       window.removeEventListener('blur', hide);
+      window.removeEventListener('resize', schedule);
       hovering = false;
       if (idleTimer) window.clearTimeout(idleTimer);
       idleTimer = 0;
-      if (frame) cancelAnimationFrame(frame);
-      frame = 0;
+      stopFollowing();
+      stopWatchingPlacement();
       thumb.removeAttribute('data-show');
       observer.disconnect();
+      resize?.disconnect();
       modal = null;
       activeEl = null;
     };
 
-    // 侧栏收起或换列不一定触发 scroll。仅在滑块可见时跟踪实际容器，
-    // 失活后立即撤下，不能等淡出定时器结束才把正文露出来。
-    const follow = () => {
+    const deactivate = () => {
+      thumb.hidden = true;
+      hide();
+    };
+
+    function follow() {
       frame = 0;
       if (!activeEl) return;
-      const metrics = activeEl.isConnected && !activeEl.closest('[inert], [hidden]')
-        ? measure(activeEl) : null;
-      if (!metrics) {
-        thumb.hidden = true;
-        hide();
-        return;
-      }
-      draw(metrics);
-      frame = requestAnimationFrame(follow);
-    };
+      const metrics = measure(activeEl);
+      if (!metrics) return deactivate();
+      draw(metrics, activeEl.scrollTop);
+      // 空闲悬停保留滑块，等滚动、大小或 DOM 变化再测量。
+      if (idleTimer || releaseDrag) schedule();
+    }
 
     const armIdle = () => {
       if (idleTimer) window.clearTimeout(idleTimer);
+      else stopWatchingPlacement();
       idleTimer = window.setTimeout(() => {
-        if (!releaseDrag && !hovering) hide();
+        idleTimer = 0;
+        if (releaseDrag) return;
+        if (!hovering) return hide();
+        stopFollowing();
+        // 收尾时合入本帧尚未绘制的布局变化。
+        follow();
+        if (!activeEl) return;
+        for (let node: Element | null = activeEl; node; node = node.parentElement) {
+          placement.observe(node, { attributeFilter: ['style', 'class'] });
+        }
+        document.addEventListener('transitionend', onTransitionEnd, true);
       }, IDLE_MS);
+      schedule();
     };
 
     const onScroll = (e: Event) => {
       const node = e.target;
       const el =
         node instanceof Element ? node : document.scrollingElement ?? document.documentElement;
-      if (!(el instanceof Element) || consumeOutlineScroll(el) || releaseDrag) return;
+      if (!(el instanceof Element)) return;
+      const written = dragWrites.get(el);
+      if (written !== undefined) dragWrites.delete(el);
+      if (consumeOutlineScroll(el) || releaseDrag || (written !== undefined && written === el.scrollTop)) return;
       const m = measure(el);
-      if (!m) return;
+      if (!m) {
+        if (activeEl === el) deactivate();
+        return;
+      }
       if (!activeEl) {
         window.addEventListener('blur', hide);
+        window.addEventListener('resize', schedule);
         thumb.hidden = false;
         thumb.setAttribute('data-show', '1');
         observer.observe(document.body, {
@@ -143,15 +188,17 @@ export function ScrollbarAutohide() {
           attributeFilter: ['aria-modal', 'role', 'inert', 'hidden', 'aria-hidden'],
         });
       }
-      activeEl = el;
-      draw(m);
-      if (!frame) frame = requestAnimationFrame(follow);
+      if (activeEl !== el) {
+        resize?.disconnect();
+        resize?.observe(el);
+        activeEl = el;
+      }
+      draw(m, el.scrollTop);
       armIdle();
     };
 
     const onThumbEnter = () => {
       hovering = true;
-      if (idleTimer) window.clearTimeout(idleTimer);
     };
     const onThumbLeave = () => {
       hovering = false;
@@ -162,18 +209,23 @@ export function ScrollbarAutohide() {
       if (!activeEl || releaseDrag) return;
       const el = activeEl;
       const metrics = measure(el);
-      if (!metrics) return;
+      if (!metrics) return deactivate();
       el.dispatchEvent(new Event(SCROLLBAR_DRAG));
       const { pointerId, clientY } = e;
       const startTop = el.scrollTop;
       // 仅拖动时跟踪发起手势的指针。系统取消和丢失捕获不一定伴随松手或移出。
       const move = (event: PointerEvent) => {
         if (event.pointerId !== pointerId) return;
+        // 退场或打开模态框可与移动落在同一帧。先校验，再发阅读意图和写位置。
+        const m = measure(el);
+        if (!m) return deactivate();
         const ratio = metrics.maxTravel > 0 ? (event.clientY - clientY) / metrics.maxTravel : 0;
         el.dispatchEvent(new Event(SCROLLBAR_DRAG));
+        const before = el.scrollTop;
         el.scrollTop = startTop + ratio * metrics.scrollRange;
-        const m = measure(el);
-        if (m) draw(m);
+        const actual = el.scrollTop;
+        if (actual !== before) dragWrites.set(el, actual);
+        draw(m, actual);
       };
       const end = (event: PointerEvent) => {
         if (event.pointerId !== pointerId) return;
@@ -199,6 +251,7 @@ export function ScrollbarAutohide() {
       window.addEventListener('pointercancel', end);
       thumb.addEventListener('lostpointercapture', end);
       thumb.setAttribute('data-drag', '1');
+      schedule();
       try {
         thumb.setPointerCapture(pointerId);
       } catch {
