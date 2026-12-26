@@ -10,7 +10,7 @@ import { requestSettings, settingsKey } from '@/lib/workspace-settings';
 import { useUIStore } from '@/stores/ui-store';
 import { IconButton } from '@/components/ui/icon-button';
 import { Button } from '@/components/ui/button';
-import { type AppSettings, type WorkspaceSettings, ModelDiscoverySchema, type ModelDiscovery } from '@/lib/contracts';
+import { type AppSettingsPatch, type WorkspaceSettings, ModelDiscoverySchema, type ModelDiscovery } from '@/lib/contracts';
 import { applyReadingPreferences } from '@/lib/body-font-size';
 import { useI18n } from '@/components/i18n-provider';
 import { ReadingSaveFailure } from './settings-appearance';
@@ -53,13 +53,17 @@ export function SettingsDialog() {
   });
   const { mutateAsync: write } = useMutation({
     scope: { id: 'app-settings' },
-    mutationFn: async (patch: Partial<AppSettings>) => {
+    mutationFn: async (patch: AppSettingsPatch) => {
       await client.cancelQueries({ queryKey: settingsKey });
       return requestSettings({
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
       });
+    },
+    onError: async (_error, patch) => {
+      // 提交时连接可能已发生变化，刷新账号选项，避免重复提交失效的选择。
+      if (patch.webSearchProvider) await client.invalidateQueries({ queryKey: settingsKey });
     },
     onSuccess: async (data) => {
       await client.cancelQueries({ queryKey: settingsKey });

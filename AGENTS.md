@@ -155,7 +155,7 @@ graph TD
 | `src/server/db/` | Drizzle schema、SQLite 单例、20 个领域 repos + FTS5 | [查看](./src/server/db/AGENTS.md) |
 | `src/server/wiki/` | Saga 事务核心 + page plan/apply + metadata/link 窄写内核（subject-aware） | [查看](./src/server/wiki/AGENTS.md) |
 | `src/server/reading-path/` | 主题学习路线（容量推算/排序修复/文件存储/连接与文末导航）与跨设备阅读进度纯逻辑 | 见 `src/server/AGENTS.md` |
-| `src/server/search/` | 向量语义检索与七种联网搜索服务：vector-math / semantic-search / hybrid-retrieval / web-search / web-search-providers / eval-metrics | 见 `src/server/AGENTS.md` |
+| `src/server/search/` | 向量语义检索与七种联网搜索服务：vector-math / semantic-search / hybrid-retrieval / web-search / web-search-accounts / web-search-providers / eval-metrics | 见 `src/server/AGENTS.md` |
 | `src/server/jobs/` | 任务队列（SQLite 持久化）+ worker 轮询 + 原子状态迁移 + SSE 事件发射 | [查看](./src/server/jobs/AGENTS.md) |
 | `src/server/llm/` | 18 种供应商路由（含本机 CLI 与云 OAuth）、task-router（defaults < task < override）、结构化输出、向量嵌入与 Prompts | [查看](./src/server/llm/AGENTS.md) |
 | `src/server/services/` | 任务/工作流编排：ingest/query/lint/fix/curate/research/re-enrich/reading-path/embedding + PendingAction/Research 审批与 provenance 对账（强制 subjectId） | [查看](./src/server/services/AGENTS.md) |

@@ -5,6 +5,7 @@ import {
   disconnectOAuth, finishOAuth, LOGIN_SECONDS, oauthConnections, pollOAuth, startOAuth,
 } from '@/server/llm/model-oauth';
 import { verifyOAuth } from '@/server/llm/oauth-client';
+import { isLocalModelRequest } from '../local-model-request';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 import { discoverModelClis } from '@/server/llm/model-discovery';
 import { readModels, updateModels } from '@/server/llm/model-settings';
@@ -32,16 +33,7 @@ function json(data: unknown, status = 200) {
 function guard(request: NextRequest) {
   const denied = requireAuth(request) ?? requireCsrf(request, { matchHostHeader: true });
   if (denied) return denied;
-  const host = request.headers.get('host');
-  const origin = request.headers.get('origin');
-  const site = request.headers.get('sec-fetch-site');
-  if (!host || !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)
-    || (site && site !== 'same-origin')
-    || (origin && origin !== request.nextUrl.protocol + '//' + host)
-    || (request.method !== 'GET' && (!origin || request.headers.get('content-type')?.split(';')[0] !== 'application/json'))) {
-    return json({ error: 'local' }, 403);
-  }
-  return null;
+  return isLocalModelRequest(request) ? null : json({ error: 'local' }, 403);
 }
 
 function failure(error: unknown) {

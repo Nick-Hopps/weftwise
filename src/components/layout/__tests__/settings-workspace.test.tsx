@@ -794,3 +794,79 @@ it.each(['erase', 'cancel', 'removed', 'selected'] as const)('刷新后才撤销
   const patch = action === 'selected' ? { webSearchProvider: 'brave', webSearchMaxResults: 7 } : { webSearchMaxResults: 7 };
   await waitFor(() => expect(writes).toEqual([patch]));
 });
+
+it('官方连接可用时隐藏独立密钥，切换服务不会把未保存的输入带入搜索账号', async () => {
+  data.webSearchConfiguredProviders = ['tavily', 'deepseek'];
+  data.webSearchModelAccounts = [
+    { provider: 'deepseek', profiles: ['work'], selected: 'work', missing: false, hasIndependentKey: true },
+  ];
+  mount();
+  change(search(), 'Web search');
+  change(screen.getByLabelText('API key'), 'discard-me');
+  const select = screen.getByLabelText('Search provider');
+  change(select, 'deepseek');
+  expect(screen.getByText('Using local model account “work”')).toBeTruthy();
+  expect(screen.queryByLabelText('API key')).toBeNull();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  click('Save changes');
+  await waitFor(() => expect(writes).toEqual([{ webSearchProvider: 'deepseek' }]));
+  await screen.findByText('Saved');
+  change(select, 'tavily');
+  expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('');
+});
+
+it('多账号没有默认选项，保存时只提交所选连接及其服务，切换后须重新选择未保存的账号', async () => {
+  data.webSearchConfiguredProviders = ['tavily'];
+  data.webSearchModelAccounts = [
+    { provider: 'deepseek', profiles: ['home', 'work'], missing: false, hasIndependentKey: true },
+  ];
+  mount();
+  change(search(), 'Web search');
+  const select = screen.getByLabelText('Search provider');
+  change(select, 'deepseek');
+  const account = () => screen.getByLabelText('Model account') as HTMLSelectElement;
+  expect(account().value).toBe('');
+  expect(screen.queryByLabelText('API key')).toBeNull();
+  expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(true);
+  change(account(), 'home');
+  change(select, 'tavily');
+  change(select, 'deepseek');
+  expect(account().value).toBe('');
+  change(account(), 'work');
+  click('Save changes');
+  await waitFor(() => expect(writes).toEqual([{ webSearchProvider: 'deepseek', webSearchModelProfile: 'work' }]));
+});
+
+it('账号失效即使只剩一个也必须重选，不能自动使用旧独立密钥', async () => {
+  const state = { provider: 'deepseek', profiles: ['work'], missing: true, hasIndependentKey: true };
+  Object.assign(data, { webSearchProvider: 'deepseek', webSearchConfigured: false, webSearchModelAccounts: [state] });
+  mount();
+  change(search(), 'Web search');
+  expect(screen.getByText(/Search is paused/)).toBeTruthy();
+  const account = screen.getByLabelText('Model account') as HTMLSelectElement;
+  expect(account.value).toBe('');
+  change(account, 'work');
+  act(() => { client.setQueryData(['app-settings'], { ...data, webSearchModelAccounts: [{ ...state, profiles: [] }] }); });
+  const key = await screen.findByLabelText('API key') as HTMLInputElement;
+  expect(key.value).toBe('');
+  expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByLabelText('Use the saved search key'));
+  expect(key.disabled).toBe(true);
+  click('Save changes');
+  await waitFor(() => expect(writes).toEqual([{ webSearchProvider: 'deepseek', webSearchModelProfile: null }]));
+});
+
+it('手选账号全部失效后可明确输入独立密钥', async () => {
+  Object.assign(data, {
+    webSearchProvider: 'zhipu', webSearchConfigured: false,
+    webSearchModelAccounts: [{ provider: 'zhipu', profiles: [], missing: true, hasIndependentKey: false }],
+  });
+  mount('zh-CN');
+  change(screen.getByRole('searchbox'), '联网搜索');
+  expect(screen.getByText(/搜索已暂停/)).toBeTruthy();
+  change(screen.getByLabelText('API key'), ' replacement ');
+  click('保存更改');
+  await waitFor(() => expect(writes).toEqual([{
+    webSearchProvider: 'zhipu', webSearchApiKey: 'replacement', webSearchModelProfile: null,
+  }]));
+});

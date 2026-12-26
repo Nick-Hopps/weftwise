@@ -1,4 +1,5 @@
 import { getWebSearchConfig } from '../db/repos/settings-repo';
+import { resolveSearchCredentials } from './web-search-accounts';
 import { LLMConfigError } from '../llm/errors';
 import { isWebUrl, searchRequest, searchResults, type SearchRequest } from './web-search-providers';
 
@@ -7,17 +8,19 @@ export type { WebSearchResult } from './web-search-providers';
 const SEARCH_TIMEOUT_MS = 8000;
 
 export function isWebSearchConfigured(): boolean {
-  return getWebSearchConfig().apiKey.trim().length > 0;
+  return !!resolveSearchCredentials(getWebSearchConfig()).apiKey;
 }
 
 /** 一批核查请求共用同一份配置。调用方只需记录服务名，密钥不进入证据或断点。 */
 export function createWebSearchClient() {
-  const { provider, apiKey, maxResults } = getWebSearchConfig();
+  const config = getWebSearchConfig();
+  const { provider, maxResults } = config;
+  const { apiKey } = resolveSearchCredentials(config);
   return {
     provider,
     async search(query: string, signal?: AbortSignal) {
-      if (!apiKey.trim()) throw new LLMConfigError('Web search is not configured (empty apiKey)');
-      const request = searchRequest(provider, query, apiKey.trim(), maxResults);
+      if (!apiKey) throw new LLMConfigError('Web search is not configured (empty apiKey)');
+      const request = searchRequest(provider, query, apiKey, maxResults);
       return searchResults(provider, await fetchJson(request, signal), maxResults);
     },
   };

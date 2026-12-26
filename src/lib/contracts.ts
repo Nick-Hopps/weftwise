@@ -1374,10 +1374,23 @@ export const AppSettingsSchema = z.object({
   webSearchMaxResults: WebSearchMaxResultsSchema,
 });
 
-/** 工作台只显示是否配置，只有用户显式更改时才在写请求中提供新值。 */
+/** 仅写请求可提交手选账号。null 用于账号失效后显式切回独立密钥。 */
+export const AppSettingsPatchSchema = AppSettingsSchema.partial().extend({
+  webSearchModelProfile: z.string().min(1).nullable().optional(),
+});
+export type AppSettingsPatch = z.infer<typeof AppSettingsPatchSchema>;
+
+/** 工作台只接收状态和本机可见的连接标识，不接收凭据。 */
 export const WorkspaceSettingsSchema = AppSettingsSchema.omit({ webSearchApiKey: true }).extend({
   webSearchConfigured: z.boolean(),
   webSearchConfiguredProviders: z.array(WebSearchProviderSchema).optional(),
+  webSearchModelAccounts: z.array(z.object({
+    provider: WebSearchProviderSchema,
+    profiles: z.array(z.string()).optional(),
+    selected: z.string().optional(),
+    missing: z.boolean(),
+    hasIndependentKey: z.boolean(),
+  })).optional(),
 });
 export type WorkspaceSettings = z.infer<typeof WorkspaceSettingsSchema>;
 

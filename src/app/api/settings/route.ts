@@ -22,18 +22,23 @@ import {
   getIngestConcurrency,
   setIngestConcurrency,
   getWebSearchProvider,
-  getConfiguredWebSearchProviders,
+  getWebSearchModelProfile,
+  setWebSearchModelProfile,
   setWebSearchProvider,
   getWebSearchApiKey,
   setWebSearchApiKey,
   getWebSearchMaxResults,
   setWebSearchMaxResults,
 } from '@/server/db/repos/settings-repo';
-import { AppSettingsSchema, type AppSettings } from '@/lib/contracts';
+import {
+  AppSettingsPatchSchema, WebSearchProviderSchema, type AppSettings, type AppSettingsPatch, type WebSearchProvider, type WorkspaceSettings,
+} from '@/lib/contracts';
+import { readSearchAccounts, resolveSearchCredentials } from '@/server/search/web-search-accounts';
+import { isLocalModelRequest } from './local-model-request';
 
 export const runtime = 'nodejs';
 
-function readSettings(): AppSettings {
+function readSettings(): Omit<AppSettings, 'webSearchApiKey'> {
   return {
     wikiLanguage: getWikiLanguage(),
     ...getReadingPreferences(),
@@ -44,35 +49,65 @@ function readSettings(): AppSettings {
     agentAutoCurate: getAgentAutoCurate(),
     ingestConcurrency: getIngestConcurrency(),
     webSearchProvider: getWebSearchProvider(),
-    webSearchApiKey: getWebSearchApiKey(),
     webSearchMaxResults: getWebSearchMaxResults(),
   };
 }
 
-function settingsResponse(request: NextRequest) {
+type Accounts = ReturnType<typeof readSearchAccounts>;
+
+function credentials(provider: WebSearchProvider, accounts: Accounts) {
+  return resolveSearchCredentials({
+    provider, apiKey: getWebSearchApiKey(provider), modelProfile: getWebSearchModelProfile(provider),
+  }, accounts);
+}
+
+// 生效的模型密钥永远不进入旧接口。工作台额外返回脱敏后的选择状态。
+function settingsResponse(request: NextRequest, accounts?: Accounts) {
   const settings = readSettings();
   const headers = { 'Cache-Control': 'private, no-store' };
-  if (request.nextUrl.searchParams.get('view') !== 'workspace') return NextResponse.json(settings, { headers });
-  const { webSearchApiKey, ...visible } = settings;
+  if (!accounts) {
+    return NextResponse.json({ ...settings, webSearchApiKey: getWebSearchApiKey(settings.webSearchProvider) }, { headers });
+  }
+  const local = isLocalModelRequest(request);
+  const webSearchModelAccounts: NonNullable<WorkspaceSettings['webSearchModelAccounts']> = [];
+  const webSearchConfiguredProviders: WebSearchProvider[] = [];
+  for (const provider of WebSearchProviderSchema.options) {
+    const { apiKey, profiles, selected, missing, hasIndependentKey } = credentials(provider, accounts);
+    if (apiKey) webSearchConfiguredProviders.push(provider);
+    if (profiles.length || missing) {
+      webSearchModelAccounts.push({ provider, missing, hasIndependentKey, ...(local && { profiles, selected }) });
+    }
+  }
   return NextResponse.json({
-    ...visible,
-    webSearchConfigured: !!webSearchApiKey.trim(),
-    webSearchConfiguredProviders: getConfiguredWebSearchProviders(),
+    ...settings, webSearchConfigured: webSearchConfiguredProviders.includes(settings.webSearchProvider),
+    webSearchConfiguredProviders, webSearchModelAccounts,
   }, { headers });
 }
 
 export async function GET(request: NextRequest) {
   const authError = requireAuth(request);
   if (authError) return authError;
-  return getRawDb().transaction(() => settingsResponse(request))();
+  const accounts = request.nextUrl.searchParams.get('view') === 'workspace' ? readSearchAccounts() : undefined;
+  return getRawDb().transaction(() => settingsResponse(request, accounts))();
 }
 
-const PutBodySchema = AppSettingsSchema.partial();
+/** 旧窗口不能改写被模型接管的独立密钥或解除暂停。 */
+function searchConflict(provider: WebSearchProvider, patch: AppSettingsPatch, accounts: Accounts) {
+  const { webSearchModelProfile: profile, webSearchApiKey: key } = patch;
+  const current = credentials(provider, accounts);
+  if (profile === null) {
+    const usableKey = key === undefined ? current.hasIndependentKey : !!key;
+    return !current.missing || current.profiles.length > 0 || !usableKey;
+  }
+  if (profile !== undefined) return key !== undefined || !current.profiles.includes(profile);
+  if (key !== undefined && (current.missing || current.profiles.length > 0)) return true;
+  return provider !== getWebSearchProvider() && current.profiles.length > 0 && !current.selected;
+}
 
 export async function PUT(request: NextRequest) {
   const authError = requireAuth(request);
   if (authError) return authError;
-  const csrfError = requireCsrf(request);
+  const csrfError = requireCsrf(request, isLocalModelRequest(request) ? { matchHostHeader: true } : undefined);
   if (csrfError) return csrfError;
 
   let body: unknown;
@@ -82,7 +117,7 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
   }
 
-  const parsed = PutBodySchema.safeParse(body);
+  const parsed = AppSettingsPatchSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
       { error: 'Invalid request body', details: parsed.error.flatten() },
@@ -90,11 +125,20 @@ export async function PUT(request: NextRequest) {
     );
   }
 
+  const d = parsed.data;
+  const { webSearchProvider: provider, webSearchModelProfile: profile } = d;
+  if (profile !== undefined && (!provider || !isLocalModelRequest(request))) {
+    return NextResponse.json({ error: 'Choose a model account locally with its provider' }, { status: 403 });
+  }
+  const workspace = request.nextUrl.searchParams.get('view') === 'workspace';
+  const accounts = workspace || provider ? readSearchAccounts() : undefined;
   return getRawDb().transaction(() => {
-    const d = parsed.data;
     // 旧工作台只认识 Tavily。别让过期页签里的无归属密钥覆盖另一家。
     if (d.webSearchApiKey !== undefined && !d.webSearchProvider && getWebSearchProvider() !== 'tavily') {
       return NextResponse.json({ error: 'Specify webSearchProvider when updating the key' }, { status: 409 });
+    }
+    if (provider && accounts && searchConflict(provider, d, accounts)) {
+      return NextResponse.json({ error: 'Refresh web search accounts and confirm your selection' }, { status: 409 });
     }
     if (d.readingWidth !== undefined) setReadingWidth(d.readingWidth);
     if (d.readingLineHeight !== undefined) setReadingLineHeight(d.readingLineHeight);
@@ -108,9 +152,10 @@ export async function PUT(request: NextRequest) {
     if (d.agentAutoCurate !== undefined) setAgentAutoCurate(d.agentAutoCurate);
     if (d.ingestConcurrency !== undefined) setIngestConcurrency(d.ingestConcurrency);
     if (d.webSearchProvider !== undefined) setWebSearchProvider(d.webSearchProvider);
+    if (provider && profile !== undefined) setWebSearchModelProfile(provider, profile);
     if (d.webSearchApiKey !== undefined) setWebSearchApiKey(d.webSearchApiKey, d.webSearchProvider ?? 'tavily');
     if (d.webSearchMaxResults !== undefined) setWebSearchMaxResults(d.webSearchMaxResults);
 
-    return settingsResponse(request);
+    return settingsResponse(request, workspace ? accounts : undefined);
   }).immediate();
 }
