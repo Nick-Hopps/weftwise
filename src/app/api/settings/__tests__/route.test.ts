@@ -353,11 +353,14 @@ describe('搜索使用本地模型账号', () => {
     const repo = await import('@/server/db/repos/settings-repo');
     const provider = 'deepseek';
     config({ home: deep });
-    const single = { webSearchProvider: provider, webSearchExpectedProfile: 'home' };
+    const readRevision = async () => (await (await GET(request())).json()).webSearchAccountRevisions.deepseek;
+    const single = { webSearchProvider: provider, webSearchAccountRevision: await readRevision() };
+    expect(single.webSearchAccountRevision).toEqual(expect.any(String));
     expect((await PUT(request(single))).status).toBe(200);
     expect(repo.getWebSearchModelProfile(provider)).toBeUndefined();
-    expect((await PUT(request(single, 'example.org'))).status).toBe(403);
-    expect((await PUT(request({ webSearchExpectedProfile: 'home' }))).status).toBe(400);
+    expect((await PUT(request({ webSearchProvider: provider, webSearchModelProfile: 'home' }, 'example.org'))).status).toBe(403);
+    expect((await PUT(request({ ...single, webSearchAccountRevision: 'home' }, 'example.org'))).status).toBe(409);
+    expect((await PUT(request({ webSearchAccountRevision: single.webSearchAccountRevision }))).status).toBe(400);
     expect((await PUT(request({ ...single, webSearchModelProfile: 'home' }))).status).toBe(409);
     repo.setWebSearchApiKey('standalone', provider);
     config({ home: deep, team: second });
@@ -368,18 +371,71 @@ describe('搜索使用本地模型账号', () => {
     expect(before.webSearchModelAccounts[0].selected).toBe('home');
     await choose('team');
     await PUT(request({ webSearchProvider: 'tavily' }));
-    const stale = { ...single, webSearchMaxResults: 9 };
+    const stale = { ...single, webSearchAccountRevision: before.webSearchAccountRevisions.deepseek, webSearchMaxResults: 9 };
     expect((await PUT(request(stale))).status).toBe(409);
     expect(repo.getWebSearchModelProfile(provider)).toBe('team');
     repo.setWebSearchModelProfile(provider, null);
+    config({ home: deep });
+    const auto = { ...stale, webSearchAccountRevision: await readRevision() };
     config({ team: second });
-    expect((await PUT(request(stale))).status).toBe(409);
-    expect((await PUT(request({ ...stale, webSearchExpectedProfile: null }))).status).toBe(409);
+    expect((await PUT(request(auto))).status).toBe(409);
     config({ other: glm });
-    expect((await PUT(request(stale))).status).toBe(409);
+    expect((await PUT(request(auto))).status).toBe(409);
+    const standalone = { ...stale, webSearchAccountRevision: await readRevision() };
+    config({ team: second });
+    expect((await PUT(request(standalone))).status).toBe(409);
     expect(repo.getWebSearchProvider()).toBe('tavily');
     expect(repo.getWebSearchMaxResults()).toBe(5);
     expect(repo.getWebSearchApiKey(provider)).toBe('standalone');
+  });
+
+  it.each(['localhost', 'example.org'])('未配置、独立密钥、自动账号之间的过期切换整批拒绝，%s', async host => {
+    const { GET, PUT } = await import('../route');
+    const repo = await import('@/server/db/repos/settings-repo');
+    const view = async () => (await GET(request(undefined, host))).json();
+    const select = (revision: string) => PUT(request({
+      webSearchProvider: 'deepseek', webSearchAccountRevision: revision, webSearchMaxResults: 9,
+    }, host));
+    const empty = await view();
+    repo.setWebSearchApiKey('standalone', 'deepseek');
+    expect((await select(empty.webSearchAccountRevisions.deepseek)).status).toBe(409);
+    const independent = await view();
+    config({ personal: deep });
+    expect((await select(independent.webSearchAccountRevisions.deepseek)).status).toBe(409);
+    const one = await view();
+    if (host !== 'localhost') expect(JSON.stringify(one)).not.toMatch(/personal|standalone|model-secret|TEST_SEARCH/);
+    config({ team: second });
+    expect((await select(one.webSearchAccountRevisions.deepseek)).status).toBe(409);
+    config({ other: glm });
+    expect((await select(one.webSearchAccountRevisions.deepseek)).status).toBe(409);
+    expect(repo.getWebSearchProvider()).toBe('tavily');
+    expect(repo.getWebSearchMaxResults()).toBe(5);
+    expect((await select((await view()).webSearchAccountRevisions.deepseek)).status).toBe(200);
+    expect(repo.getWebSearchProvider()).toBe('deepseek');
+  });
+
+  it('非本机清除独立密钥不泄露连接名、不改手选绑定', async () => {
+    const { GET, PUT } = await import('../route');
+    const repo = await import('@/server/db/repos/settings-repo');
+    const host = 'example.org';
+    repo.setWebSearchProvider('deepseek');
+    repo.setWebSearchApiKey('standalone');
+    repo.setWebSearchModelProfile('deepseek', 'private-account');
+    const view = async () => (await GET(request(undefined, host))).json();
+    config({ other: glm });
+    const before = await view();
+    expect(before.webSearchModelAccounts[0].canRemoveIndependentKey).toBe(true);
+    expect(JSON.stringify(before)).not.toMatch(/private-account|standalone|model-secret|TEST_SEARCH/);
+    const clear = { webSearchProvider: 'deepseek', webSearchApiKey: '' };
+    expect((await PUT(request({ ...clear, webSearchModelProfile: null }, host))).status).toBe(403);
+    expect((await PUT(request(clear, host))).status).toBe(200);
+    expect(repo.getWebSearchApiKey()).toBe('');
+    expect(repo.getWebSearchModelProfile('deepseek')).toBe('private-account');
+    expect((await view()).webSearchConfigured).toBe(false);
+    repo.setWebSearchApiKey('replacement');
+    config({ team: second });
+    expect((await view()).webSearchModelAccounts[0].canRemoveIndependentKey).not.toBe(true);
+    expect((await PUT(request(clear, host))).status).toBe(409);
   });
 
   it('暂停时只删除独立密钥，保留失效的手选账号和暂停状态', async () => {

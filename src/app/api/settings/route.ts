@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getRawDb } from '@/server/db/client';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
@@ -61,6 +62,15 @@ function credentials(provider: WebSearchProvider, accounts: Accounts) {
   }, accounts);
 }
 
+// 本机与非本机页面共用同一个不透明版本，不传出连接名或密钥。进程重启后旧窗口需刷新。
+const revisionKey = randomBytes(32);
+function accountRevision(provider: WebSearchProvider, current: ReturnType<typeof credentials>) {
+  const { selected, missing, profiles, hasIndependentKey } = current;
+  return createHmac('sha256', revisionKey)
+    .update(JSON.stringify([provider, selected, missing, profiles.length, hasIndependentKey]))
+    .digest('base64url');
+}
+
 // 生效的模型密钥永远不进入旧接口。工作台额外返回脱敏后的选择状态。
 function settingsResponse(request: NextRequest, accounts?: Accounts) {
   const settings = readSettings();
@@ -71,16 +81,24 @@ function settingsResponse(request: NextRequest, accounts?: Accounts) {
   const local = isLocalModelRequest(request);
   const webSearchModelAccounts: NonNullable<WorkspaceSettings['webSearchModelAccounts']> = [];
   const webSearchConfiguredProviders: WebSearchProvider[] = [];
+  const webSearchAccountRevisions: Partial<Record<WebSearchProvider, string>> = {};
   for (const provider of WebSearchProviderSchema.options) {
-    const { apiKey, profiles, selected, missing, hasIndependentKey } = credentials(provider, accounts);
+    const current = credentials(provider, accounts);
+    const { apiKey, profiles, selected, missing, hasIndependentKey } = current;
     if (apiKey) webSearchConfiguredProviders.push(provider);
+    if (provider === 'deepseek' || provider === 'zhipu') {
+      webSearchAccountRevisions[provider] = accountRevision(provider, current);
+    }
     if (profiles.length || missing) {
-      webSearchModelAccounts.push({ provider, missing, hasIndependentKey, ...(local && { profiles, selected }) });
+      webSearchModelAccounts.push({
+        provider, missing, hasIndependentKey, ...(local && { profiles, selected }),
+        canRemoveIndependentKey: missing && !profiles.length && hasIndependentKey,
+      });
     }
   }
   return NextResponse.json({
     ...settings, webSearchConfigured: webSearchConfiguredProviders.includes(settings.webSearchProvider),
-    webSearchConfiguredProviders, webSearchModelAccounts,
+    webSearchConfiguredProviders, webSearchModelAccounts, webSearchAccountRevisions,
   }, { headers });
 }
 
@@ -93,12 +111,10 @@ export async function GET(request: NextRequest) {
 
 /** 旧窗口不能改写被模型接管的独立密钥或解除暂停。 */
 function searchConflict(provider: WebSearchProvider, patch: AppSettingsPatch, accounts: Accounts) {
-  const { webSearchModelProfile: profile, webSearchApiKey: key, webSearchExpectedProfile: expected } = patch;
+  const { webSearchModelProfile: profile, webSearchApiKey: key, webSearchAccountRevision: expected } = patch;
   const current = credentials(provider, accounts);
-  if (expected !== undefined) {
-    // 切换时沿用界面展示的来源。重新解析到其他账号或独立密钥时要求刷新后再保存。
-    if (profile !== undefined || key !== undefined) return true;
-    return expected === null ? current.missing || current.profiles.length > 0 : current.selected !== expected;
+  if (expected !== undefined && (profile !== undefined || key !== undefined || expected !== accountRevision(provider, current))) {
+    return true;
   }
   if (profile === null) {
     const usableKey = key === undefined ? current.hasIndependentKey : !!key;
@@ -133,11 +149,11 @@ export async function PUT(request: NextRequest) {
   }
 
   const d = parsed.data;
-  const { webSearchProvider: provider, webSearchModelProfile: profile, webSearchExpectedProfile: expected } = d;
+  const { webSearchProvider: provider, webSearchModelProfile: profile, webSearchAccountRevision: expected } = d;
   if (expected !== undefined && !provider) {
     return NextResponse.json({ error: 'Specify webSearchProvider when checking the account' }, { status: 400 });
   }
-  if ((profile !== undefined || typeof expected === 'string') && (!provider || !isLocalModelRequest(request))) {
+  if (profile !== undefined && (!provider || !isLocalModelRequest(request))) {
     return NextResponse.json({ error: 'Choose a model account locally with its provider' }, { status: 403 });
   }
   const workspace = request.nextUrl.searchParams.get('view') === 'workspace';

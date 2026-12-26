@@ -285,7 +285,7 @@ export function WebPanel({ settings, write, report }: Props) {
   // 操作已撤销或另一窗口已完成相同变更时，释放草稿，让后续刷新接管该字段。
   if (selection && selection === settings.webSearchProvider) setSelection(undefined);
   const independent = !account || account.profiles?.length === 0;
-  const canRemove = independent && (account ? account.hasIndependentKey : configured);
+  const canRemove = independent ? (account ? account.hasIndependentKey : configured) : account?.canRemoveIndependentKey;
   if (profile && (!account?.profiles?.includes(profile) || account.selected === profile)) setDraft(undefined);
   if (confirmKey && !(independent && account?.missing && account.hasIndependentKey)) setDraft(undefined);
   if (remove && !canRemove) setDraft(undefined);
@@ -299,10 +299,8 @@ export function WebPanel({ settings, write, report }: Props) {
   else if (confirmKey || (account?.missing && key.trim())) patch.webSearchModelProfile = null;
   const switching = provider !== settings.webSearchProvider;
   if (switching || draft) patch.webSearchProvider = provider;
-  // 本机有账号时核对其标识，没有连接时也要防止旧窗口意外启用新账号。
-  if (switching && !draft && (provider === 'deepseek' || provider === 'zhipu') && (!account || account.profiles)) {
-    patch.webSearchExpectedProfile = account?.selected ?? null;
-  }
+  const revision = settings.webSearchAccountRevisions?.[provider];
+  if (switching && !draft && revision) patch.webSearchAccountRevision = revision;
   const needsAccount = switching && !!account && !configured && !draft;
   if (max !== null && max !== settings.webSearchMaxResults) patch.webSearchMaxResults = max;
   const reset = () => {
@@ -310,6 +308,17 @@ export function WebPanel({ settings, write, report }: Props) {
     setDraft(undefined);
     setLimit(undefined);
   };
+  const clearKey = canRemove && (
+    <label className="flex items-center gap-2 text-xs text-foreground-secondary">
+      <input
+        type="checkbox"
+        className="accent-accent"
+        checked={remove}
+        onChange={e => setDraft(e.target.checked ? { provider, kind: 'remove' } : undefined)}
+      />
+      {t(account?.missing ? 'settings.web.removeKey' : 'settings.keyClear')}
+    </label>
+  );
   return (
     <SettingsForm
       id="web"
@@ -336,6 +345,7 @@ export function WebPanel({ settings, write, report }: Props) {
       {account && !account.profiles ? (
         <SettingRow label={t('settings.web.account')} description={t('settings.models.localOnly')} layout="stack">
           {configured && <span className="text-sm">{t('settings.web.reuseRemote')}</span>}
+          {clearKey}
         </SettingRow>
       ) : account?.profiles?.length ? (
         <SettingRow
@@ -390,17 +400,7 @@ export function WebPanel({ settings, write, report }: Props) {
           {!account && !configured && !key.trim() && provider !== settings.webSearchProvider && (
             <p role="status" className="text-xs text-foreground-secondary">{t('settings.web.noKey')}</p>
           )}
-          {canRemove && (
-            <label className="flex items-center gap-2 text-xs text-foreground-secondary">
-              <input
-                type="checkbox"
-                className="accent-accent"
-                checked={remove}
-                onChange={e => setDraft(e.target.checked ? { provider, kind: 'remove' } : undefined)}
-              />
-              {t(account?.missing ? 'settings.web.removeKey' : 'settings.keyClear')}
-            </label>
-          )}
+          {clearKey}
         </SettingRow>
       )}
       <NumberField label={t('settings.web.maxResults')} min={1} max={10} raw={raw} onChange={setLimit} />

@@ -12,7 +12,7 @@
 
 - **契约单一真实源**：`contracts.ts` 定义所有跨前后端共享的类型与 Zod schema（Subject、WikiPage、Job、Source、HealthSnapshot、PendingAction、ResearchRun、ReadingProgress、ExplainCard、Highlight、ModelSettings 等），不得在 `src/server/` 下定义跨端契约。
 - **模型连接** `MODEL_API_PROVIDERS` 列出八种 HTTP 接口。`ModelApiEditSchema` 定义页面写入，`ModelProfileView.api` 只提供可编辑连接的非敏感字段。地址与模型 ID 校验在前后端共用。`modelApiBaseURL` 统一处理 Ollama 的空地址。
-- **联网搜索** `WebSearchProviderSchema` 是设置、双语服务名和服务端适配器的枚举来源。工作台用 `webSearchConfigured` 与 `webSearchConfiguredProviders` 表达实际可用性，可选的 `webSearchModelAccounts` 提供脱敏的账号选择与失效状态。写入用 `AppSettingsPatchSchema`，`webSearchModelProfile` 字符串表示手选，null 表示明确恢复独立密钥，省略时保持绑定。`webSearchExpectedProfile` 仅供切换服务时核对展示的账号，null 表示无模型账号。工作台对 409 抛出 `SettingsConflictError`。
+- **联网搜索** `WebSearchProviderSchema` 是设置、双语服务名和服务端适配器的枚举来源。工作台用 `webSearchConfigured` 与 `webSearchConfiguredProviders` 表达实际可用性，可选的 `webSearchModelAccounts` 提供脱敏的账号选择与失效状态。写入用 `AppSettingsPatchSchema`，`webSearchModelProfile` 字符串表示手选，null 表示明确恢复独立密钥，省略时保持绑定。`webSearchAccountRevisions` 提供不含连接名的版本标识，切换服务并沿用原配置时通过 `webSearchAccountRevision` 校验。`canRemoveIndependentKey` 表示暂停时可直接清除旧密钥。工作台对 409 抛出 `SettingsConflictError`。
 - **讲解起点** `ReaderSettings` 与 `TeachingStartSchema` 供全局 `/api/profile` 读取和差量保存，起点独立于 Subject 和 ZIP，按主题 ID 区分，最多 2000 字符。个性化中英文文案区分还原全部和仅移除失效草稿。
 - **主题描述** `Job.type` 包含 `subject-description`，中英文任务名称同步维护。`Subject` 与列表项的 `descriptionGenerated` 仅自动生成时为 true，旧数据缺省视为手填。
 - **正文字体**：`ReadingFontSchema` 在设置接口和全局偏好存储中共用，允许 `serif`（默认宋体）、`sans`（黑体）和 `wenkai`（霞鹜文楷）。
