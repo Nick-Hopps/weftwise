@@ -1,6 +1,7 @@
 'use client';
 import { useState, useRef, useCallback, useEffect, useMemo, useLayoutEffect } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
+import { refreshWorkspace } from '@/lib/workspace-navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp, Check, FileText, Plus, StopCircle, TextQuote, X } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
@@ -308,7 +309,7 @@ function ChatSession({
           ),
         );
         if (!active()) return;
-        router.refresh();
+        refreshWorkspace(router);
         updateLastAssistant((msg) => ({
           ...msg,
           content: t('chat.reset.completed'),
@@ -373,7 +374,7 @@ function ChatSession({
               (key) => queryClient.invalidateQueries({ queryKey: [key] }),
             ),
           );
-          router.refresh();
+        refreshWorkspace(router);
         }
       } catch (error) {
         if (!relevant()) return;

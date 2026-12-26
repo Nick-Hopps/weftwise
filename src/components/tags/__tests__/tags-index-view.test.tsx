@@ -4,6 +4,8 @@ import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@te
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useUIStore } from '@/stores/ui-store';
+import { onRouterTransitionStart } from '@/instrumentation-client';
+import { refreshWorkspace } from '@/lib/workspace-navigation';
 import { TagsIndexView } from '../tags-index-view';
 import { TagPagesView } from '../tag-pages-view';
 import { useTagSearchParams } from '../use-tag-search-params';
@@ -130,10 +132,11 @@ it('快速输入就地筛选，合并写入地址并保留当前历史状态', (
   expect(new URLSearchParams(location.search).get('q')).toBe('运动170');
 });
 
-it('地址写入成功后才通知路由，同步刷新基准，限流失败时不触发二次写入', () => {
+it('每次筛选只写一次历史，成功后在实际刷新前同步路由，失败不触发二次写入', () => {
   vi.useFakeTimers();
   history.replaceState({ tree: 'tags' }, '', '/tags?s=books&sort=name');
   const urls: string[] = [];
+  const refresh = vi.fn(() => urls.at(-1));
   const readRoute = () => urls.push(location.pathname + location.search);
   window.addEventListener('popstate', readRoute);
   try {
@@ -145,10 +148,19 @@ it('地址写入成功后才通知路由，同步刷新基准，限流失败时�
     act(() => vi.advanceTimersByTime(400));
     expect(urls).toEqual([]);
     expect(write).toHaveBeenCalledOnce();
+    act(() => refreshWorkspace({ refresh }));
+    expect(refresh).toHaveReturnedWith(undefined);
     act(() => vi.advanceTimersByTime(1000));
+    expect(urls).toEqual([]);
+    expect(write).toHaveBeenCalledTimes(2);
+    act(() => refreshWorkspace({ refresh }));
     expect(urls).toEqual(['/tags?s=books&sort=name&q=Notes']);
+    expect(refresh).toHaveLastReturnedWith(urls[0]);
     act(() => result.current.updateSearchParams({ sort: 'recent' }));
+    expect(urls).toHaveLength(1);
+    act(() => refreshWorkspace({ refresh }));
     expect(urls.at(-1)).toBe('/tags?s=books&q=Notes&sort=recent');
+    expect(refresh).toHaveLastReturnedWith(urls[1]);
     expect(result.current.query).toBe('Notes');
     expect(history.state).toEqual({ tree: 'tags' });
   } finally {
@@ -170,6 +182,29 @@ it('连续停顿略长于输入延迟时，为路由同步留出历史写入次�
   act(() => vi.advanceTimersByTime(1000));
   expect(write.mock.calls.length).toBeLessThanOrEqual(35);
   expect(decodeURIComponent(location.search)).toBe('?s=books&q=运动64&sort=recent');
+});
+
+it.each(['push', 'replace'] as const)('等待 %s 导航期间，即使地址还没有变化，也不会补写旧筛选或抢回路由', (type) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const { result } = renderHook(useTagSearchParams);
+  const write = vi.spyOn(history, 'replaceState');
+  const restore = vi.fn();
+  window.addEventListener('popstate', restore);
+  try {
+    for (let i = 1; i <= 5; i++) {
+      act(() => result.current.updateSearchParams({ with: 'Tag' + i }));
+    }
+    expect(write).toHaveBeenCalledTimes(4);
+    const prior = location.href;
+    act(() => onRouterTransitionStart('/wiki/slow', type));
+    act(() => vi.advanceTimersByTime(1500));
+    act(() => refreshWorkspace({ refresh: vi.fn() }));
+    expect(location.href).toBe(prior);
+    expect(write).toHaveBeenCalledTimes(4);
+    expect(restore).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener('popstate', restore);
+  }
 });
 
 it('后退、跨页和卸载时取消迟到的搜索地址写入', () => {

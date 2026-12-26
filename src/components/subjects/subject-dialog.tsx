@@ -9,6 +9,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { refreshWorkspace } from '@/lib/workspace-navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronRight, Download, Lock, Trash2, X } from 'lucide-react';
 import { normalizeSubjectSlug, sanitizeSubjectSlugInput } from '@/lib/slug';
@@ -407,7 +408,7 @@ function EditSubjectBody({ subjectId, onClose }: { subjectId: string | null; onC
       queryClient.invalidateQueries({ queryKey: SUBJECTS_QUERY_KEY });
       // 改名会同步 index/log 元页面标题（服务端），刷新页面列表让导航树立即显示新标题。
       queryClient.invalidateQueries({ queryKey: ['pages'] });
-      if (onClose() && subjectId === useUIStore.getState().currentSubjectId) router.refresh();
+      if (onClose() && subjectId === useUIStore.getState().currentSubjectId) refreshWorkspace(router);
     },
     onError: (err: Error) => setError(err.message),
   });

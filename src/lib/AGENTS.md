@@ -101,6 +101,7 @@
 | `research-run-updated-event.ts` | Research run 更新自定义浏览器事件派发与匹配 |
 | `job-log.ts` | 任务事件过滤、时间与语气格式化。`isLogEvent` 排除合成终态，`lastLogError` 只格式化最后一条真实错误 |
 | `job-started-event.ts` | 客户端后台任务启动事件契约与类型映射 |
+| `workspace-navigation.ts` | 站内导航开始和工作台刷新前的浏览器事件。可能在标签页触发的刷新用 `refreshWorkspace`，使客户端筛选先同步到 App Router |
 | `tool-activity.ts` | 工具活动语义图标键、可读日志行与敏感参数脱敏 |
 | `task-search.ts` | 任务中心中英文类型匹配与摘要缺项核对 |
 | `task-results.ts` | 任务结果页面身份提取、去重与研究候选状态文案 |

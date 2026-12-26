@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
+import { BEFORE_WORKSPACE_REFRESH, NAVIGATION_START } from '@/lib/workspace-navigation';
 
 type SearchParamValue = string | string[] | null;
 type PendingSearch = { from: string; params: URLSearchParams; timer?: number };
 
-// 每次筛选还会有一次路由写入。允许连续选四个条件，持续操作时每 900ms 恢复一次。
+// 浏览器的历史额度还要留给导航。允许连续选四个条件，持续操作时每 900ms 恢复一次。
 const WRITE_INTERVAL = 900;
 const BURST_CREDIT = 3 * WRITE_INTERVAL;
 
@@ -17,6 +18,7 @@ export function useTagSearchParams() {
   const [searchParams, setSearchParams] = useState(() => new URLSearchParams(route));
   const [query, setQuery] = useState(searchParams.get('q') ?? '');
   const pending = useRef<PendingSearch | null>(null);
+  const localAddress = useRef<string | null>(null);
   const nextWriteAt = useRef(-BURST_CREDIT);
 
   const cancel = useCallback(() => {
@@ -32,10 +34,34 @@ export function useTagSearchParams() {
   }, [cancel]);
 
   useEffect(() => {
-    window.addEventListener('popstate', restore);
-    return () => {
-      window.removeEventListener('popstate', restore);
+    // 点击链接到收到服务端组件之间，地址栏仍指向标签页。跳转一开始就撤销旧任务。
+    const leave = () => {
       cancel();
+      localAddress.current = null;
+    };
+    let notification: PopStateEvent | null = null;
+    const onPop = (event: PopStateEvent) => {
+      if (event === notification) return;
+      localAddress.current = null;
+      restore();
+    };
+    const beforeRefresh = () => {
+      if (localAddress.current !== window.location.href) return;
+      // 只在显式刷新前让 App Router 读取地址。每次筛选时同步会触发第二次
+      // 无法捕获的历史写入，还可能打断仍在等待中的导航。
+      localAddress.current = null;
+      notification = new PopStateEvent('popstate', { state: window.history.state });
+      window.dispatchEvent(notification);
+      notification = null;
+    };
+    window.addEventListener('popstate', onPop);
+    window.addEventListener(NAVIGATION_START, leave);
+    window.addEventListener(BEFORE_WORKSPACE_REFRESH, beforeRefresh);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      window.removeEventListener(NAVIGATION_START, leave);
+      window.removeEventListener(BEFORE_WORKSPACE_REFRESH, beforeRefresh);
+      leave();
     };
   }, [restore, cancel]);
 
@@ -70,10 +96,8 @@ export function useTagSearchParams() {
         return;
       }
       pending.current = null;
+      localAddress.current = url.href;
       setSearchParams(job.params);
-      // 沿用原条目时 Next 会跳过地址同步。成功后让路由读取新地址，
-      // 否则切换语言等操作触发 refresh 时会用旧筛选覆盖当前条目。
-      window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
     };
     write(true);
   }, []);

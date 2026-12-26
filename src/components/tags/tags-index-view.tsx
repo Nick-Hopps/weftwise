@@ -3,6 +3,7 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { refreshWorkspace } from '@/lib/workspace-navigation';
 import { AlertTriangle, ArrowUpRight, Hash, MoreHorizontal } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApiFetch } from '@/lib/api-fetch';
@@ -134,7 +135,7 @@ export function TagsIndexView() {
           queryClient.invalidateQueries({ queryKey: ['search'] }),
           queryClient.invalidateQueries({ queryKey: ['graph'] }),
         ]);
-        router.refresh();
+        refreshWorkspace(router);
       }
     } catch {
       setActionError(t('tags.actionUpdateError'));
