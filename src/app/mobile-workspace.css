@@ -174,13 +174,15 @@
     padding-bottom: 0;
   }
   [data-viewport-reduced] .chat-composer { padding-block: 4px 8px; }
-  /* Chrome 旋转时可能先收起键盘，但输入区仍有上一次编辑写入的高度。 */
-  [data-motion="sheet"] .chat-input textarea { max-height: clamp(40px, 22cqh, 140px); }
-  [data-viewport-reduced] .chat-input > button { margin-top: 6px; }
-  [data-viewport-reduced] .chat-input textarea {
-    padding-top: 6px;
-    max-height: clamp(40px, 22cqh, 130px);
+  /* 旋转后即使系统收起键盘，也按可见整行限制上一次输入写入的高度。 */
+  .chat-input textarea {
+    margin-block: 4px;
+    padding-block: 0;
+    line-height: 22px;
+    max-height: clamp(40px, 22cqh, 132px);
+    max-height: 6lh;
   }
+  [data-viewport-reduced] .chat-input > button { margin-top: 6px; }
   [data-viewport-reduced] .chat-actions { padding: 2px 6px 6px; }
   [data-viewport-reduced] [data-ask-ai-sheet-handle] { height: 22px; }
 
@@ -302,8 +304,12 @@
   .search-results > [role="group"] { margin-block: 0; padding-block: 0; }
 }
 @container ask-window (height < 540px) {
+  .chat-input textarea { max-height: 4lh; }
   /* 消息清空后占位提示的上下留白也要能让位给草稿。 */
   [data-ask-ai-toolbar] + div:not(.chat-composer) { padding-block: 4px; }
+}
+@container ask-window (height < 420px) {
+  .chat-input textarea { max-height: 3lh; }
 }
 @container ask-window (height < 360px) {
   [data-ask-ai-sheet-handle] { height: 22px; }
@@ -314,10 +320,14 @@
   .chat-actions button[aria-expanded] { min-width: 42px; justify-content: center; }
   .chat-actions button[aria-expanded] span { position: absolute; clip-path: inset(50%); }
 }
+@container ask-window (height < 312px) {
+  .chat-input textarea { max-height: 2lh; }
+}
 
 /* 短而窄的竖屏先给输入框让出宽度，避免工具按钮挤得每行只能放两三个字。 */
 @container ask-window (height < 236px) {
   [data-ask-ai-sheet-handle] { display: none; }
+  .chat-input textarea { margin-block: 0; line-height: 20px; }
   [data-motion="sheet"] .chat-composer [data-motion="popover"] {
     bottom: 6px;
     max-height: calc(100% - 12px);
@@ -357,7 +367,6 @@
     align-self: flex-start;
     margin-top: 3px;
     max-height: 24px;
-    padding-block: 0;
     line-height: 24px;
   }
 }
