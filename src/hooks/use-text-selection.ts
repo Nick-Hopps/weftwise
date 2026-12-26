@@ -57,7 +57,8 @@ export function useTextSelection(
     const compute = () => {
       const sel = window.getSelection();
       const container = containerRef.current;
-      if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !container) {
+      // 一个正文锚点只能描述一段连续范围，不能把多段选文全部归到首段。
+      if (!sel || sel.rangeCount !== 1 || sel.isCollapsed || !container) {
         setSelection(null);
         return;
       }
@@ -188,11 +189,11 @@ export function useTextSelection(
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.shiftKey && /^(Arrow|Home|End|Page)/.test(event.key)) schedule();
     };
-    // 选区被折叠（点击空白）立即收起按钮。
+    // 选区被折叠或分成多段时立即收起按钮。
     const onSelectionChange = () => {
       const sel = window.getSelection();
       if (document.activeElement?.closest('[data-selection-toolbar]')) return;
-      if (!sel || sel.isCollapsed) setSelection(null);
+      if (!sel || sel.rangeCount !== 1 || sel.isCollapsed) setSelection(null);
     };
     // 滚动 / resize 后 rect 失效，直接收起。
     const onInvalidate = () => {
