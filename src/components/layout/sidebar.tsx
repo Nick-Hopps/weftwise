@@ -156,6 +156,9 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
     manual: boolean;
   } | null>(null);
   const sourceCount = mobile ? sources.length : 0;
+  // 目录缓存仍可用时，重试提示会移动文章行，却不会改变滚动容器的尺寸。
+  const pageRetry = mobile && directory.isError;
+  const progressRetry = mobile && reading.isError;
   useLayoutEffect(() => {
     const list = pageList.current;
     const link = list?.querySelector('[aria-current="page"]');
@@ -201,7 +204,7 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
       list.removeEventListener('scroll', rememberScroll);
       sidebar?.removeEventListener('scroll', rememberScroll);
     };
-  }, [active, currentSlug, subjectId, allPages, mobile, sourceCount]);
+  }, [active, currentSlug, subjectId, allPages, mobile, sourceCount, pageRetry, progressRetry]);
   const isActive = (slug: string) => currentSlug === slug;
   const navItem = (href: string, Icon: typeof Compass, name: string, count = 0) => {
     const footer = href === '/health' || href === '/history';
@@ -322,7 +325,7 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
         ) : (
           <div className="px-2 space-y-2">
             {reading.isError && (
-              <button className="w-full rounded px-2 py-1 text-left text-xs text-link focus-ring"
+              <button className="min-h-11 w-full rounded px-2 py-1 text-left text-xs text-link focus-ring lg:min-h-0"
                 type="button" onClick={() => void reading.refetch()}>
                 {t('reading.retryList')}
               </button>

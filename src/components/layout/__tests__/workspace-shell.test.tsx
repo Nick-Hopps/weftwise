@@ -214,6 +214,40 @@ it('手机长目录保持原序、更新提示和续读地址，修饰键不关�
   expect(useUIStore.getState().sidebarOpen).toBe(false);
 });
 
+it.each([
+  ['pages', 'Retry'],
+  ['reading-progress-list', 'Retry loading reading progress'],
+])('手机目录显示 %s 重试按钮后，当前文章仍在可见范围内', async (name, label) => {
+  vi.stubGlobal('innerWidth', 390);
+  pathname.mockReturnValue('/wiki/' + encodeURIComponent('概念'));
+  const client = setup();
+  const bounds = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this.matches('.workspace-sidebar-pages')) return { top: 100, bottom: 380 } as DOMRect;
+    if (this.matches('.workspace-sidebar-pages [aria-current="page"]')) {
+      const list = this.closest('.workspace-sidebar-pages')!;
+      const y = 456 + (list.textContent?.includes(label) ? 44 : 0) - list.scrollTop;
+      return { top: y, bottom: y + 44 } as DOMRect;
+    }
+    return new DOMRect();
+  });
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+    const list = document.querySelector<HTMLElement>('.workspace-sidebar-pages')!;
+    expect(list.scrollTop).toBe(120);
+    const query = client.getQueryCache().find({ queryKey: [name, 'one'] })!;
+    act(() => query.setState({ status: 'error', error: new Error('503') }));
+    await within(list).findByText(label);
+    expect(list.scrollTop).toBe(164);
+    list.scrollTop = 42;
+    fireEvent.scroll(list);
+    act(() => query.setState({ status: 'success', error: null }));
+    await vi.waitFor(() => expect(within(list).queryByText(label)).toBeNull());
+    expect(list.scrollTop).toBe(42);
+  } finally {
+    bounds.mockRestore();
+  }
+});
+
 it('手机旋转或来源列表晚到时保证当前文章完整可见，用户已滚动后不再抢位置', async () => {
   vi.stubGlobal('innerWidth', 390);
   pathname.mockReturnValue('/wiki/' + encodeURIComponent('概念'));
