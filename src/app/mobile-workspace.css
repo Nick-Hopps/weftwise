@@ -30,6 +30,13 @@
   }
   .tag-matches .lucide-arrow-up-right { margin-top: 15px; }
   .management-detail :is(.motion-icon, .motion-press) { min-height: 44px; min-width: 44px; }
+  .management-detail :is(summary, a.focus-ring:not(.motion-press)) {
+    min-height: 44px;
+    align-content: center;
+  }
+  :is(main, [role="dialog"]) button:is([data-quiz-reveal], [data-quiz-grade], [data-quiz-variant]) {
+    min-height: 44px;
+  }
   .tag-preview-pages > li {
     content-visibility: auto;
     contain-intrinsic-block-size: auto 105px;
@@ -57,7 +64,7 @@
     height: var(--visible-height);
   }
   [data-viewport-reduced] [data-motion="dialog"] {
-    padding-block: 6px;
+    padding-block: clamp(0px, var(--visible-height) - 46px, 6px);
   }
   [data-viewport-reduced] [data-motion="dialog"] > [role="dialog"] {
     max-height: 100%;
@@ -249,6 +256,9 @@
   }
   .search-palette .search-preview { display: none; }
 }
+@container search-window (height <= 52px) {
+  .search-results > [role="group"] { margin-block: 0; padding-block: 0; }
+}
 @container ask-window (height < 360px) {
   [data-ask-ai-drag-handle] { height: 44px; }
   [data-ask-ai-toolbar] { height: 44px; }
@@ -281,6 +291,12 @@
   [data-ask-ai-toolbar], [data-ask-ai-toolbar] + div:not(.chat-composer) { display: none; }
   [data-motion="sheet"] .chat-composer { margin-top: auto; }
   [data-motion="sheet"] .chat-input textarea { height: 44px; }
+}
+@container ask-window (height <= 52px) {
+  /* 把发送键和输入行对齐到最上方，避开 Safari 悬浮的键盘辅助条。 */
+  [data-motion="sheet"] .chat-composer,
+  [data-viewport-reduced] .chat-input .chat-actions { padding-block: 0; }
+  .chat-composer .chat-input { height: 42px; border-block: 0; }
 }
 @container editing-window (height < 320px) {
   .workspace-header, .editor-views, .editor-source > :last-child { display: none; }
