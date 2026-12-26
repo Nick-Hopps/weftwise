@@ -22,7 +22,9 @@ vi.mock('../../db/repos/pages-repo', () => ({
   ],
 }));
 
+const mockSnapshots = vi.hoisted(() => vi.fn());
 vi.mock('../../db/repos/sources-repo', () => ({
+  recordIngestSnapshots: mockSnapshots,
   getSource: (id: string) => ({
     id,
     subjectId: 's1',
@@ -94,7 +96,13 @@ vi.mock('../../db/repos/difficulty-repo', async (importOriginal) => ({
   upsertPriors: (...args: unknown[]) => mockUpsertPriors(...args),
 }));
 
+const mockWriteForAttempt = vi.hoisted(() => vi.fn((_id: string, _attempt: number, write: () => void) => {
+  write();
+  return true;
+}));
+vi.mock('../../db/repos/jobs-repo', () => ({ writeForAttempt: mockWriteForAttempt }));
 vi.mock('../../jobs/queue', () => ({
+  writeForAttempt: mockWriteForAttempt,
   enqueue: vi.fn(),
   isCancelRequested: () => false,
 }));
@@ -225,6 +233,7 @@ describe('ingest-service', () => {
     mockLoadedKind = 'raw';
     mockCheckpointHasAny = false;
     mockCheckpointClear.mockClear();
+    mockUpdateSourceChunks.mockClear();
     mockUpdateSourcePresentation.mockClear();
     mockUpdateUrlSourceReaderText.mockClear();
     mockLoadSourceForIngest.mockReset().mockImplementation(async () => ({
@@ -420,6 +429,15 @@ describe('ingest-service', () => {
     });
   });
 
+  it('取消或继续后旧轮次不能写回来源元数据与切块', async () => {
+    mockWriteForAttempt.mockReturnValueOnce(false);
+    mockLoadedKind = 'url';
+    await expect(handlers.get('ingest')!(makeJob(), vi.fn())).rejects.toThrow('Agent cancelled');
+    expect(mockUpdateSourceChunks).not.toHaveBeenCalled();
+    expect(mockUpdateSourcePresentation).not.toHaveBeenCalled();
+    expect(mockUpdateUrlSourceReaderText).not.toHaveBeenCalled();
+  });
+
   it('plan 携带 difficulties 时 commit 后落难点先验并 emit ingest:difficulties（P1 T2 wiring）', async () => {
     mockCleanText = '这是一段短内容。';
     mockMaxTokens = 100_000;
@@ -502,6 +520,51 @@ describe('ingest-service', () => {
     expect(logEntry.content).toContain('ingested "doc.txt"');
   });
 
+  it('核查网页返回时轮次已失效，不能保存快照或提交页面', async () => {
+    const { saveRawSource } = await import('../../sources/source-store');
+    const { extractContent } = await import('../../search/web-search');
+    vi.mocked(saveRawSource).mockClear();
+    mockCommitPending.mockClear();
+    const url = 'https://example.org/late';
+    mockCitedSources.mockReturnValueOnce([{ title: '引用', citedBy: ['a'], fallbackContent: '摘要', url }]);
+    vi.mocked(extractContent).mockImplementationOnce(async () => {
+      mockWriteForAttempt.mockReturnValueOnce(false);
+      return [{ url, content: '迟到的网页内容' }];
+    });
+    await expect(handlers.get('ingest')!(makeJob(), vi.fn())).rejects.toThrow('Agent cancelled');
+    expect(saveRawSource).not.toHaveBeenCalled();
+    expect(mockCommitPending).not.toHaveBeenCalled();
+  });
+
+  it('本地原文排队后改变时停止该轮，并保留进度', async () => {
+    const { SourceChangedError } = await import('../../sources/source-staleness');
+    mockRunPipeline.mockClear();
+    mockLoadSourceForIngest.mockRejectedValueOnce(new SourceChangedError());
+    const job = makeJob();
+    job.paramsJson = JSON.stringify({ ...JSON.parse(job.paramsJson), resumeContentHash: 'saved-hash' });
+    await expect(handlers.get('ingest')!(job, vi.fn())).rejects.toThrow('Agent cancelled');
+    expect(mockLoadSourceForIngest).toHaveBeenCalledWith(
+      expect.anything(), 'general', expect.objectContaining({ expectedContentHash: 'saved-hash' }),
+    );
+    expect(mockUpdateSourceChunks).not.toHaveBeenCalled();
+    expect(mockRunPipeline).not.toHaveBeenCalled();
+    expect(mockCheckpointClear).not.toHaveBeenCalled();
+  });
+
+  it('多源任务排队后正文再次变化，Worker 停止本轮且不覆盖已保存的进度', async () => {
+    mockCheckpointHasAny = true;
+    mockRunPipeline.mockClear();
+    mockReaderText.mockReturnValueOnce({ text: '排队后新写入的正文', truncated: false });
+    const job = makeJob();
+    job.paramsJson = JSON.stringify({
+      subjectId: 's1', sources: [{ sourceId: 'm1', filename: 'a.html' }], resumeSourceVersions: { m1: 'old' },
+    });
+    await expect(handlers.get('ingest')!(job, vi.fn())).rejects.toThrow('Agent cancelled');
+    expect(mockUpdateSourceChunks).not.toHaveBeenCalled();
+    expect(mockRunPipeline).not.toHaveBeenCalled();
+    expect(mockCheckpointClear).not.toHaveBeenCalled();
+  });
+
   it('混合断点仅提取旧版和 Tavily 搜索的引用，新增服务按原始链接和摘要保存', async () => {
     const { saveRawSource } = await import('../../sources/source-store');
     const { extractContent } = await import('../../search/web-search');
@@ -514,6 +577,7 @@ describe('ingest-service', () => {
     vi.mocked(extractContent).mockResolvedValueOnce([{ url: 'https://example.org/old', content: '旧引用正文' }]);
     await handlers.get('ingest')!(makeJob(), vi.fn());
     expect(extractContent).toHaveBeenCalledWith(['https://example.org/old', 'https://example.org/tv']);
+    expect(mockSnapshots).toHaveBeenCalledWith('j1', expect.arrayContaining([expect.objectContaining({ id: 'web-src-1' })]));
     const snapshots = vi.mocked(saveRawSource).mock.calls.map(([, , body]) => body);
     expect(snapshots).toContain('# 引用\n\nSource: https://example.org/ds\n\n网页摘要');
     expect(snapshots).toContain('# 引用\n\nSource: https://example.org/old\n\n旧引用正文');
@@ -953,6 +1017,7 @@ describe('ingest-service', () => {
       subject: expect.objectContaining({ id: 's1', slug: 'general' }),
       source: expect.objectContaining({ id: 'url-src' }),
       jobId: 'j1',
+      attempt: job.attemptCount,
     });
     expect(emit).toHaveBeenCalledWith(
       'ingest:source-rolled-back',

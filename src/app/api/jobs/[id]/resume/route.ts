@@ -1,0 +1,27 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { requireAuth, requireCsrf } from '@/server/middleware/auth';
+import { resolveSubjectFromRequest } from '@/server/middleware/subject';
+import { CancelledIngestError, resumeCancelledIngest } from '@/server/services/cancelled-ingest';
+import { ResearchApprovalServiceError } from '@/server/services/research-approval-service';
+import { researchRunErrorResponse } from '../../../research-runs/error-response';
+
+export const runtime = 'nodejs';
+
+export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const denied = requireAuth(request) ?? requireCsrf(request);
+  if (denied) return denied;
+  const body = await request.json().catch(() => null);
+  const resolution = resolveSubjectFromRequest(request, { required: true, body });
+  if (resolution.error) return resolution.error;
+  const { id } = await params;
+  try {
+    const result = await resumeCancelledIngest(resolution.subject, id, body?.allowRestart === true);
+    return NextResponse.json(result, { status: 202 });
+  } catch (error) {
+    if (error instanceof CancelledIngestError) {
+      return NextResponse.json({ error: error.code }, { status: error.code === 'not-found' ? 404 : 409 });
+    }
+    if (error instanceof ResearchApprovalServiceError) return researchRunErrorResponse(error);
+    return NextResponse.json({ error: 'resume-failed' }, { status: 500 });
+  }
+}

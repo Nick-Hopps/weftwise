@@ -66,6 +66,7 @@
 | `(app)/_components/ingest-workbench.tsx` | 采集工作台主容器（自动/四手动入口、草稿、目标主题、多文件去重与并行切换） |
 | `(app)/_components/ingest-entry.tsx` | 自动输入识别/纠正与近期采集列表 |
 | `(app)/_components/ingest-task-switcher.tsx` | 并行 Ingest 任务切换条 |
+| `(app)/_components/cancelled-ingest-actions.tsx` | 已取消采集的继续、从头运行确认、彻底删除确认，回执按任务 ID 更新近期缓存并通知工作台重连当前详情 |
 | `(app)/_components/ingest-live-view.tsx` | 实时采集视图（计划、阶段、首读选择、续跑与独立错误展示） |
 | `(app)/_components/ingest-paper.tsx` | 只读草稿纸面、实时大纲、带认证配图与原文对照（容器查询自适应双栏） |
 | `(app)/_components/ingest-auth-dialog.tsx` | URL 401/403 登录授权弹窗（按任务/挑战/来源隔离输入） |
@@ -115,10 +116,11 @@
 | `api/research-runs/[id]/retry/route.ts` | POST | 经 Research 专用状态机重试失败导入 |
 | `api/research-runs/[id]/dismiss/route.ts` | POST | 显式忽略 `awaiting-approval` 的 run |
 | `api/jobs/route.ts` | GET | 任务列表与 `view=overview\|tracked\|center` 摘要/分页查询 |
-| `api/jobs/[id]/route.ts` | GET | 读取单个任务详情 |
+| `api/jobs/[id]/route.ts` | GET / DELETE | 读取单个任务详情 / 按所属主题删除已取消的采集、事件、断点及其独占且无引用的来源 |
+| `api/jobs/[id]/resume/route.ts` | POST | 按所属主题继续已取消的采集，原 ID 重新入队返回 202。必须从头运行时先返回 409 `restart-required`，仅显式传 `allowRestart: true` 才可重跑 |
 | `api/jobs/[id]/events/route.ts` | GET | SSE 任务事件流（支持 `Last-Event-Id` 续播与 `format=history` 批量回放） |
 | `api/jobs/[id]/preview/route.ts` | GET | 采集任务只读预览（按 slug、来源摘录、临时 WebP 或已完成目录） |
-| `api/jobs/[id]/cancel/route.ts` | POST | 协作式取消任务（同事务写终态事件，提交后触发 Research 对账） |
+| `api/jobs/[id]/cancel/route.ts` | POST | 协作式取消任务，采集进入 Wiki 提交后返回 409，取消成功保留采集断点，同事务写终态事件，提交后触发 Research 对账 |
 | `api/jobs/[id]/retry/route.ts` | POST | 失败 Ingest 重试（含回滚源重建与 Research child 原子恢复） |
 | `api/jobs/[id]/url-auth/route.ts` | POST | 401/403 URL 凭据授权（校验最新挑战事件、建加密 grant 并重排） |
 | `api/history/route.ts` | GET | 当前主题 Saga 操作时间线 |

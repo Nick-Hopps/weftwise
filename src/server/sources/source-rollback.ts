@@ -63,7 +63,7 @@ export function isUrlKindSource(source: Pick<Source, 'metadataJson'>): boolean {
  *  1. 链接型 source（本地上传/粘贴的原文在请求里就已落盘，解析失败仍保留，由用户处置）；
  *  2. 零 `page_sources` 关联（同 URL 会复用既有行；此前已成功摄入并挂着页面引用的 source
  *     绝不能因为这次抓取失败被删掉）；
- *  3. 没有别的在途 ingest job 在用这条 source。
+ *  3. 没有其他在途或已取消待处理的采集依赖这条来源，发起回滚的采集轮次仍有效。
  *  条件 2、3 与删除是同一条原子语句（`deleteUnusedSourceAtomic`），先查后删有竞态窗口。
  *
  * 两个不走这里的分支：鉴权挑战（401/403）要靠 source 行还在等用户补 cookie 重试；
@@ -77,6 +77,7 @@ export async function rollbackUnfetchedUrlSource(input: {
   source: SourceIdentity;
   /** 发起回滚的 job（它自己此刻是 running，不算「别的在途 job」）。 */
   jobId: string;
+  attempt?: number;
 }): Promise<boolean> {
   const { subject, source, jobId } = input;
   if (!isUrlKindSource(source)) return false;
@@ -85,6 +86,7 @@ export async function rollbackUnfetchedUrlSource(input: {
     sourceId: source.id,
     subjectId: subject.id,
     exceptJobId: jobId,
+    attempt: input.attempt,
   });
   if (!deleted) return false;
 

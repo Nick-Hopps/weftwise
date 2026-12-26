@@ -26,7 +26,7 @@ async function repos() {
 }
 
 describe('jobs-repo.requestCancel / isCancelRequested', () => {
-  it('取消 running 任务：落终态 failed + 置 cancel 标记 + 清租约/心跳 + 删检查点 + result 标 cancelled', async () => {
+  it('取消 running 任务：落终态 failed + 置 cancel 标记 + 清租约/心跳 + 保留检查点 + result 标 cancelled', async () => {
     const { jobsRepo, checkpointsRepo } = await repos();
     const job = jobsRepo.enqueueJob('ingest', { f: 'x' }, null);
     jobsRepo.claimNextJob(); // pending → running，写 lease/heartbeat
@@ -42,7 +42,7 @@ describe('jobs-repo.requestCancel / isCancelRequested', () => {
     expect(after.heartbeatAt).toBeNull();
     expect(jobsRepo.isCancelRequested(job.id)).toBe(true);
     expect(JSON.parse(after.resultJson!).cancelled).toBe(true);
-    expect(checkpointsRepo.getCheckpoints(job.id)).toHaveLength(0);
+    expect(checkpointsRepo.getProgress(job.id)?.chunkSummaries).toBe(1);
   });
 
   it('取消提交后拒绝 worker 迟到写回 checkpoint', async () => {
@@ -89,7 +89,7 @@ describe('jobs-repo.requestCancel / isCancelRequested', () => {
     expect(jobsRepo.getJob(job.id)!.status).toBe('failed');
   });
 
-  it('终结已失败(failed)的 job：删检查点使其不可 resume + 标 cancelled + 保留原错误（status 仍 failed）', async () => {
+  it('终结已失败(failed)的 job：保留断点 + 标 cancelled + 保留原错误（status 仍 failed）', async () => {
     const { jobsRepo, checkpointsRepo } = await repos();
     const job = jobsRepo.enqueueJob('ingest', {}, null);
     jobsRepo.claimNextJob();
@@ -106,7 +106,7 @@ describe('jobs-repo.requestCancel / isCancelRequested', () => {
     expect(r.cancelled).toBe(true);
     expect(r.error.message).toBe('boom'); // 原错误保留供查阅
     expect(jobsRepo.isCancelRequested(job.id)).toBe(true);
-    expect(checkpointsRepo.getCheckpoints(job.id)).toHaveLength(0); // 不可 resume
+    expect(checkpointsRepo.getProgress(job.id)?.writerPages).toBe(1);
   });
 
   it('已终态(completed) → already-terminal，不覆盖原结果', async () => {
@@ -144,15 +144,15 @@ describe('jobs-repo.requestCancel / isCancelRequested', () => {
     expect(jobsRepo.isCancelRequested(job.id)).toBe(false);
   });
 
-  it('requeue 清除 cancel 标记（手动重试从干净状态起，不会一启动就自取消）', async () => {
+  it('迟到的普通重试不能复活已取消的采集', async () => {
     const { jobsRepo } = await repos();
     const job = jobsRepo.enqueueJob('ingest', {}, null);
     jobsRepo.claimNextJob();
     jobsRepo.requestCancel(job.id);
     expect(jobsRepo.isCancelRequested(job.id)).toBe(true);
 
-    jobsRepo.requeueJob(job.id);
-    expect(jobsRepo.getJob(job.id)!.status).toBe('pending');
-    expect(jobsRepo.isCancelRequested(job.id)).toBe(false);
+    expect(jobsRepo.requeueJob(job.id)).toBe(false);
+    expect(jobsRepo.getJob(job.id)!.status).toBe('failed');
+    expect(jobsRepo.isCancelRequested(job.id)).toBe(true);
   });
 });

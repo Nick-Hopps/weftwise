@@ -68,7 +68,7 @@ function call() {
 
 beforeEach(() => {
   mockGet.mockReset();
-  mockRequeue.mockReset();
+  mockRequeue.mockReset().mockReturnValue(true);
   mockEmit.mockReset();
   mockGetSource.mockReset();
   mockRetryResearchIngestJob.mockReset();
@@ -129,6 +129,13 @@ describe('POST /api/jobs/[id]/retry', () => {
     const res = await call();
     expect(res.status).toBe(409);
     expect(mockRequeue).not.toHaveBeenCalled();
+    expect(mockEmit).not.toHaveBeenCalled();
+  });
+
+  it('重排时已被另一窗口取消，返回冲突且不写重试事件', async () => {
+    mockGet.mockReturnValue({ id: 'j1', type: 'ingest', status: 'failed' });
+    mockRequeue.mockReturnValue(false);
+    expect((await call()).status).toBe(409);
     expect(mockEmit).not.toHaveBeenCalled();
   });
 
@@ -277,6 +284,7 @@ describe('POST /api/jobs/[id]/retry', () => {
       sourceId: 'new-src',
       filename: 'web-example.com-a-1234abcd.html',
       sourceAuthGrantId: undefined,
+      rolledBackSourceId: undefined,
     });
     expect(mockRequeue).not.toHaveBeenCalled();
     expect(mockEmit).toHaveBeenCalledWith(

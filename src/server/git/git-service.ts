@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import simpleGit, { SimpleGit } from 'simple-git';
 import fs from 'fs';
 import path from 'path';
@@ -274,4 +275,19 @@ export async function getVaultLog(limit = 2000): Promise<VaultCommit[]> {
   } catch {
     return [];
   }
+}
+
+/**
+ * 仅提交列出的已跟踪删除，不触碰其他暂存内容。用于同步 SQLite 事务内的来源清理，
+ * 避免异步等待期间同名文件被新上传占用。调用方持 vault 锁，文件已暂存到维护备份。
+ */
+export function commitRemovedSourceFiles(files: string[], message: string): void {
+  const cwd = getConfig().vaultPath;
+  if (!files.length || !fs.existsSync(path.join(cwd, '.git'))) return;
+  const git = (args: string[]) => execFileSync('git', ['--literal-pathspecs', ...args], {
+    cwd, encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const tracked = git(['ls-files', '-z', '--', ...files]).split('\0').filter(Boolean);
+  if (tracked.some(file => !files.includes(file))) throw new Error('Unexpected source file');
+  if (tracked.length) git(['commit', '--only', '-m', message, '--', ...tracked]);
 }

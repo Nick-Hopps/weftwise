@@ -141,3 +141,26 @@ export function estimatePerPageTokens(fullEstimate: number, pageCount: number): 
   if (pageCount <= 0) return fullEstimate;
   return Math.max(1, Math.round((fullEstimate * FANOUT_SHARE) / pageCount));
 }
+
+export interface IngestSourceRef {
+  sourceId: string;
+  filename: string;
+}
+
+export function parseMultiSources(value: unknown): IngestSourceRef[] | null {
+  if (value === undefined) return null;
+  if (
+    !Array.isArray(value)
+    || value.length === 0
+    || !value.every(
+      (entry) => typeof entry === 'object' && entry !== null
+        && typeof (entry as IngestSourceRef).sourceId === 'string' && (entry as IngestSourceRef).sourceId
+        && typeof (entry as IngestSourceRef).filename === 'string' && (entry as IngestSourceRef).filename,
+    )
+  ) {
+    throw new Error('Ingest job sources must be a non-empty array of { sourceId, filename }');
+  }
+  const ids = new Set((value as IngestSourceRef[]).map((entry) => entry.sourceId));
+  if (ids.size !== value.length) throw new Error('Ingest job sources contain duplicate sourceId');
+  return (value as IngestSourceRef[]).map(({ sourceId, filename }) => ({ sourceId, filename }));
+}

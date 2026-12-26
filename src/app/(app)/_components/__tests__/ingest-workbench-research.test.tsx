@@ -15,18 +15,20 @@ vi.mock('next/navigation', () => ({
 // 任务详情视图订阅 SSE；jsdom 没有 EventSource，这里只需要它按给定状态渲染出来
 const stream = vi.hoisted(() => ({
   reset: vi.fn(),
+  subscribed: vi.fn(),
   events: [] as { id?: string; type: string; data: Record<string, unknown> }[],
   status: 'pending' as 'pending' | 'completed' | 'failed',
 }));
 
-vi.mock('@/hooks/use-job-stream', () => ({
-  useJobStream: () => ({
-    events: stream.events,
-    status: stream.status,
-    latestMessage: null,
-    reset: stream.reset,
-  }),
-}));
+vi.mock('@/hooks/use-job-stream', async () => {
+  const { useEffect } = await import('react');
+  return {
+    useJobStream(id: string, key: number) {
+      useEffect(() => { stream.subscribed(id); }, [id, key]);
+      return { events: stream.events, status: stream.status, latestMessage: null, reset: stream.reset };
+    },
+  };
+});
 
 import { setPendingIngestFile } from '@/lib/pending-ingest-file';
 import { I18nProvider } from '@/components/i18n-provider';
@@ -104,8 +106,7 @@ function installFetch(): void {
   );
 }
 
-function mount() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function mount(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(
     <QueryClientProvider client={client}>
       <I18nProvider initialLocale="zh-CN">
@@ -409,6 +410,96 @@ describe('采集页', () => {
     expect(screen.queryByText('失败')).toBeNull();
   });
 
+  async function openCancelled() {
+    stream.status = 'failed';
+    stream.events = [{ type: 'job:cancelled', data: {} }];
+    restoredJobs = [{
+      id: 'a', subjectId: SUBJECT_ID, paramsJson: '{"filename":"a.md"}',
+      status: 'failed', cancelled: true, createdAt: '2026-12-16',
+    }];
+    mount();
+    fireEvent.click(await screen.findByText('a.md'));
+    return screen.findByRole('button', { name: '继续' });
+  }
+
+  it('停止后留在当前任务，可以直接继续或彻底删除', async () => {
+    restoredJobs = [{
+      id: 'a', subjectId: SUBJECT_ID, paramsJson: '{"filename":"a.md"}',
+      status: 'pending', createdAt: '2026-12-16',
+    }];
+    mount();
+    fireEvent.click(await screen.findByText('a.md'));
+    fireEvent.click(screen.getByRole('button', { name: '停止' }));
+    expect(await screen.findByRole('button', { name: '继续' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '彻底删除' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '关闭' })).toBeTruthy();
+    expect(location.search).toContain('task=a');
+  });
+
+  it('有断点时复用原任务，重连进度且不重新上传', async () => {
+    const button = await openCancelled();
+    stream.reset.mockClear();
+    vi.mocked(fetch).mockImplementationOnce(async () => {
+      stream.events = [{ type: 'job:retrying', data: { manual: true } }];
+      stream.status = 'pending';
+      return json({ jobId: 'a' }, 202);
+    });
+    fireEvent.click(button);
+    await screen.findByRole('button', { name: '停止' });
+    expect(fetch).toHaveBeenCalledWith('/api/jobs/a/resume', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ subjectId: SUBJECT_ID, allowRestart: false }),
+    }));
+    expect(screen.queryByRole('button', { name: '彻底删除' })).toBeNull();
+    expect(stream.reset).toHaveBeenCalled();
+    expect(ingestBodies).toEqual([]);
+    expect(location.search).toContain('task=a');
+  });
+
+  it('没有可用断点时提示消耗，取消确认不会授权从头采集', async () => {
+    const button = await openCancelled();
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    const restarts: boolean[] = [];
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url) !== '/api/jobs/a/resume') return original(url, init);
+      const { allowRestart } = JSON.parse(String(init?.body));
+      restarts.push(allowRestart);
+      return allowRestart ? json({ jobId: 'a' }, 202) : json({ error: 'restart-required' }, 409);
+    });
+    fireEvent.click(button);
+    await screen.findByText(/重新消耗模型额度/);
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(restarts).toEqual([false]);
+    fireEvent.click(screen.getByRole('button', { name: '继续' }));
+    fireEvent.click(await screen.findByRole('button', { name: '从头采集' }));
+    expect(restarts).toEqual([false, false, true]);
+  });
+
+  it('彻底删除要确认，失败可重试，成功才移除详情与最近记录', async () => {
+    await openCancelled();
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    let deletes = 0;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (init?.method !== 'DELETE') return original(url, init);
+      expect(url).toBe('/api/jobs/a?subjectId=' + SUBJECT_ID);
+      if (++deletes === 1) return json({}, 500);
+      restoredJobs = [];
+      return json({ deleted: true });
+    });
+    fireEvent.click(screen.getByRole('button', { name: '彻底删除' }));
+    expect(screen.getByText(/原文件.*无法撤销/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(deletes).toBe(0);
+    fireEvent.click(screen.getByRole('button', { name: '彻底删除' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+    await screen.findByText('删除失败，请重试。');
+    expect(location.search).toContain('task=a');
+    fireEvent.click(screen.getByRole('button', { name: '彻底删除' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+    await waitFor(() => expect(location.search).toBe(''));
+    expect(screen.queryByText('a.md')).toBeNull();
+    expect(deletes).toBe(2);
+  });
+
   it('命名文本显式重新采集传递 force，已有在途任务给出提示', async () => {
     mount();
     fireEvent.click(screen.getByRole('tab', { name: '文本' }));
@@ -593,6 +684,55 @@ describe('采集页', () => {
     expect(location.pathname + location.search).toBe('/subjects');
     mount();
     expect(screen.queryByDisplayValue('已入队')).toBeNull();
+  });
+
+  it.each(['继续', '彻底删除'])('%s A 尚未返回时切到 B，回执只更新 A 的状态与缓存', async action => {
+    restoredJobs = [
+      { id: 'a', subjectId: SUBJECT_ID, paramsJson: '{"filename":"a.md"}', status: 'failed', cancelled: true, createdAt: '2026-12-16' },
+      { id: 'b', subjectId: SUBJECT_ID, paramsJson: '{"filename":"b.md"}', status: 'pending', createdAt: '2026-12-17' },
+    ];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    mount(client);
+    fireEvent.click(await screen.findByText('a.md'));
+    const deleting = action === '彻底删除';
+    let finish!: (res: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    fireEvent.click(await screen.findByRole('button', { name: action }));
+    if (deleting) fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+    fireEvent.click(screen.getByRole('tab', { name: /b.md/ }));
+    await act(async () => { finish(deleting ? json({ deleted: true }) : json({ jobId: 'a' }, 202)); });
+    expect(screen.getByRole('heading', { name: /b.md/ })).toBeTruthy();
+    expect(location.search).toContain('task=b');
+    const recent = client.getQueryData<{ id: string; cancelled?: boolean; queueStatus: string }[]>(['ingest-recent', SUBJECT_ID])!;
+    expect(recent.find(row => row.id === 'b')?.queueStatus).toBe('pending');
+    if (deleting) {
+      expect(recent.find(row => row.id === 'a')).toBeUndefined();
+      expect(screen.queryByRole('tab', { name: /a.md/ })).toBeNull();
+    } else {
+      expect(recent.find(row => row.id === 'a')).toMatchObject({ cancelled: false, queueStatus: 'pending' });
+      expect(screen.getByRole('tab', { name: /a.md/ }).textContent).toContain('排队');
+    }
+  });
+
+  it('继续请求返回前切到 B 又切回 A，新打开的 A 重新订阅进度', async () => {
+    restoredJobs = [
+      { id: 'a', subjectId: SUBJECT_ID, paramsJson: '{"filename":"a.md"}', status: 'failed', cancelled: true, createdAt: '2026-12-16' },
+      { id: 'b', subjectId: SUBJECT_ID, paramsJson: '{"filename":"b.md"}', status: 'pending', createdAt: '2026-12-17' },
+    ];
+    mount();
+    fireEvent.click(await screen.findByText('a.md'));
+    let finish!: (res: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    fireEvent.click(await screen.findByRole('button', { name: '继续' }));
+    fireEvent.click(screen.getByRole('tab', { name: /b.md/ }));
+    stream.events = [{ type: 'job:cancelled', data: {} }];
+    stream.status = 'failed';
+    fireEvent.click(screen.getByRole('tab', { name: /a.md/ }));
+    await screen.findByRole('button', { name: '继续' });
+    stream.subscribed.mockClear();
+    await act(async () => { finish(json({ jobId: 'a' }, 202)); });
+    expect(stream.subscribed).toHaveBeenCalledWith('a');
+    expect(location.search).toContain('task=a');
   });
 
   it('停止 A 时已添加 B，A 的迟到回执不移除 B 或切走', async () => {

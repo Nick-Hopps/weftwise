@@ -51,6 +51,7 @@ interface IngestLiveViewProps {
   terminating?: boolean;
   queued?: boolean;
   cancelled?: boolean;
+  cancelledActions?: React.ReactNode;
   subjectId?: string;
   subjectSlug?: string | null;
   preview?: IngestPreview;
@@ -228,7 +229,7 @@ export function IngestLiveView(props: IngestLiveViewProps) {
           </div>
           <div className="flex max-w-full flex-wrap items-center gap-2">
             {running && current[0]?.data.createdAt != null && <Elapsed from={String(current[0].data.createdAt)} />}
-            {disconnected ? (
+            {cancelled && props.cancelledActions ? props.cancelledActions : disconnected ? (
               <Button size="sm" onClick={props.onReconnect}>
                 <RefreshCw size={14} />
                 {t('studio.reconnect')}
@@ -265,10 +266,12 @@ export function IngestLiveView(props: IngestLiveViewProps) {
                 {t('ingest.stopButton')}
               </Button>
             ) : null}
-            <Button size="sm" intent="outline" onClick={onBackground}>
-              {!stopped && !done && <Minimize2 size={14} />}
-              {t(done && start ? 'studio.backToExplore' : stopped || done ? 'ingest.close' : 'ingest.background')}
-            </Button>
+            {!(cancelled && props.cancelledActions) && (
+              <Button size="sm" intent="outline" onClick={onBackground}>
+                {!stopped && !done && <Minimize2 size={14} />}
+                {t(done && start ? 'studio.backToExplore' : stopped || done ? 'ingest.close' : 'ingest.background')}
+              </Button>
+            )}
           </div>
         </header>
         {failed && (

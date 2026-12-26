@@ -29,6 +29,7 @@ import {
   mergeIngestTasks,
   type IngestTask,
 } from '@/lib/ingest-task-list';
+import { CancelledIngestActions } from './cancelled-ingest-actions';
 import { IngestLiveView } from './ingest-live-view';
 import { IngestAuthDialog } from './ingest-auth-dialog';
 import { IngestTaskSwitcher } from './ingest-task-switcher';
@@ -81,12 +82,14 @@ function IngestTaskDetail({
   subjectSlug,
   onBackground,
   onRemove,
+  onResume,
   onStatusChange,
 }: {
   task: IngestTask;
   subjectSlug?: string | null;
   onBackground: () => void;
   onRemove: (jobId: string) => void;
+  onResume: (jobId: string) => void;
   onStatusChange: (jobId: string, status: IngestTask['queueStatus'], cancelled?: boolean) => void;
 }) {
   const { t } = useI18n();
@@ -105,7 +108,7 @@ function IngestTaskDetail({
   const hasEvents = events.length > 0;
   const waitingRetry = status === 'streaming' && events.at(-1)?.type === 'job:retrying';
   const failure = useMemo(() => (status === 'failed' ? ingestFailure(events) : null), [events, status]);
-  const manuallyStopped = !!(task.cancelled || failure?.cancelled);
+  const manuallyStopped = !isDone && !!(task.cancelled || failure?.cancelled);
   const studio = useIngestPreview(task.id, task.subjectId, status, events, manuallyStopped, reconnectKey);
   const message = manuallyStopped
     ? t('jobs.cancelled')
@@ -180,7 +183,7 @@ function IngestTaskDetail({
     }
   }, [onStatusChange, t, task.id, task.sourceName]);
 
-  const handleAuthenticated = useCallback(() => {
+  const handleRequeued = useCallback(() => {
     setAuthDialogOpen(false);
     setCheckpointProgress(null);
     setError(null);
@@ -205,13 +208,19 @@ function IngestTaskDetail({
     try {
       const response = await apiFetch(`/api/jobs/${task.id}/cancel`, { method: 'POST' });
       if (!response.ok) throw new Error();
-      onRemove(task.id);
+      if (new URLSearchParams(window.location.search).get('task') !== task.id) {
+        onRemove(task.id);
+        return;
+      }
+      reset();
+      onStatusChange(task.id, 'failed', true);
+      setReconnectKey(key => key + 1);
     } catch {
       setError(t('jobs.cancelFailed'));
     } finally {
       setTerminating(false);
     }
-  }, [onRemove, task.id, terminating, t]);
+  }, [onRemove, onStatusChange, reset, task.id, terminating, t]);
 
   useEffect(() => {
     if (status !== 'failed' || manuallyStopped) return;
@@ -261,6 +270,19 @@ function IngestTaskDetail({
           sourceName={task.sourceName}
           status={status}
           cancelled={manuallyStopped}
+          cancelledActions={manuallyStopped && task.subjectId && (
+            <CancelledIngestActions
+              task={task}
+              onResumed={() => {
+                reset();
+                handleRequeued();
+                onResume(task.id);
+              }}
+              onClose={onBackground}
+              onRemoved={onRemove}
+              onError={setError}
+            />
+          )}
           events={events}
           latestMessage={message}
           articles={studio.previewError ? articles : undefined}
@@ -287,7 +309,7 @@ function IngestTaskDetail({
           setReconnectKey((key) => key + 1);
         }}
         onClose={() => setAuthDialogOpen(false)}
-        onAuthenticated={handleAuthenticated}
+        onAuthenticated={handleRequeued}
       />
     </div>
   );
@@ -333,6 +355,8 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
     error?: string;
   }> | null>(null);
   const [tasks, setTasks] = useState<IngestTask[]>([]);
+  // 继续请求返回前可能已经离开又重新打开同一任务。由工作台让当前详情重新订阅。
+  const [resumeKeys, setResumeKeys] = useState<Record<string, number>>({});
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -435,7 +459,7 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
     (jobId: string) => {
       if (!mounted.current) return;
       setTasks((current) => current.filter((task) => task.id !== jobId));
-      // 停止请求可能晚于另一个任务的提交或选择。
+      // 删除或停止的回执可能晚于另一个任务的提交或选择。
       if (new URLSearchParams(window.location.search).get('task') === jobId) selectTask(null);
     },
     [selectTask],
@@ -751,7 +775,7 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
           </p>
         )}
         <IngestTaskDetail
-          key={selectedTask.id}
+          key={selectedTask.id + '/' + (resumeKeys[selectedTask.id] ?? 0)}
           task={selectedTask}
           subjectSlug={
             byId.get(selectedTask.subjectId ?? workspace)?.slug ??
@@ -759,6 +783,7 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
           }
           onBackground={() => router.push('/')}
           onRemove={handleRemoveTask}
+          onResume={id => setResumeKeys(keys => ({ ...keys, [id]: (keys[id] ?? 0) + 1 }))}
           onStatusChange={handleTaskStatusChange}
         />
       </IngestTaskSwitcher>
