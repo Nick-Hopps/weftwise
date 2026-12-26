@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { embed, experimental_generateImage as generateImage, generateText } from 'ai';
@@ -153,6 +153,46 @@ it('地址变化须重填密钥，不能迁移旧凭据或私有头', () => {
   expect(profileApiKey('work', raw().providers.work)).toBe('new-secret');
 });
 
+it.each(['model', 'key', 'baseURL', 'headers'])('临时切到 CLI 后变更 %s，只有候选模型不影响私有头归属', field => {
+  updateModels(edit());
+  const config = raw();
+  const query = { profile: 'work', model: 'original', headers: { key: 'private' } };
+  config.tasks.query = query;
+  writeFileSync(file, JSON.stringify(config));
+  const select = (profile: string) => updateModels({
+    revision: readModels().revision, task: 'query', selection: { profile, model: 'original' },
+  });
+  select('local-codex');
+  if (field === 'headers') {
+    const changed = raw();
+    changed.tasks.query.headers.key = 'changed';
+    writeFileSync(file, JSON.stringify(changed));
+  } else {
+    updateModels(edit({
+      action: 'editApi', model: 'new', apiKey: field === 'model' ? undefined : 'new-secret',
+      baseURL: field === 'baseURL' ? 'https://other.test/v1' : 'https://example.test/v1',
+    }));
+  }
+  if (field === 'model') {
+    select('work');
+    expect(raw().tasks.query).toEqual(query);
+  } else {
+    expect(() => select('work')).toThrow('headers');
+    expect(raw().tasks.query.profile).toBe('local-codex');
+  }
+});
+
+it('CLI 期间同时更换密钥并恢复默认连接，仍需检查私有头归属', () => {
+  updateModels(edit({ makeDefault: true }));
+  const config = raw();
+  config.defaults.headers = { key: 'private' };
+  writeFileSync(file, JSON.stringify(config));
+  updateModels({ revision: readModels().revision, task: 'defaults', selection: { profile: 'local-codex', model: 'default' } });
+  const before = raw();
+  expect(() => updateModels(edit({ action: 'editApi', apiKey: 'new-secret', makeDefault: true }))).toThrow('headers');
+  expect(raw()).toEqual(before);
+});
+
 it('切换默认不能泄露原请求头，原子失败不写配置和密钥', () => {
   const config = { ...initial, defaults: { ...initial.defaults, headers: { Authorization: 'private' } } };
   writeFileSync(file, JSON.stringify(config));
@@ -171,6 +211,15 @@ it('本机密钥丢失时不重新生成、不回退或匿名调用，重填可�
   expect(() => updateModels(edit({ action: 'editApi', apiKey: undefined }))).toThrow('keyRequired');
   expect(existsSync(master)).toBe(false);
   updateModels(edit({ action: 'editApi', apiKey: 'rotated' }));
+  expect(getLanguageModel(resolveTask('query'))).toBeTruthy();
+});
+
+it.skipIf(process.platform === 'win32')('使用过密钥后，文件权限放宽也会阻止再次调用', () => {
+  updateModels(edit({ makeDefault: true }));
+  expect(getLanguageModel(resolveTask('query'))).toBeTruthy();
+  chmodSync(master, 0o644);
+  expect(() => getLanguageModel(resolveTask('query'))).toThrow(/密钥/);
+  chmodSync(master, 0o600);
   expect(getLanguageModel(resolveTask('query'))).toBeTruthy();
 });
 

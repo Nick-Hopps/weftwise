@@ -100,8 +100,13 @@ export function readModels(): ModelSettings {
 }
 
 function fingerprint(config: LLMConfigFile, profile: string, entry: LLMRouteOverride) {
+  // 候选模型只用于表单预填。密文、地址及其余连接字段仍须一致。
+  const provider = config.providers[profile];
+  const identity = 'apiConnection' in provider && provider.apiConnection
+    ? { ...provider, apiConnection: { ...provider.apiConnection, model: undefined } }
+    : provider;
   // JSON 格式化可能重排对象键。保留数组顺序，按相同的键序比较服务配置与头。
-  const text = JSON.stringify([profile, config.providers[profile], entry.headers], (_key, value) => {
+  const text = JSON.stringify([profile, identity, entry.headers], (_key, value) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
     return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
   });
@@ -116,7 +121,7 @@ function headerOwner(config: LLMConfigFile, profile: string, entry: LLMRouteOver
     && entry.headersFingerprint === fingerprint(config, saved, entry)) return saved;
 }
 
-function protectHeaders(before: LLMConfigFile, after: LLMConfigFile, task: string) {
+function protectHeaders(before: LLMConfigFile, after: LLMConfigFile, task: string, replacingKeyFor?: string) {
   const source = route(before, task);
   const dest = route(after, task);
   const from = source.profile || before.defaults.profile;
@@ -132,7 +137,10 @@ function protectHeaders(before: LLMConfigFile, after: LLMConfigFile, task: strin
       }
       return;
     }
-    if (!from || headerOwner(before, from, entry) !== dest.profile) throw new Error('headers');
+    // 同一次保存若要换密钥，旧密文还在等写锁，不能据此恢复 CLI 暂存的头。
+    if (!from || dest.profile === replacingKeyFor || headerOwner(before, from, entry) !== dest.profile) {
+      throw new Error('headers');
+    }
     delete entry.headersProfile;
     delete entry.headersFingerprint;
     return;
@@ -148,6 +156,7 @@ function protectHeaders(before: LLMConfigFile, after: LLMConfigFile, task: strin
 function applyRoute(
   { raw, available, exists }: ReturnType<typeof read>,
   { task, selection }: Pick<ModelEdit, 'task' | 'selection'>,
+  replacingKeyFor?: string,
 ) {
   const defaults = task === 'defaults';
   if (locked.includes(task) || (!defaults && (!exists || !(tasks.includes(task) || Object.hasOwn(raw.tasks, task))))) {
@@ -182,7 +191,7 @@ function applyRoute(
   }
   // 默认配置变化会影响继承它的任务，也要检查此次取消覆盖的任务。
   const affected = new Set([task, 'defaults', ...Object.keys(raw.tasks)]);
-  for (const key of affected) protectHeaders(before, raw, key);
+  for (const key of affected) protectHeaders(before, raw, key, replacingKeyFor);
 }
 
 /** 一次只改一条路由或一份连接。设为默认与保存连接共用版本和写入边界。 */
@@ -201,7 +210,9 @@ export function updateModels(input: unknown): ModelSettings {
     const { id, model, apiKey } = edit;
     available.set(id, profile);
     raw.providers[id] = profile;
-    if (edit.makeDefault) applyRoute(state, { task: 'defaults', selection: { profile: id, model } });
+    if (edit.makeDefault) {
+      applyRoute(state, { task: 'defaults', selection: { profile: id, model } }, apiKey ? id : undefined);
+    }
     if (apiKey) seal = () => {
       profile.apiConnection!.encryptedKey = sealApiKey(id, profile, apiKey);
     };
