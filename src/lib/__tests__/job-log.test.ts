@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { eventLogLine, eventLogLines, parseJobError } from '../job-log';
+import { eventLogLine, eventLogLines, lastLogError, parseJobError } from '../job-log';
 
 describe('eventLogLine', () => {
   it('uses top-level message as the text', () => {
@@ -63,6 +63,17 @@ describe('eventLogLine', () => {
 });
 
 describe('eventLogLines', () => {
+  it('缺省失败详情只显示最近一次真实错误，忽略合成终态', () => {
+    const final = { type: 'job:failed', id: 'final', data: { message: 'Summary' } };
+    expect(lastLogError([final])).toBeUndefined();
+    expect(lastLogError([
+      { type: 'job:failed', data: { message: 'Previous' } },
+      { type: 'ingest:error', data: { message: 'Latest' } },
+      { type: 'ingest:warn', data: { message: 'Warning' } },
+      final,
+    ])).toBe('Latest');
+  });
+
   it('omits the synthetic terminal marker while retaining persisted terminal events', () => {
     expect(eventLogLines([
       { type: 'job:completed', id: 'event-29', data: { message: 'Job completed successfully' } },

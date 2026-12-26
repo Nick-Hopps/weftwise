@@ -17,9 +17,8 @@ function observeConnections() {
     close = vi.fn();
     constructor(readonly url: string) {
       super();
-      const target: EventTarget = this;
-      vi.spyOn(target, 'addEventListener');
-      vi.spyOn(target, 'removeEventListener');
+      vi.spyOn(this as EventTarget, 'addEventListener');
+      vi.spyOn(this as EventTarget, 'removeEventListener');
       sources.push(this);
     }
     expectReleased() {

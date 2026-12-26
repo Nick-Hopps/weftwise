@@ -71,10 +71,17 @@ export function eventLogLine(event: JobStreamEvent): JobLogLine {
 }
 
 /** 去掉 SSE 为关闭连接追加的无文案终态标记，只保留真实持久化事件。 */
+export function isLogEvent(event: JobStreamEvent): boolean {
+  return event.id !== SYNTHETIC_FINAL_ID;
+}
+
 export function eventLogLines(events: JobStreamEvent[]): JobLogLine[] {
-  return events
-    .filter((event) => event.id !== SYNTHETIC_FINAL_ID)
-    .map(eventLogLine);
+  return events.filter(isLogEvent).map(eventLogLine);
+}
+
+export function lastLogError(events: JobStreamEvent[]): string | undefined {
+  const error = events.findLast(event => isLogEvent(event) && logTone(event.type) === 'error');
+  return error && eventLogLine(error).text;
 }
 
 /** 解析 jobs.resultJson 中的 error 对象；非法/无 error 返回 null。 */

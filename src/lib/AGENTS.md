@@ -98,7 +98,7 @@
 | `research-question.ts` | 待研究问题去重归一化（`normalizeResearchQuestion`） |
 | `research-brief-storage.ts` | 研究提示词 sessionStorage 暂存与状态读取（隐私模式安全降级） |
 | `research-run-updated-event.ts` | Research run 更新自定义浏览器事件派发与匹配 |
-| `job-log.ts` | 任务事件日志裁剪与格式化纯函数 |
+| `job-log.ts` | 任务事件过滤、时间与语气格式化。`isLogEvent` 排除合成终态，`lastLogError` 只格式化最后一条真实错误 |
 | `job-started-event.ts` | 客户端后台任务启动事件契约与类型映射 |
 | `tool-activity.ts` | 工具活动语义图标键、可读日志行与敏感参数脱敏 |
 | `task-search.ts` | 任务中心中英文类型匹配与摘要缺项核对 |

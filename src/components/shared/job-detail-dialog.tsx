@@ -9,7 +9,7 @@
  * 避免对同一 jobId 新开第二条 EventSource。
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -25,7 +25,7 @@ import { IconButton } from '@/components/ui/icon-button';
 import { cn } from '@/lib/cn';
 import type { Job } from '@/lib/contracts';
 import type { JobStreamEvent, JobStreamStatus } from '@/hooks/use-job-stream';
-import { eventLogLines, parseJobError, type JobLogLine } from '@/lib/job-log';
+import { eventLogLine, isLogEvent, lastLogError, parseJobError, type JobLogLine } from '@/lib/job-log';
 import { jobActivityTitle } from '@/lib/tool-activity';
 import { SemanticIcon } from './tool-activity-icon';
 import { useI18n } from '@/components/i18n-provider';
@@ -42,6 +42,8 @@ interface JobDetailDialogProps {
   onClose: () => void;
 }
 
+const FOLLOW_THRESHOLD = 24;
+
 // 每一行都是同尺寸同笔画的语义图标：工具行取工具图标，语气行取语气图标，
 // 其余普通进度行按事件类型前缀取阶段图标——不再退化成一个视觉上割裂的小圆点。
 function LogEventIcon({ line }: { line: JobLogLine }) {
@@ -53,6 +55,36 @@ function LogEventIcon({ line }: { line: JobLogLine }) {
   if (line.tone === 'error') return <CircleAlert className="h-3.5 w-3.5 text-danger" />;
   return <SemanticIcon name={line.icon} className="h-3.5 w-3.5 text-foreground-tertiary" />;
 }
+
+// 任务流按批追加，历史事件的引用稳定。只在记录本身变化时格式化时间、文案和图标。
+const LogRow = memo(function LogRow({ event }: { event: JobStreamEvent }) {
+  const line = eventLogLine(event);
+  return (
+    <div
+      className={cn(
+        'grid grid-cols-[4.5rem_1.25rem_minmax(0,1fr)] items-start gap-x-2 rounded-sm px-2 py-1.5 transition-colors hover:bg-subtle/60',
+        line.tone === 'error' && 'bg-danger/5',
+      )}
+    >
+      <time className="pt-px font-mono text-[11px] leading-5 tabular-nums text-foreground-tertiary">
+        {line.time}
+      </time>
+      <span className="flex h-5 items-center justify-center" aria-hidden="true">
+        <LogEventIcon line={line} />
+      </span>
+      <span
+        className={cn(
+          'min-w-0 whitespace-pre-wrap break-words text-[13px] leading-5 text-foreground-secondary',
+          line.tone === 'success' && 'font-medium text-foreground',
+          line.tone === 'warning' && 'text-warning',
+          line.tone === 'error' && 'font-medium text-danger',
+        )}
+      >
+        {line.text}
+      </span>
+    </div>
+  );
+});
 
 export function JobDetailDialog(props: JobDetailDialogProps) {
   // 让焦点处理随浮层一起挂载。父层初次渲染时 portal 的 DOM 还不存在。
@@ -66,10 +98,11 @@ function JobDetailBody({ jobId, events, status, onClose, label, attempt }: JobDe
   const { t } = useI18n();
   const logRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
+  const followedTop = useRef(0);
   const [copied, setCopied] = useState(false);
   const [errorExpanded, setErrorExpanded] = useState(true);
 
-  const lines = useMemo(() => eventLogLines(events), [events]);
+  const rows = useMemo(() => events.filter(isLogEvent), [events]);
 
   // 失败时拉权威完整错误（resultJson.error）。SSE 实时 job:failed 只带摘要。
   const jobQuery = useQuery<Job>({
@@ -89,13 +122,21 @@ function JobDetailBody({ jobId, events, status, onClose, label, attempt }: JobDe
   useEffect(() => {
     if (!open) return;
     const el = logRef.current;
-    if (el && atBottomRef.current) el.scrollTop = el.scrollHeight;
-  }, [lines.length, open]);
+    if (!el || !atBottomRef.current) return;
+    // 追加与手动上滚可能落在同一帧，此时 scroll 事件尚未派发。
+    if (followedTop.current - el.scrollTop >= FOLLOW_THRESHOLD) {
+      atBottomRef.current = false;
+      return;
+    }
+    el.scrollTop = el.scrollHeight;
+    followedTop.current = el.scrollTop;
+  }, [rows.length, open]);
 
   const handleScroll = () => {
     const el = logRef.current;
     if (!el) return;
-    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_THRESHOLD;
+    if (atBottomRef.current) followedTop.current = el.scrollTop;
   };
 
   const copyError = async () => {
@@ -153,42 +194,17 @@ function JobDetailBody({ jobId, events, status, onClose, label, attempt }: JobDe
         <div className="flex min-h-0 flex-1 flex-col">
           {/* 日志区 */}
           <div className="shrink-0 border-b border-border bg-subtle/40 px-5 py-2.5 text-xs font-medium text-foreground-secondary">
-            {t('jobs.log', { count: lines.length })}
+            {t('jobs.log', { count: rows.length })}
           </div>
           <div
             ref={logRef}
             onScroll={handleScroll}
             className="min-h-0 flex-1 overflow-y-auto px-3 py-2"
           >
-            {lines.length === 0 ? (
+            {rows.length === 0 ? (
               <p className="px-2 py-3 text-xs text-foreground-tertiary">{t('jobs.noLogs')}</p>
             ) : (
-              lines.map((line, idx) => (
-                <div
-                  key={idx}
-                  className={cn(
-                    'grid grid-cols-[4.5rem_1.25rem_minmax(0,1fr)] items-start gap-x-2 rounded-sm px-2 py-1.5 transition-colors hover:bg-subtle/60',
-                    line.tone === 'error' && 'bg-danger/5',
-                  )}
-                >
-                  <time className="pt-px font-mono text-[11px] leading-5 tabular-nums text-foreground-tertiary">
-                    {line.time}
-                  </time>
-                  <span className="flex h-5 items-center justify-center" aria-hidden="true">
-                    <LogEventIcon line={line} />
-                  </span>
-                  <span
-                    className={cn(
-                      'min-w-0 whitespace-pre-wrap break-words text-[13px] leading-5 text-foreground-secondary',
-                      line.tone === 'success' && 'font-medium text-foreground',
-                      line.tone === 'warning' && 'text-warning',
-                      line.tone === 'error' && 'font-medium text-danger',
-                    )}
-                  >
-                    {line.text}
-                  </span>
-                </div>
-              ))
+              rows.map((event, idx) => <LogRow key={idx} event={event} />)
             )}
           </div>
 
@@ -251,7 +267,7 @@ function JobDetailBody({ jobId, events, status, onClose, label, attempt }: JobDe
                 ) : (
                   !jobQuery.isLoading && (
                     <p className="text-sm text-foreground-secondary whitespace-pre-wrap break-words">
-                      {lines.filter((l) => l.isError).slice(-1)[0]?.text ?? t('jobs.noFailureDetails')}
+                      {lastLogError(events) ?? t('jobs.noFailureDetails')}
                     </p>
                   )
                 )}
