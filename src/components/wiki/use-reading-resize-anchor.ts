@@ -6,7 +6,7 @@ import { firstBlockBelow, restoreViewportTop, viewportTopWithin } from '@/lib/sc
 // 目录在容器或阅读布局的直接子级。停靠时不应为了确认它缺席而逐帧搜索整篇正文。
 function compactToc(root: Element): Element | null {
   for (const child of root.children) {
-    if (child.classList.contains('wiki-article-toc-compact')) return child;
+    if (child.classList.contains('wiki-article-toc-compact') || child.hasAttribute('data-toc-spacer')) return child;
     if (child.classList.contains('wiki-reading-layout')) return compactToc(child);
   }
   return null;

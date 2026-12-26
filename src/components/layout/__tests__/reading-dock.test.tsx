@@ -4,6 +4,7 @@ import { createRef } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, within, fireEvent } from '@testing-library/react';
 import { ArticleToc } from '@/components/wiki/article-toc';
+import { readingInset } from '@/components/wiki/use-reading-resize-anchor';
 import { ReadingProgress } from '@/components/wiki/reading-progress';
 import { ScrollbarAutohide } from '@/components/shared/scrollbar-autohide';
 import { ContextPanel } from '../context-panel';
@@ -57,6 +58,11 @@ it('右栏复用正文目录、当前章节和进度，抽屉目录点击后关�
   fireEvent.scroll(scroller);
   expect(await within(aside).findByText('25%')).toBeTruthy();
   expect(scroller.querySelector('.wiki-article-toc-compact')).toBeNull();
+  const spacer = scroller.querySelector<HTMLElement>('[data-toc-spacer]');
+  expect(spacer).toBeTruthy();
+  expect(spacer!.querySelector('a, button')).toBeNull();
+  vi.spyOn(spacer!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 58, 390, 53));
+  expect(readingInset(ref.current)).toBe(53);
   await vi.waitFor(() =>
     expect(within(aside).getByRole('link', { name: 'Detail' }).getAttribute('aria-current')).toBe('location'),
   );
@@ -69,6 +75,7 @@ it('右栏复用正文目录、当前章节和进度，抽屉目录点击后关�
   expect(scroll).toHaveBeenCalledOnce();
   expect(close).toHaveBeenCalledOnce();
   tree.rerender(ui(false));
+  expect(scroller.querySelector('[data-toc-spacer]')).toBeNull();
   expect(scroller.querySelector('.wiki-article-toc-compact')).toBeTruthy();
   expect(scroller.querySelector('.wiki-article-toc-rail')).toBeNull();
 });
@@ -155,6 +162,38 @@ it('切换活动章节时不重新渲染其他目录项，章节编号保持连�
   fireEvent.scroll(main);
   await vi.waitFor(() => expect(screen.getByRole('link', { name: 'Second' }).getAttribute('aria-current')).toBe('location'));
   expect(untouched).not.toHaveBeenCalled();
+});
+
+it('深读后展开紧凑目录时直接看到所在章节，只移动下拉列表', async () => {
+  const ref = createRef<HTMLDivElement>();
+  const headings = [
+    { id: 'start', text: 'Start', depth: 2 as const },
+    { id: 'later', text: 'Later', depth: 2 as const },
+  ];
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.tagName === 'NAV') return new DOMRect(0, 100, 350, 260);
+    if (this.tagName === 'A' && this.getAttribute('href') === '#later') return new DOMRect(0, 800, 350, 44);
+    return new DOMRect(0, 0, 350, 44);
+  });
+  try {
+    render(
+      <main id="main-content">
+        <div ref={ref}>
+          <ArticleToc headings={headings} containerRef={ref} />
+          {headings.map(h => <h2 key={h.id} id={h.id}>{h.id}</h2>)}
+        </div>
+      </main>,
+    );
+    const main = screen.getByRole('main');
+    main.scrollTop = 800;
+    fireEvent.scroll(main);
+    fireEvent.click(await screen.findByRole('button', { name: /Later$/ }));
+    const menu = screen.getByRole('navigation');
+    expect(menu.scrollTop).toBe(484);
+    expect(main.scrollTop).toBe(800);
+  } finally {
+    rect.mockRestore();
+  }
 });
 
 it('目录跟随只调整右栏刚好超出上下边缘的距离，正文不动', async () => {
