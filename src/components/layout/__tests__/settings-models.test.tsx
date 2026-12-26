@@ -451,6 +451,22 @@ it('云授权不需要 CLI，轮询完成后可手动复验，断开需确认且
   expect(send.mock.calls.every(([, init]) => init?.method !== 'PUT')).toBe(true);
 });
 
+it('丢失密钥时仅允许确认断开，之后可以重新连接', async () => {
+  send.mockResolvedValueOnce(Response.json(data))
+    .mockResolvedValueOnce(Response.json({ [router]: { state: 'error', stored: true } }));
+  mount([]);
+  const group = within(await screen.findByRole('group', { name: 'OpenRouter' }));
+  expect(group.getByText(/Cannot decrypt/)).toBeTruthy();
+  expect(group.queryByRole('button', { name: 'Verify access' })).toBeNull();
+  const disconnect = group.getByRole('button', { name: 'Disconnect' });
+  vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  fireEvent.click(disconnect);
+  expect(changes).toEqual([]);
+  fireEvent.click(disconnect);
+  await group.findByRole('button', { name: 'Connect OpenRouter' });
+  expect(changes).toEqual([{ action: 'oauthDisconnect', provider: router }]);
+});
+
 it('重开设置能取消等待中的云授权，未连接时禁止提交对应任务', async () => {
   send.mockResolvedValueOnce(Response.json({ ...data, profiles: [
     ...data.profiles, { id: router, provider: router, oauth: router, models: [] },
@@ -470,6 +486,28 @@ it('重开设置能取消等待中的云授权，未连接时禁止提交对应�
   fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'org/chat' } });
   expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByText(/Check this connection/)).toBeTruthy();
+});
+
+it('默认 OAuth 失效后禁止取消单独配置，保留草稿且可继续使用其他服务', async () => {
+  send.mockResolvedValueOnce(Response.json({
+    ...data, profiles: [...data.profiles, { id: 'custom', provider: router, oauth: router, models: [] }],
+    routes: [{ ...defaultRoute, profile: 'custom' }, { ...defaultRoute, task: 'query', source: 'custom' }],
+  })).mockResolvedValueOnce(status('saved'));
+  mount([]);
+  await screen.findByRole('button', { name: 'Verify access' });
+  tab('Task models');
+  fireEvent.click(screen.getByRole('button', { name: 'Edit query' }));
+  const field = screen.getByLabelText('Model') as HTMLInputElement;
+  fireEvent.change(field, { target: { value: 'draft' } });
+  const remove = screen.getByRole('button', { name: 'Remove override' }) as HTMLButtonElement;
+  expect(remove.disabled).toBe(false);
+  send.mockResolvedValueOnce(Response.json({ error: 'notReady' }, { status: 409 }));
+  fireEvent.click(remove);
+  expect((await screen.findByRole('alert')).textContent).toMatch(/default model connection/i);
+  expect(remove.disabled).toBe(true);
+  expect(field.value).toBe('draft');
+  expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false);
+  expect(send.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
 });
 
 it('云授权在保存前被断开，刷新状态并保留当前模型草稿', async () => {

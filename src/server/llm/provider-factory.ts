@@ -5,9 +5,9 @@ import { createMistral } from '@ai-sdk/mistral';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createXai } from '@ai-sdk/xai';
-import type { EmbeddingModel, ImageModel, LanguageModel } from 'ai';
+import { wrapLanguageModel, type EmbeddingModel, type ImageModel, type LanguageModel } from 'ai';
 import { isOAuthProvider, type ApiProfile, type LLMProviderProfile, type ResolvedTaskRoute } from './config-schema';
-import { oauthTransport } from './oauth-client';
+import { oauthErrors, oauthTransport } from './oauth-client';
 import { profileApiKey } from './model-api-key';
 import { createCliModel, type CliHooks } from './cli-model';
 import { LLMConfigError, LLMProviderError } from './errors';
@@ -167,7 +167,7 @@ function buildFactory(
           supportsStructuredOutputs: true,
           ...oauthTransport(profile.provider),
         });
-        return (id) => p.chatModel(id);
+        return (id) => wrapLanguageModel({ model: p.chatModel(id), middleware: oauthErrors });
       }
 
       case 'codex-cli':

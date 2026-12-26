@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
+import { APICallError, type LanguageModelMiddleware } from 'ai';
 import { z } from 'zod';
 import type { ModelOAuthProvider, ModelOAuthStatus } from '@/lib/contracts';
-import { readCredential, refreshCredential, type OAuthCredential } from './oauth-store';
+import { readCredential, refreshCredential, UnreadableCredential, type OAuthCredential } from './oauth-store';
 import { LLMProviderError } from './errors';
 
 const cloudScope = 'https://www.googleapis.com/auth/cloud-platform';
@@ -43,8 +44,8 @@ export function oauthAvailability(provider: ModelOAuthProvider): Pick<ModelOAuth
     if (!value) return { state: 'signedOut', stored: false };
     const expired = value.binding !== config.binding || (value.expires && value.expires <= Date.now() && !value.refresh);
     return { state: expired ? 'expired' : 'saved', stored: true };
-  } catch {
-    return { state: 'error', stored: false };
+  } catch (error) {
+    return { state: 'error', stored: error instanceof UnreadableCredential };
   }
 }
 
@@ -165,6 +166,47 @@ export async function verifyOAuth(provider: ModelOAuthProvider) {
   const config = configured(provider);
   await verify(provider, config, await accessToken(provider, config));
 }
+
+// 供应商可能在 HTTP 200 中发送错误，SDK 解析异常也可能包含原文。
+// 保留本地授权提示、中止语义和 SDK 重试判断，不带上游的消息、载荷或 cause。
+function safeModelError(error: unknown) {
+  if (error instanceof LLMProviderError) return error;
+  if (error instanceof Error && error.name === 'AbortError') return new DOMException('Aborted', 'AbortError');
+  const message = 'OAuth model request failed';
+  if (!APICallError.isInstance(error)) return new LLMProviderError(message);
+  const statusCode = error.statusCode && error.statusCode >= 400 ? error.statusCode : undefined;
+  return new APICallError({
+    message: statusCode ? message + ' (HTTP ' + statusCode + ')' : message,
+    statusCode, isRetryable: error.isRetryable, url: '', requestBodyValues: undefined,
+  });
+}
+
+export const oauthErrors: LanguageModelMiddleware = {
+  async wrapGenerate({ doGenerate }) {
+    try { return await doGenerate(); }
+    catch (error) { throw safeModelError(error); }
+  },
+  async wrapStream({ doStream }) {
+    try {
+      const result = await doStream();
+      const reader = result.stream.getReader();
+      return {
+        ...result,
+        stream: new ReadableStream({
+          async pull(controller) {
+            try {
+              const { done, value } = await reader.read();
+              if (done) controller.close();
+              else if (value.type === 'error') controller.enqueue({ type: 'error', error: safeModelError(value.error) });
+              else if (value.type !== 'raw') controller.enqueue(value);
+            } catch (error) { controller.error(safeModelError(error)); }
+          },
+          cancel: reason => reader.cancel(reason),
+        }),
+      };
+    } catch (error) { throw safeModelError(error); }
+  },
+};
 
 /** SDK 可缓存工厂，凭据必须按请求获取。只向固定文本端点发送自建请求头。 */
 export function oauthTransport(provider: ModelOAuthProvider) {

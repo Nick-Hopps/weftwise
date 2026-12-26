@@ -55,13 +55,24 @@ function encode(provider: ModelOAuthProvider, value: OAuthCredential, create: bo
   return Buffer.concat([iv, cipher.getAuthTag(), body]);
 }
 
+export class UnreadableCredential extends Error {}
+
 function read(db: Database.Database, provider: ModelOAuthProvider): OAuthCredential | undefined {
   const bytes = db.prepare('SELECT value FROM account WHERE id=1').pluck().get() as Buffer | undefined;
   if (!bytes) return;
-  const decipher = createDecipheriv('aes-256-gcm', key(false), bytes.subarray(0, 12));
-  decipher.setAAD(Buffer.from(provider));
-  decipher.setAuthTag(bytes.subarray(12, 28));
-  return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString());
+  // 仅在已安全打开的库中确定存在记录时，允许用户确认移除无法解密的授权。
+  let secret: Buffer;
+  try { secret = key(false); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new UnreadableCredential();
+    throw error;
+  }
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', secret, bytes.subarray(0, 12));
+    decipher.setAAD(Buffer.from(provider));
+    decipher.setAuthTag(bytes.subarray(12, 28));
+    return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString());
+  } catch { throw new UnreadableCredential(); }
 }
 
 export function readCredential(provider: ModelOAuthProvider) {
@@ -94,20 +105,24 @@ export async function refreshCredential(
 ) {
   const db = open(provider, false);
   if (!db) throw new Error('signedOut');
-  try {
+  // 读者可能在换发期间取得共享锁。提交遇忙只重试原事务，不能再次向服务商换发。
+  const waitForLock = async (statement: 'BEGIN IMMEDIATE' | 'COMMIT') => {
     const deadline = Date.now() + 15_000;
     while (true) {
-      try { db.exec('BEGIN IMMEDIATE'); break; }
+      try { db.exec(statement); return; }
       catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'SQLITE_BUSY' || Date.now() >= deadline) throw error;
         await delay(100);
       }
     }
+  };
+  try {
+    await waitForLock('BEGIN IMMEDIATE');
     const current = read(db, provider);
     if (!current) throw new Error('signedOut');
     const next = await update(current);
     if (next !== current) db.prepare('UPDATE account SET value=? WHERE id=1').run(encode(provider, next, false));
-    db.exec('COMMIT');
+    await waitForLock('COMMIT');
     return next;
   } finally { db.close(); }
 }

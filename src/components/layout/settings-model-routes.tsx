@@ -71,11 +71,10 @@ export function ModelRoutes({ data: latest, status, oauthStatus, discovery, save
     report?.('models', editingRoute);
   }, [editingRoute, report]);
   const [busy, setBusy] = useState(false);
-  const [saveError, setError] = useState<'conflict' | 'locked' | 'headers' | 'notReady' | 'saveError'>();
+  const [saveError, setError] = useState<'conflict' | 'locked' | 'headers' | 'notReady' | 'defaultNotReady' | 'saveError'>();
   // 重试或网络恢复可带回另一版配置，甚至删除当前任务。编辑器始终基于打开时的版本。
   const data = draft?.snapshot ?? latest;
   const stale = data.revision !== latest.revision;
-  const error = stale ? 'conflict' : saveError;
   const [defaults, ...tasks] = data.routes;
   const [expanded, setExpanded] = useState<ModelTaskGroup[]>(['reading']);
   const [detail, setDetail] = useState('');
@@ -91,13 +90,17 @@ export function ModelRoutes({ data: latest, status, oauthStatus, discovery, save
   const selected = data.profiles.find((p) => p.id === draft?.selection.profile);
   const account = selected?.connection;
   const oauthMissing = selected?.oauth && oauthStatus?.[selected.oauth]?.state !== 'saved';
+  const defaultOAuth = data.profiles.find(p => p.id === defaults.profile)?.oauth;
+  const defaultMissing = defaultOAuth && oauthStatus?.[defaultOAuth]?.state !== 'saved';
+  const recovered = (saveError === 'notReady' && !oauthMissing) || (saveError === 'defaultNotReady' && !defaultMissing);
+  const error = stale ? 'conflict' : recovered ? undefined : saveError;
   const connection = account === 'personal' || account === 'dedicated' || account === 'claude' || account === 'agy'
     ? status?.[account] : undefined;
   const executable = account === 'personal' || account === 'dedicated' ? 'codex' : account;
   const missing = executable && discovery && !discovery.installed.includes(executable);
 
   async function submit(selection: ModelSelection | null) {
-    if (!draft || stale || busy || (selection && oauthMissing)) return;
+    if (!draft || stale || busy || (selection ? oauthMissing : defaultMissing)) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -106,7 +109,8 @@ export function ModelRoutes({ data: latest, status, oauthStatus, discovery, save
       setDraft(undefined);
     } catch (err) {
       const code = err instanceof Error ? err.message : '';
-      setError(code === 'conflict' || code === 'locked' || code === 'headers' || code === 'notReady' ? code : 'saveError');
+      if (code === 'notReady') setError(selection ? 'notReady' : 'defaultNotReady');
+      else setError(code === 'conflict' || code === 'locked' || code === 'headers' ? code : 'saveError');
     } finally {
       setBusy(false);
     }
@@ -296,6 +300,9 @@ export function ModelRoutes({ data: latest, status, oauthStatus, discovery, save
               </p>
             )}
             {selected?.missingKey && <p className="text-danger">{t('settings.models.keyMissing')}</p>}
+            {defaultMissing && ['custom', 'partial'].includes(source) && error !== 'defaultNotReady' && (
+              <p className="text-danger">{t('settings.models.defaultNotReady')}</p>
+            )}
             {((oauthMissing && error !== 'notReady') || missing || (connection && ['missing', 'signedOut', 'error'].includes(connection))) && (
               <p className="text-danger">{t('settings.models.notReady')}</p>
             )}
@@ -324,7 +331,7 @@ export function ModelRoutes({ data: latest, status, oauthStatus, discovery, save
                   type="button"
                   intent="ghost"
                   size="sm"
-                  disabled={busy || stale}
+                  disabled={busy || stale || !!defaultMissing}
                   className="mr-auto"
                   onClick={() => submit(null)}
                 >

@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { generateText, streamObject, tool } from 'ai';
+import Database from 'better-sqlite3';
+import { generateText, streamObject, streamText, tool } from 'ai';
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -10,7 +11,7 @@ import { MODEL_OAUTH_PROVIDERS, type ModelOAuthProvider } from '@/lib/contracts'
 import { modelOAuthHome } from '@/server/config/codex-home';
 import { readCredential } from '@/server/llm/oauth-store';
 import { LLMProviderProfileSchema } from '@/server/llm/config-schema';
-import { collectStreamObject } from '@/server/llm/stream-aggregate';
+import { checkedTextStream, collectStreamObject } from '@/server/llm/stream-aggregate';
 import { getLanguageModel } from '@/server/llm/provider-factory';
 import { resolveTask } from '@/server/llm/task-router';
 import { resetLLMConfigCache } from '@/server/llm/config-loader';
@@ -175,6 +176,35 @@ it.each([
   expect(resolveTask('query').profileName).toBe(provider);
 });
 
+it('HTTP 成功时也不透传流内错误、异常响应和解码失败的原文', async () => {
+  const login = await start(router);
+  authorize(router);
+  await login.finish();
+  const model = getLanguageModel({ ...resolveTask('query'), profileName: router, provider: { provider: router } });
+  const upstream = { error: { message: 'private provider detail' } };
+  const consume = async () => {
+    const result = streamText({ model, prompt: 'test', maxRetries: 0, onError: () => {} });
+    for await (const part of checkedTextStream(result.fullStream)) {
+      expect(JSON.stringify(part)).not.toContain('private provider detail');
+    }
+  };
+  for (const value of [JSON.stringify(upstream), 'private provider detail']) {
+    fetchMock.mockResolvedValueOnce(new Response('data: ' + value + '\n\ndata: [DONE]\n\n',
+      { headers: { 'Content-Type': 'text/event-stream' } }));
+    await expect(consume()).rejects.toThrow(/^OAuth model request failed$/);
+  }
+  fetchMock.mockResolvedValueOnce(Response.json(upstream));
+  await expect(generateText({ model, prompt: 'test', maxRetries: 0 })).rejects.toThrow(/^OAuth model request failed$/);
+  fetchMock.mockResolvedValueOnce(new Response('data: ' + JSON.stringify(upstream) + '\n\ndata: [DONE]\n\n',
+    { headers: { 'Content-Type': 'text/event-stream' } }));
+  const onError = vi.fn();
+  const stream = streamObject({ model, schema: z.object({ ok: z.boolean() }), prompt: 'test', maxRetries: 0, onError });
+  await expect(collectStreamObject(stream)).rejects.toThrow(/^OAuth model request failed$/);
+  expect(onError).toHaveBeenCalledWith({ error: expect.objectContaining({ message: 'OAuth model request failed' }) });
+  fetchMock.mockResolvedValueOnce(Response.json(upstream, { status: 503 }));
+  await expect(consume()).rejects.toThrow(/^OAuth model request failed \(HTTP 503\)$/);
+});
+
 it('回调只接收同一浏览器、来源、供应商和 state，取消时不接受迟到的验证', async () => {
   const { body, cookie, id, finish } = await start(router);
   for (const invalid of [
@@ -268,9 +298,44 @@ it.each([google, hf])('%s 并发验证只刷新一次，保留旧 refresh_token 
   expect(fetchMock).toHaveBeenCalledTimes(5);
 });
 
+it('轮换令牌后另一连接短暂持有读锁，同一事务等待提交且不重复刷新', async () => {
+  const login = await start(hf);
+  fetchMock.mockResolvedValueOnce(Response.json({ ...bearer, expires_in: 10 }))
+    .mockResolvedValueOnce(Response.json({ sub: 'id' }));
+  await login.finish();
+  const reader = new Database(join(modelOAuthHome(), hf + '.db'), { readonly: true });
+  let release: ReturnType<typeof setTimeout> | undefined;
+  try {
+    fetchMock.mockImplementationOnce(async () => {
+      reader.exec('BEGIN; SELECT value FROM account');
+      release = setTimeout(() => reader.exec('COMMIT'), 30);
+      return Response.json({ ...bearer, refresh_token: 'rotated' });
+    }).mockResolvedValueOnce(Response.json({ sub: 'id' }));
+    expect((await post('oauthVerify', hf)).status).toBe(200);
+    expect(readCredential(hf)?.refresh).toBe('rotated');
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  } finally {
+    clearTimeout(release);
+    reader.close();
+  }
+});
+
+it('仅丢失本地密钥时可确认断开，再重新连接', async () => {
+  const login = await start(router);
+  authorize(router);
+  await login.finish();
+  rmSync(join(modelOAuthHome(), 'key'));
+  expect((await status())[router]).toMatchObject({ state: 'error', stored: true });
+  expect((await post('oauthStart', router)).ok).toBe(false);
+  expect((await post('oauthDisconnect', router)).ok).toBe(true);
+  const retry = await start(router);
+  authorize(router);
+  expect(await (await retry.finish()).json()).toEqual({ state: 'connected' });
+});
+
 it('读写均拒绝与 vault 重叠，配置中不出现凭据和回调参数', async () => {
   vi.stubEnv('VAULT_PATH', dir);
-  expect((await status())[router].state).toBe('error');
+  expect((await status())[router]).toMatchObject({ state: 'error', stored: false });
   expect((await post('oauthStart', router)).ok).toBe(false);
   expect(existsSync(modelOAuthHome())).toBe(false);
   expect(fetchMock).not.toHaveBeenCalled();
@@ -287,6 +352,31 @@ it('另一窗口断开后，旧任务草稿不能写入已断开的服务', asyn
   expect(result.status).toBe(409);
   expect(await result.json()).toEqual({ error: 'notReady' });
   expect(readFileSync(join(dir, 'llm-config.json'), 'utf8')).toBe(JSON.stringify(config));
+});
+
+it('取消单独配置前检查默认 OAuth，若已断开则完整保留原路由', async () => {
+  const login = await start(router);
+  authorize(router);
+  await login.finish();
+  const before = JSON.stringify({
+    ...config, providers: { ...config.providers, custom: { provider: router } },
+    defaults: { profile: 'custom', model: 'org/chat' },
+    tasks: { query: { profile: 'old', model: 'my-model' } },
+  });
+  const file = join(dir, 'llm-config.json');
+  writeFileSync(file, before);
+  const { revision } = await GET(request()).json();
+  await post('oauthDisconnect', router);
+  const remove = () => PUT(request({ task: 'query', selection: null, revision }, '', origin, 'PUT'));
+  const result = await remove();
+  expect(result.status).toBe(409);
+  expect(await result.json()).toEqual({ error: 'notReady' });
+  expect(readFileSync(file, 'utf8')).toBe(before);
+  const retry = await start(router);
+  authorize(router);
+  await retry.finish();
+  expect((await remove()).status).toBe(200);
+  expect(resolveTask('query').profileName).toBe('custom');
 });
 
 it('设置改用云服务作为默认值后，图片、向量和核查仍使用原配置', async () => {

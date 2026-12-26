@@ -83,6 +83,8 @@ export const zhCN = {
   'settings.models.headers': '此次切换会把自定义请求头转给其他服务商，请先检查 llm-config.json。',
   'settings.models.saveError': '保存失败，请检查模型名称和文件写入权限。',
   'settings.models.notReady': '当前连接未就绪，请在「模型连接」中检查。',
+  'settings.models.defaultNotReady': '默认模型的连接未就绪，请到「模型连接」检查后再取消单独配置。',
+  'settings.models.oauthUnreadable': '无法解密本地授权，请恢复密钥或断开后重新连接。',
   'settings.models.group.reading': '问答与阅读',
   'settings.task.query.label': '知识库问答',
   'settings.task.query.purpose': '在 Ask AI 提问时，检索相关页面，结合资料回答问题。',

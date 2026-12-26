@@ -173,10 +173,6 @@ function applyRoute(
   if (selection) {
     const profile = available.get(selection.profile);
     if (!profile) throw new Error('invalid');
-    // 凭据变化不会改变配置文件的 revision，另一个窗口可能已经断开。
-    if (isOAuthProvider(profile.provider) && oauthAvailability(profile.provider).state !== 'saved') {
-      throw new Error('notReady');
-    }
     raw.providers[selection.profile] = profile;
     if (defaults) {
       // 部分覆盖的图片/向量任务要固定它们原先继承的字段。
@@ -199,6 +195,11 @@ function applyRoute(
     delete raw.tasks[task].profile;
     delete raw.tasks[task].model;
     if (Object.keys(raw.tasks[task]).length === 0) delete raw.tasks[task];
+  }
+  // 断开授权不改变 revision。检查实际目标，覆盖手动选定和取消单独配置两条路径。
+  const target = raw.providers[route(raw, task).profile]?.provider;
+  if (target && isOAuthProvider(target) && oauthAvailability(target).state !== 'saved') {
+    throw new Error('notReady');
   }
   // 默认配置变化会影响继承它的任务，也要检查此次取消覆盖的任务。
   const affected = new Set([task, 'defaults', ...Object.keys(raw.tasks)]);

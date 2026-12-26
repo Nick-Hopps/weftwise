@@ -247,9 +247,15 @@ export function SettingsModels({ report, settings, unavailable, write, discovery
             discovery={discovery}
             data={models.data}
             status={status.data}
-            oauthStatus={oauth.data}
+            oauthStatus={oauth.isError ? undefined : oauth.data}
             reload={() => models.refetch()}
-            save={save}
+            save={async edit => {
+              try { await save(edit); }
+              catch (error) {
+                if (error instanceof Error && error.message === 'notReady') await oauth.refetch();
+                throw error;
+              }
+            }}
           />
         ) : models.isPending ? (
           <p role="status">{t('common.loading')}</p>

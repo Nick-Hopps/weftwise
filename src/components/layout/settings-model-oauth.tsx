@@ -96,7 +96,8 @@ export function OAuthActions({ provider, label, status, refresh }: Props) {
   return (
     <div role="group" aria-label={label} className="flex flex-wrap items-center gap-2 px-3.5 pb-3 text-xs sm:pl-16">
       <span className="mr-auto text-foreground-secondary">
-        {t(id ? 'settings.models.oauthWaiting' : `settings.models.${states[status.state]}`)}
+        {t(id ? 'settings.models.oauthWaiting' : status.state === 'error' && status.stored
+          ? 'settings.models.oauthUnreadable' : `settings.models.${states[status.state]}`)}
       </span>
       {id ? (
         <>
