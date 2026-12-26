@@ -149,7 +149,7 @@ export function useWikiGraph(
         const container = compactRef.current;
         const preset = computeLayoutPreset(stats.nodes, stats.edges);
         const schedule = layoutSchedule(stats.nodes, stats.edges);
-        const key = initialLayout && schedule.animate
+        let key = initialLayout && schedule.animate
           ? layoutKey(subjectId, container.clientWidth, container.clientHeight, elements)
           : null;
         const saved = key && initialLayout?.current?.key === key ? initialLayout.current.xy : null;
@@ -222,6 +222,7 @@ export function useWikiGraph(
 
         // 小图的启动开销大于调度收益。大图只在首次布局时启用独立线程。
         if (stats.nodes >= 180) {
+          const grid = key ? { width: cy.width(), height: cy.height() } : null;
           const xy = await layoutOffThread(cy, signal);
           if (signal.aborted) return;
           if (xy) {
@@ -230,6 +231,8 @@ export function useWikiGraph(
             if (key && initialLayout) initialLayout.current = { key, xy };
             return ready();
           }
+          // 回退 COSE 在此刻读取视口，若与初始网格不同，混合尺寸的坐标不能复用。
+          if (grid && (cy.width() !== grid.width || cy.height() !== grid.height)) key = null;
         }
         const layout = cy.layout({
           ...coseOptions(preset),

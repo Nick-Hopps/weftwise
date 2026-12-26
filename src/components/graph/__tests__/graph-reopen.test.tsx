@@ -10,7 +10,9 @@ import { applyHighlight } from '../graph-stylesheet';
 
 const { request, runs, makeGraph } = vi.hoisted(() => {
   const runs = vi.fn();
-  const makeGraph = vi.fn(({ elements }: { elements: ElementDefinition[]; style: unknown }) => {
+  const makeGraph = vi.fn(({ elements, container }: {
+    elements: ElementDefinition[]; style: unknown; container: HTMLElement;
+  }) => {
     const nodes = elements.filter(e => e.data.id).map((e, i) => {
       const point = e.position ?? { x: i + 0.25, y: -i };
       return {
@@ -30,7 +32,8 @@ const { request, runs, makeGraph } = vi.hoisted(() => {
         positions: (place: (node: unknown, index: number) => { x: number; y: number }) =>
           nodes.forEach((node, i) => Object.assign(node.position(), place(node, i))),
       }),
-      width: () => 1000, height: () => 700, edges: () => [], fit: vi.fn(),
+      width: () => container.clientWidth || 1000, height: () => container.clientHeight || 700,
+      edges: () => [], fit: vi.fn(),
       getElementById: (id: string) => nodes.find(node => node.id() === id),
       batch: vi.fn(), center: vi.fn(), on: vi.fn(), style: vi.fn(), destroy: vi.fn(), resize: vi.fn(),
     };
@@ -302,6 +305,53 @@ it('阅读图迁移画布时恢复当前配色与图层，之后切页只改变�
   act(() => result.current.resetMode());
   expect(mount()).toEqual(dark);
   expect(runs).toHaveBeenCalledOnce();
+});
+
+it.each(['width', 'height'] as const)('线程等待期间改变 %s 后回退，混合尺寸的布局不写缓存', async axis => {
+  useUIStore.setState({ currentSubjectId: 'alpha' });
+  const snapshot = { current: null };
+  const size = { width: 1000, height: 700 };
+  const host = { current: document.createElement('div') };
+  Object.defineProperties(host.current, {
+    clientWidth: { get: () => size.width }, clientHeight: { get: () => size.height },
+  });
+  const nodes = Array.from({ length: 220 }, (_, i) => ({ id: String(i), label: String(i), linkCount: 0 }));
+  const workers: LayoutWorker[] = [];
+  vi.stubGlobal('Worker', vi.fn(() => {
+    const worker = new LayoutWorker();
+    workers.push(worker);
+    return worker;
+  }));
+  const open = () => {
+    request.mockResolvedValueOnce(Response.json({ nodes, edges: [] }));
+    return renderHook(() => useWikiGraph(host, undefined, 'overview', { initialLayout: snapshot }));
+  };
+  const first = open();
+  await waitFor(() => expect(workers).toHaveLength(1));
+  size[axis] -= 100;
+  await act(async () => workers[0].onerror!());
+  expect(first.result.current.readyGraph).not.toBeNull();
+  expect(runs).toHaveBeenCalledOnce();
+  expect(snapshot.current).toBeNull();
+  first.unmount();
+
+  size[axis] += 100;
+  const second = open();
+  await waitFor(() => expect(workers).toHaveLength(2));
+  await act(async () => workers[1].onerror!());
+  expect(runs).toHaveBeenCalledTimes(2);
+  expect(snapshot.current).not.toBeNull();
+  second.unmount();
+  const third = open();
+  await waitFor(() => expect(third.result.current.readyGraph).not.toBeNull());
+  expect(makeGraph.mock.calls[2][0]).toMatchObject({ layout: { name: 'preset' } });
+  expect(workers).toHaveLength(2);
+  third.unmount();
+
+  size[axis] -= 100;
+  const changed = open();
+  await waitFor(() => expect(workers).toHaveLength(3));
+  changed.unmount();
 });
 
 it('重开大图复用初始位置，仍拉取最新标注，拓扑、视口和主题变化后重新布局', async () => {
