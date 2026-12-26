@@ -109,6 +109,21 @@
   [data-viewport-reduced="inline"] .editor-source > :last-child {
     padding-block: 3px;
   }
+  .editor-header .motion-press { min-width: 44px; min-height: 44px; }
+  .editor-views [role="tablist"] { height: 48px; }
+  .editor-views [role="tab"] { min-height: 40px; }
+  .editor-tools button { min-height: 40px; }
+}
+@media (min-width: 540px) and (max-width: 1023.98px) and (max-height: 480px) {
+  .editor-header {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    padding: 4px 10px;
+    gap: 6px;
+  }
+  .editor-views { grid-area: auto; }
+  .editor-panes { padding-bottom: 4px; }
+  .editor-source > :last-child { display: none; }
+  .editor-source .wiki-md-editor .w-md-editor-text { padding: 6px 12px; }
 }
 /* 横屏左边保留工具和设置，右边让文章和来源分别滚动。 */
 @media (min-width: 540px) and (max-width: 1023.98px) and (max-height: 540px) {
@@ -206,9 +221,15 @@
 }
 @container editing-window (height < 180px) {
   .workspace-editor { flex-direction: row; }
-  .editor-header { display: flex; order: 1; padding-inline: 4px; }
+  [data-viewport-reduced="inline"] .editor-header { display: flex; order: 1; padding: 0 4px; }
   .editor-header > :first-child, [data-viewport-reduced="inline"] .editor-tools { display: none; }
-  .editor-panes { padding: 2px 0 0 4px; }
+  [data-viewport-reduced="inline"] .editor-panes { padding: 0 0 0 4px; }
+  .workspace-editor > [role="alert"] { max-width: 26%; max-height: 100%; padding: 4px; }
+  .editor-source .wiki-md-editor .w-md-editor-text { padding: 1px 8px; }
+}
+@container editing-window (height <= 52px) {
+  /* iOS 横屏的输入辅助条会覆盖第二行，令光标始终靠着可见的第一行。 */
+  .workspace-editor .editor-panes { max-height: 30px; }
 }
 @container settings-window (height < 185px) {
   .settings-window { flex-direction: row; }

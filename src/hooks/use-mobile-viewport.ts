@@ -22,15 +22,17 @@ export function useMobileViewport(active: boolean) {
       frame = 0;
       const { scale, height, offsetTop } = viewport;
       const diff = window.innerHeight - height;
-      // 不追随双指缩放，忽略 CSS 像素取整误差和旋转期间的无效读数。
-      if (Math.abs(scale - 1) > 0.01 || height <= 0 || diff <= 1) return clear();
-
       const field = document.activeElement;
+      // Safari 横屏切换可同时缩小 innerHeight、移动文档，甚至暂报负高度。
+      // 保留浏览器实际滚过的距离。仅在输入时为最短窗口留出一行。
+      const typing = field?.matches('input, textarea, [contenteditable="true"]');
+      if (Math.abs(scale - 1) > 0.01 || diff <= 1 || (height <= 0 && !typing)) return clear();
+      const top = Math.max(0, Math.min(Math.max(window.scrollY, diff), offsetTop));
       const inline = field?.closest('#main-content') && !field.closest('[role="dialog"]');
       const mode = inline ? 'inline' : 'overlay';
       if (root.dataset.viewportReduced !== mode) root.dataset.viewportReduced = mode;
-      root.style.setProperty('--visible-height', height + 'px');
-      root.style.setProperty('--visible-top', Math.max(0, Math.min(diff, offsetTop)) + 'px');
+      root.style.setProperty('--visible-height', (typing ? Math.max(44, height) : height) + 'px');
+      root.style.setProperty('--visible-top', top + 'px');
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(update);

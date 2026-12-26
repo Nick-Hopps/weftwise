@@ -93,3 +93,31 @@ it('没有 VisualViewport 时完全交给 CSS', () => {
   renderHook(() => useMobileViewport(true));
   expect(size()).toBe('');
 });
+
+it('横屏 Safari 同时缩短窗口并移动页面时，保留完整位移和输入行', () => {
+  const { viewport } = setup();
+  const editor = document.createElement('textarea');
+  document.body.append(editor);
+  try {
+    editor.focus();
+    vi.stubGlobal('innerHeight', 51);
+    vi.stubGlobal('scrollY', 245);
+    viewport.height = 19;
+    viewport.offsetTop = 245;
+    viewport.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(20);
+    expect([offset(), size()]).toEqual(['245px', '44px']);
+    vi.stubGlobal('innerHeight', 230);
+    vi.stubGlobal('scrollY', 66);
+    viewport.height = -8;
+    viewport.offsetTop = 66;
+    viewport.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(20);
+    expect([offset(), size()]).toEqual(['66px', '44px']);
+    editor.blur();
+    vi.advanceTimersByTime(20);
+    expect(size()).toBe('');
+  } finally {
+    editor.remove();
+  }
+});
