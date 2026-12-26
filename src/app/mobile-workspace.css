@@ -298,7 +298,7 @@
 }
 @container ask-window (height <= 52px) {
   /* 把发送键和输入行对齐到最上方，避开 Safari 悬浮的键盘辅助条。 */
-  [data-motion="sheet"] .chat-composer,
+  [data-motion="sheet"] .chat-composer { margin-top: 0; padding-block: 0; }
   [data-viewport-reduced] .chat-input .chat-actions { padding-block: 0; }
   .chat-composer .chat-input { height: 42px; border-block: 0; }
   [data-viewport-reduced] .chat-input textarea {
