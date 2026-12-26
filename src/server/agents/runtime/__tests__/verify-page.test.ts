@@ -12,6 +12,7 @@ vi.mock('../../../search/web-search', () => ({
 }));
 
 import { runPageVerification } from '../verify-page';
+import { searchResults } from '../../../search/web-search-providers';
 import { parseFrontmatter } from '../../../wiki/frontmatter';
 import type { AgentContext, CitedSource } from '../../types';
 import { AgentCancelled } from '../errors';
@@ -315,6 +316,44 @@ describe('runPageVerification', () => {
     } as unknown as AgentContext;
     await runPageVerification({ resolveSkill, ctx, input: baseInput() });
     expect(putCitedSources).not.toHaveBeenCalled();
+  });
+
+  it('只有网址、空摘录或空白摘要时走自检，不生成空来源', async () => {
+    isWebSearchConfigured.mockReturnValue(true);
+    searchProvider.mockReturnValue('exa');
+    const hits = searchResults('exa', { results: [{ url: 'https://example.org/a', highlights: [] }] }, 5);
+    expect(hits).toHaveLength(1);
+    webSearch.mockResolvedValue([...hits, { title: '标题', url: 'https://example.org/b', snippet: '   ' }]);
+    runAgentLoop.mockResolvedValueOnce({ output: { doubtfulClaims: [{ excerpt: 'x', query: 'q', reason: 'r' }] } })
+      .mockResolvedValueOnce({ output: { content: PAGE_MD, citedSources: hits } });
+    const ctx = makeCtx();
+    await runPageVerification({ resolveSkill, ctx, input: baseInput() });
+    expect(runAgentLoop.mock.calls[1][0].skill.id).toBe('ingest-verifier');
+    expect(ctx.citedSources?.size).toBe(0);
+    expect(ctx.emit).toHaveBeenCalledWith('ingest:verify', expect.any(String), expect.objectContaining({
+      outcome: 'self', matched: 0,
+    }));
+  });
+
+  it('混合结果只把有摘要的网页交给核查并接受其引用', async () => {
+    isWebSearchConfigured.mockReturnValue(true);
+    searchProvider.mockReturnValue('deepseek');
+    const bare = { url: 'https://example.org/bare', title: '只有标题', snippet: '' };
+    const cited = { url: 'https://example.org/cited', title: '档案', snippet: '档案摘录' };
+    webSearch.mockResolvedValueOnce([bare]).mockResolvedValueOnce([bare, cited]);
+    const claims = ['a', 'b'].map(query => ({ excerpt: 'x', reason: 'r', query }));
+    runAgentLoop.mockResolvedValueOnce({ output: { doubtfulClaims: claims } })
+      .mockResolvedValueOnce({ output: { content: PAGE_MD, citedSources: [bare, cited] } });
+    const ctx = makeCtx();
+    const result = await runPageVerification({ resolveSkill, ctx, input: baseInput() });
+    expect(runAgentLoop.mock.calls[1][0].input.evidence).toEqual([
+      { ...claims[0], results: [] }, { ...claims[1], results: [cited] },
+    ]);
+    expect([...ctx.citedSources!.keys()]).toEqual([cited.url]);
+    expect(parseFrontmatter((result.output as { content: string }).content).data.sources).toEqual([cited.url]);
+    expect(ctx.emit).toHaveBeenCalledWith('ingest:verify', expect.any(String), expect.objectContaining({
+      outcome: 'searched', matched: 1, cited: 1,
+    }));
   });
 
   it('has doubtful but zero evidence → self-check', async () => {

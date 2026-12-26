@@ -3,6 +3,7 @@ import { runAgentLoop, type AgentRunResult } from './agent-loop';
 import { AgentCancelled } from './errors';
 import { BudgetExceededError } from './budget';
 import { createWebSearchClient, isWebSearchConfigured, type WebSearchResult } from '../../search/web-search';
+import { isWebUrl } from '../../search/web-search-providers';
 import { checkSources, hasArticleBody } from './revision-sources';
 import type { AgentContext, SkillTemplate, CitedSource } from '../types';
 import type { ChangesetEntry, WebSearchProvider } from '@/lib/contracts';
@@ -88,7 +89,8 @@ export async function runPageVerification(opts: {
   queries.forEach((q, i) => {
     const s = settled[i];
     if (s.status === 'fulfilled') {
-      resultsByQuery.set(q, s.value.filter(({ url }) => /^https?:\/\//i.test(url) && URL.canParse(url)));
+      // 全文提取发生在引用确定之后，核查时只能依据搜索返回的摘录。
+      resultsByQuery.set(q, s.value.filter(({ url, snippet }) => isWebUrl(url) && snippet.trim()));
     } else {
       resultsByQuery.set(q, []);
       ctx.emit('ingest:warn', `Web search failed for query: ${q}`, {

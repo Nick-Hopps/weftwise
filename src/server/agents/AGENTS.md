@@ -18,7 +18,7 @@
 - **授权与脱敏边界**：所有 runner 必须经 `resolveToolProfile` + `ToolExecutionPolicy` 调用 `compileToolSet`；编译器强制过滤 allowlist、校验 `sideEffect` / `subjectId` / `jobCapability`、包装 `allowedPageSlugs` 范围并对审计参数中的正文/diff/patch/metadata 值递归脱敏。Query 永远不持有真实写工具（仅 read/propose/image-insert）。
 - **预算与并发预扣**：`budget.ts` 维护 job 级 token 预算与 `reserve` / `settle` 预扣不变式（`tokensUsed + reserved <= maxTokensPerJob`），防止并发 fanout 在记账前击穿上限；`AgentCancelled` 与 `BudgetExceededError` 穿透核查降级链。
 - **Skill 播种与升级**：Worker 启动时由 `skills/registry.ts::buildSkillRegistry` 将 `examples/skills/` 播种到 `vault/.llm-wiki/skills/`；仅对 SHA-256 精确命中 `builtin-manifest.ts` 历史原版的文件原子升级，始终保留用户改版，retired ID 永久 tombstone。
-- **核查降级与护栏**：`verify-page.ts` 联网核查在未配置/零证据/triage 异常时降级自检，自检再失败才 passthrough + `ingest:warn`（apply 已持证据不静默降级）；enricher/verifier 产物依次受 `bare-callout-guard`、`quiz-separator-guard`、`asset-image-guard` 与 `revision-sources` 约束。
+- **核查降级与护栏**：`verify-page.ts` 联网核查只接纳链接有效且摘要非空的网页证据，命中统计、apply 与引用校验使用同一批结果。在未配置/零证据/triage 异常时降级自检，自检再失败才 passthrough + `ingest:warn`（apply 已持证据不静默降级）；enricher/verifier 产物依次受 `bare-callout-guard`、`quiz-separator-guard`、`asset-image-guard` 与 `revision-sources` 约束。
 
 ## 成员清单
 
