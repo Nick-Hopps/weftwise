@@ -1,6 +1,7 @@
 /**
  * 图布局参数与几何计算 —— 纯函数/常量，无 React 依赖。
  */
+import type { ElementDefinition } from 'cytoscape';
 
 const MIN_NODE_SIZE = 14;
 const MAX_NODE_SIZE = 34;
@@ -45,6 +46,23 @@ export function layoutSchedule(nodes: number, edges: number) {
     animationThreshold: Infinity,
     refresh: Math.max(1, Math.floor(640_000 / work)),
   };
+}
+
+/** 首页只留一次已完成的 COSE 坐标，不保留图实例、DOM、标题或摘要。 */
+export interface LayoutSnapshot {
+  key: string;
+  xy: Float64Array;
+}
+
+export function layoutKey(
+  subjectId: string | null, width: number, height: number, elements: ElementDefinition[],
+): string | null {
+  if (!subjectId || width <= 0 || height <= 0 || elements.length > 8192) return null;
+  // COSE 的尺寸不含标签。按输入顺序比较，连线数量相等也不能替代端点比较。
+  const key = JSON.stringify([subjectId, width, height, elements.map(({ data }) =>
+    data.id === undefined ? [data.source, data.target] : [data.id, data.size],
+  )]);
+  return key.length <= 131_072 ? key : null;
 }
 
 function clamp01(v: number): number {

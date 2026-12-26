@@ -51,9 +51,11 @@ export function MiniGraphView({ currentSlug, fill = false, onNavigate }: MiniGra
     readyGraph, cyRef, simRef, isLoading, isEmpty, loadFailed, retry, stats,
     mode, setMode, resetMode, masteryDist, masteryError,
     selectedSlug, setSelectedSlug,
-  } = useWikiGraph(compactRef, currentSlug, 'page', () => {
-    setIsFullscreen(false);
-    onNavigate?.();
+  } = useWikiGraph(compactRef, currentSlug, 'page', {
+    onNavigate: () => {
+      setIsFullscreen(false);
+      onNavigate?.();
+    },
   });
 
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);

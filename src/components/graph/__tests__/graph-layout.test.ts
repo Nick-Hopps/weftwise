@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { computeLayoutPreset, layoutSchedule } from '../graph-layout';
+import { computeLayoutPreset, layoutKey, layoutSchedule } from '../graph-layout';
+
+it('只为可见且容量受限的图生成复用键，节点尺寸与顺序参与比较', () => {
+  const a = { data: { id: 'a', size: 4, label: 'old label', summary: 'private text' } };
+  const b = { data: { id: 'b', size: 4 } };
+  const key = layoutKey('alpha', 800, 600, [a, b]);
+  expect(key).toBeTruthy();
+  expect(key).not.toContain('private text');
+  expect(key).not.toContain('old label');
+  expect(layoutKey('alpha', 800, 600, [b, a])).not.toBe(key);
+  expect(layoutKey('alpha', 800, 600, [a, { data: { id: 'b', size: 6 } }])).not.toBe(key);
+  expect(layoutKey(null, 800, 600, [a])).toBeNull();
+  expect(layoutKey('alpha', 800, 0, [a])).toBeNull();
+  expect(layoutKey('alpha', 800, 600, Array(8193).fill(a))).toBeNull();
+  expect(layoutKey('alpha', 800, 600, [{ data: { id: 'x'.repeat(131_072) } }])).toBeNull();
+});
 
 it('小图一次完成，大图按节点对和边数收紧每帧计算量，至少推进一轮', () => {
   expect(layoutSchedule(12, 15).animate).toBe(false);

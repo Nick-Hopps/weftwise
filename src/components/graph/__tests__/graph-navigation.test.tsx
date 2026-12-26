@@ -36,7 +36,7 @@ afterEach(() => {
 async function setup() {
   const onNavigate = vi.fn();
   const host = { current: document.createElement('div') };
-  const { result } = renderHook(() => useWikiGraph(host, 'a', 'page', onNavigate));
+  const { result } = renderHook(() => useWikiGraph(host, 'a', 'page', { onNavigate }));
   await waitFor(() => expect(cy.on).toHaveBeenCalledWith('tap', 'node', expect.any(Function)));
   const tap = () => cy.on.mock.calls.find(([name]) => name === 'tap')![2]({ target: { id: () => 'a' } });
   return { result, tap, onNavigate };

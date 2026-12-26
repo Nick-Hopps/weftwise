@@ -23,7 +23,7 @@ import {
   type MasteryDistribution,
 } from './mastery-layer';
 import { buildGraphElements } from './graph-data';
-import { computeLayoutPreset, layoutSchedule } from './graph-layout';
+import { computeLayoutPreset, layoutKey, layoutSchedule, type LayoutSnapshot } from './graph-layout';
 import { startForceSimulation, type SimulationHandle } from './force-simulation';
 
 export interface GraphStats {
@@ -37,7 +37,10 @@ export function useWikiGraph(
   compactRef: React.RefObject<HTMLDivElement | null>,
   currentSlug?: string,
   view: 'page' | 'overview' = 'page',
-  onNavigate?: () => void,
+  { onNavigate, initialLayout }: {
+    onNavigate?: () => void;
+    initialLayout?: React.RefObject<LayoutSnapshot | null>;
+  } = {},
 ) {
   const router = useRouter();
   const subjectSlug = useUIStore((s) => s.currentSubjectSlug);
@@ -75,6 +78,7 @@ export function useWikiGraph(
   // 每次载入或主动重试建立一个实例。主题变化由父组件换 key，焦点与明暗切换只更新样式。
   useEffect(() => {
     const controller = new AbortController();
+    const subjectId = useUIStore.getState().currentSubjectId;
     const { signal } = controller;
     let pendingLayout: cytoscape.Layouts | null = null;
     const dispose = () => {
@@ -120,11 +124,23 @@ export function useWikiGraph(
           return;
         }
 
+        const container = compactRef.current;
+        const preset = computeLayoutPreset(stats.nodes, stats.edges);
+        const schedule = layoutSchedule(stats.nodes, stats.edges);
+        const key = initialLayout && schedule.animate
+          ? layoutKey(subjectId, container.clientWidth, container.clientHeight, elements)
+          : null;
+        const saved = key && initialLayout?.current?.key === key ? initialLayout.current.xy : null;
+        if (saved) {
+          for (let i = 0; i < stats.nodes; i++) {
+            elements[i].position = { x: saved[2 * i], y: saved[2 * i + 1] };
+          }
+        }
         const cy = cytoscape({
-          container: compactRef.current,
+          container,
           elements,
-          // COSE 会随机初始化位置，无需先跑一次默认 grid 布局。
-          layout: { name: 'preset', fit: false },
+          // 命中时直接装载初始坐标，否则跳过默认 grid 并交给 COSE 随机初始化。
+          layout: { name: 'preset', fit: !!saved, padding: preset.padding },
           style: buildStylesheet(readGraphTheme()),
           minZoom: 0.25,
           maxZoom: 4,
@@ -159,8 +175,20 @@ export function useWikiGraph(
           if (host instanceof HTMLElement) host.style.cursor = 'default';
         });
 
-        const preset = computeLayoutPreset(stats.nodes, stats.edges);
-        const schedule = layoutSchedule(stats.nodes, stats.edges);
+        const ready = () => {
+          simRef.current = startForceSimulation(cy, {
+            repulsion: preset.nodeRepulsion / 2.5,
+            idealEdgeLen: preset.idealEdgeLength,
+          });
+          if (view === 'page' && currentSlug && cy.getElementById(currentSlug).nonempty()) {
+            cy.center(cy.getElementById(currentSlug));
+          }
+          applyHighlight(cy, currentSlug, view);
+          setReadyGraph(cy);
+          setIsLoading(false);
+        };
+        if (saved) return ready();
+
         const layout = cy.layout({
           name: 'cose',
           ...schedule,
@@ -178,17 +206,17 @@ export function useWikiGraph(
         layout.one('layoutstop', () => {
           pendingLayout = null;
           if (signal.aborted) return;
-          simRef.current = startForceSimulation(cy, {
-            repulsion: preset.nodeRepulsion / 2.5,
-            idealEdgeLen: preset.idealEdgeLength,
-          });
-          if (view === 'page' && currentSlug && cy.getElementById(currentSlug).nonempty()) {
-            cy.center(cy.getElementById(currentSlug));
+          if (key && initialLayout) {
+            // 在持续模拟和拖动之前按节点顺序复制数值，避免保留可变的 position 对象。
+            const xy = new Float64Array(stats.nodes * 2);
+            for (let i = 0; i < stats.nodes; i++) {
+              const { x, y } = cy.getElementById(elements[i].data.id!).position();
+              xy[2 * i] = x;
+              xy[2 * i + 1] = y;
+            }
+            if (xy.every(Number.isFinite)) initialLayout.current = { key, xy };
           }
-          applyHighlight(cy, currentSlug, view);
-          setReadyGraph(cy);
-          // Hand control to the fade-in overlay now that positions are final.
-          setIsLoading(false);
+          ready();
         });
         layout.run();
       })

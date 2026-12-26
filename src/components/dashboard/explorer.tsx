@@ -20,6 +20,7 @@ import { useI18n } from '@/components/i18n-provider';
 import { IconButton } from '@/components/ui/icon-button';
 import { usePointerDrag } from '@/hooks/use-pointer-drag';
 import { placeLabels } from '@/components/graph/label-placement';
+import type { LayoutSnapshot } from '@/components/graph/graph-layout';
 import { withSubjectParam } from '@/lib/subject-nav';
 import { connections, type Direction } from '@/components/graph/graph-data';
 import type { Exploration } from './exploration';
@@ -34,6 +35,7 @@ export function Explorer({ data, subjectSlug }: { data: Exploration; subjectSlug
   const [trail, setTrail] = useState<string[]>([]);
   const [expanded, setExpanded] = useState(false);
   const fullMap = useMotionPresence(expanded);
+  const initialLayout = useRef<LayoutSnapshot | null>(null);
   const graph = useMemo(() => connections(data.edges), [data.edges]);
   const pages = useMemo(() => new Map(data.pages.map((p) => [p.slug, p])), [data.pages]);
   const current = pages.get(trail.at(-1) ?? '') ?? pages.get(data.initial ?? '');
@@ -224,6 +226,7 @@ export function Explorer({ data, subjectSlug }: { data: Exploration; subjectSlug
       </div>
       {fullMap.present && (
         <FullMap
+          initialLayout={initialLayout}
           onFocusPage={visit}
           motion={fullMap.props}
           currentSlug={current.slug}
