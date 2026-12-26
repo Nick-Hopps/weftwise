@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { memo } from 'react';
 import { Bookmark, FileText } from 'lucide-react';
 import type { ReadingSummary, WikiPage } from '@/lib/contracts';
 import { cn } from '@/lib/cn';
@@ -8,7 +9,7 @@ import { readingLabel, resumeHref } from '@/lib/reading-navigation';
 import { useI18n } from '@/components/i18n-provider';
 import { ReadingRing } from '@/components/shared/reading-ring';
 
-export function SidebarArticle({
+export const SidebarArticle = memo(function SidebarArticle({
   page,
   subjectSlug,
   current,
@@ -56,4 +57,4 @@ export function SidebarArticle({
       )}
     </Link>
   );
-}
+});

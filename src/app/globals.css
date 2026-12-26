@@ -443,6 +443,7 @@
   /* 浮层竖向滚动条 thumb：fixed 定位，覆盖在「正在滚动」的容器右缘，可拖拽。 */
   .sb-thumb {
     position: fixed;
+    touch-action: none;
     left: 0;
     top: 0;
     z-index: var(--z-tooltip);
@@ -1328,6 +1329,10 @@
   width: 100%;
   font-size: 14px;
   line-height: 1.65;
+}
+/* Chromium 会为每个 thead 求值并保留一份分页媒体查询。滚动屏幕沿用默认结果，打印仍由浏览器处理。 */
+@media screen and (overflow-block: scroll) {
+  .wiki-prose thead { break-inside: auto; }
 }
 .wiki-prose table th {
   white-space: nowrap;

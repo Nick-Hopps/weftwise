@@ -21,6 +21,13 @@ export function isNearMessageListBottom(
   return distance <= threshold;
 }
 
+/** 内容变短或视口变高时，浏览器可能自动将原来的位置收紧到新上限。 */
+export function didScrollUpFromBottom(previousTop: number, metrics: MessageScrollMetrics): boolean {
+  if (metrics.scrollTop >= previousTop) return false;
+  const maxTop = metrics.scrollHeight - metrics.clientHeight;
+  return previousTop <= maxTop || maxTop - metrics.scrollTop > MESSAGE_BOTTOM_EPSILON;
+}
+
 /**
  * 用户向上滚动时立即脱离自动跟随；脱离后必须真正回到底部才恢复。
  * `MESSAGE_BOTTOM_EPSILON` 仅用于吸收浏览器的亚像素舍入误差。
@@ -28,14 +35,18 @@ export function isNearMessageListBottom(
 export function updateMessageScrollFollowState(
   state: MessageScrollFollowState,
   metrics: MessageScrollMetrics,
+  dragDelta = 0,
 ): MessageScrollFollowState {
-  const scrolledUp = metrics.scrollTop < state.previousScrollTop;
-  const reachedBottom = isNearMessageListBottom(metrics, MESSAGE_BOTTOM_EPSILON);
-
-  return {
-    followsBottom: scrolledUp ? false : reachedBottom || state.followsBottom,
-    previousScrollTop: metrics.scrollTop,
-  };
+  // 重排和上拖可以同帧发生。已知的真实位移优先于根据旧位置和舍入误差推断的方向。
+  const top = metrics.scrollTop;
+  let followsBottom: boolean;
+  if (state.followsBottom) {
+    followsBottom = dragDelta ? dragDelta > 0 : !didScrollUpFromBottom(state.previousScrollTop, metrics);
+  } else {
+    const movedDown = dragDelta ? dragDelta > 0 : top > state.previousScrollTop;
+    followsBottom = movedDown && isNearMessageListBottom(metrics, MESSAGE_BOTTOM_EPSILON);
+  }
+  return { followsBottom, previousScrollTop: top };
 }
 
 /** 在浏览器应用默认滚动前识别向上滚轮意图，避免被下一次流式更新抢先拉回底部。 */

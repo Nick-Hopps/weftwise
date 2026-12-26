@@ -31,6 +31,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   client.clear();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -47,6 +48,104 @@ function live() {
   write.mockResolvedValueOnce(new Response(body));
   return cancel;
 }
+
+it.each(['done', 'stop', 'switch', 'error'])('解释同帧增量只提交一次，%s 后无遗留帧和过期文本', async terminal => {
+  let pending: FrameRequestCallback | undefined;
+  const request = vi.fn((fn: FrameRequestCallback) => { pending = fn; return 8; });
+  vi.stubGlobal('requestAnimationFrame', request);
+  vi.stubGlobal('cancelAnimationFrame', vi.fn(() => { pending = undefined; }));
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  const cancel = vi.fn();
+  write.mockResolvedValueOnce(new Response(new ReadableStream({ start(controller) { stream = controller; }, cancel })));
+  const send = (event: string, value: object) => stream.enqueue(new TextEncoder().encode(frame(event, value)));
+  const { result, rerender } = renderHook((slug: string) => useExplainCards(slug), { wrapper, initialProps: 'page' });
+  let job!: Promise<void>;
+  await act(async () => {
+    job = result.current.explainSelection(selection);
+    send('card-created', { card });
+  });
+  expect(result.current.streaming?.card.id).toBe('same');
+  for (const delta of ['第一', '段', '。']) {
+    await act(async () => { send('delta', { delta }); });
+  }
+  expect(result.current.streaming?.text).toBe('');
+  expect(request).toHaveBeenCalledOnce();
+  act(() => { pending?.(10); });
+  expect(result.current.streaming?.text).toBe('第一段。');
+  await act(async () => { send('delta', { delta: '第二段。' }); });
+  expect(request).toHaveBeenCalledTimes(2);
+  const late = pending;
+  await act(async () => {
+    if (terminal === 'done') {
+      rows = [{ ...card, status: 'ready', contentMd: '服务端完整结果' }];
+      send('done', { card: rows[0] });
+      stream.close();
+    } else if (terminal === 'error') {
+      send('error', { message: 'bad stream' });
+      await expect(job).rejects.toThrow('bad stream');
+      return;
+    } else if (terminal === 'switch') {
+      rerender('another');
+    } else {
+      result.current.stop();
+    }
+    if (terminal !== 'switch') await job;
+  });
+  if (terminal === 'switch') await act(async () => { await job; });
+  expect(pending).toBeUndefined();
+  act(() => { late?.(25); });
+  expect(result.current.streaming).toBeNull();
+  if (terminal === 'done') {
+    await waitFor(() => expect(result.current.cards[0]?.contentMd).toBe('服务端完整结果'));
+  } else {
+    expect(cancel).toHaveBeenCalledOnce();
+  }
+});
+
+it('收到 done 即释放流并展示终稿，不等待 EOF 或底层取消完成，已排队的例图继续轮询', async () => {
+  const scheduled = vi.spyOn(globalThis, 'setInterval');
+  const cleared = vi.spyOn(globalThis, 'clearInterval');
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  let finishCancel!: () => void;
+  const cancel = vi.fn(() => new Promise<void>(resolve => { finishCancel = resolve; }));
+  const body = new ReadableStream<Uint8Array>({ start(c) { stream = c; }, cancel });
+  write.mockResolvedValueOnce(new Response(body));
+  const { result, unmount } = renderHook(() => useExplainCards('page'), { wrapper });
+  const send = (text: string) => stream.enqueue(new TextEncoder().encode(text));
+  let job!: Promise<void>;
+  await act(async () => {
+    job = result.current.explainSelection(selection);
+    send(frame('card-created', { card }) + frame('delta', { delta: '半句' }));
+  });
+  await waitFor(() => expect(result.current.streaming?.text).toBe('半句'));
+  rows = [{ ...card, status: 'ready', contentMd: '最终完整解释' }];
+  await act(async () => { send(frame('done', { card: rows[0], imageQueued: true })); });
+  expect(result.current.streaming).toBeNull();
+  expect(result.current.generating).toBe(false);
+  expect(result.current.stoppedId).toBeNull();
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(body.locked).toBe(false);
+  await job;
+  await waitFor(() => expect(result.current.cards[0]?.contentMd).toBe('最终完整解释'));
+  const poll = scheduled.mock.calls.findIndex(([, ms]) => ms === 5000);
+  expect(poll).toBeGreaterThanOrEqual(0);
+  unmount();
+  expect(cleared).toHaveBeenCalledWith(scheduled.mock.results[poll].value);
+  finishCancel();
+});
+
+it('同一个数据块里 done 后面的事件不能改写已完成的解释', async () => {
+  rows = [{ ...card, status: 'ready', contentMd: '最终完整解释' }];
+  write.mockResolvedValueOnce(new Response(
+    frame('card-created', { card }) + frame('done', { card: rows[0] }) +
+    frame('error', { message: '迟到的错误' }) + frame('card-created', { card }),
+  ));
+  const { result } = renderHook(() => useExplainCards('page'), { wrapper });
+  await act(async () => { await result.current.explainSelection(selection); });
+  expect(result.current.generating).toBe(false);
+  expect(result.current.streaming).toBeNull();
+  await waitFor(() => expect(result.current.cards[0]?.contentMd).toBe('最终完整解释'));
+});
 
 it('本页中止取消 reader 与请求并重新取回失败卡，再次点击只发送原卡 ID', async () => {
   const cancel = live();

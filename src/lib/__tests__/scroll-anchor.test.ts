@@ -1,6 +1,39 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { computeScrollCorrection, findScrollContainer } from '../scroll-anchor';
+import {
+  computeScrollCorrection, consumeOutlineScroll, findScrollContainer, firstBlockBelow, followOutlineBy,
+} from '../scroll-anchor';
+
+it('只消费目录跟随到达的实际位置，合并事件和同帧手动接管时不会误吞滚动', () => {
+  const panel = document.createElement('div');
+  const main = document.createElement('main');
+  followOutlineBy(panel, 32);
+  followOutlineBy(panel, 14);
+  expect(consumeOutlineScroll(main)).toBe(false);
+  expect(consumeOutlineScroll(panel)).toBe(true);
+  expect(consumeOutlineScroll(panel)).toBe(false);
+  followOutlineBy(panel, 0);
+  expect(consumeOutlineScroll(panel)).toBe(false);
+  followOutlineBy(panel, -10);
+  panel.scrollTop = 100;
+  expect(consumeOutlineScroll(panel)).toBe(false);
+  panel.scrollTop = 36;
+  expect(consumeOutlineScroll(panel)).toBe(false);
+});
+
+it('按实时底边定位正文，跳过恰好到达阅读线的段落，文末不回跳', () => {
+  const blocks = [0, 20, 40].map((top) => {
+    const block = document.createElement('p');
+    block.getBoundingClientRect = () => new DOMRect(0, top, 100, 20);
+    return block;
+  });
+  expect(firstBlockBelow([], 0)).toBeUndefined();
+  expect(firstBlockBelow(blocks, -5)).toBe(blocks[0]);
+  expect(firstBlockBelow(blocks, 20)).toBe(blocks[1]);
+  expect(firstBlockBelow(blocks, 60)).toBeUndefined();
+  blocks[0].getBoundingClientRect = () => new DOMRect(0, 0, 100, 28);
+  expect(firstBlockBelow(blocks, 20)).toBe(blocks[0]);
+});
 
 describe('computeScrollCorrection', () => {
   it('锚点被上方新增内容顶下去时，向下补偿等量像素', () => {

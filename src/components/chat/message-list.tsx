@@ -1,19 +1,21 @@
 'use client';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import React, { useEffect, useRef, useState, memo, useMemo } from 'react';
+import React, { useEffect, useRef, useState, memo } from 'react';
 import { ArrowUpRight, ChevronDown, Globe, Sparkles, TextQuote } from 'lucide-react';
-import { renderMarkdown } from '@/lib/markdown-client';
 import { cn } from '@/lib/cn';
 import { toolActivityVerb } from '@/lib/tool-activity';
 import { ToolActivityIcon } from '@/components/shared/tool-activity-icon';
 import { withSubjectParam } from '@/lib/subject-nav';
 import { citationHref } from '@/lib/wiki-citation';
 import { displayTitleForSlug } from '@/lib/path-display';
+import { SCROLLBAR_DRAG } from '@/lib/scroll-anchor';
 import {
+  didScrollUpFromBottom,
   didTouchGestureScrollUp,
   shouldPauseMessageFollowForWheel,
   updateMessageScrollFollowState,
+  type MessageScrollFollowState,
 } from './message-scroll';
 import type { UserMessageReference, WebCitation } from '@/lib/contracts';
 import type { ChatMessage, Citation } from './chat-message';
@@ -29,32 +31,30 @@ interface MessageListProps {
   onSuggestionClick?: (suggestion: string) => void;
 }
 
-// Memoize to prevent re-parsing on every streaming tick for unchanged messages
-export const MarkdownText = memo(function MarkdownText({ content }: { content: string }) {
-  // 与阅读页正文同管线：math 必须显式开启（renderMarkdown 缺省关闭）。
-  const rendered = useMemo(() => renderMarkdown(content, undefined, { math: true }), [content]);
-  return (
-    <div className={cn(
-      'min-w-0 max-w-full overflow-x-auto text-sm leading-[22px] text-foreground',
-      '[&>h1]:text-lg [&>h1]:font-semibold [&>h1]:text-foreground [&>h1]:mt-3 [&>h1]:mb-1',
-      '[&>h2]:text-base [&>h2]:font-semibold [&>h2]:text-foreground [&>h2]:mt-3 [&>h2]:mb-1',
-      '[&>h3]:text-sm [&>h3]:font-semibold [&>h3]:text-foreground [&>h3]:mt-3 [&>h3]:mb-1',
-      '[&>p]:mb-2',
-      '[&>ul]:ml-4 [&>ul]:list-disc [&>ul]:mb-2',
-      '[&>ol]:ml-4 [&>ol]:list-decimal [&>ol]:mb-2',
-      '[&>pre]:bg-prose-code-bg [&>pre]:text-prose-code [&>pre]:rounded-md [&>pre]:p-3 [&>pre]:my-2 [&>pre]:overflow-x-auto [&>pre]:text-xs [&>pre]:font-mono',
-      '[&_code]:bg-prose-code-bg [&_code]:text-prose-code [&_code]:rounded-sm [&_code]:px-1 [&_code]:text-xs [&_code]:font-mono',
-      '[&>pre_code]:bg-transparent [&>pre_code]:p-0',
-      '[&_a]:text-accent [&_a]:underline [&_a]:decoration-accent/40 [&_a]:underline-offset-4 [&_a]:hover:decoration-accent',
-      '[&>blockquote]:border-l-2 [&>blockquote]:border-prose-quote [&>blockquote]:pl-3 [&>blockquote]:py-0.5 [&>blockquote]:my-2 [&>blockquote]:italic [&>blockquote]:text-foreground-secondary',
-      '[&>table]:my-2 [&>table]:min-w-full [&>table]:table-fixed [&>table]:border-collapse [&>table]:text-xs',
-      '[&_th]:break-words [&_th]:border [&_th]:border-border [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_th]:font-semibold',
-      '[&_td]:break-words [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1',
-    )}>
-      {rendered}
-    </div>
-  );
-});
+type Renderer = React.ComponentType<{ content: string }>;
+let loadedRenderer: Renderer | undefined;
+
+function PlainText({ content }: { content: string }) {
+  return <p className="whitespace-pre-wrap text-sm text-foreground">{content}</p>;
+}
+
+// 打开面板就开始加载，和读者输入、历史恢复并行。切换会话仅复用组件，不保留消息。
+function useMessageRenderer() {
+  const [renderer, setRenderer] = useState(() => loadedRenderer);
+  useEffect(() => {
+    if (renderer) return;
+    let active = true;
+    import('./markdown-text').then(({ default: component }) => {
+      loadedRenderer = component;
+      if (active) setRenderer(() => component);
+    }, () => {
+      // 分包下载失败时仍可阅读原文。下次挂载重新请求。
+      if (active) setRenderer(() => PlainText);
+    });
+    return () => { active = false; };
+  }, [renderer]);
+  return renderer;
+}
 
 /** 网页来源只显示域名作副行：搜索摘要不具备 wiki excerpt 的原文保证，不上屏。 */
 function citationHostname(url: string): string {
@@ -187,9 +187,11 @@ function StreamingIndicator() {
 const MessageRow = memo(function MessageRow({
   message,
   showStreaming,
+  MarkdownText,
 }: {
   message: ChatMessage;
   showStreaming: boolean;
+  MarkdownText?: Renderer;
 }) {
   const { t } = useI18n();
   return (
@@ -213,7 +215,7 @@ const MessageRow = memo(function MessageRow({
                 ))}
               </div>
             )}
-            <p className="whitespace-pre-wrap text-sm text-foreground">{message.content}</p>
+            <PlainText content={message.content} />
           </>
         ) : (
           <>
@@ -233,7 +235,9 @@ const MessageRow = memo(function MessageRow({
                 ))}
               </ul>
             )}
-            <MarkdownText content={message.content} />
+            {MarkdownText
+              ? <MarkdownText content={message.content} />
+              : !showStreaming && <span>{t('common.loading')}</span>}
           </>
         )}
         {showStreaming && <StreamingIndicator />}
@@ -250,8 +254,21 @@ const MessageRow = memo(function MessageRow({
   );
 });
 
+function followBottom(list: HTMLElement, state: MessageScrollFollowState) {
+  if (!state.followsBottom) return;
+  // 共享滑块同步写入 scrollTop。浏览器可能下一帧才派发 scroll。
+  if (didScrollUpFromBottom(state.previousScrollTop, list)) {
+    state.followsBottom = false;
+    state.previousScrollTop = list.scrollTop;
+    return;
+  }
+  list.scrollTop = list.scrollHeight;
+  state.previousScrollTop = list.scrollTop;
+}
+
 export function MessageList({ messages, isStreaming = false, hasPage = false, onSuggestionClick }: MessageListProps) {
   const { t } = useI18n();
+  const MarkdownText = useMessageRenderer();
   const suggestions = hasPage ? [
     t('chat.suggestion.summarize'),
     t('chat.suggestion.related'),
@@ -268,36 +285,47 @@ export function MessageList({ messages, isStreaming = false, hasPage = false, on
   });
   const previousTouchYRef = useRef<number | null>(null);
   const previousMessageCountRef = useRef(0);
+  const hasMessages = messages.length > 0;
 
   useEffect(() => {
     const list = listRef.current;
-    if (!list || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      if (!scrollFollowStateRef.current.followsBottom) return;
-      list.scrollTop = list.scrollHeight;
-      scrollFollowStateRef.current.previousScrollTop = list.scrollTop;
-    });
-    observer.observe(list);
-    return () => observer.disconnect();
-  }, []);
+    if (!list) return;
+    const recordPosition = (event: Event) => {
+      const delta = event.type === SCROLLBAR_DRAG && event instanceof CustomEvent && typeof event.detail === 'number'
+        ? event.detail : 0;
+      scrollFollowStateRef.current = updateMessageScrollFollowState(scrollFollowStateRef.current, list, delta);
+    };
+    // 拖回底部与追加回答可能发生在同一帧，先记录拖动时的底部。
+    list.addEventListener(SCROLLBAR_DRAG, recordPosition);
+    list.addEventListener('scroll', recordPosition, { passive: true });
+    const observer = typeof ResizeObserver === 'undefined' ? null
+      : new ResizeObserver(() => followBottom(list, scrollFollowStateRef.current));
+    observer?.observe(list);
+    return () => {
+      list.removeEventListener(SCROLLBAR_DRAG, recordPosition);
+      list.removeEventListener('scroll', recordPosition);
+      observer?.disconnect();
+    };
+  }, [hasMessages]);
 
   useEffect(() => {
     const previousCount = previousMessageCountRef.current;
-    if (messages.slice(previousCount).some((message) => message.role === 'user')) {
-      scrollFollowStateRef.current.followsBottom = true;
+    if (!messages.length || messages.slice(previousCount).some((message) => message.role === 'user')) {
+      scrollFollowStateRef.current = {
+        followsBottom: true,
+        previousScrollTop: listRef.current?.scrollTop ?? 0,
+      };
     }
     previousMessageCountRef.current = messages.length;
-    if (!scrollFollowStateRef.current.followsBottom) return;
+    if (!messages.length || !scrollFollowStateRef.current.followsBottom) return;
     const frame = requestAnimationFrame(() => {
       const list = listRef.current;
-      if (!list) return;
-      list.scrollTop = list.scrollHeight;
-      scrollFollowStateRef.current.previousScrollTop = list.scrollTop;
+      if (list) followBottom(list, scrollFollowStateRef.current);
     });
     return () => cancelAnimationFrame(frame);
-  }, [messages, isStreaming]);
+  }, [messages, isStreaming, MarkdownText]);
 
-  if (messages.length === 0) {
+  if (!hasMessages) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-start overflow-y-auto overscroll-contain px-6 py-7">
         <div className="mb-3 flex shrink-0 items-center text-accent">
@@ -327,6 +355,7 @@ export function MessageList({ messages, isStreaming = false, hasPage = false, on
     <div
       ref={listRef}
       data-ask-ai-message-list
+      aria-busy={!MarkdownText || undefined}
       className="min-w-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4"
       onWheel={(event) => {
         if (shouldPauseMessageFollowForWheel(event.deltaY)) {
@@ -351,25 +380,53 @@ export function MessageList({ messages, isStreaming = false, hasPage = false, on
       onTouchCancel={() => {
         previousTouchYRef.current = null;
       }}
-      onScroll={(event) => {
-        scrollFollowStateRef.current = updateMessageScrollFollowState(
-          scrollFollowStateRef.current,
-          event.currentTarget,
-        );
-      }}
     >
-      {messages.map((msg, idx) => {
-        const isLast = idx === messages.length - 1;
-        const showStreaming = isStreaming && isLast && msg.role === 'assistant';
-
-        return (
-          <MessageRow
-            key={`${msg.role}-${idx}`}
-            message={msg}
-            showStreaming={showStreaming}
-          />
-        );
-      })}
+      <MessageRows
+        listRef={listRef}
+        followRef={scrollFollowStateRef}
+        messages={messages}
+        isStreaming={isStreaming}
+        MarkdownText={MarkdownText}
+      />
     </div>
   );
+}
+
+interface MessageRowsProps {
+  listRef: React.RefObject<HTMLDivElement | null>;
+  followRef: React.RefObject<MessageScrollFollowState>;
+  messages: ChatMessage[];
+  isStreaming: boolean;
+  MarkdownText?: Renderer;
+}
+
+// 旧消息重排后，滚动上限可能已收紧。新消息插入后就无法区分收紧与主动上翻。
+class MessageRows extends React.PureComponent<MessageRowsProps> {
+  getSnapshotBeforeUpdate() {
+    const list = this.props.listRef.current;
+    const state = this.props.followRef.current;
+    if (!list || list.scrollTop === state.previousScrollTop) return null;
+    return updateMessageScrollFollowState(state, list);
+  }
+
+  componentDidUpdate(_previous: MessageRowsProps, _state: unknown, snapshot?: MessageScrollFollowState | null) {
+    if (snapshot) this.props.followRef.current = snapshot;
+  }
+
+  render() {
+    const { messages, isStreaming, MarkdownText } = this.props;
+    return messages.map((msg, idx) => {
+      const isLast = idx === messages.length - 1;
+      const showStreaming = isStreaming && isLast && msg.role === 'assistant';
+
+      return (
+        <MessageRow
+          key={`${msg.role}-${idx}`}
+          message={msg}
+          showStreaming={showStreaming}
+          MarkdownText={MarkdownText}
+        />
+      );
+    });
+  }
 }

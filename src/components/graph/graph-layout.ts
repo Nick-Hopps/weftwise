@@ -1,6 +1,7 @@
 /**
  * 图布局参数与几何计算 —— 纯函数/常量，无 React 依赖。
  */
+import type { CoseLayoutOptions, ElementDefinition } from 'cytoscape';
 
 const MIN_NODE_SIZE = 14;
 const MAX_NODE_SIZE = 34;
@@ -34,6 +35,49 @@ const SIZE_CROWDING_END = 120;
 // 平均度升档区间：≤6（普通 wiki 互链密度）保持基准，6→16 线性升档。
 const DEGREE_CROWDING_START = 6;
 const DEGREE_CROWDING_END = 16;
+
+/** COSE 每轮要计算节点对与所有边。大图分帧让出主线程，不展示中间位置。 */
+export function layoutSchedule(nodes: number, edges: number) {
+  const work = nodes * nodes + 8 * edges;
+  if (work <= 2400) return { animate: false };
+  // 220 个节点、440 条边时每帧 12 轮，避免近 700 轮集中在同一个长任务里。
+  return {
+    animate: true,
+    animationThreshold: Infinity,
+    refresh: Math.max(1, Math.round(640_000 / work)),
+  };
+}
+
+/** 画布与后台线程共用同一套 COSE 参数，只有调度和视口适配由调用方决定。 */
+export function coseOptions(preset: LayoutPreset): CoseLayoutOptions {
+  return {
+    name: 'cose',
+    randomize: true,
+    nodeRepulsion: () => preset.nodeRepulsion,
+    idealEdgeLength: () => preset.idealEdgeLength,
+    edgeElasticity: () => 80,
+    gravity: preset.gravity,
+    numIter: 800,
+    padding: preset.padding,
+  };
+}
+
+/** 首页只留一次已完成的 COSE 坐标，不保留图实例、DOM、标题或摘要。 */
+export interface LayoutSnapshot {
+  key: string;
+  xy: Float64Array;
+}
+
+export function layoutKey(
+  subjectId: string | null, width: number, height: number, elements: ElementDefinition[],
+): string | null {
+  if (!subjectId || width <= 0 || height <= 0 || elements.length > 8192) return null;
+  // COSE 的尺寸不含标签。按输入顺序比较，连线数量相等也不能替代端点比较。
+  const key = JSON.stringify([subjectId, width, height, elements.map(({ data }) =>
+    data.id === undefined ? [data.source, data.target] : [data.id, data.size],
+  )]);
+  return key.length <= 131_072 ? key : null;
+}
 
 function clamp01(v: number): number {
   return Math.min(Math.max(v, 0), 1);

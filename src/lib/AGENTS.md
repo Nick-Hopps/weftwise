@@ -42,20 +42,20 @@
 
 | 文件 | 职责 |
 |------|------|
-| `markdown-client.ts` | 客户端 unified/remark/rehype 渲染管线（GFM、KaTeX 静态叶子（仅注入 renderToString 输出，保留 MathML）、wikilink、callout、quiz、2x 资产图） |
+| `markdown-client.ts` | 客户端 unified/remark/rehype 渲染管线（GFM、KaTeX 静态叶子（仅注入 renderToString 输出，保留 MathML）、wikilink、callout、quiz、2x 资产图）。`DensityImage` 对 SSR 和水合保留 2x 声明，纯客户端创建时在 ref 挂载后才写 `srcset`，避免未提交的树被图片视口监听保留 |
 | `math-delimiters.ts` | 零依赖数学定界符归一（`normalizeMathDelimiters` / `normalizeMathDelimitersWithStats`） |
 | `frontmatter-colons.ts` | 首个 frontmatter 中 ASCII 键后全角冒号的轻量修复（服务端与编辑预览共用） |
-| `article-toc.ts` | mdast 标题标注与目录提取（`remarkArticleHeadings` / `extractArticleToc`） |
+| `article-toc.ts` | 正文与目录共用 `createArticleParser`，阅读时均解析 GFM 与数学公式。mdast 标题标注与目录提取（`remarkArticleHeadings` / `extractArticleToc`）共用唯一 ID。重复序号与自然数字标题冲突时保留首个目标，仅对后来的冲突项使用双短横线后缀 |
 | `block-anchor-resolve.ts` | 客户端 Markdown 块锚点定位（解释卡片与高亮共用） |
 | `highlight-range.ts` | 可见文本投影（跳过 KaTeX 隐藏 MathML）与块内 `quote + occurrence` DOM Range 解析 |
 | `highlight-geometry.ts` | `Range.getClientRects()` 行聚类等高色带合成与几何命中判定 |
 | `selection-text.ts` | 正文选区归一化、截断（4000 字）、去重 ID 与最近标题提取 |
 | `reading-media.ts` | 生成公式叶子，保留 UTF-16 锚点，隔离链接内媒体操作 |
-| `render-cache.ts` | 静态标记的有界 LRU 缓存 |
+| `render-cache.ts` | 静态标记 LRU 同时限制条数与键值合计的 UTF-16 码元数，超限单项只展示不缓存。KaTeX 上限为 2,000 项、4,194,304 码元 |
 | `reading-metrics.ts` | 中英文词数与阅读分钟估时（250 单位/分钟） |
 | `reading-navigation.ts` | 侧栏续读地址、未读完筛选与跨标签一次性搜索定位通道 |
 | `reading-notes.ts` | 阅读助手「批注」页签汇总（高亮 + 未并入解释卡）与锚点定位 |
-| `scroll-anchor.ts` | 重排/切栏位置补偿与 `SCROLLBAR_DRAG` 事件定义 |
+| `scroll-anchor.ts` | `firstBlockBelow` 按有序正文块的实时底边二分定位，重排/切栏位置补偿与 `SCROLLBAR_DRAG` 事件定义。按下时通知阅读意图，移动时在写入位置后用 `CustomEvent.detail` 向当前容器同步传递实际滚动量，上负下正。`followOutlineBy` 和 `consumeOutlineScroll` 按元素和实际位置区分目录自动跟随与手动滚动 |
 | `body-font-size.ts` | 阅读字号/行距/宽度 CSS 值与偏好应用（首屏与设置预览共用） |
 | `mastery-due.ts` | 复习到期状态与文案派生（`describeMasteryDue`） |
 
@@ -98,7 +98,7 @@
 | `research-question.ts` | 待研究问题去重归一化（`normalizeResearchQuestion`） |
 | `research-brief-storage.ts` | 研究提示词 sessionStorage 暂存与状态读取（隐私模式安全降级） |
 | `research-run-updated-event.ts` | Research run 更新自定义浏览器事件派发与匹配 |
-| `job-log.ts` | 任务事件日志裁剪与格式化纯函数 |
+| `job-log.ts` | 任务事件过滤、时间与语气格式化。`isLogEvent` 排除合成终态，`lastLogError` 只格式化最后一条真实错误 |
 | `job-started-event.ts` | 客户端后台任务启动事件契约与类型映射 |
 | `tool-activity.ts` | 工具活动语义图标键、可读日志行与敏感参数脱敏 |
 | `task-search.ts` | 任务中心中英文类型匹配与摘要缺项核对 |

@@ -178,7 +178,7 @@ export function AskAiFloatingPanel({
           ),
         );
       };
-      startGesture(event.pointerId, 'grabbing', onMove);
+      startGesture(event.pointerId, 'grabbing', onMove, { capture: event.currentTarget });
     },
     [isMobile, setPosition, panelRef, startGesture],
   );
@@ -203,7 +203,7 @@ export function AskAiFloatingPanel({
           resizeAskAiSize(startSize, delta, position, { width: window.innerWidth, height: window.innerHeight }),
         );
       };
-      startGesture(event.pointerId, cursor, onMove);
+      startGesture(event.pointerId, cursor, onMove, { capture: event.currentTarget });
     },
     [isMobile, startGesture],
   );

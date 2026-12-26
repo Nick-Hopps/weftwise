@@ -1,10 +1,11 @@
 import type { ReadingLocation } from '@/lib/contracts';
 import { fnv1a } from '@/lib/stable-hash';
 import { visibleTextOf } from '@/lib/selection-text';
+import { firstBlockBelow } from '@/lib/scroll-anchor';
 import { readingInset } from './use-reading-resize-anchor';
 
 const blockSelector = '.wiki-prose [data-md-block-start][data-md-block-end]';
-const headingSelector = '.wiki-prose :is(h2,h3,h4)[id]';
+const headingSelector = '.wiki-prose [id]:is(h2,h3,h4)';
 const fraction = (n: number) => Math.min(1, Math.max(0, n));
 const range = (scroll: HTMLElement) => Math.max(0, scroll.scrollHeight - scroll.clientHeight);
 const lineAt = (root: HTMLElement, scroll: HTMLElement) =>
@@ -48,6 +49,18 @@ export interface ReadingSnapshot {
   blockGap?: number;
 }
 
+/** 正文标题按阅读顺序排列。每次取实时坐标，避免图片或分栏改变排版后使用旧高度。 */
+export function headingAtLine<T>(headings: ArrayLike<T>, line: number, topOf: (heading: T) => number) {
+  let lo = 0;
+  let hi = headings.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (topOf(headings[mid]) <= line) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo ? headings[lo - 1] : undefined;
+}
+
 export function capturePosition(root: HTMLElement, scroll: HTMLElement, content: string): ReadingLocation {
   return captureReadingSnapshot(root, scroll, content).location;
 }
@@ -60,23 +73,15 @@ export function captureReadingSnapshot(
   const location = relativePosition(scroll);
   if (!location.ratio) return { location };
   const line = lineAt(root, scroll);
-  const blocks = root.querySelectorAll<HTMLElement>(blockSelector);
-  let lo = 0,
-    hi = blocks.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (blocks[mid].getBoundingClientRect().bottom <= line) lo = mid + 1;
-    else hi = mid;
-  }
-  const block = blocks[lo];
+  const block = firstBlockBelow(root.querySelectorAll<HTMLElement>(blockSelector), line);
   if (!block) return { location };
   const { top, height } = block.getBoundingClientRect();
   // 上方仍是标题区或很长的解释卡片时，避免恢复到视口外尚未读到的段落。
   if (top > line + maxBlockGap) return { location };
-  for (const heading of root.querySelectorAll<HTMLElement>(headingSelector)) {
-    if (heading.getBoundingClientRect().top > Math.max(line, top)) break;
-    location.headingId = heading.id && heading.id.length <= 512 ? heading.id : null;
-  }
+  const heading = headingAtLine(
+    root.querySelectorAll<HTMLElement>(headingSelector), Math.max(line, top), el => el.getBoundingClientRect().top,
+  );
+  if (heading?.id && heading.id.length <= 512) location.headingId = heading.id;
   const hash = signature(block, content);
   if (hash && height > 0)
     location.block = {

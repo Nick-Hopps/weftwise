@@ -2,12 +2,12 @@
 
 /**
  * useWikiGraph —— 持有 cytoscape 实例的完整生命周期：
- * 拉取 /api/graph 数据 → 构建 cy → 同步 cose 布局 → 启动力导向模拟 →
+ * 拉取 /api/graph 数据 → 构建 cy → COSE 布局 → 启动力导向模拟 →
  * 主题/焦点高亮随依赖刷新 → 卸载时清理。
  * 容器间迁移（全屏切换）仍由 MiniGraphView 负责。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import cytoscape from 'cytoscape';
 import { useUIStore } from '@/stores/ui-store';
@@ -23,7 +23,8 @@ import {
   type MasteryDistribution,
 } from './mastery-layer';
 import { buildGraphElements } from './graph-data';
-import { computeLayoutPreset } from './graph-layout';
+import { computeLayoutPreset, coseOptions, layoutKey, layoutSchedule, type LayoutSnapshot } from './graph-layout';
+import { layoutInput, layoutOffThread, sameLayoutDimensions } from './layout-thread';
 import { startForceSimulation, type SimulationHandle } from './force-simulation';
 
 export interface GraphStats {
@@ -37,7 +38,12 @@ export function useWikiGraph(
   compactRef: React.RefObject<HTMLDivElement | null>,
   currentSlug?: string,
   view: 'page' | 'overview' = 'page',
-  onNavigate?: () => void,
+  { onNavigate, initialLayout, closing = false }: {
+    onNavigate?: () => void;
+    initialLayout?: React.RefObject<LayoutSnapshot | null>;
+    /** 首页全图关闭后只保留末帧，重开由 Explorer 换 key。阅读图迁移画布时不传。 */
+    closing?: boolean;
+  } = {},
 ) {
   const router = useRouter();
   const subjectSlug = useUIStore((s) => s.currentSubjectSlug);
@@ -49,6 +55,18 @@ export function useWikiGraph(
 
   const cyRef = useRef<cytoscape.Core | null>(null);
   const simRef = useRef<SimulationHandle | null>(null);
+  const stopOnExit = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    if (!closing) return;
+    stopOnExit.current?.();
+    // 已经开始的鼠标或触摸拖动由 Cytoscape 在窗口上继续处理，inert 不能中断。
+    // 只锁住首页退场保留的实例，阅读图切换全屏时仍可拖动。
+    const cy = cyRef.current;
+    if (!cy) return;
+    cy.autolock(true);
+    cy.panningEnabled(false);
+    cy.zoomingEnabled(false);
+  }, [closing]);
 
   const [readyGraph, setReadyGraph] = useState<cytoscape.Core | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -71,22 +89,61 @@ export function useWikiGraph(
   const masteryRequest = useRef<AbortController | null>(null);
   const navigateRef = useRef(onNavigate);
   useEffect(() => { navigateRef.current = onNavigate; }, [onNavigate]);
+  const initialCenter = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    initialCenter.current = view === 'page' ? currentSlug : undefined;
+  }, [view, currentSlug]);
 
   // 每次载入或主动重试建立一个实例。主题变化由父组件换 key，焦点与明暗切换只更新样式。
   useEffect(() => {
-    let cancelled = false;
+    if (closing) return; // 动态模块在退场期间才到达。
+    const controller = new AbortController();
+    const subjectId = useUIStore.getState().currentSubjectId;
+    const { signal } = controller;
+    let pendingLayout: cytoscape.Layouts | null = null;
+    const stop = () => {
+      if (signal.aborted) return;
+      // stop 会同步触发 layoutstop，先标记失效，避免重新启动模拟。
+      controller.abort();
+      const layout = pendingLayout;
+      layout?.stop();
+      masteryRequest.current?.abort();
+      if (simRef.current) {
+        simRef.current.stop();
+        simRef.current = null;
+        return; // 已可见的画布留到退场结束。未显示的布局立即释放。
+      }
+      const cy = cyRef.current;
+      cyRef.current = null;
+      if (cy && layout) {
+        // COSE.stop() 不撤销已排队的最后一帧，仍会批量提交坐标。
+        // 先卸下画布和监听，保留空渲染器到这次提交结束，避免 endBatch 访问空指针。
+        cy.unmount();
+        requestAnimationFrame(() => cy.destroy());
+      } else {
+        cy?.destroy();
+      }
+    };
+    stopOnExit.current = stop;
+    const dispose = () => {
+      stopOnExit.current = null;
+      stop();
+      cyRef.current?.destroy();
+      cyRef.current = null;
+    };
     setIsLoading(true);
     setReadyGraph(null);
     setLoadFailed(false);
     setIsEmpty(false);
 
-    subjectFetch('/api/graph')
+    subjectFetch('/api/graph', { signal })
       .then((res) => {
+        if (signal.aborted) return;
         if (!res.ok) throw new Error(`graph ${res.status}`);
         return res.json();
       })
-      .then((data) => {
-        if (cancelled) return;
+      .then(async (data) => {
+        if (signal.aborted) return;
         if (!compactRef.current) return;
 
         const { elements, stats } = buildGraphElements(data);
@@ -97,10 +154,26 @@ export function useWikiGraph(
           return;
         }
 
+        const container = compactRef.current;
+        const preset = computeLayoutPreset(stats.nodes, stats.edges);
+        const schedule = layoutSchedule(stats.nodes, stats.edges);
+        let key = initialLayout && schedule.animate
+          ? layoutKey(subjectId, container.clientWidth, container.clientHeight, elements)
+          : null;
+        const saved = key && initialLayout?.current?.key === key ? initialLayout.current.xy : null;
+        if (saved) {
+          for (let i = 0; i < stats.nodes; i++) {
+            elements[i].position = { x: saved[2 * i], y: saved[2 * i + 1] };
+          }
+        }
+        const initialDark = useUIStore.getState().darkMode;
+        const initialMode = modeRef.current;
         const cy = cytoscape({
-          container: compactRef.current,
+          container,
           elements,
-          style: buildStylesheet(readGraphTheme()),
+          // COSE 随机化前先读取节点包围盒，第一轮斥力仍依赖原来的网格起点。
+          layout: saved ? { name: 'preset', fit: true, padding: preset.padding } : { name: 'grid', fit: false },
+          style: buildStylesheet(readGraphTheme(), initialMode),
           minZoom: 0.25,
           maxZoom: 4,
           userZoomingEnabled: true,
@@ -111,7 +184,15 @@ export function useWikiGraph(
 
         cyRef.current = cy;
 
+        // 阅读小图进出全屏时，Cytoscape.mount 会重新安装构造时的样式。
+        cy.on('mount', () => {
+          if (initialDark !== useUIStore.getState().darkMode || initialMode !== modeRef.current) {
+            cy.style(buildStylesheet(readGraphTheme(), modeRef.current));
+          }
+        });
+
         cy.on('tap', 'node', (evt) => {
+          if (signal.aborted) return;
           const slug = evt.target.id();
           // 掌握度模式的主要意图是**审计**而非导航：选中看证据，面板里另有「打开页面」。
           if (modeRef.current === 'mastery' || evt.target.hasClass?.('fullscreen-title')) {
@@ -124,76 +205,91 @@ export function useWikiGraph(
         });
 
         cy.on('mouseover', 'node', (evt) => {
+          if (signal.aborted) return;
           evt.target.addClass('labelled');
           const host = evt.cy.container();
           if (host instanceof HTMLElement) host.style.cursor = 'pointer';
         });
         cy.on('mouseout', 'node', (evt) => {
+          if (signal.aborted) return;
           evt.target.removeClass('labelled');
           const host = evt.cy.container();
           if (host instanceof HTMLElement) host.style.cursor = 'default';
         });
 
-        const preset = computeLayoutPreset(stats.nodes, stats.edges);
-        // animate:false — run cose synchronously so the initial jump is invisible.
-        // The loading overlay stays until layoutstop, then the canvas fades in.
-        const layout = cy.layout({
-          name: 'cose',
-          animate: false,
-          randomize: true,
-          nodeRepulsion: () => preset.nodeRepulsion,
-          idealEdgeLength: () => preset.idealEdgeLength,
-          edgeElasticity: () => 80,
-          gravity: preset.gravity,
-          numIter: 800,
-          fit: true,
-          padding: preset.padding,
-        } as cytoscape.LayoutOptions);
-
-        layout.one('layoutstop', () => {
-          if (cancelled) return;
+        const ready = () => {
           simRef.current = startForceSimulation(cy, {
             repulsion: preset.nodeRepulsion / 2.5,
             idealEdgeLen: preset.idealEdgeLength,
           });
-          if (view === 'page' && currentSlug && cy.getElementById(currentSlug).nonempty()) {
-            cy.center(cy.getElementById(currentSlug));
-          }
-          applyHighlight(cy, currentSlug, view);
+          const slug = initialCenter.current;
+          const target = slug ? cy.getElementById(slug) : undefined;
+          if (target?.nonempty()) cy.center(target);
           setReadyGraph(cy);
-          // Hand control to the fade-in overlay now that positions are final.
           setIsLoading(false);
+        };
+        if (saved) return ready();
+
+        // 小图的启动开销大于调度收益。大图只在首次布局时启用独立线程。
+        if (stats.nodes >= 180 && typeof Worker !== 'undefined') {
+          const input = layoutInput(cy);
+          const xy = await layoutOffThread(input, signal);
+          if (signal.aborted) return;
+          if (xy) {
+            cy.nodes().positions((_, i) => ({ x: xy[2 * i], y: xy[2 * i + 1] }));
+            cy.fit(undefined, preset.padding);
+            if (key && initialLayout) initialLayout.current = { key, xy };
+            return ready();
+          }
+          // 回退 COSE 会重新读取尺寸，不能缓存与初始网格混用不同尺寸的结果。
+          if (key && !sameLayoutDimensions(cy, input)) key = null;
+        }
+        const layout = cy.layout({
+          ...coseOptions(preset),
+          ...schedule,
+          fit: true,
+        });
+
+        if (schedule.animate) pendingLayout = layout;
+        layout.one('layoutstop', () => {
+          pendingLayout = null;
+          if (signal.aborted) return;
+          if (key && initialLayout) {
+            // 在持续模拟和拖动之前按节点顺序复制数值，避免保留可变的 position 对象。
+            const xy = new Float64Array(stats.nodes * 2);
+            for (let i = 0; i < stats.nodes; i++) {
+              const { x, y } = cy.getElementById(elements[i].data.id!).position();
+              xy[2 * i] = x;
+              xy[2 * i + 1] = y;
+            }
+            if (xy.every(Number.isFinite)) initialLayout.current = { key, xy };
+          }
+          ready();
         });
         layout.run();
       })
       .catch(() => {
-        if (cancelled) return;
+        if (signal.aborted) return;
+        dispose();
         setLoadFailed(true);
         setIsLoading(false);
       });
 
-    return () => {
-      cancelled = true;
-      masteryRequest.current?.abort();
-      simRef.current?.stop();
-      simRef.current = null;
-      cyRef.current?.destroy();
-      cyRef.current = null;
-    };
+    return dispose;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt]);
 
-  // Re-apply stylesheet on theme change; refresh focus classes on any trigger.
-  // isLoading is a dep so that when layoutstop flips it to false we re-run
-  // with the *current* slug — the closure inside the data-fetch effect would
-  // otherwise pin to the slug at mount time, leaving a user who navigated
-  // during load looking at the wrong node highlighted.
+  // 创建实例时已读取当前主题。替换样式表会重新计算全部元素，选点只需更新高亮类。
   useEffect(() => {
-    const cy = cyRef.current;
-    if (!cy || isLoading) return;
-    cy.style(buildStylesheet(readGraphTheme(), mode));
-    applyHighlight(cy, selectedSlug ?? currentSlug, selectedSlug ? 'overview' : view);
-  }, [darkMode, currentSlug, selectedSlug, isLoading, mode, view]);
+    if (!closing) cyRef.current?.style(buildStylesheet(readGraphTheme(), mode));
+  }, [darkMode, mode, closing]);
+
+  // 布局可能跨帧。画布首次显示前使用最新焦点，避免先点亮挂载时的旧文章。
+  const focusSlug = selectedSlug ?? currentSlug;
+  const focusView = selectedSlug ? 'overview' : view;
+  useLayoutEffect(() => {
+    if (readyGraph && !closing) applyHighlight(readyGraph, focusSlug, focusView);
+  }, [readyGraph, focusSlug, focusView, closing]);
 
   // 图层只在全屏可切换。关闭、切回结构或重试时使上一轮证据请求失效。
   const resetMode = useCallback(() => {
@@ -209,7 +305,7 @@ export function useWikiGraph(
 
   const setMode = useCallback(async (next: GraphMode) => {
     const cy = cyRef.current;
-    if (!cy) return;
+    if (closing || !cy) return;
     if (next === 'structure') return resetMode();
     if (modeRef.current === 'mastery') return;
 
@@ -219,6 +315,7 @@ export function useWikiGraph(
     const { signal } = controller;
     try {
       const res = await subjectFetch('/api/mastery', { signal });
+      if (signal.aborted) return;
       if (!res.ok) throw new Error(`mastery ${res.status}`);
       const { masteryBySlug } = (await res.json()) as { masteryBySlug: MasteryBySlug };
       if (signal.aborted) return;
@@ -232,7 +329,7 @@ export function useWikiGraph(
       if (signal.aborted) return;
       setMasteryError(error instanceof Error ? error.message : String(error));
     }
-  }, [subjectFetch, resetMode]);
+  }, [subjectFetch, resetMode, closing]);
 
   return {
     readyGraph, cyRef, simRef, isLoading, isEmpty, loadFailed, retry, stats,

@@ -264,7 +264,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
               style={{ '--dock-width': layout.right + 'px' } as CSSProperties}
             >
               <div className="h-full w-full overflow-hidden">
-                <div className="h-full w-[var(--dock-width)]">
+                <div className="h-full" style={{ width: layout.right }}>
                   {(readerReady || keepPanel) && (
                     <ContextPanel key={currentSubjectId} pageReady={readerReady} onClose={toggleContext} activeTab={activeTab} onTabChange={setActiveTab} />
                   )}

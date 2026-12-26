@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import { SCROLLBAR_DRAG } from '@/lib/scroll-anchor';
+import { consumeOutlineScroll, SCROLLBAR_DRAG } from '@/lib/scroll-anchor';
 
 /**
  * 浮层式自动隐藏滚动条。
@@ -37,19 +37,45 @@ export function ScrollbarAutohide() {
     let activeEl: Element | null = null;
     let idleTimer = 0;
     let frame = 0;
-    let dragging = false;
+    let releaseDrag: (() => void) | undefined;
     let hovering = false;
-    let dragStartY = 0;
-    let dragStartScrollTop = 0;
-    let dragMetrics: Metrics | null = null;
+    // 拖动已经立即绘制。取消捕获后，浏览器仍可能补发最后一次写入的滚动通知。
+    const dragWrites = new WeakMap<Element, number>();
+
+    const schedule = () => {
+      if (activeEl && !frame) frame = requestAnimationFrame(follow);
+    };
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
+    // 祖先平移、文字换行和图片加载可改变位置或内容高度，不一定改变容器自身尺寸。
+    const placement = new MutationObserver(records => {
+      if (records.some(record => record.target !== thumb)) schedule();
+    });
+    const layoutEvents = ['transitionend', 'load', 'error'] as const;
+    // 字体替换能让正文重新换行，无需修改 DOM 或改变外层容器尺寸。
+    const fonts = document.fonts;
+    const fontEvents = ['loadingdone', 'loadingerror'] as const;
+    const onLayoutChange = (event: Event) => {
+      const target = event.target;
+      if (!activeEl || !(target instanceof Element) || target === thumb) return;
+      if (activeEl.contains(target) || target.contains(activeEl)) schedule();
+    };
+    const stopWatchingPlacement = () => {
+      placement.disconnect();
+      for (const type of layoutEvents) document.removeEventListener(type, onLayoutChange, true);
+      for (const type of fontEvents) fonts?.removeEventListener(type, schedule);
+    };
 
     // 仅滑块可见时跟踪模态层的结构与可见性。同步事件也需消费尚未派发的记录。
     let modal: Element | null = null;
     let modalDirty = true;
-    const observer = new MutationObserver(() => { modalDirty = true; });
+    const observer = new MutationObserver(() => {
+      modalDirty = true;
+      schedule();
+    });
 
     // 计算某容器的竖向滚动度量；不可滚动返回 null。
     const measure = (el: Element): Metrics | null => {
+      if (!el.isConnected || el.closest('[inert], [hidden], [aria-hidden="true"]')) return null;
       // 共享滑块挂在 body 上。打开模态框后，底层编辑区的自动滚动不能盖住对比内容。
       if (!activeEl || modalDirty || observer.takeRecords().length) {
         modal = Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
@@ -74,9 +100,8 @@ export function ScrollbarAutohide() {
       const trackH = rect.height - INSET * 2;
       const thumbH = Math.max(MIN_THUMB, Math.min(trackH, (clientH / scrollH) * trackH));
       const maxTravel = trackH - thumbH;
-      const ratio = scrollRange > 0 ? el.scrollTop / scrollRange : 0;
       return {
-        top: rect.top + INSET + ratio * maxTravel,
+        top: rect.top + INSET,
         left: rect.right - WIDTH - GAP,
         thumbH,
         maxTravel,
@@ -84,60 +109,91 @@ export function ScrollbarAutohide() {
       };
     };
 
-    let last: Metrics | null = null;
-    const draw = (m: Metrics) => {
+    const thumbTop = (m: Metrics, scrollTop: number) => m.top + scrollTop / m.scrollRange * m.maxTravel;
+    let last: Pick<Metrics, 'top' | 'left' | 'thumbH'> | null = null;
+    const draw = (m: Metrics, scrollTop: number) => {
+      const top = thumbTop(m, scrollTop);
       if (last?.thumbH !== m.thumbH) thumb.style.height = `${m.thumbH}px`;
-      if (last?.top !== m.top || last.left !== m.left) {
-        thumb.style.transform = `translate3d(${m.left}px, ${m.top}px, 0)`;
+      if (last?.top !== top || last.left !== m.left) {
+        thumb.style.transform = `translate3d(${m.left}px, ${top}px, 0)`;
       }
-      last = m;
+      last = { top, left: m.left, thumbH: m.thumbH };
+    };
+
+    const stopFollowing = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
     };
 
     const hide = () => {
-      if (frame) cancelAnimationFrame(frame);
-      frame = 0;
+      releaseDrag?.();
+      window.removeEventListener('blur', hide);
+      window.removeEventListener('resize', schedule);
+      hovering = false;
+      if (idleTimer) window.clearTimeout(idleTimer);
+      idleTimer = 0;
+      stopFollowing();
+      stopWatchingPlacement();
       thumb.removeAttribute('data-show');
       observer.disconnect();
+      resize?.disconnect();
       modal = null;
       activeEl = null;
     };
 
-    // 侧栏收起或换列不一定触发 scroll。仅在滑块可见时跟踪实际容器，
-    // 失活后立即撤下，不能等淡出定时器结束才把正文露出来。
-    const follow = () => {
+    const deactivate = () => {
+      thumb.hidden = true;
+      hide();
+    };
+
+    function follow() {
       frame = 0;
       if (!activeEl) return;
-      const metrics = activeEl.isConnected && !activeEl.closest('[inert], [hidden]')
-        ? measure(activeEl) : null;
-      if (!metrics) {
-        hovering = false;
-        dragging = false;
-        dragMetrics = null;
-        thumb.removeAttribute('data-drag');
-        thumb.hidden = true;
-        hide();
-        return;
-      }
-      draw(metrics);
-      frame = requestAnimationFrame(follow);
-    };
+      const metrics = measure(activeEl);
+      if (!metrics) return deactivate();
+      draw(metrics, activeEl.scrollTop);
+      // 空闲悬停保留滑块，等滚动、大小或 DOM 变化再测量。
+      if (idleTimer || releaseDrag) schedule();
+    }
 
     const armIdle = () => {
       if (idleTimer) window.clearTimeout(idleTimer);
+      else stopWatchingPlacement();
       idleTimer = window.setTimeout(() => {
-        if (!dragging && !hovering) hide();
+        idleTimer = 0;
+        if (releaseDrag) return;
+        if (!hovering) return hide();
+        stopFollowing();
+        // 收尾时合入本帧尚未绘制的布局变化。
+        follow();
+        if (!activeEl) return;
+        const attributeFilter = ['style', 'class', 'open'];
+        placement.observe(activeEl, { subtree: true, characterData: true, attributeFilter });
+        for (let node = activeEl.parentElement; node; node = node.parentElement) {
+          placement.observe(node, { attributeFilter });
+        }
+        for (const type of layoutEvents) document.addEventListener(type, onLayoutChange, true);
+        for (const type of fontEvents) fonts?.addEventListener(type, schedule);
       }, IDLE_MS);
+      schedule();
     };
 
     const onScroll = (e: Event) => {
-      if (dragging) return; // 拖拽时由 pointer 逻辑驱动
       const node = e.target;
       const el =
         node instanceof Element ? node : document.scrollingElement ?? document.documentElement;
       if (!(el instanceof Element)) return;
+      const written = dragWrites.get(el);
+      if (written !== undefined) dragWrites.delete(el);
+      if (consumeOutlineScroll(el) || releaseDrag || (written !== undefined && written === el.scrollTop)) return;
       const m = measure(el);
-      if (!m) return;
+      if (!m) {
+        if (activeEl === el) deactivate();
+        return;
+      }
       if (!activeEl) {
+        window.addEventListener('blur', hide);
+        window.addEventListener('resize', schedule);
         thumb.hidden = false;
         thumb.setAttribute('data-show', '1');
         observer.observe(document.body, {
@@ -145,57 +201,82 @@ export function ScrollbarAutohide() {
           attributeFilter: ['aria-modal', 'role', 'inert', 'hidden', 'aria-hidden'],
         });
       }
-      activeEl = el;
-      draw(m);
-      if (!frame) frame = requestAnimationFrame(follow);
+      if (activeEl !== el) {
+        resize?.disconnect();
+        resize?.observe(el);
+        activeEl = el;
+      }
+      draw(m, el.scrollTop);
       armIdle();
     };
 
     const onThumbEnter = () => {
       hovering = true;
-      if (idleTimer) window.clearTimeout(idleTimer);
     };
     const onThumbLeave = () => {
       hovering = false;
-      armIdle();
+      if (activeEl) armIdle();
     };
 
     const onPointerDown = (e: PointerEvent) => {
-      if (!activeEl) return;
-      const m = measure(activeEl);
-      if (!m) return;
-      activeEl.dispatchEvent(new Event(SCROLLBAR_DRAG));
-      dragging = true;
-      dragMetrics = m;
-      dragStartY = e.clientY;
-      dragStartScrollTop = activeEl.scrollTop;
+      if (!activeEl || releaseDrag) return;
+      const el = activeEl;
+      const metrics = measure(el);
+      if (!metrics) return deactivate();
+      el.dispatchEvent(new Event(SCROLLBAR_DRAG));
+      const { pointerId, clientY } = e;
+      // 记住按在滑块上的相对位置，内容增长时按新的滑块长度和行程换算。
+      const grab = (clientY - thumbTop(metrics, el.scrollTop)) / metrics.thumbH;
+      let previousY = clientY;
+      // 仅拖动时跟踪发起手势的指针。系统取消和丢失捕获不一定伴随松手或移出。
+      const move = (event: PointerEvent) => {
+        if (event.pointerId !== pointerId) return;
+        // 退场或打开模态框可与移动落在同一帧。先校验，再发阅读意图和写位置。
+        const m = measure(el);
+        if (!m) return deactivate();
+        const before = el.scrollTop;
+        const travel = event.clientY - m.top - grab * m.thumbH;
+        const target = m.maxTravel > 0 ? travel / m.maxTravel * m.scrollRange : before;
+        // 流式追加可能已把列表推到新底部，向下拖动时不能反向上跳。
+        if ((event.clientY - previousY) * (target - before) > 0) el.scrollTop = target;
+        previousY = event.clientY;
+        const actual = el.scrollTop;
+        if (actual !== before) dragWrites.set(el, actual);
+        // 同步通知拖动后的真实位置，避免流式内容在原生 scroll 之前改变滚动上限。
+        el.dispatchEvent(new CustomEvent<number>(SCROLLBAR_DRAG, { detail: actual - before }));
+        draw(m, actual);
+      };
+      const end = (event: PointerEvent) => {
+        if (event.pointerId !== pointerId) return;
+        if (event.type !== 'pointerup') return hide();
+        releaseDrag?.();
+        armIdle();
+      };
+      releaseDrag = () => {
+        releaseDrag = undefined;
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', end);
+        window.removeEventListener('pointercancel', end);
+        thumb.removeEventListener('lostpointercapture', end);
+        thumb.removeAttribute('data-drag');
+        try {
+          thumb.releasePointerCapture(pointerId);
+        } catch {
+          /* 系统取消时指针可能已经失效。 */
+        }
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', end);
+      window.addEventListener('pointercancel', end);
+      thumb.addEventListener('lostpointercapture', end);
       thumb.setAttribute('data-drag', '1');
+      schedule();
       try {
-        thumb.setPointerCapture(e.pointerId);
+        thumb.setPointerCapture(pointerId);
       } catch {
         /* noop */
       }
       e.preventDefault();
-    };
-    const onPointerMove = (e: PointerEvent) => {
-      if (!dragging || !activeEl || !dragMetrics) return;
-      const ratio = dragMetrics.maxTravel > 0 ? (e.clientY - dragStartY) / dragMetrics.maxTravel : 0;
-      activeEl.dispatchEvent(new Event(SCROLLBAR_DRAG));
-      activeEl.scrollTop = dragStartScrollTop + ratio * dragMetrics.scrollRange;
-      const m = measure(activeEl);
-      if (m) draw(m);
-    };
-    const onPointerUp = (e: PointerEvent) => {
-      if (!dragging) return;
-      dragging = false;
-      dragMetrics = null;
-      thumb.removeAttribute('data-drag');
-      try {
-        thumb.releasePointerCapture(e.pointerId);
-      } catch {
-        /* noop */
-      }
-      armIdle();
     };
 
     // capture=true 才能捕获到内层滚动容器（scroll 不冒泡），passive 避免阻塞滚动。
@@ -203,16 +284,13 @@ export function ScrollbarAutohide() {
     thumb.addEventListener('pointerenter', onThumbEnter);
     thumb.addEventListener('pointerleave', onThumbLeave);
     thumb.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
 
     return () => {
       document.removeEventListener('scroll', onScroll, { capture: true });
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
-      if (idleTimer) window.clearTimeout(idleTimer);
-      if (frame) cancelAnimationFrame(frame);
-      observer.disconnect();
+      thumb.removeEventListener('pointerenter', onThumbEnter);
+      thumb.removeEventListener('pointerleave', onThumbLeave);
+      thumb.removeEventListener('pointerdown', onPointerDown);
+      hide();
       thumb.remove();
     };
   }, []);

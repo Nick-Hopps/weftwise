@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, within, fireEvent } from '@testing-library/react';
 import { ArticleToc } from '@/components/wiki/article-toc';
 import { ReadingProgress } from '@/components/wiki/reading-progress';
+import { ScrollbarAutohide } from '@/components/shared/scrollbar-autohide';
 import { ContextPanel } from '../context-panel';
 import { ReadingDockProvider } from '../reading-dock';
 
@@ -89,6 +90,115 @@ it('无章节时显示明确空态，单个章节也可跳转', () => {
   expect(screen.getByText('No section headings on this page.')).toBeTruthy();
   tree.rerender(view(true));
   expect(screen.getByRole('link', { name: 'Only heading' })).toBeTruthy();
+});
+
+it('长文滚动按需测量标题，等高正文替换后读取新节点，跳过缺失的目录项', async () => {
+  const ref = createRef<HTMLDivElement>();
+  const headings = Array.from({ length: 256 }, (_, i) => ({ id: 's' + i, text: 'Title ' + i, depth: 2 as const }));
+  const view = (version: string) => (
+    <main id="main-content">
+      <div ref={ref}>
+        <ArticleToc headings={headings} containerRef={ref} />
+        <div key={version} className="wiki-prose">
+          {headings.map(({ id }, i) => i === 127 ? null : <h2 key={id} id={id}>{id}</h2>)}
+        </div>
+      </div>
+    </main>
+  );
+  const tree = render(view('first'));
+  const main = screen.getByRole('main');
+  Object.defineProperties(main, { scrollHeight: { value: 30000 }, clientHeight: { value: 700 } });
+  let reads = 0;
+  function scrollTo(index: number) {
+    for (const el of main.querySelectorAll('h2')) {
+      el.getBoundingClientRect = () => {
+        reads++;
+        return new DOMRect(0, (Number(el.id.slice(1)) - index) * 100, 100, 25);
+      };
+    }
+    fireEvent.scroll(main);
+  }
+  scrollTo(127);
+  expect(await screen.findByRole('button', { name: /Title 126$/ })).toBeTruthy();
+  expect(reads).toBeLessThanOrEqual(9);
+  tree.rerender(view('second'));
+  scrollTo(200);
+  expect(await screen.findByRole('button', { name: /Title 200$/ })).toBeTruthy();
+  expect(reads).toBeLessThanOrEqual(18);
+});
+
+it('切换活动章节时不重新渲染其他目录项，章节编号保持连续', async () => {
+  const ref = createRef<HTMLDivElement>();
+  const untouched = vi.fn(() => 'Third');
+  const headings = [
+    { id: 'a', text: 'First', depth: 2 as const },
+    { id: 'b', text: 'Second', depth: 3 as const },
+    { id: 'c', get text() { return untouched(); }, depth: 2 as const },
+  ];
+  render(
+    <ReadingDockProvider>
+      <main id="main-content">
+        <div ref={ref}>
+          <ArticleToc headings={headings} containerRef={ref} />
+          {headings.map(h => <h2 key={h.id} id={h.id}>{h.id}</h2>)}
+        </div>
+      </main>
+      <ContextPanel />
+    </ReadingDockProvider>,
+  );
+  const main = screen.getByRole('main');
+  Object.defineProperties(main, { scrollHeight: { value: 1200 }, clientHeight: { value: 400 } });
+  document.getElementById('c')!.getBoundingClientRect = () => new DOMRect(0, 300, 100, 24);
+  const third = screen.getByRole('link', { name: 'Third' });
+  expect(third.querySelector('.font-mono')?.textContent).toBe('02');
+  untouched.mockClear();
+  fireEvent.scroll(main);
+  await vi.waitFor(() => expect(screen.getByRole('link', { name: 'Second' }).getAttribute('aria-current')).toBe('location'));
+  expect(untouched).not.toHaveBeenCalled();
+});
+
+it('目录跟随只调整右栏刚好超出上下边缘的距离，正文不动', async () => {
+  const ref = createRef<HTMLDivElement>();
+  const headings = ['Top', 'Middle', 'Last'].map(id => ({ id, text: id, depth: 2 as const }));
+  render(
+    <ReadingDockProvider>
+      <ScrollbarAutohide />
+      <main id="main-content">
+        <div ref={ref}>
+          <ArticleToc headings={headings} containerRef={ref} />
+          {headings.map(h => <h2 key={h.id} id={h.id}>{h.id}</h2>)}
+        </div>
+      </main>
+      <ContextPanel />
+    </ReadingDockProvider>,
+  );
+  const main = screen.getByRole('main');
+  const panel = screen.getByRole('tabpanel');
+  Object.defineProperties(main, { scrollHeight: { value: 1600 }, clientHeight: { value: 400 } });
+  Object.defineProperties(panel, { scrollHeight: { value: 600 }, clientHeight: { value: 200 } });
+  main.getBoundingClientRect = () => new DOMRect(0, 0, 600, 400);
+  panel.getBoundingClientRect = () => new DOMRect(600, 100, 150, 200);
+  const thumb = document.querySelector<HTMLElement>('.sb-thumb')!;
+  const links = screen.getAllByRole('link');
+  const reveal = vi.fn();
+  headings.forEach(({ id }, i) => {
+    document.getElementById(id)!.getBoundingClientRect = () => new DOMRect(0, 400 * i - main.scrollTop, 100, 24);
+    links[i].getBoundingClientRect = () => new DOMRect(0, 100 + i * 100 - panel.scrollTop, 100, 30);
+    links[i].scrollIntoView = reveal;
+  });
+  for (const i of [2, 1, 0]) {
+    main.scrollTop = 400 * i;
+    fireEvent.scroll(main);
+    await vi.waitFor(() => expect(links[i].getAttribute('aria-current')).toBe('location'));
+    expect(panel.scrollTop).toBe(i === 0 ? 0 : 30);
+    expect(main.scrollTop).toBe(400 * i);
+    if (i !== 1) fireEvent.scroll(panel);
+    expect(thumb.style.transform).toMatch(/^translate3d\(590px,/);
+  }
+  panel.scrollTop += 5;
+  fireEvent.scroll(panel);
+  expect(thumb.style.transform).toMatch(/^translate3d\(740px,/);
+  expect(reveal).not.toHaveBeenCalled();
 });
 
 it('首次入场结束重新量取滚动范围，短文无需人为滚动即可显示整页', async () => {
@@ -196,7 +306,14 @@ it('滚动线采用和侧栏最远进度相同的正文范围，文末推荐不�
   scroller.scrollTop = 300;
   fireEvent.scroll(scroller);
   expect(await within(screen.getByRole('complementary')).findByText('50%')).toBeTruthy();
+  const top = scroller.querySelector<HTMLElement>('[data-reading-progress] > div > div')!;
+  const panel = screen.getByRole('progressbar');
+  expect(top.style.transform).toBe('scaleX(0.5)');
+  expect(panel.firstElementChild).toHaveProperty('style.transform', 'scaleX(0.5)');
+  expect(top.style.width).toBe('');
+  expect(panel.getAttribute('aria-valuenow')).toBe('50');
   scroller.scrollTop = 610;
   fireEvent.scroll(scroller);
   expect(await within(screen.getByRole('complementary')).findByText('100%')).toBeTruthy();
+  expect(top.style.transform).toBe('scaleX(1)');
 });

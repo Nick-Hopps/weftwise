@@ -3,6 +3,7 @@ import '@/test/local-storage-shim';
 import { act, fireEvent, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as toc from '@/lib/article-toc';
+import * as readingDock from '@/components/layout/reading-dock';
 import { useReadingResizeAnchor } from '../use-reading-resize-anchor';
 import WikiReadingView from '../wiki-reading-view';
 
@@ -23,7 +24,7 @@ vi.mock('@/lib/markdown-client', () => ({ renderMarkdown: () => null }));
 vi.mock('../selection-ask-button', () => ({ SelectionAskButton: () => null }));
 vi.mock('../explain-cards-layer', () => ({ ExplainCardsLayer: () => <div data-testid="card-layer" /> }));
 vi.mock('../highlights-layer', () => ({ HighlightsLayer: () => null }));
-vi.mock('../page-renderer', () => ({ default: ({ actions, headerExtra }: { actions: React.ReactNode; headerExtra: React.ReactNode }) => <>{actions}{headerExtra}<p data-md-block-start="10">Block</p></> }));
+vi.mock('../page-renderer', () => ({ default: ({ actions, headerExtra }: { actions: React.ReactNode; headerExtra: React.ReactNode }) => <>{actions}{headerExtra}<p data-md-block-start="1024">Block</p></> }));
 vi.mock('../use-page-read-beacon', () => ({ usePageReadBeacon: beacon }));
 vi.mock('../article-toc', () => ({
   ArticleToc: ({ useContainerScroll }: { useContainerScroll: boolean }) =>
@@ -36,9 +37,55 @@ vi.mock('../reading-progress', () => ({
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   notes.mockReturnValue({cards:[]});
   localStorage.removeItem('wiki:split');
   vi.unstubAllGlobals();
+});
+
+it('空白右栏不重复入队默认值，只清理当前文章登记的来源与批注数', () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }));
+  const setOpenSource = vi.fn(), setNotesCount = vi.fn();
+  vi.spyOn(readingDock, 'useReadingDock').mockReturnValue({
+    slots: null, setSlots: vi.fn(),
+    actionSlot: null, setActionSlot: vi.fn(),
+    infoSlot: null, setInfoSlot: vi.fn(),
+    notesSlot: null, setNotesSlot: vi.fn(),
+    notesCount: 0, setNotesCount,
+    openSource: null, setOpenSource,
+  });
+  const page = (slug: string, sourceCount = 0) => <WikiReadingView
+    key={slug} content="Example" slug={slug} title={slug} subjectSlug="study"
+    sourceCount={sourceCount} tags={[]} sources={[]} created="" updated="" titleSlugMap={{}}
+    editHref={'/wiki/edit/' + slug} backlinks={[]}
+  />;
+  const view = render(page('a'));
+  view.rerender(page('b'));
+  expect(setOpenSource).not.toHaveBeenCalled();
+  expect(setNotesCount).not.toHaveBeenCalled();
+
+  const card = { status: 'ready', id: 'c', collapsed: true };
+  notes.mockReturnValue({ cards: [card] });
+  view.rerender(page('b', 2));
+  expect(setOpenSource).toHaveBeenLastCalledWith(expect.any(Function));
+  notes.mockReturnValue({ cards: [card, { ...card, id: 'd' }] });
+  view.rerender(page('b', 2));
+  expect(setNotesCount.mock.calls).toEqual([[1], [2]]);
+  notes.mockReturnValue({ cards: [] });
+  view.rerender(page('b'));
+  expect(setOpenSource).toHaveBeenLastCalledWith(null);
+  expect(setNotesCount.mock.calls).toEqual([[1], [2], [0]]);
+  setOpenSource.mockClear();
+  view.rerender(page('c'));
+  view.unmount();
+  expect(setOpenSource).not.toHaveBeenCalled();
+  expect(setNotesCount).toHaveBeenCalledTimes(3);
+
+  notes.mockReturnValue({ cards: [card] });
+  const active = render(page('d', 1));
+  active.unmount();
+  expect(setOpenSource).toHaveBeenLastCalledWith(null);
+  expect(setNotesCount.mock.calls.slice(3)).toEqual([[1], [0]]);
 });
 
 it('打开来源时，目录、阅读进度和读完判定都跟随实际滚动区域，窗口跨断点后一起切换', () => {
@@ -251,12 +298,25 @@ it('切换对照后等待批注重新挂载，补偿原段落被批注推下的�
   const main = view.container.querySelector('main')!;
   main.scrollTop = 900;
   const old = screen.getByText('Block');
+  // 已滑到长文末段，换列不应从第一段逐一测量。
+  const earlier = document.createDocumentFragment();
+  for (let i = 0; i < 1024; i++) {
+    const p = document.createElement('p');
+    p.dataset.mdBlockStart = String(i);
+    earlier.append(p);
+  }
+  old.before(earlier);
+  let earlierReads = 0;
   let cardHeight = 0;
   const original = HTMLElement.prototype.scrollTo;
   const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: HTMLElement,
   ) {
     if (this === old) return new DOMRect(0, 12, 600, 150);
+    if (this.dataset.mdBlockStart && this.dataset.mdBlockStart !== '1024') {
+      earlierReads++;
+      return new DOMRect(0, (Number(this.dataset.mdBlockStart) - 1024) * 20, 600, 20);
+    }
     const column = this.closest('.wiki-reading-container');
     if (this.dataset.mdBlockStart)
       return new DOMRect(0, 1012 + cardHeight - (column?.scrollTop ?? 0), 650, 150);
@@ -276,6 +336,7 @@ it('切换对照后等待批注重新挂载，补偿原段落被批注推下的�
     const block = screen.getByText('Block');
     const column = block.closest('.wiki-reading-container')!;
     expect(column.scrollTop).toBe(1000);
+    expect(earlierReads).toBeLessThanOrEqual(11);
     cardHeight = 227;
     callbacks.forEach((fn) => fn());
     expect(block.getBoundingClientRect().top).toBe(12);

@@ -20,6 +20,22 @@ it('标题定位独立于按钮 transform 过渡，退出全图恢复原生标�
     const button = screen.getByRole('button', { name: 'One' });
     expect(button.style.translate).toBe('100px 110px');
     expect(button.style.transform).toBe('');
+    const mutations = new MutationObserver(() => {});
+    mutations.observe(button, { attributes: true });
+    const draw = cy.on.mock.calls.find(([event]) => event === 'render')![1];
+    draw();
+    expect(mutations.takeRecords().map(record => record.attributeName)).toEqual([]);
+    nodes[0].renderedPosition = () => ({ x: 160, y: 90 });
+    draw();
+    expect(button.style.translate).toBe('140px 110px');
+    expect(mutations.takeRecords().map(record => record.attributeName)).toEqual(['style']);
+    nodes[0].renderedPosition = () => ({ x: -50, y: 90 });
+    draw();
+    expect(button.hidden).toBe(true);
+    mutations.takeRecords();
+    draw();
+    expect(mutations.takeRecords().map(record => record.attributeName)).toEqual([]);
+    mutations.disconnect();
     view.unmount();
     expect(nodes.removeClass).toHaveBeenCalledWith('fullscreen-title');
   } finally { size.mockRestore(); }

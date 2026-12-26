@@ -168,7 +168,7 @@ graph TD
 | `src/server/config/` | env schema（zod）、`vaultPath()` 与 Codex 专用登录目录安全检查 | `src/server/config/{env,codex-home}.ts` |
 | `src/components/` | React UI 组件（布局 / 设计系统 / wiki 阅读与编辑 / chat / search / graph / dashboard / health / history / sources / subjects / tags / tasks / shared）| [查看](./src/components/AGENTS.md) |
 | `src/lib/` | 共享工具：`contracts.ts`（所有 domain 类型）、`cn.ts`、`slug.ts`、`api-fetch.ts`、`markdown-client.ts`、`i18n/`、`theme/` 等 | [查看](./src/lib/AGENTS.md) |
-| `src/hooks/` | 23 个客户端 hooks：任务流（`use-job-stream`）、搜索、主题切换、阅读进度/列表、高亮/解释卡/证据、目录、弹层焦点与快捷键 | `src/hooks/` |
+| `src/hooks/` | 客户端 hooks，含任务流（`use-job-stream`）、搜索、主题切换、阅读进度/列表、高亮/解释卡/证据、目录、弹层焦点、快捷键及高频事件值去重（`use-distinct-state`） | `src/hooks/` |
 | `src/stores/` | Zustand 客户端状态：`ui-store`（侧边栏、上下文面板、暗黑模式、`currentSubjectId/Slug`、`conversationBySubject` 等）| `src/stores/ui-store.ts` |
 | `scripts/` | 18 个顶层维护/修复/回填/评估脚本（`rebuild-cache`、`repair-*`、`backfill-*`、`eval-*`、`test-report` 等）、3 个版本脚本（`version/*`）与 Docker 启动脚本（`docker-start.sh`） | `scripts/` |
 

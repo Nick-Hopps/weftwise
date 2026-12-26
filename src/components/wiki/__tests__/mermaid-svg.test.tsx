@@ -3,6 +3,7 @@ import mermaid from 'mermaid';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MermaidSvg } from '../mermaid-svg';
+import { MermaidPreview } from '../mermaid-preview';
 
 vi.mock('mermaid', () => ({
   default: {
@@ -16,6 +17,31 @@ afterEach(() => {
   document.documentElement.classList.remove('dark');
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+it('预览中从链接内按下保留点击与拖动，普通图形仍由视口捕获', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.mocked(mermaid.render).mockResolvedValueOnce({
+    svg: '<svg viewBox="0 0 300 200"><a xlink:href="#next"><g><rect /></g></a><circle /></svg>',
+    diagramType: 'flowchart',
+  });
+  render(<MermaidPreview open code="graph TD; Link-->Other" onClose={vi.fn()} />);
+  const svg = await screen.findByRole('img');
+  const pane = svg.closest<HTMLElement>('.cursor-grab')!;
+  pane.setPointerCapture = vi.fn();
+  pane.hasPointerCapture = () => true;
+  pane.releasePointerCapture = vi.fn();
+  const pointer = (target: EventTarget, type: string, clientY: number) =>
+    target.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, clientY }), { pointerId: 5 }));
+  pointer(svg.querySelector('a rect')!, 'pointerdown', 110);
+  expect(pane.setPointerCapture).not.toHaveBeenCalled();
+  pointer(window, 'pointermove', 85);
+  pointer(window, 'pointerup', 85);
+  expect(pane.scrollTop).toBe(25);
+  pointer(svg.querySelector('circle')!, 'pointerdown', 105);
+  expect(pane.setPointerCapture).toHaveBeenCalledWith(5);
+  pointer(window, 'pointerup', 105);
+  expect(pane.releasePointerCapture).toHaveBeenCalledWith(5);
 });
 
 it('仅放大预览解除 Mermaid 自带的内联宽度上限，实际图宽跟随缩放', async () => {
@@ -85,5 +111,18 @@ it('暗色绘制失败后回切，亮色缓存恢复图表和就绪状态', asyn
   const restored = await screen.findByRole('img', { name: 'restore' });
   expect(restored.parentElement?.getAttribute('aria-busy')).toBe('false');
   expect(ready).toHaveBeenLastCalledWith(true);
+  expect(mermaid.render).toHaveBeenCalledTimes(2);
+});
+
+it('超出字符串预算的图仍完整展示，卸载后不缓存', async () => {
+  const code = 'graph TD; Large-->Diagram';
+  const svg = '<svg><title>Large</title></svg>' + ' '.repeat(2 * 1024 * 1024);
+  vi.mocked(mermaid.render).mockResolvedValueOnce({ svg, diagramType: 'flowchart' });
+  const view = render(<MermaidSvg code={code} ariaLabel="large" />);
+  const first = await screen.findByRole('img', { name: 'large' });
+  expect(first.querySelector('title')?.textContent).toBe('Large');
+  view.unmount();
+  render(<MermaidSvg code={code} ariaLabel="again" />);
+  await screen.findByRole('img', { name: 'again' });
   expect(mermaid.render).toHaveBeenCalledTimes(2);
 });

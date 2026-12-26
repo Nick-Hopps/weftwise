@@ -6,6 +6,76 @@ import { currentIngestPhase } from '@/lib/ingest-phase';
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+function observeConnections() {
+  const sources: Source[] = [];
+  class Source extends EventTarget {
+    onerror: (() => void) | null = null;
+    onmessage: ((e: MessageEvent) => void) | null = null;
+    close = vi.fn();
+    constructor(readonly url: string) {
+      super();
+      vi.spyOn(this as EventTarget, 'addEventListener');
+      vi.spyOn(this as EventTarget, 'removeEventListener');
+      sources.push(this);
+    }
+    expectReleased() {
+      const registered = vi.mocked(this.addEventListener).mock.calls;
+      expect(registered.length).toBeGreaterThan(0);
+      expect(vi.mocked(this.removeEventListener).mock.calls).toEqual(registered);
+      expect(this.onmessage).toBeNull();
+      expect(this.onerror).toBeNull();
+      expect(this.close).toHaveBeenCalledOnce();
+    }
+  }
+  vi.stubGlobal('EventSource', Source);
+  return sources;
+}
+
+it('只在合成终态关闭并解绑任务流，晚到错误不把完成标记为断线', () => {
+  const sources = observeConnections();
+  const { result, unmount } = renderHook(() => useJobStream('a', 0, 'full'));
+  const source = sources[0];
+  const late = source.onerror!;
+  act(() => source.dispatchEvent(new MessageEvent('job:failed', { lastEventId: 'prior', data: '{}' })));
+  expect(source.close).not.toHaveBeenCalled();
+  act(() => source.dispatchEvent(new MessageEvent('job:completed', { lastEventId: 'final', data: '{}' })));
+  act(late);
+  expect(result.current.disconnected).toBe(false);
+  expect(result.current.status).toBe('completed');
+  source.expectReleased();
+  unmount();
+  source.expectReleased();
+});
+
+it('重连后旧连接不能追加消息或关闭新连接，切换和卸载都释放当前订阅', () => {
+  vi.useFakeTimers();
+  const sources = observeConnections();
+  const { result, rerender, unmount } = renderHook((id) => useJobStream(id), { initialProps: 'a' });
+  const old = sources[0];
+  const staleError = old.onerror!;
+  const staleMessage = old.onmessage!;
+  act(() => {
+    staleMessage(new MessageEvent('message', { lastEventId: 'live', data: '{"message":"live"}' }));
+    staleError();
+    vi.advanceTimersByTime(2001);
+  });
+  expect(sources[1].url).toContain('lastEventId=live');
+  act(() => {
+    staleMessage(new MessageEvent('message', { lastEventId: 'stale', data: '{"message":"stale"}' }));
+    staleError();
+    vi.advanceTimersByTime(2001);
+  });
+  expect(result.current.latestMessage).toBe('live');
+  expect(sources).toHaveLength(2);
+  expect(sources[1].close).not.toHaveBeenCalled();
+  old.expectReleased();
+  rerender('b');
+  sources[1].expectReleased();
+  unmount();
+  sources[2].expectReleased();
 });
 
 it('SSE 收到核查事件时能更新阶段', () => {

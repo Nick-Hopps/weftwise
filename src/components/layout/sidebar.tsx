@@ -1,7 +1,7 @@
 'use client';
 
 import { MotionDisclosure } from '@/components/ui/motion-disclosure';
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
@@ -80,7 +80,7 @@ function formatGroupName(raw: string): string {
 export function useSidebarSections(mobile = false) {
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [sections, setSections] = useState({ sources: mobile, tags: false });
-  return { collapsedGroups, setCollapsedGroups, sections, setSections };
+  return useMemo(() => ({ collapsedGroups, setCollapsedGroups, sections, setSections }), [collapsedGroups, sections]);
 }
 
 interface SidebarProps {
@@ -94,7 +94,7 @@ export function MobileSidebar({ onNavigate }: { onNavigate: () => void }) {
   return <Sidebar state={state} onNavigate={onNavigate} />;
 }
 
-export function Sidebar({ onNavigate, active = true, state }: SidebarProps) {
+export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state }: SidebarProps) {
   const { t } = useI18n();
   const { key } = useShortcuts();
   const pathname = usePathname();
@@ -409,4 +409,4 @@ export function Sidebar({ onNavigate, active = true, state }: SidebarProps) {
       </div>
     </aside>
   );
-}
+});

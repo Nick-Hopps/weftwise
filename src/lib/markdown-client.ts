@@ -1,12 +1,7 @@
 'use client';
 
 import React, { createElement } from 'react';
-import { unified } from 'unified';
-import remarkParse from 'remark-parse';
-import remarkFrontmatter from 'remark-frontmatter';
-import remarkGfm from 'remark-gfm';
 import remarkRehype from 'remark-rehype';
-import remarkMath from 'remark-math';
 import rehypeReact from 'rehype-react';
 import katex from 'katex';
 import { renderCache } from './render-cache';
@@ -21,7 +16,7 @@ import { CalloutIcon } from '@/components/wiki/callout-icon';
 import { QuizBlock, type QuizInteractiveContext } from '@/components/wiki/quiz-block';
 import { InlineMathButton, InlineMathTools, ReadingCode, ReadingFormula, ReadingImage } from '@/components/wiki/reading-media';
 import { rehypeReadingMedia } from './reading-media';
-import { remarkArticleHeadings } from '@/lib/article-toc';
+import { createArticleParser, remarkArticleHeadings } from '@/lib/article-toc';
 import { normalizeMathDelimiters } from './math-delimiters';
 
 // ---------------------------------------------------------------------------
@@ -597,7 +592,7 @@ export interface RenderOptions {
   interactive?: QuizInteractiveContext;
 }
 
-const mathCache = renderCache(2000);
+const mathCache = renderCache<string>(2000, 4 * 1024 * 1024, html => html.length);
 
 // HAST 只传 TeX。注入点只接收 KaTeX 的输出，不接受 Markdown 提供的 HTML。
 const KatexLeaf = React.memo(function KatexLeaf({
@@ -658,6 +653,19 @@ function WikiLinkAnchorRenderer(
   return createElement('a', props);
 }
 
+// Chromium 会为离线图片的 srcset 注册视口监听，React 放弃这棵树时不会触发移除。
+// 新建图片在提交时才赋值。SSR 和水合沿用原有声明，后续更新仍交给同一条路径。
+const subscribeNothing = () => () => {};
+
+function DensityImage({ srcSet, ...props }: React.ComponentPropsWithoutRef<'img'> & { srcSet: string }) {
+  const hydrating = React.useSyncExternalStore(subscribeNothing, () => false, () => true);
+  const [serverMarkup] = React.useState(hydrating);
+  const attach = React.useCallback((img: HTMLImageElement | null) => {
+    if (img && img.getAttribute('srcset') !== srcSet) img.setAttribute('srcset', srcSet);
+  }, [srcSet]);
+  return createElement('img', serverMarkup ? { ...props, srcSet } : { ...props, ref: attach });
+}
+
 // vault 资产图只给一个 2x 候选：浏览器按像素的一半作为固有尺寸，Retina 下仍是 1:1 清晰。
 // 示意图入库时已缩到小像素（长边 640），靠这条才显示成约 320 宽；
 // 插画像素大，一半仍宽于正文栏，照旧由 max-width 约束。站外图片不动。
@@ -676,7 +684,7 @@ function AssetImageRenderer(props: React.ComponentPropsWithoutRef<'img'>) {
   if (typeof src !== 'string' || !src.startsWith('/api/assets/') || /\s|^,|,$/.test(src)) {
     return createElement('img', props);
   }
-  return createElement('img', { ...rest, srcSet: `${src} 2x` });
+  return createElement(DensityImage, { ...rest, srcSet: `${src} 2x` });
 }
 
 function MermaidRenderer({ code = '', ...block }: { code?: string }) {
@@ -736,8 +744,7 @@ export function renderMarkdown(
 
   // mdast 阶段：remark-math（可选）必须先于 wikilink 扫描，
   // 这样 $…$ 先被切成 math 节点，wikilink 扫描器（只处理 [[…]] 文本）碰不到公式内部。
-  let remark = unified().use(remarkParse).use(remarkFrontmatter, ['yaml']).use(remarkGfm);
-  if (enableMath) remark = remark.use(remarkMath);
+  let remark = createArticleParser(enableMath);
   if (options?.headingAnchors) remark = remark.use(remarkArticleHeadings);
   remark = remark.use(createRemarkCallouts()).use(createRemarkMermaid()).use(createRemarkWikiLinks(resolver));
   if (options?.selectionBlocks) remark = remark.use(createRemarkSelectionBlocks());

@@ -39,7 +39,7 @@ import { usePageReadBeacon } from './use-page-read-beacon';
 import { ArticleToc } from './article-toc';
 import { SectionLabel } from '@/components/ui/panel';
 import { useApiFetch } from '@/lib/api-fetch';
-import { findScrollContainer, restoreViewportTop, viewportTopWithin } from '@/lib/scroll-anchor';
+import { findScrollContainer, firstBlockBelow, restoreViewportTop, viewportTopWithin } from '@/lib/scroll-anchor';
 import { extractArticleToc, type ArticleTocHeading } from '@/lib/article-toc';
 import type { PageSourceDoc, ReadingConnectionsData, ReadingFooterData, ReadingScope } from '@/lib/contracts';
 import { useI18n } from '@/components/i18n-provider';
@@ -160,8 +160,8 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
         if (container && container.scrollTop > 0) {
           const inset = readingInset(root);
           const top = container.getBoundingClientRect().top + inset;
-          const block = Array.from(root.querySelectorAll<HTMLElement>('[data-md-block-start]')).find(
-            (el) => el.getBoundingClientRect().bottom > top + 32,
+          const block = firstBlockBelow(
+            root.querySelectorAll<HTMLElement>('[data-md-block-start]'), top + 32,
           );
           if (block)
             layoutAnchor.current = {
@@ -192,8 +192,9 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   );
   const setOpenSource = dock?.setOpenSource;
   useEffect(() => {
-    if (!setOpenSource) return;
-    setOpenSource(canSplit ? () => openSource : null);
+    // 停靠栏跨页常驻。重复派发相同的空值会让 React 在跳过渲染时保留待处理更新。
+    if (!canSplit || !setOpenSource) return;
+    setOpenSource(() => openSource);
     return () => setOpenSource(null);
   }, [setOpenSource, canSplit, openSource]);
   // 临时单栏可能仍带着上一篇的滚动偏移，不能用它补偿第一帧分栏。
@@ -289,9 +290,13 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const notesCount = pageHighlights.highlights.length + explainCards.cards.length;
   const setNotesCount = dock?.setNotesCount;
   useEffect(() => {
-    setNotesCount?.(notesCount);
+    if (notesCount > 0) setNotesCount?.(notesCount);
   }, [setNotesCount, notesCount]);
-  useEffect(() => () => setNotesCount?.(0), [setNotesCount]);
+  // 只在最后一条批注消失或页面退出时清零，正数之间变化不插入一次 0。
+  const hasNotes = notesCount > 0;
+  useEffect(() => {
+    if (hasNotes && setNotesCount) return () => setNotesCount(0);
+  }, [setNotesCount, hasNotes]);
   const [failure, setFailure] = useState<string | null>(null);
   const [retainedCard, setRetainedCard] = useState<string | null>(null);
   const notice = failure || (retainedCard && t('explainCard.mergeRetained'));

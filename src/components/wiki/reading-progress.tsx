@@ -3,8 +3,9 @@
 import { createPortal } from 'react-dom';
 import { measureBody } from './reading-position';
 import { useReadingDock } from '@/components/layout/reading-dock';
+import { useDistinctState } from '@/hooks/use-distinct-state';
 import { useI18n } from '@/components/i18n-provider';
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, type RefObject } from 'react';
 
 export function calculateReadingProgress(
   scrollTop: number,
@@ -24,7 +25,7 @@ interface ReadingProgressProps {
 export function ReadingProgress({ containerRef, useContainerScroll = false }: ReadingProgressProps) {
   const { t } = useI18n();
   const slots = useReadingDock()?.slots;
-  const [progress, setProgress] = useState(0);
+  const [progress, setProgress] = useDistinctState(0);
 
   useEffect(() => {
     const article = containerRef.current;
@@ -33,8 +34,9 @@ export function ReadingProgress({ containerRef, useContainerScroll = false }: Re
 
     let frame = 0;
     const update = () => {
-      cancelAnimationFrame(frame);
+      if (frame) return;
       frame = requestAnimationFrame(() => {
+        frame = 0;
         setProgress(measureBody(article, scroller).progress);
       });
     };
@@ -62,7 +64,7 @@ export function ReadingProgress({ containerRef, useContainerScroll = false }: Re
       window.removeEventListener('resize', update);
       observer?.disconnect();
     };
-  }, [containerRef, useContainerScroll]);
+  }, [containerRef, useContainerScroll, setProgress]);
 
   return (
     <>
@@ -80,7 +82,7 @@ export function ReadingProgress({ containerRef, useContainerScroll = false }: Re
               aria-valuenow={Math.round(progress)}
               className="h-1 overflow-hidden rounded-full bg-subtle"
             >
-              <div className="h-full rounded-full bg-accent" style={{ width: progress + '%' }} />
+              <div className="h-full origin-left rounded-full bg-accent" style={{ transform: `scaleX(${progress / 100})` }} />
             </div>
           </div>,
           slots.progress,
@@ -88,8 +90,8 @@ export function ReadingProgress({ containerRef, useContainerScroll = false }: Re
       <div className="sticky top-0 z-10 h-0 w-full" data-reading-progress aria-hidden>
         <div className="h-0.5 w-full bg-transparent">
           <div
-            className="h-full bg-accent transition-[width] duration-fast ease-standard"
-            style={{ width: `${progress}%` }}
+            className="h-full origin-left bg-accent transition-transform duration-fast ease-standard"
+            style={{ transform: `scaleX(${progress / 100})` }}
           />
         </div>
       </div>

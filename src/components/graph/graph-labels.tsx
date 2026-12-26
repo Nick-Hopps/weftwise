@@ -57,11 +57,15 @@ export function GraphLabels({ cy, selected }: { cy: Core; selected?: string }) {
       for (const { id, x, y, width } of placeLabels(points, box.width, box.height, blocked)) {
         const el = buttons.get(id)!;
         // 全局按钮 transform 有回弹过渡。位置必须逐帧与节点同步。
-        el.style.translate = Math.round(x) + 'px ' + Math.round(y) + 'px';
-        el.style.width = width + 'px';
+        const translate = Math.round(x) + 'px ' + Math.round(y) + 'px';
+        if (el.style.translate !== translate) el.style.translate = translate;
+        if (el.style.width !== width + 'px') el.style.width = width + 'px';
         visible.add(id);
       }
-      for (const [id, el] of buttons) el.hidden = !visible.has(id!);
+      for (const [id, el] of buttons) {
+        const hidden = !visible.has(id!);
+        if (el.hidden !== hidden) el.hidden = hidden;
+      }
     }
     cy.on('render', draw);
     draw();

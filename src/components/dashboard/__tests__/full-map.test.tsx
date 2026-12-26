@@ -59,8 +59,9 @@ it('证据链接定位到当前主题，Esc 优先关闭证据再退出全图', 
 
 it('从局部图展开时保留当前页，改变窗口尺寸后重新适配，关闭则停止适配', () => {
   const onClose = vi.fn();
-  const { unmount } = render(<FullMap currentSlug="neural" onClose={onClose} />);
-  expect(graph.use).toHaveBeenCalledWith(expect.anything(), 'neural', 'overview');
+  const initialLayout = { current: null };
+  const { unmount } = render(<FullMap currentSlug="neural" onClose={onClose} initialLayout={initialLayout} />);
+  expect(graph.use).toHaveBeenCalledWith(expect.anything(), 'neural', 'overview', { initialLayout, closing: false });
   expect(graph.fit).not.toHaveBeenCalled();
   fireEvent(window, new Event('resize'));
   expect(graph.resize).toHaveBeenCalledOnce();

@@ -700,8 +700,8 @@ function ChatSession({
           )}
         </div>
       ) : (
+        // 首答绑定编号时沿用当前列表。主动切换会话由上面的恢复流程清空或卸载列表。
         <MessageList
-          key={currentConversationId ?? 'none'}
           messages={messages}
           isStreaming={isLoading}
           hasPage={!!attachedPage}

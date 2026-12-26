@@ -33,6 +33,17 @@ describe('isNearMessageListBottom', () => {
 });
 
 describe('updateMessageScrollFollowState', () => {
+  it.each([true, false])('列表缩短使滚动位置收紧到底部时，保留原跟随状态 %s', (followsBottom) => {
+    expect(updateMessageScrollFollowState({
+      followsBottom,
+      previousScrollTop: 600,
+    }, {
+      scrollTop: 399.75,
+      clientHeight: 300,
+      scrollHeight: 700,
+    })).toEqual({ followsBottom, previousScrollTop: 399.75 });
+  });
+
   it('stops following as soon as the user scrolls upward, even inside the bottom threshold', () => {
     expect(updateMessageScrollFollowState({
       followsBottom: true,
@@ -44,6 +55,31 @@ describe('updateMessageScrollFollowState', () => {
     })).toEqual({
       followsBottom: false,
       previousScrollTop: 599,
+    });
+  });
+
+  it('上拖 1 px 后相同位置的迟到滚动通知不会恢复跟随，实际回底后才恢复', () => {
+    const metrics = { scrollTop: 599, clientHeight: 400, scrollHeight: 1000 };
+    const paused = updateMessageScrollFollowState({ followsBottom: true, previousScrollTop: 600 }, metrics);
+    const repeated = updateMessageScrollFollowState(paused, metrics);
+    expect(repeated).toEqual({ followsBottom: false, previousScrollTop: 599 });
+    expect(updateMessageScrollFollowState(repeated, { ...metrics, scrollTop: 600 }).followsBottom).toBe(true);
+  });
+
+  it('上限存在亚像素舍入时，真实向上拖动优先于底部容差', () => {
+    const state = { followsBottom: true, previousScrollTop: 600.4 };
+    const metrics = { scrollTop: 599.4, clientHeight: 300, scrollHeight: 900 };
+    const paused = updateMessageScrollFollowState(state, metrics, -1);
+    expect(paused).toEqual({ followsBottom: false, previousScrollTop: 599.4 });
+    expect(updateMessageScrollFollowState(paused, metrics)).toEqual(paused);
+  });
+
+  it('重排后向下拖回新底部，旧位置高于新上限也能恢复跟随', () => {
+    const state = { followsBottom: false, previousScrollTop: 600 };
+    const metrics = { scrollTop: 499.75, clientHeight: 300, scrollHeight: 800 };
+    expect(updateMessageScrollFollowState(state, metrics, 8)).toEqual({
+      followsBottom: true,
+      previousScrollTop: 499.75,
     });
   });
 

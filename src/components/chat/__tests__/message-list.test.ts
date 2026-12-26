@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 // MessageCitations 的 wiki 行用 router.push 跳转；静态渲染只需要一个可用的 router 对象。
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+import MarkdownText from '@/components/chat/markdown-text';
 import {
-  MarkdownText,
   MessageCitations,
   UserMessageReferenceCapsule,
 } from '@/components/chat/message-list';

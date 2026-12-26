@@ -1,10 +1,19 @@
 'use client';
 
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
-import { restoreViewportTop, viewportTopWithin } from '@/lib/scroll-anchor';
+import { firstBlockBelow, restoreViewportTop, viewportTopWithin } from '@/lib/scroll-anchor';
+
+// 目录在容器或阅读布局的直接子级。停靠时不应为了确认它缺席而逐帧搜索整篇正文。
+function compactToc(root: Element): Element | null {
+  for (const child of root.children) {
+    if (child.classList.contains('wiki-article-toc-compact')) return child;
+    if (child.classList.contains('wiki-reading-layout')) return compactToc(child);
+  }
+  return null;
+}
 
 export function readingInset(root: HTMLElement | null) {
-  return root?.querySelector('.wiki-article-toc-compact')?.getBoundingClientRect().height ?? 0;
+  return root ? compactToc(root)?.getBoundingClientRect().height ?? 0 : 0;
 }
 
 /**
@@ -48,16 +57,8 @@ export function useReadingResizeAnchor<T extends HTMLElement>(
         anchor = undefined;
         return;
       }
-      // 块按正文顺序排列。长文章每次滚动只读取对数级别的几何信息。
       const line = scroll.getBoundingClientRect().top + currentInset + 32;
-      let lo = 0;
-      let hi = blocks.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1;
-        if (blocks[mid].getBoundingClientRect().bottom <= line) lo = mid + 1;
-        else hi = mid;
-      }
-      const block = blocks[lo];
+      const block = firstBlockBelow(blocks, line);
       anchor = block ? { block, offset: viewportTopWithin(scroll, block) - currentInset } : undefined;
     };
 
@@ -106,7 +107,7 @@ export function useReadingResizeAnchor<T extends HTMLElement>(
       scroll.addEventListener('wheel', release, { passive: true });
       timer = window.setTimeout(release, 1500);
     }
-    const toc = root.querySelector('.wiki-article-toc-compact');
+    const toc = compactToc(root);
     if (toc) observer.observe(toc);
     const onScroll = () => {
       if (frame === undefined) frame = requestAnimationFrame(measure);

@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, type RefObject } from 'react';
+import { useDistinctState } from './use-distinct-state';
 import {
   normalizeSelectionText,
   truncateForContext,
@@ -50,7 +51,7 @@ export interface SelectionInfo {
 export function useTextSelection(
   containerRef: RefObject<HTMLElement | null>,
 ): SelectionInfo | null {
-  const [selection, setSelection] = useState<SelectionInfo | null>(null);
+  const [selection, setSelection] = useDistinctState<SelectionInfo | null>(null);
 
   useEffect(() => {
     const compute = () => {
@@ -200,7 +201,7 @@ export function useTextSelection(
       window.removeEventListener('scroll', onInvalidate, true);
       window.removeEventListener('resize', onInvalidate);
     };
-  }, [containerRef]);
+  }, [containerRef, setSelection]);
 
   return selection;
 }

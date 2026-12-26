@@ -28,7 +28,8 @@ export function PanelResizer({
 }: PanelResizerProps) {
   const start = usePointerDrag(active);
   const direction = side === 'left' ? 1 : -1;
-  const resize = (value: number) => onChange(Math.min(max, Math.max(min, Math.round(value))));
+  const clamp = (value: number) => Math.min(max, Math.max(min, Math.round(value)));
+  const resize = (value: number) => onChange(clamp(value));
   return (
     <div
       role="separator"
@@ -43,21 +44,45 @@ export function PanelResizer({
         side === 'left' ? '-right-0.5' : '-left-0.5',
       )}
       onPointerDown={(event) => {
-        if (event.button !== 0) return;
+        if (!active || event.button !== 0) return;
         const actual = event.currentTarget.parentElement?.getBoundingClientRect().width;
         if (actual && actual < min) return;
         const initial = actual || width;
         const x = event.clientX;
         event.preventDefault();
-        onDrag(true);
+        // 首次移动立即响应。高频输入只提交每帧最后的有效宽度，收尾时不丢最后一次移动。
+        let frame: number | undefined;
+        let pending: number | undefined;
+        let applied: number | undefined;
+        const flush = () => {
+          if (pending === undefined || pending === applied) return;
+          applied = pending;
+          onChange(applied);
+        };
+        const update = () => {
+          frame = undefined;
+          if (pending === applied) return;
+          frame = requestAnimationFrame(update);
+          flush();
+        };
         start(
           event.pointerId,
           'col-resize',
           (move) => {
-            resize(initial + direction * (move.clientX - x));
+            pending = clamp(initial + direction * (move.clientX - x));
+            if (frame === undefined) update();
           },
-          () => onDrag(false),
+          {
+            capture: event.currentTarget,
+            finish: () => {
+              if (frame !== undefined) cancelAnimationFrame(frame);
+              flush();
+              onDrag(false);
+            },
+          },
         );
+        // start 会同步完成可能尚未结束的上一次拖动。
+        onDrag(true);
       }}
       onDoubleClick={() => onChange(defaultWidth)}
       onKeyDown={(event) => {

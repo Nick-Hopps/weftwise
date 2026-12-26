@@ -1,4 +1,6 @@
 [data-motion^="dock-"] { width: var(--dock-width); }
+/* 宽度只控制外层动画，避免拖动时让整棵导航树重算继承的变量。 */
+[data-motion^="dock-"] > * { --dock-width: initial; }
 
 /* 动效只处理视觉状态。关闭的浮层立即停止接收指针及键盘操作。 */
 [data-motion-state="closing"],
