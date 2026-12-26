@@ -126,6 +126,10 @@
 
   /* 搜索由输入行和独立滚动的结果组构成。可见高度极小时范围按钮也能滚走。 */
   .search-overlay { container: search-window / size; }
+  [data-viewport-reduced] .search-overlay[data-motion="dialog"] {
+    padding-block: clamp(0px, (var(--visible-height) - 52px) / 2, 6px);
+    padding-inline: 4px;
+  }
   .search-palette, .search-palette [cmdk-root] {
     display: flex;
     flex-direction: column;
@@ -353,11 +357,11 @@
   .search-results > h3 { margin-block: 4px; }
   .search-palette [cmdk-root] + div { display: none; }
 }
-@container search-window (height < 184px) and (width >= 470px) {
+@container search-window ((height < 184px) and (width >= 470px)) or (height < 112px) {
   .search-palette, .search-palette [cmdk-root] { height: 100%; }
   .search-palette [cmdk-root] {
     display: grid;
-    grid-template-columns: 42% minmax(0, 1fr);
+    grid-template-columns: max(148px, 42%) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
   }
   .search-palette .search-field { align-self: center; border-bottom: 0; }
@@ -369,6 +373,19 @@
   .search-palette .search-preview { display: none; }
   .search-palette .search-new-tab { display: inline-flex; }
   .search-palette .search-snippet { display: -webkit-box; }
+}
+@container search-window (height < 112px) {
+  .search-results [cmdk-list] { padding-inline: 2px; }
+  .search-results [cmdk-item] { min-height: 44px; padding: 4px; gap: 4px; }
+  .search-results [cmdk-item] > svg:last-child { display: none; }
+  .search-results .search-snippet { margin-top: 0; -webkit-line-clamp: 1; }
+}
+@container search-window (height < 112px) and (width < 470px) {
+  /* 输入框和两个图标至少占 148px。装饰图标和范围按钮留白让给结果。 */
+  .search-palette .search-field { padding-inline: 4px 0; gap: 2px; }
+  .search-field > svg { display: none; }
+  .search-results > [role="group"] { margin-inline: 0; align-self: stretch; }
+  .search-results [aria-pressed] { flex: 1; min-width: 0; padding-inline: 2px; overflow-wrap: anywhere; }
 }
 @container search-window (height <= 52px) {
   .search-results > [role="group"] { margin-block: 0; padding-block: 0; }
