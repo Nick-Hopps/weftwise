@@ -9,7 +9,7 @@
  * 避免对同一 jobId 新开第二条 EventSource。
  */
 
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -43,6 +43,10 @@ interface JobDetailDialogProps {
 }
 
 const FOLLOW_THRESHOLD = 24;
+
+function logSize(el: HTMLDivElement) {
+  return { content: el.scrollHeight, viewport: el.clientHeight };
+}
 
 // 每一行都是同尺寸同笔画的语义图标：工具行取工具图标，语气行取语气图标，
 // 其余普通进度行按事件类型前缀取阶段图标——不再退化成一个视觉上割裂的小圆点。
@@ -97,8 +101,7 @@ function JobDetailBody({ jobId, events, status, onClose, label, attempt }: JobDe
   const focusRef = useDialogFocus(open, true, onClose);
   const { t } = useI18n();
   const logRef = useRef<HTMLDivElement>(null);
-  const atBottomRef = useRef(true);
-  const lastBottom = useRef(0);
+  const previousSize = useRef({ content: 0, viewport: 0 });
   const [copied, setCopied] = useState(false);
   const [errorExpanded, setErrorExpanded] = useState(true);
 
@@ -118,27 +121,18 @@ function JobDetailBody({ jobId, events, status, onClose, label, attempt }: JobDe
 
   const jobError = parseJobError(jobQuery.data?.resultJson);
 
-  // 新日志到达时自动滚到底（仅当用户当前已在底部，避免打断手动上滚）
-  useEffect(() => {
+  // 在 scroll 通知前，用追加前的尺寸核对实际位置，兼顾同帧上翻与回底。
+  useLayoutEffect(() => {
     if (!open) return;
     const el = logRef.current;
-    if (!el || !atBottomRef.current) return;
-    // 追加与手动上滚可能落在同一帧，此时 scroll 事件尚未派发。
-    if (lastBottom.current - el.scrollTop >= FOLLOW_THRESHOLD) {
-      atBottomRef.current = false;
-      return;
-    }
-    el.scrollTop = el.scrollHeight;
-    lastBottom.current = el.scrollTop;
-  }, [rows.length, open]);
-
-  const handleScroll = () => {
-    const el = logRef.current;
     if (!el) return;
-    // 阈值内的小幅上翻不能重置比较起点，下一次移动可能早于滚动通知。
-    lastBottom.current = Math.max(0, el.scrollHeight - el.clientHeight);
-    atBottomRef.current = lastBottom.current - el.scrollTop < FOLLOW_THRESHOLD;
-  };
+    const before = previousSize.current;
+    const current = logSize(el);
+    // 视口变高会压低原来的滚动上限，变矮则不会自动抬高 scrollTop。
+    const bottom = Math.max(0, before.content - Math.max(before.viewport, current.viewport));
+    previousSize.current = current;
+    if (bottom - el.scrollTop < FOLLOW_THRESHOLD) el.scrollTop = current.content;
+  }, [rows.length, open]);
 
   const copyError = async () => {
     if (!jobError) return;
@@ -199,7 +193,7 @@ function JobDetailBody({ jobId, events, status, onClose, label, attempt }: JobDe
           </div>
           <div
             ref={logRef}
-            onScroll={handleScroll}
+            onScroll={event => { previousSize.current = logSize(event.currentTarget); }}
             className="min-h-0 flex-1 overflow-y-auto px-3 py-2"
           >
             {rows.length === 0 ? (

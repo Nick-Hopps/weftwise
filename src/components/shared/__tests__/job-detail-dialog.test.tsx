@@ -44,12 +44,17 @@ function scrollingLog() {
   const update = mount(events);
   const list = screen.getByText('First').parentElement!.parentElement!;
   let height = 800;
+  let viewport = 200;
   let top = 0;
   Object.defineProperties(list, {
     scrollHeight: { get: () => height },
-    clientHeight: { value: 200 },
-    scrollTop: { get: () => top, set: (value: number) => { top = Math.min(height - 200, value); } },
+    clientHeight: { get: () => viewport },
+    scrollTop: { get: () => top, set: (value: number) => { top = Math.min(height - viewport, value); } },
   });
+  const resize = (size: number) => {
+    viewport = size;
+    top = Math.min(top, height - viewport);
+  };
   const append = () => {
     height += 30;
     events = [...events, line(String(height))];
@@ -57,8 +62,53 @@ function scrollingLog() {
   };
   append();
   expect(top).toBe(630);
-  return { list, append };
+  return { list, append, resize };
 }
+
+it('暂停后手动回到原底部，在 scroll 通知前追加仍继续跟随', () => {
+  const { list, append } = scrollingLog();
+  list.scrollTop = 500;
+  fireEvent.scroll(list);
+  list.scrollTop = 630;
+  append();
+  expect(list.scrollTop).toBe(660);
+  fireEvent.scroll(list);
+  append();
+  expect(list.scrollTop).toBe(690);
+});
+
+it('暂停期间仍更新底部，回到更早的旧底部不恢复跟随', () => {
+  const { list, append } = scrollingLog();
+  list.scrollTop = 500;
+  fireEvent.scroll(list);
+  append();
+  append();
+  list.scrollTop = 630;
+  append();
+  expect(list.scrollTop).toBe(630);
+  list.scrollTop = 720;
+  append();
+  expect(list.scrollTop).toBe(750);
+});
+
+it.each([300, 100])('日志视口从 200 调至 %i 后同帧追加，浏览器限制滚动位置不算手动上翻', size => {
+  const { list, append, resize } = scrollingLog();
+  resize(size);
+  expect(list.scrollTop).toBe(Math.min(630, 830 - size));
+  append();
+  expect(list.scrollTop).toBe(860 - size);
+  fireEvent.scroll(list);
+  append();
+  expect(list.scrollTop).toBe(890 - size);
+});
+
+it('视口变高后继续上翻达到阈值，保持手动位置', () => {
+  const { list, append, resize } = scrollingLog();
+  resize(300);
+  list.scrollTop = 506;
+  append();
+  expect(list.scrollTop).toBe(506);
+});
 
 it('同帧新日志不能覆盖向上翻阅，主动回到底部后继续跟随', () => {
   const { list, append } = scrollingLog();
