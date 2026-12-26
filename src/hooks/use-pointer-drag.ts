@@ -5,6 +5,8 @@ import { useCallback, useLayoutEffect, useRef } from 'react';
 interface DragOptions {
   /** 仅用于已阻止默认选区、无子链接点击需求的手柄。 */
   capture?: HTMLElement;
+  /** 有可点击子链接的触控区域沿用浏览器的隐式捕获，只在区域内临时禁选。 */
+  styleTarget?: HTMLElement;
   /** 失焦或外层主动中断没有事件。仅 pointerup 表示用户正常松手。 */
   finish?: (event?: PointerEvent) => void;
 }
@@ -28,13 +30,13 @@ export function usePointerDrag(active: boolean) {
     pointerId: number,
     cursor: string,
     move: (event: PointerEvent) => void,
-    { capture, finish }: DragOptions = {},
+    { capture, styleTarget, finish }: DragOptions = {},
   ) => {
     if (!active) return;
     stop.current?.();
     // 捕获成功时光标跟随手柄，避免整篇正文继承临时样式并重算。
     const handle = capturePointer(capture, pointerId);
-    const style = (handle ?? document.body).style;
+    const style = (handle ?? styleTarget ?? document.body).style;
     const previous = { cursor: style.cursor, userSelect: style.userSelect };
     const onMove = (event: PointerEvent) => {
       if (event.pointerId === pointerId) move(event);

@@ -16,6 +16,8 @@
 
 ## 核心约束与边界
 
+- **探索首页** 局部图的空白处允许浏览器纵向滚动与双指缩放。扩大节点触控区时，`map-label` 的平移原点须匹配节点半径。横屏时给缩放工具留出空间，双栏预览与图谱等高。
+
 - **鉴权与 CSRF**：写接口与敏感读接口顶部必须调用 `requireAuth(request)`；浏览器发起的 POST/PUT/PATCH/DELETE 同时调用 `requireCsrf(request)`。SSE 因 EventSource 无法发自定义 header，允许 `?apiKey=` 兜底（`src/server/middleware/auth.ts`）。
 - **Subject 解析**：工作区上下文路由统一调用 `resolveSubjectFromRequest(request, { required, body })`（ID 优先于 slug；未知 ID 404；缺失且 `required: true` 返回 400，非必填走只读 `getFallbackSubject()`）。路径资源 ID 路由按实体归属校验，跨 subject 统一 404。
 - **页面身份同步**：`(app)/page.tsx`、`(app)/wiki/[...slug]/page.tsx`、`(app)/sources/[id]/page.tsx` 由服务端解析主题后挂载 `PageSubjectSync` 同步客户端 store/cookie；Wiki 路由共用 `locatePage`（当前主题 → alias 重定向 → 无显式 `?s=` 且仅一个其他主题命中时直接渲染 → 多命中提示 → 404）。

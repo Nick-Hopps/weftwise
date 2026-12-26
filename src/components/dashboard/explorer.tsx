@@ -70,7 +70,7 @@ export function Explorer({ data, subjectSlug }: { data: Exploration; subjectSlug
         <h2 id="explore-heading" className="mr-auto text-base font-semibold">
           {t('explore.network')}
         </h2>
-        <div className="flex min-w-0 max-w-full items-center gap-1">
+        <div className="explorer-controls flex min-w-0 max-w-full items-center gap-1">
           <IconButton
             size="sm"
             disabled={!trail.length}
@@ -141,7 +141,7 @@ export function Explorer({ data, subjectSlug }: { data: Exploration; subjectSlug
                 </span>
                 <Link
                   href={href}
-                  className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-foreground-secondary hover:bg-subtle focus-ring"
+                  className="grid h-11 w-11 shrink-0 place-items-center rounded-md text-foreground-secondary hover:bg-subtle focus-ring lg:h-8 lg:w-8"
                   title={t('explore.open')}
                   aria-label={t('explore.open')}
                 >
@@ -192,7 +192,7 @@ export function Explorer({ data, subjectSlug }: { data: Exploration; subjectSlug
                         type="button"
                         title={page.title}
                         aria-label={t('explore.focus', { name: page.title })}
-                        className="flex min-h-9 min-w-0 flex-1 items-center gap-2.5 rounded-md px-2 text-left text-[13px] focus-ring"
+                        className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-md px-2 text-left text-[13px] focus-ring lg:min-h-9"
                         onClick={(e) => {
                           if (!e.detail) pendingFocus.current = 'preview';
                           visit(page.slug);
@@ -211,7 +211,7 @@ export function Explorer({ data, subjectSlug }: { data: Exploration; subjectSlug
                         href={withSubjectParam('/wiki/' + page.slug, subjectSlug)}
                         aria-label={t('explore.read', { name: page.title })}
                         title={t('explore.read', { name: page.title })}
-                        className="explore-direct grid h-8 w-8 shrink-0 place-items-center rounded-md text-foreground-tertiary transition-colors hover:bg-subtle hover:text-accent-strong focus-ring"
+                        className="explore-direct grid h-11 w-11 shrink-0 place-items-center rounded-md text-foreground-tertiary transition-colors hover:bg-subtle hover:text-accent-strong focus-ring lg:h-8 lg:w-8"
                       >
                         <ArrowUpRight aria-hidden className="h-3.5 w-3.5" />
                       </Link>
@@ -269,7 +269,8 @@ function Neighborhood({
     const el = field.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const measure = () => {
-      if (el.clientWidth && el.clientHeight) setSize({ width: el.clientWidth, height: el.clientHeight });
+      const { clientWidth: width, clientHeight: height } = el;
+      if (width && height) setSize((old) => old.width === width && old.height === height ? old : { width, height });
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -324,7 +325,8 @@ function Neighborhood({
   const pointStyle = (p: Position) => ({ left: p.x + '%', top: p.y + '%' });
   const clamp = (n: number, limit: number) => Math.min(limit, Math.max(-limit, n));
   const drag = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    if (e.isPrimary === false || e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    const touch = e.pointerType === 'touch';
     const node = (e.target as Element).closest<HTMLElement>('[data-node]')?.dataset.node;
     const x = e.clientX,
       y = e.clientY;
@@ -332,7 +334,11 @@ function Neighborhood({
     startDrag(e.pointerId, 'grabbing', (event) => {
       const dx = event.clientX - x,
         dy = event.clientY - y;
-      if (!dragging.current && Math.hypot(dx, dy) < 4) return;
+      if (!dragging.current) {
+        if (Math.hypot(dx, dy) < (touch ? 8 : 4)) return;
+        // 空白处纵滑交给浏览器，避免收到 pointercancel 前先带偏图谱。
+        if (touch && !node && Math.abs(dy) > Math.abs(dx)) return;
+      }
       dragging.current = true;
       if (node) {
         const point = all.find((p) => p.page.slug === node);
@@ -354,7 +360,7 @@ function Neighborhood({
           x: clamp(view.x + (dx / width) * 100, 40),
           y: clamp(view.y + (dy / height) * 100, 38),
         });
-    });
+    }, { styleTarget: touch ? e.currentTarget : undefined });
   };
   const zoom = (factor: number) => setMoved({ ...view, zoom: Math.max(0.78, Math.min(2, view.zoom * factor)) });
   return (

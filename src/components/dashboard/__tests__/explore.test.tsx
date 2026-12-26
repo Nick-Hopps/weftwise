@@ -197,6 +197,46 @@ it('局部图缩放、平移、单点拖动与复位保持预览独立，拖动�
   }
 });
 
+it('手机轻触节点容许手指微移，纵滑页面不拖动背景，第二指不接管横拖', () => {
+  class TouchPointer extends MouseEvent {
+    pointerType = 'touch';
+    pointerId: number;
+    isPrimary: boolean;
+    constructor(type: string, init: PointerEventInit) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 1;
+      this.isPrimary = this.pointerId === 1;
+    }
+  }
+  vi.stubGlobal('PointerEvent', TouchPointer);
+  try {
+    render(<Explorer data={model()} subjectSlug="ml" />);
+    const field = screen.getByRole('group', { name: 'Connected pages' });
+    const node = within(field).getByRole('button', { name: 'Explore GAMMA' });
+    const left = node.style.left;
+    fireEvent.pointerDown(node, { clientX: 210, clientY: 180 });
+    fireEvent.pointerMove(window, { clientX: 215, clientY: 181 });
+    fireEvent.pointerUp(window);
+    expect(node.style.left).toBe(left);
+    fireEvent.click(node, { detail: 1 });
+    const center = within(field).getByRole('link', { name: 'Read GAMMA' });
+    const top = center.style.top;
+    fireEvent.pointerDown(field, { clientX: 100, clientY: 200 });
+    fireEvent.pointerMove(window, { clientX: 101, clientY: 184 });
+    fireEvent.pointerCancel(window);
+    expect(center.style.top).toBe(top);
+    fireEvent.pointerDown(field, { clientX: 100, clientY: 200 });
+    fireEvent.pointerDown(field, { pointerId: 2, clientX: 10, clientY: 50 });
+    fireEvent.pointerMove(window, { clientX: 120, clientY: 200 });
+    expect(parseFloat(center.style.left)).toBeGreaterThan(50);
+    expect(document.body.style.userSelect).toBe('');
+    fireEvent.pointerUp(window);
+    expect(field.style.userSelect).toBe('');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('局部图给同主题重名文章加路径，导航和预览仍依据原始身份，其他文章标题不变', () => {
   const records = pages.map((p) => (['alpha', 'gamma'].includes(p.slug) ? { ...p, title: 'Attention' } : p));
   render(<Explorer data={buildExploration('a', records, links)} subjectSlug="ml" />);
