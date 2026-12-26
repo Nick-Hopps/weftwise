@@ -85,12 +85,13 @@ it('松手后静止悬停不再逐帧测量，尺寸变化按需更新，离开�
   expect(disconnect).toHaveBeenCalled();
 });
 
-it.each(['文字换行', '图片加载', '图片失败'])('悬停时仅内容增高，%s 触发一次测量', async cause => {
+it.each(['文字换行', '图片加载', '图片失败', '展开原生详情'])('悬停时仅内容增高，%s 触发一次测量', async cause => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const { list, thumb, move, tick, view } = dragThumb();
   const text = document.createTextNode('半句');
   const media = document.createElement('img');
-  list.append(text, media);
+  const details = document.createElement('details');
+  list.append(text, media, details);
   const outside = document.createElement('div');
   const other = document.createTextNode('其他内容');
   outside.append(other);
@@ -111,6 +112,7 @@ it.each(['文字换行', '图片加载', '图片失败'])('悬停时仅内容增
   Object.defineProperty(list, 'scrollHeight', { value: 1800 });
   if (cause === '文字换行') text.data += '续写';
   else if (cause === '图片加载') fireEvent.load(media);
+  else if (cause === '展开原生详情') details.open = true;
   else fireEvent.error(media);
   await Promise.resolve();
   tick();

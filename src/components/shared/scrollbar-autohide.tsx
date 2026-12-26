@@ -163,11 +163,10 @@ export function ScrollbarAutohide() {
         // 收尾时合入本帧尚未绘制的布局变化。
         follow();
         if (!activeEl) return;
-        placement.observe(activeEl, {
-          subtree: true, characterData: true, attributeFilter: ['style', 'class'],
-        });
+        const attributeFilter = ['style', 'class', 'open'];
+        placement.observe(activeEl, { subtree: true, characterData: true, attributeFilter });
         for (let node = activeEl.parentElement; node; node = node.parentElement) {
-          placement.observe(node, { attributeFilter: ['style', 'class'] });
+          placement.observe(node, { attributeFilter });
         }
         for (const type of layoutEvents) document.addEventListener(type, onLayoutChange, true);
       }, IDLE_MS);
