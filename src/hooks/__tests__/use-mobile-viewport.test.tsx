@@ -125,6 +125,25 @@ it('没有 VisualViewport 时完全交给 CSS', () => {
   expect(size()).toBe('');
 });
 
+it('主题选择按键盘上方的可见高度切换布局，恢复、缩放和卸载不遗留短屏标记', () => {
+  const { viewport, unmount } = setup();
+  const resize = (height: number, scale = 1) => {
+    Object.assign(viewport, { height, scale });
+    viewport.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(30);
+    return root.hasAttribute('data-viewport-short');
+  };
+  expect(resize(52)).toBe(true);
+  expect(resize(184)).toBe(false);
+  expect(resize(183)).toBe(true);
+  expect(resize(74, 1.5)).toBe(false);
+  expect(resize(106)).toBe(true);
+  expect(resize(780)).toBe(false);
+  expect(resize(120)).toBe(true);
+  unmount();
+  expect(root.hasAttribute('data-viewport-short')).toBe(false);
+});
+
 it.each(['settings-nav', 'chat-pending'])('%s 在键盘收回前保留按钮布局，切换输入区或退出移动模式时释放', (name) => {
   const { viewport, rerender } = setup();
   const panel = document.createElement('div');

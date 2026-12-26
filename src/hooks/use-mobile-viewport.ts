@@ -60,6 +60,7 @@ export function useMobileViewport(active: boolean) {
       setEditingPanel(null);
       if (!root.hasAttribute('data-viewport-reduced')) return;
       delete root.dataset.viewportReduced;
+      delete root.dataset.viewportShort;
       root.style.removeProperty('--visible-height');
       root.style.removeProperty('--visible-top');
     };
@@ -85,6 +86,8 @@ export function useMobileViewport(active: boolean) {
         const top = Math.max(0, Math.min(Math.max(window.scrollY, diff), offsetTop));
         const mode = main ? 'inline' : 'overlay';
         if (root.dataset.viewportReduced !== mode) root.dataset.viewportReduced = mode;
+        // 主题菜单随内容收缩，不能用 size 容器。按实际剩余高度切换分栏。
+        root.toggleAttribute('data-viewport-short', height < 184);
         root.style.setProperty('--visible-height', (typing ? Math.max(44, height) : height) + 'px');
         root.style.setProperty('--visible-top', top + 'px');
       }
