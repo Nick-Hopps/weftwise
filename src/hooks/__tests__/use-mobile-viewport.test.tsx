@@ -198,3 +198,40 @@ it('横屏问答只剩一行时露出末尾光标，不打断中段修改、手�
     dialog.remove();
   }
 });
+
+it('Chrome 旋转时即使收起键盘也跟随草稿末行，保留手动回看和中段光标', () => {
+  const { viewport } = setup();
+  const box = document.createElement('div');
+  box.className = 'chat-input';
+  const draft = document.createElement('textarea');
+  box.append(draft);
+  document.body.append(box);
+  draft.value = '多行问题\n还在继续输入';
+  Object.defineProperty(draft, 'scrollHeight', { value: 280 });
+  const resize = (width: number, height: number, inner: number) => {
+    vi.stubGlobal('innerHeight', inner);
+    Object.assign(viewport, { width, height });
+    viewport.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(60);
+  };
+  try {
+    draft.focus();
+    draft.setSelectionRange(draft.value.length, draft.value.length);
+    resize(412, 471, 783);
+    draft.scrollTop = 0;
+    resize(863, 304, 304);
+    expect(size()).toBe('');
+    expect(draft.scrollTop).toBeGreaterThan(0);
+    draft.scrollTop = 10;
+    resize(863, 304, 304);
+    expect(draft.scrollTop).toBe(10);
+    resize(412, 783, 783);
+    expect(draft.scrollTop).toBeGreaterThan(10);
+    draft.setSelectionRange(1, 1);
+    draft.scrollTop = 5;
+    resize(863, 304, 304);
+    expect(draft.scrollTop).toBe(5);
+  } finally {
+    box.remove();
+  }
+});

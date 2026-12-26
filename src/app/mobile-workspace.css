@@ -120,6 +120,7 @@
   /* 问答始终贴着可见底边。面板只随手柄拖动，列表交给浏览器滚动。 */
   [data-motion="sheet"] { container: ask-window / size; }
   [data-motion="sheet"] > [data-motion-panel] {
+    min-height: min(440px, 100%);
     max-height: 100%;
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
@@ -138,6 +139,8 @@
     padding-bottom: 0;
   }
   [data-viewport-reduced] .chat-composer { padding-block: 4px 8px; }
+  /* Chrome 旋转时可能先收起键盘，但输入区仍有上一次编辑写入的高度。 */
+  [data-motion="sheet"] .chat-input textarea { max-height: clamp(40px, 22cqh, 140px); }
   [data-viewport-reduced] .chat-input > button { margin-top: 6px; }
   [data-viewport-reduced] .chat-input textarea {
     padding-top: 6px;
@@ -263,7 +266,12 @@
 @container search-window (height <= 52px) {
   .search-results > [role="group"] { margin-block: 0; padding-block: 0; }
 }
+@container ask-window (height < 540px) {
+  /* 消息清空后占位提示的上下留白也要能让位给草稿。 */
+  [data-ask-ai-toolbar] + div:not(.chat-composer) { padding-block: 4px; }
+}
 @container ask-window (height < 360px) {
+  [data-ask-ai-sheet-handle] { height: 22px; }
   [data-ask-ai-drag-handle] { height: 44px; }
   [data-ask-ai-toolbar] { height: 44px; }
   .chat-input { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
@@ -274,9 +282,16 @@
   .chat-actions button[aria-expanded] span { position: absolute; clip-path: inset(50%); }
 }
 
-/* 部分横屏输入法上方仅剩一行。收起键盘后各栏原位恢复，不卸载输入组件。 */
+/* 短而窄的竖屏先给输入框让出宽度，避免工具按钮挤得每行只能放两三个字。 */
 @container ask-window (height < 236px) {
-  [data-ask-ai-sheet-handle], [data-ask-ai-drag-handle] > :not(button) { display: none; }
+  [data-ask-ai-sheet-handle] { display: none; }
+}
+@container ask-window (width < 600px) and (height < 206px) {
+  [data-ask-ai-toolbar] { display: none; }
+}
+/* 部分横屏输入法上方仅剩一行。收起键盘后各栏原位恢复，不卸载输入组件。 */
+@container ask-window ((width >= 600px) and (height < 236px)) or (height < 170px) {
+  [data-ask-ai-drag-handle] > :not(button) { display: none; }
   [data-ask-ai-drag-handle] {
     position: absolute;
     right: 0;
@@ -287,7 +302,7 @@
   }
   [data-motion="sheet"] .chat-composer { padding: 4px 106px 4px 4px; }
   .chat-input { display: flex; align-items: center; }
-  .chat-input > :not(textarea, .chat-actions) { max-width: 24%; margin: 0 0 0 4px; padding-block: 0; }
+  .chat-input > :not(textarea, .chat-actions) { max-width: 18%; margin: 0 0 0 4px; padding-block: 0; }
   .chat-input > textarea { min-width: 0; flex: 1; padding-inline: 8px; }
   [data-viewport-reduced] .chat-input .chat-actions { padding: 2px; }
 }
