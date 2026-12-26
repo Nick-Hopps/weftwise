@@ -1328,7 +1328,9 @@ export const DEFAULT_WEB_SEARCH_PROVIDER = 'tavily' as const;
 export const DEFAULT_WEB_SEARCH_API_KEY = '';
 export const DEFAULT_WEB_SEARCH_MAX_RESULTS = 5;
 
-export const WebSearchProviderSchema = z.enum(['tavily']);
+export const WebSearchProviderSchema = z.enum([
+  'tavily', 'deepseek', 'brave', 'exa', 'serper', 'bocha', 'zhipu',
+]);
 // 允许空串：空 = 未配置 / 关闭联网核查（优雅降级纯自检）
 export const WebSearchApiKeySchema = z.string().trim().max(200);
 export const WebSearchMaxResultsSchema = z.number().int().min(1).max(10);
@@ -1375,6 +1377,7 @@ export const AppSettingsSchema = z.object({
 /** 工作台只显示是否配置，只有用户显式更改时才在写请求中提供新值。 */
 export const WorkspaceSettingsSchema = AppSettingsSchema.omit({ webSearchApiKey: true }).extend({
   webSearchConfigured: z.boolean(),
+  webSearchConfiguredProviders: z.array(WebSearchProviderSchema).optional(),
 });
 export type WorkspaceSettings = z.infer<typeof WorkspaceSettingsSchema>;
 

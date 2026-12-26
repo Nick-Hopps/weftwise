@@ -360,7 +360,7 @@ it('统一使用工作台视图，界面仅拿到联网配置状态，清除之�
   click('Save changes');
   await waitFor(() => expect(screen.queryByRole('checkbox')).toBeNull());
   expect(put()[0][0]).toBe(path);
-  expect(JSON.parse(String(put()[0][1]?.body))).toEqual({ webSearchApiKey: '' });
+  expect(JSON.parse(String(put()[0][1]?.body))).toEqual({ webSearchProvider: 'tavily', webSearchApiKey: '' });
 });
 
 it('关闭或切到其他分类后保存失败仍然可见，重试不丢原值，能放弃未保存的排版', async () => {
@@ -684,4 +684,47 @@ it.each([false, true])('工作区主题初始化前不默认编辑首项，显�
       ? { subjectId: 'b', startingPoint: 'Biology draft' }
       : { subjectId: 'a', startingPoint: 'Algebra draft' }],
   }]));
+});
+
+it('搜索服务单选，切换时重置未保存的密钥与移除状态，保存只更新当前服务', async () => {
+  data.webSearchConfiguredProviders = ['tavily', 'exa'];
+  mount();
+  change(search(), '博查');
+  const select = screen.getByRole('combobox', { name: 'Search provider' }) as HTMLSelectElement;
+  expect(select.value).toBe('tavily');
+  expect(Array.from(select.options, o => o.label)).toEqual([
+    'Tavily', 'DeepSeek', 'Brave Search', 'Exa', 'Serper', 'Bocha', 'Zhipu',
+  ]);
+  const input = screen.getByLabelText('API key') as HTMLInputElement;
+  fireEvent.click(screen.getByRole('checkbox'));
+  change(select, 'deepseek');
+  expect(input.disabled).toBe(false);
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(screen.getByText(/Saving without one/)).toBeTruthy();
+  change(input, 'discard-this-key');
+  change(select, 'exa');
+  expect(input.value).toBe('');
+  expect(screen.getByPlaceholderText('Configured · Leave blank to keep')).toBeTruthy();
+  expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
+  expect(put()).toHaveLength(0);
+  click('Save changes');
+  await waitFor(() => expect(writes).toEqual([{ webSearchProvider: 'exa' }]));
+  await screen.findByText('Saved');
+  change(select, 'deepseek');
+  expect(input.placeholder).toContain('DeepSeek');
+  change(input, ' ds-test-key ');
+  click('Save changes');
+  await waitFor(() => expect(writes[1]).toEqual({ webSearchProvider: 'deepseek', webSearchApiKey: 'ds-test-key' }));
+  await waitFor(() => expect(input.value).toBe(''));
+});
+
+it('编辑中的密钥固定到开始输入时的服务，设置刷新不会改变目标', async () => {
+  mount('zh-CN');
+  fireEvent.change(screen.getByRole('searchbox', { name: '搜索设置' }), { target: { value: 'Zhipu' } });
+  expect(screen.getByRole('option', { name: '智谱' })).toBeTruthy();
+  change(screen.getByLabelText('API key'), 'tavily-key');
+  act(() => { client.setQueryData(['app-settings'], { ...data, webSearchProvider: 'brave' }); });
+  await waitFor(() => expect((screen.getByRole('combobox', { name: '搜索服务' }) as HTMLSelectElement).value).toBe('tavily'));
+  click('保存更改');
+  await waitFor(() => expect(writes[0]).toEqual({ webSearchProvider: 'tavily', webSearchApiKey: 'tavily-key' }));
 });

@@ -41,7 +41,7 @@
 | `runtime/quiz-separator-guard.ts` | Enricher `[!quiz]` 答案分隔符护栏（违规重写一次 → 仍违规则确定性修复） |
 | `runtime/asset-image-guard.ts` | Enricher / Verifier 产物中 `/api/assets/` 图片行的确定性还原护栏 |
 | `runtime/revision-sources.ts` | 核对增益、补讲与核查改稿的新增外链依据并保留输入页头 |
-| `runtime/verify-page.ts` | 两段式联网核查（triage → Tavily 搜索 → apply）、`selfCheckedEntry` 定位编辑与降级链 |
+| `runtime/verify-page.ts` | 两段式联网核查（triage → 按页固定所选服务搜索 → apply）、在 `CitedSource.provider` 记录检索服务供续传、`selfCheckedEntry` 定位编辑与降级链 |
 | `runtime/supplement-page.ts` | Re-enrich 难点探针驱动正文缺口补全（校验 → 重写一次 → 回落原文） |
 | `runtime/supplement-guard.ts` | Re-enrich 补讲保真护栏（转发 `wiki/rewrite-fidelity.ts`） |
 | `runtime/commit-pending.ts` | Service-level 暂存提交入口：合并 `ctx.pending ∪ [index, log]` 并调用 Saga |

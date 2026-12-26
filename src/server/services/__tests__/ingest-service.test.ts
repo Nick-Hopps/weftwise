@@ -138,6 +138,7 @@ vi.mock('../../agents/runtime/overlay-vault', () => ({
 
 let mockCheckpointHasAny = false;
 const mockCheckpointClear = vi.fn();
+const mockCitedSources = vi.fn<() => import('../../agents/types').CitedSource[]>(() => []);
 vi.mock('../../agents/runtime/checkpoint', () => ({
   loadCheckpoint: () => ({
     getChunkSummary: () => undefined,
@@ -146,7 +147,7 @@ vi.mock('../../agents/runtime/checkpoint', () => ({
     putPlan: () => {},
     getWriterPage: () => undefined,
     putWriterPage: () => {},
-    getCitedSources: () => [],
+    getCitedSources: mockCitedSources,
     putCitedSources: () => {},
     hasAny: () => mockCheckpointHasAny,
     progress: () => ({ plan: false, chunkSummaries: 0, writerPages: 0, totalPages: null }),
@@ -499,6 +500,24 @@ describe('ingest-service', () => {
     expect(indexEntry.content).toContain('[[existing-a|Existing A]]');
     const logEntry = supplied.find((e) => e.path === 'wiki/general/log.md')!;
     expect(logEntry.content).toContain('ingested "doc.txt"');
+  });
+
+  it('混合断点仅提取旧版和 Tavily 搜索的引用，新增服务按原始链接和摘要保存', async () => {
+    const { saveRawSource } = await import('../../sources/source-store');
+    const { extractContent } = await import('../../search/web-search');
+    const base = { title: '引用', citedBy: ['a'], fallbackContent: '网页摘要' };
+    mockCitedSources.mockReturnValueOnce([
+      { ...base, url: 'https://example.org/old' },
+      { ...base, provider: 'deepseek', url: 'https://example.org/ds' },
+      { ...base, provider: 'tavily', url: 'https://example.org/tv' },
+    ]);
+    vi.mocked(extractContent).mockResolvedValueOnce([{ url: 'https://example.org/old', content: '旧引用正文' }]);
+    await handlers.get('ingest')!(makeJob(), vi.fn());
+    expect(extractContent).toHaveBeenCalledWith(['https://example.org/old', 'https://example.org/tv']);
+    const snapshots = vi.mocked(saveRawSource).mock.calls.map(([, , body]) => body);
+    expect(snapshots).toContain('# 引用\n\nSource: https://example.org/ds\n\n网页摘要');
+    expect(snapshots).toContain('# 引用\n\nSource: https://example.org/old\n\n旧引用正文');
+    expect(snapshots).toContain('# 引用\n\nSource: https://example.org/tv\n\n网页摘要');
   });
 
   it.each([true, false])('以完整主题清单判断空库 %s，不把开关传入提示', async empty => {

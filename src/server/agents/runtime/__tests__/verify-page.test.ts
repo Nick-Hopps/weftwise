@@ -3,11 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const runAgentLoop = vi.fn();
 const isWebSearchConfigured = vi.fn();
 const webSearch = vi.fn();
+const searchProvider = vi.fn();
 
 vi.mock('../agent-loop', () => ({ runAgentLoop: (o: unknown) => runAgentLoop(o) }));
 vi.mock('../../../search/web-search', () => ({
   isWebSearchConfigured: () => isWebSearchConfigured(),
-  webSearch: (q: string) => webSearch(q),
+  createWebSearchClient: () => ({ provider: searchProvider(), search: webSearch }),
 }));
 
 import { runPageVerification } from '../verify-page';
@@ -43,6 +44,7 @@ beforeEach(() => {
   runAgentLoop.mockReset();
   isWebSearchConfigured.mockReset();
   webSearch.mockReset();
+  searchProvider.mockReturnValue('tavily');
 });
 afterEach(() => vi.clearAllMocks());
 
@@ -148,7 +150,7 @@ describe('runPageVerification', () => {
     expect(result.data.sources).toEqual(['original', searchHit.url]);
     expect(result.body).toContain('已修订。');
     expect([...ctx.citedSources!.values()]).toEqual([{
-      url: searchHit.url, title: '档案', citedBy: ['quicksort'], fallbackContent: '原材料',
+      provider: 'tavily', url: searchHit.url, title: '档案', citedBy: ['quicksort'], fallbackContent: '原材料',
     }]);
   });
 
@@ -281,6 +283,7 @@ describe('runPageVerification', () => {
   });
 
   it('has evidence → persists ctx.citedSources to checkpoint (⑨ 续传补源)', async () => {
+    searchProvider.mockReturnValue('deepseek');
     isWebSearchConfigured.mockReturnValue(true);
     runAgentLoop
       .mockResolvedValueOnce({ runId: 'r1', output: { doubtfulClaims: [{ excerpt: 'e', query: 'quicksort year', reason: 'date' }] }, tokensUsed: 1, stepCount: 1, cacheHitTokens: 0 })
@@ -296,7 +299,9 @@ describe('runPageVerification', () => {
     expect(putCitedSources).toHaveBeenCalledTimes(1);
     const persisted = putCitedSources.mock.calls[0][0] as CitedSource[];
     expect(persisted).toEqual([...ctx.citedSources!.values()]);
-    expect(persisted[0]).toMatchObject({ url: 'https://en.wikipedia.org/wiki/Quicksort', citedBy: ['quicksort'] });
+    expect(persisted[0]).toMatchObject({
+      provider: 'deepseek', url: 'https://en.wikipedia.org/wiki/Quicksort', citedBy: ['quicksort'], fallbackContent: 'Tony Hoare 1959',
+    });
   });
 
   it('triage empty → does NOT persist citedSources (no checkpoint write)', async () => {

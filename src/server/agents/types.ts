@@ -1,5 +1,5 @@
 import type { ZodSchema } from 'zod';
-import type { Job, Subject, ChangesetAssetEntry, ChangesetEntry, CheckpointProgress } from '@/lib/contracts';
+import type { Job, Subject, ChangesetAssetEntry, ChangesetEntry, CheckpointProgress, WebSearchProvider } from '@/lib/contracts';
 import type { ToolContext } from './tools/tool-context';
 import type { FigureAttemptBudget } from './tools/builtin/checked-figure';
 
@@ -131,6 +131,7 @@ export interface ChunkRef {
 
 /** ⑨ 核查阶段引用的网页源（跨页按 url 去重；finalize 时导入为 source）。 */
 export interface CitedSource {
+  provider?: WebSearchProvider; // 旧断点仅有 Tavily 来源
   url: string;
   title: string;
   citedBy: string[];        // 引用该网页的页面 slug 列表

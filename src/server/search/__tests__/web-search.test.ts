@@ -109,3 +109,128 @@ describe('web-search', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+const query = '上海 & AI + #1';
+const key = 'test-only-key';
+const link = 'https://example.org/a?b=2';
+const bearer = { Authorization: 'Bearer ' + key };
+
+const cases = [
+  {
+    provider: 'tavily', url: 'https://api.tavily.com/search',
+    headers: {}, body: { query, api_key: key, max_results: 1, search_depth: 'basic' },
+    wrap: (rows: unknown[]) => ({ results: rows }),
+    row: { title: 'A', url: link, content: '摘录', raw_content: '不返回全文' },
+  },
+  {
+    provider: 'deepseek', url: 'https://api.deepseek.com/v1/tools/search',
+    headers: bearer, body: { type: 'text', query, count: 1, need_content: false },
+    wrap: (rows: unknown[]) => ({ type: 'text', results: rows }),
+    row: { title: 'A', url: link, summary: '摘录', snippet: '短', content: '不返回全文' },
+  },
+  {
+    provider: 'brave', url: 'https://api.search.brave.com/res/v1/web/search',
+    headers: { 'X-Subscription-Token': key }, body: undefined,
+    wrap: (rows: unknown[]) => ({ web: { results: rows } }),
+    row: { title: 'A', url: link, description: '摘录' },
+  },
+  {
+    provider: 'exa', url: 'https://api.exa.ai/search',
+    headers: { 'x-api-key': key }, body: { query, numResults: 1, contents: { highlights: true } },
+    wrap: (rows: unknown[]) => ({ results: rows }),
+    row: { title: 'A', url: link, highlights: [' 摘录 ', '', null, '第二段'] },
+  },
+  {
+    provider: 'serper', url: 'https://google.serper.dev/search',
+    headers: { 'X-API-KEY': key }, body: { q: query, num: 1 },
+    wrap: (rows: unknown[]) => ({ organic: rows }),
+    row: { title: 'A', link, snippet: '摘录' },
+  },
+  {
+    provider: 'bocha', url: 'https://api.bochaai.com/v1/web-search',
+    headers: bearer, body: { query, count: 1, freshness: 'noLimit', summary: true },
+    wrap: (rows: unknown[]) => ({ code: 200, data: { webPages: { value: rows } } }),
+    row: { name: 'A', url: link, summary: '摘录', snippet: '短' },
+  },
+  {
+    provider: 'zhipu', url: 'https://open.bigmodel.cn/api/paas/v4/web_search',
+    headers: bearer, body: { search_engine: 'search_std', search_query: query, count: 1, search_intent: false },
+    wrap: (rows: unknown[]) => ({ search_result: rows }),
+    row: { title: 'A', link, content: '摘录' },
+  },
+];
+
+describe.each(cases)('$provider 搜索协议', ({ provider, url, headers, body, wrap, row }) => {
+  beforeEach(() => cfg.mockReturnValue({ provider, apiKey: key, maxResults: 1 }));
+
+  it('只请求指定服务，保留顺序，丢弃无效链接后再截断', async () => {
+    const invalid = ['javascript:alert(1)', '无协议', 'file:///tmp', 'https://user:pass@example.org']
+      .map(value => ({ url: value, link: value }));
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json(wrap([
+      null, ...invalid, row, { ...row, title: 'B', name: 'B', url: link + '1', link: link + '1' },
+    ])));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await webSearch(query)).toEqual([
+      { title: 'A', url: link, snippet: provider === 'exa' ? '摘录\n第二段' : '摘录' },
+    ]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const [endpoint, init] = fetchMock.mock.calls[0];
+    const target = new URL(String(endpoint));
+    expect(target.origin + target.pathname).toBe(url);
+    expect(target.href).not.toContain(key);
+    expect(init).toMatchObject({ method: body ? 'POST' : 'GET', redirect: 'error', headers });
+    if (body) {
+      expect(JSON.parse(String(init?.body))).toEqual(body);
+    } else {
+      expect(init?.body).toBeUndefined();
+      expect(Object.fromEntries(target.searchParams)).toEqual({ q: query, count: '1', text_decorations: 'false' });
+    }
+  });
+
+  it('空结果不换服务，对非 Tavily 来源不发起取文请求', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json(wrap([])));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await webSearch(query)).toEqual([]);
+    if (provider !== 'tavily') expect(await extractContent([link])).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+});
+
+it.each(cases.filter(c => ['deepseek', 'bocha'].includes(c.provider)))('$provider 长摘要为空时使用短摘要', async ({ provider, wrap, row }) => {
+  cfg.mockReturnValue({ provider, apiKey: key, maxResults: 3 });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(wrap([{ ...row, summary: ' ' }]))));
+  expect(await webSearch(query)).toEqual([{ title: 'A', url: link, snippet: '短' }]);
+});
+
+it('第三方错误和错误正文不进入日志，不跨服务重试', async () => {
+  cfg.mockReturnValue({ provider: 'bocha', apiKey: key, maxResults: 3 });
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json({ code: 403, msg: key, data: { webPages: { value: [] } } }))
+    .mockRejectedValueOnce(new Error(key))
+    .mockResolvedValueOnce(new Response(key))
+    .mockResolvedValueOnce(new Response(key, { status: 401 }));
+  vi.stubGlobal('fetch', fetchMock);
+  for (const msg of ['Invalid bocha search response', 'Web search request failed', 'Invalid web search JSON', 'Web search HTTP 401']) {
+    await expect(webSearch(query)).rejects.toThrow(new Error(msg));
+  }
+  expect(fetchMock).toHaveBeenCalledTimes(4);
+});
+
+it('已取消不发请求，8 秒超时会中断实际请求', async () => {
+  cfg.mockReturnValue({ provider: 'deepseek', apiKey: key, maxResults: 5 });
+  const fetchMock = vi.fn((_url, init: RequestInit) => new Promise((_, reject) => {
+    init.signal!.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+  }));
+  vi.stubGlobal('fetch', fetchMock);
+  await expect(webSearch(query, AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
+  expect(fetchMock).not.toHaveBeenCalled();
+  vi.useFakeTimers();
+  try {
+    const result = expect(webSearch(query)).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.advanceTimersByTimeAsync(8000);
+    await result;
+    expect(fetchMock).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
