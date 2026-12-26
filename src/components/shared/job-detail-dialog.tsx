@@ -98,7 +98,7 @@ function JobDetailBody({ jobId, events, status, onClose, label, attempt }: JobDe
   const { t } = useI18n();
   const logRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
-  const followedTop = useRef(0);
+  const lastBottom = useRef(0);
   const [copied, setCopied] = useState(false);
   const [errorExpanded, setErrorExpanded] = useState(true);
 
@@ -124,19 +124,20 @@ function JobDetailBody({ jobId, events, status, onClose, label, attempt }: JobDe
     const el = logRef.current;
     if (!el || !atBottomRef.current) return;
     // 追加与手动上滚可能落在同一帧，此时 scroll 事件尚未派发。
-    if (followedTop.current - el.scrollTop >= FOLLOW_THRESHOLD) {
+    if (lastBottom.current - el.scrollTop >= FOLLOW_THRESHOLD) {
       atBottomRef.current = false;
       return;
     }
     el.scrollTop = el.scrollHeight;
-    followedTop.current = el.scrollTop;
+    lastBottom.current = el.scrollTop;
   }, [rows.length, open]);
 
   const handleScroll = () => {
     const el = logRef.current;
     if (!el) return;
-    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_THRESHOLD;
-    if (atBottomRef.current) followedTop.current = el.scrollTop;
+    // 阈值内的小幅上翻不能重置比较起点，下一次移动可能早于滚动通知。
+    lastBottom.current = Math.max(0, el.scrollHeight - el.clientHeight);
+    atBottomRef.current = lastBottom.current - el.scrollTop < FOLLOW_THRESHOLD;
   };
 
   const copyError = async () => {

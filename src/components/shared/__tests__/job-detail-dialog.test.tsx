@@ -39,7 +39,7 @@ it('追加历史只格式化新记录，保留旧错误和重试，跳过合成�
   expect(screen.getByText('Replacement')).toBeTruthy();
 });
 
-it('同帧新日志不能覆盖向上翻阅，主动回到底部后继续跟随', () => {
+function scrollingLog() {
   let events = [line('First')];
   const update = mount(events);
   const list = screen.getByText('First').parentElement!.parentElement!;
@@ -57,15 +57,39 @@ it('同帧新日志不能覆盖向上翻阅，主动回到底部后继续跟随'
   };
   append();
   expect(top).toBe(630);
+  return { list, append };
+}
+
+it('同帧新日志不能覆盖向上翻阅，主动回到底部后继续跟随', () => {
+  const { list, append } = scrollingLog();
   list.scrollTop = 50;
   // 浏览器会在下一帧派发 scroll，SSE 在此之前已提交新记录。
   append();
-  expect(top).toBe(50);
+  expect(list.scrollTop).toBe(50);
   fireEvent.scroll(list);
   append();
-  expect(top).toBe(50);
-  list.scrollTop = height;
+  expect(list.scrollTop).toBe(50);
+  list.scrollTop = list.scrollHeight;
   fireEvent.scroll(list);
   append();
-  expect(top).toBe(height - 200);
+  expect(list.scrollTop).toBe(list.scrollHeight - list.clientHeight);
 });
+
+it.each([[600, 600], [606, 606], [607, 660]])(
+  '分两次从 630 上翻至 %i，第二次 scroll 前追加时以原底部为准，位置为 %i',
+  (top, expected) => {
+    const { list, append } = scrollingLog();
+    list.scrollTop = 615;
+    fireEvent.scroll(list);
+    list.scrollTop = top;
+    append();
+    expect(list.scrollTop).toBe(expected);
+    fireEvent.scroll(list);
+    append();
+    expect(list.scrollTop).toBe(expected === top ? top : 690);
+    list.scrollTop = list.scrollHeight;
+    fireEvent.scroll(list);
+    append();
+    expect(list.scrollTop).toBe(720);
+  },
+);
