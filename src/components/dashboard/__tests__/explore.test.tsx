@@ -197,6 +197,31 @@ it('局部图缩放、平移、单点拖动与复位保持预览独立，拖动�
   }
 });
 
+it.each([44, 32])('按 %i px 的实际热区约束节点，避免重叠或裁去边缘', (diameter) => {
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  try {
+    render(<Explorer data={model()} subjectSlug="ml" />);
+    const field = screen.getByRole('group', { name: 'Connected pages' });
+    const node = within(field).getByRole('button', { name: 'Explore GAMMA' });
+    Object.defineProperty(node, 'offsetWidth', { value: diameter });
+    const x = () => (parseFloat(node.style.left) * 680) / 100;
+    const start = x();
+    const move = (target: number) => {
+      fireEvent.pointerDown(node, { button: 0, clientX: Math.round(x()), clientY: 145 });
+      fireEvent.pointerMove(window, { clientX: target, clientY: 145 });
+      fireEvent.pointerUp(window);
+    };
+    move(340 + 41);
+    expect(x()).toBeCloseTo(diameter === 44 ? start : 381, 0);
+    move(680 - 19);
+    expect(x()).toBeCloseTo(diameter === 44 ? start : 661, 0);
+    move(340 + 50);
+    expect(x()).toBeCloseTo(390, 0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each(['pointercancel', 'blur', 'resize'])('局部图位移后收到 %s 时还原本次拖动并忽略迟到的指针事件', (end) => {
   vi.stubGlobal('PointerEvent', MouseEvent);
   vi.stubGlobal('innerWidth', 390);

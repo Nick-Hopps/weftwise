@@ -329,7 +329,12 @@ function Neighborhood({
     // 触屏、鼠标和笔各自都可以有主指针，同一次拖动只允许一个起点。
     if (pressed.current || e.isPrimary === false || e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
     const touch = e.pointerType === 'touch';
-    const node = (e.target as Element).closest<HTMLElement>('[data-node]')?.dataset.node;
+    const handle = (e.target as Element).closest<HTMLElement>('[data-node]');
+    const node = handle?.dataset.node;
+    // 只在按下时读取一次热区，移动时用画布坐标。保留桌面原有的边距与间隔。
+    const diameter = handle?.offsetWidth ?? 0;
+    const edge = Math.max(18, diameter / 2);
+    const clearance = Math.max(40, diameter);
     const x = e.clientX,
       y = e.clientY;
     pressed.current = true;
@@ -348,9 +353,9 @@ function Neighborhood({
         if (!point) return;
         const px = (point.x * width) / 100 + dx,
           py = (point.y * height) / 100 + dy;
-        if (px < 18 || px > width - 18 || py < 18 || py > height - 18) return;
+        if (px < edge || px > width - edge || py < edge || py > height - edge) return;
         if (
-          all.some((p) => p !== point && Math.hypot((p.x * width) / 100 - px, (p.y * height) / 100 - py) < 40)
+          all.some((p) => p !== point && Math.hypot((p.x * width) / 100 - px, (p.y * height) / 100 - py) < clearance)
         )
           return;
         const offsets = new Map(view.offsets);
