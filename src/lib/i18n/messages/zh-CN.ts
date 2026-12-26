@@ -70,6 +70,7 @@ export const zhCN = {
   'settings.models.providerModel': '填写 default 使用客户端默认模型，或按 provider/model 格式指定模型。',
   'settings.models.openCodeTrust': 'OpenCode 启动时可能同时启动本机配置的 MCP 服务。请只使用可信配置。',
   'settings.models.cli': '填写 default 使用客户端默认模型，也可以指定模型 ID。',
+  'settings.models.cliDefault': 'CLI 默认',
   'settings.models.keyMissing': '当前服务缺少该 API 密钥',
   'settings.models.useDefault': '取消单独配置',
   'settings.models.save': '保存',

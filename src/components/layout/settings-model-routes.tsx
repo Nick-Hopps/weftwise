@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReportDraft } from './settings-rows';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import {
   Box,
   Check,
@@ -28,7 +28,6 @@ import type {
   ModelConnections,
   ModelOAuthConnections,
   ModelEdit,
-  ModelRouteView,
   ModelSelection,
   ModelSettings,
 } from '@/lib/contracts';
@@ -63,6 +62,7 @@ interface Props {
 
 export function ModelRoutes({ data: latest, status, oauthStatus, discovery, save, reload, report }: Props) {
   const { t } = useI18n();
+  const idPrefix = useId();
   const [search, setSearch] = useState('');
   const [saved, setSaved] = useState('');
   const [draft, setDraft] = useState<{ task: string; snapshot: ModelSettings; selection: ModelSelection }>();
@@ -75,22 +75,34 @@ export function ModelRoutes({ data: latest, status, oauthStatus, discovery, save
   // 重试或网络恢复可带回另一版配置，甚至删除当前任务。编辑器始终基于打开时的版本。
   const data = draft?.snapshot ?? latest;
   const stale = data.revision !== latest.revision;
-  const [defaults, ...tasks] = data.routes;
   const [expanded, setExpanded] = useState<ModelTaskGroup[]>(['reading']);
   const [detail, setDetail] = useState('');
+  const profiles = new Map(data.profiles.map((p) => [p.id, p]));
+
+  const [defaults, ...tasks] = data.routes.map((route, index) => {
+    // CLI 的 default 由客户端在调用时决定，API 则可能真的有同名模型。
+    const client = route.model === 'default' && profiles.get(route.profile)?.connection;
+    return {
+      route,
+      rowId: `${idPrefix}-${index}`,
+      info: describeTask(route.task, t),
+      name: client ? t(`settings.models.${client}`) : route.model,
+      hint: client ? t('settings.models.cliDefault') : '',
+    };
+  });
   const term = search.trim().toLowerCase();
-  const filtered = tasks
-    .map((route) => ({ route, ...describeTask(route.task, t) }))
-    .filter(({ route, label, purpose, example, group }) => {
-      // 编辑期间搜索框被禁用。切换界面语言后仍须保留当前行和保存、取消入口。
-      if (route.task === draft?.task) return true;
-      return [route.task, route.profile, route.model, label, purpose, example, t(`settings.models.group.${group}`)]
-        .some((value) => value.toLowerCase().includes(term));
-    });
-  const selected = data.profiles.find((p) => p.id === draft?.selection.profile);
+  const filtered = tasks.filter(({ route, name, hint, info }) => {
+    // 编辑期间搜索框被禁用。切换界面语言后仍须保留当前行和保存、取消入口。
+    if (route.task === draft?.task) return true;
+    return [
+      route.task, route.profile, route.model, name, hint,
+      info.label, info.purpose, info.example, t(`settings.models.group.${info.group}`),
+    ].some((value) => value.toLowerCase().includes(term));
+  });
+  const selected = draft && profiles.get(draft.selection.profile);
   const account = selected?.connection;
   const oauthMissing = selected?.oauth && oauthStatus?.[selected.oauth]?.state !== 'saved';
-  const defaultOAuth = data.profiles.find(p => p.id === defaults.profile)?.oauth;
+  const defaultOAuth = profiles.get(defaults.route.profile)?.oauth;
   const defaultMissing = defaultOAuth && oauthStatus?.[defaultOAuth]?.state !== 'saved';
   const recovered = (saveError === 'notReady' && !oauthMissing) || (saveError === 'defaultNotReady' && !defaultMissing);
   const error = stale ? 'conflict' : recovered ? undefined : saveError;
@@ -116,11 +128,10 @@ export function ModelRoutes({ data: latest, status, oauthStatus, discovery, save
     }
   }
 
-  function row(r: ModelRouteView) {
+  function row({ route: r, rowId, info, name, hint }: typeof defaults) {
     const { task, profile, model, source } = r;
     const editing = draft?.task === task;
     const isDefault = task === 'defaults';
-    const info = describeTask(task, t);
     const title = isDefault ? t('settings.models.default') : info.label;
     const open = editing || (r.locked && detail === task);
     function toggle() {
@@ -148,7 +159,7 @@ export function ModelRoutes({ data: latest, status, oauthStatus, discovery, save
             task: isDefault ? title : task,
           })}
           aria-expanded={open}
-          aria-description={isDefault ? undefined : title + ' · ' + info.purpose + ' · ' + model}
+          aria-describedby={isDefault ? rowId : `${rowId} model-${rowId}`}
           onClick={toggle}
         >
           {isDefault && (
@@ -156,7 +167,7 @@ export function ModelRoutes({ data: latest, status, oauthStatus, discovery, save
               <Box size={22} />
             </span>
           )}
-          <span className="min-w-0 flex-1">
+          <span id={rowId} className="min-w-0 flex-1">
             <span className={isDefault ? 'text-xs text-foreground-secondary' : 'text-sm font-medium'}>
               {title}
             </span>
@@ -167,9 +178,9 @@ export function ModelRoutes({ data: latest, status, oauthStatus, discovery, save
               </span>
             )}
             {isDefault ? (
-              <span className="block break-all text-sm">
-                <strong>{model}</strong>
-                {profile && <span className="text-xs text-foreground-secondary"> · {profile}</span>}
+              <span className={cn('text-sm', hint ? 'flex flex-wrap items-baseline gap-x-2' : 'block break-all')}>
+                <strong>{name}</strong>
+                {profile && <span className="text-balance text-xs text-foreground-secondary">{hint} · {profile}</span>}
               </span>
             ) : (
               <span className="mt-1 block text-xs leading-5 text-foreground-secondary">{info.purpose}</span>
@@ -181,20 +192,23 @@ export function ModelRoutes({ data: latest, status, oauthStatus, discovery, save
             </span>
           ) : (
             <>
-              <span className="model-route-value">
-                {model && <span className="break-all text-[13px] font-medium">{model}</span>}
-                <span
-                  className={cn(
-                    'inline-flex items-center gap-1 text-xs text-foreground-secondary',
-                    source === 'custom' &&
-                      !r.locked &&
-                      'rounded bg-accent-subtle px-1.5 py-0.5 text-accent-strong',
-                  )}
-                >
-                  {r.locked && <LockKeyhole className="shrink-0" size={12} aria-hidden />}
-                  <span>
-                    {r.locked && t('settings.models.readOnly') + ' · '}
-                    {t(`settings.models.${source}`)}
+              <span id={`model-${rowId}`} className="model-route-value">
+                {name && <span className="text-[13px] font-medium [overflow-wrap:anywhere]">{name}</span>}
+                <span className="inline-flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-xs text-foreground-secondary">
+                  {hint && <span>{hint}</span>}
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1',
+                      source === 'custom' &&
+                        !r.locked &&
+                        'rounded bg-accent-subtle px-1.5 py-0.5 text-accent-strong',
+                    )}
+                  >
+                    {r.locked && <LockKeyhole className="shrink-0" size={12} aria-hidden />}
+                    <span>
+                      {r.locked && t('settings.models.readOnly') + ' · '}
+                      {t(`settings.models.${source}`)}
+                    </span>
                   </span>
                 </span>
               </span>
@@ -235,7 +249,7 @@ export function ModelRoutes({ data: latest, status, oauthStatus, discovery, save
                     disabled={busy}
                     onChange={(event) => {
                       const id = event.target.value;
-                      const next = data.profiles.find((p) => p.id === id);
+                      const next = profiles.get(id);
                       setDraft({
                         ...draft,
                         selection: {
@@ -380,7 +394,7 @@ export function ModelRoutes({ data: latest, status, oauthStatus, discovery, save
           </div>
           <div className="space-y-2">
             {(Object.keys(modelTaskGroups) as ModelTaskGroup[]).map((group) => {
-              const matches = filtered.filter((item) => item.group === group);
+              const matches = filtered.filter((item) => item.info.group === group);
               if (!matches.length) return null;
               const Icon = icons[group];
               const open = !!term || expanded.includes(group);
@@ -403,7 +417,7 @@ export function ModelRoutes({ data: latest, status, oauthStatus, discovery, save
                     </span>
                     {!term && <ChevronDown size={14} aria-hidden className={cn(open && 'rotate-180')} />}
                   </button>
-                  {open && matches.map((item) => row(item.route))}
+                  {open && matches.map(row)}
                 </Panel>
               );
             })}
@@ -414,7 +428,7 @@ export function ModelRoutes({ data: latest, status, oauthStatus, discovery, save
           <p className="text-xs leading-5 text-foreground-secondary">
             {t('settings.models.inheritedCount', {
               count: tasks.filter(
-                (r) => !r.locked && r.source === 'inherit' && describeTask(r.task, t).group !== 'other',
+                ({ route, info }) => !route.locked && route.source === 'inherit' && info.group !== 'other',
               ).length,
             })}{' '}
             {t('settings.models.keys')}

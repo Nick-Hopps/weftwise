@@ -149,6 +149,58 @@ it('按场景和 ID 搜索，展开只读任务可查看用途而不能编辑', 
   expect(screen.queryByText('Semantic embeddings')).toBeNull();
 });
 
+it('CLI 默认模型按实际连接区分，保留任务配置来源、名称搜索和原始编辑值', async () => {
+  const local = { ...defaultRoute, profile: 'local-codex', model: 'default' };
+  send.mockResolvedValueOnce(Response.json({
+    ...data,
+    profiles: [...data.profiles, { id: 'work', provider: 'claude-code', connection: 'claude', models: [] }],
+    routes: [
+      local,
+      { ...local, task: 'query', source: 'inherit' },
+      { ...local, task: 'explain:card', profile: 'weftwise-codex', source: 'custom' },
+      { ...local, task: 'lint', profile: 'work', source: 'partial' },
+    ],
+  }));
+  mount([]);
+  tab('Task models');
+  const terminal = /Codex · Terminal.*CLI default/;
+  const defaults = await screen.findByRole('button', { name: 'Edit Default text model', description: terminal });
+  const query = screen.getByRole('button', { name: 'Edit query', description: terminal });
+  const explain = screen.getByRole('button', { name: 'Edit explain:card', description: /Codex · Weftwise.*CLI default/ });
+  expect(defaults.textContent).toContain('Codex · Terminal');
+  expect(query.textContent).toContain('Codex · Terminal');
+  expect(explain.textContent).toContain('Codex · Weftwise');
+  expect(explain.textContent).toContain('CLI default');
+  expect(query.textContent).toContain('Uses default');
+  expect(explain.textContent).toContain('Override');
+  const search = screen.getByRole('searchbox');
+  fireEvent.change(search, { target: { value: 'claude code' } });
+  const lint = screen.getByRole('button', { name: 'Edit lint' });
+  expect(lint.textContent).toContain('Claude Code');
+  expect(lint.textContent).toContain('Partly inherited');
+  fireEvent.click(lint);
+  expect((screen.getByLabelText('Model') as HTMLInputElement).value).toBe('default');
+  expect(changes).toEqual([]);
+});
+
+it('非 CLI 的 default 和 CLI 指定的模型 ID 均按原值显示', async () => {
+  send.mockResolvedValueOnce(Response.json({
+    ...data,
+    routes: [
+      defaultRoute,
+      { ...defaultRoute, task: 'query', model: 'default', source: 'custom' },
+      { ...defaultRoute, task: 'explain:card', profile: 'local-codex', model: 'gpt-5-mini', source: 'custom' },
+    ],
+  }));
+  mount([]);
+  tab('Task models');
+  const query = await screen.findByRole('button', { name: 'Edit query' });
+  const explain = screen.getByRole('button', { name: 'Edit explain:card' });
+  expect(within(query).getByText('default')).toBeTruthy();
+  expect(within(explain).getByText('gpt-5-mini')).toBeTruthy();
+  expect(screen.queryByText('CLI default')).toBeNull();
+});
+
 it('保存冲突后重载失败时显示错误，允许重试并更新旧配置', async () => {
   mount([]);
   tab('Task models');
