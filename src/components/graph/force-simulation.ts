@@ -53,73 +53,72 @@ export function startForceSimulation(cy: cytoscape.Core, params: ForceParams): S
   cy.on('free', 'node', onFree);
   const unsubscribe = watchMotionChange(freeze, reduced);
 
-  const vel = new Map<string, { vx: number; vy: number }>();
-  cy.nodes().forEach((n) => {
-    vel.set(n.id(), { vx: 0, vy: 0 });
-  });
+  // 实例存续期间只变更样式与位置。固定拓扑只解析一次，每帧仍重新读取拖拽后的坐标。
+  const nodes = cy.nodes().map(node => ({
+    node, id: node.id(), x: 0, y: 0, vx: 0, vy: 0, fx: 0, fy: 0,
+  }));
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  const edges = cy.edges().map(edge => ({
+    source: byId.get(edge.source().id())!,
+    target: byId.get(edge.target().id())!,
+  }));
 
   function tick() {
     rafId = null;
     if (alpha < ALPHA_MIN || prefersReducedMotion(reduced)) return;
     alpha *= 1 - ALPHA_DECAY;
 
-    const nodes = cy.nodes();
     const bb = cy.extent();
     const centerX = (bb.x1 + bb.x2) / 2;
     const centerY = (bb.y1 + bb.y2) / 2;
 
-    const forces = new Map<string, { fx: number; fy: number }>();
-    nodes.forEach((n) => {
-      forces.set(n.id(), { fx: 0, fy: 0 });
-    });
+    for (const n of nodes) {
+      const position = n.node.position();
+      n.x = position.x;
+      n.y = position.y;
+      n.fx = n.fy = 0;
+    }
 
     for (let i = 0; i < nodes.length; i++) {
       for (let j = i + 1; j < nodes.length; j++) {
         const a = nodes[i];
         const b = nodes[j];
-        const dx = b.position('x') - a.position('x');
-        const dy = b.position('y') - a.position('y');
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
         const dist = Math.max(Math.sqrt(dx * dx + dy * dy), 24);
         const strength = REPULSION / (dist * dist);
         const fx = (dx / dist) * strength;
         const fy = (dy / dist) * strength;
-        forces.get(a.id())!.fx -= fx;
-        forces.get(a.id())!.fy -= fy;
-        forces.get(b.id())!.fx += fx;
-        forces.get(b.id())!.fy += fy;
+        a.fx -= fx;
+        a.fy -= fy;
+        b.fx += fx;
+        b.fy += fy;
       }
     }
 
-    cy.edges().forEach((edge) => {
-      const s = edge.source();
-      const t = edge.target();
-      const dx = t.position('x') - s.position('x');
-      const dy = t.position('y') - s.position('y');
+    for (const { source: s, target: t } of edges) {
+      const dx = t.x - s.x;
+      const dy = t.y - s.y;
       const dist = Math.max(Math.sqrt(dx * dx + dy * dy), 1);
       const displacement = dist - IDEAL_EDGE_LEN;
       const strength = SPRING_K * displacement;
       const fx = (dx / dist) * strength;
       const fy = (dy / dist) * strength;
-      forces.get(s.id())!.fx += fx;
-      forces.get(s.id())!.fy += fy;
-      forces.get(t.id())!.fx -= fx;
-      forces.get(t.id())!.fy -= fy;
-    });
+      s.fx += fx;
+      s.fy += fy;
+      t.fx -= fx;
+      t.fy -= fy;
+    }
 
-    nodes.forEach((n) => {
-      const f = forces.get(n.id())!;
-      f.fx += (centerX - n.position('x')) * GRAVITY;
-      f.fy += (centerY - n.position('y')) * GRAVITY;
-    });
-
-    nodes.forEach((n) => {
-      if (n.id() === grabbedNodeId) return;
-      const v = vel.get(n.id());
-      if (!v) return;
-      const f = forces.get(n.id())!;
-      v.vx = (v.vx + f.fx * alpha) * VELOCITY_DECAY;
-      v.vy = (v.vy + f.fy * alpha) * VELOCITY_DECAY;
-      n.position({ x: n.position('x') + v.vx, y: n.position('y') + v.vy });
+    cy.batch(() => {
+      for (const n of nodes) {
+        if (n.id === grabbedNodeId) continue;
+        n.fx += (centerX - n.x) * GRAVITY;
+        n.fy += (centerY - n.y) * GRAVITY;
+        n.vx = (n.vx + n.fx * alpha) * VELOCITY_DECAY;
+        n.vy = (n.vy + n.fy * alpha) * VELOCITY_DECAY;
+        n.node.position({ x: n.x + n.vx, y: n.y + n.vy });
+      }
     });
 
     rafId = requestAnimationFrame(tick);
