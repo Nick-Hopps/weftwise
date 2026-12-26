@@ -713,7 +713,7 @@ function ChatSession({
       )}
 
       {pendingActions.length > 0 && (
-        <div className="max-h-72 space-y-2 overflow-y-auto border-t border-border px-3 py-2">
+        <div className="chat-pending max-h-72 space-y-2 overflow-y-auto border-t border-border px-3 py-2">
           {pendingActions.map((action) => (
             <PendingActionCard
               key={action.actionId}

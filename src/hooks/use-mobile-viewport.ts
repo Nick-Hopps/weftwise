@@ -83,7 +83,7 @@ export function useMobileViewport(active: boolean) {
         lastField = field;
         lastHeight = height;
         lastWidth = width;
-        const scroller = main ?? (diff > 1 && field?.closest('.settings-panel, .form-dialog'));
+        const scroller = main ?? (diff > 1 && field?.closest('.settings-panel, .form-dialog, .chat-pending'));
         if (scroller && field && typing && !field.closest('.workspace-editor')) {
           revealFrame = requestAnimationFrame(() => {
             revealDraftEnd(field);

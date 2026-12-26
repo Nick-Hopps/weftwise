@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@/test/local-storage-shim';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import cytoscape from 'cytoscape';
 import { GraphNavigator } from '../graph-navigator';
@@ -36,6 +36,23 @@ function setup() {
   return { cy, tap, close, tree, center };
 }
 afterEach(cleanup);
+it.each([false, true])('选择节点后仅在软键盘压缩视口时释放输入焦点（缩短 %s）', (reduced) => {
+  const { cy, tap, close } = setup();
+  if (reduced) document.documentElement.dataset.viewportReduced = 'overlay';
+  try {
+    const field = screen.getByRole('combobox');
+    act(() => field.focus());
+    fireEvent.change(field, { target: { value: 'other' } });
+    fireEvent.click(screen.getByRole('option'));
+    expect(tap).toHaveBeenLastCalledWith('other');
+    expect(document.activeElement === field).toBe(!reduced);
+    expect(close).not.toHaveBeenCalled();
+  } finally {
+    delete document.documentElement.dataset.viewportReduced;
+    cy.destroy();
+  }
+});
+
 it('全屏检索按同名节点身份切换，键盘定位只聚焦，不打开文章，Esc 先清搜索', () => {
   const { tap, close, center, cy } = setup();
   const field = screen.getByRole('combobox', { name: 'Find a node' });

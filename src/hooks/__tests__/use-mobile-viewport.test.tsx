@@ -186,7 +186,7 @@ it('横屏 Safari 同时缩短窗口并移动页面时，保留完整位移和�
   }
 });
 
-it.each(['settings-panel', 'form-dialog', 'main-content'])('%s 缩短多行输入时露出末行，保留中段光标和手动回看', (name) => {
+it.each(['settings-panel', 'form-dialog', 'main-content', 'chat-pending'])('%s 缩短多行输入时露出末行，保留中段光标和手动回看', (name) => {
   const { viewport } = setup();
   const panel = document.createElement('div');
   panel.className = name;
