@@ -463,6 +463,25 @@ it('云授权不需要 CLI，轮询完成后可手动复验，断开需确认且
   expect(send.mock.calls.every(([, init]) => init?.method !== 'PUT')).toBe(true);
 });
 
+it('本机工具发现完成时保留已发起的 OAuth 授权链接并继续轮询', async () => {
+  const client = new QueryClient();
+  const form = (installed?: ModelCli[]) => (
+    <QueryClientProvider client={client}>
+      <SettingsModels discovery={installed && { installed }} unavailable={false} report={vi.fn()} write={vi.fn()} />
+    </QueryClientProvider>
+  );
+  const view = render(form());
+  const start = await screen.findByRole('button', { name: 'Connect OpenRouter' });
+  send.mockResolvedValueOnce(Response.json({ id: 'started', url: 'https://openrouter.ai/auth?state=x' }))
+    .mockResolvedValueOnce(Response.json({ state: 'connected' })).mockResolvedValueOnce(status('saved'));
+  fireEvent.click(start);
+  const link = await screen.findByRole('link', { name: 'Continue in browser' });
+  view.rerender(form(['pi']));
+  expect(screen.getByRole('link', { name: 'Continue in browser' })).toBe(link);
+  await screen.findByRole('button', { name: 'Verify access' }, { timeout: 3500 });
+  expect(send.mock.calls.filter(([, init]) => init?.body?.includes('oauthPoll'))).toHaveLength(1);
+});
+
 it.each(['connected', 'expired'])('重开设置后轮询短暂失败仍能收到终态 %s，卸载后停止', async state => {
   vi.useFakeTimers();
   try {

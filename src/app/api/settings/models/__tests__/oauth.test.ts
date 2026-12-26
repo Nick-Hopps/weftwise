@@ -281,8 +281,10 @@ it('流式工具仅在收到正常结束帧后执行，提前断流和明确错�
     const first = { choices: [{ index: 0, delta: { tool_calls: [call] }, finish_reason: null }] };
     const last = { choices: [{ index: 0, delta: {}, finish_reason: reason }],
       ...(reason === 'error' ? { error: { message: 'private provider detail' } } : {}) };
+    const usage = { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage: { total_tokens: 3 } };
+    const tail = reason === 'length' || reason === 'content_filter' ? 'data: ' + JSON.stringify(usage) + '\n\n' : '';
     const data = 'data: ' + JSON.stringify(first) + '\n\n' +
-      (reason ? 'data: ' + JSON.stringify(last) + '\n\ndata: [DONE]\n\n' : '');
+      (reason ? 'data: ' + JSON.stringify(last) + '\n\n' + tail + 'data: [DONE]\n\n' : '');
     fetchMock.mockResolvedValueOnce(new Response(data, { headers: { 'Content-Type': 'text/event-stream' } }));
     const stop = { choices: [{ index: 0, delta: { content: 'answer' }, finish_reason: 'stop' }] };
     fetchMock.mockImplementation(async () => new Response('data: ' + JSON.stringify(stop) + '\n\ndata: [DONE]\n\n',
@@ -296,6 +298,11 @@ it('流式工具仅在收到正常结束帧后执行，提前断流和明确错�
   await expect(run()).rejects.toThrow(/^OAuth model request failed$/);
   expect(lookup).not.toHaveBeenCalled();
   expect(fetchMock).toHaveBeenCalledOnce();
+  for (const reason of ['length', 'content_filter']) {
+    await expect(run(reason)).rejects.toThrow(/^OAuth model request failed$/);
+    expect(lookup).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledOnce();
+  }
   expect((await run('tool_calls')).text).toBe('answer');
   expect(lookup).toHaveBeenCalledOnce();
   expect(fetchMock).toHaveBeenCalledTimes(2);

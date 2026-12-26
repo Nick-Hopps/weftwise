@@ -347,15 +347,14 @@ export function ModelConnectionsPanel({ discovery, status, profiles, onAdd, auth
         <p aria-live="polite" className="my-3 text-xs leading-5 text-foreground-secondary">
           {label}
         </p>
-        {installed.length ? (
-          <>
-            <TabsContent value="oauth" keepMounted>{oauth}</TabsContent>
-            <TabsContent value="local">
-              <LocalPlans installed={installed} status={status} />
-            </TabsContent>
-          </>
-        ) : (
-          oauth
+        {/* 探测结果可能晚于用户发起授权。保持同一面板实例，避免丢失链接或中断轮询。 */}
+        <TabsContent value="oauth" keepMounted {...(!installed.length && { role: undefined, 'aria-labelledby': undefined })}>
+          {oauth}
+        </TabsContent>
+        {installed.length > 0 && (
+          <TabsContent value="local">
+            <LocalPlans installed={installed} status={status} />
+          </TabsContent>
         )}
       </Tabs>
       <MeteredApis profiles={profiles} onAdd={onAdd} />

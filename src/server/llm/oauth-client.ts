@@ -203,8 +203,11 @@ function safeModelError(error: unknown) {
 function hasCompletionError(body: unknown) {
   if (!body || typeof body !== 'object') return false;
   if ('error' in body && body.error != null) return true;
-  return 'choices' in body && Array.isArray(body.choices) &&
-    body.choices.some(choice => choice?.finish_reason === 'error');
+  // 用量尾帧可能重复结束原因，不能用尾帧的 stop 覆盖此前的截断或过滤。
+  return 'choices' in body && Array.isArray(body.choices) && body.choices.some(choice => {
+    const reason = choice?.finish_reason;
+    return reason != null && !['stop', 'tool_calls', 'function_call'].includes(reason);
+  });
 }
 
 // 数次增量即可凑出合法的工具参数，但 SDK 可能在后续帧才收到报错。
