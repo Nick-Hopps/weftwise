@@ -2,7 +2,7 @@
 
 /**
  * useWikiGraph —— 持有 cytoscape 实例的完整生命周期：
- * 拉取 /api/graph 数据 → 构建 cy → 同步 cose 布局 → 启动力导向模拟 →
+ * 拉取 /api/graph 数据 → 构建 cy → COSE 布局 → 启动力导向模拟 →
  * 主题/焦点高亮随依赖刷新 → 卸载时清理。
  * 容器间迁移（全屏切换）仍由 MiniGraphView 负责。
  */
@@ -23,7 +23,7 @@ import {
   type MasteryDistribution,
 } from './mastery-layer';
 import { buildGraphElements } from './graph-data';
-import { computeLayoutPreset } from './graph-layout';
+import { computeLayoutPreset, layoutSchedule } from './graph-layout';
 import { startForceSimulation, type SimulationHandle } from './force-simulation';
 
 export interface GraphStats {
@@ -74,19 +74,42 @@ export function useWikiGraph(
 
   // 每次载入或主动重试建立一个实例。主题变化由父组件换 key，焦点与明暗切换只更新样式。
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let pendingLayout: cytoscape.Layouts | null = null;
+    const dispose = () => {
+      if (signal.aborted) return;
+      // stop 会同步触发 layoutstop，先标记失效，避免重新启动模拟。
+      controller.abort();
+      const layout = pendingLayout;
+      layout?.stop();
+      masteryRequest.current?.abort();
+      simRef.current?.stop();
+      simRef.current = null;
+      const cy = cyRef.current;
+      cyRef.current = null;
+      if (cy && layout) {
+        // COSE.stop() 不撤销已排队的最后一帧，仍会批量提交坐标。
+        // 先卸下画布和监听，保留空渲染器到这次提交结束，避免 endBatch 访问空指针。
+        cy.unmount();
+        requestAnimationFrame(() => cy.destroy());
+      } else {
+        cy?.destroy();
+      }
+    };
     setIsLoading(true);
     setReadyGraph(null);
     setLoadFailed(false);
     setIsEmpty(false);
 
-    subjectFetch('/api/graph')
+    subjectFetch('/api/graph', { signal })
       .then((res) => {
+        if (signal.aborted) return;
         if (!res.ok) throw new Error(`graph ${res.status}`);
         return res.json();
       })
       .then((data) => {
-        if (cancelled) return;
+        if (signal.aborted) return;
         if (!compactRef.current) return;
 
         const { elements, stats } = buildGraphElements(data);
@@ -100,6 +123,8 @@ export function useWikiGraph(
         const cy = cytoscape({
           container: compactRef.current,
           elements,
+          // COSE 会随机初始化位置，无需先跑一次默认 grid 布局。
+          layout: { name: 'preset', fit: false },
           style: buildStylesheet(readGraphTheme()),
           minZoom: 0.25,
           maxZoom: 4,
@@ -135,11 +160,10 @@ export function useWikiGraph(
         });
 
         const preset = computeLayoutPreset(stats.nodes, stats.edges);
-        // animate:false — run cose synchronously so the initial jump is invisible.
-        // The loading overlay stays until layoutstop, then the canvas fades in.
+        const schedule = layoutSchedule(stats.nodes, stats.edges);
         const layout = cy.layout({
           name: 'cose',
-          animate: false,
+          ...schedule,
           randomize: true,
           nodeRepulsion: () => preset.nodeRepulsion,
           idealEdgeLength: () => preset.idealEdgeLength,
@@ -150,8 +174,10 @@ export function useWikiGraph(
           padding: preset.padding,
         } as cytoscape.LayoutOptions);
 
+        if (schedule.animate) pendingLayout = layout;
         layout.one('layoutstop', () => {
-          if (cancelled) return;
+          pendingLayout = null;
+          if (signal.aborted) return;
           simRef.current = startForceSimulation(cy, {
             repulsion: preset.nodeRepulsion / 2.5,
             idealEdgeLen: preset.idealEdgeLength,
@@ -167,19 +193,13 @@ export function useWikiGraph(
         layout.run();
       })
       .catch(() => {
-        if (cancelled) return;
+        if (signal.aborted) return;
+        dispose();
         setLoadFailed(true);
         setIsLoading(false);
       });
 
-    return () => {
-      cancelled = true;
-      masteryRequest.current?.abort();
-      simRef.current?.stop();
-      simRef.current = null;
-      cyRef.current?.destroy();
-      cyRef.current = null;
-    };
+    return dispose;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt]);
 

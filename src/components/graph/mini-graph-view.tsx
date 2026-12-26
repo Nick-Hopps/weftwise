@@ -182,14 +182,12 @@ export function MiniGraphView({ currentSlug, fill = false, onNavigate }: MiniGra
           }}
         />
 
-        {/* Canvas starts hidden and fades in once cose settles — the
-            synchronous layout burst happens under the overlay, so users
-            never see nodes jump from random positions into place. */}
+        {/* COSE 完成后才允许与画布交互，分帧期间不展示初始位置。 */}
         <div
           ref={compactRef}
           className={cn(
             'w-full h-full relative z-0 motion-safe:transition-opacity motion-safe:duration-slow',
-            isLoading ? 'opacity-0' : 'opacity-100',
+            isLoading ? 'pointer-events-none opacity-0' : 'opacity-100',
             canvasExpanded && 'invisible',
           )}
         />

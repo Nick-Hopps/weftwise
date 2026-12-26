@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { computeLayoutPreset } from '../graph-layout';
+import { computeLayoutPreset, layoutSchedule } from '../graph-layout';
+
+it('小图一次完成，大图按节点对和边数收紧每帧计算量，至少推进一轮', () => {
+  expect(layoutSchedule(12, 15).animate).toBe(false);
+  const medium = layoutSchedule(100, 100);
+  expect(medium.animate).toBe(true);
+  expect(layoutSchedule(100, 500).refresh).toBeLessThan(medium.refresh!);
+  expect(layoutSchedule(220, 440).refresh).toBeLessThan(medium.refresh!);
+  expect(layoutSchedule(5000, 10000).refresh).toBe(1);
+});
 
 describe('computeLayoutPreset', () => {
   it('小而稀疏的图保持基准参数不变', () => {

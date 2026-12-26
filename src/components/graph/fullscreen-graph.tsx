@@ -199,7 +199,7 @@ export function FullscreenGraph({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="graph-board relative min-h-0 min-w-0 flex-1">
-            <div ref={fullscreenRef} className="absolute inset-0" />
+            <div ref={fullscreenRef} className={cn('absolute inset-0', !cy && 'invisible')} />
             {cy && <GraphLabels cy={cy} selected={selectedSlug ?? currentSlug} />}
             {children}
           </div>

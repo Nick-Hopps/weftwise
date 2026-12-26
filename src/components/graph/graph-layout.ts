@@ -35,6 +35,18 @@ const SIZE_CROWDING_END = 120;
 const DEGREE_CROWDING_START = 6;
 const DEGREE_CROWDING_END = 16;
 
+/** COSE 每轮要计算节点对与所有边。大图分帧让出主线程，不展示中间位置。 */
+export function layoutSchedule(nodes: number, edges: number) {
+  const work = nodes * nodes + 8 * edges;
+  if (work <= 2400) return { animate: false };
+  // 220 个节点、440 条边时每帧 12 轮，避免近 700 轮集中在同一个长任务里。
+  return {
+    animate: true,
+    animationThreshold: Infinity,
+    refresh: Math.max(1, Math.floor(640_000 / work)),
+  };
+}
+
 function clamp01(v: number): number {
   return Math.min(Math.max(v, 0), 1);
 }
