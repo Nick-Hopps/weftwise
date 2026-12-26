@@ -111,6 +111,7 @@
     grid-template-rows: minmax(0, 1fr);
   }
   [data-viewport-reduced] .form-dialog-overlay { container: form-window / size; }
+  .form-dialog :is(.motion-press, .motion-icon) { min-width: 44px; min-height: 44px; }
   .subject-popover [cmdk-list] {
     max-height: min(360px, calc(var(--visible-height, 100dvh) - var(--subject-top, var(--header-height)) - 62px));
     overscroll-behavior: contain;

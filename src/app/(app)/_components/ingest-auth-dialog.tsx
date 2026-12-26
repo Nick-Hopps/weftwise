@@ -124,14 +124,14 @@ function AuthForm({
       onClick={(event) => {
         if (event.target === event.currentTarget && !submitting) onClose();
       }}
-      className="fixed inset-0 z-command flex items-start justify-center bg-overlay/40 pt-[12vh] backdrop-blur-sm"
+      className="form-dialog-overlay fixed inset-0 z-command flex items-start justify-center bg-overlay/40 pt-[12vh] backdrop-blur-sm"
     >
       <div
         ref={focus}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="mx-4 flex w-full max-w-md flex-col overflow-hidden rounded-lg border border-border bg-surface shadow-lg"
+        className="form-dialog mx-4 flex w-full max-w-md flex-col overflow-hidden rounded-lg border border-border bg-surface shadow-lg max-lg:max-h-full max-lg:overflow-y-auto max-lg:overscroll-contain"
       >
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-border px-4">
           <div className="flex min-w-0 items-center gap-2">
