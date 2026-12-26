@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import '@/test/local-storage-shim';
-import { createRef } from 'react';
+import { createRef, Profiler } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within, fireEvent } from '@testing-library/react';
+import { cleanup, render, screen, within, fireEvent, waitFor } from '@testing-library/react';
 import { ArticleToc } from '@/components/wiki/article-toc';
 import { readingInset } from '@/components/wiki/use-reading-resize-anchor';
 import { ReadingProgress } from '@/components/wiki/reading-progress';
@@ -392,4 +392,36 @@ it('滚动线采用和侧栏最远进度相同的正文范围，文末推荐不�
   fireEvent.scroll(scroller);
   expect(await within(screen.getByRole('complementary')).findByText('100%')).toBeTruthy();
   expect(top.style.transform).toBe('scaleX(1)');
+});
+
+it('只有顶部进度线时滚动无需提交 React 更新，打开目录时进度仍与正文一致', async () => {
+  const ref = createRef<HTMLDivElement>();
+  const commit = vi.fn();
+  const ui = (open: boolean) => (
+    <ReadingDockProvider>
+      <main id="main-content">
+        <div ref={ref}>
+          <Profiler id="progress" onRender={commit}>
+            <ReadingProgress containerRef={ref} />
+          </Profiler>
+        </div>
+      </main>
+      {open && <ContextPanel variant="sheet" onClose={() => {}} />}
+    </ReadingDockProvider>
+  );
+  const tree = render(ui(false));
+  const main = tree.getByRole('main');
+  Object.defineProperties(main, { scrollHeight: { value: 1400 }, clientHeight: { value: 400 } });
+  const line = main.querySelector<HTMLElement>('[data-reading-progress] > div > div')!;
+  commit.mockClear();
+  for (const offset of [250, 700, 0, 750]) {
+    main.scrollTop = offset;
+    fireEvent.scroll(main);
+    await waitFor(() => expect(line.style.transform).toBe('scaleX(' + offset / 1000 + ')'));
+  }
+  expect(commit).not.toHaveBeenCalled();
+  tree.rerender(ui(true));
+  expect(await tree.findByText('75%')).toBeTruthy();
+  expect(tree.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('75');
+  expect(line.style.transform).toBe('scaleX(0.75)');
 });
