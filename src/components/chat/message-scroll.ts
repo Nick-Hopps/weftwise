@@ -39,7 +39,7 @@ export function updateMessageScrollFollowState(
   return {
     followsBottom: state.followsBottom
       ? !didScrollUpFromBottom(state.previousScrollTop, metrics)
-      : metrics.scrollTop >= state.previousScrollTop && isNearMessageListBottom(metrics, MESSAGE_BOTTOM_EPSILON),
+      : metrics.scrollTop > state.previousScrollTop && isNearMessageListBottom(metrics, MESSAGE_BOTTOM_EPSILON),
     previousScrollTop: metrics.scrollTop,
   };
 }

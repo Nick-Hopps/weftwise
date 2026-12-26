@@ -65,7 +65,7 @@ it('排队的跟随帧不能打断刚开始的向上翻阅，发送新消息后�
   expect(list.scrollTop).toBe(650);
 });
 
-function streamingList() {
+function streamingList(extraRowHeight = 0) {
   let id = 0;
   const frames = new Map<number, FrameRequestCallback>();
   vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => { frames.set(++id, fn); return id; });
@@ -90,12 +90,14 @@ function streamingList() {
   const list = current();
   let top = 0;
   let height = 900;
+  let viewport = 300;
+  const contentHeight = () => height + Math.max(0, list.childElementCount - 2) * extraRowHeight;
   Object.defineProperties(list, {
-    clientHeight: { value: 300 },
-    scrollHeight: { get: () => height },
+    clientHeight: { get: () => viewport },
+    scrollHeight: { get: contentHeight },
     scrollTop: {
       get: () => top,
-      set: (value: number) => { top = Math.min(height - 300, Math.max(0, value)); },
+      set: (value: number) => { top = Math.min(contentHeight() - viewport, Math.max(0, value)); },
     },
   });
   vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 300));
@@ -104,6 +106,11 @@ function streamingList() {
   fireEvent.scroll(list);
   return {
     list, step, current, answer, resize: () => resize(),
+    reflow: (size: number, client: number) => {
+      height = size;
+      viewport = client;
+      list.scrollTop = top;
+    },
     update: (size: number, messages: ChatMessage[] = [message, answer('One two')]) => {
       height = size;
       list.scrollTop = top; // 内容变短时浏览器会收紧滚动上限。
@@ -194,6 +201,48 @@ it.each(['上翻后追加', '贴底后追加'])('按住滑块不松手，%s并�
   update(1250);
   step();
   expect(list.scrollTop).toBe(950);
+});
+
+it('滑块同步通知与原生滚动连续到达，上翻 1 px 仍保持暂停', () => {
+  const { list, update, step } = streamingList();
+  list.scrollTop = 599;
+  fireEvent(list, new Event(SCROLLBAR_DRAG));
+  fireEvent.scroll(list);
+  update(1000);
+  step();
+  expect(list.scrollTop).toBe(599);
+  list.scrollTop = 700;
+  fireEvent.scroll(list);
+  update(1050);
+  step();
+  expect(list.scrollTop).toBe(750);
+});
+
+it.each([[800, 300], [900, 400]])('内容高 %i、视口高 %i，收紧后先追加再收到滚动通知仍跟随', (height, viewport) => {
+  // 旧消息先重排。新增的 50 px 只在 React 插入一行之后生效。
+  const { list, update, answer, reflow, step, resize } = streamingList(50);
+  reflow(height, viewport);
+  expect(list.scrollTop).toBe(500);
+  const messages = [message, answer('One'), answer('Two')];
+  update(height, messages);
+  expect(list.scrollHeight - list.clientHeight).toBe(550);
+  fireEvent.scroll(list);
+  resize();
+  step();
+  expect(list.scrollTop).toBe(550);
+  update(height + 100, [...messages]);
+  step();
+  expect(list.scrollTop).toBe(650);
+});
+
+it('列表收紧后主动上翻，通知前追加也保留手动位置', () => {
+  const { list, update, answer, reflow, step, resize } = streamingList(50);
+  reflow(800, 300);
+  list.scrollTop = 460;
+  update(800, [message, answer('One'), answer('Two')]);
+  resize();
+  step();
+  expect(list.scrollTop).toBe(460);
 });
 
 it('消息变短自动收紧到底部时不误判为上翻，再次增长仍跟随', () => {

@@ -259,6 +259,7 @@ function followBottom(list: HTMLElement, state: MessageScrollFollowState) {
   // 共享滑块同步写入 scrollTop。浏览器可能下一帧才派发 scroll。
   if (didScrollUpFromBottom(state.previousScrollTop, list)) {
     state.followsBottom = false;
+    state.previousScrollTop = list.scrollTop;
     return;
   }
   list.scrollTop = list.scrollHeight;
@@ -378,19 +379,52 @@ export function MessageList({ messages, isStreaming = false, hasPage = false, on
         previousTouchYRef.current = null;
       }}
     >
-      {messages.map((msg, idx) => {
-        const isLast = idx === messages.length - 1;
-        const showStreaming = isStreaming && isLast && msg.role === 'assistant';
-
-        return (
-          <MessageRow
-            key={`${msg.role}-${idx}`}
-            message={msg}
-            showStreaming={showStreaming}
-            MarkdownText={MarkdownText}
-          />
-        );
-      })}
+      <MessageRows
+        listRef={listRef}
+        followRef={scrollFollowStateRef}
+        messages={messages}
+        isStreaming={isStreaming}
+        MarkdownText={MarkdownText}
+      />
     </div>
   );
+}
+
+interface MessageRowsProps {
+  listRef: React.RefObject<HTMLDivElement | null>;
+  followRef: React.RefObject<MessageScrollFollowState>;
+  messages: ChatMessage[];
+  isStreaming: boolean;
+  MarkdownText?: Renderer;
+}
+
+// 旧消息重排后，滚动上限可能已收紧。新消息插入后就无法区分收紧与主动上翻。
+class MessageRows extends React.PureComponent<MessageRowsProps> {
+  getSnapshotBeforeUpdate() {
+    const list = this.props.listRef.current;
+    const state = this.props.followRef.current;
+    if (!list || list.scrollTop === state.previousScrollTop) return null;
+    return updateMessageScrollFollowState(state, list);
+  }
+
+  componentDidUpdate(_previous: MessageRowsProps, _state: unknown, snapshot?: MessageScrollFollowState | null) {
+    if (snapshot) this.props.followRef.current = snapshot;
+  }
+
+  render() {
+    const { messages, isStreaming, MarkdownText } = this.props;
+    return messages.map((msg, idx) => {
+      const isLast = idx === messages.length - 1;
+      const showStreaming = isStreaming && isLast && msg.role === 'assistant';
+
+      return (
+        <MessageRow
+          key={`${msg.role}-${idx}`}
+          message={msg}
+          showStreaming={showStreaming}
+          MarkdownText={MarkdownText}
+        />
+      );
+    });
+  }
 }

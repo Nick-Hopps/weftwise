@@ -58,6 +58,14 @@ describe('updateMessageScrollFollowState', () => {
     });
   });
 
+  it('上拖 1 px 后相同位置的迟到滚动通知不会恢复跟随，实际回底后才恢复', () => {
+    const metrics = { scrollTop: 599, clientHeight: 400, scrollHeight: 1000 };
+    const paused = updateMessageScrollFollowState({ followsBottom: true, previousScrollTop: 600 }, metrics);
+    const repeated = updateMessageScrollFollowState(paused, metrics);
+    expect(repeated).toEqual({ followsBottom: false, previousScrollTop: 599 });
+    expect(updateMessageScrollFollowState(repeated, { ...metrics, scrollTop: 600 }).followsBottom).toBe(true);
+  });
+
   it('stays paused while the user scrolls downward but has not reached the bottom', () => {
     expect(updateMessageScrollFollowState({
       followsBottom: false,
