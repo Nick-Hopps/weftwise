@@ -5,7 +5,7 @@ import { vaultPath } from '../config/env';
 import { getRawDb } from '../db/client';
 import * as jobs from '../db/repos/jobs-repo';
 import * as sources from '../db/repos/sources-repo';
-import { deleteCheckpoints, getProgress } from '../db/repos/checkpoints-repo';
+import { deleteCheckpoints, getProgress, previewVersions } from '../db/repos/checkpoints-repo';
 import { commitRemovedSourceFiles } from '../git/git-service';
 import { deleteSourceAuthGrant } from '../sources/source-auth-grant';
 import { acquireSubjectWriteLease } from '../sources/source-ingest-transaction';
@@ -16,7 +16,8 @@ import { readUrlSourceReaderContent } from '../sources/source-reader';
 import { createUrlSourceIdentity, readUrlSourceReference } from '../sources/url-source';
 import { stageVaultPaths, type StagedVaultPaths } from '../wiki/maintenance-files';
 import { acquireVaultLock } from '../wiki/vault-mutex';
-import { parseMultiSources } from './ingest-prep';
+import { chunkVersion } from '../sources/preview-version';
+import { parseMultiSources, prepareIngest } from './ingest-prep';
 import { parseResearchProvenance, resolveRefetchTarget } from './ingest-retry';
 import { retryResearchIngestJob, retryResearchMultiIngestJob } from './research-approval-service';
 
@@ -57,6 +58,8 @@ export async function resumeCancelledIngest(subject: Subject, id: string, allowR
       const provenance = parseResearchProvenance(params.researchProvenance);
       if (params.researchProvenance !== undefined && !provenance) throw new CancelledIngestError('changed');
       let restart = !jobs.isCancelRequested(id) || !getProgress(id);
+      const original = multi && !restart ? previewVersions(id, true) : undefined;
+      const versions: Record<string, string> = {};
       let refetchUrl: string | undefined;
       for (const ref of refs) {
         const source = sources.getSource(ref.sourceId);
@@ -77,10 +80,18 @@ export async function resumeCancelledIngest(subject: Subject, id: string, allowR
         if (sources.hasOtherSourceJob(source.id, id, true)) throw new CancelledIngestError('in-flight');
         // 单网页每次都会重新抓取，Worker 会清除旧进度。多源研究沿用已取回的正文。
         if (!multi && readUrlSourceReference(source)) restart = true;
-        if (multi && !readUrlSourceReaderContent(source.id).text) throw new CancelledIngestError('source-unavailable');
+        if (multi) {
+          // URL ID 不随网页正文变化。用和 Worker 相同的分块方式核对本次实际输入。
+          const { text } = readUrlSourceReaderContent(source.id);
+          if (!text) throw new CancelledIngestError('source-unavailable');
+          const chunks = prepareIngest([{ ...ref, cleanText: text }]).chunksBySource[source.id];
+          versions[source.id] = chunkVersion(chunks);
+          if (original?.get(source.id) !== versions[source.id]) restart = true;
+        }
       }
       if (restart && !allowRestart) throw new CancelledIngestError('restart-required');
       if (restart) deleteCheckpoints(id);
+      if (multi) params.resumeSourceVersions = versions;
       if (refetchUrl) {
         const saved = saveUrlSource(subject, refetchUrl);
         if (!saved.created) throw new CancelledIngestError('changed');
@@ -88,6 +99,7 @@ export async function resumeCancelledIngest(subject: Subject, id: string, allowR
         params.sourceId = saved.id;
         params.filename = saved.filename;
         delete params.sourceAuthGrantId;
+        delete params.rolledBackSourceId;
       }
       // 解除取消与原有 Research 审批、交付恢复共用同一事务。拒绝恢复时仍保持取消。
       db.prepare(`UPDATE jobs SET cancel_requested = 0, result_json = NULL, started_at = NULL,

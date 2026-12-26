@@ -229,13 +229,92 @@ it('只有采集失败回滚的 URL 可确认后重建来源，删除时清理�
   expect(fs.existsSync(file)).toBe(false);
 });
 
+it('提交前在登记操作的事务内核对执行权，已取消时没有写入', async () => {
+  const { db, job, subject, jobs, cancel } = await setup();
+  const { applyChangeset, createChangeset } = await import('@/server/wiki/wiki-transaction');
+  const attempt = jobs.claimNextJob()!.attemptCount;
+  cancel();
+  const cs = createChangeset(job.id, subject, []);
+  await expect(applyChangeset(cs, undefined, {
+    assertBaseVersion: () => {
+      expect(db.inTransaction).toBe(true);
+      if (jobs.isCancelRequested(job.id, attempt)) throw new Error('cancelled before commit');
+    },
+  })).rejects.toThrow('cancelled before commit');
+  expect(db.prepare('SELECT id FROM operations WHERE job_id = ?').all(job.id)).toEqual([]);
+});
+
+it.each(['pending', 'applied'])('Wiki 已经进入提交阶段时不能取消 %s', async status => {
+  const { db, job, jobs, subject, cancel } = await setup();
+  jobs.claimNextJob();
+  db.prepare(`INSERT INTO operations(id,job_id,subject_id,pre_head,changeset_json,status)
+    VALUES('op', ?, ?, 'prev', '[]', ?)`).run(job.id, subject.id, status);
+  expect(cancel()).toBe('already-terminal');
+  expect(jobs.isCancelRequested(job.id)).toBe(false);
+  expect(jobs.getJobEvents(job.id)).toEqual([]);
+  expect(jobs.completeJob(job.id, {}, 1)).toBe(true);
+});
+
+it('URL 来源已回滚、等待文件清理时取消，仍能确认后恢复', async () => {
+  const { db, job, jobs, subject, sources, cancel, resume, saveUrlSource } = await setup();
+  const { acquireVaultLock } = await import('@/server/wiki/vault-mutex');
+  const { rollbackUnfetchedUrlSource } = await import('@/server/sources/source-rollback');
+  const url = saveUrlSource(subject, 'https://example.com/unfetched');
+  db.prepare('UPDATE jobs SET params_json = ? WHERE id = ?').run(JSON.stringify({
+    subjectId: subject.id, sourceId: url.id, filename: url.filename, originUrl: url.originUrl,
+  }), job.id);
+  const attempt = jobs.claimNextJob()!.attemptCount;
+  const release = await acquireVaultLock();
+  const pending = rollbackUnfetchedUrlSource({ subject, source: sources.getSource(url.id)!, jobId: job.id, attempt });
+  try {
+    expect(sources.getSource(url.id)).toBeNull();
+    expect(cancel()).toBe('cancelled');
+  } finally {
+    release();
+  }
+  expect(await pending).toBe(true);
+  expect(await (await resume()).json()).toEqual({ error: 'restart-required' });
+  expect((await resume(true)).status).toBe(202);
+  const params = JSON.parse(jobs.getJob(job.id)!.paramsJson);
+  expect(params.sourceId).not.toBe(url.id);
+  expect(params.rolledBackSourceId).toBeUndefined();
+  expect(sources.getSource(params.sourceId)).toBeTruthy();
+});
+
+it.each(['缺少版本', '正文变化'])('多来源断点在%s时须确认从头采集', async kind => {
+  const { db, job, jobs, subject, checkpoints, cancel, resume, saveUrlSource } = await setup();
+  const { updateUrlSourceReaderText } = await import('@/server/sources/source-store');
+  const url = saveUrlSource(subject, 'https://example.com/updated');
+  const refs = [{ sourceId: url.id, filename: url.filename }];
+  updateUrlSourceReaderText(url.id, '其他任务最近保存的正文');
+  db.prepare('UPDATE jobs SET params_json = ? WHERE id = ?').run(JSON.stringify({
+    subjectId: subject.id, sources: refs,
+  }), job.id);
+  if (kind === '正文变化') {
+    jobs.appendJobEvent(job.id, 'ingest:chunking', 'chunk', { reuseSources: false, sourceVersions: { [url.id]: 'old' } });
+  }
+  checkpoints.putCheckpoint(job.id, 'plan', '', { plan: { pages: [] } });
+  cancel();
+  expect(await (await resume()).json()).toEqual({ error: 'restart-required' });
+  expect(checkpoints.getCheckpoints(job.id)).toHaveLength(1);
+  expect((await resume(true)).status).toBe(202);
+  expect(checkpoints.getCheckpoints(job.id)).toEqual([]);
+});
+
 it('研究审批过期时原子回退，仍有效时任务和交付一起继续，删除仍保留被研究引用的来源', async () => {
   const { db, job, jobs, checkpoints, subject, sources, cancel, resume, remove, saveUrlSource } = await setup();
   const repo = await import('@/server/db/repos/research-provenance-repo');
   const { prepareResearchCandidates } = await import('@/server/services/research-provenance');
   const { updateUrlSourceReaderText } = await import('@/server/sources/source-store');
   const url = saveUrlSource(subject, 'https://example.com/article');
-  updateUrlSourceReaderText(url.id, '已取回的研究资料');
+  const { prepareIngest } = await import('@/server/services/ingest-prep');
+  const { chunkVersion } = await import('@/server/sources/preview-version');
+  const cleanText = '已取回的研究资料';
+  updateUrlSourceReaderText(url.id, cleanText);
+  const chunks = prepareIngest([{ sourceId: url.id, filename: url.filename, cleanText }]).chunksBySource[url.id];
+  jobs.appendJobEvent(job.id, 'ingest:chunking', 'chunk', {
+    reuseSources: false, sourceVersions: { [url.id]: chunkVersion(chunks) },
+  });
   const subjectId = subject.id;
   const stored = repo.persistResearchRun({
     subjectId, researchJobId: 'research', origin: 'topic', lintJobId: null,
@@ -262,6 +341,7 @@ it('研究审批过期时原子回退，仍有效时任务和交付一起继续�
   db.prepare('UPDATE research_runs SET verification_lint_job_id=NULL WHERE id=?').run(runId);
   expect((await resume()).status).toBe(202);
   const run = repo.findResearchRunById(runId, subjectId)!;
+  expect(JSON.parse(jobs.getJob(job.id)!.paramsJson).resumeSourceVersions).toEqual({ [url.id]: chunkVersion(chunks) });
   expect(run.run.status).toBe('importing');
   expect(run.deliveries[0].status).toBe('queued');
   expect(jobs.getJob(job.id)?.status).toBe('pending');

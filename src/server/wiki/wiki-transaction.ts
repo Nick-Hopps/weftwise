@@ -382,26 +382,18 @@ export async function applyChangeset(
     ) {
       throw new SubjectMutationUnavailableError(changeset.subjectId);
     }
-    options.assertBaseVersion?.();
     const operationId = changeset.id;
-    db
-      .prepare(
-        `INSERT OR REPLACE INTO operations
-         (id, job_id, subject_id, pre_head, post_head, changeset_json, status)
-         VALUES (?, ?, ?, '', NULL, ?, 'pending')`
-      )
-      .run(
-        operationId,
-        changeset.jobId,
-        changeset.subjectId,
-        JSON.stringify(changeset.entries)
-      );
+    const entriesJson = JSON.stringify(changeset.entries);
+    // 执行权复查和写 pending 不得被 requestCancel 插入。只持锁到登记完成，不跨文件或 Git 写入。
+    db.transaction(() => {
+      options.assertBaseVersion?.();
+      db.prepare(`INSERT OR REPLACE INTO operations
+        (id, job_id, subject_id, pre_head, post_head, changeset_json, status)
+        VALUES (?, ?, ?, ?, NULL, ?, 'pending')`)
+        .run(operationId, changeset.jobId, changeset.subjectId, preHead, entriesJson);
+    }).immediate();
 
     const working = { ...changeset, preHead };
-
-    db
-      .prepare(`UPDATE operations SET pre_head = ? WHERE id = ?`)
-      .run(preHead, operationId);
 
     // 本次 apply 期间真正新插入的 (page, source) 对——只有这些才是回滚需要
     // 补偿的行；重复 ingest 命中已存在的行 linkPageSource 会返回 false，

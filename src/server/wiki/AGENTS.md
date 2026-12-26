@@ -11,6 +11,7 @@
 ## 核心约束与边界
 
 - **Saga 执行顺序与补偿边界**：`createChangeset(jobId, subject, entries)`（内含数学定界符归一）→ `validateChangeset` → `applyChangeset` 获取 `acquireVaultLock` 后先执行前置检查（`assertCanApply` / `expectedPreHead` / 主题维护态与 `mutationEpoch` / `assertBaseVersion`；前置检查失败直接抛错并在外层 `finally` 释放锁，**不进入回滚补偿**）→ 写 `operations.pending` + `preHead` → 进入写入区：写 fs → SQLite 事务（pages / wiki_links / pages_fts）→ `commitVaultChanges`（带 `[subject:<slug>]` 与 `[cs:<id>]` 标记）→ 标记 `applied` → 释放锁。进入写入区后任一步失败由 `applyChangeset` 内部自动调用 `rollbackChangeset` 补偿（恢复 Git 至 `preHead`、清理未跟踪文件并重索引本主题）并外层释放锁，调用方不得重复回滚。
+- **采集提交与取消** 在同一 SQLite IMMEDIATE 事务中执行 `assertBaseVersion` 并登记带 `preHead` 的 pending 操作。取消先提交时采集失去执行权，登记先提交时取消返回冲突，不能在 Git 提交途中标记为已取消。
 - **崩溃恢复（roll-forward）**：Worker 启动时由 `recovery.ts::recoverPendingOperation` 在 `preHead..HEAD` 查找 `[cs:<id>]` 标记：找到则前滚（写 `postHead` + `applied` + 幂等 reindex）；未找到且 `HEAD === preHead` 则回滚；`HEAD !== preHead` 时绝不 `restoreToHead`，仅标 `rolled-back` 并告警。
 - **写入边界**：Subject ZIP 导入/删除、孤儿来源清理与 `/api/reset` 走各自受 `vault-mutex` 保护的生命周期流程；阅读进度、高亮与未并入解释卡片只写 DB。
 - **单一真实源**：

@@ -71,7 +71,7 @@ export async function POST(
   }
   if (sourceId && !sourcesRepo.getSource(sourceId)) {
     // 采集失败被回滚掉的 URL source 是另一回事：它不是用户主动删的，重试就该重新抓一次。
-    // 判据是 job result 里的 `sourceRolledBack` 标记（由 ingest handler 抛出、failJob 持久化），
+    // 回滚依据是删源事务写入的来源 ID，或旧版失败结果里的 sourceRolledBack 标记，
     // 而不是「source 不在了」——后者也涵盖 Health 页的主动删源，那种仍不可重试。
     const refetch = resolveRefetchTarget(job, jobParams);
     if (refetch) {
@@ -102,6 +102,7 @@ export async function POST(
         // 旧 grant 绑定的是老 sourceId，重建后必然解不开；显式丢弃（JSON 序列化会丢掉 undefined 键），
         // 密文本身由 TTL 回收。
         sourceAuthGrantId: undefined,
+        rolledBackSourceId: undefined,
       });
       if (!requeued) {
         return NextResponse.json(

@@ -104,8 +104,7 @@ function installFetch(): void {
   );
 }
 
-function mount() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function mount(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(
     <QueryClientProvider client={client}>
       <I18nProvider initialLocale="zh-CN">
@@ -683,6 +682,34 @@ describe('采集页', () => {
     expect(location.pathname + location.search).toBe('/subjects');
     mount();
     expect(screen.queryByDisplayValue('已入队')).toBeNull();
+  });
+
+  it.each(['继续', '彻底删除'])('%s A 尚未返回时切到 B，回执只更新 A 的状态与缓存', async action => {
+    restoredJobs = [
+      { id: 'a', subjectId: SUBJECT_ID, paramsJson: '{"filename":"a.md"}', status: 'failed', cancelled: true, createdAt: '2026-12-16' },
+      { id: 'b', subjectId: SUBJECT_ID, paramsJson: '{"filename":"b.md"}', status: 'pending', createdAt: '2026-12-17' },
+    ];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    mount(client);
+    fireEvent.click(await screen.findByText('a.md'));
+    const deleting = action === '彻底删除';
+    let finish!: (res: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    fireEvent.click(await screen.findByRole('button', { name: action }));
+    if (deleting) fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+    fireEvent.click(screen.getByRole('tab', { name: /b.md/ }));
+    await act(async () => { finish(deleting ? json({ deleted: true }) : json({ jobId: 'a' }, 202)); });
+    expect(screen.getByRole('heading', { name: /b.md/ })).toBeTruthy();
+    expect(location.search).toContain('task=b');
+    const recent = client.getQueryData<{ id: string; cancelled?: boolean; queueStatus: string }[]>(['ingest-recent', SUBJECT_ID])!;
+    expect(recent.find(row => row.id === 'b')?.queueStatus).toBe('pending');
+    if (deleting) {
+      expect(recent.find(row => row.id === 'a')).toBeUndefined();
+      expect(screen.queryByRole('tab', { name: /a.md/ })).toBeNull();
+    } else {
+      expect(recent.find(row => row.id === 'a')).toMatchObject({ cancelled: false, queueStatus: 'pending' });
+      expect(screen.getByRole('tab', { name: /a.md/ }).textContent).toContain('排队');
+    }
   });
 
   it('停止 A 时已添加 B，A 的迟到回执不移除 B 或切走', async () => {

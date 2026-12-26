@@ -32,8 +32,8 @@
 |------|------|
 | `repos/subjects-repo.ts` | Subject 与 `subject_appearance` 事务读写、生成 slug 在 IMMEDIATE 事务内避重，自动简介以 `subject_generated_descriptions` 单独标记来源，手填和清空时移除标记、描述生成候选页抽样、统计、入站引用检查、级联删除与 `getFallbackSubject` / `ensureDefaultSubject` / `ensureGeneralSubject` |
 | `repos/pages-repo.ts` | 页面 CRUD、FTS5 手动同步、图谱查询（`getSubjectGraph`）、工作区跨/单主题搜索（`searchWorkspacePages`）、最近阅读与目录/别名映射 |
-| `repos/sources-repo.ts` | Source 持久化、同主题 hash 查重、页面关联（`page_sources`）、孤儿来源查询与完整性核查。采集清理复核单源、多源、研究交付、页面与同名原件，URL 回滚校验执行轮次 |
-| `repos/jobs-repo.ts` | 任务入队/领取/心跳 fencing/终态/重排/取消、采集概览、原子去重创建、同源 JSON 表达式查询与 `getJobStreamSnapshot` / `job_events` rowid 续播。取消时仅为已有采集断点写入 `checkpointsRetained` 标记 |
+| `repos/sources-repo.ts` | Source 持久化、同主题 hash 查重、页面关联（`page_sources`）、孤儿来源查询与完整性核查。采集清理复核单源、多源、研究交付、页面与同名原件，URL 回滚校验执行轮次，并在删源事务内记录对应的 `rolledBackSourceId` |
+| `repos/jobs-repo.ts` | 任务入队/领取/心跳 fencing/终态/重排/取消、采集概览、原子去重创建、同源 JSON 表达式查询与 `getJobStreamSnapshot` / `job_events` rowid 续播。已进入 pending 或已应用的 Wiki 操作阻止取消对应采集。取消时仅为已有采集断点写入 `checkpointsRetained` 标记 |
 | `repos/task-center-repo.ts` | 顶栏任务摘要（`taskOverview`）、批量补查（`trackedTasks`）与跨主题分页/中英文搜索（`taskPage`） |
 | `repos/checkpoints-repo.ts` | Ingest/re-enrich 断点 CRUD、尝试轮次隔离与只读采集预览断点读取。已取消采集仅展示带保留标记的进度，旧版迟到断点不可复用 |
 | `repos/operations-repo.ts` | Saga 操作记录查询（`listForSubject` / `listAppliedForJob`）、条件回滚标记与 500 条保留 GC |

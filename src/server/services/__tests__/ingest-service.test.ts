@@ -517,6 +517,36 @@ describe('ingest-service', () => {
     expect(logEntry.content).toContain('ingested "doc.txt"');
   });
 
+  it('核查网页返回时轮次已失效，不能保存快照或提交页面', async () => {
+    const { saveRawSource } = await import('../../sources/source-store');
+    const { extractContent } = await import('../../search/web-search');
+    vi.mocked(saveRawSource).mockClear();
+    mockCommitPending.mockClear();
+    const url = 'https://example.org/late';
+    mockCitedSources.mockReturnValueOnce([{ title: '引用', citedBy: ['a'], fallbackContent: '摘要', url }]);
+    vi.mocked(extractContent).mockImplementationOnce(async () => {
+      mockWriteForAttempt.mockReturnValueOnce(false);
+      return [{ url, content: '迟到的网页内容' }];
+    });
+    await expect(handlers.get('ingest')!(makeJob(), vi.fn())).rejects.toThrow('Agent cancelled');
+    expect(saveRawSource).not.toHaveBeenCalled();
+    expect(mockCommitPending).not.toHaveBeenCalled();
+  });
+
+  it('多源任务排队后正文再次变化，Worker 停止本轮且不覆盖已保存的进度', async () => {
+    mockCheckpointHasAny = true;
+    mockRunPipeline.mockClear();
+    mockReaderText.mockReturnValueOnce({ text: '排队后新写入的正文', truncated: false });
+    const job = makeJob();
+    job.paramsJson = JSON.stringify({
+      subjectId: 's1', sources: [{ sourceId: 'm1', filename: 'a.html' }], resumeSourceVersions: { m1: 'old' },
+    });
+    await expect(handlers.get('ingest')!(job, vi.fn())).rejects.toThrow('Agent cancelled');
+    expect(mockUpdateSourceChunks).not.toHaveBeenCalled();
+    expect(mockRunPipeline).not.toHaveBeenCalled();
+    expect(mockCheckpointClear).not.toHaveBeenCalled();
+  });
+
   it('混合断点仅提取旧版和 Tavily 搜索的引用，新增服务按原始链接和摘要保存', async () => {
     const { saveRawSource } = await import('../../sources/source-store');
     const { extractContent } = await import('../../search/web-search');

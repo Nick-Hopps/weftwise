@@ -50,7 +50,7 @@ const dbMocks = vi.hoisted(() => {
     prepare,
     getRawDb: vi.fn(() => ({
       prepare,
-      transaction: (fn: () => void) => fn,
+      transaction: (fn: () => void) => Object.assign(fn, { immediate: fn }),
     })),
   };
 });

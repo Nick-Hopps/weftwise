@@ -277,6 +277,11 @@ export function requestCancel(jobId: string, expectedAttempt?: number): CancelRe
       return 'already-terminal';
     }
 
+    // 与 Saga 写入 pending 的事务互斥。进入提交后不能向用户承诺停止成功。
+    if (job.type === 'ingest' && sqlite.prepare(
+      "SELECT 1 FROM operations WHERE job_id = ? AND status IN ('pending', 'applied') LIMIT 1",
+    ).get(jobId)) return 'already-terminal';
+
     const retained = job.type === 'ingest' && !!sqlite.prepare(
       'SELECT 1 FROM ingest_checkpoints WHERE job_id = ? LIMIT 1',
     ).get(jobId);

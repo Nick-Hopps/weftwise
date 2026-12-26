@@ -15,7 +15,7 @@
 - **租约 fencing**：`claim` 原子自增 `attempt_count` 作为执行 token；每 30s 心跳、完成、失败与重排均校验 `running + attempt_count`，迟到旧 worker 无法续租或覆盖新 attempt。采集与主题描述任务在发布事件、取消及写回时也校验执行轮次；`lease_expires_at <= now` 统一作为到期边界。
 - **状态与事件原子性**：`transition.ts::recordTransition` 与 `cancelJobWithEvent` 在同一 SQLite 写事务内先迁移状态再写入对应 `job:*` 事件；CAS 未命中时静默退出，不发冲突事件。Research provenance 对账在事务提交后执行。描述写回在同一事务中调用 `completeJobWithEvent` 并返回 `COMPLETED_IN_TRANSACTION`，Worker 不重复完成。嵌套完成事件失败时回滚外层写回，独立任务保留原日志容错。
 - **重试与终态**：`MAX_RETRIES = 2`，仅对可识别瞬时错误（及 `AI_RetryError` 的 `maxRetriesExceeded`）调用 `queue.requeue(jobId, attemptCount)` 保留原 job ID；`job_events` 按 SQLite `rowid` 顺序持久化，`Last-Event-Id` 续播不依赖时间戳或随机 UUID；`format=history` 按批每帧至多 100 条 `JobStreamEvent` 回放。
-- **采集取消与继续** 取消时落 `failed` 和 `cancelled`，保留本次已保存的断点。普通重试不得解除取消。显式继续在同一事务清理旧终态并追加 `job:retrying`，保留任务 ID 和领取次数。`runningJobs` 按 ID 与执行轮次分别计数，旧轮次退出不影响新轮次。
+- **采集取消与继续** 取消时落 `failed` 和 `cancelled`，保留本次已保存的断点。普通重试不得解除取消。已登记提交的采集拒绝取消，避免已写入 Wiki 却显示已取消。显式继续在同一事务清理旧终态并追加 `job:retrying`，保留任务 ID 和领取次数。`runningJobs` 按 ID 与执行轮次分别计数，旧轮次退出不影响新轮次。
 - **新增任务类型**：扩展 `src/lib/contracts.ts::Job['type']` → 在 `src/server/services/` 顶部 `registerHandler` → 在 `worker-entry.ts` side-effect import → 路由层入队。
 
 ## 成员清单

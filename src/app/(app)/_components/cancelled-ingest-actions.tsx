@@ -57,6 +57,14 @@ export function CancelledIngestActions({ task, onResumed, onRemoved, onClose, on
         return;
       }
       if (!deleting) {
+        client.setQueryData<IngestTask[]>(['ingest-recent', subjectId], rows => rows?.map(row =>
+          row.id === id ? {
+            ...row,
+            cancelled: false,
+            queueStatus: 'pending',
+            checkpointProgress: action === 'restart' ? null : row.checkpointProgress,
+          } : row,
+        ));
         onResumed();
         if (body?.researchRun) dispatchResearchRunUpdated(body.researchRun);
         return;

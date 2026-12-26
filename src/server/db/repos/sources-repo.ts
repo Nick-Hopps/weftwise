@@ -358,7 +358,8 @@ export function deleteUnusedSourceAtomic(input: {
   exceptJobId: string;
   attempt?: number;
 }): boolean {
-  const result = getRawDb().prepare(`
+  const db = getRawDb();
+  const remove = db.prepare(`
     DELETE FROM sources
     WHERE id = @sourceId AND subject_id = @subjectId
       AND (@attempt IS NULL OR EXISTS (
@@ -371,8 +372,17 @@ export function deleteUnusedSourceAtomic(input: {
         WHERE type = 'ingest' AND (status IN ('pending', 'running') OR cancel_requested = 1) AND id <> @exceptJobId
           AND ${referencesSourceSql}
       )
-  `).run({ ...input, attempt: input.attempt ?? null });
-  return result.changes === 1;
+  `);
+  return db.transaction(() => {
+    if (!remove.run({ ...input, attempt: input.attempt ?? null }).changes) return false;
+    // 清理文件和 Git 时可能被取消。将回滚证据绑定到刚删除的来源，随同删除一起提交。
+    if (input.attempt !== undefined) {
+      db.prepare(`UPDATE jobs SET params_json = json_set(params_json, '$.rolledBackSourceId', ?)
+        WHERE id = ? AND type = 'ingest' AND json_extract(params_json, '$.sourceId') = ?`)
+        .run(input.sourceId, input.exceptJobId, input.sourceId);
+    }
+    return true;
+  }).immediate();
 }
 
 /** 删除单个 source 行（调用方负责先确认零关联并清理 raw 文件/sidecar）。 */

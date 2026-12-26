@@ -89,6 +89,7 @@ interface IngestParams {
   sourceId: string;
   filename: string;
   sources?: IngestSourceRef[];
+  resumeSourceVersions?: Record<string, string>;
   subjectId: string;
   sourceAuthGrantId?: string;
   /** 由服务端注入的 Research lineage；这里只判有无（见取原文失败的回滚分支）。 */
@@ -185,6 +186,11 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     emit('ingest:parsing', `Parsing ${inputs.length} fetched source(s)`);
     loadedKind = 'multi';
     prep = prepareIngest(inputs);
+    // 继续入队与取文之间，其他任务可能又更新了同一 URL。保留断点，回到取消态等待再次确认。
+    const expected = params.resumeSourceVersions;
+    if (expected && inputs.some(({ sourceId }) => expected[sourceId] !== chunkVersion(prep.chunksBySource[sourceId]))) {
+      throw new AgentCancelled();
+    }
     if (!queue.writeForAttempt(job.id, job.attemptCount, () => {
       for (const input of inputs) {
         updateSourceChunks(input.sourceId, prep.chunksBySource[input.sourceId] ?? []);
@@ -623,16 +629,19 @@ async function finalizeIngest(
         error: err instanceof Error ? err.message : String(err),
       });
     }
-    const plan = buildWebSourceImports({
-      cites,
-      subjectSlug: ctx.subject.slug,
-      contentFor: (url) => extractedByUrl.get(url) ?? null,
-      saveSource: (filename, content, _url, presentation) =>
-        saveRawSource(ctx.subject, filename, content, { presentation }),
-    });
-    if (plan.links.length > 0) {
-      webSources = { links: plan.links, extraStagePaths: plan.extraStagePaths };
-    }
+    // 抓取返回时原任务可能已被取消、删除或重新领取。写原件、来源和元数据前一起复核。
+    if (!queue.writeForAttempt(ctx.job.id, ctx.job.attemptCount, () => {
+      const plan = buildWebSourceImports({
+        cites,
+        subjectSlug: ctx.subject.slug,
+        contentFor: (url) => extractedByUrl.get(url) ?? null,
+        saveSource: (filename, content, _url, presentation) =>
+          saveRawSource(ctx.subject, filename, content, { presentation }),
+      });
+      if (plan.links.length > 0) {
+        webSources = { links: plan.links, extraStagePaths: plan.extraStagePaths };
+      }
+    })) throw new AgentCancelled();
   }
 
   const sourceLinks = args.sourceLinks ?? [];

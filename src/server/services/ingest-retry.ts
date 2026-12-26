@@ -48,6 +48,10 @@ export function resolveRefetchTarget(
   const subjectId = job.subjectId ?? (typeof jobParams.subjectId === 'string' ? jobParams.subjectId : null);
   if (typeof originUrl !== 'string' || !originUrl || !subjectId) return null;
 
+  // 来源删除和失败终态之间取消时，只有同事务写入、精确匹配本次 sourceId 的记录可信。
+  if (typeof jobParams.sourceId === 'string' && jobParams.sourceId && jobParams.rolledBackSourceId === jobParams.sourceId) {
+    return { originUrl, subjectId };
+  }
   let rolledBack = false;
   try {
     const parsed: unknown = JSON.parse(job.resultJson ?? '{}');

@@ -284,6 +284,7 @@ describe('POST /api/jobs/[id]/retry', () => {
       sourceId: 'new-src',
       filename: 'web-example.com-a-1234abcd.html',
       sourceAuthGrantId: undefined,
+      rolledBackSourceId: undefined,
     });
     expect(mockRequeue).not.toHaveBeenCalled();
     expect(mockEmit).toHaveBeenCalledWith(
