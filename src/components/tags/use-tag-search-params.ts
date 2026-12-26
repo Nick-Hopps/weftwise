@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { BEFORE_WORKSPACE_REFRESH, NAVIGATION_START } from '@/lib/workspace-navigation';
 
@@ -19,6 +19,7 @@ export function useTagSearchParams() {
   const [query, setQuery] = useState(searchParams.get('q') ?? '');
   const pending = useRef<PendingSearch | null>(null);
   const localAddress = useRef<string | null>(null);
+  const refreshOrigin = useRef<string | null>(null);
   const nextWriteAt = useRef(-BURST_CREDIT);
 
   const cancel = useCallback(() => {
@@ -38,14 +39,16 @@ export function useTagSearchParams() {
     const leave = () => {
       cancel();
       localAddress.current = null;
+      refreshOrigin.current = null;
     };
     let notification: PopStateEvent | null = null;
     const onPop = (event: PopStateEvent) => {
       if (event === notification) return;
-      localAddress.current = null;
+      leave();
       restore();
     };
     const beforeRefresh = () => {
+      refreshOrigin.current = window.location.href;
       if (localAddress.current !== window.location.href) return;
       // 只在显式刷新前让 App Router 读取地址。每次筛选时同步会触发第二次
       // 无法捕获的历史写入，还可能打断仍在等待中的导航。
@@ -101,6 +104,20 @@ export function useTagSearchParams() {
     };
     write(true);
   }, []);
+
+  // 刷新提交时 App Router 可能写回发起时的地址，甚至 pathname 和 route 都没有变化。
+  // 只修复本页本次刷新回写，沿用限流和重试。真正的导航、后退已在事件中清除标记。
+  useLayoutEffect(() => {
+    const from = window.location.href;
+    const latest = localAddress.current;
+    if (refreshOrigin.current !== from || !latest || latest === from) return;
+    const params = pending.current?.from === latest ? pending.current.params : new URL(latest).searchParams;
+    refreshOrigin.current = null;
+    localAddress.current = null;
+    cancel();
+    pending.current = { from, params };
+    flush();
+  });
 
   const updateSearchParams = useCallback((updates: Record<string, SearchParamValue>) => {
     if ('q' in updates) setQuery(typeof updates.q === 'string' ? updates.q : '');

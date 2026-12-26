@@ -168,6 +168,40 @@ it('每次筛选只写一次历史，成功后在实际刷新前同步路由，�
   }
 });
 
+it.each([false, true])('从空搜索刷新后才输入，旧响应不能清掉刚写入的词或后续草稿（继续输入 %s）', (typing) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  history.replaceState({ tree: 'initial' }, '', '/tags?s=books&extra=kept#top');
+  const start = location.href;
+  const { result, rerender } = renderHook(useTagSearchParams);
+  act(() => refreshWorkspace({ refresh: vi.fn() }));
+  act(() => result.current.updateSearchParams({ q: 'first' }));
+  act(() => vi.advanceTimersByTime(400));
+  expect(location.search).toContain('q=first');
+  if (typing) act(() => result.current.updateSearchParams({ q: 'newer' }));
+  // App Router 提交刷新结果时把地址写回请求发起时的值。
+  history.replaceState({ tree: 'updated' }, '', start);
+  const write = vi.spyOn(history, 'replaceState');
+  rerender();
+  act(() => vi.advanceTimersByTime(1500));
+  const q = typing ? 'newer' : 'first';
+  expect(location.search).toBe('?s=books&extra=kept&q=' + q);
+  expect(location.hash).toBe('#top');
+  expect(history.state).toEqual({ tree: 'updated' });
+  expect(result.current.query).toBe(q);
+  expect(write).toHaveBeenCalledOnce();
+  act(() => result.current.updateSearchParams({ sort: 'name' }));
+  expect(location.search).toBe('?s=books&extra=kept&q=' + q + '&sort=name');
+  act(() => refreshWorkspace({ refresh: vi.fn() }));
+  const back = location.href;
+  act(() => result.current.updateSearchParams({ sort: 'recent' }));
+  history.replaceState({}, '', back);
+  fireEvent.popState(window);
+  rerender();
+  act(() => vi.advanceTimersByTime(1500));
+  expect(location.href).toBe(back);
+  expect(result.current.searchParams.get('sort')).toBe('name');
+});
+
 it('连续停顿略长于输入延迟时，为路由同步留出历史写入次数，合并最后的筛选条件', () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   const write = vi.spyOn(history, 'replaceState');
