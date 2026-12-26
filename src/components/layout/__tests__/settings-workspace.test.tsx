@@ -37,6 +37,7 @@ beforeEach(() => {
     agentAutoCurate: true,
     ingestConcurrency: 2,
     webSearchProvider: 'tavily',
+    webSearchAccountRevisions: { deepseek: 'ds', zhipu: 'glm' },
     webSearchConfigured: true,
     webSearchMaxResults: 5,
   };
@@ -714,7 +715,7 @@ it('搜索服务单选，切换时重置未保存的密钥与移除状态，保�
   expect(input.placeholder).toContain('DeepSeek');
   change(input, ' ds-test-key ');
   click('Save changes');
-  await waitFor(() => expect(writes[1]).toEqual({ webSearchProvider: 'deepseek', webSearchApiKey: 'ds-test-key' }));
+  await waitFor(() => expect(writes[1]).toEqual({ webSearchProvider: 'deepseek', webSearchAccountRevision: 'ds', webSearchApiKey: 'ds-test-key' }));
   await waitFor(() => expect(input.value).toBe(''));
 });
 
@@ -835,7 +836,7 @@ it('多账号没有默认选项，保存时只提交所选连接及其服务，�
   expect(account().value).toBe('');
   change(account(), 'work');
   click('Save changes');
-  await waitFor(() => expect(writes).toEqual([{ webSearchProvider: 'deepseek', webSearchModelProfile: 'work' }]));
+  await waitFor(() => expect(writes).toEqual([{ webSearchProvider: 'deepseek', webSearchAccountRevision: 'ds', webSearchModelProfile: 'work' }]));
 });
 
 it('账号失效即使只剩一个也必须重选，不能自动使用旧独立密钥', async () => {
@@ -854,7 +855,7 @@ it('账号失效即使只剩一个也必须重选，不能自动使用旧独立�
   fireEvent.click(screen.getByLabelText('Use the saved search key'));
   expect(key.disabled).toBe(true);
   click('Save changes');
-  await waitFor(() => expect(writes).toEqual([{ webSearchProvider: 'deepseek', webSearchModelProfile: null }]));
+  await waitFor(() => expect(writes).toEqual([{ webSearchProvider: 'deepseek', webSearchAccountRevision: 'ds', webSearchModelProfile: null }]));
 });
 
 it('手选账号全部失效后可明确输入独立密钥', async () => {
@@ -868,7 +869,7 @@ it('手选账号全部失效后可明确输入独立密钥', async () => {
   change(screen.getByLabelText('API key'), ' replacement ');
   click('保存更改');
   await waitFor(() => expect(writes).toEqual([{
-    webSearchProvider: 'zhipu', webSearchApiKey: 'replacement', webSearchModelProfile: null,
+    webSearchProvider: 'zhipu', webSearchAccountRevision: 'glm', webSearchApiKey: 'replacement', webSearchModelProfile: null,
   }]));
 });
 
@@ -898,7 +899,7 @@ it('暂停时清除独立密钥无需先恢复账号，确认和清除不能同�
   expect(confirm.checked).toBe(false);
   expect((screen.getByLabelText('API key') as HTMLInputElement).disabled).toBe(true);
   click('Save changes');
-  await waitFor(() => expect(writes).toEqual([{ webSearchProvider: 'deepseek', webSearchApiKey: '' }]));
+  await waitFor(() => expect(writes).toEqual([{ webSearchProvider: 'deepseek', webSearchAccountRevision: 'ds', webSearchApiKey: '' }]));
 });
 
 it('沿用已选账号切换服务时携带预期值，遇到冲突显示新账号再保存', async () => {
@@ -920,7 +921,7 @@ it('沿用已选账号切换服务时携带预期值，遇到冲突显示新账�
   expect(put()).toHaveLength(1);
   expect(JSON.parse(String(put()[0][1]?.body))).toEqual({ webSearchProvider: 'deepseek', webSearchAccountRevision: 'rev-home' });
   expect((await screen.findByRole('alert')).textContent).toMatch(/billing account/i);
-  click('Save changes');
+  click('Confirm and save');
   await waitFor(() => expect(writes).toEqual([{ webSearchProvider: 'deepseek', webSearchAccountRevision: 'rev-work' }]));
 });
 
@@ -948,5 +949,44 @@ it('非本机页面能清除暂停服务的独立密钥，不能改绑或确认�
   expect(screen.queryByLabelText('Use the saved search key')).toBeNull();
   fireEvent.click(screen.getByLabelText('Remove saved search key'));
   click('Save changes');
-  await waitFor(() => expect(writes).toEqual([{ webSearchProvider: 'deepseek', webSearchApiKey: '' }]));
+  await waitFor(() => expect(writes).toEqual([{ webSearchProvider: 'deepseek', webSearchAccountRevision: 'ds', webSearchApiKey: '' }]));
+});
+
+it('非本机切换服务后后台刷新替换了计费账号，必须提示核对', async () => {
+  Object.assign(data, {
+    webSearchConfiguredProviders: ['tavily', 'deepseek'], webSearchAccountRevisions: { deepseek: 'rev-a' },
+    webSearchModelAccounts: [{ provider: 'deepseek', missing: false, hasIndependentKey: false }],
+  });
+  mount();
+  click('Web search');
+  change(screen.getByLabelText('Search provider'), 'deepseek');
+  change(screen.getByRole('spinbutton'), '9');
+  data = { ...data, webSearchAccountRevisions: { deepseek: 'rev-b' } };
+  act(() => { client.setQueryData(['app-settings'], data); });
+  expect((await screen.findByRole('alert')).textContent).toMatch(/billing account/i);
+  expect(put()).toHaveLength(0);
+  click('Confirm and save');
+  await waitFor(() => expect(writes).toEqual([{
+    webSearchProvider: 'deepseek', webSearchAccountRevision: 'rev-b', webSearchMaxResults: 9,
+  }]));
+});
+
+it('暂停期间勾选的清除在后台刷新后失效，不能误删刚恢复的密钥', async () => {
+  Object.assign(data, {
+    webSearchProvider: 'deepseek', webSearchConfigured: false, webSearchAccountRevisions: { deepseek: 'paused' },
+    webSearchModelAccounts: [{ provider: 'deepseek', profiles: [], missing: true, hasIndependentKey: true }],
+  });
+  mount();
+  click('Web search');
+  fireEvent.click(screen.getByLabelText('Remove saved search key'));
+  change(screen.getByRole('spinbutton'), '9');
+  data = {
+    ...data, webSearchConfigured: true, webSearchModelAccounts: [], webSearchAccountRevisions: { deepseek: 'active' },
+  };
+  act(() => { client.setQueryData(['app-settings'], data); });
+  await waitFor(() => expect((screen.getByLabelText('API key') as HTMLInputElement).disabled).toBe(false));
+  expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
+  expect(screen.getByRole('alert').textContent).toMatch(/billing account/i);
+  click('Confirm and save');
+  await waitFor(() => expect(writes).toEqual([{ webSearchMaxResults: 9 }]));
 });

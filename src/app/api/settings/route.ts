@@ -64,10 +64,13 @@ function credentials(provider: WebSearchProvider, accounts: Accounts) {
 
 // 本机与非本机页面共用同一个不透明版本，不传出连接名或密钥。进程重启后旧窗口需刷新。
 const revisionKey = randomBytes(32);
-function accountRevision(provider: WebSearchProvider, current: ReturnType<typeof credentials>) {
-  const { selected, missing, profiles, hasIndependentKey } = current;
+function accountRevision(provider: WebSearchProvider, accounts: Accounts) {
+  if (provider !== 'deepseek' && provider !== 'zhipu') return undefined;
+  // 即使账号名或密钥有无未变，轮换后的密钥也不能被旧窗口删除或覆盖。
   return createHmac('sha256', revisionKey)
-    .update(JSON.stringify([provider, selected, missing, profiles.length, hasIndependentKey]))
+    .update(JSON.stringify([
+      provider, getWebSearchModelProfile(provider), getWebSearchApiKey(provider), [...accounts[provider]],
+    ]))
     .digest('base64url');
 }
 
@@ -86,9 +89,8 @@ function settingsResponse(request: NextRequest, accounts?: Accounts) {
     const current = credentials(provider, accounts);
     const { apiKey, profiles, selected, missing, hasIndependentKey } = current;
     if (apiKey) webSearchConfiguredProviders.push(provider);
-    if (provider === 'deepseek' || provider === 'zhipu') {
-      webSearchAccountRevisions[provider] = accountRevision(provider, current);
-    }
+    const revision = accountRevision(provider, accounts);
+    if (revision) webSearchAccountRevisions[provider] = revision;
     if (profiles.length || missing) {
       webSearchModelAccounts.push({
         provider, missing, hasIndependentKey, ...(local && { profiles, selected }),
@@ -110,17 +112,20 @@ export async function GET(request: NextRequest) {
 }
 
 /** 旧窗口不能改写被模型接管的独立密钥或解除暂停。 */
-function searchConflict(provider: WebSearchProvider, patch: AppSettingsPatch, accounts: Accounts) {
+function searchConflict(provider: WebSearchProvider, patch: AppSettingsPatch, accounts: Accounts, workspace: boolean) {
   const { webSearchModelProfile: profile, webSearchApiKey: key, webSearchAccountRevision: expected } = patch;
+  // 工作台写入模型服务必须携带版本，旧设置接口保留兼容行为。
+  if ((workspace || expected !== undefined) && expected !== accountRevision(provider, accounts)) return true;
   const current = credentials(provider, accounts);
-  if (expected !== undefined && (profile !== undefined || key !== undefined || expected !== accountRevision(provider, current))) {
-    return true;
-  }
   if (profile === null) {
     const usableKey = key === undefined ? current.hasIndependentKey : !!key;
     return !current.missing || current.profiles.length > 0 || !usableKey;
   }
-  if (profile !== undefined) return key !== undefined || !current.profiles.includes(profile);
+  if (profile !== undefined) {
+    // 单账号自动复用时不创建手选绑定。失效后的显式重选除外。
+    return key !== undefined || !current.profiles.includes(profile)
+      || (!current.missing && current.profiles.length === 1 && !getWebSearchModelProfile(provider));
+  }
   // 无可用账号时可以清掉旧独立密钥，失效的绑定仍然保留。
   if (key !== undefined && current.missing) return key !== '' || current.profiles.length > 0 || !current.hasIndependentKey;
   if (key !== undefined && current.profiles.length > 0) return true;
@@ -163,7 +168,7 @@ export async function PUT(request: NextRequest) {
     if (d.webSearchApiKey !== undefined && !d.webSearchProvider && getWebSearchProvider() !== 'tavily') {
       return NextResponse.json({ error: 'Specify webSearchProvider when updating the key' }, { status: 409 });
     }
-    if (provider && accounts && searchConflict(provider, d, accounts)) {
+    if (provider && accounts && searchConflict(provider, d, accounts, workspace)) {
       return NextResponse.json({ error: 'Refresh web search accounts and confirm your selection' }, { status: 409 });
     }
     if (d.readingWidth !== undefined) setReadingWidth(d.readingWidth);

@@ -41,6 +41,7 @@ export function SettingsForm({
   save,
   reset,
   revertLabel,
+  accountChanged = false,
   children,
 }: {
   id: CategoryId;
@@ -50,11 +51,13 @@ export function SettingsForm({
   save: () => Promise<unknown>;
   reset: () => void;
   revertLabel?: string;
+  accountChanged?: boolean;
   children: ReactNode;
 }) {
   const { t } = useI18n();
   const [state, setState] = useState<'idle' | 'saving' | 'error' | 'conflict' | 'saved'>('idle');
   const busy = state === 'saving';
+  const conflict = state === 'conflict' || (accountChanged && !busy && state !== 'error');
   useEffect(() => {
     report(id, dirty || busy);
   }, [report, id, dirty, busy]);
@@ -80,9 +83,9 @@ export function SettingsForm({
       </fieldset>
       <div className="settings-savebar">
         <div className="min-w-0 flex-1 text-xs leading-5 text-foreground-secondary">
-          {state === 'conflict' || (state === 'error' && valid) ? (
+          {conflict || (state === 'error' && valid) ? (
             <p role="alert" className="text-danger">
-              {t(state === 'conflict' ? 'settings.web.accountChanged' : 'settings.saveError')}
+              {t(conflict ? 'settings.web.accountChanged' : 'settings.saveError')}
             </p>
           ) : (
             <span role="status">
@@ -111,7 +114,7 @@ export function SettingsForm({
           </Button>
         )}
         <Button type="button" loading={busy} disabled={!valid || !dirty || busy} onClick={() => void commit()}>
-          {t('settings.apply')}
+          {t(conflict ? 'settings.web.confirmChanges' : 'settings.apply')}
         </Button>
       </div>
     </div>

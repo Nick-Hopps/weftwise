@@ -257,7 +257,8 @@ export function AutomationPanel({ settings, write, report }: Props) {
   );
 }
 
-type SearchDraft = { provider: WebSearchProvider } & (
+type SearchTarget = { provider: WebSearchProvider; revision?: string };
+type SearchDraft = SearchTarget & (
   | { kind: 'account'; profile: string }
   | { kind: 'key'; value: string; restore: boolean }
   | { kind: 'remove' }
@@ -267,9 +268,12 @@ type SearchDraft = { provider: WebSearchProvider } & (
 export function WebPanel({ settings, write, report }: Props) {
   const { t } = useI18n();
   // 密钥编辑只在未撤销时固定目标，主动选择的服务独立保留。
-  const [selection, setSelection] = useState<WebSearchProvider>();
+  const [selection, setSelection] = useState<SearchTarget>();
   const [draft, setDraft] = useState<SearchDraft>();
-  const provider = draft?.provider ?? selection ?? settings.webSearchProvider;
+  const [changed, setChanged] = useState(false);
+  const target = draft ?? selection;
+  const provider = target?.provider ?? settings.webSearchProvider;
+  const revision = settings.webSearchAccountRevisions?.[provider];
   const account = settings.webSearchModelAccounts?.find(row => row.provider === provider);
   const key = draft?.kind === 'key' ? draft.value : '';
   const remove = draft?.kind === 'remove';
@@ -283,7 +287,13 @@ export function WebPanel({ settings, write, report }: Props) {
   const max = validateIntInRange(raw, 1, 10);
 
   // 操作已撤销或另一窗口已完成相同变更时，释放草稿，让后续刷新接管该字段。
-  if (selection && selection === settings.webSearchProvider) setSelection(undefined);
+  if (target && target.revision !== revision) {
+    // 后台刷新也可能切换计费账号。旧勾选、密钥或手选草稿不可转用于新配置。
+    setDraft(undefined);
+    if (selection) setSelection({ provider, revision });
+    setChanged(true);
+  }
+  if (selection?.provider === settings.webSearchProvider) setSelection(undefined);
   const independent = !account || account.profiles?.length === 0;
   const canRemove = independent ? (account ? account.hasIndependentKey : configured) : account?.canRemoveIndependentKey;
   if (profile && (!account?.profiles?.includes(profile) || account.selected === profile)) setDraft(undefined);
@@ -299,13 +309,13 @@ export function WebPanel({ settings, write, report }: Props) {
   else if (confirmKey || (account?.missing && key.trim())) patch.webSearchModelProfile = null;
   const switching = provider !== settings.webSearchProvider;
   if (switching || draft) patch.webSearchProvider = provider;
-  const revision = settings.webSearchAccountRevisions?.[provider];
-  if (switching && !draft && revision) patch.webSearchAccountRevision = revision;
+  if (patch.webSearchProvider && target?.revision) patch.webSearchAccountRevision = target.revision;
   const needsAccount = switching && !!account && !configured && !draft;
   if (max !== null && max !== settings.webSearchMaxResults) patch.webSearchMaxResults = max;
   const reset = () => {
     setSelection(undefined);
     setDraft(undefined);
+    setChanged(false);
     setLimit(undefined);
   };
   const clearKey = canRemove && (
@@ -314,7 +324,7 @@ export function WebPanel({ settings, write, report }: Props) {
         type="checkbox"
         className="accent-accent"
         checked={remove}
-        onChange={e => setDraft(e.target.checked ? { provider, kind: 'remove' } : undefined)}
+        onChange={e => setDraft(e.target.checked ? { provider, revision, kind: 'remove' } : undefined)}
       />
       {t(account?.missing ? 'settings.web.removeKey' : 'settings.keyClear')}
     </label>
@@ -322,6 +332,7 @@ export function WebPanel({ settings, write, report }: Props) {
   return (
     <SettingsForm
       id="web"
+      accountChanged={changed}
       dirty={max === null || Object.keys(patch).length > 0}
       valid={max !== null && !needsAccount}
       report={report}
@@ -333,8 +344,10 @@ export function WebPanel({ settings, write, report }: Props) {
           aria-label={t('settings.web.provider')}
           value={provider}
           onChange={e => {
-            setSelection(WebSearchProviderSchema.parse(e.target.value));
+            const next = WebSearchProviderSchema.parse(e.target.value);
+            setSelection({ provider: next, revision: settings.webSearchAccountRevisions?.[next] });
             setDraft(undefined);
+            setChanged(false);
           }}
         >
           {WebSearchProviderSchema.options.map(id => (
@@ -361,7 +374,7 @@ export function WebPanel({ settings, write, report }: Props) {
             <Select
               aria-label={t('settings.web.account')}
               value={profile ?? account.selected ?? ''}
-              onChange={e => setDraft({ provider, kind: 'account', profile: e.target.value })}
+              onChange={e => setDraft({ provider, revision, kind: 'account', profile: e.target.value })}
             >
               {!account.selected && <option value="" disabled>{t('settings.web.choose')}</option>}
               {account.profiles.map(id => <option key={id} value={id}>{id}</option>)}
@@ -385,7 +398,7 @@ export function WebPanel({ settings, write, report }: Props) {
             maxLength={200}
             disabled={remove || confirmKey}
             placeholder={configured ? t('settings.keyKeep') : t('settings.web.enterKey', { service })}
-            onChange={e => setDraft({ provider, kind: 'key', value: e.target.value, restore: !!account?.missing })}
+            onChange={e => setDraft({ provider, revision, kind: 'key', value: e.target.value, restore: !!account?.missing })}
           />
           {account?.missing && account.hasIndependentKey && (
             <label className="flex items-center gap-2 text-xs text-foreground-secondary">
@@ -393,7 +406,7 @@ export function WebPanel({ settings, write, report }: Props) {
                 type="checkbox"
                 className="accent-accent"
                 checked={confirmKey}
-                onChange={e => setDraft(e.target.checked ? { provider, kind: 'confirm' } : undefined)}
+                onChange={e => setDraft(e.target.checked ? { provider, revision, kind: 'confirm' } : undefined)}
               />
               {t('settings.web.confirmKey')}
             </label>
