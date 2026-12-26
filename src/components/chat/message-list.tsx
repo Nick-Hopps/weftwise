@@ -10,9 +10,11 @@ import { withSubjectParam } from '@/lib/subject-nav';
 import { citationHref } from '@/lib/wiki-citation';
 import { displayTitleForSlug } from '@/lib/path-display';
 import {
+  didScrollUpFromBottom,
   didTouchGestureScrollUp,
   shouldPauseMessageFollowForWheel,
   updateMessageScrollFollowState,
+  type MessageScrollFollowState,
 } from './message-scroll';
 import type { UserMessageReference, WebCitation } from '@/lib/contracts';
 import type { ChatMessage, Citation } from './chat-message';
@@ -251,6 +253,17 @@ const MessageRow = memo(function MessageRow({
   );
 });
 
+function followBottom(list: HTMLElement, state: MessageScrollFollowState) {
+  if (!state.followsBottom) return;
+  // 共享滑块同步写入 scrollTop。浏览器可能下一帧才派发 scroll。
+  if (didScrollUpFromBottom(state.previousScrollTop, list)) {
+    state.followsBottom = false;
+    return;
+  }
+  list.scrollTop = list.scrollHeight;
+  state.previousScrollTop = list.scrollTop;
+}
+
 export function MessageList({ messages, isStreaming = false, hasPage = false, onSuggestionClick }: MessageListProps) {
   const { t } = useI18n();
   const MarkdownText = useMessageRenderer();
@@ -275,28 +288,24 @@ export function MessageList({ messages, isStreaming = false, hasPage = false, on
   useEffect(() => {
     const list = listRef.current;
     if (!list || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      if (!scrollFollowStateRef.current.followsBottom) return;
-      list.scrollTop = list.scrollHeight;
-      scrollFollowStateRef.current.previousScrollTop = list.scrollTop;
-    });
+    const observer = new ResizeObserver(() => followBottom(list, scrollFollowStateRef.current));
     observer.observe(list);
     return () => observer.disconnect();
   }, [hasMessages]);
 
   useEffect(() => {
     const previousCount = previousMessageCountRef.current;
-    if (messages.slice(previousCount).some((message) => message.role === 'user')) {
-      scrollFollowStateRef.current.followsBottom = true;
+    if (!messages.length || messages.slice(previousCount).some((message) => message.role === 'user')) {
+      scrollFollowStateRef.current = {
+        followsBottom: true,
+        previousScrollTop: listRef.current?.scrollTop ?? 0,
+      };
     }
     previousMessageCountRef.current = messages.length;
     if (!messages.length || !scrollFollowStateRef.current.followsBottom) return;
     const frame = requestAnimationFrame(() => {
       const list = listRef.current;
-      // 安排帧后用户仍可能用滚轮或触摸向上翻阅。
-      if (!list || !scrollFollowStateRef.current.followsBottom) return;
-      list.scrollTop = list.scrollHeight;
-      scrollFollowStateRef.current.previousScrollTop = list.scrollTop;
+      if (list) followBottom(list, scrollFollowStateRef.current);
     });
     return () => cancelAnimationFrame(frame);
   }, [messages, isStreaming, MarkdownText]);

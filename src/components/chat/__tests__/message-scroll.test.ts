@@ -33,6 +33,17 @@ describe('isNearMessageListBottom', () => {
 });
 
 describe('updateMessageScrollFollowState', () => {
+  it.each([true, false])('列表缩短使滚动位置收紧到底部时，保留原跟随状态 %s', (followsBottom) => {
+    expect(updateMessageScrollFollowState({
+      followsBottom,
+      previousScrollTop: 600,
+    }, {
+      scrollTop: 399.75,
+      clientHeight: 300,
+      scrollHeight: 700,
+    })).toEqual({ followsBottom, previousScrollTop: 399.75 });
+  });
+
   it('stops following as soon as the user scrolls upward, even inside the bottom threshold', () => {
     expect(updateMessageScrollFollowState({
       followsBottom: true,

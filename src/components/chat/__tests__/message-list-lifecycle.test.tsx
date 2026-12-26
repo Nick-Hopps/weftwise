@@ -2,7 +2,8 @@
 import '@/test/local-storage-shim';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { MessageList } from '../message-list';
+import { ScrollbarAutohide } from '@/components/shared/scrollbar-autohide';
+import { MessageList, type ChatMessage } from '../message-list';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('@/lib/markdown-client', () => ({ renderMarkdown: (text: string) => text }));
@@ -10,6 +11,7 @@ const message = { role: 'user' as const, content: 'question' };
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -44,4 +46,103 @@ it('排队的跟随帧不能打断刚开始的向上翻阅，发送新消息后�
   view.rerender(<MessageList messages={[message, message]} />);
   frame(32);
   expect(list.scrollTop).toBe(650);
+});
+
+function streamingList() {
+  let id = 0;
+  const frames = new Map<number, FrameRequestCallback>();
+  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => { frames.set(++id, fn); return id; });
+  vi.stubGlobal('cancelAnimationFrame', (key: number) => frames.delete(key));
+  const step = () => {
+    for (const [key, fn] of [...frames]) {
+      frames.delete(key);
+      fn(16);
+    }
+  };
+  let resize!: () => void;
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(fn: () => void) { resize = fn; }
+    observe() {}
+    disconnect() {}
+  });
+  const answer = (content: string) => ({ role: 'assistant' as const, content });
+  const show = (messages: ChatMessage[]) =>
+    <><ScrollbarAutohide /><MessageList messages={messages} isStreaming /></>;
+  const view = render(show([message, answer('One')]));
+  const current = () => view.container.querySelector<HTMLElement>('[data-ask-ai-message-list]')!;
+  const list = current();
+  let top = 0;
+  let height = 900;
+  Object.defineProperties(list, {
+    clientHeight: { value: 300 },
+    scrollHeight: { get: () => height },
+    scrollTop: {
+      get: () => top,
+      set: (value: number) => { top = Math.min(height - 300, Math.max(0, value)); },
+    },
+  });
+  vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 300));
+  step();
+  expect(list.scrollTop).toBe(600);
+  fireEvent.scroll(list);
+  return {
+    list, step, current, answer, resize: () => resize(),
+    update: (size: number, messages: ChatMessage[] = [message, answer('One two')]) => {
+      height = size;
+      list.scrollTop = top; // 内容变短时浏览器会收紧滚动上限。
+      view.rerender(show(messages));
+    },
+  };
+}
+
+it.each(['跟随帧', '尺寸观察器'])('共享滑块上拖后，早于 scroll 的%s也要保留位置，回到底部后继续跟随', (method) => {
+  const { list, update, step, resize } = streamingList();
+  update(950);
+  const thumb = document.querySelector<HTMLElement>('.sb-thumb')!;
+  const pointer = (type: string, clientY: number) =>
+    fireEvent(thumb, Object.assign(new MouseEvent(type, { bubbles: true, clientY }), { pointerId: 9 }));
+  pointer('pointerdown', 252);
+  pointer('pointermove', 145);
+  const dragged = list.scrollTop;
+  expect(dragged).toBeGreaterThan(0);
+  expect(dragged).toBeLessThan(600);
+  if (method === '跟随帧') step();
+  else resize();
+  expect(list.scrollTop).toBe(dragged);
+  pointer('pointerup', 145);
+  fireEvent.scroll(list);
+  update(1050);
+  step();
+  resize();
+  expect(list.scrollTop).toBe(dragged);
+  list.scrollTop = 750;
+  fireEvent.scroll(list);
+  update(1100);
+  step();
+  expect(list.scrollTop).toBe(800);
+});
+
+it('消息变短自动收紧到底部时不误判为上翻，再次增长仍跟随', () => {
+  const { list, update, step } = streamingList();
+  update(700);
+  expect(list.scrollTop).toBe(400);
+  fireEvent.scroll(list);
+  step();
+  update(850);
+  step();
+  expect(list.scrollTop).toBe(550);
+});
+
+it('来不及派发 scroll 就追加新问题仍跟随，清空后不沿用旧列表的暂停状态', () => {
+  const { list, current, answer, update, step } = streamingList();
+  list.scrollTop = 160;
+  update(950, [message, answer('One'), message]);
+  step();
+  expect(list.scrollTop).toBe(650);
+  list.scrollTop = 200;
+  fireEvent.scroll(list);
+  update(950, []);
+  update(1000, [answer('Restored')]);
+  step();
+  expect(current().scrollTop).toBe(700);
 });
