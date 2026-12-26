@@ -100,6 +100,7 @@ const mockWriteForAttempt = vi.hoisted(() => vi.fn((_id: string, _attempt: numbe
   write();
   return true;
 }));
+vi.mock('../../db/repos/jobs-repo', () => ({ writeForAttempt: mockWriteForAttempt }));
 vi.mock('../../jobs/queue', () => ({
   writeForAttempt: mockWriteForAttempt,
   enqueue: vi.fn(),

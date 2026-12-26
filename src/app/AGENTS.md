@@ -66,7 +66,7 @@
 | `(app)/_components/ingest-workbench.tsx` | 采集工作台主容器（自动/四手动入口、草稿、目标主题、多文件去重与并行切换） |
 | `(app)/_components/ingest-entry.tsx` | 自动输入识别/纠正与近期采集列表 |
 | `(app)/_components/ingest-task-switcher.tsx` | 并行 Ingest 任务切换条 |
-| `(app)/_components/cancelled-ingest-actions.tsx` | 已取消采集的继续、从头运行确认、彻底删除确认，回执按任务 ID 更新近期缓存 |
+| `(app)/_components/cancelled-ingest-actions.tsx` | 已取消采集的继续、从头运行确认、彻底删除确认，回执按任务 ID 更新近期缓存并通知工作台重连当前详情 |
 | `(app)/_components/ingest-live-view.tsx` | 实时采集视图（计划、阶段、首读选择、续跑与独立错误展示） |
 | `(app)/_components/ingest-paper.tsx` | 只读草稿纸面、实时大纲、带认证配图与原文对照（容器查询自适应双栏） |
 | `(app)/_components/ingest-auth-dialog.tsx` | URL 401/403 登录授权弹窗（按任务/挑战/来源隔离输入） |

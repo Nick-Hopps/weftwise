@@ -378,6 +378,63 @@ it('清理核查期间保存的独占快照，保留外部原件和其他任务�
   expect(sources.getSource(shared.id)).toBeNull();
 });
 
+it('普通 URL 继续后抓取失败，保留正在等待用户确认的研究来源', async () => {
+  const { db, job, jobs, subject, sources, cancel, resume, saveUrlSource } = await setup();
+  const { prepareResearchCandidates } = await import('@/server/services/research-provenance');
+  const repo = await import('@/server/db/repos/research-provenance-repo');
+  const { rollbackUnfetchedUrlSource } = await import('@/server/sources/source-rollback');
+  const { readUrlSourceReaderContent } = await import('@/server/sources/source-reader');
+  const { updateUrlSourceReaderText } = await import('@/server/sources/source-store');
+  const url = saveUrlSource(subject, 'https://example.com/awaiting');
+  const subjectId = subject.id;
+  db.prepare('UPDATE jobs SET params_json = ? WHERE id = ?').run(JSON.stringify({
+    sourceId: url.id, filename: url.filename, originUrl: url.originUrl, subjectId,
+  }), job.id);
+  cancel();
+  const run = repo.persistResearchRun({
+    subjectId, researchJobId: 'research', origin: 'topic', lintJobId: null,
+    topic: 'Topic', topics: ['Topic'], queries: ['Topic'], findings: [],
+    candidates: prepareResearchCandidates([{ url: url.originUrl, title: 'Title', snippet: 'Intro', score: 3, reason: null }]),
+  });
+  repo.approveResearchRunAtomic({
+    runId: run.run.id, subjectId, candidateIds: [run.candidates[0].id], expectedVersion: 1, idempotencyKey: 'approve',
+  });
+  updateUrlSourceReaderText(url.id, '已取回的正文');
+  db.prepare("UPDATE research_candidate_ingests SET status='fetched', source_id=? WHERE run_id=?").run(url.id, run.run.id);
+  db.prepare("UPDATE research_runs SET status='awaiting-ingest' WHERE id=?").run(run.run.id);
+  expect((await resume(true)).status).toBe(202);
+  const claimed = jobs.claimNextJob('ingest')!;
+  expect(claimed.id).toBe(job.id);
+  expect(await rollbackUnfetchedUrlSource({
+    subject, source: sources.getSource(url.id)!, jobId: job.id, attempt: claimed.attemptCount,
+  })).toBe(false);
+  expect(sources.getSource(url.id)).toBeTruthy();
+  expect(readUrlSourceReaderContent(url.id).text).toBe('已取回的正文');
+});
+
+it('核查快照登记失败回滚文件和来源，保留复用的原件及侧车', async () => {
+  const { db, job, jobs, subject, sources } = await setup();
+  const { saveRawSource } = await import('@/server/sources/source-store');
+  const { vaultPath } = await import('@/server/config/env');
+  const existing = saveRawSource(subject, 'web-old.md', '外部原件');
+  const claimed = jobs.claimNextJob()!;
+  db.exec("CREATE TRIGGER reject_snapshot BEFORE UPDATE OF params_json ON jobs BEGIN SELECT RAISE(ABORT, 'reject'); END");
+  let createdId = '';
+  const { persistIngestSnapshots } = await import('@/server/sources/source-ingest-transaction');
+  expect(() => persistIngestSnapshots(claimed, subject, save => {
+    save('web-old.md', '外部原件');
+    createdId = save('web-new.md', '核查正文').id;
+  })).toThrow('reject');
+  expect(jobs.getJob(job.id)?.paramsJson).toBe(job.paramsJson);
+  expect(createdId).toBeTruthy();
+  expect(sources.getSource(createdId)).toBeNull();
+  expect(fs.existsSync(vaultPath('raw', subject.slug, 'web-new.md'))).toBe(false);
+  expect(fs.existsSync(vaultPath('.llm-wiki', 'sources', subject.slug, createdId + '.json'))).toBe(false);
+  expect(sources.getSource(existing.id)).toBeTruthy();
+  expect(fs.readFileSync(vaultPath('raw', subject.slug, existing.filename), 'utf8')).toBe('外部原件');
+  expect(fs.existsSync(vaultPath('.llm-wiki', 'sources', subject.slug, existing.id + '.json'))).toBe(true);
+});
+
 it('研究审批过期时原子回退，仍有效时任务和交付一起继续，删除仍保留被研究引用的来源', async () => {
   const { db, job, jobs, checkpoints, subject, sources, cancel, resume, remove, saveUrlSource } = await setup();
   const repo = await import('@/server/db/repos/research-provenance-repo');

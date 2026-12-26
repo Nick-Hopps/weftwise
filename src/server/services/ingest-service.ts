@@ -8,8 +8,6 @@ import {
   updateSourceChunks,
   updateSourcePresentation,
   updateUrlSourceReaderText,
-  saveRawSource,
-  type SavedSourceResult,
 } from '../sources/source-store';
 import {
   firstMeaningfulParagraph,
@@ -17,6 +15,7 @@ import {
   type SourcePresentation,
 } from '../sources/source-presentation';
 import { chunkVersion } from '../sources/preview-version';
+import { persistIngestSnapshots } from '../sources/source-ingest-transaction';
 import { SourceChangedError } from '../sources/source-staleness';
 import { loadSourceForIngest } from '../sources/source-loader';
 import { rollbackUnfetchedUrlSource } from '../sources/source-rollback';
@@ -634,23 +633,16 @@ async function finalizeIngest(
       });
     }
     // 抓取返回时原任务可能已被取消、删除或重新领取。写原件、来源和元数据前一起复核。
-    if (!queue.writeForAttempt(ctx.job.id, ctx.job.attemptCount, () => {
-      const snapshots: SavedSourceResult[] = [];
-      const plan = buildWebSourceImports({
-        cites,
-        subjectSlug: ctx.subject.slug,
-        contentFor: (url) => extractedByUrl.get(url) ?? null,
-        saveSource: (filename, content, _url, presentation) => {
-          const saved = saveRawSource(ctx.subject, filename, content, { presentation });
-          snapshots.push(saved);
-          return saved;
-        },
-      });
-      if (plan.links.length > 0) {
-        sourcesRepo.recordIngestSnapshots(ctx.job.id, snapshots);
-        webSources = { links: plan.links, extraStagePaths: plan.extraStagePaths };
-      }
-    })) throw new AgentCancelled();
+    const plan = persistIngestSnapshots(ctx.job, ctx.subject, save => buildWebSourceImports({
+      cites,
+      subjectSlug: ctx.subject.slug,
+      contentFor: (url) => extractedByUrl.get(url) ?? null,
+      saveSource: (filename, content, _url, presentation) => save(filename, content, presentation),
+    }));
+    if (!plan) throw new AgentCancelled();
+    if (plan.links.length > 0) {
+      webSources = { links: plan.links, extraStagePaths: plan.extraStagePaths };
+    }
   }
 
   const sourceLinks = args.sourceLinks ?? [];

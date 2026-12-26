@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { Job, Subject } from '@/lib/contracts';
-import { findLatestIngestJobForSource } from '../db/repos/jobs-repo';
-import { hasKnowledgePage } from '../db/repos/sources-repo';
+import { findLatestIngestJobForSource, writeForAttempt } from '../db/repos/jobs-repo';
+import { hasKnowledgePage, recordIngestSnapshots } from '../db/repos/sources-repo';
 import { getRawDb } from '../db/client';
-import { deleteRawSourceFiles, saveRawSource, saveUrlSource } from './source-store';
+import { deleteRawSourceFiles, saveRawSource, saveUrlSource, type SavedSourceResult } from './source-store';
+import type { SourcePresentation } from './source-presentation';
 import { createUrlSourceIdentity } from './url-source';
 import { promptSourceFilename } from './prompt-source';
 
@@ -266,6 +267,32 @@ export function persistUrlSourceOnly(input: PersistUrlSourceOnlyInput): PersistU
   } catch (error) {
     if (compensation.createdSourceId) {
       deleteRawSourceFiles(input.subject.slug, null, compensation.createdSourceId);
+    }
+    throw error;
+  }
+}
+
+/** 在同一个执行轮次内保存核查快照并登记归属。登记或提交失败时仅清理本次新建的文件。 */
+export function persistIngestSnapshots<T>(
+  job: Pick<Job, 'id' | 'attemptCount'>,
+  subject: Pick<Subject, 'id' | 'slug'>,
+  build: (save: (filename: string, content: string, presentation?: SourcePresentation) => SavedSourceResult) => T,
+): T | undefined {
+  const snapshots: SavedSourceResult[] = [];
+  let plan: T | undefined;
+  try {
+    writeForAttempt(job.id, job.attemptCount, () => {
+      plan = build((filename, content, presentation) => {
+        const saved = saveRawSource(subject, filename, content, { presentation });
+        snapshots.push(saved);
+        return saved;
+      });
+      if (snapshots.length) recordIngestSnapshots(job.id, snapshots);
+    });
+    return plan;
+  } catch (error) {
+    for (const saved of snapshots) {
+      if (saved.created) deleteRawSourceFiles(subject.slug, saved.filename, saved.id);
     }
     throw error;
   }

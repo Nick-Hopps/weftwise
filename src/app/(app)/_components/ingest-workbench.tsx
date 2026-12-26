@@ -82,12 +82,14 @@ function IngestTaskDetail({
   subjectSlug,
   onBackground,
   onRemove,
+  onResume,
   onStatusChange,
 }: {
   task: IngestTask;
   subjectSlug?: string | null;
   onBackground: () => void;
   onRemove: (jobId: string) => void;
+  onResume: (jobId: string) => void;
   onStatusChange: (jobId: string, status: IngestTask['queueStatus'], cancelled?: boolean) => void;
 }) {
   const { t } = useI18n();
@@ -274,6 +276,7 @@ function IngestTaskDetail({
               onResumed={() => {
                 reset();
                 handleRequeued();
+                onResume(task.id);
               }}
               onClose={onBackground}
               onRemoved={onRemove}
@@ -352,6 +355,8 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
     error?: string;
   }> | null>(null);
   const [tasks, setTasks] = useState<IngestTask[]>([]);
+  // 继续请求返回前可能已经离开又重新打开同一任务。由工作台让当前详情重新订阅。
+  const [resumeKeys, setResumeKeys] = useState<Record<string, number>>({});
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -770,7 +775,7 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
           </p>
         )}
         <IngestTaskDetail
-          key={selectedTask.id}
+          key={selectedTask.id + '/' + (resumeKeys[selectedTask.id] ?? 0)}
           task={selectedTask}
           subjectSlug={
             byId.get(selectedTask.subjectId ?? workspace)?.slug ??
@@ -778,6 +783,7 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
           }
           onBackground={() => router.push('/')}
           onRemove={handleRemoveTask}
+          onResume={id => setResumeKeys(keys => ({ ...keys, [id]: (keys[id] ?? 0) + 1 }))}
           onStatusChange={handleTaskStatusChange}
         />
       </IngestTaskSwitcher>

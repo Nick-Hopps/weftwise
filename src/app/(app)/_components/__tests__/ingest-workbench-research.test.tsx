@@ -15,18 +15,20 @@ vi.mock('next/navigation', () => ({
 // 任务详情视图订阅 SSE；jsdom 没有 EventSource，这里只需要它按给定状态渲染出来
 const stream = vi.hoisted(() => ({
   reset: vi.fn(),
+  subscribed: vi.fn(),
   events: [] as { id?: string; type: string; data: Record<string, unknown> }[],
   status: 'pending' as 'pending' | 'completed' | 'failed',
 }));
 
-vi.mock('@/hooks/use-job-stream', () => ({
-  useJobStream: () => ({
-    events: stream.events,
-    status: stream.status,
-    latestMessage: null,
-    reset: stream.reset,
-  }),
-}));
+vi.mock('@/hooks/use-job-stream', async () => {
+  const { useEffect } = await import('react');
+  return {
+    useJobStream(id: string, key: number) {
+      useEffect(() => { stream.subscribed(id); }, [id, key]);
+      return { events: stream.events, status: stream.status, latestMessage: null, reset: stream.reset };
+    },
+  };
+});
 
 import { setPendingIngestFile } from '@/lib/pending-ingest-file';
 import { I18nProvider } from '@/components/i18n-provider';
@@ -710,6 +712,27 @@ describe('采集页', () => {
       expect(recent.find(row => row.id === 'a')).toMatchObject({ cancelled: false, queueStatus: 'pending' });
       expect(screen.getByRole('tab', { name: /a.md/ }).textContent).toContain('排队');
     }
+  });
+
+  it('继续请求返回前切到 B 又切回 A，新打开的 A 重新订阅进度', async () => {
+    restoredJobs = [
+      { id: 'a', subjectId: SUBJECT_ID, paramsJson: '{"filename":"a.md"}', status: 'failed', cancelled: true, createdAt: '2026-12-16' },
+      { id: 'b', subjectId: SUBJECT_ID, paramsJson: '{"filename":"b.md"}', status: 'pending', createdAt: '2026-12-17' },
+    ];
+    mount();
+    fireEvent.click(await screen.findByText('a.md'));
+    let finish!: (res: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    fireEvent.click(await screen.findByRole('button', { name: '继续' }));
+    fireEvent.click(screen.getByRole('tab', { name: /b.md/ }));
+    stream.events = [{ type: 'job:cancelled', data: {} }];
+    stream.status = 'failed';
+    fireEvent.click(screen.getByRole('tab', { name: /a.md/ }));
+    await screen.findByRole('button', { name: '继续' });
+    stream.subscribed.mockClear();
+    await act(async () => { finish(json({ jobId: 'a' }, 202)); });
+    expect(stream.subscribed).toHaveBeenCalledWith('a');
+    expect(location.search).toContain('task=a');
   });
 
   it('停止 A 时已添加 B，A 的迟到回执不移除 B 或切走', async () => {

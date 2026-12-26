@@ -352,6 +352,7 @@ const referencesSourceSql = `CASE WHEN json_valid(params_json) THEN (
  *  - 零关联先查后删会留竞态窗口——同一 URL 提交两次时 `saveUrlSource` 复用同一行，
  *    A 抓取成功正要写 `page_sources`、B 抓取失败正好判「零关联」，就会删出悬挂关联行
  *    （`page_sources.source_id` 没有外键，插入不会被拒）；
+ *  - 带轮次的普通采集不得清理 Research 已取得的资料。研究导入自身取文失败时仍可回滚自己新建的来源。
  *  - `exceptJobId` 是发起回滚的 job 自己（它此刻当然是 running），同时保护其他在途、已取消待处理的采集。
  */
 export function deleteUnusedSourceAtomic(input: {
@@ -369,6 +370,7 @@ export function deleteUnusedSourceAtomic(input: {
           AND status = 'running' AND attempt_count = @attempt AND cancel_requested = 0
       ))
       AND NOT EXISTS (SELECT 1 FROM page_sources WHERE source_id = @sourceId)
+      AND (@attempt IS NULL OR NOT EXISTS (SELECT 1 FROM research_candidate_ingests WHERE source_id = @sourceId))
       AND NOT EXISTS (
         SELECT 1 FROM jobs
         WHERE type = 'ingest' AND (status IN ('pending', 'running') OR cancel_requested = 1) AND id <> @exceptJobId
