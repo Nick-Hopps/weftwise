@@ -6,6 +6,10 @@ import { usePathname, useSearchParams } from 'next/navigation';
 type SearchParamValue = string | string[] | null;
 type PendingSearch = { from: string; params: URLSearchParams; timer?: number };
 
+// 每次筛选还会有一次路由写入。允许连续选四个条件，持续操作时每 900ms 恢复一次。
+const WRITE_INTERVAL = 900;
+const BURST_CREDIT = 3 * WRITE_INTERVAL;
+
 /** Tags 两个视图共用的 URL 状态更新器，保留 Subject 与其他未知参数。 */
 export function useTagSearchParams() {
   const pathname = usePathname();
@@ -13,6 +17,7 @@ export function useTagSearchParams() {
   const [searchParams, setSearchParams] = useState(() => new URLSearchParams(route));
   const [query, setQuery] = useState(searchParams.get('q') ?? '');
   const pending = useRef<PendingSearch | null>(null);
+  const nextWriteAt = useRef(-BURST_CREDIT);
 
   const cancel = useCallback(() => {
     window.clearTimeout(pending.current?.timer);
@@ -46,19 +51,29 @@ export function useTagSearchParams() {
     window.clearTimeout(job.timer);
     const write = (retry: boolean) => {
       if (pending.current !== job || window.location.href !== job.from) return;
+      const now = performance.now();
+      if (now < nextWriteAt.current) {
+        job.timer = window.setTimeout(() => write(retry), Math.ceil(nextWriteAt.current - now));
+        return;
+      }
+      nextWriteAt.current = Math.max(nextWriteAt.current, now - BURST_CREDIT) + WRITE_INTERVAL;
       const url = new URL(job.from);
       url.search = job.params.toString();
       try {
-        // 保留当前历史条目的路由状态。筛选仅消费本地缓存，无需触发路由恢复和二次写入。
+        // 先保留当前条目，避免写入被限流时 App Router 已开始恢复路由。
         window.history.replaceState(window.history.state, '', url);
-        pending.current = null;
-        setSearchParams(job.params);
       } catch (error) {
         // 限流时延后重试一次。持续失败也保留本地筛选，供下一次操作合并。
         if (retry && error instanceof DOMException && error.name === 'SecurityError') {
           job.timer = window.setTimeout(() => write(false), 1000);
         }
+        return;
       }
+      pending.current = null;
+      setSearchParams(job.params);
+      // 沿用原条目时 Next 会跳过地址同步。成功后让路由读取新地址，
+      // 否则切换语言等操作触发 refresh 时会用旧筛选覆盖当前条目。
+      window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
     };
     write(true);
   }, []);

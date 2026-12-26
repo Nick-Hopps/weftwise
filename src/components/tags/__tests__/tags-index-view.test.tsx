@@ -130,6 +130,48 @@ it('快速输入就地筛选，合并写入地址并保留当前历史状态', (
   expect(new URLSearchParams(location.search).get('q')).toBe('运动170');
 });
 
+it('地址写入成功后才通知路由，同步刷新基准，限流失败时不触发二次写入', () => {
+  vi.useFakeTimers();
+  history.replaceState({ tree: 'tags' }, '', '/tags?s=books&sort=name');
+  const urls: string[] = [];
+  const readRoute = () => urls.push(location.pathname + location.search);
+  window.addEventListener('popstate', readRoute);
+  try {
+    const { result } = renderHook(useTagSearchParams);
+    const write = vi.spyOn(history, 'replaceState').mockImplementationOnce(() => {
+      throw new DOMException('Too frequent', 'SecurityError');
+    });
+    act(() => result.current.updateSearchParams({ q: 'Notes' }));
+    act(() => vi.advanceTimersByTime(400));
+    expect(urls).toEqual([]);
+    expect(write).toHaveBeenCalledOnce();
+    act(() => vi.advanceTimersByTime(1000));
+    expect(urls).toEqual(['/tags?s=books&sort=name&q=Notes']);
+    act(() => result.current.updateSearchParams({ sort: 'recent' }));
+    expect(urls.at(-1)).toBe('/tags?s=books&q=Notes&sort=recent');
+    expect(result.current.query).toBe('Notes');
+    expect(history.state).toEqual({ tree: 'tags' });
+  } finally {
+    window.removeEventListener('popstate', readRoute);
+  }
+});
+
+it('连续停顿略长于输入延迟时，为路由同步留出历史写入次数，合并最后的筛选条件', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const write = vi.spyOn(history, 'replaceState');
+  const { result } = renderHook(useTagSearchParams);
+  for (let i = 1; i <= 64; i++) {
+    act(() => result.current.updateSearchParams({ q: '运动' + i }));
+    expect(result.current.query).toBe('运动' + i);
+    act(() => vi.advanceTimersByTime(400));
+  }
+  act(() => result.current.updateSearchParams({ sort: 'recent' }));
+  expect(result.current.searchParams.get('sort')).toBe('recent');
+  act(() => vi.advanceTimersByTime(1000));
+  expect(write.mock.calls.length).toBeLessThanOrEqual(35);
+  expect(decodeURIComponent(location.search)).toBe('?s=books&q=运动64&sort=recent');
+});
+
 it('后退、跨页和卸载时取消迟到的搜索地址写入', () => {
   vi.useFakeTimers();
   const { result, unmount } = renderHook(useTagSearchParams);
