@@ -1,12 +1,7 @@
 'use client';
 
 import React, { createElement } from 'react';
-import { unified } from 'unified';
-import remarkParse from 'remark-parse';
-import remarkFrontmatter from 'remark-frontmatter';
-import remarkGfm from 'remark-gfm';
 import remarkRehype from 'remark-rehype';
-import remarkMath from 'remark-math';
 import rehypeReact from 'rehype-react';
 import katex from 'katex';
 import { renderCache } from './render-cache';
@@ -21,7 +16,7 @@ import { CalloutIcon } from '@/components/wiki/callout-icon';
 import { QuizBlock, type QuizInteractiveContext } from '@/components/wiki/quiz-block';
 import { InlineMathButton, InlineMathTools, ReadingCode, ReadingFormula, ReadingImage } from '@/components/wiki/reading-media';
 import { rehypeReadingMedia } from './reading-media';
-import { remarkArticleHeadings } from '@/lib/article-toc';
+import { createArticleParser, remarkArticleHeadings } from '@/lib/article-toc';
 import { normalizeMathDelimiters } from './math-delimiters';
 
 // ---------------------------------------------------------------------------
@@ -749,8 +744,7 @@ export function renderMarkdown(
 
   // mdast 阶段：remark-math（可选）必须先于 wikilink 扫描，
   // 这样 $…$ 先被切成 math 节点，wikilink 扫描器（只处理 [[…]] 文本）碰不到公式内部。
-  let remark = unified().use(remarkParse).use(remarkFrontmatter, ['yaml']).use(remarkGfm);
-  if (enableMath) remark = remark.use(remarkMath);
+  let remark = createArticleParser(enableMath);
   if (options?.headingAnchors) remark = remark.use(remarkArticleHeadings);
   remark = remark.use(createRemarkCallouts()).use(createRemarkMermaid()).use(createRemarkWikiLinks(resolver));
   if (options?.selectionBlocks) remark = remark.use(createRemarkSelectionBlocks());

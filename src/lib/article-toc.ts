@@ -1,6 +1,8 @@
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkFrontmatter from 'remark-frontmatter';
+import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
 import type { Heading, Node, Parent, Root } from 'mdast';
 import type { Plugin } from 'unified';
 import { SUBJECT_SLUG_RE } from '@/lib/slug';
@@ -93,7 +95,12 @@ export const remarkArticleHeadings: Plugin<[], Root> = () => (tree: Root) => {
   annotateArticleHeadings(tree);
 };
 
+// 标题中的行内公式、删除线等会改变可见文本，两条路径须使用相同的解析规则。
+export function createArticleParser(enableMath: boolean) {
+  const parser = unified().use(remarkParse).use(remarkFrontmatter, ['yaml']).use(remarkGfm);
+  return enableMath ? parser.use(remarkMath) : parser;
+}
+
 export function extractArticleToc(markdown: string): ArticleTocHeading[] {
-  const tree = unified().use(remarkParse).use(remarkFrontmatter, ['yaml']).parse(markdown) as Root;
-  return annotateArticleHeadings(tree);
+  return annotateArticleHeadings(createArticleParser(true).parse(markdown));
 }

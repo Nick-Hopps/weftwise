@@ -144,6 +144,16 @@ describe('renderMarkdown — GFM 表格渲染', () => {
 });
 
 describe('renderMarkdown — 正文标题锚点', () => {
+  it.each(['计划$2$', '计划~~2~~'])('阅读页包含 %s 时，目录与实际标题序号一致', (title) => {
+    const md = [title, '计划', '计划', '计划 2'].map(text => '## ' + text).join('\n\n');
+    const html = toHtml(renderMarkdown(md, undefined, {
+      math: true, headingAnchors: true, selectionBlocks: true,
+    }));
+    const rendered = Array.from(html.matchAll(/<h2\b[^>]*\bid="([^"]+)"/g), match => match[1]);
+    expect(rendered).toEqual(['计划2', '计划', '计划-2', '计划-2--2']);
+    expect(extractArticleToc(md).map(heading => heading.id)).toEqual(rendered);
+  });
+
   it.each([
     ['Plan 2', 'Plan', 'Plan', 'Plan 2 2', 'Plan', 'Plan 2'],
     ['Plan', 'Plan', 'Plan 2', 'Plan 2 2', 'Plan', 'Plan 2'],

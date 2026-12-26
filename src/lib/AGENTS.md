@@ -45,7 +45,7 @@
 | `markdown-client.ts` | 客户端 unified/remark/rehype 渲染管线（GFM、KaTeX 静态叶子（仅注入 renderToString 输出，保留 MathML）、wikilink、callout、quiz、2x 资产图）。`DensityImage` 对 SSR 和水合保留 2x 声明，纯客户端创建时在 ref 挂载后才写 `srcset`，避免未提交的树被图片视口监听保留 |
 | `math-delimiters.ts` | 零依赖数学定界符归一（`normalizeMathDelimiters` / `normalizeMathDelimitersWithStats`） |
 | `frontmatter-colons.ts` | 首个 frontmatter 中 ASCII 键后全角冒号的轻量修复（服务端与编辑预览共用） |
-| `article-toc.ts` | mdast 标题标注与目录提取（`remarkArticleHeadings` / `extractArticleToc`）共用唯一 ID。重复序号与自然数字标题冲突时保留首个目标，仅对后来的冲突项使用双短横线后缀 |
+| `article-toc.ts` | 正文与目录共用 `createArticleParser`，阅读时均解析 GFM 与数学公式。mdast 标题标注与目录提取（`remarkArticleHeadings` / `extractArticleToc`）共用唯一 ID。重复序号与自然数字标题冲突时保留首个目标，仅对后来的冲突项使用双短横线后缀 |
 | `block-anchor-resolve.ts` | 客户端 Markdown 块锚点定位（解释卡片与高亮共用） |
 | `highlight-range.ts` | 可见文本投影（跳过 KaTeX 隐藏 MathML）与块内 `quote + occurrence` DOM Range 解析 |
 | `highlight-geometry.ts` | `Range.getClientRects()` 行聚类等高色带合成与几何命中判定 |
