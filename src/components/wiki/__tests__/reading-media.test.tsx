@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import '@/test/local-storage-shim';
+import { Suspense } from 'react';
+import { renderToString } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { renderMarkdown } from '@/lib/markdown-client';
 import { visibleTextOf, type TextScanNode } from '@/lib/selection-text';
 
@@ -49,6 +51,57 @@ it('图片可用键盘放大、调整、复位、退出并恢复焦点，原图�
   fireEvent.keyDown(window, { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(document.activeElement).toBe(open);
+});
+
+it('放弃尚未提交的渲染时，不给离线图片注册 2x 候选，正常挂载与更换地址仍生效', () => {
+  const pending = new Promise(() => {});
+  function Wait(): never { throw pending; }
+  const original = Element.prototype.setAttribute;
+  const detached: string[] = [];
+  vi.spyOn(Element.prototype, 'setAttribute').mockImplementation(function (this: Element, name, value) {
+    if (this instanceof HTMLImageElement && !this.isConnected && name.toLowerCase() === 'srcset')
+      detached.push(value);
+    original.call(this, name, value);
+  });
+  const image = (file: string) => renderMarkdown('![Asset](/api/assets/general/' + file + ')');
+  const view = render(<Suspense fallback="waiting">{image('unused.png')}<Wait /></Suspense>);
+  expect(view.container.textContent).toBe('waiting');
+  expect(detached).toEqual([]);
+  view.rerender(image('first.png'));
+  const img = view.container.querySelector('img')!;
+  expect(img.srcset).toBe('/api/assets/general/first.png 2x');
+  expect(img.hasAttribute('src')).toBe(false);
+  view.rerender(image('second.png'));
+  expect(view.container.querySelector('img')).toBe(img);
+  expect(img.srcset).toBe('/api/assets/general/second.png 2x');
+  view.unmount();
+  expect(detached).toEqual([]);
+});
+
+it('服务端直出 2x 资产图，水合沿用原图片和地址，不移除或重写候选', async () => {
+  const { hydrateRoot } = await import('react-dom/client');
+  const host = document.createElement('div');
+  const image = () => renderMarkdown('![Asset](/api/assets/general/test.png)');
+  host.innerHTML = renderToString(image());
+  document.body.append(host);
+  const img = host.querySelector('img')!;
+  const writes = vi.spyOn(img, 'setAttribute');
+  const remove = vi.spyOn(img, 'removeAttribute');
+  const errors = vi.spyOn(console, 'error');
+  const recover = vi.fn();
+  let root: ReturnType<typeof hydrateRoot> | undefined;
+  try {
+    expect(img.srcset).toBe('/api/assets/general/test.png 2x');
+    await act(async () => { root = hydrateRoot(host, image(), { onRecoverableError: recover }); });
+    expect(host.querySelector('img')).toBe(img);
+    expect(img.srcset).toBe('/api/assets/general/test.png 2x');
+    expect([...writes.mock.calls, ...remove.mock.calls].some(([name]) => name.toLowerCase() === 'srcset')).toBe(false);
+    expect(recover).not.toHaveBeenCalled();
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    act(() => root?.unmount());
+    host.remove();
+  }
 });
 
 it('链接中的图片和行内公式保持原链接手势，不嵌套按钮', () => {

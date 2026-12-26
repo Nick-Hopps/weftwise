@@ -658,6 +658,19 @@ function WikiLinkAnchorRenderer(
   return createElement('a', props);
 }
 
+// Chromium 会为离线图片的 srcset 注册视口监听，React 放弃这棵树时不会触发移除。
+// 新建图片在提交时才赋值。SSR 和水合沿用原有声明，后续更新仍交给同一条路径。
+const subscribeNothing = () => () => {};
+
+function DensityImage({ srcSet, ...props }: React.ComponentPropsWithoutRef<'img'> & { srcSet: string }) {
+  const hydrating = React.useSyncExternalStore(subscribeNothing, () => false, () => true);
+  const [serverMarkup] = React.useState(hydrating);
+  const attach = React.useCallback((img: HTMLImageElement | null) => {
+    if (img && img.getAttribute('srcset') !== srcSet) img.setAttribute('srcset', srcSet);
+  }, [srcSet]);
+  return createElement('img', serverMarkup ? { ...props, srcSet } : { ...props, ref: attach });
+}
+
 // vault 资产图只给一个 2x 候选：浏览器按像素的一半作为固有尺寸，Retina 下仍是 1:1 清晰。
 // 示意图入库时已缩到小像素（长边 640），靠这条才显示成约 320 宽；
 // 插画像素大，一半仍宽于正文栏，照旧由 max-width 约束。站外图片不动。
@@ -676,7 +689,7 @@ function AssetImageRenderer(props: React.ComponentPropsWithoutRef<'img'>) {
   if (typeof src !== 'string' || !src.startsWith('/api/assets/') || /\s|^,|,$/.test(src)) {
     return createElement('img', props);
   }
-  return createElement('img', { ...rest, srcSet: `${src} 2x` });
+  return createElement(DensityImage, { ...rest, srcSet: `${src} 2x` });
 }
 
 function MermaidRenderer({ code = '', ...block }: { code?: string }) {

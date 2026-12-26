@@ -42,7 +42,7 @@
 
 | 文件 | 职责 |
 |------|------|
-| `markdown-client.ts` | 客户端 unified/remark/rehype 渲染管线（GFM、KaTeX 静态叶子（仅注入 renderToString 输出，保留 MathML）、wikilink、callout、quiz、2x 资产图） |
+| `markdown-client.ts` | 客户端 unified/remark/rehype 渲染管线（GFM、KaTeX 静态叶子（仅注入 renderToString 输出，保留 MathML）、wikilink、callout、quiz、2x 资产图）。`DensityImage` 对 SSR 和水合保留 2x 声明，纯客户端创建时在 ref 挂载后才写 `srcset`，避免未提交的树被图片视口监听保留 |
 | `math-delimiters.ts` | 零依赖数学定界符归一（`normalizeMathDelimiters` / `normalizeMathDelimitersWithStats`） |
 | `frontmatter-colons.ts` | 首个 frontmatter 中 ASCII 键后全角冒号的轻量修复（服务端与编辑预览共用） |
 | `article-toc.ts` | mdast 标题标注与目录提取（`remarkArticleHeadings` / `extractArticleToc`） |
