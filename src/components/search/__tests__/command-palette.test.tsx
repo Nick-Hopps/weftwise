@@ -183,6 +183,37 @@ it('当前阅读器已经定位时不重复导航，不触发替换表格节点�
   }
 });
 
+it('横屏键盘隐藏预览时不取正文，恢复空间后才加载，重复尺寸通知不重复取文', async () => {
+  let resize = () => {};
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: () => void) {}
+    observe(target: Element) {
+      if (target.matches('.search-preview')) resize = this.callback;
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+  const css = document.createElement('style');
+  css.textContent = '.search-preview { display: none }';
+  document.head.append(css);
+  try {
+    fetchPage.mockResolvedValueOnce(Response.json({ results: [{ ...hit('ml'), snippet: 'Intro' }] }))
+      .mockResolvedValueOnce(Response.json({ subjectId: 'id-ml', slug: 'shared', excerpt: 'Visible body' }));
+    open();
+    await screen.findByRole('option');
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 155)); });
+    expect(fetchPage).toHaveBeenCalledOnce();
+    css.remove();
+    act(() => resize());
+    expect(await screen.findByText('Visible body')).toBeTruthy();
+    act(() => resize());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 155)); });
+    expect(fetchPage).toHaveBeenCalledTimes(2);
+  } finally {
+    css.remove();
+  }
+});
+
 it('预览跟随键盘选择，按目标主题获取正文节选，即使之前请求不支持取消也不能显示旧结果', async () => {
   let release!: (response: Response) => void;
   const entries = ['ml', 'mind'].map((s) => ({
