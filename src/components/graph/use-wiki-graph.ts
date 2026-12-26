@@ -57,7 +57,15 @@ export function useWikiGraph(
   const simRef = useRef<SimulationHandle | null>(null);
   const stopOnExit = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
-    if (closing) stopOnExit.current?.();
+    if (!closing) return;
+    stopOnExit.current?.();
+    // 已经开始的鼠标或触摸拖动由 Cytoscape 在窗口上继续处理，inert 不能中断。
+    // 只锁住首页退场保留的实例，阅读图切换全屏时仍可拖动。
+    const cy = cyRef.current;
+    if (!cy) return;
+    cy.autolock(true);
+    cy.panningEnabled(false);
+    cy.zoomingEnabled(false);
   }, [closing]);
 
   const [readyGraph, setReadyGraph] = useState<cytoscape.Core | null>(null);
@@ -197,11 +205,13 @@ export function useWikiGraph(
         });
 
         cy.on('mouseover', 'node', (evt) => {
+          if (signal.aborted) return;
           evt.target.addClass('labelled');
           const host = evt.cy.container();
           if (host instanceof HTMLElement) host.style.cursor = 'pointer';
         });
         cy.on('mouseout', 'node', (evt) => {
+          if (signal.aborted) return;
           evt.target.removeClass('labelled');
           const host = evt.cy.container();
           if (host instanceof HTMLElement) host.style.cursor = 'default';

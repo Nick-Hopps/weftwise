@@ -34,6 +34,7 @@ const { request, runs, makeGraph } = vi.hoisted(() => {
       }),
       width: () => container.clientWidth || 1000, height: () => container.clientHeight || 700,
       edges: () => [], fit: vi.fn(),
+      autolock: vi.fn(), panningEnabled: vi.fn(), zoomingEnabled: vi.fn(),
       getElementById: (id: string) => nodes.find(node => node.id() === id),
       batch: vi.fn(), center: vi.fn(), on: vi.fn(), style: vi.fn(), destroy: vi.fn(), resize: vi.fn(),
     };
@@ -154,6 +155,36 @@ it('已显示的全图退场暂停模拟和证据请求，保留末帧至重开�
   expect(stopSimulation).toHaveBeenCalledOnce();
   expect(screen.getByRole('radio', { name: 'Structure' }).getAttribute('aria-checked')).toBe('true');
   expect(screen.queryByLabelText('Mastery evidence')).toBeNull();
+});
+
+it('按住节点退出全图时立即锁住节点与视口，重开的画布仍能交互', async () => {
+  const data = { nodes: [{ id: 'a', label: 'A', linkCount: 0 }], edges: [] };
+  request.mockResolvedValueOnce(Response.json(data));
+  const { trigger, dialog } = openExplorer();
+  await waitFor(() => expect(runs).toHaveBeenCalledOnce());
+  const cy = makeGraph.mock.results[0].value;
+  expect(cy.autolock).not.toHaveBeenCalled();
+  fireEvent.keyDown(dialog, { key: 'Escape' });
+  expect(dialog.isConnected).toBe(true);
+  expect(cy.destroy).not.toHaveBeenCalled();
+  expect(cy.autolock).toHaveBeenCalledWith(true);
+  expect(cy.panningEnabled).toHaveBeenCalledWith(false);
+  expect(cy.zoomingEnabled).toHaveBeenCalledWith(false);
+  const target = { addClass: vi.fn(), removeClass: vi.fn() };
+  for (const [name, , callback] of cy.on.mock.calls) {
+    if (name === 'mouseover' || name === 'mouseout') callback({ target, cy });
+  }
+  expect(target.addClass).not.toHaveBeenCalled();
+  expect(target.removeClass).not.toHaveBeenCalled();
+
+  request.mockResolvedValueOnce(Response.json(data));
+  fireEvent.click(trigger);
+  await waitFor(() => expect(runs).toHaveBeenCalledTimes(2));
+  expect(cy.destroy).toHaveBeenCalledOnce();
+  const next = makeGraph.mock.results[1].value;
+  expect(next.autolock).not.toHaveBeenCalled();
+  expect(next.panningEnabled).not.toHaveBeenCalled();
+  expect(next.zoomingEnabled).not.toHaveBeenCalled();
 });
 
 it('切换到掌握度期间退出立即停止请求，退场结束时只销毁一次画布', async () => {
