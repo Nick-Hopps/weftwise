@@ -378,6 +378,7 @@ it('首份配置会明确设为默认，切换服务商清除不适用的密钥�
   expect(checkbox.checked).toBe(true);
   expect(checkbox.disabled).toBe(true);
   expect(screen.getByText(/first connection/)).toBeTruthy();
+  expect(screen.getByText(/background tasks.*charges/i)).toBeTruthy();
   setField('Base URL', 'https://custom.test/v1');
   setField('API Key', 'fictional');
   setField('Provider', 'openai-compatible');
