@@ -66,6 +66,55 @@ function submit(question: string) {
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 }
 
+it.each(['done', 'pending-action'])('首答收到 %s 绑定会话编号时保留上翻位置，真正切换会话时才重置', async (event) => {
+  const { request } = mount('/');
+  const encoder = new TextEncoder();
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  request.mockImplementation(async url => {
+    if (url === '/api/query') {
+      return new Response(new ReadableStream({
+        start(c) {
+          controller = c;
+          c.enqueue(encoder.encode('event: answer-delta\ndata: {"delta":"First response"}\n\n'));
+        },
+      }));
+    }
+    if (url.startsWith('/api/conversations/')) {
+      return Response.json({ messages: [{ role: 'assistant', content: 'Other conversation' }] });
+    }
+    return Response.json(url.startsWith('/api/pending-actions?') ? { actions: [] } : []);
+  });
+  submit('First question');
+  await screen.findByText('First response');
+  const list = () => document.querySelector<HTMLElement>('[data-ask-ai-message-list]')!;
+  const original = list();
+  Object.defineProperties(original, { scrollHeight: { value: 900 }, clientHeight: { value: 300 } });
+  original.scrollTop = 600;
+  fireEvent.scroll(original);
+  original.scrollTop = 145;
+  fireEvent.scroll(original);
+  await act(async () => {
+    if (event === 'pending-action') {
+      const card = {
+        actionId: 'one', conversationId: 'first', kind: 'workflow', status: 'pending',
+        operation: 'workflow-reenrich-start', summary: 'Decision', warnings: [], affectedPages: [],
+      };
+      controller.enqueue(encoder.encode('event: pending-action\ndata: ' + JSON.stringify(card) + '\n\n'));
+    } else {
+      controller.enqueue(encoder.encode('event: done\ndata: {"conversationId":"first"}\n\n'));
+      controller.close();
+    }
+  });
+  expect(useUIStore.getState().currentConversationId).toBe('first');
+  await act(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+  expect(list() === original).toBe(true);
+  expect(list().scrollTop).toBe(145);
+  act(() => useUIStore.getState().setCurrentConversation('other'));
+  await screen.findByText('Other conversation');
+  expect(original.isConnected).toBe(false);
+  expect(screen.queryByText('First response')).toBeNull();
+});
+
 async function pendingConfirmation() {
   const { client } = mount('/');
   let resolve!: (response: Response) => void;
