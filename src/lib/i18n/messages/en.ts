@@ -69,6 +69,7 @@ export const en = {
   'settings.models.providerModel': 'Use default for the CLI’s model or enter provider/model.',
   'settings.models.openCodeTrust': 'OpenCode may start the MCP servers in its local configuration. Use only trusted configurations.',
   'settings.models.cli': 'Use default for the CLI’s own model, or enter a model ID.',
+  'settings.models.cliDefault': 'CLI default',
   'settings.models.keyMissing': 'API key missing on this server',
   'settings.models.useDefault': 'Remove override',
   'settings.models.save': 'Save',
