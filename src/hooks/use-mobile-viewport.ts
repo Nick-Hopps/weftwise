@@ -47,7 +47,17 @@ export function useMobileViewport(active: boolean) {
     let lastField: Element | null = null;
     let lastHeight = 0;
     let lastWidth = 0;
+    // 轻触时输入框可能先失焦，随后浏览器才派发 click。
+    // 键盘还在时保留原区域，避免按钮在这两个事件之间移动或消失。
+    let editingPanel: Element | null = null;
+    const setEditingPanel = (next: Element | null) => {
+      if (next === editingPanel) return;
+      editingPanel?.removeAttribute('data-keyboard-editing');
+      editingPanel = next;
+      next?.setAttribute('data-keyboard-editing', '');
+    };
     const clear = () => {
+      setEditingPanel(null);
       if (!root.hasAttribute('data-viewport-reduced')) return;
       delete root.dataset.viewportReduced;
       root.style.removeProperty('--visible-height');
@@ -70,6 +80,8 @@ export function useMobileViewport(active: boolean) {
       if (diff <= 1) {
         clear();
       } else {
+        if (field && typing) setEditingPanel(field.closest('.chat-pending, .settings-nav'));
+        else if (editingPanel && !editingPanel.isConnected) setEditingPanel(null);
         const top = Math.max(0, Math.min(Math.max(window.scrollY, diff), offsetTop));
         const mode = main ? 'inline' : 'overlay';
         if (root.dataset.viewportReduced !== mode) root.dataset.viewportReduced = mode;

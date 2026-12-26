@@ -125,6 +125,47 @@ it('没有 VisualViewport 时完全交给 CSS', () => {
   expect(size()).toBe('');
 });
 
+it.each(['settings-nav', 'chat-pending'])('%s 在键盘收回前保留按钮布局，切换输入区或退出移动模式时释放', (name) => {
+  const { viewport, rerender } = setup();
+  const panel = document.createElement('div');
+  panel.className = name;
+  const field = document.createElement(name === 'settings-nav' ? 'input' : 'textarea');
+  const other = document.createElement('textarea');
+  const button = document.createElement('button');
+  panel.append(field, button);
+  document.body.append(panel, other);
+  const edit = () => {
+    field.focus();
+    viewport.height = 110;
+    viewport.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(50);
+    expect(panel.hasAttribute('data-keyboard-editing')).toBe(true);
+  };
+  try {
+    edit();
+    field.blur();
+    vi.advanceTimersByTime(50);
+    expect(panel.hasAttribute('data-keyboard-editing')).toBe(true);
+    button.focus();
+    vi.advanceTimersByTime(50);
+    expect(panel.hasAttribute('data-keyboard-editing')).toBe(true);
+    other.focus();
+    vi.advanceTimersByTime(50);
+    expect(panel.hasAttribute('data-keyboard-editing')).toBe(false);
+    edit();
+    viewport.height = 780;
+    viewport.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(50);
+    expect(panel.hasAttribute('data-keyboard-editing')).toBe(false);
+    edit();
+    rerender(false);
+    expect(panel.hasAttribute('data-keyboard-editing')).toBe(false);
+  } finally {
+    panel.remove();
+    other.remove();
+  }
+});
+
 it('键盘遮住采集或筛选框时只滚动主栏，平移视口和主动滚动不会被拉回', () => {
   const { viewport } = setup();
   const main = document.createElement('main');

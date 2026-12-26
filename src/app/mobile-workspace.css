@@ -164,7 +164,7 @@
   .chat-pending { overscroll-behavior: contain; }
   .chat-pending .motion-press { min-height: 44px; }
   /* 待审批提纲与下方的消息输入是两个独立草稿。只给正在编辑的一方让出空间。 */
-  [data-viewport-reduced] .chat-pending:focus-within {
+  [data-viewport-reduced] .chat-pending:is(:focus-within, [data-keyboard-editing]) {
     container: pending-edit / size;
     flex: 1;
     min-height: 0;
@@ -172,9 +172,9 @@
     padding-block: 0;
     border-top: 0;
   }
-  [data-viewport-reduced] .chat-pending:focus-within + .chat-composer,
-  [data-viewport-reduced] [data-ask-ai-toolbar] + div:has(+ .chat-pending:focus-within) { display: none; }
-  [data-viewport-reduced] .chat-pending:focus-within textarea {
+  [data-viewport-reduced] .chat-pending:is(:focus-within, [data-keyboard-editing]) + .chat-composer,
+  [data-viewport-reduced] [data-ask-ai-toolbar] + div:has(+ .chat-pending:is(:focus-within, [data-keyboard-editing])) { display: none; }
+  [data-viewport-reduced] .chat-pending:is(:focus-within, [data-keyboard-editing]) textarea {
     min-height: 44px;
     max-height: max(44px, 100cqh - 10px);
   }
@@ -443,7 +443,7 @@
     border: 0;
   }
   [data-motion="sheet"] .chat-composer { padding: 4px 106px 4px 4px; }
-  .chat-pending:focus-within { padding-right: 106px; }
+  .chat-pending:is(:focus-within, [data-keyboard-editing]) { padding-right: 106px; }
   .chat-input { display: flex; align-items: center; }
   .chat-input > :not(textarea, .chat-actions) { max-width: 18%; margin: 0 0 0 4px; padding: 0; align-self: center; }
   .chat-input > textarea { min-width: 0; flex: 1; padding-inline: 8px; }
@@ -534,8 +534,8 @@
   .settings-window > header { height: 100%; padding: 0; order: 1; }
   .settings-window > header h2 { display: none; }
   .settings-body { flex: 1; min-width: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
-  .settings-body:has(.settings-nav :focus) > :not(.settings-nav),
-  .settings-body:not(:has(.settings-nav :focus)) > .settings-nav { display: none; }
+  .settings-body:has(.settings-nav:is(:focus-within, [data-keyboard-editing])) > :not(.settings-nav),
+  .settings-body:not(:has(.settings-nav:is(:focus-within, [data-keyboard-editing]))) > .settings-nav { display: none; }
   [data-viewport-reduced] .settings-nav { padding-block: 4px; max-height: 100%; }
 }
 @container settings-window (height < 80px) {
