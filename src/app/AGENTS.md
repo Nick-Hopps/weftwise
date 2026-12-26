@@ -8,6 +8,8 @@
 
 `globals.css` 按 `wiki-reader` 容器宽度切换单页纸面和窄栏阅读，按 `paper-meta` 的实际行宽排列标签与日期等信息。书签、两层页边和公式分隔线用 CSS 绘制。行内复制图标与反馈仍用空伪元素，避免向选区注入文字。浮动滑块的固定原点为视口左上角，仅在滑块上用 `touch-action: none` 保留触摸拖动，正文仍走原生滚动。
 
+正文保留原生 `thead`。仅在 `screen and (overflow-block: scroll)` 显式使用默认的 `break-inside: auto`，避免 Chromium 为每个表头保留分页查询。打印和分页设备沿用浏览器规则。
+
 承载全应用的路由层与 HTTP 接口层，分为两部分：
 1. **页面路由**（`(app)/` 路由组）— 基于 `Shell` 布局的桌面/移动界面，所有私有子组件置于 `(app)/_components/`。
 2. **API 路由**（`api/`）— Next.js Route Handlers（全部声明 `export const runtime = 'nodejs'`）。后台长任务只入队交给独立 worker 并立即返回 `202 + jobId`；同步编辑、审批执行、应用状态写入由 Web 调 `src/server/*` 完成；Query 与解释卡片正文在 Web 侧流式生成。

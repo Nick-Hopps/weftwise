@@ -126,6 +126,8 @@ it('表格、代码、独立公式在顶层保留块定位，批注可以挂在�
   const source = '| Query | Key |\n| --- | --- |\n| A | B |\n\n~~~py\nx = 1\n~~~\n\n$$\nx+y\n$$';
   const tree = render(renderMarkdown(source, undefined, options));
   expect(tree.container.querySelector('.reader-table > table')).toBeTruthy();
+  expect(screen.getAllByRole('columnheader').map(th => th.textContent)).toEqual(['Query', 'Key']);
+  expect(tree.container.querySelector('.reader-table > table > thead')).toBeTruthy();
   const blocks = tree.container.querySelectorAll<HTMLElement>('[data-md-block-start]');
   expect(blocks).toHaveLength(3);
   expect([...blocks].every((block) => block.parentElement === tree.container)).toBe(true);

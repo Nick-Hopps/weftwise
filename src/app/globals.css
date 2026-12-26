@@ -1330,6 +1330,10 @@
   font-size: 14px;
   line-height: 1.65;
 }
+/* Chromium 会为每个 thead 求值并保留一份分页媒体查询。滚动屏幕沿用默认结果，打印仍由浏览器处理。 */
+@media screen and (overflow-block: scroll) {
+  .wiki-prose thead { break-inside: auto; }
+}
 .wiki-prose table th {
   white-space: nowrap;
   background: transparent;
