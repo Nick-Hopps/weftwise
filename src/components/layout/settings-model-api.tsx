@@ -35,7 +35,7 @@ export function ModelApis({ data, editor, setEditor, save, reload, reloadFailed 
   const { t } = useI18n();
   const [saved, setSaved] = useState<'apiSaved' | 'apiDefaultSaved'>();
   const managed = data.profiles.filter((p): p is ModelProfileView & { api: NonNullable<ModelProfileView['api']> } => !!p.api);
-  const manual = data.profiles.filter(p => !p.connection && !p.api);
+  const manual = data.profiles.filter(p => !p.connection && !p.oauth && !p.api);
   return (
     <section className="mb-5 space-y-2 border-b border-border pb-4">
       <div className="flex flex-wrap items-center justify-between gap-2">

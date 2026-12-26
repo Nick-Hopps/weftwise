@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { existsSync, lstatSync, mkdirSync, realpathSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { getConfig } from '../config/env';
-import { assertCodexOutsideVault, dedicatedHomePath } from '../config/codex-home';
+import { assertCredentialsOutsideVault, dedicatedHomePath } from '../config/codex-home';
 import { LLMProviderError } from './errors';
 import type { CliProvider } from './config-schema';
 
@@ -29,7 +29,7 @@ export function signalCli(child: ChildProcess, signal: NodeJS.Signals) {
 export const CODEX_FILE_STORE = ['-c', 'cli_auth_credentials_store="file"'] as const;
 
 function codexHome() {
-  assertCodexOutsideVault(getConfig().vaultPath, 'codex');
+  assertCredentialsOutsideVault(getConfig().vaultPath, 'codex');
   const home = dedicatedHomePath();
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const stat = lstatSync(home);

@@ -33,7 +33,7 @@
 | `agents/` | Multi-agent 流水线运行时、Skill 播种与 29 个 builtin 工具治理 | [AGENTS.md](./agents/AGENTS.md) |
 | `db/` | Drizzle schema、SQLite 单例、FTS5 与 20 个领域 repository | [AGENTS.md](./db/AGENTS.md) |
 | `jobs/` | SQLite 任务队列、Worker 并发调度、租约心跳与 SSE 事件流 | [AGENTS.md](./jobs/AGENTS.md) |
-| `llm/` | 15 种供应商抽象（含本机 CLI）、任务路由与全部 Prompt/Schema | [AGENTS.md](./llm/AGENTS.md) |
+| `llm/` | 18 种供应商抽象（含本机 CLI 与云 OAuth）、任务路由与全部 Prompt/Schema | [AGENTS.md](./llm/AGENTS.md) |
 | `services/` | Worker job handlers、审批状态机、Health/Research 编排与同步写入服务 | [AGENTS.md](./services/AGENTS.md) |
 | `sources/` | 上传文件解析、URL 引用持久化、SSRF-safe 抓取与加密认证 grant | [AGENTS.md](./sources/AGENTS.md) |
 | `wiki/` | Saga 事务核心、wikilink 单一真实源、编辑版本、窄写内核与重建恢复 | [AGENTS.md](./wiki/AGENTS.md) |
@@ -44,7 +44,7 @@
 |------|------|
 | `config/env.ts` | Zod 校验 `VAULT_PATH` / `DATABASE_PATH` / `WIKI_API_KEY` 与 `vaultPath()` |
 | `config/private-paths.ts` | 规范化凭据目录，确定独立模型解密密钥位置，阻止与 vault 重叠 |
-| `config/codex-home.ts` | Web/Worker 共用的 Codex 独立登录目录路径与 vault 重叠安全检查 |
+| `config/codex-home.ts` | Web/Worker 共用的 Codex 与云模型凭据目录及 vault 重叠安全检查。路径与 env.ts 同步，仅未设置时使用默认值，显式空串解析为当前目录 |
 | `eval/comprehensibility-metrics.ts` | 可理解性五维 rubric 聚合与前后对比纯函数 |
 | `git/git-service.ts` | simple-git 封装：vault 初始化、提交、diff、历史日志、标记提交查找与回滚。初始化及全量暂存前检查 Codex 目录和模型解密密钥不在 vault 中 |
 | `git/vault-runtime-excludes.ts` | 维护 repo-local `.git/info/exclude`，排除 `.llm-wiki/maintenance/` 临时目录 |

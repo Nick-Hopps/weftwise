@@ -5,8 +5,9 @@ import { createMistral } from '@ai-sdk/mistral';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createXai } from '@ai-sdk/xai';
-import type { EmbeddingModel, ImageModel, LanguageModel } from 'ai';
-import type { ApiProfile, LLMProviderProfile, ResolvedTaskRoute } from './config-schema';
+import { wrapLanguageModel, type EmbeddingModel, type ImageModel, type LanguageModel } from 'ai';
+import { isOAuthProvider, type ApiProfile, type LLMProviderProfile, type ResolvedTaskRoute } from './config-schema';
+import { oauthErrors, oauthTransport } from './oauth-client';
 import { profileApiKey } from './model-api-key';
 import { createCliModel, type CliHooks } from './cli-model';
 import { LLMConfigError, LLMProviderError } from './errors';
@@ -33,6 +34,9 @@ export function resetProviderFactoryCache(): void {
 
 /** Create (or retrieve cached) LanguageModel for a resolved task route. */
 export function getLanguageModel(route: ResolvedTaskRoute, hooks?: CliHooks): LanguageModel {
+  if (isOAuthProvider(route.provider.provider) && ['embedding', 'ingest:image', 'ingest:image-check'].includes(route.task)) {
+    throw new LLMProviderError('模型 OAuth 连接仅支持文本任务。');
+  }
   const factory = getOrCreateFactory(route.profileName, route.provider);
   return factory(route.model, route.timeoutMs, hooks);
 }
@@ -154,6 +158,18 @@ function buildFactory(
 ): LanguageModelFactory {
   try {
     switch (profile.provider) {
+      case 'google-cloud-oauth':
+      case 'openrouter-oauth':
+      case 'huggingface-oauth': {
+        const p = createOpenAICompatible({
+          name: profile.provider,
+          includeUsage: true,
+          supportsStructuredOutputs: true,
+          ...oauthTransport(profile.provider),
+        });
+        return (id) => wrapLanguageModel({ model: p.chatModel(id), middleware: oauthErrors });
+      }
+
       case 'codex-cli':
       case 'antigravity-cli':
       case 'github-copilot-cli':

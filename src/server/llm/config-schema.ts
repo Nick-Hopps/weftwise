@@ -1,6 +1,10 @@
 import type { JSONValue } from '@ai-sdk/provider';
 import { z } from 'zod';
-import { MODEL_API_PROVIDERS, ModelIdSchema } from '@/lib/contracts';
+import { MODEL_API_PROVIDERS, ModelIdSchema, MODEL_OAUTH_PROVIDERS, type ModelOAuthProvider } from '@/lib/contracts';
+
+export function isOAuthProvider(kind: string): kind is ModelOAuthProvider {
+  return MODEL_OAUTH_PROVIDERS.some(provider => provider === kind);
+}
 
 // ---------------------------------------------------------------------------
 // Enums
@@ -17,7 +21,7 @@ export const LLMTaskSchema = z.string().refine(
 export const CLI_PROVIDER_KINDS = ['codex-cli', 'claude-code', 'antigravity-cli', 'github-copilot-cli', 'pi-cli', 'qwen-code', 'opencode-cli'] as const;
 export type CliProvider = typeof CLI_PROVIDER_KINDS[number];
 
-export const LLMProviderKindSchema = z.enum([...MODEL_API_PROVIDERS, ...CLI_PROVIDER_KINDS]);
+export const LLMProviderKindSchema = z.enum([...MODEL_API_PROVIDERS, ...CLI_PROVIDER_KINDS, ...MODEL_OAUTH_PROVIDERS]);
 
 // ---------------------------------------------------------------------------
 // Provider profile schemas (discriminated union on `provider`)
@@ -79,6 +83,7 @@ export const AntigravityProfileSchema = z.object({ provider: z.literal('antigrav
 export const CopilotProfileSchema = z.object({ provider: z.literal('github-copilot-cli') }).strict();
 
 export const LLMProviderProfileSchema = z.discriminatedUnion('provider', [
+  z.object({ provider: z.enum(MODEL_OAUTH_PROVIDERS) }).strict(),
   AnthropicProfileSchema,
   OpenAIProfileSchema,
   GoogleProfileSchema,
@@ -117,7 +122,7 @@ const JSONValueSchema: z.ZodType<unknown> = z.lazy(() =>
 // ---------------------------------------------------------------------------
 
 export const LLMRouteConfigSchema = z.object({
-  /** 暂用 CLI 时，记录本行自定义请求头的原 API profile。仅供设置页还原。 */
+  /** 暂用 CLI 或 OAuth 时，记录本行自定义请求头的原 API profile。仅供设置页还原。 */
   headersProfile: z.string().min(1).optional(),
   headersFingerprint: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   profile: z.string().min(1).optional(),
@@ -200,7 +205,7 @@ export function isCliProvider(kind: string): kind is CliProvider {
 
 export type LLMProviderKind = z.infer<typeof LLMProviderKindSchema>;
 export type LLMProviderProfile = z.infer<typeof LLMProviderProfileSchema>;
-export type ApiProfile = Exclude<LLMProviderProfile, { provider: CliProvider }>;
+export type ApiProfile = Exclude<LLMProviderProfile, { provider: CliProvider | ModelOAuthProvider }>;
 export type LLMRouteOverride = z.infer<typeof LLMRouteConfigSchema>;
 export type LLMDefaultRouteConfig = z.infer<typeof LLMDefaultRouteConfigSchema>;
 export type LLMConfigFile = z.infer<typeof LLMConfigFileSchema>;

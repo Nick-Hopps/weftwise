@@ -1625,6 +1625,16 @@ export type ModelAccount = keyof ModelConnections | 'copilot' | 'pi' | 'qwen' | 
 export type ModelLoginState = 'pending' | 'connected' | 'failed' | 'cancelled' | 'expired';
 export type ModelLogin = { id: string; url: string };
 
+export const MODEL_OAUTH_PROVIDERS = ['google-cloud-oauth', 'openrouter-oauth', 'huggingface-oauth'] as const;
+export type ModelOAuthProvider = typeof MODEL_OAUTH_PROVIDERS[number];
+export type ModelOAuthStatus = {
+  state: 'unconfigured' | 'signedOut' | 'saved' | 'expired' | 'error';
+  pending?: string;
+  callback: string;
+  stored: boolean;
+};
+export type ModelOAuthConnections = Record<ModelOAuthProvider, ModelOAuthStatus>;
+
 export type ModelSelection = { profile: string; model: string };
 export const MODEL_API_PROVIDERS = [
   'openai', 'anthropic', 'google', 'deepseek', 'mistral', 'xai', 'openai-compatible', 'ollama',
@@ -1673,6 +1683,7 @@ export interface ModelProfileView {
   id: string;
   provider: string;
   connection?: ModelAccount;
+  oauth?: ModelOAuthProvider;
   missingKey?: boolean;
   /** 仅页面管理的 API 提供可编辑字段，不包含任何密钥值。 */
   api?: { provider: ModelApiProvider; baseURL: string; model: string; hasKey: boolean };

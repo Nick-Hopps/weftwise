@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import '@/test/local-storage-shim';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createI18n } from '@/lib/i18n/translator';
 import type { ModelCli } from '@/lib/contracts';
 import { SettingsModels } from '../settings-models';
+import { OAuthActions } from '../settings-model-oauth';
 
 vi.mock('@/components/i18n-provider', () => ({ useI18n: () => createI18n('en') }));
 const send = vi.fn();
@@ -20,6 +21,12 @@ const data = {
   ],
   routes:[defaultRoute, { ...defaultRoute,task:'query',source:'inherit' }, { ...defaultRoute,task:'embedding',source:'partial',locked:true }],
 };
+const cloud = 'google-cloud-oauth';
+const router = 'openrouter-oauth';
+const status = (state = 'signedOut', pending?: string) => Response.json({
+  [cloud]: { state: 'unconfigured', stored: false, callback: 'http://localhost:3000/api/settings/models/oauth/' + cloud },
+  [router]: { state, pending, stored: state === 'saved', callback: 'http://localhost:3000/api/settings/models/oauth/' + router },
+});
 const changes: object[] = [];
 const tab = (name: string) => fireEvent.click(screen.getByRole('tab', { name }));
 function mount(installed: ModelCli[] = ['codex', 'claude']) {
@@ -29,8 +36,10 @@ function mount(installed: ModelCli[] = ['codex', 'claude']) {
 }
 beforeEach(() => {
   changes.length = 0;
+  send.mockClear();
   vi.spyOn(window,'open').mockImplementation(() => null);
   send.mockImplementation(async (_url, init) => {
+    if (_url === '/api/settings/models?view=oauth') return status();
     if (!init?.body) return Response.json(data);
     const body = JSON.parse(init.body);
     changes.push(body);
@@ -95,13 +104,16 @@ it('占锁时保留草稿并允许重试，不提示重新加载', async () => {
   expect(screen.getByRole('button',{name:'Save'})).toBeTruthy();
 });
 
-it('未安装工具时只显示 OAuth 和按量 API，连接指引不伪造登录', async () => {
+it('未安装工具时仍可使用云 OAuth，未配置时展示准确回调地址且不伪造登录', async () => {
   mount([]);
   expect(screen.getByRole('tab', { name: 'Connections' }).getAttribute('aria-selected')).toBe('true');
   expect(screen.queryByRole('tab', { name: 'Local plans' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
   fireEvent.click(screen.getByText('Google Cloud'));
-  expect(screen.getByText(/OAuth sign-in for this provider is unavailable/)).toBeTruthy();
+  expect((await screen.findByText(/Register a Google web app/)).textContent).toContain('GOOGLE_OAUTH_CLIENT_ID');
+  expect(await screen.findByText('http://localhost:3000/api/settings/models/oauth/' + cloud)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Connect Google Cloud' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Connect OpenRouter' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Show all 18 providers' }));
   fireEvent.click(screen.getByText('DeepSeek'));
   expect(screen.getByText(/Add a deepseek profile/)).toBeTruthy();
@@ -291,6 +303,17 @@ const apiProfile = {
   api: { provider: 'openai-compatible', model: 'model-a', hasKey: true, baseURL: 'https://custom.test/v1' },
 };
 const apiData = { ...data, revision: 'api-rev', profiles: [...data.profiles, apiProfile] };
+
+it('OAuth 候选不计入配置文件 API，页面管理的 API 仍可编辑', async () => {
+  send.mockResolvedValueOnce(Response.json({
+    ...apiData, profiles: [...apiData.profiles, { id: router, provider: router, oauth: router, models: [] }],
+  }));
+  mount([]);
+  expect(await screen.findByRole('button', { name: 'Edit connection my-api' })).toBeTruthy();
+  expect(screen.getByText(/File connections/).textContent).toBe('File connections (1, read-only)');
+  expect(screen.queryByText(/openrouter-oauth · openrouter-oauth/)).toBeNull();
+});
+
 const button = (name: string) => screen.getByRole('button', { name });
 function setField(name: string, value: string) {
   fireEvent.change(screen.getByLabelText(name), { target: { value } });
@@ -413,4 +436,146 @@ it('API 保存冲突后重载失败保留整份草稿，重试成功才切换到
   expect(screen.queryByDisplayValue('mock-key')).toBeNull();
   expect(screen.queryByRole('alert')).toBeNull();
   expect(changes).toHaveLength(1);
+});
+
+it('云授权不需要 CLI，轮询完成后可手动复验，断开需确认且不修改路由', async () => {
+  mount([]);
+  const start = await screen.findByRole('button', { name: 'Connect OpenRouter' });
+  const group = within(screen.getByRole('group', { name: 'OpenRouter' }));
+  send.mockResolvedValueOnce(Response.json({ id: 'cloud', url: 'https://openrouter.ai/auth?state=x' }))
+    .mockResolvedValueOnce(Response.json({ state: 'connected' })).mockResolvedValueOnce(status('saved'));
+  fireEvent.click(start);
+  expect((await group.findByRole('link')).getAttribute('href')).toBe('https://openrouter.ai/auth?state=x');
+  expect(window.open).toHaveBeenCalledWith('https://openrouter.ai/auth?state=x', '_blank', 'noopener,noreferrer');
+  const verify = await group.findByRole('button', { name: 'Verify access' }, { timeout: 3500 });
+  expect(JSON.parse(send.mock.calls.find(([, init]) => init?.body?.includes('oauthPoll'))![1].body))
+    .toEqual({ action: 'oauthPoll', provider: router, id: 'cloud' });
+  send.mockResolvedValueOnce(Response.json({ ok: true })).mockResolvedValueOnce(status('saved'));
+  fireEvent.click(verify);
+  await group.findByText(/Authorization verified/);
+  const disconnect = group.getByRole('button', { name: 'Disconnect' });
+  vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  fireEvent.click(disconnect);
+  expect(send.mock.calls.filter(([, init]) => init?.body?.includes('oauthDisconnect'))).toHaveLength(0);
+  fireEvent.click(disconnect);
+  await group.findByRole('button', { name: 'Connect OpenRouter' });
+  expect(changes).toEqual([{ action: 'oauthDisconnect', provider: router }]);
+  expect(send.mock.calls.every(([, init]) => init?.method !== 'PUT')).toBe(true);
+});
+
+it('本机工具发现完成时保留已发起的 OAuth 授权链接并继续轮询', async () => {
+  const client = new QueryClient();
+  const form = (installed?: ModelCli[]) => (
+    <QueryClientProvider client={client}>
+      <SettingsModels discovery={installed && { installed }} unavailable={false} report={vi.fn()} write={vi.fn()} />
+    </QueryClientProvider>
+  );
+  const view = render(form());
+  const start = await screen.findByRole('button', { name: 'Connect OpenRouter' });
+  send.mockResolvedValueOnce(Response.json({ id: 'started', url: 'https://openrouter.ai/auth?state=x' }))
+    .mockResolvedValueOnce(Response.json({ state: 'connected' })).mockResolvedValueOnce(status('saved'));
+  fireEvent.click(start);
+  const link = await screen.findByRole('link', { name: 'Continue in browser' });
+  view.rerender(form(['pi']));
+  expect(screen.getByRole('link', { name: 'Continue in browser' })).toBe(link);
+  await screen.findByRole('button', { name: 'Verify access' }, { timeout: 3500 });
+  expect(send.mock.calls.filter(([, init]) => init?.body?.includes('oauthPoll'))).toHaveLength(1);
+});
+
+it.each(['connected', 'expired'])('重开设置后轮询短暂失败仍能收到终态 %s，卸载后停止', async state => {
+  vi.useFakeTimers();
+  try {
+    const refresh = vi.fn(async () => {});
+    const saved = { state: 'signedOut' as const, stored: false, pending: 'same-id', callback: '' };
+    send.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(Response.json({ state }));
+    const view = render(<OAuthActions label="OpenRouter" provider={router} status={saved} refresh={refresh} />);
+    await act(() => vi.advanceTimersByTimeAsync(1200));
+    expect(send).toHaveBeenCalledOnce();
+    await act(() => vi.advanceTimersByTimeAsync(3500));
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(refresh).toHaveBeenCalledOnce();
+    view.unmount();
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});
+
+it('丢失密钥时仅允许确认断开，之后可以重新连接', async () => {
+  send.mockResolvedValueOnce(Response.json(data))
+    .mockResolvedValueOnce(Response.json({ [router]: { state: 'error', stored: true } }));
+  mount([]);
+  const group = within(await screen.findByRole('group', { name: 'OpenRouter' }));
+  expect(group.getByText(/Cannot decrypt/)).toBeTruthy();
+  expect(group.queryByRole('button', { name: 'Verify access' })).toBeNull();
+  const disconnect = group.getByRole('button', { name: 'Disconnect' });
+  vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  fireEvent.click(disconnect);
+  expect(changes).toEqual([]);
+  fireEvent.click(disconnect);
+  await group.findByRole('button', { name: 'Connect OpenRouter' });
+  expect(changes).toEqual([{ action: 'oauthDisconnect', provider: router }]);
+});
+
+it('重开设置能取消等待中的云授权，未连接时禁止提交对应任务', async () => {
+  send.mockResolvedValueOnce(Response.json({ ...data, profiles: [
+    ...data.profiles, { id: router, provider: router, oauth: router, models: [] },
+  ] })).mockResolvedValueOnce(status('signedOut', 'pending-id'));
+  mount([]);
+  const cancel = await screen.findByRole('button', { name: 'Cancel' });
+  send.mockResolvedValueOnce(Response.json({ state: 'cancelled' }));
+  fireEvent.click(cancel);
+  await screen.findByText(/Sign-in cancelled/);
+  expect(send.mock.calls.some(([, init]) => init?.body === JSON.stringify({
+    action: 'oauthCancel', provider: router, id: 'pending-id',
+  }))).toBe(true);
+  tab('Task models');
+  fireEvent.click(screen.getByRole('button', { name: 'Edit query' }));
+  fireEvent.change(screen.getByLabelText('Provider'), { target: { value: router } });
+  expect((screen.getByLabelText('Model') as HTMLInputElement).value).toBe('');
+  fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'org/chat' } });
+  expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText(/Check this connection/)).toBeTruthy();
+});
+
+it('默认 OAuth 失效后禁止取消单独配置，保留草稿且可继续使用其他服务', async () => {
+  send.mockResolvedValueOnce(Response.json({
+    ...data, profiles: [...data.profiles, { id: 'custom', provider: router, oauth: router, models: [] }],
+    routes: [{ ...defaultRoute, profile: 'custom' }, { ...defaultRoute, task: 'query', source: 'custom' }],
+  })).mockResolvedValueOnce(status('saved'));
+  mount([]);
+  await screen.findByRole('button', { name: 'Verify access' });
+  tab('Task models');
+  fireEvent.click(screen.getByRole('button', { name: 'Edit query' }));
+  const field = screen.getByLabelText('Model') as HTMLInputElement;
+  fireEvent.change(field, { target: { value: 'draft' } });
+  const remove = screen.getByRole('button', { name: 'Remove override' }) as HTMLButtonElement;
+  expect(remove.disabled).toBe(false);
+  send.mockResolvedValueOnce(Response.json({ error: 'notReady' }, { status: 409 }));
+  fireEvent.click(remove);
+  expect((await screen.findByRole('alert')).textContent).toMatch(/default model connection/i);
+  expect(remove.disabled).toBe(true);
+  expect(field.value).toBe('draft');
+  expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false);
+  expect(send.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
+});
+
+it('云授权在保存前被断开，刷新状态并保留当前模型草稿', async () => {
+  send.mockResolvedValueOnce(Response.json({ ...data, profiles: [
+    ...data.profiles, { id: router, provider: router, oauth: router, models: [] },
+  ] })).mockResolvedValueOnce(status('saved'));
+  mount([]);
+  await screen.findByRole('button', { name: 'Verify access' });
+  tab('Task models');
+  fireEvent.click(screen.getByRole('button', { name: 'Edit query' }));
+  fireEvent.change(screen.getByLabelText('Provider'), { target: { value: router } });
+  const field = screen.getByLabelText('Model') as HTMLInputElement;
+  fireEvent.change(field, { target: { value: 'org/chat' } });
+  const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+  expect(save.disabled).toBe(false);
+  send.mockResolvedValueOnce(Response.json({ error: 'notReady' }, { status: 409 }));
+  fireEvent.click(save);
+  expect((await screen.findByRole('alert')).textContent).toMatch(/Check this connection/);
+  await waitFor(() => expect(save.disabled).toBe(true));
+  expect(field.value).toBe('org/chat');
+  expect(send.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
 });

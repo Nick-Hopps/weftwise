@@ -26,6 +26,7 @@ import { Select } from '@/components/ui/select';
 import type {
   ModelDiscovery,
   ModelConnections,
+  ModelOAuthConnections,
   ModelEdit,
   ModelRouteView,
   ModelSelection,
@@ -33,6 +34,7 @@ import type {
 } from '@/lib/contracts';
 import { describeTask, modelTaskGroups, type ModelTaskGroup } from '@/lib/model-tasks';
 import { cn } from '@/lib/cn';
+import { oauthServices } from './settings-model-catalog';
 import { ModelFieldIcon } from './settings-model-icon';
 
 const modelFieldClass = 'h-10 w-full rounded-lg pl-10 pr-3 py-2 text-base sm:text-sm';
@@ -53,12 +55,13 @@ interface Props {
   report?: ReportDraft;
   data: ModelSettings;
   status?: ModelConnections;
+  oauthStatus?: ModelOAuthConnections;
   discovery?: ModelDiscovery | null;
   save: (edit: ModelEdit) => Promise<void>;
   reload: () => void;
 }
 
-export function ModelRoutes({ data: latest, status, discovery, save, reload, report }: Props) {
+export function ModelRoutes({ data: latest, status, oauthStatus, discovery, save, reload, report }: Props) {
   const { t } = useI18n();
   const [search, setSearch] = useState('');
   const [saved, setSaved] = useState('');
@@ -68,11 +71,10 @@ export function ModelRoutes({ data: latest, status, discovery, save, reload, rep
     report?.('models', editingRoute);
   }, [editingRoute, report]);
   const [busy, setBusy] = useState(false);
-  const [saveError, setError] = useState<'conflict' | 'locked' | 'headers' | 'saveError'>();
+  const [saveError, setError] = useState<'conflict' | 'locked' | 'headers' | 'notReady' | 'defaultNotReady' | 'saveError'>();
   // 重试或网络恢复可带回另一版配置，甚至删除当前任务。编辑器始终基于打开时的版本。
   const data = draft?.snapshot ?? latest;
   const stale = data.revision !== latest.revision;
-  const error = stale ? 'conflict' : saveError;
   const [defaults, ...tasks] = data.routes;
   const [expanded, setExpanded] = useState<ModelTaskGroup[]>(['reading']);
   const [detail, setDetail] = useState('');
@@ -87,13 +89,18 @@ export function ModelRoutes({ data: latest, status, discovery, save, reload, rep
     });
   const selected = data.profiles.find((p) => p.id === draft?.selection.profile);
   const account = selected?.connection;
+  const oauthMissing = selected?.oauth && oauthStatus?.[selected.oauth]?.state !== 'saved';
+  const defaultOAuth = data.profiles.find(p => p.id === defaults.profile)?.oauth;
+  const defaultMissing = defaultOAuth && oauthStatus?.[defaultOAuth]?.state !== 'saved';
+  const recovered = (saveError === 'notReady' && !oauthMissing) || (saveError === 'defaultNotReady' && !defaultMissing);
+  const error = stale ? 'conflict' : recovered ? undefined : saveError;
   const connection = account === 'personal' || account === 'dedicated' || account === 'claude' || account === 'agy'
     ? status?.[account] : undefined;
   const executable = account === 'personal' || account === 'dedicated' ? 'codex' : account;
   const missing = executable && discovery && !discovery.installed.includes(executable);
 
   async function submit(selection: ModelSelection | null) {
-    if (!draft || stale || busy) return;
+    if (!draft || stale || busy || (selection ? oauthMissing : defaultMissing)) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -102,7 +109,8 @@ export function ModelRoutes({ data: latest, status, discovery, save, reload, rep
       setDraft(undefined);
     } catch (err) {
       const code = err instanceof Error ? err.message : '';
-      setError(code === 'conflict' || code === 'locked' || code === 'headers' ? code : 'saveError');
+      if (code === 'notReady') setError(selection ? 'notReady' : 'defaultNotReady');
+      else setError(code === 'conflict' || code === 'locked' || code === 'headers' ? code : 'saveError');
     } finally {
       setBusy(false);
     }
@@ -241,11 +249,12 @@ export function ModelRoutes({ data: latest, status, discovery, save, reload, rep
                     <option value="" disabled>
                       {t('settings.models.choose')}
                     </option>
-                    {data.profiles.map((p) => (
-                      <option value={p.id} key={p.id}>
-                        {p.id} · {p.connection ? t(`settings.models.${p.connection}`) : p.provider}
-                      </option>
-                    ))}
+                    {data.profiles.map((p) => {
+                      const oauth = oauthServices.find(service => service.provider === p.oauth);
+                      const label = oauth ? t(oauth.name) + ' · OAuth'
+                        : p.connection ? t(`settings.models.${p.connection}`) : p.provider;
+                      return <option value={p.id} key={p.id}>{p.id} · {label}</option>;
+                    })}
                   </Select>
                   <ModelFieldIcon provider={selected?.provider} />
                   <ChevronDown
@@ -285,8 +294,16 @@ export function ModelRoutes({ data: latest, status, discovery, save, reload, rep
               </p>
             )}
             {account === 'opencode' && <p className="text-foreground-secondary">{t('settings.models.openCodeTrust')}</p>}
+            {selected?.oauth && (
+              <p className="text-foreground-secondary">
+                {t(selected.oauth === 'google-cloud-oauth' ? 'settings.models.cloudId' : 'settings.models.oauthId')}
+              </p>
+            )}
             {selected?.missingKey && <p className="text-danger">{t('settings.models.keyMissing')}</p>}
-            {(missing || (connection && ['missing', 'signedOut', 'error'].includes(connection))) && (
+            {defaultMissing && ['custom', 'partial'].includes(source) && error !== 'defaultNotReady' && (
+              <p className="text-danger">{t('settings.models.defaultNotReady')}</p>
+            )}
+            {((oauthMissing && error !== 'notReady') || missing || (connection && ['missing', 'signedOut', 'error'].includes(connection))) && (
               <p className="text-danger">{t('settings.models.notReady')}</p>
             )}
             {error && (
@@ -314,7 +331,7 @@ export function ModelRoutes({ data: latest, status, discovery, save, reload, rep
                   type="button"
                   intent="ghost"
                   size="sm"
-                  disabled={busy || stale}
+                  disabled={busy || stale || !!defaultMissing}
                   className="mr-auto"
                   onClick={() => submit(null)}
                 >
@@ -324,7 +341,7 @@ export function ModelRoutes({ data: latest, status, discovery, save, reload, rep
               <Button type="button" intent="outline" size="sm" disabled={busy} onClick={() => setDraft(undefined)}>
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" size="sm" loading={busy} disabled={stale || !selected || !draft.selection.model.trim()}>
+              <Button type="submit" size="sm" loading={busy} disabled={stale || !selected || !!oauthMissing || !draft.selection.model.trim()}>
                 {t('settings.models.save')}
               </Button>
             </div>

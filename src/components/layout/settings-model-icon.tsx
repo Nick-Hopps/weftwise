@@ -6,6 +6,7 @@ const providers = new Map([
   ['openai', 'openai'],
   ['anthropic', 'anthropic'],
   ['google', 'google'],
+  ['google-cloud-oauth', 'google'],
   ['deepseek', 'deepseek'],
   ['mistral', 'mistral'],
   ['xai', 'xai'],
