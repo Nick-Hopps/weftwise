@@ -9,7 +9,7 @@
  * 避免对同一 jobId 新开第二条 EventSource。
  */
 
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Component, createRef, memo, useMemo, useState, type ReactNode } from 'react';
 import {
   Check,
   ChevronDown,
@@ -44,8 +44,57 @@ interface JobDetailDialogProps {
 
 const FOLLOW_THRESHOLD = 24;
 
-function logSize(el: HTMLDivElement) {
-  return { content: el.scrollHeight, viewport: el.clientHeight };
+function nearLogBottom(el: HTMLDivElement) {
+  return el.scrollHeight - el.clientHeight - el.scrollTop < FOLLOW_THRESHOLD;
+}
+
+interface LogViewportProps {
+  open: boolean;
+  count: number;
+  children: ReactNode;
+}
+
+// 在 React 插入新行前读取旧列表。此时窗口变化造成的换行和滚动上限已生效，
+// 即使手动滚动的通知还未送达，也能区分上翻、回底和仍跟随原位置。
+class LogViewport extends Component<LogViewportProps> {
+  private list = createRef<HTMLDivElement>();
+  private followedTop: number | null = null;
+
+  private follow() {
+    const el = this.list.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    this.followedTop = el.scrollTop;
+  }
+
+  componentDidMount() {
+    if (this.props.open) this.follow();
+  }
+
+  getSnapshotBeforeUpdate(previous: LogViewportProps) {
+    if (!this.props.open || (previous.open && previous.count === this.props.count)) return null;
+    const el = this.list.current;
+    return el && (el.scrollTop === this.followedTop || nearLogBottom(el));
+  }
+
+  componentDidUpdate(_previous: LogViewportProps, _state: unknown, follow?: boolean | null) {
+    if (follow) this.follow();
+    else if (follow === false) this.followedTop = null;
+  }
+
+  render() {
+    return (
+      <div
+        ref={this.list}
+        onScroll={({ currentTarget }) => {
+          this.followedTop = nearLogBottom(currentTarget) ? currentTarget.scrollTop : null;
+        }}
+        className="min-h-0 flex-1 overflow-y-auto px-3 py-2"
+      >
+        {this.props.children}
+      </div>
+    );
+  }
 }
 
 // 每一行都是同尺寸同笔画的语义图标：工具行取工具图标，语气行取语气图标，
@@ -100,8 +149,6 @@ function JobDetailBody({ jobId, events, status, onClose, label, attempt }: JobDe
   const open = !motion?.inert;
   const focusRef = useDialogFocus(open, true, onClose);
   const { t } = useI18n();
-  const logRef = useRef<HTMLDivElement>(null);
-  const previousSize = useRef({ content: 0, viewport: 0 });
   const [copied, setCopied] = useState(false);
   const [errorExpanded, setErrorExpanded] = useState(true);
 
@@ -120,19 +167,6 @@ function JobDetailBody({ jobId, events, status, onClose, label, attempt }: JobDe
   });
 
   const jobError = parseJobError(jobQuery.data?.resultJson);
-
-  // 在 scroll 通知前，用追加前的尺寸核对实际位置，兼顾同帧上翻与回底。
-  useLayoutEffect(() => {
-    if (!open) return;
-    const el = logRef.current;
-    if (!el) return;
-    const before = previousSize.current;
-    const current = logSize(el);
-    // 视口变高会压低原来的滚动上限，变矮则不会自动抬高 scrollTop。
-    const bottom = Math.max(0, before.content - Math.max(before.viewport, current.viewport));
-    previousSize.current = current;
-    if (bottom - el.scrollTop < FOLLOW_THRESHOLD) el.scrollTop = current.content;
-  }, [rows.length, open]);
 
   const copyError = async () => {
     if (!jobError) return;
@@ -191,17 +225,13 @@ function JobDetailBody({ jobId, events, status, onClose, label, attempt }: JobDe
           <div className="shrink-0 border-b border-border bg-subtle/40 px-5 py-2.5 text-xs font-medium text-foreground-secondary">
             {t('jobs.log', { count: rows.length })}
           </div>
-          <div
-            ref={logRef}
-            onScroll={event => { previousSize.current = logSize(event.currentTarget); }}
-            className="min-h-0 flex-1 overflow-y-auto px-3 py-2"
-          >
+          <LogViewport open={open} count={rows.length}>
             {rows.length === 0 ? (
               <p className="px-2 py-3 text-xs text-foreground-tertiary">{t('jobs.noLogs')}</p>
             ) : (
               rows.map((event, idx) => <LogRow key={idx} event={event} />)
             )}
-          </div>
+          </LogViewport>
 
           {/* 错误区（仅失败时） */}
           {status === 'failed' && (

@@ -43,27 +43,66 @@ function scrollingLog() {
   let events = [line('First')];
   const update = mount(events);
   const list = screen.getByText('First').parentElement!.parentElement!;
-  let height = 800;
+  // 原有行先按窗口尺寸重排，新增的 30 px 只在 React 插入真实行之后生效。
+  let baseHeight = 800;
+  const height = () => baseHeight + 30 * (list.childElementCount - 1);
   let viewport = 200;
+  let width = 390;
   let top = 0;
   Object.defineProperties(list, {
-    scrollHeight: { get: () => height },
+    scrollHeight: { get: height },
     clientHeight: { get: () => viewport },
-    scrollTop: { get: () => top, set: (value: number) => { top = Math.min(height - viewport, value); } },
+    clientWidth: { get: () => width },
+    scrollTop: { get: () => top, set: (value: number) => { top = Math.min(height() - viewport, value); } },
   });
   const resize = (size: number) => {
     viewport = size;
-    top = Math.min(top, height - viewport);
+    top = Math.min(top, height() - viewport);
+  };
+  const reflow = (newWidth: number, newHeight: number) => {
+    width = newWidth;
+    baseHeight += newHeight - height();
+    top = Math.min(top, height() - viewport);
   };
   const append = () => {
-    height += 30;
-    events = [...events, line(String(height))];
+    events = [...events, line(String(height() + 30))];
     update(events);
   };
   append();
   expect(top).toBe(630);
-  return { list, append, resize };
+  return { list, append, resize, reflow };
 }
+
+it('暂停后视口变矮，滚至旧底部却还没到真实底部，不恢复跟随', () => {
+  const { list, append, resize } = scrollingLog();
+  list.scrollTop = 500;
+  fireEvent.scroll(list);
+  resize(100);
+  list.scrollTop = 630;
+  append();
+  expect(list.scrollTop).toBe(630);
+  fireEvent.scroll(list);
+  append();
+  expect(list.scrollTop).toBe(630);
+});
+
+it.each([[600, 730], [320, 900]])('窗口调宽至 %i 令旧行重新折行，贴底时仍跟随', (width, height) => {
+  const { list, append, reflow } = scrollingLog();
+  reflow(width, height);
+  append();
+  expect(list.scrollTop).toBe(height - 200 + 30);
+  fireEvent.scroll(list);
+  append();
+  expect(list.scrollTop).toBe(height - 200 + 60);
+});
+
+it('调宽后旧行变短，同帧再主动上翻仍保持阅读位置', () => {
+  const { list, append, reflow } = scrollingLog();
+  reflow(600, 730);
+  list.scrollTop = 500;
+  append();
+  expect(list.scrollTop).toBe(500);
+});
 
 it('暂停后手动回到原底部，在 scroll 通知前追加仍继续跟随', () => {
   const { list, append } = scrollingLog();
