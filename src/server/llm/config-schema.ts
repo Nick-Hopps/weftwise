@@ -1,5 +1,6 @@
 import type { JSONValue } from '@ai-sdk/provider';
 import { z } from 'zod';
+import { MODEL_API_PROVIDERS, ModelIdSchema } from '@/lib/contracts';
 
 // ---------------------------------------------------------------------------
 // Enums
@@ -16,23 +17,17 @@ export const LLMTaskSchema = z.string().refine(
 export const CLI_PROVIDER_KINDS = ['codex-cli', 'claude-code', 'antigravity-cli', 'github-copilot-cli', 'pi-cli', 'qwen-code', 'opencode-cli'] as const;
 export type CliProvider = typeof CLI_PROVIDER_KINDS[number];
 
-export const LLMProviderKindSchema = z.enum([
-  'anthropic',
-  'openai',
-  'google',
-  'deepseek',
-  'mistral',
-  'xai',
-  'ollama',
-  'openai-compatible',
-  ...CLI_PROVIDER_KINDS,
-]);
+export const LLMProviderKindSchema = z.enum([...MODEL_API_PROVIDERS, ...CLI_PROVIDER_KINDS]);
 
 // ---------------------------------------------------------------------------
 // Provider profile schemas (discriminated union on `provider`)
 // ---------------------------------------------------------------------------
 
 const BaseProviderProfileSchema = z.object({
+  apiConnection: z.object({
+    model: ModelIdSchema,
+    encryptedKey: z.string().min(1).optional(),
+  }).strict().optional(),
   apiKeyEnv: z.string().min(1).optional(),
   baseURL: z.string().url().optional(),
 });
@@ -61,16 +56,14 @@ export const XAIProfileSchema = BaseProviderProfileSchema.extend({
   provider: z.literal('xai'),
 });
 
-export const OllamaProfileSchema = z.object({
+export const OllamaProfileSchema = BaseProviderProfileSchema.extend({
   provider: z.literal('ollama'),
-  apiKeyEnv: z.string().min(1).optional(),
   baseURL: z.string().url().default('http://localhost:11434'),
 });
 
-export const OpenAICompatibleProfileSchema = z.object({
+export const OpenAICompatibleProfileSchema = BaseProviderProfileSchema.extend({
   provider: z.literal('openai-compatible'),
   name: z.string().min(1),
-  apiKeyEnv: z.string().min(1).optional(),
   baseURL: z.string().url(),
   headers: z.record(z.string(), z.string()).optional(),
 });
@@ -101,7 +94,8 @@ export const LLMProviderProfileSchema = z.discriminatedUnion('provider', [
   z.object({ provider: z.literal('pi-cli') }).strict(),
   z.object({ provider: z.literal('qwen-code') }).strict(),
   z.object({ provider: z.literal('opencode-cli') }).strict(),
-]);
+]).refine(p => !('apiConnection' in p && p.apiConnection && p.apiKeyEnv),
+  '页面管理的连接不能同时引用环境变量');
 
 // ---------------------------------------------------------------------------
 // Shared JSON value schema (for providerOptions)
@@ -206,6 +200,7 @@ export function isCliProvider(kind: string): kind is CliProvider {
 
 export type LLMProviderKind = z.infer<typeof LLMProviderKindSchema>;
 export type LLMProviderProfile = z.infer<typeof LLMProviderProfileSchema>;
+export type ApiProfile = Exclude<LLMProviderProfile, { provider: CliProvider }>;
 export type LLMRouteOverride = z.infer<typeof LLMRouteConfigSchema>;
 export type LLMDefaultRouteConfig = z.infer<typeof LLMDefaultRouteConfigSchema>;
 export type LLMConfigFile = z.infer<typeof LLMConfigFileSchema>;

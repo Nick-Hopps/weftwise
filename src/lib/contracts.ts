@@ -1626,6 +1626,44 @@ export type ModelLoginState = 'pending' | 'connected' | 'failed' | 'cancelled' |
 export type ModelLogin = { id: string; url: string };
 
 export type ModelSelection = { profile: string; model: string };
+export const MODEL_API_PROVIDERS = [
+  'openai', 'anthropic', 'google', 'deepseek', 'mistral', 'xai', 'openai-compatible', 'ollama',
+] as const;
+export type ModelApiProvider = typeof MODEL_API_PROVIDERS[number];
+export const ModelIdSchema = z.string().trim().min(1).max(256)
+  .refine(name => !name.startsWith('-') && !/[\0\r\n]/.test(name));
+export function requiresModelApiKey(provider: string) {
+  return provider !== 'ollama' && provider !== 'openai-compatible';
+}
+
+export function modelApiBaseURL(provider: ModelApiProvider, value: string) {
+  return value.trim() || (provider === 'ollama' ? 'http://localhost:11434' : undefined);
+}
+
+export function isModelApiURL(provider: ModelApiProvider, value: string) {
+  if (!value) return provider !== 'openai-compatible';
+  if (!/^https?:\/\//i.test(value) || /[\s\\?#]/.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return !url.username && !url.password && (url.protocol === 'https:' ||
+      ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname));
+  } catch {
+    return false;
+  }
+}
+
+export const ModelApiEditSchema = z.object({
+  action: z.enum(['createApi', 'editApi']),
+  revision: z.string(),
+  id: z.string().trim().min(1).max(80).regex(/^[\p{L}\p{N}][\p{L}\p{N}._-]*$/u)
+    .refine(id => !Object.hasOwn(Object.prototype, id)),
+  provider: z.enum(MODEL_API_PROVIDERS),
+  baseURL: z.string().trim().max(2048),
+  model: ModelIdSchema,
+  apiKey: z.string().trim().min(1).max(8192).regex(/^[\x21-\x7e]+$/).optional(),
+  makeDefault: z.boolean(),
+}).strict();
+export type ModelApiEdit = z.infer<typeof ModelApiEditSchema>;
 export type ModelRouteView = ModelSelection & {
   task: string;
   locked: boolean;
@@ -1636,6 +1674,8 @@ export interface ModelProfileView {
   provider: string;
   connection?: ModelAccount;
   missingKey?: boolean;
+  /** 仅页面管理的 API 提供可编辑字段，不包含任何密钥值。 */
+  api?: { provider: ModelApiProvider; baseURL: string; model: string; hasKey: boolean };
   models: string[];
 }
 export interface ModelSettings {

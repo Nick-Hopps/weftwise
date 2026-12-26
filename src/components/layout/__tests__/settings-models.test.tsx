@@ -285,3 +285,132 @@ it.each([
     task: 'query', revision: 'rev', selection: { profile, model: 'default' },
   }));
 });
+
+const apiProfile = {
+  id: 'my-api', provider: 'openai-compatible', models: ['model-a'],
+  api: { provider: 'openai-compatible', model: 'model-a', hasKey: true, baseURL: 'https://custom.test/v1' },
+};
+const apiData = { ...data, revision: 'api-rev', profiles: [...data.profiles, apiProfile] };
+const button = (name: string) => screen.getByRole('button', { name });
+function setField(name: string, value: string) {
+  fireEvent.change(screen.getByLabelText(name), { target: { value } });
+}
+
+it('新建 API 默认只保存，切换页签保留草稿，任务模型立即可选且优先预填', async () => {
+  mount([]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Add API' }));
+  expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
+  setField('Provider', 'openai-compatible');
+  setField('Connection name', 'my-api');
+  setField('Base URL', 'https://custom.test/v1');
+  setField('API Key', 'synthetic');
+  setField('Model ID', 'model-a');
+  tab('Task models');
+  tab('Connections');
+  expect((screen.getByLabelText('API Key') as HTMLInputElement).type).toBe('password');
+  expect(changes).toEqual([]);
+  send.mockResolvedValueOnce(Response.json(apiData));
+  fireEvent.click(button('Save'));
+  await screen.findByText(/Connection saved/);
+  const [url, request] = send.mock.calls.at(-1)!;
+  expect(url).toBe('/api/settings/models');
+  expect(request.method).toBe('PUT');
+  expect(JSON.parse(request.body)).toEqual({
+    revision: 'rev', action: 'createApi', id: 'my-api', provider: 'openai-compatible', model: 'model-a',
+    baseURL: 'https://custom.test/v1', apiKey: 'synthetic', makeDefault: false,
+  });
+  expect(screen.queryByDisplayValue('synthetic')).toBeNull();
+  tab('Task models');
+  fireEvent.click(button('Edit query'));
+  setField('Provider', 'my-api');
+  expect((screen.getByLabelText('Model') as HTMLInputElement).value).toBe('model-a');
+});
+
+it('只能编辑由页面管理的连接，留空不传密钥，勾选后请求设为默认，冲突保留草稿', async () => {
+  send.mockResolvedValueOnce(Response.json(apiData));
+  mount([]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit connection my-api' }));
+  expect(screen.queryByRole('button', { name: 'Edit connection api' })).toBeNull();
+  expect((screen.getByLabelText('API Key') as HTMLInputElement).value).toBe('');
+  expect((screen.getByLabelText('Provider') as HTMLSelectElement).disabled).toBe(true);
+  setField('Base URL', 'https://other.test/v1');
+  expect((screen.getByLabelText('API Key') as HTMLInputElement).required).toBe(true);
+  setField('Base URL', 'https://custom.test/v1');
+  setField('Model ID', 'model-b');
+  fireEvent.click(screen.getByRole('checkbox'));
+  fireEvent.click(button('Save'));
+  expect((await screen.findByRole('alert')).textContent).toMatch(/changed/);
+  expect(screen.getByDisplayValue('model-b')).toBeTruthy();
+  expect(changes).toEqual([{
+    revision: 'api-rev', action: 'editApi', id: 'my-api', provider: 'openai-compatible', model: 'model-b',
+    baseURL: 'https://custom.test/v1', makeDefault: true,
+  }]);
+  fireEvent.click(button('Cancel'));
+  expect(screen.queryByDisplayValue('model-b')).toBeNull();
+  expect(button('Edit connection my-api')).toBeTruthy();
+});
+
+it('Ollama 默认地址清空后仍保留密钥，实际改址才需要重填', async () => {
+  const ollama = {
+    ...apiProfile, provider: 'ollama',
+    api: { ...apiProfile.api, provider: 'ollama', baseURL: 'http://localhost:11434' },
+  };
+  send.mockResolvedValueOnce(Response.json({ ...apiData, profiles: [ollama] }));
+  mount([]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit connection my-api' }));
+  const key = screen.getByLabelText('API Key') as HTMLInputElement;
+  setField('Base URL', 'http://localhost:11435');
+  expect(key.required).toBe(true);
+  setField('Base URL', '');
+  expect(key.required).toBe(false);
+  fireEvent.click(button('Save'));
+  await waitFor(() => expect(changes).toEqual([{
+    revision: 'api-rev', action: 'editApi', id: 'my-api', provider: 'ollama',
+    model: 'model-a', baseURL: '', makeDefault: false,
+  }]));
+});
+
+it('首份配置会明确设为默认，切换服务商清除不适用的密钥和地址，非法地址不发请求', async () => {
+  send.mockResolvedValueOnce(Response.json({ ...data, exists: false, profiles: [] }));
+  mount([]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Add API' }));
+  const checkbox = screen.getByRole('checkbox') as HTMLInputElement;
+  expect(checkbox.checked).toBe(true);
+  expect(checkbox.disabled).toBe(true);
+  expect(screen.getByText(/first connection/)).toBeTruthy();
+  expect(screen.getByText(/background tasks.*charges/i)).toBeTruthy();
+  setField('Base URL', 'https://custom.test/v1');
+  setField('API Key', 'fictional');
+  setField('Provider', 'openai-compatible');
+  expect((screen.getByLabelText('API Key') as HTMLInputElement).value).toBe('');
+  expect((screen.getByLabelText('Base URL') as HTMLInputElement).value).toBe('');
+  setField('Base URL', 'https://custom.test/v1?token=example');
+  setField('Model ID', 'model-a');
+  fireEvent.click(button('Save'));
+  expect((await screen.findByRole('alert')).textContent).toMatch(/Use HTTPS/);
+  expect(changes).toEqual([]);
+});
+
+it('API 保存冲突后重载失败保留整份草稿，重试成功才切换到最新配置', async () => {
+  mount([]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Add API' }));
+  setField('Connection name', 'pending');
+  setField('Base URL', 'https://draft.test/v1');
+  setField('API Key', 'mock-key');
+  setField('Model ID', 'pending-model');
+  fireEvent.click(button('Save'));
+  const reload = await screen.findByRole('button', { name: 'Reload' });
+  send.mockResolvedValueOnce(Response.json({ error: 'config' }, { status: 422 }));
+  fireEvent.click(reload);
+  await screen.findByText(/llm-config.json/);
+  for (const value of ['pending', 'https://draft.test/v1', 'mock-key', 'pending-model']) {
+    expect(screen.getByDisplayValue(value)).toBeTruthy();
+  }
+  expect((button('Save') as HTMLButtonElement).disabled).toBe(true);
+  send.mockResolvedValueOnce(Response.json(apiData));
+  fireEvent.click(button('Reload'));
+  await screen.findByRole('button', { name: 'Edit connection my-api' });
+  expect(screen.queryByDisplayValue('mock-key')).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(changes).toHaveLength(1);
+});

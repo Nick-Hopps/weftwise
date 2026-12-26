@@ -3,3 +3,5 @@
 **/llm-config.json.lock
 **/llm-config.json.*.tmp
 **/llm-config.json.mutex.db*
+# 模型 API 的本机解密密钥
+**/.model-api-key

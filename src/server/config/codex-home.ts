@@ -1,26 +1,9 @@
-import { lstatSync, realpathSync } from 'node:fs';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { lstatSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { canonical, contains } from './private-paths';
 
 export function dedicatedHomePath() {
   return resolve(process.cwd(), 'data', 'codex-home');
-}
-
-// 冷启动时目录可能尚不存在。解析最近的现有祖先，也拒绝悬空链接。
-function canonical(path: string): string {
-  let existing = resolve(path);
-  const tail: string[] = [];
-  while (!lstatSync(existing, { throwIfNoEntry: false })) {
-    const parent = dirname(existing);
-    if (parent === existing) throw new Error('无法解析目录');
-    tail.unshift(basename(existing));
-    existing = parent;
-  }
-  const full = join(realpathSync.native(existing), ...tail);
-  return process.platform === 'linux' ? full : full.toLowerCase();
-}
-
-function contains(parent: string, child: string) {
-  return child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
 }
 
 export function assertCodexOutsideVault(vaultPath: string, caller: 'vault' | 'codex') {

@@ -11,7 +11,7 @@
 ## 核心约束与边界
 
 - **进程分工**：Web（Next.js Route Handler）处理同步页面/状态写入、流式 Query/解释卡片以及后台任务入队；独立 Worker（`worker-entry.ts`）轮询 `jobs` 表执行长任务，Web 进程不启动 worker 轮询。
-- **Worker 启动序列**：加载 `.env`/`.env.local` → 初始化 SQLite（WAL + `foreign_keys=ON` + `busy_timeout=5000`）→ 零 project 时兜底建 `general` → FTS 空索引自愈 → 回收过期租约 → 持 vault 锁恢复中断维护与 pending operations（`[cs:<id>]` 前滚/回滚/告警）→ 清理重复 source sidecar → 为各主题入队 `embed-index` 自愈并检查有正文的存量主题是否需要补空描述 → 引导内置 skills/tools 注册表 → 启动轮询与 30s drain 优雅关停。
+- **Worker 启动序列**：加载 `.env`/`.env.local` → 读取 `llm-config.json`（文件尚不存在则等待页面首次配置，非法配置仍报错退出）→ 初始化 SQLite（WAL + `foreign_keys=ON` + `busy_timeout=5000`）→ 零 project 时兜底建 `general` → FTS 空索引自愈 → 回收过期租约 → 持 vault 锁恢复中断维护与 pending operations（`[cs:<id>]` 前滚/回滚/告警）→ 清理重复 source sidecar → 为各主题入队 `embed-index` 自愈并检查有正文的存量主题是否需要补空描述 → 引导内置 skills/tools 注册表 → 启动轮询与 30s drain 优雅关停。
 - **Vault 并发保护**：进程内互斥队列 + 跨进程文件锁（`wiki/vault-mutex.ts`）串行保护所有 vault/git 写入；Worker 的 Ingest 可有界并发，非 Ingest 任务独占执行。
 - **Subject 唯一真实源**：工作区 API 必须经 `middleware/subject.ts::resolveSubjectFromRequest` 解析主题；缺省兜底走只读 `subjectsRepo.getFallbackSubject()`。
 - **恢复边界**：`db:rebuild` 仅从 vault 恢复页面、链接、FTS 与来源关联；阅读进度、会话、设置、证据、高亮与未并入解释卡片以 DB 为主存。
@@ -43,9 +43,10 @@
 | 文件 | 职责 |
 |------|------|
 | `config/env.ts` | Zod 校验 `VAULT_PATH` / `DATABASE_PATH` / `WIKI_API_KEY` 与 `vaultPath()` |
+| `config/private-paths.ts` | 规范化凭据目录，确定独立模型解密密钥位置，阻止与 vault 重叠 |
 | `config/codex-home.ts` | Web/Worker 共用的 Codex 独立登录目录路径与 vault 重叠安全检查 |
 | `eval/comprehensibility-metrics.ts` | 可理解性五维 rubric 聚合与前后对比纯函数 |
-| `git/git-service.ts` | simple-git 封装：vault 初始化、提交、diff、历史日志、标记提交查找与回滚 |
+| `git/git-service.ts` | simple-git 封装：vault 初始化、提交、diff、历史日志、标记提交查找与回滚。初始化及全量暂存前检查 Codex 目录和模型解密密钥不在 vault 中 |
 | `git/vault-runtime-excludes.ts` | 维护 repo-local `.git/info/exclude`，排除 `.llm-wiki/maintenance/` 临时目录 |
 | `middleware/auth.ts` | `requireAuth`（Bearer / cookie / SSE query）、`requireCsrf` 与回环 Host 校验 |
 | `middleware/subject.ts` | `resolveSubjectFromRequest` 服务端主题解析单一真实源 |

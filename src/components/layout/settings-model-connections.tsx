@@ -14,7 +14,7 @@ import { useI18n } from '@/components/i18n-provider';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Panel } from '@/components/ui/panel';
 import { Button } from '@/components/ui/button';
-import type { ModelCli, ModelConnections, ModelDiscovery, ModelProfileView } from '@/lib/contracts';
+import type { ModelApiProvider, ModelCli, ModelConnections, ModelDiscovery, ModelProfileView } from '@/lib/contracts';
 import { cn } from '@/lib/cn';
 import { apiCatalog, clients, codingPlans, oauthGuides, type ConnectionInfo } from './settings-model-catalog';
 
@@ -137,7 +137,9 @@ function LocalPlans({ installed, status }: { installed: ModelCli[]; status?: Mod
   );
 }
 
-function MeteredApis({ profiles }: { profiles?: ModelProfileView[] }) {
+type CatalogProps = { profiles?: ModelProfileView[]; onAdd?: (provider: ModelApiProvider) => void };
+
+function MeteredApis({ profiles, onAdd }: CatalogProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(true);
   const [more, setMore] = useState(false);
@@ -200,6 +202,13 @@ function MeteredApis({ profiles }: { profiles?: ModelProfileView[] }) {
                       </strong>
                       <p>{t('settings.models.apiHelp', { provider: item.provider })}</p>
                       {compatible && <p>{t('settings.models.compatibleHelp')}</p>}
+                      {onAdd && (
+                        <div>
+                          <Button type="button" size="sm" intent="outline" onClick={() => onAdd(item.provider)}>
+                            {t('settings.models.addApi')}
+                          </Button>
+                        </div>
+                      )}
                       {item.url && (
                         <a
                           href={item.url}
@@ -250,15 +259,14 @@ function MeteredApis({ profiles }: { profiles?: ModelProfileView[] }) {
   );
 }
 
-type Props = {
+type Props = CatalogProps & {
   discovery?: ModelDiscovery | null;
   status?: ModelConnections;
-  profiles?: ModelProfileView[];
   authorization: ReactNode;
   message: ReactNode;
 };
 
-export function ModelConnectionsPanel({ discovery, status, profiles, authorization, message }: Props) {
+export function ModelConnectionsPanel({ discovery, status, profiles, onAdd, authorization, message }: Props) {
   const { t } = useI18n();
   const [method, setMethod] = useState('oauth');
   const installed = discovery?.installed ?? [];
@@ -326,7 +334,7 @@ export function ModelConnectionsPanel({ discovery, status, profiles, authorizati
           oauth
         )}
       </Tabs>
-      <MeteredApis profiles={profiles} />
+      <MeteredApis profiles={profiles} onAdd={onAdd} />
     </>
   );
 }

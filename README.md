@@ -70,10 +70,9 @@ npm install
 
 # 2. 创建本地配置
 cp .env.example .env.local
-cp llm-config.example.json llm-config.json
-
-# 3. 在 llm-config.json 配置模型与任务路由，在 .env.local 填写对应 API 密钥
-#    若仅使用本机 Codex CLI / Claude Code / Antigravity CLI / GitHub Copilot CLI，可改用 llm-config.cli.example.json
+# 3. 启动后可以在页面直接添加模型 API。若要手动配置，先复制下列文件并修改路由和环境变量
+# cp llm-config.example.json llm-config.json
+#    若仅使用本机 CLI，可改用 llm-config.cli.example.json
 
 # 4. 初始化数据库
 npm run db:migrate
@@ -82,7 +81,7 @@ npm run db:migrate
 npm run dev:all
 ```
 
-打开 [http://localhost:3000](http://localhost:3000)，创建 Subject 后通过「新建采集」导入第一份资料。
+打开 [http://localhost:3000](http://localhost:3000)，在「设置 → AI 与模型 → 模型连接」添加 API 或配置本机模型，再创建 Subject，通过「新建采集」导入第一份资料。没有 `llm-config.json` 时 Worker 等待首次保存，配置文件损坏时仍报错退出。
 
 > 仅运行 `npm run dev` 不会消费采集、体检、研究等后台任务，日常运行请使用 `npm run dev:all`（生产构建后使用 `npm run start:all`）。
 
@@ -100,7 +99,17 @@ docker compose up --build
 
 ## 配置 LLM
 
-API 密钥放在 `.env.local`（Docker 使用 `.env`），模型与任务路由统一配置在 `llm-config.json`（均不提交到仓库）。支持 Anthropic、OpenAI、Google、DeepSeek、Mistral、xAI、Ollama、OpenAI-compatible，以及本机 Codex CLI / Claude Code / Antigravity CLI / GitHub Copilot CLI。
+### 从页面添加模型 API
+
+1. 在运行 Web 的机器上通过 `localhost` 或 `127.0.0.1` 访问，打开 **设置 → AI 与模型 → 模型连接 → 添加 API**。选择接口类型，连接名称可留空自动命名。OpenAI 兼容接口要填写服务商提供的完整 Base URL（例如 `https://api.example.com/v1`），原生服务可留空。页面添加的 OpenAI 和 Anthropic 连接留空时使用官方地址，不采用服务器上的 `OPENAI_BASE_URL` 或 `ANTHROPIC_BASE_URL`。手写连接的行为保持不变。仅本机回环地址可用 HTTP，地址中不要放凭据、查询或片段。
+2. 填写 API Key 和模型 ID。Ollama 与无鉴权的兼容接口可留空密钥。保存操作本身不会调用模型或验证额度。已有配置时默认只保存连接和候选模型，到「任务模型」选择该连接即可预填模型。勾选「设为默认文本模型」会同时更新默认路由，跟随默认值的任务可能产生费用，单独指定的配置继续生效。没有配置文件时，首个连接将设为默认。等待配置的 Worker 随后会启动，积压任务或已有主题的简介补录可能立即调用模型并产生费用。
+3. 点击连接旁的「更改」可调整候选模型、地址和密钥。连接名和接口类型固定。只修改候选模型不会改写已分配的模型。地址和密钥变更对使用该连接的任务生效。留空保留现有密钥，改地址时需重填，存在可能转发的私有头时拒绝改址。手写连接只读，仍可分配任务。
+
+页面将密钥加密后随连接写入 `llm-config.json`。解密密钥在数据库同目录的 `.model-api-key`，仅在首次保存密钥时生成。Web 和 Worker 必须共用这两个文件。配置文件所在目录须允许创建锁、写临时文件和原子替换，容器重建时也需保留配置目录。迁移时请分开保管并恢复这两个文件，缺少解密密钥时需重新输入 API Key。请勿把解密密钥放入 vault 或分享给他人。
+
+### 手动配置
+
+手写连接用 `apiKeyEnv` 引用 `.env.local`（Docker 使用 `.env`）中的密钥，模型与任务路由统一配置在 `llm-config.json`（均不提交到仓库）。示例中的 `local-example` 展示页面管理的无密钥兼容连接。手写连接请省略 `apiConnection`。支持 Anthropic、OpenAI、Google、DeepSeek、Mistral、xAI、Ollama、OpenAI-compatible，以及本机 Codex CLI / Claude Code / Antigravity CLI / GitHub Copilot CLI。
 
 ```jsonc
 {
@@ -155,6 +164,7 @@ data/
 │   ├── raw/<subject>/...          # 导入的原始资料
 │   ├── assets/<subject>/...       # Wiki 图片资产
 │   └── .llm-wiki/                 # 来源元数据、学习路线与技能配置
+├── .model-api-key                 # 可选，页面保存的模型 API 密钥的解密文件，随 DATABASE_PATH 所在目录移动
 └── wiki.db                        # SQLite 索引、任务记录与应用状态
 ```
 

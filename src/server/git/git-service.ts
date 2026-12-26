@@ -2,6 +2,7 @@ import simpleGit, { SimpleGit } from 'simple-git';
 import fs from 'fs';
 import path from 'path';
 import { assertCodexOutsideVault } from '../config/codex-home';
+import { assertModelKeyOutsideVault } from '../config/private-paths';
 import { getConfig } from '../config/env';
 import { ensureVaultRuntimeExcludes } from './vault-runtime-excludes';
 
@@ -23,6 +24,7 @@ export async function ensureVaultRepo(): Promise<void> {
   const vaultPath = getConfig().vaultPath;
 
   assertCodexOutsideVault(vaultPath, 'vault');
+  assertModelKeyOutsideVault(vaultPath, 'vault');
   // Create directory if it doesn't exist
   if (!fs.existsSync(vaultPath)) {
     fs.mkdirSync(vaultPath, { recursive: true });
@@ -53,6 +55,7 @@ export async function ensureVaultRepo(): Promise<void> {
       fs.writeFileSync(readmePath, '# LLM Wiki Vault\n\nInitialized by weftwise.\n');
     }
     assertCodexOutsideVault(getConfig().vaultPath, 'vault');
+    assertModelKeyOutsideVault(getConfig().vaultPath, 'vault');
     await git.add('.');
     await git.commit('Initial vault commit');
   }
@@ -103,6 +106,7 @@ export async function commitVaultChanges(
     if (stageable.length > 0) await git.add(stageable);
   } else {
     assertCodexOutsideVault(getConfig().vaultPath, 'vault');
+    assertModelKeyOutsideVault(getConfig().vaultPath, 'vault');
     await git.add('.');
   }
 
