@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import mermaid from 'mermaid';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MermaidSvg } from '../mermaid-svg';
 import { MermaidPreview } from '../mermaid-preview';
