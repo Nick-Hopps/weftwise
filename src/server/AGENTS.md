@@ -69,6 +69,7 @@
 | `search/hybrid-retrieval.ts` | FTS5 + 向量 RRF 混合排序（未配置 embedding 时退化纯 FTS） |
 | `search/semantic-search.ts` | 按当前模型做 subject 内向量 topK cosine 检索 |
 | `search/vector-math.ts` | Float32 Buffer 编解码、cosine 相似度与 RRF 融合纯函数 |
-| `search/web-search.ts` | Tavily HTTP 联网检索与正文抽取（实时读取 `app_settings`） |
+| `search/web-search.ts` | 实时读取所选搜索服务，统一 HTTP 超时与取消，按批次固定核查服务，只有 Tavily 可提取正文 |
+| `search/web-search-providers.ts` | Tavily、DeepSeek 官方 Search、Brave、Exa、Serper、博查、智谱的固定接口、鉴权和网页结果映射，遵守全局条数上限 |
 | `subjects/subject-archive-core.ts` | Subject ZIP 归档的 manifest 校验（含可选的自动描述来源标记）、路径安全检查与打包/解包纯逻辑 |
 | `subjects/subject-archive.ts` | 持 vault 锁执行 Subject ZIP 导出与事务性导入（含数学定界符归一、失败补偿及成功后按需补空描述） |

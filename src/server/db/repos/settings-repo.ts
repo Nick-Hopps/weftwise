@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { getDb } from '../client';
+import { getDb, getRawDb } from '../client';
 import { appSettings } from '../schema';
 import {
   DEFAULT_WIKI_LANGUAGE,
@@ -286,18 +286,28 @@ export function setWebSearchProvider(value: WebSearchProvider): WebSearchProvide
   return v;
 }
 
-export function getWebSearchApiKey(): string {
-  return readKey(KEY_WEB_SEARCH_API_KEY) ?? DEFAULT_WEB_SEARCH_API_KEY;
+// 旧库只有 Tavily，原键只属于它。新服务无配置时绝不借用原键。
+function webSearchKey(provider: WebSearchProvider): string {
+  return provider === 'tavily' ? KEY_WEB_SEARCH_API_KEY : `${KEY_WEB_SEARCH_API_KEY}:${provider}`;
 }
 
-export function setWebSearchApiKey(value: string): string {
+export function getWebSearchApiKey(provider = getWebSearchProvider()): string {
+  return readKey(webSearchKey(provider)) ?? DEFAULT_WEB_SEARCH_API_KEY;
+}
+
+export function setWebSearchApiKey(value: string, provider = getWebSearchProvider()): string {
   const v = WebSearchApiKeySchema.parse(value);
-  writeKey(KEY_WEB_SEARCH_API_KEY, v);
+  writeKey(webSearchKey(provider), v);
   return v;
 }
 
+export function getConfiguredWebSearchProviders(): WebSearchProvider[] {
+  return WebSearchProviderSchema.options.filter(provider => getWebSearchApiKey(provider).trim());
+}
+
 export function getWebSearchMaxResults(): number {
-  return readNumber(KEY_WEB_SEARCH_MAX_RESULTS, DEFAULT_WEB_SEARCH_MAX_RESULTS);
+  const parsed = WebSearchMaxResultsSchema.safeParse(readNumber(KEY_WEB_SEARCH_MAX_RESULTS, DEFAULT_WEB_SEARCH_MAX_RESULTS));
+  return parsed.success ? parsed.data : DEFAULT_WEB_SEARCH_MAX_RESULTS;
 }
 
 export function setWebSearchMaxResults(value: number): number {
@@ -312,10 +322,9 @@ export function getWebSearchConfig(): {
   apiKey: string;
   maxResults: number;
 } {
-  return {
-    provider: getWebSearchProvider(),
-    apiKey: getWebSearchApiKey(),
-    maxResults: getWebSearchMaxResults(),
-  };
+  return getRawDb().transaction(() => {
+    const provider = getWebSearchProvider();
+    return { provider, apiKey: getWebSearchApiKey(provider), maxResults: getWebSearchMaxResults() };
+  })();
 }
 

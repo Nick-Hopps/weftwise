@@ -630,10 +630,11 @@ async function finalizeIngest(
   const cites = ctx.citedSources ? [...ctx.citedSources.values()] : [];
   let webSources: { links: Array<{ sourceId: string; pageSlugs: string[] }>; extraStagePaths: string[] } | undefined;
   if (cites.length > 0) {
-    // 按需抓正文：一次性 extract 全部被引用 URL（失败的 URL 不在结果里，回落 snippet）。
+    // 旧断点来自 Tavily。任务中途切换服务时也不能把其他服务的引用转发给它。
     let extractedByUrl = new Map<string, string>();
     try {
-      const extracted = await extractContent(cites.map((c) => c.url));
+      const urls = cites.filter(c => (c.provider ?? 'tavily') === 'tavily').map(c => c.url);
+      const extracted = urls.length ? await extractContent(urls) : [];
       extractedByUrl = new Map(extracted.map((e) => [e.url, e.content]));
     } catch (err) {
       ctx.emit('ingest:warn', `Web extract failed; falling back to snippets`, {

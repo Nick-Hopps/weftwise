@@ -158,3 +158,49 @@ it('工作台只需知道联网是否已配置。读写均不回显已存值，�
   await check(await put({ webSearchApiKey: '' }), false);
   expect(repo.getWebSearchApiKey()).toBe('');
 });
+
+it('旧密钥只属于 Tavily，切换、替换、清空和过期页签写入都不会影响别家', async () => {
+  const { GET, PUT } = await import('../route');
+  const { getRawDb } = await import('@/server/db/client');
+  const { getWebSearchConfig } = await import('@/server/db/repos/settings-repo');
+  const { isWebSearchConfigured, webSearch } = await import('@/server/search/web-search');
+  const path = 'http://localhost/api/settings?view=workspace';
+  const patch = (body: object) => PUT(new NextRequest(path, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }));
+  const check = async (response: Response, provider: string, configured: string[]) => {
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(data).toMatchObject({
+      webSearchProvider: provider,
+      webSearchConfigured: configured.includes(provider),
+      webSearchConfiguredProviders: configured,
+    });
+    expect(data).not.toHaveProperty('webSearchApiKey');
+    expect(JSON.stringify(data)).not.toContain('secret-');
+  };
+  getRawDb().prepare('INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)')
+    .run('webSearchApiKey', 'secret-legacy', new Date().toISOString());
+  await check(await GET(new NextRequest(path)), 'tavily', ['tavily']);
+  await check(await patch({ webSearchProvider: 'deepseek' }), 'deepseek', ['tavily']);
+  expect(isWebSearchConfigured()).toBe(false);
+  expect(getWebSearchConfig().apiKey).toBe('');
+  await expect(webSearch('q')).rejects.toThrow(/configured/);
+  const both = ['tavily', 'deepseek'];
+  await check(await patch({ webSearchProvider: 'deepseek', webSearchApiKey: ' secret-ds ' }), 'deepseek', both);
+  expect(isWebSearchConfigured()).toBe(true);
+  expect(getWebSearchConfig().apiKey).toBe('secret-ds');
+  expect((await patch({ webSearchApiKey: 'secret-stale', webSearchMaxResults: 2 })).status).toBe(409);
+  expect((await patch({ webSearchProvider: 'invalid', webSearchApiKey: 'secret-wrong' })).status).toBe(400);
+  expect(getWebSearchConfig()).toEqual({ provider: 'deepseek', apiKey: 'secret-ds', maxResults: 5 });
+  await check(await patch({ webSearchProvider: 'tavily' }), 'tavily', both);
+  expect(getWebSearchConfig().apiKey).toBe('secret-legacy');
+  await check(await patch({ webSearchProvider: 'deepseek' }), 'deepseek', both);
+  expect(getWebSearchConfig().apiKey).toBe('secret-ds');
+  await check(await patch({ webSearchProvider: 'deepseek', webSearchApiKey: 'secret-new' }), 'deepseek', both);
+  expect(getWebSearchConfig().apiKey).toBe('secret-new');
+  await check(await patch({ webSearchProvider: 'deepseek', webSearchApiKey: '' }), 'deepseek', ['tavily']);
+  expect(isWebSearchConfigured()).toBe(false);
+  await check(await patch({ webSearchProvider: 'tavily' }), 'tavily', ['tavily']);
+  expect(getWebSearchConfig().apiKey).toBe('secret-legacy');
+});

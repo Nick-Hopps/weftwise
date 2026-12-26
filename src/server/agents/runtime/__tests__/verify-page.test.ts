@@ -3,14 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const runAgentLoop = vi.fn();
 const isWebSearchConfigured = vi.fn();
 const webSearch = vi.fn();
+const searchProvider = vi.fn();
 
 vi.mock('../agent-loop', () => ({ runAgentLoop: (o: unknown) => runAgentLoop(o) }));
 vi.mock('../../../search/web-search', () => ({
   isWebSearchConfigured: () => isWebSearchConfigured(),
-  webSearch: (q: string) => webSearch(q),
+  createWebSearchClient: () => ({ provider: searchProvider(), search: webSearch }),
 }));
 
 import { runPageVerification } from '../verify-page';
+import { searchResults } from '../../../search/web-search-providers';
 import { parseFrontmatter } from '../../../wiki/frontmatter';
 import type { AgentContext, CitedSource } from '../../types';
 import { AgentCancelled } from '../errors';
@@ -43,6 +45,7 @@ beforeEach(() => {
   runAgentLoop.mockReset();
   isWebSearchConfigured.mockReset();
   webSearch.mockReset();
+  searchProvider.mockReturnValue('tavily');
 });
 afterEach(() => vi.clearAllMocks());
 
@@ -148,7 +151,7 @@ describe('runPageVerification', () => {
     expect(result.data.sources).toEqual(['original', searchHit.url]);
     expect(result.body).toContain('已修订。');
     expect([...ctx.citedSources!.values()]).toEqual([{
-      url: searchHit.url, title: '档案', citedBy: ['quicksort'], fallbackContent: '原材料',
+      provider: 'tavily', url: searchHit.url, title: '档案', citedBy: ['quicksort'], fallbackContent: '原材料',
     }]);
   });
 
@@ -281,6 +284,7 @@ describe('runPageVerification', () => {
   });
 
   it('has evidence → persists ctx.citedSources to checkpoint (⑨ 续传补源)', async () => {
+    searchProvider.mockReturnValue('deepseek');
     isWebSearchConfigured.mockReturnValue(true);
     runAgentLoop
       .mockResolvedValueOnce({ runId: 'r1', output: { doubtfulClaims: [{ excerpt: 'e', query: 'quicksort year', reason: 'date' }] }, tokensUsed: 1, stepCount: 1, cacheHitTokens: 0 })
@@ -296,7 +300,9 @@ describe('runPageVerification', () => {
     expect(putCitedSources).toHaveBeenCalledTimes(1);
     const persisted = putCitedSources.mock.calls[0][0] as CitedSource[];
     expect(persisted).toEqual([...ctx.citedSources!.values()]);
-    expect(persisted[0]).toMatchObject({ url: 'https://en.wikipedia.org/wiki/Quicksort', citedBy: ['quicksort'] });
+    expect(persisted[0]).toMatchObject({
+      provider: 'deepseek', url: 'https://en.wikipedia.org/wiki/Quicksort', citedBy: ['quicksort'], fallbackContent: 'Tony Hoare 1959',
+    });
   });
 
   it('triage empty → does NOT persist citedSources (no checkpoint write)', async () => {
@@ -310,6 +316,44 @@ describe('runPageVerification', () => {
     } as unknown as AgentContext;
     await runPageVerification({ resolveSkill, ctx, input: baseInput() });
     expect(putCitedSources).not.toHaveBeenCalled();
+  });
+
+  it('只有网址、空摘录或空白摘要时走自检，不生成空来源', async () => {
+    isWebSearchConfigured.mockReturnValue(true);
+    searchProvider.mockReturnValue('exa');
+    const hits = searchResults('exa', { results: [{ url: 'https://example.org/a', highlights: [] }] }, 5);
+    expect(hits).toHaveLength(1);
+    webSearch.mockResolvedValue([...hits, { title: '标题', url: 'https://example.org/b', snippet: '   ' }]);
+    runAgentLoop.mockResolvedValueOnce({ output: { doubtfulClaims: [{ excerpt: 'x', query: 'q', reason: 'r' }] } })
+      .mockResolvedValueOnce({ output: { content: PAGE_MD, citedSources: hits } });
+    const ctx = makeCtx();
+    await runPageVerification({ resolveSkill, ctx, input: baseInput() });
+    expect(runAgentLoop.mock.calls[1][0].skill.id).toBe('ingest-verifier');
+    expect(ctx.citedSources?.size).toBe(0);
+    expect(ctx.emit).toHaveBeenCalledWith('ingest:verify', expect.any(String), expect.objectContaining({
+      outcome: 'self', matched: 0,
+    }));
+  });
+
+  it('混合结果只把有摘要的网页交给核查并接受其引用', async () => {
+    isWebSearchConfigured.mockReturnValue(true);
+    searchProvider.mockReturnValue('deepseek');
+    const bare = { url: 'https://example.org/bare', title: '只有标题', snippet: '' };
+    const cited = { url: 'https://example.org/cited', title: '档案', snippet: '档案摘录' };
+    webSearch.mockResolvedValueOnce([bare]).mockResolvedValueOnce([bare, cited]);
+    const claims = ['a', 'b'].map(query => ({ excerpt: 'x', reason: 'r', query }));
+    runAgentLoop.mockResolvedValueOnce({ output: { doubtfulClaims: claims } })
+      .mockResolvedValueOnce({ output: { content: PAGE_MD, citedSources: [bare, cited] } });
+    const ctx = makeCtx();
+    const result = await runPageVerification({ resolveSkill, ctx, input: baseInput() });
+    expect(runAgentLoop.mock.calls[1][0].input.evidence).toEqual([
+      { ...claims[0], results: [] }, { ...claims[1], results: [cited] },
+    ]);
+    expect([...ctx.citedSources!.keys()]).toEqual([cited.url]);
+    expect(parseFrontmatter((result.output as { content: string }).content).data.sources).toEqual([cited.url]);
+    expect(ctx.emit).toHaveBeenCalledWith('ingest:verify', expect.any(String), expect.objectContaining({
+      outcome: 'searched', matched: 1, cited: 1,
+    }));
   });
 
   it('has doubtful but zero evidence → self-check', async () => {

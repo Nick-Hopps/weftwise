@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { TranslationFunction } from '@/lib/i18n/translator';
 import { messages, type MessageKey } from '@/lib/i18n/messages';
+import { WebSearchProviderSchema } from '@/lib/contracts';
 import packageJson from '../../../package.json';
 
 export const APP_VERSION = packageJson.version;
@@ -44,6 +45,7 @@ export const SETTINGS_CATEGORY_DEFINITIONS = (Object.keys(SETTINGS_SECTIONS) as 
 }));
 
 const catalogs = Object.values(messages);
+const searchProviders = WebSearchProviderSchema.options.map(id => `settings.web.service.${id}` as const);
 const modelTabs = {
   automation: ['settings.category.automation.label', 'settings.keywords.automation'],
   routes: ['settings.models.routes', 'settings.keywords.routes'],
@@ -61,6 +63,7 @@ function matches(query: string, keys: readonly MessageKey[]) {
 export function getSettingsCategories(t: TranslationFunction, query = '') {
   return SETTINGS_CATEGORY_DEFINITIONS.filter(({ id, labelKey, keywords }) => {
     const keys = id === 'models' ? Object.values(modelTabs).flat() : [keywords];
+    if (id === 'web') return matches(query, [labelKey, keywords, ...searchProviders]);
     return matches(query, [labelKey, ...keys]);
   }).map(({ id, icon, labelKey, descriptionKey }) => ({
     id,

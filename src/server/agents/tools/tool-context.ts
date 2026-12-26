@@ -104,7 +104,7 @@ export interface ToolContext {
   metadataPatch?(input: MetadataPatchInput): Promise<MetadataPatchResult>;
   /** Fix/Curate 侧单链接窄写；target 仅验证，唯一写对象是 source page。 */
   linkEnsure?(input: LinkEnsureInput): Promise<LinkEnsureResult>;
-  /** query 侧只读联网检索（Tavily）；工具集只在 web search 已配置时才含 web.search，未配置时不会被调用。 */
+  /** query 侧只读联网检索（当前搜索服务）；工具集只在 web search 已配置时才含 web.search，未配置时不会被调用。 */
   webSearch?(query: string): Promise<Array<{ title: string; url: string; snippet: string }>>;
   /**
    * ingest / re-enrich 的 enricher 专用生图能力：生成 → 核查 → 重画，通过的图暂存到当前 changeset。

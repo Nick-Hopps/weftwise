@@ -3,7 +3,7 @@
  *
  * 三阶段：
  *   1. LLM 生成检索 query（generateObject 无 tools；失败 → job 失败）
- *   2. Tavily 搜索每条 query（Promise.allSettled；单条失败 → 跳过该 query，不失败整个 job）
+ *   2. 当前搜索服务检索每条 query（Promise.allSettled；单条失败 → 跳过该 query，不失败整个 job）
  *   3. LLM 相关性/质量 triage（generateObject；失败 → 降级按搜索排名取前 3 未评分）
  *
  * 研究本身不写 vault；最终候选与 finding 快照会先原子写入 Research provenance，

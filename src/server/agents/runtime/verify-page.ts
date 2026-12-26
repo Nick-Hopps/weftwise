@@ -2,10 +2,11 @@ import { parseFrontmatter } from '../../wiki/frontmatter';
 import { runAgentLoop, type AgentRunResult } from './agent-loop';
 import { AgentCancelled } from './errors';
 import { BudgetExceededError } from './budget';
-import { isWebSearchConfigured, webSearch, type WebSearchResult } from '../../search/web-search';
+import { createWebSearchClient, isWebSearchConfigured, type WebSearchResult } from '../../search/web-search';
+import { isWebUrl } from '../../search/web-search-providers';
 import { checkSources, hasArticleBody } from './revision-sources';
 import type { AgentContext, SkillTemplate, CitedSource } from '../types';
-import type { ChangesetEntry } from '@/lib/contracts';
+import type { ChangesetEntry, WebSearchProvider } from '@/lib/contracts';
 import { derivePageDepthTier } from '@/server/profile/difficulty';
 import type { DifficultyTier } from '@/server/db/repos/difficulty-repo';
 
@@ -82,12 +83,14 @@ export async function runPageVerification(opts: {
 
   // ② 编排层搜索：query 去重 + 按档位上限（normal 3 / deep 6）+ 并发。
   const queries = dedupe(claims.map((c) => c.query)).slice(0, searchCapForPage(page));
-  const settled = await Promise.allSettled(queries.map((q) => webSearch(q)));
+  const client = createWebSearchClient();
+  const settled = await Promise.allSettled(queries.map((q) => client.search(q)));
   const resultsByQuery = new Map<string, WebSearchResult[]>();
   queries.forEach((q, i) => {
     const s = settled[i];
     if (s.status === 'fulfilled') {
-      resultsByQuery.set(q, s.value.filter(({ url }) => /^https?:\/\//i.test(url) && URL.canParse(url)));
+      // 全文提取发生在引用确定之后，核查时只能依据搜索返回的摘录。
+      resultsByQuery.set(q, s.value.filter(({ url, snippet }) => isWebUrl(url) && snippet.trim()));
     } else {
       resultsByQuery.set(q, []);
       ctx.emit('ingest:warn', `Web search failed for query: ${q}`, {
@@ -133,7 +136,7 @@ export async function runPageVerification(opts: {
   const { content, cited } = checked;
 
   if (cited.length > 0) {
-    recordCitedSources(ctx, page.slug ?? '', cited);
+    recordCitedSources(ctx, page.slug ?? '', cited, client.provider);
     // ⑨ 续传补源：record 后同步持久化整张累积列表。JS 单线程——record 与此处快照之间无
     // await，同一 microtask 内并发 fanout 页不会穿插改 Map；citedSources 单调增长，每个有源页
     // 都 persist，故末次写必为完整集，不丢源。续传命中 verifier-page 检查点跳过本函数时，
@@ -290,6 +293,7 @@ function recordCitedSources(
   ctx: AgentContext,
   slug: string,
   cited: WebSearchResult[],
+  provider: WebSearchProvider,
 ): void {
   if (!ctx.citedSources) return;
   for (const c of cited) {
@@ -300,6 +304,7 @@ function recordCitedSources(
       if (!existing.fallbackContent && snippet) existing.fallbackContent = snippet;
     } else {
       ctx.citedSources.set(c.url, {
+        provider,
         url: c.url,
         title: c.title,
         citedBy: [slug],

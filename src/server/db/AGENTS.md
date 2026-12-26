@@ -46,7 +46,7 @@
 | `repos/highlights-repo.ts` | `page_highlights` 四色选区高亮 CRUD 及删页/move 生命周期清理 |
 | `repos/reading-progress-repo.ts` | `page_reading_progress` 跨设备位置、最远进度、gzip 已确认正文基准与 revision CAS 写入 |
 | `repos/profiles-repo.ts` | `user_profiles` 全局个人背景与风格偏好、`teaching_starts` 按用户和主题独立保存起点，缺省无行，清空删行，删除主题时级联清除。差量更新共用 IMMEDIATE 事务 |
-| `repos/settings-repo.ts` | `app_settings` 全局键值设置读写（wikiLanguage、阅读排版、Agent 预算/并发、自动策展与联网搜索配置） |
+| `repos/settings-repo.ts` | `app_settings` 全局键值设置读写（wikiLanguage、阅读排版、Agent 预算/并发、自动策展与联网搜索配置）。搜索配置在同一读事务中取服务名、专属密钥和条数。Tavily 沿用 `webSearchApiKey`，其他服务使用 `webSearchApiKey:<provider>`，不回退借用 |
 | `repos/research-backlog-repo.ts` | `research_backlog` 待研究问题队列 CRUD（同主题归一化去重） |
 | `repos/research-provenance-repo.ts` | Research 五表 run/finding/candidate/approval/delivery 原子状态机与 lease CAS |
 | `repos/usage-repo.ts` | `llm_usage` 调用明细记录（可选 subject 归因）、`usageReport` 在同一读事务中按时间窗和项目汇总任务、模型及本地小时或日期趋势。SQLite 连接注册的 `usage_period` 和空时段补齐统一使用 Node 的本地日历。保留 90 天 GC |

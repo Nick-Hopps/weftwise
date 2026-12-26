@@ -22,6 +22,7 @@ import {
   getIngestConcurrency,
   setIngestConcurrency,
   getWebSearchProvider,
+  getConfiguredWebSearchProviders,
   setWebSearchProvider,
   getWebSearchApiKey,
   setWebSearchApiKey,
@@ -48,17 +49,22 @@ function readSettings(): AppSettings {
   };
 }
 
-function settingsResponse(request: NextRequest, settings: AppSettings) {
+function settingsResponse(request: NextRequest) {
+  const settings = readSettings();
   const headers = { 'Cache-Control': 'private, no-store' };
   if (request.nextUrl.searchParams.get('view') !== 'workspace') return NextResponse.json(settings, { headers });
   const { webSearchApiKey, ...visible } = settings;
-  return NextResponse.json({ ...visible, webSearchConfigured: !!webSearchApiKey.trim() }, { headers });
+  return NextResponse.json({
+    ...visible,
+    webSearchConfigured: !!webSearchApiKey.trim(),
+    webSearchConfiguredProviders: getConfiguredWebSearchProviders(),
+  }, { headers });
 }
 
 export async function GET(request: NextRequest) {
   const authError = requireAuth(request);
   if (authError) return authError;
-  return settingsResponse(request, readSettings());
+  return getRawDb().transaction(() => settingsResponse(request))();
 }
 
 const PutBodySchema = AppSettingsSchema.partial();
@@ -84,8 +90,12 @@ export async function PUT(request: NextRequest) {
     );
   }
 
-  const updated = getRawDb().transaction(() => {
+  return getRawDb().transaction(() => {
     const d = parsed.data;
+    // 旧工作台只认识 Tavily。别让过期页签里的无归属密钥覆盖另一家。
+    if (d.webSearchApiKey !== undefined && !d.webSearchProvider && getWebSearchProvider() !== 'tavily') {
+      return NextResponse.json({ error: 'Specify webSearchProvider when updating the key' }, { status: 409 });
+    }
     if (d.readingWidth !== undefined) setReadingWidth(d.readingWidth);
     if (d.readingLineHeight !== undefined) setReadingLineHeight(d.readingLineHeight);
     if (d.wikiLanguage !== undefined) setWikiLanguage(d.wikiLanguage);
@@ -98,10 +108,9 @@ export async function PUT(request: NextRequest) {
     if (d.agentAutoCurate !== undefined) setAgentAutoCurate(d.agentAutoCurate);
     if (d.ingestConcurrency !== undefined) setIngestConcurrency(d.ingestConcurrency);
     if (d.webSearchProvider !== undefined) setWebSearchProvider(d.webSearchProvider);
-    if (d.webSearchApiKey !== undefined) setWebSearchApiKey(d.webSearchApiKey);
+    if (d.webSearchApiKey !== undefined) setWebSearchApiKey(d.webSearchApiKey, d.webSearchProvider ?? 'tavily');
     if (d.webSearchMaxResults !== undefined) setWebSearchMaxResults(d.webSearchMaxResults);
 
-    return readSettings();
-  })();
-  return settingsResponse(request, updated);
+    return settingsResponse(request);
+  }).immediate();
 }

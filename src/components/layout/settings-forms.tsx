@@ -8,7 +8,7 @@ import { Select } from '@/components/ui/select';
 import { Panel } from '@/components/ui/panel';
 import { Switch } from '@/components/ui/switch';
 import { validateIntInRange } from '@/lib/settings-validation';
-import type { AppSettings, WorkspaceSettings } from '@/lib/contracts';
+import { WebSearchProviderSchema, type AppSettings, type WorkspaceSettings, type WebSearchProvider } from '@/lib/contracts';
 import type { WriteSettings } from './use-reading-preferences';
 import { SettingsError, SettingsForm, SettingRow, type ReportDraft } from './settings-rows';
 
@@ -259,19 +259,33 @@ export function AutomationPanel({ settings, write, report }: Props) {
 
 export function WebPanel({ settings, write, report }: Props) {
   const { t } = useI18n();
-  const [key, setKey] = useState('');
-  const [remove, setRemove] = useState(false);
+  // 密钥编辑只在未撤销时固定目标，主动选择的服务独立保留。
+  const [selection, setSelection] = useState<WebSearchProvider>();
+  const [keyDraft, setKeyDraft] = useState<{ provider: WebSearchProvider; key: string; remove: boolean }>();
+  const provider = keyDraft?.provider ?? selection ?? settings.webSearchProvider;
+  const key = keyDraft?.key ?? '';
+  const remove = keyDraft?.remove ?? false;
+  const configured = settings.webSearchConfiguredProviders?.includes(provider)
+    ?? (provider === settings.webSearchProvider && settings.webSearchConfigured);
+  const service = t(`settings.web.service.${provider}`);
   const [limit, setLimit] = useState<string>();
   const raw = limit ?? String(settings.webSearchMaxResults);
   const max = validateIntInRange(raw, 1, 10);
+
+  // 操作已撤销或另一窗口已完成相同变更时，释放草稿，让后续刷新接管该字段。
+  if (selection && selection === settings.webSearchProvider) setSelection(undefined);
+  if (keyDraft && !key.trim() && (!remove || !configured)) setKeyDraft(undefined);
+  if (limit !== undefined && max === settings.webSearchMaxResults) setLimit(undefined);
+
   const patch: Partial<AppSettings> = {};
   if (remove) patch.webSearchApiKey = '';
   else if (key.trim()) patch.webSearchApiKey = key.trim();
+  if (provider !== settings.webSearchProvider || patch.webSearchApiKey !== undefined) patch.webSearchProvider = provider;
   if (max !== null && max !== settings.webSearchMaxResults) patch.webSearchMaxResults = max;
   const reset = () => {
-    setKey('');
+    setSelection(undefined);
+    setKeyDraft(undefined);
     setLimit(undefined);
-    setRemove(false);
   };
   return (
     <SettingsForm
@@ -283,7 +297,18 @@ export function WebPanel({ settings, write, report }: Props) {
       save={() => write(patch)}
     >
       <SettingRow label={t('settings.web.provider')} description={t('settings.web.description')}>
-        <span className="text-sm text-foreground-secondary">{t('settings.web.service')}</span>
+        <Select
+          aria-label={t('settings.web.provider')}
+          value={provider}
+          onChange={e => {
+            setSelection(WebSearchProviderSchema.parse(e.target.value));
+            setKeyDraft(undefined);
+          }}
+        >
+          {WebSearchProviderSchema.options.map(id => (
+            <option key={id} value={id}>{t(`settings.web.service.${id}`)}</option>
+          ))}
+        </Select>
       </SettingRow>
       <SettingRow
         label={t('settings.web.apiKey')}
@@ -298,19 +323,19 @@ export function WebPanel({ settings, write, report }: Props) {
           value={key}
           maxLength={200}
           disabled={remove}
-          placeholder={settings.webSearchConfigured ? t('settings.keyKeep') : 'tvly-…'}
-          onChange={(e) => setKey(e.target.value)}
+          placeholder={configured ? t('settings.keyKeep') : t('settings.web.enterKey', { service })}
+          onChange={e => setKeyDraft({ provider, key: e.target.value, remove: false })}
         />
-        {!!settings.webSearchConfigured && (
+        {!configured && !key.trim() && provider !== settings.webSearchProvider && (
+          <p role="status" className="text-xs text-foreground-secondary">{t('settings.web.noKey')}</p>
+        )}
+        {configured && (
           <label className="flex items-center gap-2 text-xs text-foreground-secondary">
             <input
               type="checkbox"
               className="accent-accent"
               checked={remove}
-              onChange={(e) => {
-                setRemove(e.target.checked);
-                setKey('');
-              }}
+              onChange={e => setKeyDraft({ provider, key: '', remove: e.target.checked })}
             />
             {t('settings.keyClear')}
           </label>
