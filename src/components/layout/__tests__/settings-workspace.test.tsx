@@ -767,3 +767,30 @@ it('另一窗口已移除本次要清空的密钥时，刷新后可以直接输�
   expect((screen.getByLabelText('API key') as HTMLInputElement).disabled).toBe(false);
   expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(true);
 });
+
+it.each(['erase', 'cancel', 'removed', 'selected'] as const)('刷新后才撤销密钥编辑，只保留主动选择的服务 %s', async action => {
+  data.webSearchConfiguredProviders = ['tavily', 'brave'];
+  mount();
+  click('Web search');
+  const provider = screen.getByRole('combobox', { name: 'Search provider' }) as HTMLSelectElement;
+  const input = screen.getByLabelText('API key') as HTMLInputElement;
+  if (action === 'selected') change(provider, 'brave');
+  if (action === 'erase' || action === 'selected') change(input, 'new-key');
+  else fireEvent.click(screen.getByRole('checkbox'));
+  data = {
+    ...data, webSearchProvider: 'exa', webSearchMaxResults: 6,
+    webSearchConfiguredProviders: action === 'removed' ? ['exa'] : ['tavily', 'brave', 'exa'],
+  };
+  act(() => { client.setQueryData(['app-settings'], data); });
+  const limit = screen.getByRole('spinbutton') as HTMLInputElement;
+  await waitFor(() => expect(limit.value).toBe('6'));
+  if (action !== 'removed') expect(provider.value).toBe(action === 'selected' ? 'brave' : 'tavily');
+  if (action === 'erase' || action === 'selected') change(input, '');
+  if (action === 'cancel') fireEvent.click(screen.getByRole('checkbox'));
+  expect(provider.value).toBe(action === 'selected' ? 'brave' : 'exa');
+  expect(input.disabled).toBe(false);
+  change(limit, '7');
+  click('Save changes');
+  const patch = action === 'selected' ? { webSearchProvider: 'brave', webSearchMaxResults: 7 } : { webSearchMaxResults: 7 };
+  await waitFor(() => expect(writes).toEqual([patch]));
+});

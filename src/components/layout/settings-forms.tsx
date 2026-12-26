@@ -259,8 +259,12 @@ export function AutomationPanel({ settings, write, report }: Props) {
 
 export function WebPanel({ settings, write, report }: Props) {
   const { t } = useI18n();
-  const [draft, setDraft] = useState<{ provider: WebSearchProvider; key: string; remove: boolean }>();
-  const { provider, key, remove } = draft ?? { provider: settings.webSearchProvider, key: '', remove: false };
+  // 密钥编辑只在未撤销时固定目标，主动选择的服务独立保留。
+  const [selection, setSelection] = useState<WebSearchProvider>();
+  const [keyDraft, setKeyDraft] = useState<{ provider: WebSearchProvider; key: string; remove: boolean }>();
+  const provider = keyDraft?.provider ?? selection ?? settings.webSearchProvider;
+  const key = keyDraft?.key ?? '';
+  const remove = keyDraft?.remove ?? false;
   const configured = settings.webSearchConfiguredProviders?.includes(provider)
     ?? (provider === settings.webSearchProvider && settings.webSearchConfigured);
   const service = t(`settings.web.service.${provider}`);
@@ -269,10 +273,8 @@ export function WebPanel({ settings, write, report }: Props) {
   const max = validateIntInRange(raw, 1, 10);
 
   // 操作已撤销或另一窗口已完成相同变更时，释放草稿，让后续刷新接管该字段。
-  if (draft && !key.trim() && (!remove || !configured)) {
-    if (provider === settings.webSearchProvider) setDraft(undefined);
-    else if (remove) setDraft({ ...draft, remove: false });
-  }
+  if (selection && selection === settings.webSearchProvider) setSelection(undefined);
+  if (keyDraft && !key.trim() && (!remove || !configured)) setKeyDraft(undefined);
   if (limit !== undefined && max === settings.webSearchMaxResults) setLimit(undefined);
 
   const patch: Partial<AppSettings> = {};
@@ -281,7 +283,8 @@ export function WebPanel({ settings, write, report }: Props) {
   if (provider !== settings.webSearchProvider || patch.webSearchApiKey !== undefined) patch.webSearchProvider = provider;
   if (max !== null && max !== settings.webSearchMaxResults) patch.webSearchMaxResults = max;
   const reset = () => {
-    setDraft(undefined);
+    setSelection(undefined);
+    setKeyDraft(undefined);
     setLimit(undefined);
   };
   return (
@@ -297,7 +300,10 @@ export function WebPanel({ settings, write, report }: Props) {
         <Select
           aria-label={t('settings.web.provider')}
           value={provider}
-          onChange={e => setDraft({ provider: WebSearchProviderSchema.parse(e.target.value), key: '', remove: false })}
+          onChange={e => {
+            setSelection(WebSearchProviderSchema.parse(e.target.value));
+            setKeyDraft(undefined);
+          }}
         >
           {WebSearchProviderSchema.options.map(id => (
             <option key={id} value={id}>{t(`settings.web.service.${id}`)}</option>
@@ -318,7 +324,7 @@ export function WebPanel({ settings, write, report }: Props) {
           maxLength={200}
           disabled={remove}
           placeholder={configured ? t('settings.keyKeep') : t('settings.web.enterKey', { service })}
-          onChange={e => setDraft({ provider, key: e.target.value, remove: false })}
+          onChange={e => setKeyDraft({ provider, key: e.target.value, remove: false })}
         />
         {!configured && !key.trim() && provider !== settings.webSearchProvider && (
           <p role="status" className="text-xs text-foreground-secondary">{t('settings.web.noKey')}</p>
@@ -329,7 +335,7 @@ export function WebPanel({ settings, write, report }: Props) {
               type="checkbox"
               className="accent-accent"
               checked={remove}
-              onChange={e => setDraft({ provider, key: '', remove: e.target.checked })}
+              onChange={e => setKeyDraft({ provider, key: '', remove: e.target.checked })}
             />
             {t('settings.keyClear')}
           </label>
