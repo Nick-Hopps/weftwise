@@ -173,6 +173,87 @@ it('手机下拉过程中指针被系统取消会复位，不当作主动松手�
   expect(screen.getByRole('dialog').style.transform).toBe('translateY(0px)');
 });
 
+it('手机下拉只跟随起始手指，第二指、系统失焦和迟到的松手不关闭问答', () => {
+  vi.stubGlobal('matchMedia', (q: string) => ({ matches: !q.includes('reduced'), addEventListener() {}, removeEventListener() {} }));
+  const tree = render(<AskAiFloatingPanel />);
+  act(() => useUIStore.getState().openAskAi());
+  const panel = screen.getByRole('dialog');
+  const handle = tree.container.querySelector<HTMLElement>('[data-ask-ai-sheet-handle]')!;
+  handle.setPointerCapture = vi.fn();
+  const touch = (type: string, pointerId: number, y: number) => {
+    const event = new MouseEvent(type, { button: 0, clientY: y, bubbles: true, cancelable: true });
+    Object.assign(event, { pointerId, isPrimary: pointerId === 1 });
+    fireEvent(handle, event);
+  };
+  touch('pointerdown', 1, 80);
+  touch('pointermove', 1, 115);
+  touch('pointerdown', 2, 50);
+  touch('pointermove', 2, 240);
+  expect(panel.style.transform).toBe('translateY(35px)');
+  touch('pointerup', 2, 240);
+  expect(panel.hasAttribute('data-dragging')).toBe(true);
+  expect(useUIStore.getState().askAiOpen).toBe(true);
+  fireEvent.blur(window);
+  expect(panel.style.transform).toBe('translateY(0px)');
+  expect(panel.hasAttribute('data-dragging')).toBe(false);
+  touch('pointerup', 1, 240);
+  expect(useUIStore.getState().askAiOpen).toBe(true);
+  touch('pointerdown', 1, 60);
+  touch('pointerup', 1, 200);
+  expect(useUIStore.getState().askAiOpen).toBe(false);
+  act(() => useUIStore.getState().openAskAi());
+  expect(panel.style.transform).toBe('translateY(0px)');
+});
+
+it('手机手柄捕获失败时仍能移出手柄继续拖动，关闭会解除旧手势', () => {
+  vi.stubGlobal('matchMedia', (q: string) => ({ matches: !q.includes('reduced'), addEventListener() {}, removeEventListener() {} }));
+  const tree = render(<AskAiFloatingPanel />);
+  act(() => useUIStore.getState().openAskAi());
+  const panel = screen.getByRole('dialog');
+  const handle = tree.container.querySelector<HTMLElement>('[data-ask-ai-sheet-handle]')!;
+  handle.setPointerCapture = () => { throw new Error('capture failed'); };
+  fireEvent.pointerDown(handle, { button: 0, clientY: 80 });
+  fireEvent.pointerMove(window, { clientY: 128 });
+  expect(panel.style.transform).toBe('translateY(48px)');
+  act(() => useUIStore.getState().closeAskAi());
+  expect(document.body.style.userSelect).toBe('');
+  act(() => useUIStore.getState().openAskAi());
+  fireEvent.pointerUp(window, { clientY: 220 });
+  expect(useUIStore.getState().askAiOpen).toBe(true);
+  expect(panel.style.transform).toBe('translateY(0px)');
+});
+
+it('手机手柄丢失捕获或切换到桌面时停止跟随，不把面板留在拖动中', () => {
+  let mobile = true;
+  let change!: () => void;
+  vi.stubGlobal('matchMedia', (q: string) => ({
+    get matches() { return mobile && !q.includes('reduced'); },
+    addEventListener(_: string, listener: () => void) { if (q.includes('max-width')) change = listener; },
+    removeEventListener() {},
+  }));
+  const tree = render(<AskAiFloatingPanel />);
+  act(() => useUIStore.getState().openAskAi());
+  const panel = screen.getByRole('dialog');
+  const handle = tree.container.querySelector<HTMLElement>('[data-ask-ai-sheet-handle]')!;
+  handle.setPointerCapture = vi.fn();
+  handle.hasPointerCapture = () => true;
+  handle.releasePointerCapture = vi.fn();
+  fireEvent.pointerDown(handle, { button: 0, clientY: 80 });
+  fireEvent.pointerMove(window, { clientY: 202 });
+  fireEvent.lostPointerCapture(handle);
+  expect(panel.style.transform).toBe('translateY(0px)');
+  expect(handle.style.cursor).toBe('');
+  fireEvent.pointerDown(handle, { button: 0, clientY: 80 });
+  fireEvent.pointerMove(window, { clientY: 202 });
+  mobile = false;
+  act(change);
+  fireEvent.pointerUp(window, { clientY: 202 });
+  expect(panel.hasAttribute('data-dragging')).toBe(false);
+  expect(handle.style.cursor).toBe('');
+  expect(useUIStore.getState().askAiOpen).toBe(true);
+  expect(panel.style.transform).toBe('');
+});
+
 it('认证目标被更换后旧提交返回，不通知下一轮表单成功', async () => {
   let release!: (result: UrlAuthSubmissionResult) => void;
   const submit = vi.fn(() => new Promise<UrlAuthSubmissionResult>((resolve) => { release = resolve; }));

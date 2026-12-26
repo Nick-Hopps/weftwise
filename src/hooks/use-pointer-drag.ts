@@ -5,7 +5,8 @@ import { useCallback, useLayoutEffect, useRef } from 'react';
 interface DragOptions {
   /** 仅用于已阻止默认选区、无子链接点击需求的手柄。 */
   capture?: HTMLElement;
-  finish?: () => void;
+  /** 失焦或外层主动中断没有事件。仅 pointerup 表示用户正常松手。 */
+  finish?: (event?: PointerEvent) => void;
 }
 
 function capturePointer(handle: HTMLElement | undefined, pointerId: number) {
@@ -49,7 +50,7 @@ export function usePointerDrag(active: boolean) {
       if (handle?.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
       Object.assign(style, previous);
       stop.current = null;
-      finish?.();
+      finish?.(event);
     };
     const onBlur = () => end();
     stop.current = end;

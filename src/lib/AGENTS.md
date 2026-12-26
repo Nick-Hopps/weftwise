@@ -83,7 +83,7 @@
 |------|------|
 | `chat-reference.ts` | Ask AI 选区与页面/来源有界引用构造（上限 40 条） |
 | `wiki-citation.ts` | Ask AI 内联引用路径、`normalizeCitationUrl` 与 wiki/web 混存拆分 |
-| `ask-ai-floating-panel.ts` | 悬浮问答面板定位、尺寸约束与移动 Sheet 手势阈值 |
+| `ask-ai-floating-panel.ts` | 悬浮问答面板定位、尺寸约束与移动 Sheet 手势阈值，快速下拉至少移动 12 px 才关闭 |
 | `ingest-input.ts` | 自动采集输入识别（纯 URL / Markdown / 文本） |
 | `ingest-draft.ts` | 按工作主题暂存与恢复采集草稿 |
 | `ingest-files.ts` | 多文件选择去重与追加（`fileKey` / `appendSelectedFiles`） |
