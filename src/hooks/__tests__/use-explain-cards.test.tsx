@@ -31,6 +31,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   client.clear();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -99,6 +100,51 @@ it.each(['done', 'stop', 'switch', 'error'])('解释同帧增量只提交一次�
   } else {
     expect(cancel).toHaveBeenCalledOnce();
   }
+});
+
+it('收到 done 即释放流并展示终稿，不等待 EOF 或底层取消完成，已排队的例图继续轮询', async () => {
+  const scheduled = vi.spyOn(globalThis, 'setInterval');
+  const cleared = vi.spyOn(globalThis, 'clearInterval');
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  let finishCancel!: () => void;
+  const cancel = vi.fn(() => new Promise<void>(resolve => { finishCancel = resolve; }));
+  const body = new ReadableStream<Uint8Array>({ start(c) { stream = c; }, cancel });
+  write.mockResolvedValueOnce(new Response(body));
+  const { result, unmount } = renderHook(() => useExplainCards('page'), { wrapper });
+  const send = (text: string) => stream.enqueue(new TextEncoder().encode(text));
+  let job!: Promise<void>;
+  await act(async () => {
+    job = result.current.explainSelection(selection);
+    send(frame('card-created', { card }) + frame('delta', { delta: '半句' }));
+  });
+  await waitFor(() => expect(result.current.streaming?.text).toBe('半句'));
+  rows = [{ ...card, status: 'ready', contentMd: '最终完整解释' }];
+  await act(async () => { send(frame('done', { card: rows[0], imageQueued: true })); });
+  expect(result.current.streaming).toBeNull();
+  expect(result.current.generating).toBe(false);
+  expect(result.current.stoppedId).toBeNull();
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(body.locked).toBe(false);
+  await job;
+  await waitFor(() => expect(result.current.cards[0]?.contentMd).toBe('最终完整解释'));
+  const poll = scheduled.mock.calls.findIndex(([, ms]) => ms === 5000);
+  expect(poll).toBeGreaterThanOrEqual(0);
+  unmount();
+  expect(cleared).toHaveBeenCalledWith(scheduled.mock.results[poll].value);
+  finishCancel();
+});
+
+it('同一个数据块里 done 后面的事件不能改写已完成的解释', async () => {
+  rows = [{ ...card, status: 'ready', contentMd: '最终完整解释' }];
+  write.mockResolvedValueOnce(new Response(
+    frame('card-created', { card }) + frame('done', { card: rows[0] }) +
+    frame('error', { message: '迟到的错误' }) + frame('card-created', { card }),
+  ));
+  const { result } = renderHook(() => useExplainCards('page'), { wrapper });
+  await act(async () => { await result.current.explainSelection(selection); });
+  expect(result.current.generating).toBe(false);
+  expect(result.current.streaming).toBeNull();
+  await waitFor(() => expect(result.current.cards[0]?.contentMd).toBe('最终完整解释'));
 });
 
 it('本页中止取消 reader 与请求并重新取回失败卡，再次点击只发送原卡 ID', async () => {

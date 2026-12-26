@@ -129,6 +129,8 @@ export function useExplainCards(pageSlug: string | null, subjectSlug?: string) {
             const { done, value } = await reader.read();
             if (signal.aborted || done) break;
             parser.push(decoder.decode(value, { stream: true }), ({ event, data }) => {
+              // 一个数据块可能包含多帧，只接受首个终态。
+              if (completed || error) return;
               if (event === 'card-created') {
                 const { card } = data as { card: ExplainCard };
                 receive(card);
@@ -137,7 +139,6 @@ export function useExplainCards(pageSlug: string | null, subjectSlug?: string) {
                 text += (data as { delta: string }).delta;
                 batcher.push(text);
               } else if (event === 'done') {
-                batcher.cancel();
                 const { card } = data as { card?: ExplainCard };
                 if (card) receive(card);
                 completed = true;
@@ -147,9 +148,11 @@ export function useExplainCards(pageSlug: string | null, subjectSlug?: string) {
                 error = new Error((data as { message?: string }).message ?? 'Generation failed');
               }
             });
-            if (error) {
+            if (completed || error) {
+              // 服务端已结算。结束本地流态和排队绘制，不等连接 EOF。
               stopReader();
-              throw error;
+              if (error) throw error;
+              break;
             }
           }
           if (!signal.aborted && !completed) throw new Error('Incomplete explanation stream');
