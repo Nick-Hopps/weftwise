@@ -35,13 +35,18 @@ export function didScrollUpFromBottom(previousTop: number, metrics: MessageScrol
 export function updateMessageScrollFollowState(
   state: MessageScrollFollowState,
   metrics: MessageScrollMetrics,
+  dragDelta = 0,
 ): MessageScrollFollowState {
-  return {
-    followsBottom: state.followsBottom
-      ? !didScrollUpFromBottom(state.previousScrollTop, metrics)
-      : metrics.scrollTop > state.previousScrollTop && isNearMessageListBottom(metrics, MESSAGE_BOTTOM_EPSILON),
-    previousScrollTop: metrics.scrollTop,
-  };
+  // 重排和上拖可以同帧发生。已知的真实位移优先于根据旧位置和舍入误差推断的方向。
+  const top = metrics.scrollTop;
+  let followsBottom: boolean;
+  if (state.followsBottom) {
+    followsBottom = dragDelta ? dragDelta > 0 : !didScrollUpFromBottom(state.previousScrollTop, metrics);
+  } else {
+    const movedDown = dragDelta ? dragDelta > 0 : top > state.previousScrollTop;
+    followsBottom = movedDown && isNearMessageListBottom(metrics, MESSAGE_BOTTOM_EPSILON);
+  }
+  return { followsBottom, previousScrollTop: top };
 }
 
 /** 在浏览器应用默认滚动前识别向上滚轮意图，避免被下一次流式更新抢先拉回底部。 */

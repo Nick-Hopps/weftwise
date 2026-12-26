@@ -203,6 +203,23 @@ it.each(['上翻后追加', '贴底后追加'])('按住滑块不松手，%s并�
   expect(list.scrollTop).toBe(950);
 });
 
+it('按住滑块时上限先收紧，通知前再向上拖 1 px 仍保留手动位置', () => {
+  const { list, reflow, update, step } = streamingList();
+  const thumb = document.querySelector<HTMLElement>('.sb-thumb')!;
+  const pointer = (type: string, clientY: number) =>
+    fireEvent(thumb, Object.assign(new MouseEvent(type, { bubbles: true, clientY }), { pointerId: 9 }));
+  pointer('pointerdown', 229);
+  reflow(821, 300);
+  expect(list.scrollTop).toBe(521);
+  pointer('pointermove', 222);
+  pointer('pointerup', 222);
+  expect(list.scrollTop).toBe(520);
+  fireEvent.scroll(list);
+  update(921);
+  step();
+  expect(list.scrollTop).toBe(520);
+});
+
 it('滑块同步通知与原生滚动连续到达，上翻 1 px 仍保持暂停', () => {
   const { list, update, step } = streamingList();
   list.scrollTop = 599;

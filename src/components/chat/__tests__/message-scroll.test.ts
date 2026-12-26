@@ -66,6 +66,23 @@ describe('updateMessageScrollFollowState', () => {
     expect(updateMessageScrollFollowState(repeated, { ...metrics, scrollTop: 600 }).followsBottom).toBe(true);
   });
 
+  it('上限存在亚像素舍入时，真实向上拖动优先于底部容差', () => {
+    const state = { followsBottom: true, previousScrollTop: 600.4 };
+    const metrics = { scrollTop: 599.4, clientHeight: 300, scrollHeight: 900 };
+    const paused = updateMessageScrollFollowState(state, metrics, -1);
+    expect(paused).toEqual({ followsBottom: false, previousScrollTop: 599.4 });
+    expect(updateMessageScrollFollowState(paused, metrics)).toEqual(paused);
+  });
+
+  it('重排后向下拖回新底部，旧位置高于新上限也能恢复跟随', () => {
+    const state = { followsBottom: false, previousScrollTop: 600 };
+    const metrics = { scrollTop: 499.75, clientHeight: 300, scrollHeight: 800 };
+    expect(updateMessageScrollFollowState(state, metrics, 8)).toEqual({
+      followsBottom: true,
+      previousScrollTop: 499.75,
+    });
+  });
+
   it('stays paused while the user scrolls downward but has not reached the bottom', () => {
     expect(updateMessageScrollFollowState({
       followsBottom: false,

@@ -238,7 +238,7 @@ export function ScrollbarAutohide() {
         const actual = el.scrollTop;
         if (actual !== before) dragWrites.set(el, actual);
         // 同步通知拖动后的真实位置，避免流式内容在原生 scroll 之前改变滚动上限。
-        el.dispatchEvent(new Event(SCROLLBAR_DRAG));
+        el.dispatchEvent(new CustomEvent<number>(SCROLLBAR_DRAG, { detail: actual - before }));
         draw(m, actual);
       };
       const end = (event: PointerEvent) => {

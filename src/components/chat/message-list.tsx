@@ -290,8 +290,10 @@ export function MessageList({ messages, isStreaming = false, hasPage = false, on
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
-    const recordPosition = () => {
-      scrollFollowStateRef.current = updateMessageScrollFollowState(scrollFollowStateRef.current, list);
+    const recordPosition = (event: Event) => {
+      const delta = event.type === SCROLLBAR_DRAG && event instanceof CustomEvent && typeof event.detail === 'number'
+        ? event.detail : 0;
+      scrollFollowStateRef.current = updateMessageScrollFollowState(scrollFollowStateRef.current, list, delta);
     };
     // 拖回底部与追加回答可能发生在同一帧，先记录拖动时的底部。
     list.addEventListener(SCROLLBAR_DRAG, recordPosition);
