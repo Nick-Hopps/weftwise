@@ -197,6 +197,35 @@ it('局部图缩放、平移、单点拖动与复位保持预览独立，拖动�
   }
 });
 
+it.each(['pointercancel', 'blur', 'resize'])('局部图位移后收到 %s 时还原本次拖动并忽略迟到的指针事件', (end) => {
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  vi.stubGlobal('innerWidth', 390);
+  try {
+    render(<Explorer data={model()} subjectSlug="ml" />);
+    const field = screen.getByRole('group', { name: 'Connected pages' });
+    const center = within(field).getByRole('link', { name: 'Read BETA' });
+    const move = (target: HTMLElement, dx: number) => {
+      fireEvent.pointerDown(target, { button: 0, clientX: 320, clientY: 100 });
+      fireEvent.pointerMove(window, { clientX: 320 + dx, clientY: 100 });
+    };
+    move(field, -18);
+    fireEvent.pointerUp(window);
+    const saved = center.style.left;
+    expect(saved).not.toBe('50%');
+    move(end === 'blur' ? center : field, 23);
+    expect(center.style.left).not.toBe(saved);
+    if (end === 'resize') vi.stubGlobal('innerWidth', 1280);
+    fireEvent(window, new Event(end));
+    expect(center.style.left).toBe(saved);
+    expect(document.body.style.userSelect).toBe('');
+    fireEvent.pointerMove(window, { clientX: 480, clientY: 90 });
+    fireEvent.pointerUp(window);
+    expect(center.style.left).toBe(saved);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('手机轻触节点容许手指微移，纵滑页面不拖动背景，第二指不接管横拖', () => {
   class TouchPointer extends MouseEvent {
     pointerType = 'touch';

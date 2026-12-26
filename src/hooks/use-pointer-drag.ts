@@ -7,6 +7,8 @@ interface DragOptions {
   capture?: HTMLElement;
   /** 有可点击子链接的触控区域沿用浏览器的隐式捕获，只在区域内临时禁选。 */
   styleTarget?: HTMLElement;
+  /** 位移依赖起始视口尺寸时，旋转或调整窗口须中断本次手势。 */
+  cancelOnResize?: boolean;
   /** 失焦或外层主动中断没有事件。仅 pointerup 表示用户正常松手。 */
   finish?: (event?: PointerEvent) => void;
 }
@@ -30,7 +32,7 @@ export function usePointerDrag(active: boolean) {
     pointerId: number,
     cursor: string,
     move: (event: PointerEvent) => void,
-    { capture, styleTarget, finish }: DragOptions = {},
+    { capture, styleTarget, cancelOnResize, finish }: DragOptions = {},
   ) => {
     if (!active) return;
     stop.current?.();
@@ -47,19 +49,21 @@ export function usePointerDrag(active: boolean) {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end);
-      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('blur', cancel);
+      if (cancelOnResize) window.removeEventListener('resize', cancel);
       handle?.removeEventListener('lostpointercapture', end);
       if (handle?.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
       Object.assign(style, previous);
       stop.current = null;
       finish?.(event);
     };
-    const onBlur = () => end();
+    const cancel = () => end();
     stop.current = end;
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', end);
     window.addEventListener('pointercancel', end);
-    window.addEventListener('blur', onBlur);
+    window.addEventListener('blur', cancel);
+    if (cancelOnResize) window.addEventListener('resize', cancel);
     handle?.addEventListener('lostpointercapture', end);
     style.userSelect = 'none';
     style.cursor = cursor;

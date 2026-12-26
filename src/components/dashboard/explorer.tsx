@@ -360,7 +360,13 @@ function Neighborhood({
           x: clamp(view.x + (dx / width) * 100, 40),
           y: clamp(view.y + (dy / height) * 100, 38),
         });
-    }, { styleTarget: touch ? e.currentTarget : undefined });
+    }, {
+      styleTarget: touch ? e.currentTarget : undefined,
+      cancelOnResize: true,
+      finish: (event) => {
+        if (event?.type !== 'pointerup' && dragging.current) setMoved(view);
+      },
+    });
   };
   const zoom = (factor: number) => setMoved({ ...view, zoom: Math.max(0.78, Math.min(2, view.zoom * factor)) });
   return (
