@@ -35,6 +35,18 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const { t } = useI18n();
   const pathname = usePathname();
   const reading = pathname.startsWith('/wiki/') && !pathname.startsWith('/wiki/edit/');
+  // 流式首屏里正文可能已经到达，但还没参与排版。提前取用相关字体，减少长文二次排版。
+  useLayoutEffect(() => {
+    if (!reading || window.innerWidth >= 1024 || !document.fonts?.load) return;
+    const article = document.querySelector('.wiki-article');
+    if (!article?.querySelector('.katex')) return;
+    if (article.querySelector('.katex .mrel, .katex .mbin')) {
+      void document.fonts.load('16px KaTeX_Main').catch(() => undefined);
+    }
+    if (article.querySelector('.katex .mathnormal')) {
+      void document.fonts.load('italic 16px KaTeX_Math').catch(() => undefined);
+    }
+  }, [reading, pathname]);
   const viewport = useViewportWidth();
   useMobileViewport(viewport > 0 && viewport < 1024);
   const { name: subjectName } = useSubjectDirectory();

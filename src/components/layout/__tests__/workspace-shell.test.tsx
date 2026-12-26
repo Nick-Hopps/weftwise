@@ -134,6 +134,49 @@ it('手机首页与阅读不为隐藏面包屑请求全量目录，打开导航�
   expect(requests()).toHaveLength(1);
 });
 
+it('只有手机阅读页启用正文中的公式字体，切换文章后按需请求', () => {
+  const load = vi.fn().mockResolvedValue([]);
+  const original = Object.getOwnPropertyDescriptor(document, 'fonts');
+  Object.defineProperty(document, 'fonts', { configurable: true, value: { load } });
+  try {
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
+    const tree = (formula: boolean, relation = false) => (
+      <QueryClientProvider client={client}>
+        <Shell>
+          <span className="katex"><span className="mrel">=</span></span>
+          <article className="wiki-article">
+            {formula && <span className="katex">
+              <span className="mathnormal">v</span>
+              {relation && <span className="mrel">=</span>}
+            </span>}
+          </article>
+        </Shell>
+      </QueryClientProvider>
+    );
+    pathname.mockReturnValue('/wiki/desktop');
+    const view = render(tree(true, true));
+    vi.stubGlobal('innerWidth', 390);
+    pathname.mockReturnValue('/wiki/edit/mobile');
+    view.rerender(tree(true, true));
+    pathname.mockReturnValue('/wiki/plain');
+    view.rerender(tree(false));
+    expect(load).not.toHaveBeenCalled();
+    pathname.mockReturnValue('/wiki/variable');
+    view.rerender(tree(true));
+    expect(load.mock.calls).toEqual([['italic 16px KaTeX_Math']]);
+    load.mockClear().mockRejectedValue(new Error('offline'));
+    pathname.mockReturnValue('/wiki/equation');
+    view.rerender(tree(true, true));
+    view.rerender(tree(true, true));
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenCalledWith('16px KaTeX_Main');
+    expect(load).toHaveBeenCalledWith('italic 16px KaTeX_Math');
+  } finally {
+    if (original) Object.defineProperty(document, 'fonts', original);
+    else Reflect.deleteProperty(document, 'fonts');
+  }
+});
+
 it('手机长目录保持原序、更新提示和续读地址，修饰键不关闭抽屉，正常点击站内切页', () => {
   vi.stubGlobal('innerWidth', 390);
   const push = vi.fn();
