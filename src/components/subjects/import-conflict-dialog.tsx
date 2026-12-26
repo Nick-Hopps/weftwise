@@ -88,7 +88,7 @@ export function ImportConflictDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="import-conflict-title"
-        className="mx-3 flex max-h-[92dvh] w-full max-w-md flex-col gap-4 overflow-y-auto overscroll-contain rounded-2xl border border-border bg-surface p-5 shadow-lg"
+        className="form-dialog mx-3 flex max-h-[92dvh] w-full max-w-md flex-col gap-4 overflow-y-auto overscroll-contain rounded-2xl border border-border bg-surface p-5 shadow-lg max-lg:py-2"
       >
         <div className="flex items-start gap-2.5">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warning" aria-hidden />

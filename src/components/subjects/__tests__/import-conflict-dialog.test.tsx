@@ -45,6 +45,7 @@ describe('ImportConflictDialog', () => {
       </OverlayPortal>,
     );
     const input = screen.getByLabelText('Slug') as HTMLInputElement;
+    expect(input.closest('.form-dialog')).toBe(screen.getByRole('dialog'));
     expect(input.value).toBe('math-3');
     const submit = screen.getByRole('button', { name: /Import with this slug/ }) as HTMLButtonElement;
     expect(submit.disabled).toBe(false);
