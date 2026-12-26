@@ -200,14 +200,24 @@ function safeModelError(error: unknown) {
 
 // OpenRouter 的错误帧可同时包含 choices。兼容 SDK 按普通增量解析时会丢弃 error，
 // 并把 finish_reason=error 归为 unknown。只在适配层检查原始帧，不向调用方转发。
-function hasCompletionError(body: unknown) {
-  if (!body || typeof body !== 'object') return false;
-  if ('error' in body && body.error != null) return true;
+function completionState(body: unknown) {
+  if (!body || typeof body !== 'object') return;
+  if ('error' in body && body.error != null) return 'error';
+  if (!('choices' in body) || !Array.isArray(body.choices)) return;
   // 用量尾帧可能重复结束原因，不能用尾帧的 stop 覆盖此前的截断或过滤。
-  return 'choices' in body && Array.isArray(body.choices) && body.choices.some(choice => {
+  let tools = false;
+  for (const choice of body.choices) {
     const reason = choice?.finish_reason;
-    return reason != null && !['stop', 'tool_calls', 'function_call'].includes(reason);
-  });
+    if (reason === 'tool_calls' || reason === 'function_call') tools = true;
+    else if (reason != null && reason !== 'stop') return 'error';
+  }
+  if (tools) return 'tools';
+}
+
+function completed(reason: string, parts: ReadonlyArray<{ type: string }>, expectsTools: boolean) {
+  if (reason !== 'stop' && reason !== 'tool-calls') return false;
+  // 旧式 function_call 可能只被映射为工具终态，却没有生成任何可执行调用。
+  return (reason === 'stop' && !expectsTools) || parts.some(part => part.type === 'tool-call');
 }
 
 // 数次增量即可凑出合法的工具参数，但 SDK 可能在后续帧才收到报错。
@@ -216,6 +226,7 @@ function checkedCompletionStream(stream: ReadableStream<LanguageModelV2StreamPar
   const reader = stream.getReader();
   const tools: LanguageModelV2StreamPart[] = [];
   let failed = false;
+  let expectsTools = false;
   return new ReadableStream<LanguageModelV2StreamPart>({
     async pull(controller) {
       const fail = (cause?: unknown) => {
@@ -233,7 +244,7 @@ function checkedCompletionStream(stream: ReadableStream<LanguageModelV2StreamPar
           }
           if (value.type === 'finish') {
             // 未收到终帧时兼容 SDK 会在 EOF 合成 unknown，不能保存半截结果。
-            if (value.finishReason !== 'stop' && value.finishReason !== 'tool-calls') fail();
+            if (!completed(value.finishReason, tools, expectsTools)) fail();
             for (const part of tools) controller.enqueue(part);
             controller.enqueue(failed ? { ...value, finishReason: 'error' } : value);
             controller.close();
@@ -243,7 +254,9 @@ function checkedCompletionStream(stream: ReadableStream<LanguageModelV2StreamPar
           if (failed) continue;
           if (value.type === 'error') return fail(value.error);
           if (value.type === 'raw') {
-            if (hasCompletionError(value.rawValue)) return fail();
+            const state = completionState(value.rawValue);
+            if (state === 'error') return fail();
+            if (state === 'tools') expectsTools = true;
             continue;
           }
           if (value.type.startsWith('tool-')) {
@@ -265,8 +278,8 @@ export const oauthErrors: LanguageModelMiddleware = {
   async wrapGenerate({ doGenerate }) {
     try {
       const result = await doGenerate();
-      if (hasCompletionError(result.response?.body) ||
-        (result.finishReason !== 'stop' && result.finishReason !== 'tool-calls')) {
+      const state = completionState(result.response?.body);
+      if (state === 'error' || !completed(result.finishReason, result.content, state === 'tools')) {
         throw new LLMProviderError('OAuth model request failed');
       }
       return result;

@@ -269,6 +269,23 @@ it('未收到明确结束原因时，普通 JSON、提前断流和完整对象�
     .rejects.toThrow(/^OAuth model request failed$/);
 });
 
+it.each(['tool_calls', 'function_call'])('工具终态 %s 缺少 SDK 可执行的调用时不能把预告当作成功', async reason => {
+  const login = await start(router);
+  authorize(router);
+  await login.finish();
+  const model = getLanguageModel({ ...resolveTask('query'), profileName: router, provider: { provider: router } });
+  const message = { role: 'assistant', content: 'Checking…',
+    ...(reason === 'function_call' ? { function_call: { name: 'lookup', arguments: '{}' } } : {}) };
+  const choice = { index: 0, finish_reason: reason };
+  const args = { model, prompt: 'test', maxRetries: 0 };
+  fetchMock.mockResolvedValueOnce(Response.json({ choices: [{ ...choice, message }] }));
+  await expect(generateText(args)).rejects.toThrow(/^OAuth model request failed$/);
+  const chunk = { choices: [{ ...choice, delta: message }] };
+  fetchMock.mockResolvedValueOnce(new Response('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n',
+    { headers: { 'Content-Type': 'text/event-stream' } }));
+  await expect(collectStreamText(streamText({ ...args, onError: vi.fn() }))).rejects.toThrow(/^OAuth model request failed$/);
+});
+
 it('流式工具仅在收到正常结束帧后执行，提前断流和明确错误均不执行', async () => {
   const login = await start(router);
   authorize(router);
