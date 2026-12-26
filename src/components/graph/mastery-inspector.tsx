@@ -16,6 +16,7 @@ import type { MasteryVerdict } from '@/lib/contracts';
 
 interface MasteryInspectorProps {
   slug: string;
+  active?: boolean;
   title?: string;
   showSlug?: boolean;
   subjectSlug?: string;
@@ -23,7 +24,7 @@ interface MasteryInspectorProps {
   onNavigate?: () => void;
 }
 
-export function MasteryInspector({ slug, title, showSlug, subjectSlug, onClose, onNavigate }: MasteryInspectorProps) {
+export function MasteryInspector({ slug, active = true, title, showSlug, subjectSlug, onClose, onNavigate }: MasteryInspectorProps) {
   const { t } = useI18n();
   const apiFetch = useApiFetch();
   const [attempt, retry] = useState(0);
@@ -31,6 +32,7 @@ export function MasteryInspector({ slug, title, showSlug, subjectSlug, onClose, 
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!active) return;
     const controller = new AbortController();
     const { signal } = controller;
     setVerdict(null);
@@ -38,6 +40,7 @@ export function MasteryInspector({ slug, title, showSlug, subjectSlug, onClose, 
 
     apiFetch(`/api/mastery?slug=${encodeURIComponent(slug)}`, { signal })
       .then(async (res) => {
+        if (signal.aborted) return;
         if (!res.ok) throw new Error(`mastery ${res.status}`);
         const data = (await res.json()) as { mastery: MasteryVerdict };
         if (!signal.aborted) setVerdict(data.mastery);
@@ -48,7 +51,7 @@ export function MasteryInspector({ slug, title, showSlug, subjectSlug, onClose, 
       });
 
     return () => controller.abort();
-  }, [apiFetch, slug, attempt]);
+  }, [active, apiFetch, slug, attempt]);
 
   const href = subjectSlug ? withSubjectParam('/wiki/' + slug, subjectSlug) : '/wiki/' + slug;
 

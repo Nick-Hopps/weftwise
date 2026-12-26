@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import '@/test/local-storage-shim';
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ElementDefinition } from 'cytoscape';
 import { useUIStore } from '@/stores/ui-store';
+import { Explorer } from '@/components/dashboard/explorer';
 import { useWikiGraph } from '../use-wiki-graph';
 import { applyHighlight } from '../graph-stylesheet';
 
@@ -12,7 +13,10 @@ const { request, runs, makeGraph } = vi.hoisted(() => {
   const makeGraph = vi.fn(({ elements }: { elements: ElementDefinition[]; style: unknown }) => {
     const nodes = elements.filter(e => e.data.id).map((e, i) => {
       const point = e.position ?? { x: i + 0.25, y: -i };
-      return { id: () => e.data.id, position: () => point, nonempty: () => true, outerWidth: () => 15.5 };
+      return {
+        id: () => e.data.id, data: (key: string) => e.data[key],
+        position: () => point, nonempty: () => true, outerWidth: () => 15.5,
+      };
     });
     return {
       layout: () => {
@@ -28,24 +32,32 @@ const { request, runs, makeGraph } = vi.hoisted(() => {
       }),
       width: () => 1000, height: () => 700, edges: () => [], fit: vi.fn(),
       getElementById: (id: string) => nodes.find(node => node.id() === id),
-      batch: vi.fn(), center: vi.fn(), on: vi.fn(), style: vi.fn(), destroy: vi.fn(),
+      batch: vi.fn(), center: vi.fn(), on: vi.fn(), style: vi.fn(), destroy: vi.fn(), resize: vi.fn(),
     };
   });
   return { request: vi.fn(), runs, makeGraph };
 });
 vi.mock('cytoscape', () => ({ default: makeGraph }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
+vi.mock('next/dynamic', async () => {
+  const { FullMap } = await import('@/components/dashboard/full-map');
+  return { default: () => FullMap };
+});
+vi.mock('../graph-labels', () => ({ GraphLabels: () => null }));
+vi.mock('../graph-navigator', () => ({ GraphNavigator: () => null }));
 vi.mock('@/lib/api-fetch', () => ({ useApiFetch: () => request }));
 vi.mock('@/lib/theme/read-theme-vars', () => ({
   readGraphTheme: () => ({ node: useUIStore.getState().darkMode ? '#1e1f20' : '#e0ddda' }),
 }));
-vi.mock('../force-simulation', () => ({ startForceSimulation: () => ({ stop: vi.fn() }) }));
+const stopSimulation = vi.hoisted(() => vi.fn());
+vi.mock('../force-simulation', () => ({ startForceSimulation: () => ({ stop: stopSimulation }) }));
 vi.mock('../graph-stylesheet', async (original) => ({
   ...await original<typeof import('../graph-stylesheet')>(), applyHighlight: vi.fn(),
 }));
 
 afterEach(() => {
   cleanup();
+  request.mockReset();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
   useUIStore.setState(useUIStore.getInitialState());
@@ -57,6 +69,109 @@ class LayoutWorker {
   onmessage?: (event: { data: unknown }) => void;
   onerror?: () => void;
 }
+
+function openExplorer() {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('TransitionEvent', Event);
+  const page = { slug: 'a', title: 'A', summary: '', updatedAt: '2026-01-01', tags: [] };
+  render(<Explorer subjectSlug="test" data={{ pages: [page], initial: 'a', edges: [] }} />);
+  const trigger = screen.getByRole('button', { name: 'Full map' });
+  trigger.focus();
+  fireEvent.click(trigger);
+  return { trigger, dialog: screen.getByRole('dialog') };
+}
+
+it('首页全图退场即取消取数，晚到响应不能建图，动画内重开单独取数', async () => {
+  let resolve!: (response: Response) => void;
+  request.mockReturnValueOnce(new Promise<Response>(done => { resolve = done; }));
+  const { trigger, dialog } = openExplorer();
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  expect(dialog.isConnected).toBe(true);
+  expect(dialog.hasAttribute('inert')).toBe(true);
+  expect(document.activeElement).toBe(trigger);
+  expect(request.mock.calls[0][1].signal.aborted).toBe(true);
+  const response = Response.json({ nodes: [{ id: 'a', label: 'A', linkCount: 0 }], edges: [] });
+  const json = vi.spyOn(response, 'json');
+  await act(async () => resolve(response));
+  expect(json).not.toHaveBeenCalled();
+  expect(makeGraph).not.toHaveBeenCalled();
+  request.mockReturnValueOnce(new Promise(() => {}));
+  fireEvent.click(trigger);
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(request.mock.calls[1][1].signal.aborted).toBe(false);
+  expect(dialog.isConnected).toBe(false);
+  expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
+});
+
+it('首页全图退场时终止在途布局，旧线程不能在新画布上应用结果', async () => {
+  const worker = new LayoutWorker();
+  vi.stubGlobal('Worker', vi.fn(() => worker));
+  const nodes = Array.from({ length: 220 }, (_, i) => ({ id: String(i), label: 'Page ' + i, linkCount: 0 }));
+  request.mockResolvedValueOnce(Response.json({ nodes, edges: [] }));
+  const { trigger, dialog } = openExplorer();
+  await waitFor(() => expect(worker.postMessage).toHaveBeenCalledOnce());
+  const late = worker.onmessage!;
+  const cy = makeGraph.mock.results[0].value;
+  fireEvent.keyDown(dialog, { key: 'Escape' });
+  expect(dialog.isConnected).toBe(true);
+  expect(worker.terminate).toHaveBeenCalledOnce();
+  expect(cy.destroy).toHaveBeenCalledOnce();
+  request.mockResolvedValueOnce(Response.json({ nodes: nodes.slice(0, 1), edges: [] }));
+  fireEvent.click(trigger);
+  await act(async () => late({ data: new Float64Array(440) }));
+  expect(makeGraph).toHaveBeenCalledTimes(2);
+  expect(cy.fit).not.toHaveBeenCalled();
+  expect(cy.destroy).toHaveBeenCalledOnce();
+  expect(runs).toHaveBeenCalledOnce();
+});
+
+it('已显示的全图退场暂停模拟和证据请求，保留末帧至重开，新会话重置图层和选点', async () => {
+  const nodes = [{ id: 'a', label: 'A', linkCount: 0 }];
+  request.mockResolvedValueOnce(Response.json({ nodes, edges: [] }));
+  const { trigger, dialog } = openExplorer();
+  await waitFor(() => expect(runs).toHaveBeenCalledOnce());
+  const cy = makeGraph.mock.results[0].value;
+  request.mockResolvedValueOnce(Response.json({ masteryBySlug: {} }));
+  await act(async () => { fireEvent.click(screen.getByRole('radio', { name: 'Mastery' })); });
+  request.mockReturnValueOnce(new Promise(() => {}));
+  const tap = cy.on.mock.calls.find(([name]: string[]) => name === 'tap')[2];
+  act(() => tap({ target: cy.getElementById('a') }));
+  expect(request.mock.calls[2][0]).toBe('/api/mastery?slug=a');
+  fireEvent.click(screen.getByRole('button', { name: 'Close fullscreen (Esc)' }));
+  expect(stopSimulation).toHaveBeenCalledOnce();
+  expect(request.mock.calls[2][1].signal.aborted).toBe(true);
+  expect(dialog.isConnected).toBe(true);
+  expect(cy.destroy).not.toHaveBeenCalled();
+  fireEvent(window, new Event('resize'));
+  expect(cy.resize).not.toHaveBeenCalled();
+  request.mockResolvedValueOnce(Response.json({ nodes, edges: [] }));
+  fireEvent.click(trigger);
+  await waitFor(() => expect(runs).toHaveBeenCalledTimes(2));
+  expect(cy.destroy).toHaveBeenCalledOnce();
+  expect(stopSimulation).toHaveBeenCalledOnce();
+  expect(screen.getByRole('radio', { name: 'Structure' }).getAttribute('aria-checked')).toBe('true');
+  expect(screen.queryByLabelText('Mastery evidence')).toBeNull();
+});
+
+it('切换到掌握度期间退出立即停止请求，退场结束时只销毁一次画布', async () => {
+  const nodes = [{ id: 'a', label: 'A', linkCount: 0 }];
+  request.mockResolvedValueOnce(Response.json({ nodes, edges: [] }));
+  const { dialog } = openExplorer();
+  await waitFor(() => expect(runs).toHaveBeenCalledOnce());
+  const cy = makeGraph.mock.results[0].value;
+  let resolve!: (response: Response) => void;
+  request.mockReturnValueOnce(new Promise<Response>(done => { resolve = done; }));
+  fireEvent.click(screen.getByRole('radio', { name: 'Mastery' }));
+  fireEvent.keyDown(dialog, { key: 'Escape' });
+  expect(request.mock.calls[1][1].signal.aborted).toBe(true);
+  await act(async () => resolve(Response.json({ masteryBySlug: {} })));
+  expect(cy.style).not.toHaveBeenCalled();
+  expect(cy.destroy).not.toHaveBeenCalled();
+  fireEvent(dialog, Object.assign(new Event('transitionend', { bubbles: true }), { propertyName: 'opacity' }));
+  expect(dialog.isConnected).toBe(false);
+  expect(stopSimulation).toHaveBeenCalledOnce();
+  expect(cy.destroy).toHaveBeenCalledOnce();
+});
 
 async function pendingGraph() {
   const worker = new LayoutWorker();

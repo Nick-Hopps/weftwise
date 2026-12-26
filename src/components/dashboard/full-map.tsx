@@ -20,7 +20,7 @@ export function FullMap({ currentSlug, onClose, motion, onFocusPage, initialLayo
 }) {
   const { t } = useI18n();
   const canvas = useRef<HTMLDivElement>(null);
-  const graph = useWikiGraph(canvas, currentSlug, 'overview', { initialLayout });
+  const graph = useWikiGraph(canvas, currentSlug, 'overview', { initialLayout, closing: !!motion?.inert });
   return createPortal(
     <FullscreenGraph
       motion={motion}

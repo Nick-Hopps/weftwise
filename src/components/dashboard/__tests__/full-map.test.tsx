@@ -61,7 +61,7 @@ it('从局部图展开时保留当前页，改变窗口尺寸后重新适配，�
   const onClose = vi.fn();
   const initialLayout = { current: null };
   const { unmount } = render(<FullMap currentSlug="neural" onClose={onClose} initialLayout={initialLayout} />);
-  expect(graph.use).toHaveBeenCalledWith(expect.anything(), 'neural', 'overview', { initialLayout });
+  expect(graph.use).toHaveBeenCalledWith(expect.anything(), 'neural', 'overview', { initialLayout, closing: false });
   expect(graph.fit).not.toHaveBeenCalled();
   fireEvent(window, new Event('resize'));
   expect(graph.resize).toHaveBeenCalledOnce();

@@ -38,9 +38,11 @@ export function useWikiGraph(
   compactRef: React.RefObject<HTMLDivElement | null>,
   currentSlug?: string,
   view: 'page' | 'overview' = 'page',
-  { onNavigate, initialLayout }: {
+  { onNavigate, initialLayout, closing = false }: {
     onNavigate?: () => void;
     initialLayout?: React.RefObject<LayoutSnapshot | null>;
+    /** 首页全图关闭后只保留末帧，重开由 Explorer 换 key。阅读图迁移画布时不传。 */
+    closing?: boolean;
   } = {},
 ) {
   const router = useRouter();
@@ -53,6 +55,10 @@ export function useWikiGraph(
 
   const cyRef = useRef<cytoscape.Core | null>(null);
   const simRef = useRef<SimulationHandle | null>(null);
+  const stopOnExit = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    if (closing) stopOnExit.current?.();
+  }, [closing]);
 
   const [readyGraph, setReadyGraph] = useState<cytoscape.Core | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -82,19 +88,23 @@ export function useWikiGraph(
 
   // 每次载入或主动重试建立一个实例。主题变化由父组件换 key，焦点与明暗切换只更新样式。
   useEffect(() => {
+    if (closing) return; // 动态模块在退场期间才到达。
     const controller = new AbortController();
     const subjectId = useUIStore.getState().currentSubjectId;
     const { signal } = controller;
     let pendingLayout: cytoscape.Layouts | null = null;
-    const dispose = () => {
+    const stop = () => {
       if (signal.aborted) return;
       // stop 会同步触发 layoutstop，先标记失效，避免重新启动模拟。
       controller.abort();
       const layout = pendingLayout;
       layout?.stop();
       masteryRequest.current?.abort();
-      simRef.current?.stop();
-      simRef.current = null;
+      if (simRef.current) {
+        simRef.current.stop();
+        simRef.current = null;
+        return; // 已可见的画布留到退场结束。未显示的布局立即释放。
+      }
       const cy = cyRef.current;
       cyRef.current = null;
       if (cy && layout) {
@@ -105,6 +115,13 @@ export function useWikiGraph(
       } else {
         cy?.destroy();
       }
+    };
+    stopOnExit.current = stop;
+    const dispose = () => {
+      stopOnExit.current = null;
+      stop();
+      cyRef.current?.destroy();
+      cyRef.current = null;
     };
     setIsLoading(true);
     setReadyGraph(null);
@@ -167,6 +184,7 @@ export function useWikiGraph(
         });
 
         cy.on('tap', 'node', (evt) => {
+          if (signal.aborted) return;
           const slug = evt.target.id();
           // 掌握度模式的主要意图是**审计**而非导航：选中看证据，面板里另有「打开页面」。
           if (modeRef.current === 'mastery' || evt.target.hasClass?.('fullscreen-title')) {
@@ -250,15 +268,15 @@ export function useWikiGraph(
 
   // 创建实例时已读取当前主题。替换样式表会重新计算全部元素，选点只需更新高亮类。
   useEffect(() => {
-    cyRef.current?.style(buildStylesheet(readGraphTheme(), mode));
-  }, [darkMode, mode]);
+    if (!closing) cyRef.current?.style(buildStylesheet(readGraphTheme(), mode));
+  }, [darkMode, mode, closing]);
 
   // 布局可能跨帧。画布首次显示前使用最新焦点，避免先点亮挂载时的旧文章。
   const focusSlug = selectedSlug ?? currentSlug;
   const focusView = selectedSlug ? 'overview' : view;
   useLayoutEffect(() => {
-    if (readyGraph) applyHighlight(readyGraph, focusSlug, focusView);
-  }, [readyGraph, focusSlug, focusView]);
+    if (readyGraph && !closing) applyHighlight(readyGraph, focusSlug, focusView);
+  }, [readyGraph, focusSlug, focusView, closing]);
 
   // 图层只在全屏可切换。关闭、切回结构或重试时使上一轮证据请求失效。
   const resetMode = useCallback(() => {
@@ -274,7 +292,7 @@ export function useWikiGraph(
 
   const setMode = useCallback(async (next: GraphMode) => {
     const cy = cyRef.current;
-    if (!cy) return;
+    if (closing || !cy) return;
     if (next === 'structure') return resetMode();
     if (modeRef.current === 'mastery') return;
 
@@ -284,6 +302,7 @@ export function useWikiGraph(
     const { signal } = controller;
     try {
       const res = await subjectFetch('/api/mastery', { signal });
+      if (signal.aborted) return;
       if (!res.ok) throw new Error(`mastery ${res.status}`);
       const { masteryBySlug } = (await res.json()) as { masteryBySlug: MasteryBySlug };
       if (signal.aborted) return;
@@ -297,7 +316,7 @@ export function useWikiGraph(
       if (signal.aborted) return;
       setMasteryError(error instanceof Error ? error.message : String(error));
     }
-  }, [subjectFetch, resetMode]);
+  }, [subjectFetch, resetMode, closing]);
 
   return {
     readyGraph, cyRef, simRef, isLoading, isEmpty, loadFailed, retry, stats,

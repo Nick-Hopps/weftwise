@@ -1,7 +1,7 @@
 'use client';
 
 import { prefersReducedMotion, watchMotionChange } from '@/lib/device-appearance';
-import { useMotionPresence } from '@/hooks/use-motion-presence';
+import { useDialogSession, useMotionPresence } from '@/hooks/use-motion-presence';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
@@ -35,6 +35,7 @@ export function Explorer({ data, subjectSlug }: { data: Exploration; subjectSlug
   const [trail, setTrail] = useState<string[]>([]);
   const [expanded, setExpanded] = useState(false);
   const fullMap = useMotionPresence(expanded);
+  const session = useDialogSession(expanded);
   const initialLayout = useRef<LayoutSnapshot | null>(null);
   const graph = useMemo(() => connections(data.edges), [data.edges]);
   const pages = useMemo(() => new Map(data.pages.map((p) => [p.slug, p])), [data.pages]);
@@ -226,6 +227,7 @@ export function Explorer({ data, subjectSlug }: { data: Exploration; subjectSlug
       </div>
       {fullMap.present && (
         <FullMap
+          key={session}
           initialLayout={initialLayout}
           onFocusPage={visit}
           motion={fullMap.props}

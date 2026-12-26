@@ -77,6 +77,7 @@ export function FullscreenGraph({
   const dialog = useDialogFocus(active);
   const { slug: subjectSlug } = useCurrentSubject();
   useEffect(() => {
+    if (!active) return;
     const fit = () => {
       const cy = graphRef.current;
       if (!cy) return;
@@ -85,7 +86,7 @@ export function FullscreenGraph({
     };
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
-  }, [graphRef]);
+  }, [graphRef, active]);
 
   useEffect(() => {
     if (!active) return;
@@ -101,8 +102,8 @@ export function FullscreenGraph({
   }, [active, dialog, selectedSlug, onCloseInspector, onClose]);
 
   useEffect(() => {
-    if (selectedSlug && !mastery && selectedSlug !== currentSlug) onFocusPage?.(selectedSlug);
-  }, [currentSlug, mastery, onFocusPage, selectedSlug]);
+    if (active && selectedSlug && !mastery && selectedSlug !== currentSlug) onFocusPage?.(selectedSlug);
+  }, [active, currentSlug, mastery, onFocusPage, selectedSlug]);
 
   const zoomBy = (factor: number) => {
     const cy = graphRef.current;
@@ -286,6 +287,7 @@ export function FullscreenGraph({
               (selectedSlug ? (
                 <MasteryInspector
                   key={selectedSlug}
+                  active={active}
                   slug={selectedSlug}
                   title={inspected?.data('label')}
                   showSlug={inspected?.data('duplicateLabel')}
