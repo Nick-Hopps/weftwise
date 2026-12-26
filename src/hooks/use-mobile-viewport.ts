@@ -2,16 +2,16 @@
 
 import { useLayoutEffect } from 'react';
 
-/** 等主栏适配键盘之后，只补足仍被遮住的距离。编辑器内部自行跟踪光标。 */
-function revealField(main: Element, field: Element) {
+/** 等滚动区适配键盘之后，只补足仍被遮住的距离。编辑器内部自行跟踪光标。 */
+function revealField(scroller: Element, field: Element) {
   if (!field.isConnected || field !== document.activeElement) return;
-  const bounds = main.getBoundingClientRect();
+  const bounds = scroller.getBoundingClientRect();
   const rect = field.getBoundingClientRect();
   const margin = Math.min(8, Math.max(0, (bounds.height - rect.height) / 2));
   if (rect.top < bounds.top || rect.height > bounds.height) {
-    main.scrollTop += rect.top - bounds.top - margin;
+    scroller.scrollTop += rect.top - bounds.top - margin;
   } else if (rect.bottom > bounds.bottom) {
-    main.scrollTop += rect.bottom - bounds.bottom + margin;
+    scroller.scrollTop += rect.bottom - bounds.bottom + margin;
   }
 }
 
@@ -65,8 +65,9 @@ export function useMobileViewport(active: boolean) {
         lastField = field;
         lastHeight = height;
         lastWidth = width;
-        if (main && field && typing && !field.closest('.workspace-editor')) {
-          revealFrame = requestAnimationFrame(() => revealField(main, field));
+        const scroller = main ?? (diff > 1 && field?.closest('.settings-panel, .subject-dialog'));
+        if (scroller && field && typing && !field.closest('.workspace-editor')) {
+          revealFrame = requestAnimationFrame(() => revealField(scroller, field));
         } else if ((sameField || height <= 52) && field instanceof HTMLTextAreaElement && field.closest('.chat-input')) {
           // 旋转后草稿重新折行，Chrome 还可能收起键盘。只跟随末尾光标，选区和中段交给系统。
           revealFrame = requestAnimationFrame(() => {

@@ -80,6 +80,7 @@
   [data-viewport-reduced] [data-motion="dialog"].grid {
     grid-template-rows: minmax(0, 1fr);
   }
+  [data-viewport-reduced] .subject-dialog-overlay { container: subject-window / size; }
   .subject-popover [cmdk-list] {
     max-height: min(360px, calc(var(--visible-height, 100dvh) - var(--subject-top, var(--header-height)) - 62px));
     overscroll-behavior: contain;
@@ -186,7 +187,7 @@
   [data-viewport-reduced] .chat-actions { padding: 2px 6px 6px; }
   [data-viewport-reduced] [data-ask-ai-sheet-handle] { height: 22px; }
 
-  /* 编辑时始终保留返回、保存和格式操作，横向滚动工具条给文字腾出高度。 */
+  /* 编辑时保留返回和保存。格式操作横向滚动，极矮时给源码让位。 */
   [data-viewport-reduced="inline"] [data-workspace-mode] {
     container: editing-window / size;
   }
@@ -293,12 +294,14 @@
     grid-template-rows: minmax(0, 1fr);
   }
   .search-palette .search-field { align-self: center; border-bottom: 0; }
-  .search-field + div {
+  .search-palette [cmdk-root] > .grid {
     grid-template-columns: minmax(0, 1fr);
     height: 100%;
     border-left: 1px solid rgb(var(--color-border-subtle));
   }
   .search-palette .search-preview { display: none; }
+  .search-palette .search-new-tab { display: inline-flex; }
+  .search-palette .search-snippet { display: -webkit-box; }
 }
 @container search-window (height <= 52px) {
   .search-results > [role="group"] { margin-block: 0; padding-block: 0; }
@@ -355,6 +358,7 @@
 }
 @container ask-window (height < 135px) {
   [data-ask-ai-toolbar], [data-ask-ai-toolbar] + div:not(.chat-composer) { display: none; }
+  .chat-composer > :is(.chat-draft-switch, [role="alert"]) { display: none; }
   [data-motion="sheet"] .chat-composer { margin-top: auto; }
   [data-motion="sheet"] .chat-input textarea { height: 44px; }
 }
@@ -372,6 +376,11 @@
 }
 @container editing-window (height < 320px) {
   .workspace-header, .editor-views, .editor-source > :last-child { display: none; }
+  /* 上下分屏放不下一行源码时临时让出预览区，保留已选视图和滚动状态。 */
+  @container editor (max-width: 680px) {
+    .editor-panes[data-view="split"] { grid-template-rows: minmax(0, 1fr); }
+    .editor-panes[data-view="split"] .editor-preview { display: none; }
+  }
   .workspace-page .workspace-toolbar { position: static; }
   .ingest-composer textarea {
     min-height: 44px;
@@ -391,7 +400,14 @@
   /* iOS 横屏的输入辅助条会覆盖第二行，令光标始终靠着可见的第一行。 */
   .workspace-editor .editor-panes { max-height: 30px; }
 }
-@container settings-window (height < 185px) {
+@container subject-window (height < 320px) {
+  /* 标题和页脚一起滚走，表单不再缩成零高的内层滚动区。 */
+  .subject-dialog { display: block; }
+}
+@container settings-window (height < 420px) {
+  .settings-savebar { position: static; }
+}
+@container settings-window (height < 320px) {
   .settings-window { flex-direction: row; }
   .settings-window > header { height: 100%; padding: 0; order: 1; }
   .settings-window > header h2 { display: none; }

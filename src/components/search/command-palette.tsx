@@ -265,7 +265,7 @@ function PageSearch({ close, open, motion }: { close: () => void; open: boolean;
             />
             {selected?.kind === 'page' && (
               <IconButton
-                className="md:hidden"
+                className="search-new-tab md:hidden"
                 aria-label={t('search.newTab')}
                 onClick={() => choose(selected, true)}
               >
@@ -436,7 +436,7 @@ function PageSearch({ close, open, motion }: { close: () => void; open: boolean;
                                   )}
                                 </span>
                                 {!recent && snippet && (
-                                  <span className="mt-1 line-clamp-2 text-xs leading-5 text-foreground-secondary [overflow-wrap:anywhere] md:hidden">
+                                  <span className="search-snippet mt-1 line-clamp-2 text-xs leading-5 text-foreground-secondary [overflow-wrap:anywhere] md:hidden">
                                     <Snippet text={snippet} />
                                   </span>
                                 )}

@@ -732,7 +732,7 @@ function ChatSession({
           </p>
         )}
         {!!alternatives?.length && (
-          <div className="mb-2 flex items-center justify-between gap-2 text-xs text-foreground-secondary">
+          <div className="chat-draft-switch mb-2 flex items-center justify-between gap-2 text-xs text-foreground-secondary">
             <span>{t('chat.draftAvailable')}</span>
             <button
               type="button"

@@ -73,6 +73,37 @@ it('编辑页可缩短工作台，弹层输入保持其背后的阅读视口，�
   }
 });
 
+it.each(['settings-panel', 'subject-dialog'])('键盘挤压 %s 后露出焦点，不带动正文或打断手动滚动', (name) => {
+  const { viewport } = setup();
+  const main = document.createElement('main');
+  main.id = 'main-content';
+  const panel = document.createElement('div');
+  panel.className = name;
+  panel.setAttribute('role', 'dialog');
+  const field = document.createElement('input');
+  panel.append(field);
+  main.append(panel);
+  document.body.append(main);
+  main.scrollTop = 42;
+  panel.getBoundingClientRect = () => new DOMRect(0, 6, 300, 108);
+  field.getBoundingClientRect = () => new DOMRect(12, 136, 276, 38);
+  try {
+    field.focus();
+    viewport.height = 120;
+    viewport.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(50);
+    expect(root.dataset.viewportReduced).toBe('overlay');
+    expect(panel.scrollTop).toBe(68);
+    panel.scrollTop = 220;
+    viewport.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(50);
+    expect(panel.scrollTop).toBe(220);
+    expect(main.scrollTop).toBe(42);
+  } finally {
+    main.remove();
+  }
+});
+
 it('横竖屏切换和卸载时取消迟到的帧，旧监听不能写回桌面样式', () => {
   const { viewport, rerender, unmount } = setup();
   viewport.height = 391;
