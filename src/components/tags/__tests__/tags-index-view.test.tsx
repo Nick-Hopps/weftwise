@@ -202,6 +202,33 @@ it.each([false, true])('从空搜索刷新后才输入，旧响应不能清掉�
   expect(result.current.searchParams.get('sort')).toBe('name');
 });
 
+it('本地筛选后点侧栏原链接，路由参数未变也恢复默认值，再后退恢复筛选', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  history.replaceState({}, '', '/tags');
+  // Next 在本地改地址期间仍提供初始参数，重新进入 /tags 后也相同。
+  readParams.mockImplementation(() => new URLSearchParams());
+  try {
+    const { result, rerender } = renderHook(useTagSearchParams);
+    act(() => result.current.updateSearchParams({ sort: 'name', q: 'alpha' }));
+    const filtered = location.href;
+    act(() => onRouterTransitionStart('/tags', 'push'));
+    rerender();
+    expect(result.current.query).toBe('alpha');
+    history.replaceState({}, '', '/tags');
+    rerender();
+    expect(result.current.query).toBe('');
+    expect(result.current.searchParams.toString()).toBe('');
+    act(() => result.current.updateSearchParams({ sort: 'recent' }));
+    expect(location.search).toBe('?sort=recent');
+    history.replaceState({}, '', filtered);
+    fireEvent.popState(window);
+    expect(result.current.query).toBe('alpha');
+    expect(result.current.searchParams.get('sort')).toBe('name');
+  } finally {
+    readParams.mockImplementation(() => new URLSearchParams(location.search));
+  }
+});
+
 it('连续停顿略长于输入延迟时，为路由同步留出历史写入次数，合并最后的筛选条件', () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   const write = vi.spyOn(history, 'replaceState');

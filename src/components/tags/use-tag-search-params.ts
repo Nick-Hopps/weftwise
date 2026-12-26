@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { usePathname, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { BEFORE_WORKSPACE_REFRESH, NAVIGATION_START } from '@/lib/workspace-navigation';
 
 type SearchParamValue = string | string[] | null;
@@ -13,7 +13,6 @@ const BURST_CREDIT = 3 * WRITE_INTERVAL;
 
 /** Tags 两个视图共用的 URL 状态更新器，保留 Subject 与其他未知参数。 */
 export function useTagSearchParams() {
-  const pathname = usePathname();
   const route = useSearchParams().toString();
   const [searchParams, setSearchParams] = useState(() => new URLSearchParams(route));
   const [query, setQuery] = useState(searchParams.get('q') ?? '');
@@ -68,12 +67,6 @@ export function useTagSearchParams() {
     };
   }, [restore, cancel]);
 
-  useEffect(() => {
-    // 只接收和地址栏一致的路由变化。旧路由迟到时保留尚未写入的新字。
-    if (pending.current?.from === window.location.href) return;
-    if (new URLSearchParams(window.location.search).toString() === route) restore();
-  }, [pathname, route, restore]);
-
   const flush = useCallback(() => {
     const job = pending.current;
     if (!job) return;
@@ -105,18 +98,26 @@ export function useTagSearchParams() {
     write(true);
   }, []);
 
-  // 刷新提交时 App Router 可能写回发起时的地址，甚至 pathname 和 route 都没有变化。
-  // 只修复本页本次刷新回写，沿用限流和重试。真正的导航、后退已在事件中清除标记。
+  // 本地筛选不触发路由渲染。再次进入 /tags 或刷新提交时，Next 给出的参数可能
+  // 始终未变，因此要在提交后核对真实地址，跳过自己的写入与还在等待的输入。
   useLayoutEffect(() => {
     const from = window.location.href;
     const latest = localAddress.current;
-    if (refreshOrigin.current !== from || !latest || latest === from) return;
-    const params = pending.current?.from === latest ? pending.current.params : new URL(latest).searchParams;
-    refreshOrigin.current = null;
-    localAddress.current = null;
-    cancel();
-    pending.current = { from, params };
-    flush();
+    if (from === latest || pending.current?.from === from) return;
+    if (refreshOrigin.current === from && latest) {
+      // 只修复本页本次刷新回写。真正的导航、后退已在事件中清除标记。
+      const params = pending.current?.from === latest ? pending.current.params : new URL(latest).searchParams;
+      refreshOrigin.current = null;
+      localAddress.current = null;
+      cancel();
+      pending.current = { from, params };
+      flush();
+      return;
+    }
+    const current = new URLSearchParams(window.location.search);
+    if (current.toString() === route && (searchParams.toString() !== route || query !== (current.get('q') ?? ''))) {
+      restore();
+    }
   });
 
   const updateSearchParams = useCallback((updates: Record<string, SearchParamValue>) => {
