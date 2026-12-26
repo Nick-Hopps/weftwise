@@ -18,7 +18,9 @@ function dragThumb() {
   vi.stubGlobal('cancelAnimationFrame', cancel);
   const view = render(<><ScrollbarAutohide /><div data-testid="list" /></>);
   const list = view.getByTestId('list');
-  Object.defineProperties(list, { scrollHeight: { value: 900 }, clientHeight: { value: 450 } });
+  Object.defineProperties(list, {
+    scrollHeight: { value: 900, configurable: true }, clientHeight: { value: 450 },
+  });
   vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 256, 450));
   const thumb = document.querySelector<HTMLElement>('.sb-thumb')!;
   thumb.setPointerCapture = vi.fn();
@@ -81,6 +83,46 @@ it('松手后静止悬停不再逐帧测量，尺寸变化按需更新，离开�
   vi.advanceTimersByTime(800);
   expect(thumb.hasAttribute('data-show')).toBe(false);
   expect(disconnect).toHaveBeenCalled();
+});
+
+it.each(['文字换行', '图片加载', '图片失败'])('悬停时仅内容增高，%s 触发一次测量', async cause => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const { list, thumb, move, tick, view } = dragThumb();
+  const text = document.createTextNode('半句');
+  const media = document.createElement('img');
+  list.append(text, media);
+  const outside = document.createElement('div');
+  const other = document.createTextNode('其他内容');
+  outside.append(other);
+  view.container.append(outside);
+  move('pointerup');
+  vi.advanceTimersByTime(800);
+  await Promise.resolve();
+  tick();
+  expect(thumb.style.height).toBe('223px');
+  const rect = vi.mocked(list.getBoundingClientRect);
+  rect.mockClear();
+  other.data += '更新';
+  fireEvent.load(outside);
+  await Promise.resolve();
+  tick();
+  expect(rect).not.toHaveBeenCalled();
+
+  Object.defineProperty(list, 'scrollHeight', { value: 1800 });
+  if (cause === '文字换行') text.data += '续写';
+  else if (cause === '图片加载') fireEvent.load(media);
+  else fireEvent.error(media);
+  await Promise.resolve();
+  tick();
+  expect(thumb.style.height).toBe('111.5px');
+  tick();
+  expect(rect).toHaveBeenCalledOnce();
+  fireEvent.blur(window);
+  text.data = '已关闭';
+  fireEvent.load(media);
+  await Promise.resolve();
+  tick();
+  expect(rect).toHaveBeenCalledOnce();
 });
 
 it('悬停时祖先仅平移而尺寸不变，样式变化和过渡结束均能更新位置', async () => {

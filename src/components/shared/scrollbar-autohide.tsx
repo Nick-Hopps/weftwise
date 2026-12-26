@@ -46,14 +46,19 @@ export function ScrollbarAutohide() {
       if (activeEl && !frame) frame = requestAnimationFrame(follow);
     };
     const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
-    // 祖先平移不触发 ResizeObserver。静止悬停时仅跟踪容器和祖先的样式。
-    const placement = new MutationObserver(schedule);
-    const onTransitionEnd = (event: Event) => {
-      if (activeEl && event.target instanceof Element && event.target.contains(activeEl)) schedule();
+    // 祖先平移、文字换行和图片加载可改变位置或内容高度，不一定改变容器自身尺寸。
+    const placement = new MutationObserver(records => {
+      if (records.some(record => record.target !== thumb)) schedule();
+    });
+    const layoutEvents = ['transitionend', 'load', 'error'] as const;
+    const onLayoutChange = (event: Event) => {
+      const target = event.target;
+      if (!activeEl || !(target instanceof Element) || target === thumb) return;
+      if (activeEl.contains(target) || target.contains(activeEl)) schedule();
     };
     const stopWatchingPlacement = () => {
       placement.disconnect();
-      document.removeEventListener('transitionend', onTransitionEnd, true);
+      for (const type of layoutEvents) document.removeEventListener(type, onLayoutChange, true);
     };
 
     // 仅滑块可见时跟踪模态层的结构与可见性。同步事件也需消费尚未派发的记录。
@@ -157,10 +162,13 @@ export function ScrollbarAutohide() {
         // 收尾时合入本帧尚未绘制的布局变化。
         follow();
         if (!activeEl) return;
-        for (let node: Element | null = activeEl; node; node = node.parentElement) {
+        placement.observe(activeEl, {
+          subtree: true, characterData: true, attributeFilter: ['style', 'class'],
+        });
+        for (let node = activeEl.parentElement; node; node = node.parentElement) {
           placement.observe(node, { attributeFilter: ['style', 'class'] });
         }
-        document.addEventListener('transitionend', onTransitionEnd, true);
+        for (const type of layoutEvents) document.addEventListener(type, onLayoutChange, true);
       }, IDLE_MS);
       schedule();
     };
