@@ -77,7 +77,7 @@ export function useJobStream(
     terminalRef.current = false;
     reconnectAttemptsRef.current = 0;
 
-    let source: EventSource | null = null;
+    let disconnect: (() => void) | undefined;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let closed = false;
 
@@ -101,10 +101,10 @@ export function useJobStream(
       const qs = params.toString();
       const url = `/api/jobs/${jobId}/events${qs ? `?${qs}` : ''}`;
 
-      source = new EventSource(url);
+      const source = new EventSource(url);
 
       const handleEvent = (event: MessageEvent, eventType: string) => {
-        if (closed) return;
+        if (closed || disconnect !== release) return;
         let parsed: Record<string, unknown> = {};
         try {
           parsed = JSON.parse(event.data) as Record<string, unknown>;
@@ -150,7 +150,7 @@ export function useJobStream(
         // 回放里的 job:failed 可能紧接一次重试。只有服务端独立发出的 final 能关闭。
         if (isAuthoritativeTerminal(eventType, event.lastEventId)) {
           terminalRef.current = true;
-          source?.close();
+          release();
         }
       };
 
@@ -260,24 +260,22 @@ export function useJobStream(
         ...POSTCONDITION_JOB_EVENT_TYPES,
       ];
 
-      const listeners: Array<{ type: string; handler: (e: Event) => void }> = [];
-
-      for (const eventType of namedEventTypes) {
-        const handler = (e: Event) => {
-          handleEvent(e as MessageEvent, eventType);
-        };
-        source.addEventListener(eventType, handler);
-        listeners.push({ type: eventType, handler });
-      }
+      // 每次重连只管理自己的源。旧回调即使已排入事件队列也不能操作新连接。
+      const onNamed = (event: Event) => handleEvent(event as MessageEvent, event.type);
+      const release = () => {
+        if (disconnect !== release) return;
+        disconnect = undefined;
+        for (const type of namedEventTypes) source.removeEventListener(type, onNamed);
+        source.onmessage = null;
+        source.onerror = null;
+        source.close();
+      };
+      disconnect = release;
+      for (const type of namedEventTypes) source.addEventListener(type, onNamed);
 
       source.onerror = () => {
-        if (closed) return;
-
-        // Clean up the current connection
-        for (const { type, handler } of listeners) {
-          source?.removeEventListener(type, handler);
-        }
-        source?.close();
+        if (closed || disconnect !== release) return;
+        release();
 
         // Auto-reconnect only for a transient drop of a live job — never once
         // we've latched terminal, and never past the cap (refs avoid stale
@@ -305,7 +303,7 @@ export function useJobStream(
     return () => {
       closed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
-      source?.close();
+      disconnect?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobId, reconnectKey, history]);
