@@ -250,7 +250,23 @@ it('手机旋转或来源列表晚到时保证当前文章完整可见，用户�
     bottom = 230;
     act(() => resize());
     expect(list.scrollTop).toBe(270);
+    // 末篇位于滚动区下沿。转竖屏时浏览器会先把位置限制在更小的最大值。
+    Object.defineProperties(list, {
+      scrollHeight: { value: 400 },
+      clientHeight: { get: () => bottom - 100 },
+    });
+    bottom = 380;
+    list.scrollTop = list.scrollHeight - list.clientHeight;
+    fireEvent.scroll(list);
+    act(() => resize());
+    expect(list.scrollTop).toBe(120);
+    bottom = 230;
+    act(() => resize());
+    expect(list.scrollTop).toBe(270);
+
+    // 真实滚动发生在重新布局之前，即使随后限位、来源晚到也不要抢回当前项。
     list.scrollTop = 140;
+    fireEvent.scroll(list);
     bottom = 250;
     act(() => resize());
     expect(list.scrollTop).toBe(140);

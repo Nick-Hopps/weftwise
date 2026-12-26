@@ -148,7 +148,13 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
   const totalAll = visiblePages.length;
   const currentSlug = wikiSlugFromPath(pathname);
   const pageList = useRef<HTMLDivElement>(null);
-  const aligned = useRef<{ link: Element; top: number } | null>(null);
+  const aligned = useRef<{
+    link: Element;
+    scroller: HTMLElement;
+    top: number;
+    height: number;
+    manual: boolean;
+  } | null>(null);
   const sourceCount = mobile ? sources.length : 0;
   useLayoutEffect(() => {
     const list = pageList.current;
@@ -164,21 +170,37 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
     // WebKit 在抽屉入场时可能忽略屏外链接的 scrollIntoView。
     // 只调整本地滚动区。来源晚到时补齐位置，用户已经滚动则不打断。
     const sidebar = list.closest('aside');
-    const top = () => list.scrollTop + (sidebar?.scrollTop ?? 0);
+    // 旋转后滚动区可能换成整栏，浏览器也会把末尾位置限制到新的上限。
+    // 只有同一滚动区尺寸未变时的位移才代表用户已开始浏览其他条目。
+    const rememberScroll = () => {
+      const prev = aligned.current;
+      if (!prev || prev.link !== link || prev.manual) return;
+      if (prev.scroller.scrollTop !== prev.top && prev.scroller.clientHeight === prev.height) {
+        prev.manual = true;
+      }
+    };
     const align = () => {
-      if (aligned.current?.link === link && top() !== aligned.current.top) return;
-      const scroller = sidebar && sidebar.scrollHeight > sidebar.clientHeight ? sidebar : list;
+      const scroller = sidebar && getComputedStyle(sidebar).overflowY === 'auto' ? sidebar : list;
+      if (aligned.current?.scroller === scroller) rememberScroll();
+      if (aligned.current?.link === link && aligned.current.manual) return;
       const bounds = scroller.getBoundingClientRect();
       const row = link.getBoundingClientRect();
       if (row.top < bounds.top) scroller.scrollTop += Math.floor(row.top - bounds.top);
       else if (row.bottom > bounds.bottom) scroller.scrollTop += Math.ceil(row.bottom - bounds.bottom);
-      aligned.current = { link, top: top() };
+      aligned.current = { link, scroller, top: scroller.scrollTop, height: scroller.clientHeight, manual: false };
     };
     align();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(align);
     observer.observe(list);
-    return () => observer.disconnect();
+    if (sidebar) observer.observe(sidebar);
+    list.addEventListener('scroll', rememberScroll);
+    sidebar?.addEventListener('scroll', rememberScroll);
+    return () => {
+      observer.disconnect();
+      list.removeEventListener('scroll', rememberScroll);
+      sidebar?.removeEventListener('scroll', rememberScroll);
+    };
   }, [active, currentSlug, subjectId, allPages, mobile, sourceCount]);
   const isActive = (slug: string) => currentSlug === slug;
   const navItem = (href: string, Icon: typeof Compass, name: string, count = 0) => {
