@@ -57,7 +57,8 @@ export function SettingsForm({
   const { t } = useI18n();
   const [state, setState] = useState<'idle' | 'saving' | 'error' | 'conflict' | 'saved'>('idle');
   const busy = state === 'saving';
-  const conflict = state === 'conflict' || (accountChanged && !busy && state !== 'error');
+  const conflict = state === 'conflict' || (accountChanged && !busy);
+  const review = conflict && dirty;
   useEffect(() => {
     report(id, dirty || busy);
   }, [report, id, dirty, busy]);
@@ -85,7 +86,7 @@ export function SettingsForm({
         <div className="min-w-0 flex-1 text-xs leading-5 text-foreground-secondary">
           {conflict || (state === 'error' && valid) ? (
             <p role="alert" className="text-danger">
-              {t(conflict ? 'settings.web.accountChanged' : 'settings.saveError')}
+              {t(!conflict ? 'settings.saveError' : review ? 'settings.web.accountChanged' : 'settings.web.draftDiscarded')}
             </p>
           ) : (
             <span role="status">
@@ -114,7 +115,7 @@ export function SettingsForm({
           </Button>
         )}
         <Button type="button" loading={busy} disabled={!valid || !dirty || busy} onClick={() => void commit()}>
-          {t(conflict ? 'settings.web.confirmChanges' : 'settings.apply')}
+          {t(review ? 'settings.web.confirmChanges' : 'settings.apply')}
         </Button>
       </div>
     </div>

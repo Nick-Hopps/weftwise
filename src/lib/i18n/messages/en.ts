@@ -409,6 +409,7 @@ export const en = {
   'settings.web.choose': 'Choose a model account',
   'settings.web.pausedRemote': 'Search is paused because the previous account is unavailable. On the computer running Weftwise, open Settings via localhost to choose another account. If none are available, confirm a separate search key or enter a new one.',
   'settings.web.paused': 'Search is paused because the previous account is unavailable. Choose an account and save.',
+  'settings.web.draftDiscarded': 'Search settings changed. Outdated edits were discarded. To make changes, edit again.',
   'settings.web.confirmChanges': 'Confirm and save',
   'settings.web.accountChanged': 'Search settings changed. Review the provider and billing account before saving again.',
   'settings.web.removeKey': 'Remove saved search key',

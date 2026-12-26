@@ -270,7 +270,7 @@ export function WebPanel({ settings, write, report }: Props) {
   // 密钥编辑只在未撤销时固定目标，主动选择的服务独立保留。
   const [selection, setSelection] = useState<SearchTarget>();
   const [draft, setDraft] = useState<SearchDraft>();
-  const [changed, setChanged] = useState(false);
+  const [notice, setNotice] = useState<'review' | 'discarded'>();
   const target = draft ?? selection;
   const provider = target?.provider ?? settings.webSearchProvider;
   const revision = settings.webSearchAccountRevisions?.[provider];
@@ -291,7 +291,7 @@ export function WebPanel({ settings, write, report }: Props) {
     // 后台刷新也可能切换计费账号。旧勾选、密钥或手选草稿不可转用于新配置。
     setDraft(undefined);
     if (selection) setSelection({ provider, revision });
-    setChanged(true);
+    setNotice('review');
   }
   if (selection?.provider === settings.webSearchProvider) setSelection(undefined);
   const independent = !account || account.profiles?.length === 0;
@@ -312,10 +312,14 @@ export function WebPanel({ settings, write, report }: Props) {
   if (patch.webSearchProvider && target?.revision) patch.webSearchAccountRevision = target.revision;
   const needsAccount = switching && !!account && !configured && !draft;
   if (max !== null && max !== settings.webSearchMaxResults) patch.webSearchMaxResults = max;
+  const dirty = max === null || Object.keys(patch).length > 0;
+  // 草稿已全部撤销时只提示结果。之后的新编辑无需再次确认这次变更。
+  if (notice === 'review' && !dirty) setNotice('discarded');
+  if (notice === 'discarded' && dirty) setNotice(undefined);
   const reset = () => {
     setSelection(undefined);
     setDraft(undefined);
-    setChanged(false);
+    setNotice(undefined);
     setLimit(undefined);
   };
   const clearKey = canRemove && (
@@ -332,8 +336,8 @@ export function WebPanel({ settings, write, report }: Props) {
   return (
     <SettingsForm
       id="web"
-      accountChanged={changed}
-      dirty={max === null || Object.keys(patch).length > 0}
+      accountChanged={!!notice}
+      dirty={dirty}
       valid={max !== null && !needsAccount}
       report={report}
       reset={reset}
@@ -347,7 +351,7 @@ export function WebPanel({ settings, write, report }: Props) {
             const next = WebSearchProviderSchema.parse(e.target.value);
             setSelection({ provider: next, revision: settings.webSearchAccountRevisions?.[next] });
             setDraft(undefined);
-            setChanged(false);
+            setNotice(undefined);
           }}
         >
           {WebSearchProviderSchema.options.map(id => (

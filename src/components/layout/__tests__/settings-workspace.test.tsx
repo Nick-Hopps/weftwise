@@ -990,3 +990,51 @@ it('暂停期间勾选的清除在后台刷新后失效，不能误删刚恢复�
   click('Confirm and save');
   await waitFor(() => expect(writes).toEqual([{ webSearchMaxResults: 9 }]));
 });
+
+it('非本机保存遇到 503 后刷新为另一计费账号，重试前必须核对', async () => {
+  Object.assign(data, {
+    webSearchConfiguredProviders: ['tavily', 'deepseek'], webSearchAccountRevisions: { deepseek: 'rev-a' },
+    webSearchModelAccounts: [{ provider: 'deepseek', missing: false, hasIndependentKey: false }],
+  });
+  mount();
+  click('Web search');
+  change(screen.getByLabelText('Search provider'), 'deepseek');
+  change(screen.getByRole('spinbutton'), '9');
+  data = { ...data, webSearchAccountRevisions: { deepseek: 'rev-b' } };
+  request.mockResolvedValueOnce(Response.json({ error: 'unavailable' }, { status: 503 }));
+  click('Save changes');
+  await screen.findByRole('button', { name: 'Confirm and save' });
+  expect(screen.getByRole('alert').textContent).toMatch(/billing account/i);
+  expect(put()).toHaveLength(1);
+  expect(JSON.parse(String(put()[0][1]?.body))).toEqual({
+    webSearchProvider: 'deepseek', webSearchAccountRevision: 'rev-a', webSearchMaxResults: 9,
+  });
+  click('Confirm and save');
+  await waitFor(() => expect(writes).toEqual([{
+    webSearchProvider: 'deepseek', webSearchAccountRevision: 'rev-b', webSearchMaxResults: 9,
+  }]));
+});
+
+it('撤销过期清除后没有其他草稿，说明已撤销，无需点击保存', async () => {
+  Object.assign(data, {
+    webSearchProvider: 'deepseek', webSearchConfigured: false, webSearchAccountRevisions: { deepseek: 'paused' },
+    webSearchModelAccounts: [{ provider: 'deepseek', profiles: [], missing: true, hasIndependentKey: true }],
+  });
+  mount();
+  click('Web search');
+  fireEvent.click(screen.getByLabelText('Remove saved search key'));
+  data = {
+    ...data, webSearchConfigured: true, webSearchModelAccounts: [], webSearchAccountRevisions: { deepseek: 'active' },
+  };
+  act(() => { client.setQueryData(['app-settings'], data); });
+  expect((await screen.findByRole('alert')).textContent).toMatch(/discarded.*edit again/i);
+  expect(screen.queryByRole('button', { name: 'Confirm and save' })).toBeNull();
+  expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
+  expect(put()).toHaveLength(0);
+  fireEvent.click(screen.getByRole('checkbox'));
+  click('Save changes');
+  await waitFor(() => expect(writes).toEqual([{
+    webSearchProvider: 'deepseek', webSearchAccountRevision: 'active', webSearchApiKey: '',
+  }]));
+});
