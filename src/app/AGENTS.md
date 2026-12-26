@@ -16,7 +16,7 @@
 
 ## 核心约束与边界
 
-- **探索首页** 局部图的空白处允许浏览器纵向滚动与双指缩放。扩大节点触控区时，`map-label` 的平移原点须匹配节点半径。横屏时给缩放工具留出空间，双栏预览与图谱等高。
+- **探索首页** 局部图的空白处允许浏览器纵向滚动与双指缩放。扩大节点触控区时，`map-label` 的平移原点须匹配节点半径。中心点与周边节点共用直径，供拖动、缩放和旋转时校验间距。横屏时给缩放工具留出空间，双栏预览与图谱等高。
 
 - **鉴权与 CSRF**：写接口与敏感读接口顶部必须调用 `requireAuth(request)`；浏览器发起的 POST/PUT/PATCH/DELETE 同时调用 `requireCsrf(request)`。SSE 因 EventSource 无法发自定义 header，允许 `?apiKey=` 兜底（`src/server/middleware/auth.ts`）。
 - **Subject 解析**：工作区上下文路由统一调用 `resolveSubjectFromRequest(request, { required, body })`（ID 优先于 slug；未知 ID 404；缺失且 `required: true` 返回 400，非必填走只读 `getFallbackSubject()`）。路径资源 ID 路由按实体归属校验，跨 subject 统一 404。

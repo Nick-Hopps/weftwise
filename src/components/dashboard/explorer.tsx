@@ -264,27 +264,35 @@ function Neighborhood({
     });
   }, [neighbors]);
   const field = useMapMotion(current.slug, points);
-  const [size, setSize] = useState({ width: 680, height: 308 });
+  const [size, setSize] = useState({ width: 680, height: 308, clearance: 40 });
   useLayoutEffect(() => {
     const el = field.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const measure = () => {
       const { clientWidth: width, clientHeight: height } = el;
-      if (width && height) setSize((old) => old.width === width && old.height === height ? old : { width, height });
+      const clearance = Math.max(40, center.current?.offsetWidth ?? 0);
+      if (!width || !height) return;
+      setSize((old) => old.width === width && old.height === height && old.clearance === clearance
+        ? old
+        : { width, height, clearance });
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
+    if (center.current) observer.observe(center.current);
     return () => observer.disconnect();
-  }, [field]);
+  }, [field, center]);
   const initial = { slug: current.slug, zoom: 1, x: 0, y: 0, offsets: new Map<string, Position>() };
   const [moved, setMoved] = useState(initial);
   const view = moved.slug === current.slug ? moved : initial;
   const pressed = useRef(false);
   const dragging = useRef(false);
   const startDrag = usePointerDrag(true);
+  const offsets = view.offsets.size
+    ? fitMapOffsets([{ page: current, x: 50, y: 47 }, ...points], view, size)
+    : view.offsets;
   const position = (page: Page, base: Position) => {
-    const shift = view.offsets.get(page.slug);
+    const shift = offsets.get(page.slug);
     return {
       page,
       x: 50 + (base.x - 50) * view.zoom + view.x + (shift?.x ?? 0),
@@ -335,6 +343,7 @@ function Neighborhood({
     const diameter = handle?.offsetWidth ?? 0;
     const edge = Math.max(18, diameter / 2);
     const clearance = Math.max(40, diameter);
+    if (handle && clearance !== size.clearance) setSize({ width, height, clearance });
     const x = e.clientX,
       y = e.clientY;
     pressed.current = true;
@@ -358,10 +367,10 @@ function Neighborhood({
           all.some((p) => p !== point && Math.hypot((p.x * width) / 100 - px, (p.y * height) / 100 - py) < clearance)
         )
           return;
-        const offsets = new Map(view.offsets);
+        const next = new Map(offsets);
         const old = offsets.get(node);
-        offsets.set(node, { x: (old?.x ?? 0) + (dx / width) * 100, y: (old?.y ?? 0) + (dy / height) * 100 });
-        setMoved({ ...view, offsets });
+        next.set(node, { x: (old?.x ?? 0) + (dx / width) * 100, y: (old?.y ?? 0) + (dy / height) * 100 });
+        setMoved({ ...view, offsets: next });
       } else
         setMoved({
           ...view,
@@ -516,6 +525,35 @@ function curve(a: Position, b: Position, bend: number) {
 }
 
 type Position = { x: number; y: number };
+
+// 缩放或旋转导致热区相交时，按比例收回拖动偏移。空间恢复后仍能回到原位置。
+function fitMapOffsets(
+  points: Array<Position & { page: Page }>,
+  { offsets, zoom }: { offsets: Map<string, Position>; zoom: number },
+  { width, height, clearance }: { width: number; height: number; clearance: number },
+) {
+  // 平移不改变间距。最多九个点，仅出现碰撞时才二分查找安全比例。
+  const overlaps = (scale: number) => {
+    const centers = points.map(({ page, x, y }) => {
+      const offset = offsets.get(page.slug);
+      return {
+        x: (x * zoom + (offset?.x ?? 0) * scale) * width / 100,
+        y: (y * zoom + (offset?.y ?? 0) * scale) * height / 100,
+      };
+    });
+    return centers.some((a, i) =>
+      centers.some((b, j) => i < j && Math.hypot(a.x - b.x, a.y - b.y) < clearance),
+    );
+  };
+  if (!overlaps(1)) return offsets;
+  let safe = 0, blocked = 1;
+  for (let i = 0; i < 12; i++) {
+    const mid = (safe + blocked) / 2;
+    if (overlaps(mid)) blocked = mid;
+    else safe = mid;
+  }
+  return new Map(Array.from(offsets, ([slug, p]) => [slug, { x: p.x * safe, y: p.y * safe }]));
+}
 
 /** 同一页面的圆点从旧位置过渡到新位置。文字和点击区域始终在目标位置。 */
 function useMapMotion(slug: string, points: Array<Position & { page: Page }>) {

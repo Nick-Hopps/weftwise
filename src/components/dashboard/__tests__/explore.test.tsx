@@ -222,6 +222,38 @@ it.each([44, 32])('按 %i px 的实际热区约束节点，避免重叠或裁去
   }
 });
 
+it('拖近中心后连续缩小仍留足触控直径，再次拖动和复位以屏幕位置为准', () => {
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  try {
+    render(<Explorer data={model()} subjectSlug="ml" />);
+    const field = screen.getByRole('group', { name: 'Connected pages' });
+    const node = within(field).getByRole('button', { name: 'Explore GAMMA' });
+    Object.defineProperty(node, 'offsetWidth', { value: 44 });
+    const x = () => (parseFloat(node.style.left) * 680) / 100;
+    const move = (dx: number) => {
+      fireEvent.pointerDown(node, { button: 0, clientX: 300, clientY: 145 });
+      fireEvent.pointerMove(window, { clientX: 300 + dx, clientY: 145 });
+      fireEvent.pointerUp(window);
+    };
+    const start = x();
+    move(340 + 56 - start);
+    expect(x()).toBeCloseTo(396);
+    const shrink = screen.getByRole('button', { name: 'Zoom out' });
+    for (let i = 0; i < 2; ++i) {
+      fireEvent.click(shrink);
+      expect(x() - 340).toBeGreaterThanOrEqual(44);
+      expect(x() - 340).toBeLessThanOrEqual(56);
+    }
+    const afterZoom = x();
+    move(18);
+    expect(x()).toBeCloseTo(afterZoom + 18);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset map' }));
+    expect(x()).toBeCloseTo(start);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each(['pointercancel', 'blur', 'resize'])('局部图位移后收到 %s 时还原本次拖动并忽略迟到的指针事件', (end) => {
   vi.stubGlobal('PointerEvent', MouseEvent);
   vi.stubGlobal('innerWidth', 390);
