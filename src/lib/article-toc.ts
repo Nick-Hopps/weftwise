@@ -61,6 +61,7 @@ function headingId(text: string): string {
 
 export function annotateArticleHeadings(tree: Root): ArticleTocHeading[] {
   const counts = new Map<string, number>();
+  const used = new Set<string>();
   const headings: ArticleTocHeading[] = [];
 
   for (const node of tree.children) {
@@ -70,7 +71,12 @@ export function annotateArticleHeadings(tree: Root): ArticleTocHeading[] {
     const baseId = headingId(text);
     const count = (counts.get(baseId) ?? 0) + 1;
     counts.set(baseId, count);
-    const id = count === 1 ? baseId : `${baseId}-${count}`;
+    const preferred = count === 1 ? baseId : `${baseId}-${count}`;
+    // “Plan 2”与第二个“Plan”都想用 plan-2。原锚点仍指向首项。
+    // 标题归一化不会产生连续短横线，冲突后缀不会占用其他标题的旧 ID。
+    let id = preferred;
+    for (let suffix = 2; used.has(id); suffix++) id = `${preferred}--${suffix}`;
+    used.add(id);
     const data = (node.data ?? {}) as HeadingData;
     const depth = node.depth as ArticleTocHeading['depth'];
     node.data = {

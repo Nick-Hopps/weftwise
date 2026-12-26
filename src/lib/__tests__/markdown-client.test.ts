@@ -14,6 +14,7 @@ vi.mock('@/components/wiki/wiki-link', async () => {
 });
 
 import { renderMarkdown } from '../markdown-client';
+import { extractArticleToc } from '../article-toc';
 
 const toHtml = (el: ReactElement) => renderToStaticMarkup(el);
 
@@ -143,6 +144,20 @@ describe('renderMarkdown — GFM 表格渲染', () => {
 });
 
 describe('renderMarkdown — 正文标题锚点', () => {
+  it.each([
+    ['Plan 2', 'Plan', 'Plan', 'Plan 2 2', 'Plan', 'Plan 2'],
+    ['Plan', 'Plan', 'Plan 2', 'Plan 2 2', 'Plan', 'Plan 2'],
+  ])('标题后缀冲突仅调整后出现的重复 ID，保留已可访问的锚点（首项 %s）', (...titles) => {
+    const md = titles.map(title => '## ' + title).join('\n\n');
+    const ids = extractArticleToc(md).map(heading => heading.id);
+    const html = toHtml(renderMarkdown(md, undefined, { headingAnchors: true }));
+    expect(Array.from(html.matchAll(/<h2 id="([^"]+)"/g), m => m[1])).toEqual(ids);
+    expect(new Set(ids).size).toBe(titles.length);
+    expect(ids.slice(0, 2)).toEqual(titles[0] === 'Plan 2' ? ['plan-2', 'plan'] : ['plan', 'plan-2']);
+    expect(ids[3]).toBe('plan-2-2');
+    expect(ids[4]).toBe('plan-3');
+  });
+
   it('默认不为复用渲染表面注入标题 ID', () => {
     const html = toHtml(renderMarkdown('## Overview'));
     expect(html).toContain('<h2>Overview</h2>');

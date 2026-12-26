@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getActiveHeadingId } from '@/components/wiki/article-toc';
+import { extractArticleToc } from '@/lib/article-toc';
 
 describe('getActiveHeadingId', () => {
   const positions = [
@@ -40,5 +41,15 @@ describe('getActiveHeadingId', () => {
     }));
     expect(getActiveHeadingId(headings, 400)).toBe('801');
     expect(reads).toBeLessThanOrEqual(11);
+  });
+
+  it('自然带数字的标题与重复标题共存时，目录二分仍选中当前章节', () => {
+    const titles = ['Plan 2', 'Now', 'Plan', 'Plan', 'End 1', 'End 2', 'End 3'];
+    const headings = extractArticleToc(titles.map(title => '## ' + title).join('\n\n'));
+    // 目录通过 getElementById 读取首个同名节点的坐标。
+    const positions = headings.map(({ id }) => ({ id, top: 100 * headings.findIndex(h => h.id === id) }));
+    expect(getActiveHeadingId(positions, 150)).toBe('now');
+    expect(getActiveHeadingId(positions, 350)).toBe(headings[3].id);
+    expect(headings[3].id).not.toBe(headings[0].id);
   });
 });
