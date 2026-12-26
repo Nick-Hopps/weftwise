@@ -112,12 +112,25 @@ export function useMobileViewport(active: boolean) {
             for (const type of ['pointerdown', 'touchmove', 'wheel', 'keydown']) {
               document.addEventListener(type, cancelReveal, { capture: true, passive: true, signal: intent.signal });
             }
-            settleTimer = window.setTimeout(() => {
+            // Chromium 的聚焦滚动可能在补查时仍在运行。等连续 40ms 没有滚动再处理，最多跟随 240ms。
+            const deadline = performance.now() + 240;
+            let quietAt = 0;
+            scroller.addEventListener('scroll', () => { quietAt = performance.now() + 40; }, {
+              passive: true,
+              signal: intent.signal,
+            });
+            const settle = () => {
+              const remaining = Math.min(deadline, quietAt) - performance.now();
+              if (remaining > 0) {
+                settleTimer = window.setTimeout(settle, Math.ceil(remaining));
+                return;
+              }
               cancelReveal();
               if (field.selectionStart !== field.value.length) return;
               revealDraftEnd(field);
               revealField(scroller, field);
-            }, 80);
+            };
+            settleTimer = window.setTimeout(settle, 80);
           });
         } else if ((sameField || height <= 52) && field instanceof HTMLTextAreaElement && field.closest('.chat-input')) {
           // 旋转后 Chrome 还可能收起键盘。

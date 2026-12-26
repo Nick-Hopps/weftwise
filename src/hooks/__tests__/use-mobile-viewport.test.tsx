@@ -337,6 +337,37 @@ it.each(['settings-panel', 'main-content'])('%s 在首帧之后又被输入法�
   }
 });
 
+it.each([false, true])('设置聚焦滚动持续到 170ms，等停稳后补查，手动接管 %s', (manual) => {
+  const { viewport } = setup();
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
+  const panel = document.createElement('div');
+  panel.className = 'settings-panel';
+  const field = document.createElement('textarea');
+  field.value = '末行';
+  panel.append(field);
+  document.body.append(panel);
+  try {
+    panel.getBoundingClientRect = () => new DOMRect(0, 0, 300, 200);
+    field.getBoundingClientRect = () => new DOMRect(0, 50 - panel.scrollTop, 280, 100);
+    field.focus();
+    viewport.height = 240;
+    viewport.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(50);
+    for (let i = 1; i <= 6; i++) {
+      vi.advanceTimersByTime(20);
+      if (manual && i === 4) panel.dispatchEvent(new Event('touchmove', { bubbles: true }));
+      panel.scrollTop = i * 30;
+      panel.dispatchEvent(new Event('scroll'));
+    }
+    vi.advanceTimersByTime(70);
+    if (manual) expect(panel.scrollTop).toBe(180);
+    else expect(field.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+  } finally {
+    clock.mockRestore();
+    panel.remove();
+  }
+});
+
 it('横屏问答只剩一行时露出末尾光标，不打断中段修改、手动回看或已失焦的草稿', () => {
   const { viewport } = setup();
   const dialog = document.createElement('div');
