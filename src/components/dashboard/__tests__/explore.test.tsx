@@ -226,6 +226,41 @@ it.each(['pointercancel', 'blur', 'resize'])('局部图位移后收到 %s 时还
   }
 });
 
+it('触屏和鼠标各有主指针时，只有发起拖动的指针能移动或结束局部图手势', () => {
+  class MixedPointer extends MouseEvent {
+    isPrimary = true;
+    pointerId: number;
+    pointerType: string;
+    constructor(type: string, init: PointerEventInit) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 1;
+      this.pointerType = this.pointerId === 1 ? 'touch' : 'mouse';
+    }
+  }
+  vi.stubGlobal('PointerEvent', MixedPointer);
+  try {
+    render(<Explorer data={model()} subjectSlug="ml" />);
+    const field = screen.getByRole('group', { name: 'Connected pages' });
+    const node = within(field).getByRole('link', { name: 'Read BETA' });
+    const initial = node.style.left;
+    fireEvent.pointerDown(field, { clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(window, { clientX: 128, clientY: 100 });
+    const moved = node.style.left;
+    expect(moved).not.toBe(initial);
+    fireEvent.pointerDown(field, { pointerId: 2, clientX: 80, clientY: 80 });
+    fireEvent.pointerMove(window, { pointerId: 2, clientX: 150, clientY: 80 });
+    fireEvent.pointerUp(window, { pointerId: 2 });
+    expect(node.style.left).toBe(moved);
+    fireEvent.pointerMove(window, { clientX: 145, clientY: 100 });
+    expect(parseFloat(node.style.left)).toBeGreaterThan(parseFloat(moved));
+    fireEvent.pointerCancel(window);
+    expect(node.style.left).toBe(initial);
+    expect(field.style.userSelect).toBe('');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('手机轻触节点容许手指微移，纵滑页面不拖动背景，第二指不接管横拖', () => {
   class TouchPointer extends MouseEvent {
     pointerType = 'touch';

@@ -280,6 +280,7 @@ function Neighborhood({
   const initial = { slug: current.slug, zoom: 1, x: 0, y: 0, offsets: new Map<string, Position>() };
   const [moved, setMoved] = useState(initial);
   const view = moved.slug === current.slug ? moved : initial;
+  const pressed = useRef(false);
   const dragging = useRef(false);
   const startDrag = usePointerDrag(true);
   const position = (page: Page, base: Position) => {
@@ -325,11 +326,13 @@ function Neighborhood({
   const pointStyle = (p: Position) => ({ left: p.x + '%', top: p.y + '%' });
   const clamp = (n: number, limit: number) => Math.min(limit, Math.max(-limit, n));
   const drag = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.isPrimary === false || e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    // 触屏、鼠标和笔各自都可以有主指针，同一次拖动只允许一个起点。
+    if (pressed.current || e.isPrimary === false || e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
     const touch = e.pointerType === 'touch';
     const node = (e.target as Element).closest<HTMLElement>('[data-node]')?.dataset.node;
     const x = e.clientX,
       y = e.clientY;
+    pressed.current = true;
     dragging.current = false;
     startDrag(e.pointerId, 'grabbing', (event) => {
       const dx = event.clientX - x,
@@ -364,6 +367,7 @@ function Neighborhood({
       styleTarget: touch ? e.currentTarget : undefined,
       cancelOnResize: true,
       finish: (event) => {
+        pressed.current = false;
         if (event?.type !== 'pointerup' && dragging.current) setMoved(view);
       },
     });
@@ -378,10 +382,10 @@ function Neighborhood({
         className="map-field relative isolate min-h-0 flex-1 overflow-hidden"
         onPointerDown={drag}
         onClickCapture={(e) => {
-          if (e.detail && dragging.current) {
+          if (e.detail && (pressed.current || dragging.current)) {
             e.preventDefault();
             e.stopPropagation();
-            dragging.current = false;
+            if (!pressed.current) dragging.current = false;
           }
         }}
       >
