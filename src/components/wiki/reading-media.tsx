@@ -210,12 +210,12 @@ function ImageViewer({ src, caption, close }: { src: string; caption?: string; c
             // 阻止指针把键盘焦点挪到 body，平移之后仍能用 0 或方向键。
             event.preventDefault();
             const { clientX, clientY } = event;
-            drag(event.pointerId, 'grabbing', (move) =>
+            drag(event.pointerId, 'grabbing', (move) => {
               setPosition({
                 x: position.x + move.clientX - clientX,
                 y: position.y + move.clientY - clientY,
-              }),
-            );
+              });
+            }, { capture: event.currentTarget });
           }}
         >
           {/* 使用已渲染图片的 currentSrc，保留本地资产与外部图片的原地址。 */}

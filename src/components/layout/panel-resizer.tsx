@@ -44,13 +44,12 @@ export function PanelResizer({
         side === 'left' ? '-right-0.5' : '-left-0.5',
       )}
       onPointerDown={(event) => {
-        if (event.button !== 0) return;
+        if (!active || event.button !== 0) return;
         const actual = event.currentTarget.parentElement?.getBoundingClientRect().width;
         if (actual && actual < min) return;
         const initial = actual || width;
         const x = event.clientX;
         event.preventDefault();
-        onDrag(true);
         // 首次移动立即响应。高频输入只提交每帧最后的有效宽度，收尾时不丢最后一次移动。
         let frame: number | undefined;
         let pending: number | undefined;
@@ -73,12 +72,17 @@ export function PanelResizer({
             pending = clamp(initial + direction * (move.clientX - x));
             if (frame === undefined) update();
           },
-          () => {
-            if (frame !== undefined) cancelAnimationFrame(frame);
-            flush();
-            onDrag(false);
+          {
+            capture: event.currentTarget,
+            finish: () => {
+              if (frame !== undefined) cancelAnimationFrame(frame);
+              flush();
+              onDrag(false);
+            },
           },
         );
+        // start 会同步完成可能尚未结束的上一次拖动。
+        onDrag(true);
       }}
       onDoubleClick={() => onChange(defaultWidth)}
       onKeyDown={(event) => {

@@ -209,7 +209,7 @@ export function MermaidPreview({ code, open, onClose }: { code: string; open: bo
             drag(e.pointerId, 'grabbing', (move) => {
               pane.scrollLeft = scrollLeft + clientX - move.clientX;
               pane.scrollTop = scrollTop + clientY - move.clientY;
-            });
+            }, { capture: pane });
           }}
         >
           <div className="flex min-h-full min-w-full w-max items-start justify-center p-6 sm:p-10">
