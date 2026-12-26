@@ -169,6 +169,33 @@ it.each([true, false])('共享滑块下拖到实际底部为 %s，通知前追�
   expect(list.scrollTop).toBe(reached ? 800 : destination);
 });
 
+it.each(['上翻后追加', '贴底后追加'])('按住滑块不松手，%s并继续下拖仍能到达新底部', scenario => {
+  const { list, update, step } = streamingList();
+  const thumb = document.querySelector<HTMLElement>('.sb-thumb')!;
+  const pointer = (type: string, clientY: number) =>
+    fireEvent(thumb, Object.assign(new MouseEvent(type, { bubbles: true, clientY }), { pointerId: 9 }));
+  pointer('pointerdown', 249);
+  pointer('pointermove', 150);
+  const paused = list.scrollTop;
+  expect(paused).toBeLessThan(600);
+  const atBottom = scenario === '贴底后追加';
+  if (atBottom) {
+    pointer('pointermove', 249);
+    expect(list.scrollTop).toBe(600);
+  }
+  update(atBottom ? 950 : 1200);
+  step();
+  expect(list.scrollTop).toBe(atBottom ? 650 : paused);
+  const end = atBottom ? 250 : 299;
+  pointer('pointermove', end);
+  pointer('pointerup', end);
+  expect(list.scrollTop).toBe(atBottom ? 650 : 900);
+  fireEvent.scroll(list);
+  update(1250);
+  step();
+  expect(list.scrollTop).toBe(950);
+});
+
 it('消息变短自动收紧到底部时不误判为上翻，再次增长仍跟随', () => {
   const { list, update, step } = streamingList();
   update(700);

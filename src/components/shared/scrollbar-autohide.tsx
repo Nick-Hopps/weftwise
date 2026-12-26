@@ -105,9 +105,10 @@ export function ScrollbarAutohide() {
       };
     };
 
+    const thumbTop = (m: Metrics, scrollTop: number) => m.top + scrollTop / m.scrollRange * m.maxTravel;
     let last: Pick<Metrics, 'top' | 'left' | 'thumbH'> | null = null;
     const draw = (m: Metrics, scrollTop: number) => {
-      const top = m.top + scrollTop / m.scrollRange * m.maxTravel;
+      const top = thumbTop(m, scrollTop);
       if (last?.thumbH !== m.thumbH) thumb.style.height = `${m.thumbH}px`;
       if (last?.top !== top || last.left !== m.left) {
         thumb.style.transform = `translate3d(${m.left}px, ${top}px, 0)`;
@@ -220,16 +221,21 @@ export function ScrollbarAutohide() {
       if (!metrics) return deactivate();
       el.dispatchEvent(new Event(SCROLLBAR_DRAG));
       const { pointerId, clientY } = e;
-      const startTop = el.scrollTop;
+      // 记住按在滑块上的相对位置，内容增长时按新的滑块长度和行程换算。
+      const grab = (clientY - thumbTop(metrics, el.scrollTop)) / metrics.thumbH;
+      let previousY = clientY;
       // 仅拖动时跟踪发起手势的指针。系统取消和丢失捕获不一定伴随松手或移出。
       const move = (event: PointerEvent) => {
         if (event.pointerId !== pointerId) return;
         // 退场或打开模态框可与移动落在同一帧。先校验，再发阅读意图和写位置。
         const m = measure(el);
         if (!m) return deactivate();
-        const ratio = metrics.maxTravel > 0 ? (event.clientY - clientY) / metrics.maxTravel : 0;
         const before = el.scrollTop;
-        el.scrollTop = startTop + ratio * metrics.scrollRange;
+        const travel = event.clientY - m.top - grab * m.thumbH;
+        const target = m.maxTravel > 0 ? travel / m.maxTravel * m.scrollRange : before;
+        // 流式追加可能已把列表推到新底部，向下拖动时不能反向上跳。
+        if ((event.clientY - previousY) * (target - before) > 0) el.scrollTop = target;
+        previousY = event.clientY;
         const actual = el.scrollTop;
         if (actual !== before) dragWrites.set(el, actual);
         // 同步通知拖动后的真实位置，避免流式内容在原生 scroll 之前改变滚动上限。
