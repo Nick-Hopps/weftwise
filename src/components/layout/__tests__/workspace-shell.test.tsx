@@ -171,11 +171,21 @@ it('手机长目录保持原序、更新提示和续读地址，修饰键不关�
   expect(useUIStore.getState().sidebarOpen).toBe(false);
 });
 
-it('手机来源列表晚到时保证当前文章完整可见，用户已滚动后不再抢位置', async () => {
+it('手机旋转或来源列表晚到时保证当前文章完整可见，用户已滚动后不再抢位置', async () => {
   vi.stubGlobal('innerWidth', 390);
   pathname.mockReturnValue('/wiki/' + encodeURIComponent('概念'));
   const client = setup();
   client.setQueryData(['sources', 'one'], []);
+  let resize = () => {};
+  const disconnect = vi.fn();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: () => void) {}
+    observe(target: Element) {
+      if (target.matches('.workspace-sidebar-pages')) resize = this.callback;
+    }
+    unobserve() {}
+    disconnect = disconnect;
+  });
   let bottom = 380;
   const bounds = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     if (this.matches('.workspace-sidebar-pages')) return { top: 100, bottom } as DOMRect;
@@ -194,11 +204,19 @@ it('手机来源列表晚到时保证当前文章完整可见，用户已滚动�
     act(() => { client.setQueryData(['sources', 'one'], [source]); });
     await screen.findByText('Paper');
     expect(list.scrollTop).toBe(220);
+    bottom = 230;
+    act(() => resize());
+    expect(list.scrollTop).toBe(270);
     list.scrollTop = 140;
     bottom = 250;
+    act(() => resize());
+    expect(list.scrollTop).toBe(140);
     act(() => { client.setQueryData(['sources', 'one'], [source, { ...source, id: 'more', title: 'Another' }]); });
     await screen.findByText('Another');
     expect(list.scrollTop).toBe(140);
+    disconnect.mockClear();
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(disconnect).toHaveBeenCalled();
   } finally {
     bounds.mockRestore();
   }

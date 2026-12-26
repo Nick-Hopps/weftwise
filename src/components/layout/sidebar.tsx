@@ -172,13 +172,20 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
     // 只调整本地滚动区。来源晚到时补齐位置，用户已经滚动则不打断。
     const sidebar = list.closest('aside');
     const top = () => list.scrollTop + (sidebar?.scrollTop ?? 0);
-    if (aligned.current?.link === link && top() !== aligned.current.top) return;
-    const scroller = sidebar && sidebar.scrollHeight > sidebar.clientHeight ? sidebar : list;
-    const bounds = scroller.getBoundingClientRect();
-    const row = link.getBoundingClientRect();
-    if (row.top < bounds.top) scroller.scrollTop += Math.floor(row.top - bounds.top);
-    else if (row.bottom > bounds.bottom) scroller.scrollTop += Math.ceil(row.bottom - bounds.bottom);
-    aligned.current = { link, top: top() };
+    const align = () => {
+      if (aligned.current?.link === link && top() !== aligned.current.top) return;
+      const scroller = sidebar && sidebar.scrollHeight > sidebar.clientHeight ? sidebar : list;
+      const bounds = scroller.getBoundingClientRect();
+      const row = link.getBoundingClientRect();
+      if (row.top < bounds.top) scroller.scrollTop += Math.floor(row.top - bounds.top);
+      else if (row.bottom > bounds.bottom) scroller.scrollTop += Math.ceil(row.bottom - bounds.bottom);
+      aligned.current = { link, top: top() };
+    };
+    align();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(align);
+    observer.observe(list);
+    return () => observer.disconnect();
   }, [active, currentSlug, subjectId, allPages, mobile, sourceCount]);
   const isActive = (slug: string) => currentSlug === slug;
   const navItem = (href: string, Icon: typeof Compass, name: string, count = 0) => {
