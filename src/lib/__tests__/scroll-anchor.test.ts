@@ -1,6 +1,20 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { computeScrollCorrection, findScrollContainer } from '../scroll-anchor';
+import { computeScrollCorrection, findScrollContainer, firstBlockBelow } from '../scroll-anchor';
+
+it('按实时底边定位正文，跳过恰好到达阅读线的段落，文末不回跳', () => {
+  const blocks = [0, 20, 40].map((top) => {
+    const block = document.createElement('p');
+    block.getBoundingClientRect = () => new DOMRect(0, top, 100, 20);
+    return block;
+  });
+  expect(firstBlockBelow([], 0)).toBeUndefined();
+  expect(firstBlockBelow(blocks, -5)).toBe(blocks[0]);
+  expect(firstBlockBelow(blocks, 20)).toBe(blocks[1]);
+  expect(firstBlockBelow(blocks, 60)).toBeUndefined();
+  blocks[0].getBoundingClientRect = () => new DOMRect(0, 0, 100, 28);
+  expect(firstBlockBelow(blocks, 20)).toBe(blocks[0]);
+});
 
 describe('computeScrollCorrection', () => {
   it('锚点被上方新增内容顶下去时，向下补偿等量像素', () => {

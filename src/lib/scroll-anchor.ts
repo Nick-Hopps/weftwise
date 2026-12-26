@@ -9,6 +9,18 @@
 /** 共享滚动条挂在 body。拖动只通知本次实际操作的滚动容器，事件不冒泡。 */
 export const SCROLLBAR_DRAG = 'weftwise:scrollbar-drag';
 
+/** 正文块按阅读顺序排列。用当前坐标找底边尚未越过阅读线的第一段。 */
+export function firstBlockBelow(blocks: ArrayLike<HTMLElement>, line: number): HTMLElement | undefined {
+  let lo = 0;
+  let hi = blocks.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (blocks[mid].getBoundingClientRect().bottom <= line) lo = mid + 1;
+    else hi = mid;
+  }
+  return blocks[lo];
+}
+
 /** 补偿后的 scrollTop：锚点位移多少，滚动位置就跟走多少（不越过顶端）。 */
 export function computeScrollCorrection(
   recordedTop: number,

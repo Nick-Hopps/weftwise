@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
-import { restoreViewportTop, viewportTopWithin } from '@/lib/scroll-anchor';
+import { firstBlockBelow, restoreViewportTop, viewportTopWithin } from '@/lib/scroll-anchor';
 
 // 目录在容器或阅读布局的直接子级。停靠时不应为了确认它缺席而逐帧搜索整篇正文。
 function compactToc(root: Element): Element | null {
@@ -57,16 +57,8 @@ export function useReadingResizeAnchor<T extends HTMLElement>(
         anchor = undefined;
         return;
       }
-      // 块按正文顺序排列。长文章每次滚动只读取对数级别的几何信息。
       const line = scroll.getBoundingClientRect().top + currentInset + 32;
-      let lo = 0;
-      let hi = blocks.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1;
-        if (blocks[mid].getBoundingClientRect().bottom <= line) lo = mid + 1;
-        else hi = mid;
-      }
-      const block = blocks[lo];
+      const block = firstBlockBelow(blocks, line);
       anchor = block ? { block, offset: viewportTopWithin(scroll, block) - currentInset } : undefined;
     };
 

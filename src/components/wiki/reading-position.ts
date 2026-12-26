@@ -1,10 +1,11 @@
 import type { ReadingLocation } from '@/lib/contracts';
 import { fnv1a } from '@/lib/stable-hash';
 import { visibleTextOf } from '@/lib/selection-text';
+import { firstBlockBelow } from '@/lib/scroll-anchor';
 import { readingInset } from './use-reading-resize-anchor';
 
 const blockSelector = '.wiki-prose [data-md-block-start][data-md-block-end]';
-const headingSelector = '.wiki-prose :is(h2,h3,h4)[id]';
+const headingSelector = '.wiki-prose [id]:is(h2,h3,h4)';
 const fraction = (n: number) => Math.min(1, Math.max(0, n));
 const range = (scroll: HTMLElement) => Math.max(0, scroll.scrollHeight - scroll.clientHeight);
 const lineAt = (root: HTMLElement, scroll: HTMLElement) =>
@@ -72,15 +73,7 @@ export function captureReadingSnapshot(
   const location = relativePosition(scroll);
   if (!location.ratio) return { location };
   const line = lineAt(root, scroll);
-  const blocks = root.querySelectorAll<HTMLElement>(blockSelector);
-  let lo = 0,
-    hi = blocks.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (blocks[mid].getBoundingClientRect().bottom <= line) lo = mid + 1;
-    else hi = mid;
-  }
-  const block = blocks[lo];
+  const block = firstBlockBelow(root.querySelectorAll<HTMLElement>(blockSelector), line);
   if (!block) return { location };
   const { top, height } = block.getBoundingClientRect();
   // 上方仍是标题区或很长的解释卡片时，避免恢复到视口外尚未读到的段落。

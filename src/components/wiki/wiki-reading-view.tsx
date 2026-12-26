@@ -39,7 +39,7 @@ import { usePageReadBeacon } from './use-page-read-beacon';
 import { ArticleToc } from './article-toc';
 import { SectionLabel } from '@/components/ui/panel';
 import { useApiFetch } from '@/lib/api-fetch';
-import { findScrollContainer, restoreViewportTop, viewportTopWithin } from '@/lib/scroll-anchor';
+import { findScrollContainer, firstBlockBelow, restoreViewportTop, viewportTopWithin } from '@/lib/scroll-anchor';
 import { extractArticleToc, type ArticleTocHeading } from '@/lib/article-toc';
 import type { PageSourceDoc, ReadingConnectionsData, ReadingFooterData, ReadingScope } from '@/lib/contracts';
 import { useI18n } from '@/components/i18n-provider';
@@ -160,8 +160,8 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
         if (container && container.scrollTop > 0) {
           const inset = readingInset(root);
           const top = container.getBoundingClientRect().top + inset;
-          const block = Array.from(root.querySelectorAll<HTMLElement>('[data-md-block-start]')).find(
-            (el) => el.getBoundingClientRect().bottom > top + 32,
+          const block = firstBlockBelow(
+            root.querySelectorAll<HTMLElement>('[data-md-block-start]'), top + 32,
           );
           if (block)
             layoutAnchor.current = {

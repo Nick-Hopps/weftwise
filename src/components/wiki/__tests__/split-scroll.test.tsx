@@ -23,7 +23,7 @@ vi.mock('@/lib/markdown-client', () => ({ renderMarkdown: () => null }));
 vi.mock('../selection-ask-button', () => ({ SelectionAskButton: () => null }));
 vi.mock('../explain-cards-layer', () => ({ ExplainCardsLayer: () => <div data-testid="card-layer" /> }));
 vi.mock('../highlights-layer', () => ({ HighlightsLayer: () => null }));
-vi.mock('../page-renderer', () => ({ default: ({ actions, headerExtra }: { actions: React.ReactNode; headerExtra: React.ReactNode }) => <>{actions}{headerExtra}<p data-md-block-start="10">Block</p></> }));
+vi.mock('../page-renderer', () => ({ default: ({ actions, headerExtra }: { actions: React.ReactNode; headerExtra: React.ReactNode }) => <>{actions}{headerExtra}<p data-md-block-start="1024">Block</p></> }));
 vi.mock('../use-page-read-beacon', () => ({ usePageReadBeacon: beacon }));
 vi.mock('../article-toc', () => ({
   ArticleToc: ({ useContainerScroll }: { useContainerScroll: boolean }) =>
@@ -251,12 +251,25 @@ it('切换对照后等待批注重新挂载，补偿原段落被批注推下的�
   const main = view.container.querySelector('main')!;
   main.scrollTop = 900;
   const old = screen.getByText('Block');
+  // 已滑到长文末段，换列不应从第一段逐一测量。
+  const earlier = document.createDocumentFragment();
+  for (let i = 0; i < 1024; i++) {
+    const p = document.createElement('p');
+    p.dataset.mdBlockStart = String(i);
+    earlier.append(p);
+  }
+  old.before(earlier);
+  let earlierReads = 0;
   let cardHeight = 0;
   const original = HTMLElement.prototype.scrollTo;
   const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: HTMLElement,
   ) {
     if (this === old) return new DOMRect(0, 12, 600, 150);
+    if (this.dataset.mdBlockStart && this.dataset.mdBlockStart !== '1024') {
+      earlierReads++;
+      return new DOMRect(0, (Number(this.dataset.mdBlockStart) - 1024) * 20, 600, 20);
+    }
     const column = this.closest('.wiki-reading-container');
     if (this.dataset.mdBlockStart)
       return new DOMRect(0, 1012 + cardHeight - (column?.scrollTop ?? 0), 650, 150);
@@ -276,6 +289,7 @@ it('切换对照后等待批注重新挂载，补偿原段落被批注推下的�
     const block = screen.getByText('Block');
     const column = block.closest('.wiki-reading-container')!;
     expect(column.scrollTop).toBe(1000);
+    expect(earlierReads).toBeLessThanOrEqual(11);
     cardHeight = 227;
     callbacks.forEach((fn) => fn());
     expect(block.getBoundingClientRect().top).toBe(12);
