@@ -186,11 +186,12 @@ it('横屏 Safari 同时缩短窗口并移动页面时，保留完整位移和�
   }
 });
 
-it.each(['settings-panel', 'form-dialog'])('%s 缩短多行输入时露出末行，保留中段光标和手动回看', (name) => {
+it.each(['settings-panel', 'form-dialog', 'main-content'])('%s 缩短多行输入时露出末行，保留中段光标和手动回看', (name) => {
   const { viewport } = setup();
   const panel = document.createElement('div');
   panel.className = name;
-  panel.setAttribute('role', 'dialog');
+  if (name === 'main-content') panel.id = name;
+  else panel.setAttribute('role', 'dialog');
   const field = document.createElement('textarea');
   field.value = '第一行\n最后一行';
   Object.defineProperty(field, 'scrollHeight', { value: 160 });
@@ -222,10 +223,11 @@ it.each(['settings-panel', 'form-dialog'])('%s 缩短多行输入时露出末行
   }
 });
 
-it('设置面板在首帧之后又被输入法滚动时补足一次，手动接管后不回拉', () => {
+it.each(['settings-panel', 'main-content'])('%s 在首帧之后又被输入法滚动时补足一次，手动接管后不回拉', (name) => {
   const { viewport } = setup();
   const panel = document.createElement('div');
-  panel.className = 'settings-panel';
+  panel.className = name;
+  if (name === 'main-content') panel.id = name;
   const field = document.createElement('textarea');
   field.value = '末行';
   Object.defineProperty(field, 'scrollHeight', { value: 160 });

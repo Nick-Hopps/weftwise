@@ -86,9 +86,9 @@ export function useMobileViewport(active: boolean) {
         const scroller = main ?? (diff > 1 && field?.closest('.settings-panel, .form-dialog'));
         if (scroller && field && typing && !field.closest('.workspace-editor')) {
           revealFrame = requestAnimationFrame(() => {
-            if (!main) revealDraftEnd(field);
+            revealDraftEnd(field);
             revealField(scroller, field);
-            if (main || !(field instanceof HTMLTextAreaElement) || field !== document.activeElement) return;
+            if (!(field instanceof HTMLTextAreaElement) || field !== document.activeElement) return;
             // 浏览器可能在布局稳定后才滚动光标和外层面板。只补查一次，用户操作优先。
             intent = new AbortController();
             for (const type of ['pointerdown', 'touchmove', 'wheel', 'keydown']) {
