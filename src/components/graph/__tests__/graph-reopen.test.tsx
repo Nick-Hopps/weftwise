@@ -1,17 +1,18 @@
 // @vitest-environment jsdom
 import '@/test/local-storage-shim';
-import { cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ElementDefinition } from 'cytoscape';
 import { useUIStore } from '@/stores/ui-store';
 import { useWikiGraph } from '../use-wiki-graph';
+import { applyHighlight } from '../graph-stylesheet';
 
 const { request, runs, makeGraph } = vi.hoisted(() => {
   const runs = vi.fn();
   const makeGraph = vi.fn(({ elements }: { elements: ElementDefinition[] }) => {
     const nodes = elements.filter(e => e.data.id).map((e, i) => {
       const point = e.position ?? { x: i + 0.25, y: -i };
-      return { id: () => e.data.id, position: () => point };
+      return { id: () => e.data.id, position: () => point, nonempty: () => true };
     });
     return {
       layout: () => {
@@ -23,7 +24,7 @@ const { request, runs, makeGraph } = vi.hoisted(() => {
       },
       nodes: () => nodes,
       getElementById: (id: string) => nodes.find(node => node.id() === id),
-      batch: vi.fn(), on: vi.fn(), style: vi.fn(), destroy: vi.fn(),
+      batch: vi.fn(), center: vi.fn(), on: vi.fn(), style: vi.fn(), destroy: vi.fn(),
     };
   });
   return { request: vi.fn(), runs, makeGraph };
@@ -33,11 +34,59 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
 vi.mock('@/lib/api-fetch', () => ({ useApiFetch: () => request }));
 vi.mock('@/lib/theme/read-theme-vars', () => ({ readGraphTheme: () => ({}) }));
 vi.mock('../force-simulation', () => ({ startForceSimulation: () => ({ stop: vi.fn() }) }));
+vi.mock('../graph-stylesheet', async (original) => ({
+  ...await original<typeof import('../graph-stylesheet')>(), applyHighlight: vi.fn(),
+}));
 
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   useUIStore.setState(useUIStore.getInitialState());
+});
+
+it('阅读小图加载期间切页使用最新文章居中，完成后不再覆盖手动视口', async () => {
+  const el = document.createElement('div');
+  const nodes = ['a', 'b'].map(id => ({ id, label: id, linkCount: 0 }));
+  request.mockResolvedValueOnce(Response.json({ nodes, edges: [] }));
+  const { result, rerender } = renderHook((slug) => useWikiGraph({ current: el }, slug), { initialProps: 'a' });
+  rerender('b');
+  await waitFor(() => expect(result.current.readyGraph).not.toBeNull());
+  const cy = makeGraph.mock.results[0].value;
+  expect(cy.center).toHaveBeenCalledWith(cy.getElementById('b'));
+  expect(applyHighlight).toHaveBeenLastCalledWith(cy, 'b', 'page');
+  rerender('a');
+  expect(cy.center).toHaveBeenCalledOnce();
+  expect(applyHighlight).toHaveBeenLastCalledWith(cy, 'a', 'page');
+});
+
+it('结构图选择只更新高亮，加载期间换页取最新焦点，明暗和掌握度变化时才替换样式', async () => {
+  const el = document.createElement('div');
+  const nodes = ['a', 'b', 'c'].map(id => ({ id, label: id, linkCount: 0 }));
+  let resolve!: (r: Response) => void;
+  request.mockReturnValueOnce(new Promise<Response>(done => { resolve = done; }));
+  const { result, rerender } = renderHook((slug) => useWikiGraph({ current: el }, slug, 'overview'), {
+    initialProps: 'a',
+  });
+  rerender('b');
+  resolve(Response.json({ nodes, edges: [] }));
+  await waitFor(() => expect(result.current.readyGraph).not.toBeNull());
+  const cy = makeGraph.mock.results[0].value;
+  expect(applyHighlight).toHaveBeenLastCalledWith(cy, 'b', 'overview');
+  expect(applyHighlight).toHaveBeenCalledOnce();
+  expect(cy.style).not.toHaveBeenCalled();
+  act(() => result.current.setSelectedSlug('c'));
+  expect(applyHighlight).toHaveBeenLastCalledWith(cy, 'c', 'overview');
+  rerender('c');
+  expect(applyHighlight).toHaveBeenCalledTimes(2);
+  expect(cy.style).not.toHaveBeenCalled();
+  act(() => useUIStore.setState(s => ({ darkMode: !s.darkMode })));
+  expect(cy.style).toHaveBeenCalledOnce();
+  request.mockResolvedValueOnce(Response.json({ masteryBySlug: {} }));
+  await act(() => result.current.setMode('mastery'));
+  expect(cy.style).toHaveBeenCalledTimes(2);
+  act(() => result.current.resetMode());
+  expect(cy.style).toHaveBeenCalledTimes(3);
+  expect(runs).toHaveBeenCalledOnce();
 });
 
 it('重开大图复用初始位置，仍拉取最新标注，拓扑、视口和主题变化后重新布局', async () => {

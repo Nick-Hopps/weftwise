@@ -7,7 +7,7 @@
  * 容器间迁移（全屏切换）仍由 MiniGraphView 负责。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import cytoscape from 'cytoscape';
 import { useUIStore } from '@/stores/ui-store';
@@ -74,6 +74,10 @@ export function useWikiGraph(
   const masteryRequest = useRef<AbortController | null>(null);
   const navigateRef = useRef(onNavigate);
   useEffect(() => { navigateRef.current = onNavigate; }, [onNavigate]);
+  const initialCenter = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    initialCenter.current = view === 'page' ? currentSlug : undefined;
+  }, [view, currentSlug]);
 
   // 每次载入或主动重试建立一个实例。主题变化由父组件换 key，焦点与明暗切换只更新样式。
   useEffect(() => {
@@ -141,7 +145,7 @@ export function useWikiGraph(
           elements,
           // 命中时直接装载初始坐标，否则跳过默认 grid 并交给 COSE 随机初始化。
           layout: { name: 'preset', fit: !!saved, padding: preset.padding },
-          style: buildStylesheet(readGraphTheme()),
+          style: buildStylesheet(readGraphTheme(), modeRef.current),
           minZoom: 0.25,
           maxZoom: 4,
           userZoomingEnabled: true,
@@ -180,10 +184,9 @@ export function useWikiGraph(
             repulsion: preset.nodeRepulsion / 2.5,
             idealEdgeLen: preset.idealEdgeLength,
           });
-          if (view === 'page' && currentSlug && cy.getElementById(currentSlug).nonempty()) {
-            cy.center(cy.getElementById(currentSlug));
-          }
-          applyHighlight(cy, currentSlug, view);
+          const slug = initialCenter.current;
+          const target = slug ? cy.getElementById(slug) : undefined;
+          if (target?.nonempty()) cy.center(target);
           setReadyGraph(cy);
           setIsLoading(false);
         };
@@ -231,17 +234,17 @@ export function useWikiGraph(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt]);
 
-  // Re-apply stylesheet on theme change; refresh focus classes on any trigger.
-  // isLoading is a dep so that when layoutstop flips it to false we re-run
-  // with the *current* slug — the closure inside the data-fetch effect would
-  // otherwise pin to the slug at mount time, leaving a user who navigated
-  // during load looking at the wrong node highlighted.
+  // 创建实例时已读取当前主题。替换样式表会重新计算全部元素，选点只需更新高亮类。
   useEffect(() => {
-    const cy = cyRef.current;
-    if (!cy || isLoading) return;
-    cy.style(buildStylesheet(readGraphTheme(), mode));
-    applyHighlight(cy, selectedSlug ?? currentSlug, selectedSlug ? 'overview' : view);
-  }, [darkMode, currentSlug, selectedSlug, isLoading, mode, view]);
+    cyRef.current?.style(buildStylesheet(readGraphTheme(), mode));
+  }, [darkMode, mode]);
+
+  // 布局可能跨帧。画布首次显示前使用最新焦点，避免先点亮挂载时的旧文章。
+  const focusSlug = selectedSlug ?? currentSlug;
+  const focusView = selectedSlug ? 'overview' : view;
+  useLayoutEffect(() => {
+    if (readyGraph) applyHighlight(readyGraph, focusSlug, focusView);
+  }, [readyGraph, focusSlug, focusView]);
 
   // 图层只在全屏可切换。关闭、切回结构或重试时使上一轮证据请求失效。
   const resetMode = useCallback(() => {
