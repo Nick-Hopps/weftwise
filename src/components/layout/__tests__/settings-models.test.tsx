@@ -369,3 +369,27 @@ it('首份配置会明确设为默认，切换服务商清除不适用的密钥�
   expect((await screen.findByRole('alert')).textContent).toMatch(/Use HTTPS/);
   expect(changes).toEqual([]);
 });
+
+it('API 保存冲突后重载失败保留整份草稿，重试成功才切换到最新配置', async () => {
+  mount([]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Add API' }));
+  setField('Connection name', 'pending');
+  setField('Base URL', 'https://draft.test/v1');
+  setField('API Key', 'mock-key');
+  setField('Model ID', 'pending-model');
+  fireEvent.click(button('Save'));
+  const reload = await screen.findByRole('button', { name: 'Reload' });
+  send.mockResolvedValueOnce(Response.json({ error: 'config' }, { status: 422 }));
+  fireEvent.click(reload);
+  await screen.findByText(/llm-config.json/);
+  for (const value of ['pending', 'https://draft.test/v1', 'mock-key', 'pending-model']) {
+    expect(screen.getByDisplayValue(value)).toBeTruthy();
+  }
+  expect((button('Save') as HTMLButtonElement).disabled).toBe(true);
+  send.mockResolvedValueOnce(Response.json(apiData));
+  fireEvent.click(button('Reload'));
+  await screen.findByRole('button', { name: 'Edit connection my-api' });
+  expect(screen.queryByDisplayValue('mock-key')).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(changes).toHaveLength(1);
+});

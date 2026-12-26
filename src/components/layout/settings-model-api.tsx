@@ -27,10 +27,11 @@ type Props = {
   editor?: ApiEditor;
   setEditor: (editor?: ApiEditor) => void;
   save: (edit: ModelApiEdit) => Promise<void>;
-  reload: () => void;
+  reload: () => Promise<boolean>;
+  reloadFailed: boolean;
 };
 
-export function ModelApis({ data, editor, setEditor, save, reload }: Props) {
+export function ModelApis({ data, editor, setEditor, save, reload, reloadFailed }: Props) {
   const { t } = useI18n();
   const [saved, setSaved] = useState<'apiSaved' | 'apiDefaultSaved'>();
   const managed = data.profiles.filter((p): p is ModelProfileView & { api: NonNullable<ModelProfileView['api']> } => !!p.api);
@@ -53,6 +54,7 @@ export function ModelApis({ data, editor, setEditor, save, reload }: Props) {
           editor={editor}
           setEditor={(next) => { setSaved(undefined); setEditor(next); }}
           reload={reload}
+          reloadFailed={reloadFailed}
           save={async edit => {
             await save(edit);
             setSaved(edit.makeDefault ? 'apiDefaultSaved' : 'apiSaved');
@@ -118,7 +120,7 @@ export function ModelApis({ data, editor, setEditor, save, reload }: Props) {
 const errors = ['conflict', 'locked', 'headers', 'duplicate', 'keyRequired', 'baseURL', 'keyFile', 'invalid'] as const;
 type ApiError = typeof errors[number] | 'saveError';
 
-function ApiForm({ data, editor, setEditor, save, reload }: Props & { editor: ApiEditor }) {
+function ApiForm({ data, editor, setEditor, save, reload, reloadFailed }: Props & { editor: ApiEditor }) {
   const { t } = useI18n();
   const { snapshot, existing } = editor;
   const previous = existing?.api;
@@ -128,7 +130,8 @@ function ApiForm({ data, editor, setEditor, save, reload }: Props & { editor: Ap
   const [model, setModel] = useState(previous?.model ?? '');
   const [key, setKey] = useState('');
   const [makeDefault, setDefault] = useState(!snapshot.exists);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<'save' | 'reload'>();
+  const busy = !!pending;
   const [error, setError] = useState<ApiError>();
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => { form.current?.focus(); }, []);
@@ -142,8 +145,20 @@ function ApiForm({ data, editor, setEditor, save, reload }: Props & { editor: Ap
   let suggested: string = provider;
   for (let n = 2; snapshot.profiles.some(p => p.id === suggested); n++) suggested = provider + '-' + n;
 
+  async function retryLoad() {
+    if (busy) return;
+    setPending('reload');
+    try {
+      // 缓存已有新版本时直接切换。服务器重载失败则保留表单，密钥仍只在组件内。
+      const loaded = (stale && !reloadFailed) || await reload();
+      if (loaded && issue === 'conflict') setEditor(undefined);
+    } finally {
+      setPending(undefined);
+    }
+  }
+
   async function submit() {
-    if (busy || stale) return;
+    if (busy || issue === 'conflict' || reloadFailed) return;
     if (!isModelApiURL(provider, baseURL.trim())) return setError('baseURL');
     if (keyRequired && !key.trim()) return setError('keyRequired');
     const parsed = ModelApiEditSchema.safeParse({
@@ -151,14 +166,14 @@ function ApiForm({ data, editor, setEditor, save, reload }: Props & { editor: Ap
       provider, id: name.trim() || suggested, model, baseURL, apiKey: key.trim() || undefined, makeDefault,
     });
     if (!parsed.success) return setError('invalid');
-    setBusy(true);
+    setPending('save');
     setError(undefined);
     try {
       await save(parsed.data);
     } catch (err) {
       setError(errors.find(code => err instanceof Error && err.message === code) ?? 'saveError');
     } finally {
-      setBusy(false);
+      setPending(undefined);
     }
   }
 
@@ -224,12 +239,13 @@ function ApiForm({ data, editor, setEditor, save, reload }: Props & { editor: Ap
         {existing && <p>{t('settings.models.sharedApi')}</p>}
         <p>{t('settings.models.apiSecurity')}</p>
       </div>
-      {issue && (
+      {(issue || reloadFailed) && (
         <div role="alert" className="space-x-2 leading-5 text-danger">
-          <span>{t(`settings.models.${issue}`)}</span>
-          {issue === 'conflict' && (
+          {issue && <span>{t(`settings.models.${issue}`)}</span>}
+          {reloadFailed && <span>{t('settings.models.config')}</span>}
+          {(issue === 'conflict' || reloadFailed) && (
             <Button type="button" intent="outline" size="sm" disabled={busy}
-              onClick={() => { setEditor(undefined); if (!stale) reload(); }}>
+              loading={pending === 'reload'} onClick={retryLoad}>
               {t('settings.models.reload')}
             </Button>
           )}
@@ -239,7 +255,7 @@ function ApiForm({ data, editor, setEditor, save, reload }: Props & { editor: Ap
         <Button type="button" intent="outline" size="sm" disabled={busy} onClick={() => setEditor(undefined)}>
           {t('common.cancel')}
         </Button>
-        <Button type="submit" size="sm" loading={busy} disabled={issue === 'conflict'}>
+        <Button type="submit" size="sm" loading={pending === 'save'} disabled={busy || issue === 'conflict' || reloadFailed}>
           {t('settings.models.save')}
         </Button>
       </div>

@@ -229,7 +229,7 @@ export function SettingsModels({ report, settings, unavailable, write, discovery
         <TabsTrigger value="connections">{t('settings.models.accounts')}</TabsTrigger>
         <TabsTrigger value="automation">{t('settings.category.automation.label')}</TabsTrigger>
       </TabsList>
-      {tab !== 'automation' && configError}
+      {(tab === 'routes' || (tab === 'connections' && !editor)) && configError}
       <TabsContent value="routes" keepMounted>
         {localOnly ? (
           restricted
@@ -248,7 +248,14 @@ export function SettingsModels({ report, settings, unavailable, write, discovery
       </TabsContent>
       <TabsContent value="connections" keepMounted>
         {!localOnly && models.data && (
-          <ModelApis data={models.data} editor={editor} setEditor={setEditor} save={save} reload={() => models.refetch()} />
+          <ModelApis
+            data={models.data}
+            editor={editor}
+            setEditor={setEditor}
+            save={save}
+            reload={async () => (await models.refetch()).isSuccess}
+            reloadFailed={models.isError}
+          />
         )}
         {localOnly ? (
           restricted
