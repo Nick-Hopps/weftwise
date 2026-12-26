@@ -1,11 +1,11 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { generateText } from 'ai';
+import { embed, experimental_generateImage as generateImage, generateText } from 'ai';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MODEL_API_PROVIDERS, type ModelApiEdit } from '@/lib/contracts';
 import { resetLLMConfigCache } from '../config-loader';
-import { getLanguageModel, resetProviderFactoryCache } from '../provider-factory';
+import { getEmbeddingModel, getImageModel, getLanguageModel, resetProviderFactoryCache } from '../provider-factory';
 import { profileApiKey } from '../model-api-key';
 import { readModels, updateModels } from '../model-settings';
 import { resolveTask } from '../task-router';
@@ -163,6 +163,8 @@ it('切换默认不能泄露原请求头，原子失败不写配置和密钥', (
 
 it('本机密钥丢失时不重新生成、不回退或匿名调用，重填可恢复', () => {
   updateModels(edit({ makeDefault: true }));
+  // 先建立 SDK 工厂，再改变独立的解密文件，模拟长期运行的 Web 和 Worker。
+  expect(getLanguageModel(resolveTask('query'))).toBeTruthy();
   rmSync(master);
   expect(readModels().profiles.find(p => p.id === 'work')?.missingKey).toBe(true);
   expect(() => getLanguageModel(resolveTask('query'))).toThrow(/密钥/);
@@ -185,4 +187,33 @@ it('拒绝软链接、vault 内写密钥和后续将含密钥的目录当作 vau
   rmSync(master);
   updateModels(edit());
   expect(() => assertModelKeyOutsideVault(join(dir, 'alias'), 'vault')).toThrow(/vault/);
+});
+
+it.each(['openai', 'anthropic'] as const)('%s 页面留空使用官方地址，手写连接仍可跟随 SDK 环境变量', async provider => {
+  const envURL = 'https://env.test/v1';
+  vi.stubEnv(provider === 'openai' ? 'OPENAI_BASE_URL' : 'ANTHROPIC_BASE_URL', envURL);
+  const urls: string[] = [];
+  vi.stubGlobal('fetch', async (url: string) => {
+    urls.push(String(url));
+    return Response.json({ error: { message: 'mock' } }, { status: 400 });
+  });
+  const ask = () => generateText({ model: getLanguageModel(resolveTask('query')), prompt: 'test', maxRetries: 0 });
+  writeFileSync(file, JSON.stringify({ ...initial, providers: { old: { provider, apiKeyEnv: 'PRIVATE_API' } } }));
+  await expect(ask()).rejects.toThrow();
+  expect(urls.shift()).toMatch(/^https:\/\/env\.test\/v1\//);
+
+  updateModels(edit({ provider, baseURL: '', makeDefault: true }));
+  await expect(ask()).rejects.toThrow();
+  if (provider === 'openai') {
+    const route = resolveTask('query');
+    await expect(embed({ model: getEmbeddingModel(route), value: 'test', maxRetries: 0 })).rejects.toThrow();
+    await expect(generateImage({ model: getImageModel(route), prompt: 'test', maxRetries: 0 })).rejects.toThrow();
+  }
+  expect(urls).toEqual(provider === 'openai'
+    ? ['https://api.openai.com/v1/responses', 'https://api.openai.com/v1/embeddings', 'https://api.openai.com/v1/images/generations']
+    : ['https://api.anthropic.com/v1/messages']);
+  urls.length = 0;
+  updateModels(edit({ action: 'editApi', provider, baseURL: 'https://chosen.test/v1' }));
+  await expect(ask()).rejects.toThrow();
+  expect(urls.shift()).toMatch(/^https:\/\/chosen\.test\/v1\//);
 });

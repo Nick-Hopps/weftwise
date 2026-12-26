@@ -47,7 +47,7 @@ export function getEmbeddingModel(route: ResolvedTaskRoute): EmbeddingModel<stri
     case 'openai': {
       const p = createOpenAI({
         apiKey: requireApiKey(route.profileName, profile),
-        baseURL: profile.baseURL,
+        baseURL: sdkBaseURL(profile),
       });
       return p.textEmbeddingModel(route.model);
     }
@@ -91,7 +91,7 @@ export function getImageModel(route: ResolvedTaskRoute): Exclude<ImageModel, str
     case 'openai': {
       const p = createOpenAI({
         apiKey: requireApiKey(route.profileName, profile),
-        baseURL: profile.baseURL,
+        baseURL: sdkBaseURL(profile),
         fetch: createOpenAIImageCompatFetch(),
       });
       return p.image(route.model);
@@ -136,6 +136,10 @@ function getOrCreateFactory(
   profileName: string,
   profile: LLMProviderProfile,
 ): LanguageModelFactory {
+  // 页面密钥的解密文件可独立于配置变化，不能让 SDK 工厂长期持有旧明文。
+  if ('apiConnection' in profile && profile.apiConnection?.encryptedKey) {
+    return buildFactory(profileName, profile);
+  }
   const cached = factoryCache.get(profileName);
   if (cached?.profile === profile) return cached.factory;
 
@@ -164,7 +168,7 @@ function buildFactory(
       case 'anthropic': {
         const p = createAnthropic({
           apiKey: requireApiKey(profileName, profile),
-          baseURL: profile.baseURL,
+          baseURL: sdkBaseURL(profile),
           // 兼容代理（如 packyapi / taluna）的 Anthropic 端点：请求侧补显式
           // stream:false（非流式调用缺失该字段会被中转拒绝），响应侧给缺
           // signature 的 thinking 块补占位值（否则被 @ai-sdk/anthropic 响应
@@ -177,7 +181,7 @@ function buildFactory(
       case 'openai': {
         const p = createOpenAI({
           apiKey: requireApiKey(profileName, profile),
-          baseURL: profile.baseURL,
+          baseURL: sdkBaseURL(profile),
         });
         return (id) => p(id);
       }
@@ -370,6 +374,16 @@ function rebuildJsonResponse(bodyText: string, original: Response): Response {
     statusText: original.statusText,
     headers,
   });
+}
+
+// 这两个 SDK 会在地址缺省时读取进程环境。页面的空地址固定代表对应的官方端点，
+// 仅手写连接沿用 SDK 的环境变量约定。显式地址始终优先。
+function sdkBaseURL(profile: ApiProfile) {
+  if (profile.apiConnection && !profile.baseURL) {
+    if (profile.provider === 'openai') return 'https://api.openai.com/v1';
+    if (profile.provider === 'anthropic') return 'https://api.anthropic.com/v1';
+  }
+  return profile.baseURL;
 }
 
 function requireApiKey(profileName: string, profile: ApiProfile): string {

@@ -19,7 +19,7 @@
 - **单轮 CLI** Antigravity 仅收 stream-json 单条 user 消息，用会话 deny 规则禁止文件、命令、URL 及 MCP。Copilot 从 stdin 读入，工具白名单使用未注册保留名（空参数会恢复内置工具）。两者只接受回答增量、成功终态和正常退出。拒绝客户端工具事件。Copilot 仅从私有临时目录的用量文件读取 modelMetrics，不能重复计算 agentMetrics 或以 premiumRequests 代替 Token。收到首条 Copilot result 后若取消、出现异常事件或进程异常退出，仍需在 close 后结算一次已写入的用量，再抛出原错误，禁止交付工具请求。客户端的用户级 hooks 和历史仍属于本机信任边界。
 - **Pi、Qwen Code、OpenCode** Pi 禁工具、扩展、上下文和落盘会话。优先按 message_end 结算，缺失时回退到本轮最近有效的 message_update 累计用量，agent_settled 才确认结束。Qwen Code 安全模式下逐项排除原生工具，限制调用数为零，init 仍有工具或 MCP 时拒绝。Qwen 同一轮允许纯思考和正文两条 assistant 快照，只交付正文。先校验会话归属，优先按有效 result 总量结算，缺失时回退到本轮 assistant 用量，不接受重试拼接。OpenCode 用 pure 模式、专用主代理和拒绝所有工具的权限，仅接收同一次 step 的文本与 stop 终态。OpenCode 可能启动全局配置中的 MCP 进程，不能把权限拒绝等同于进程隔离。三者只复用 CLI 登录和配置，文本任务仍由应用授予工具权限。
 - **热重载与原子写回**：`config-loader.ts` 按文件元数据判断版本刷新缓存；`model-settings.ts` 用 SHA-256 修订号防冲突，借 `llm-config.json.mutex.db` SQLite IMMEDIATE 事务与临时文件 rename 原子写回，禁止把私有请求头迁往其他 API。
-- **页面管理的 API** 仅 HTTP 供应商支持 `apiConnection`，与 `apiKeyEnv` 互斥。候选模型供任务编辑预填，仅显式设为默认或初始化时更新 defaults。手写连接只读。GET 不返回手写地址、密钥、密文、私有头或环境变量名。改址需要重填已有密钥，且不转发原服务的私有头。密钥用 AES-256-GCM 绑定连接 ID、接口类型及地址，解密文件在数据库同目录，须与 vault 隔离。解密失败不回退到匿名或环境变量。
+- **页面管理的 API** 仅 HTTP 供应商支持 `apiConnection`，与 `apiKeyEnv` 互斥。候选模型供任务编辑预填，仅显式设为默认或初始化时更新 defaults。手写连接只读。GET 不返回手写地址、密钥、密文、私有头或环境变量名。改址需要重填已有密钥，且不转发原服务的私有头。密钥用 AES-256-GCM 绑定连接 ID、接口类型及地址，解密文件在数据库同目录，须与 vault 隔离。解密失败不回退到匿名或环境变量。每次获取使用密文的文本模型时重新读取解密文件，不长期缓存含密钥的工厂。页面连接的 OpenAI 和 Anthropic 地址留空时固定使用官方端点，手写连接继续遵循 SDK 环境变量。
 - **语言与上下文注入**：`prompts/prompt-context.ts` 统一注入 `wikiLanguage`（实时读取 `app_settings`）与主题上下文，明确禁止翻译 slug、`[[wikilink]]` 目标、frontmatter 键与代码块。
 
 ## 成员清单
