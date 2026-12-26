@@ -82,7 +82,7 @@ export function DueForReview({ subjectSlug }: { subjectSlug?: string } = {}) {
             type="button"
             aria-expanded={expanded}
             onClick={() => setExpanded((value) => !value)}
-            className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-accent-strong transition-colors hover:bg-subtle focus-ring"
+            className="min-h-11 shrink-0 rounded-md px-2 py-1 text-xs font-medium text-accent-strong transition-colors hover:bg-subtle focus-ring lg:min-h-0"
           >
             {t(expanded ? 'dashboard.review.collapse' : 'dashboard.review.expand', {
               count: data.entries.length,

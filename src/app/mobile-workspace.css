@@ -5,12 +5,16 @@
   body :is(textarea, select, input:not([type="range"], [type="checkbox"], [type="radio"], [type="file"], [type="color"])) {
     font-size: 16px;
   }
-  :is(.workspace-page, .ingest-composer, .explore-home, .settings-window) :is(.motion-press, select),
+  /* WebKit 的原生菜单可忽略 min-height，单选框要指定实际高度。 */
+  :is(.workspace-page, .ingest-composer, .explore-home, .settings-window) select:not([multiple], [size]) {
+    height: 44px;
+  }
+  :is(.workspace-page, .ingest-composer, .explore-home, .settings-window) .motion-press,
   .ingest-tabs [role="tab"], .filter-input input, .workspace-toolbar input,
   .subject-popover [cmdk-input], .search-field [cmdk-input] {
     min-height: 44px;
   }
-  :is(.explore-home, .workspace-page) :is(.motion-icon, .motion-press) {
+  :is(.explore-home, .workspace-page, .task-popover) :is(.motion-icon, .motion-press) {
     min-width: 44px;
     min-height: 44px;
   }

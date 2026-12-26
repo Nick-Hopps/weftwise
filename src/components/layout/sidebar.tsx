@@ -222,7 +222,7 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
     <aside className="workspace-sidebar flex h-full w-full flex-col overflow-hidden border-r border-border-subtle bg-canvas lg:bg-[rgb(var(--color-bg-sidebar))]" aria-label={t('nav.wikiNavigation')}>
       {onNavigate && (
         <div className="flex h-header shrink-0 items-center justify-between border-b border-border-subtle px-4">
-          <Link href={home} onClick={onNavigate} data-initial-focus className="inline-flex items-center gap-2 font-display text-lg font-bold focus-ring">
+          <Link href={home} onClick={onNavigate} data-initial-focus className="inline-flex min-h-11 items-center gap-2 font-display text-lg font-bold focus-ring">
             <WeftwiseMark size={32} />weftwise
           </Link>
           <IconButton className="h-11 w-11" onClick={onNavigate} aria-label={t('common.close')}><X /></IconButton>
