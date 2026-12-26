@@ -1,12 +1,13 @@
 import type { WebSearchProvider } from '@/lib/contracts';
 import { getLLMConfig } from '../llm/config-loader';
-import type { LLMProviderProfile } from '../llm/config-schema';
+import type { ApiProfile } from '../llm/config-schema';
+import { profileApiKey } from '../llm/model-api-key';
 
 type ModelService = 'deepseek' | 'zhipu';
 type Accounts = Record<ModelService, Map<string, string>>;
 
 // 连接名、模型名和环境变量名都不能证明密钥归属。只接受官方通用接口。
-function officialService(profile: LLMProviderProfile): ModelService | undefined {
+function officialService(profile: ApiProfile): ModelService | undefined {
   const kind = profile.provider;
   if (kind !== 'deepseek' && kind !== 'openai-compatible' && kind !== 'openai' && kind !== 'anthropic') return;
   if (!profile.baseURL) return kind === 'deepseek' ? 'deepseek' : undefined;
@@ -32,10 +33,16 @@ export function readSearchAccounts(only?: WebSearchProvider): Accounts {
     return accounts;
   }
   for (const [id, profile] of Object.entries(profiles)) {
+    if (!('apiConnection' in profile || 'apiKeyEnv' in profile)) continue;
     const service = officialService(profile);
     if (!service || (only && service !== only)) continue;
-    const key = 'apiKeyEnv' in profile && profile.apiKeyEnv ? process.env[profile.apiKeyEnv]?.trim() : undefined;
-    if (key) accounts[service].set(id, key);
+    try {
+      const key = profileApiKey(id, profile)?.trim();
+      if (key) accounts[service].set(id, key);
+    } catch {
+      // 单个连接密钥不可读时，不影响其他服务。保留原手选绑定，由解析器提示失效。
+      continue;
+    }
   }
   return accounts;
 }

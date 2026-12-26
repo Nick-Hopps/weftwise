@@ -30,9 +30,11 @@ const status = (state = 'signedOut', pending?: string) => Response.json({
 const changes: object[] = [];
 const tab = (name: string) => fireEvent.click(screen.getByRole('tab', { name }));
 function mount(installed: ModelCli[] = ['codex', 'claude']) {
-  render(<QueryClientProvider client={new QueryClient()}>
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}>
     <SettingsModels discovery={{ installed }} unavailable={false} report={vi.fn()} write={vi.fn()} />
   </QueryClientProvider>);
+  return client;
 }
 beforeEach(() => {
   changes.length = 0;
@@ -320,7 +322,8 @@ function setField(name: string, value: string) {
 }
 
 it('新建 API 默认只保存，切换页签保留草稿，任务模型立即可选且优先预填', async () => {
-  mount([]);
+  const client = mount([]);
+  client.setQueryData(['app-settings'], { webSearchConfigured: false });
   fireEvent.click(await screen.findByRole('button', { name: 'Add API' }));
   expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
   setField('Provider', 'openai-compatible');
@@ -343,6 +346,7 @@ it('新建 API 默认只保存，切换页签保留草稿，任务模型立即�
     baseURL: 'https://custom.test/v1', apiKey: 'synthetic', makeDefault: false,
   });
   expect(screen.queryByDisplayValue('synthetic')).toBeNull();
+  expect(client.getQueryState(['app-settings'])?.isInvalidated).toBe(true);
   tab('Task models');
   fireEvent.click(button('Edit query'));
   setField('Provider', 'my-api');

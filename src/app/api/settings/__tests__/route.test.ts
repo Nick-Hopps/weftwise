@@ -273,6 +273,47 @@ describe('搜索使用本地模型账号', () => {
     expect(repo.getWebSearchApiKey('zhipu')).toBe('');
   });
 
+  it('直接使用模型连接页加密保存的密钥。更新后立即生效，读取失败时暂停手选账号', async () => {
+    vi.stubEnv('VAULT_PATH', join(dir, 'vault'));
+    const { readModels, updateModels } = await import('@/server/llm/model-settings');
+    const { GET, PUT } = await import('../route');
+    const { isWebSearchConfigured, webSearch } = await import('@/server/search/web-search');
+    const { getWebSearchApiKey } = await import('@/server/db/repos/settings-repo');
+    config({ other: glm });
+    const edit = {
+      provider: 'deepseek', id: 'account', baseURL: '', model: 'text', makeDefault: false,
+    };
+    const created = updateModels({
+      ...edit, revision: readModels().revision, action: 'createApi', apiKey: 'encrypted-secret',
+    });
+    const response = await (await PUT(request({ webSearchProvider: 'deepseek' }))).json();
+    expect(response.webSearchConfigured).toBe(true);
+    expect(response.webSearchModelAccounts[0].selected).toBe('account');
+    expect(JSON.stringify(response)).not.toMatch(/encrypted-secret|encryptedKey|apiConnection/);
+    expect(getWebSearchApiKey()).toBe('');
+    await webSearch('q');
+    const updated = updateModels({
+      ...edit, revision: created.revision, action: 'editApi', apiKey: 'rotated-secret',
+    });
+    await webSearch('q');
+    expect(fetchMock.mock.calls.map(([, init]) => new Headers(init?.headers).get('Authorization')))
+      .toEqual(['Bearer encrypted-secret', 'Bearer rotated-secret']);
+    updateModels({
+      ...edit, id: 'another', revision: updated.revision, action: 'createApi', apiKey: 'separate-secret',
+    });
+    expect(isWebSearchConfigured()).toBe(false);
+    const choose = { webSearchProvider: 'deepseek', webSearchModelProfile: 'account' };
+    expect((await PUT(request(choose))).status).toBe(200);
+    expect(isWebSearchConfigured()).toBe(true);
+    rmSync(join(dir, '.model-api-key'));
+    expect(isWebSearchConfigured()).toBe(false);
+    const state = await (await GET(request())).json();
+    expect(state.webSearchConfiguredProviders).toEqual(['zhipu']);
+    expect(state.webSearchModelAccounts[0]).toMatchObject({ profiles: [], missing: true });
+    await expect(webSearch('q')).rejects.toThrow(/configured/);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('多账号必须手选。限制本机读取和修改，拒绝跨服务及过期写入，切换后保留绑定', async () => {
     const { GET, PUT } = await import('../route');
     const repo = await import('@/server/db/repos/settings-repo');

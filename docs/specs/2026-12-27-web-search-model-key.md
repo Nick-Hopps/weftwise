@@ -31,3 +31,9 @@
 - 初次实现基于 `ba0898ef`。工作台使用 `webSearchModelAccounts` 返回状态和本机可见的连接名，SQLite 的 `webSearchModelProfile:<provider>` 仅记录手选连接名。切换、失效、恢复和改密钥均不改动模型配置。旧设置视图只读取独立密钥。
 - 使用临时 SQLite、配置文件和模拟 HTTP 验证模型账号匹配、密钥轮换、选择、失效和脱敏。初次全量 Vitest 通过 529 个文件、5,698 项。类型检查、lint 和生产构建通过。只读检查本机配置，未使用个人密钥发起付费搜索。
 - `npm run eval:retrieval` 改前、改后都使用 36 页和 30 个查询。FTS 与混合 RRF 的 recall@5、recall@10、MRR 均为 0.667 → 0.667。未配置 embedding，向量路径未测，混合回退 FTS。
+
+### 接入模型连接页
+
+- 任务进行中，主线 `7638a8e8` 增加了模型 API 连接的加密存储，本分支已变基到该版本。两项新增测试在接入前均失败，确认仅取环境变量无法识别页面连接，且连接保存后工作台仍使用旧的搜索状态。
+- 复用服务端 `profileApiKey`，在确认服务和地址后按次读取。连接保存后刷新工作台设置。上述两项测试复跑通过，包括真实的临时模型配置写入、轮换、解密文件缺失、手选账号暂停及另一服务继续可用。
+- 最终 `npm test -- --maxWorkers=2 --minWorkers=1` 通过 530 个文件、5,729 项。隔离工作区复跑 `npm run eval:retrieval` 与上述改前基线一致。`tsc --noEmit --incremental false`、`npm run lint`、`npm run build`、`git diff --check` 通过。构建和 lint 有已有的未使用变量、工作区多锁文件及工具版本提示，本次改动文件没有新增警告。未联调真实计费接口或纯向量路径。

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink } from 'lucide-react';
 import { useApiFetch } from '@/lib/api-fetch';
+import { settingsKey } from '@/lib/workspace-settings';
 import type {
   ModelApiEdit,
   ModelEdit,
@@ -177,6 +178,7 @@ export function SettingsModels({ report, settings, unavailable, write, discovery
     );
     await client.cancelQueries({ queryKey: ['model-settings'] });
     client.setQueryData(['model-settings'], updated);
+    if ('action' in edit) await client.invalidateQueries({ queryKey: settingsKey });
   }
 
   const snapshot = models.data;
