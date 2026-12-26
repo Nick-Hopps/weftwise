@@ -144,8 +144,8 @@ export function useWikiGraph(
         const cy = cytoscape({
           container,
           elements,
-          // 命中时直接装载初始坐标，否则跳过默认 grid 并交给 COSE 随机初始化。
-          layout: { name: 'preset', fit: !!saved, padding: preset.padding },
+          // COSE 随机化前先读取节点包围盒，第一轮斥力仍依赖原来的网格起点。
+          layout: saved ? { name: 'preset', fit: true, padding: preset.padding } : { name: 'grid', fit: false },
           style: buildStylesheet(readGraphTheme(), modeRef.current),
           minZoom: 0.25,
           maxZoom: 4,

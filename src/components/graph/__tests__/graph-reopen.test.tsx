@@ -176,6 +176,8 @@ it('重开大图复用初始位置，仍拉取最新标注，拓扑、视口和�
   await open();
   expect(request).toHaveBeenCalledTimes(3);
   expect(runs).toHaveBeenCalledOnce();
+  expect(makeGraph.mock.calls[0][0]).toMatchObject({ layout: { name: 'grid' } });
+  expect(makeGraph.mock.calls[1][0]).toMatchObject({ layout: { name: 'preset' } });
   expect(makeGraph.mock.calls[2][0].elements[1].data.label).toBe('updated title');
   expect(makeGraph.mock.calls[2][0].elements[3].position).toEqual({ x: 3.25, y: -3 });
   await open('3');

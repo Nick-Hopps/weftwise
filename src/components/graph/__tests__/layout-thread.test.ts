@@ -12,7 +12,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('用相同的随机序列计算不同尺寸、孤立和多连通分量的节点，后台坐标与画布 COSE 一致', async () => {
+it('用相同的随机序列计算不同尺寸、孤立和多连通分量的节点，后台坐标与原画布的 grid 加 COSE 一致', async () => {
   const nodes = Array.from({ length: 57 }, (_, i) => ({
     id: 'page-' + i, label: 'Title ' + i, linkCount: 0,
   }));
@@ -34,6 +34,9 @@ it('用相同的随机序列计算不同尺寸、孤立和多连通分量的节�
   try {
     cy.width = () => 1050;
     cy.height = () => 740;
+    // 浏览器创建带容器的实例时默认执行 grid。无画布实例须在设置实际尺寸后手动执行。
+    cy.layout({ name: 'grid' }).run();
+    expect(cy.nodes()[0].position()).not.toEqual(cy.nodes()[1].position());
     const input = layoutInput(cy);
     expect(new Set(input.sizes).size).toBeGreaterThan(1);
     expect(JSON.stringify(input)).not.toContain('page-');

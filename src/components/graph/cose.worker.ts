@@ -10,7 +10,8 @@ self.onmessage = ({ data }: MessageEvent<LayoutInput>) => {
   const cy = cytoscape({
     headless: true,
     styleEnabled: true,
-    layout: { name: 'preset', fit: false },
+    // 无画布实例还没有真实视口。网格使用画布尺寸，保证首轮重叠判断与主线程相同。
+    layout: { name: 'grid', fit: false, boundingBox: { x1: 0, y1: 0, w: width, h: height } },
     // 节点为圆形，size 已包含画布上的描边。COSE 不计入文字尺寸。
     style: [{ selector: 'node', style: { width: 'data(size)', height: 'data(size)' } }],
     elements: {
