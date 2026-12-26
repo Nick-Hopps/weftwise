@@ -350,6 +350,26 @@ it('只能编辑由页面管理的连接，留空不传密钥，勾选后请求�
   expect(button('Edit connection my-api')).toBeTruthy();
 });
 
+it('Ollama 默认地址清空后仍保留密钥，实际改址才需要重填', async () => {
+  const ollama = {
+    ...apiProfile, provider: 'ollama',
+    api: { ...apiProfile.api, provider: 'ollama', baseURL: 'http://localhost:11434' },
+  };
+  send.mockResolvedValueOnce(Response.json({ ...apiData, profiles: [ollama] }));
+  mount([]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit connection my-api' }));
+  const key = screen.getByLabelText('API Key') as HTMLInputElement;
+  setField('Base URL', 'http://localhost:11435');
+  expect(key.required).toBe(true);
+  setField('Base URL', '');
+  expect(key.required).toBe(false);
+  fireEvent.click(button('Save'));
+  await waitFor(() => expect(changes).toEqual([{
+    revision: 'api-rev', action: 'editApi', id: 'my-api', provider: 'ollama',
+    model: 'model-a', baseURL: '', makeDefault: false,
+  }]));
+});
+
 it('首份配置会明确设为默认，切换服务商清除不适用的密钥和地址，非法地址不发请求', async () => {
   send.mockResolvedValueOnce(Response.json({ ...data, exists: false, profiles: [] }));
   mount([]);

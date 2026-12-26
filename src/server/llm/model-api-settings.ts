@@ -1,5 +1,5 @@
 import type { ModelApiEdit, ModelProfileView } from '@/lib/contracts';
-import { isModelApiURL, requiresModelApiKey } from '@/lib/contracts';
+import { isModelApiURL, modelApiBaseURL, requiresModelApiKey } from '@/lib/contracts';
 import type { ApiProfile, LLMConfigFile, LLMProviderProfile } from './config-schema';
 import { profileApiKey } from './model-api-key';
 
@@ -41,7 +41,7 @@ export function prepareApiProfile(
 ): ApiProfile {
   const { id, provider, model, apiKey } = edit;
   if (!isModelApiURL(provider, edit.baseURL)) throw new Error('baseURL');
-  const baseURL = edit.baseURL || (provider === 'ollama' ? 'http://localhost:11434' : undefined);
+  const baseURL = modelApiBaseURL(provider, edit.baseURL);
   const current = available.get(id);
   if (edit.action === 'createApi') {
     if (current) throw new Error('duplicate');

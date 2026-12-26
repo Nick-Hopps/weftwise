@@ -130,6 +130,16 @@ it('本机兼容接口允许无密钥，不能借用其他环境变量', () => {
   expect(existsSync(master)).toBe(false);
 });
 
+it('Ollama 清空默认地址不更换密钥，改到不同地址时仍须重填', () => {
+  updateModels(edit({ provider: 'ollama', baseURL: 'http://localhost:11434' }));
+  const before = raw().providers.work;
+  const change = edit({ action: 'editApi', provider: 'ollama', baseURL: '', apiKey: undefined });
+  updateModels(change);
+  expect(raw().providers.work).toEqual(before);
+  expect(() => updateModels({ ...change, revision: readModels().revision, baseURL: 'http://localhost:11435' }))
+    .toThrow('keyRequired');
+});
+
 it('地址变化须重填密钥，不能迁移旧凭据或私有头', () => {
   updateModels(edit({ makeDefault: true }));
   const profile = raw().providers.work;

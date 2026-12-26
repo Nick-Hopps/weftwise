@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Panel } from '@/components/ui/panel';
 import { Select } from '@/components/ui/select';
 import {
-  MODEL_API_PROVIDERS, ModelApiEditSchema, isModelApiURL, requiresModelApiKey,
+  MODEL_API_PROVIDERS, ModelApiEditSchema, isModelApiURL, modelApiBaseURL, requiresModelApiKey,
   type ModelApiEdit, type ModelApiProvider, type ModelProfileView, type ModelSettings,
 } from '@/lib/contracts';
 import { ModelFieldIcon } from './settings-model-icon';
@@ -138,10 +138,10 @@ function ApiForm({ data, editor, setEditor, save, reload, reloadFailed }: Props 
   const stale = data.revision !== snapshot.revision;
   const issue = stale ? 'conflict' : error;
   const compatible = provider === 'openai-compatible';
-  const changedURL = previous && previous.baseURL !== baseURL.trim();
+  const changedURL = previous && (previous.baseURL || undefined) !== modelApiBaseURL(provider, baseURL);
   const keep = previous?.hasKey && !existing?.missingKey && !changedURL;
   const keyRequired = !keep && (requiresModelApiKey(provider) || !!previous?.hasKey);
-  const defaultURL = provider === 'ollama' ? 'http://localhost:11434' : t('settings.models.apiOfficial');
+  const defaultURL = modelApiBaseURL(provider, '') ?? t('settings.models.apiOfficial');
   let suggested: string = provider;
   for (let n = 2; snapshot.profiles.some(p => p.id === suggested); n++) suggested = provider + '-' + n;
 

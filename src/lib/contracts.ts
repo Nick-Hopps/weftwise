@@ -1633,6 +1633,10 @@ export function requiresModelApiKey(provider: string) {
   return provider !== 'ollama' && provider !== 'openai-compatible';
 }
 
+export function modelApiBaseURL(provider: ModelApiProvider, value: string) {
+  return value.trim() || (provider === 'ollama' ? 'http://localhost:11434' : undefined);
+}
+
 export function isModelApiURL(provider: ModelApiProvider, value: string) {
   if (!value) return provider !== 'openai-compatible';
   if (!/^https?:\/\//i.test(value) || /[\s\\?#]/.test(value)) return false;
