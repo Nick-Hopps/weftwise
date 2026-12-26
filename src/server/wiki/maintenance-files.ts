@@ -18,6 +18,7 @@ const MaintenanceManifestSchema = z.object({
   version: z.literal(1),
   ownerPid: z.number().int(),
   markerSubjectId: z.string().min(1),
+  deletedJobId: z.string().min(1).optional(),
   expectedEpoch: z.number().int().nonnegative(),
   subjectIds: z.array(z.string().min(1)).min(1),
   entries: z.array(MaintenanceEntrySchema).min(1),
@@ -28,6 +29,8 @@ type MaintenanceManifest = z.infer<typeof MaintenanceManifestSchema>;
 
 export interface StageVaultPathsOptions {
   markerSubjectId: string;
+  /** 单任务清理不切换主题代次，使用任务行是否已删除判断事务结果。 */
+  deletedJobId?: string;
   expectedEpoch: number;
   subjectIds: string[];
 }
@@ -90,6 +93,7 @@ export function stageVaultPaths(
     version: 1,
     ownerPid: process.pid,
     markerSubjectId: options.markerSubjectId,
+    deletedJobId: options.deletedJobId,
     expectedEpoch: options.expectedEpoch,
     subjectIds: [...new Set(options.subjectIds)],
     entries,
@@ -210,7 +214,9 @@ function recoverInterruptedVaultMaintenanceWithLock(
     const marker = sqlite.prepare(`
       SELECT mutation_epoch FROM subjects WHERE id = ?
     `).get(manifest.markerSubjectId) as { mutation_epoch: number } | undefined;
-    const committed = !marker || marker.mutation_epoch > manifest.expectedEpoch;
+    const committed = manifest.deletedJobId
+      ? !sqlite.prepare('SELECT 1 FROM jobs WHERE id = ?').get(manifest.deletedJobId)
+      : !marker || marker.mutation_epoch > manifest.expectedEpoch;
     if (committed) {
       try {
         fs.rmSync(backupRoot, { recursive: true, force: true });
@@ -218,7 +224,7 @@ function recoverInterruptedVaultMaintenanceWithLock(
         recoveryIncomplete = true;
         continue;
       }
-      activateSubjects(sqlite, manifest.subjectIds, false);
+      if (!manifest.deletedJobId) activateSubjects(sqlite, manifest.subjectIds, false);
     } else {
       try {
         restoreManifest(manifest, backupRoot);
@@ -227,7 +233,7 @@ function recoverInterruptedVaultMaintenanceWithLock(
         continue;
       }
       // 未提交恢复也必须换代，使维护前已取得的同步写 lease 失效。
-      activateSubjects(sqlite, manifest.subjectIds, true);
+      if (!manifest.deletedJobId) activateSubjects(sqlite, manifest.subjectIds, true);
     }
   }
 

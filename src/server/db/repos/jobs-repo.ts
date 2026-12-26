@@ -186,7 +186,8 @@ export function requeueJob(jobId: string, expectedAttempt?: number): boolean {
     ? sqlite.prepare(`
         UPDATE jobs SET status = 'pending', lease_expires_at = NULL, heartbeat_at = NULL,
           cancel_requested = 0
-        WHERE id = ?
+        WHERE id = ? AND cancel_requested = 0
+          AND (status = 'failed' OR (type <> 'ingest' AND status = 'running'))
       `).run(jobId)
     : sqlite.prepare(`
         UPDATE jobs SET status = 'pending', lease_expires_at = NULL, heartbeat_at = NULL,
@@ -261,63 +262,38 @@ export function requeueJobWithParams(
 export type CancelResult = 'cancelled' | 'already-terminal' | 'not-found';
 
 /**
- * 取消 / 终结任务（用户主动终止）。原子事务内：
- *  - 不存在 → 'not-found'；已 completed → 'already-terminal'（成功结果不动）；
- *  - 已 failed 且未取消 → **终结**：保留原 result_json.error + 标 cancelled=true + 置 cancel_requested=1
- *    + 删该 job 全部 ingest 检查点（status 仍 failed，但检查点已清 → 不再可 resume；
- *    配合 retry 路由对 cancelled 的拦截，彻底放弃这次报错的摄取）；
- *  - 已 failed 且已取消 → 'already-terminal'，避免重复发布取消事件；
- *  - pending / running → 落终态 failed + 置 cancel_requested=1 + 清租约/心跳
- *    + 写 cancelled 标记结果 + 删检查点（防断点续传"死而复生"）。
- * 终态复用 'failed'（避免新增 status 字面量引发 SSE/前端终态判定的静默遗漏），
- * 由 result_json.cancelled / job:cancelled 事件区分"取消"与"失败"。
- * running 任务的在途 LLM 调用由 worker 侧 ctx.cancelled() 轮询 cancel_requested 后中止。
+ * 取消立即终止本轮执行。仅采集保留已提交的检查点，显式标记以区别旧版取消后的迟到写入。
+ * 已失败任务保留原始错误（含 URL 回滚标记），普通重试不能解除取消。
  */
 export function requestCancel(jobId: string, expectedAttempt?: number): CancelResult {
   const sqlite = getRawDb();
-  const tx = sqlite.transaction((): CancelResult => {
-    const row = sqlite
-      .prepare(`SELECT status, result_json, attempt_count FROM jobs WHERE id = ?`)
-      .get(jobId) as { status: string; result_json: string | null; attempt_count: number } | undefined;
-    if (!row) return 'not-found';
-    if (expectedAttempt !== undefined && (row.status !== 'running' || row.attempt_count !== expectedAttempt)) {
+  return sqlite.transaction((): CancelResult => {
+    const job = getJobRaw(sqlite, jobId);
+    if (!job) return 'not-found';
+    if (expectedAttempt !== undefined && (job.status !== 'running' || job.attemptCount !== expectedAttempt)) {
       return 'already-terminal';
     }
-    if (row.status === 'completed') return 'already-terminal';
-
-    if (row.status === 'failed') {
-      if (isCancelledResult(row.result_json)) return 'already-terminal';
-      // 终结一个已失败/报错的 ingest：清检查点使其不再可 resume，标 cancelled（保留原错误供查阅）。
-      let merged: Record<string, unknown> = { cancelled: true };
-      try {
-        const prev = row.result_json ? (JSON.parse(row.result_json) as Record<string, unknown>) : {};
-        merged = { ...prev, cancelled: true };
-      } catch {
-        // 原结果不可解析时仅写 cancelled 标记
-      }
-      sqlite
-        .prepare(`UPDATE jobs SET cancel_requested = 1, result_json = ? WHERE id = ?`)
-        .run(JSON.stringify(merged), jobId);
-      sqlite.prepare(`DELETE FROM ingest_checkpoints WHERE job_id = ?`).run(jobId);
-      return 'cancelled';
+    if (job.status === 'completed' || (job.status === 'failed' && isCancelledResult(job.resultJson))) {
+      return 'already-terminal';
     }
 
-    const resultJson = JSON.stringify({
-      error: { message: 'Cancelled by user' },
+    const retained = job.type === 'ingest' && !!sqlite.prepare(
+      'SELECT 1 FROM ingest_checkpoints WHERE job_id = ? LIMIT 1',
+    ).get(jobId);
+    const result = {
+      ...(job.status === 'failed' ? parseRecord(job.resultJson ?? '{}') : { error: { message: 'Cancelled by user' } }),
       cancelled: true,
-    });
-    sqlite
-      .prepare(`
-        UPDATE jobs SET status = 'failed', cancel_requested = 1,
-          lease_expires_at = NULL, heartbeat_at = NULL,
-          completed_at = ?, result_json = ?
-        WHERE id = ?
-      `)
-      .run(new Date().toISOString(), resultJson, jobId);
-    sqlite.prepare(`DELETE FROM ingest_checkpoints WHERE job_id = ?`).run(jobId);
+      checkpointsRetained: retained || undefined,
+    };
+    sqlite.prepare(`
+      UPDATE jobs SET status = 'failed', cancel_requested = 1,
+        lease_expires_at = NULL, heartbeat_at = NULL,
+        completed_at = CASE WHEN status = 'failed' THEN completed_at ELSE ? END, result_json = ?
+      WHERE id = ?
+    `).run(new Date().toISOString(), JSON.stringify(result), jobId);
+    if (job.type !== 'ingest') sqlite.prepare('DELETE FROM ingest_checkpoints WHERE job_id = ?').run(jobId);
     return 'cancelled';
-  });
-  return tx();
+  }).immediate();
 }
 
 /** worker 侧轮询：该 job 是否被请求取消（ctx.cancelled() 的真实来源）。 */

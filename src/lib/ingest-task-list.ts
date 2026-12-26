@@ -107,3 +107,7 @@ export function restoreIngestTask(job: IngestJobWithProgress) {
   } catch { /* 无回执时仍可查看任务 */ }
   return task;
 }
+
+export function forgetIngestReceipt(jobId: string) {
+  try { sessionStorage.removeItem('ingest:reused:' + jobId); } catch { /* 隐私模式下无需清理。 */ }
+}

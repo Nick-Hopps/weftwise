@@ -409,6 +409,96 @@ describe('采集页', () => {
     expect(screen.queryByText('失败')).toBeNull();
   });
 
+  async function openCancelled() {
+    stream.status = 'failed';
+    stream.events = [{ type: 'job:cancelled', data: {} }];
+    restoredJobs = [{
+      id: 'a', subjectId: SUBJECT_ID, paramsJson: '{"filename":"a.md"}',
+      status: 'failed', cancelled: true, createdAt: '2026-12-16',
+    }];
+    mount();
+    fireEvent.click(await screen.findByText('a.md'));
+    return screen.findByRole('button', { name: '继续' });
+  }
+
+  it('停止后留在当前任务，可以直接继续或彻底删除', async () => {
+    restoredJobs = [{
+      id: 'a', subjectId: SUBJECT_ID, paramsJson: '{"filename":"a.md"}',
+      status: 'pending', createdAt: '2026-12-16',
+    }];
+    mount();
+    fireEvent.click(await screen.findByText('a.md'));
+    fireEvent.click(screen.getByRole('button', { name: '停止' }));
+    expect(await screen.findByRole('button', { name: '继续' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '彻底删除' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '关闭' })).toBeTruthy();
+    expect(location.search).toContain('task=a');
+  });
+
+  it('有断点时复用原任务，重连进度且不重新上传', async () => {
+    const button = await openCancelled();
+    stream.reset.mockClear();
+    vi.mocked(fetch).mockImplementationOnce(async () => {
+      stream.events = [{ type: 'job:retrying', data: { manual: true } }];
+      stream.status = 'pending';
+      return json({ jobId: 'a' }, 202);
+    });
+    fireEvent.click(button);
+    await screen.findByRole('button', { name: '停止' });
+    expect(fetch).toHaveBeenCalledWith('/api/jobs/a/resume', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ subjectId: SUBJECT_ID, allowRestart: false }),
+    }));
+    expect(screen.queryByRole('button', { name: '彻底删除' })).toBeNull();
+    expect(stream.reset).toHaveBeenCalled();
+    expect(ingestBodies).toEqual([]);
+    expect(location.search).toContain('task=a');
+  });
+
+  it('没有可用断点时提示消耗，取消确认不会授权从头采集', async () => {
+    const button = await openCancelled();
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    const restarts: boolean[] = [];
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url) !== '/api/jobs/a/resume') return original(url, init);
+      const { allowRestart } = JSON.parse(String(init?.body));
+      restarts.push(allowRestart);
+      return allowRestart ? json({ jobId: 'a' }, 202) : json({ error: 'restart-required' }, 409);
+    });
+    fireEvent.click(button);
+    await screen.findByText(/重新消耗模型额度/);
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(restarts).toEqual([false]);
+    fireEvent.click(screen.getByRole('button', { name: '继续' }));
+    fireEvent.click(await screen.findByRole('button', { name: '从头采集' }));
+    expect(restarts).toEqual([false, false, true]);
+  });
+
+  it('彻底删除要确认，失败可重试，成功才移除详情与最近记录', async () => {
+    await openCancelled();
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    let deletes = 0;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (init?.method !== 'DELETE') return original(url, init);
+      expect(url).toBe('/api/jobs/a?subjectId=' + SUBJECT_ID);
+      if (++deletes === 1) return json({}, 500);
+      restoredJobs = [];
+      return json({ deleted: true });
+    });
+    fireEvent.click(screen.getByRole('button', { name: '彻底删除' }));
+    expect(screen.getByText(/原文件.*无法撤销/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(deletes).toBe(0);
+    fireEvent.click(screen.getByRole('button', { name: '彻底删除' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+    await screen.findByText('删除失败，请重试。');
+    expect(location.search).toContain('task=a');
+    fireEvent.click(screen.getByRole('button', { name: '彻底删除' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+    await waitFor(() => expect(location.search).toBe(''));
+    expect(screen.queryByText('a.md')).toBeNull();
+    expect(deletes).toBe(2);
+  });
+
   it('命名文本显式重新采集传递 force，已有在途任务给出提示', async () => {
     mount();
     fireEvent.click(screen.getByRole('tab', { name: '文本' }));

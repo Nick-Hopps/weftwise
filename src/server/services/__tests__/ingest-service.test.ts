@@ -94,7 +94,12 @@ vi.mock('../../db/repos/difficulty-repo', async (importOriginal) => ({
   upsertPriors: (...args: unknown[]) => mockUpsertPriors(...args),
 }));
 
+const mockWriteForAttempt = vi.hoisted(() => vi.fn((_id: string, _attempt: number, write: () => void) => {
+  write();
+  return true;
+}));
 vi.mock('../../jobs/queue', () => ({
+  writeForAttempt: mockWriteForAttempt,
   enqueue: vi.fn(),
   isCancelRequested: () => false,
 }));
@@ -225,6 +230,7 @@ describe('ingest-service', () => {
     mockLoadedKind = 'raw';
     mockCheckpointHasAny = false;
     mockCheckpointClear.mockClear();
+    mockUpdateSourceChunks.mockClear();
     mockUpdateSourcePresentation.mockClear();
     mockUpdateUrlSourceReaderText.mockClear();
     mockLoadSourceForIngest.mockReset().mockImplementation(async () => ({
@@ -418,6 +424,15 @@ describe('ingest-service', () => {
       expect(emit).toHaveBeenCalledWith('ingest:warn', 'summary failed for a');
       expect(emit).toHaveBeenCalledWith('ingest:warn', 'w1');
     });
+  });
+
+  it('取消或继续后旧轮次不能写回来源元数据与切块', async () => {
+    mockWriteForAttempt.mockReturnValueOnce(false);
+    mockLoadedKind = 'url';
+    await expect(handlers.get('ingest')!(makeJob(), vi.fn())).rejects.toThrow('Agent cancelled');
+    expect(mockUpdateSourceChunks).not.toHaveBeenCalled();
+    expect(mockUpdateSourcePresentation).not.toHaveBeenCalled();
+    expect(mockUpdateUrlSourceReaderText).not.toHaveBeenCalled();
   });
 
   it('plan 携带 difficulties 时 commit 后落难点先验并 emit ingest:difficulties（P1 T2 wiring）', async () => {
@@ -953,6 +968,7 @@ describe('ingest-service', () => {
       subject: expect.objectContaining({ id: 's1', slug: 'general' }),
       source: expect.objectContaining({ id: 'url-src' }),
       jobId: 'j1',
+      attempt: job.attemptCount,
     });
     expect(emit).toHaveBeenCalledWith(
       'ingest:source-rolled-back',

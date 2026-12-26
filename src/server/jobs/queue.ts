@@ -1,6 +1,8 @@
 import * as jobsRepo from '../db/repos/jobs-repo';
 import type { Job, SubjectId } from '@/lib/contracts';
 
+export { writeForAttempt } from '../db/repos/jobs-repo';
+
 export function enqueue(
   type: Job['type'],
   params?: Record<string, unknown>,

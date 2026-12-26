@@ -30,7 +30,7 @@
 | `wiki-store.ts` | 纯文件系统读写：`readPageInSubject`、`readPageRawInSubject`、`readVaultAsset`、`writeVaultFiles`、`deleteVaultFile`、`scanWikiPages` |
 | `vault-mutex.ts` | 进程内互斥队列 + 跨进程 `.vault.lock`（O_EXCL + 30s mtime 心跳 + 双条件 stale 判定） |
 | `recovery.ts` | Pending operation 三分支崩溃恢复（`rolled-forward` / `rolled-back` / `orphaned`） |
-| `maintenance-files.ts` | 删除/重置等维护流程的暂存备份与中断恢复（`stageVaultPaths` / `recoverInterruptedVaultMaintenance`） |
+| `maintenance-files.ts` | 删除/重置等维护流程的暂存备份与中断恢复。单次采集清理通过 `deletedJobId` 复查任务行决定是否恢复，不修改主题代次（`stageVaultPaths` / `recoverInterruptedVaultMaintenance`） |
 | `indexer.ts` | `indexTouchedPages` / `rebuildPageIndex` / `rebuildSearchIndex`（写 pages、wiki_links、FTS5 并联动阅读进度版本与删页清理） |
 | `rebuild.ts` | `rebuildDatabaseFromVault`：从 vault 全量重建 SQLite 内容索引与来源侧车关联 |
 

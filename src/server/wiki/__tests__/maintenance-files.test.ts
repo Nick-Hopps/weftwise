@@ -64,6 +64,27 @@ describe('stageVaultPaths', () => {
     expect(listMaintenanceBackups()).toHaveLength(0);
   });
 
+  it.each([true, false])('采集清理中断时按任务行是否已删除恢复文件，不改变主题代次 deleted=%s', async (deleted) => {
+    const target = join(dir, 'vault', 'raw', 'topic', 'note.md');
+    mkdirSync(join(dir, 'vault', 'raw', 'topic'), { recursive: true });
+    writeFileSync(target, 'old');
+    const sqlite = createMaintenanceDb();
+    sqlite.exec(`UPDATE subjects SET maintenance_state='active';
+      CREATE TABLE jobs(id TEXT PRIMARY KEY);
+      INSERT INTO jobs VALUES ('task');`);
+    const { recoverInterruptedVaultMaintenance, stageVaultPaths } = await import('../maintenance-files');
+    stageVaultPaths([target], {
+      markerSubjectId: 's1', expectedEpoch: 4, subjectIds: ['s1'], deletedJobId: 'task',
+    });
+    if (deleted) sqlite.exec('DELETE FROM jobs');
+    markManifestOwnerDead();
+    expect(recoverInterruptedVaultMaintenance(sqlite)).toBe(true);
+    expect(existsSync(target)).toBe(!deleted);
+    expect(listMaintenanceBackups()).toHaveLength(0);
+    expect(sqlite.prepare('SELECT mutation_epoch FROM subjects').get()).toEqual({ mutation_epoch: 4 });
+    sqlite.close();
+  });
+
   it('死进程未提交 DB 时按 manifest 恢复目录并解除维护态', async () => {
     const target = join(dir, 'vault', 'wiki', 'topic');
     mkdirSync(target, { recursive: true });

@@ -1,0 +1,276 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { NextRequest } from 'next/server';
+
+let dir: string;
+beforeEach(() => {
+  vi.resetModules();
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cancelled-ingest-'));
+  vi.stubEnv('DATABASE_PATH', path.join(dir, 'wiki.db'));
+  vi.stubEnv('VAULT_PATH', path.join(dir, 'vault'));
+  vi.stubEnv('WIKI_API_KEY', '');
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+async function setup() {
+  const { getRawDb } = await import('@/server/db/client');
+  const db = getRawDb();
+  const { listSubjects } = await import('@/server/db/repos/subjects-repo');
+  const subject = listSubjects()[0];
+  const jobs = await import('@/server/db/repos/jobs-repo');
+  const checkpoints = await import('@/server/db/repos/checkpoints-repo');
+  const sources = await import('@/server/db/repos/sources-repo');
+  const { saveRawSource, saveUrlSource } = await import('@/server/sources/source-store');
+  const { ensureVaultRepo, getVaultGit } = await import('@/server/git/git-service');
+  const { cancelJobWithEvent } = await import('@/server/jobs/transition');
+  const { vaultPath } = await import('@/server/config/env');
+  await ensureVaultRepo();
+  const git = getVaultGit();
+  const raw = saveRawSource(subject, '笔记[1].md', '正文');
+  const job = jobs.enqueueJob('ingest', { subjectId: subject.id, sourceId: raw.id, filename: raw.filename }, subject.id);
+  const file = vaultPath('raw', subject.slug, raw.filename);
+  const sidecar = vaultPath('.llm-wiki', 'sources', subject.slug, raw.id + '.json');
+  const cancel = () => cancelJobWithEvent(job.id);
+  const context = { params: Promise.resolve({ id: job.id }) };
+  async function remove(subjectId = subject.id) {
+    const { DELETE } = await import('../[id]/route');
+    return DELETE(new NextRequest('http://localhost/api/jobs/' + job.id + '?subjectId=' + subjectId,
+      { method: 'DELETE' }), context);
+  }
+  async function resume(allowRestart = false, subjectId = subject.id) {
+    const { POST } = await import('../[id]/resume/route');
+    return POST(new NextRequest('http://localhost/api/jobs/' + job.id + '/resume', {
+      method: 'POST', body: JSON.stringify({ subjectId, allowRestart }),
+    }), context);
+  }
+  return { db, jobs, checkpoints, sources, subject, raw, file, sidecar, git, job, cancel, remove, resume, saveUrlSource };
+}
+
+it('删除独占任务、事件、断点、原文与侧车，只提交其跟踪文件', async () => {
+  const { git, db, job, jobs, checkpoints, sources, file, sidecar, raw, cancel, remove } = await setup();
+  const other = path.join(path.dirname(file), '笔记1.md');
+  fs.writeFileSync(other, '另一份');
+  await git.add('.');
+  await git.commit('source');
+  fs.writeFileSync(other, '未提交');
+  await git.add('.');
+  checkpoints.putCheckpoint(job.id, 'plan', '', { plan: { pages: [] } });
+  cancel();
+  expect(jobs.getJobEvents(job.id)).toHaveLength(1);
+  expect((await remove()).status).toBe(200);
+  expect(jobs.getJob(job.id)).toBeNull();
+  expect(jobs.getJobEvents(job.id)).toEqual([]);
+  expect(checkpoints.getCheckpoints(job.id)).toEqual([]);
+  expect(sources.getSource(raw.id)).toBeNull();
+  expect(fs.existsSync(file)).toBe(false);
+  expect(fs.existsSync(sidecar)).toBe(false);
+  expect(fs.readFileSync(other, 'utf8')).toBe('未提交');
+  expect((await git.status()).staged).toHaveLength(1);
+  expect(await git.raw(['ls-files', '-z'])).not.toContain(raw.filename);
+  expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  expect((await remove()).status).toBe(404);
+});
+
+it.each(['page', 'history', 'multi', 'modified'])('保留已被引用或已变化的资料 %s', async (kind) => {
+  const { jobs, sources, raw, file, sidecar, subject, cancel, remove } = await setup();
+  cancel();
+  if (kind === 'page') sources.linkPageSource(subject.id, 'wiki', raw.id);
+  if (kind === 'modified') fs.writeFileSync(file, '手工改动');
+  if (kind === 'history') jobs.completeJob(jobs.enqueueJob('ingest', { sourceId: raw.id }, subject.id).id, {});
+  if (kind === 'multi') jobs.enqueueJob('ingest', { sources: [{ sourceId: raw.id, filename: raw.filename }] }, subject.id);
+  expect((await remove()).status).toBe(200);
+  expect(sources.getSource(raw.id)).toBeTruthy();
+  expect(fs.existsSync(file)).toBe(true);
+  expect(fs.existsSync(sidecar)).toBe(true);
+});
+
+it('不可删除在途、普通失败或其他主题任务，认证和 CSRF 均生效', async () => {
+  const { remove, job, jobs, file, cancel } = await setup();
+  expect((await remove()).status).toBe(409);
+  jobs.failJob(job.id, new Error('oops'));
+  expect((await remove()).status).toBe(409);
+  cancel();
+  expect((await remove('missing')).status).toBe(404);
+  vi.stubEnv('WIKI_API_KEY', 'test');
+  expect((await remove()).status).toBe(401);
+  const { DELETE } = await import('../[id]/route');
+  const request = new NextRequest('http://localhost/api/jobs/' + job.id + '?apiKey=test',
+    { method: 'DELETE', headers: { origin: 'http://other.test' } });
+  expect((await DELETE(request, { params: Promise.resolve({ id: job.id }) })).status).toBe(403);
+  expect(jobs.getJob(job.id)).toBeTruthy();
+  expect(fs.existsSync(file)).toBe(true);
+});
+
+it('Git 提交失败时恢复原文件、任务与来源，可再次删除', async () => {
+  const { job, jobs, sources, git, file, sidecar, raw, cancel, remove } = await setup();
+  await git.add('.');
+  await git.commit('source');
+  cancel();
+  const lock = path.join(dir, 'vault', '.git', 'index.lock');
+  fs.writeFileSync(lock, '');
+  expect((await remove()).status).toBe(500);
+  expect(jobs.getJob(job.id)).toBeTruthy();
+  expect(sources.getSource(raw.id)).toBeTruthy();
+  expect(fs.readFileSync(file, 'utf8')).toBe('正文');
+  expect(fs.existsSync(sidecar)).toBe(true);
+  fs.unlinkSync(lock);
+  expect((await remove()).status).toBe(200);
+});
+
+it('继续原任务复用规划与小节，不复活旧轮次，也不能重复继续或删除', async () => {
+  const { job, jobs, checkpoints, cancel, resume, remove } = await setup();
+  const { loadCheckpoint } = await import('@/server/agents/runtime/checkpoint');
+  expect(jobs.claimNextJob()?.attemptCount).toBe(1);
+  const original = loadCheckpoint(job.id, 1);
+  original.putPlan({ plan: { pages: [{ slug: 'saved' }] } });
+  original.putWriterSection('saved', 0, '已写小节');
+  cancel();
+  expect(checkpoints.getProgress(job.id)?.totalPages).toBe(1);
+  const response = await resume();
+  expect(response.status).toBe(202);
+  expect(await response.json()).toEqual({ jobId: job.id });
+  expect(jobs.getJob(job.id)).toMatchObject({
+    status: 'pending', resultJson: null, completedAt: null, startedAt: null, attemptCount: 1,
+  });
+  expect(jobs.isCancelRequested(job.id)).toBe(false);
+  expect((await resume()).status).toBe(409);
+  expect((await remove()).status).toBe(409);
+  expect(jobs.getJobEvents(job.id).map(e => e.type)).toEqual(['job:cancelled', 'job:retrying']);
+  expect(jobs.claimNextJob()?.attemptCount).toBe(2);
+  expect(() => original.putWriterSection('saved', 0, '迟到')).toThrow('Agent cancelled');
+  expect(jobs.completeJob(job.id, {}, 1)).toBe(false);
+  expect(loadCheckpoint(job.id, 2).getWriterSection('saved', 0)).toBe('已写小节');
+});
+
+it('无断点或旧版残留的断点须明确允许从头运行，不自动恢复脏数据', async () => {
+  const { job, jobs, checkpoints, db, cancel, resume } = await setup();
+  cancel();
+  db.prepare("INSERT INTO ingest_checkpoints VALUES (?, 'plan', '', '{}', '2026')").run(job.id);
+  const response = await resume();
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ error: 'restart-required' });
+  expect(jobs.isCancelRequested(job.id)).toBe(true);
+  expect(jobs.getJobEvents(job.id)).toHaveLength(1);
+  expect((await resume(true)).status).toBe(202);
+  expect(checkpoints.getCheckpoints(job.id)).toEqual([]);
+  expect(jobs.getJob(job.id)?.status).toBe('pending');
+});
+
+it('单 URL 要重抓，已有断点也要提示从头运行', async () => {
+  const { job, subject, db, checkpoints, cancel, resume, saveUrlSource } = await setup();
+  const url = saveUrlSource(subject, 'https://example.com/');
+  db.prepare('UPDATE jobs SET params_json = ? WHERE id = ?').run(JSON.stringify({
+    subjectId: subject.id, sourceId: url.id, filename: url.filename, originUrl: url.originUrl,
+  }), job.id);
+  checkpoints.putCheckpoint(job.id, 'plan', '', {});
+  cancel();
+  expect(await (await resume()).json()).toEqual({ error: 'restart-required' });
+  expect((await resume(true)).status).toBe(202);
+  expect(checkpoints.getCheckpoints(job.id)).toEqual([]);
+});
+
+it('来源已删、原文已改、同源任务在途都不能强行继续', async () => {
+  const { job, jobs, raw, subject, sources, file, cancel, resume } = await setup();
+  cancel();
+  const other = jobs.enqueueJob('ingest', { sourceId: raw.id }, subject.id);
+  expect(await (await resume(true)).json()).toEqual({ error: 'in-flight' });
+  jobs.requestCancel(other.id);
+  fs.writeFileSync(file, '新的内容');
+  expect(await (await resume(true)).json()).toEqual({ error: 'source-unavailable' });
+  sources.deleteSource(raw.id);
+  expect(await (await resume(true)).json()).toEqual({ error: 'source-unavailable' });
+  expect(jobs.isCancelRequested(job.id)).toBe(true);
+});
+
+it('重排事件落库失败，任务和断点一并回滚', async () => {
+  const { job, jobs, db, checkpoints, cancel, resume } = await setup();
+  checkpoints.putCheckpoint(job.id, 'writer-page', 'one', {});
+  cancel();
+  db.exec("CREATE TRIGGER fail_event BEFORE INSERT ON job_events BEGIN SELECT RAISE(ABORT, 'test'); END");
+  expect((await resume()).status).toBe(500);
+  expect(jobs.isCancelRequested(job.id)).toBe(true);
+  expect(checkpoints.getProgress(job.id)?.writerPages).toBe(1);
+});
+
+it('两个真实主题之间不能继续或删除，已提交的任务不能重复执行', async () => {
+  const { job, jobs, db, subject, cancel, remove, resume } = await setup();
+  db.exec("INSERT INTO subjects(id,slug,name,description,created_at,updated_at) VALUES('other','other','Other','','now','now')");
+  cancel();
+  expect((await remove('other')).status).toBe(404);
+  expect((await resume(true, 'other')).status).toBe(404);
+  db.prepare(`INSERT INTO operations(id,job_id,subject_id,pre_head,changeset_json,status)
+    VALUES('op', ?, ?, 'prev', '{}', 'pending')`).run(job.id, subject.id);
+  expect((await remove()).status).toBe(409);
+  db.exec("UPDATE operations SET status='applied', post_head='head' WHERE id='op'");
+  expect((await resume(true)).status).toBe(409);
+  expect(jobs.isCancelRequested(job.id)).toBe(true);
+});
+
+it('只有采集失败回滚的 URL 可确认后重建来源，删除时清理新侧车', async () => {
+  const { db, job, jobs, subject, sources, cancel, resume, remove } = await setup();
+  const { vaultPath } = await import('@/server/config/env');
+  db.prepare("UPDATE jobs SET status='failed', params_json=?, result_json=? WHERE id=?").run(
+    JSON.stringify({ sourceId: 'gone', subjectId: subject.id, filename: 'gone.html', originUrl: 'https://example.com/' }),
+    JSON.stringify({ error: { sourceRolledBack: true } }), job.id);
+  cancel();
+  expect((await resume()).status).toBe(409);
+  expect((await resume(true)).status).toBe(202);
+  const { sourceId } = JSON.parse(jobs.getJob(job.id)!.paramsJson);
+  const file = vaultPath('.llm-wiki', 'sources', subject.slug, sourceId + '.json');
+  expect(fs.existsSync(file)).toBe(true);
+  cancel();
+  expect((await remove()).status).toBe(200);
+  expect(sources.getSource(sourceId)).toBeNull();
+  expect(fs.existsSync(file)).toBe(false);
+});
+
+it('研究审批过期时原子回退，仍有效时任务和交付一起继续，删除仍保留被研究引用的来源', async () => {
+  const { db, job, jobs, checkpoints, subject, sources, cancel, resume, remove, saveUrlSource } = await setup();
+  const repo = await import('@/server/db/repos/research-provenance-repo');
+  const { prepareResearchCandidates } = await import('@/server/services/research-provenance');
+  const { updateUrlSourceReaderText } = await import('@/server/sources/source-store');
+  const url = saveUrlSource(subject, 'https://example.com/article');
+  updateUrlSourceReaderText(url.id, '已取回的研究资料');
+  const subjectId = subject.id;
+  const stored = repo.persistResearchRun({
+    subjectId, researchJobId: 'research', origin: 'topic', lintJobId: null,
+    topic: 'Topic', topics: ['Topic'], queries: ['Topic'], findings: [],
+    candidates: prepareResearchCandidates([{ url: url.originUrl, title: 'Title', snippet: 'Intro', score: 3, reason: null }]),
+  });
+  const runId = stored.run.id;
+  const candidateIds = [stored.candidates[0].id];
+  const approved = repo.approveResearchRunAtomic({
+    runId, subjectId, candidateIds, expectedVersion: 1, idempotencyKey: 'approve',
+  });
+  const approvalId = approved.stored.approval!.id;
+  db.prepare("UPDATE research_candidate_ingests SET status='failed', source_id=?, ingest_job_id=? WHERE approval_id=?")
+    .run(url.id, job.id, approvalId);
+  db.prepare("UPDATE research_runs SET status='failed', verification_lint_job_id='verified' WHERE id=?").run(runId);
+  db.prepare('UPDATE jobs SET params_json = ? WHERE id = ?').run(JSON.stringify({
+    subjectId, sources: [{ sourceId: url.id, filename: url.filename }],
+    researchProvenance: { runId, approvalId, candidateIds, idempotencyKey: 'selected' },
+  }), job.id);
+  checkpoints.putCheckpoint(job.id, 'plan', '', { plan: { pages: [] } });
+  cancel();
+  expect((await resume()).status).toBe(409);
+  expect(jobs.isCancelRequested(job.id)).toBe(true);
+  db.prepare('UPDATE research_runs SET verification_lint_job_id=NULL WHERE id=?').run(runId);
+  expect((await resume()).status).toBe(202);
+  const run = repo.findResearchRunById(runId, subjectId)!;
+  expect(run.run.status).toBe('importing');
+  expect(run.deliveries[0].status).toBe('queued');
+  expect(jobs.getJob(job.id)?.status).toBe('pending');
+  cancel();
+  const { reconcileResearchProvenanceForJob } = await import('@/server/services/research-provenance-reconciler');
+  reconcileResearchProvenanceForJob(job.id);
+  expect((await remove()).status).toBe(200);
+  expect(sources.getSource(url.id)).toBeTruthy();
+  expect(repo.findResearchRunById(runId, subjectId)!.deliveries[0]).toMatchObject({
+    sourceId: url.id, status: 'failed', ingestJobId: null,
+  });
+});

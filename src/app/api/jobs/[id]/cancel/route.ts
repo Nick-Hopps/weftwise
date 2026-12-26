@@ -21,7 +21,7 @@ export async function POST(
     return NextResponse.json({ error: 'Job not found' }, { status: 404 });
   }
 
-  // 原子取消（落终态 + 清检查点 + 置 cancel 标记）。结果以 requestCancel 为准，避免
+  // 原子取消（落终态 + 保留采集断点 + 置 cancel 标记）。结果以 requestCancel 为准，避免
   // get 到 requestCancel 之间的 TOCTOU（任务可能在此刻刚完成）。
   const result = cancelJobWithEvent(id);
   if (result === 'not-found') {

@@ -82,6 +82,7 @@
 - `db:rebuild` 只恢复 vault 可推导的数据；Subject ZIP 只迁移 manifest、Wiki、raw、vault 资产和来源 sidecar，不包含独立 DB 应用状态或 git 历史。备份边界见 [README](./README.md#数据目录)。
 - 讲解起点在「设置 → 个性化」按主题独立保存于 SQLite，初始为空。主题描述不提供读者背景。仅补讲在没有起点时使用全局个人背景。见 [按主题设置讲解起点](docs/specs/2026-12-24-teaching-start.md)。
 - 主题创建未指定 slug 时由 Web 调默认模型生成，冲突自动加数字后缀。Worker 以 `subject-description` 任务为已有正文的主题补空描述，包含启动时的存量检查。重置时仅清除保留主题的自动简介及来源标记。见 [主题信息自动生成](docs/specs/2026-12-24-subject-metadata.md)。
+- 取消采集会保留可复用的断点。继续时沿用原任务，需从头采集时先确认额度消耗。彻底删除只清理任务、日志、断点及独占且无引用的来源和原文件。见 [已取消采集的继续与彻底删除](docs/specs/2026-12-27-cancelled-ingest-actions.md)。
 - Web 直接处理流式 Query/解释卡片以及同步页面与应用状态写入；Ingest、Lint、Curate、Research、Fix、Save-to-Wiki、re-enrich、embedding 和生图等 job 交给 Worker。页面/资产写入共用 Saga；Subject 导入/删除、来源清理与 reset 有各自受锁保护的生命周期流程。
 - Cognitive Lens / reshape 和定期维护 sweep 已退役；手动/对话触发 re-enrich 保留。
 

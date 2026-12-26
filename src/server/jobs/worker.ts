@@ -95,7 +95,7 @@ export function registerHandler(type: string, handler: JobHandler): void {
 }
 
 let cleanupFn: (() => void) | null = null;
-// 运行中任务表 jobId → type（并发调度依据）
+// 运行中任务表 jobId:attempt → type（并发调度依据）
 const runningJobs = new Map<string, string>();
 
 /** 供 worker-entry 优雅关停 drain 用：返回当前在飞任务数 */
@@ -250,7 +250,7 @@ async function runJob(job: Job): Promise<void> {
 
     const action = decideJobFailureAction(error, attempt, MAX_RETRIES);
     if (action === 'cancelled') {
-      // 用户取消：cancel 路由通常已把 job 落终态(failed)+清检查点；这里幂等兜底
+      // 用户取消：cancel 路由通常已把 job 落终态(failed)并保留采集断点；这里幂等兜底
       // （若仍为 running 则 requestCancel 会落终态），并补发 job:cancelled 区别于失败。
       if (cancelJobWithEvent(job.id, guardAttempt ? attempt : undefined) !== 'cancelled') return;
       reconcileTerminalJob(job.id);
@@ -315,9 +315,11 @@ export function startWorker(pollIntervalMs = 2000): () => void {
     const job = decision === 'ingest-only' ? queue.claim('ingest') : queue.claim();
     if (!job) return;
 
-    runningJobs.set(job.id, job.type);
+    // 同一任务可在旧轮次退出前继续，不能让旧 finally 移除新轮次的并发计数。
+    const execution = job.id + ':' + job.attemptCount;
+    runningJobs.set(execution, job.type);
     void runJob(job).finally(() => {
-      runningJobs.delete(job.id);
+      runningJobs.delete(execution);
     });
   }, pollIntervalMs);
 

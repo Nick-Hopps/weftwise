@@ -25,8 +25,10 @@
 
 | 文件 | 职责 |
 |------|------|
-| `ingest-service.ts` | `'ingest'` handler：来源加载、预检、4 阶段 Agent 流水线、断点续传、学习路线与 `finalizeIngest` 提交 |
-| `ingest-prep.ts` | Ingest 预算预检、分块/内联阈值、单页 token 估算与续传折减纯函数 |
+| `ingest-service.ts` | `'ingest'` handler：来源加载、按执行轮次写回来源元数据与切块、预检、4 阶段 Agent 流水线、断点续传、学习路线与 `finalizeIngest` 提交 |
+| `cancelled-ingest.ts` | vault 锁和 SQLite 写事务内恢复原任务或删除已取消采集。继续沿用 Research 交付检查，缺断点及单 URL 重抓需确认。删除保留有引用的来源，Git 失败恢复文件 |
+| `ingest-retry.ts` | 重试与继续共用的 Research 参数解析和失败回滚 URL 重建判定 |
+| `ingest-prep.ts` | 多源参数解析、Ingest 预算预检、分块/内联阈值、单页 token 估算与续传折减纯函数 |
 | `ingest-preview.ts` | 只读采集快照服务：按优先级读取核查/增强/配图/初稿、来源对照摘录与已完成目录 |
 | `ingest-difficulty.ts` | 从 planner 计划条目提取并规范化概念难点先验（`extractDifficultyPriors`） |
 | `prompt-ingest-service.ts` | 提示词简报落盘为 `prompt` 来源并入队单源 `ingest` job |

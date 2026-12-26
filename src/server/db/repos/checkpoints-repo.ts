@@ -60,6 +60,8 @@ export function getProgress(jobId: string): CheckpointProgress | null {
       WHERE job_id = ?
         AND NOT EXISTS (
           SELECT 1 FROM jobs WHERE id = ? AND cancel_requested = 1
+            AND CASE WHEN json_valid(result_json)
+              THEN json_type(result_json, '$.checkpointsRetained') IS NOT 'true' ELSE 1 END
         )
     `)
     .get(jobId, jobId) as {

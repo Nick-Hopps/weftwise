@@ -93,7 +93,7 @@
 | `ingest-auth.ts` | 从持久化事件提取最新 URL 401/403 登录挑战 ID |
 | `ingest-phase.ts` | 按持久化事件流推导采集阶段与重试轮次 |
 | `ingest-studio.ts` | 采集工作台里程碑、预览轮次校验、核查稿恢复与首读存储 |
-| `ingest-task-list.ts` | 采集任务列表合并、复用回执恢复与失败摘要提取 |
+| `ingest-task-list.ts` | 采集任务列表合并、复用回执恢复与删除、失败摘要提取。中英文文案区分继续、重跑确认和彻底删除 |
 | `ingest-verification.ts` | 采集核查范围与结果的时间线文案格式化 |
 | `health-snapshot.ts` | Health 快照校验与未解决/只读 `handledFindings` 互斥检查 |
 | `research-plan.ts` | Research query/候选去重、截断、降级排序与共享上限常量 |

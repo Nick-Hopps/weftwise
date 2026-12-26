@@ -65,6 +65,8 @@ import {
 } from '../wiki/meta-pages';
 import {
   prepareIngest,
+  parseMultiSources,
+  type IngestSourceRef,
   fillInlineContent,
   isInlinePath,
   estimateIngestCost,
@@ -77,11 +79,6 @@ import { randomUUID } from 'node:crypto';
 import { extractContent } from '../search/web-search';
 import type { AgentContext, CitedSource } from '../agents/types';
 import type { AugmentationLevel, ChangesetEntry, IngestResult, Job } from '@/lib/contracts';
-
-interface IngestSourceRef {
-  sourceId: string;
-  filename: string;
-}
 
 /**
  * 单源（默认）：`sourceId` + `filename`，worker 现场加载/抓取正文。
@@ -96,24 +93,6 @@ interface IngestParams {
   sourceAuthGrantId?: string;
   /** 由服务端注入的 Research lineage；这里只判有无（见取原文失败的回滚分支）。 */
   researchProvenance?: unknown;
-}
-
-function parseMultiSources(value: unknown): IngestSourceRef[] | null {
-  if (value === undefined) return null;
-  if (
-    !Array.isArray(value)
-    || value.length === 0
-    || !value.every(
-      (entry) => typeof entry === 'object' && entry !== null
-        && typeof (entry as IngestSourceRef).sourceId === 'string' && (entry as IngestSourceRef).sourceId
-        && typeof (entry as IngestSourceRef).filename === 'string' && (entry as IngestSourceRef).filename,
-    )
-  ) {
-    throw new Error('Ingest job sources must be a non-empty array of { sourceId, filename }');
-  }
-  const ids = new Set((value as IngestSourceRef[]).map((entry) => entry.sourceId));
-  if (ids.size !== value.length) throw new Error('Ingest job sources contain duplicate sourceId');
-  return (value as IngestSourceRef[]).map(({ sourceId, filename }) => ({ sourceId, filename }));
 }
 
 /** 按 planner 的 sourceRefs 把页归属到 source；没标注 refs 的页保守归属全部 source。 */
@@ -206,9 +185,11 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     emit('ingest:parsing', `Parsing ${inputs.length} fetched source(s)`);
     loadedKind = 'multi';
     prep = prepareIngest(inputs);
-    for (const input of inputs) {
-      updateSourceChunks(input.sourceId, prep.chunksBySource[input.sourceId] ?? []);
-    }
+    if (!queue.writeForAttempt(job.id, job.attemptCount, () => {
+      for (const input of inputs) {
+        updateSourceChunks(input.sourceId, prep.chunksBySource[input.sourceId] ?? []);
+      }
+    })) throw new AgentCancelled();
   } else {
   const source = sourcesRepo.getSource(sourceId);
   if (!source || source.subjectId !== subject.id) {
@@ -262,7 +243,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     if (
       !isResearchChild
       && willFailTerminally
-      && await rollbackUnfetchedUrlSource({ subject, source, jobId: job.id })
+      && await rollbackUnfetchedUrlSource({ subject, source, jobId: job.id, attempt: job.attemptCount })
     ) {
       emit(
         'ingest:source-rolled-back',
@@ -276,18 +257,19 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     throw error;
   }
   if (queue.isCancelRequested(job.id, job.attemptCount)) throw new AgentCancelled();
-  if (loadedSource.kind === 'url') {
-    updateSourcePresentation(sourceId, {
-      title: loadedSource.title,
-      description: loadedSource.description,
-    });
-    updateUrlSourceReaderText(sourceId, loadedSource.cleanText);
-  }
-
-  // 解析期确定性准备：预清洗 → 切块（零 token）
+  // 先切块，再于同一写事务核验轮次并更新侧车，防止已取消的旧解析覆盖新采集或重建已删来源。
   loadedKind = loadedSource.kind;
   prep = prepareIngest([{ sourceId, filename, cleanText: loadedSource.cleanText }]);
-  updateSourceChunks(sourceId, prep.chunksBySource[sourceId] ?? []);
+  if (!queue.writeForAttempt(job.id, job.attemptCount, () => {
+    if (loadedSource.kind === 'url') {
+      updateSourcePresentation(sourceId, {
+        title: loadedSource.title,
+        description: loadedSource.description,
+      });
+      updateUrlSourceReaderText(sourceId, loadedSource.cleanText);
+    }
+    updateSourceChunks(sourceId, prep.chunksBySource[sourceId] ?? []);
+  })) throw new AgentCancelled();
   }
 
   const budgetSnapshot = {
