@@ -188,7 +188,7 @@ export function QuizBlock({ quizId, questionFingerprint, interactive: capability
       {body}
 
       {(folded || interactive) && (
-        <div data-md-transient className="mt-3 flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3 text-xs">
+        <div data-md-transient className="mt-3 flex select-none flex-wrap items-center gap-2 border-t border-border-subtle pt-3 text-xs">
           {folded ? (
             <>
               <button

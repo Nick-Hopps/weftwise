@@ -105,9 +105,21 @@ export function useTextSelection(
         (item) => item.width > 0 || item.height > 0,
       );
       const endDomRect = clientRects[clientRects.length - 1] ?? domRect;
-      // 高亮的块内坐标：只在单块选区上计算。
+      // 两端都在正文时，选区中间仍可能穿过已切换到临时题的卡片。
+      // 保留浏览器原生选择和复制，避免用原题的 Markdown 锚定临时题内容。
       const singleBlock = blockRange.blockStart === blockStartOnly
         && blockRange.blockEnd === blockEndOnly;
+      if (!singleBlock) {
+        const transientBlocks = container.querySelectorAll('[data-md-block-start][data-md-transient]');
+        for (const block of transientBlocks) {
+          if (range.intersectsNode(block)) {
+            setSelection(null);
+            return;
+          }
+        }
+      }
+
+      // 高亮的块内坐标只在单块选区上计算。
       let rangeText: string | null = null;
       let occurrence: number | null = null;
       if (singleBlock && blockEl) {
