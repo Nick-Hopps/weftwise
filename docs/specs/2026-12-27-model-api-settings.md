@@ -14,3 +14,14 @@
 
 - 隔离配置验证首次配置、仅保存、设为默认、分配单项任务、换密钥及 Web 和 Worker 重新解析。验证版本冲突、非法输入、私有头、密钥缺失及文件权限。无明文密钥进入配置、响应或日志。
 - 验证中文与英文、桌面与窄屏、保存及取消、草稿保留和重载。使用虚构密钥与受控本地响应，不触及用户现有配置或真实模型服务。
+
+## 实现与验证记录
+
+- `PUT /api/settings/models` 增加 `createApi`、`editApi`，共用原有版本号、互斥锁与原子写回。配置中 `apiConnection.model` 供选择时预填，`encryptedKey` 绑定连接名、接口类型和地址。兼容接口必须填写 Base URL。允许 HTTPS 及回环 HTTP。服务端解密文件在数据库同目录的 `.model-api-key`，需单独保管。手写连接没有 `apiConnection` 标志，只读。
+- 补齐了首次配置时的启动流程。原先 Worker 在缺少文件时直接退出，现等待 Web 写入首份文件，损坏文件仍拒绝启动。没有增加联网检查或代用户发起模型调用。
+- 开发中发现重载失败时同一个提示会渲染两次，另有三个字段缺少国际化。改为页签共用一处提示，补齐双语文案，原有测试恢复通过。新表单测试改用实际 PUT 参数检查模拟成功响应。
+- `npm test -- src/server/llm src/server/git src/components/layout src/app/api/settings src/lib/i18n` 通过 58 个文件、974 项。独立调用真实 Route Handler 验证未授权、跨站、非 JSON、重复名称、版本冲突、无缓存和拒绝后的配置一致性。
+- Chromium 在 1320、375、320 像素下实测中文及英文。隔离 Web、Worker、SQLite、vault 和配置，模拟 CLI 发现，使用虚构密钥，验证首个连接、仅保存、候选模型预填、取消、编辑、显式切换默认及原生图路由保持。Worker 等待首份配置并自动启动，另起进程用 SDK 和模拟响应核验请求地址、模型及密钥。配置和两端日志未出现明文测试密钥。
+- `tsc --noEmit`、`npm run lint`、`npm run build`、`git diff --check` 通过。构建首次受沙箱限制无法下载 Google Fonts，放行依赖下载后通过。lint 有既有未使用变量警告，Next.js 提示 worktree 与父目录都有锁文件。
+- 全量 `npm test` 两次均报告 529 个文件、5673 项通过。首次测试结束后的命令使用 zsh 只读变量导致外层脚本失败，直接重跑 `npm test` 确认退出码为 0。
+- 未请求真实供应商、未验证实际计费或容器和 Windows 部署。未进行独立评审，未合并或推送。

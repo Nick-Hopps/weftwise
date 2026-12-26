@@ -22,6 +22,8 @@ import { reconcileSourceDedupSidecars } from './sources/source-dedup-cleanup';
 import type { Changeset } from '@/lib/contracts';
 
 import { join } from 'node:path';
+import { lstatSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { vaultPath } from './config/env';
 import { buildSkillRegistry } from './agents/skills/registry';
 import { createBuiltinToolRegistry } from './agents/tools/builtin';
@@ -67,8 +69,13 @@ async function bootRuntime(): Promise<void> {
 async function main() {
   log.info('Initializing worker...');
 
-  // Eagerly load LLM config to print route table at boot
-  const { getLLMConfig } = await import('./llm/config-loader');
+  // 全新安装时允许先启动 Web，再由设置页创建首份配置。坏文件仍按原规则报错退出。
+  const { getLLMConfig, getLLMConfigPath } = await import('./llm/config-loader');
+  const file = getLLMConfigPath();
+  if (!lstatSync(file, { throwIfNoEntry: false })) {
+    log.info('Waiting for llm-config.json. Set up a connection in Settings → AI & models.');
+    do { await delay(1000); } while (!lstatSync(file, { throwIfNoEntry: false }));
+  }
   getLLMConfig();
 
   // Ensure database is ready

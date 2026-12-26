@@ -2,7 +2,9 @@ import Database from 'better-sqlite3';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { z } from 'zod';
-import type { ModelEdit, ModelProfileView, ModelRouteView, ModelSettings } from '@/lib/contracts';
+import { ModelApiEditSchema, ModelIdSchema, type ModelEdit, type ModelProfileView, type ModelRouteView, type ModelSettings } from '@/lib/contracts';
+import { apiView, missingApiKey, prepareApiProfile } from './model-api-settings';
+import { sealApiKey } from './model-api-key';
 import { hasEmbeddingModel, taskOptions } from './route-options';
 import { getLLMConfigPath } from './config-loader';
 import { LLMConfigFileSchema, type LLMConfigFile, type LLMProviderProfile, type LLMRouteOverride } from './config-schema';
@@ -32,9 +34,9 @@ const editSchema = z.object({
   task: z.string(),
   selection: z.object({
     profile: z.string().min(1),
-    model: z.string().trim().min(1).max(256).refine(name => !name.startsWith('-') && !/[\0\r\n]/.test(name)),
+    model: ModelIdSchema,
   }).strict().nullable(),
-}).strict();
+}).strict().or(ModelApiEditSchema);
 
 function read() {
   const file = getLLMConfigPath();
@@ -89,9 +91,10 @@ export function readModels(): ModelSettings {
   const profiles: ModelProfileView[] = Array.from(available, ([id, p]) => {
     const models = routes.filter(r => r.profile === id && !r.locked).map(r => r.model);
     const cli = connection(p);
-    const missingKey = !cli && 'apiKeyEnv' in p && p.apiKeyEnv ? !process.env[p.apiKeyEnv]
-      : !cli && !['ollama', 'openai-compatible'].includes(p.provider);
-    return { id, provider: p.provider, connection: cli, missingKey, models: [...new Set(models)] };
+    const api = apiView(p);
+    if (api) models.unshift(api.model);
+    const missingKey = !cli && missingApiKey(id, p);
+    return { id, provider: p.provider, connection: cli, missingKey, models: [...new Set(models)], api };
   });
   return { revision, exists, profiles, routes };
 }
@@ -142,13 +145,10 @@ function protectHeaders(before: LLMConfigFile, after: LLMConfigFile, task: strin
   if (dest.profile !== owner) throw new Error('headers');
 }
 
-/** 只接收一行的编辑。写入时持有独立的进程锁，原子替换前再次检查版本。 */
-export function updateModels(input: ModelEdit): ModelSettings {
-  const parsed = editSchema.safeParse(input);
-  if (!parsed.success) throw new Error('invalid');
-  const { revision, task, selection } = parsed.data;
-  const { raw, available, revision: current, exists } = read();
-  if (current !== revision) throw new Error('conflict');
+function applyRoute(
+  { raw, available, exists }: ReturnType<typeof read>,
+  { task, selection }: Pick<ModelEdit, 'task' | 'selection'>,
+) {
   const defaults = task === 'defaults';
   if (locked.includes(task) || (!defaults && (!exists || !(tasks.includes(task) || Object.hasOwn(raw.tasks, task))))) {
     throw new Error('invalid');
@@ -183,6 +183,31 @@ export function updateModels(input: ModelEdit): ModelSettings {
   // 默认配置变化会影响继承它的任务，也要检查此次取消覆盖的任务。
   const affected = new Set([task, 'defaults', ...Object.keys(raw.tasks)]);
   for (const key of affected) protectHeaders(before, raw, key);
+}
+
+/** 一次只改一条路由或一份连接。设为默认与保存连接共用版本和写入边界。 */
+export function updateModels(input: unknown): ModelSettings {
+  const parsed = editSchema.safeParse(input);
+  if (!parsed.success) throw new Error('invalid');
+  const edit = parsed.data;
+  const state = read();
+  const { raw, available } = state;
+  const { revision } = edit;
+  if (state.revision !== revision) throw new Error('conflict');
+  let seal: (() => void) | undefined;
+  if ('action' in edit) {
+    if (!state.exists && !edit.makeDefault) throw new Error('invalid');
+    const profile = prepareApiProfile(raw, available, edit);
+    const { id, model, apiKey } = edit;
+    available.set(id, profile);
+    raw.providers[id] = profile;
+    if (edit.makeDefault) applyRoute(state, { task: 'defaults', selection: { profile: id, model } });
+    if (apiKey) seal = () => {
+      profile.apiConnection!.encryptedKey = sealApiKey(id, profile, apiKey);
+    };
+  } else {
+    applyRoute(state, edit);
+  }
   LLMConfigFileSchema.parse(raw);
   const path = getLLMConfigPath();
   // 独立的空 SQLite 文件只提供跨进程互斥。连接关闭或进程退出后锁由系统释放。
@@ -193,6 +218,8 @@ export function updateModels(input: ModelEdit): ModelSettings {
       // 兼容升级前的暂存文件。保护刚开始的旧版写入，不删除或复用遗留内容。
       const legacy = fs.lstatSync(path + '.lock', { throwIfNoEntry: false });
       if (legacy && Date.now() - legacy.mtimeMs < 300_000) throw new Error('locked');
+      if (read().revision !== revision) throw new Error('conflict');
+      seal?.();
       const temp = path + '.' + randomUUID() + '.tmp';
       const fd = fs.openSync(temp, 'wx', 0o600);
       try {

@@ -152,6 +152,12 @@
     "local-qwen": { "provider": "qwen-code" },
     "local-opencode": { "provider": "opencode-cli" },
     "local-claude": { "provider": "claude-code" },
+    "local-example": {
+      "provider": "openai-compatible",
+      "name": "local-example",
+      "baseURL": "http://127.0.0.1:8080/v1",
+      "apiConnection": { "model": "local-model" }
+    },
     "anthropic-default": {
       "provider": "anthropic",
       "apiKeyEnv": "ANTHROPIC_API_KEY"

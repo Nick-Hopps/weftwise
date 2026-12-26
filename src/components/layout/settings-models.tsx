@@ -5,6 +5,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink } from 'lucide-react';
 import { useApiFetch } from '@/lib/api-fetch';
 import type {
+  ModelApiEdit,
+  ModelEdit,
   ModelConnections,
   ModelLogin,
   ModelLoginState,
@@ -21,6 +23,7 @@ import { ModelConnectionsPanel } from './settings-model-connections';
 import type { WriteSettings } from './use-reading-preferences';
 import { cn } from '@/lib/cn';
 import type { ReportDraft } from './settings-rows';
+import { ModelApis, type ApiEditor } from './settings-model-api';
 import { ModelRoutes } from './settings-model-routes';
 
 const endpoint = '/api/settings/models';
@@ -44,14 +47,15 @@ export function SettingsModels({ report, settings, unavailable, write, discovery
     if (searchTab) setTab(searchTab);
   }, [searchTab]);
 
-  // 两个表单独立保存，任意一份未保存时都保留整个分类。
+  // 三个表单独立保存，任意一份未保存时都保留整个分类。
+  const [editor, setEditor] = useState<ApiEditor>();
   const [routeDirty, setRouteDirty] = useState(false);
   const [automationDirty, setAutomationDirty] = useState(false);
   const routeReport = useCallback<ReportDraft>((_, dirty) => setRouteDirty(dirty), []);
   const automationReport = useCallback<ReportDraft>((_, dirty) => setAutomationDirty(dirty), []);
   useEffect(() => {
-    report('models', routeDirty || automationDirty);
-  }, [report, routeDirty, automationDirty]);
+    report('models', !!editor || routeDirty || automationDirty);
+  }, [report, editor, routeDirty, automationDirty]);
   const { t } = useI18n();
   const api = useApiFetch();
   const client = useQueryClient();
@@ -155,7 +159,28 @@ export function SettingsModels({ report, settings, unavailable, write, discovery
     }
   }
 
+  async function save(edit: ModelEdit | ModelApiEdit) {
+    const updated = await result<ModelSettings>(
+      await api(endpoint, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(edit),
+      }),
+    );
+    await client.cancelQueries({ queryKey: ['model-settings'] });
+    client.setQueryData(['model-settings'], updated);
+  }
+
+  const snapshot = models.data;
   const localOnly = models.error?.message === 'local' || status.error?.message === 'local';
+  const configError = !localOnly && models.isError && (
+    <div role="alert" className="mb-3 space-y-2 text-sm text-danger">
+      <p>{t('settings.models.config')}</p>
+      <Button size="sm" intent="outline" disabled={models.isFetching} onClick={() => models.refetch()}>
+        {t('settings.models.reload')}
+      </Button>
+    </div>
+  );
   const restricted = (
     <p role="alert" className="text-sm">
       {t('settings.models.localOnly')}
@@ -204,15 +229,8 @@ export function SettingsModels({ report, settings, unavailable, write, discovery
         <TabsTrigger value="connections">{t('settings.models.accounts')}</TabsTrigger>
         <TabsTrigger value="automation">{t('settings.category.automation.label')}</TabsTrigger>
       </TabsList>
+      {tab !== 'automation' && configError}
       <TabsContent value="routes" keepMounted>
-        {!localOnly && models.isError && (
-          <div role="alert" className="mb-3 space-y-2 text-sm text-danger">
-            <p>{t('settings.models.config')}</p>
-            <Button size="sm" intent="outline" disabled={models.isFetching} onClick={() => models.refetch()}>
-              {t('settings.models.reload')}
-            </Button>
-          </div>
-        )}
         {localOnly ? (
           restricted
         ) : models.data ? (
@@ -222,22 +240,16 @@ export function SettingsModels({ report, settings, unavailable, write, discovery
             data={models.data}
             status={status.data}
             reload={() => models.refetch()}
-            save={async (edit) => {
-              const updated = await result<ModelSettings>(
-                await api(endpoint, {
-                  method: 'PUT',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(edit),
-                }),
-              );
-              client.setQueryData(['model-settings'], updated);
-            }}
+            save={save}
           />
         ) : models.isPending ? (
           <p role="status">{t('common.loading')}</p>
         ) : null}
       </TabsContent>
       <TabsContent value="connections" keepMounted>
+        {!localOnly && models.data && (
+          <ModelApis data={models.data} editor={editor} setEditor={setEditor} save={save} reload={() => models.refetch()} />
+        )}
         {localOnly ? (
           restricted
         ) : (
@@ -245,6 +257,7 @@ export function SettingsModels({ report, settings, unavailable, write, discovery
             discovery={discovery}
             status={status.data}
             profiles={models.data?.profiles}
+            onAdd={snapshot && !editor ? provider => setEditor({ provider, snapshot }) : undefined}
             authorization={authorization}
             message={
               message || status.isError ? (

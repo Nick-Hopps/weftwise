@@ -11,6 +11,7 @@
 ## 核心约束与边界
 
 - **契约单一真实源**：`contracts.ts` 定义所有跨前后端共享的类型与 Zod schema（Subject、WikiPage、Job、Source、HealthSnapshot、PendingAction、ResearchRun、ReadingProgress、ExplainCard、Highlight、ModelSettings 等），不得在 `src/server/` 下定义跨端契约。
+- **模型连接** `MODEL_API_PROVIDERS` 列出八种 HTTP 接口。`ModelApiEditSchema` 定义页面写入，`ModelProfileView.api` 只提供可编辑连接的非敏感字段。地址与模型 ID 校验在前后端共用。
 - **讲解起点** `ReaderSettings` 与 `TeachingStartSchema` 供全局 `/api/profile` 读取和差量保存，起点独立于 Subject 和 ZIP，按主题 ID 区分，最多 2000 字符。个性化中英文文案区分还原全部和仅移除失效草稿。
 - **主题描述** `Job.type` 包含 `subject-description`，中英文任务名称同步维护。`Subject` 与列表项的 `descriptionGenerated` 仅自动生成时为 true，旧数据缺省视为手填。
 - **正文字体**：`ReadingFontSchema` 在设置接口和全局偏好存储中共用，允许 `serif`（默认宋体）、`sans`（黑体）和 `wenkai`（霞鹜文楷）。

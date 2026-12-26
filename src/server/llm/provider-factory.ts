@@ -6,7 +6,8 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createXai } from '@ai-sdk/xai';
 import type { EmbeddingModel, ImageModel, LanguageModel } from 'ai';
-import type { LLMProviderProfile, ResolvedTaskRoute } from './config-schema';
+import type { ApiProfile, LLMProviderProfile, ResolvedTaskRoute } from './config-schema';
+import { profileApiKey } from './model-api-key';
 import { createCliModel, type CliHooks } from './cli-model';
 import { LLMConfigError, LLMProviderError } from './errors';
 
@@ -45,7 +46,7 @@ export function getEmbeddingModel(route: ResolvedTaskRoute): EmbeddingModel<stri
   switch (profile.provider) {
     case 'openai': {
       const p = createOpenAI({
-        apiKey: requireApiKey(route.profileName, profile.apiKeyEnv),
+        apiKey: requireApiKey(route.profileName, profile),
         baseURL: profile.baseURL,
       });
       return p.textEmbeddingModel(route.model);
@@ -53,7 +54,7 @@ export function getEmbeddingModel(route: ResolvedTaskRoute): EmbeddingModel<stri
     case 'ollama': {
       const p = createOpenAICompatible({
         name: 'ollama',
-        apiKey: optionalApiKey(profile.apiKeyEnv) ?? 'ollama',
+        apiKey: profileApiKey(route.profileName, profile) ?? 'ollama',
         baseURL: ensureV1(profile.baseURL),
       });
       return p.textEmbeddingModel(route.model);
@@ -61,7 +62,7 @@ export function getEmbeddingModel(route: ResolvedTaskRoute): EmbeddingModel<stri
     case 'openai-compatible': {
       const p = createOpenAICompatible({
         name: profile.name,
-        apiKey: optionalApiKey(profile.apiKeyEnv),
+        apiKey: profileApiKey(route.profileName, profile),
         baseURL: profile.baseURL,
         headers: profile.headers,
       });
@@ -89,7 +90,7 @@ export function getImageModel(route: ResolvedTaskRoute): Exclude<ImageModel, str
   switch (profile.provider) {
     case 'openai': {
       const p = createOpenAI({
-        apiKey: requireApiKey(route.profileName, profile.apiKeyEnv),
+        apiKey: requireApiKey(route.profileName, profile),
         baseURL: profile.baseURL,
         fetch: createOpenAIImageCompatFetch(),
       });
@@ -97,14 +98,14 @@ export function getImageModel(route: ResolvedTaskRoute): Exclude<ImageModel, str
     }
     case 'google': {
       const p = createGoogleGenerativeAI({
-        apiKey: requireApiKey(route.profileName, profile.apiKeyEnv),
+        apiKey: requireApiKey(route.profileName, profile),
         baseURL: profile.baseURL,
       });
       return p.image(route.model);
     }
     case 'xai': {
       const p = createXai({
-        apiKey: requireApiKey(route.profileName, profile.apiKeyEnv),
+        apiKey: requireApiKey(route.profileName, profile),
         baseURL: profile.baseURL,
       });
       return p.image(route.model);
@@ -112,7 +113,7 @@ export function getImageModel(route: ResolvedTaskRoute): Exclude<ImageModel, str
     case 'openai-compatible': {
       const p = createOpenAICompatible({
         name: profile.name,
-        apiKey: optionalApiKey(profile.apiKeyEnv),
+        apiKey: profileApiKey(route.profileName, profile),
         baseURL: profile.baseURL,
         headers: profile.headers,
         fetch: createOpenAIImageCompatFetch(),
@@ -162,7 +163,7 @@ function buildFactory(
 
       case 'anthropic': {
         const p = createAnthropic({
-          apiKey: requireApiKey(profileName, profile.apiKeyEnv),
+          apiKey: requireApiKey(profileName, profile),
           baseURL: profile.baseURL,
           // 兼容代理（如 packyapi / taluna）的 Anthropic 端点：请求侧补显式
           // stream:false（非流式调用缺失该字段会被中转拒绝），响应侧给缺
@@ -175,7 +176,7 @@ function buildFactory(
 
       case 'openai': {
         const p = createOpenAI({
-          apiKey: requireApiKey(profileName, profile.apiKeyEnv),
+          apiKey: requireApiKey(profileName, profile),
           baseURL: profile.baseURL,
         });
         return (id) => p(id);
@@ -183,7 +184,7 @@ function buildFactory(
 
       case 'google': {
         const p = createGoogleGenerativeAI({
-          apiKey: requireApiKey(profileName, profile.apiKeyEnv),
+          apiKey: requireApiKey(profileName, profile),
           baseURL: profile.baseURL,
         });
         return (id) => p(id);
@@ -191,7 +192,7 @@ function buildFactory(
 
       case 'deepseek': {
         const p = createDeepSeek({
-          apiKey: requireApiKey(profileName, profile.apiKeyEnv),
+          apiKey: requireApiKey(profileName, profile),
           baseURL: profile.baseURL,
         });
         return (id) => p(id);
@@ -199,7 +200,7 @@ function buildFactory(
 
       case 'mistral': {
         const p = createMistral({
-          apiKey: requireApiKey(profileName, profile.apiKeyEnv),
+          apiKey: requireApiKey(profileName, profile),
           baseURL: profile.baseURL,
         });
         return (id) => p(id);
@@ -207,7 +208,7 @@ function buildFactory(
 
       case 'xai': {
         const p = createXai({
-          apiKey: requireApiKey(profileName, profile.apiKeyEnv),
+          apiKey: requireApiKey(profileName, profile),
           baseURL: profile.baseURL,
         });
         return (id) => p(id);
@@ -216,7 +217,7 @@ function buildFactory(
       case 'ollama': {
         const p = createOpenAICompatible({
           name: 'ollama',
-          apiKey: optionalApiKey(profile.apiKeyEnv) ?? 'ollama',
+          apiKey: profileApiKey(profileName, profile) ?? 'ollama',
           baseURL: ensureV1(profile.baseURL),
         });
         return (id) => p.chatModel(id);
@@ -225,7 +226,7 @@ function buildFactory(
       case 'openai-compatible': {
         const p = createOpenAICompatible({
           name: profile.name,
-          apiKey: optionalApiKey(profile.apiKeyEnv),
+          apiKey: profileApiKey(profileName, profile),
           baseURL: profile.baseURL,
           headers: profile.headers,
         });
@@ -371,26 +372,21 @@ function rebuildJsonResponse(bodyText: string, original: Response): Response {
   });
 }
 
-function requireApiKey(profileName: string, envName: string | undefined): string {
+function requireApiKey(profileName: string, profile: ApiProfile): string {
+  const value = profileApiKey(profileName, profile);
+  if (value) return value;
+  if (profile.apiConnection) throw new LLMConfigError('请在模型连接中填写 API Key。');
+  const envName = profile.apiKeyEnv;
   if (!envName) {
     throw new LLMConfigError(
       `Provider profile "${profileName}" requires "apiKeyEnv" but none was configured in llm-config.json.`,
     );
   }
-  const value = process.env[envName];
-  if (!value) {
-    throw new LLMConfigError(
-      `Missing credentials for provider profile "${profileName}". ` +
-        `Environment variable "${envName}" is not set.\n` +
-        `Fix: Add ${envName}=your_api_key to your .env file and restart.`,
-    );
-  }
-  return value;
-}
-
-function optionalApiKey(envName: string | undefined): string | undefined {
-  if (!envName) return undefined;
-  return process.env[envName] || undefined;
+  throw new LLMConfigError(
+    `Missing credentials for provider profile "${profileName}". ` +
+      `Environment variable "${envName}" is not set.\n` +
+      `Fix: Add ${envName}=your_api_key to your .env file and restart.`,
+  );
 }
 
 function ensureV1(baseURL: string): string {

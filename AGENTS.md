@@ -185,7 +185,7 @@ WIKI_API_KEY=<可选>              # 不设置 = 本地开发放行；设置 = �
 WORKER_POLL_INTERVAL_MS=2000     # worker 轮询间隔（默认 2s）
 ```
 
-LLM 配置存放于 `llm-config.json`（参考 `llm-config.example.json`；纯本机 Codex CLI / Claude Code / Antigravity CLI / GitHub Copilot CLI / Pi / Qwen Code / OpenCode 参考 `llm-config.cli.example.json`），不入版本库。
+LLM 配置存放于 `llm-config.json`（参考 `llm-config.example.json`；纯本机 Codex CLI / Claude Code / Antigravity CLI / GitHub Copilot CLI / Pi / Qwen Code / OpenCode 参考 `llm-config.cli.example.json`），不入版本库。页面可添加和编辑模型 API，密钥加密写入连接，解密密钥在数据库同目录的 `.model-api-key`。手写连接使用 `apiKeyEnv`，页面只读。首次未配置时 Worker 等待页面或手动创建配置文件。见 [模型 API 配置](docs/specs/2026-12-27-model-api-settings.md)。
 
 ### 常用脚本（来自 `package.json`）
 

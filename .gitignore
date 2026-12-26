@@ -64,3 +64,5 @@ data/
 # 模型设置原子写的临时文件
 llm-config.json.lock
 llm-config.json.*.tmp
+# 模型 API 的本机解密密钥
+**/.model-api-key

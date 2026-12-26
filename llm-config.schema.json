@@ -282,6 +282,16 @@
       },
       "additionalProperties": { "$ref": "#/$defs/jsonValue" }
     },
+    "apiConnection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model"],
+      "description": "仅由模型连接设置写入。不要手填密钥或与 apiKeyEnv 共用。",
+      "properties": {
+        "model": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "encryptedKey": { "type": "string", "minLength": 1 }
+      }
+    },
     "baseProviderProfile": {
       "type": "object",
       "additionalProperties": false,
@@ -290,10 +300,11 @@
         "provider": {
           "enum": ["anthropic", "openai", "google", "deepseek", "mistral", "xai"]
         },
+        "apiConnection": { "$ref": "#/$defs/apiConnection" },
         "apiKeyEnv": {
           "type": "string",
           "minLength": 1,
-          "description": "Environment variable name that contains the API key. Runtime requires this for hosted providers."
+          "description": "Environment variable name that contains the API key. For manually configured providers."
         },
         "baseURL": {
           "type": "string",
@@ -368,6 +379,7 @@
       "required": ["provider"],
       "properties": {
         "provider": { "const": "ollama" },
+        "apiConnection": { "$ref": "#/$defs/apiConnection" },
         "apiKeyEnv": { "type": "string", "minLength": 1 },
         "baseURL": {
           "type": "string",
@@ -386,6 +398,7 @@
           "minLength": 1,
           "description": "Human-readable name for this custom endpoint."
         },
+        "apiConnection": { "$ref": "#/$defs/apiConnection" },
         "apiKeyEnv": { "type": "string", "minLength": 1 },
         "baseURL": { "type": "string", "format": "uri" },
         "headers": {
@@ -407,6 +420,7 @@
       "description": "调用本机 CLI。model 设为 default 时不传模型参数，认证由客户端管理。"
     },
     "providerProfile": {
+      "not": { "required": ["apiConnection", "apiKeyEnv"] },
       "oneOf": [
         { "$ref": "#/$defs/cliProvider" },
         { "$ref": "#/$defs/anthropicProvider" },

@@ -36,7 +36,8 @@ function failure(error: unknown) {
   const code = error instanceof Error ? error.message : '';
   if (code === 'locked') return json({ error: code }, 423);
   if (['busy', 'expired', 'cancelled', 'conflict'].includes(code)) return json({ error: code }, 409);
-  if (['headers', 'invalid'].includes(code) || error instanceof SyntaxError) {
+  if (code === 'keyFile') return json({ error: code }, 500);
+  if (['headers', 'invalid', 'baseURL', 'duplicate', 'keyRequired'].includes(code) || error instanceof SyntaxError) {
     return json({ error: error instanceof SyntaxError ? 'invalid' : code }, 400);
   }
   return json({ error: 'failed' }, 500);
