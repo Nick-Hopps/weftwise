@@ -73,6 +73,17 @@ function scrollingLog() {
   return { list, append, resize, reflow };
 }
 
+it('贴底写入的 scroll 迟至视口缩矮后才送达，下一行仍跟随', () => {
+  const { list, append, resize } = scrollingLog();
+  resize(100);
+  fireEvent.scroll(list);
+  append();
+  expect(list.scrollTop).toBe(760);
+  fireEvent.scroll(list);
+  append();
+  expect(list.scrollTop).toBe(790);
+});
+
 it('暂停后视口变矮，滚至旧底部却还没到真实底部，不恢复跟随', () => {
   const { list, append, resize } = scrollingLog();
   list.scrollTop = 500;

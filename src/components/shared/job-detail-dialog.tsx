@@ -87,6 +87,8 @@ class LogViewport extends Component<LogViewportProps> {
       <div
         ref={this.list}
         onScroll={({ currentTarget }) => {
+          // 上次贴底写入的通知可能晚于视口缩小，位置未动时保留原判断。
+          if (currentTarget.scrollTop === this.followedTop) return;
           this.followedTop = nearLogBottom(currentTarget) ? currentTarget.scrollTop : null;
         }}
         className="min-h-0 flex-1 overflow-y-auto px-3 py-2"
