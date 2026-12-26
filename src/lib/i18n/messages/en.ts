@@ -718,6 +718,7 @@ export const en = {
   'edit.edit': 'Edit',
   'edit.split': 'Split',
   'edit.preview': 'Preview',
+  'edit.previewFailed': 'Preview failed to load. You can keep editing.',
   'edit.reader': 'Back to reading',
   'edit.input': 'Markdown source',
   'edit.tools': 'Formatting',

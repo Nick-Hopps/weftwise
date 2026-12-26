@@ -1,3 +1,5 @@
+import '@uiw/react-md-editor/markdown-editor.css';
+import '@uiw/react-markdown-preview/markdown.css';
 import { PageEditor } from '@/components/wiki/page-editor';
 import { decodeRouteSegments } from '@/lib/route-params';
 

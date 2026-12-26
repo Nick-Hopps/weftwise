@@ -16,7 +16,7 @@ import { Button } from '@/components/ui/button';
 import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { MdEditor } from './md-editor';
-import { DeferredEditorPreview } from './deferred-editor-preview';
+import { useOnDemandComponent } from '@/hooks/use-on-demand-component';
 import { pageEditorPagesQueryOptions } from './page-editor-pages-query';
 import { isEditorSave } from '@/lib/workspace-shortcuts';
 import { hasWorkspaceOverlay } from '@/components/layout/workspace-layout';
@@ -34,6 +34,8 @@ import {
 } from './editor-state';
 import { EditorCompare } from './editor-compare';
 import { EditorTools } from './editor-tools';
+
+const loadPreview = () => import('./deferred-editor-preview').then((m) => m.DeferredEditorPreview);
 
 const INVALIDATE_KEYS = [
   'pages',
@@ -87,7 +89,6 @@ export function PageEditor({ slug, expectedSubject }: { slug: string; expectedSu
       return data;
     },
   });
-  const { data: titleSlugMap } = useQuery(pageEditorPagesQueryOptions(api, ready ? id : null));
   const fallback = ready && query.isError ? getDraft(id, slug)?.base : undefined;
   const snapshot = query.data ?? fallback;
   if (
@@ -126,7 +127,6 @@ export function PageEditor({ slug, expectedSubject }: { slug: string; expectedSu
       server={snapshot}
       subjectSlug={subjectSlug}
       requestedSlug={slug}
-      titleSlugMap={titleSlugMap}
       offline={query.isError}
       retry={() => void query.refetch()}
     />
@@ -137,14 +137,12 @@ function EditorDocument({
   server,
   subjectSlug,
   requestedSlug,
-  titleSlugMap,
   offline,
   retry,
 }: {
   server: EditorSnapshot;
   subjectSlug: string;
   requestedSlug: string;
-  titleSlugMap?: Record<string, string>;
   offline: boolean;
   retry: () => void;
 }) {
@@ -166,6 +164,9 @@ function EditorDocument({
   const latestWork = useRef(work);
   const mounted = useRef(true);
   const [view, setView] = useState(preferredView);
+  const showPreview = view !== 'edit';
+  const { Component: Preview, failed, retry: retryPreview } = useOnDemandComponent(showPreview, loadPreview);
+  const { data: titleSlugMap } = useQuery(pageEditorPagesQueryOptions(api, showPreview ? subjectId : null));
   const [storageError, setStorageError] = useState(false);
   const [error, setError] = useState('');
   const [comparing, showCompare] = useState(
@@ -275,7 +276,7 @@ function EditorDocument({
     const observer = new ResizeObserver(align);
     observer.observe(pane.querySelector('article') ?? pane);
     return () => observer.disconnect();
-  }, [view, readPosition, initial, server.raw]);
+  }, [view, Preview, readPosition, initial, server.raw]);
   function syncScroll(el: HTMLElement, to: HTMLElement | null) {
     const range = el.scrollHeight - el.clientHeight;
     if (!scrollIntent.current || range <= 0 || !el.clientHeight) return;
@@ -564,14 +565,23 @@ function EditorDocument({
             <span className="tabular-nums">{t('edit.chars', { count: current.length })}</span>
           </div>
         </section>
-        {view !== 'edit' && (
+        {showPreview && (
           <section
             aria-label={t('edit.preview')}
             ref={preview}
             onScroll={(e) => syncScroll(e.currentTarget, source.current?.querySelector('textarea') ?? null)}
             className="editor-preview"
           >
-            <DeferredEditorPreview source={current} titleSlugMap={titleSlugMap} slug={slug} />
+            {Preview ? (
+              <Preview source={current} titleSlugMap={titleSlugMap} slug={slug} />
+            ) : failed ? (
+              <div role="alert" className="flex items-center gap-2 py-5 text-sm text-danger">
+                {t('edit.previewFailed')}
+                <Button intent="outline" onClick={retryPreview}>{t('common.retry')}</Button>
+              </div>
+            ) : (
+              <p className="py-5 text-sm text-foreground-secondary" aria-live="polite">{t('common.loading')}</p>
+            )}
           </section>
         )}
       </div>

@@ -127,6 +127,31 @@ it('提交期间继续输入不会被上一份保存结果带离编辑页', asyn
   expect(saves.map(([, init]) => JSON.parse(init.body).content)).toEqual(['Updated', 'Updated again']);
 });
 
+it('手机只编辑源码时不读取整份目录，首次预览才查询并保留草稿', async () => {
+  cleanup();
+  vi.stubGlobal('innerWidth', 390);
+  try {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    client.setQueryData(['editor', 'one', 'alpha'], {
+      subjectId: 'one', slug: 'alpha', title: 'Alpha', raw: 'Original', version: 'a'.repeat(64),
+    });
+    request.mockClear();
+    render(<QueryClientProvider client={client}><PageEditor slug="alpha" /></QueryClientProvider>);
+    const area = screen.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.change(area, { target: { value: 'Updated' } });
+    expect(request).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('tab', { name: 'Preview' }));
+    await waitFor(() => expect(client.getQueryData(['pages', 'one'])).toEqual([]));
+    expect(request).toHaveBeenCalledOnce();
+    expect(request.mock.calls[0][0]).toBe('/api/pages');
+    fireEvent.click(screen.getByRole('tab', { name: 'Edit' }));
+    expect(screen.getByRole('textbox')).toBe(area);
+    expect(area.value).toBe('Updated');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('桌面分屏可切源码与预览，工具栏插入知识链接、公式并立即暂存，返回阅读不会清空草稿', async () => {
   const area = screen.getByRole('textbox') as HTMLTextAreaElement;
   expect(screen.getByRole('tab', { name: 'Split' }).getAttribute('aria-selected')).toBe('true');

@@ -1,17 +1,14 @@
 import type { Metadata } from 'next';
 import { Inter, JetBrains_Mono, Space_Grotesk } from 'next/font/google';
-import 'lxgw-wenkai-webfont/lxgwwenkai-regular.css';
 import './globals.css';
 import './exploration.css';
 import './workspace-tools.css';
 import './workspace-settings.css';
 import './workspace-tasks.css';
 import './motion.css';
-import '@uiw/react-md-editor/markdown-editor.css';
-import '@uiw/react-markdown-preview/markdown.css';
 import 'katex/dist/katex.min.css';
 import './mobile-workspace.css';
-import { Providers } from '@/components/providers';
+import { Providers, WenkaiFont } from '@/components/providers';
 import { getServerI18n, getServerLocale } from '@/lib/i18n/server';
 import { getReadingPreferences } from '@/server/db/repos/settings-repo';
 import { APPEARANCE_BOOTSTRAP } from '@/lib/device-appearance';
@@ -71,6 +68,7 @@ export default async function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: APPEARANCE_BOOTSTRAP }} />
       </head>
       <body>
+        {reading.readingFont === 'wenkai' && <WenkaiFont />}
         <Providers initialLocale={locale}>{children}</Providers>
       </body>
     </html>

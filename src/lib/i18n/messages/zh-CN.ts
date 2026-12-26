@@ -713,6 +713,7 @@ export const zhCN = {
   'edit.edit': '编辑',
   'edit.split': '分屏',
   'edit.preview': '预览',
+  'edit.previewFailed': '预览加载失败，仍可继续编辑。',
   'edit.reader': '返回阅读',
   'edit.input': 'Markdown 正文',
   'edit.tools': '格式工具',

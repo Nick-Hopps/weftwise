@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, it, expect, vi } from 'vitest';
 import { useUIStore } from '@/stores/ui-store';
 import { SettingsDialog } from '../settings-dialog';
+import { SettingsEntry } from '../settings-entry';
 import { ContextPanelSheet } from '../context-panel-sheet';
 import { AskAiFloatingPanel } from '../ask-ai-floating-panel';
 import { JobDetailDialog } from '@/components/shared/job-detail-dialog';
@@ -53,6 +54,30 @@ it('设置和新建主题打开后获得焦点，关闭后回到原按钮', () =
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(trigger);
   }
+});
+
+it('设置首次加载即可取消，迟到的分包不打开窗口，重开和退出后焦点正常', async () => {
+  const request = vi.fn(async () => Response.json({}));
+  vi.stubGlobal('fetch', request);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <button type="button">Open</button>
+      <SettingsEntry />
+    </QueryClientProvider>,
+  );
+  const trigger = screen.getByText('Open');
+  trigger.focus();
+  act(() => useUIStore.getState().openSettingsDialog());
+  expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  expect(request).not.toHaveBeenCalled();
+  act(() => useUIStore.getState().openSettingsDialog());
+  expect(await screen.findByRole('searchbox')).toBe(document.activeElement);
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  expect(document.activeElement).toBe(trigger);
 });
 
 it('手机提问可以使用建议填入问题，点遮罩关闭后焦点回到入口', async () => {
