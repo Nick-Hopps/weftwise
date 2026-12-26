@@ -337,7 +337,9 @@ export function listUnreferencedSources(subjectId: SubjectId): Source[] {
 
 // 统一识别单源和多源任务。清理网页、恢复和删除采集必须保护同一批来源。
 const referencesSourceSql = `CASE WHEN json_valid(params_json) THEN (
-  json_extract(params_json, '$.sourceId') = @sourceId OR EXISTS (
+  json_extract(params_json, '$.sourceId') = @sourceId
+  OR EXISTS (SELECT 1 FROM json_each(params_json, '$.webSnapshots') WHERE key = @sourceId)
+  OR EXISTS (
     SELECT 1 FROM json_each(params_json, '$.sources') item
     WHERE CASE WHEN item.type = 'object' THEN json_extract(item.value, '$.sourceId') END = @sourceId
   )
@@ -372,14 +374,18 @@ export function deleteUnusedSourceAtomic(input: {
         WHERE type = 'ingest' AND (status IN ('pending', 'running') OR cancel_requested = 1) AND id <> @exceptJobId
           AND ${referencesSourceSql}
       )
+    RETURNING metadata_json
   `);
   return db.transaction(() => {
-    if (!remove.run({ ...input, attempt: input.attempt ?? null }).changes) return false;
+    const deleted = remove.get({ ...input, attempt: input.attempt ?? null }) as { metadata_json: string } | undefined;
+    if (!deleted) return false;
     // 清理文件和 Git 时可能被取消。将回滚证据绑定到刚删除的来源，随同删除一起提交。
     if (input.attempt !== undefined) {
-      db.prepare(`UPDATE jobs SET params_json = json_set(params_json, '$.rolledBackSourceId', ?)
+      // Health 重新采集的旧任务可能未携带 originUrl，优先保留本次删除的 URL 来源地址。
+      db.prepare(`UPDATE jobs SET params_json = json_set(params_json, '$.rolledBackSourceId', ?,
+          '$.originUrl', COALESCE(json_extract(?, '$.originUrl'), json_extract(params_json, '$.originUrl')))
         WHERE id = ? AND type = 'ingest' AND json_extract(params_json, '$.sourceId') = ?`)
-        .run(input.sourceId, input.exceptJobId, input.sourceId);
+        .run(input.sourceId, deleted.metadata_json, input.exceptJobId, input.sourceId);
     }
     return true;
   }).immediate();
@@ -428,6 +434,33 @@ export function previewSources(
       ...(page ? { page: scope.page } : { ids: JSON.stringify(scope.ids.slice(0, 12)) }),
     });
   return rows as { id: string; filename: string; metadataJson: string | null }[];
+}
+
+/**
+ * 与保存核查快照共用 writeForAttempt 事务。在等待 Wiki 提交时仍可取消，
+ * 任务必须记住所有引用。采集新建的快照记文件名，复用外部原件只记引用（null）。
+ */
+export function recordIngestSnapshots(
+  jobId: string,
+  saved: Array<{ id: string; filename: string; created: boolean }>,
+): void {
+  const db = getRawDb();
+  const previous = db.prepare("SELECT json_extract(params_json, '$.webSnapshots') AS refs FROM jobs WHERE id = ?")
+    .get(jobId) as { refs: string | null };
+  const refs: Record<string, string | null> = JSON.parse(previous.refs ?? '{}');
+  // 若创建者先被删除，最后一个仍在使用它的任务也能正确清理。
+  const reused = saved.filter(item => !item.created).map(item => item.id);
+  const owned = reused.length === 0 ? [] : db.prepare(`
+    SELECT DISTINCT s.key AS id FROM jobs j, json_each(
+      CASE WHEN json_valid(j.params_json) THEN j.params_json END, '$.webSnapshots'
+    ) s WHERE s.type = 'text' AND s.key IN (SELECT value FROM json_each(?))
+  `).all(JSON.stringify(reused)) as { id: string }[];
+  const managed = new Set(owned.map(row => row.id));
+  for (const item of saved) {
+    refs[item.id] ??= item.created || managed.has(item.id) ? item.filename : null;
+  }
+  db.prepare("UPDATE jobs SET params_json = json_set(params_json, '$.webSnapshots', json(?)) WHERE id = ?")
+    .run(JSON.stringify(refs), jobId);
 }
 
 /** 必须与继续或删除同在写事务中核对。多来源研究任务把引用保存在 sources[]。 */

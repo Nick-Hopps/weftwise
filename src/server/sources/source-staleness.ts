@@ -27,9 +27,13 @@ export function isSourceStale(
   const path = sourcePathsToCheck(subjectSlug, source.filename).find(existsSync);
   if (!path) return true;
 
-  const diskHash = createHash('sha256')
-    .update(readFileSync(path))
-    .digest('hex')
-    .slice(0, 16);
-  return diskHash !== source.contentHash;
+  return !matchesSourceHash(readFileSync(path), source.contentHash);
+}
+
+export function matchesSourceHash(bytes: Buffer, expected: string): boolean {
+  return createHash('sha256').update(bytes).digest('hex').slice(0, 16) === expected;
+}
+
+export class SourceChangedError extends Error {
+  constructor() { super('Source changed after resume'); }
 }

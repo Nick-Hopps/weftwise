@@ -22,7 +22,9 @@ vi.mock('../../db/repos/pages-repo', () => ({
   ],
 }));
 
+const mockSnapshots = vi.hoisted(() => vi.fn());
 vi.mock('../../db/repos/sources-repo', () => ({
+  recordIngestSnapshots: mockSnapshots,
   getSource: (id: string) => ({
     id,
     subjectId: 's1',
@@ -533,6 +535,21 @@ describe('ingest-service', () => {
     expect(mockCommitPending).not.toHaveBeenCalled();
   });
 
+  it('本地原文排队后改变时停止该轮，并保留进度', async () => {
+    const { SourceChangedError } = await import('../../sources/source-staleness');
+    mockRunPipeline.mockClear();
+    mockLoadSourceForIngest.mockRejectedValueOnce(new SourceChangedError());
+    const job = makeJob();
+    job.paramsJson = JSON.stringify({ ...JSON.parse(job.paramsJson), resumeContentHash: 'saved-hash' });
+    await expect(handlers.get('ingest')!(job, vi.fn())).rejects.toThrow('Agent cancelled');
+    expect(mockLoadSourceForIngest).toHaveBeenCalledWith(
+      expect.anything(), 'general', expect.objectContaining({ expectedContentHash: 'saved-hash' }),
+    );
+    expect(mockUpdateSourceChunks).not.toHaveBeenCalled();
+    expect(mockRunPipeline).not.toHaveBeenCalled();
+    expect(mockCheckpointClear).not.toHaveBeenCalled();
+  });
+
   it('多源任务排队后正文再次变化，Worker 停止本轮且不覆盖已保存的进度', async () => {
     mockCheckpointHasAny = true;
     mockRunPipeline.mockClear();
@@ -559,6 +576,7 @@ describe('ingest-service', () => {
     vi.mocked(extractContent).mockResolvedValueOnce([{ url: 'https://example.org/old', content: '旧引用正文' }]);
     await handlers.get('ingest')!(makeJob(), vi.fn());
     expect(extractContent).toHaveBeenCalledWith(['https://example.org/old', 'https://example.org/tv']);
+    expect(mockSnapshots).toHaveBeenCalledWith('j1', expect.arrayContaining([expect.objectContaining({ id: 'web-src-1' })]));
     const snapshots = vi.mocked(saveRawSource).mock.calls.map(([, , body]) => body);
     expect(snapshots).toContain('# 引用\n\nSource: https://example.org/ds\n\n网页摘要');
     expect(snapshots).toContain('# 引用\n\nSource: https://example.org/old\n\n旧引用正文');

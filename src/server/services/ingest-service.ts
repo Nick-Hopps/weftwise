@@ -9,6 +9,7 @@ import {
   updateSourcePresentation,
   updateUrlSourceReaderText,
   saveRawSource,
+  type SavedSourceResult,
 } from '../sources/source-store';
 import {
   firstMeaningfulParagraph,
@@ -16,6 +17,7 @@ import {
   type SourcePresentation,
 } from '../sources/source-presentation';
 import { chunkVersion } from '../sources/preview-version';
+import { SourceChangedError } from '../sources/source-staleness';
 import { loadSourceForIngest } from '../sources/source-loader';
 import { rollbackUnfetchedUrlSource } from '../sources/source-rollback';
 import { deriveUrlFilename, UrlAuthenticationRequiredError } from '../sources/url-fetcher';
@@ -90,6 +92,7 @@ interface IngestParams {
   filename: string;
   sources?: IngestSourceRef[];
   resumeSourceVersions?: Record<string, string>;
+  resumeContentHash?: string;
   subjectId: string;
   sourceAuthGrantId?: string;
   /** 由服务端注入的 Research lineage；这里只判有无（见取原文失败的回滚分支）。 */
@@ -216,6 +219,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   let loadedSource;
   try {
     loadedSource = await loadSourceForIngest(source, subject.slug, {
+      expectedContentHash: params.resumeContentHash,
       credentials: sourceAuthGrant
         ? {
             origin: sourceAuthGrant.authOrigin,
@@ -225,7 +229,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
         : undefined,
     });
   } catch (error) {
-    if (queue.isCancelRequested(job.id, job.attemptCount)) throw new AgentCancelled();
+    if (error instanceof SourceChangedError || queue.isCancelRequested(job.id, job.attemptCount)) throw new AgentCancelled();
     if (error instanceof UrlAuthenticationRequiredError) {
       // 鉴权挑战不回滚：source 行是 url-auth 补凭据后重试的落点。
       emit('ingest:auth-required', error.message, {
@@ -631,14 +635,19 @@ async function finalizeIngest(
     }
     // 抓取返回时原任务可能已被取消、删除或重新领取。写原件、来源和元数据前一起复核。
     if (!queue.writeForAttempt(ctx.job.id, ctx.job.attemptCount, () => {
+      const snapshots: SavedSourceResult[] = [];
       const plan = buildWebSourceImports({
         cites,
         subjectSlug: ctx.subject.slug,
         contentFor: (url) => extractedByUrl.get(url) ?? null,
-        saveSource: (filename, content, _url, presentation) =>
-          saveRawSource(ctx.subject, filename, content, { presentation }),
+        saveSource: (filename, content, _url, presentation) => {
+          const saved = saveRawSource(ctx.subject, filename, content, { presentation });
+          snapshots.push(saved);
+          return saved;
+        },
       });
       if (plan.links.length > 0) {
+        sourcesRepo.recordIngestSnapshots(ctx.job.id, snapshots);
         webSources = { links: plan.links, extraStagePaths: plan.extraStagePaths };
       }
     })) throw new AgentCancelled();

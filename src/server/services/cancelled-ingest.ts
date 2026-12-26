@@ -10,7 +10,7 @@ import { commitRemovedSourceFiles } from '../git/git-service';
 import { deleteSourceAuthGrant } from '../sources/source-auth-grant';
 import { acquireSubjectWriteLease } from '../sources/source-ingest-transaction';
 import { isUrlKindSource, sourceVaultPaths } from '../sources/source-rollback';
-import { isSourceStale } from '../sources/source-staleness';
+import { isSourceStale, matchesSourceHash } from '../sources/source-staleness';
 import { deleteRawSourceFiles, saveUrlSource } from '../sources/source-store';
 import { readUrlSourceReaderContent } from '../sources/source-reader';
 import { createUrlSourceIdentity, readUrlSourceReference } from '../sources/url-source';
@@ -58,7 +58,13 @@ export async function resumeCancelledIngest(subject: Subject, id: string, allowR
       const provenance = parseResearchProvenance(params.researchProvenance);
       if (params.researchProvenance !== undefined && !provenance) throw new CancelledIngestError('changed');
       let restart = !jobs.isCancelRequested(id) || !getProgress(id);
-      const original = multi && !restart ? previewVersions(id, true) : undefined;
+      // 上一次校验后可能在排队期间再次停止，最新事件只有 job:retrying。
+      const previous = params.resumeSourceVersions;
+      const original = multi && !restart
+        ? previous && typeof previous === 'object'
+          ? new Map(Object.entries(previous))
+          : previewVersions(id, true)
+        : undefined;
       const versions: Record<string, string> = {};
       let refetchUrl: string | undefined;
       for (const ref of refs) {
@@ -79,7 +85,10 @@ export async function resumeCancelledIngest(subject: Subject, id: string, allowR
         }
         if (sources.hasOtherSourceJob(source.id, id, true)) throw new CancelledIngestError('in-flight');
         // 单网页每次都会重新抓取，Worker 会清除旧进度。多源研究沿用已取回的正文。
-        if (!multi && readUrlSourceReference(source)) restart = true;
+        if (!multi) {
+          if (readUrlSourceReference(source)) restart = true;
+          else params.resumeContentHash = source.contentHash;
+        }
         if (multi) {
           // URL ID 不随网页正文变化。用和 Worker 相同的分块方式核对本次实际输入。
           const { text } = readUrlSourceReaderContent(source.id);
@@ -133,6 +142,12 @@ export async function deleteCancelledIngest(subject: Subject, id: string) {
     const db = getRawDb();
     const result = db.transaction(() => {
       const { params, refs, lease } = readCancelled(subject, id);
+      // 已落盘但还未随 Wiki 提交的核查快照也属于本任务。值为 null 的外部原件仅被引用。
+      if (params.webSnapshots && typeof params.webSnapshots === 'object') {
+        for (const [sourceId, filename] of Object.entries(params.webSnapshots)) {
+          if (typeof filename === 'string') refs.push({ sourceId, filename });
+        }
+      }
       const files: string[] = [];
       const removed: string[] = [];
       for (const ref of refs) {
@@ -149,7 +164,11 @@ export async function deleteCancelledIngest(subject: Subject, id: string) {
           const stat = fs.lstatSync(target, { throwIfNoEntry: false });
           return stat && (!stat.isFile() || fs.realpathSync(target) !== path.join(fs.realpathSync(vaultPath()), file));
         })) continue;
-        if (!isUrlKindSource(source) && fs.existsSync(vaultPath(paths[0])) && isSourceStale(subject.slug, source)) continue;
+        // 历史快照即使有 originUrl 也可能实际持有 raw，直接核查拟删除的文件。
+        if (!isUrlKindSource(source)) {
+          const raw = vaultPath(paths[0]);
+          if (fs.existsSync(raw) && !matchesSourceHash(fs.readFileSync(raw), source.contentHash)) continue;
+        }
         files.push(...paths);
         removed.push(source.id);
         sources.deleteSource(source.id);

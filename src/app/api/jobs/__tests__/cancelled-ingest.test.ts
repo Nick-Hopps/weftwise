@@ -255,13 +255,13 @@ it.each(['pending', 'applied'])('Wiki 已经进入提交阶段时不能取消 %s
   expect(jobs.completeJob(job.id, {}, 1)).toBe(true);
 });
 
-it('URL 来源已回滚、等待文件清理时取消，仍能确认后恢复', async () => {
+it.each(['普通采集', 'Health'])('%s 的 URL 已回滚、等待文件清理时取消，仍能确认后恢复', async entry => {
   const { db, job, jobs, subject, sources, cancel, resume, saveUrlSource } = await setup();
   const { acquireVaultLock } = await import('@/server/wiki/vault-mutex');
   const { rollbackUnfetchedUrlSource } = await import('@/server/sources/source-rollback');
   const url = saveUrlSource(subject, 'https://example.com/unfetched');
   db.prepare('UPDATE jobs SET params_json = ? WHERE id = ?').run(JSON.stringify({
-    subjectId: subject.id, sourceId: url.id, filename: url.filename, originUrl: url.originUrl,
+    subjectId: subject.id, sourceId: url.id, filename: url.filename, ...(entry === '普通采集' && { originUrl: url.originUrl }),
   }), job.id);
   const attempt = jobs.claimNextJob()!.attemptCount;
   const release = await acquireVaultLock();
@@ -299,6 +299,83 @@ it.each(['缺少版本', '正文变化'])('多来源断点在%s时须确认从�
   expect(checkpoints.getCheckpoints(job.id)).toHaveLength(1);
   expect((await resume(true)).status).toBe(202);
   expect(checkpoints.getCheckpoints(job.id)).toEqual([]);
+});
+
+it('未被其他任务引用的历史网页快照如有手工改动，保留来源、侧车和原件', async () => {
+  const { db, raw, file, sidecar, cancel, remove, sources } = await setup();
+  db.prepare("UPDATE sources SET metadata_json = json_set(metadata_json, '$.originUrl', ?) WHERE id = ?")
+    .run('https://example.com/old', raw.id);
+  fs.writeFileSync(file, '手工补充');
+  cancel();
+  expect((await remove()).status).toBe(200);
+  expect(sources.getSource(raw.id)).toBeTruthy();
+  expect(fs.readFileSync(file, 'utf8')).toBe('手工补充');
+  expect(fs.existsSync(sidecar)).toBe(true);
+});
+
+it('多源采集继续排队时再次取消，不因上次排队记录丢弃有效进度', async () => {
+  const { db, job, jobs, subject, checkpoints, cancel, resume, saveUrlSource } = await setup();
+  const { updateUrlSourceReaderText } = await import('@/server/sources/source-store');
+  const { prepareIngest } = await import('@/server/services/ingest-prep');
+  const { chunkVersion } = await import('@/server/sources/preview-version');
+  const url = saveUrlSource(subject, 'https://example.com/stable');
+  const ref = { sourceId: url.id, filename: url.filename };
+  const cleanText = '没有变化';
+  updateUrlSourceReaderText(url.id, cleanText);
+  const chunks = prepareIngest([{ ...ref, cleanText }]).chunksBySource[url.id];
+  db.prepare('UPDATE jobs SET params_json = ? WHERE id = ?').run(JSON.stringify({
+    subjectId: subject.id, sources: [ref],
+  }), job.id);
+  jobs.appendJobEvent(job.id, 'ingest:chunking', 'chunk', {
+    reuseSources: false, sourceVersions: { [url.id]: chunkVersion(chunks) },
+  });
+  checkpoints.putCheckpoint(job.id, 'plan', '', { plan: { pages: [] } });
+  for (let i = 0; i < 2; i++) {
+    cancel();
+    expect((await resume()).status).toBe(202);
+  }
+  expect(checkpoints.getCheckpoints(job.id)).toHaveLength(1);
+});
+
+it('继续排队后覆写原文件，Worker 必须拒绝把新正文与旧断点一起使用', async () => {
+  const { job, raw, file, jobs, subject, sources, cancel, resume, checkpoints } = await setup();
+  const { loadSourceForIngest } = await import('@/server/sources/source-loader');
+  checkpoints.putCheckpoint(job.id, 'plan', '', { plan: { pages: [] } });
+  cancel();
+  expect((await resume()).status).toBe(202);
+  const { resumeContentHash } = JSON.parse(jobs.claimNextJob()!.paramsJson);
+  const source = sources.getSource(raw.id)!;
+  expect(resumeContentHash).toBe(source.contentHash);
+  expect((await loadSourceForIngest(source, subject.slug, { expectedContentHash: resumeContentHash })).cleanText).toContain('正文');
+  fs.writeFileSync(file, '改过了');
+  await expect(loadSourceForIngest(source, subject.slug, { expectedContentHash: resumeContentHash })).rejects.toThrow('Source changed');
+});
+
+it('清理核查期间保存的独占快照，保留外部原件和其他任务仍在使用的快照', async () => {
+  const { job, jobs, subject, sources, cancel, remove } = await setup();
+  const { saveRawSource } = await import('@/server/sources/source-store');
+  const { vaultPath } = await import('@/server/config/env');
+  const external = saveRawSource(subject, 'web-existing.md', '之前已存在');
+  const attempt = jobs.claimNextJob()!.attemptCount;
+  const shared = saveRawSource(subject, 'web-shared.md', '共享');
+  const own = saveRawSource(subject, 'web-own.md', '本次新建');
+  jobs.writeForAttempt(job.id, attempt, () => sources.recordIngestSnapshots(job.id, [
+    own, shared, saveRawSource(subject, external.filename, '之前已存在'),
+  ]));
+  const other = jobs.enqueueJob('ingest', { subjectId: subject.id, sourceId: 'another', filename: 'other.md' }, subject.id);
+  jobs.writeForAttempt(other.id, jobs.claimNextJob()!.attemptCount, () =>
+    sources.recordIngestSnapshots(other.id, [saveRawSource(subject, shared.filename, '共享')]));
+  cancel();
+  expect((await remove()).status).toBe(200);
+  for (const [snapshot, kept] of [[own, false], [shared, true], [external, true]] as const) {
+    expect(!!sources.getSource(snapshot.id)).toBe(kept);
+    expect(fs.existsSync(vaultPath('raw', subject.slug, snapshot.filename))).toBe(kept);
+    expect(fs.existsSync(vaultPath('.llm-wiki', 'sources', subject.slug, snapshot.id + '.json'))).toBe(kept);
+  }
+  jobs.requestCancel(other.id);
+  const { deleteCancelledIngest } = await import('@/server/services/cancelled-ingest');
+  await deleteCancelledIngest(subject, other.id);
+  expect(sources.getSource(shared.id)).toBeNull();
 });
 
 it('研究审批过期时原子回退，仍有效时任务和交付一起继续，删除仍保留被研究引用的来源', async () => {

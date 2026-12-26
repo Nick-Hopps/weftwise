@@ -3,6 +3,7 @@ import { parseSourceAsync, requiresBuffer } from './parser-registry';
 import { getRawSourceBuffer, getRawSourceContent } from './source-store';
 import { fetchUrlSource, type UrlFetchCredentials } from './url-fetcher';
 import { readUrlSourceReference } from './url-source';
+import { matchesSourceHash, SourceChangedError } from './source-staleness';
 import { readPromptSourceReference } from './prompt-source';
 
 export interface SourceLoaderDependencies {
@@ -10,6 +11,7 @@ export interface SourceLoaderDependencies {
   getRawSourceContent?: typeof getRawSourceContent;
   getRawSourceBuffer?: typeof getRawSourceBuffer;
   credentials?: UrlFetchCredentials;
+  expectedContentHash?: string;
 }
 
 export interface LoadedSourceForIngest {
@@ -27,6 +29,7 @@ export async function loadSourceForIngest(
 ): Promise<LoadedSourceForIngest> {
   const urlReference = readUrlSourceReference(source);
   if (urlReference) {
+    if (dependencies.expectedContentHash) throw new SourceChangedError();
     const fetchSource = dependencies.fetchUrlSource ?? fetchUrlSource;
     const fetched = dependencies.credentials
       ? await fetchSource(urlReference.originUrl, { credentials: dependencies.credentials })
@@ -46,7 +49,13 @@ export async function loadSourceForIngest(
   const readBuffer = dependencies.getRawSourceBuffer ?? getRawSourceBuffer;
   let textContent = '';
   let bufferContent: Buffer | null = null;
-  if (requiresBuffer(source.filename)) {
+  // 继续任务只读取一次，以实际交给解析器的字节复核，避免检查后文件被替换。
+  if (dependencies.expectedContentHash) {
+    const bytes = readBuffer(subjectSlug, source.filename);
+    if (!bytes || !matchesSourceHash(bytes, dependencies.expectedContentHash)) throw new SourceChangedError();
+    if (requiresBuffer(source.filename)) bufferContent = bytes;
+    else textContent = bytes.toString('utf8');
+  } else if (requiresBuffer(source.filename)) {
     bufferContent = readBuffer(subjectSlug, source.filename);
     if (!bufferContent) throw new Error(`Source file not found: ${source.filename}`);
   } else {

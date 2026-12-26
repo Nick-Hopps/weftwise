@@ -27,12 +27,12 @@
 | `source-chunker.ts` | 结构感知递归切分器与 `countTokens` 计长 |
 | `source-store.ts` | `saveRawSource` / `saveUrlSource`、内容去重、sidecar 与展示元数据/`readerText` 读写 |
 | `source-ingest-transaction.ts` | `acquireSubjectWriteLease` 与 `persistSourceAndEnqueueIngest` 原子保存并入队（失败清理新增版本） |
-| `source-loader.ts` | Worker 侧按 raw / URL / prompt 类型加载正文并更新展示字段与 `readerText` |
+| `source-loader.ts` | Worker 侧按 raw / URL / prompt 类型加载正文。继续采集直接校验交给解析器的原始字节，避免排队期间换文件后误用断点 |
 | `source-reader.ts` | 单来源预览与页面 Sources 对照共用的有界读取（Markdown/文本 ≤120K，不服务端联网） |
 | `preview-version.ts` | 来源预览 512 KiB 字节上限与有序分块版本摘要 |
 | `source-presentation.ts` | 展示标题/描述归一化、读取与首段提取（侧栏 Sources 唯一展示源） |
 | `prompt-source.ts` | 「主题研究」提示词简报 `kind: 'prompt'` 来源文件名与引用读写 |
-| `source-staleness.ts` | `isSourceStale` 统一判定来源缺失或哈希漂移（lint 与 `wiki.inspect` 共用） |
+| `source-staleness.ts` | `isSourceStale` 统一判定来源缺失或哈希漂移（lint 与 `wiki.inspect` 共用），`matchesSourceHash` 校验原始字节，含带 URL 的旧网页快照 |
 | `source-rollback.ts` | URL 取原文失败的原子回滚与孤立来源安全清理。采集回滚核验发起轮次，在等待文件清理前保存可重抓的来源 ID，并保留其他已取消采集仍依赖的来源 |
 | `source-dedup-cleanup.ts` | 重复 source sidecar 的 vault 清理与启动期对账补偿 |
 
