@@ -303,6 +303,17 @@ const apiProfile = {
   api: { provider: 'openai-compatible', model: 'model-a', hasKey: true, baseURL: 'https://custom.test/v1' },
 };
 const apiData = { ...data, revision: 'api-rev', profiles: [...data.profiles, apiProfile] };
+
+it('OAuth 候选不计入配置文件 API，页面管理的 API 仍可编辑', async () => {
+  send.mockResolvedValueOnce(Response.json({
+    ...apiData, profiles: [...apiData.profiles, { id: router, provider: router, oauth: router, models: [] }],
+  }));
+  mount([]);
+  expect(await screen.findByRole('button', { name: 'Edit connection my-api' })).toBeTruthy();
+  expect(screen.getByText(/File connections/).textContent).toBe('File connections (1, read-only)');
+  expect(screen.queryByText(/openrouter-oauth · openrouter-oauth/)).toBeNull();
+});
+
 const button = (name: string) => screen.getByRole('button', { name });
 function setField(name: string, value: string) {
   fireEvent.change(screen.getByLabelText(name), { target: { value } });

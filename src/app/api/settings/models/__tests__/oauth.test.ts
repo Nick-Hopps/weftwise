@@ -457,6 +457,36 @@ it.each(['absolute', 'empty'])('读写均拒绝与 vault 重叠，配置中不�
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
+it('页面 API 与 OAuth 同时使用时独立保存，切换与断开不覆盖默认 API 密钥', async () => {
+  const save = (body: object) => PUT(request(body, '', origin, 'PUT'));
+  const create = async () => save({
+    action: 'createApi', revision: (await GET(request()).json()).revision, provider: 'openai', id: 'managed', makeDefault: true,
+    baseURL: '', model: 'text-model', apiKey: 'synthetic-api-key',
+  });
+  // 旧任务带私有请求头时，保留现有的跨服务写入保护。
+  expect(await (await create()).json()).toEqual({ error: 'headers' });
+  writeFileSync(join(dir, 'llm-config.json'), JSON.stringify({ ...config, tasks: {} }));
+  const created = await create();
+  expect(created.status).toBe(200);
+  const data = await created.json();
+  const login = await start(router);
+  authorize(router);
+  await login.finish();
+  expect((await save({ revision: data.revision, task: 'query', selection: { profile: router, model: 'org/chat' } })).ok)
+    .toBe(true);
+  await post('oauthDisconnect', router);
+  const after = await GET(request()).json();
+  expect(after.profiles).toContainEqual(expect.objectContaining({
+    id: 'managed', missingKey: false, api: expect.objectContaining({ hasKey: true }),
+  }));
+  expect(JSON.stringify(after)).not.toMatch(/synthetic-api-key|secret-test-token/);
+  expect(readFileSync(join(dir, 'llm-config.json'), 'utf8')).not.toMatch(/synthetic-api-key|secret-test-token/);
+  expect(resolveTask('lint').profileName).toBe('managed');
+  expect(resolveTask('query').profileName).toBe(router);
+  expect((await save({ revision: after.revision, task: 'query', selection: null })).ok).toBe(true);
+  expect(resolveTask('query').profileName).toBe('managed');
+});
+
 it('另一窗口断开后，旧任务草稿不能写入已断开的服务', async () => {
   const login = await start(router);
   authorize(router);
