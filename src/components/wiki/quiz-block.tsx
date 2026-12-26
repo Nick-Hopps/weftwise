@@ -6,13 +6,15 @@ import {
   useContext,
   cloneElement,
   isValidElement,
+  memo,
   useEffect,
   useRef,
   useState,
   type ReactElement,
   type ReactNode,
 } from 'react';
-import { Check, ChevronDown, RefreshCw, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, RefreshCw, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { CalloutIcon } from './callout-icon';
 import { useI18n } from '@/components/i18n-provider';
 import { useAppendEvidence } from '@/hooks/use-evidence';
@@ -108,6 +110,21 @@ function isAnswerElement(child: ReactNode): child is ReactElement<{ hidden?: boo
   );
 }
 
+// 内题可能位于题干、答案或其他 Markdown 容器内。外题切换时要保留内题的组件状态。
+function containsQuiz(child: ReactNode): child is ReactElement<{ hidden?: boolean }> {
+  if (!isValidElement<{ 'data-quiz-id'?: string; children?: ReactNode }>(child)) return false;
+  return child.props['data-quiz-id'] !== undefined || Children.toArray(child.props.children).some(containsQuiz);
+}
+
+type GradeState = 'saving' | 'failed' | 'correct' | 'wrong';
+type GenerationState = 'idle' | 'loading' | 'error';
+
+interface QuestionState {
+  variant?: QuizVariant;
+  revealed?: boolean;
+  grade?: GradeState;
+}
+
 /**
  * `[!quiz]` callout 的渲染形态。
  *
@@ -124,54 +141,104 @@ export function QuizBlock({ quizId, questionFingerprint, interactive: capability
     onRecorded: capability.onRecorded ?? mastery?.onRecorded,
   };
   const { t } = useI18n();
-  const [revealed, setRevealed] = useState(false);
+  // 第 0 项始终对应原 Markdown。其余题只存在于当前 QuizBlock，翻题不重新提交证据。
+  const [questions, setQuestions] = useState<QuestionState[]>([{}]);
+  const [index, setIndex] = useState(0);
+  const [generation, setGeneration] = useState<GenerationState>('idle');
+  const { variant, revealed, grade } = questions[index];
+  const busy = generation === 'loading' || grade === 'saving';
+  const updateCurrent = (patch: Partial<QuestionState>) => {
+    setQuestions(items => items.map((item, i) => i === index ? { ...item, ...patch } : item));
+  };
+  const appendQuestion = (next: QuizVariant) => {
+    setQuestions(items => [...items, { variant: next }]);
+    setIndex(questions.length);
+  };
 
-  // 折叠用 `hidden` 属性而非不渲染：展开无需二次解析，语义也由平台正确暴露给辅助技术。
-  let hasAnswer = false;
-  const body = Children.map(children, (child) => {
+  // 原题保留折叠答案的 DOM 和正文坐标。临时题只在揭晓后才渲染答案。
+  let hasAnswer = !!variant;
+  const original = Children.map(children, child => {
+    if (variant) return containsQuiz(child) ? cloneElement(child, { hidden: true }) : null;
     if (!isAnswerElement(child)) return child;
     hasAnswer = true;
     return cloneElement(child, { hidden: !revealed });
   });
-
-  // 有答案时，判分必须排在揭晓之后（决策 5：先答 → 揭晓 → 判分）。没看过标准答案
-  // 就点「我答对了」，那条证据没有客观参照，却会被记成 strong。
-  const canGrade = Boolean(interactive) && (!hasAnswer || revealed);
-  // 带答案折叠的原题在揭晓前也能看到上次自评，不要求先展开答案。
-  const previous = interactive
-    ? latestQuizGrade(interactive.previousGrades, { anchor: quizId, questionFingerprint })
-    : undefined;
+  const anchor = variant ? `variant:${quizId}:${fnv1a(variant.question)}` : quizId;
+  const previous = latestQuizGrade(interactive?.previousGrades, { anchor, questionFingerprint });
+  const folded = hasAnswer && !revealed;
+  const canGenerate = !!interactive && !!location;
 
   return (
-    // `rest` 里带着 selectionBlocks 打的 data-md-block-*，吞掉它选区追问就锚不到这一块。
-    <>
-      <div {...rest} data-quiz-id={quizId}>
-        <CalloutIcon type="quiz" />
-        {body}
-
-        {hasAnswer && !revealed && (
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-            <button
-              type="button"
-              data-quiz-reveal
-              onClick={() => setRevealed(true)}
-              className="inline-flex items-center gap-1 text-foreground-tertiary transition-colors duration-fast hover:text-foreground-secondary"
-            >
-              <ChevronDown className="h-3.5 w-3.5" />
-              {t('wiki.quiz.reveal')}
-            </button>
-            {previous && <HistoryNote record={previous} />}
-          </div>
-        )}
-
-        {canGrade && interactive && <Grade interactive={interactive} anchor={quizId} questionFingerprint={questionFingerprint} hasAnswer={hasAnswer} />}
-      </div>
-      {interactive && location && (
-        <Practice interactive={interactive} location={location} parent={quizId} questionFingerprint={questionFingerprint} />
+    <div
+      {...rest}
+      data-quiz-id={quizId}
+      data-practice={canGenerate ? '' : undefined}
+      aria-live={canGenerate ? 'polite' : undefined}
+      data-md-transient={variant ? '' : undefined}
+    >
+      {questions.length > 1 && (
+        <div data-quiz-nav data-md-transient className="float-right -my-1.5 flex select-none items-center gap-1 text-xs text-foreground-secondary">
+          <Button type="button" intent="ghost" size="sm" className="w-8 px-0 text-link"
+            aria-label={t('wiki.quiz.previous')} disabled={busy || index === 0} onClick={() => setIndex(index - 1)}>
+            <ChevronLeft aria-hidden className="h-4 w-4" />
+          </Button>
+          <span aria-atomic="true" className="tabular-nums">{index + 1} / {questions.length}</span>
+          <Button type="button" intent="ghost" size="sm" className="w-8 px-0 text-link"
+            aria-label={t('wiki.quiz.next')} disabled={busy || index === questions.length - 1} onClick={() => setIndex(index + 1)}>
+            <ChevronRight aria-hidden className="h-4 w-4" />
+          </Button>
+        </div>
       )}
-    </>
+      <CalloutIcon type="quiz" />
+      {original}
+      {variant && (
+        <VariantBody key={index} variant={variant} revealed={revealed} renderRichText={interactive?.renderRichText} />
+      )}
+
+      {(folded || interactive) && (
+        <div data-md-transient className="mt-3 flex select-none flex-wrap items-center gap-2 border-t border-border-subtle pt-3 text-xs">
+          {folded ? (
+            <>
+              <button
+                type="button"
+                data-quiz-reveal
+                onClick={() => updateCurrent({ revealed: true })}
+                className="inline-flex items-center gap-1 text-foreground-tertiary transition-colors duration-fast hover:text-foreground-secondary"
+              >
+                <ChevronDown aria-hidden className="h-3.5 w-3.5" />
+                {t('wiki.quiz.reveal')}
+              </button>
+              {previous && <HistoryNote record={previous} />}
+            </>
+          ) : interactive && (
+            <Grade interactive={interactive} anchor={anchor} questionFingerprint={questionFingerprint}
+              hasAnswer={hasAnswer} previous={previous} state={grade} locked={busy}
+              onChange={state => updateCurrent({ grade: state })} />
+          )}
+          {canGenerate && (
+            <GenerateQuestion interactive={interactive} location={location} disabled={busy}
+              status={generation} onStatus={setGeneration} onGenerated={appendQuestion} />
+          )}
+        </div>
+      )}
+    </div>
   );
 }
+
+// 自评保存与历史记录刷新不应重复解析生成题的 Markdown 和公式。
+const VariantBody = memo(function VariantBody({ variant, revealed, renderRichText }: {
+  variant: QuizVariant;
+  revealed?: boolean;
+  renderRichText?: QuizInteractiveContext['renderRichText'];
+}) {
+  const render = (text: string) => renderRichText ? renderRichText(text) : <p className="whitespace-pre-wrap">{text}</p>;
+  return (
+    <>
+      {render(variant.question)}
+      {revealed && <div data-quiz-answer>{render(variant.answer)}</div>}
+    </>
+  );
+});
 
 function HistoryNote({ record }: { record: QuizEvidenceRecord }) {
   const { t, formatDate } = useI18n();
@@ -184,140 +251,107 @@ function HistoryNote({ record }: { record: QuizEvidenceRecord }) {
   );
 }
 
-function Grade({ interactive, anchor, hasAnswer, questionFingerprint, locked, onSaving }: {
+function Grade({ interactive, anchor, hasAnswer, questionFingerprint, previous, state, locked, onChange }: {
   interactive: QuizInteractiveContext; anchor: string; hasAnswer: boolean;
-  questionFingerprint?: string; locked?: boolean; onSaving?: (saving: boolean) => void;
+  questionFingerprint?: string; previous?: QuizEvidenceRecord; state?: GradeState;
+  locked: boolean; onChange: (state: GradeState) => void;
 }) {
   const { t } = useI18n();
   const appendEvidence = useAppendEvidence();
-  const [graded, setGraded] = useState<'correct' | 'wrong' | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const previous = latestQuizGrade(interactive.previousGrades, { anchor, questionFingerprint });
+  const graded = state === 'correct' || state === 'wrong';
   const grade = async (outcome: 'correct' | 'wrong') => {
-    if (locked || saving || graded) return;
-    onSaving?.(true);
-    setSaving(true);
-    setFailed(false);
+    if (locked || graded) return;
+    onChange('saving');
     const saved = await appendEvidence({
       ...quizEvidenceFor(outcome, hasAnswer), slug: interactive.pageSlug,
       subjectSlug: interactive.subjectSlug, anchor, detail: { graded: hasAnswer, questionFingerprint },
     });
-    setSaving(false);
-    onSaving?.(false);
-    if (saved) {
-      setGraded(outcome);
-      interactive.onRecorded?.();
-    } else {
-      setFailed(true);
-    }
+    onChange(saved ? outcome : 'failed');
+    if (saved) interactive.onRecorded?.();
   };
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3 text-xs">
-      {failed && <span role="alert" className="w-full text-danger">{t('wiki.quiz.saveError')}</span>}
+    <>
+      {state === 'failed' && <span role="alert" className="w-full text-danger">{t('wiki.quiz.saveError')}</span>}
       {!graded && previous && <HistoryNote record={previous} />}
       {graded ? (
-        <span role="status" data-quiz-result={graded}>
-          {graded === 'correct' ? <Check aria-hidden className="h-4 w-4" /> : <RefreshCw aria-hidden className="h-4 w-4" />}
-          {t(graded === 'correct' ? 'wiki.quiz.loggedCorrect' : 'wiki.quiz.loggedWrong')}
+        <span role="status" data-quiz-result={state}>
+          {state === 'correct' ? <Check aria-hidden className="h-4 w-4" /> : <RefreshCw aria-hidden className="h-4 w-4" />}
+          {t(state === 'correct' ? 'wiki.quiz.loggedCorrect' : 'wiki.quiz.loggedWrong')}
         </span>
       ) : (
         <>
           <span className="text-foreground-tertiary">{t('wiki.quiz.question')}</span>
-          <button
-            type="button"
-            disabled={saving || locked}
-            data-quiz-grade="correct"
-            onClick={() => grade('correct')}
-            className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-foreground-secondary transition-colors duration-fast hover:bg-subtle"
-          >
-            <Check className="h-3.5 w-3.5" />
-            {t('wiki.quiz.gotItRight')}
-          </button>
-          <button
-            type="button"
-            disabled={saving || locked}
-            data-quiz-grade="wrong"
-            onClick={() => grade('wrong')}
-            className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-foreground-secondary transition-colors duration-fast hover:bg-subtle"
-          >
-            <X className="h-3.5 w-3.5" />
-            {t('wiki.quiz.gotItWrong')}
-          </button>
+          <span className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={locked}
+              data-quiz-grade="correct"
+              onClick={() => grade('correct')}
+              className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-foreground-secondary transition-colors duration-fast hover:bg-subtle"
+            >
+              <Check className="h-3.5 w-3.5" />
+              {t('wiki.quiz.gotItRight')}
+            </button>
+            <button
+              type="button"
+              disabled={locked}
+              data-quiz-grade="wrong"
+              onClick={() => grade('wrong')}
+              className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-foreground-secondary transition-colors duration-fast hover:bg-subtle"
+            >
+              <X className="h-3.5 w-3.5" />
+              {t('wiki.quiz.gotItWrong')}
+            </button>
+          </span>
         </>
       )}
-    </div>
+    </>
   );
 }
 
-function Practice({ interactive, location, parent, questionFingerprint }: {
-  interactive: QuizInteractiveContext; location: QuizBlockLocation; parent: string; questionFingerprint?: string;
+function GenerateQuestion({ interactive, location, disabled, status, onStatus, onGenerated }: {
+  interactive: QuizInteractiveContext;
+  location: QuizBlockLocation;
+  disabled: boolean;
+  status: GenerationState;
+  onStatus: (status: GenerationState) => void;
+  onGenerated: (variant: QuizVariant) => void;
 }) {
   const { t } = useI18n();
   const api = useApiFetch();
   const active = useRef<AbortController | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [question, setQuestion] = useState<QuizVariant>();
-  const [revealed, setRevealed] = useState(false);
-  const [status, setStatus] = useState<'idle' | 'loading' | 'error'>('idle');
   useEffect(() => () => active.current?.abort(), []);
 
   const generate = async () => {
-    if (saving || active.current) return;
+    if (disabled || active.current) return;
     const controller = new AbortController();
     active.current = controller;
-    setStatus('loading');
+    onStatus('loading');
     try {
       const res = await api('/api/quiz-variant', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...interactive, ...location }), signal: controller.signal,
+        body: JSON.stringify({ subjectSlug: interactive.subjectSlug, pageSlug: interactive.pageSlug, ...location }),
+        signal: controller.signal,
       });
       if (!res.ok) throw new Error('Practice unavailable');
       const output = await res.json() as QuizVariant;
       if (controller.signal.aborted) return;
-      setQuestion(output);
-      setRevealed(false);
-      setStatus('idle');
+      onGenerated(output);
+      onStatus('idle');
     } catch {
-      if (!controller.signal.aborted) setStatus('error');
+      if (!controller.signal.aborted) onStatus('error');
     } finally {
       active.current = null;
     }
   };
   return (
-    <div data-practice className="-mt-2 mb-5 text-sm" aria-live="polite">
-      {question && (
-        <div className="mb-2 rounded-lg border border-border bg-subtle p-4">
-          <div className="mb-1 text-xs font-medium text-foreground-secondary">{t('wiki.quiz.newQuestion')}</div>
-          {interactive.renderRichText ? (
-            <div className="min-w-0 [&_p]:my-0">{interactive.renderRichText(question.question)}</div>
-          ) : (
-            <div className="whitespace-pre-wrap">{question.question}</div>
-          )}
-          {!revealed ? (
-            <button type="button" data-quiz-reveal onClick={() => setRevealed(true)} className="mt-2 text-xs font-medium text-link">
-              {t('wiki.quiz.reveal')}
-            </button>
-          ) : (
-            <>
-              <div className="mt-3 text-xs font-medium text-foreground-secondary">{t('wiki.quiz.answer')}</div>
-              {interactive.renderRichText ? (
-                <div className="min-w-0 [&_p]:my-0">{interactive.renderRichText(question.answer)}</div>
-              ) : (
-                <div className="whitespace-pre-wrap">{question.answer}</div>
-              )}
-              <Grade interactive={interactive} locked={status === 'loading'} onSaving={setSaving}
-                questionFingerprint={questionFingerprint} anchor={`variant:${parent}:${fnv1a(question.question)}`} hasAnswer />
-            </>
-          )}
-        </div>
-      )}
-      {status === 'error' && <span role="alert" className="block text-xs text-danger">{t('wiki.quiz.generateError')}</span>}
-      <button type="button" data-quiz-variant disabled={saving || status === 'loading'} onClick={generate}
-        className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-link transition-colors hover:bg-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-70">
+    <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+      {status === 'error' && <span role="alert" className="text-danger">{t('wiki.quiz.generateError')}</span>}
+      <Button type="button" intent="ghost" size="sm" data-quiz-variant disabled={disabled} onClick={generate}
+        className="gap-1.5 px-2 text-link">
         <RefreshCw aria-hidden className={status === 'loading' ? 'h-3.5 w-3.5 motion-safe:animate-spin' : 'h-3.5 w-3.5'} />
         {t(status === 'loading' ? 'wiki.quiz.generating' : status === 'error' ? 'wiki.quiz.tryAgain' : 'wiki.quiz.variant')}
-      </button>
+      </Button>
     </div>
   );
 }

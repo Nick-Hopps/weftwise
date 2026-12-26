@@ -19,6 +19,7 @@
 - **客户端通信**：`api-fetch.ts` 统一封装 `apiFetch` 与 `useApiFetch()`（GET 自动附 `?subjectId=`，跳过 `SUBJECT_AGNOSTIC` 路径；POST/PUT/PATCH 由调用方在 body 显式传 `subjectId`），禁止组件手写裸 `fetch('/api/...')`。
 - **数学定界符零依赖**：`math-delimiters.ts` 必须保持零 React / 零 DOM 依赖，因为服务端 Saga（`createChangeset`）、Subject ZIP 导入与 repair 脚本都会在 Node 进程中 import 它。
 - **正文交互显式授予**：`markdown-client.ts::renderMarkdown` 通过模块级稳定组件与每次渲染独立的 MarkdownRenderContext 传递参数，`interactive` 能力只由 Wiki 阅读页显式传入；`createRemarkQuiz` 按 blockquote 内首个 `thematicBreak` 切分问题与答案（语言无关）；wikilink 扫描成链范围保证是提取侧 `server/wiki/wikilinks.ts` 的子集。
+- **练习正文定位** `selection-text.ts` 跳过带 `data-md-transient` 的临时题和操作区，阻止选区两端借用原题的 Markdown 块坐标，也避免原题高亮落在同词的新题上。原题折叠答案仍参与文本定位。中英文题目导航名称由 `wiki.quiz.previous` 和 `wiki.quiz.next` 提供。
 - **Subject 同步决策**：`subject-bootstrap.ts` 与 `subject-follow.ts` 以服务端页面自报 subject 为事实源，守卫「切换 subject 时 store 先变、URL 后到」的竞态窗口。
 
 ## 成员清单

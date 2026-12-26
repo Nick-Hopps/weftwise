@@ -3,6 +3,8 @@ import '@/test/local-storage-shim';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { renderMarkdown } from '@/lib/markdown-client';
+import { findQuoteRange } from '@/lib/highlight-range';
+import { findSelectionBlockRange } from '@/lib/selection-text';
 import { fnv1a } from '@/lib/stable-hash';
 
 const api = vi.fn();
@@ -91,13 +93,22 @@ it('保存自评与换题互斥，保存失败仍有重试入口', async () => {
   const grade = pick(pane, '[data-quiz-grade="correct"]');
   fireEvent.click(grade);
   expect(trigger.disabled).toBe(true);
+  const prev = screen.getByRole('button', { name: 'Previous question' });
+  expect(prev.hasAttribute('disabled')).toBe(true);
   fireEvent.click(trigger);
   expect(api).toHaveBeenCalledTimes(2);
   finish(new Response('', { status: 503 }));
   await screen.findByRole('alert');
   expect(grade.disabled).toBe(false);
+  fireEvent.click(prev);
+  expect(screen.queryByRole('alert')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Next question' }));
+  expect(screen.getByRole('alert')).toBeTruthy();
+  const retryGrade = pick(pane, '[data-quiz-grade="correct"]');
+  expect(retryGrade.disabled).toBe(false);
   fireEvent.click(trigger);
-  expect(grade.disabled).toBe(true);
+  expect(retryGrade.disabled).toBe(true);
+  expect(prev.hasAttribute('disabled')).toBe(true);
 });
 
 it('练习结果有明确反馈，仅提交一次原有证据', async () => {
@@ -110,4 +121,136 @@ it('练习结果有明确反馈，仅提交一次原有证据', async () => {
   const result = await tree.findByRole('status');
   expect(result.getAttribute('data-quiz-result')).toBe('correct');
   expect(api).toHaveBeenCalledTimes(1);
+});
+
+it('新题在同一张卡片内展示，前后翻题恢复各题的答案与自评，不再次请求', async () => {
+  const source = '> [!quiz]\n> 能量单位是什么？\n>\n> ---\n>\n> 焦耳。';
+  api.mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json(quiz))
+    .mockResolvedValueOnce(Response.json({ ok: true }));
+  const screen = render(renderMarkdown(source, undefined, {
+    interactive: { pageSlug: 'unit', subjectSlug: 'science' }, selectionBlocks: true,
+  }));
+  const card = screen.container.querySelector<HTMLElement>('[data-quiz-id]')!;
+  expect(screen.queryByRole('button', { name: 'Previous question' })).toBeNull();
+  fireEvent.click(pick(card, '[data-quiz-reveal]'));
+  fireEvent.click(pick(card, '[data-quiz-grade="correct"]'));
+  await waitFor(() => expect(card.querySelector('[data-quiz-result="correct"]')).toBeTruthy());
+  fireEvent.click(pick(screen.container, '[data-quiz-variant]'));
+  const question = await screen.findByText(quiz.question);
+  expect(card.contains(question)).toBe(true);
+  expect(screen.container.textContent).not.toContain('能量单位是什么？');
+  expect(screen.container.textContent).not.toContain('焦耳。');
+  expect(screen.queryByText(quiz.answer)).toBeNull();
+  expect(card.querySelector('[data-quiz-result], [data-quiz-grade]')).toBeNull();
+  const prev = screen.getByRole('button', { name: 'Previous question' });
+  const next = screen.getByRole('button', { name: 'Next question' });
+  expect(next.hasAttribute('disabled')).toBe(true);
+  expect(card.textContent).toContain('2 / 2');
+  fireEvent.click(pick(card, '[data-quiz-reveal]'));
+  fireEvent.click(pick(card, '[data-quiz-grade="wrong"]'));
+  await waitFor(() => expect(card.querySelector('[data-quiz-result="wrong"]')).toBeTruthy());
+  fireEvent.click(prev);
+  expect(prev.hasAttribute('disabled')).toBe(true);
+  expect(card.textContent).toContain('1 / 2');
+  expect(card.textContent).toContain('能量单位是什么？');
+  expect(card.querySelector('[data-quiz-answer]')?.hasAttribute('hidden')).toBe(false);
+  expect(card.querySelector('[data-quiz-result="correct"]')).toBeTruthy();
+  expect(screen.queryByText(quiz.question)).toBeNull();
+  fireEvent.click(next);
+  expect(card.textContent).toContain(quiz.answer);
+  expect(card.querySelector('[data-quiz-result="wrong"]')).toBeTruthy();
+  expect(card.querySelector('[data-quiz-grade]')).toBeNull();
+  expect(api).toHaveBeenCalledTimes(3);
+});
+
+it('从原题再次生成保留已有题目，失败不跳题，重试成功跳到末题', async () => {
+  const third = { question: '哪种单位可以表示热量？', answer: '卡路里' };
+  api.mockResolvedValueOnce(Response.json(quiz))
+    .mockResolvedValueOnce(new Response('', { status: 502 }))
+    .mockResolvedValueOnce(Response.json(third));
+  const screen = render(article());
+  const trigger = pick(screen.container, '[data-quiz-variant]');
+  fireEvent.click(trigger);
+  await screen.findByText(quiz.question);
+  const prev = screen.getByRole('button', { name: 'Previous question' });
+  const next = screen.getByRole('button', { name: 'Next question' });
+  fireEvent.click(prev);
+  fireEvent.click(trigger);
+  await screen.findByRole('alert');
+  expect(screen.container.textContent).toContain('能量单位是什么？');
+  expect(screen.container.textContent).toContain('1 / 2');
+  fireEvent.click(trigger);
+  await screen.findByText(third.question);
+  expect(screen.container.textContent).toContain('3 / 3');
+  fireEvent.click(prev);
+  expect(screen.getByText(quiz.question)).toBeTruthy();
+  expect(screen.queryByText(quiz.answer)).toBeNull();
+  fireEvent.click(next);
+  expect(screen.getByText(third.question)).toBeTruthy();
+  expect(api).toHaveBeenCalledTimes(3);
+});
+
+it('临时题不会获得原题的选区和高亮，返回原题后恢复正文锚点', async () => {
+  api.mockResolvedValueOnce(Response.json(quiz));
+  const screen = render(article());
+  const card = screen.container.querySelector<HTMLElement>('[data-quiz-id]')!;
+  expect(findQuoteRange(card, '能量单位', 0)?.toString()).toBe('能量单位');
+  fireEvent.click(pick(screen.container, '[data-quiz-variant]'));
+  const question = await screen.findByText(quiz.question);
+  expect(findSelectionBlockRange(question, question)).toBeNull();
+  expect(findQuoteRange(card, '能量单位', 0)).toBeNull();
+  expect(card.getAttribute('data-md-block-start')).toBe('0');
+  fireEvent.click(screen.getByRole('button', { name: 'Previous question' }));
+  const original = card.querySelector('p');
+  expect(findSelectionBlockRange(original, original)).toEqual({ blockStart: 0, blockEnd: block.length });
+  expect(findQuoteRange(card, '能量单位', 0)?.toString()).toBe('能量单位');
+});
+
+it('同页各练习独立，等待生成时展开的原题答案也能恢复', async () => {
+  const source = '> [!quiz]\n> 能量单位是什么？\n>\n> ---\n>\n> 焦耳。\n\n' + block;
+  let finish!: (v: Response) => void;
+  api.mockReturnValueOnce(new Promise(r => { finish = r; }));
+  const screen = render(renderMarkdown(source, undefined, {
+    interactive: { pageSlug: 'unit', subjectSlug: 'science' }, selectionBlocks: true,
+  }));
+  const [first, second] = screen.container.querySelectorAll<HTMLElement>('[data-quiz-id]');
+  fireEvent.click(pick(first, '[data-quiz-variant]'));
+  fireEvent.click(pick(first, '[data-quiz-reveal]'));
+  expect(pick(first, '[data-quiz-grade="wrong"]').disabled).toBe(true);
+  expect(pick(second, '[data-quiz-grade="wrong"]').disabled).toBe(false);
+  finish(Response.json(quiz));
+  await screen.findByText(quiz.question);
+  expect(second.querySelector('[data-quiz-nav]')).toBeNull();
+  expect(second.textContent).toContain('能量单位是什么？');
+  fireEvent.click(screen.getByRole('button', { name: 'Previous question' }));
+  expect(first.querySelector('[data-quiz-answer]')?.hasAttribute('hidden')).toBe(false);
+  expect(pick(first, '[data-quiz-grade="wrong"]').disabled).toBe(false);
+  expect(api).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  '> [!quiz] 外题\n>\n> > [!quiz] 内题',
+  '> [!quiz] 外题\n>\n> ---\n>\n> > [!quiz] 内题',
+])('外题换题再返回，嵌套练习已保存的自评不会重置：%s', async source => {
+  api.mockResolvedValueOnce(Response.json({ ok: true })).mockResolvedValueOnce(Response.json(quiz));
+  const screen = render(renderMarkdown(source, undefined, {
+    interactive: { pageSlug: 'unit', subjectSlug: 'science' }, selectionBlocks: true,
+  }));
+  const outer = screen.container.querySelector<HTMLElement>('[data-practice]')!;
+  const reveal = outer.querySelector<HTMLButtonElement>('[data-quiz-reveal]');
+  if (reveal) fireEvent.click(reveal);
+  const inner = () => outer.querySelector<HTMLElement>('[data-quiz-id]')!;
+  fireEvent.click(pick(inner(), '[data-quiz-grade="correct"]'));
+  await waitFor(() => expect(inner().querySelector('[data-quiz-result="correct"]')).toBeTruthy());
+
+  fireEvent.click(pick(outer, '[data-quiz-variant]'));
+  await screen.findByText(quiz.question);
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(findQuoteRange(outer, '内题', 0)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Previous question' }));
+  expect(inner().querySelector('[data-quiz-result="correct"]')).toBeTruthy();
+  expect(inner().querySelector('[data-quiz-grade]')).toBeNull();
+  expect(screen.getByRole('status')).toBeTruthy();
+  expect(api).toHaveBeenCalledTimes(2);
 });

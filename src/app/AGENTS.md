@@ -8,6 +8,8 @@
 
 `globals.css` 按 `wiki-reader` 容器宽度切换单页纸面和窄栏阅读，按 `paper-meta` 的实际行宽排列标签与日期等信息。书签、两层页边和公式分隔线用 CSS 绘制。行内复制图标与反馈仍用空伪元素，避免向选区注入文字。浮动滑块的固定原点为视口左上角，仅在滑块上用 `touch-action: none` 保留触摸拖动，正文仍走原生滚动。
 
+练习卡内原题和新题沿用同一正文字体及答案分隔线。`globals.css` 将题号导航和按钮按界面字体显示。
+
 正文保留原生 `thead`。仅在 `screen and (overflow-block: scroll)` 显式使用默认的 `break-inside: auto`，避免 Chromium 为每个表头保留分页查询。打印和分页设备沿用浏览器规则。
 
 承载全应用的路由层与 HTTP 接口层，分为两部分：
