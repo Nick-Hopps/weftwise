@@ -204,12 +204,14 @@ export function MermaidPreview({ code, open, onClose }: { code: string; open: bo
             if (e.button !== 0) return;
             e.preventDefault();
             const pane = e.currentTarget;
+            // 捕获会把随后的 click 重定向给视口。SVG 链接内按下时仅用窗口监听拖动。
+            const link = e.target instanceof Element && e.target.closest('a');
             const { clientX, clientY } = e;
             const { scrollLeft, scrollTop } = pane;
             drag(e.pointerId, 'grabbing', (move) => {
               pane.scrollLeft = scrollLeft + clientX - move.clientX;
               pane.scrollTop = scrollTop + clientY - move.clientY;
-            }, { capture: pane });
+            }, { capture: link ? undefined : pane });
           }}
         >
           <div className="flex min-h-full min-w-full w-max items-start justify-center p-6 sm:p-10">

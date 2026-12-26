@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import mermaid from 'mermaid';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MermaidSvg } from '../mermaid-svg';
+import { MermaidPreview } from '../mermaid-preview';
 
 vi.mock('mermaid', () => ({
   default: {
@@ -16,6 +17,31 @@ afterEach(() => {
   document.documentElement.classList.remove('dark');
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+it('预览中从链接内按下保留点击与拖动，普通图形仍由视口捕获', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.mocked(mermaid.render).mockResolvedValueOnce({
+    svg: '<svg viewBox="0 0 300 200"><a xlink:href="#next"><g><rect /></g></a><circle /></svg>',
+    diagramType: 'flowchart',
+  });
+  render(<MermaidPreview open code="graph TD; Link-->Other" onClose={vi.fn()} />);
+  const svg = await screen.findByRole('img');
+  const pane = svg.closest<HTMLElement>('.cursor-grab')!;
+  pane.setPointerCapture = vi.fn();
+  pane.hasPointerCapture = () => true;
+  pane.releasePointerCapture = vi.fn();
+  const pointer = (target: EventTarget, type: string, clientY: number) =>
+    target.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, clientY }), { pointerId: 5 }));
+  pointer(svg.querySelector('a rect')!, 'pointerdown', 110);
+  expect(pane.setPointerCapture).not.toHaveBeenCalled();
+  pointer(window, 'pointermove', 85);
+  pointer(window, 'pointerup', 85);
+  expect(pane.scrollTop).toBe(25);
+  pointer(svg.querySelector('circle')!, 'pointerdown', 105);
+  expect(pane.setPointerCapture).toHaveBeenCalledWith(5);
+  pointer(window, 'pointerup', 105);
+  expect(pane.releasePointerCapture).toHaveBeenCalledWith(5);
 });
 
 it('仅放大预览解除 Mermaid 自带的内联宽度上限，实际图宽跟随缩放', async () => {

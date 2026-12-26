@@ -15,7 +15,7 @@
 - **Subject 事实源**：页面路由以服务端渲染后挂载的 `subjects/page-subject-sync.tsx::PageSubjectSync` 为当前主题事实源，`providers.tsx::SubjectsBootstrap` 仅作兜底（守卫「store 先变、URL 后到」的竞态窗口）。
 - **状态分层**：本机 UI 偏好与工作区状态存 `stores/ui-store.ts`（版本以 `UI_STORE_VERSION` 为准）；全局设置、读者背景等服务端事实走 React Query，不镜像到 Zustand。
 - **侧栏调宽** `PanelResizer` 从当前渲染宽度接手。首次移动立即提交，后续同帧合并，相同宽度去重，结束或取消时刷新最后一次移动。Shell 保持导航分组状态引用稳定，`Sidebar` 和 `SidebarArticle` 按内容更新，无需随宽度重绘整列。
-- **拖动** 侧栏、问答浮窗、图片与图表预览在 `pointerdown` 取消默认行为后，为 `usePointerDrag` 传入 `capture` 手柄。捕获成功只设置局部样式，失去捕获、松手、取消、失焦或卸载都清理。捕获失败和依赖子链接点击的首页图谱继续使用窗口监听与页面临时样式。
+- **拖动** 侧栏、问答浮窗、图片与图表预览在 `pointerdown` 取消默认行为后，为 `usePointerDrag` 传入 `capture` 手柄。捕获成功只设置局部样式，失去捕获、松手、取消、失焦或卸载都清理。捕获失败、从 Mermaid 预览的 SVG 链接内按下、拖动依赖子链接点击的首页图谱时，继续使用窗口监听与页面临时样式，保留链接点击。
 - **任务事件流** `useJobStream` 只接收当前连接的回调，只有单独发出的合成 `final` 才确认终态。完成、连接错误、切换任务或卸载时同时解绑命名事件、默认消息、错误回调并关闭连接。同任务重连保留真实事件 ID，切换任务清空。
 - **任务日志** `JobDetailDialog` 复用任务详情的有序事件流，按事件引用复用旧行，过滤合成终态。保留全部真实日志。`LogViewport` 在 React 插入新行前用 `getSnapshotBeforeUpdate` 读取已重排的旧列表。窗口变矮或行数增加时，先前贴底且位置未变仍随底部移动，同位置的迟到通知不改变判断。即使滚动通知尚未派发，连续上翻累计达到 24 px 仍保留位置，回到底部恢复跟随。
 - **AI 与模型** 每次打开设置由 `settings-dialog.tsx` 发起一次 CLI 发现，按弹窗会话隔离。仅正向匹配后展示「本地订阅」。`settings-models.tsx` 汇总任务与自动化两份独立草稿，保留跨页签编辑和关闭确认。分类和页签共用双语搜索索引。切换界面语言后保留正在编辑的任务行，专用任务同时显示只读和配置来源。默认模型与任务模型的编辑表单共用字段尺寸和排版，服务商与模型名称两栏保持等高。`settings-model-icon.tsx` 根据服务商类型和模型 ID 分别选择 `public/model-icons/` 内的本地图标。兼容网关不根据配置名猜测品牌，未知名称显示通用图标。模型配置重载失败时，即使有缓存也要提示并提供重试入口。编辑期间固定脱敏配置快照，重载导致版本变化时保留草稿并阻止过期提交。模型访问受限时仍可保存自动化。Codex、Claude Code、Antigravity、Copilot、Pi、Qwen Code 和 OpenCode 可用于文本任务。后四者仅标记安装，Antigravity 通过 agy login --status 显示连接。连接目录的配置说明不得作为授权或订阅生效的依据。
