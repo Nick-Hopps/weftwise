@@ -192,8 +192,9 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   );
   const setOpenSource = dock?.setOpenSource;
   useEffect(() => {
-    if (!setOpenSource) return;
-    setOpenSource(canSplit ? () => openSource : null);
+    // 停靠栏跨页常驻。重复派发相同的空值会让 React 在跳过渲染时保留待处理更新。
+    if (!canSplit || !setOpenSource) return;
+    setOpenSource(() => openSource);
     return () => setOpenSource(null);
   }, [setOpenSource, canSplit, openSource]);
   // 临时单栏可能仍带着上一篇的滚动偏移，不能用它补偿第一帧分栏。
@@ -289,9 +290,13 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const notesCount = pageHighlights.highlights.length + explainCards.cards.length;
   const setNotesCount = dock?.setNotesCount;
   useEffect(() => {
-    setNotesCount?.(notesCount);
+    if (notesCount > 0) setNotesCount?.(notesCount);
   }, [setNotesCount, notesCount]);
-  useEffect(() => () => setNotesCount?.(0), [setNotesCount]);
+  // 只在最后一条批注消失或页面退出时清零，正数之间变化不插入一次 0。
+  const hasNotes = notesCount > 0;
+  useEffect(() => {
+    if (hasNotes && setNotesCount) return () => setNotesCount(0);
+  }, [setNotesCount, hasNotes]);
   const [failure, setFailure] = useState<string | null>(null);
   const [retainedCard, setRetainedCard] = useState<string | null>(null);
   const notice = failure || (retainedCard && t('explainCard.mergeRetained'));

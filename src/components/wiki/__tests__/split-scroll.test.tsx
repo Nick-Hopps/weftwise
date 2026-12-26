@@ -3,6 +3,7 @@ import '@/test/local-storage-shim';
 import { act, fireEvent, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as toc from '@/lib/article-toc';
+import * as readingDock from '@/components/layout/reading-dock';
 import { useReadingResizeAnchor } from '../use-reading-resize-anchor';
 import WikiReadingView from '../wiki-reading-view';
 
@@ -36,9 +37,55 @@ vi.mock('../reading-progress', () => ({
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   notes.mockReturnValue({cards:[]});
   localStorage.removeItem('wiki:split');
   vi.unstubAllGlobals();
+});
+
+it('空白右栏不重复入队默认值，只清理当前文章登记的来源与批注数', () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }));
+  const setOpenSource = vi.fn(), setNotesCount = vi.fn();
+  vi.spyOn(readingDock, 'useReadingDock').mockReturnValue({
+    slots: null, setSlots: vi.fn(),
+    actionSlot: null, setActionSlot: vi.fn(),
+    infoSlot: null, setInfoSlot: vi.fn(),
+    notesSlot: null, setNotesSlot: vi.fn(),
+    notesCount: 0, setNotesCount,
+    openSource: null, setOpenSource,
+  });
+  const page = (slug: string, sourceCount = 0) => <WikiReadingView
+    key={slug} content="Example" slug={slug} title={slug} subjectSlug="study"
+    sourceCount={sourceCount} tags={[]} sources={[]} created="" updated="" titleSlugMap={{}}
+    editHref={'/wiki/edit/' + slug} backlinks={[]}
+  />;
+  const view = render(page('a'));
+  view.rerender(page('b'));
+  expect(setOpenSource).not.toHaveBeenCalled();
+  expect(setNotesCount).not.toHaveBeenCalled();
+
+  const card = { status: 'ready', id: 'c', collapsed: true };
+  notes.mockReturnValue({ cards: [card] });
+  view.rerender(page('b', 2));
+  expect(setOpenSource).toHaveBeenLastCalledWith(expect.any(Function));
+  notes.mockReturnValue({ cards: [card, { ...card, id: 'd' }] });
+  view.rerender(page('b', 2));
+  expect(setNotesCount.mock.calls).toEqual([[1], [2]]);
+  notes.mockReturnValue({ cards: [] });
+  view.rerender(page('b'));
+  expect(setOpenSource).toHaveBeenLastCalledWith(null);
+  expect(setNotesCount.mock.calls).toEqual([[1], [2], [0]]);
+  setOpenSource.mockClear();
+  view.rerender(page('c'));
+  view.unmount();
+  expect(setOpenSource).not.toHaveBeenCalled();
+  expect(setNotesCount).toHaveBeenCalledTimes(3);
+
+  notes.mockReturnValue({ cards: [card] });
+  const active = render(page('d', 1));
+  active.unmount();
+  expect(setOpenSource).toHaveBeenLastCalledWith(null);
+  expect(setNotesCount.mock.calls.slice(3)).toEqual([[1], [0]]);
 });
 
 it('打开来源时，目录、阅读进度和读完判定都跟随实际滚动区域，窗口跨断点后一起切换', () => {
