@@ -277,6 +277,21 @@ function EditorDocument({
     observer.observe(pane.querySelector('article') ?? pane);
     return () => observer.disconnect();
   }, [view, Preview, readPosition, initial, server.raw]);
+  useLayoutEffect(() => {
+    const pane = preview.current;
+    if (view !== 'split' || !pane || typeof ResizeObserver === 'undefined') return;
+    // 键盘压缩时预览可能被 CSS 暂时隐藏，分屏模式本身没有变化。
+    // 以重新排版后的源码可滚范围为准。未操作过的阅读锚点仍由上面的定位逻辑负责。
+    const observer = new ResizeObserver(() => {
+      if (!moved.current || !pane.clientHeight) return;
+      const area = source.current?.querySelector('textarea');
+      if (!area?.clientHeight) return;
+      const range = area.scrollHeight - area.clientHeight;
+      if (range > 0) pane.scrollTop = (area.scrollTop / range) * Math.max(0, pane.scrollHeight - pane.clientHeight);
+    });
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [view]);
   function syncScroll(el: HTMLElement, to: HTMLElement | null) {
     const range = el.scrollHeight - el.clientHeight;
     if (!scrollIntent.current || range <= 0 || !el.clientHeight) return;
