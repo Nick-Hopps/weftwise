@@ -158,6 +158,8 @@ export interface AgentContext {
   cancelled: () => boolean;
   /** 同批有其他页失败后只阻止新请求，已在途的结果仍可记账和保存断点。 */
   assertCanDispatch?: () => void;
+  /** 必须成功的页面步骤可在模型断流时先通知同批停派，再等工具收尾。 */
+  stopDispatch?: (error: Error) => void;
   committed: { value: boolean };
   pending: PendingChangeset;
   /** 块全文存放处；key = `${sourceId}:${chunkId}`。 */

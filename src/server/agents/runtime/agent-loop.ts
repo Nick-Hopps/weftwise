@@ -2,7 +2,7 @@
 // 非流式长响应会被中转网关（taluna 等）在 ~100s 处切断返回 524；流式下持续收到字节不触发该超时。
 // 聚合后对外契约与 generate* 等价，见 llm/stream-aggregate.ts。
 import { streamObject, streamText, InvalidToolInputError, NoObjectGeneratedError, stepCountIs, type ToolSet, type ModelMessage } from 'ai';
-import { collectStreamText, collectStreamObject } from '../../llm/stream-aggregate';
+import { collectStreamText, collectStreamObject, normalizeStreamErrorPayload } from '../../llm/stream-aggregate';
 import { guardLanguageModel, isDispatchFailure, trackStreamUsage } from '../../llm/dispatch-guard';
 import { randomUUID } from 'node:crypto';
 import type { ZodSchema } from 'zod';
@@ -44,7 +44,16 @@ export async function runAgentLoop(opts: {
   ctx: AgentContext;
   input: unknown;
 }): Promise<AgentRunResult> {
-  const { skill, ctx, input } = opts;
+  const { skill, input } = opts;
+  let ownFailure: Error | undefined;
+  const { stopDispatch } = opts.ctx;
+  const ctx: AgentContext = stopDispatch ? {
+    ...opts.ctx,
+    stopDispatch(error) {
+      ownFailure = error;
+      stopDispatch(error);
+    },
+  } : opts.ctx;
   // 规划和分块没有逐页调度器，也必须在每次 SDK 发送前检查任务本身。
   const assertCanDispatch = ctx.job.type === 'ingest' ? () => {
     ctx.assertCanDispatch?.();
@@ -135,7 +144,7 @@ export async function runAgentLoop(opts: {
     if (polling?.cancelledRef.current || (cli && ctx.cancelled())) throw new AgentCancelled();
   } catch (err) {
     if (polling?.cancelledRef.current || (cli && ctx.cancelled())) throw new AgentCancelled();
-    assertCanDispatch?.();
+    if (!ownFailure || err !== ownFailure) assertCanDispatch?.();
     // CLI 校验错误包含原始输出，恢复与重试结束后再脱敏，避免影响 SDK 错误分类。
     if (cli) err = safeCliError(err);
     // agent 路径自行 streamObject/streamText，不经 provider-registry，故任务/模型在此标注。
@@ -361,11 +370,37 @@ function errorUsage(err: unknown) {
 async function collectToolSteps(ctx: AgentContext, route: TaskRoute, options: Parameters<typeof streamText>[0] & { model: ResolvedModel }) {
   const attempt = trackIngestAttempt(ctx, route, options.model);
   if (!attempt) return { ...await collectStreamText(streamText(options)), usageSettled: false };
+  // SDK 独立运行工具，连接断开时 fullStream 可能比正在生图的 execute 更早结束。
+  // 每次尝试单独跟踪，格式重试不能与上一轮工具交叠。
+  const pending = new Set<Promise<unknown>>();
+  let failure: Error | undefined;
+  let stoppedElsewhere = false;
+  function fail(error: unknown) {
+    if (failure) return;
+    failure = error instanceof Error ? error : normalizeStreamErrorPayload(error);
+    stoppedElsewhere = isDispatchFailure(failure, ctx.assertCanDispatch);
+    if (!stoppedElsewhere && !isFinishArgsError(failure)) ctx.stopDispatch?.(failure);
+  }
+  const tools: ToolSet = { ...options.tools };
+  for (const [name, tool] of Object.entries(tools)) {
+    const execute = tool.execute;
+    if (!execute) continue;
+    tools[name] = { ...tool, execute: async (args, call) => {
+      if (failure) throw failure;
+      const task = Promise.resolve(execute(args, call));
+      pending.add(task);
+      try { return await task; } finally { pending.delete(task); }
+    } };
+  }
   try {
     const result = await collectStreamText(streamText({
       ...options,
       model: attempt.model,
+      tools,
+      // 普通 error 事件后 SDK 仍会尝试续轮。立即停派，继续消费流里的用量。
+      onError: ({ error }) => fail(error),
       prepareStep(step) {
+        if (failure) throw failure;
         if (step.stepNumber > 0) {
           ctx.assertCanDispatch?.();
           if (ctx.cancelled()) throw new AgentCancelled();
@@ -379,8 +414,11 @@ async function collectToolSteps(ctx: AgentContext, route: TaskRoute, options: Pa
     const usage = { ...totals, ...attempt.settle(totals) };
     return { ...result, usage, usageSettled: true };
   } catch (error) {
-    attempt.settle(isDispatchFailure(error, ctx.assertCanDispatch) ? undefined : errorUsage(error));
-    throw error;
+    fail(error);
+    attempt.settle(stoppedElsewhere ? undefined : errorUsage(failure));
+    throw failure;
+  } finally {
+    if (pending.size) await Promise.allSettled(pending);
   }
 }
 

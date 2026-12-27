@@ -1,4 +1,4 @@
-import { APICallError } from 'ai';
+import { APICallError, InvalidToolInputError } from 'ai';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -182,20 +182,29 @@ it.each(['原文分块', '常规路线', '提前路线'].flatMap(phase => ['503'
   },
 );
 
-it('组合工具首次无有效输出后重试，已抵扣的步骤用量不重复入账', async () => {
+it.each(['无有效输出', 'finish 参数错误'])('组合工具首次%s后重试，已抵扣的步骤用量不重复入账', async mode => {
   const budgetSnapshot = { maxSteps: 5, maxTokensPerJob: 10000, maxParallelSubAgents: 1 };
   const budget = createBudgetTracker(budgetSnapshot);
-  transport.request.mockReset().mockImplementationOnce(async () => step(false, 11, 'invalid'))
+  const stopDispatch = vi.fn();
+  transport.request.mockReset().mockImplementationOnce(async () => mode === '无有效输出' ? step(false, 11, 'invalid') : {
+    stream: new ReadableStream({ start(c) {
+      c.enqueue({ type: 'stream-start', warnings: [] });
+      c.enqueue({ type: 'error', error: new InvalidToolInputError({ toolName: 'finish', toolInput: '{}', cause: 'missing' }) });
+      c.enqueue({ type: 'finish', finishReason: 'error', usage: { inputTokens: 11, outputTokens: 2, totalTokens: 13 } });
+      c.close();
+    } }),
+  })
     .mockImplementationOnce(async () => step(false));
   const ctx = {
     job: { type: 'ingest' }, subject: { id: 's', slug: 'general' }, emit: vi.fn(),
-    toolRegistry: { resolve: () => [] }, budgetSnapshot, budget, cancelled: () => false,
+    toolRegistry: { resolve: () => [] }, budgetSnapshot, budget, cancelled: () => false, stopDispatch,
   } as unknown as AgentContext;
   const skill: SkillTemplate = {
     id: 'ingest-writer', name: 'writer', version: 1, description: 'test',
     tools: ['wiki.read'], canDispatch: [], systemPrompt: 'test', outputSchema: schema,
   };
   await expect(runAgentLoop({ skill, ctx, input: {} })).resolves.toMatchObject({ output: { summary: '完成' } });
+  expect(stopDispatch).not.toHaveBeenCalled();
   expect(transport.request).toHaveBeenCalledTimes(2);
   expect(budget.tokensUsed).toBe(26);
   expect(transport.usage).toHaveBeenCalledTimes(2);
@@ -320,7 +329,7 @@ it('一页缺少 finish 导致同批停派时，另一页只结算自己已经�
     const ctx = {
       job: { type: 'ingest' }, subject: { id: 's', slug: 'general' }, emit: vi.fn(),
       toolRegistry: { resolve: () => [tool] }, budgetSnapshot, budget, cancelled: () => false,
-      assertCanDispatch: checkStopped,
+      assertCanDispatch: checkStopped, stopDispatch: stop,
     } as unknown as AgentContext;
     try {
       await runAgentLoop({
@@ -342,6 +351,66 @@ it('一页缺少 finish 导致同批停派时，另一页只结算自己已经�
   expect(transport.request).toHaveBeenCalledTimes(4);
   expect(budget.tokensUsed).toBe(3 * 500 + 13);
   expect(transport.usage.mock.calls.map(([entry]) => entry.inputTokens + entry.outputTokens)).toEqual([500, 500, 500, 13]);
+});
+
+it.each(['连接断开', '错误事件'])('工具流%s即停派，须等已启动图片工具结算后退出', async mode => {
+  const budgetSnapshot = { maxSteps: 5, maxTokensPerJob: 10000, maxParallelSubAgents: 2 };
+  const budget = createBudgetTracker(budgetSnapshot);
+  const error = new Error('provider disconnected');
+  const check = vi.fn();
+  let failure: unknown;
+  let controller!: ReadableStreamDefaultController;
+  let release!: () => void;
+  let started!: () => void;
+  const running = new Promise<void>(resolve => { started = resolve; });
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const ctx = {
+    job: { type: 'ingest' }, subject: { id: 's', slug: 'general' }, emit: vi.fn(),
+    budgetSnapshot, budget, cancelled: () => false,
+    assertCanDispatch: () => { if (failure) throw failure; },
+    stopDispatch: (reason: unknown) => { failure ??= reason; },
+    toolRegistry: { resolve: () => [{
+      name: 'image.generate', description: 'image', source: 'builtin', sideEffect: 'none', inputSchema: z.object({}),
+      handler: async () => {
+        started();
+        await wait;
+        budget.chargeTokens(100);
+        ctx.assertCanDispatch?.();
+        check();
+        return 'ok';
+      },
+    }] },
+  } as unknown as AgentContext;
+  transport.request.mockReset().mockImplementationOnce(async () => ({
+    stream: new ReadableStream({ start(c) {
+      controller = c;
+      c.enqueue({ type: 'stream-start', warnings: [] });
+      c.enqueue({ type: 'tool-call', toolCallId: 'i', toolName: 'image_generate', input: '{}' });
+    } }),
+  })).mockImplementation(async () => step(false));
+  const skill: SkillTemplate = {
+    id: 'ingest-enricher', name: 'enricher', version: 1, description: 'test',
+    tools: ['image.generate'], canDispatch: [], systemPrompt: 'test', outputSchema: schema,
+  };
+  let settledAt: number | undefined;
+  const result = runAgentLoop({ skill, ctx, input: { slug: 'p' } })
+    .catch(err => err).finally(() => { settledAt = budget.tokensUsed; });
+  await running;
+  if (mode === '连接断开') {
+    controller.error(error);
+  } else {
+    controller.enqueue({ type: 'error', error });
+    controller.enqueue({ type: 'finish', finishReason: 'error', usage: { inputTokens: 11, outputTokens: 2, totalTokens: 13 } });
+    controller.close();
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  const beforeRelease = { failure, settledAt };
+  release();
+  expect(await result).toBe(error);
+  expect(beforeRelease).toEqual({ failure: error, settledAt: undefined });
+  expect(check).not.toHaveBeenCalled();
+  expect(transport.request).toHaveBeenCalledOnce();
+  expect(settledAt).toBe(mode === '连接断开' ? 100 : 113);
 });
 
 it.each(['同步', '首个工具较慢'])('两个并行工具循环同时用完共享额度，均不得再发请求，按各自已完成的步骤结算一次（%s）', async mode => {

@@ -310,6 +310,8 @@ export async function runPipeline(opts: {
           const childBudget = withReservation(opts.ctx.budget, reservation);
           const childCtx: AgentContext = {
             ...opts.ctx,
+            // 核查有自检和保留原稿的降级路径，由核查步骤自己判断是否失败。
+            stopDispatch: step.kind === 'verify' ? undefined : stop,
             assertCanDispatch() {
               checkPageActive();
               // 填图、增强工具与核查也可能独立发请求，复用本页预留，不得挤占其他页。
