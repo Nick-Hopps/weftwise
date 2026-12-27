@@ -27,11 +27,27 @@ export function phaseIndexForEvent(event: JobStreamEvent): number | null {
 }
 
 export function currentIngestPhase(events: JobStreamEvent[]): number {
-  // 租约过期由另一个 worker 重领时，只有新一轮 start，没有 retrying。
-  return events.reduce((max, event) => {
-    if (event.type === 'job:retrying' || event.type === 'ingest:start') return -1;
-    return Math.max(max, phaseIndexForEvent(event) ?? -1);
-  }, -1);
+  let furthest = -1;
+  const active = new Map<string, number>();
+  for (const event of events) {
+    // 租约过期由另一个 worker 重领时，只有新一轮 start，没有 retrying。
+    if (event.type === 'job:retrying' || event.type === 'ingest:start') {
+      active.clear();
+      furthest = -1;
+      continue;
+    }
+    const phase = phaseIndexForEvent(event);
+    if (phase === null) continue;
+    furthest = Math.max(furthest, phase);
+    const data = event.data?.data as { slug?: unknown; stage?: unknown } | undefined;
+    if (typeof data?.slug !== 'string' || data.stage === 'figure-page') continue;
+    if (event.type === 'ingest:working') active.set(data.slug, phase);
+    if ((event.type === 'ingest:saved' || event.type === 'ingest:reused') && active.get(data.slug) === phase) {
+      active.delete(data.slug);
+    }
+  }
+  // 同时有多页在不同阶段时，进度条只能勾掉最早在途阶段之前的步骤。收尾已等待全部页面。
+  return furthest === 5 ? furthest : Math.min(furthest, ...active.values());
 }
 
 export function ingestTaskHref(id: string) {

@@ -25,7 +25,7 @@
 
 | 文件 | 职责 |
 |------|------|
-| `ingest-service.ts` | `'ingest'` handler：来源加载、按入队版本复核实际读取的文件和多源正文，按执行轮次写回来源元数据与切块，核查快照由 `persistIngestSnapshots` 保存并负责失败补偿、预检、4 阶段 Agent 流水线、断点续传、学习路线与 `finalizeIngest` 提交 |
+| `ingest-service.ts` | `'ingest'` handler 负责来源加载与版本复核、按执行轮次更新来源和切块、快照保存与失败补偿、预检、规划、按页衔接写作/增强/核查、断点续传、学习路线与 `finalizeIngest` 提交。增强或核查技能声明 Wiki 工具时仍逐阶段汇总整批草稿 |
 | `cancelled-ingest.ts` | vault 锁和 SQLite 写事务内恢复原任务或删除已取消采集。继续沿用 Research 交付检查，缺断点、单 URL 重抓或多源正文无法与断点匹配时需确认从头运行。删除核对原始来源和已保存的核查快照，保留共享来源及改过的文件，Git 失败恢复文件 |
 | `ingest-retry.ts` | 重试与继续共用的 Research 参数解析和失败回滚 URL 重建判定 |
 | `ingest-prep.ts` | 多源参数解析、Ingest 预算预检、分块/内联阈值、单页 token 估算与续传折减纯函数 |

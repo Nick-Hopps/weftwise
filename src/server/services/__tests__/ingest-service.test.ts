@@ -164,9 +164,10 @@ vi.mock('../../agents/runtime/checkpoint', () => ({
 }));
 
 let mockSkillVersion = 9; // 流水线要求 ingest-enricher v9+（callout/配图锚定 difficulties 难点）
+let mockBatchSkill = '';
 vi.mock('../../worker-runtime', () => ({
   getRuntimeRegistries: () => ({
-    skillRegistry: { get: (id: string) => ({ id, name: id, description: '', version: mockSkillVersion, tools: [], canDispatch: [], systemPrompt: '' }), list: () => [], degraded: () => [] },
+    skillRegistry: { get: (id: string) => ({ id, name: id, description: '', version: mockSkillVersion, tools: id === mockBatchSkill ? ['wiki.read'] : [], canDispatch: [], systemPrompt: '' }), list: () => [], degraded: () => [] },
     toolRegistry: { register: vi.fn(), resolve: vi.fn(() => []), get: vi.fn() },
   }),
 }));
@@ -597,6 +598,21 @@ describe('ingest-service', () => {
       pagesState.empty = false;
     }
   });
+
+  it.each(['ingest-enricher', 'ingest-verifier', 'ingest-verifier-apply', 'ingest-verifier-triage'])(
+    '自定义 %s 需要读取其他页草稿时，仍按整批执行',
+    async id => {
+      mockBatchSkill = id;
+      try {
+        mockRunPipeline.mockClear();
+        await handlers.get('ingest')!(makeJob(), vi.fn());
+        const opts = (mockRunPipeline.mock.calls as unknown as [[{ steps: { afterEachPage?: boolean }[] }]])[0][0];
+        expect(opts.steps.slice(-2).map(step => step.afterEachPage)).toEqual([false, false]);
+      } finally {
+        mockBatchSkill = '';
+      }
+    },
+  );
 
   it('小文件走 inline：无 map 步，chunkRefs.content 已填全文，existingPages 实读', async () => {
     mockCleanText = '这是一段短内容。';

@@ -126,14 +126,16 @@ export function buildIngestSteps(opts: {
   inline: boolean;
   level: AugmentationLevel;
   carryKeys: string[];
+  /** 自定义技能若读取其他草稿，必须等整批就绪。 */
+  needsBatchOverlay?: boolean;
 }): PipelineStep[] {
   const { inline, level, carryKeys } = opts;
   const augmentSteps: PipelineStep[] =
     level === 'off'
       ? []
       : [
-          { kind: 'fanout', skillId: 'ingest-enricher', fromOutput: 'plan.pages', injectPriorPageAs: 'draftContent', checkpointAs: 'enricher-page', calloutGuards: true, resolveFigureSlots: true, protectAssetImages: true },
-          { kind: 'verify', fromOutput: 'plan.pages', injectPriorPageAs: 'content', checkpointAs: 'verifier-page', protectAssetImages: true },
+          { kind: 'fanout', afterEachPage: !opts.needsBatchOverlay, skillId: 'ingest-enricher', fromOutput: 'plan.pages', injectPriorPageAs: 'draftContent', checkpointAs: 'enricher-page', calloutGuards: true, resolveFigureSlots: true, protectAssetImages: true },
+          { kind: 'verify', afterEachPage: !opts.needsBatchOverlay, fromOutput: 'plan.pages', injectPriorPageAs: 'content', checkpointAs: 'verifier-page', protectAssetImages: true },
         ];
   return [
     ...(inline
@@ -344,9 +346,12 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     'ingest-enricher': 9, 'ingest-verifier': 2,
     'ingest-verifier-triage': 2, 'ingest-verifier-apply': 3,
   };
+  let needsBatchOverlay = false;
   for (const [skillId, minVersion] of Object.entries(MIN_SKILL_VERSIONS)) {
     const s = skillRegistry.get(skillId);
     if (!s) throw new Error(`Skill not loaded: ${skillId}`);
+    if ((skillId === 'ingest-enricher' || skillId.startsWith('ingest-verifier'))
+      && s.tools?.some(tool => tool.startsWith('wiki.'))) needsBatchOverlay = true;
     if (s.version < minVersion) {
       throw new Error(
         `Skill "${skillId}" is v${s.version} but this pipeline requires v${minVersion}+. ` +
@@ -406,7 +411,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
 
   // carry 透传 key：让 planner 输出后 fanout/reviewer 仍能读到上下文（planner outputSchema 只有 plan）
   const carryKeys = ['chunkRefs', 'sources', 'subjectSlug', 'existingPages', 'outline', 'languageDirective', 'augmentationDirective', 'expositionDirective', 'sourceDirective', 'readerContext'];
-  const steps = buildIngestSteps({ inline, level: augmentationLevel, carryKeys });
+  const steps = buildIngestSteps({ inline, level: augmentationLevel, carryKeys, needsBatchOverlay });
 
   emit('ingest:planning', `Planning source: ${filename}`, {
     attempt: job.attemptCount,

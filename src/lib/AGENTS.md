@@ -31,6 +31,7 @@
 | `contracts.ts` | 全应用领域类型与 Zod schema 单一真实源，含用量时间窗 `UsageWindow`、任务与模型分组及服务器时间趋势 `UsageReport`、云模型 `MODEL_OAUTH_PROVIDERS` 与脱敏状态 `ModelOAuthConnections`（`stored` 表示有可移除的本地记录，解密失败时不表示可用）、九种 CLI 白名单 `MODEL_CLI_IDS` 与发现响应 `ModelDiscoverySchema`，以 `ModelAccount` 区分可路由的七种客户端（含 Pi、Qwen Code、OpenCode）与 `ModelConnections` 中可主动查询的登录状态 |
 | `api-fetch.ts` | 客户端 `apiFetch` 与自动注入 `subjectId` 的 `useApiFetch()` hook |
 | `cn.ts` | `tailwind-merge` + `clsx` 类名合并器 |
+| `concurrency.ts` | `runConcurrent` 有界领取就绪项，首错停发并等待在途项，`mapConcurrent` 按输入顺序返回结果，`joinConcurrent` 等待固定数量的并行步骤退出 |
 | `slug.ts` | 生成值和手填值共用的主题 slug 规范化、长度上限与 `SUBJECT_SLUG_RE`（与 `server/wiki/page-identity.ts` 配合） |
 | `route-params.ts` | `wikiSlugFromPath` 逐段解码阅读/编辑路径 slug |
 | `path-display.ts` | 安全解码路径 slug，并在同批结果中给同主题同名页补路径 |
@@ -92,7 +93,7 @@
 | `pending-ingest-file.ts` | 首页快捷选文件到 `/ingest` 的一次性内存交接 |
 | `url-list.ts` | 多行 URL 解析、去重与 `http(s)` 前缀校验 |
 | `ingest-auth.ts` | 从持久化事件提取最新 URL 401/403 登录挑战 ID |
-| `ingest-phase.ts` | 按持久化事件流推导采集阶段与重试轮次 |
+| `ingest-phase.ts` | 按持久化事件流推导采集阶段与重试轮次，多页并行时以最早在途阶段为准 |
 | `ingest-studio.ts` | 采集工作台里程碑、预览轮次校验、核查稿恢复与首读存储 |
 | `ingest-task-list.ts` | 采集任务列表合并、复用回执恢复与删除、失败摘要提取。中英文文案区分继续、重跑确认和彻底删除 |
 | `ingest-verification.ts` | 采集核查范围与结果的时间线文案格式化 |

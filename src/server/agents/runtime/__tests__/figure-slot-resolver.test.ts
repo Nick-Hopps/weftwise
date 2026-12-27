@@ -154,6 +154,29 @@ describe('resolveFigureSlotsForPage', () => {
     expect(generate).not.toHaveBeenCalled();
   });
 
+  it('生图期间取消，等待在途图片返回，不再调度新图、暂存资产或写检查点', async () => {
+    const put = vi.fn();
+    const ctx = ctxStub({ putFigurePage: put });
+    let release!: () => void;
+    const slow = new Promise<void>(resolve => { release = resolve; });
+    let finished = false;
+    const generate = vi.fn(async (input: CheckedFigureInput) => {
+      if (input.caption === 'A') await slow;
+      return pass(input);
+    });
+    const result = resolveFigureSlotsForPage({
+      slug: 'p', draft: page(slot('A'), slot('B'), slot('C'), slot('D')), ctx, generate,
+    }).finally(() => { finished = true; });
+    ctx.cancelled = () => true;
+    await new Promise(resolve => setImmediate(resolve));
+    expect(finished).toBe(false);
+    release();
+    await expect(result).rejects.toBeInstanceOf(AgentCancelled);
+    expect(generate).toHaveBeenCalledTimes(3);
+    expect(ctx.pending.entries).toEqual([]);
+    expect(put).not.toHaveBeenCalled();
+  });
+
   describe('检查点', () => {
     function memoryCheckpoint() {
       const store = new Map<string, FigurePageCheckpoint>();

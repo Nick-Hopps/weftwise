@@ -2,12 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { createOverlayVault } from '../overlay-vault';
 import type { ChangesetEntry } from '@/lib/contracts';
 
-const fakeFs = { readFileSync: vi.fn() };
+const fakeFs = { readFile: vi.fn() };
 const fakeStore = { scanWikiPages: vi.fn() };
 
-vi.mock('node:fs', () => ({
-  default: { readFileSync: (...a: unknown[]) => fakeFs.readFileSync(...a) },
-  readFileSync: (...a: unknown[]) => fakeFs.readFileSync(...a),
+vi.mock('node:fs/promises', () => ({
+  readFile: (...a: unknown[]) => fakeFs.readFile(...a),
 }));
 vi.mock('@/server/config/env', () => ({
   vaultPath: (...parts: string[]) => '/vault/' + parts.join('/'),
@@ -18,7 +17,7 @@ vi.mock('../../../wiki/wiki-store', () => ({
 
 describe('OverlayVault', () => {
   it('reads from overlay first, falls back to fs', async () => {
-    fakeFs.readFileSync.mockReturnValue('---\ntitle: Foo\n---\non disk');
+    fakeFs.readFile.mockResolvedValue('---\ntitle: Foo\n---\non disk');
     const overlay = createOverlayVault({ subjectSlug: 'general' });
     const r1 = await overlay.readPage('general', 'foo');
     expect(r1?.markdown).toContain('on disk');
@@ -34,7 +33,7 @@ describe('OverlayVault', () => {
   // entryToOverlay 旧实现直接 matter(raw) 解析 → 抛 YAMLException，resume rehydrate
   // 检查点时整个 job failed。overlay 必须经修复版 parseFrontmatter 容错，不能抛。
   it('putEntries 容忍全角冒号 frontmatter（不抛错，正确取 title），可经 readPage 读回原文', async () => {
-    fakeFs.readFileSync.mockImplementation(() => {
+    fakeFs.readFile.mockImplementation(async () => {
       const e = new Error('ENOENT') as NodeJS.ErrnoException;
       e.code = 'ENOENT';
       throw e;
@@ -52,7 +51,7 @@ describe('OverlayVault', () => {
   });
 
   it('readPage returns null when both overlay and fs miss', async () => {
-    fakeFs.readFileSync.mockImplementation(() => {
+    fakeFs.readFile.mockImplementation(async () => {
       const e = new Error('ENOENT') as NodeJS.ErrnoException;
       e.code = 'ENOENT';
       throw e;
@@ -62,7 +61,7 @@ describe('OverlayVault', () => {
   });
 
   it('snapshot freezes overlay state', async () => {
-    fakeFs.readFileSync.mockImplementation(() => {
+    fakeFs.readFile.mockImplementation(async () => {
       const e = new Error('ENOENT') as NodeJS.ErrnoException;
       e.code = 'ENOENT';
       throw e;

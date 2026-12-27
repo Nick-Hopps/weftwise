@@ -10,6 +10,8 @@
 
 ## 核心约束与边界
 
+- **按页并行**。只有显式声明 `afterEachPage` 且按同一份计划注入本页前稿的步骤可以衔接。每页同时最多一个步骤，所有阶段共用 `maxParallelSubAgents`，优先处理较早阶段。阶段断点与路径认领彼此独立，整组结束才按计划顺序发布最终稿到父 overlay 和 pending。出错停发，等在途工作释放预留。取消或失去执行权时拒写。只在同一次采集里复用同参数检索结果，每稿独立补入链接目标。
+
 - **写入边界与同阶段冲突**：流水线内 Agent 无任意写盘工具，**跨阶段**（writer → enricher → verifier）产出经编排层组装校验后按 path（last-write-wins）暂存 `ctx.pending`；真正落盘由 service 层经 `runtime/commit-pending.ts::commitPending` 统一走 Saga，builtin registry 不注册通用 commit 或动态 dispatch 工具。**同阶段并发 fanout 内的同 path 冲突严禁按覆盖处理**：`orchestrator.ts` 在复用已读缓存与写入新 stage checkpoint 前均经 `claimedPaths` 检查并认领路径——续传命中缓存冲突时丢弃后到者缓存（`deleteStagePage`）并重新生成；生成落盘冲突时不写后到者且撤销先到者已落盘的 checkpoint，随后统一抛出 `WriterConflictError`，防止冲突页留存检查点导致重试死循环。
 - **执行路径分支**：
   - 有 tools + 有 outputSchema → 组合路径（`compile.ts::synthesizeFinishTool` 合成 `finish` 工具捕获结构化输出，如 Planner / Enricher）；
@@ -31,7 +33,7 @@
 | `runtime/agent-loop.ts` | 单 Agent 工具循环与结构化/文本调用封装（含 CLI 正文工具裁剪与 `skillTaskKey` 派生） |
 | `runtime/budget.ts` | Job 级 token 预算、并发 `reserve`/`settle` 预扣与单实例 step 跟踪 |
 | `runtime/errors.ts` | 叶子错误类型 `AgentCancelled`（打破 `provider-registry` ↔ `agent-loop` 循环依赖） |
-| `runtime/overlay-vault.ts` | 读写隔离层：Agent 读走 vault 快照、写累积内存 diff |
+| `runtime/overlay-vault.ts` | 读写隔离层，快照复制条目映射，未覆盖的页面异步读盘 |
 | `runtime/checkpoint.ts` | `loadCheckpoint` 句柄（内存索引 + `checkpoints-repo` 双写，支持 chunk/plan/writer/outline/section/enricher/verifier/supplement/cited-sources，并提供 `deleteStagePage` 供同路径冲突失效清理） |
 | `runtime/assemble-writer-page.ts` | Writer 正文文本 → 确定性 frontmatter/path 组装与 parse 往返校验 |
 | `runtime/sectioned-writer.ts` | Deep create 页大纲 → 逐节顺序生成 → 确定性拼装与节级 checkpoint 续传 |

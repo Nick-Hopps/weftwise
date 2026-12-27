@@ -2,6 +2,24 @@ import { expect, it } from 'vitest';
 import type { JobStreamEvent } from '@/hooks/use-job-stream';
 import { currentIngestPhase } from '../ingest-phase';
 
+it('跨页并行时以最早仍在处理的阶段为准，配图保存不代表增强完成', () => {
+  const page = (type: string, slug: string, stage: string) => ({ type, data: { data: { slug, stage } } });
+  const events: JobStreamEvent[] = [
+    page('ingest:working', 'slow', 'writer-page'),
+    page('ingest:working', 'fast', 'enricher-page'),
+    page('ingest:saved', 'fast', 'figure-page'),
+    page('ingest:reused', 'cached', 'verifier-page'),
+  ];
+  expect(currentIngestPhase(events)).toBe(2);
+  events.push(page('ingest:saved', 'slow', 'writer-page'));
+  expect(currentIngestPhase(events)).toBe(3);
+  expect(currentIngestPhase([...events, { type: 'ingest:saving', data: {} }])).toBe(5);
+  expect(currentIngestPhase([...events, { type: 'job:retrying', data: {} }])).toBe(-1);
+  expect(currentIngestPhase([...events, { type: 'ingest:start', data: {} }])).toBe(-1);
+  events.push(page('ingest:saved', 'fast', 'enricher-page'));
+  expect(currentIngestPhase(events)).toBe(4);
+});
+
 it('排队和仅连接 SSE 时没有解析阶段，分节写作和后续阶段按实际事件更新', () => {
   const events = [{ type: 'job:queued', data: {} }] as JobStreamEvent[];
   expect(currentIngestPhase([])).toBe(-1);
