@@ -365,6 +365,37 @@ it('触屏和鼠标各有主指针时，只有发起拖动的指针能移动或�
   }
 });
 
+it.each(['空白', '节点'])('浏览器将触点派给邻近标签时，按起点处的%s决定平移还是拖动节点', (hit) => {
+  class TouchPointer extends MouseEvent {
+    pointerType = 'touch';
+    pointerId = 1;
+  }
+  vi.stubGlobal('PointerEvent', TouchPointer);
+  const original = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+  try {
+    render(<Explorer data={model()} subjectSlug="ml" />);
+    const field = screen.getByRole('group', { name: 'Connected pages' });
+    const center = within(field).getByRole('link', { name: 'Read BETA' });
+    const node = within(field).getByRole('button', { name: 'Explore GAMMA' });
+    const label = node.querySelector('.map-label')!;
+    const pick = vi.fn(() => hit === '空白' ? field : label);
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: pick });
+    const start = parseFloat(node.style.left);
+    fireEvent.pointerDown(label, { clientX: 192, clientY: 257 });
+    fireEvent.pointerMove(window, { clientX: 212, clientY: 257 });
+    fireEvent.pointerMove(window, { clientX: 247, clientY: 257 });
+    fireEvent.pointerUp(window);
+    expect((parseFloat(center.style.left) - 50) * 6.8).toBeCloseTo(hit === '空白' ? 55 : 0);
+    expect((parseFloat(node.style.left) - start) * 6.8).toBeCloseTo(55);
+    expect(pick).toHaveBeenCalledOnce();
+    expect(pick).toHaveBeenCalledWith(192, 257);
+  } finally {
+    if (original) Object.defineProperty(document, 'elementFromPoint', original);
+    else Reflect.deleteProperty(document, 'elementFromPoint');
+    vi.unstubAllGlobals();
+  }
+});
+
 it('手机轻触节点容许手指微移，纵滑页面不拖动背景，第二指不接管横拖', () => {
   class TouchPointer extends MouseEvent {
     pointerType = 'touch';

@@ -337,7 +337,10 @@ function Neighborhood({
     // 触屏、鼠标和笔各自都可以有主指针，同一次拖动只允许一个起点。
     if (pressed.current || e.isPrimary === false || e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
     const touch = e.pointerType === 'touch';
-    const handle = (e.target as Element).closest<HTMLElement>('[data-node]');
+    // 浏览器可能把标签旁的触点派给标签。只在拖动起点核对画布内的实际落点，轻触仍走原生点击。
+    const hit = touch && document.elementFromPoint?.(e.clientX, e.clientY);
+    const origin = hit && e.currentTarget.contains(hit) ? hit : e.target as Element;
+    const handle = origin.closest<HTMLElement>('[data-node]');
     const node = handle?.dataset.node;
     // 只在按下时读取一次热区，移动时用画布坐标。保留桌面原有的边距与间隔。
     const diameter = handle?.offsetWidth || size.diameter;
