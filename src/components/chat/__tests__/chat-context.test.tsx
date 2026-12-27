@@ -749,6 +749,8 @@ it('引用达到上限后明确提示，新选择未加入时不能把旧坐标�
   );
   mount('/wiki/first-page');
   const requests = captureQuery();
+  const composer = screen.getByRole('button', { name: 'Send' }).closest('.chat-composer')!;
+  expect(composer.hasAttribute('data-has-extras')).toBe(false);
   act(() =>
     ask().askAboutSelection({
       text: 'Latest',
@@ -763,10 +765,12 @@ it('引用达到上限后明确提示，新选择未加入时不能把旧坐标�
     }),
   );
   expect(screen.getByRole('alert').textContent).toContain('40');
+  expect(composer.hasAttribute('data-has-extras')).toBe(true);
   expect(screen.getAllByRole('button', { name: 'Remove reference' })).toHaveLength(40);
   submit('Explain');
   expect(requests[0]).not.toHaveProperty('selection');
   await screen.findByRole('button', { name: 'Send' });
+  expect(composer.hasAttribute('data-has-extras')).toBe(false);
 });
 
 it('发送后只切换当前页开关，失败时仍可来回切换两份草稿', async () => {

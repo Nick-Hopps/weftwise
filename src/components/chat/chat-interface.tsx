@@ -726,7 +726,10 @@ function ChatSession({
         </div>
       )}
 
-      <div className="chat-composer relative shrink-0 p-3 pt-2">
+      <div
+        className="chat-composer relative shrink-0 p-3 pt-2"
+        data-has-extras={pendingActions.length > 0 || limitReached || !!alternatives?.length ? '' : undefined}
+      >
         {limitReached && (
           <p role="alert" className="mb-2 text-xs text-warning">
             {t('chat.referenceLimit', { count: MAX_USER_MESSAGE_REFERENCES })}
