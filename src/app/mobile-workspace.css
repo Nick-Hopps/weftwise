@@ -495,7 +495,11 @@
   .chat-input .chat-actions { gap: 2px; }
 }
 @container ask-window (height < 170px) and (width < 400px) {
-  .chat-input > textarea { padding-inline: 2px; }
+  /* 320px 窄屏也要容得下引用末端的移除键及边框。 */
+  .chat-input .chat-references { min-width: 37px; }
+  .chat-input > button { min-width: 30px; }
+  .chat-input > textarea { min-width: 40px; padding-inline: 2px; }
+  [data-viewport-reduced] .chat-input .chat-actions { padding-inline: 0; }
   .chat-input > :not(textarea, .chat-actions) { margin-left: 2px; }
 }
 @container ask-window (height < 135px) {
@@ -507,7 +511,7 @@
 @container ask-window (height < 86px) {
   /* 只剩一行时把警告移到输入框旁，保留移除引用与发送操作。 */
   .chat-composer:has(> [role="alert"]) { display: flex; align-items: center; }
-  .chat-composer > [role="alert"] { flex: 0 0 clamp(62px, 18%, 184px); max-height: 32px; margin: 0 2px 0 0; }
+  .chat-composer > [role="alert"] { flex: 0 0 clamp(48px, 18%, 184px); max-height: 32px; margin: 0 2px 0 0; }
   .chat-composer:has(> [role="alert"]) .chat-input { flex: 1; min-width: 0; }
 }
 @container ask-window (height <= 52px) {
