@@ -375,11 +375,6 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     retrieveRelevantPages: hybridRankSlugs,
   };
 
-  // ⑨ 续传补源：从 checkpoint rehydrate 已核查页累积的网页引用源。新 run 为空 no-op；
-  // 续传时这些页会命中 verifier-page 检查点而跳过 verify-page（不再 record），靠此补回，
-  // 使 finalize 仍把崩溃前已核查页的网页导入为 source（闭合 I-1）。
-  for (const c of checkpoint.getCitedSources()) ctx.citedSources!.set(c.url, c);
-
   const existingPages = await withCommittedPages(() => pagesRepo
     .getAllPages(subjectId)
     .map((p) => ({ slug: p.slug, title: p.title, summary: p.summary, tags: p.tags })));
@@ -401,6 +396,11 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   // carry 透传 key：让 planner 输出后 fanout/reviewer 仍能读到上下文（planner outputSchema 只有 plan）
   const carryKeys = ['chunkRefs', 'sources', 'subjectSlug', 'existingPages', 'outline', 'languageDirective', 'augmentationDirective', 'expositionDirective', 'sourceDirective', 'readerContext'];
   const steps = buildIngestSteps({ inline, level: augmentationLevel, carryKeys, needsBatchOverlay });
+  // 快页可能在另一页初稿失败前完成核查。续传时若关闭增强，只采用初稿，
+  // 不能向外部服务发送旧核查稿的链接。启用核查时，重做的页面会按页清除旧引用。
+  if (steps.some(step => step.kind === 'verify')) {
+    for (const c of checkpoint.getCitedSources()) ctx.citedSources!.set(c.url, c);
+  }
 
   emit('ingest:planning', `Planning source: ${filename}`, {
     attempt: job.attemptCount,

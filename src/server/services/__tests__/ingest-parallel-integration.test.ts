@@ -15,13 +15,20 @@ vi.mock('../../agents/runtime/agent-loop', async () => ({
   AgentCancelled: (await import('../../agents/runtime/errors')).AgentCancelled,
   runAgentLoop: model,
 }));
-vi.mock('../../search/web-search', () => ({ isWebSearchConfigured: () => false }));
+const web = vi.hoisted(() => ({
+  enabled: false, search: vi.fn(), extract: vi.fn(async () => []),
+}));
+vi.mock('../../search/web-search', () => ({
+  isWebSearchConfigured: () => web.enabled,
+  createWebSearchClient: () => ({ provider: 'tavily', search: web.search }),
+  extractContent: web.extract,
+}));
 vi.mock('../embedding-service', () => ({ enqueueEmbedIndex: vi.fn() }));
 const summaries = vi.hoisted(() => vi.fn(async () => new Map()));
 const sort = vi.hoisted(() => vi.fn(async ({ pages }: { pages: { slug: string }[] }) => ({
   order: pages.map(p => p.slug), warnings: [],
 })));
-vi.mock('../reading-path-service', () => ({ generatePathSummaries: summaries, computeReadingPath: sort }));
+vi.mock('../reading-path-service', () => ({ generatePathSummaries: summaries, computeReadingPath: sort, SUMMARY_CONCURRENCY: 4 }));
 
 const beforeCommit = vi.fn<() => Promise<void>>();
 
@@ -32,6 +39,9 @@ afterEach(() => {
   beforeCommit.mockReset();
   vi.restoreAllMocks();
   model.mockReset();
+  web.enabled = false;
+  web.search.mockReset();
+  web.extract.mockClear();
   summaries.mockClear();
   sort.mockClear();
   vi.unstubAllEnvs();
@@ -151,6 +161,59 @@ it('Worker 重试前先排除未提交的页面，复用有效断点且不重新
   expect(model.mock.calls.map(([args]) => args.skill.id)).toEqual(['ingest-enricher', 'ingest-verifier']);
   expect(readFileSync(join(vault, target), 'utf8')).toContain('已保存的首稿');
   expect(db.prepare("SELECT status FROM operations WHERE id='temporary'").pluck().get()).toBe('rolled-back');
+});
+
+it.each(['off', 'standard'] as const)('快页先核查、慢页写作失败，续传增强设为 %s 只导入采用稿的来源', async level => {
+  const { subject, db, run, vault } = await setup(['shared']);
+  const { setAugmentationLevel } = await import('../../db/repos/subjects-repo');
+  const { requeueJob } = await import('../../db/repos/jobs-repo');
+  const url = 'https://example.org/verified';
+  web.enabled = true;
+  web.search.mockResolvedValue([{ url, title: '网页证据', snippet: '证据摘录' }]);
+  let interrupt = true;
+  model.mockImplementation(async ({ skill, input }) => {
+    if (skill.id === 'ingest-planner') return { output: { plan: {
+      pages: ['fast', 'slow'].map(slug => ({ slug, title: slug, sourceRefs: [] })),
+    } } };
+    if (skill.id === 'ingest-writer') {
+      if (input.slug === 'slow' && interrupt) {
+        await vi.waitFor(() => expect(db.prepare(
+          "SELECT 1 FROM ingest_checkpoints WHERE kind = 'verifier-page' AND key = 'fast'",
+        ).pluck().get()).toBe(1));
+        throw new Error('slow page failed');
+      }
+      return { output: input.slug + ' 初稿' };
+    }
+    if (skill.id === 'ingest-enricher') return { output: { action: 'create', path: input.slug, content: input.draftContent } };
+    if (skill.id === 'ingest-verifier-triage') return { output: {
+      doubtfulClaims: input.slug === 'fast' ? [{ excerpt: '初稿', reason: '验证', query: '资料' }] : [],
+    } };
+    if (skill.id === 'ingest-verifier-apply') return { output: { content: input.content + '\n\n[证据](' + url + ')' } };
+    throw new Error('Unexpected skill ' + skill.id);
+  });
+  const [failed] = await run();
+  expect(failed.status).toBe('failed');
+  expect(failed.resultJson).toContain('slow page failed');
+  expect(db.prepare("SELECT data_json FROM ingest_checkpoints WHERE kind = 'cited-sources'").pluck().get()).toContain(url);
+  expect(web.extract).not.toHaveBeenCalled();
+  interrupt = false;
+  setAugmentationLevel(subject.id, level);
+  expect(requeueJob(failed.id)).toBe(true);
+  model.mockClear();
+  const [job] = await run();
+  expect(job, job.resultJson ?? '').toMatchObject({ status: 'completed', attemptCount: 2 });
+  expect(model.mock.calls.map(([{ input }]) => input.slug)).not.toContain('fast');
+  const verified = level !== 'off';
+  const article = readFileSync(join(vault, 'wiki', subject.slug, 'fast.md'), 'utf8');
+  expect(article).toContain('fast 初稿');
+  expect(article.includes(url)).toBe(verified);
+  expect(web.search).toHaveBeenCalledOnce();
+  const sourceCount = db.prepare('SELECT COUNT(*) FROM sources').pluck().get();
+  const links = db.prepare('SELECT COUNT(*) FROM page_sources WHERE page_slug = ?').pluck();
+  expect({ requests: web.extract.mock.calls, sourceCount, fast: links.get('fast'), slow: links.get('slow') })
+    .toEqual(verified
+      ? { requests: [[[url]]], sourceCount: 2, fast: 2, slow: 1 }
+      : { requests: [], sourceCount: 1, fast: 1, slow: 1 });
 });
 
 it('两个同主题任务同时提交，Wiki、Git、清单和来源各自完整，重算元页不重复调用模型', async () => {
