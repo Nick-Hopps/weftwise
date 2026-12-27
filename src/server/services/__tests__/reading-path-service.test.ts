@@ -89,6 +89,7 @@ describe('computeReadingPath', () => {
     // 4k 窗口约容纳数百个标题条目，1000 篇必然超出标题全景
     router.resolveTask.mockReturnValue({ maxTokens: 100, contextWindow: 4000, fullRerankLimit: 1 });
     const old = Array.from({ length: 1000 }, (_, i) => page(`p${i}`));
+    const assertCanDispatch = vi.fn();
     retrieval.hybridRankSlugs.mockResolvedValue(['p3']);
     llm.generateStructuredOutput.mockImplementation(async (_task, _schema, _sys, user: string) => {
       expect(user).toContain('- p3 | P3');
@@ -97,12 +98,12 @@ describe('computeReadingPath', () => {
       return { placements: [{ slug: 'new', after: 'p3' }] };
     });
     const result = await computeReadingPath({
-      subject, language: 'zh', pages: [...old, page('new')], previousOrder: old.map((p) => p.slug), newSlugs: ['new'],
+      subject, language: 'zh', pages: [...old, page('new')], previousOrder: old.map((p) => p.slug), newSlugs: ['new'], assertCanDispatch,
     });
     expect(result.mode).toBe('retrieval');
     expect(result.order.indexOf('new')).toBe(result.order.indexOf('p3') + 1);
     expect(result.order).toHaveLength(1001);
-    expect(retrieval.hybridRankSlugs).toHaveBeenCalledWith('s1', expect.stringContaining('NEW'), expect.any(Number));
+    expect(retrieval.hybridRankSlugs).toHaveBeenCalledWith('s1', expect.stringContaining('NEW'), expect.any(Number), assertCanDispatch);
   });
 
   it('LLM 抛错直接上抛（由调用方处置）', async () => {

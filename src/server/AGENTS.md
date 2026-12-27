@@ -67,7 +67,7 @@
 | `reading-path/sort.ts` | `sortByReadingPath` 软顺序排列页面（缺省按标题追加末尾） |
 | `reading-path/store.ts` | 读写 `vault/.llm-wiki/reading-path/<subject>/order.json` 与 Saga entry 构造 |
 | `search/eval-metrics.ts` | 检索基线评估纯函数（`recallAtK` / `reciprocalRank` / `summarizeEval`） |
-| `search/hybrid-retrieval.ts` | FTS5 + 向量 RRF 混合排序（未配置 embedding 时退化纯 FTS） |
+| `search/hybrid-retrieval.ts` | FTS5 + 向量 RRF 混合排序。未配置 embedding 或服务出错时回退纯 FTS。采集停止时阻止新的向量请求并上抛停止原因 |
 | `search/semantic-search.ts` | 按当前模型做 subject 内向量 topK cosine 检索 |
 | `search/vector-math.ts` | Float32 Buffer 编解码、cosine 相似度与 RRF 融合纯函数 |
 | `search/web-search.ts` | 实时读取所选搜索服务，统一 HTTP 超时与取消，按批次固定核查服务，只有 Tavily 可提取正文 |

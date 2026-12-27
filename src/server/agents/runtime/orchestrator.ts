@@ -275,9 +275,12 @@ export async function runPipeline(opts: {
         }
         // P4：深挖档判定要在预留前完成（sectioned 页 = 大纲 + 多节调用，预留同比例放大，C6）。
         const pageInput = prior && isPlainObject(carry) ? { ...carry, writerOutputs: [prior.output] } : carry;
-        const inputEarly = await buildFanoutInput(pageInput, item, inputCtx, step, current);
-        checkStopped();
-        if (opts.ctx.cancelled()) throw new AgentCancelled();
+        const assertCanDispatch = () => {
+          checkStopped();
+          if (opts.ctx.cancelled()) throw new AgentCancelled();
+        };
+        const inputEarly = await buildFanoutInput(pageInput, item, { ...inputCtx, assertCanDispatch }, step, current);
+        assertCanDispatch();
         const existingForSectioned =
           isPlainObject(inputEarly) && typeof inputEarly.existingPageContent === 'string'
             ? inputEarly.existingPageContent
@@ -296,10 +299,7 @@ export async function runPipeline(opts: {
           if (opts.ctx.cancelled()) throw new AgentCancelled();
           const childCtx: AgentContext = {
             ...opts.ctx,
-            assertCanDispatch: () => {
-              checkStopped();
-              if (opts.ctx.cancelled()) throw new AgentCancelled();
-            },
+            assertCanDispatch,
             budget: withReservation(opts.ctx.budget, reservation),
             overlay: baseOverlay.snapshot(),
             parentRunId: opts.ctx.rootRunId,
@@ -708,12 +708,13 @@ export async function selectRelevantExistingPagesForFanout(params: {
       try {
         const subjectId = ctx.subject?.id;
         if (subjectId) {
-          const ranked = await ctx.retrieveRelevantPages(subjectId, query, topK);
+          const ranked = await ctx.retrieveRelevantPages(subjectId, query, topK, ctx.assertCanDispatch);
           for (const slug of ranked) {
             if (bySlug.has(slug)) selectedSlugs.add(slug);
           }
         }
       } catch (err) {
+        ctx.assertCanDispatch?.();
         ctx.emit('ingest:warn', `existingPages retrieval failed for "${selfSlug ?? '?'}" — falling back to minimal set`, {
           slug: selfSlug ?? null,
           error: (err as Error).message,
@@ -839,11 +840,11 @@ function withSharedRetrieval(ctx: AgentContext): AgentContext {
   const rankings = new Map<string, Promise<string[]>>();
   return {
     ...ctx,
-    retrieveRelevantPages(subjectId, query, topN) {
+    retrieveRelevantPages(subjectId, query, topN, assertCanDispatch) {
       const key = JSON.stringify([subjectId, query, topN]);
       const hit = rankings.get(key);
       if (hit) return hit;
-      const ranking = retrieve(subjectId, query, topN).catch(error => {
+      const ranking = retrieve(subjectId, query, topN, assertCanDispatch).catch(error => {
         rankings.delete(key);
         throw error;
       });

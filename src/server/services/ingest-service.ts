@@ -371,7 +371,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     // T1.5：fanout 逐页预扣按同一份预检估算折算，与 estimatedCost/reduceCostForResume 同源。
     estimateFanoutReserve: (itemCount) => estimatePerPageTokens(estimatedCost, itemCount),
     // T2.2：fanout 每页 existingPages 检索式子集裁剪，避免全量注入随库规模 O(N·M) 膨胀。
-    retrieveRelevantPages: (subjectId, query, topN) => hybridRankSlugs(subjectId, query, topN),
+    retrieveRelevantPages: hybridRankSlugs,
   };
 
   // ⑨ 续传补源：从 checkpoint rehydrate 已核查页累积的网页引用源。新 run 为空 no-op；

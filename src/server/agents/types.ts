@@ -181,7 +181,7 @@ export interface AgentContext {
    * wikilink 目标（最小降级集合）——不会导致 fanout 失败。ingest-service 注入时复用
    * `search/hybrid-retrieval.ts::hybridRankSlugs`（FTS+向量 RRF，未配置嵌入自动回落纯 FTS）。
    */
-  retrieveRelevantPages?: (subjectId: string, query: string, topN: number) => Promise<string[]>;
+  retrieveRelevantPages?: (subjectId: string, query: string, topN: number, assertCanDispatch?: () => void) => Promise<string[]>;
   /**
    * 单次任务的生图尝试额度（缺省 30 次），图位填充与 enricher 的生图工具共用。
    * `runPipeline` 开始时若未注入会补上一个；子上下文经展开共享同一个对象。

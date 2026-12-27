@@ -6,6 +6,7 @@ import { AgentCancelled } from '../../agents/runtime/errors';
 import type { AgentContext, SkillTemplate } from '../../agents/types';
 import { createCheckedFigureDeps } from '../../agents/tools/builtin/checked-figure';
 import { generateStructuredOutput } from '../provider-registry';
+import { hybridRankSlugs } from '../../search/hybrid-retrieval';
 
 // 用真实 SDK 的 503 退避，替身放到供应商模型处，计数每次实际请求。
 const transport = vi.hoisted(() => ({ request: vi.fn(), provider: 'openai', usage: vi.fn() }));
@@ -14,8 +15,16 @@ vi.mock('../provider-factory', () => {
     provider: 'test', specificationVersion: 'v2', modelId: 'test', supportedUrls: {},
     doStream: transport.request, doGenerate: transport.request,
   };
-  return { getLanguageModel: () => model, getImageModel: () => model, IMAGE_MODEL_PROVIDERS: ['openai'] };
+  return {
+    getLanguageModel: () => model, getImageModel: () => model, IMAGE_MODEL_PROVIDERS: ['openai'],
+    getEmbeddingModel: () => ({
+      ...model, doEmbed: transport.request, supportsParallelCalls: true, maxEmbeddingsPerCall: 32,
+    }),
+  };
 });
+vi.mock('../config-loader', () => ({ getLLMConfig: () => ({ tasks: { embedding: { model: 'test' } } }) }));
+vi.mock('../../db/repos/pages-repo', () => ({ searchPages: () => [{ page: { slug: 'text' } }] }));
+vi.mock('../../search/semantic-search', () => ({ semanticSearch: () => [{ slug: 'vector' }] }));
 vi.mock('../task-router', () => ({
   resolveTask: (task: string) => ({
     task, provider: { provider: transport.provider }, model: 'test', profileName: 'test',
@@ -81,6 +90,21 @@ it.each(['正文', '结构化', '工具', '路线摘要', '生图', 'Gemini 生�
     expect(conflict.message).toBe('page changed');
   },
 );
+
+it('向量请求首次 503 后同批冲突，禁止后续 SDK 请求，保留冲突原因', async () => {
+  const error = await hybridRankSlugs('s', 'query', 5, assertCanDispatch).catch(err => err);
+  expect(transport.request).toHaveBeenCalledOnce();
+  expect(error).toBe(conflict);
+});
+
+it('未停止时向量请求仍能重试和回退，成功时混合检索并记录用量', async () => {
+  expect(await hybridRankSlugs('s', 'query', 5, () => {})).toEqual(['text']);
+  expect(transport.request).toHaveBeenCalledTimes(3);
+  transport.request.mockResolvedValueOnce({ embeddings: [[1, 0]], usage: { tokens: 7 } });
+  expect(await hybridRankSlugs('s', 'query', 5, () => {})).toEqual(['text', 'vector']);
+  expect(transport.usage).toHaveBeenCalledOnce();
+  expect(transport.usage).toHaveBeenCalledWith(expect.objectContaining({ inputTokens: 7, subjectId: 's' }));
+});
 
 it('未停止的任务保留模型原有的 SDK 重试次数', async () => {
   await expect(summary(() => {})).rejects.toThrow();

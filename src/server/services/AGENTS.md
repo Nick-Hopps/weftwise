@@ -36,7 +36,7 @@
 | `source-reingest.ts` | 孤儿来源重采集服务（可续传则原子 requeue，否则新建 `ingest` job） |
 | `reenrich-service.ts` | `'re-enrich'` handler：难点探针驱动三阶段流水线（`supplement` → `enricher` → `verify`） |
 | `reenrich-enqueue.ts` | `validateReenrichTarget` 与 `enqueueReenrich` 无副作用入队 helper |
-| `reading-path-service.ts` | 学习路线核心。`pathSummary` 生成及并发上限 `SUMMARY_CONCURRENCY` 与 `computeReadingPath`（整体重排 / 标题全景 / 检索兜底）。采集的成功摘要按任务、页、全文和提示输入复用。失去执行权时禁止保存。分批排序、检索候选和格式重试前也要核对任务能否继续 |
+| `reading-path-service.ts` | 学习路线核心。`pathSummary` 生成及并发上限 `SUMMARY_CONCURRENCY` 与 `computeReadingPath`（整体重排 / 标题全景 / 检索兜底）。采集的成功摘要按任务、页、全文和提示输入复用。失去执行权时禁止保存。分批排序、检索候选、向量请求及格式重试前也要核对任务能否继续 |
 | `reading-path-pending.ts` | Ingest 和 Re-enrich 在整批收尾时写回 `pathSummary`。采集中 `createIngestSummaries` 用已空出的名额提前生成定稿摘要，首次生成时读取整批路线语言，收尾复用已有请求。读取旧页失败、取消、冲突或收尾退出时，提前和常规摘要都停止领取和重试，等待已启动的摘要结算 |
 | `reading-path-enqueue.ts` | 无 handler 副作用的 `reading-path` 去重入队 helper（`tryEnqueueReadingPath`） |
 | `reading-path-job.ts` | `'reading-path'` handler：补缺摘要 → 重排 → 现读正文一次 Saga 落地 |

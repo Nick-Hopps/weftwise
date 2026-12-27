@@ -10,15 +10,19 @@ export const VEC_K = 10;
 export async function hybridRankSlugs(
   subjectId: string,
   question: string,
-  topN: number
+  topN: number,
+  assertCanDispatch?: () => void,
 ): Promise<string[]> {
+  assertCanDispatch?.();
   const ftsSlugs = pagesRepo.searchPages(subjectId, question).map((r) => r.page.slug);
   if (!isEmbeddingConfigured()) return ftsSlugs.slice(0, topN);
   try {
-    const [qVec] = await generateEmbeddings([question], subjectId);
+    const [qVec] = await generateEmbeddings([question], subjectId, assertCanDispatch);
     const vecSlugs = semanticSearch(subjectId, qVec, VEC_K).map((r) => r.slug);
     return rrfMerge(ftsSlugs, vecSlugs, RRF_K, topN);
   } catch {
+    // 服务异常可降级，任务停止和同批失败应按原原因退出。
+    assertCanDispatch?.();
     return ftsSlugs.slice(0, topN);
   }
 }

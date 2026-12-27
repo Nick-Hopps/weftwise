@@ -55,11 +55,12 @@ describe('buildFanoutInput', () => {
       plan: { pages: [] },
     };
     const item = { slug: 'brand-new', title: 'Brand New', summary: 'no links here', sourceRefs: [] };
-    const out = (await buildFanoutInput(carry, item, stubCtx({ retrieveRelevantPages }), {})) as Record<string, unknown>;
+    const assertCanDispatch = vi.fn();
+    const out = (await buildFanoutInput(carry, item, stubCtx({ retrieveRelevantPages, assertCanDispatch }), {})) as Record<string, unknown>;
     const subset = out.existingPages as Array<{ slug: string }>;
     expect(subset.length).toBeLessThanOrEqual(EXISTING_PAGES_FANOUT_TOP_K + 1);
     expect(subset.length).toBeLessThan(existingPages.length);
-    expect(retrieveRelevantPages).toHaveBeenCalledWith('subj-1', expect.any(String), EXISTING_PAGES_FANOUT_TOP_K);
+    expect(retrieveRelevantPages).toHaveBeenCalledWith('subj-1', expect.any(String), EXISTING_PAGES_FANOUT_TOP_K, assertCanDispatch);
   });
 
   it('T2.2: update 页（slug 命中 existingPages）自身条目必在子集中', async () => {

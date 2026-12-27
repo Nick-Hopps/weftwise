@@ -307,7 +307,7 @@ async function retrievalAnchors(
   for (const item of newItems) {
     if (picked.size >= k) break;
     assertCanDispatch?.();
-    const hits = await hybridRankSlugs(subjectId, `${item.title} ${item.pathSummary}`, k);
+    const hits = await hybridRankSlugs(subjectId, `${item.title} ${item.pathSummary}`, k, assertCanDispatch);
     for (const slug of hits) {
       if (picked.size >= k) break;
       if (orderSet.has(slug)) picked.add(slug);

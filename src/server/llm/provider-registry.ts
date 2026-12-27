@@ -10,7 +10,7 @@ import {
 } from 'ai';
 import { collectStreamText, collectStreamObject } from './stream-aggregate';
 import type { ModelMessage, Tool } from 'ai';
-import { guardLanguageModel } from './dispatch-guard';
+import { guardEmbeddingModel, guardLanguageModel } from './dispatch-guard';
 import type { ZodType } from 'zod';
 import { isCliRoute, type LLMRouteOverride, type LLMTask, type ResolvedTaskRoute } from './config-schema';
 import { hasEmbeddingModel } from './route-options';
@@ -513,13 +513,15 @@ export function embeddingModelId(): string {
 }
 
 /** 批量生成文本 embedding，返回 number[][] 向量数组。 */
-export async function generateEmbeddings(texts: string[], usageSubjectId?: string): Promise<number[][]> {
+export async function generateEmbeddings(
+  texts: string[], usageSubjectId?: string, assertCanDispatch?: () => void,
+): Promise<number[][]> {
   if (!isEmbeddingConfigured()) {
     throw new LLMConfigError('Embedding model not configured (set tasks.embedding.model in llm-config.json)');
   }
   const route = resolveTask('embedding');
   const { embeddings, usage } = await embedMany({
-    model: getEmbeddingModel(route),
+    model: guardEmbeddingModel(getEmbeddingModel(route), assertCanDispatch),
     values: texts,
   });
   recordCallUsage(route, { inputTokens: usage?.tokens, outputTokens: 0 }, usageSubjectId);

@@ -46,7 +46,7 @@ export function getLanguageModel(route: ResolvedTaskRoute, hooks?: CliHooks): La
  * 取 embedding 模型。仅 OpenAI 家族（openai / openai-compatible / ollama）支持；
  * 其余 provider 抛错（embedding 应配到这些 profile）。
  */
-export function getEmbeddingModel(route: ResolvedTaskRoute): EmbeddingModel<string> {
+export function getEmbeddingModel(route: ResolvedTaskRoute): Exclude<EmbeddingModel<string>, string> {
   const profile = route.provider;
   switch (profile.provider) {
     case 'openai': {
