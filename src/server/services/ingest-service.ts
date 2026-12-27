@@ -300,16 +300,13 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   if (cachedPlan !== undefined && ingestPlanPageCount(cachedPlan) === null) throw new InvalidIngestPlanError();
   // 即使单 URL 重抓需要丢弃断点，也要先识别冲突，不能因自动重试额外消耗模型额度。
   const pageBases = hadCheckpoint ? resumePageBases(subject, job) : new Map<string, string | null>();
-  if (loadedKind === 'url' && hadCheckpoint) {
+  const canReuseCheckpoint = loadedKind !== 'url';
+  if (!canReuseCheckpoint && hadCheckpoint) {
     checkpoint.clear();
     pageBases.clear();
     emit('ingest:url-refreshed', 'URL source was fetched again; cleared old checkpoint');
   }
-  const resumeProgress = loadedKind === 'url'
-    ? null
-    : hadCheckpoint
-      ? checkpoint.progress()
-      : null;
+  const resumeProgress = canReuseCheckpoint && hadCheckpoint ? checkpoint.progress() : null;
   if (resumeProgress) {
     emit(
       'ingest:resuming',
@@ -436,6 +433,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   const writeArticles = async () => {
     const carry = await runPipeline({
       steps,
+      canReuseChunkSummaries: canReuseCheckpoint,
       beginPages: slugs => beginIngestPages(ctx, slugs, pageBases, existingPages),
       onFinalPage: early.onFinalPage,
       resolveSkill: (id) => {

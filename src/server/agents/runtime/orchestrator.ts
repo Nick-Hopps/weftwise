@@ -62,6 +62,8 @@ export async function runPipeline(opts: {
   resolveSkill: (id: string) => SkillTemplate;
   ctx: AgentContext;
   initialInput: unknown;
+  /** 单网页重试会先重抓并清空断点，不能承诺复用本轮已经保存的分块摘要。 */
+  canReuseChunkSummaries?: boolean;
   beginPages?: (slugs: string[]) => PageTurns;
   /** 仅最后一组的定稿可供后续只读工作使用。每个剩余页面保留一个名额。 */
   onFinalPage?: FinalPageHandler;
@@ -86,9 +88,10 @@ export async function runPipeline(opts: {
       } else {
         r = await runAgentLoop({ skill, ctx: opts.ctx, input });
         if (step.checkpointAs === 'plan') {
-          // 无效计划不能变成永久命中的断点。之前完成的分块摘要仍可用于下一次规划。
+          // 无效计划不能变成永久命中的断点。只保留来源允许复用的分块进度提示。
           if (opts.ctx.job.type === 'ingest' && ingestPlanPageCount(r.output) === null) {
-            throw new InvalidIngestPlanError((opts.ctx.checkpoint?.progress().chunkSummaries ?? 0) > 0);
+            const reusable = opts.canReuseChunkSummaries !== false && (opts.ctx.checkpoint?.progress().chunkSummaries ?? 0) > 0;
+            throw new InvalidIngestPlanError(reusable);
           }
           opts.ctx.checkpoint?.putPlan(r.output);
         }

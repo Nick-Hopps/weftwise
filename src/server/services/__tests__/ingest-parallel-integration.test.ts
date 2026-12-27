@@ -39,7 +39,7 @@ afterEach(() => {
   vi.resetModules();
 });
 
-async function setup(names: string[], parallel = 2) {
+async function setup(names: string[], parallel = 2, fromUrl = false) {
   root = mkdtempSync(join(tmpdir(), 'weftwise-ingest-'));
   const vault = join(root, 'vault');
   vi.stubEnv('VAULT_PATH', vault);
@@ -65,7 +65,10 @@ async function setup(names: string[], parallel = 2) {
   setAgentMaxParallelSubAgents(parallel);
   setAgentAutoCurate(false);
   const queued = names.map(slug => persistSourceAndEnqueueIngest({
-    subject, lease: acquireSubjectWriteLease(subject.id), filename: slug + '.txt', content: '原始内容 ' + slug,
+    subject, lease: acquireSubjectWriteLease(subject.id),
+    ...(fromUrl
+      ? { kind: 'url' as const, url: 'https://example.org/' + slug }
+      : { filename: slug + '.txt', content: '原始内容 ' + slug }),
   }));
   const jobs = () => queued.map(q => getJob(q.job.id)!);
   const run = async () => {
@@ -181,6 +184,54 @@ it('三任务都先计划共享页，每任务只有一个名额时，其余两�
   expect(db.prepare("SELECT * FROM page_sources WHERE page_slug='shared'").all()).toHaveLength(3);
   expect(db.prepare('SELECT * FROM ingest_checkpoints').all()).toEqual([]);
 }, 12000);
+
+it.each(['url', 'raw'] as const)('长文 %s 规划失败后，仅可复用分块摘要时允许普通重试', async kind => {
+  const { run, db, getJobEvents } = await setup(['long'], 2, kind === 'url');
+  const loader = await import('../../sources/source-loader');
+  const cleanText = Array.from({ length: 600 }, (_, i) => i + ' 分块内容' + '独立段落测试。'.repeat(14)).join('\n\n');
+  const load = vi.spyOn(loader, 'loadSourceForIngest').mockResolvedValue({ kind, cleanText });
+  let plans = 0;
+  let summaries = 0;
+  model.mockImplementation(async ({ skill }) => {
+    if (skill.id === 'ingest-chunk-summarizer') {
+      summaries++;
+      return { output: { summary: '已完成的摘要' } };
+    }
+    if (skill.id === 'ingest-planner') return { output: { plan: { pages: ++plans === 1 ? [{ slug: 'log' }] : [] } } };
+    throw new Error('Unexpected skill ' + skill.id);
+  });
+  const [job] = await run();
+  expect(job.status, job.resultJson ?? '').toBe('failed');
+  expect(plans).toBe(1);
+  const initial = summaries;
+  expect(initial).toBeGreaterThan(1);
+  expect(getJobEvents(job.id).some(e => e.type === 'job:retrying')).toBe(false);
+  const count = () => db.prepare("SELECT key FROM ingest_checkpoints WHERE job_id=? AND kind='chunk-summary'").all(job.id).length;
+  expect(count()).toBe(initial);
+  const { NextRequest } = await import('next/server');
+  const { POST } = await import('@/app/api/jobs/[id]/retry/route');
+  const retry = (allowRestart = false) => POST(new NextRequest('http://localhost/api/jobs/' + job.id + '/retry', {
+    method: 'POST', body: JSON.stringify({ allowRestart }),
+  }), { params: Promise.resolve({ id: job.id }) });
+  const response = await retry();
+  if (kind === 'url') {
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: 'restart-required' });
+    expect(JSON.parse(job.resultJson!).error.code).toBe('ingest-invalid-plan');
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(count()).toBe(initial);
+    expect((await retry(true)).status).toBe(202);
+    expect(count()).toBe(0);
+  } else {
+    expect(response.status).toBe(202);
+    expect(count()).toBe(initial);
+  }
+  const [done] = await run();
+  expect(done.status, done.resultJson ?? '').toBe('completed');
+  expect(plans).toBe(2);
+  expect(summaries).toBe(kind === 'url' ? 2 * initial : initial);
+  expect(count()).toBe(0);
+});
 
 it.each([['log'], ['index'], ['Apple_II'], ['duplicate', 'duplicate']])(
   '无效计划 %s 不存断点、不自动重试，明确从头采集后可以重新规划', async (...slugs) => {
