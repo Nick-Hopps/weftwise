@@ -287,6 +287,55 @@ it('写来源文件失败后仍保留补写清单，恢复前禁止从旧文件�
   expect(pruneOldOperations(0)).toBe(1);
 });
 
+it.each(['applied', 'pending'])('轮询已发布任务前先撤销其他未过期任务的临时关联（%s）', async status => {
+  const { db, jobs, subject, first, cs, checkpoints, applyChangeset, acquireVaultLock, unlock, expire } = await setup();
+  const { saveRawSource, updateSourcePageLinks, getSourceMetadata } = await import('../../sources/source-store');
+  const { linkPageSource, unlinkPageSource } = await import('../../db/repos/sources-repo');
+  const { recoverInterruptedIngests } = await import('../ingest-recovery');
+  const { rebuildDatabaseFromVault } = await import('../../wiki/rebuild');
+  const source = saveRawSource(subject, 'shared.md', '共同引用的核查网页');
+  const params = { subjectId: subject.id, webSnapshots: { [source.id]: source.filename } };
+  db.prepare('UPDATE jobs SET params_json = ? WHERE id = ?').run(JSON.stringify(params), first.id);
+  const committed = await applyChangeset(cs, {
+    ingest: true, links: [{ sourceId: source.id, pageSlugs: ['one'] }],
+    linkPageSource, unlinkPageSource, updateSourcePageLinks,
+  });
+  jobs.enqueueJob('ingest', params, subject.id);
+  const second = jobs.claimNextJob('ingest')!;
+  // 另一个进程在同一核查来源上插入关联后中断。它的锁已过期，任务租约仍有效。
+  const entries = [{ ...cs.entries[1], action: 'update' }];
+  db.prepare(`INSERT INTO operations(id, job_id, subject_id, pre_head, changeset_json, status)
+    VALUES ('uncommitted', ?, ?, ?, ?, 'pending')`)
+    .run(second.id, subject.id, committed.postHead, JSON.stringify(entries));
+  linkPageSource(subject.id, 'two', source.id);
+  checkpoints.recordIngestPublication(second.id, 'uncommitted', {
+    sourceIds: [source.id], inserted: [{ sourceId: source.id, pageSlug: 'two' }],
+  });
+  if (status === 'pending') {
+    // 旧版可能留下多条未决操作。即便先前滚成功的那一条，也不能提前消费补写清单。
+    const { recoverLockedOperation } = await import('../../wiki/recovery');
+    db.prepare("UPDATE operations SET status = 'pending', post_head = NULL WHERE id = ?").run(cs.id);
+    checkpoints.recordIngestPublication(first.id, cs.id, {
+      sourceIds: [source.id], inserted: [{ sourceId: source.id, pageSlug: 'one' }],
+    });
+    release = await acquireVaultLock();
+    expect(await recoverLockedOperation(cs.id)).toBe('rolled-forward');
+    unlock();
+    expect(getSourceMetadata(source.id)?.linkedPages).toEqual(['one']);
+    expect(checkpoints.getIngestPublication(first.id, cs.id)).toBeDefined();
+  }
+  expire();
+  const candidates = jobs.interruptedIngests();
+  expect(candidates.map(job => job.id)).toEqual([first.id]);
+  expect(await recoverInterruptedIngests(candidates)).toEqual([first.id]);
+  expect(getSourceMetadata(source.id)?.linkedPages).toEqual(['one']);
+  expect(checkpoints.getIngestPublication(first.id, cs.id)).toBeUndefined();
+  expect(jobs.getJob(second.id)).toMatchObject({ status: 'running', attemptCount: 1 });
+  expect(db.prepare("SELECT status FROM operations WHERE id = 'uncommitted'").pluck().get()).toBe('rolled-back');
+  expect(rebuildDatabaseFromVault().pageSourceLinksRestored).toBe(1);
+  expect(db.prepare('SELECT page_slug FROM page_sources').pluck().all()).toEqual(['one']);
+});
+
 it('轮询到过期记录后又收到心跳，不夺取活跃轮次，也不清理仍要用于恢复的提交和断点', async () => {
   const { jobs, first, cs, checkpoints, applyChangeset, expire } = await setup();
   const { pruneOldOperations } = await import('../../db/repos/operations-repo');

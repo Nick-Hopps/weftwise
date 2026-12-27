@@ -134,8 +134,10 @@ export async function recoverPendingOperation(
       );
     }
 
-    // 启动恢复时任务租约可能尚未过期。此时已经可以安全补齐用于重建的来源记录。
-    restorePublicationLinks(changeset);
+    // 旧版本可能残留多个未决操作。等其他操作撤销临时关联后，在恢复末尾统一补写。
+    if (!db.prepare("SELECT 1 FROM operations WHERE status = 'pending' AND id <> ? LIMIT 1").get(changeset.id)) {
+      restorePublicationLinks(changeset);
+    }
     db
       .prepare(`UPDATE operations SET post_head = ?, status = 'applied' WHERE id = ?`)
       .run(markedSha, changeset.id);

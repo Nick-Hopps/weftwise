@@ -5,7 +5,7 @@ import { getJob, type InterruptedIngest } from '../db/repos/jobs-repo';
 import { getById, type OperationRow } from '../db/repos/operations-repo';
 import { attributePagesToSources, parseMultiSources } from '../services/ingest-prep';
 import { deleteSourceAuthGrant } from '../sources/source-auth-grant';
-import { recoverLockedOperation, restorePublicationLinks } from '../wiki/recovery';
+import { recoverPendingOperations, restorePublicationLinks } from '../wiki/recovery';
 import { tryAcquireVaultRecoveryLock } from '../wiki/vault-mutex';
 import { completeJobWithEvent } from './transition';
 
@@ -48,19 +48,17 @@ export async function recoverInterruptedIngests(candidates: InterruptedIngest[])
   if (!release) return [];
   const completed: string[] = [];
   try {
+    // 不同任务可能共享来源。先清掉所有中断发布的临时关联，不能把未过期任务的暂存页补进来源文件。
+    await recoverPendingOperations();
     const db = getRawDb();
     for (const { id, attempt, operationId } of candidates) {
       try {
         const job = getJob(id);
         if (!stillInterrupted(job, attempt)) continue;
-        let op = getById(operationId);
+        const op = getById(operationId);
         if (!op || op.jobId !== id || op.subjectId !== job.subjectId) continue;
-        if (op.status === 'pending') {
-          // 确定未提交并回滚后，由常规领取接管。已经提交的只补终态，不再次运行采集。
-          if (await recoverLockedOperation(operationId) !== 'rolled-forward') continue;
-          op = getById(operationId);
-        }
-        if (!op?.postHead || (op.status !== 'applied' && op.status !== 'reverted')) continue;
+        // 已回滚的交给常规领取，已经提交的只补终态。
+        if (!op.postHead || (op.status !== 'applied' && op.status !== 'reverted')) continue;
         const result = publishedResult(job, op);
         const done = db.transaction(() => {
           const latest = getJob(id);
