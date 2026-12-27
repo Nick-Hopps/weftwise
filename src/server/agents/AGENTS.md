@@ -63,7 +63,7 @@
 | 文件 | 职责 |
 |------|------|
 | `tools/registry.ts` | `ToolRegistry` 容器（进程无关构造，无全局单例） |
-| `tools/tool-context.ts` | `ToolContext` 能力接口定义（不暴露原始 `AgentContext`），传递生图的派发检查 |
+| `tools/tool-context.ts` | `ToolContext` 能力接口定义（不暴露原始 `AgentContext`），传递生图的派发检查。采集的 `wiki.read` 只按规范 slug 读页。查询本任务 overlay 优先，磁盘回退、搜索和列表只读取已提交的页面 |
 | `tools/profiles.ts` | 9 个 `ToolProfile`（`query:{read,propose}` / `fix:{links,contradiction}` / `curate:{auto,manual}` / `ingest:{planner,writer,enricher}`）与 `descriptionOverrides` |
 | `tools/compile.ts` | `compileToolSet`（policy 强校验、page scope 包装、审计脱敏）与 `synthesizeFinishTool` |
 | `tools/evidence-reader.ts` | Subject-scoped 页面关系/来源/健康、source chunk 检索与 keyset 分页读取 |

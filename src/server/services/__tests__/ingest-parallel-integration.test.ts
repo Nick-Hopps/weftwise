@@ -83,6 +83,47 @@ async function setup(names: string[], parallel = 2, fromUrl = false) {
   return { subject, queued, vault, run, getJobEvents, db: getRawDb() };
 }
 
+it.each(['提交', '回滚'])('采集工具只能读取另一任务%s后的版本，保留本任务 overlay 的优先级', async mode => {
+  const { subject, queued, db } = await setup(['alpha']);
+  const { agentToolContext } = await import('../../agents/tools/tool-context');
+  const { createOverlayVault } = await import('../../agents/runtime/overlay-vault');
+  const { createChangeset, applyChangeset } = await import('../../wiki/wiki-transaction');
+  const git = await import('../../git/git-service');
+  const makeEntry = (slug: string, title: string) => ({
+    path: 'wiki/' + subject.slug + '/' + slug + '.md', action: 'create' as const,
+    content: '---\ntitle: ' + title + '\nsummary: 示例\n---\n\n' + title + '的正文',
+  });
+  const overlay = createOverlayVault({ subjectSlug: subject.slug });
+  overlay.putEntries([makeEntry('local', '本任务可见')]);
+  const tools = agentToolContext({
+    job: queued[0].job, subject, overlay: overlay.snapshot(), emit: vi.fn(),
+  } as unknown as import('../../agents/types').AgentContext);
+  const consult = () => Promise.all([
+    tools.readPage('shared'), tools.search('示例', 10), tools.readPage('local'), tools.listPages(),
+  ]);
+  let reads!: ReturnType<typeof consult>;
+  const failed = new Error('publish blocked');
+  const commit = git.commitVaultChanges;
+  vi.spyOn(git, 'commitVaultChanges').mockImplementationOnce(async (...args) => {
+    expect(db.prepare("SELECT status FROM operations WHERE job_id = 'other'").pluck().get()).toBe('pending');
+    reads = consult();
+    await new Promise(resolve => setImmediate(resolve));
+    if (mode === '回滚') throw failed;
+    return commit(...args);
+  });
+  const cs = createChangeset('other', subject, [makeEntry('shared', '另一任务的文章'), makeEntry('local', '磁盘版本')]);
+  const result = applyChangeset(cs);
+  if (mode === '回滚') await expect(result).rejects.toBe(failed);
+  else await expect(result).resolves.toMatchObject({ status: 'applied' });
+  const [page, hits, local, list] = await reads;
+  expect(list.pages.map(p => p.slug).sort()).toEqual(mode === '回滚' ? [] : ['local', 'shared']);
+  expect(await tools.readPage('./local')).toBeNull();
+  expect(local?.title).toBe('本任务可见');
+  expect.soft(hits.map(hit => hit.title)).toEqual(mode === '回滚' ? ['本任务可见'] : ['本任务可见', '另一任务的文章']);
+  if (mode === '回滚') expect(page).toBeNull();
+  else expect(page?.markdown).toContain('另一任务的文章的正文');
+});
+
 it('Worker 重试前先排除未提交的页面，复用有效断点且不重新请求规划和写作', async () => {
   const { subject, db, queued, run, vault } = await setup(['alpha']);
   const { putCheckpoint } = await import('../../db/repos/checkpoints-repo');

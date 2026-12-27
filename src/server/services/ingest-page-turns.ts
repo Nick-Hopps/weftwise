@@ -5,12 +5,11 @@ import { InvalidIngestPlanError } from '../agents/runtime/ingest-plan';
 import type { PageTurns } from '../agents/runtime/orchestrator';
 import { activeIngestPages, ingestPageStates, putCheckpoint } from '../db/repos/checkpoints-repo';
 import { writeForAttempt } from '../db/repos/jobs-repo';
-import { pageReadVersion } from '../db/repos/operations-repo';
 import { getPageBySlug } from '../db/repos/pages-repo';
+import { readCommittedPage, withCommittedPages } from '../wiki/committed-pages';
 import { parseFrontmatter } from '../wiki/frontmatter';
 import { contentHash, matchesIndexedPageContent } from '../wiki/indexer';
-import { assertCanonicalPageSlug, buildWikiPath, META_PAGE_SLUGS } from '../wiki/page-identity';
-import { acquireVaultWriteLock } from '../wiki/vault-mutex';
+import { assertCanonicalPageSlug, META_PAGE_SLUGS } from '../wiki/page-identity';
 import { readPageRawInSubject } from '../wiki/wiki-store';
 
 export class IngestPageConflictError extends Error {
@@ -34,27 +33,6 @@ export function assertIngestPageBases(subject: Subject, bases: PageBases) {
     const raw = readPageRawInSubject(subject.slug, slug);
     if ((raw === null ? null : contentHash(raw)) !== base) throw new IngestPageConflictError(slug);
   }
-}
-
-/** 等待写者提交或回滚后再核对基准。锁只覆盖文件读取，不等待模型或同页队列。 */
-export async function withCommittedPages<T>(read: () => T | Promise<T>): Promise<T> {
-  const release = await acquireVaultWriteLock();
-  try {
-    return await read();
-  } finally {
-    release();
-  }
-}
-
-/** 独立页并行读取，遇到未决操作或读取期间开始的发布，再等写者提交或回滚后重读。 */
-export async function readCommittedPage<T>(subject: Subject, slug: string, read: () => Promise<T>): Promise<T> {
-  const path = buildWikiPath(subject.slug, slug);
-  const version = pageReadVersion(subject.id, path);
-  if (version !== null) {
-    const page = await read();
-    if (version === pageReadVersion(subject.id, path)) return page;
-  }
-  return withCommittedPages(read);
 }
 
 export function loadCommittedPageBases(subject: Subject, job: Job) {

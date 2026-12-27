@@ -60,7 +60,8 @@ import { buildReadingPathEntry, readReadingPath } from '../reading-path/store';
 import { repairOrder } from '../reading-path/order';
 import { computeReadingPath, type ReadingPathMode, type ReadingPathPage } from './reading-path-service';
 import { createIngestSummaries, refreshPendingPathSummaries, withCancelSignal } from './reading-path-pending';
-import { assertIngestPageBases, beginIngestPages, loadCommittedPageBases, readCommittedPage, withCommittedPages } from './ingest-page-turns';
+import { assertIngestPageBases, beginIngestPages, loadCommittedPageBases } from './ingest-page-turns';
+import { readCommittedPage, withCommittedPages } from '../wiki/committed-pages';
 import { tryEnqueueReadingPath } from './reading-path-enqueue';
 import {
   renderIndexPage,
