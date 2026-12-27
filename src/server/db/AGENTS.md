@@ -14,7 +14,7 @@
 - **建表与自迁移**：实际建表和 legacy schema 迁移由 `client.ts::ensureTables()` 幂等执行；启动期 `ensureSubjectsAndGeneral()` 的判据是「零 project 才建 `general`」，`general` 本身可被删除；读路径统一用只读 `subjectsRepo.getFallbackSubject()`。
 - **FTS5 手动维护**：`pages_fts(title, summary, body, subject_id UNINDEXED, slug UNINDEXED)` 无 SQLite 触发器，一致性完全由 `pages-repo.ts::updateFtsEntry` / `deleteFtsEntry` 及 `wiki/indexer.ts` 显式维护；禁止绕过 repo 直接裸改 `pages` 表。
 - **Subject 隔离**：`pages` 为复合主键 `(subject_id, slug)` 且 `path UNIQUE`；`page_aliases` 约束 `(subject_id, old_slug) UNIQUE`；所有 subject-scoped repo 必须显式传 `subjectId`，跨主题查询走独立显式接口。
-- **热路径索引与事务**：复杂并发变更（如 job claim/requeue、PendingAction 消费、Research 批准、reading-progress 写入）在 `IMMEDIATE` 事务内执行；`jobs` 使用受 `json_valid` 保护的 JSON 表达式索引服务同源查询；`page_evidence` 仅 append-only，不建物化掌握度表。
+- **热路径索引与事务**：复杂并发变更（如 job claim/requeue、PendingAction 消费、Research 批准、reading-progress 写入）在 `IMMEDIATE` 事务内执行；`jobs` 使用受 `json_valid` 保护的 JSON 表达式索引服务同源查询，`operations_job_idx` 用于按任务查发布状态及恢复提交；`page_evidence` 仅 append-only，不建物化掌握度表。
 - **恢复边界**：`db:rebuild` 仅从 vault 重建 `pages` / `pages_fts` / `wiki_links` / `page_aliases` / `sources` / `page_sources`；阅读进度、会话、设置、证据、高亮、未并入解释卡片、用量与 Research provenance 以 SQLite 为主存。
 
 ## 成员清单
@@ -33,10 +33,10 @@
 | `repos/subjects-repo.ts` | Subject 与 `subject_appearance` 事务读写、生成 slug 在 IMMEDIATE 事务内避重，自动简介以 `subject_generated_descriptions` 单独标记来源，手填和清空时移除标记、描述生成候选页抽样、统计、入站引用检查、级联删除与 `getFallbackSubject` / `ensureDefaultSubject` / `ensureGeneralSubject` |
 | `repos/pages-repo.ts` | 页面 CRUD、FTS5 手动同步、图谱查询（`getSubjectGraph`）、工作区跨/单主题搜索（`searchWorkspacePages`）、最近阅读与目录/别名映射 |
 | `repos/sources-repo.ts` | Source 持久化、同主题 hash 查重、页面关联（`page_sources`）、孤儿来源查询与完整性核查。采集清理复核单源、多源、研究交付、页面与同名原件，Research 取文回滚要求本轮有效、候选租约有效且无其他交付依赖。删除来源时在同一事务解除该候选的来源引用，允许取消后重取。普通 URL 采集回滚会保护已取回但尚未确认采集的 Research 正文，校验执行轮次，并在删源事务内记录对应的 `rolledBackSourceId` 和 URL。`recordIngestSnapshots` 将核查快照 ID 与任务关联，区分采集创建的原件与外部原件 |
-| `repos/jobs-repo.ts` | 任务入队/领取/心跳 fencing/终态/重排/取消、采集概览、原子去重创建、同源 JSON 表达式查询与 `getJobStreamSnapshot` / `job_events` rowid 续播。已进入 pending 或已应用的 Wiki 操作阻止取消对应采集。取消时仅为已有采集断点写入 `checkpointsRetained` 标记。同源手动重采遇到正文冲突或无效计划时新建任务，避免循环复用过期稿 |
+| `repos/jobs-repo.ts` | 任务入队/领取/心跳 fencing/终态/重排/取消、采集概览、原子去重创建、同源 JSON 表达式查询与 `getJobStreamSnapshot` / `job_events` rowid 续播。采集已登记发布、已提交或提交后被用户撤回时，均阻止取消、普通领取和启动重排。`interruptedIngests` 只选过期或旧版已重排且有发布记录的采集。取消时仅为已有采集断点写入 `checkpointsRetained` 标记。同源手动重采遇到正文冲突或无效计划时新建任务，避免循环复用过期稿 |
 | `repos/task-center-repo.ts` | 顶栏任务摘要（`taskOverview`）、批量补查（`trackedTasks`）与跨主题分页/中英文搜索（`taskPage`） |
 | `repos/checkpoints-repo.ts` | Ingest/re-enrich 断点 CRUD、尝试轮次隔离与只读采集预览断点读取。已取消采集仅展示带保留标记的进度，旧版迟到断点不可复用。无效计划不计入可继续进度，失败重试也检查存量计划。`page-state` 存储每页的执行轮次和写作原文版本。`activeIngestPages` 按同主题和目标页查找当前轮次，遇到过期阻塞者先原子撤销执行权再放行。已登记的 Saga 继续等待，已发布的任务不重排。该记录和 `path-summary` 随断点清理，排除在取消标记、可继续任务筛选、进度和预览目录之外 |
-| `repos/operations-repo.ts` | Saga 操作记录查询（`listForSubject` / `listAppliedForJob`）、条件回滚标记与 500 条保留 GC |
+| `repos/operations-repo.ts` | Saga 操作记录查询（`listForSubject` / `listAppliedForJob`）、条件回滚标记与 500 条保留 GC。未落终态的采集发布记录仍须保留 |
 | `repos/conversations-repo.ts` | Subject-scoped 多轮会话与消息 CRUD（`citations_json` 兼存 user references / assistant citations） |
 | `repos/pending-actions-repo.ts` | 审批预览持久化、TTL 与条件 UPDATE 原子消费（支持 Chat 与 `tag-batch`） |
 | `repos/embeddings-repo.ts` | 按 `(subject_id, slug)` 与 `model` 读写页面向量 BLOB 及孤儿清理 |

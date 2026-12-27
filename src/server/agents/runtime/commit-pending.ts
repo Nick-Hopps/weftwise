@@ -22,6 +22,19 @@ function slugFromPath(path: string): string | null {
   return match ? match[1] : null;
 }
 
+/** 正常提交和崩溃恢复必须以同一规则从实际变更列出页面。 */
+export function committedPageSlugs(entries: ChangesetEntry[]) {
+  const pagesCreated = entries
+    .filter((entry) => entry.action === 'create')
+    .map((entry) => slugFromPath(entry.path))
+    .filter((slug): slug is string => slug !== null);
+  const pagesUpdated = entries
+    .filter((entry) => entry.action === 'update')
+    .map((entry) => slugFromPath(entry.path))
+    .filter((slug): slug is string => slug !== null);
+  return { pagesCreated, pagesUpdated };
+}
+
 /**
  * quiz 答案分隔符的**终审**：只观测、不改内容、不阻断，零 LLM 调用。
  *
@@ -143,14 +156,7 @@ export async function commitPending(
     throw new Error(`Changeset validation failed:\n${validation.errors.join('\n')}`);
   }
 
-  const pagesCreated = mergedEntries
-    .filter((entry) => entry.action === 'create')
-    .map((entry) => slugFromPath(entry.path))
-    .filter((slug): slug is string => slug !== null);
-  const pagesUpdated = mergedEntries
-    .filter((entry) => entry.action === 'update')
-    .map((entry) => slugFromPath(entry.path))
-    .filter((slug): slug is string => slug !== null);
+  const { pagesCreated, pagesUpdated } = committedPageSlugs(mergedEntries);
 
   const links: Array<{ sourceId: string; pageSlugs: string[] }> = [];
   if (ctx.job.type === 'ingest') {

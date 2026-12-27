@@ -97,6 +97,7 @@ export function markRevertedIfApplied(id: string, subjectId: string): boolean {
  * 注意：`operations` 表没有可靠的时间戳列（无 `created_at`），因此无法实现需求文档
  * 描述的"500 条或 90 天，取更宽者"双条件保留策略——这里退化为单条件（仅按数量，
  * 按 subject 隔离，rowid 倒序=时间倒序）。`pending` 行永不删除（崩溃恢复依赖它）。
+ * 采集任务尚未落终态时保留发布记录，用于恢复崩溃后缺少的任务结果。
  * 被删除的 operation 对应的 `/history` 时间线条目会随之消失（vault git 提交仍在，
  * 数据本身不受影响，只是无法再从 UI 上追溯/一键回滚该次操作）。
  */
@@ -105,6 +106,8 @@ export function pruneOldOperations(keepPerSubject = 500): number {
     .prepare(
       `DELETE FROM operations
        WHERE status != 'pending'
+         AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id = operations.job_id
+           AND jobs.type = 'ingest' AND jobs.status IN ('running','pending'))
          AND id IN (
            SELECT id FROM (
              SELECT id, ROW_NUMBER() OVER (

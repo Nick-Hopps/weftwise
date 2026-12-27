@@ -70,6 +70,7 @@ import {
   resolveTemplateLang,
 } from '../wiki/meta-pages';
 import {
+  attributePagesToSources,
   prepareIngest,
   parseMultiSources,
   type IngestSourceRef,
@@ -101,26 +102,6 @@ interface IngestParams {
   sourceAuthGrantId?: string;
   /** 由服务端注入的 Research lineage；这里只判有无（见取原文失败的回滚分支）。 */
   researchProvenance?: unknown;
-}
-
-/** 按 planner 的 sourceRefs 把页归属到 source；没标注 refs 的页保守归属全部 source。 */
-export function attributePagesToSources(
-  planPages: Array<{ slug: string; sourceRefs?: Array<{ sourceId: string }> }>,
-  sources: IngestSourceRef[],
-  committedSlugs?: Iterable<string>,
-): Record<string, string[]> {
-  const committed = committedSlugs ? new Set(committedSlugs) : null;
-  const known = new Set(sources.map((source) => source.sourceId));
-  const bySource: Record<string, string[]> = Object.fromEntries(sources.map((source) => [source.sourceId, []]));
-  for (const page of planPages) {
-    if (committed && !committed.has(page.slug)) continue;
-    const refs = (page.sourceRefs ?? []).map((ref) => ref.sourceId).filter((id) => known.has(id));
-    const targets = refs.length > 0 ? new Set(refs) : known;
-    for (const sourceId of targets) {
-      if (!bySource[sourceId].includes(page.slug)) bySource[sourceId].push(page.slug);
-    }
-  }
-  return bySource;
 }
 
 /**
@@ -520,9 +501,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     console.error('[ingest] failed to record difficulty priors:', err);
   }
 
-  // 成功（已 commit）→ 清除检查点；失败时不清，留给下次重试
-  checkpoint.clear();
-
+  // 等 Worker 写成功终态时一并清除断点，以便 Git 已提交但进程中断时恢复多源归属。
   // 写后触发向量回填（未配置 embedding 时 no-op）
   enqueueEmbedIndex(subject.id);
 

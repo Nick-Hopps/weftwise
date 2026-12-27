@@ -1,5 +1,5 @@
 import * as queue from './queue';
-import { writeForAttempt } from '../db/repos/jobs-repo';
+import { interruptedIngests, writeForAttempt } from '../db/repos/jobs-repo';
 import * as events from './events';
 import { cancelJobWithEvent, completeJobWithEvent, recordTransition } from './transition';
 import type { Job } from '@/lib/contracts';
@@ -97,10 +97,28 @@ export function registerHandler(type: string, handler: JobHandler): void {
 let cleanupFn: (() => void) | null = null;
 // 运行中任务表 jobId:attempt → type（并发调度依据）
 const runningJobs = new Map<string, string>();
+let recoveringIngests = false;
 
 /** 供 worker-entry 优雅关停 drain 用：返回当前在飞任务数 */
 export function runningJobCount(): number {
-  return runningJobs.size;
+  return runningJobs.size + Number(recoveringIngests);
+}
+
+/** 不受并发名额限制。同一进程只启动一次恢复，跨进程由 vault 锁和轮次复查保护。 */
+async function recoverIngests(): Promise<void> {
+  if (recoveringIngests) return;
+  try {
+    const candidates = interruptedIngests();
+    if (!candidates.length) return;
+    recoveringIngests = true;
+    const { recoverInterruptedIngests } = await import('./ingest-recovery');
+    const completed = await recoverInterruptedIngests(candidates);
+    for (const id of completed) reconcileTerminalJob(id);
+  } catch (error) {
+    console.error('[worker] ingest recovery failed', error);
+  } finally {
+    recoveringIngests = false;
+  }
 }
 
 /**
@@ -334,7 +352,10 @@ export function startWorker(pollIntervalMs = 2000): () => void {
       });
     }
   }
-  const intervalId = setInterval(fillSlots, pollIntervalMs);
+  const intervalId = setInterval(() => {
+    void recoverIngests();
+    fillSlots();
+  }, pollIntervalMs);
 
   // 基础卫生低频 tick：清扫过期 job_events/operations/llm_usage + 审批操作维护 + Research 对账。
   const maintenanceId = setInterval(() => {

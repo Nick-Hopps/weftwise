@@ -141,42 +141,45 @@ export function reingestSourceAtomic(
 
 const LEASE_DURATION_MS = 2 * 60 * 1000; // 2 minutes；到期时刻本身即失效（<= now）
 
+// 采集只有一次 Saga。已登记的发布必须先在 vault 锁内判定提交结果，不能领取为新一轮。
+const INGEST_OPERATION = `SELECT o.id FROM operations o WHERE o.job_id = jobs.id
+  AND o.status IN ('pending', 'applied', 'reverted')`;
+const CAN_CLAIM = `(type <> 'ingest' OR NOT EXISTS (${INGEST_OPERATION}))`;
+
+export interface InterruptedIngest {
+  id: string;
+  attempt: number;
+  operationId: string;
+}
+
+/** 兼容旧 Worker 已提前把发布中的任务改为 pending 的情况。常规轮询不读取正文。 */
+export function interruptedIngests() {
+  return getRawDb().prepare(`
+    SELECT jobs.id, jobs.attempt_count AS attempt, op.id AS operationId
+    FROM jobs JOIN operations op ON op.id = (${INGEST_OPERATION} ORDER BY o.rowid DESC LIMIT 1)
+    WHERE jobs.type = 'ingest' AND jobs.cancel_requested = 0 AND
+      ((jobs.status = 'running' AND jobs.lease_expires_at <= ?) OR jobs.status = 'pending')
+  `).all(new Date().toISOString()) as InterruptedIngest[];
+}
+
 export function claimNextJob(type?: Job['type']): Job | null {
   const sqlite = getRawDb();
   const now = new Date();
   const startedAt = now.toISOString();
   const leaseExpiresAt = new Date(now.getTime() + LEASE_DURATION_MS).toISOString();
 
-  const stmt = type
-    ? sqlite.prepare(`
-        UPDATE jobs SET status = 'running', started_at = ?, heartbeat_at = ?,
-          lease_expires_at = ?, attempt_count = COALESCE(attempt_count, 0) + 1,
-          cancel_requested = 0
-        WHERE id = (
-          SELECT id FROM jobs
-          WHERE (status = 'pending' AND type = ?)
-             OR (status = 'running' AND type = ? AND lease_expires_at <= ?)
-          ORDER BY created_at ASC LIMIT 1
-        )
-        RETURNING *
-      `)
-    : sqlite.prepare(`
-        UPDATE jobs SET status = 'running', started_at = ?, heartbeat_at = ?,
-          lease_expires_at = ?, attempt_count = COALESCE(attempt_count, 0) + 1,
-          cancel_requested = 0
-        WHERE id = (
-          SELECT id FROM jobs
-          WHERE status = 'pending'
-             OR (status = 'running' AND lease_expires_at <= ?)
-          ORDER BY created_at ASC LIMIT 1
-        )
-        RETURNING *
-      `);
-
-  const row = (type
-    ? stmt.get(startedAt, startedAt, leaseExpiresAt, type, type, startedAt)
-    : stmt.get(startedAt, startedAt, leaseExpiresAt, startedAt)
-  ) as JobRow | undefined;
+  const row = sqlite.prepare(`
+    UPDATE jobs SET status = 'running', started_at = @startedAt, heartbeat_at = @startedAt,
+      lease_expires_at = @leaseExpiresAt, attempt_count = COALESCE(attempt_count, 0) + 1,
+      cancel_requested = 0
+    WHERE id = (
+      SELECT id FROM jobs
+      WHERE (status = 'pending' OR (status = 'running' AND lease_expires_at <= @startedAt))
+        AND (@type IS NULL OR type = @type) AND ${CAN_CLAIM}
+      ORDER BY created_at ASC LIMIT 1
+    )
+    RETURNING *
+  `).get({ startedAt, leaseExpiresAt, type: type ?? null }) as JobRow | undefined;
 
   if (!row) return null;
   return rowToJobFromRaw(row);
@@ -281,7 +284,7 @@ export function requestCancel(jobId: string, expectedAttempt?: number): CancelRe
 
     // 与 Saga 写入 pending 的事务互斥。进入提交后不能向用户承诺停止成功。
     if (job.type === 'ingest' && sqlite.prepare(
-      "SELECT 1 FROM operations WHERE job_id = ? AND status IN ('pending', 'applied') LIMIT 1",
+      "SELECT 1 FROM operations WHERE job_id = ? AND status IN ('pending', 'applied', 'reverted') LIMIT 1",
     ).get(jobId)) return 'already-terminal';
 
     const retained = job.type === 'ingest' && !!sqlite.prepare(
@@ -331,7 +334,7 @@ export function reclaimExpiredJobs(): number {
   const now = new Date().toISOString();
   const result = sqlite.prepare(`
     UPDATE jobs SET status = 'pending', lease_expires_at = NULL, heartbeat_at = NULL
-    WHERE status = 'running' AND lease_expires_at <= ?
+    WHERE status = 'running' AND lease_expires_at <= ? AND ${CAN_CLAIM}
   `).run(now);
   return result.changes;
 }

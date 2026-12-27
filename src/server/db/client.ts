@@ -1060,6 +1060,8 @@ function ensureIndexes(): void {
       ON wiki_links(subject_id, source_slug);
     CREATE INDEX IF NOT EXISTS job_events_job_idx
       ON job_events(job_id, created_at, id);
+    CREATE INDEX IF NOT EXISTS operations_job_idx
+      ON operations(job_id);
     CREATE INDEX IF NOT EXISTS jobs_status_type_created_idx
       ON jobs(status, type, created_at);
     CREATE INDEX IF NOT EXISTS jobs_created_id_idx

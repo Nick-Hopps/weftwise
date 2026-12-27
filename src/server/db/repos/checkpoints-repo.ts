@@ -48,7 +48,10 @@ export function activeIngestPages(subjectId: string, except: string, slugs: read
   const owners = db.prepare(`
     SELECT j.id, j.attempt_count AS attempt, cp.key AS slug, j.lease_expires_at <= ? AS expired
     FROM jobs j JOIN ingest_checkpoints cp ON cp.job_id = j.id AND cp.kind = 'page-state'
-    WHERE j.subject_id = ? AND j.id <> ? AND j.type = 'ingest' AND j.status = 'running'
+    WHERE j.subject_id = ? AND j.id <> ? AND j.type = 'ingest'
+      AND (j.status = 'running' OR (j.status = 'pending' AND EXISTS (
+        SELECT 1 FROM operations o WHERE o.job_id = j.id AND o.status = 'pending'
+      )))
       AND j.cancel_requested = 0 AND cp.key IN (SELECT value FROM json_each(?))
       AND json_extract(cp.data_json, '$.attempt') = j.attempt_count
   `).all(now, subjectId, except, JSON.stringify(slugs)) as { id: string; attempt: number; slug: string; expired: number }[];
@@ -59,12 +62,12 @@ export function activeIngestPages(subjectId: string, except: string, slugs: read
     const released = new Set<string>();
     const reclaim = db.prepare(`UPDATE jobs SET status = 'pending', heartbeat_at = NULL, lease_expires_at = NULL
       WHERE id = ? AND status = 'running' AND attempt_count = ? AND lease_expires_at <= ?`);
-    const operation = db.prepare("SELECT status FROM operations WHERE job_id = ? AND status IN ('applied','pending') LIMIT 1");
+    const operation = db.prepare("SELECT status FROM operations WHERE job_id = ? AND status IN ('applied','pending','reverted') ORDER BY rowid DESC LIMIT 1");
     for (const { id, attempt, expired } of owners) {
       if (!expired || released.has(id)) continue;
       // Saga 已登记时沿用其恢复流程，已发布的任务不能再次入队。
       const op = operation.get(id) as { status: string } | undefined;
-      if (op?.status === 'applied' || (!op && reclaim.run(id, attempt, now).changes === 1)) released.add(id);
+      if (op ? op.status !== 'pending' : reclaim.run(id, attempt, now).changes === 1) released.add(id);
     }
     return owners.filter(owner => !released.has(owner.id));
   }).immediate();

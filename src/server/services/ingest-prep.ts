@@ -147,6 +147,26 @@ export interface IngestSourceRef {
   filename: string;
 }
 
+/** 按 planner 的 sourceRefs 把页归属到 source；没标注 refs 的页保守归属全部 source。 */
+export function attributePagesToSources(
+  planPages: Array<{ slug: string; sourceRefs?: Array<{ sourceId: string }> }>,
+  sources: IngestSourceRef[],
+  committedSlugs?: Iterable<string>,
+): Record<string, string[]> {
+  const committed = committedSlugs ? new Set(committedSlugs) : null;
+  const known = new Set(sources.map((source) => source.sourceId));
+  const bySource: Record<string, string[]> = Object.fromEntries(sources.map((source) => [source.sourceId, []]));
+  for (const page of planPages) {
+    if (committed && !committed.has(page.slug)) continue;
+    const refs = (page.sourceRefs ?? []).map((ref) => ref.sourceId).filter((id) => known.has(id));
+    const targets = refs.length > 0 ? new Set(refs) : known;
+    for (const sourceId of targets) {
+      if (!bySource[sourceId].includes(page.slug)) bySource[sourceId].push(page.slug);
+    }
+  }
+  return bySource;
+}
+
 export function parseMultiSources(value: unknown): IngestSourceRef[] | null {
   if (value === undefined) return null;
   if (

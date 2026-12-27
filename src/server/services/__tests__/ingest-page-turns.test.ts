@@ -115,6 +115,38 @@ it('释放过期同页不重排无关任务，等待已登记的 Saga，发布�
   expect(jobs.getJob(unrelated.id)?.status).toBe('running');
 });
 
+it.each(['pending', 'applied', 'reverted'])('采集发布记录为 %s 时普通领取和启动回收都不抢轮次', async status => {
+  const { begin, claim, jobs, db, subject } = await setup();
+  const first = claim();
+  begin(first, ['shared']);
+  db.prepare(`INSERT INTO operations(id, job_id, subject_id, pre_head, changeset_json, status)
+    VALUES ('operation', ?, ?, 'head', '[]', ?)`).run(first.id, subject.id, status);
+  db.prepare("UPDATE jobs SET lease_expires_at = '2000' WHERE id = ?").run(first.id);
+  expect.soft(jobs.reclaimExpiredJobs()).toBe(0);
+  expect.soft(jobs.claimNextJob('ingest')).toBeNull();
+  expect.soft(jobs.claimNextJob()).toBeNull();
+  expect(jobs.getJob(first.id)).toMatchObject({ status: 'running', attemptCount: 1 });
+  // 不拦截其他可运行的采集。
+  expect(claim().id).not.toBe(first.id);
+  expect(jobs.requestCancel(first.id)).not.toBe('cancelled');
+});
+
+it('旧版把发布中任务提前改为排队，仍等恢复操作结束才放行同页', async () => {
+  const { begin, claim, db, subject } = await setup();
+  const first = claim();
+  const follower = claim();
+  begin(first, ['shared']);
+  db.prepare(`INSERT INTO operations(id, job_id, subject_id, pre_head, changeset_json, status)
+    VALUES ('interrupted', ?, ?, 'head', '[]', 'pending')`).run(first.id, subject.id);
+  db.prepare("UPDATE jobs SET status = 'pending', lease_expires_at = NULL WHERE id = ?").run(first.id);
+  const turns = begin(follower, ['shared', 'different']);
+  expect([...turns.blocked]).toEqual([0]);
+  db.prepare("UPDATE operations SET status = 'rolled-back' WHERE id = 'interrupted'").run();
+  await vi.advanceTimersByTimeAsync(250);
+  turns.refresh();
+  expect([...turns.blocked]).toEqual([]);
+});
+
 it('过期任务被接管，旧轮次不能再写，新轮次排到已登记的任务之后', async () => {
   const { begin, claim, jobs, db, checkpoints, subject } = await setup();
   const first = claim();

@@ -24,6 +24,8 @@
 
 import { getVaultHead, findCommitWithMarker } from '../git/git-service';
 import { getRawDb } from '../db/client';
+import * as operationsRepo from '../db/repos/operations-repo';
+import * as subjectsRepo from '../db/repos/subjects-repo';
 import { indexTouchedPages, rebuildPageIndex } from './indexer';
 import { rollbackChangeset, collectTouchedSlugs } from './wiki-transaction';
 import { createLogger } from '../logging';
@@ -36,6 +38,23 @@ import {
 const log = createLogger('wiki-recovery');
 
 export type RecoveryOutcome = 'rolled-forward' | 'rolled-back' | 'orphaned';
+
+/** 启动恢复与轮询恢复共用。调用方先拿 vault 锁，再读取仍在 pending 的操作。 */
+export async function recoverLockedOperation(id: string): Promise<RecoveryOutcome> {
+  const op = operationsRepo.getById(id);
+  if (!op || op.status !== 'pending') throw new Error(`Operation ${id} is no longer pending`);
+  if (!op.preHead) {
+    getRawDb().prepare("UPDATE operations SET status = 'rolled-back' WHERE id = ?").run(id);
+    log.warn(`Marked pre-write operation ${id} as rolled-back (missing pre_head)`);
+    return 'rolled-back';
+  }
+  const subject = op.subjectId ? subjectsRepo.getById(op.subjectId) : null;
+  if (!subject) throw new Error(`Cannot recover operation ${id}: subject ${op.subjectId} no longer exists`);
+  return recoverPendingOperation({
+    id, jobId: op.jobId, subjectId: subject.id, subjectSlug: subject.slug,
+    entries: JSON.parse(op.changesetJson), preHead: op.preHead, postHead: op.postHead, status: 'pending',
+  });
+}
 
 function changesetMarker(changesetId: string): string {
   return `[cs:${changesetId}]`;
