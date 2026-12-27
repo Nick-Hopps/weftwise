@@ -10,7 +10,7 @@ import {
 } from 'ai';
 import { collectStreamText, collectStreamObject } from './stream-aggregate';
 import type { ModelMessage, Tool } from 'ai';
-import { guardEmbeddingModel, guardLanguageModel } from './dispatch-guard';
+import { guardEmbeddingModel, guardLanguageModel, isDispatchFailure } from './dispatch-guard';
 import type { ZodType } from 'zod';
 import { isCliRoute, type LLMRouteOverride, type LLMTask, type ResolvedTaskRoute } from './config-schema';
 import { hasEmbeddingModel } from './route-options';
@@ -260,6 +260,7 @@ export async function generateStructuredOutput<T>(
         return result.object;
       } catch (err) {
         // 采集即使已停止，也要先结算收到的响应。CLI 已自行记账。
+        if (isDispatchFailure(err, options.assertCanDispatch)) throw err;
         if (!cli && options.assertCanDispatch && NoObjectGeneratedError.isInstance(err) && err.usage) {
           recordCallUsage(route, err.usage, options.usageSubjectId);
           options.onUsage?.({ inputTokens: err.usage.inputTokens, outputTokens: err.usage.outputTokens });

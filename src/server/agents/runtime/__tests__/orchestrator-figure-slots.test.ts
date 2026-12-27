@@ -60,6 +60,26 @@ beforeEach(() => {
 });
 
 describe('fanout 步骤的 resolveFigureSlots 开关', () => {
+  it.each(['填图', '增强工具'])('%s 生成已用完本页额度时，图片核查不能再发送请求', async mode => {
+    const ctx = ctxStub();
+    ctx.job.type = 'ingest';
+    const check = vi.fn();
+    const issueImage = ({ ctx: child }: { ctx: AgentContext }) => {
+      child.assertCanDispatch!();
+      child.budget.chargeTokens(500_000);
+      child.assertCanDispatch!();
+      check();
+      return mode === '填图' ? 'DRAFT with figure' : { output: { action: 'create', path: PATH, content: 'Done' } };
+    };
+    if (mode === '填图') mockResolve.mockImplementation(issueImage);
+    else mockRun.mockImplementation(issueImage);
+    await expect(runPipeline({
+      steps: [enricherStep({ resolveFigureSlots: true })], resolveSkill: skill, ctx, initialInput,
+    })).rejects.toMatchObject({ name: 'BudgetExceededError' });
+    expect(ctx.budget.tokensUsed).toBe(500_000);
+    expect(check).not.toHaveBeenCalled();
+  });
+
   it('另一页失败后本页填图才完成，不能再启动增强', async () => {
     const failure = new Error('page failed');
     const ctx = ctxStub();

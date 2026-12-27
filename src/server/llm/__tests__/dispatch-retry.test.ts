@@ -1,6 +1,7 @@
 import { APICallError } from 'ai';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import { runConcurrent } from '@/lib/concurrency';
 import { runAgentLoop } from '../../agents/runtime/agent-loop';
 import { runPipeline } from '../../agents/runtime/orchestrator';
 import { createIngestSummaries, refreshPendingPathSummaries } from '../../services/reading-path-pending';
@@ -202,15 +203,67 @@ it('组合工具首次无有效输出后重试，已抵扣的步骤用量不重�
   }
 });
 
-it('两个并行工具循环同时用完共享额度，均不得再发请求，按各自已完成的步骤结算一次', async () => {
+it('一页缺少 finish 导致同批停派时，另一页只结算自己已经返回的工具用量', async () => {
+  const budgetSnapshot = { maxSteps: 5, maxTokensPerJob: 10000, maxParallelSubAgents: 2 };
+  const budget = createBudgetTracker(budgetSnapshot);
+  let release!: () => void;
+  const untilFailure = new Promise<void>(resolve => { release = resolve; });
+  const tool = {
+    name: 'wiki.read', description: 'read', source: 'builtin', sideEffect: 'none', inputSchema: z.object({}),
+    handler: vi.fn(async () => { await untilFailure; return 'ok'; }),
+  };
+  const skill: SkillTemplate = {
+    id: 'ingest-enricher', name: 'enricher', version: 1, description: 'test',
+    tools: ['wiki.read'], canDispatch: [], systemPrompt: 'test', outputSchema: schema,
+  };
+  transport.request.mockReset().mockImplementationOnce(async () => step(true))
+    .mockImplementation(async () => step(false, 498, 'invalid'));
+  let next = 0;
+  let firstError: unknown;
+  const result = await runConcurrent(2, () => next < 2 ? next++ : undefined, async (i, checkStopped, stop) => {
+    const ctx = {
+      job: { type: 'ingest' }, subject: { id: 's', slug: 'general' }, emit: vi.fn(),
+      toolRegistry: { resolve: () => [tool] }, budgetSnapshot, budget, cancelled: () => false,
+      assertCanDispatch: checkStopped,
+    } as unknown as AgentContext;
+    try {
+      await runAgentLoop({
+        skill: i === 0 ? { ...skill, id: 'ingest-writer', name: 'writer', outputSchema: undefined } : skill,
+        ctx, input: { slug: 'p' + i },
+      });
+    } catch (error) {
+      if (i === 1) {
+        firstError = error;
+        stop(error);
+        release();
+      }
+      throw error;
+    }
+  }).catch(error => error);
+  expect(result).toBe(firstError);
+  expect(result).toMatchObject({ message: expect.stringContaining('did not call finish') });
+  expect(tool.handler).toHaveBeenCalledOnce();
+  expect(transport.request).toHaveBeenCalledTimes(4);
+  expect(budget.tokensUsed).toBe(3 * 500 + 13);
+  expect(transport.usage.mock.calls.map(([entry]) => entry.inputTokens + entry.outputTokens)).toEqual([500, 500, 500, 13]);
+});
+
+it.each(['同步', '首个工具较慢'])('两个并行工具循环同时用完共享额度，均不得再发请求，按各自已完成的步骤结算一次（%s）', async mode => {
   const budgetSnapshot = { maxSteps: 5, maxTokensPerJob: 10000, maxParallelSubAgents: 2 };
   const tracker = createBudgetTracker(budgetSnapshot);
   const reservations = await Promise.all([tracker.reserve(3000), tracker.reserve(3000)]);
   let calls = 0;
   transport.request.mockReset().mockImplementation(async () => ++calls <= 2 ? step(true, 4998) : step(false));
+  let first = true;
   const tool = {
     name: 'wiki.read', description: 'read', source: 'builtin', sideEffect: 'none', inputSchema: z.object({}),
-    handler: vi.fn(async () => 'ok'),
+    handler: vi.fn(async () => {
+      if (mode === '首个工具较慢' && first) {
+        first = false;
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      return 'ok';
+    }),
   };
   const skill: SkillTemplate = {
     id: 'ingest-writer', name: 'writer', version: 1, description: 'test',

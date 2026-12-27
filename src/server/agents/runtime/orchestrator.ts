@@ -284,13 +284,13 @@ export async function runPipeline(opts: {
         }
         // P4：深挖档判定要在预留前完成（sectioned 页 = 大纲 + 多节调用，预留同比例放大，C6）。
         const pageInput = prior && isPlainObject(carry) ? { ...carry, writerOutputs: [prior.output] } : carry;
-        const assertCanDispatch = () => {
+        const checkPageActive = () => {
           checkStopped();
           opts.ctx.assertCanDispatch?.();
           if (opts.ctx.cancelled()) throw new AgentCancelled();
         };
-        const inputEarly = await buildFanoutInput(pageInput, item, { ...inputCtx, assertCanDispatch }, step, current);
-        assertCanDispatch();
+        const inputEarly = await buildFanoutInput(pageInput, item, { ...inputCtx, assertCanDispatch: checkPageActive }, step, current);
+        checkPageActive();
         const existingForSectioned =
           isPlainObject(inputEarly) && typeof inputEarly.existingPageContent === 'string'
             ? inputEarly.existingPageContent
@@ -307,10 +307,15 @@ export async function runPipeline(opts: {
         try {
           checkStopped();
           if (opts.ctx.cancelled()) throw new AgentCancelled();
+          const childBudget = withReservation(opts.ctx.budget, reservation);
           const childCtx: AgentContext = {
             ...opts.ctx,
-            assertCanDispatch,
-            budget: withReservation(opts.ctx.budget, reservation),
+            assertCanDispatch() {
+              checkPageActive();
+              // 填图、增强工具与核查也可能独立发请求，复用本页预留，不得挤占其他页。
+              if (opts.ctx.job.type === 'ingest') childBudget.assertWithin();
+            },
+            budget: childBudget,
             overlay: baseOverlay.snapshot(),
             parentRunId: opts.ctx.rootRunId,
           };
