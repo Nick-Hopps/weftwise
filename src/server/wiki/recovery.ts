@@ -92,6 +92,21 @@ export async function recoverLockedOperation(id: string): Promise<RecoveryOutcom
   });
 }
 
+/** 旧版只把核查快照记在任务参数里。复用的快照也会暂存，null 表示没有删除权。 */
+function legacySnapshotPaths({ jobId, subjectId, subjectSlug }: Changeset): string[] {
+  const snapshots = getRawDb().prepare(`
+    SELECT s.id, s.filename FROM jobs j
+    JOIN json_each(CASE WHEN json_valid(j.params_json) THEN j.params_json END, '$.webSnapshots') ref
+    JOIN sources s ON s.id = ref.key AND s.subject_id = j.subject_id
+    WHERE j.id = ? AND j.subject_id = ? AND j.type = 'ingest'
+      AND (ref.type = 'null' OR ref.value = s.filename)
+  `).all(jobId, subjectId) as { id: string; filename: string }[];
+  return snapshots.flatMap(({ id, filename }) => {
+    if ([id, filename].some(name => !name || name === '.' || name === '..' || name.includes('/') || name.includes('\\') || name.includes('\0'))) return [];
+    return [`raw/${subjectSlug}/${filename}`, `.llm-wiki/sources/${subjectSlug}/${id}.json`];
+  });
+}
+
 function changesetMarker(changesetId: string): string {
   return `[cs:${changesetId}]`;
 }
@@ -149,7 +164,8 @@ export async function recoverPendingOperation(
   const headSha = await getVaultHead();
   if (headSha === changeset.preHead) {
     // 分支 2：commit 从未真正发生（或没有留下痕迹），vault 仍在 preHead → 常规回滚。
-    await rollbackChangeset(changeset);
+    const legacy = !getIngestPublication(changeset.jobId, changeset.id);
+    await rollbackChangeset(changeset, legacy ? { extraStagePaths: legacySnapshotPaths(changeset) } : undefined);
     return 'rolled-back';
   }
 

@@ -200,6 +200,33 @@ it.each([false, true])('另一个页面先拿到写锁也必须先恢复上个�
   });
 });
 
+it('旧版发布在 git add 后中断，下一笔提交不夹带新增或复用的核查快照，原件均保留', async () => {
+  const { db, subject, cs, applyChangeset, getVaultHead, vault } = await setup();
+  const { createChangeset } = await import('../../wiki/wiki-transaction');
+  const { writeVaultFiles } = await import('../../wiki/wiki-store');
+  const { getVaultGit, listStagedVaultFiles } = await import('../../git/git-service');
+  const { recordIngestSnapshots } = await import('../../db/repos/sources-repo');
+  const { saveRawSource } = await import('../../sources/source-store');
+  const snapshots = ['新增', '复用'].map(name => saveRawSource(subject, name + '.md', name));
+  recordIngestSnapshots(cs.jobId, snapshots.map(({ id, filename }, i) => ({ id, filename, created: !i })));
+  const extras = snapshots.flatMap(source => [
+    'raw/' + subject.slug + '/' + source.filename,
+    '.llm-wiki/sources/' + subject.slug + '/' + source.id + '.json',
+  ]);
+  const head = await getVaultHead();
+  db.prepare(`INSERT INTO operations(id, job_id, subject_id, pre_head, changeset_json, status)
+    VALUES (?, ?, ?, ?, ?, 'pending')`).run(cs.id, cs.jobId, subject.id, head, JSON.stringify(cs.entries));
+  writeVaultFiles(cs.entries.map(({ path, content }) => ({ path, content: content! })));
+  const git = getVaultGit();
+  await git.add([...cs.entries.map(entry => entry.path), ...extras]);
+  expect(await listStagedVaultFiles()).toEqual(expect.arrayContaining(extras));
+  const other = { ...cs.entries[0], path: 'wiki/' + subject.slug + '/independent.md' };
+  const result = await applyChangeset(createChangeset('other', subject, [other]));
+  expect(await git.diff(['--name-only', head, result.postHead!])).toBe(other.path + '\n');
+  expect(await listStagedVaultFiles()).toEqual([]);
+  for (const file of extras) expect(existsSync(join(vault, file))).toBe(true);
+});
+
 it('回滚已暂存的采集保留独立来源的关联、原件和其他任务的侧车', async () => {
   const { subject, cs, applyChangeset, getVaultHead, vault, db } = await setup();
   const { createChangeset } = await import('../../wiki/wiki-transaction');
