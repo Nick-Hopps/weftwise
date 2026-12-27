@@ -504,7 +504,7 @@ function EditorDocument({
             disabled={!canSave}
           >
             {conflict ? <FileDiff className="h-4 w-4" /> : <Check className="h-4 w-4" />}
-            {t(conflict ? 'edit.versions' : 'common.save')}
+            <span className="editor-action-label">{t(conflict ? 'edit.versions' : 'common.save')}</span>
           </Button>
         </div>
       </header>

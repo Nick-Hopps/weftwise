@@ -303,6 +303,15 @@
     padding-block: 3px;
   }
   .editor-header .motion-press { min-width: 44px; min-height: 44px; }
+  /* 两份正文和处置按钮都要能滚到，避免对比区被长标题和换行的按钮压扁。 */
+  .editor-compare {
+    max-height: min(92dvh, 100%);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .editor-compare > * { flex-shrink: 0; }
+  .editor-compare :is(.motion-press, .motion-icon) { min-height: 44px; min-width: 44px; }
+  .editor-compare > :last-child button { height: auto; white-space: normal; }
   .editor-views [role="tablist"] { height: 48px; }
   .editor-views [role="tab"] { min-height: 40px; }
   .editor-tools button { min-height: 40px; }
@@ -622,6 +631,18 @@
   [data-viewport-reduced="inline"] .editor-panes { padding: 0 0 0 4px; }
   .workspace-editor > [role="alert"] { max-width: 26%; max-height: 100%; padding: 4px; }
   .editor-source .wiki-md-editor .w-md-editor-text { padding: 1px 8px; }
+}
+@container editing-window (height < 180px) and (width < 500px) {
+  /* 操作和告警分居源码两侧。竖向能放几行就放几行，主按钮保留图标与读屏名称。 */
+  .editor-header > :last-child {
+    display: grid;
+    height: 100cqh;
+    grid-auto-flow: column;
+    grid-template-rows: repeat(auto-fit, 44px);
+    align-content: center;
+    gap: 2px;
+  }
+  .editor-action-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @container editing-window (height <= 52px) {
   /* iOS 横屏的输入辅助条会覆盖第二行，令光标始终靠着可见的第一行。 */
