@@ -54,7 +54,8 @@ const mocks = vi.hoisted(() => ({
   getAgentTaskRouterMode: vi.fn(() => 'frontmatter-override'),
 }));
 
-vi.mock('ai', () => ({
+vi.mock('ai', async importOriginal => ({
+  wrapLanguageModel: (await importOriginal<typeof import('ai')>()).wrapLanguageModel,
   streamObject: mocks.streamObject,
   streamText: mocks.streamText,
   tool: mocks.tool,

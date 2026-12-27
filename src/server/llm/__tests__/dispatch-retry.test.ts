@@ -1,0 +1,146 @@
+import { APICallError } from 'ai';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import { runAgentLoop } from '../../agents/runtime/agent-loop';
+import { AgentCancelled } from '../../agents/runtime/errors';
+import type { AgentContext, SkillTemplate } from '../../agents/types';
+import { createCheckedFigureDeps } from '../../agents/tools/builtin/checked-figure';
+import { generateStructuredOutput } from '../provider-registry';
+
+// 用真实 SDK 的 503 退避，替身放到供应商模型处，计数每次实际请求。
+const transport = vi.hoisted(() => ({ request: vi.fn(), provider: 'openai', usage: vi.fn() }));
+vi.mock('../provider-factory', () => {
+  const model = {
+    provider: 'test', specificationVersion: 'v2', modelId: 'test', supportedUrls: {},
+    doStream: transport.request, doGenerate: transport.request,
+  };
+  return { getLanguageModel: () => model, getImageModel: () => model, IMAGE_MODEL_PROVIDERS: ['openai'] };
+});
+vi.mock('../task-router', () => ({
+  resolveTask: (task: string) => ({
+    task, provider: { provider: transport.provider }, model: 'test', profileName: 'test',
+    logLabel: 'test', timeoutMs: 5000, maxTokens: 1000, maxRetries: 2,
+  }),
+}));
+vi.mock('../../db/repos/settings-repo', () => ({ getAgentTaskRouterMode: () => 'frontmatter-override' }));
+vi.mock('../../db/repos/usage-repo', () => ({ recordUsage: transport.usage }));
+
+const conflict = new Error('page changed');
+let stopped = false;
+const assertCanDispatch = () => { if (stopped) throw conflict; };
+
+beforeEach(() => {
+  stopped = false;
+  transport.provider = 'openai';
+  transport.usage.mockClear();
+  transport.request.mockReset().mockImplementation(async () => {
+    stopped = true;
+    throw new APICallError({
+      message: 'busy', url: 'https://test.invalid', requestBodyValues: {}, statusCode: 503,
+      isRetryable: true, responseHeaders: { 'retry-after-ms': '1' },
+    });
+  });
+});
+
+const schema = z.object({ summary: z.string() });
+function runSkill(kind: string) {
+  const ctx = {
+    job: { type: 'ingest' }, subject: { slug: 'general', id: 's' }, emit: vi.fn(),
+    toolRegistry: { resolve: () => [] }, budgetSnapshot: { maxSteps: 6 },
+    budget: { assertWithin: vi.fn() }, cancelled: () => false, assertCanDispatch,
+  } as unknown as AgentContext;
+  const skill: SkillTemplate = {
+    id: 'ingest-writer', name: 'writer', version: 1, description: 'test',
+    tools: kind === '工具' ? ['wiki.read'] : [], canDispatch: [], systemPrompt: 'test',
+    outputSchema: kind === '正文' ? undefined : schema,
+  };
+  return runAgentLoop({ skill, ctx, input: { slug: 'one' } });
+}
+
+const summary = (guard: () => void) =>
+  generateStructuredOutput('reading-path:summary', schema, 'summary', 'test', {}, { assertCanDispatch: guard });
+
+it.each(['正文', '结构化', '工具', '路线摘要', '生图', 'Gemini 生图', '图片核查'])(
+  '%s 遇到 503 后同批任务停止，SDK 内部重试不再次访问服务',
+  async kind => {
+    const call = () => {
+      if (kind === '路线摘要') return summary(assertCanDispatch);
+      const deps = createCheckedFigureDeps();
+      if (kind === '图片核查') return deps.check({
+        items: ['a'], image: { data: new Uint8Array([1]), mediaType: 'image/png' }, assertCanDispatch,
+      });
+      if (kind.endsWith('生图')) {
+        if (kind.startsWith('Gemini')) transport.provider = 'google';
+        return deps.generate({ buildPrompt: () => 'test', aspectRatio: '1:1', assertCanDispatch });
+      }
+      return runSkill(kind);
+    };
+    const error = await call().catch(err => err);
+    expect(transport.request).toHaveBeenCalledOnce();
+    expect(error).toBe(conflict);
+    expect(conflict.message).toBe('page changed');
+  },
+);
+
+it('未停止的任务保留模型原有的 SDK 重试次数', async () => {
+  await expect(summary(() => {})).rejects.toThrow();
+  expect(transport.request).toHaveBeenCalledTimes(3);
+});
+
+function step(tool: boolean) {
+  return { stream: new ReadableStream({
+    start(controller) {
+      controller.enqueue({ type: 'stream-start', warnings: [] });
+      if (tool) {
+        controller.enqueue({ type: 'tool-call', toolCallId: 't', toolName: 'wiki_read', input: '{}' });
+      } else {
+        controller.enqueue({ type: 'text-start', id: 'a' });
+        controller.enqueue({ type: 'text-delta', id: 'a', delta: '{"summary":"完成"}' });
+        controller.enqueue({ type: 'text-end', id: 'a' });
+      }
+      controller.enqueue({
+        type: 'finish', finishReason: tool ? 'tool-calls' : 'stop',
+        usage: { inputTokens: 11, outputTokens: 2, totalTokens: 13 },
+      });
+      controller.close();
+    },
+  }) };
+}
+
+it.each(['正文', '组合'].flatMap(kind => ['冲突', '取消', '完成'].map(reason => [kind, reason])))(
+  '%s 读工具后%s，仅结算已发请求并且只记一次总量',
+  async (kind, reason) => {
+    let cancelled = false;
+    transport.request.mockReset().mockImplementationOnce(async () => step(true)).mockImplementation(async () => step(false));
+    const chargeTokens = vi.fn();
+    const tool = {
+      name: 'wiki.read', description: 'read', source: 'builtin', sideEffect: 'none', inputSchema: z.object({}),
+      handler: vi.fn(async () => {
+        stopped = reason === '冲突';
+        cancelled = reason === '取消';
+        return 'ok';
+      }),
+    };
+    const ctx = {
+      job: { type: 'ingest' }, subject: { slug: 'general', id: 's' }, emit: vi.fn(),
+      toolRegistry: { resolve: () => [tool] }, budgetSnapshot: { maxSteps: 6 },
+      budget: { assertWithin: vi.fn(), chargeTokens }, cancelled: () => cancelled, assertCanDispatch,
+    } as unknown as AgentContext;
+    const skill: SkillTemplate = {
+      id: 'ingest-writer', name: 'writer', version: 1, description: 'test',
+      tools: ['wiki.read'], canDispatch: [], systemPrompt: 'test', outputSchema: kind === '正文' ? undefined : schema,
+    };
+    const result = await runAgentLoop({ skill, ctx, input: { slug: 'one' } }).catch(err => err);
+    expect(tool.handler).toHaveBeenCalledOnce();
+    if (reason === '冲突') expect(result).toBe(conflict);
+    if (reason === '取消') expect(result).toBeInstanceOf(AgentCancelled);
+    if (reason === '完成') expect(result.tokensUsed).toBe(26);
+    const count = reason === '完成' ? 2 : 1;
+    expect(transport.request).toHaveBeenCalledTimes(count);
+    expect(chargeTokens.mock.calls).toEqual([[13 * count]]);
+    expect(transport.usage).toHaveBeenCalledOnce();
+    expect(transport.usage).toHaveBeenCalledWith(expect.objectContaining({
+      subjectId: 's', inputTokens: 11 * count, outputTokens: 2 * count,
+    }));
+  },
+);

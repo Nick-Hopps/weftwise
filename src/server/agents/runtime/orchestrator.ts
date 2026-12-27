@@ -296,7 +296,10 @@ export async function runPipeline(opts: {
           if (opts.ctx.cancelled()) throw new AgentCancelled();
           const childCtx: AgentContext = {
             ...opts.ctx,
-            assertCanDispatch: checkStopped,
+            assertCanDispatch: () => {
+              checkStopped();
+              if (opts.ctx.cancelled()) throw new AgentCancelled();
+            },
             budget: withReservation(opts.ctx.budget, reservation),
             overlay: baseOverlay.snapshot(),
             parentRunId: opts.ctx.rootRunId,

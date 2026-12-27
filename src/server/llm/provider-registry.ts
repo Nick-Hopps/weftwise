@@ -9,7 +9,8 @@ import {
   streamText,
 } from 'ai';
 import { collectStreamText, collectStreamObject } from './stream-aggregate';
-import type { ModelMessage, Tool, LanguageModel } from 'ai';
+import type { ModelMessage, Tool } from 'ai';
+import { guardLanguageModel } from './dispatch-guard';
 import type { ZodType } from 'zod';
 import { isCliRoute, type LLMRouteOverride, type LLMTask, type ResolvedTaskRoute } from './config-schema';
 import { hasEmbeddingModel } from './route-options';
@@ -70,7 +71,7 @@ export function startCancelPolling(
   return { cleanup: () => clearInterval(timer), cancelledRef };
 }
 
-export function resolveModel(route: ResolvedTaskRoute, hooks?: CliHooks): LanguageModel {
+export function resolveModel(route: ResolvedTaskRoute, hooks?: CliHooks): ReturnType<typeof getLanguageModel> {
   return getLanguageModel(route, hooks);
 }
 
@@ -148,7 +149,7 @@ export interface StructuredOutputOptions {
    * 缺省或空数组时请求逐字段不变。调用方须确认所用路由的模型与 provider 真的能看图。
    */
   images?: StructuredOutputImage[];
-  /** 成功后收到本次调用的 token 用量；供调用方计入自己的预算（如 ingest 任务的 token 预算）。 */
+  /** 成功时回传用量。启用停派检查的 API 调用还要逐次结算已返回用量的格式错误响应。 */
   onUsage?: (usage: { inputTokens?: number; outputTokens?: number }) => void;
 }
 
@@ -229,7 +230,7 @@ export async function generateStructuredOutput<T>(
       options.assertCanDispatch?.();
       try {
         const result = await collectStreamObject(streamObject({
-          model: getLanguageModel(route, cli?.hooks),
+          model: guardLanguageModel(getLanguageModel(route, cli?.hooks), options.assertCanDispatch),
           schema,
           system: currentSystemPrompt,
           ...(options.images && options.images.length > 0
@@ -258,6 +259,11 @@ export async function generateStructuredOutput<T>(
         options.onUsage?.({ inputTokens: usage?.inputTokens, outputTokens: usage?.outputTokens });
         return result.object;
       } catch (err) {
+        // 采集即使已停止，也要先结算收到的响应。CLI 已自行记账。
+        if (!cli && options.assertCanDispatch && NoObjectGeneratedError.isInstance(err) && err.usage) {
+          recordCallUsage(route, err.usage, options.usageSubjectId);
+          options.onUsage?.({ inputTokens: err.usage.inputTokens, outputTokens: err.usage.outputTokens });
+        }
         if (attempt >= schemaRetries || !NoObjectGeneratedError.isInstance(err)) {
           throw cli ? safeCliError(err) : err;
         }

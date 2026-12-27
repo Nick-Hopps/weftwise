@@ -124,8 +124,14 @@ export interface CheckedFigureDeps {
     buildPrompt: (includeAspectRatio: boolean) => string;
     aspectRatio: FigureAspect;
     abortSignal?: AbortSignal;
+    assertCanDispatch?: () => void;
   }): Promise<{ bytes: Uint8Array }>;
-  check(args: { items: readonly string[]; image: StructuredOutputImage; abortSignal?: AbortSignal }): Promise<FigureCheckVerdict>;
+  check(args: {
+    items: readonly string[];
+    image: StructuredOutputImage;
+    abortSignal?: AbortSignal;
+    assertCanDispatch?: () => void;
+  }): Promise<FigureCheckVerdict>;
   toCheckImage(bytes: Uint8Array): Promise<StructuredOutputImage>;
   toStoredImage(bytes: Uint8Array, style?: FigureStyle): Promise<Uint8Array>;
 }
@@ -139,21 +145,22 @@ export function createCheckedFigureDeps(opts: {
 } = {}): CheckedFigureDeps {
   return {
     isCheckConfigured: isImageCheckConfigured,
-    generate: ({ buildPrompt, aspectRatio, abortSignal }) => generateImageBytes({
+    generate: ({ buildPrompt, aspectRatio, abortSignal, assertCanDispatch }) => generateImageBytes({
       buildPrompt,
       aspectRatio,
       abortSignal,
+      assertCanDispatch,
       onUsage: opts.onImageUsage,
       subjectId: opts.subjectId,
     }),
-    async check({ items, image, abortSignal }) {
+    async check({ items, image, abortSignal, assertCanDispatch }) {
       const result = await generateStructuredOutput(
         IMAGE_CHECK_TASK,
         FigureCheckSchema,
         FIGURE_CHECK_SYSTEM_PROMPT,
         buildFigureCheckUserPrompt(items),
         {},
-        { images: [image], abortSignal, usageSubjectId: opts.subjectId, onUsage: opts.onCheckUsage },
+        { images: [image], abortSignal, assertCanDispatch, usageSubjectId: opts.subjectId, onUsage: opts.onCheckUsage },
       );
       return figureCheckVerdict(result, items);
     },
@@ -231,6 +238,7 @@ export async function generateCheckedFigure(
         }),
         aspectRatio,
         abortSignal: input.abortSignal,
+        assertCanDispatch: input.assertCanDispatch,
       }));
     } catch (err) {
       rethrowIfCancelled(err);
@@ -274,7 +282,9 @@ async function checkWithRetry(
   for (let attempt = 0; attempt < 2; attempt += 1) {
     input.assertCanDispatch?.();
     try {
-      return await deps.check({ items: input.items, image, abortSignal: input.abortSignal });
+      return await deps.check({
+        items: input.items, image, abortSignal: input.abortSignal, assertCanDispatch: input.assertCanDispatch,
+      });
     } catch (err) {
       rethrowIfCancelled(err);
       lastError = err;

@@ -25,7 +25,8 @@ const mocks = vi.hoisted(() => ({
   })),
 }));
 
-vi.mock('ai', () => ({
+vi.mock('ai', async importOriginal => ({
+  wrapLanguageModel: (await importOriginal<typeof import('ai')>()).wrapLanguageModel,
   embedMany: mocks.embedMany,
   streamObject: mocks.streamObject,
   streamText: mocks.streamText,
