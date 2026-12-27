@@ -253,6 +253,52 @@ describe('runResearchImportJob（取文阶段）', () => {
     expect(getSource(row.sourceId!)).toBeTruthy();
   });
 
+  it('删除来源后在等锁清理期间取消，失败候选可重取，已取回的候选不变', async () => {
+    const urls = ['https://example.com/good', 'https://example.com/bad'];
+    const { subject, repo, queue, stored, coordinator } = await setup(urls);
+    const { getSource } = await import('../../db/repos/sources-repo');
+    const { acquireVaultLock } = await import('../../wiki/vault-mutex');
+    const { runResearchImportJob } = await import('../research-import-service');
+    const { reconcileResearchRun } = await import('../research-provenance-reconciler');
+    const { AgentCancelled } = await import('../../agents/runtime/errors');
+    const current = () => repo.findResearchRunById(stored.run.id, subject.id)!;
+    let removedId: string | null = null;
+    const release = await acquireVaultLock();
+    const pending = runResearchImportJob(coordinator, vi.fn(), {
+      fetchUrlSource: async url => {
+        if (url === urls[0]) return htmlFetch()(url);
+        removedId = current().deliveries[1].sourceId;
+        throw new Error('HTTP 404');
+      },
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(removedId).toBeTruthy();
+        expect(getSource(removedId!)).toBeFalsy();
+        expect(current().deliveries.map(d => d.status)).toEqual(['fetched', 'fetching']);
+      });
+      expect(queue.requestCancel(coordinator.id)).toBe('cancelled');
+      reconcileResearchRun(stored.run.id);
+    } finally {
+      release();
+      await expect(pending).rejects.toThrow(AgentCancelled);
+    }
+    const { run, deliveries } = current();
+    expect(run.status).toBe('awaiting-ingest');
+    expect(deliveries[1]).toMatchObject({ status: 'failed', sourceId: null });
+    repo.refetchResearchDeliveriesAtomic({
+      runId: run.id, subjectId: subject.id, expectedVersion: run.version,
+      candidateIds: [deliveries[1].candidateId], coordinatorJobId: 'refetch-after-rollback',
+    });
+    const fetch = htmlFetch();
+    const result = await runResearchImportJob(queue.claim('research-import')!, vi.fn(), { fetchUrlSource: fetch });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][0]).toBe(urls[1]);
+    expect(result.deliveries.map(d => d.status)).toEqual(['fetched', 'fetched']);
+    expect(result.deliveries[0].sourceId).toBe(deliveries[0].sourceId);
+    expect(getSource(result.deliveries[1].sourceId!)).toBeTruthy();
+  });
+
   it('逐候选取文：成功篇落 source + reader text 置 fetched，失败篇回滚 source 置 failed；run 停在 awaiting-ingest，零 ingest job', async () => {
     const urls = ['https://example.com/a', 'https://example.com/bad', 'https://example.com/c'];
     const { subject, repo, stored, coordinator } = await setup(urls);

@@ -389,13 +389,19 @@ export function deleteUnusedSourceAtomic(input: {
     RETURNING metadata_json
   `);
   return db.transaction(() => {
+    const now = new Date().toISOString();
     const deleted = remove.get({
       ...input, attempt: input.attempt ?? null,
-      researchClaimToken: input.researchClaimToken ?? null, now: new Date().toISOString(),
+      researchClaimToken: input.researchClaimToken ?? null, now,
     }) as { metadata_json: string } | undefined;
     if (!deleted) return false;
-    // 清理文件和 Git 时可能被取消。将回滚证据绑定到刚删除的来源，随同删除一起提交。
-    if (input.attempt !== undefined && !input.researchClaimToken) {
+    // 文件清理期间可能取消或被接管。删除来源与解除当前候选的引用必须一起提交。
+    if (input.researchClaimToken) {
+      const detached = db.prepare(`UPDATE research_candidate_ingests SET source_id = NULL, updated_at = ?
+        WHERE source_id = ? AND status = 'fetching' AND claim_token = ?`)
+        .run(now, input.sourceId, input.researchClaimToken);
+      if (detached.changes !== 1) throw new Error('Unexpected Research source owner during rollback');
+    } else if (input.attempt !== undefined) {
       // Health 重新采集的旧任务可能未携带 originUrl，优先保留本次删除的 URL 来源地址。
       db.prepare(`UPDATE jobs SET params_json = json_set(params_json, '$.rolledBackSourceId', ?,
           '$.originUrl', COALESCE(json_extract(?, '$.originUrl'), json_extract(params_json, '$.originUrl')))

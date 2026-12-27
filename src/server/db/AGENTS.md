@@ -32,7 +32,7 @@
 |------|------|
 | `repos/subjects-repo.ts` | Subject 与 `subject_appearance` 事务读写、生成 slug 在 IMMEDIATE 事务内避重，自动简介以 `subject_generated_descriptions` 单独标记来源，手填和清空时移除标记、描述生成候选页抽样、统计、入站引用检查、级联删除与 `getFallbackSubject` / `ensureDefaultSubject` / `ensureGeneralSubject` |
 | `repos/pages-repo.ts` | 页面 CRUD、FTS5 手动同步、图谱查询（`getSubjectGraph`）、工作区跨/单主题搜索（`searchWorkspacePages`）、最近阅读与目录/别名映射 |
-| `repos/sources-repo.ts` | Source 持久化、同主题 hash 查重、页面关联（`page_sources`）、孤儿来源查询与完整性核查。采集清理复核单源、多源、研究交付、页面与同名原件，Research 取文回滚要求本轮有效、候选租约有效且无其他交付依赖，普通 URL 采集回滚会保护已取回但尚未确认采集的 Research 正文，校验执行轮次，并在删源事务内记录对应的 `rolledBackSourceId` 和 URL。`recordIngestSnapshots` 将核查快照 ID 与任务关联，区分采集创建的原件与外部原件 |
+| `repos/sources-repo.ts` | Source 持久化、同主题 hash 查重、页面关联（`page_sources`）、孤儿来源查询与完整性核查。采集清理复核单源、多源、研究交付、页面与同名原件，Research 取文回滚要求本轮有效、候选租约有效且无其他交付依赖。删除来源时在同一事务解除该候选的来源引用，允许取消后重取。普通 URL 采集回滚会保护已取回但尚未确认采集的 Research 正文，校验执行轮次，并在删源事务内记录对应的 `rolledBackSourceId` 和 URL。`recordIngestSnapshots` 将核查快照 ID 与任务关联，区分采集创建的原件与外部原件 |
 | `repos/jobs-repo.ts` | 任务入队/领取/心跳 fencing/终态/重排/取消、采集概览、原子去重创建、同源 JSON 表达式查询与 `getJobStreamSnapshot` / `job_events` rowid 续播。已进入 pending 或已应用的 Wiki 操作阻止取消对应采集。取消时仅为已有采集断点写入 `checkpointsRetained` 标记。同源手动重采遇到正文冲突时新建任务，避免循环复用过期稿 |
 | `repos/task-center-repo.ts` | 顶栏任务摘要（`taskOverview`）、批量补查（`trackedTasks`）与跨主题分页/中英文搜索（`taskPage`） |
 | `repos/checkpoints-repo.ts` | Ingest/re-enrich 断点 CRUD、尝试轮次隔离与只读采集预览断点读取。已取消采集仅展示带保留标记的进度，旧版迟到断点不可复用。`page-state` 存储每页的执行轮次和写作原文版本。`activeIngestPages` 只计同主题、同轮次且租约未过期的执行者。该记录和 `path-summary` 随断点清理，排除在取消标记、可继续任务筛选、进度和预览目录之外 |

@@ -33,7 +33,7 @@
 | `source-presentation.ts` | 展示标题/描述归一化、读取与首段提取（侧栏 Sources 唯一展示源） |
 | `prompt-source.ts` | 「主题研究」提示词简报 `kind: 'prompt'` 来源文件名与引用读写 |
 | `source-staleness.ts` | `isSourceStale` 统一判定来源缺失或哈希漂移（lint 与 `wiki.inspect` 共用），`matchesSourceHash` 校验原始字节，含带 URL 的旧网页快照 |
-| `source-rollback.ts` | URL 取原文失败的原子回滚与孤立来源安全清理。采集回滚核验发起轮次，在等待文件清理前保存可重抓的来源 ID，并保留其他已取消采集仍依赖的来源。Research 取文还须凭当前候选租约才能回滚其独占的新来源 |
+| `source-rollback.ts` | URL 取原文失败的原子回滚与孤立来源安全清理。采集回滚核验发起轮次，在等待文件清理前保存可重抓的来源 ID，并保留其他已取消采集仍依赖的来源。Research 取文还须凭当前候选租约才能回滚其独占的新来源。删源时同步解除候选引用，文件清理被中断也能重取 |
 | `source-dedup-cleanup.ts` | 重复 source sidecar 的 vault 清理与启动期对账补偿 |
 
 ### URL 安全抓取与认证
