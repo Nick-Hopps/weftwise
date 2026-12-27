@@ -11,6 +11,7 @@
  */
 import { NoObjectGeneratedError } from 'ai';
 import type { Subject } from '@/lib/contracts';
+import { mapConcurrent } from '@/lib/concurrency';
 import { generateStructuredOutput } from '@/server/llm/provider-registry';
 import { resolveTask } from '@/server/llm/task-router';
 import type { PromptContext } from '@/server/llm/prompts/prompt-context';
@@ -319,32 +320,27 @@ export async function generatePathSummaries(
 ): Promise<Map<string, string>> {
   const ctx = promptContext(subject, options.language);
   const out = new Map<string, string>();
-  let next = 0;
-
-  const worker = async () => {
-    while (next < pages.length) {
-      const page = pages[next++];
-      try {
-        const result = await generateStructuredOutput(
-          SUMMARY_TASK,
-          PathSummarySchema,
-          PATH_SUMMARY_SYSTEM_PROMPT,
-          buildPathSummaryUserPrompt({ title: page.title, body: page.body }, ctx),
-          {},
-          { usageSubjectId: subject.id, abortSignal: options.abortSignal, schemaRetries: 2 },
-        );
-        const note = stripWikiLinks(result.pathSummary).trim();
-        if (note) out.set(page.slug, note);
-      } catch (err) {
-        if (options.abortSignal?.aborted) throw err;
-        const explained = explainReasoningExhaustion(err, SUMMARY_TASK);
-        options.onWarning?.(
-          `reading-path: failed to generate path summary for "${page.slug}": ${explained instanceof Error ? explained.message : String(explained)}`,
-        );
-      }
+  await mapConcurrent(pages, SUMMARY_CONCURRENCY, async page => {
+    options.abortSignal?.throwIfAborted();
+    try {
+      const result = await generateStructuredOutput(
+        SUMMARY_TASK,
+        PathSummarySchema,
+        PATH_SUMMARY_SYSTEM_PROMPT,
+        buildPathSummaryUserPrompt({ title: page.title, body: page.body }, ctx),
+        {},
+        { usageSubjectId: subject.id, abortSignal: options.abortSignal, schemaRetries: 2 },
+      );
+      options.abortSignal?.throwIfAborted();
+      const note = stripWikiLinks(result.pathSummary).trim();
+      if (note) out.set(page.slug, note);
+    } catch (err) {
+      if (options.abortSignal?.aborted) throw err;
+      const explained = explainReasoningExhaustion(err, SUMMARY_TASK);
+      options.onWarning?.(
+        `reading-path: failed to generate path summary for "${page.slug}": ${explained instanceof Error ? explained.message : String(explained)}`,
+      );
     }
-  };
-
-  await Promise.all(Array.from({ length: Math.min(SUMMARY_CONCURRENCY, pages.length) }, worker));
+  });
   return out;
 }

@@ -106,6 +106,8 @@ export async function commitPending(
   ctx: AgentContext,
   supplied: ChangesetEntry[],
   webSources?: { links: Array<{ sourceId: string; pageSlugs: string[] }>; extraStagePaths: string[] },
+  /** 在 Saga 持锁登记前检查采集元页基准。失败时尚无写入，调用方可重算元页。 */
+  assertMetadataCurrent?: () => void,
 ): Promise<IngestResult> {
   if (ctx.committed.value) {
     throw new Error('commitPending already invoked in this run');
@@ -177,6 +179,7 @@ export async function commitPending(
     ? await applyChangeset(changeset, sourceOps, {
         assertBaseVersion: () => {
           if (ctx.cancelled()) throw new AgentCancelled();
+          assertMetadataCurrent?.();
         },
       })
     : await applyChangeset(changeset, sourceOps);

@@ -135,9 +135,10 @@ vi.mock('../../agents/runtime/commit-pending', () => ({
 }));
 
 // overlay.readPage 会触碰 fs/vault —— finalize 读现有 index/log 时用，stub 成"不存在"。
+const mockOverlayRead = vi.fn(async (_subject: string, _slug: string): Promise<{ markdown: string } | null> => null);
 vi.mock('../../agents/runtime/overlay-vault', () => ({
   createOverlayVault: () => ({
-    readPage: async () => null,
+    readPage: mockOverlayRead,
     search: async () => [],
     putEntries: () => {},
     snapshot: () => ({}),
@@ -329,6 +330,46 @@ describe('ingest-service', () => {
       pipelineWritingPageA();
       await handlers.get('ingest')!(makeJob(), vi.fn());
       expect(enqueueMocks.tryEnqueueReadingPath).not.toHaveBeenCalled();
+    });
+
+    it('排序摘要、旧页读取与引用抓取可以交叠，保存要等到它们全部完成', async () => {
+      const { extractContent } = await import('../../search/web-search');
+      const { saveRawSource } = await import('../../sources/source-store');
+      const url = 'https://example.org/parallel';
+      mockCitedSources.mockReturnValueOnce([{ title: '引用', citedBy: ['a'], fallbackContent: '摘要', url }]);
+      vi.mocked(saveRawSource).mockClear();
+      mockOverlayRead.mockClear();
+      let releaseSummary!: () => void;
+      let releaseFetch!: () => void;
+      const summary = new Promise<void>(resolve => { releaseSummary = resolve; });
+      const fetch = new Promise<void>(resolve => { releaseFetch = resolve; });
+      const started: string[] = [];
+      readingPath.generatePathSummaries.mockImplementationOnce(async () => {
+        started.push('summary');
+        await summary;
+        return new Map([['a', '摘要']]);
+      });
+      vi.mocked(extractContent).mockImplementationOnce(async () => {
+        started.push('fetch');
+        await fetch;
+        return [{ url, content: '引用全文' }];
+      });
+      pipelineWritingPageA();
+      const pending = handlers.get('ingest')!(makeJob(), vi.fn());
+      await new Promise(resolve => setImmediate(resolve));
+      expect.soft(new Set(started)).toEqual(new Set(['summary', 'fetch']));
+      expect.soft(mockOverlayRead).toHaveBeenCalledWith('general', 'existing-a');
+      expect(mockOverlayRead).not.toHaveBeenCalledWith('general', 'a');
+      expect(readingPath.computeReadingPath).not.toHaveBeenCalled();
+      releaseSummary();
+      await new Promise(resolve => setImmediate(resolve));
+      expect(readingPath.computeReadingPath).toHaveBeenCalledTimes(1);
+      expect(saveRawSource).not.toHaveBeenCalled();
+      expect(mockCommitPending).not.toHaveBeenCalled();
+      releaseFetch();
+      await pending;
+      expect(saveRawSource).toHaveBeenCalledTimes(1);
+      expect(mockCommitPending).toHaveBeenCalledTimes(1);
     });
 
     it('M1：本批页摘要生成失败时，用 pending 内容里已有的 pathSummary 参与排序', async () => {

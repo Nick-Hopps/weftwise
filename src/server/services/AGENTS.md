@@ -17,7 +17,7 @@
 - **PendingAction 审批闭环**：`pending-action-service.ts` 规范化并哈希服务端 payload，批准前零写入/零生图；批准时原子 claim、重算 plan 与 `expectedPreHead`，陈旧返回 409 并刷新预览；workflow 启停与 `applied` 在同一 SQLite IMMEDIATE 事务提交。
 - **Health 处置与归因**：`remediation-service.ts` 对 `lintJobId` 做 CAS 与原子去重；`remediation-status.ts` 只移除已确认 `fixed` 的 finding，`skipped` / `failed` 留在未解决列表标注真实状态；Fix 写白名单对 `contradiction` 并入 `evidence[].pageSlug`，`missing-crossref` 复检走确定性 `hasSameSubjectLinkTo`，Curate 孤页归因走入链检查而非 `touchedSlugs`。
 - **Research 两段审批（Phase 2C）**：discovery 持久化稳定 run/candidate 快照 → 用户按 candidate ID 批准取文（`research-import-service` 置 `awaiting-ingest`）→ 用户确认已取文候选入队单个多源 `ingest` job；reconciler 幂等对账 delivery lineage 与逐 finding 终态。
-- **Ingest 收口边界**：`ingest-service.ts::finalizeIngest` 在 service 层确定性渲染 `index.md` / `log.md`（零 LLM）、刷新 `pathSummary` 与主题学习路线清单、导入核查网页源，并经 `commitPending` 一次 Saga 提交。只有 Tavily 引用（含未记服务的旧断点）在仍选用 Tavily 时才尝试提取全文，其余保留链接和摘要。
+- **Ingest 收口边界**。`finalizeIngest` 同时准备引用正文、排序摘要（最多 4 个）与旧页读取（最多 8 个）。只有 Tavily 引用（含未记服务的旧断点）在仍选用 Tavily 时才尝试提取全文，其余保留链接和摘要。等待准备完成并校验执行轮次后才保存来源。提交前按最新页面和清单修复排序，确定性渲染 `index.md` 与 `log.md`，经 `commitPending` 一次 Saga 提交。锁内基准变更时最多重算 4 次，不重新调用模型、抓取或保存来源。
 
 ## 成员清单
 

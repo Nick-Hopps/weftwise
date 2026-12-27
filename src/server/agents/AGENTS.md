@@ -46,7 +46,7 @@
 | `runtime/verify-page.ts` | 两段式联网核查（triage → 按页固定所选服务搜索 → apply）、在 `CitedSource.provider` 记录检索服务供续传、`selfCheckedEntry` 定位编辑与降级链 |
 | `runtime/supplement-page.ts` | Re-enrich 难点探针驱动正文缺口补全（校验 → 重写一次 → 回落原文） |
 | `runtime/supplement-guard.ts` | Re-enrich 补讲保真护栏（转发 `wiki/rewrite-fidelity.ts`） |
-| `runtime/commit-pending.ts` | Service-level 暂存提交入口：合并 `ctx.pending ∪ [index, log]` 并调用 Saga |
+| `runtime/commit-pending.ts` | 合并暂存页与元页并调用 Saga，采集在持锁登记前检查执行权与可选的元页基准 |
 
 ### Skill 加载与注册（`skills/`）
 

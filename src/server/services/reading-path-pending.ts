@@ -15,6 +15,7 @@ export async function withCancelSignal<T>(
   cancelled: () => boolean,
   fn: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
+  if (cancelled()) throw new AgentCancelled();
   const controller = new AbortController();
   const timer = setInterval(() => {
     if (cancelled()) controller.abort();

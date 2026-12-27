@@ -211,6 +211,34 @@ describe('computeReadingPath 评审修正（I2 / I3 / M2 / M5）', () => {
 });
 
 describe('generatePathSummaries', () => {
+  it('中途取消后不启动排队的摘要，等待在途调用退出', async () => {
+    const controller = new AbortController();
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const requests: number[] = [];
+    llm.generateStructuredOutput.mockImplementation(async () => {
+      requests.push(requests.length);
+      if (requests.length === 1) {
+        await Promise.resolve();
+        controller.abort();
+        throw new Error('aborted');
+      }
+      await wait;
+      return { pathSummary: '迟到的摘要' };
+    });
+    let finished = false;
+    const result = generatePathSummaries(subject,
+      Array.from({ length: 8 }, (_, i) => ({ slug: String(i), title: String(i), body: 'page' })),
+      { language: 'zh', abortSignal: controller.signal },
+    ).catch(error => { finished = true; return error; });
+    await new Promise(resolve => setImmediate(resolve));
+    expect.soft(finished).toBe(false);
+    release();
+    expect(await result).toMatchObject({ message: 'aborted' });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(requests).toHaveLength(4);
+  });
+
   it('逐页调用 reading-path:summary，单页失败跳过并告警', async () => {
     llm.generateStructuredOutput.mockImplementation(async (_t, _s, _sys, user: string) => {
       if (user.includes('BAD')) throw new Error('nope');
