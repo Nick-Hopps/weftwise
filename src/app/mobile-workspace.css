@@ -274,7 +274,7 @@
     padding-bottom: 0;
   }
   [data-viewport-reduced] .chat-composer { padding-block: 4px 8px; }
-  /* 旋转后即使系统收起键盘，也按可见整行限制上一次输入写入的高度。 */
+  /* 键盘开合时只改变行数。改变行高会让原有 scrollTop 截断已选中的那一行。 */
   .chat-input textarea {
     margin-block: 4px;
     padding-block: 0;
@@ -473,7 +473,7 @@
   .chat-composer > .chat-draft-switch { margin-bottom: 0; }
   [data-viewport-reduced] .chat-composer:has(> [role="alert"]) > .chat-draft-switch { display: none; }
   [data-viewport-reduced] .chat-pending:has(+ .chat-composer:focus-within) { display: none; }
-  .chat-input textarea { margin-block: 0; line-height: 20px; }
+  .chat-input textarea { margin-block: 0; }
   [data-motion="sheet"] .chat-composer [data-motion="popover"] {
     bottom: 6px;
     max-height: calc(100% - 12px);
@@ -592,8 +592,8 @@
   [data-viewport-reduced] .chat-input textarea {
     align-self: flex-start;
     margin-top: 3px;
-    max-height: 24px;
-    line-height: 24px;
+    max-height: 22px;
+    max-height: 1lh;
   }
 }
 /* 上下分屏按扣除顶栏、标题和提示后的实际面板空间取舍，避免顶栏恢复时挤掉源码。 */
