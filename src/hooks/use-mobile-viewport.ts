@@ -3,7 +3,7 @@
 import { useLayoutEffect } from 'react';
 
 // 缩短或重新折行时仅跟随末尾光标，选区和中段编辑交给系统。
-function revealDraftEnd(field: Element) {
+export function revealDraftEnd(field: Element) {
   if (
     field instanceof HTMLTextAreaElement && field === document.activeElement &&
     field.selectionStart === field.value.length

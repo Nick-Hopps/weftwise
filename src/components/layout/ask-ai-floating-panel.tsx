@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { PanelRightOpen, PanelsTopLeft, Minus, Sparkles, X } from 'lucide-react';
 import { usePointerDrag } from '@/hooks/use-pointer-drag';
 import { useMatchesMobile } from '@/hooks/use-matches-mobile';
+import { revealDraftEnd } from '@/hooks/use-mobile-viewport';
 import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { IconButton } from '@/components/ui/icon-button';
@@ -83,7 +84,13 @@ export function AskAiFloatingPanel({
     const active = document.activeElement;
     if (active instanceof HTMLElement && pending?.contains(active)) active.blur();
     pending?.removeAttribute('data-keyboard-editing');
-    panel.querySelector<HTMLTextAreaElement>('textarea[data-initial-focus]')?.focus({ preventScroll: true });
+    const question = panel.querySelector<HTMLTextAreaElement>('textarea[data-initial-focus]');
+    if (!question) return;
+    question.focus({ preventScroll: true });
+    // 恢复时键盘高度可能不变，无法靠视口变化露出长草稿末行。
+    if (!question.value) return;
+    const frame = requestAnimationFrame(() => revealDraftEnd(question));
+    return () => cancelAnimationFrame(frame);
   }, [invocationId, open, panelRef]);
 
   useEffect(() => {

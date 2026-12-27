@@ -430,6 +430,9 @@ it('恢复有研究提纲的问答时，焦点回到普通问题并保留两处�
   const question = screen.getByRole('textbox', { name: 'Ask a question…' });
   fireEvent.change(brief, { target: { value: 'Updated brief' } });
   fireEvent.change(question, { target: { value: 'My question' } });
+  const draft = question as HTMLTextAreaElement;
+  Object.defineProperty(draft, 'scrollHeight', { value: 220 });
+  draft.setSelectionRange(draft.value.length, draft.value.length);
   const pending = brief.closest('.chat-pending')!;
   act(() => brief.focus());
   pending.setAttribute('data-keyboard-editing', '');
@@ -437,12 +440,17 @@ it('恢复有研究提纲的问答时，焦点回到普通问题并保留两处�
   fireEvent.click(screen.getByRole('button', { name: 'Restore conversation' }));
   expect(pending.hasAttribute('data-keyboard-editing')).toBe(false);
   expect(document.activeElement).toBe(question);
+  await waitFor(() => expect(draft.scrollTop).toBeGreaterThan(0));
+  draft.setSelectionRange(1, 5);
+  draft.scrollTop = 16;
   // 面板保持打开时再次调用提问入口，也要退出提纲编辑布局。
   act(() => brief.focus());
   pending.setAttribute('data-keyboard-editing', '');
   act(() => useUIStore.getState().openAskAi());
   expect(pending.hasAttribute('data-keyboard-editing')).toBe(false);
   expect(document.activeElement).toBe(question);
+  await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+  expect([draft.selectionStart, draft.selectionEnd, draft.scrollTop]).toEqual([1, 5, 16]);
   expect(screen.getByDisplayValue('Updated brief')).toBe(brief);
   expect(screen.getByDisplayValue('My question')).toBe(question);
 });
