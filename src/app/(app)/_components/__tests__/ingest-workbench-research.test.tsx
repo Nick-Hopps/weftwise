@@ -644,6 +644,7 @@ describe('采集页', () => {
     const row = (id: string) => ({ id, type: 'ingest', status: 'completed', subjectId: SUBJECT_ID, attemptCount: 1 });
     let done = false;
     let uploads = 0;
+    let recovered = 0;
     vi.mocked(fetch).mockImplementation(async (url, init) => {
       if (String(url) === '/api/ingest') {
         const file = (init?.body as FormData).get('file') as File;
@@ -655,7 +656,9 @@ describe('采集页', () => {
         return json({ active: [], recent: done ? [row('b')] : [], attention: [] });
       }
       if (String(url).startsWith('/api/jobs?view=tracked')) {
-        return json(new URL(String(url), location.href).searchParams.getAll('id').filter(id => id === 'c').map(row));
+        const extra = new URL(String(url), location.href).searchParams.getAll('id').filter(id => id === 'c');
+        recovered += extra.length;
+        return json(extra.map(row));
       }
       return original(url, init);
     });
@@ -678,8 +681,14 @@ describe('采集页', () => {
     await screen.findByRole('tab', { name: /a.md/ });
     await poll();
     await poll();
-    expect(await screen.findByRole('tab', { name: /b.md.*已完成/ })).toBeTruthy();
-    expect(screen.getByRole('tab', { name: /c.md.*已完成/ })).toBeTruthy();
+    // b 的摘要可能先渲染。等本轮补查也反映到标签上，期间无需再查一次。
+    const replies = recovered;
+    expect(replies).toBeGreaterThan(0);
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /b.md.*已完成/ })).toBeTruthy();
+      expect(screen.getByRole('tab', { name: /c.md.*已完成/ })).toBeTruthy();
+    });
+    expect(recovered).toBe(replies);
     expect(stream.subscribed.mock.calls).toEqual([['a']]);
     expect(uploads).toBe(3);
   });
