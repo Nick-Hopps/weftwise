@@ -65,12 +65,16 @@ export function createIngestSummaries(ctx: AgentContext, readLanguage: () => str
   let active = 0;
   let stopped = false;
   let failure: { error: unknown } | undefined;
+  const stop = (error: unknown) => { failure ??= { error }; };
+  const check = () => {
+    if (failure) throw failure.error;
+    if (stopped || ctx.cancelled()) throw new AgentCancelled();
+  };
 
   async function work(checkStopped?: () => void) {
     const assertCanDispatch = () => {
       checkStopped?.();
-      if (failure) throw failure.error;
-      if (stopped || ctx.cancelled()) throw new AgentCancelled();
+      check();
     };
     active++;
     try {
@@ -88,7 +92,7 @@ export function createIngestSummaries(ctx: AgentContext, readLanguage: () => str
         if (note) summaries.set(slug, note);
       }
     } catch (error) {
-      failure ??= { error };
+      stop(error);
     } finally {
       active--;
     }
@@ -99,6 +103,8 @@ export function createIngestSummaries(ctx: AgentContext, readLanguage: () => str
   }
 
   return {
+    stop,
+    assertCanDispatch: check,
     onFinalPage(entry: ChangesetEntry, spare: number, checkStopped: () => void) {
       if (known.has(entry)) return;
       const page = summaryInput(entry, ctx.subject.slug);
@@ -146,9 +152,11 @@ export async function refreshPendingPathSummaries(
       {
         language, abortSignal: signal, onWarning: (message) => ctx.emit(warnEvent, message),
         checkpoint: early ? ctx.checkpoint?.pathSummaries : undefined,
+        assertCanDispatch: early?.assertCanDispatch,
       },
     ),
   );
+  early?.assertCanDispatch();
   for (const item of batch) {
     if (item.entry.content == null) continue;
     const { data, body } = item;

@@ -242,6 +242,40 @@ describe('provider-registry usage 记账', () => {
     await early.drain();
     expect(mocks.streamObject).toHaveBeenCalledOnce();
     expect(conflict.message).toBe('page changed');
+    expect(mocks.recordUsage).toHaveBeenCalledOnce();
+    expect(mocks.recordUsage).toHaveBeenCalledWith(expect.objectContaining({ inputTokens: 10, outputTokens: 5 }));
+  });
+
+  it.each(['常规摘要', '排序'])('%s 在首次请求返回无效响应前取消，也不追加请求', async phase => {
+    const { createIngestSummaries, refreshPendingPathSummaries } = await import('../../services/reading-path-pending');
+    const { computeReadingPath } = await import('../../services/reading-path-service');
+    const { AgentCancelled } = await import('../../agents/runtime/errors');
+    let cancelled = false;
+    const ctx = {
+      subject: { id: 's1', slug: 'music', name: '乐理', description: '' },
+      emit: vi.fn(), cancelled: () => cancelled,
+      pending: { entries: [{ action: 'create', path: 'wiki/music/a.md', content: '---\ntitle: A\n---\n\n正文' }] },
+    } as unknown as import('../../agents/types').AgentContext;
+    const invalid = new NoObjectGeneratedError({
+      message: 'invalid', response: {} as never, text: '{}',
+      usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 }, finishReason: 'stop',
+    });
+    mocks.streamObject.mockImplementation(() => {
+      cancelled = true;
+      return streamObjectResultStub({ rejectWith: invalid });
+    });
+    const early = createIngestSummaries(ctx, () => 'zh');
+    const result = phase === '常规摘要'
+      ? refreshPendingPathSummaries(ctx, 'zh', 'ingest:warn', early)
+      : computeReadingPath({
+          subject: ctx.subject, language: 'zh', previousOrder: ['a'], newSlugs: ['b'],
+          pages: ['a', 'b'].map(slug => ({ slug, title: slug, summary: '' })),
+          assertCanDispatch: () => { if (cancelled) throw new AgentCancelled(); },
+        });
+    const error = await result.catch(err => err);
+    expect(mocks.streamObject).toHaveBeenCalledOnce();
+    expect(error).toBeInstanceOf(AgentCancelled);
+    expect(mocks.recordUsage).toHaveBeenCalledOnce();
   });
 
   it('非结构化输出错误不重试', async () => {

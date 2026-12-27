@@ -747,9 +747,15 @@ async function resolveIngestReadingPath(
     refreshPendingPathSummaries(ctx, wikiLanguage, 'ingest:warn', early),
     mapConcurrent(pages, STORED_PAGE_READ_CONCURRENCY, async page => {
       if (pending.has(page.slug)) return;
-      if (ctx.cancelled()) throw new AgentCancelled();
-      const existing = await ctx.overlay.readPage(ctx.subject.slug, page.slug);
-      return existing ? parseFrontmatter(existing.markdown).data.pathSummary : undefined;
+      early.assertCanDispatch();
+      try {
+        const existing = await ctx.overlay.readPage(ctx.subject.slug, page.slug);
+        return existing ? parseFrontmatter(existing.markdown).data.pathSummary : undefined;
+      } catch (error) {
+        // 在等其余读取完成之前通知摘要执行者，避免它们继续领页或重试。
+        early.stop(error);
+        throw error;
+      }
     }),
   ]);
   const pathPages: ReadingPathPage[] = pages.map((page, i) => {
@@ -766,6 +772,7 @@ async function resolveIngestReadingPath(
         previousOrder: previous.order,
         newSlugs: createdSlugs,
         abortSignal: signal,
+        assertCanDispatch: early.assertCanDispatch,
       }),
     );
     for (const w of result.warnings) warn(w);

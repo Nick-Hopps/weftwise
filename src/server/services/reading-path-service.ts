@@ -58,6 +58,7 @@ export interface ComputeReadingPathInput {
   /** 本次新建的页；不在旧清单中的页也一并视为新页 */
   newSlugs: readonly string[];
   abortSignal?: AbortSignal;
+  assertCanDispatch?: () => void;
 }
 
 export interface ReadingPathResult {
@@ -164,7 +165,9 @@ export async function computeReadingPath(input: ComputeReadingPathInput): Promis
     titleItemTokens: allSlugs.map((s) => titleTokens.get(s)!),
     slugTokens: allSlugs.map((s) => countTokens(JSON.stringify(s)) + 1),
   });
-  const callOptions = { usageSubjectId: subject.id, abortSignal, schemaRetries: 2 };
+  const callOptions = {
+    usageSubjectId: subject.id, abortSignal, schemaRetries: 2, assertCanDispatch: input.assertCanDispatch,
+  };
   const warnings: string[] = [];
 
   const fullRerank = async (slugs: readonly string[], currentOrder: readonly string[], fresh: readonly string[]) => {
@@ -215,6 +218,7 @@ export async function computeReadingPath(input: ComputeReadingPathInput): Promis
 
   let usedRetrieval = false;
   while (pending.length > 0) {
+    input.assertCanDispatch?.();
     const titleCost = order.reduce((sum, s) => sum + titleTokens.get(s)!, 0);
     const useTitle = titleCost < capacity.inputBudget * 0.5 || order.length <= capacity.k;
     let anchors: string[];
@@ -229,7 +233,10 @@ export async function computeReadingPath(input: ComputeReadingPathInput): Promis
       // 先按检索候选的最大开销定批，再为这批检索锚点
       const retrievalCost = capacity.k * Math.max(...order.map((s) => titleTokens.get(s)!));
       fillBatch(batch, pending, retrievalCost, capacity, fullTokens);
-      anchors = await retrievalAnchors(subject.id, batch.map((s) => ({ slug: s, title: titleOf(s), pathSummary: routingText(bySlug.get(s)!) })), order, capacity.k);
+      anchors = await retrievalAnchors(
+        subject.id, batch.map((s) => ({ slug: s, title: titleOf(s), pathSummary: routingText(bySlug.get(s)!) })),
+        order, capacity.k, input.assertCanDispatch,
+      );
       if (anchors.length < Math.min(capacity.k, order.length)) {
         warnings.push('reading-path: retrieval returned too few candidates; padded with the tail of the current order');
       }
@@ -293,11 +300,13 @@ async function retrievalAnchors(
   newItems: readonly { slug: string; title: string; pathSummary: string }[],
   order: readonly string[],
   k: number,
+  assertCanDispatch?: () => void,
 ): Promise<string[]> {
   const orderSet = new Set(order);
   const picked = new Set<string>();
   for (const item of newItems) {
     if (picked.size >= k) break;
+    assertCanDispatch?.();
     const hits = await hybridRankSlugs(subjectId, `${item.title} ${item.pathSummary}`, k);
     for (const slug of hits) {
       if (picked.size >= k) break;
@@ -326,6 +335,7 @@ export async function generatePathSummaries(
   const out = new Map<string, string>();
   await mapConcurrent(pages, SUMMARY_CONCURRENCY, async page => {
     options.abortSignal?.throwIfAborted();
+    options.assertCanDispatch?.();
     const prompt = buildPathSummaryUserPrompt({ title: page.title, body: page.body }, ctx);
     // 提示会截断长文。校验包含完整正文，避免只改了文末仍命中旧摘要。
     const inputHash = options.checkpoint && createHash('sha256')
