@@ -43,7 +43,7 @@
 | `markdown.ts` | `parseWikiDocument` / `serializeWikiDocument` 组合 frontmatter 与 wikilinks |
 | `wikilinks.ts` | 全应用 wikilink 解析、规范化与 `hasSameSubjectLinkTo` 单一真实源 |
 | `title-resolver.ts` | `buildTitleResolver` / `projectedPageDirectory`：按目标主题隔离并支持同批投影的标题查找 |
-| `page-identity.ts` | path ↔ `(subject, slug)` 互转、`assertCanonicalPageSlug`、`deriveUniqueSlug`、`META_PAGE_SLUGS` |
+| `page-identity.ts` | path ↔ `(subject, slug)` 互转、`assertCanonicalPageSlug`、`fitsPageFileNames`（逐段检查 UTF-8 字节数，末段计入 `.md`）、`deriveUniqueSlug`、`META_PAGE_SLUGS` |
 | `locate-page.ts` | `/wiki/<slug>` 页面定位组合逻辑（当前主题 → alias → 唯一跨主题回退 → elsewhere → 404） |
 | `page-subject-fallback.ts` | 无显式 `?s=` 且恰有唯一其他主题命中时的纯回退判定 |
 | `meta-pages.ts` | `index.md` / `log.md` 确定性渲染（按学习路线排序、零 LLM）与改名换标题 `retitleMetaPage` |

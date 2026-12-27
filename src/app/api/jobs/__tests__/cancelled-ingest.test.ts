@@ -199,14 +199,18 @@ it.each(['增量索引', '全量重建', '手改原文', '后续提交'])('旧�
   expect(checkpoints.getProgress(job.id)?.writerPages).toBe(1);
 });
 
-it.each(['失败重试', '取消后继续'])('存量计划含重复页时%s需要确认从头采集，确认前不动原断点', async mode => {
+it.each([
+  ['失败重试', '重复页'], ['取消后继续', '重复页'],
+  ['失败重试', '超长页名'], ['取消后继续', '超长页名'],
+])('存量计划%s遇到%s需要确认从头采集，确认前不动原断点', async (mode, invalid) => {
   const { job, jobs, checkpoints, cancel, resume } = await setup();
   const { POST } = await import('../[id]/retry/route');
   const retry = (allowRestart: boolean) => POST(new NextRequest('http://localhost/api/jobs/' + job.id + '/retry', {
     method: 'POST', body: JSON.stringify({ allowRestart }),
   }), { params: Promise.resolve({ id: job.id }) });
   jobs.claimNextJob();
-  checkpoints.putCheckpoint(job.id, 'plan', '', { plan: { pages: [{ slug: 'a' }, { slug: 'a' }] } });
+  const slug = invalid === '重复页' ? 'a' : 'a'.repeat(253);
+  checkpoints.putCheckpoint(job.id, 'plan', '', { plan: { pages: [{ slug: 'a' }, { slug }] } });
   checkpoints.putCheckpoint(job.id, 'writer-page', 'a', { action: 'create', content: '原稿', path: 'wiki/general/a.md' });
   if (mode === '失败重试') jobs.failJob(job.id, new Error('Duplicate writer'), 1);
   else cancel();

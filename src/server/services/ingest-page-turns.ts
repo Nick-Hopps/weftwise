@@ -1,6 +1,7 @@
 import type { Job, Subject, WikiPage } from '@/lib/contracts';
 import type { AgentContext } from '../agents/types';
 import { AgentCancelled } from '../agents/runtime/errors';
+import { InvalidIngestPlanError } from '../agents/runtime/ingest-plan';
 import type { PageTurns } from '../agents/runtime/orchestrator';
 import { activeIngestPages, ingestPageStates, putCheckpoint } from '../db/repos/checkpoints-repo';
 import { writeForAttempt } from '../db/repos/jobs-repo';
@@ -115,7 +116,11 @@ export function beginIngestPages(
     },
     async start(index) {
       const slug = slugs[index];
-      const page = await ctx.overlay.readPage(subject.slug, slug);
+      const page = await ctx.overlay.readPage(subject.slug, slug).catch((error: NodeJS.ErrnoException) => {
+        // 目录分段合法时，完整路径仍有可能超过当前文件系统的限制。
+        if (error.code === 'ENAMETOOLONG') throw new InvalidIngestPlanError();
+        throw error;
+      });
       const base = page ? contentHash(page.markdown) : null;
       const pos = existingPages.findIndex(p => p.slug === slug);
       if ((bases.has(slug) && bases.get(slug) !== base) || (!page && pos !== -1)) {

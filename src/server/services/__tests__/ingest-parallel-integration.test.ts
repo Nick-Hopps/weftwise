@@ -312,7 +312,7 @@ it.each(['url', 'raw'] as const)('长文 %s 规划失败后，仅可复用分块
   expect(count()).toBe(0);
 });
 
-it.each([['log'], ['index'], ['Apple_II'], ['duplicate', 'duplicate']])(
+it.each([['log'], ['index'], ['Apple_II'], ['duplicate', 'duplicate'], ['a'.repeat(253)], ['长'.repeat(86) + '/page']])(
   '无效计划 %s 不存断点、不自动重试，明确从头采集后可以重新规划', async (...slugs) => {
     const { run, db, getJobEvents } = await setup(['alpha']);
     model.mockImplementationOnce(async () => ({ output: { plan: { pages: slugs.map(slug => ({ slug })) } } }));

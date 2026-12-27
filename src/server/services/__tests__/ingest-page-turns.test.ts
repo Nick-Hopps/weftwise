@@ -42,6 +42,19 @@ async function setup() {
   return { jobs, subject, subjects, checkpoints, db: getRawDb(), begin, claim };
 }
 
+it.each(['ENAMETOOLONG', 'EACCES'])('读取计划目标时仅路径超长需重新规划（%s）', async code => {
+  const { claim, subject } = await setup();
+  const { beginIngestPages } = await import('../ingest-page-turns');
+  const error = Object.assign(new Error(code), { code });
+  const ctx = {
+    job: claim(), subject, cancelled: () => false,
+    overlay: { readPage: async () => { throw error; } },
+  } as unknown as AgentContext;
+  const start = beginIngestPages(ctx, ['nested/page'], new Map(), []).start(0);
+  if (code === 'ENAMETOOLONG') await expect(start).rejects.toMatchObject({ code: 'ingest-invalid-plan' });
+  else await expect(start).rejects.toBe(error);
+});
+
 it('交叉计划仅等待同主题内先登记的页，多个空位共用轮询，前序失败或取消后及时放行', async () => {
   const { begin, claim, jobs, subjects } = await setup();
   const other = subjects.create({ slug: 'other', name: 'Other' });

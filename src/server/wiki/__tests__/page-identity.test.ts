@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { deriveUniqueSlug, isCanonicalPageSlug } from '../page-identity';
+import { deriveUniqueSlug, fitsPageFileNames, isCanonicalPageSlug } from '../page-identity';
+
+it('页面路径逐段计算 UTF-8 字节，父目录无需为 .md 预留空间', () => {
+  expect(fitsPageFileNames('a'.repeat(255) + '/' + '页'.repeat(84))).toBe(true);
+  expect(fitsPageFileNames('页'.repeat(85) + '/' + 'a'.repeat(252))).toBe(true);
+  expect(fitsPageFileNames('a'.repeat(253))).toBe(false);
+  expect(fitsPageFileNames('页'.repeat(85))).toBe(false);
+  expect(fitsPageFileNames('a'.repeat(256) + '/ok')).toBe(false);
+});
 
 describe('deriveUniqueSlug', () => {
   it('无冲突 → base slug', () => {
