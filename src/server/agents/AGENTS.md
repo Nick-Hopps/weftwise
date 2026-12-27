@@ -39,7 +39,7 @@
 | `runtime/assemble-writer-page.ts` | Writer 正文文本 → 确定性 frontmatter/path 组装与 parse 往返校验 |
 | `runtime/sectioned-writer.ts` | Deep create 页大纲 → 逐节顺序生成 → 确定性拼装与节级 checkpoint 续传 |
 | `runtime/merge-update-fidelity.ts` | 增量更新既有页的保真护栏（违规重写一次 → 仍违规则保守文末拼接回落） |
-| `runtime/figure-slot-resolver.ts` | Enrich 阶段前解析正文 `figure` 图位并并发调用 `generateCheckedFigure` 填图或降级，按图位复查是否仍能派发 |
+| `runtime/figure-slot-resolver.ts` | Enrich 阶段前解析正文 `figure` 图位并并发调用 `generateCheckedFigure` 填图或降级，按图位复查是否仍能派发。停派中断的图位不缓存文字降级，已完成的结果仍可续用 |
 | `runtime/bare-callout-guard.ts` | Enricher 裸 callout 形状护栏（`reconcileBareCallouts` / `finalizeCalloutShape`） |
 | `runtime/quiz-separator-guard.ts` | Enricher `[!quiz]` 答案分隔符护栏（违规重写一次 → 仍违规则确定性修复） |
 | `runtime/asset-image-guard.ts` | Enricher / Verifier 产物中 `/api/assets/` 图片行的确定性还原护栏 |
@@ -69,7 +69,7 @@
 | `tools/evidence-reader.ts` | Subject-scoped 页面关系/来源/健康、source chunk 检索与 keyset 分页读取 |
 | `tools/evidence-results.ts` | Scope 外与不存在页共用的纯空 `WikiInspection` 契约 helper |
 | `tools/builtin/index.ts` | `createBuiltinToolRegistry()` 聚合注册全部 29 个 builtin 工具 |
-| `tools/builtin/checked-figure.ts` | 公共「生成 → 视觉核查 → 不合格重画 → WebP」能力与 job 级生图预算。新生成、核查、重试、重画前检查是否仍可派发 |
+| `tools/builtin/checked-figure.ts` | 公共「生成 → 视觉核查 → 不合格重画 → WebP」能力与 job 级生图预算。新生成、核查、重试、重画前检查是否仍可派发。捕获生图和核查错误时再次检查，最后一次请求也透传停派原因 |
 | `tools/builtin/image-generate.ts` | 独立图片端点和 Gemini 文本生图共用任务派发检查，包含 SDK 内部重试 |
 | `tools/builtin/{wiki-read,wiki-search,wiki-list,wiki-inspect}.ts` | 当前 Subject 页面读取、检索、分页列出与元数据/关系/健康检查 |
 | `tools/builtin/{source-search,source-read}.ts` | 当前 Subject 已解析来源 chunk 检索与有界文本窗口读取 |
