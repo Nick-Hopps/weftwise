@@ -452,7 +452,7 @@
 }
 @container ask-window (height < 312px) {
   .chat-input textarea { max-height: 2lh; }
-  [data-ask-ai-toolbar]:not(:has([role="dialog"])):has(~ .chat-composer > :is(.chat-draft-switch, [role="alert"])) { display: none; }
+  [data-viewport-reduced] [data-ask-ai-toolbar]:not(:has([role="dialog"])):has(~ .chat-composer > :is(.chat-draft-switch, [role="alert"])) { display: none; }
   [data-ask-ai-toolbar] + div:has(~ .chat-composer > :is(.chat-draft-switch, [role="alert"])) { padding-block: 0; }
 }
 
@@ -460,8 +460,8 @@
 @container ask-window (height < 236px) {
   [data-ask-ai-sheet-handle] { display: none; }
   .chat-composer > .chat-draft-switch { margin-bottom: 0; }
-  .chat-composer:has(> [role="alert"]) > .chat-draft-switch { display: none; }
-  .chat-pending:has(+ .chat-composer:focus-within) { display: none; }
+  [data-viewport-reduced] .chat-composer:has(> [role="alert"]) > .chat-draft-switch { display: none; }
+  [data-viewport-reduced] .chat-pending:has(+ .chat-composer:focus-within) { display: none; }
   .chat-input textarea { margin-block: 0; line-height: 20px; }
   [data-motion="sheet"] .chat-composer [data-motion="popover"] {
     bottom: 6px;
@@ -469,7 +469,7 @@
   }
 }
 @container ask-window (width < 600px) and (height < 206px) {
-  [data-ask-ai-toolbar] { display: none; }
+  [data-viewport-reduced] [data-ask-ai-toolbar]:not(:has([role="dialog"])) { display: none; }
 }
 /* 部分横屏输入法上方仅剩一行。收起键盘后各栏原位恢复，不卸载输入组件。 */
 @container ask-window ((width >= 600px) and (height < 236px)) or (height < 170px) {
@@ -489,7 +489,37 @@
   .chat-input > textarea { min-width: 0; flex: 1; padding-inline: 8px; }
   [data-viewport-reduced] .chat-input .chat-actions { padding: 2px; }
 }
+/* 没有键盘的短窗口仍要切换会话。关闭和最小化与工具栏共用一行，保留上方的拖动手柄。 */
+@container ask-window (170px <= height < 312px) {
+  :root:not([data-viewport-reduced]) [data-ask-ai-drag-handle] {
+    position: relative;
+    bottom: auto;
+    align-self: flex-end;
+    z-index: 1;
+    padding: 0 4px;
+    margin-bottom: -44px;
+  }
+  :root:not([data-viewport-reduced]) [data-ask-ai-drag-handle] > :not(button) { display: none; }
+  :root:not([data-viewport-reduced]) [data-ask-ai-toolbar] { padding-inline: 4px 106px; }
+  :root:not([data-viewport-reduced]) [data-motion="sheet"] .chat-composer { padding: 4px 6px; }
+  :root:not([data-viewport-reduced]) .chat-composer > .chat-draft-switch { margin-bottom: 0; }
+  :root:not([data-viewport-reduced]) .chat-composer > [role="alert"] { max-height: 16px; }
+  :root:not([data-viewport-reduced]) .chat-input textarea { margin-block: 0; }
+  :root:not([data-viewport-reduced]) .chat-actions { padding: 2px 4px; }
+}
+@container ask-window (width < 600px) and (170px <= height < 250px) {
+  /* 窗口极短时，问答历史仍需有可滚动的空间。 */
+  :root:not([data-viewport-reduced]) .chat-input { display: flex; align-items: center; }
+  :root:not([data-viewport-reduced]) .chat-input > :not(textarea, .chat-actions) {
+    max-width: 18%;
+    margin: 0 0 0 4px;
+    padding: 0;
+    align-self: center;
+  }
+  :root:not([data-viewport-reduced]) .chat-input > textarea { min-width: 0; flex: 1; padding-inline: 4px; }
+}
 @container ask-window (height < 170px) {
+  [data-ask-ai-toolbar]:not(:has([role="dialog"])), .chat-composer:has(> [role="alert"]) > .chat-draft-switch { display: none; }
   .chat-composer > [role="alert"] { max-height: min(48px, 100cqh - 63px); }
   .chat-composer:has(> [role="alert"]) .chat-actions button[aria-expanded]:disabled { display: none; }
   .chat-input > textarea { min-width: 48px; }
