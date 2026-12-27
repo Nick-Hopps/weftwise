@@ -52,6 +52,14 @@ describe('checkpoints-repo', () => {
     expect(repo.getCheckpoints('j2')).toHaveLength(1);
   });
 
+  it('单独的写作轮次及摘要不作为断点进度或预览页面', async () => {
+    const repo = await import('../checkpoints-repo');
+    repo.putCheckpoint('j1', 'page-state', 'a', { attempt: 1, base: null });
+    repo.putCheckpoint('j1', 'path-summary', 'a', { summary: '摘要' });
+    expect(repo.getProgress('j1')).toBeNull();
+    expect(repo.previewCheckpoints('j1').keys).toEqual([]);
+  });
+
   it('getProgress 无检查点返回 null；有则汇总计数并从 plan 推出 totalPages', async () => {
     const repo = await import('../checkpoints-repo');
     expect(repo.getProgress('j1')).toBeNull();

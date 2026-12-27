@@ -38,8 +38,9 @@ function isCancelled(result: string | null) {
 }
 
 /** 终态标记只有 resultJson，普通事件只有 message。回放不跨重试取旧错误。 */
-export function ingestFailure(events: readonly JobStreamEvent[]) {
+export function ingestFailure(events: readonly JobStreamEvent[]): { cancelled: boolean; message: string; pageChanged?: boolean } {
   let message = '';
+  let pageChanged = false;
   for (let i = events.length - 1; i >= 0; i--) {
     const { type, data } = events[i];
     if (type === 'job:retrying' || type === 'job:completed') break;
@@ -47,11 +48,14 @@ export function ingestFailure(events: readonly JobStreamEvent[]) {
     if (type !== 'job:failed') continue;
     const result = typeof data.resultJson === 'string' ? data.resultJson : null;
     if (isCancelled(result)) return { cancelled: true, message: '' };
-    const reason = parseJobError(result)?.message;
+    const error = parseJobError(result);
+    const detail = data.data as { code?: string } | undefined;
+    if (error?.code === 'ingest-page-changed' || detail?.code === 'ingest-page-changed') pageChanged = true;
+    const reason = error?.message;
     if (!message && reason && reason !== 'Job failed') message = reason;
     if (!message && typeof data.message === 'string') message = data.message;
   }
-  return { cancelled: false, message };
+  return { cancelled: false, message, ...(pageChanged && { pageChanged }) };
 }
 
 export function ingestTaskFromJob(job: IngestJobWithProgress): IngestTask {

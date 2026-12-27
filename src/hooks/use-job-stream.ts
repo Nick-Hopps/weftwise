@@ -175,6 +175,7 @@ export function useJobStream(
         'ingest:reading-wiki',
         'ingest:llm',
         'ingest:planned',
+        'ingest:waiting-page',
         'ingest:working',
         'ingest:saved',
         'ingest:reused',

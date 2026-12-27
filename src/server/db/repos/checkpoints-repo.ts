@@ -40,6 +40,36 @@ export function deleteCheckpoints(jobId: string): void {
   sqlite.prepare(`DELETE FROM ingest_checkpoints WHERE job_id = ?`).run(jobId);
 }
 
+/** 仅本轮还在执行的采集占有写作次序。接管后留下的旧轮次只用于版本检查。 */
+export function activeIngestPages(subjectId: string, except: string) {
+  return getRawDb().prepare(`
+    SELECT j.id, j.attempt_count AS attempt, cp.key AS slug
+    FROM jobs j JOIN ingest_checkpoints cp ON cp.job_id = j.id AND cp.kind = 'page-state'
+    WHERE j.subject_id = ? AND j.id <> ? AND j.type = 'ingest' AND j.status = 'running'
+      AND j.cancel_requested = 0 AND j.lease_expires_at > ?
+      AND json_extract(cp.data_json, '$.attempt') = j.attempt_count
+  `).all(subjectId, except, new Date().toISOString()) as { id: string; attempt: number; slug: string }[];
+}
+
+/** Web 继续采集也要核对断点，只读小型版本记录。兼容旧任务时只取稿件的动作。 */
+export function ingestPageStates(jobId: string) {
+  const db = getRawDb();
+  const states = db.prepare(`
+    SELECT key AS slug, data_json AS data FROM ingest_checkpoints WHERE job_id = ? AND kind = 'page-state'
+  `).all(jobId) as { slug: string; data: string }[];
+  // 整份计划同时登记。只有首次继续旧版任务才需要兼容无版本的稿件，分节键为 idx::slug。
+  const legacy = states.length ? [] : db.prepare(`
+    SELECT DISTINCT
+      CASE WHEN kind = 'writer-section' THEN substr(key, instr(key, '::') + 2) ELSE key END AS slug,
+      CASE WHEN kind IN ('writer-page','enricher-page','verifier-page') THEN json_extract(data_json, '$.action') END AS action,
+      kind = 'writer-page' AS is_writer
+    FROM ingest_checkpoints
+    WHERE job_id = ? AND kind IN ('writer-page','writer-outline','writer-section','enricher-page','verifier-page')
+    ORDER BY is_writer DESC
+  `).all(jobId) as { slug: string; action: string | null }[];
+  return { states, legacy };
+}
+
 /** T1.6：丢弃单条检查点条目（用于 WriterConflict 场景撤销已落盘的冲突页）。 */
 export function deleteCheckpoint(jobId: string, kind: string, key: string): void {
   const sqlite = getRawDb();
@@ -57,7 +87,7 @@ export function getProgress(jobId: string): CheckpointProgress | null {
         COALESCE(SUM(CASE WHEN kind = 'writer-page' THEN 1 ELSE 0 END), 0) AS writer_pages,
         MAX(CASE WHEN kind = 'plan' AND key = '' THEN data_json END) AS plan_json
       FROM ingest_checkpoints
-      WHERE job_id = ? AND kind <> 'path-summary'
+      WHERE job_id = ? AND kind NOT IN ('path-summary','page-state')
         AND NOT EXISTS (
           SELECT 1 FROM jobs WHERE id = ? AND cancel_requested = 1
             AND CASE WHEN json_valid(result_json)
@@ -97,7 +127,7 @@ export function previewCheckpoints(jobId: string) {
   const db = getRawDb();
   const keys = db
     .prepare(
-      "SELECT kind, key FROM ingest_checkpoints WHERE job_id=? AND kind NOT IN ('chunk-summary','cited-sources','path-summary')",
+      "SELECT kind, key FROM ingest_checkpoints WHERE job_id=? AND kind NOT IN ('chunk-summary','cited-sources','path-summary','page-state')",
     )
     .all(jobId) as { kind: string; key: string }[];
   const byKey = db.prepare('SELECT data_json FROM ingest_checkpoints WHERE job_id=? AND kind=? AND key=?');

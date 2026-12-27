@@ -111,6 +111,7 @@ export function runningJobCount(): number {
 const NON_RETRYABLE_ERROR_NAMES = new Set([
   'BudgetExceededError',
   'WriterConflictError',
+  'IngestPageConflictError',
   'AgentCancelled',
   'SubjectError',
 ]);
@@ -244,6 +245,7 @@ async function runJob(job: Job): Promise<void> {
     const errorData: Record<string, unknown> = { error: errorMessage };
     if (error && typeof error === 'object') {
       const e = error as Record<string, unknown>;
+      if (e.code === 'ingest-page-changed') errorData.code = e.code;
       if (e.finishReason) errorData.finishReason = e.finishReason;
       if (e.usage) errorData.usage = e.usage;
     }

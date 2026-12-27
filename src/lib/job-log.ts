@@ -22,6 +22,7 @@ export interface JobLogLine {
 
 export interface JobError {
   message: string;
+  code?: string;
   stack?: string;
   cause?: string;
   responseText?: string;
@@ -100,6 +101,7 @@ export function parseJobError(resultJson: string | null | undefined): JobError |
   const out: JobError = {
     message: typeof e.message === 'string' ? e.message : String(e.message ?? 'Job failed'),
   };
+  if (typeof e.code === 'string') out.code = e.code;
   if (typeof e.stack === 'string') out.stack = e.stack;
   if (e.cause != null) out.cause = typeof e.cause === 'string' ? e.cause : JSON.stringify(e.cause);
   if (typeof e.responseText === 'string') out.responseText = e.responseText;

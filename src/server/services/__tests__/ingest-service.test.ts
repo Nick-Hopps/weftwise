@@ -146,6 +146,11 @@ vi.mock('../../agents/runtime/overlay-vault', () => ({
 }));
 
 let mockCheckpointHasAny = false;
+const mockPageStates = vi.hoisted(() => vi.fn(() => ({
+  states: [] as { slug: string; data: string }[], legacy: [],
+})));
+vi.mock('../../db/repos/checkpoints-repo', () => ({ ingestPageStates: mockPageStates }));
+vi.mock('../../wiki/wiki-store', () => ({ readPageRawInSubject: () => null }));
 const mockCheckpointClear = vi.fn();
 const mockCitedSources = vi.fn<() => import('../../agents/types').CitedSource[]>(() => []);
 vi.mock('../../agents/runtime/checkpoint', () => ({
@@ -881,6 +886,20 @@ describe('ingest-service', () => {
     });
     await expect(handlers.get('ingest')!(job, vi.fn())).rejects.toThrow(/m2/);
     expect(mockRunPipeline).not.toHaveBeenCalled();
+  });
+
+  it('URL 自动重抓发现已写的页面消失，保留断点并在再次调用模型之前停止', async () => {
+    mockLoadedKind = 'url';
+    mockCheckpointHasAny = true;
+    mockRunPipeline.mockClear();
+    mockPageStates.mockReturnValueOnce({ states: [{ slug: 'one', data: '{"attempt":1,"base":"old"}' }], legacy: [] });
+    const job = {
+      ...makeJob(), attemptCount: 2,
+      paramsJson: JSON.stringify({ sourceId: 'url-src', filename: 'web-example.html', subjectId: 's1' }),
+    };
+    await expect(handlers.get('ingest')!(job, vi.fn())).rejects.toMatchObject({ code: 'ingest-page-changed' });
+    expect(mockRunPipeline).not.toHaveBeenCalled();
+    expect(mockCheckpointClear).not.toHaveBeenCalled();
   });
 
   it('URL Source 每次重新抓取后清除旧 checkpoint，避免混用不同网页版本', async () => {

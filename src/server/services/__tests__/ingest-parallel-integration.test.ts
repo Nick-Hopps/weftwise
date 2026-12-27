@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -23,34 +23,23 @@ const sort = vi.hoisted(() => vi.fn(async ({ pages }: { pages: { slug: string }[
 })));
 vi.mock('../reading-path-service', () => ({ generatePathSummaries: summaries, computeReadingPath: sort }));
 
-// 两次首次提交均已读到空元页后才放行，强制复现准备完成与取得跨进程锁之间的冲突。
-const gate = vi.hoisted(() => {
-  let open!: () => void;
-  const wait = new Promise<void>(resolve => { open = resolve; });
-  return { open, wait, arrivals: 0 };
-});
-vi.mock('../../agents/runtime/commit-pending', async importOriginal => {
-  const actual = await importOriginal<typeof import('../../agents/runtime/commit-pending')>();
-  return {
-    commitPending: async (...args: Parameters<typeof actual.commitPending>) => {
-      if (++gate.arrivals === 2) gate.open();
-      await gate.wait;
-      return actual.commitPending(...args);
-    },
-  };
-});
+const beforeCommit = vi.fn<() => Promise<void>>();
 
 let root: string;
 let stop: (() => void) | undefined;
 afterEach(() => {
   stop?.();
-  gate.open();
+  beforeCommit.mockReset();
+  vi.restoreAllMocks();
+  model.mockReset();
+  summaries.mockClear();
+  sort.mockClear();
   vi.unstubAllEnvs();
   if (root) rmSync(root, { recursive: true, force: true });
   vi.resetModules();
 });
 
-it('两个同主题任务同时提交，Wiki、Git、清单和来源各自完整，重算元页不重复调用模型', async () => {
+async function setup(names: string[], parallel = 2) {
   root = mkdtempSync(join(tmpdir(), 'weftwise-ingest-'));
   const vault = join(root, 'vault');
   vi.stubEnv('VAULT_PATH', vault);
@@ -58,20 +47,46 @@ it('两个同主题任务同时提交，Wiki、Git、清单和来源各自完整
   vi.resetModules();
   const { ensureVaultRepo } = await import('../../git/git-service');
   const { getFallbackSubject } = await import('../../db/repos/subjects-repo');
-  const { setIngestConcurrency, setAgentAutoCurate } = await import('../../db/repos/settings-repo');
+  const { setIngestConcurrency, setAgentMaxParallelSubAgents, setAgentAutoCurate } = await import('../../db/repos/settings-repo');
   const { getRawDb } = await import('../../db/client');
   const { acquireSubjectWriteLease, persistSourceAndEnqueueIngest } = await import('../../sources/source-ingest-transaction');
   const { getJob, getJobEvents } = await import('../../db/repos/jobs-repo');
   const { startWorker, runningJobCount } = await import('../../jobs/worker');
+  const pending = await import('../../agents/runtime/commit-pending');
+  const commit = pending.commitPending;
+  vi.spyOn(pending, 'commitPending').mockImplementation(async (...args) => {
+    await beforeCommit();
+    return commit(...args);
+  });
   await import('../ingest-service');
   await ensureVaultRepo();
   const subject = getFallbackSubject()!;
-  setIngestConcurrency(2);
+  setIngestConcurrency(names.length);
+  setAgentMaxParallelSubAgents(parallel);
   setAgentAutoCurate(false);
-  const names = ['alpha', 'beta'];
   const queued = names.map(slug => persistSourceAndEnqueueIngest({
     subject, lease: acquireSubjectWriteLease(subject.id), filename: slug + '.txt', content: '原始内容 ' + slug,
   }));
+  const jobs = () => queued.map(q => getJob(q.job.id)!);
+  const run = async () => {
+    stop = startWorker(15);
+    await vi.waitFor(() => {
+      expect(jobs().every(job => ['completed', 'failed'].includes(job.status))).toBe(true);
+      expect(runningJobCount()).toBe(0);
+    }, { timeout: 6000, interval: 25 });
+    stop();
+    return jobs();
+  };
+  return { subject, queued, vault, run, getJobEvents, db: getRawDb() };
+}
+
+it('两个同主题任务同时提交，Wiki、Git、清单和来源各自完整，重算元页不重复调用模型', async () => {
+  const names = ['alpha', 'beta'];
+  const { subject, queued, vault, run, getJobEvents, db } = await setup(names);
+  // 两次首次提交均已读到空元页后才放行，强制复现准备完成与取得跨进程锁之间的冲突。
+  let open!: () => void;
+  const wait = new Promise<void>(resolve => { open = resolve; });
+  beforeCommit.mockImplementationOnce(() => wait).mockImplementationOnce(async () => open());
   model.mockImplementation(async ({ skill, input }) => {
     if (skill.id === 'ingest-planner') {
       const { sourceId, filename } = input.sources[0];
@@ -87,19 +102,12 @@ it('两个同主题任务同时提交，Wiki、Git、清单和来源各自完整
     throw new Error('Unexpected skill ' + skill.id);
   });
 
-  stop = startWorker(15);
-  const jobs = () => queued.map(q => getJob(q.job.id)!);
-  await vi.waitFor(() => {
-    expect(jobs().every(job => ['completed', 'failed'].includes(job.status))).toBe(true);
-    expect(runningJobCount()).toBe(0);
-  }, { timeout: 6000, interval: 25 });
-  stop();
-  expect(jobs().map(j => j.status), JSON.stringify(jobs().map(j => j.resultJson))).toEqual(['completed', 'completed']);
-  expect(gate.arrivals).toBe(3);
+  const jobs = await run();
+  expect(jobs.map(j => j.status), JSON.stringify(jobs.map(j => j.resultJson))).toEqual(['completed', 'completed']);
+  expect(beforeCommit).toHaveBeenCalledTimes(3);
   expect(model).toHaveBeenCalledTimes(8);
   expect(summaries).toHaveBeenCalledTimes(2);
   expect(sort).toHaveBeenCalledTimes(2);
-  const db = getRawDb();
   expect(db.prepare('SELECT status FROM operations').all()).toEqual([{ status: 'applied' }, { status: 'applied' }]);
   expect(db.prepare('SELECT job_id FROM ingest_checkpoints').all()).toEqual([]);
   const read = (file: string) => {
@@ -122,4 +130,86 @@ it('两个同主题任务同时提交，Wiki、Git、清单和来源各自完整
       .all(subject.id, slug)).toEqual([{ source_id: queued[i].sourceId }]);
     expect(getJobEvents(queued[i].job.id).filter(e => e.type === 'job:completed')).toHaveLength(1);
   }
+}, 12000);
+
+it('三任务都先计划共享页，每任务只有一个名额时，其余两篇仍能先核查，后写者读取上次提交', async () => {
+  const names = ['alpha', 'beta', 'gamma'];
+  const { run, subject, vault, db, getJobEvents } = await setup(names, 1);
+  const previous: (string | undefined)[] = [];
+  const verified: string[] = [];
+  const sources: string[] = [];
+  let release!: () => void;
+  const twoDone = new Promise<void>(resolve => { release = resolve; });
+  model.mockImplementation(async ({ skill, input }) => {
+    if (skill.id === 'ingest-planner') {
+      const { filename, sourceId } = input.sources[0];
+      const sourceRefs = [{ sourceId, chunkIds: [input.chunkRefs[0].id] }];
+      return { output: { plan: { pages: ['shared', filename.split('.')[0]].map(slug => ({
+        slug, title: slug, summary: slug, sourceRefs,
+      })) } } };
+    }
+    if (skill.id === 'ingest-writer') {
+      const note = input.relevantChunks[0].text;
+      if (input.slug !== 'shared') return { output: note };
+      previous.push(input.existingPageContent);
+      sources.push(note);
+      if (previous.length === 1) await twoDone;
+      return { output: (input.existingPageContent || '') + '\n\n' + note };
+    }
+    if (skill.id === 'ingest-enricher') return { output: {
+      action: input.existingPages.some((p: { slug: string }) => p.slug === input.slug) ? 'update' : 'create',
+      path: input.slug, content: input.draftContent + '\n\n增强',
+    } };
+    if (skill.id === 'ingest-verifier') {
+      verified.push(input.slug);
+      if (verified.length === 2) release();
+      return { output: { edits: [] } };
+    }
+    throw new Error('Unexpected skill ' + skill.id);
+  });
+  const jobs = await run();
+  expect(jobs.map(j => j.status), JSON.stringify(jobs.map(j => j.resultJson))).toEqual(names.map(() => 'completed'));
+  expect(verified.slice(0, 2)).not.toContain('shared');
+  expect(jobs.flatMap(j => getJobEvents(j.id)).filter(e => e.type === 'ingest:waiting-page')).toHaveLength(2);
+  expect(previous).toHaveLength(3);
+  expect(previous[0]).toBeUndefined();
+  expect(previous[1]).toContain(sources[0]);
+  expect(previous[2]).toContain(sources[0]);
+  expect(previous[2]).toContain(sources[1]);
+  const content = readFileSync(join(vault, 'wiki', subject.slug, 'shared.md'), 'utf8');
+  for (const name of names) expect(content.split('原始内容 ' + name)).toHaveLength(2);
+  expect(db.prepare("SELECT * FROM page_sources WHERE page_slug='shared'").all()).toHaveLength(3);
+  expect(db.prepare('SELECT * FROM ingest_checkpoints').all()).toEqual([]);
+}, 12000);
+
+it('取得发布锁前出现另一份正文时终止整个任务，重领旧断点也不调用模型', async () => {
+  const { run, subject, vault, db, getJobEvents } = await setup(['alpha']);
+  const slug = 'timeout-429';
+  const path = join(vault, 'wiki', subject.slug);
+  mkdirSync(path, { recursive: true });
+  const page = join(path, slug + '.md');
+  beforeCommit.mockImplementationOnce(async () => { writeFileSync(page, '另一任务的正文'); });
+  model.mockImplementation(async ({ skill, input }) => {
+    if (skill.id === 'ingest-planner') return { output: { plan: { pages: [{
+      slug, title: '冲突', sourceRefs: [{ sourceId: input.sources[0].sourceId, chunkIds: [input.chunkRefs[0].id] }],
+    }] } } };
+    if (skill.id === 'ingest-writer') return { output: '不应发布的旧稿' };
+    if (skill.id === 'ingest-enricher') return { output: { action: 'create', path: slug, content: input.draftContent } };
+    if (skill.id === 'ingest-verifier') return { output: { edits: [] } };
+    throw new Error('Unexpected skill ' + skill.id);
+  });
+  const [job] = await run();
+  expect(job).toMatchObject({ status: 'failed', attemptCount: 1 });
+  expect(JSON.parse(job.resultJson!).error).toMatchObject({ code: 'ingest-page-changed', message: expect.stringContaining('请重新采集') });
+  expect(getJobEvents(job.id).some(e => e.type === 'job:retrying')).toBe(false);
+  expect(db.prepare('SELECT * FROM operations').all()).toEqual([]);
+  expect(db.prepare('SELECT * FROM page_sources').all()).toEqual([]);
+  const { requeueJob } = await import('../../db/repos/jobs-repo');
+  expect(requeueJob(job.id)).toBe(true);
+  vi.clearAllMocks();
+  expect((await run())[0]).toMatchObject({ status: 'failed', attemptCount: 2 });
+  expect(model).not.toHaveBeenCalled();
+  expect(summaries).not.toHaveBeenCalled();
+  expect(sort).not.toHaveBeenCalled();
+  expect(readFileSync(page, 'utf8')).toBe('另一任务的正文');
 }, 12000);

@@ -112,9 +112,11 @@ function IngestTaskDetail({
   const waitingRetry = status === 'streaming' && events.at(-1)?.type === 'job:retrying';
   const failure = useMemo(() => (status === 'failed' ? ingestFailure(events) : null), [events, status]);
   const manuallyStopped = !isDone && !!(task.cancelled || failure?.cancelled);
+  const pageChanged = !!failure?.pageChanged;
   const studio = useIngestPreview(task.id, task.subjectId, status, events, manuallyStopped, reconnectKey);
   const message = manuallyStopped
     ? t('jobs.cancelled')
+    : pageChanged ? t('ingest.pageChanged')
     : failure
       ? failure.message || t('ingest.failed')
       : latestMessage;
@@ -165,9 +167,18 @@ function IngestTaskDetail({
     setRetrying(true);
     setError(null);
     try {
-      const res = await apiFetch(`/api/jobs/${task.id}/retry`, { method: 'POST' });
+      const res = await apiFetch(`/api/jobs/${task.id}/retry`, {
+        method: 'POST',
+        ...(pageChanged && {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ allowRestart: true }),
+        }),
+      });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
+        if (body.code === 'page-changed') throw new Error(t('ingest.pageChanged'));
+        if (body.error === 'source-unavailable') throw new Error(t('ingest.sourceUnavailable'));
+        if (body.error === 'in-flight') throw new Error(t('ingest.sourceBusy'));
         throw new Error(body.error || t('ingest.error.retryStatus', { status: res.status }));
       }
       setCheckpointProgress(null);
@@ -184,7 +195,7 @@ function IngestTaskDetail({
     } finally {
       setRetrying(false);
     }
-  }, [onStatusChange, t, task.id, task.sourceName]);
+  }, [onStatusChange, pageChanged, t, task.id, task.sourceName]);
 
   const handleRequeued = useCallback(() => {
     setAuthDialogOpen(false);
@@ -294,7 +305,8 @@ function IngestTaskDetail({
           onRetry={manuallyStopped ? undefined : authChallenge ? () => setAuthDialogOpen(true) : handleRetry}
           retrying={authChallenge ? false : retrying}
           retryKind={authChallenge ? 'authenticate' : 'retry'}
-          retryLabel={authChallenge ? t('ingest.auth.action') : ingestRetryLabel(events, checkpointProgress, t)}
+          retryLabel={authChallenge ? t('ingest.auth.action')
+            : pageChanged ? t('ingest.confirmRestart') : ingestRetryLabel(events, checkpointProgress, t)}
           onTerminate={manuallyStopped ? undefined : handleTerminate}
           terminating={terminating}
           queued={waitingRetry || (task.queueStatus === 'pending' && !hasEvents)}

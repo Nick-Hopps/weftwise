@@ -26,11 +26,12 @@ async function repos() {
 }
 
 describe('jobs-repo.requestCancel / isCancelRequested', () => {
-  it('单独的路线摘要缓存不能让任务跳过从头采集确认，也不作为文章预览', async () => {
+  it('只有路线摘要缓存和页面登记时不能跳过从头采集确认，也不作为文章预览', async () => {
     const { jobsRepo, checkpointsRepo } = await repos();
     const job = jobsRepo.enqueueJob('ingest', { f: 'x' }, null);
     jobsRepo.claimNextJob();
     checkpointsRepo.putCheckpoint(job.id, 'path-summary', 'p', { inputHash: 'hash', summary: '排序摘要' });
+    checkpointsRepo.putCheckpoint(job.id, 'page-state', 'p', { attempt: 1, base: null });
     expect(checkpointsRepo.previewCheckpoints(job.id).keys).toEqual([]);
     expect(checkpointsRepo.getProgress(job.id)).toBeNull();
     expect(jobsRepo.requestCancel(job.id)).toBe('cancelled');

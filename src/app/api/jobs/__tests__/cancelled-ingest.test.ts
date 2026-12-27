@@ -147,6 +147,78 @@ it('继续原任务复用规划与小节，不复活旧轮次，也不能重复�
   expect(loadCheckpoint(job.id, 2).getWriterSection('saved', 0)).toBe('已写小节');
 });
 
+it.each(['创建', '更新', '旧版创建', '旧版分节'])('已取消的%s稿与现页冲突，原任务及新正文保持不变，明确确认后才从头采集', async kind => {
+  const { job, jobs, subject, checkpoints, cancel, resume } = await setup();
+  const { contentHash } = await import('@/server/wiki/indexer');
+  const page = path.join(dir, 'vault', 'wiki', subject.slug, 'one.md');
+  fs.mkdirSync(path.dirname(page), { recursive: true });
+  const current = '别人已经提交的版本';
+  jobs.claimNextJob();
+  checkpoints.putCheckpoint(job.id, 'plan', '', { plan: { pages: [{ slug: 'one' }] } });
+  if (kind === '旧版分节') checkpoints.putCheckpoint(job.id, 'writer-section', '0::one', { body: '旧小节' });
+  else checkpoints.putCheckpoint(job.id, 'writer-page', 'one', {
+    action: kind === '更新' ? 'update' : 'create', content: '旧草稿', path: 'wiki/' + subject.slug + '/one.md',
+  });
+  if (!kind.startsWith('旧版')) {
+    checkpoints.putCheckpoint(job.id, 'page-state', 'one', { attempt: 1, base: kind === '更新' ? contentHash('旧版') : null });
+  }
+  cancel();
+  fs.writeFileSync(page, current);
+  const before = jobs.getJob(job.id);
+  const response = await resume();
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ error: 'page-changed' });
+  expect(jobs.getJob(job.id)).toEqual(before);
+  expect(checkpoints.getProgress(job.id)?.writerPages).toBe(kind === '旧版分节' ? 0 : 1);
+  expect(jobs.claimNextJob()).toBeNull();
+  expect((await resume(true)).status).toBe(202);
+  expect(checkpoints.getCheckpoints(job.id)).toEqual([]);
+  expect(fs.readFileSync(page, 'utf8')).toBe(current);
+});
+
+it.each(['增量索引', '全量重建', '手改原文', '后续提交'])('旧版更新稿核对%s的正文和时间，未改变的页面可以继续', async kind => {
+  const { job, jobs, subject, checkpoints, cancel, resume } = await setup();
+  const { indexTouchedPages, rebuildPageIndex } = await import('@/server/wiki/indexer');
+  const page = path.join(dir, 'vault', 'wiki', subject.slug, 'one.md');
+  fs.mkdirSync(path.dirname(page), { recursive: true });
+  const updated = new Date(Date.parse(job.createdAt) + (kind === '后续提交' ? 1000 : -1000)).toISOString();
+  fs.writeFileSync(page, ['---', 'title: One', 'updated: ' + updated, '---', '已有正文'].join('\n'));
+  if (kind === '全量重建') rebuildPageIndex();
+  else indexTouchedPages(subject.id, ['one']);
+  jobs.claimNextJob();
+  checkpoints.putCheckpoint(job.id, 'plan', '', { plan: { pages: [{ slug: 'one' }] } });
+  checkpoints.putCheckpoint(job.id, 'writer-page', 'one', {
+    action: 'update', path: 'wiki/' + subject.slug + '/one.md', content: '保存的更新稿',
+  });
+  cancel();
+  if (kind === '手改原文') fs.appendFileSync(page, '\n手改内容');
+  const response = await resume();
+  const changed = kind === '手改原文' || kind === '后续提交';
+  expect(response.status).toBe(changed ? 409 : 202);
+  if (changed) expect(await response.json()).toEqual({ error: 'page-changed' });
+  expect(checkpoints.getProgress(job.id)?.writerPages).toBe(1);
+});
+
+it('冲突失败后普通重试不能复用旧稿，确认从头采集才清除断点，不放开取消任务的删除权限', async () => {
+  const { jobs, job, checkpoints, remove, resume } = await setup();
+  const { IngestPageConflictError } = await import('@/server/services/ingest-page-turns');
+  const { POST } = await import('../[id]/retry/route');
+  const retry = (allowRestart: boolean) => POST(new NextRequest('http://localhost/api/jobs/' + job.id + '/retry', {
+    method: 'POST', body: JSON.stringify({ allowRestart }),
+  }), { params: Promise.resolve({ id: job.id }) });
+  jobs.claimNextJob();
+  checkpoints.putCheckpoint(job.id, 'plan', '', { plan: { pages: [{ slug: 'one' }] } });
+  jobs.failJob(job.id, new IngestPageConflictError('one'), 1);
+  expect((await remove()).status).toBe(409);
+  expect((await resume(true)).status).toBe(409);
+  expect((await retry(false)).status).toBe(409);
+  expect(jobs.claimNextJob()).toBeNull();
+  expect(checkpoints.getProgress(job.id)?.plan).toBe(true);
+  expect((await retry(true)).status).toBe(202);
+  expect(checkpoints.getCheckpoints(job.id)).toEqual([]);
+  expect(jobs.claimNextJob()).toMatchObject({ id: job.id, attemptCount: 2 });
+});
+
 it('无断点或旧版残留的断点须明确允许从头运行，不自动恢复脏数据', async () => {
   const { job, jobs, checkpoints, db, cancel, resume } = await setup();
   cancel();

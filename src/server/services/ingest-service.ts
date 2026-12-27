@@ -58,6 +58,7 @@ import { buildReadingPathEntry, readReadingPath } from '../reading-path/store';
 import { repairOrder } from '../reading-path/order';
 import { computeReadingPath, type ReadingPathPage } from './reading-path-service';
 import { createIngestSummaries, refreshPendingPathSummaries, withCancelSignal } from './reading-path-pending';
+import { assertIngestPageBases, beginIngestPages, resumePageBases } from './ingest-page-turns';
 import { tryEnqueueReadingPath } from './reading-path-enqueue';
 import {
   renderIndexPage,
@@ -294,8 +295,11 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   // 断点续传：载入该 job 已有检查点（重试 = requeue 同一 job.id）
   const checkpoint = loadCheckpoint(job.id, job.attemptCount);
   const hadCheckpoint = checkpoint.hasAny();
+  // 即使单 URL 重抓需要丢弃断点，也要先识别冲突，不能因自动重试额外消耗模型额度。
+  const pageBases = hadCheckpoint ? resumePageBases(subject, job) : new Map<string, string | null>();
   if (loadedKind === 'url' && hadCheckpoint) {
     checkpoint.clear();
+    pageBases.clear();
     emit('ingest:url-refreshed', 'URL source was fetched again; cleared old checkpoint');
   }
   const resumeProgress = loadedKind === 'url'
@@ -429,6 +433,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   const writeArticles = async () => {
     const carry = await runPipeline({
       steps,
+      beginPages: slugs => beginIngestPages(ctx, slugs, pageBases, existingPages),
       onFinalPage: early.onFinalPage,
       resolveSkill: (id) => {
         const s = skillRegistry.get(id);
@@ -484,6 +489,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
       subjectName: subject.name,
       wikiLanguage: early.language(),
       early,
+      assertArticlesCurrent: () => assertIngestPageBases(subject, pageBases),
       sourceLinks,
     });
     return { carry, result, plannedBySource };
@@ -605,11 +611,13 @@ async function finalizeIngest(
     subjectName: string;
     wikiLanguage: string;
     early: ReturnType<typeof createIngestSummaries>;
+    assertArticlesCurrent: () => void;
     /** 多源 job 的 page_sources 归属（单源为空，由 commitPending 按 params.sourceId 挂）。 */
     sourceLinks?: Array<{ sourceId: string; pageSlugs: string[] }>;
   },
 ): Promise<IngestResult> {
   if (ctx.cancelled()) throw new AgentCancelled();
+  args.assertArticlesCurrent();
   const tags = pendingPageTags(ctx);
   const currentPages = () => mergePagesForIndex(pagesRepo.getAllPages(ctx.subject.id), args.planPages, tags);
   const cites = ctx.citedSources ? [...ctx.citedSources.values()] : [];
@@ -622,6 +630,7 @@ async function finalizeIngest(
   let webSources: { links: Array<{ sourceId: string; pageSlugs: string[] }>; extraStagePaths: string[] } | undefined;
   if (cites.length > 0) {
     // 抓取返回时原任务可能已被取消、删除或重新领取。写原件、来源和元数据前一起复核。
+    args.assertArticlesCurrent();
     const plan = persistIngestSnapshots(ctx.job, ctx.subject, save => buildWebSourceImports({
       cites,
       subjectSlug: ctx.subject.slug,
@@ -671,6 +680,7 @@ async function finalizeIngest(
     let result: IngestResult;
     try {
       result = await commitPending(ctx, metaEntries, linkOps, () => {
+        args.assertArticlesCurrent();
         if (readPageRawInSubject(ctx.subject.slug, 'log') !== (log?.markdown ?? null)
           || readPageRawInSubject(ctx.subject.slug, 'index') !== (index?.markdown ?? null)) {
           throw new IngestMetadataChanged('Subject index or log changed while waiting for the vault lock');

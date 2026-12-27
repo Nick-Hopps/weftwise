@@ -135,9 +135,11 @@ export function IngestLiveView(props: IngestLiveViewProps) {
   for (const e of current) {
     const data = payload(e);
     if (typeof data.slug === 'string') {
-      if (e.type === 'ingest:working') activity.set(data.slug, e);
+      if (e.type === 'ingest:working' || e.type === 'ingest:waiting-page') activity.set(data.slug, e);
       const active = activity.get(data.slug);
-      if (active && e.type === 'ingest:saved' && payload(active).stage === data.stage) activity.delete(data.slug);
+      if (active && (e.type === 'ingest:saved' || e.type === 'ingest:reused') && payload(active).stage === data.stage) {
+        activity.delete(data.slug);
+      }
     }
     const message = activityText(e, bySlug, t);
     if (message) updates.push({ message, at: String(e.data.createdAt ?? ''), id: e.id ?? String(updates.length) });

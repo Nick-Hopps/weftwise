@@ -392,6 +392,31 @@ describe('采集页', () => {
     expect(screen.getByRole('button', { name: label })).toBeTruthy();
   });
 
+  it.each([
+    { data: { code: 'ingest-page-changed' } },
+    { resultJson: JSON.stringify({ error: { code: 'ingest-page-changed', message: '正文冲突' } }) },
+  ])('冲突失败时提示费用，点击从头采集前不发重试请求 %s', async data => {
+    stream.status = 'failed';
+    stream.events = [{ type: 'job:failed', data }];
+    restoredJobs = [{
+      id: 'a', subjectId: SUBJECT_ID, paramsJson: '{"filename":"a.md"}', status: 'failed', createdAt: '2026-12-16',
+    }];
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    const restarts: boolean[] = [];
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url) !== '/api/jobs/a/retry') return original(url, init);
+      restarts.push(JSON.parse(String(init?.body)).allowRestart);
+      return json({ id: 'a' }, 202);
+    });
+    mount();
+    fireEvent.click(await screen.findByText('a.md'));
+    await screen.findByText(/页面已更新.*重新消耗模型额度/);
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
+    expect(restarts).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: '从头采集' }));
+    expect(restarts).toEqual([true]);
+  });
+
   it('用户取消的任务显示已取消，详情不再提供重试', async () => {
     stream.status = 'failed';
     restoredJobs = [
@@ -456,7 +481,10 @@ describe('采集页', () => {
     expect(location.search).toContain('task=a');
   });
 
-  it('没有可用断点时提示消耗，取消确认不会授权从头采集', async () => {
+  it.each([
+    ['restart-required', /没有可复用的进度/],
+    ['page-changed', /页面已更新/],
+  ] as const)('%s 时提示消耗，取消确认不会授权从头采集', async (error, reason) => {
     const button = await openCancelled();
     const original = vi.mocked(fetch).getMockImplementation()!;
     const restarts: boolean[] = [];
@@ -464,10 +492,10 @@ describe('采集页', () => {
       if (String(url) !== '/api/jobs/a/resume') return original(url, init);
       const { allowRestart } = JSON.parse(String(init?.body));
       restarts.push(allowRestart);
-      return allowRestart ? json({ jobId: 'a' }, 202) : json({ error: 'restart-required' }, 409);
+      return allowRestart ? json({ jobId: 'a' }, 202) : json({ error }, 409);
     });
     fireEvent.click(button);
-    await screen.findByText(/重新消耗模型额度/);
+    expect((await screen.findByText(reason)).textContent).toMatch(/重新消耗模型额度/);
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect(restarts).toEqual([false]);
     fireEvent.click(screen.getByRole('button', { name: '继续' }));

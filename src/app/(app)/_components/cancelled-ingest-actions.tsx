@@ -23,7 +23,7 @@ export function CancelledIngestActions({ task, onResumed, onRemoved, onClose, on
   const { t } = useI18n();
   const api = useApiFetch();
   const client = useQueryClient();
-  const [confirm, setConfirm] = useState<'restart' | 'delete'>();
+  const [confirm, setConfirm] = useState<'restart' | 'page-changed' | 'delete'>();
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
 
@@ -45,8 +45,8 @@ export function CancelledIngestActions({ task, onResumed, onRemoved, onClose, on
           });
       const body = await response.json().catch(() => null);
       if (!response.ok) {
-        if (action === 'resume' && body?.error === 'restart-required') {
-          setConfirm('restart');
+        if (action === 'resume' && (body?.error === 'restart-required' || body?.error === 'page-changed')) {
+          setConfirm(body.error === 'page-changed' ? 'page-changed' : 'restart');
           return;
         }
         setConfirm(undefined);
@@ -94,12 +94,12 @@ export function CancelledIngestActions({ task, onResumed, onRemoved, onClose, on
     return (
       <div role="group" className="flex max-w-sm flex-wrap justify-end gap-2 rounded-lg border border-border bg-surface p-3">
         <p role="alert" className="w-full text-sm leading-relaxed">
-          {t(deleting ? 'ingest.deleteWarning' : 'ingest.restartWarning')}
+          {t(deleting ? 'ingest.deleteWarning' : confirm === 'page-changed' ? 'ingest.pageChanged' : 'ingest.restartWarning')}
         </p>
         <Button autoFocus size="sm" intent="outline" disabled={pending} onClick={() => setConfirm(undefined)}>
           {t('common.cancel')}
         </Button>
-        <Button size="sm" intent={deleting ? 'danger' : 'primary'} loading={pending} onClick={() => void run(confirm)}>
+        <Button size="sm" intent={deleting ? 'danger' : 'primary'} loading={pending} onClick={() => void run(deleting ? 'delete' : 'restart')}>
           {t(deleting ? 'ingest.confirmDelete' : 'ingest.confirmRestart')}
         </Button>
       </div>

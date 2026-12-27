@@ -17,12 +17,23 @@ import * as highlightsRepo from '../db/repos/highlights-repo';
 import * as subjectsRepo from '../db/repos/subjects-repo';
 import { deleteProgress, indexReadingVersion } from '../db/repos/reading-progress-repo';
 import { getRawDb } from '../db/client';
-import type { WikiPage, SubjectId, Subject } from '@/lib/contracts';
+import type { WikiFrontmatter, WikiPage, SubjectId, Subject } from '@/lib/contracts';
 import type { ExtractedLink } from './wikilinks';
 import { buildTitleResolver } from './title-resolver';
 
 export function contentHash(content: string): string {
   return createHash('sha256').update(content).digest('hex').slice(0, 16);
+}
+
+function incrementalContent(frontmatter: WikiFrontmatter, body: string) {
+  return JSON.stringify(frontmatter) + body;
+}
+
+/** 全量重建按文件原文计算，增量索引按解析后的元数据与正文计算。只用于兼容没有原文版本的旧稿。 */
+export function matchesIndexedPageContent(raw: string, expected: string): boolean {
+  if (contentHash(raw) === expected) return true;
+  const { data, body } = parseFrontmatter(raw);
+  return contentHash(incrementalContent(data, body)) === expected;
 }
 
 interface SubjectAwareFrontmatter {
@@ -116,7 +127,7 @@ export function indexTouchedPages(
       continue;
     }
 
-    const rawContent = JSON.stringify(doc.frontmatter) + doc.body;
+    const rawContent = incrementalContent(doc.frontmatter, doc.body);
     const page = buildWikiPage(subjectId, subject.slug, slug, rawContent, doc.frontmatter);
 
     pagesRepo.upsertPage(page);

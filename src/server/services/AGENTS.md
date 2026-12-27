@@ -17,7 +17,7 @@
 - **PendingAction 审批闭环**：`pending-action-service.ts` 规范化并哈希服务端 payload，批准前零写入/零生图；批准时原子 claim、重算 plan 与 `expectedPreHead`，陈旧返回 409 并刷新预览；workflow 启停与 `applied` 在同一 SQLite IMMEDIATE 事务提交。
 - **Health 处置与归因**：`remediation-service.ts` 对 `lintJobId` 做 CAS 与原子去重；`remediation-status.ts` 只移除已确认 `fixed` 的 finding，`skipped` / `failed` 留在未解决列表标注真实状态；Fix 写白名单对 `contradiction` 并入 `evidence[].pageSlug`，`missing-crossref` 复检走确定性 `hasSameSubjectLinkTo`，Curate 孤页归因走入链检查而非 `touchedSlugs`。
 - **Research 两段审批（Phase 2C）**：discovery 持久化稳定 run/candidate 快照 → 用户按 candidate ID 批准取文（`research-import-service` 置 `awaiting-ingest`）→ 用户确认已取文候选入队单个多源 `ingest` job；reconciler 幂等对账 delivery lineage 与逐 finding 终态。
-- **Ingest 收口边界**。`finalizeIngest` 同时准备引用正文、排序摘要（最多 4 个）与旧页读取（最多 8 个）。只有 Tavily 引用（含未记服务的旧断点）在仍选用 Tavily 时才尝试提取全文，其余保留链接和摘要。等待准备完成并校验执行轮次后才保存来源。提交前按最新页面和清单修复排序，确定性渲染 `index.md` 与 `log.md`，经 `commitPending` 一次 Saga 提交。锁内基准变更时最多重算 4 次，不重新调用模型、抓取或保存来源。
+- **Ingest 收口边界**。`finalizeIngest` 同时准备引用正文、排序摘要（最多 4 个）与旧页读取（最多 8 个）。只有 Tavily 引用（含未记服务的旧断点）在仍选用 Tavily 时才尝试提取全文，其余保留链接和摘要。等待准备完成并校验执行轮次后才保存来源。提交前按最新页面和清单修复排序，确定性渲染 `index.md` 与 `log.md`，经 `commitPending` 一次 Saga 提交。仅元页基准变更时最多重算 4 次，不重新调用模型、抓取或保存来源。正文基准变动即停止该任务。
 
 ## 成员清单
 
@@ -26,7 +26,8 @@
 | 文件 | 职责 |
 |------|------|
 | `ingest-service.ts` | `'ingest'` handler 负责来源加载与版本复核、按执行轮次更新来源和切块、快照保存与失败补偿、预检、规划、按页衔接写作/增强/核查、断点续传、学习路线与 `finalizeIngest` 提交。增强或核查技能声明 Wiki 工具时仍逐阶段汇总整批草稿 |
-| `cancelled-ingest.ts` | vault 锁和 SQLite 写事务内恢复原任务或删除已取消采集。继续沿用 Research 交付检查，缺断点、单 URL 重抓或多源正文无法与断点匹配时需确认从头运行。删除核对原始来源和已保存的核查快照，保留共享来源及改过的文件，Git 失败恢复文件 |
+| `ingest-page-turns.ts` | 按主题、页面和任务轮次一次登记写作顺序。重叠页只等更早登记且仍有效的轮次，其余页面可随时推进。开始写作时记录原文版本，恢复和发布时复核，保留已提交的新正文 |
+| `cancelled-ingest.ts` | `resumeStoppedIngest` 在 vault 锁和 SQLite 写事务内恢复原任务，正文冲突只允许明确确认后从头采集。仅已取消任务可彻底删除。继续沿用 Research 交付检查，缺断点、单 URL 重抓或多源正文无法与断点匹配时需确认从头运行。删除核对原始来源和已保存的核查快照，保留共享来源及改过的文件，Git 失败恢复文件 |
 | `ingest-retry.ts` | 重试与继续共用的 Research 参数解析和失败回滚 URL 重建判定 |
 | `ingest-prep.ts` | 多源参数解析、Ingest 预算预检、分块/内联阈值、单页 token 估算与续传折减纯函数 |
 | `ingest-preview.ts` | 只读采集快照服务：按优先级读取核查/增强/配图/初稿、来源对照摘录与已完成目录 |

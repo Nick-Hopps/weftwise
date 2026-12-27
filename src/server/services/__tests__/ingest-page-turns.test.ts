@@ -1,0 +1,97 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { Job, Subject } from '@/lib/contracts';
+import type { AgentContext } from '../../agents/types';
+
+let root: string;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'ingest-turns-'));
+  vi.stubEnv('DATABASE_PATH', join(root, 'wiki.db'));
+  vi.stubEnv('VAULT_PATH', join(root, 'vault'));
+  vi.resetModules();
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  rmSync(root, { recursive: true, force: true });
+});
+
+async function setup() {
+  const { getRawDb } = await import('../../db/client');
+  const jobs = await import('../../db/repos/jobs-repo');
+  const checkpoints = await import('../../db/repos/checkpoints-repo');
+  const subjects = await import('../../db/repos/subjects-repo');
+  const subject = subjects.getFallbackSubject()!;
+  const { beginIngestPages } = await import('../ingest-page-turns');
+  function begin(job: Job, slugs: string[], s: Subject = subject) {
+    const ctx = {
+      job, subject: s, cancelled: () => jobs.isCancelRequested(job.id, job.attemptCount),
+      overlay: { readPage: async () => null },
+    } as unknown as AgentContext;
+    return beginIngestPages(ctx, slugs, new Map(), []);
+  }
+  function claim(s: Subject = subject) {
+    const job = jobs.enqueueJob('ingest', { subjectId: s.id }, s.id);
+    const owner = jobs.claimNextJob()!;
+    expect(owner.id).toBe(job.id);
+    return owner;
+  }
+  return { jobs, subject, subjects, checkpoints, db: getRawDb(), begin, claim };
+}
+
+it('交叉计划仅等待同主题内先登记的页，多个空位共用轮询，前序失败或取消后及时放行', async () => {
+  const { begin, claim, jobs, subjects } = await setup();
+  const other = subjects.create({ slug: 'other', name: 'Other' });
+  const a = claim();
+  const b = claim();
+  const c = claim();
+  const first = begin(b, ['shared', 'b']);
+  const second = begin(a, ['a', 'shared']);
+  const third = begin(c, ['b', 'a', 'shared', 'c']);
+  expect(first.blocked.size).toBe(0);
+  expect([...second.blocked]).toEqual([1]);
+  expect(third.blocked).toEqual(new Set([0, 1, 2]));
+  expect(begin(claim(other), ['shared'], other).blocked.size).toBe(0);
+  expect(jobs.failJob(b.id, new Error('failed'), b.attemptCount)).toBe(true);
+  const wait = second.wait();
+  expect(second.wait()).toBe(wait);
+  const check = third.wait();
+  await vi.advanceTimersByTimeAsync(250);
+  await Promise.all([wait, check]);
+  expect(second.blocked.size).toBe(0);
+  expect(third.blocked).toEqual(new Set([1, 2]));
+  expect(jobs.requestCancel(a.id)).toBe('cancelled');
+  const done = third.wait();
+  await vi.advanceTimersByTimeAsync(250);
+  await done;
+  expect(third.blocked.size).toBe(0);
+});
+
+it('过期任务被接管，旧轮次不能再写，新轮次排到已登记的任务之后', async () => {
+  const { begin, claim, jobs, db, checkpoints, subject } = await setup();
+  const first = claim();
+  const old = begin(first, ['a']);
+  const second = claim();
+  const earlier = begin(second, ['a']);
+  expect([...earlier.blocked]).toEqual([0]);
+  db.prepare('UPDATE jobs SET lease_expires_at = ? WHERE id = ?').run(new Date().toISOString(), first.id);
+  expect(checkpoints.activeIngestPages(subject.id, second.id)).toEqual([]);
+  const reclaimed = jobs.claimNextJob()!;
+  expect(reclaimed).toMatchObject({ id: first.id, attemptCount: 2 });
+  expect(checkpoints.activeIngestPages(subject.id, second.id)).toEqual([]);
+  const later = begin(reclaimed, ['a']);
+  await expect(old.start(0)).rejects.toThrow('Agent cancelled');
+  expect([...later.blocked]).toEqual([0]);
+  const wait = earlier.wait();
+  await vi.advanceTimersByTimeAsync(250);
+  await wait;
+  expect(earlier.blocked.size).toBe(0);
+  expect(jobs.requestCancel(first.id)).toBe('cancelled');
+  const cancelled = expect(later.wait()).rejects.toThrow('Agent cancelled');
+  await vi.advanceTimersByTimeAsync(250);
+  await cancelled;
+  expect(vi.getTimerCount()).toBe(0);
+});

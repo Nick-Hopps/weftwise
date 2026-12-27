@@ -107,7 +107,8 @@ export function reingestSourceAtomic(
       input.subjectId,
       input.sourceId,
     );
-    if (previous?.status === 'failed' && !isCancelledResult(previous.resultJson)) {
+    if (previous?.status === 'failed' && !isCancelledResult(previous.resultJson)
+      && !isIngestPageConflict(previous.resultJson)) {
       const params = parseRecord(previous.paramsJson);
       if (!params) return { kind: 'conflict' };
 
@@ -283,7 +284,7 @@ export function requestCancel(jobId: string, expectedAttempt?: number): CancelRe
     ).get(jobId)) return 'already-terminal';
 
     const retained = job.type === 'ingest' && !!sqlite.prepare(
-      "SELECT 1 FROM ingest_checkpoints WHERE job_id = ? AND kind <> 'path-summary' LIMIT 1",
+      "SELECT 1 FROM ingest_checkpoints WHERE job_id = ? AND kind NOT IN ('path-summary','page-state') LIMIT 1",
     ).get(jobId);
     const result = {
       ...(job.status === 'failed' ? parseRecord(job.resultJson ?? '{}') : { error: { message: 'Cancelled by user' } }),
@@ -421,7 +422,7 @@ export function listIngestOverview(subjectId: SubjectId): Job[] {
       j.id IN (SELECT id FROM recent)
       OR j.status IN ('pending', 'running')
       OR (j.status = 'failed' AND j.cancel_requested = 0 AND (
-        EXISTS (SELECT 1 FROM ingest_checkpoints cp WHERE cp.job_id = j.id AND cp.kind <> 'path-summary')
+        EXISTS (SELECT 1 FROM ingest_checkpoints cp WHERE cp.job_id = j.id AND cp.kind NOT IN ('path-summary','page-state'))
         OR CASE WHEN json_valid(j.result_json) THEN
           json_extract(j.result_json, '$.error.code') = 'url-auth-required'
           AND json_type(j.result_json, '$.cancelled') IS NOT 'true'
@@ -503,6 +504,7 @@ export function failJob(id: string, error: unknown, expectedAttempt?: number): b
 
   if (error && typeof error === 'object') {
     const e = error as Record<string, unknown>;
+    if (e.code === 'ingest-page-changed') errorObj.code = e.code;
     if (
       e.code === 'url-auth-required'
       && (e.status === 401 || e.status === 403)
@@ -800,6 +802,11 @@ function parseRecord(json: string): Record<string, unknown> | null {
 export function isCancelledResult(resultJson: string | null): boolean {
   if (!resultJson) return false;
   return parseRecord(resultJson)?.cancelled === true;
+}
+
+export function isIngestPageConflict(resultJson: string | null): boolean {
+  const error = resultJson && parseRecord(resultJson)?.error;
+  return !!error && typeof error === 'object' && 'code' in error && error.code === 'ingest-page-changed';
 }
 
 interface JobRow {

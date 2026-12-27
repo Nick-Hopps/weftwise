@@ -12,7 +12,7 @@
 
 - **进程分工**：Web（Next.js Route Handler）处理同步页面/状态写入、流式 Query/解释卡片以及后台任务入队；独立 Worker（`worker-entry.ts`）轮询 `jobs` 表执行长任务，Web 进程不启动 worker 轮询。
 - **Worker 启动序列**：加载 `.env`/`.env.local` → 读取 `llm-config.json`（文件尚不存在则等待页面首次配置，非法配置仍报错退出）→ 初始化 SQLite（WAL + `foreign_keys=ON` + `busy_timeout=5000`）→ 零 project 时兜底建 `general` → FTS 空索引自愈 → 回收过期租约 → 持 vault 锁恢复中断维护与 pending operations（`[cs:<id>]` 前滚/回滚/告警）→ 清理重复 source sidecar → 为各主题入队 `embed-index` 自愈并检查有正文的存量主题是否需要补空描述 → 引导内置 skills/tools 注册表 → 启动轮询与 30s drain 优雅关停。
-- **Vault 并发保护**：进程内互斥队列 + 跨进程文件锁（`wiki/vault-mutex.ts`）串行保护所有 vault/git 写入；Worker 的 Ingest 可有界并发，非 Ingest 任务独占执行。
+- **Vault 并发保护**。进程内互斥队列和跨进程文件锁（`wiki/vault-mutex.ts`）串行保护 vault/git 提交。Worker 按 `ingestConcurrency` 批量领取采集并及时补位，非采集任务独占执行。采集内部按页共享子智能体上限。已批准的 Research 原文抓取复用采集并发数，逐个核对候选租约。同主题同页在规划后登记写作次序，提交时锁内复核正文、索引和日志。元页变动只重组元页，正文冲突停止任务。
 - **Subject 唯一真实源**：工作区 API 必须经 `middleware/subject.ts::resolveSubjectFromRequest` 解析主题；缺省兜底走只读 `subjectsRepo.getFallbackSubject()`。
 - **恢复边界**：`db:rebuild` 仅从 vault 恢复页面、链接、FTS 与来源关联；阅读进度、会话、设置、证据、高亮与未并入解释卡片以 DB 为主存。
 

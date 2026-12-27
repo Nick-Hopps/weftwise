@@ -671,6 +671,20 @@ describe('jobs-repo.reingestSourceAtomic', () => {
     return { db, repo, context, params, isDuplicateInFlight };
   }
 
+  it('同源明确重采时跳过正文冲突的旧任务，保留原失败结果', async () => {
+    const { repo, params } = await setupAtomicReingest();
+    const old = repo.enqueueJob('ingest', params, 's1');
+    expect(repo.claimNextJob('ingest')?.id).toBe(old.id);
+    repo.failJob(old.id, Object.assign(new Error('页面已更新'), { code: 'ingest-page-changed' }), 1);
+    const result = repo.reingestSourceAtomic({
+      subjectId: 's1', sourceId: 'src-1', createParams: params, paramsPatch: {},
+    });
+    if (result.kind !== 'created') throw new Error('正文冲突必须新建采集任务');
+    expect(result.job.id).not.toBe(old.id);
+    expect(repo.getJob(old.id)?.status).toBe('failed');
+    expect(repo.claimNextJob('ingest')?.id).toBe(result.job.id);
+  });
+
   it('第二次同 source/context 原子复用 pending ingest，不创建重复 job', async () => {
     const { repo, context, params, isDuplicateInFlight } = await setupAtomicReingest();
 

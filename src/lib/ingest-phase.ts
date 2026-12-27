@@ -7,6 +7,7 @@ export function phaseIndexForEvent(event: JobStreamEvent): number | null {
   const { type } = event;
   const skillId = (event.data?.data as { skillId?: unknown } | undefined)?.skillId;
   const skill = typeof skillId === 'string' ? skillId : '';
+  if (type === 'ingest:waiting-page') return 2;
   if (type === 'ingest:working' || type === 'ingest:saved' || type === 'ingest:reused') {
     const stage = (event.data?.data as { stage?: string } | undefined)?.stage;
     if (stage === 'writer-page') return 2;
@@ -41,7 +42,7 @@ export function currentIngestPhase(events: JobStreamEvent[]): number {
     furthest = Math.max(furthest, phase);
     const data = event.data?.data as { slug?: unknown; stage?: unknown } | undefined;
     if (typeof data?.slug !== 'string' || data.stage === 'figure-page') continue;
-    if (event.type === 'ingest:working') active.set(data.slug, phase);
+    if (event.type === 'ingest:working' || event.type === 'ingest:waiting-page') active.set(data.slug, phase);
     if ((event.type === 'ingest:saved' || event.type === 'ingest:reused') && active.get(data.slug) === phase) {
       active.delete(data.slug);
     }

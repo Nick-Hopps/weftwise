@@ -94,15 +94,15 @@
 | `url-list.ts` | 多行 URL 解析、去重与 `http(s)` 前缀校验 |
 | `ingest-auth.ts` | 从持久化事件提取最新 URL 401/403 登录挑战 ID |
 | `ingest-phase.ts` | 按持久化事件流推导采集阶段与重试轮次，多页并行时以最早在途阶段为准 |
-| `ingest-studio.ts` | 采集工作台里程碑、预览轮次校验、核查稿恢复与首读存储 |
-| `ingest-task-list.ts` | 采集任务列表合并、复用回执恢复与删除、失败摘要提取。中英文文案区分继续、重跑确认和彻底删除 |
+| `ingest-studio.ts` | 采集工作台里程碑、同页排队提示、预览轮次校验、核查稿恢复与首读存储 |
+| `ingest-task-list.ts` | 采集任务列表合并、复用回执恢复与删除、失败摘要与正文冲突提取。中英文文案区分继续、重跑确认和彻底删除 |
 | `ingest-verification.ts` | 采集核查范围与结果的时间线文案格式化 |
 | `health-snapshot.ts` | Health 快照校验与未解决/只读 `handledFindings` 互斥检查 |
 | `research-plan.ts` | Research query/候选去重、截断、降级排序与共享上限常量 |
 | `research-question.ts` | 待研究问题去重归一化（`normalizeResearchQuestion`） |
 | `research-brief-storage.ts` | 研究提示词 sessionStorage 暂存与状态读取（隐私模式安全降级） |
 | `research-run-updated-event.ts` | Research run 更新自定义浏览器事件派发与匹配 |
-| `job-log.ts` | 任务事件过滤、时间与语气格式化。`isLogEvent` 排除合成终态，`lastLogError` 只格式化最后一条真实错误 |
+| `job-log.ts` | 任务事件过滤、错误码和摘要提取、时间与语气格式化。`isLogEvent` 排除合成终态，`lastLogError` 只格式化最后一条真实错误 |
 | `job-started-event.ts` | 客户端后台任务启动事件契约与类型映射 |
 | `workspace-navigation.ts` | 站内导航开始和工作台刷新前的浏览器事件。可能在标签页触发的刷新用 `refreshWorkspace`，使客户端筛选先同步到 App Router |
 | `tool-activity.ts` | 工具活动语义图标键、可读日志行与敏感参数脱敏 |
@@ -117,7 +117,7 @@
 | `i18n/server.ts` | 服务端读取 cookie / header locale 与 `getServerI18n()`（`server-only`） |
 | `i18n/translator.ts` | 翻译器 `createI18n` 与占位符完整性校验 |
 | `i18n/messages/index.ts` | 语言包聚合导出与 `MessageKey` 类型 |
-| `i18n/messages/en.ts` | 英文界面文案目录，含编辑预览失败提示、设置分类与模型页签搜索关键词 |
-| `i18n/messages/zh-CN.ts` | 简体中文界面文案目录，含编辑预览失败提示、设置分类与模型页签搜索关键词 |
+| `i18n/messages/en.ts` | 英文界面文案目录，含编辑预览失败提示、采集并发与子智能体设置说明、设置分类与模型页签搜索关键词 |
+| `i18n/messages/zh-CN.ts` | 简体中文界面文案目录，含编辑预览失败提示、采集并发与子智能体设置说明、设置分类与模型页签搜索关键词 |
 | `theme/graph-groups.ts` | 图谱三组标签色变量定义（独立于掌握度） |
 | `theme/read-theme-vars.ts` | 从 `document.documentElement` 读取运行时 CSS 变量 |

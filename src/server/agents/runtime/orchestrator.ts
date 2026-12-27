@@ -33,6 +33,13 @@ export type PipelineStep =
 type PageStep = Extract<PipelineStep, { kind: 'fanout' | 'verify' | 'supplement' }>;
 type FinalPageHandler = (entry: ChangesetEntry, spareSlots: number, checkStopped: () => void) => void;
 
+/** 采集任务可按计划索引暂缓同页写作。轮到本页时再取得与版本检查一致的原文。 */
+export interface PageTurns {
+  blocked: ReadonlySet<number>;
+  wait(): Promise<void>;
+  start(index: number): Promise<{ markdown: string } | null>;
+}
+
 export class WriterConflictError extends Error {
   constructor(public readonly slug: string) {
     super(`Multiple writers produced an entry for slug: ${slug}`);
@@ -53,6 +60,7 @@ export async function runPipeline(opts: {
   resolveSkill: (id: string) => SkillTemplate;
   ctx: AgentContext;
   initialInput: unknown;
+  beginPages?: (slugs: string[]) => PageTurns;
   /** 仅最后一组的定稿可供后续只读工作使用。每个剩余页面保留一个名额。 */
   onFinalPage?: FinalPageHandler;
 }): Promise<unknown> {
@@ -164,6 +172,8 @@ export async function runPipeline(opts: {
       // 只有明确声明仅依赖同页上一稿、共用同一计划的步骤才能衔接。
       // 需要读取整批草稿的步骤仍等前一批合入 overlay。补讲等其他流水线默认保留分段执行。
       const stages: PageStep[] = [step];
+      let turns: PageTurns | undefined;
+      const coordinate = step.kind === 'fanout' && step.injectExistingPageForUpdate && opts.beginPages;
       if (isPlainObject(carry) && typeof carry.subjectSlug === 'string'
         && items.every(item => isPlainObject(item) && typeof item.slug === 'string' && isCanonicalPageSlug(item.slug))) {
         for (const next of opts.steps.slice(pos + 1)) {
@@ -172,13 +182,22 @@ export async function runPipeline(opts: {
           stages.push(next);
           pos++;
         }
-        if (stages.length > 1) {
+        if (stages.length > 1 || coordinate) {
           const slugs = new Set<string>();
           for (const { slug } of items) {
             if (slugs.has(slug)) throw new WriterConflictError(buildWikiPath(carry.subjectSlug, slug));
             slugs.add(slug);
           }
+          if (coordinate) turns = coordinate([...slugs]);
         }
+      } else if (coordinate) {
+        throw new Error('Ingest requires canonical page slugs');
+      }
+      const deferred = new Set(turns?.blocked);
+      for (const index of deferred) {
+        opts.ctx.emit('ingest:waiting-page', 'Waiting for another ingest to finish this page', {
+          slug: items[index].slug, stage: 'writer-page',
+        });
       }
       const baseOverlay = opts.ctx.overlay.snapshot();
       const limit = opts.ctx.budgetSnapshot.maxParallelSubAgents;
@@ -200,10 +219,16 @@ export async function runPipeline(opts: {
         const { step, skill, claimedPaths } = states[stage];
         const item = items[index];
         const slug = isPlainObject(item) && typeof item.slug === 'string' ? item.slug : undefined;
+        let current: { markdown: string } | null | undefined;
+        if (turns && stage === 0) {
+          current = await turns.start(index);
+          checkStopped();
+          if (opts.ctx.cancelled()) throw new AgentCancelled();
+        }
         // 断点续传：命中已写页则跳过 LLM（fanout 是书本级最贵步骤）——不产生调用，不预扣。
         if (step.checkpointAs && slug) {
           const cached = readStageCheckpoint(opts.ctx.checkpoint, step.checkpointAs, slug);
-          if (cached && stages.length > 1 && isPlainObject(carry) &&
+          if (cached && (stages.length > 1 || opts.beginPages) && isPlainObject(carry) &&
             cached.path !== buildWikiPath(String(carry.subjectSlug), slug)) {
             // 旧断点可能带错页的路径，后续稿也不能再沿用。
             opts.ctx.emit('ingest:warn', 'Discarding mismatched page checkpoint', { slug, path: cached.path });
@@ -224,6 +249,9 @@ export async function runPipeline(opts: {
             } else {
               if (cachedPath) claimedPaths.set(cachedPath, slug);
               restoreCheckpointAttachments(opts.ctx.pending, cached);
+              if (stage === 0 && deferred.has(index)) {
+                opts.ctx.emit('ingest:reused', 'Reused writing checkpoint', { slug, stage: step.checkpointAs });
+              }
               if (opts.ctx.job.type === 'ingest' && step.checkpointAs === 'verifier-page') {
                 opts.ctx.emit('ingest:reused', 'Reused verification checkpoint', { slug, stage: step.checkpointAs });
               }
@@ -238,7 +266,7 @@ export async function runPipeline(opts: {
         }
         // P4：深挖档判定要在预留前完成（sectioned 页 = 大纲 + 多节调用，预留同比例放大，C6）。
         const pageInput = prior && isPlainObject(carry) ? { ...carry, writerOutputs: [prior.output] } : carry;
-        const inputEarly = await buildFanoutInput(pageInput, item, inputCtx, step);
+        const inputEarly = await buildFanoutInput(pageInput, item, inputCtx, step, current);
         checkStopped();
         if (opts.ctx.cancelled()) throw new AgentCancelled();
         const existingForSectioned =
@@ -429,7 +457,7 @@ export async function runPipeline(opts: {
           }
         }
         return r;
-      }, pos === opts.steps.length - 1 ? opts.onFinalPage : undefined);
+      }, pos === opts.steps.length - 1 ? opts.onFinalPage : undefined, turns);
       // 冲突检测：writer 直接产出单个 changeset entry（ingest-writer v3 起无 `entry` 包装——
       // 单键包装会被 DeepSeek 等拍平致结构化输出失败，故 schema 扁平化）。
       const seenSlugs = new Set<string>();
@@ -505,6 +533,7 @@ export async function buildFanoutInput(
   item: unknown,
   ctx: AgentContext,
   step: { kind?: PipelineStep['kind']; injectPriorPageAs?: string; injectExistingPageForUpdate?: boolean },
+  current?: { markdown: string } | null,
 ): Promise<unknown> {
   if (!isPlainObject(carry) || !isPlainObject(item)) return item;
 
@@ -541,7 +570,7 @@ export async function buildFanoutInput(
       ctx, item, existingPages, priorContent: priorPageContent,
       subjectSlug: typeof carry.subjectSlug === 'string' ? carry.subjectSlug : undefined,
     }),
-    updateSlug ? ctx.overlay.readPage(String(carry.subjectSlug), updateSlug) : null,
+    current !== undefined ? current : updateSlug ? ctx.overlay.readPage(String(carry.subjectSlug), updateSlug) : null,
   ]);
 
   // 共享字段在前、per-page 字段在后：序列化后各 writer 输入有字节一致的前缀，
@@ -595,7 +624,7 @@ export async function selectRelevantExistingPagesForFanout(params: {
   topK?: number;
 }): Promise<ExistingPageEntry[]> {
   const { ctx, item, existingPages, priorContent, subjectSlug, topK = EXISTING_PAGES_FANOUT_TOP_K } = params;
-  if (existingPages.length === 0) return existingPages;
+  if (existingPages.length === 0) return [];
 
   const bySlug = new Map(existingPages.map((p) => [p.slug, p]));
   const selectedSlugs = new Set<string>();
@@ -721,22 +750,27 @@ async function runPageStages(
   run: (index: number, stage: number, prior: AgentRunResult | undefined,
     checkStopped: () => void, stop: (error: unknown) => void) => Promise<AgentRunResult>,
   onFinalPage?: FinalPageHandler,
+  turns?: PageTurns,
 ): Promise<AgentRunResult[]> {
   if (!count) return [];
   const results = new Array<AgentRunResult>(count);
-  const ready = new Array<number>(count).fill(-1);
+  const ready = new Array<number>(count).fill(0);
   let remaining = count;
-  let next = 0;
   const take = () => {
-    if (next < count) return { index: next++, stage: 0 };
-    for (let stage = 1; stage < stages; stage++) {
-      const index = ready.indexOf(stage);
+    for (let stage = 0; stage < stages; stage++) {
+      const index = stage === 0 && turns?.blocked.size
+        ? ready.findIndex((value, i) => value === 0 && !turns.blocked.has(i))
+        : ready.indexOf(stage);
       if (index === -1) continue;
       ready[index] = -1;
       return { index, stage };
     }
+    // 能推进的工作已领完才等，不能占着最后一个名额阻塞其他页的后续阶段。
+    if (turns?.blocked.size) return { wait: turns.wait() };
   };
-  await runConcurrent(Math.min(limit, count), take, async ({ index, stage }, checkStopped, stop) => {
+  await runConcurrent(Math.min(limit, count), take, async (item, checkStopped, stop) => {
+    if ('wait' in item) return item.wait;
+    const { index, stage } = item;
     results[index] = await run(index, stage, results[index], checkStopped, stop);
     if (stage + 1 < stages) {
       ready[index] = stage + 1;

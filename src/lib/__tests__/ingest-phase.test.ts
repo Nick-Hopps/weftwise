@@ -20,6 +20,13 @@ it('跨页并行时以最早仍在处理的阶段为准，配图保存不代表�
   expect(currentIngestPhase(events)).toBe(4);
 });
 
+it('同页排队时其他页先完成核查也不能把写作标成已完成', () => {
+  const data = { data: { slug: 'shared', stage: 'writer-page' } };
+  const events = [{ type: 'ingest:waiting-page', data }, { type: 'ingest:verify', data: {} }];
+  expect(currentIngestPhase(events)).toBe(2);
+  expect(currentIngestPhase([...events, { type: 'ingest:reused', data }])).toBe(4);
+});
+
 it('排队和仅连接 SSE 时没有解析阶段，分节写作和后续阶段按实际事件更新', () => {
   const events = [{ type: 'job:queued', data: {} }] as JobStreamEvent[];
   expect(currentIngestPhase([])).toBe(-1);
