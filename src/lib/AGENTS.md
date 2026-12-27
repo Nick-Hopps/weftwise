@@ -85,7 +85,7 @@
 |------|------|
 | `chat-reference.ts` | Ask AI 选区与页面/来源有界引用构造（上限 40 条） |
 | `wiki-citation.ts` | Ask AI 内联引用路径、`normalizeCitationUrl` 与 wiki/web 混存拆分 |
-| `ask-ai-floating-panel.ts` | 悬浮问答面板定位、尺寸约束与移动 Sheet 手势阈值 |
+| `ask-ai-floating-panel.ts` | 悬浮问答面板定位、尺寸约束与移动 Sheet 手势阈值，快速下拉至少移动 12 px 才关闭 |
 | `ingest-input.ts` | 自动采集输入识别（纯 URL / Markdown / 文本） |
 | `ingest-draft.ts` | 按工作主题暂存与恢复采集草稿 |
 | `ingest-files.ts` | 多文件选择去重与追加（`fileKey` / `appendSelectedFiles`） |
@@ -103,6 +103,7 @@
 | `research-run-updated-event.ts` | Research run 更新自定义浏览器事件派发与匹配 |
 | `job-log.ts` | 任务事件过滤、时间与语气格式化。`isLogEvent` 排除合成终态，`lastLogError` 只格式化最后一条真实错误 |
 | `job-started-event.ts` | 客户端后台任务启动事件契约与类型映射 |
+| `workspace-navigation.ts` | 站内导航开始和工作台刷新前的浏览器事件。可能在标签页触发的刷新用 `refreshWorkspace`，使客户端筛选先同步到 App Router |
 | `tool-activity.ts` | 工具活动语义图标键、可读日志行与敏感参数脱敏 |
 | `task-search.ts` | 任务中心中英文类型匹配与摘要缺项核对 |
 | `task-results.ts` | 任务结果页面身份提取、去重与研究候选状态文案 |
@@ -115,7 +116,7 @@
 | `i18n/server.ts` | 服务端读取 cookie / header locale 与 `getServerI18n()`（`server-only`） |
 | `i18n/translator.ts` | 翻译器 `createI18n` 与占位符完整性校验 |
 | `i18n/messages/index.ts` | 语言包聚合导出与 `MessageKey` 类型 |
-| `i18n/messages/en.ts` | 英文界面文案目录，含设置分类与模型页签搜索关键词 |
-| `i18n/messages/zh-CN.ts` | 简体中文界面文案目录，含设置分类与模型页签搜索关键词 |
+| `i18n/messages/en.ts` | 英文界面文案目录，含编辑预览失败提示、设置分类与模型页签搜索关键词 |
+| `i18n/messages/zh-CN.ts` | 简体中文界面文案目录，含编辑预览失败提示、设置分类与模型页签搜索关键词 |
 | `theme/graph-groups.ts` | 图谱三组标签色变量定义（独立于掌握度） |
 | `theme/read-theme-vars.ts` | 从 `document.documentElement` 读取运行时 CSS 变量 |

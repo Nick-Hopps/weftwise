@@ -13,6 +13,7 @@ export function FilterInput({
   initialFocus,
   value,
   onChange,
+  onBlur,
   className,
 }: {
   label: string;
@@ -20,12 +21,13 @@ export function FilterInput({
   initialFocus?: boolean;
   value: string;
   onChange: (text: string) => void;
+  onBlur?: () => void;
   className?: string;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   const { t } = useI18n();
   return (
-    <div className={cn('relative min-w-0', className)}>
+    <div className={cn('filter-input relative min-w-0', className)}>
       <Search
         aria-hidden
         className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-foreground-tertiary"
@@ -37,6 +39,7 @@ export function FilterInput({
         aria-label={label}
         placeholder={placeholder}
         value={value}
+        onBlur={onBlur}
         onChange={(e) => onChange(e.target.value)}
         className="h-9 pl-9 pr-8 [&::-webkit-search-cancel-button]:hidden"
       />

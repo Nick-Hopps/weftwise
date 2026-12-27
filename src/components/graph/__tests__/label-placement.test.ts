@@ -26,6 +26,17 @@ it.each([[390, 690], [1366, 738]])('长标题在 %i × %i 画布上避开其他�
   }
 });
 
+it('平移后中心移出画布的节点仍保留可见热区，但不为它放置标签', () => {
+  const nodes = [
+    { id: 'read', x: 72, y: 100, radius: 23, width: 150 },
+    { id: 'edge', x: -3, y: 140, radius: 22, width: 120 },
+  ];
+  const labels = placeLabels(nodes, 320, 280, []);
+  expect(labels.map(l => l.id)).toEqual(['read']);
+  const [rect] = labels;
+  expect(rect.x >= 19 + 2 || rect.y + rect.height <= 118 - 2 || rect.y >= 162 + 2).toBe(true);
+});
+
 it('紧邻画布边缘或控件时不越界，不堆叠在重合的节点上', () => {
   const nodes = Array.from({length: 40}, (_, i) => ({ id: String(i), x: 10, y: 20, radius: 8, width: 210 }));
   const out = placeLabels(nodes, 390, 600, [{ x: 0, y: 0, width: 65, height: 99 }]);

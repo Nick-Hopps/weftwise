@@ -116,5 +116,6 @@ export function positionAskAiFromAnchor(
 }
 
 export function shouldDismissAskAiSheet(distance: number, velocity: number): boolean {
-  return distance >= ASK_AI_SHEET_DISMISS_DISTANCE || velocity >= ASK_AI_SHEET_DISMISS_VELOCITY;
+  // 轻触时亚帧级的抖动也可能产生很高的计算速度。
+  return distance >= ASK_AI_SHEET_DISMISS_DISTANCE || (distance >= 12 && velocity >= ASK_AI_SHEET_DISMISS_VELOCITY);
 }

@@ -34,7 +34,7 @@ export function RecentPages({
         </h2>
         <Link
           href={withSubjectParam('/history', subjectSlug)}
-          className="inline-flex shrink-0 items-center gap-1 rounded py-1 text-[13px] text-foreground-tertiary hover:text-link focus-ring"
+          className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded py-1 text-[13px] text-foreground-tertiary hover:text-link focus-ring lg:min-h-0"
         >
           {t('explore.history')}
           <ChevronRight className="h-4 w-4" aria-hidden />

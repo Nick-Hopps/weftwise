@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { PanelRightOpen, PanelsTopLeft, Minus, Sparkles, X } from 'lucide-react';
 import { usePointerDrag } from '@/hooks/use-pointer-drag';
 import { useMatchesMobile } from '@/hooks/use-matches-mobile';
+import { revealDraftEnd } from '@/hooks/use-mobile-viewport';
 import { useMotionPresence } from '@/hooks/use-motion-presence';
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { IconButton } from '@/components/ui/icon-button';
@@ -62,15 +63,13 @@ export function AskAiFloatingPanel({
   const isMobile = useMatchesMobile();
   const panelSizeRef = useRef<AskAiSize>(DESKTOP_PANEL_SIZE);
   const startGesture = usePointerDrag(open && !isMobile && !docked);
+  const startSheetGesture = usePointerDrag(open && isMobile);
   const sizeInitializedRef = useRef(false);
   const [mountedFor, setMountedFor] = useState<string | null>();
   const everMounted = mountedFor === subjectId || open;
   const presence = useMotionPresence(open);
   const panelRef = useDialogFocus<HTMLElement>(open && everMounted, isMobile);
   const [panelSize, setPanelSize] = useState<AskAiSize>(DESKTOP_PANEL_SIZE);
-  const [sheetOffset, setSheetOffset] = useState(0);
-  const [sheetDragging, setSheetDragging] = useState(false);
-  const sheetDragRef = useRef<{ startY: number; startedAt: number } | null>(null);
 
   useLayoutEffect(() => {
     if (open) setMountedFor(subjectId);
@@ -78,7 +77,20 @@ export function AskAiFloatingPanel({
   }, [open, subjectId, mountedFor]);
 
   useEffect(() => {
-    if (open) panelRef.current?.querySelector('textarea')?.focus({ preventScroll: true });
+    const panel = panelRef.current;
+    if (!open || !panel) return;
+    // 从提纲编辑直接恢复时键盘可能还没收起。先解除隐藏问题框的两种状态，再交还焦点。
+    const pending = panel.querySelector('.chat-pending');
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && pending?.contains(active)) active.blur();
+    pending?.removeAttribute('data-keyboard-editing');
+    const question = panel.querySelector<HTMLTextAreaElement>('textarea[data-initial-focus]');
+    if (!question) return;
+    question.focus({ preventScroll: true });
+    // 恢复时键盘高度可能不变，无法靠视口变化露出长草稿末行。
+    if (!question.value) return;
+    const frame = requestAnimationFrame(() => revealDraftEnd(question));
+    return () => cancelAnimationFrame(frame);
   }, [invocationId, open, panelRef]);
 
   useEffect(() => {
@@ -134,10 +146,8 @@ export function AskAiFloatingPanel({
   }, [anchor, anchorMode, isMobile, open, docked, setPosition]);
 
   useLayoutEffect(() => {
-    sheetDragRef.current = null;
-    setSheetDragging(false);
-    if (open && isMobile) setSheetOffset(0);
-  }, [isMobile, open]);
+    if (open && panelRef.current) panelRef.current.style.transform = isMobile ? 'translateY(0px)' : '';
+  }, [isMobile, open, panelRef]);
 
   useEffect(() => {
     if (!open || isMobile || docked) return;
@@ -233,36 +243,28 @@ export function AskAiFloatingPanel({
 
   const startSheetDrag = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
-      if (!isMobile || event.button !== 0) return;
-      event.currentTarget.setPointerCapture(event.pointerId);
-      sheetDragRef.current = { startY: event.clientY, startedAt: performance.now() };
-      setSheetDragging(true);
+      const panel = panelRef.current;
+      if (!open || !isMobile || !panel || panel.hasAttribute('data-dragging')) return;
+      if (event.button !== 0 || event.isPrimary === false) return;
+      event.preventDefault();
+      const start = event.clientY;
+      const startedAt = performance.now();
+      panel.dataset.dragging = '';
+      // 拖动只写位移，不让对话和正在生成的回答随每个采样重新渲染。
+      startSheetGesture(event.pointerId, 'grabbing', (move) => {
+        panel.style.transform = `translateY(${Math.max(0, move.clientY - start)}px)`;
+      }, {
+        capture: event.currentTarget,
+        finish: (end) => {
+          delete panel.dataset.dragging;
+          const distance = end?.type === 'pointerup' ? Math.max(0, end.clientY - start) : 0;
+          const velocity = distance / Math.max(1, performance.now() - startedAt);
+          if (shouldDismissAskAiSheet(distance, velocity)) close();
+          else panel.style.transform = 'translateY(0px)';
+        },
+      });
     },
-    [isMobile],
-  );
-
-  const moveSheet = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    const drag = sheetDragRef.current;
-    if (!drag) return;
-    setSheetOffset(Math.max(0, event.clientY - drag.startY));
-  }, []);
-
-  const finishSheetDrag = useCallback(
-    (event: React.PointerEvent<HTMLDivElement>) => {
-      const drag = sheetDragRef.current;
-      if (!drag) return;
-      const distance = Math.max(0, event.clientY - drag.startY);
-      const elapsed = Math.max(1, performance.now() - drag.startedAt);
-      const velocity = distance / elapsed;
-      sheetDragRef.current = null;
-      setSheetDragging(false);
-      if (event.type === 'pointerup' && shouldDismissAskAiSheet(distance, velocity)) {
-        close();
-        return;
-      }
-      setSheetOffset(0);
-    },
-    [close],
+    [close, isMobile, open, panelRef, startSheetGesture],
   );
 
   if (!everMounted) return null;
@@ -298,7 +300,6 @@ export function AskAiFloatingPanel({
         <section
           ref={panelRef}
           data-motion-panel
-          data-dragging={sheetDragging || undefined}
           role="dialog"
           aria-modal={isMobile ? 'true' : undefined}
           aria-label={t('chat.askAI')}
@@ -309,7 +310,7 @@ export function AskAiFloatingPanel({
               ...(docked
                 ? { right: 0, top: 'var(--header-height)', width: AI_DOCK_WIDTH, bottom: 0 }
                 : isMobile
-                  ? { transform: `translateY(${sheetOffset}px)` }
+                  ? {}
                   : {
                       left: position?.x ?? 16,
                       top: position?.y ?? 72,
@@ -327,10 +328,6 @@ export function AskAiFloatingPanel({
             data-ask-ai-sheet-handle
             className="flex h-7 shrink-0 touch-none cursor-grab items-center justify-center lg:hidden"
             onPointerDown={startSheetDrag}
-            onPointerMove={moveSheet}
-            onPointerUp={finishSheetDrag}
-            onPointerCancel={finishSheetDrag}
-            onLostPointerCapture={finishSheetDrag}
             aria-hidden
           >
             <span className="h-1 w-10 rounded-full bg-border-strong" />

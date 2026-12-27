@@ -49,7 +49,7 @@ export function ContinueReading({
             <button
               type="button"
               onClick={() => void refetch()}
-              className="rounded text-xs text-link focus-ring"
+              className="min-h-11 rounded text-xs text-link focus-ring lg:min-h-0"
             >
               {t('reading.retryList')}
             </button>
@@ -58,7 +58,7 @@ export function ContinueReading({
             <button
               type="button"
               onClick={() => setHistory(true)}
-              className="ml-auto inline-flex items-center gap-1 rounded py-1 text-[13px] text-foreground-tertiary hover:text-link focus-ring"
+              className="ml-auto inline-flex min-h-11 items-center gap-1 rounded py-1 text-[13px] text-foreground-tertiary hover:text-link focus-ring lg:min-h-0"
             >
               {t('explore.readings')}
               <ChevronRight aria-hidden className="h-4 w-4" />
@@ -131,7 +131,7 @@ function ReadingHistory({
         <div className="flex items-center gap-2.5 border-b border-border-subtle px-5 py-3">
           <BookMarked className="h-4 w-4 text-accent" aria-hidden />
           <h2 className="grow text-base font-semibold">{t('explore.readings')}</h2>
-          <IconButton onClick={close} aria-label={t('common.close')} data-initial-focus="">
+          <IconButton className="h-11 w-11 lg:h-9 lg:w-9" onClick={close} aria-label={t('common.close')} data-initial-focus="">
             <X />
           </IconButton>
         </div>

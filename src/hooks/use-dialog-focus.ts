@@ -1,16 +1,20 @@
 'use client';
 
 import { isPlainEscape } from '@/lib/keyboard';
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
 const controls = 'a[href], button:enabled, input:enabled, textarea:enabled, select:enabled, [tabindex="0"]';
-const modals: HTMLElement[] = [];
+const initial = '[data-initial-focus]:not(:disabled)';
+
+/** 侧栏、加载占位与表单连续切换时，只把焦点还给最初的入口一次。 */
+export type DialogFocusSession = { root: HTMLElement; opener: Element | null };
+const modals: DialogFocusSession[] = [];
 
 /** 例如候选列表上方的来源登录框。即使两个浮层各自 portal 到 body，也只激活顶层。 */
 function syncModalStack() {
-  const top = modals.at(-1);
+  const top = modals.at(-1)?.root;
   if (!top) return;
-  for (const root of modals) {
+  for (const { root } of modals) {
     if (root !== top && !root.contains(top)) {
       root.dataset.covered = '';
       root.setAttribute('inert', '');
@@ -35,22 +39,36 @@ export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(
   open: boolean,
   trap = true,
   onDismiss?: () => void,
+  session?: RefObject<DialogFocusSession | null>,
 ) {
   const ref = useRef<T>(null);
   const dismiss = useRef(onDismiss);
   useEffect(() => { dismiss.current = onDismiss; }, [onDismiss]);
 
+  useLayoutEffect(() => {
+    const root = ref.current;
+    if (!open || !root || !session) return;
+    const leaving = session.current ?? modals.at(-1);
+    if (!leaving || leaving.root === root) return;
+    // 只接管同一轮提交中退出的弹层。还在显示的下层弹窗保留自己的返回目标。
+    if (leaving.root.isConnected && leaving.root.dataset.motionState !== 'closing') return;
+    session.current = { root, opener: leaving.opener };
+    leaving.opener = null;
+    root.querySelector<HTMLElement>(initial)?.focus({ preventScroll: true });
+  }, [open, session]);
+
   useEffect(() => {
     const root = ref.current;
     if (!open || !root) return;
-    const previous = document.activeElement;
+    const entry = session?.current?.root === root ? session.current : { root, opener: document.activeElement };
+    if (session) session.current = entry;
     const items = () => Array.from(root.querySelectorAll<HTMLElement>(controls))
       .filter((el) => el.tabIndex >= 0 && !el.closest('[hidden],[inert]') && el.getClientRects().length > 0);
-    const first = root.querySelector<HTMLElement>('[data-initial-focus]:not(:disabled)') ?? items()[0];
+    const first = root.querySelector<HTMLElement>(initial) ?? items()[0];
     if (!first) root.tabIndex = -1;
     (first ?? root).focus({ preventScroll: true });
     if (trap) {
-      modals.push(root);
+      modals.push(entry);
       syncModalStack();
     }
     const cycle = (event: KeyboardEvent) => {
@@ -65,7 +83,7 @@ export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(
     };
     const escape = (event: KeyboardEvent) => {
       if (!isPlainEscape(event) || !dismiss.current) return;
-      if (modals.at(-1) !== root || root.closest('[hidden],[inert]')) return;
+      if (modals.at(-1) !== entry || root.closest('[hidden],[inert]')) return;
       event.preventDefault();
       dismiss.current();
     };
@@ -74,17 +92,19 @@ export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(
     return () => {
       root.removeEventListener('keydown', cycle);
       window.removeEventListener('keydown', escape);
-      const restore = !trap || modals.at(-1) === root;
+      const restore = !trap || modals.at(-1) === entry;
       if (trap) {
-        const index = modals.indexOf(root);
+        const index = modals.indexOf(entry);
         if (index !== -1) modals.splice(index, 1);
         releaseCovered(root);
         syncModalStack();
       }
+      if (session?.current === entry) session.current = null;
+      const previous = entry.opener;
       if (restore && previous instanceof HTMLElement && previous.isConnected && !previous.closest('[hidden],[inert]')) {
         previous.focus({ preventScroll: true });
       }
     };
-  }, [open, trap]);
+  }, [open, trap, session]);
   return ref;
 }

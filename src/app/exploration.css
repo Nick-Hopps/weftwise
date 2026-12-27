@@ -70,7 +70,7 @@
   display: flex;
   flex-direction: column;
   flex: 1 1 410px;
-  height: clamp(308px, 39vh, 426px);
+  height: var(--mobile-map-height, clamp(308px, 39vh, 426px));
   background-color: rgb(var(--color-bg-surface));
   background-image: radial-gradient(rgb(var(--color-fg-tertiary) / .14) .8px, transparent .95px);
   background-size: 18px 18px;
@@ -84,10 +84,10 @@
   background: rgb(var(--color-bg-surface) / .67);
 }
 @container (min-width: 704px) {
-  .explorer-map { height: clamp(342px, 38vh, 450px); }
+  .explorer-map { height: var(--mobile-map-height, clamp(342px, 38vh, 450px)); }
   .explorer-preview {
     flex: 0 0 clamp(274px, 30%, 355px);
-    height: clamp(342px, 38vh, 450px);
+    height: var(--mobile-map-height, clamp(342px, 38vh, 450px));
     overflow-y: auto;
     border-top: 0;
     border-left: 1px solid rgb(var(--color-border-default));
@@ -96,7 +96,7 @@
 .map-field, .map-illustration {
   background-image: radial-gradient(ellipse closest-side, rgb(var(--color-accent-primary) / .07), transparent);
 }
-.map-field { cursor: grab; touch-action: pan-y; }
+.map-field { cursor: grab; touch-action: pan-y pinch-zoom; }
 :is(.explorer, .map-illustration) [data-direction="out"] { --node-color: var(--map-out); }
 :is(.explorer, .map-illustration) [data-direction="in"] { --node-color: var(--map-in); }
 :is(.explorer, .map-illustration) [data-direction="both"] { --node-color: var(--map-both); }
@@ -152,6 +152,35 @@
 @container (max-width: 520px) {
   .map-label { font-size: 12px; padding-inline: 2px; }
   .map-center .map-label { font-size: 13px; }
+}
+@media (max-width: 1023.98px) {
+  .explorer-controls :is(label, button) { min-height: 44px; }
+  .explorer { --mobile-map-height: clamp(350px, 44dvh, 440px); }
+  /* 初始最上方节点的圆心在 11% 高度。给 22px 半径留足空间，图例换行时让容器增高。 */
+  .explorer-map { height: auto; min-height: var(--mobile-map-height); }
+  .map-field { min-height: 200px; }
+  @container (min-width: 704px) {
+    /* 双栏时行高由图谱决定，长预览仍在右栏内部滚动。 */
+    .explorer-preview { height: auto; contain: size; }
+  }
+  /* 扩大热区时同步修正标签原点，保留节点的绘制尺寸和坐标。 */
+  .map-node { width: 44px; height: 44px; margin: -22px; touch-action: pinch-zoom; }
+  .map-label { translate: 22px 22px; }
+  .explorer-preview > [aria-live] { padding-top: 8px; }
+  .explorer-preview > [aria-live] a.truncate { min-height: 44px; min-width: 44px; line-height: 44px; }
+  .explorer-preview h3 { margin-top: 0; display: block; }
+  .explorer-preview h3 a {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    min-height: 44px;
+    overflow: hidden;
+  }
+  .explorer-preview h3 + p { margin-top: 4px; }
+}
+@media (max-width: 1023.98px) and (max-height: 480px) {
+  /* 横屏时尽量让图谱和缩放按钮同屏。两栏模式下预览跟随同一高度。 */
+  .explorer { --mobile-map-height: clamp(278px, 100dvh - var(--header-height) - 54px, 350px); }
 }
 
 .search-preview { background: rgb(var(--paper-face)); }

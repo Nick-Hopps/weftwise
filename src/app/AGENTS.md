@@ -18,11 +18,18 @@
 
 ## 核心约束与边界
 
+- **探索首页** 局部图的空白处允许浏览器纵向滚动与双指缩放。扩大节点触控区时，`map-label` 的平移原点须匹配节点半径。中心点与周边节点共用直径，供拖动、缩放和旋转时校验间距和边界。使用 44 px 热区时给画布保留至少 200 px 高，图例换行时让外层图谱随之增高。横屏时给缩放工具留出空间。移动端双栏预览跟随图谱的实际高度，长预览在右栏内滚动。
+
 - **鉴权与 CSRF**：写接口与敏感读接口顶部必须调用 `requireAuth(request)`；浏览器发起的 POST/PUT/PATCH/DELETE 同时调用 `requireCsrf(request)`。SSE 因 EventSource 无法发自定义 header，允许 `?apiKey=` 兜底（`src/server/middleware/auth.ts`）。
 - **Subject 解析**：工作区上下文路由统一调用 `resolveSubjectFromRequest(request, { required, body })`（ID 优先于 slug；未知 ID 404；缺失且 `required: true` 返回 400，非必填走只读 `getFallbackSubject()`）。路径资源 ID 路由按实体归属校验，跨 subject 统一 404。
 - **页面身份同步**：`(app)/page.tsx`、`(app)/wiki/[...slug]/page.tsx`、`(app)/sources/[id]/page.tsx` 由服务端解析主题后挂载 `PageSubjectSync` 同步客户端 store/cookie；Wiki 路由共用 `locatePage`（当前主题 → alias 重定向 → 无显式 `?s=` 且仅一个其他主题命中时直接渲染 → 多命中提示 → 404）。
 - **禁止客户端越界**：前端组件与页面客户端代码禁止直接 import `@/server/*`。
 - **加载与动效**：`(app)/loading.tsx` 复用 `PageSkeleton` 承担导航过渡态。`motion.css` 跟随系统减少动效偏好，单栏阅读页只做淡入避免扰动段落高度计算。两侧停靠栏仅由动画外壳消费 `--dock-width`，子树重置该变量，内容宽度由 Shell 单独传入。
+- **手机导航** `globals.css` 的顶栏按可用宽度收起主题徽章。手机侧栏将非当前文章分块交给 `content-visibility: auto`，占位高度须与 `SidebarArticle` 的固定行高同步。高度不超过 540 px 且宽度足够时，工具和文章并排，来源独立滚动。
+- **软键盘** `useMobileViewport` 在窄屏且未缩放时向根节点同步视觉视口的偏移与高度。弹层只调整自身，主栏内聚焦输入时调整工作台。横屏输入时保留一行，位移需兼顾 Safari 已滚动的文档距离。设置搜索和提纲文本框先于按钮点击失焦时，保留原操作区的布局。手动缩放、切回宽屏或键盘收起时清除覆盖值和编辑标记。问答草稿始终受面板高度约束，适应 Chrome 旋转时收起键盘的情况。短而窄的竖屏分行排列按钮。会话菜单为末项留出可滚动空间，打开保存标题弹层时保留工具栏，短屏下输入、保存与取消并排。无键盘且面板高度为 170 至 311 px 时，最小化、关闭与会话操作共用一行，双草稿和超限警告不挤掉工具栏。正文行内输入时目录不吸顶，解释卡文本框按主栏可见高度限高。低矮窗口中搜索结果按容器高度滚动。搜索容器不足 112 px 高时，即使窄屏也让输入与可滚动结果并排，保留范围、摘要、另开标签与关闭按钮。键盘挤压上下分屏时按编辑区实高临时收起预览。收起键盘后，低于 250 px 的窄编辑区改用左右分屏。标题栏与保存提示为源码留出一行，提示可独立滚动。设置保存栏与主题、研究提纲表单可随内容滚动，多行输入限高适应键盘。采集登录和标签管理表单共用 `.form-dialog`，窄屏下即使收起键盘也限制在遮罩内并可独立滚动。
+- **窄屏工作台** 采集页使用主栏滚动区，避免键盘收窄主栏后表单留在另一个看不到的滚动区域。键盘上方可见高度不足 184 px 时，`data-viewport-short` 让主题筛选与可滚动的候选区并排，无需根据布局视口猜测键盘高度。顶栏的容器查询边界放在主题按钮上，避免移动浏览器按按钮父元素定位浮层。
+- **标签路由** `/tags` 和 `/tags/[tag]` 从客户端目录计算筛选、组合和排序。连续搜索合并历史写入，浏览器限流时保留本地结果。若将来服务端也依赖这些查询条件，须同步调整客户端的历史记录更新方式。窄屏标签列表按行延后屏外排版。
+- **原文与公式** 窄屏原文面板的切换、引用和缩放控件与正文滚动区分开设置触控范围。块级公式右侧为复制按钮保留等宽的独立空间。
 - **`POST /api/health/remediations` 契约**：`lintJobId` 作 CAS token，`findingIds`（1–100 条 64 位小写 hex）去重排序后写入 `job.paramsJson.remediationContext`；仅接受 `fix | curate | re-ingest`（`research` 固定返回 400 `research-uses-brief-flow`，走 `/api/research/brief` → 弹窗确认 → `/api/research` 或 `/api/ingest`）；快照过期或 finding 缺失整体 409 `stale-snapshot`。
 
 ## 成员清单
@@ -33,12 +40,13 @@
 |------|------|
 | `layout.tsx` | 根布局：服务端注入阅读字体/字号/行距/宽度，内联初始化配色与减少动效，挂载 `Providers` |
 | `icon.svg` / `apple-icon.png` / `opengraph-image.png` / `opengraph-image.alt.txt` | 自适应双带 w 图标、Apple touch icon 与分享图资产 |
-| `globals.css` | Tailwind、明暗配色、纸面、高亮混合与全局样式令牌。正文与设置样张用 `data-reading-font` 切换字体。霞鹜文楷由根布局引入 `lxgw-wenkai-webfont` 常规体，浏览器按需加载本地分片，许可见 `public/fonts/lxgw-wenkai-LICENSE.txt` |
+| `globals.css` | Tailwind、明暗配色、纸面、高亮混合与全局样式令牌。正文与设置样张用 `data-reading-font` 切换字体。文楷的样式表由已选文楷的根布局及设置面板引入，浏览器按需加载本地分片。根布局中的字体入口在工作区错误边界外，字体分包失败时保留正文和偏好，许可见 `public/fonts/lxgw-wenkai-LICENSE.txt`。编辑器第三方样式仅从编辑路由引入。 |
 | `exploration.css` | 探索首页、续读卡片与局部图容器样式 |
 | `workspace-tools.css` | 编辑、采集、书架与知识管理页布局样式，含按容器宽度排布的主题列表和主题弹窗样式 |
 | `workspace-settings.css` | 设置中心双栏布局、预览、AI 与模型页签、任务行与 API 列表的小屏适配样式 |
 | `workspace-tasks.css` | 顶栏任务面板、消息提示与阶段指示样式 |
 | `motion.css` | 路由、弹窗、抽屉、侧栏与按钮过渡动画（110/180/220ms 令牌） |
+| `mobile-workspace.css` | 窄屏抽屉、表单字号、管理详情与练习触控区。WebKit 的原生单选下拉框显式指定 44px 高度。按键盘上方空间调整问答、待审批提纲、全屏图谱查找、搜索、设置和编辑布局。编辑器横排且宽度不足时只隐藏保存或比较操作的文字，对比弹窗按实际空间整窗滚动。表单弹层按实际高度切换整窗滚动，收起键盘后也避免错误栏挤掉输入项。全屏图谱的检索框与列表按可见高上下或左右排列，画布保持原尺寸。设置按分类栏下面的实高限制文本框与保存栏，跨分类错误由面板补偿高度，关闭该面板的浏览器滚动锚定。引用列表与超限提示各自滚动。窄屏每条引用至少宽 6rem，整条横滚，避免相邻条目盖住移除键。存在审批卡时，问答历史与审批区共享剩余高度。短窗只要有审批卡、备用草稿或警告，就按高度先限制输入行数，再让切换键与警告并排，给历史消息留出滚动空间。短屏先收起辅助行，极低时把警告移到输入框旁，保留发送操作。窄行给引用列表至少 37px，横向滚到末尾能点到完整移除键。长草稿按整行限高，键盘升降时保持输入行高为 22px，避免截断中段选区。保留发送、保存热区。问答在 52px 及以下靠上对齐，阈值与 `useMobileViewport` 同步 |
 
 ### 页面路由（`(app)/`）
 
@@ -83,7 +91,7 @@
 | `api/subjects/[id]/route.ts` | GET / PATCH / DELETE | 主题详情 / 更新信息（改名经 Saga 同步元页面标题，清空描述按正文情况入队补全）/ 级联删除（零主题时补 `general`） |
 | `api/subjects/[id]/export/route.ts` | GET | 持 vault 锁导出主题 ZIP 归档 |
 | `api/subjects/import/route.ts` | POST | 导入主题 ZIP 归档（上限 200MB，冲突 409） |
-| `api/pages/route.ts` | GET | 列出当前主题页面（按学习路线排序，meta 页置后） |
+| `api/pages/route.ts` | GET | 列出当前主题页面（按学习路线排序，meta 页置后）。原始 JSON ≥ 8 KiB 且明确接受 gzip、未优先 identity 时异步快速压缩。明确接受 gzip 并禁用 identity 时小响应也压缩，`*;q=0` 只排除未单列的 identity。成功响应均带 Vary: Accept-Encoding，字段与顺序不变 |
 | `api/pages/[...slug]/route.ts` | GET / PUT / DELETE | 读取（默认 / `view=preview\|edit\|search-preview\|meta`，meta 仅返回身份、标题、frontmatter、字数与出入链）/ 带版本整文件保存（标题联动 relink）/ 删除页面 |
 | `api/assets/[...path]/route.ts` | GET | 读取 vault 内 subject-scoped 图片资产 |
 | `api/card-assets/[id]/route.ts` | GET | 读取 DB 中未并入正文的解释卡片例图 |

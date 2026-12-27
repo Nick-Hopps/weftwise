@@ -70,7 +70,7 @@ export function Explorer({ data, subjectSlug }: { data: Exploration; subjectSlug
         <h2 id="explore-heading" className="mr-auto text-base font-semibold">
           {t('explore.network')}
         </h2>
-        <div className="flex min-w-0 max-w-full items-center gap-1">
+        <div className="explorer-controls flex min-w-0 max-w-full items-center gap-1">
           <IconButton
             size="sm"
             disabled={!trail.length}
@@ -141,7 +141,7 @@ export function Explorer({ data, subjectSlug }: { data: Exploration; subjectSlug
                 </span>
                 <Link
                   href={href}
-                  className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-foreground-secondary hover:bg-subtle focus-ring"
+                  className="grid h-11 w-11 shrink-0 place-items-center rounded-md text-foreground-secondary hover:bg-subtle focus-ring lg:h-8 lg:w-8"
                   title={t('explore.open')}
                   aria-label={t('explore.open')}
                 >
@@ -192,7 +192,7 @@ export function Explorer({ data, subjectSlug }: { data: Exploration; subjectSlug
                         type="button"
                         title={page.title}
                         aria-label={t('explore.focus', { name: page.title })}
-                        className="flex min-h-9 min-w-0 flex-1 items-center gap-2.5 rounded-md px-2 text-left text-[13px] focus-ring"
+                        className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-md px-2 text-left text-[13px] focus-ring lg:min-h-9"
                         onClick={(e) => {
                           if (!e.detail) pendingFocus.current = 'preview';
                           visit(page.slug);
@@ -211,7 +211,7 @@ export function Explorer({ data, subjectSlug }: { data: Exploration; subjectSlug
                         href={withSubjectParam('/wiki/' + page.slug, subjectSlug)}
                         aria-label={t('explore.read', { name: page.title })}
                         title={t('explore.read', { name: page.title })}
-                        className="explore-direct grid h-8 w-8 shrink-0 place-items-center rounded-md text-foreground-tertiary transition-colors hover:bg-subtle hover:text-accent-strong focus-ring"
+                        className="explore-direct grid h-11 w-11 shrink-0 place-items-center rounded-md text-foreground-tertiary transition-colors hover:bg-subtle hover:text-accent-strong focus-ring lg:h-8 lg:w-8"
                       >
                         <ArrowUpRight aria-hidden className="h-3.5 w-3.5" />
                       </Link>
@@ -264,25 +264,35 @@ function Neighborhood({
     });
   }, [neighbors]);
   const field = useMapMotion(current.slug, points);
-  const [size, setSize] = useState({ width: 680, height: 308 });
+  const [size, setSize] = useState({ width: 680, height: 308, diameter: 32 });
   useLayoutEffect(() => {
     const el = field.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const measure = () => {
-      if (el.clientWidth && el.clientHeight) setSize({ width: el.clientWidth, height: el.clientHeight });
+      const { clientWidth: width, clientHeight: height } = el;
+      const diameter = center.current?.offsetWidth || 32;
+      if (!width || !height) return;
+      setSize((old) => old.width === width && old.height === height && old.diameter === diameter
+        ? old
+        : { width, height, diameter });
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
+    if (center.current) observer.observe(center.current);
     return () => observer.disconnect();
-  }, [field]);
+  }, [field, center]);
   const initial = { slug: current.slug, zoom: 1, x: 0, y: 0, offsets: new Map<string, Position>() };
   const [moved, setMoved] = useState(initial);
   const view = moved.slug === current.slug ? moved : initial;
+  const pressed = useRef(false);
   const dragging = useRef(false);
   const startDrag = usePointerDrag(true);
+  const offsets = view.offsets.size
+    ? fitMapOffsets([{ page: current, x: 50, y: 47 }, ...points], view, size)
+    : view.offsets;
   const position = (page: Page, base: Position) => {
-    const shift = view.offsets.get(page.slug);
+    const shift = offsets.get(page.slug);
     return {
       page,
       x: 50 + (base.x - 50) * view.zoom + view.x + (shift?.x ?? 0),
@@ -298,7 +308,7 @@ function Neighborhood({
       id: page.slug,
       x: (x * width) / 100,
       y: (y * height) / 100,
-      radius: i === 0 ? 23 : 12,
+      radius: i === 0 ? Math.max(23, size.diameter / 2) : size.diameter / 2,
       width: Math.min(
         i === 0 ? 200 : 152,
         18 + Array.from(page.title).reduce((n, c) => n + (c.charCodeAt(0) < 128 ? 8 : 15), 0),
@@ -324,36 +334,58 @@ function Neighborhood({
   const pointStyle = (p: Position) => ({ left: p.x + '%', top: p.y + '%' });
   const clamp = (n: number, limit: number) => Math.min(limit, Math.max(-limit, n));
   const drag = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-    const node = (e.target as Element).closest<HTMLElement>('[data-node]')?.dataset.node;
+    // 触屏、鼠标和笔各自都可以有主指针，同一次拖动只允许一个起点。
+    if (pressed.current || e.isPrimary === false || e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    const touch = e.pointerType === 'touch';
+    // 浏览器可能把标签旁的触点派给标签。只在拖动起点核对画布内的实际落点，轻触仍走原生点击。
+    const hit = touch && document.elementFromPoint?.(e.clientX, e.clientY);
+    const origin = hit && e.currentTarget.contains(hit) ? hit : e.target as Element;
+    const handle = origin.closest<HTMLElement>('[data-node]');
+    const node = handle?.dataset.node;
+    // 只在按下时读取一次热区，移动时用画布坐标。保留桌面原有的边距与间隔。
+    const diameter = handle?.offsetWidth || size.diameter;
+    const { edge, clearance } = mapSpacing(diameter);
+    if (diameter !== size.diameter) setSize({ width, height, diameter });
     const x = e.clientX,
       y = e.clientY;
+    pressed.current = true;
     dragging.current = false;
     startDrag(e.pointerId, 'grabbing', (event) => {
       const dx = event.clientX - x,
         dy = event.clientY - y;
-      if (!dragging.current && Math.hypot(dx, dy) < 4) return;
+      if (!dragging.current) {
+        if (Math.hypot(dx, dy) < (touch ? 8 : 4)) return;
+        // 空白处纵滑交给浏览器，避免收到 pointercancel 前先带偏图谱。
+        if (touch && !node && Math.abs(dy) > Math.abs(dx)) return;
+      }
       dragging.current = true;
       if (node) {
         const point = all.find((p) => p.page.slug === node);
         if (!point) return;
         const px = (point.x * width) / 100 + dx,
           py = (point.y * height) / 100 + dy;
-        if (px < 18 || px > width - 18 || py < 18 || py > height - 18) return;
+        if (px < edge || px > width - edge || py < edge || py > height - edge) return;
         if (
-          all.some((p) => p !== point && Math.hypot((p.x * width) / 100 - px, (p.y * height) / 100 - py) < 40)
+          all.some((p) => p !== point && Math.hypot((p.x * width) / 100 - px, (p.y * height) / 100 - py) < clearance)
         )
           return;
-        const offsets = new Map(view.offsets);
+        const next = new Map(offsets);
         const old = offsets.get(node);
-        offsets.set(node, { x: (old?.x ?? 0) + (dx / width) * 100, y: (old?.y ?? 0) + (dy / height) * 100 });
-        setMoved({ ...view, offsets });
+        next.set(node, { x: (old?.x ?? 0) + (dx / width) * 100, y: (old?.y ?? 0) + (dy / height) * 100 });
+        setMoved({ ...view, offsets: next });
       } else
         setMoved({
           ...view,
           x: clamp(view.x + (dx / width) * 100, 40),
           y: clamp(view.y + (dy / height) * 100, 38),
         });
+    }, {
+      styleTarget: touch ? e.currentTarget : undefined,
+      cancelOnResize: true,
+      finish: (event) => {
+        pressed.current = false;
+        if (event?.type !== 'pointerup' && dragging.current) setMoved(view);
+      },
     });
   };
   const zoom = (factor: number) => setMoved({ ...view, zoom: Math.max(0.78, Math.min(2, view.zoom * factor)) });
@@ -366,10 +398,10 @@ function Neighborhood({
         className="map-field relative isolate min-h-0 flex-1 overflow-hidden"
         onPointerDown={drag}
         onClickCapture={(e) => {
-          if (e.detail && dragging.current) {
+          if (e.detail && (pressed.current || dragging.current)) {
             e.preventDefault();
             e.stopPropagation();
-            dragging.current = false;
+            if (!pressed.current) dragging.current = false;
           }
         }}
       >
@@ -495,6 +527,47 @@ function curve(a: Position, b: Position, bend: number) {
 }
 
 type Position = { x: number; y: number };
+
+function mapSpacing(diameter: number) {
+  return { edge: Math.max(18, diameter / 2), clearance: Math.max(40, diameter) };
+}
+
+// 缩放或旋转使拖动后的热区相交或越界时，按比例收回偏移。空间恢复后仍能回到原位置。
+function fitMapOffsets(
+  points: Array<Position & { page: Page }>,
+  view: Position & { offsets: Map<string, Position>; zoom: number },
+  { width, height, diameter }: { width: number; height: number; diameter: number },
+) {
+  const { offsets, zoom } = view;
+  const { edge, clearance } = mapSpacing(diameter);
+  const base = points.map(({ page, x, y }) => ({
+    x: (50 + (x - 50) * zoom + view.x) * width / 100,
+    y: (47 + (y - 47) * zoom + view.y) * height / 100,
+    offset: offsets.get(page.slug),
+  }));
+  // 画布本身允许平移、放大到视口外，仅约束手动偏移额外产生的越界。
+  const blockedAt = (scale: number) => {
+    const centers = base.map(({ x, y, offset }) => ({
+      x: x + (offset?.x ?? 0) * scale * width / 100,
+      y: y + (offset?.y ?? 0) * scale * height / 100,
+    }));
+    if (centers.some(({ x, y }, i) =>
+      x < Math.min(edge, base[i].x) || x > Math.max(width - edge, base[i].x) ||
+      y < Math.min(edge, base[i].y) || y > Math.max(height - edge, base[i].y),
+    )) return true;
+    return centers.some((a, i) =>
+      centers.some((b, j) => i < j && Math.hypot(a.x - b.x, a.y - b.y) < clearance),
+    );
+  };
+  if (!blockedAt(1)) return offsets;
+  let safe = 0, blocked = 1;
+  for (let i = 0; i < 12; i++) {
+    const mid = (safe + blocked) / 2;
+    if (blockedAt(mid)) blocked = mid;
+    else safe = mid;
+  }
+  return new Map(Array.from(offsets, ([slug, p]) => [slug, { x: p.x * safe, y: p.y * safe }]));
+}
 
 /** 同一页面的圆点从旧位置过渡到新位置。文字和点击区域始终在目标位置。 */
 function useMapMotion(slug: string, points: Array<Position & { page: Page }>) {

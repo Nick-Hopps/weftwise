@@ -81,7 +81,7 @@ export function EditorCompare({
     <div
       {...motion}
       data-motion="dialog"
-      className="fixed inset-0 z-command grid place-items-center bg-overlay/35 p-3 sm:p-6"
+      className="fixed inset-0 z-command grid place-items-center bg-overlay/35 p-3 max-lg:grid-rows-[minmax(0,1fr)] sm:p-6"
       onClick={(e) => {
         if (e.target === e.currentTarget) close();
       }}
@@ -92,7 +92,7 @@ export function EditorCompare({
         role="dialog"
         aria-modal="true"
         aria-label={t('edit.version')}
-        className="flex max-h-[92dvh] w-full max-w-5xl min-w-0 flex-col gap-4 rounded-xl border border-border bg-surface p-4 shadow-lg sm:p-6"
+        className="editor-compare flex max-h-[92dvh] w-full max-w-5xl min-w-0 flex-col gap-4 rounded-xl border border-border bg-surface p-4 shadow-lg sm:p-6"
       >
         <header className="flex items-center gap-2">
           <h2 className="mr-auto text-lg font-semibold">{t('edit.version')}</h2>
@@ -108,7 +108,7 @@ export function EditorCompare({
         <p className="text-sm text-foreground-secondary">
           {t(merged === null ? 'edit.manual' : 'edit.explain')} {!rows && t('edit.longComparison')}
         </p>
-        <div className="grid h-[min(48dvh,440px)] min-h-0 grid-rows-2 gap-3 md:grid-cols-2 md:grid-rows-1">
+        <div className="grid h-[min(48dvh,440px)] min-h-0 grid-rows-2 gap-3 max-md:min-h-60 md:grid-cols-2 md:grid-rows-1 md:max-lg:min-h-32">
           {column(mine, true)}
           {column(latest, false)}
         </div>

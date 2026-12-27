@@ -61,12 +61,13 @@ export function ContextPanel({ pageReady = true, variant = 'docked', onClose, ac
       }}
     >
       <Tabs value={activeTab ?? tab} onValueChange={onTabChange ?? setTab} className="flex min-h-0 flex-1 flex-col">
-        <header className="flex shrink-0 items-center gap-2 px-4 pb-2 pt-5">
-          <TabsList aria-label={t('context.panel')} className="h-9 min-w-0 flex-1 bg-canvas p-[3px]">
+        <header className="flex shrink-0 items-center gap-1 px-2 py-2 lg:gap-2 lg:px-4 lg:pb-2 lg:pt-5">
+          <TabsList aria-label={t('context.panel')} className="h-[50px] min-w-0 flex-1 bg-canvas p-[3px] lg:h-9">
             {(['outline', 'notes', 'related', 'info'] as const).map((key) => (
               <TabsTrigger
                 key={key}
                 value={key}
+                data-initial-focus={variant === 'sheet' && key === (activeTab ?? tab) ? '' : undefined}
                 className="h-full min-w-0 flex-1 gap-0.5 px-0.5 text-[11px] data-[state=active]:text-accent-strong sm:text-xs"
               >
                 {t(`context.${key}`)}
@@ -76,7 +77,7 @@ export function ContextPanel({ pageReady = true, variant = 'docked', onClose, ac
               </TabsTrigger>
             ))}
           </TabsList>
-          <IconButton size="sm" aria-label={t('context.close')} onClick={close}>
+          <IconButton size="sm" className="h-11 w-11 shrink-0 lg:h-7 lg:w-7" aria-label={t('context.close')} onClick={close}>
             <X />
           </IconButton>
         </header>

@@ -5,7 +5,7 @@ import { measureBody } from './reading-position';
 import { useReadingDock } from '@/components/layout/reading-dock';
 import { useDistinctState } from '@/hooks/use-distinct-state';
 import { useI18n } from '@/components/i18n-provider';
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
 export function calculateReadingProgress(
   scrollTop: number,
@@ -25,7 +25,15 @@ interface ReadingProgressProps {
 export function ReadingProgress({ containerRef, useContainerScroll = false }: ReadingProgressProps) {
   const { t } = useI18n();
   const slots = useReadingDock()?.slots;
+  const showPanel = !!slots && !useContainerScroll;
+  const line = useRef<HTMLDivElement>(null);
+  const latest = useRef(0);
   const [progress, setProgress] = useDistinctState(0);
+
+  // 目录关闭时只移动顶线。重新打开时在绘制前补齐数值和无障碍进度。
+  useLayoutEffect(() => {
+    if (showPanel) setProgress(latest.current);
+  }, [showPanel, setProgress]);
 
   useEffect(() => {
     const article = containerRef.current;
@@ -37,7 +45,11 @@ export function ReadingProgress({ containerRef, useContainerScroll = false }: Re
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
-        setProgress(measureBody(article, scroller).progress);
+        const next = measureBody(article, scroller).progress;
+        if (latest.current === next) return;
+        latest.current = next;
+        if (line.current) line.current.style.transform = `scaleX(${next / 100})`;
+        if (showPanel) setProgress(next);
       });
     };
 
@@ -64,12 +76,11 @@ export function ReadingProgress({ containerRef, useContainerScroll = false }: Re
       window.removeEventListener('resize', update);
       observer?.disconnect();
     };
-  }, [containerRef, useContainerScroll, setProgress]);
+  }, [containerRef, useContainerScroll, showPanel, setProgress]);
 
   return (
     <>
-      {slots &&
-        !useContainerScroll &&
+      {showPanel &&
         createPortal(
           <div className="space-y-3 border-t border-border-subtle px-6 py-5">
             <div className="flex justify-between text-xs text-foreground-tertiary">
@@ -90,8 +101,9 @@ export function ReadingProgress({ containerRef, useContainerScroll = false }: Re
       <div className="sticky top-0 z-10 h-0 w-full" data-reading-progress aria-hidden>
         <div className="h-0.5 w-full bg-transparent">
           <div
-            className="h-full origin-left bg-accent transition-transform duration-fast ease-standard"
-            style={{ transform: `scaleX(${progress / 100})` }}
+            ref={line}
+            className="h-full origin-left bg-accent lg:transition-transform lg:duration-fast lg:ease-standard"
+            style={{ transform: 'scaleX(0)' }}
           />
         </div>
       </div>

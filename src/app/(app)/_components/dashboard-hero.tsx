@@ -39,7 +39,7 @@ export function DashboardHero() {
       <h1 className="text-balance font-display text-3xl font-semibold tracking-tight sm:text-4xl">{t('explore.empty')}</h1>
       <p className="mb-7 mt-4 max-w-md text-sm leading-7 text-foreground-secondary sm:text-base">{t('explore.emptyBody')}</p>
       <DashboardIngestHero />
-      <Button intent="ghost" className="mt-4 text-accent" onClick={search}>
+      <Button intent="ghost" className="mt-4 min-h-11 text-accent lg:min-h-0" onClick={search}>
         <Search className="h-4 w-4" />{t('explore.searchOthers')}
       </Button>
     </section>

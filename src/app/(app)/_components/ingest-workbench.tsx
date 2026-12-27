@@ -803,7 +803,7 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
             : !!textInput.trim();
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="lg:h-full lg:overflow-y-auto">
       <div className="mx-auto flex max-w-[840px] flex-col gap-6 px-4 pb-16 pt-6 sm:px-8 sm:pt-10">
         <input
           ref={fileRef}

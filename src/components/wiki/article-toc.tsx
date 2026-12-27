@@ -1,7 +1,7 @@
 'use client';
 
 import { prefersReducedMotion } from '@/lib/device-appearance';
-import { memo, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { readingInset } from './use-reading-resize-anchor';
 import { headingAtLine } from './reading-position';
@@ -18,6 +18,26 @@ import { useI18n } from '@/components/i18n-provider';
 interface HeadingPosition {
   id: string;
   top: number;
+}
+
+const compactBar = 'sticky top-0 z-[9] border-b border-border-subtle bg-surface px-3 py-1 sm:px-8 lg:bg-surface/95 lg:backdrop-blur-md';
+
+// 只滚动目录自身。scrollIntoView 会为每个祖先计算可见范围，包括整个阅读工作台。
+function revealSection(panel: HTMLElement, outline = panel) {
+  const link = outline.querySelector<HTMLElement>('[aria-current="location"]');
+  if (!link) return;
+  // 紧凑目录打开时带有缩放动画。按未缩放的布局坐标定位，长列表不会累积误差。
+  if (link.offsetParent === panel) {
+    const top = link.offsetTop - panel.scrollTop;
+    const bottom = top + link.offsetHeight;
+    if (top < 0) followOutlineBy(panel, top);
+    else if (bottom > panel.clientHeight) followOutlineBy(panel, bottom - panel.clientHeight);
+    return;
+  }
+  const bounds = panel.getBoundingClientRect();
+  const rect = link.getBoundingClientRect();
+  if (rect.top < bounds.top) followOutlineBy(panel, rect.top - bounds.top);
+  else if (rect.bottom > bounds.bottom) followOutlineBy(panel, rect.bottom - bounds.bottom);
 }
 
 function currentAnchor() {
@@ -137,18 +157,18 @@ export function ArticleToc({ headings, containerRef, useContainerScroll = false,
     return () => cancelAnimationFrame(frame);
   }, [headings, managedAnchor]);
 
+  useLayoutEffect(() => {
+    if (!open) return;
+    const menu = document.getElementById(menuId);
+    if (menu) revealSection(menu);
+  }, [open, menuId]);
+
   useEffect(() => {
     if (!slots) return;
     setOpen(false);
-    // 只滚动目录页签。scrollIntoView 会为每个祖先计算可见范围，包括整个阅读工作台。
     const panel = slots.outline.closest<HTMLElement>('[role="tabpanel"]');
     if (!panel || panel.hidden) return;
-    const link = slots.outline.querySelector('[aria-current="location"]');
-    if (!link) return;
-    const bounds = panel.getBoundingClientRect();
-    const rect = link.getBoundingClientRect();
-    if (rect.top < bounds.top) followOutlineBy(panel, rect.top - bounds.top);
-    else if (rect.bottom > bounds.bottom) followOutlineBy(panel, rect.bottom - bounds.bottom);
+    revealSection(panel, slots.outline);
   }, [activeId, slots]);
 
   const activeHeading = headings.find((heading) => heading.id === activeId) ?? headings[0];
@@ -160,7 +180,7 @@ export function ArticleToc({ headings, containerRef, useContainerScroll = false,
     if (!target) return;
 
     const reducedMotion = prefersReducedMotion();
-    // 抽屉退场后紧凑目录重新占位，位置补偿会中断平滑滚动。先完成跳转再恢复布局。
+    // 在抽屉退场前完成跳转，避免背景正文在过渡期间持续移动。
     target.scrollIntoView({
       behavior: reducedMotion || slots?.onNavigate ? 'instant' : 'smooth',
       block: 'start',
@@ -183,7 +203,7 @@ export function ArticleToc({ headings, containerRef, useContainerScroll = false,
   };
 
   if (slots) {
-    return createPortal(
+    const outline = createPortal(
       <nav className="reader-outline" aria-label={t('wiki.toc.label')}>
         <div className="mb-3 flex items-center gap-2 text-xs font-medium text-foreground-tertiary">
           <ListTree className="h-4 w-4" aria-hidden />
@@ -197,19 +217,27 @@ export function ArticleToc({ headings, containerRef, useContainerScroll = false,
       </nav>,
       slots.outline,
     );
+    if (!slots.onNavigate || headings.length < 2) return outline;
+    // 浮层不改变正文高度与锚点判定线。只留等高空位，不保留第二个可操作的目录。
+    return (
+      <>
+        <div data-toc-spacer aria-hidden className={compactBar}><div className="h-11" /></div>
+        {outline}
+      </>
+    );
   }
   if (headings.length < 2) return null;
   return (
     <div
       ref={rootRef}
-      className="wiki-article-toc-compact sticky top-0 z-[9] border-b border-border-subtle bg-surface/95 px-3 py-1.5 backdrop-blur-md sm:px-8"
+      className={cn('wiki-article-toc-compact', compactBar)}
       onKeyDown={handleKeyDown}
     >
       <div className="relative mx-auto max-w-[var(--reading-max-width)]">
         <button
           ref={triggerRef}
           type="button"
-          className="focus-ring flex h-10 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm text-foreground-secondary transition-colors hover:bg-subtle hover:text-foreground"
+          className="focus-ring flex h-11 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm text-foreground-secondary transition-colors hover:bg-subtle hover:text-foreground"
           aria-expanded={open}
           aria-controls={menuId}
           onClick={() => setOpen((value) => !value)}
@@ -229,7 +257,7 @@ export function ArticleToc({ headings, containerRef, useContainerScroll = false,
             data-motion="popover"
             id={menuId}
             aria-label={t('wiki.toc.label')}
-            className="absolute inset-x-0 top-full mt-1 max-h-[min(55vh,420px)] overflow-y-auto rounded-lg border border-border bg-elevated p-2 shadow-lg"
+            className="absolute inset-x-0 top-full mt-1 max-h-[min(55dvh,420px)] overflow-y-auto overscroll-contain rounded-lg border border-border bg-elevated p-2 shadow-lg"
           >
             <TocLinks headings={headings} activeId={activeId} onNavigate={navigate} />
           </nav>
@@ -281,7 +309,7 @@ const TocLink = memo(function TocLink({ heading, chapter, active, onNavigate }: 
         aria-current={active ? 'location' : undefined}
         onClick={event => onNavigate(event, heading)}
         className={cn(
-          'flex items-baseline gap-3 rounded-lg py-2 pr-2 text-[13px] leading-5 transition-colors focus-ring',
+          'flex min-h-11 items-baseline gap-3 rounded-lg py-3 pr-2 text-[13px] leading-5 transition-colors focus-ring lg:min-h-0 lg:py-2',
           heading.depth === 2 ? 'pl-2.5 font-semibold' : heading.depth === 3 ? 'pl-9' : 'pl-12',
           heading.depth === 2
             ? active

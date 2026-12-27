@@ -4,7 +4,6 @@ import { MotionDisclosure } from '@/components/ui/motion-disclosure';
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
   Bookmark,
@@ -25,7 +24,8 @@ import {
   Settings2,
 } from 'lucide-react';
 import { useSourceDirectory } from '@/hooks/use-source-directory';
-import { useApiFetch } from '@/lib/api-fetch';
+import { usePageDirectory } from '@/hooks/use-page-directory';
+import { useListNavigation } from '@/hooks/use-list-navigation';
 import { withSubjectParam } from '@/lib/subject-nav';
 import { useCurrentSubject } from '@/hooks/use-current-subject';
 import { IconButton } from '@/components/ui/icon-button';
@@ -76,6 +76,22 @@ function formatGroupName(raw: string): string {
   return raw.replace(/[-_]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+/** 保留全部链接与 Tab 顺序，只跳过远处行的排版。占位高度与 h-11 同步。 */
+function articleRows(rows: React.ReactElement[], mobile: boolean) {
+  const size = 24;
+  if (!mobile || rows.length <= size) return rows;
+  const batches = [];
+  for (let i = 0; i < rows.length; i += size) {
+    const batch = rows.slice(i, i + size);
+    batches.push(
+      <div key={i} className="article-batch" style={{ containIntrinsicBlockSize: 'auto ' + batch.length * 2.75 + 'rem' }}>
+        {batch}
+      </div>,
+    );
+  }
+  return batches;
+}
+
 /** 桌面由 Shell 持有，临时隐藏侧栏不会重置展开状态。手机抽屉每次重新初始化。 */
 export function useSidebarSections(mobile = false) {
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
@@ -100,25 +116,17 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
   const pathname = usePathname();
   const { collapsedGroups, setCollapsedGroups, sections, setSections } = state;
   const mobile = !!onNavigate;
+  const openArticle = useListNavigation(onNavigate);
   const openSearch = useUIStore((s) => s.toggleCommandPalette);
   const openSettingsDialog = useUIStore((s) => s.openSettingsDialog);
-  const apiFetch = useApiFetch();
   const { id: subjectId, slug: subjectSlug } = useCurrentSubject();
   const home = withSubjectParam('/', subjectSlug);
 
   const { data: lintSummary } = useLintSummary(false);
   const criticalCount = lintSummary?.bySeverity.critical ?? 0;
 
-  const { data: allPages = [], isLoading } = useQuery({
-    queryKey: ['pages', subjectId],
-    queryFn: async () => {
-      const res = await apiFetch('/api/pages');
-      if (!res.ok) return [] as PageItem[];
-      return (await res.json()) as PageItem[];
-    },
-    staleTime: 30_000,
-    enabled: !!subjectId,
-  });
+  const directory = usePageDirectory(active);
+  const { data: allPages = [], isLoading } = directory;
 
   const reading = useReadingList(subjectId, active && allPages.length > 0);
   const progress = useMemo(() => reading.data?.items &&
@@ -136,19 +144,79 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
 
   const groups = useMemo(() => groupPagesInOrder(visiblePages, groupKeyFor), [visiblePages]);
 
-  const tags = useMemo(() => summarizeTags(allPages), [allPages]);
+  const tags = useMemo(() => mobile ? [] : summarizeTags(allPages), [allPages, mobile]);
   const totalAll = visiblePages.length;
   const currentSlug = wikiSlugFromPath(pathname);
   const pageList = useRef<HTMLDivElement>(null);
+  const aligned = useRef<{
+    subjectId: string | null;
+    slug: string;
+    scroller: HTMLElement;
+    top: number;
+    height: number;
+    manual: boolean;
+  } | null>(null);
+  const sourceCount = mobile ? sources.length : 0;
+  // 目录缓存仍可用时，重试提示会移动文章行，却不会改变滚动容器的尺寸。
+  const pageRetry = mobile && directory.isError;
+  const progressRetry = mobile && reading.isError;
   useLayoutEffect(() => {
-    if (!active || !currentSlug) return;
-    pageList.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({
-      block: 'nearest', behavior: 'instant',
-    });
-  }, [active, currentSlug, subjectId, allPages]);
+    const list = pageList.current;
+    const link = list?.querySelector('[aria-current="page"]');
+    if (!active || !currentSlug || !list || !link) {
+      aligned.current = null;
+      return;
+    }
+    if (!mobile) {
+      link.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
+      return;
+    }
+    // WebKit 在抽屉入场时可能忽略屏外链接的 scrollIntoView。
+    // 只调整本地滚动区。来源晚到时补齐位置，用户已经滚动则不打断。
+    const sidebar = list.closest('aside');
+    // 旋转后滚动区可能换成整栏，浏览器也会把末尾位置限制到新的上限。
+    // 目录刷新可能跨过分批边界，链接节点会重建，文章身份仍然相同。
+    const previous = () => {
+      const prev = aligned.current;
+      return prev?.subjectId === subjectId && prev.slug === currentSlug ? prev : null;
+    };
+    const rememberScroll = () => {
+      const prev = previous();
+      if (!prev || prev.manual) return;
+      const { scroller, top, height } = prev;
+      if (scroller.scrollTop === top || scroller.clientHeight !== height) return;
+      // 列表变短时视口高度不变，但旧位置可能已超出上限。scrollHeight 取整，scrollTop 可含小数。
+      const limit = Math.max(0, scroller.scrollHeight - height);
+      if (top > limit && Math.abs(scroller.scrollTop - limit) <= 1) return;
+      prev.manual = true;
+    };
+    const align = () => {
+      const scroller = sidebar && getComputedStyle(sidebar).overflowY === 'auto' ? sidebar : list;
+      if (aligned.current?.scroller === scroller) rememberScroll();
+      if (previous()?.manual) return;
+      const bounds = scroller.getBoundingClientRect();
+      const row = link.getBoundingClientRect();
+      if (row.top < bounds.top) scroller.scrollTop += Math.floor(row.top - bounds.top);
+      else if (row.bottom > bounds.bottom) scroller.scrollTop += Math.ceil(row.bottom - bounds.bottom);
+      aligned.current = { subjectId, slug: currentSlug, scroller, top: scroller.scrollTop, height: scroller.clientHeight, manual: false };
+    };
+    align();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(align);
+    observer.observe(list);
+    if (sidebar) observer.observe(sidebar);
+    list.addEventListener('scroll', rememberScroll);
+    sidebar?.addEventListener('scroll', rememberScroll);
+    return () => {
+      observer.disconnect();
+      list.removeEventListener('scroll', rememberScroll);
+      sidebar?.removeEventListener('scroll', rememberScroll);
+    };
+  }, [active, currentSlug, subjectId, allPages, mobile, sourceCount, pageRetry, progressRetry]);
   const isActive = (slug: string) => currentSlug === slug;
   const navItem = (href: string, Icon: typeof Compass, name: string, count = 0) => {
-    const compact = !mobile && (href === '/health' || href === '/history');
+    const footer = href === '/health' || href === '/history';
+    const compact = !mobile && footer;
     const active = href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(href + '/');
     return (
       <Link href={href === '/' ? home : href} onClick={onNavigate} aria-current={active ? 'page' : undefined}
@@ -157,11 +225,13 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
         title={compact ? undefined : href === '/ingest' ? name + ' · ' + key('ingest').display : undefined}
         aria-keyshortcuts={href === '/ingest' ? key('ingest').aria : undefined}
         className={cn('flex items-center rounded-md text-sm font-medium transition-colors focus-ring',
-          compact ? 'tip tip-tl relative h-9 w-9 justify-center' : 'min-h-10 gap-2.5 px-3 lg:min-h-9 lg:text-base',
+          compact ? 'tip tip-tl relative h-9 w-9 justify-center'
+            : footer ? 'relative min-h-14 min-w-0 flex-col justify-center gap-1 text-xs'
+            : 'min-h-11 min-w-0 gap-2 px-2 lg:min-h-9 lg:gap-2.5 lg:px-3 lg:text-base',
           active ? 'bg-accent-subtle font-semibold text-accent-strong' : 'text-foreground-secondary hover:bg-subtle hover:text-foreground')}>
         <Icon className="h-[17px] w-[17px] shrink-0" aria-hidden />
-        <span className={compact ? 'sr-only' : 'min-w-0 flex-1 truncate'}>{name}</span>
-        {count > 0 && <Tag className={compact ? 'absolute -right-1 -top-1 px-1 text-[10px]' : undefined} tone="danger">{count}</Tag>}
+        <span className={compact ? 'sr-only' : footer ? 'max-w-full truncate' : 'min-w-0 flex-1 truncate'}>{name}</span>
+        {count > 0 && <Tag className={cn('absolute px-1 text-[10px]', compact ? '-right-1 -top-1' : 'right-1 top-0')} tone="danger">{count}</Tag>}
       </Link>
     );
   };
@@ -172,7 +242,7 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
   const sectionToggle = (key: 'tags' | 'sources', Icon: typeof Tags, label: string, count: number) => (
     <button type="button" aria-expanded={sections[key]}
       onClick={() => setSections((current) => ({ ...current, [key]: !current[key] }))}
-      className={cn('flex h-9 w-full items-center gap-2.5 rounded-md px-2 text-sm font-medium text-foreground-secondary transition-colors hover:bg-subtle focus-ring',
+      className={cn('flex h-11 w-full items-center gap-2.5 rounded-md px-2 text-sm font-medium text-foreground-secondary transition-colors hover:bg-subtle focus-ring lg:h-9',
         pathname.startsWith('/' + key) && 'bg-accent-subtle text-accent-strong')}>
       <Icon className="h-4 w-4" aria-hidden />
       {label}
@@ -185,10 +255,10 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
     <aside className="workspace-sidebar flex h-full w-full flex-col overflow-hidden border-r border-border-subtle bg-canvas lg:bg-[rgb(var(--color-bg-sidebar))]" aria-label={t('nav.wikiNavigation')}>
       {onNavigate && (
         <div className="flex h-header shrink-0 items-center justify-between border-b border-border-subtle px-4">
-          <Link href={home} onClick={onNavigate} className="inline-flex items-center gap-2 font-display text-lg font-bold focus-ring">
+          <Link href={home} onClick={onNavigate} data-initial-focus className="inline-flex min-h-11 items-center gap-2 font-display text-lg font-bold focus-ring">
             <WeftwiseMark size={32} />weftwise
           </Link>
-          <IconButton onClick={onNavigate} aria-label={t('common.close')}><X /></IconButton>
+          <IconButton className="h-11 w-11" onClick={onNavigate} aria-label={t('common.close')}><X /></IconButton>
         </div>
       )}
       {!mobile && (
@@ -196,7 +266,7 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
           {active && <SubjectSwitcher branded />}
         </div>
       )}
-      <nav aria-label={t('nav.tools')} className="shrink-0 space-y-0.5 border-b border-border px-3 py-3 lg:pb-3.5 lg:pt-1.5">
+      <nav aria-label={t('nav.tools')} className="grid shrink-0 grid-cols-2 gap-1 border-b border-border px-3 py-2 lg:block lg:space-y-0.5 lg:pb-3.5 lg:pt-1.5">
         {!mobile && active && (
           <button type="button" onClick={openSearch} aria-label={t('nav.openSearch', { keys: key('search').display })} aria-keyshortcuts={key('search').aria}
             aria-describedby="search-default-scope" title={t('search.all')}
@@ -229,7 +299,7 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
                   href={withSubjectParam('/wiki/' + page.slug, subjectSlug)}
                   onClick={onNavigate}
                   className={cn(
-                    'relative flex h-10 items-center gap-2.5 lg:h-[33px] rounded-md px-2 text-sm transition-colors focus-ring',
+                    'relative flex h-11 items-center gap-2.5 lg:h-[33px] rounded-md px-2 text-sm transition-colors focus-ring',
                     isActive(page.slug)
                       ? 'bg-accent-subtle font-semibold text-accent-strong'
                       : 'text-foreground-secondary hover:bg-subtle hover:text-foreground',
@@ -245,6 +315,11 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
           </div>
         )}
 
+        {directory.isError && (
+          <button type="button" onClick={() => void directory.refetch()} className="focus-ring min-h-11 w-full text-sm text-link">
+            {t('common.retry')}
+          </button>
+        )}
         {isLoading ? (
           <div className="px-3 py-3 space-y-2">
             {[1, 2, 3].map((i) => (
@@ -252,13 +327,13 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
             ))}
           </div>
         ) : totalAll === 0 ? (
-          <p className="px-4 py-6 text-xs text-foreground-tertiary italic text-center">
+          !directory.isError && <p className="px-4 py-6 text-xs text-foreground-tertiary italic text-center">
             {t('nav.noPages')}
           </p>
         ) : (
           <div className="px-2 space-y-2">
             {reading.isError && (
-              <button className="w-full rounded px-2 py-1 text-left text-xs text-link focus-ring"
+              <button className="min-h-11 w-full rounded px-2 py-1 text-left text-xs text-link focus-ring lg:min-h-0"
                 type="button" onClick={() => void reading.refetch()}>
                 {t('reading.retryList')}
               </button>
@@ -275,7 +350,7 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
                     type="button"
                     onClick={() => toggleGroup(groupKey)}
                     aria-expanded={!collapsed}
-                    className="w-full flex items-center justify-between px-2 h-8 rounded-md text-xs font-semibold text-foreground-tertiary hover:text-foreground hover:bg-subtle transition-colors focus-ring"
+                    className="w-full flex items-center justify-between px-2 h-11 lg:h-8 rounded-md text-xs font-semibold text-foreground-tertiary hover:text-foreground hover:bg-subtle transition-colors focus-ring"
                   >
                     <span className="flex items-center gap-1.5 uppercase tracking-normal">
                       <ChevronDown
@@ -290,16 +365,16 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
                   </button>
                   <MotionDisclosure open={!collapsed}>
                     <nav aria-label={t('nav.groupPages', { group: groupName })} className="workspace-branches relative mt-0.5">
-                      {items.map((page) => (
+                      {articleRows(items.map((page) => (
                         <SidebarArticle
                           key={page.slug}
                           page={page}
                           subjectSlug={subjectSlug}
                           current={isActive(page.slug)}
                           progress={progress ? progress.get(page.slug) ?? null : undefined}
-                          onNavigate={onNavigate}
+                          onNavigate={mobile ? openArticle : undefined}
                         />
-                      ))}
+                      )), mobile)}
                     </nav>
                   </MotionDisclosure>
                 </div>
@@ -309,7 +384,7 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
         )}
 
       </div>
-      <div className={cn("workspace-aux max-h-[36%] shrink-0 overflow-y-auto overscroll-contain border-t border-border px-3 py-2", mobile && sources.length === 0 && "hidden")}>
+      <div className={cn("workspace-aux max-h-[24%] shrink-0 overflow-y-auto overscroll-contain border-t border-border px-3 py-1 lg:max-h-[36%] lg:py-2", mobile && sources.length === 0 && "hidden")}>
         {(!mobile || sources.length > 0) && (
           <>
             {sectionToggle('sources', Files, t('nav.sources'), sources.length)}
@@ -318,7 +393,7 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
                 href={withSubjectParam('/sources', subjectSlug)}
                 aria-current={pathname === '/sources' ? 'page' : undefined}
                 onClick={onNavigate}
-                className="block rounded-md py-2 pl-7 text-sm text-accent-strong hover:bg-subtle focus-ring"
+                className="flex min-h-11 items-center rounded-md py-2 pl-7 text-sm text-accent-strong hover:bg-subtle focus-ring lg:min-h-0"
               >
                 {t('nav.allSources')}
               </Link>
@@ -340,7 +415,7 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
                         : source.title,
                     })}
                     className={cn(
-                      'relative flex min-h-8 items-start gap-2 rounded-md py-1.5 pl-5 pr-2 text-sm transition-colors focus-ring',
+                      'relative flex min-h-11 items-start gap-2 rounded-md py-1.5 pl-5 pr-2 text-sm transition-colors focus-ring lg:min-h-8',
                       pathname === `/sources/${source.id}`
                         ? 'bg-accent-subtle font-semibold text-accent-strong'
                         : 'text-foreground-secondary hover:bg-subtle hover:text-foreground',
@@ -382,7 +457,7 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
           </>
         )}
       </div>
-      <div className="shrink-0 space-y-0.5 border-t border-border px-3 py-3 lg:flex lg:items-center lg:gap-1 lg:space-y-0 lg:px-4 lg:py-2.5">
+      <div className="grid shrink-0 grid-cols-3 gap-1 border-t border-border px-3 py-1 lg:flex lg:items-center lg:px-4 lg:py-2.5">
         {navItem('/health', Activity, t('nav.health'), criticalCount)}
         {navItem('/history', History, t('nav.history'))}
         {!mobile && (
@@ -400,7 +475,7 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
           aria-keyshortcuts={key('settings').aria}
           data-tip={mobile ? undefined : t('settings.title') + ' · ' + key('settings').display}
           className={cn(
-            'flex min-h-10 w-full items-center gap-3 rounded-md px-3 text-sm font-medium text-foreground-secondary transition-colors hover:bg-subtle hover:text-foreground focus-ring lg:min-h-9 lg:w-9 lg:justify-center lg:px-0',
+            'flex min-h-14 w-full flex-col items-center justify-center gap-1 rounded-md text-xs font-medium text-foreground-secondary transition-colors hover:bg-subtle hover:text-foreground focus-ring lg:min-h-9 lg:w-9 lg:flex-row lg:text-sm',
             !mobile && 'tip tip-tr',
           )}
           onClick={() => { onNavigate?.(); openSettingsDialog(); }}>

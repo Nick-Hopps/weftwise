@@ -1,6 +1,7 @@
 'use client';
 
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
+import { revealField } from '@/hooks/use-mobile-viewport';
 import { useOverlayMotion } from '@/components/ui/overlay-portal';
 import React from 'react';
 import { Globe, Loader2, RefreshCw, X } from 'lucide-react';
@@ -58,6 +59,29 @@ export function ResearchBriefDialog({
   const effectiveWebSearch = allowWebSearch && webSearch && !webSearchDisabled;
   const canConfirm = !busy && brief.trim().length > 0;
 
+  // 生成期间用户可以离开输入区查看说明或按钮。只有再次编辑才恢复跟随光标。
+  const browsing = React.useRef<{ scroller?: HTMLElement; atBottom?: boolean } | null>(null);
+  const markBrowsing = () => {
+    if (generating) browsing.current ??= {};
+  };
+  const resumeEditing = () => { browsing.current = null; };
+  React.useLayoutEffect(() => {
+    const position = browsing.current;
+    browsing.current = null;
+    const field = document.activeElement;
+    const panel = focus.current;
+    if (!generationError || generating || !panel || !(field instanceof HTMLTextAreaElement) || !panel.contains(field)) return;
+    if (position?.scroller && panel.contains(position.scroller)) {
+      // 失败提示比生成进度高。用户已滚到底时，让下方的按钮继续留在原地。
+      const { scroller, atBottom } = position;
+      if (atBottom) scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight;
+      return;
+    }
+    if (field.selectionStart === field.value.length && field.scrollHeight - field.clientHeight - field.scrollTop <= 2) {
+      revealField(panel, field, 'down');
+    }
+  }, [focus, generationError, generating]);
+
   return (
     <div
       {...motion}
@@ -66,14 +90,23 @@ export function ResearchBriefDialog({
       onClick={(event) => {
         if (!confirming && event.target === event.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-command flex items-start justify-center pt-[10vh] bg-overlay/40 backdrop-blur-sm"
+      className="form-dialog-overlay fixed inset-0 z-command flex items-start justify-center pt-[10vh] bg-overlay/40 backdrop-blur-sm"
     >
       <div
         ref={focus}
         role="dialog"
         aria-modal="true"
         aria-labelledby="research-brief-title"
-        className="w-full max-w-2xl mx-4 flex flex-col bg-surface rounded-lg shadow-lg border border-border overflow-hidden max-h-[80vh]"
+        onTouchMoveCapture={markBrowsing}
+        onWheelCapture={markBrowsing}
+        onPointerDownCapture={(event) => event.target instanceof HTMLTextAreaElement ? resumeEditing() : markBrowsing()}
+        onScrollCapture={({ target }) => {
+          if (!browsing.current || !(target instanceof HTMLElement) || target instanceof HTMLTextAreaElement) return;
+          const remaining = target.scrollHeight - target.clientHeight - target.scrollTop;
+          browsing.current.scroller = target;
+          browsing.current.atBottom = remaining <= 2;
+        }}
+        className="form-dialog w-full max-w-2xl mx-4 flex flex-col bg-surface rounded-lg shadow-lg border border-border overflow-hidden max-h-[80vh]"
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-border">
           <h2 id="research-brief-title" className="text-sm font-semibold text-foreground">
@@ -106,6 +139,9 @@ export function ResearchBriefDialog({
           )}
           <textarea
             value={brief}
+            onFocus={resumeEditing}
+            onKeyDown={resumeEditing}
+            onInput={resumeEditing}
             onChange={(event) => onBriefChange(event.target.value.slice(0, MAX_RESEARCH_BRIEF_LENGTH))}
             disabled={confirming}
             rows={10}

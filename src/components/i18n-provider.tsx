@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
+import { refreshWorkspace } from '@/lib/workspace-navigation';
 import type { Locale } from '@/lib/i18n/config';
 import { DEFAULT_LOCALE, localeCookie } from '@/lib/i18n/config';
 import { createI18n, type I18n } from '@/lib/i18n/translator';
@@ -37,7 +38,7 @@ export function I18nProvider({
       setLocaleState(nextLocale);
       document.documentElement.lang = nextLocale;
       document.cookie = localeCookie(nextLocale);
-      startTransition(() => router.refresh());
+      startTransition(() => refreshWorkspace(router));
     },
     [locale, router],
   );

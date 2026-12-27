@@ -1,6 +1,7 @@
 'use client';
 
 import { Suspense, useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 import {
   QueryClient,
@@ -18,10 +19,15 @@ import { CommandPalette } from '@/components/search/command-palette';
 import { ReadingDockProvider } from '@/components/layout/reading-dock';
 import { ContextPanelSheet } from '@/components/layout/context-panel-sheet';
 import { ShortcutsDialog } from '@/components/layout/shortcuts-dialog';
-import { SettingsDialog } from '@/components/layout/settings-dialog';
+import { SettingsEntry } from '@/components/layout/settings-entry';
 import { SubjectDialog } from '@/components/subjects/subject-dialog';
 import { I18nProvider } from '@/components/i18n-provider';
 import type { Locale } from '@/lib/i18n/config';
+
+// 此组件只引入可选的字体样式，位于工作区错误边界外。分包失败时沿用 CSS 字体栈。
+export const WenkaiFont = dynamic(() =>
+  import('./wenkai-font').catch(() => ({ default: () => null })),
+);
 
 // Create QueryClient inside component to avoid cross-request sharing in SSR.
 function makeQueryClient() {
@@ -134,7 +140,7 @@ export function Providers({ children, initialLocale }: { children: React.ReactNo
             <ContextPanelSheet />
           </ReadingDockProvider>
           <CommandPalette />
-          <SettingsDialog />
+          <SettingsEntry />
           <SubjectDialog />
           <ShortcutsDialog />
         </GlobalJobTracker>

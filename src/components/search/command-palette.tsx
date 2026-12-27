@@ -213,7 +213,7 @@ function PageSearch({ close, open, motion }: { close: () => void; open: boolean;
     <div
       {...motion}
       data-motion="dialog"
-      className="fixed inset-0 z-command flex items-start justify-center bg-overlay/35 px-3 pt-[5dvh] backdrop-blur-sm md:pt-[14dvh]"
+      className="search-overlay fixed inset-0 z-command flex items-start justify-center bg-overlay/35 px-3 pt-[5dvh] backdrop-blur-sm md:pt-[14dvh]"
       onClick={(event) => {
         if (event.target === event.currentTarget) close();
       }}
@@ -249,7 +249,7 @@ function PageSearch({ close, open, motion }: { close: () => void; open: boolean;
         className="search-palette w-full max-w-[870px] overflow-hidden rounded-2xl border border-border bg-surface shadow-xl"
       >
         <Command value={item} onValueChange={selectItem} label={t('search.dialog')} shouldFilter={false}>
-          <div className="flex h-[66px] items-center gap-3 border-b border-border-subtle px-4 sm:px-5">
+          <div className="search-field flex h-[66px] items-center gap-3 border-b border-border-subtle px-4 sm:px-5">
             <Search aria-hidden className="h-5 w-5 shrink-0 text-foreground-secondary" />
             <Command.Input
               ref={field}
@@ -265,7 +265,7 @@ function PageSearch({ close, open, motion }: { close: () => void; open: boolean;
             />
             {selected?.kind === 'page' && (
               <IconButton
-                className="md:hidden"
+                className="search-new-tab md:hidden"
                 aria-label={t('search.newTab')}
                 onClick={() => choose(selected, true)}
               >
@@ -277,7 +277,7 @@ function PageSearch({ close, open, motion }: { close: () => void; open: boolean;
             </IconButton>
           </div>
           <div className="grid h-[min(70dvh,500px)] min-h-0 md:h-[min(55dvh,490px)] md:grid-cols-[40%_60%]">
-            <div className="flex min-h-0 min-w-0 flex-col">
+            <div className="search-results flex min-h-0 min-w-0 flex-col">
               <div
                 className="mx-3.5 mt-3.5 flex max-w-full shrink-0 gap-0.5 self-start rounded-lg bg-subtle p-[3px]"
                 role="group"
@@ -436,7 +436,7 @@ function PageSearch({ close, open, motion }: { close: () => void; open: boolean;
                                   )}
                                 </span>
                                 {!recent && snippet && (
-                                  <span className="mt-1 line-clamp-2 text-xs leading-5 text-foreground-secondary [overflow-wrap:anywhere] md:hidden">
+                                  <span className="search-snippet mt-1 line-clamp-2 text-xs leading-5 text-foreground-secondary [overflow-wrap:anywhere] md:hidden">
                                     <Snippet text={snippet} />
                                   </span>
                                 )}

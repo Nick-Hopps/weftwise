@@ -16,7 +16,7 @@ import { Button } from '@/components/ui/button';
 import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { MdEditor } from './md-editor';
-import { DeferredEditorPreview } from './deferred-editor-preview';
+import { useOnDemandComponent } from '@/hooks/use-on-demand-component';
 import { pageEditorPagesQueryOptions } from './page-editor-pages-query';
 import { isEditorSave } from '@/lib/workspace-shortcuts';
 import { hasWorkspaceOverlay } from '@/components/layout/workspace-layout';
@@ -34,6 +34,8 @@ import {
 } from './editor-state';
 import { EditorCompare } from './editor-compare';
 import { EditorTools } from './editor-tools';
+
+const loadPreview = () => import('./deferred-editor-preview').then((m) => m.DeferredEditorPreview);
 
 const INVALIDATE_KEYS = [
   'pages',
@@ -87,7 +89,6 @@ export function PageEditor({ slug, expectedSubject }: { slug: string; expectedSu
       return data;
     },
   });
-  const { data: titleSlugMap } = useQuery(pageEditorPagesQueryOptions(api, ready ? id : null));
   const fallback = ready && query.isError ? getDraft(id, slug)?.base : undefined;
   const snapshot = query.data ?? fallback;
   if (
@@ -126,7 +127,6 @@ export function PageEditor({ slug, expectedSubject }: { slug: string; expectedSu
       server={snapshot}
       subjectSlug={subjectSlug}
       requestedSlug={slug}
-      titleSlugMap={titleSlugMap}
       offline={query.isError}
       retry={() => void query.refetch()}
     />
@@ -137,14 +137,12 @@ function EditorDocument({
   server,
   subjectSlug,
   requestedSlug,
-  titleSlugMap,
   offline,
   retry,
 }: {
   server: EditorSnapshot;
   subjectSlug: string;
   requestedSlug: string;
-  titleSlugMap?: Record<string, string>;
   offline: boolean;
   retry: () => void;
 }) {
@@ -166,6 +164,9 @@ function EditorDocument({
   const latestWork = useRef(work);
   const mounted = useRef(true);
   const [view, setView] = useState(preferredView);
+  const showPreview = view !== 'edit';
+  const { Component: Preview, failed, retry: retryPreview } = useOnDemandComponent(showPreview, loadPreview);
+  const { data: titleSlugMap } = useQuery(pageEditorPagesQueryOptions(api, showPreview ? subjectId : null));
   const [storageError, setStorageError] = useState(false);
   const [error, setError] = useState('');
   const [comparing, showCompare] = useState(
@@ -275,7 +276,22 @@ function EditorDocument({
     const observer = new ResizeObserver(align);
     observer.observe(pane.querySelector('article') ?? pane);
     return () => observer.disconnect();
-  }, [view, readPosition, initial, server.raw]);
+  }, [view, Preview, readPosition, initial, server.raw]);
+  useLayoutEffect(() => {
+    const pane = preview.current;
+    if (view !== 'split' || !pane || typeof ResizeObserver === 'undefined') return;
+    // 键盘压缩时预览可能被 CSS 暂时隐藏，分屏模式本身没有变化。
+    // 以重新排版后的源码可滚范围为准。未操作过的阅读锚点仍由上面的定位逻辑负责。
+    const observer = new ResizeObserver(() => {
+      if (!moved.current || !pane.clientHeight) return;
+      const area = source.current?.querySelector('textarea');
+      if (!area?.clientHeight) return;
+      const range = area.scrollHeight - area.clientHeight;
+      if (range > 0) pane.scrollTop = (area.scrollTop / range) * Math.max(0, pane.scrollHeight - pane.clientHeight);
+    });
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [view]);
   function syncScroll(el: HTMLElement, to: HTMLElement | null) {
     const range = el.scrollHeight - el.clientHeight;
     if (!scrollIntent.current || range <= 0 || !el.clientHeight) return;
@@ -503,7 +519,7 @@ function EditorDocument({
             disabled={!canSave}
           >
             {conflict ? <FileDiff className="h-4 w-4" /> : <Check className="h-4 w-4" />}
-            {t(conflict ? 'edit.versions' : 'common.save')}
+            <span className="editor-action-label">{t(conflict ? 'edit.versions' : 'common.save')}</span>
           </Button>
         </div>
       </header>
@@ -564,14 +580,23 @@ function EditorDocument({
             <span className="tabular-nums">{t('edit.chars', { count: current.length })}</span>
           </div>
         </section>
-        {view !== 'edit' && (
+        {showPreview && (
           <section
             aria-label={t('edit.preview')}
             ref={preview}
             onScroll={(e) => syncScroll(e.currentTarget, source.current?.querySelector('textarea') ?? null)}
             className="editor-preview"
           >
-            <DeferredEditorPreview source={current} titleSlugMap={titleSlugMap} slug={slug} />
+            {Preview ? (
+              <Preview source={current} titleSlugMap={titleSlugMap} slug={slug} />
+            ) : failed ? (
+              <div role="alert" className="flex items-center gap-2 py-5 text-sm text-danger">
+                {t('edit.previewFailed')}
+                <Button intent="outline" onClick={retryPreview}>{t('common.retry')}</Button>
+              </div>
+            ) : (
+              <p className="py-5 text-sm text-foreground-secondary" aria-live="polite">{t('common.loading')}</p>
+            )}
           </section>
         )}
       </div>

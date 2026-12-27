@@ -22,6 +22,7 @@ beforeEach(() => {
   useUIStore.setState({ ...useUIStore.getInitialState(), currentSubjectId: 'one' });
   vi.stubGlobal('innerWidth', 1440);
   pathname.mockReturnValue('/');
+  router.mockReturnValue({});
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -104,6 +105,280 @@ it('侧栏顶部气泡变体覆盖 hover 位移，避免被侧栏边缘裁切', 
   expect(css).toContain('.tip.tip-tr::after');
   expect(css).toMatch(/\.tip\.tip-tl:hover::after[\s\S]*?transform: none/);
   expect(css).toMatch(/\.tip\.tip-tr:hover::after[\s\S]*?transform: none/);
+});
+
+it('手机首页与阅读不为隐藏面包屑请求全量目录，打开导航才取当前主题', async () => {
+  vi.stubGlobal('innerWidth', 390);
+  const fetch = vi.fn(async (url: string) => Response.json(
+    url.startsWith('/api/pages?') ? [{ slug: 'sample', title: 'Sample', tags: [] }] : [],
+  ));
+  vi.stubGlobal('fetch', fetch);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['sources', 'one'], []);
+  client.setQueryData(['reading-progress-list', 'one'], { items: [], continuing: [] });
+  client.setQueryData(['lint-latest', 'one'], { bySeverity: { critical: 0 } });
+  const tree = () => <QueryClientProvider client={client}><Shell>Body</Shell></QueryClientProvider>;
+  const view = render(tree());
+  const requests = () => fetch.mock.calls.map(([url]) => url).filter(url => url.startsWith('/api/pages?'));
+  expect(requests()).toEqual([]);
+  pathname.mockReturnValue('/wiki/sample');
+  view.rerender(tree());
+  expect(requests()).toEqual([]);
+  fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+  const link = await screen.findByRole('link', { name: 'Sample' });
+  expect(requests()).toEqual(['/api/pages?subjectId=one']);
+  expect(link.getAttribute('aria-current')).toBe('page');
+  expect(link.getAttribute('href')).toBe('/wiki/sample?s=general&resume=1');
+  fireEvent.keyDown(link, { key: 'Escape' });
+  fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+  expect(requests()).toHaveLength(1);
+});
+
+it('只有手机阅读页启用正文中的公式字体，切换文章后按需请求', () => {
+  const load = vi.fn().mockResolvedValue([]);
+  const original = Object.getOwnPropertyDescriptor(document, 'fonts');
+  Object.defineProperty(document, 'fonts', { configurable: true, value: { load } });
+  try {
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
+    const tree = (formula: boolean, relation = false) => (
+      <QueryClientProvider client={client}>
+        <Shell>
+          <span className="katex"><span className="mrel">=</span></span>
+          <article className="wiki-article">
+            {formula && <span className="katex">
+              <span className="mathnormal">v</span>
+              {relation && <span className="mrel">=</span>}
+            </span>}
+          </article>
+        </Shell>
+      </QueryClientProvider>
+    );
+    pathname.mockReturnValue('/wiki/desktop');
+    const view = render(tree(true, true));
+    vi.stubGlobal('innerWidth', 390);
+    pathname.mockReturnValue('/wiki/edit/mobile');
+    view.rerender(tree(true, true));
+    pathname.mockReturnValue('/wiki/plain');
+    view.rerender(tree(false));
+    expect(load).not.toHaveBeenCalled();
+    pathname.mockReturnValue('/wiki/variable');
+    view.rerender(tree(true));
+    expect(load.mock.calls).toEqual([['italic 16px KaTeX_Math']]);
+    load.mockClear().mockRejectedValue(new Error('offline'));
+    pathname.mockReturnValue('/wiki/equation');
+    view.rerender(tree(true, true));
+    view.rerender(tree(true, true));
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenCalledWith('16px KaTeX_Main');
+    expect(load).toHaveBeenCalledWith('italic 16px KaTeX_Math');
+  } finally {
+    if (original) Object.defineProperty(document, 'fonts', original);
+    else Reflect.deleteProperty(document, 'fonts');
+  }
+});
+
+it('手机长目录保持原序、更新提示和续读地址，修饰键不关闭抽屉，正常点击站内切页', () => {
+  vi.stubGlobal('innerWidth', 390);
+  const push = vi.fn();
+  router.mockReturnValue({ push });
+  pathname.mockReturnValue('/wiki/part-80');
+  useUIStore.setState({ currentSubjectSlug: 'first' });
+  const client = setup();
+  client.setQueryData(['pages', 'one'], Array.from({ length: 140 }, (_, i) => ({
+    slug: 'part-' + i, title: 'Lesson ' + i, tags: [],
+  })));
+  client.setQueryData(['reading-progress-list', 'one'], {
+    items: [{ slug: 'part-139', furthest: 72, hasUpdate: true }],
+    continuing: [],
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+  const links = document.querySelectorAll<HTMLAnchorElement>('.workspace-sidebar-pages a');
+  expect(links).toHaveLength(140);
+  expect(links[80].getAttribute('aria-current')).toBe('page');
+  const last = links[139];
+  expect(last.getAttribute('href')).toBe('/wiki/part-139?s=first&resume=1');
+  expect(last.getAttribute('aria-description')).toContain('72%');
+  expect(last.querySelector('[data-reading-update]')).toBeTruthy();
+  // 阻止 jsdom 执行默认的另开标签动作，同时记录应用有没有拦截点击。
+  const native = vi.fn((event: Event) => {
+    expect(event.defaultPrevented).toBe(false);
+    event.preventDefault();
+  });
+  window.addEventListener('click', native, { once: true });
+  fireEvent.click(last, { ctrlKey: true });
+  expect(native).toHaveBeenCalledOnce();
+  expect(useUIStore.getState().sidebarOpen).toBe(true);
+  expect(push).not.toHaveBeenCalled();
+  fireEvent.click(last);
+  expect(push).toHaveBeenCalledWith('/wiki/part-139?s=first&resume=1');
+  expect(useUIStore.getState().sidebarOpen).toBe(false);
+});
+
+it('目录缩短使浏览器自动限位后，仍跟随从末尾移到首位的当前文章', async () => {
+  vi.stubGlobal('innerWidth', 390);
+  pathname.mockReturnValue('/wiki/part-24');
+  const client = setup();
+  const pages = Array.from({ length: 25 }, (_, i) => ({
+    slug: 'part-' + i, title: 'Part ' + i, tags: [],
+  }));
+  client.setQueryData(['pages', 'one'], pages);
+  const bounds = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this.matches('.workspace-sidebar-pages')) {
+      Object.defineProperty(this, 'clientHeight', { value: 280, configurable: true });
+      return new DOMRect(0, 100, 300, 280);
+    }
+    if (this.matches('.workspace-sidebar-pages [aria-current="page"]')) {
+      const list = this.closest('.workspace-sidebar-pages')!;
+      const index = [...list.querySelectorAll('a')].indexOf(this as HTMLAnchorElement);
+      return new DOMRect(0, 100 + index * 44 - list.scrollTop, 300, 44);
+    }
+    return new DOMRect();
+  });
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+    const list = document.querySelector<HTMLElement>('.workspace-sidebar-pages')!;
+    expect(list.scrollTop).toBe(25 * 44 - 280);
+    // 浏览器在内容少一行后、布局回调之前，将旧位置限制在新的滚动上限。
+    Object.defineProperty(list, 'scrollHeight', { value: 24 * 44 + 12 });
+    list.scrollTop = list.scrollHeight - list.clientHeight;
+    act(() => { client.setQueryData(['pages', 'one'], [{ ...pages[24], title: 'Moved' }, ...pages.slice(0, 23)]); });
+    await within(list).findByRole('link', { name: 'Moved' });
+    expect(list.scrollTop).toBe(0);
+  } finally {
+    bounds.mockRestore();
+  }
+});
+
+it('目录刷新跨过分批渲染边界时，同一篇文章的手动滚动位置仍保留', async () => {
+  vi.stubGlobal('innerWidth', 390);
+  pathname.mockReturnValue('/wiki/part-23');
+  const client = setup();
+  const pages = Array.from({ length: 25 }, (_, i) => ({
+    slug: 'part-' + i, title: 'Part ' + i, tags: [],
+  }));
+  client.setQueryData(['pages', 'one'], pages.slice(0, 24));
+  const bounds = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this.matches('.workspace-sidebar-pages')) return new DOMRect(0, 100, 300, 280);
+    if (this.matches('.workspace-sidebar-pages [aria-current="page"]')) {
+      return new DOMRect(0, 456 - this.closest('.workspace-sidebar-pages')!.scrollTop, 300, 44);
+    }
+    return new DOMRect();
+  });
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+    const list = document.querySelector<HTMLElement>('.workspace-sidebar-pages')!;
+    const current = within(list).getByRole('link', { name: 'Part 23' });
+    expect(list.scrollTop).toBe(120);
+    list.scrollTop = 10;
+    fireEvent.scroll(list);
+    act(() => { client.setQueryData(['pages', 'one'], pages); });
+    await within(list).findByRole('link', { name: 'Part 24' });
+    expect(within(list).getByRole('link', { name: 'Part 23' })).not.toBe(current);
+    expect(list.scrollTop).toBe(10);
+  } finally {
+    bounds.mockRestore();
+  }
+});
+
+it.each([
+  ['pages', 'Retry'],
+  ['reading-progress-list', 'Retry loading reading progress'],
+])('手机目录显示 %s 重试按钮后，当前文章仍在可见范围内', async (name, label) => {
+  vi.stubGlobal('innerWidth', 390);
+  pathname.mockReturnValue('/wiki/' + encodeURIComponent('概念'));
+  const client = setup();
+  const bounds = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this.matches('.workspace-sidebar-pages')) return { top: 100, bottom: 380 } as DOMRect;
+    if (this.matches('.workspace-sidebar-pages [aria-current="page"]')) {
+      const list = this.closest('.workspace-sidebar-pages')!;
+      const y = 456 + (list.textContent?.includes(label) ? 44 : 0) - list.scrollTop;
+      return { top: y, bottom: y + 44 } as DOMRect;
+    }
+    return new DOMRect();
+  });
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+    const list = document.querySelector<HTMLElement>('.workspace-sidebar-pages')!;
+    expect(list.scrollTop).toBe(120);
+    const query = client.getQueryCache().find({ queryKey: [name, 'one'] })!;
+    act(() => query.setState({ status: 'error', error: new Error('503') }));
+    await within(list).findByText(label);
+    expect(list.scrollTop).toBe(164);
+    list.scrollTop = 42;
+    fireEvent.scroll(list);
+    act(() => query.setState({ status: 'success', error: null }));
+    await vi.waitFor(() => expect(within(list).queryByText(label)).toBeNull());
+    expect(list.scrollTop).toBe(42);
+  } finally {
+    bounds.mockRestore();
+  }
+});
+
+it('手机旋转或来源列表晚到时保证当前文章完整可见，用户已滚动后不再抢位置', async () => {
+  vi.stubGlobal('innerWidth', 390);
+  pathname.mockReturnValue('/wiki/' + encodeURIComponent('概念'));
+  const client = setup();
+  client.setQueryData(['sources', 'one'], []);
+  let resize = () => {};
+  const disconnect = vi.fn();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: () => void) {}
+    observe(target: Element) {
+      if (target.matches('.workspace-sidebar-pages')) resize = this.callback;
+    }
+    unobserve() {}
+    disconnect = disconnect;
+  });
+  let bottom = 380;
+  const bounds = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this.matches('.workspace-sidebar-pages')) return { top: 100, bottom } as DOMRect;
+    if (this.matches('.workspace-sidebar-pages [aria-current="page"]')) {
+      const y = 456 - this.closest('.workspace-sidebar-pages')!.scrollTop;
+      return { top: y, bottom: y + 44 } as DOMRect;
+    }
+    return new DOMRect();
+  });
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+    const list = document.querySelector<HTMLElement>('.workspace-sidebar-pages')!;
+    expect(list.scrollTop).toBe(120);
+    bottom = 280;
+    const source = { id: 'doc', title: 'Paper', filename: 'a.pdf' };
+    act(() => { client.setQueryData(['sources', 'one'], [source]); });
+    await screen.findByText('Paper');
+    expect(list.scrollTop).toBe(220);
+    bottom = 230;
+    act(() => resize());
+    expect(list.scrollTop).toBe(270);
+    // 末篇位于滚动区下沿。转竖屏时浏览器会先把位置限制在更小的最大值。
+    Object.defineProperties(list, {
+      scrollHeight: { value: 400 },
+      clientHeight: { get: () => bottom - 100 },
+    });
+    bottom = 380;
+    list.scrollTop = list.scrollHeight - list.clientHeight;
+    fireEvent.scroll(list);
+    act(() => resize());
+    expect(list.scrollTop).toBe(120);
+    bottom = 230;
+    act(() => resize());
+    expect(list.scrollTop).toBe(270);
+
+    // 真实滚动发生在重新布局之前，即使随后限位、来源晚到也不要抢回当前项。
+    list.scrollTop = 140;
+    fireEvent.scroll(list);
+    bottom = 250;
+    act(() => resize());
+    expect(list.scrollTop).toBe(140);
+    act(() => { client.setQueryData(['sources', 'one'], [source, { ...source, id: 'more', title: 'Another' }]); });
+    await screen.findByText('Another');
+    expect(list.scrollTop).toBe(140);
+    disconnect.mockClear();
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(disconnect).toHaveBeenCalled();
+  } finally {
+    bounds.mockRestore();
+  }
 });
 
 it('移动抽屉可用 Esc 关闭，打开设置时同步关闭抽屉', () => {

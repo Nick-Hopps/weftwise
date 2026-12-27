@@ -8,7 +8,7 @@ export function WorkspacePage({
   return (
     <div
       className={cn(
-        'mx-auto w-full max-w-[1080px] space-y-6 px-4 py-6 sm:space-y-7 sm:px-8 sm:py-10',
+        'workspace-page mx-auto w-full max-w-[1080px] space-y-6 px-4 py-6 sm:space-y-7 sm:px-8 sm:py-10',
         className,
       )}
       {...props}
@@ -117,7 +117,7 @@ export function WorkspaceToolbar({
   return (
     <div
       className={cn(
-        'sticky top-0 z-10 border-b border-border-subtle bg-surface/95 pb-3 pt-2 backdrop-blur-md',
+        'workspace-toolbar sticky top-0 z-10 border-b border-border-subtle bg-surface/95 pb-3 pt-2 backdrop-blur-md',
         className,
       )}
       {...props}

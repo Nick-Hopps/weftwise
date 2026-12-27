@@ -197,6 +197,245 @@ it('局部图缩放、平移、单点拖动与复位保持预览独立，拖动�
   }
 });
 
+it.each([44, 32])('按 %i px 的实际热区约束节点，避免重叠或裁去边缘', (diameter) => {
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  try {
+    render(<Explorer data={model()} subjectSlug="ml" />);
+    const field = screen.getByRole('group', { name: 'Connected pages' });
+    const node = within(field).getByRole('button', { name: 'Explore GAMMA' });
+    Object.defineProperty(node, 'offsetWidth', { value: diameter });
+    const x = () => (parseFloat(node.style.left) * 680) / 100;
+    const start = x();
+    const move = (target: number) => {
+      fireEvent.pointerDown(node, { button: 0, clientX: Math.round(x()), clientY: 145 });
+      fireEvent.pointerMove(window, { clientX: target, clientY: 145 });
+      fireEvent.pointerUp(window);
+    };
+    move(340 + 41);
+    expect(x()).toBeCloseTo(diameter === 44 ? start : 381, 0);
+    move(680 - 19);
+    expect(x()).toBeCloseTo(diameter === 44 ? start : 661, 0);
+    move(340 + 50);
+    expect(x()).toBeCloseTo(390, 0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('拖近中心后连续缩小仍留足触控直径，再次拖动和复位以屏幕位置为准', () => {
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  try {
+    render(<Explorer data={model()} subjectSlug="ml" />);
+    const field = screen.getByRole('group', { name: 'Connected pages' });
+    const node = within(field).getByRole('button', { name: 'Explore GAMMA' });
+    Object.defineProperty(node, 'offsetWidth', { value: 44 });
+    const x = () => (parseFloat(node.style.left) * 680) / 100;
+    const move = (dx: number) => {
+      fireEvent.pointerDown(node, { button: 0, clientX: 300, clientY: 145 });
+      fireEvent.pointerMove(window, { clientX: 300 + dx, clientY: 145 });
+      fireEvent.pointerUp(window);
+    };
+    const start = x();
+    move(340 + 56 - start);
+    expect(x()).toBeCloseTo(396);
+    const shrink = screen.getByRole('button', { name: 'Zoom out' });
+    for (let i = 0; i < 2; ++i) {
+      fireEvent.click(shrink);
+      expect(x() - 340).toBeGreaterThanOrEqual(44);
+      expect(x() - 340).toBeLessThanOrEqual(56);
+    }
+    const afterZoom = x();
+    move(18);
+    expect(x()).toBeCloseTo(afterZoom + 18);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset map' }));
+    expect(x()).toBeCloseTo(start);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([44, 32])('中心文章的文字标签避开拖到下方的 %i px 邻居热区', (diameter) => {
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  try {
+    render(<Explorer data={model()} subjectSlug="ml" />);
+    const field = screen.getByRole('group', { name: 'Connected pages' });
+    const node = within(field).getByRole('button', { name: 'Explore GAMMA' });
+    Object.defineProperty(node, 'offsetWidth', { value: diameter });
+    // 测试画布为 680 × 308，两个邻居初始分居中心的左右两侧。
+    const start = parseFloat(node.style.left) * 6.8;
+    fireEvent.pointerDown(node, { button: 0, clientX: start, clientY: 145 });
+    fireEvent.pointerMove(window, { clientX: 340, clientY: 213 });
+    fireEvent.pointerUp(window);
+    expect(parseFloat(node.style.left)).toBeCloseTo(50);
+    expect((parseFloat(node.style.top) - 47) * 3.08).toBeCloseTo(68);
+    const label = field.querySelector<HTMLElement>('.map-center .map-label')!;
+    expect(parseFloat(label.style.top) + 24 + 2).toBeLessThanOrEqual(68 - diameter / 2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([44, 32])('拖动 %i px 节点越过中心后缩小，完整热区仍在画布内', (diameter) => {
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  try {
+    render(<Explorer data={model()} subjectSlug="ml" />);
+    const field = screen.getByRole('group', { name: 'Connected pages' });
+    const node = within(field).getByRole('button', { name: 'Explore GAMMA' });
+    Object.defineProperty(node, 'offsetWidth', { value: diameter });
+    const x = () => (parseFloat(node.style.left) * 680) / 100;
+    const start = x();
+    fireEvent.pointerDown(node, { button: 0, clientX: start, clientY: 145 });
+    fireEvent.pointerMove(window, { clientX: 24, clientY: 205 });
+    fireEvent.pointerUp(window);
+    expect(x()).toBeCloseTo(24);
+    const shrink = screen.getByRole('button', { name: 'Zoom out' });
+    for (let i = 0; i < 2; i++) {
+      fireEvent.click(shrink);
+      expect(x()).toBeGreaterThanOrEqual(Math.max(18, diameter / 2));
+      expect(x()).toBeLessThanOrEqual(24);
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Reset map' }));
+    expect(x()).toBeCloseTo(start);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(['pointercancel', 'blur', 'resize'])('局部图位移后收到 %s 时还原本次拖动并忽略迟到的指针事件', (end) => {
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  vi.stubGlobal('innerWidth', 390);
+  try {
+    render(<Explorer data={model()} subjectSlug="ml" />);
+    const field = screen.getByRole('group', { name: 'Connected pages' });
+    const center = within(field).getByRole('link', { name: 'Read BETA' });
+    const move = (target: HTMLElement, dx: number) => {
+      fireEvent.pointerDown(target, { button: 0, clientX: 320, clientY: 100 });
+      fireEvent.pointerMove(window, { clientX: 320 + dx, clientY: 100 });
+    };
+    move(field, -18);
+    fireEvent.pointerUp(window);
+    const saved = center.style.left;
+    expect(saved).not.toBe('50%');
+    move(end === 'blur' ? center : field, 23);
+    expect(center.style.left).not.toBe(saved);
+    if (end === 'resize') vi.stubGlobal('innerWidth', 1280);
+    fireEvent(window, new Event(end));
+    expect(center.style.left).toBe(saved);
+    expect(document.body.style.userSelect).toBe('');
+    fireEvent.pointerMove(window, { clientX: 480, clientY: 90 });
+    fireEvent.pointerUp(window);
+    expect(center.style.left).toBe(saved);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('触屏和鼠标各有主指针时，只有发起拖动的指针能移动或结束局部图手势', () => {
+  class MixedPointer extends MouseEvent {
+    isPrimary = true;
+    pointerId: number;
+    pointerType: string;
+    constructor(type: string, init: PointerEventInit) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 1;
+      this.pointerType = this.pointerId === 1 ? 'touch' : 'mouse';
+    }
+  }
+  vi.stubGlobal('PointerEvent', MixedPointer);
+  try {
+    render(<Explorer data={model()} subjectSlug="ml" />);
+    const field = screen.getByRole('group', { name: 'Connected pages' });
+    const node = within(field).getByRole('link', { name: 'Read BETA' });
+    const initial = node.style.left;
+    fireEvent.pointerDown(field, { clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(window, { clientX: 128, clientY: 100 });
+    const moved = node.style.left;
+    expect(moved).not.toBe(initial);
+    fireEvent.pointerDown(field, { pointerId: 2, clientX: 80, clientY: 80 });
+    fireEvent.pointerMove(window, { pointerId: 2, clientX: 150, clientY: 80 });
+    fireEvent.pointerUp(window, { pointerId: 2 });
+    expect(node.style.left).toBe(moved);
+    fireEvent.pointerMove(window, { clientX: 145, clientY: 100 });
+    expect(parseFloat(node.style.left)).toBeGreaterThan(parseFloat(moved));
+    fireEvent.pointerCancel(window);
+    expect(node.style.left).toBe(initial);
+    expect(field.style.userSelect).toBe('');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(['空白', '节点'])('浏览器将触点派给邻近标签时，按起点处的%s决定平移还是拖动节点', (hit) => {
+  class TouchPointer extends MouseEvent {
+    pointerType = 'touch';
+    pointerId = 1;
+  }
+  vi.stubGlobal('PointerEvent', TouchPointer);
+  const original = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+  try {
+    render(<Explorer data={model()} subjectSlug="ml" />);
+    const field = screen.getByRole('group', { name: 'Connected pages' });
+    const center = within(field).getByRole('link', { name: 'Read BETA' });
+    const node = within(field).getByRole('button', { name: 'Explore GAMMA' });
+    const label = node.querySelector('.map-label')!;
+    const pick = vi.fn(() => hit === '空白' ? field : label);
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: pick });
+    const start = parseFloat(node.style.left);
+    fireEvent.pointerDown(label, { clientX: 192, clientY: 257 });
+    fireEvent.pointerMove(window, { clientX: 212, clientY: 257 });
+    fireEvent.pointerMove(window, { clientX: 247, clientY: 257 });
+    fireEvent.pointerUp(window);
+    expect((parseFloat(center.style.left) - 50) * 6.8).toBeCloseTo(hit === '空白' ? 55 : 0);
+    expect((parseFloat(node.style.left) - start) * 6.8).toBeCloseTo(55);
+    expect(pick).toHaveBeenCalledOnce();
+    expect(pick).toHaveBeenCalledWith(192, 257);
+  } finally {
+    if (original) Object.defineProperty(document, 'elementFromPoint', original);
+    else Reflect.deleteProperty(document, 'elementFromPoint');
+    vi.unstubAllGlobals();
+  }
+});
+
+it('手机轻触节点容许手指微移，纵滑页面不拖动背景，第二指不接管横拖', () => {
+  class TouchPointer extends MouseEvent {
+    pointerType = 'touch';
+    pointerId: number;
+    isPrimary: boolean;
+    constructor(type: string, init: PointerEventInit) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 1;
+      this.isPrimary = this.pointerId === 1;
+    }
+  }
+  vi.stubGlobal('PointerEvent', TouchPointer);
+  try {
+    render(<Explorer data={model()} subjectSlug="ml" />);
+    const field = screen.getByRole('group', { name: 'Connected pages' });
+    const node = within(field).getByRole('button', { name: 'Explore GAMMA' });
+    const left = node.style.left;
+    fireEvent.pointerDown(node, { clientX: 210, clientY: 180 });
+    fireEvent.pointerMove(window, { clientX: 215, clientY: 181 });
+    fireEvent.pointerUp(window);
+    expect(node.style.left).toBe(left);
+    fireEvent.click(node, { detail: 1 });
+    const center = within(field).getByRole('link', { name: 'Read GAMMA' });
+    const top = center.style.top;
+    fireEvent.pointerDown(field, { clientX: 100, clientY: 200 });
+    fireEvent.pointerMove(window, { clientX: 101, clientY: 184 });
+    fireEvent.pointerCancel(window);
+    expect(center.style.top).toBe(top);
+    fireEvent.pointerDown(field, { clientX: 100, clientY: 200 });
+    fireEvent.pointerDown(field, { pointerId: 2, clientX: 10, clientY: 50 });
+    fireEvent.pointerMove(window, { clientX: 120, clientY: 200 });
+    expect(parseFloat(center.style.left)).toBeGreaterThan(50);
+    expect(document.body.style.userSelect).toBe('');
+    fireEvent.pointerUp(window);
+    expect(field.style.userSelect).toBe('');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('局部图给同主题重名文章加路径，导航和预览仍依据原始身份，其他文章标题不变', () => {
   const records = pages.map((p) => (['alpha', 'gamma'].includes(p.slug) ? { ...p, title: 'Attention' } : p));
   render(<Explorer data={buildExploration('a', records, links)} subjectSlug="ml" />);

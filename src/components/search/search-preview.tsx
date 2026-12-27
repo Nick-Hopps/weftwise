@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { ArrowRight, ArrowUpRight } from 'lucide-react';
 import { useI18n } from '@/components/i18n-provider';
 import { Button } from '@/components/ui/button';
@@ -51,20 +51,30 @@ export function SearchPreview({
   const { page, snippet } = hit;
   const { t } = useI18n();
   const api = useApiFetch();
+  const heading = useRef<HTMLDivElement>(null);
   const [passage, setPassage] = useState<SearchExcerpt>();
   const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
   const hasMatch = snippet.includes('<mark>');
   useEffect(() => {
-    if (!active || hasMatch) return;
-    const media = window.matchMedia?.('(min-width: 768px)');
-    const controller = new AbortController();
+    if (!active || hasMatch || passage || failed) return;
+    const panel = heading.current?.closest('.search-preview');
+    if (!panel) return;
+    let disposed = false;
+    let controller: AbortController | undefined;
     let timer: number | undefined;
-    const update = () => {
+    const cancel = () => {
       window.clearTimeout(timer);
-      if (media && !media.matches) return;
+      controller?.abort();
+      controller = undefined;
+    };
+    const update = () => {
+      if (disposed) return;
+      // 横屏键盘也会收起预览。直接跟随面板的布局，避免重复维护宽高断点。
+      if (getComputedStyle(panel).display === 'none') return cancel();
+      if (controller) return;
+      controller = new AbortController();
+      const { signal } = controller;
       timer = window.setTimeout(async () => {
-        const { signal } = controller;
         try {
           const slug = page.slug.split('/').map(encodeURIComponent).join('/');
           const params = new URLSearchParams({ view: 'search-preview', subjectId: page.subjectId });
@@ -79,17 +89,20 @@ export function SearchPreview({
       }, 110);
     };
     update();
-    media?.addEventListener?.('change', update);
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    observer?.observe(panel);
+    if (!observer) window.addEventListener('resize', update);
     return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-      media?.removeEventListener?.('change', update);
+      disposed = true;
+      cancel();
+      observer?.disconnect();
+      if (!observer) window.removeEventListener('resize', update);
     };
-  }, [active, api, hasMatch, page.slug, page.subjectId, attempt]);
+  }, [active, api, hasMatch, page.slug, page.subjectId, passage, failed]);
   const summary = page.summary || (!hasMatch ? snippet : '');
   return (
     <>
-      <div className="flex items-center gap-3">
+      <div ref={heading} className="flex items-center gap-3">
         <span className="flex-1 truncate text-xs text-foreground-tertiary">
           {t('search.subject', { name })}
         </span>
@@ -134,10 +147,7 @@ export function SearchPreview({
           <Button
             intent="outline"
             size="sm"
-            onClick={() => {
-              setFailed(false);
-              setAttempt((n) => n + 1);
-            }}
+            onClick={() => setFailed(false)}
           >
             {t('common.retry')}
           </Button>

@@ -46,6 +46,8 @@ export function GraphNavigator({ cy, selected, subjectSlug, mastery, onClose }: 
     setShown(false);
     setQuery('');
     setActive(0);
+    // 让开屏幕查看选中节点。没有软键盘时仍可用键盘继续查找。
+    if (document.documentElement.dataset.viewportReduced) input.current?.blur();
     focusNode(cy, n);
   };
   const title = (n: NodeSingular) => (
@@ -58,7 +60,7 @@ export function GraphNavigator({ cy, selected, subjectSlug, mastery, onClose }: 
   );
   return (
     <>
-      <div className="relative m-3 shrink-0 sm:m-4">
+      <div className="node-search relative m-3 shrink-0 sm:m-4">
         <div className="flex h-10 items-center gap-2 rounded-lg border border-border bg-canvas pl-3 pr-1 focus-within:border-accent">
           <Search aria-hidden className="h-4 w-4 shrink-0 text-foreground-tertiary" />
           <input
@@ -107,6 +109,7 @@ export function GraphNavigator({ cy, selected, subjectSlug, mastery, onClose }: 
             <IconButton
               size="sm"
               aria-label={t('graph.clearFind')}
+              onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
                 setQuery('');
                 setActive(0);

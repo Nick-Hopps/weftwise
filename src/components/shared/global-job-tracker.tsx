@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useRouter } from 'next/navigation';
+import { refreshWorkspace } from '@/lib/workspace-navigation';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api-fetch';
 import type { TaskOverview, TaskSummary, TaskPage } from '@/lib/contracts';
@@ -238,7 +239,7 @@ export function GlobalJobTracker({ children }: { children: ReactNode }) {
         (task) => task.status === 'completed' && shouldRefreshPageForCompletedJob(task.type, task.status),
       )
     )
-      router.refresh();
+      refreshWorkspace(router);
   }, [data, dataUpdatedAt, client, router]);
 
   useEffect(() => {

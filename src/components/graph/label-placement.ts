@@ -13,7 +13,7 @@ export function fitFullscreen(cy: Core) {
 
 /** 所有坐标均为屏幕像素。给节点和操作区留空，密集时通过页面选择器查阅完整标题。 */
 export function placeLabels(nodes: NodeAnchor[], w: number, h: number, controls: Rect[]) {
-  const visible = nodes.filter(n => n.x >= 0 && n.y >= 0 && n.x <= w && n.y <= h);
+  const visible: NodeAnchor[] = [];
   const result: (Rect & { id: string })[] = [];
   const height = 24;
   // 以候选标签的上沿分行。障碍从自身上方一个标签高度开始影响候选，另留 2px 间距。
@@ -25,7 +25,13 @@ export function placeLabels(nodes: NodeAnchor[], w: number, h: number, controls:
     for (let row = first; row <= last; row++) (rows[row] ??= []).push(rect);
   };
   for (const control of controls) block(control);
-  for (const { x, y, radius: r } of visible) block({ x: x - r, y: y - r, width: 2 * r, height: 2 * r });
+  for (const node of nodes) {
+    const { x, y, radius: r } = node;
+    if (x + r < 0 || y + r < 0 || x - r > w || y - r > h) continue;
+    // 部分露出的节点仍能被点到。只有中心进入画布才显示它的标题。
+    block({ x: x - r, y: y - r, width: 2 * r, height: 2 * r });
+    if (x >= 0 && y >= 0 && x <= w && y <= h) visible.push(node);
+  }
   next: for (const n of visible) {
     let previousWidth = 0;
     for (const limit of [198, 106, 64]) {

@@ -1,10 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { X } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useDialogSession, useMotionPresence, type MotionProps } from '@/hooks/use-motion-presence';
-import { useDialogFocus } from '@/hooks/use-dialog-focus';
+import { useDialogFocus, type DialogFocusSession } from '@/hooks/use-dialog-focus';
 import { useApiFetch } from '@/lib/api-fetch';
 import { requestSettings, settingsKey } from '@/lib/workspace-settings';
 import { useUIStore } from '@/stores/ui-store';
@@ -16,10 +16,13 @@ import { useI18n } from '@/components/i18n-provider';
 import { ReadingSaveFailure } from './settings-appearance';
 import { SettingsContent, WikiLanguageFailure, type WikiLanguageSave } from './settings-content';
 import { SettingsNav } from './settings-nav';
+import { useViewportWidth } from './workspace-layout';
 import { DEFAULT_CATEGORY, getSettingsCategories, type CategoryId } from './settings-categories';
 import { useReadingPreferences, type ReadingControl, type WriteSettings } from './use-reading-preferences';
 
-export function SettingsDialog() {
+type SettingsFocus = RefObject<DialogFocusSession | null>;
+
+export function SettingsDialog({ focusSession }: { focusSession?: SettingsFocus }) {
   const open = useUIStore((s) => s.settingsDialogOpen);
   const session = useDialogSession(open);
   const presence = useMotionPresence(open);
@@ -93,6 +96,7 @@ export function SettingsDialog() {
   return (
     <SettingsSurface
       session={session}
+      focusSession={focusSession}
       open={open}
       motion={presence.props}
       settings={query.data}
@@ -108,6 +112,7 @@ export function SettingsDialog() {
 
 function SettingsSurface({
   session,
+  focusSession,
   discovery,
   open,
   motion,
@@ -119,6 +124,7 @@ function SettingsSurface({
   language,
 }: {
   session: number;
+  focusSession?: SettingsFocus;
   discovery?: ModelDiscovery | null;
   open: boolean;
   motion: MotionProps;
@@ -158,7 +164,8 @@ function SettingsSurface({
   const dismiss = () => {
     if (!dirty.size || window.confirm(t('settings.discard'))) close();
   };
-  const focusRef = useDialogFocus(open, true, dismiss);
+  const viewport = useViewportWidth();
+  const focusRef = useDialogFocus(open, true, dismiss, focusSession);
   // 隐藏期间被撤销的最后一项草稿仍需提示一次，不能算作未保存修改。
   if (pendingWebNotice && active === 'web') setPendingWebNotice(false);
   const mounted = getSettingsCategories(t).filter((item) =>
@@ -166,6 +173,48 @@ function SettingsSurface({
   );
   const problem =
     failed && (!settings || (!!active && ['general', 'appearance', 'models', 'web'].includes(active)));
+  const mobile = viewport > 0 && viewport < 1024;
+  const noticeRef = useRef<HTMLDivElement>(null);
+  const previousHeight = useRef(0);
+  useLayoutEffect(() => {
+    // 跨分类保存可能在开始编辑后才失败。抵消提示的高度差，保留光标与手动滚动位置。
+    const notice = noticeRef.current;
+    const panel = notice?.parentElement;
+    const height = notice?.childElementCount ? notice.offsetHeight : 0;
+    const delta = height - previousHeight.current;
+    previousHeight.current = height;
+    if (!notice || !panel || !delta) return;
+    if (panel.contains(document.activeElement) && !notice.contains(document.activeElement)) {
+      panel.scrollTop += delta;
+    } else if (delta > 0) {
+      panel.scrollTop = 0;
+    }
+  }, [active, viewport, problem, language.isError, reading.status]);
+  const notices = (
+    <>
+      {language.isError && (
+        <div className="border-b border-border px-4">
+          <WikiLanguageFailure language={language} />
+        </div>
+      )}
+      {active !== 'appearance' && reading.status === 'error' && (
+        <div className="border-b border-border px-4">
+          <ReadingSaveFailure control={reading} />
+        </div>
+      )}
+      {problem && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-6 py-2 text-sm text-danger"
+        >
+          {t('settings.loadError')}
+          <Button size="sm" intent="outline" onClick={retry}>
+            {t('common.retry')}
+          </Button>
+        </div>
+      )}
+    </>
+  );
   return (
     <div
       {...motion}
@@ -187,7 +236,11 @@ function SettingsSurface({
           <h2 id="settings-dialog-title" className="text-base font-semibold">
             {t('settings.title')}
           </h2>
-          <IconButton onClick={dismiss} aria-label={t('settings.close')}>
+          <IconButton
+            data-initial-focus={mobile || undefined}
+            onClick={dismiss}
+            aria-label={t('settings.close')}
+          >
             <X />
           </IconButton>
         </header>
@@ -200,28 +253,8 @@ function SettingsSurface({
             query={query}
             onSearch={search}
           />
-          <div className="flex min-h-0 min-w-0 flex-col">
-            {language.isError && (
-              <div className="border-b border-border px-4">
-                <WikiLanguageFailure language={language} />
-              </div>
-            )}
-            {active !== 'appearance' && reading.status === 'error' && (
-              <div className="border-b border-border px-4">
-                <ReadingSaveFailure control={reading} />
-              </div>
-            )}
-            {problem && (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-6 py-2 text-sm text-danger"
-              >
-                {t('settings.loadError')}
-                <Button size="sm" intent="outline" onClick={retry}>
-                  {t('common.retry')}
-                </Button>
-              </div>
-            )}
+          <div className="flex min-h-0 min-w-0 flex-col overflow-y-auto">
+            {(!mobile || !active) && notices}
             {!active && (
               <div className="m-auto px-4 text-center">
                 <h3 className="mb-3 font-semibold">{t('settings.empty')}</h3>
@@ -236,6 +269,7 @@ function SettingsSurface({
                 hidden={active !== item.id}
                 className="settings-panel min-h-0 flex-1 overflow-y-auto overscroll-contain"
               >
+                {mobile && active === item.id && <div ref={noticeRef}>{notices}</div>}
                 <SettingsContent
                   category={item}
                   search={query}

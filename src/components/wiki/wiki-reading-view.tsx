@@ -379,7 +379,7 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
   const expandedNotes = explainCards.cards.filter(
     (card) => card.status !== 'generating' && !card.collapsed,
   ).length;
-  const showPaperControls = expandedNotes >= 2 || !dock?.slots;
+  const showPaperControls = expandedNotes >= 2 || !dock?.slots || !!dock.slots.onNavigate;
   const actions = (
     <PageActions
       editHref={editHref}

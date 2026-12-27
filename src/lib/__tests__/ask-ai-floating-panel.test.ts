@@ -81,6 +81,10 @@ describe('positionAskAiFromAnchor', () => {
 });
 
 describe('shouldDismissAskAiSheet', () => {
+  it('轻触手柄时小幅偏移不因间隔很短而关闭', () => {
+    expect(shouldDismissAskAiSheet(3, 1)).toBe(false);
+  });
+
   it('dismisses after crossing the distance threshold', () => {
     expect(shouldDismissAskAiSheet(96, 0.1)).toBe(true);
   });

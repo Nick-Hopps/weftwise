@@ -127,6 +127,31 @@ it('提交期间继续输入不会被上一份保存结果带离编辑页', asyn
   expect(saves.map(([, init]) => JSON.parse(init.body).content)).toEqual(['Updated', 'Updated again']);
 });
 
+it('手机只编辑源码时不读取整份目录，首次预览才查询并保留草稿', async () => {
+  cleanup();
+  vi.stubGlobal('innerWidth', 390);
+  try {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    client.setQueryData(['editor', 'one', 'alpha'], {
+      subjectId: 'one', slug: 'alpha', title: 'Alpha', raw: 'Original', version: 'a'.repeat(64),
+    });
+    request.mockClear();
+    render(<QueryClientProvider client={client}><PageEditor slug="alpha" /></QueryClientProvider>);
+    const area = screen.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.change(area, { target: { value: 'Updated' } });
+    expect(request).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('tab', { name: 'Preview' }));
+    await waitFor(() => expect(client.getQueryData(['pages', 'one'])).toEqual([]));
+    expect(request).toHaveBeenCalledOnce();
+    expect(request.mock.calls[0][0]).toBe('/api/pages');
+    fireEvent.click(screen.getByRole('tab', { name: 'Edit' }));
+    expect(screen.getByRole('textbox')).toBe(area);
+    expect(area.value).toBe('Updated');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('桌面分屏可切源码与预览，工具栏插入知识链接、公式并立即暂存，返回阅读不会清空草稿', async () => {
   const area = screen.getByRole('textbox') as HTMLTextAreaElement;
   expect(screen.getByRole('tab', { name: 'Split' }).getAttribute('aria-selected')).toBe('true');
@@ -197,6 +222,46 @@ it('恢复已有草稿时等待远端版本参与初始化，发现改动直接�
   expect(dialog.textContent).toContain('My continuing draft');
   expect(screen.getByRole('button', { name: 'Review my draft against latest' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Merge and review' })).toBeNull();
+});
+
+it('键盘暂时盖住分屏预览时滚动源码，预览重新出现后按实际可滚高度同步且仍可反向滚动', () => {
+  const resize = new Map<Element, () => void>();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly notify: () => void) {}
+    observe(el: Element) { resize.set(el, this.notify); }
+    disconnect() {
+      for (const [el, notify] of resize) if (notify === this.notify) resize.delete(el);
+    }
+  });
+  try {
+    fireEvent.click(screen.getByRole('tab', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Split' }));
+    const area = screen.getByRole('textbox');
+    const pane = screen.getByRole('region', { name: 'Preview' });
+    let hidden = false;
+    Object.defineProperties(area, { scrollHeight: { value: 1500 }, clientHeight: { get: () => hidden ? 300 : 500 } });
+    Object.defineProperties(pane, { scrollHeight: { get: () => hidden ? 0 : 2500 }, clientHeight: { get: () => hidden ? 0 : 500 } });
+    const layout = () => { for (const notify of new Set(resize.values())) notify(); };
+    fireEvent.wheel(area);
+    area.scrollTop = 200;
+    fireEvent.scroll(area);
+    expect(pane.scrollTop).toBe(400);
+    hidden = true;
+    layout();
+    area.scrollTop = 630;
+    fireEvent.scroll(area);
+    hidden = false;
+    layout();
+    expect(area.scrollTop).toBe(630);
+    expect(pane.scrollTop).toBe(1260);
+    pane.scrollTop = 700;
+    fireEvent.scroll(pane);
+    expect(area.scrollTop).toBe(350);
+    fireEvent.click(screen.getByRole('tab', { name: 'Edit' }));
+    expect(resize.has(pane)).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('分屏预览由排版触发的滚动不能替代从阅读页带来的锚点', async () => {

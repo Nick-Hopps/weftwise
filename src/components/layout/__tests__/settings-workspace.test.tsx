@@ -132,6 +132,32 @@ it('通用只有语言、布局与快捷键。分类按功能关键词过滤、�
   expect(writes).toEqual([]);
 });
 
+it('窄屏打开设置先聚焦关闭按钮，点搜索时才需要软件键盘', () => {
+  vi.stubGlobal('innerWidth', 390);
+  mount();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close settings' }));
+  search().focus();
+  expect(document.activeElement).toBe(search());
+});
+
+it('手机跨分类的保存错误跟随当前表单滚动，重试不丢个性化草稿', async () => {
+  vi.stubGlobal('innerWidth', 390);
+  mount();
+  request.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+  change(screen.getByRole('combobox', { name: 'Wiki language' }), 'Japanese');
+  await screen.findByRole('alert');
+  click('Personalization');
+  const bio = await screen.findByDisplayValue('Engineering');
+  change(bio, 'Keep this draft');
+  const panel = bio.closest('.settings-panel');
+  expect(panel).toBeTruthy();
+  expect(screen.getByRole('alert').closest('.settings-panel')).toBe(panel);
+  click('Retry');
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  expect(writes).toEqual([{ wikiLanguage: 'Japanese' }]);
+  expect(screen.getByDisplayValue('Keep this draft')).toBe(bio);
+});
+
 it('中文按控件名也能检索，关闭后恢复默认分类和空搜索', () => {
   mount('zh-CN');
   const field = screen.getByRole('searchbox', { name: '搜索设置' });

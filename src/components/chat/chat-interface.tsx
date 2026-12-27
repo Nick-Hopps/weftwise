@@ -1,6 +1,7 @@
 'use client';
 import { useState, useRef, useCallback, useEffect, useMemo, useLayoutEffect } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
+import { refreshWorkspace } from '@/lib/workspace-navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp, Check, FileText, Plus, StopCircle, TextQuote, X } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
@@ -26,7 +27,7 @@ import { useMotionPresence, type MotionProps } from '@/hooks/use-motion-presence
 import { useCurrentSubject } from '@/hooks/use-current-subject';
 import { cn } from '@/lib/cn';
 import { wikiSlugFromPath } from '@/lib/route-params';
-import { isImeComposing } from '@/lib/keyboard';
+import { isImeComposing, isPlainEscape } from '@/lib/keyboard';
 import { dispatchJobStarted, jobStartedDetailForAction } from '@/lib/job-started-event';
 import {
   buildUserMessageReferences,
@@ -308,7 +309,7 @@ function ChatSession({
           ),
         );
         if (!active()) return;
-        router.refresh();
+        refreshWorkspace(router);
         updateLastAssistant((msg) => ({
           ...msg,
           content: t('chat.reset.completed'),
@@ -373,7 +374,7 @@ function ChatSession({
               (key) => queryClient.invalidateQueries({ queryKey: [key] }),
             ),
           );
-          router.refresh();
+        refreshWorkspace(router);
         }
       } catch (error) {
         if (!relevant()) return;
@@ -655,8 +656,7 @@ function ChatSession({
     <div
       className={containerClass}
       onKeyDown={(event) => {
-        if (!pickerOpen || event.key !== 'Escape' || event.nativeEvent.isComposing || event.defaultPrevented)
-          return;
+        if (!pickerOpen || !isPlainEscape(event.nativeEvent)) return;
         event.preventDefault();
         setPickerOpen(false);
         textareaRef.current?.focus();
@@ -713,7 +713,7 @@ function ChatSession({
       )}
 
       {pendingActions.length > 0 && (
-        <div className="max-h-72 space-y-2 overflow-y-auto border-t border-border px-3 py-2">
+        <div className="chat-pending max-h-72 space-y-2 overflow-y-auto border-t border-border px-3 py-2">
           {pendingActions.map((action) => (
             <PendingActionCard
               key={action.actionId}
@@ -726,14 +726,17 @@ function ChatSession({
         </div>
       )}
 
-      <div className="relative shrink-0 p-3 pt-2">
+      <div
+        className="chat-composer relative shrink-0 p-3 pt-2"
+        data-has-extras={pendingActions.length > 0 || limitReached || !!alternatives?.length ? '' : undefined}
+      >
         {limitReached && (
           <p role="alert" className="mb-2 text-xs text-warning">
             {t('chat.referenceLimit', { count: MAX_USER_MESSAGE_REFERENCES })}
           </p>
         )}
         {!!alternatives?.length && (
-          <div className="mb-2 flex items-center justify-between gap-2 text-xs text-foreground-secondary">
+          <div className="chat-draft-switch mb-2 flex items-center justify-between gap-2 text-xs text-foreground-secondary">
             <span>{t('chat.draftAvailable')}</span>
             <button
               type="button"
@@ -765,7 +768,7 @@ function ChatSession({
             action row, with a focus ring on the whole container. */}
         <div
           className={cn(
-            'overflow-hidden rounded-xl border bg-canvas transition-[border-color,box-shadow] duration-fast ease-standard',
+            'chat-input overflow-hidden rounded-xl border bg-canvas transition-[border-color,box-shadow] duration-fast ease-standard',
             composerFocused ? 'border-accent ring-[3px] ring-accent/10' : 'border-border',
           )}
         >
@@ -787,7 +790,7 @@ function ChatSession({
             </button>
           )}
           {refs.length > 0 && (
-            <div className="flex max-h-[min(100px,14dvh)] flex-wrap gap-1.5 overflow-y-auto px-2.5 pt-2.5">
+            <div className="chat-references flex max-h-[min(100px,14dvh)] flex-wrap gap-1.5 overflow-y-auto px-2.5 pt-2.5">
               {refs.map((r) => (
                 <span
                   key={r.id}
@@ -828,11 +831,16 @@ function ChatSession({
             className="block w-full resize-none border-0 bg-transparent px-3.5 pb-1 pt-3 text-base leading-6 sm:text-sm text-foreground placeholder:text-input-placeholder focus:outline-none"
           />
 
-          <div className="flex items-center justify-between px-2 pb-2 pt-0.5">
+          <div className="chat-actions flex items-center justify-between px-2 pb-2 pt-0.5">
             <button
               type="button"
               aria-expanded={pickerOpen}
-              onClick={() => canRef && setPickerOpen((o) => !o)}
+              onClick={(event) => {
+                if (!canRef) return;
+                // WebKit 轻触按钮时默认不聚焦，Escape 会跳过引用列表直接关闭问答。
+                event.currentTarget.focus({ preventScroll: true });
+                setPickerOpen((o) => !o);
+              }}
               disabled={!canRef}
               title={canRef ? undefined : t('chat.referenceUnavailable')}
               className={cn(

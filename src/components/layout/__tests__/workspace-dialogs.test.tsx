@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import '@/test/local-storage-shim';
+import { Profiler } from 'react';
 import { cleanup, render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, it, expect, vi } from 'vitest';
+import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { useUIStore } from '@/stores/ui-store';
 import { SettingsDialog } from '../settings-dialog';
+import { SettingsEntry } from '../settings-entry';
 import { ContextPanelSheet } from '../context-panel-sheet';
 import { AskAiFloatingPanel } from '../ask-ai-floating-panel';
 import { JobDetailDialog } from '@/components/shared/job-detail-dialog';
@@ -53,6 +56,118 @@ it('设置和新建主题打开后获得焦点，关闭后回到原按钮', () =
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(trigger);
   }
+});
+
+it('设置首次加载即可取消，迟到的分包不打开窗口，重开和退出后焦点正常', async () => {
+  const request = vi.fn(async () => Response.json({}));
+  vi.stubGlobal('fetch', request);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <button type="button">Open</button>
+      <SettingsEntry />
+    </QueryClientProvider>,
+  );
+  const trigger = screen.getByText('Open');
+  trigger.focus();
+  act(() => useUIStore.getState().openSettingsDialog());
+  expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  expect(request).not.toHaveBeenCalled();
+  act(() => useUIStore.getState().openSettingsDialog());
+  expect(await screen.findByRole('searchbox')).toBe(document.activeElement);
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  expect(document.activeElement).toBe(trigger);
+});
+
+it.each([390, 1280])('设置分包在 %i px 宽度交接时，首次绘制前就聚焦正确控件', async (width) => {
+  vi.stubGlobal('innerWidth', width);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+  const focused: boolean[] = [];
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <button type="button">Trigger</button>
+      <Profiler id="settings" onRender={() => {
+        const search = document.querySelector('input[type="search"]');
+        if (!search) return;
+        const close = search.closest('[role="dialog"]')?.querySelector('header button');
+        focused.push(document.activeElement === (width < 1024 ? close : search));
+      }}>
+        <SettingsEntry />
+      </Profiler>
+    </QueryClientProvider>,
+  );
+  const trigger = screen.getByText('Trigger');
+  const bounced = vi.fn();
+  trigger.focus();
+  trigger.addEventListener('focus', bounced);
+  act(() => useUIStore.getState().openSettingsDialog());
+  await screen.findByRole('searchbox');
+  expect(focused[0]).toBe(true);
+  expect(bounced).not.toHaveBeenCalled();
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  expect(document.activeElement).toBe(trigger);
+  expect(bounced).toHaveBeenCalledTimes(1);
+});
+
+it('手机从侧栏连续两次转到设置，退出后均回到菜单入口', async () => {
+  vi.stubGlobal('innerWidth', 390);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+  function Navigation() {
+    const open = useUIStore((s) => s.sidebarOpen);
+    const drawer = useDialogFocus(open);
+    return (
+      <>
+        <button type="button" onClick={() => useUIStore.getState().toggleSidebar()}>Menu</button>
+        {open && <div ref={drawer}><button type="button" data-initial-focus onClick={() => {
+          useUIStore.getState().openSettingsDialog();
+          useUIStore.getState().toggleSidebar();
+        }}>Open settings</button></div>}
+        <SettingsEntry />
+      </>
+    );
+  }
+  render(<QueryClientProvider client={new QueryClient()}><Navigation /></QueryClientProvider>);
+  const menu = screen.getByText('Menu');
+  menu.focus();
+  const returned = vi.fn();
+  menu.addEventListener('focus', returned);
+  for (let i = 0; i < 2; i++) {
+    fireEvent.click(menu);
+    const open = screen.getByText('Open settings');
+    expect(document.activeElement).toBe(open);
+    fireEvent.click(open);
+    await screen.findByRole('searchbox');
+    expect(document.activeElement).toBe(screen.getByRole('dialog').querySelector('header button'));
+    expect(returned).toHaveBeenCalledTimes(i);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(document.activeElement).toBe(menu);
+    expect(returned).toHaveBeenCalledTimes(i + 1);
+  }
+});
+
+it('下层弹窗没有关闭时，设置退出后仍把焦点还给下层按钮', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+  function Underlay() {
+    const ref = useDialogFocus(true);
+    return <div ref={ref}><button type="button" data-initial-focus>Trigger</button></div>;
+  }
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Underlay />
+      <SettingsEntry />
+    </QueryClientProvider>,
+  );
+  const trigger = screen.getByText('Trigger');
+  expect(document.activeElement).toBe(trigger);
+  act(() => useUIStore.getState().openSettingsDialog());
+  await screen.findByRole('searchbox');
+  expect(trigger.closest('[inert]')).not.toBeNull();
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  expect(trigger.closest('[inert]')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
 });
 
 it('手机提问可以使用建议填入问题，点遮罩关闭后焦点回到入口', async () => {
@@ -295,6 +410,49 @@ it('桌面问答进入首帧之前已按触发点定位，不先在默认角落�
   expect(position).not.toBeNull();
   expect(screen.getByRole('dialog').style.left).toBe(position!.x + 'px');
   expect(screen.getByRole('dialog').style.top).toBe(position!.y + 'px');
+});
+
+it('恢复有研究提纲的问答时，焦点回到普通问题并保留两处编辑', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.includes('/api/conversations/demo')) return Response.json({ messages: [] });
+    if (url.includes('/api/pending-actions?')) return Response.json({ actions: [{
+      actionId: 'proposal', conversationId: 'demo', kind: 'workflow', status: 'pending',
+      operation: 'workflow-research-start', summary: 'Study motion', affectedPages: [], warnings: [],
+      research: { brief: 'Motion', webSearch: false, webSearchConfigured: true },
+    }] });
+    return Response.json([]);
+  }));
+  useUIStore.setState({ currentSubjectId: 'demo', currentSubjectSlug: 'demo', currentConversationId: 'demo' });
+  render(<QueryClientProvider client={new QueryClient()}><AskAiFloatingPanel /></QueryClientProvider>);
+  act(() => useUIStore.getState().openAskAi());
+  const brief = await screen.findByRole('textbox', { name: 'Research brief' });
+  const question = screen.getByRole('textbox', { name: 'Ask a question…' });
+  fireEvent.change(brief, { target: { value: 'Updated brief' } });
+  fireEvent.change(question, { target: { value: 'My question' } });
+  const draft = question as HTMLTextAreaElement;
+  Object.defineProperty(draft, 'scrollHeight', { value: 220 });
+  draft.setSelectionRange(draft.value.length, draft.value.length);
+  const pending = brief.closest('.chat-pending')!;
+  act(() => brief.focus());
+  pending.setAttribute('data-keyboard-editing', '');
+  act(() => useUIStore.getState().minimizeAskAi());
+  fireEvent.click(screen.getByRole('button', { name: 'Restore conversation' }));
+  expect(pending.hasAttribute('data-keyboard-editing')).toBe(false);
+  expect(document.activeElement).toBe(question);
+  await waitFor(() => expect(draft.scrollTop).toBeGreaterThan(0));
+  draft.setSelectionRange(1, 5);
+  draft.scrollTop = 16;
+  // 面板保持打开时再次调用提问入口，也要退出提纲编辑布局。
+  act(() => brief.focus());
+  pending.setAttribute('data-keyboard-editing', '');
+  act(() => useUIStore.getState().openAskAi());
+  expect(pending.hasAttribute('data-keyboard-editing')).toBe(false);
+  expect(document.activeElement).toBe(question);
+  await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+  expect([draft.selectionStart, draft.selectionEnd, draft.scrollTop]).toEqual([1, 5, 16]);
+  expect(screen.getByDisplayValue('Updated brief')).toBe(brief);
+  expect(screen.getByDisplayValue('My question')).toBe(question);
 });
 
 it('问答的内层菜单先收起，按一次 Esc 不会关掉外层', async () => {

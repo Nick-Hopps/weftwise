@@ -202,7 +202,7 @@ export function SourcePanel({
   return (
     <section
       aria-label={t('wiki.sources.heading')}
-      className="flex h-full min-h-0 flex-col bg-surface font-sans"
+      className="source-panel flex h-full min-h-0 flex-col bg-surface font-sans"
     >
       <div className="flex shrink-0 items-center gap-1 border-b border-border px-3 py-2">
         {src && Icon && docs ? (
@@ -216,7 +216,7 @@ export function SourcePanel({
                 setReader(undefined);
                 setChoice({ id: e.target.value, quote });
               }}
-              className="focus-ring h-9 min-w-0 flex-1 truncate rounded-md border border-border bg-surface px-2 text-sm"
+              className="focus-ring h-11 min-w-0 flex-1 truncate rounded-md border border-border bg-surface px-2 text-sm lg:h-9"
             >
               {docs.map((doc, index) => (
                 <option key={doc.id} value={doc.id}>

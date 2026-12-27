@@ -1,6 +1,7 @@
 'use client';
 
 import type { CSSProperties } from 'react';
+import 'lxgw-wenkai-webfont/lxgwwenkai-regular.css';
 import { Check, Monitor, Moon, Sun } from 'lucide-react';
 import { useI18n } from '@/components/i18n-provider';
 import { Button } from '@/components/ui/button';
