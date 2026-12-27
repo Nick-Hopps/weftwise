@@ -1,10 +1,11 @@
 'use client';
 
 import { X } from 'lucide-react';
+import { useRef, type RefObject } from 'react';
 import { useI18n } from '@/components/i18n-provider';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
-import { useDialogFocus } from '@/hooks/use-dialog-focus';
+import { useDialogFocus, type DialogFocusSession } from '@/hooks/use-dialog-focus';
 import { useOnDemandComponent } from '@/hooks/use-on-demand-component';
 import { useUIStore } from '@/stores/ui-store';
 
@@ -12,16 +13,21 @@ const loadSettings = () => import('./settings-dialog').then((m) => m.SettingsDia
 
 export function SettingsEntry() {
   const open = useUIStore((s) => s.settingsDialogOpen);
+  const focusSession = useRef<DialogFocusSession | null>(null);
   const { Component, failed, retry } = useOnDemandComponent(open, loadSettings);
   // 首次打开以后交由原弹窗维护退场和未完成的保存，关闭后仍能显示保存错误。
-  if (Component) return <Component />;
-  return open ? <SettingsPending failed={failed} retry={retry} /> : null;
+  if (Component) return <Component focusSession={focusSession} />;
+  return open ? <SettingsPending failed={failed} retry={retry} focusSession={focusSession} /> : null;
 }
 
-function SettingsPending({ failed, retry }: { failed: boolean; retry: () => void }) {
+function SettingsPending({ failed, retry, focusSession }: {
+  failed: boolean;
+  retry: () => void;
+  focusSession: RefObject<DialogFocusSession | null>;
+}) {
   const { t } = useI18n();
   const close = useUIStore((s) => s.closeSettingsDialog);
-  const ref = useDialogFocus(true, true, close);
+  const ref = useDialogFocus(true, true, close, focusSession);
   return (
     <div
       className="fixed inset-0 z-command grid place-items-center bg-overlay/40 p-2 sm:p-5"

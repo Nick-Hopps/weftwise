@@ -1,10 +1,14 @@
 'use client';
 
 import { isPlainEscape } from '@/lib/keyboard';
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
 const controls = 'a[href], button:enabled, input:enabled, textarea:enabled, select:enabled, [tabindex="0"]';
+const initial = '[data-initial-focus]:not(:disabled)';
 const modals: HTMLElement[] = [];
+
+/** 同一次打开中，加载占位与正式弹窗共用一个返回目标。 */
+export type DialogFocusSession = { root: HTMLElement; opener: Element | null };
 
 /** 例如候选列表上方的来源登录框。即使两个浮层各自 portal 到 body，也只激活顶层。 */
 function syncModalStack() {
@@ -35,18 +39,27 @@ export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(
   open: boolean,
   trap = true,
   onDismiss?: () => void,
+  session?: RefObject<DialogFocusSession | null>,
 ) {
   const ref = useRef<T>(null);
   const dismiss = useRef(onDismiss);
   useEffect(() => { dismiss.current = onDismiss; }, [onDismiss]);
 
+  useLayoutEffect(() => {
+    const root = ref.current;
+    if (!session || !open || !root) return;
+    // 在占位弹窗清理前交接。此时原按钮已经卸载，activeElement 可能已退回 body。
+    session.current = { root, opener: session.current?.opener ?? document.activeElement };
+    root.querySelector<HTMLElement>(initial)?.focus({ preventScroll: true });
+  }, [open, session]);
+
   useEffect(() => {
     const root = ref.current;
     if (!open || !root) return;
-    const previous = document.activeElement;
+    const previous = session?.current?.opener ?? document.activeElement;
     const items = () => Array.from(root.querySelectorAll<HTMLElement>(controls))
       .filter((el) => el.tabIndex >= 0 && !el.closest('[hidden],[inert]') && el.getClientRects().length > 0);
-    const first = root.querySelector<HTMLElement>('[data-initial-focus]:not(:disabled)') ?? items()[0];
+    const first = root.querySelector<HTMLElement>(initial) ?? items()[0];
     if (!first) root.tabIndex = -1;
     (first ?? root).focus({ preventScroll: true });
     if (trap) {
@@ -81,10 +94,14 @@ export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(
         releaseCovered(root);
         syncModalStack();
       }
+      if (session) {
+        if (session.current?.root !== root) return;
+        session.current = null;
+      }
       if (restore && previous instanceof HTMLElement && previous.isConnected && !previous.closest('[hidden],[inert]')) {
         previous.focus({ preventScroll: true });
       }
     };
-  }, [open, trap]);
+  }, [open, trap, session]);
   return ref;
 }

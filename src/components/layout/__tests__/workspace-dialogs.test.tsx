@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import '@/test/local-storage-shim';
+import { Profiler } from 'react';
 import { cleanup, render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, it, expect, vi } from 'vitest';
@@ -78,6 +79,36 @@ it('设置首次加载即可取消，迟到的分包不打开窗口，重开和�
   expect(await screen.findByRole('searchbox')).toBe(document.activeElement);
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
   expect(document.activeElement).toBe(trigger);
+});
+
+it.each([390, 1280])('设置分包在 %i px 宽度交接时，首次绘制前就聚焦正确控件', async (width) => {
+  vi.stubGlobal('innerWidth', width);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+  const focused: boolean[] = [];
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <button type="button">Trigger</button>
+      <Profiler id="settings" onRender={() => {
+        const search = document.querySelector('input[type="search"]');
+        if (!search) return;
+        const close = search.closest('[role="dialog"]')?.querySelector('header button');
+        focused.push(document.activeElement === (width < 1024 ? close : search));
+      }}>
+        <SettingsEntry />
+      </Profiler>
+    </QueryClientProvider>,
+  );
+  const trigger = screen.getByText('Trigger');
+  const bounced = vi.fn();
+  trigger.focus();
+  trigger.addEventListener('focus', bounced);
+  act(() => useUIStore.getState().openSettingsDialog());
+  await screen.findByRole('searchbox');
+  expect(focused[0]).toBe(true);
+  expect(bounced).not.toHaveBeenCalled();
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  expect(document.activeElement).toBe(trigger);
+  expect(bounced).toHaveBeenCalledTimes(1);
 });
 
 it('手机提问可以使用建议填入问题，点遮罩关闭后焦点回到入口', async () => {

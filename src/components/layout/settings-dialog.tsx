@@ -1,10 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { X } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useDialogSession, useMotionPresence, type MotionProps } from '@/hooks/use-motion-presence';
-import { useDialogFocus } from '@/hooks/use-dialog-focus';
+import { useDialogFocus, type DialogFocusSession } from '@/hooks/use-dialog-focus';
 import { useApiFetch } from '@/lib/api-fetch';
 import { requestSettings, settingsKey } from '@/lib/workspace-settings';
 import { useUIStore } from '@/stores/ui-store';
@@ -20,7 +20,9 @@ import { useViewportWidth } from './workspace-layout';
 import { DEFAULT_CATEGORY, getSettingsCategories, type CategoryId } from './settings-categories';
 import { useReadingPreferences, type ReadingControl, type WriteSettings } from './use-reading-preferences';
 
-export function SettingsDialog() {
+type SettingsFocus = RefObject<DialogFocusSession | null>;
+
+export function SettingsDialog({ focusSession }: { focusSession?: SettingsFocus }) {
   const open = useUIStore((s) => s.settingsDialogOpen);
   const session = useDialogSession(open);
   const presence = useMotionPresence(open);
@@ -90,6 +92,7 @@ export function SettingsDialog() {
   return (
     <SettingsSurface
       session={session}
+      focusSession={focusSession}
       open={open}
       motion={presence.props}
       settings={query.data}
@@ -105,6 +108,7 @@ export function SettingsDialog() {
 
 function SettingsSurface({
   session,
+  focusSession,
   discovery,
   open,
   motion,
@@ -116,6 +120,7 @@ function SettingsSurface({
   language,
 }: {
   session: number;
+  focusSession?: SettingsFocus;
   discovery?: ModelDiscovery | null;
   open: boolean;
   motion: MotionProps;
@@ -153,7 +158,7 @@ function SettingsSurface({
     if (!dirty.size || window.confirm(t('settings.discard'))) close();
   };
   const viewport = useViewportWidth();
-  const focusRef = useDialogFocus(open, true, dismiss);
+  const focusRef = useDialogFocus(open, true, dismiss, focusSession);
   // 保留有编辑草稿的分区，其余只在当前可见时加载。
   const mounted = getSettingsCategories(t).filter((item) => item.id === active || dirty.has(item.id));
   const problem =
