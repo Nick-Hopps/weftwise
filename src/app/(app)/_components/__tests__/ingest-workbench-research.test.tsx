@@ -636,6 +636,54 @@ describe('采集页', () => {
     expect(stream.subscribed.mock.calls).toEqual([['a']]);
   });
 
+  it('全批复用时，后台任务在慢文件回执前完成也能对齐已消费的摘要和补查', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    let release!: () => void;
+    const slow = new Promise<void>(resolve => { release = resolve; });
+    const row = (id: string) => ({ id, type: 'ingest', status: 'completed', subjectId: SUBJECT_ID, attemptCount: 1 });
+    let done = false;
+    let uploads = 0;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url) === '/api/ingest') {
+        const file = (init?.body as FormData).get('file') as File;
+        uploads++;
+        if (file.name === 'a.md') await slow;
+        return json({ jobId: file.name[0], reused: 'active', status: 'running' }, 202);
+      }
+      if (String(url).startsWith('/api/jobs?view=overview')) {
+        return json({ active: [], recent: done ? [row('b')] : [], attention: [] });
+      }
+      if (String(url).startsWith('/api/jobs?view=tracked')) {
+        return json(new URL(String(url), location.href).searchParams.getAll('id').filter(id => id === 'c').map(row));
+      }
+      return original(url, init);
+    });
+    stream.subscribed.mockClear();
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <I18nProvider initialLocale="zh-CN"><GlobalJobTracker><IngestWorkbench /></GlobalJobTracker></I18nProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findByText('读书会');
+    const files = ['a.md', 'b.md', 'c.md'].map(name => new File([name], name));
+    fireEvent.change(container.querySelector('input[type=file]')!, { target: { files } });
+    fireEvent.click(screen.getByRole('button', { name: '开始采集' }));
+    await waitFor(() => expect(uploads).toBe(3));
+    done = true;
+    const poll = () => act(async () => { await client.invalidateQueries({ queryKey: ['job-overview'] }); });
+    await poll();
+    await poll();
+    await act(async () => { release(); });
+    await screen.findByRole('tab', { name: /a.md/ });
+    await poll();
+    await poll();
+    expect(await screen.findByRole('tab', { name: /b.md.*已完成/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /c.md.*已完成/ })).toBeTruthy();
+    expect(stream.subscribed.mock.calls).toEqual([['a']]);
+    expect(uploads).toBe(3);
+  });
+
   it('归档目标显示和顶栏一致的主题名称', async () => {
     mount();
     expect(await screen.findByText('人工智能基础')).toBeTruthy();

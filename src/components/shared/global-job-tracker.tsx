@@ -75,6 +75,7 @@ interface Activity {
   dismiss: () => void;
   started?: string;
   observePage: (page: TaskPage) => void;
+  observeReused: (id: string, status: 'pending' | 'running') => void;
 }
 
 const Context = createContext<Activity>({
@@ -84,10 +85,13 @@ const Context = createContext<Activity>({
   notice: null,
   dismiss: () => {},
   observePage: () => {},
+  observeReused: () => {},
 });
 export const useTaskActivity = () => useContext(Context);
 
-async function snapshot(signal: AbortSignal, tracked: string[], visible: Map<string, TaskSummary>) {
+type Observation = Pick<TaskSummary, 'id' | 'status'> & { attemptCount?: number };
+
+async function snapshot(signal: AbortSignal, tracked: string[], visible: Map<string, Observation>) {
   const response = await apiFetch('/api/jobs?view=overview', { signal });
   if (!response.ok) throw Error('Task overview ' + response.status);
   const data = (await response.json()) as TaskOverview;
@@ -107,7 +111,7 @@ async function snapshot(signal: AbortSignal, tracked: string[], visible: Map<str
   const current = new Map(active.map((item) => [item.id, item]));
   const observedChange = Array.from(visible.values()).some((item) => {
     const now = current.get(item.id);
-    return !now || item.status !== now.status || item.attemptCount !== now.attemptCount;
+    return !now || item.status !== now.status || (item.attemptCount !== undefined && item.attemptCount !== now.attemptCount);
   });
   return {
     ...data,
@@ -130,7 +134,12 @@ export function GlobalJobTracker({ children }: { children: ReactNode }) {
   const notified = useRef(new Map<string, { attempt: number; status: TaskSummary['status'] }>());
   // 仅接收实际返回的新一页。补查后即消费观察记录，避免慢刷新期间把缓存里的
   // 同一次排队当成另一轮重试，反复提示终态或取消正在刷新的请求。
-  const observations = useRef(new Map<string, TaskSummary>());
+  const observations = useRef(new Map<string, Observation>());
+  // 批量上传的快回执可能早于标签挂载。下一次摘要带上这些 ID，缺席时一并补查。
+  // 复用任务不发布启动事件，也不改变首页正在展示的采集。
+  const observeReused = useCallback((id: string, status: 'pending' | 'running') => {
+    observations.current.set(id, { id, status });
+  }, []);
   const observePage = useCallback((page: TaskPage) => {
     for (const item of page.selected ? [page.selected, ...page.items] : page.items) {
       if (taskIsActive(item)) observations.current.set(item.id, item);
@@ -150,9 +159,8 @@ export function GlobalJobTracker({ children }: { children: ReactNode }) {
       if (!signal.aborted) {
         for (const [id, item] of visible) {
           watched.current.add(id);
-          const current = observations.current.get(id);
-          if (current?.attemptCount === item.attemptCount && current.status === item.status)
-            observations.current.delete(id);
+          // 查询期间新到的同状态回执也要留给下一轮，尤其是没有轮次号的复用任务。
+          if (observations.current.get(id) === item) observations.current.delete(id);
         }
       }
       return result;
@@ -256,11 +264,12 @@ export function GlobalJobTracker({ children }: { children: ReactNode }) {
       loading: isLoading,
       started,
       observePage,
+      observeReused,
       notice,
       dismiss,
       reload,
     }),
-    [data, isError, isLoading, started, notice, dismiss, reload, observePage],
+    [data, isError, isLoading, started, notice, dismiss, reload, observePage, observeReused],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

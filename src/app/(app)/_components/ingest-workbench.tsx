@@ -435,7 +435,7 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
   }, [taskParam]);
 
   // 当前详情由 SSE 驱动。后台标签只消费新到的全局摘要，切换标签时不重放旧结果。
-  const { data: overview } = useTaskActivity();
+  const { data: overview, observeReused } = useTaskActivity();
   const lastOverview = useRef<typeof overview>(undefined);
   useEffect(() => {
     if (!overview || lastOverview.current === overview) return;
@@ -649,6 +649,11 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
       setUploading(false);
       const queued = Array.from(accepted.values(), ({ receipt, name }, index) => receivedTask(receipt, name, index));
       if (queued.length > 0) {
+        for (const task of queued) {
+          if (task.reused === 'active' && (task.queueStatus === 'pending' || task.queueStatus === 'running')) {
+            observeReused(task.id, task.queueStatus);
+          }
+        }
         showAccepted(queued, subjectId, results.some((result) => !result.jobId) ? 'reselect' : undefined);
         const failures = results.filter((result) => result.error);
         if (failures.length > 0) {

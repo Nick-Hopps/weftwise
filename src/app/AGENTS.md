@@ -73,7 +73,7 @@
 |------|------|
 | `(app)/_components/dashboard-hero.tsx` | 空主题引导卡片 |
 | `(app)/_components/dashboard-ingest-hero.tsx` | 首页快速选文件与运行中采集进度 |
-| `(app)/_components/ingest-workbench.tsx` | 采集工作台主容器，含自动/手动入口、草稿、目标主题和多文件上传。上传按选择顺序汇总，复用任务按 ID 去重，部分失败只保留失败文件。当前任务订阅 SSE，后台未结束标签按任务和主题匹配全局摘要及补查结果。正文冲突或无效计划会显示重跑额度提示，普通重试收到 409 也不自动重发 |
+| `(app)/_components/ingest-workbench.tsx` | 采集工作台主容器，含自动/手动入口、草稿、目标主题和多文件上传。上传按选择顺序汇总，复用任务按 ID 去重，部分失败只保留失败文件。当前任务订阅 SSE，后台未结束标签按任务和主题匹配全局摘要及补查结果。批量回执中复用的活跃任务也登记补查，覆盖等待慢文件时已结束的任务。正文冲突或无效计划会显示重跑额度提示，普通重试收到 409 也不自动重发 |
 | `(app)/_components/ingest-entry.tsx` | 自动输入识别/纠正与近期采集列表 |
 | `(app)/_components/ingest-task-switcher.tsx` | 并行 Ingest 任务切换条 |
 | `(app)/_components/cancelled-ingest-actions.tsx` | 已取消采集的继续、断点不可用或正文变更时的从头运行确认、彻底删除确认，回执按任务 ID 更新近期缓存并通知工作台重连当前详情 |
