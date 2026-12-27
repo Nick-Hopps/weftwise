@@ -26,6 +26,19 @@ async function repos() {
 }
 
 describe('jobs-repo.requestCancel / isCancelRequested', () => {
+  it('只有路线摘要缓存和页面登记时不能跳过从头采集确认，也不作为文章预览', async () => {
+    const { jobsRepo, checkpointsRepo } = await repos();
+    const job = jobsRepo.enqueueJob('ingest', { f: 'x' }, null);
+    jobsRepo.claimNextJob();
+    checkpointsRepo.putCheckpoint(job.id, 'path-summary', 'p', { inputHash: 'hash', summary: '排序摘要' });
+    checkpointsRepo.putCheckpoint(job.id, 'page-state', 'p', { attempt: 1, base: null });
+    expect(checkpointsRepo.previewCheckpoints(job.id).keys).toEqual([]);
+    expect(checkpointsRepo.getProgress(job.id)).toBeNull();
+    expect(jobsRepo.requestCancel(job.id)).toBe('cancelled');
+    expect(JSON.parse(jobsRepo.getJob(job.id)!.resultJson!).checkpointsRetained).toBeUndefined();
+    expect(checkpointsRepo.getProgress(job.id)).toBeNull();
+  });
+
   it('取消 running 任务：落终态 failed + 置 cancel 标记 + 清租约/心跳 + 保留检查点 + result 标 cancelled', async () => {
     const { jobsRepo, checkpointsRepo } = await repos();
     const job = jobsRepo.enqueueJob('ingest', { f: 'x' }, null);

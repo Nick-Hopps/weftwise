@@ -19,6 +19,7 @@ export function loadCheckpoint(jobId: string, attempt?: number): IngestCheckpoin
     persist(() => checkpointsRepo.deleteCheckpoint(jobId, kind, key));
 
   const summaries = new Map<string, string>();
+  const pathSummaries = new Map<string, { inputHash: string; summary: string }>();
   const pages = new Map<string, ChangesetEntry>();
   const enricherPages = new Map<string, ChangesetEntry>();
   const verifierPages = new Map<string, ChangesetEntry>();
@@ -35,6 +36,11 @@ export function loadCheckpoint(jobId: string, attempt?: number): IngestCheckpoin
     if (row.kind === 'chunk-summary') {
       const summary = (row.data as { summary?: string }).summary;
       if (typeof summary === 'string') summaries.set(row.key, summary);
+    } else if (row.kind === 'path-summary') {
+      const item = row.data as { inputHash?: unknown; summary?: unknown };
+      if (typeof item?.inputHash === 'string' && typeof item.summary === 'string' && item.summary.trim()) {
+        pathSummaries.set(row.key, { inputHash: item.inputHash, summary: item.summary });
+      }
     } else if (row.kind === 'plan') {
       plan = row.data;
     } else if (row.kind === 'writer-page') {
@@ -73,6 +79,16 @@ export function loadCheckpoint(jobId: string, attempt?: number): IngestCheckpoin
 
   return {
     getChunkSummary: (key) => summaries.get(key),
+    pathSummaries: {
+      get(slug, inputHash) {
+        const item = pathSummaries.get(slug);
+        return item?.inputHash === inputHash ? item.summary : undefined;
+      },
+      put(slug, inputHash, summary) {
+        put('path-summary', slug, { inputHash, summary });
+        pathSummaries.set(slug, { inputHash, summary });
+      },
+    },
     putChunkSummary: (key, summary) => {
       // DB 优先：落盘成功后再写内存，避免 DB 抛错时留下半提交态。
       put('chunk-summary', key, { summary });
@@ -158,6 +174,7 @@ export function loadCheckpoint(jobId: string, attempt?: number): IngestCheckpoin
       writerOutlines.clear();
       writerSections.clear();
       summaries.clear();
+      pathSummaries.clear();
       pages.clear();
       enricherPages.clear();
       verifierPages.clear();

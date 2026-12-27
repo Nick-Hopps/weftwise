@@ -9,6 +9,7 @@ import {
   type ImageGenerateInput,
 } from '@/lib/contracts';
 import { getImageModel, getLanguageModel, IMAGE_MODEL_PROVIDERS } from '@/server/llm/provider-factory';
+import { guardImageModel, guardLanguageModel } from '@/server/llm/dispatch-guard';
 import type { ResolvedTaskRoute } from '@/server/llm/config-schema';
 import { resolveTask } from '@/server/llm/task-router';
 import { recordUsage } from '@/server/db/repos/usage-repo';
@@ -120,9 +121,10 @@ async function generateViaImageModel(
   prompt: string,
   aspectRatio: ImageGenerateInput['aspectRatio'],
   abortSignal: AbortSignal,
+  assertCanDispatch?: () => void,
 ): Promise<{ files: GeneratedImageFile[]; usage: ImageUsage }> {
   const result = await generateImage({
-    model: getImageModel(route),
+    model: guardImageModel(getImageModel(route), assertCanDispatch),
     prompt,
     n: 1,
     ...imageSizing(route.provider.provider, aspectRatio),
@@ -139,10 +141,11 @@ async function generateViaGeminiText(
   route: ResolvedTaskRoute,
   prompt: string,
   abortSignal: AbortSignal,
+  assertCanDispatch?: () => void,
 ): Promise<{ files: GeneratedImageFile[]; usage: ImageUsage }> {
   const googleOptions = route.providerOptions?.google ?? {};
   const result = await generateText({
-    model: getLanguageModel(route),
+    model: guardLanguageModel(getLanguageModel(route), assertCanDispatch),
     prompt,
     maxOutputTokens: route.maxTokens,
     temperature: route.temperature,
@@ -173,15 +176,21 @@ export async function generateImageBytes(opts: {
   aspectRatio?: ImageGenerateInput['aspectRatio'];
   onUsage?: (usage: ImageUsage) => void;
   abortSignal?: AbortSignal;
+  assertCanDispatch?: () => void;
   subjectId?: string;
 }): Promise<GeneratedImageBytes> {
   const route = resolveTask('ingest:image');
   const backend = resolveImageBackend(route);
   const timeout = AbortSignal.timeout(route.timeoutMs);
   const signal = opts.abortSignal ? AbortSignal.any([opts.abortSignal, timeout]) : timeout;
-  const { files, usage } = backend === 'gemini-text'
-    ? await generateViaGeminiText(route, opts.buildPrompt(true), signal)
-    : await generateViaImageModel(route, opts.buildPrompt(false), opts.aspectRatio, signal);
+  const generation = backend === 'gemini-text'
+    ? generateViaGeminiText(route, opts.buildPrompt(true), signal, opts.assertCanDispatch)
+    : generateViaImageModel(route, opts.buildPrompt(false), opts.aspectRatio, signal, opts.assertCanDispatch);
+  const { files, usage } = await generation.catch(error => {
+    // SDK 可把停止原因封装成 RetryError。冲突和取消必须按原原因传回。
+    opts.assertCanDispatch?.();
+    throw error;
+  });
 
   opts.onUsage?.(usage);
   try {

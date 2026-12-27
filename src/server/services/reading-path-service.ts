@@ -9,8 +9,11 @@
  * - 预算为零（maxTokens 挤占整个窗口）：不调 LLM，确定性追加并告警。
  * 所有 LLM 输出都经 order.ts 确定性修复。见 docs/specs/2026-09-28-reading-path.md。
  */
+import { createHash } from 'node:crypto';
 import { NoObjectGeneratedError } from 'ai';
+import type { IngestCheckpoint } from '@/server/agents/types';
 import type { Subject } from '@/lib/contracts';
+import { mapConcurrent } from '@/lib/concurrency';
 import { generateStructuredOutput } from '@/server/llm/provider-registry';
 import { resolveTask } from '@/server/llm/task-router';
 import type { PromptContext } from '@/server/llm/prompts/prompt-context';
@@ -32,7 +35,7 @@ import { applyPlacements, pruneOrder, repairOrder, type Placement } from '@/serv
 
 const SUMMARY_TASK = 'reading-path:summary';
 const ORDER_TASK = 'reading-path:order';
-const SUMMARY_CONCURRENCY = 4;
+export const SUMMARY_CONCURRENCY = 4;
 /** 缺 pathSummary 时兜底文本里 summary 的截断长度（字符） */
 const FALLBACK_SUMMARY_CHARS = 80;
 /** 每个 prompt 条目行额外的换行 token */
@@ -55,6 +58,7 @@ export interface ComputeReadingPathInput {
   /** 本次新建的页；不在旧清单中的页也一并视为新页 */
   newSlugs: readonly string[];
   abortSignal?: AbortSignal;
+  assertCanDispatch?: () => void;
 }
 
 export interface ReadingPathResult {
@@ -161,7 +165,9 @@ export async function computeReadingPath(input: ComputeReadingPathInput): Promis
     titleItemTokens: allSlugs.map((s) => titleTokens.get(s)!),
     slugTokens: allSlugs.map((s) => countTokens(JSON.stringify(s)) + 1),
   });
-  const callOptions = { usageSubjectId: subject.id, abortSignal, schemaRetries: 2 };
+  const callOptions = {
+    usageSubjectId: subject.id, abortSignal, schemaRetries: 2, assertCanDispatch: input.assertCanDispatch,
+  };
   const warnings: string[] = [];
 
   const fullRerank = async (slugs: readonly string[], currentOrder: readonly string[], fresh: readonly string[]) => {
@@ -212,6 +218,7 @@ export async function computeReadingPath(input: ComputeReadingPathInput): Promis
 
   let usedRetrieval = false;
   while (pending.length > 0) {
+    input.assertCanDispatch?.();
     const titleCost = order.reduce((sum, s) => sum + titleTokens.get(s)!, 0);
     const useTitle = titleCost < capacity.inputBudget * 0.5 || order.length <= capacity.k;
     let anchors: string[];
@@ -226,7 +233,10 @@ export async function computeReadingPath(input: ComputeReadingPathInput): Promis
       // 先按检索候选的最大开销定批，再为这批检索锚点
       const retrievalCost = capacity.k * Math.max(...order.map((s) => titleTokens.get(s)!));
       fillBatch(batch, pending, retrievalCost, capacity, fullTokens);
-      anchors = await retrievalAnchors(subject.id, batch.map((s) => ({ slug: s, title: titleOf(s), pathSummary: routingText(bySlug.get(s)!) })), order, capacity.k);
+      anchors = await retrievalAnchors(
+        subject.id, batch.map((s) => ({ slug: s, title: titleOf(s), pathSummary: routingText(bySlug.get(s)!) })),
+        order, capacity.k, input.assertCanDispatch,
+      );
       if (anchors.length < Math.min(capacity.k, order.length)) {
         warnings.push('reading-path: retrieval returned too few candidates; padded with the tail of the current order');
       }
@@ -290,12 +300,14 @@ async function retrievalAnchors(
   newItems: readonly { slug: string; title: string; pathSummary: string }[],
   order: readonly string[],
   k: number,
+  assertCanDispatch?: () => void,
 ): Promise<string[]> {
   const orderSet = new Set(order);
   const picked = new Set<string>();
   for (const item of newItems) {
     if (picked.size >= k) break;
-    const hits = await hybridRankSlugs(subjectId, `${item.title} ${item.pathSummary}`, k);
+    assertCanDispatch?.();
+    const hits = await hybridRankSlugs(subjectId, `${item.title} ${item.pathSummary}`, k, assertCanDispatch);
     for (const slug of hits) {
       if (picked.size >= k) break;
       if (orderSet.has(slug)) picked.add(slug);
@@ -307,6 +319,8 @@ async function retrievalAnchors(
 
 export interface GeneratePathSummariesOptions {
   language: string;
+  checkpoint?: IngestCheckpoint['pathSummaries'];
+  assertCanDispatch?: () => void;
   abortSignal?: AbortSignal;
   onWarning?: (message: string) => void;
 }
@@ -319,32 +333,52 @@ export async function generatePathSummaries(
 ): Promise<Map<string, string>> {
   const ctx = promptContext(subject, options.language);
   const out = new Map<string, string>();
-  let next = 0;
-
-  const worker = async () => {
-    while (next < pages.length) {
-      const page = pages[next++];
-      try {
-        const result = await generateStructuredOutput(
-          SUMMARY_TASK,
-          PathSummarySchema,
-          PATH_SUMMARY_SYSTEM_PROMPT,
-          buildPathSummaryUserPrompt({ title: page.title, body: page.body }, ctx),
-          {},
-          { usageSubjectId: subject.id, abortSignal: options.abortSignal, schemaRetries: 2 },
-        );
-        const note = stripWikiLinks(result.pathSummary).trim();
-        if (note) out.set(page.slug, note);
-      } catch (err) {
-        if (options.abortSignal?.aborted) throw err;
-        const explained = explainReasoningExhaustion(err, SUMMARY_TASK);
-        options.onWarning?.(
-          `reading-path: failed to generate path summary for "${page.slug}": ${explained instanceof Error ? explained.message : String(explained)}`,
-        );
-      }
+  await mapConcurrent(pages, SUMMARY_CONCURRENCY, async (page, _index, checkStopped) => {
+    options.abortSignal?.throwIfAborted();
+    const assertCanDispatch = () => {
+      checkStopped();
+      options.assertCanDispatch?.();
+    };
+    assertCanDispatch();
+    const prompt = buildPathSummaryUserPrompt({ title: page.title, body: page.body }, ctx);
+    // 提示会截断长文。校验包含完整正文，避免只改了文末仍命中旧摘要。
+    const inputHash = options.checkpoint && createHash('sha256')
+      .update(JSON.stringify([PATH_SUMMARY_SYSTEM_PROMPT, prompt, options.language]))
+      .update(page.body).digest('hex');
+    const cached = inputHash && options.checkpoint?.get(page.slug, inputHash);
+    if (cached) {
+      out.set(page.slug, cached);
+      return;
     }
-  };
-
-  await Promise.all(Array.from({ length: Math.min(SUMMARY_CONCURRENCY, pages.length) }, worker));
+    let note: string;
+    try {
+      const result = await generateStructuredOutput(
+        SUMMARY_TASK,
+        PathSummarySchema,
+        PATH_SUMMARY_SYSTEM_PROMPT,
+        prompt,
+        {},
+        {
+          usageSubjectId: subject.id, abortSignal: options.abortSignal, schemaRetries: 2,
+          assertCanDispatch: options.assertCanDispatch ? assertCanDispatch : undefined,
+        },
+      );
+      options.abortSignal?.throwIfAborted();
+      note = stripWikiLinks(result.pathSummary).trim();
+    } catch (err) {
+      if (options.abortSignal?.aborted) throw err;
+      assertCanDispatch();
+      const explained = explainReasoningExhaustion(err, SUMMARY_TASK);
+      options.onWarning?.(
+        `reading-path: failed to generate path summary for "${page.slug}": ${explained instanceof Error ? explained.message : String(explained)}`,
+      );
+      return;
+    }
+    if (note) {
+      // 轮次失效时断点写入会抛 AgentCancelled，不能按模型失败降级。
+      if (inputHash) options.checkpoint?.put(page.slug, inputHash, note);
+      out.set(page.slug, note);
+    }
+  });
   return out;
 }

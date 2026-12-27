@@ -43,6 +43,79 @@ afterEach(() => {
 });
 
 describe('Worker / Saga 失败终态一致性（真实 SQLite）', () => {
+  it('一轮领满采集并在释放后补位，动态降限与停止时不再补位', async () => {
+    const queue = await import('../queue');
+    const worker = await import('../worker');
+    const limit = vi.mocked((await import('../../db/repos/settings-repo')).getIngestConcurrency);
+    limit.mockReturnValue(3);
+    const jobs = Array.from({ length: 6 }, () => queue.enqueue('ingest'));
+    const running: Array<() => void> = [];
+    worker.registerHandler('ingest', async () => {
+      await new Promise<void>(resolve => { running.push(resolve); });
+      return {};
+    });
+    try {
+      stopWorker = worker.startWorker(2000);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(running).toHaveLength(3);
+      expect(worker.runningJobCount()).toBe(3);
+      running[0]();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(running).toHaveLength(4);
+      expect(worker.runningJobCount()).toBe(3);
+      limit.mockReturnValue(1);
+      running[1]();
+      running[2]();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(running).toHaveLength(4);
+      expect(worker.runningJobCount()).toBe(1);
+      running[3]();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(running).toHaveLength(5);
+      stopWorker();
+      running[4]();
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(worker.runningJobCount()).toBe(0);
+      expect(jobs.map(j => queue.get(j.id)?.status).sort()).toEqual([
+        'completed', 'completed', 'completed', 'completed', 'completed', 'pending',
+      ]);
+    } finally {
+      stopWorker?.();
+      limit.mockReturnValue(1);
+      running.forEach(release => release());
+      await vi.advanceTimersByTimeAsync(1);
+    }
+  });
+
+  it('多个采集正在排队时，先领到的非采集任务仍独占整个 Worker', async () => {
+    const queue = await import('../queue');
+    const worker = await import('../worker');
+    const limit = vi.mocked((await import('../../db/repos/settings-repo')).getIngestConcurrency);
+    limit.mockReturnValue(3);
+    const first = queue.enqueue('lint');
+    await vi.advanceTimersByTimeAsync(1);
+    const queued = [queue.enqueue('ingest'), queue.enqueue('ingest')];
+    let release!: () => void;
+    worker.registerHandler('lint', async () => {
+      await new Promise<void>(resolve => { release = resolve; });
+      return {};
+    });
+    worker.registerHandler('ingest', async () => ({}));
+    try {
+      stopWorker = worker.startWorker(100);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(queue.get(first.id)?.status).toBe('running');
+      expect(queued.map(j => queue.get(j.id)?.status)).toEqual(['pending', 'pending']);
+      release();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(queued.map(j => queue.get(j.id)?.status)).toEqual(['completed', 'completed']);
+    } finally {
+      stopWorker?.();
+      release?.();
+      limit.mockReturnValue(1);
+    }
+  });
+
   it('业务事件完成后先落 failed 状态，再追加唯一 job:failed 终态事件', async () => {
     const queue = await import('../queue');
     const worker = await import('../worker');
@@ -209,7 +282,7 @@ it('外层审批整体回滚时不能绕过审批另行取消', async () => {
   expect(queue.get(job.id)).toMatchObject({ status: 'pending', resultJson: null });
 });
 
-it.each(['ingest', 'subject-description'] as const)('%s 租约被重新领取后，旧执行者不能发布迟到事件或取消新执行者', async (type) => {
+it.each(['ingest', 'research-import', 'subject-description'] as const)('%s 租约被重新领取后，旧执行者不能发布迟到事件或取消新执行者', async (type) => {
   const queue = await import('../queue');
   const worker = await import('../worker');
   const jobs = await import('../../db/repos/jobs-repo');

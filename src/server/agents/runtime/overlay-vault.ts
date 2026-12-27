@@ -1,4 +1,4 @@
-import fs from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import type { ChangesetEntry } from '@/lib/contracts';
 import type { OverlayVault } from '../types';
 import { scanWikiPages } from '../../wiki/wiki-store';
@@ -42,9 +42,9 @@ function entryToOverlay(entry: ChangesetEntry): OverlayEntry | null {
   };
 }
 
-function readDiskMarkdown(subjectSlug: string, slug: string): string | null {
+async function readDiskMarkdown(subjectSlug: string, slug: string): Promise<string | null> {
   try {
-    return fs.readFileSync(vaultPath('wiki', subjectSlug, `${slug}.md`), 'utf8');
+    return await readFile(vaultPath('wiki', subjectSlug, `${slug}.md`), 'utf8');
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw e;
@@ -58,14 +58,17 @@ interface ScannedPageLike {
 }
 
 export function createOverlayVault(opts: { subjectSlug: string }): OverlayVault {
-  const entries = new Map<string, OverlayEntry>();
+  return overlayFromEntries(opts, new Map());
+}
+
+function overlayFromEntries(opts: { subjectSlug: string }, entries: Map<string, OverlayEntry>): OverlayVault {
   const key = (subjectSlug: string, slug: string) => `${subjectSlug}::${slug}`;
 
   const overlay: OverlayVault = {
     async readPage(subjectSlug, slug) {
       const o = entries.get(key(subjectSlug, slug));
       if (o) return o.deleted ? null : { markdown: o.raw };
-      const md = readDiskMarkdown(subjectSlug, slug);
+      const md = await readDiskMarkdown(subjectSlug, slug);
       return md === null ? null : { markdown: md };
     },
 
@@ -104,17 +107,8 @@ export function createOverlayVault(opts: { subjectSlug: string }): OverlayVault 
     },
 
     snapshot() {
-      const snap = createOverlayVault(opts);
-      const synth: ChangesetEntry[] = [];
-      for (const v of entries.values()) {
-        synth.push(
-          v.deleted
-            ? { action: 'delete', path: `wiki/${v.subjectSlug}/${v.slug}.md`, content: null }
-            : { action: 'create', path: `wiki/${v.subjectSlug}/${v.slug}.md`, content: v.raw },
-        );
-      }
-      snap.putEntries(synth);
-      return snap;
+      // putEntries 只替换条目，读出只返回字符串。复制映射即可隔离，无须为每个子任务重新解析全文。
+      return overlayFromEntries(opts, new Map(entries));
     },
   };
   return overlay;

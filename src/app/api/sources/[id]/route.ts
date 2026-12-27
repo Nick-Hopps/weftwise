@@ -7,7 +7,7 @@ import { resolveSubjectFromRequest } from '@/server/middleware/subject';
 import * as sourcesRepo from '@/server/db/repos/sources-repo';
 import * as jobsRepo from '@/server/db/repos/jobs-repo';
 import { purgeSourceVaultFiles } from '@/server/sources/source-rollback';
-import { acquireVaultLock } from '@/server/wiki/vault-mutex';
+import { acquireVaultWriteLock } from '@/server/wiki/vault-mutex';
 
 export const runtime = 'nodejs';
 
@@ -75,7 +75,7 @@ export async function DELETE(
     return NextResponse.json({ error: 'in-flight' }, { status: 409 });
   }
 
-  const release = await acquireVaultLock();
+  const release = await acquireVaultWriteLock();
   try {
     // 先落盘再删行：`purgeSourceVaultFiles` 只把 git 已跟踪的落点交给提交
     // （URL 型 source 从不写 raw 文件，`git add` 遇未跟踪 pathspec 会整体 fatal）。

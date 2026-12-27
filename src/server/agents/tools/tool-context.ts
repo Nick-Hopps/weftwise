@@ -27,6 +27,8 @@ import type {
 } from '@/lib/contracts';
 import type { AgentContext } from '../types';
 import { parseFrontmatter } from '@/server/wiki/frontmatter';
+import { readCommittedPage, withCommittedPages } from '@/server/wiki/committed-pages';
+import { isCanonicalPageSlug } from '@/server/wiki/page-identity';
 import { createSubjectEvidenceReader } from './evidence-reader';
 import type { ImageGenerateInput } from './builtin/image-generate';
 import type { FigureToolInput } from '@/lib/contracts';
@@ -124,21 +126,27 @@ export function agentToolContext(
   pageOpts: { existingRasterCount?: number } = {},
 ): ToolContext {
   const subjectSlug = agentCtx.subject.slug;
+  const ingest = agentCtx.job?.type === 'ingest';
   const evidence = createSubjectEvidenceReader(agentCtx.subject);
   const context: ToolContext = {
     subject: agentCtx.subject,
     async readPage(slug) {
-      const res = await agentCtx.overlay.readPage(subjectSlug, slug);
+      if (ingest && !isCanonicalPageSlug(slug)) return null;
+      const read = () => agentCtx.overlay.readPage(subjectSlug, slug);
+      const res = ingest ? await readCommittedPage(agentCtx.subject, slug, read) : await read();
       if (!res) return null;
       const title = parseFrontmatter(res.markdown).data.title || slug;
       return { title, markdown: res.markdown };
     },
     async search(query, limit) {
-      const hits = await agentCtx.overlay.search(subjectSlug, query);
+      // 快照只隔离本任务的内存草稿，磁盘回退和整库扫描还要避开其他任务未提交的文件。
+      const search = () => agentCtx.overlay.search(subjectSlug, query);
+      const hits = ingest ? await withCommittedPages(search) : await search();
       return hits.slice(0, limit).map((h) => ({ slug: h.slug, title: h.title, summary: h.summary }));
     },
     async listPages(input, options) {
-      return evidence.listPages(input, options);
+      const list = () => evidence.listPages(input, options);
+      return ingest ? withCommittedPages(list) : list();
     },
     emit: (type, message, data) => agentCtx.emit(type, message, data),
   };
@@ -179,6 +187,7 @@ export function agentToolContext(
         aspectRatio: input.aspectRatio,
         subjectSlug,
         budget,
+        assertCanDispatch: agentCtx.assertCanDispatch,
         onEvent: (event) => {
           if (event.phase !== 'passed') emitFigure(input, { outcome: event.phase, generation: event.generation, problems: event.problems });
         },

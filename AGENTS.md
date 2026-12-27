@@ -62,7 +62,7 @@
 | Wiki 写入 | Saga 事务模式：内存 changeset → validate → fs → SQLite tx → git commit | fs + SQLite + git 无法组成真正的 ACID；需要可恢复的补偿流 |
 | LLM 产出 | 结构化结果经 Zod 校验；Writer 文本经 `assembleWriterPage` 组装 | 底层统一 `streamObject` / `streamText` + 聚合；模型不负责 frontmatter/path，长文避免 JSON 封套 |
 | Wikilink 解析 | 单一 `resolveWikiLinkTarget()`（`src/server/wiki/wikilinks.ts`）| 避免前端/indexer/lint/LLM 校验多份实现语义漂移 |
-| 并发控制 | `vault-mutex.ts` + worker 的 Ingest 有界并发/非 Ingest 独占 + SQLite WAL | Ingest 可并发处理，所有 vault 写入仍由进程内队列和跨进程文件锁串行保护 |
+| 并发控制 | `vault-mutex.ts` + Worker 的 Ingest 有界并发/非 Ingest 独占 + SQLite WAL | Worker 按设置连续领取和补位。单次采集按页衔接写作、增强与核查，定稿摘要可用空余名额。同主题同页按计划登记顺序写作，恢复和提交时核对正文版本。提交中断时先核对 Git 和发布记录，已提交的采集只补记结果。所有 vault 提交仍由进程内队列和跨进程文件锁串行保护。见[采集并行化](docs/specs/2026-12-27-ingest-parallelism.md) |
 | 源数据 | `vault/.llm-wiki/sources/<subject>/*.json` 同时落地 | 仅页面/来源等索引可重建；会话、设置、阅读记录、证据、高亮和未并入的解释卡片以 DB 为主存 |
 | Subject 隔离 | first-class `subjects` 表 + `pages` 复合 PK `(subject_id, slug)` + `path UNIQUE` | 跨主题同名 slug 合法；fs 路径仍唯一；删除 subject 级联清理全部关联数据（DB 单事务 + vault 目录 + git commit），仅「有 active job」与「被跨主题引用」禁删 |
 | 默认 Subject 的形态 | `general` 是**零 project 时的自动兜底**，非受保护特例 | 任何 project（含 `general` 与当前 active）均可删；不变量「**至少有一个 project**」由 `subjectsRepo.ensureDefaultSubject()` 在删除尾部与启动期（`db/client.ts::ensureSubjectsAndGeneral`，仅零 project 才建）维护；读路径统一走只读 `subjectsRepo.getFallbackSubject()`（general → 首个 → null）；仅全局 `/api/reset` 经 `ensureGeneralSubject()` 确保 `general` 存在 |
@@ -170,7 +170,7 @@ graph TD
 | `src/components/` | React UI 组件（布局 / 设计系统 / wiki 阅读与编辑 / chat / search / graph / dashboard / health / history / sources / subjects / tags / tasks / shared）| [查看](./src/components/AGENTS.md) |
 | `src/lib/` | 共享工具：`contracts.ts`（所有 domain 类型）、`cn.ts`、`slug.ts`、`api-fetch.ts`、`markdown-client.ts`、`i18n/`、`theme/` 等 | [查看](./src/lib/AGENTS.md) |
 | `src/instrumentation-client.ts` | App Router 开始站内跳转时发出本地通知，供标签页取消延迟写入 | `src/lib/workspace-navigation.ts` |
-| `src/hooks/` | 客户端 hooks，含任务流（`use-job-stream`）、搜索、主题切换、阅读进度/列表、高亮/解释卡/证据、目录、弹层焦点、快捷键及高频事件值去重（`use-distinct-state`） | `src/hooks/` |
+| `src/hooks/` | 客户端 hooks，含任务流（`use-job-stream`，含采集同页等待事件）、搜索、主题切换、阅读进度/列表、高亮/解释卡/证据、目录、弹层焦点、快捷键及高频事件值去重（`use-distinct-state`） | `src/hooks/` |
 | `src/stores/` | Zustand 客户端状态：`ui-store`（侧边栏、上下文面板、暗黑模式、`currentSubjectId/Slug`、`conversationBySubject` 等）| `src/stores/ui-store.ts` |
 | `scripts/` | 18 个顶层维护/修复/回填/评估脚本（`rebuild-cache`、`repair-*`、`backfill-*`、`eval-*`、`test-report` 等）、3 个版本脚本（`version/*`）与 Docker 启动脚本（`docker-start.sh`） | `scripts/` |
 
@@ -233,7 +233,7 @@ LLM 配置存放于 `llm-config.json`（参考 `llm-config.example.json`；纯�
 - **Subject 解析规则**：使用当前工作区上下文的 API 必须经 `resolveSubjectFromRequest()` 解析；`/api/subjects/[id]` 等资源路由按路径 ID 定位，全局设置/会话认证等接口不强加 subject。写接口在缺失 subject 时按需 `required:true` 直接 400；客户端只读 `useUIStore::currentSubject*` 与 `useApiFetch()`，不要手写 cookie/query 拼装。
 - **全局设置规则**：`wikiLanguage` 等"全 app 单实例"配置存放在 `app_settings` 表，统一通过 `db/repos/settings-repo.ts` 读写；服务层（ingest / query / lint）每次调用时实时读取，UI 修改无需重启 worker；server 是唯一真实源，**不要**镜像到 Zustand。
 - **LLM 输出**：**模型不负责文件格式**——结构化任务用 `streamObject` 聚合 + Zod schema；长文任务（ingest writer v7 起）允许 `streamText` 文本产出，但必须经服务端确定性组装 frontmatter/path（`agents/runtime/assemble-writer-page.ts`）与 parse 往返校验后才进 changeset，禁止让模型直出完整 markdown 文件落盘。
-- **Saga 顺序**：`createChangeset(jobId, subject, entries)` → `validateChangeset` → `applyChangeset` 获取 vault 锁后先做前置检查（`assertCanApply` / `expectedPreHead` / 主题维护态与 epoch / `assertBaseVersion`；前置检查失败直接抛错并释放锁，不触发回滚）→ 写 `operations.pending` + `preHead` → 写 fs → SQLite 事务 → git commit（message 含 `[subject:<slug>]` 与 `[cs:<id>]`）→ 标记 `applied` → 释放锁；进入写入区后任一步失败由 `applyChangeset` 内部自动调用 `rollbackChangeset` 补偿并外层释放锁，调用方不得重复回滚。
+- **Saga 顺序**：`createChangeset(jobId, subject, entries)` → `validateChangeset` → `applyChangeset` 获取 vault 写锁并恢复遗留的 pending 操作，再做本次前置检查（`assertCanApply` / `expectedPreHead` / 主题维护态与 epoch / `assertBaseVersion`；前置检查失败直接抛错并释放锁，不触发回滚）→ 写 `operations.pending` + `preHead` → 写 fs → SQLite 事务 → git commit（message 含 `[subject:<slug>]` 与 `[cs:<id>]`）→ 标记 `applied` → 释放锁；进入写入区后任一步失败由 `applyChangeset` 内部自动调用 `rollbackChangeset` 补偿并外层释放锁，调用方不得重复回滚。
 - **工具治理规则**：Query 永远只持有 read/propose 工具，写入必须先生成 PendingAction 并由独立批准 API 消费；Fix/Curate 真实写工具必须同时经过精确 ToolProfile、job capability、allowedSet/Guard。metadata/link 小改优先使用 `wiki.metadata.patch` / `wiki.link.ensure`，不得用通用正文重写扩大权限面。
 - **路径风格**：TS 路径别名 `@/*` → `src/*`。
 - **检索改动纪律**：改动 `src/server/search/**`（hybrid-retrieval / semantic-search / vector-math）或调整其参数（如 `RRF_K`/`VEC_K`）时，须附带 `npm run eval:retrieval` 前后对比数字（recall@5/10 + MRR），指标计算纯函数见 `src/server/search/eval-metrics.ts`。

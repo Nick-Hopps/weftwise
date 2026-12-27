@@ -180,6 +180,15 @@ it('只为本次实际复用的核查稿恢复未核查提示，URL 重抓和改
     expect(screen.getByRole('article').textContent).not.toContain('No usable verification');
   }
 });
+it('等待前序提交的页面不显示为正在写作，复用断点后解除等待', () => {
+  const data = { data: { slug: 'b', stage: 'writer-page' } };
+  const events = [{ type: 'ingest:waiting-page', data }];
+  const { rerender } = render(<IngestLiveView {...props} events={events} />);
+  expect(screen.getByRole('button', { name: /B · Waiting for another task/ })).toBeTruthy();
+  rerender(<IngestLiveView {...props} events={[...events, { type: 'ingest:reused', data }]} />);
+  expect(screen.queryByRole('button', { name: /B · Waiting/ })).toBeNull();
+});
+
 it('保存配图不能结束增强状态', () => {
   const events = [
     { type: 'ingest:working', data: { data: { slug: 'b', stage: 'enricher-page' } } },

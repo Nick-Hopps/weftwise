@@ -70,6 +70,7 @@ export function verificationFor(events: JobStreamEvent[], slug: string) {
 export function pageState(page: IngestPreviewPage, activity: JobStreamEvent | undefined, t: TranslationFunction) {
   const { stage, saved, total } = page;
   if (stage === 'published') return t(page.update ? 'studio.updated' : 'studio.created');
+  if (activity?.type === 'ingest:waiting-page') return t('studio.waitingPage');
   if (activity?.type === 'ingest:working') {
     const key = payload(activity).stage;
     if (key === 'enricher-page') return t('studio.enrich');
@@ -101,6 +102,8 @@ export function activityText(
       return t('studio.summarized', { saved: Number(data.saved), total: Number(data.total) });
     case 'ingest:planned':
       return t('studio.planned', { count: Number(data.total) });
+    case 'ingest:waiting-page':
+      return title + ' · ' + t('studio.waitingPage');
     case 'ingest:working':
       return title + ' · ' + t(phase === 2 ? 'studio.writing' : phase === 3 ? 'studio.enrich' : 'studio.review');
     case 'ingest:outline':

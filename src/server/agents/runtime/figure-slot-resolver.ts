@@ -7,6 +7,7 @@
  * 设计稿见 `docs/specs/2026-12-01-figure-slots.md`。
  */
 import { createHash } from 'node:crypto';
+import { mapConcurrent } from '@/lib/concurrency';
 import type { ChangesetAssetEntry } from '@/lib/contracts';
 import {
   DEFAULT_FIGURE_STYLE,
@@ -97,54 +98,53 @@ export async function resolveFigureSlotsForPage(opts: {
     }
   }
 
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    while (next < toGenerate.length) {
-      const slot = toGenerate[next];
-      next += 1;
+  await mapConcurrent(toGenerate, FIGURE_SLOT_CONCURRENCY, async slot => {
+    if (ctx.cancelled()) throw new AgentCancelled();
+    ctx.assertCanDispatch?.();
+    let result: CheckedFigureResult;
+    try {
+      result = await generate({
+        caption: slot.caption,
+        items: slot.items,
+        style: slot.style,
+        aspectRatio: slot.aspect,
+        subjectSlug,
+        budget,
+        assertCanDispatch: ctx.assertCanDispatch,
+        onEvent: (event) => {
+          if (event.phase === 'passed') return; // 最终结果统一在下面发，避免重复
+          emit(slot, { outcome: event.phase, generation: event.generation, problems: event.problems });
+        },
+      });
+    } catch (err) {
       if (ctx.cancelled()) throw new AgentCancelled();
-      let result: CheckedFigureResult;
-      try {
-        result = await generate({
-          caption: slot.caption,
-          items: slot.items,
-          style: slot.style,
-          aspectRatio: slot.aspect,
-          subjectSlug,
-          budget,
-          onEvent: (event) => {
-            if (event.phase === 'passed') return; // 最终结果统一在下面发，避免重复
-            emit(slot, { outcome: event.phase, generation: event.generation, problems: event.problems });
-          },
-        });
-      } catch (err) {
-        if (ctx.cancelled()) throw new AgentCancelled();
-        // 单个图位的意外失败只影响它自己，不让整页失败。
-        emit(slot, { outcome: 'degraded', reason: 'error', problems: [err instanceof Error ? err.message : String(err)] });
-        replacements.push({ slot, text: renderFigureFallback(slot) });
-        continue;
-      }
-      if (result.ok) {
-        const asset: ChangesetAssetEntry = {
-          action: 'create',
-          path: result.asset.path,
-          content: result.asset.content,
-          contentEncoding: 'base64',
-          auxiliary: true,
-          auxiliaryKind: 'asset',
-          assetFor: slug,
-        };
-        stageAsset(ctx, asset);
-        attachments.push(asset);
-        replacements.push({ slot, text: renderFigureImage(slot, result.output.url) });
-        emit(slot, { outcome: 'passed', generations: result.generations });
-      } else {
-        replacements.push({ slot, text: renderFigureFallback(slot) });
-        emit(slot, { outcome: 'degraded', reason: result.reason, problems: result.problems, generations: result.generations });
-      }
+      ctx.assertCanDispatch?.();
+      // 单个图位的意外失败只影响它自己，不让整页失败。
+      emit(slot, { outcome: 'degraded', reason: 'error', problems: [err instanceof Error ? err.message : String(err)] });
+      replacements.push({ slot, text: renderFigureFallback(slot) });
+      return;
     }
-  };
-  await Promise.all(Array.from({ length: Math.min(FIGURE_SLOT_CONCURRENCY, toGenerate.length) }, worker));
+    if (ctx.cancelled()) throw new AgentCancelled();
+    if (result.ok) {
+      const asset: ChangesetAssetEntry = {
+        action: 'create',
+        path: result.asset.path,
+        content: result.asset.content,
+        contentEncoding: 'base64',
+        auxiliary: true,
+        auxiliaryKind: 'asset',
+        assetFor: slug,
+      };
+      stageAsset(ctx, asset);
+      attachments.push(asset);
+      replacements.push({ slot, text: renderFigureImage(slot, result.output.url) });
+      emit(slot, { outcome: 'passed', generations: result.generations });
+    } else {
+      replacements.push({ slot, text: renderFigureFallback(slot) });
+      emit(slot, { outcome: 'degraded', reason: result.reason, problems: result.problems, generations: result.generations });
+    }
+  });
+  if (ctx.cancelled()) throw new AgentCancelled();
 
   const content = replaceFigureSlots(draft, replacements);
   ctx.checkpoint?.putFigurePage?.(slug, { draftHash, content, attachments });

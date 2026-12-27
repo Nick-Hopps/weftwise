@@ -20,19 +20,23 @@ import { dispatchJobStarted } from '@/lib/job-started-event';
 import { dispatchResearchRunUpdated } from '@/lib/research-run-updated-event';
 import type { ResearchRunView, TaskSummary } from '@/lib/contracts';
 import type { UrlAuthChallenge } from '@/lib/ingest-auth';
+import { ingestRestartWarning, ingestRetryRequest, type IngestRestartWarning } from '@/lib/ingest-task-list';
 import { isImeComposing } from '@/lib/keyboard';
 
-type Action = 'cancel' | 'retry';
+type Action = 'cancel' | 'retry' | 'restart';
 
-export function TaskActions({ task, challenge, onChallengeChanged }: {
+export function TaskActions({ task, challenge, restartWarning, onChallengeChanged }: {
   task: TaskSummary;
   challenge: UrlAuthChallenge | null;
+  restartWarning?: IngestRestartWarning;
   onChallengeChanged?: () => void;
 }) {
   const { t } = useI18n();
   const api = useApiFetch();
   const client = useQueryClient();
   const [confirm, setConfirm] = useState<Action>();
+  const [serverWarning, setServerWarning] = useState<IngestRestartWarning>();
+  const warning = serverWarning ?? restartWarning;
   const [auth, setAuth] = useState(initialUrlAuthRecoveryState);
   const signIn =
     auth.selected?.jobId === task.id && auth.selected.challenge.challengeId === challenge?.challengeId;
@@ -54,12 +58,24 @@ export function TaskActions({ task, challenge, onChallengeChanged }: {
         await requestTrackedJobCancel(task.id, api);
         return;
       }
-      const res = await api('/api/jobs/' + encodeURIComponent(task.id) + '/retry', { method: 'POST' });
+      // 只接受用户实际确认的动作，迟到的失败原因不能让普通重试自动变成付费重跑。
+      const res = await api('/api/jobs/' + encodeURIComponent(task.id) + '/retry', ingestRetryRequest(op === 'restart'));
       const body = await res.json().catch(() => null);
-      if (!res.ok) throw Error(typeof body?.error === 'string' ? body.error : t('tasks.actionFailed'));
+      if (!res.ok) {
+        const reason = ingestRestartWarning(body?.code);
+        if (reason && op === 'retry') return reason;
+        if (body?.error === 'source-unavailable') throw Error(t('ingest.sourceUnavailable'));
+        if (body?.error === 'in-flight') throw Error(t('ingest.sourceBusy'));
+        throw Error(typeof body?.error === 'string' ? body.error : t('tasks.actionFailed'));
+      }
       resumed(task.id, body?.researchRun);
     },
-    onSuccess: async (_, op) => {
+    onSuccess: async (reason, op) => {
+      if (reason) {
+        setServerWarning(reason);
+        setConfirm('restart');
+        return;
+      }
       if (op === 'cancel') await refreshTasks(client);
       setConfirm(undefined);
     },
@@ -87,7 +103,8 @@ export function TaskActions({ task, challenge, onChallengeChanged }: {
           choose(undefined);
         }}
       >
-        <p>{t(confirm === 'cancel' ? 'tasks.confirmCancelText' : 'tasks.confirmRetryText')}</p>
+        <p>{t(confirm === 'cancel' ? 'tasks.confirmCancelText'
+          : confirm === 'restart' ? warning ?? 'ingest.restartWarning' : 'tasks.confirmRetryText')}</p>
         {action.isError && (
           <p role="alert" className="text-danger">
             {action.error.message || t('tasks.actionFailed')}
@@ -100,7 +117,8 @@ export function TaskActions({ task, challenge, onChallengeChanged }: {
             loading={action.isPending}
             onClick={() => action.mutate(confirm)}
           >
-            {t(confirm === 'cancel' ? 'tasks.cancelConfirm' : 'tasks.retryConfirm')}
+            {t(confirm === 'cancel' ? 'tasks.cancelConfirm'
+              : confirm === 'restart' ? 'ingest.confirmRestart' : 'tasks.retryConfirm')}
           </Button>
           <Button
             size="sm"
@@ -117,9 +135,9 @@ export function TaskActions({ task, challenge, onChallengeChanged }: {
   return (
     <>
       {recoverable && !task.requiresAuth && (
-        <Button size="sm" ref={last.current === 'retry' ? trigger : undefined} onClick={() => choose('retry')}>
+        <Button size="sm" ref={last.current !== 'cancel' ? trigger : undefined} onClick={() => choose(warning ? 'restart' : 'retry')}>
           <RotateCcw size={14} aria-hidden />
-          {t('tasks.retry')}
+          {t(warning ? 'ingest.confirmRestart' : 'tasks.retry')}
         </Button>
       )}
       {recoverable && task.requiresAuth && challenge && task.subjectId && (

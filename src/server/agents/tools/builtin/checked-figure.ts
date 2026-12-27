@@ -124,8 +124,14 @@ export interface CheckedFigureDeps {
     buildPrompt: (includeAspectRatio: boolean) => string;
     aspectRatio: FigureAspect;
     abortSignal?: AbortSignal;
+    assertCanDispatch?: () => void;
   }): Promise<{ bytes: Uint8Array }>;
-  check(args: { items: readonly string[]; image: StructuredOutputImage; abortSignal?: AbortSignal }): Promise<FigureCheckVerdict>;
+  check(args: {
+    items: readonly string[];
+    image: StructuredOutputImage;
+    abortSignal?: AbortSignal;
+    assertCanDispatch?: () => void;
+  }): Promise<FigureCheckVerdict>;
   toCheckImage(bytes: Uint8Array): Promise<StructuredOutputImage>;
   toStoredImage(bytes: Uint8Array, style?: FigureStyle): Promise<Uint8Array>;
 }
@@ -139,21 +145,22 @@ export function createCheckedFigureDeps(opts: {
 } = {}): CheckedFigureDeps {
   return {
     isCheckConfigured: isImageCheckConfigured,
-    generate: ({ buildPrompt, aspectRatio, abortSignal }) => generateImageBytes({
+    generate: ({ buildPrompt, aspectRatio, abortSignal, assertCanDispatch }) => generateImageBytes({
       buildPrompt,
       aspectRatio,
       abortSignal,
+      assertCanDispatch,
       onUsage: opts.onImageUsage,
       subjectId: opts.subjectId,
     }),
-    async check({ items, image, abortSignal }) {
+    async check({ items, image, abortSignal, assertCanDispatch }) {
       const result = await generateStructuredOutput(
         IMAGE_CHECK_TASK,
         FigureCheckSchema,
         FIGURE_CHECK_SYSTEM_PROMPT,
         buildFigureCheckUserPrompt(items),
         {},
-        { images: [image], abortSignal, usageSubjectId: opts.subjectId, onUsage: opts.onCheckUsage },
+        { images: [image], abortSignal, assertCanDispatch, usageSubjectId: opts.subjectId, onUsage: opts.onCheckUsage },
       );
       return figureCheckVerdict(result, items);
     },
@@ -189,6 +196,7 @@ export interface CheckedFigureInput {
   subjectSlug: string;
   /** 任务级的生图尝试额度，图位与 enricher 工具共用同一个。 */
   budget: FigureAttemptBudget;
+  assertCanDispatch?: () => void;
   abortSignal?: AbortSignal;
   onEvent?: (event: CheckedFigureEvent) => void;
 }
@@ -203,8 +211,10 @@ export async function generateCheckedFigure(
   if (!deps.isCheckConfigured()) return { ok: false, reason: 'check-not-configured', problems: [], generations: 0 };
 
   const aspectRatio = input.aspectRatio ?? DEFAULT_FIGURE_ASPECT;
-  const rethrowIfCancelled = (err: unknown) => {
+  const rethrowIfStopped = (err: unknown) => {
     if (input.abortSignal?.aborted) throw input.abortSignal.reason ?? err;
+    // 最后一次失败后不会再进入循环。停派中断的请求不能当成单图失败写入降级断点。
+    input.assertCanDispatch?.();
   };
 
   let generations = 0;
@@ -214,6 +224,7 @@ export async function generateCheckedFigure(
 
   while (generations < FIGURE_MAX_GENERATIONS) {
     input.abortSignal?.throwIfAborted();
+    input.assertCanDispatch?.();
     if (!input.budget.tryConsume()) return { ok: false, reason: 'job-budget-exhausted', problems, generations };
     generations += 1;
 
@@ -229,16 +240,17 @@ export async function generateCheckedFigure(
         }),
         aspectRatio,
         abortSignal: input.abortSignal,
+        assertCanDispatch: input.assertCanDispatch,
       }));
     } catch (err) {
-      rethrowIfCancelled(err);
+      rethrowIfStopped(err);
       problems = [`生图失败：${errorText(err)}`];
       input.onEvent?.({ phase: 'generation-failed', generation: generations, problems });
       continue;
     }
 
     checked += 1;
-    const verdict = await checkWithRetry(deps, input, bytes, rethrowIfCancelled);
+    const verdict = await checkWithRetry(deps, input, bytes, rethrowIfStopped);
     if (verdict.ok) {
       const stored = await deps.toStoredImage(bytes, input.style);
       const filename = `${randomUUID()}.webp`;
@@ -265,15 +277,18 @@ async function checkWithRetry(
   deps: CheckedFigureDeps,
   input: CheckedFigureInput,
   bytes: Uint8Array,
-  rethrowIfCancelled: (err: unknown) => void,
+  rethrowIfStopped: (err: unknown) => void,
 ): Promise<FigureCheckVerdict & { fromCheckError?: boolean }> {
   const image = await deps.toCheckImage(bytes);
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    input.assertCanDispatch?.();
     try {
-      return await deps.check({ items: input.items, image, abortSignal: input.abortSignal });
+      return await deps.check({
+        items: input.items, image, abortSignal: input.abortSignal, assertCanDispatch: input.assertCanDispatch,
+      });
     } catch (err) {
-      rethrowIfCancelled(err);
+      rethrowIfStopped(err);
       lastError = err;
     }
   }

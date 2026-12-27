@@ -40,6 +40,11 @@ export const META_PAGE_SLUGS: ReadonlySet<string> = new Set(['index', 'log']);
 const WIKI_DIR_PREFIX = 'wiki/';
 const MD_SUFFIX = '.md';
 
+/** 按 vault 文件名的 UTF-8 字节上限逐段检查，只有最后一段需要为 Markdown 后缀留空间。 */
+export function fitsPageFileNames(slug: string): boolean {
+  return (slug + MD_SUFFIX).split('/').every(part => Buffer.byteLength(part) <= 255);
+}
+
 export interface WikiPathParts {
   subjectSlug: string;
   slug: string;

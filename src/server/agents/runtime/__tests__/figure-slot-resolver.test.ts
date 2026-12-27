@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { FIGURE_SLOTS_PER_PAGE, resolveFigureSlotsForPage } from '../figure-slot-resolver';
 import { AgentCancelled } from '../errors';
-import { createFigureAttemptBudget, type CheckedFigureInput, type CheckedFigureResult } from '../../tools/builtin/checked-figure';
+import { createFigureAttemptBudget, generateCheckedFigure, type CheckedFigureInput, type CheckedFigureResult } from '../../tools/builtin/checked-figure';
 import type { AgentContext, FigurePageCheckpoint, IngestCheckpoint } from '../../types';
 import { parseFigureSlots } from '@/server/wiki/figure-slot';
 
@@ -154,6 +154,29 @@ describe('resolveFigureSlotsForPage', () => {
     expect(generate).not.toHaveBeenCalled();
   });
 
+  it('生图期间取消，等待在途图片返回，不再调度新图、暂存资产或写检查点', async () => {
+    const put = vi.fn();
+    const ctx = ctxStub({ putFigurePage: put });
+    let release!: () => void;
+    const slow = new Promise<void>(resolve => { release = resolve; });
+    let finished = false;
+    const generate = vi.fn(async (input: CheckedFigureInput) => {
+      if (input.caption === 'A') await slow;
+      return pass(input);
+    });
+    const result = resolveFigureSlotsForPage({
+      slug: 'p', draft: page(slot('A'), slot('B'), slot('C'), slot('D')), ctx, generate,
+    }).finally(() => { finished = true; });
+    ctx.cancelled = () => true;
+    await new Promise(resolve => setImmediate(resolve));
+    expect(finished).toBe(false);
+    release();
+    await expect(result).rejects.toBeInstanceOf(AgentCancelled);
+    expect(generate).toHaveBeenCalledTimes(3);
+    expect(ctx.pending.entries).toEqual([]);
+    expect(put).not.toHaveBeenCalled();
+  });
+
   describe('检查点', () => {
     function memoryCheckpoint() {
       const store = new Map<string, FigurePageCheckpoint>();
@@ -165,6 +188,72 @@ describe('resolveFigureSlotsForPage', () => {
         },
       };
     }
+
+    it.each(['最后一次生图', '最后一次图片核查'] as const)('%s被同批停派打断时，不缓存文字降级，续传仍填图', async (stage) => {
+      const { store, api } = memoryCheckpoint();
+      const ctx = ctxStub(api);
+      const draft = page(slot('A'));
+      const failure = new Error('SQLITE_BUSY');
+      let stopped = false;
+      ctx.assertCanDispatch = () => { if (stopped) throw failure; };
+      let generations = 0;
+      let checks = 0;
+      const generate = (input: CheckedFigureInput) => generateCheckedFigure(input, {
+        isCheckConfigured: () => true,
+        generate: async ({ assertCanDispatch }) => {
+          generations += 1;
+          if (stage === '最后一次生图') {
+            stopped = generations === 3;
+            assertCanDispatch?.();
+            throw new Error('生图请求失败');
+          }
+          return { bytes: new Uint8Array([1]) };
+        },
+        check: async ({ assertCanDispatch }) => {
+          stopped = ++checks === 6;
+          assertCanDispatch?.();
+          throw new Error('图片核查请求失败');
+        },
+        toCheckImage: async data => ({ data, mediaType: 'image/jpeg' }),
+        toStoredImage: async data => data,
+      });
+
+      await expect(resolveFigureSlotsForPage({ slug: 'p', draft, ctx, generate })).rejects.toBe(failure);
+      expect(generations).toBe(3);
+      expect(checks).toBe(stage === '最后一次生图' ? 0 : 6);
+      expect(figureEvents(ctx).some(event => event.outcome === 'degraded')).toBe(false);
+      expect(store.has('p')).toBe(false);
+
+      const retry = vi.fn(async (input: CheckedFigureInput) => pass(input));
+      await resolveFigureSlotsForPage({ slug: 'p', draft, ctx: ctxStub(api), generate: retry });
+      expect(retry).toHaveBeenCalledOnce();
+      expect(store.get('p')?.attachments).toHaveLength(1);
+    });
+
+    it.each([true, false])('已完成的结果仍可续用（同批停派前已发出的核查成功 = %s）', async (success) => {
+      const { store, api } = memoryCheckpoint();
+      const ctx = ctxStub(api);
+      const draft = page(slot('A'));
+      let stopped = false;
+      ctx.assertCanDispatch = () => { if (stopped) throw new Error('SQLITE_BUSY'); };
+      const generate = vi.fn((input: CheckedFigureInput) => generateCheckedFigure(input, {
+        isCheckConfigured: () => true,
+        generate: async () => ({ bytes: new Uint8Array([1]) }),
+        check: async () => {
+          if (!success) throw new Error('普通核查失败');
+          stopped = true;
+          return { ok: true, problems: [] };
+        },
+        toCheckImage: async data => ({ data, mediaType: 'image/jpeg' }),
+        toStoredImage: async data => data,
+      }));
+
+      const out = await resolveFigureSlotsForPage({ slug: 'p', draft, ctx, generate });
+      expect(out).toContain(success ? '![A](/api/assets/music/' : 'A 的读图要点。');
+      expect(store.get('p')?.attachments).toHaveLength(success ? 1 : 0);
+      expect(await resolveFigureSlotsForPage({ slug: 'p', draft, ctx: ctxStub(api), generate })).toBe(out);
+      expect(generate).toHaveBeenCalledOnce();
+    });
 
     it('填完即落盘（含图片附件）；同一份正文续传时不再生图，并恢复暂存的资产', async () => {
       const { store, api } = memoryCheckpoint();

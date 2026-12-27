@@ -26,11 +26,13 @@ import { parseFrontmatter } from './frontmatter';
 import { extractWikiLinks } from './wikilinks';
 import { buildTitleResolver, projectedPageDirectory } from './title-resolver';
 import { getRawDb } from '../db/client';
+import { deleteCheckpoint, getIngestPublication, recordIngestPublication } from '../db/repos/checkpoints-repo';
+import { unlinkPageSource } from '../db/repos/sources-repo';
 import { deleteProgress } from '../db/repos/reading-progress-repo';
 import * as pagesRepo from '../db/repos/pages-repo';
 import * as subjectsRepo from '../db/repos/subjects-repo';
 import { isCanonicalPageSlug, parseWikiPath } from './page-identity';
-import { acquireVaultLock } from './vault-mutex';
+import { acquireVaultWriteLock } from './vault-mutex';
 import {
   collectPageIdentityMoves,
   migratePageIdentityCaches,
@@ -309,9 +311,11 @@ export function validateChangeset(
 }
 
 export interface SourceLinkOps {
+  /** 采集的来源关联要跨进程恢复，随索引事务记录实际新增项。 */
+  ingest?: boolean;
   /** 每个 source → 其关联的页 slug 列表（多源：ingest 原始源 + 本次核查引用的网页源）。 */
   links: Array<{ sourceId: string; pageSlugs: string[] }>;
-  /** 提交前已写入 vault 工作树、需纳入本 commit 的额外文件路径（raw 源文件 + sidecar 初始内容），相对 vault 根。sidecar 的 linkedPages 富化（updateSourcePageLinks）发生在 commit 之后，不进入本 commit（best-effort 旁路，可由 rebuild 重建）。 */
+  /** 提交前已写入 vault 工作树的额外文件路径（raw 源文件 + sidecar 初始内容）。linkedPages 在提交后补写，供 rebuild 还原来源关联。 */
   extraStagePaths?: string[];
   /** 返回 true 表示本次真正新插入了一行（用于回滚补偿判定，重复 ingest 命中已存在的行时返回 false）。 */
   linkPageSource: (subjectId: string, pageSlug: string, sourceId: string) => boolean;
@@ -356,7 +360,7 @@ export async function applyChangeset(
   sourceOps?: SourceLinkOps,
   options: ApplyChangesetOptions = {},
 ): Promise<Changeset> {
-  const release = await acquireVaultLock();
+  const release = await acquireVaultWriteLock();
 
   try {
     options.assertCanApply?.();
@@ -446,6 +450,13 @@ export async function applyChangeset(
               }
             }
           }
+          if (sourceOps.ingest) {
+            recordIngestPublication(working.jobId, working.id, {
+              sourceIds: [...new Set(sourceOps.links.map(link => link.sourceId))],
+              inserted: insertedSourceLinks,
+              extraStagePaths: sourceOps.extraStagePaths,
+            });
+          }
         }
       });
 
@@ -468,20 +479,30 @@ export async function applyChangeset(
           .run(postHead, operationId);
       })();
 
-      // sidecar（.llm-wiki/sources/<subject>/*.json）写入放在 git commit
-      // 成功之后：commit 已落地即代表 page_sources 索引已生效，sidecar 只是
-      // 溯源展示的旁路缓存，failure 不应回滚已提交的 changeset，也天然不
-      // 需要回滚补偿（commit 前从不触碰 sidecar 文件）。
+      // 提交后才刷新来源文件。任何一个写入失败都留下整份清单，按最新索引幂等补写。
       if (sourceOps) {
+        let synced = true;
         for (const link of sourceOps.links) {
           try {
             sourceOps.updateSourcePageLinks(link.sourceId, link.pageSlugs);
           } catch (err) {
-            sourceOps.onWarning?.(
-              `Failed to update source page links for source ${link.sourceId}: ${
-                err instanceof Error ? err.message : String(err)
-              }`
-            );
+            synced = false;
+            try {
+              sourceOps.onWarning?.(
+                `Failed to update source page links for source ${link.sourceId}: ${
+                  err instanceof Error ? err.message : String(err)
+                }`
+              );
+            } catch (warningError) {
+              log.warn('Could not report a source metadata warning', warningError);
+            }
+          }
+        }
+        if (sourceOps.ingest && synced) {
+          try {
+            deleteCheckpoint(working.jobId, 'publication-links', operationId);
+          } catch (error) {
+            log.warn('Could not clear a synced source publication', error);
           }
         }
       }
@@ -491,7 +512,10 @@ export async function applyChangeset(
     } catch (err) {
       await rollbackChangeset(
         { ...working, preHead },
-        { insertedSourceLinks, unlinkPageSource: sourceOps?.unlinkPageSource }
+        {
+          ingest: sourceOps?.ingest, insertedSourceLinks,
+          unlinkPageSource: sourceOps?.unlinkPageSource, extraStagePaths: sourceOps?.extraStagePaths,
+        }
       );
       throw err;
     }
@@ -501,6 +525,10 @@ export async function applyChangeset(
 }
 
 export interface SourceLinkCompensation {
+  ingest?: boolean;
+  /** 旧版没有逐条新增清单，只能确认已回滚新页的来源。 */
+  legacySourceIds?: string[];
+  extraStagePaths?: string[];
   /** 本次 apply 期间真正新插入、需要回滚删除的 (page, source) 对。 */
   insertedSourceLinks?: Array<{ pageSlug: string; sourceId: string }>;
   /** 删除单条 (subject, page, source) 链接；缺省时不清理 page_sources（兼容旧调用方/无 sourceOps 场景）。 */
@@ -520,17 +548,21 @@ export async function rollbackChangeset(
   changeset: Changeset,
   compensation?: SourceLinkCompensation
 ): Promise<void> {
+  const publication = getIngestPublication(changeset.jobId, changeset.id);
+  const ingest = !!publication || compensation?.ingest;
+  const paths = changeset.entries.map(entry => entry.path);
   if (changeset.preHead) {
-    await restoreToHead(changeset.preHead);
+    await restoreToHead(changeset.preHead, paths, publication?.extraStagePaths ?? compensation?.extraStagePaths ?? []);
   }
 
-  // reset --hard 不删未跟踪文件：本次 create 的新页在首次 commit 前正是
+  // 重置索引不删未跟踪文件：本次 create 的新页在首次 commit 前正是
   // 未跟踪状态，必须显式清理，否则文件残留磁盘，且下方重索引会把它写回 DB
   //（等于回滚失效）。preHead 为空（vault 尚无 commit）时同理，所有写入
   // 均为未跟踪文件，清理后即完成回滚。
   try {
-    await cleanUntrackedPaths(changeset.entries.map((e) => e.path));
-  } catch {
+    await cleanUntrackedPaths(paths);
+  } catch (error) {
+    if (ingest) throw error;
     // best effort — 残留文件会在下次 rebuild/lint 中暴露
   }
 
@@ -551,8 +583,30 @@ export async function rollbackChangeset(
       } else indexTouchedPages(changeset.subjectId, touchedSlugs);
     });
     reindex();
-  } catch {
+  } catch (error) {
+    if (ingest) throw error;
     // best effort
+  }
+
+  // 正常失败与重启后的回滚共用同一份新增清单。任一步失败都保留 pending，允许下次恢复。
+  if (ingest) {
+    const db = getRawDb();
+    db.transaction(() => {
+      for (const { pageSlug, sourceId } of publication?.inserted ?? compensation?.insertedSourceLinks ?? []) {
+        unlinkPageSource(changeset.subjectId, pageSlug, sourceId);
+      }
+      if (compensation?.legacySourceIds?.length) {
+        // 只移除本任务引用且回滚后确实不存在的新页关联。更新页没有旧清单，不能猜测哪些是新增的。
+        const created = changeset.entries.filter(entry => entry.action === 'create' && !entry.movedFromPath);
+        for (const slug of collectTouchedSlugs(changeset.subjectSlug, created)) {
+          if (pagesRepo.getPageBySlug(changeset.subjectId, slug)) continue;
+          for (const id of compensation.legacySourceIds) unlinkPageSource(changeset.subjectId, slug, id);
+        }
+      }
+      if (publication) deleteCheckpoint(changeset.jobId, 'publication-links', changeset.id);
+      db.prepare("UPDATE operations SET status = 'rolled-back' WHERE id = ?").run(changeset.id);
+    }).immediate();
+    return;
   }
 
   if (compensation?.insertedSourceLinks?.length && compensation.unlinkPageSource) {

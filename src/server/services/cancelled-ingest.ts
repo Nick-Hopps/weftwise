@@ -15,24 +15,29 @@ import { deleteRawSourceFiles, saveUrlSource } from '../sources/source-store';
 import { readUrlSourceReaderContent } from '../sources/source-reader';
 import { createUrlSourceIdentity, readUrlSourceReference } from '../sources/url-source';
 import { stageVaultPaths, type StagedVaultPaths } from '../wiki/maintenance-files';
+import { recoverPendingOperations } from '../wiki/recovery';
 import { acquireVaultLock } from '../wiki/vault-mutex';
 import { chunkVersion } from '../sources/preview-version';
 import { parseMultiSources, prepareIngest } from './ingest-prep';
 import { parseResearchProvenance, resolveRefetchTarget } from './ingest-retry';
+import { IngestPageConflictError, resumePageBases } from './ingest-page-turns';
 import { retryResearchIngestJob, retryResearchMultiIngestJob } from './research-approval-service';
 
 export class CancelledIngestError extends Error {
-  constructor(readonly code: 'not-found' | 'changed' | 'source-unavailable' | 'in-flight' | 'restart-required') {
+  constructor(readonly code: 'not-found' | 'changed' | 'source-unavailable' | 'in-flight' | 'restart-required' | 'page-changed') {
     super(code);
   }
 }
 
 /** 只在持有 vault 锁的 IMMEDIATE 事务中调用。锁内复查，防止提交中的旧轮次被重复采集。 */
-function readCancelled(subject: Subject, id: string) {
+function readStopped(subject: Subject, id: string, restartAttempt?: number) {
   const db = getRawDb();
   const job = jobs.getJob(id);
   if (!job || job.subjectId !== subject.id) throw new CancelledIngestError('not-found');
-  if (job.type !== 'ingest' || job.status !== 'failed' || !jobs.isCancelledResult(job.resultJson)
+  const canResume = restartAttempt === undefined
+    ? jobs.isCancelledResult(job.resultJson)
+    : !jobs.isCancelledResult(job.resultJson) && job.attemptCount === restartAttempt && !!jobs.ingestRestartReason(job);
+  if (job.type !== 'ingest' || job.status !== 'failed' || !canResume
     || db.prepare("SELECT 1 FROM operations WHERE job_id = ? AND status = 'pending'").get(id)) {
     throw new CancelledIngestError('changed');
   }
@@ -45,19 +50,33 @@ function readCancelled(subject: Subject, id: string) {
   return { job, params, lease, refs, multi };
 }
 
-export async function resumeCancelledIngest(subject: Subject, id: string, allowRestart: boolean) {
+/** 已持锁。继续和删除不能替自己解除发布保护，其他写者的临时稿则必须先恢复。 */
+async function recoverOtherPublications(subject: Subject, id: string) {
+  if (jobs.getJob(id)?.subjectId !== subject.id) throw new CancelledIngestError('not-found');
+  if (getRawDb().prepare("SELECT 1 FROM operations WHERE job_id = ? AND status = 'pending'").get(id)) {
+    throw new CancelledIngestError('changed');
+  }
+  await recoverPendingOperations();
+}
+
+export async function resumeStoppedIngest(
+  subject: Subject, id: string, { allowRestart, restartAttempt }: { allowRestart: boolean; restartAttempt?: number },
+) {
   const release = await acquireVaultLock();
   let created: string | undefined;
   try {
+    await recoverOtherPublications(subject, id);
     const db = getRawDb();
     return db.transaction(() => {
-      const { job, params, refs, multi } = readCancelled(subject, id);
+      const { job, params, refs, multi } = readStopped(subject, id, restartAttempt);
       if (db.prepare("SELECT 1 FROM operations WHERE job_id = ? AND status = 'applied'").get(id)) {
         throw new CancelledIngestError('changed');
       }
       const provenance = parseResearchProvenance(params.researchProvenance);
       if (params.researchProvenance !== undefined && !provenance) throw new CancelledIngestError('changed');
-      let restart = !jobs.isCancelRequested(id) || !getProgress(id);
+      // 失败后再取消仍保留原始错误。有些冲突发生在写入页面基准之前，不能只看断点。
+      const reason = jobs.ingestRestartReason(job);
+      let restart = restartAttempt !== undefined || !!reason || !jobs.isCancelRequested(id) || !getProgress(id);
       // 上一次校验后可能在排队期间再次停止，最新事件只有 job:retrying。
       const previous = params.resumeSourceVersions;
       const original = multi && !restart
@@ -98,7 +117,16 @@ export async function resumeCancelledIngest(subject: Subject, id: string, allowR
           if (original?.get(source.id) !== versions[source.id]) restart = true;
         }
       }
-      if (restart && !allowRestart) throw new CancelledIngestError('restart-required');
+      if (!restart) {
+        try {
+          resumePageBases(subject, job);
+        } catch (error) {
+          if (!(error instanceof IngestPageConflictError)) throw error;
+          if (!allowRestart) throw new CancelledIngestError('page-changed');
+          restart = true;
+        }
+      }
+      if (restart && !allowRestart) throw new CancelledIngestError(reason ?? 'restart-required');
       if (restart) deleteCheckpoints(id);
       if (multi) params.resumeSourceVersions = versions;
       if (refetchUrl) {
@@ -140,8 +168,9 @@ export async function deleteCancelledIngest(subject: Subject, id: string) {
   let staged: StagedVaultPaths | undefined;
   try {
     const db = getRawDb();
+    await recoverOtherPublications(subject, id);
     const result = db.transaction(() => {
-      const { params, refs, lease } = readCancelled(subject, id);
+      const { params, refs, lease } = readStopped(subject, id);
       // 已落盘但还未随 Wiki 提交的核查快照也属于本任务。值为 null 的外部原件仅被引用。
       if (params.webSnapshots && typeof params.webSnapshots === 'object') {
         for (const [sourceId, filename] of Object.entries(params.webSnapshots)) {

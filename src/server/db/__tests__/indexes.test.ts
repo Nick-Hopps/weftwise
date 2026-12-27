@@ -33,6 +33,19 @@ function planDetail(db: Database.Database, sql: string, ...params: unknown[]): s
 }
 
 describe('热路径查询走索引（非全表扫描）', () => {
+  it('写锁内只查未决操作的小型索引', async () => {
+    const db = await bootstrap();
+    expect(planDetail(db, "SELECT id FROM operations WHERE status = 'pending'")).toMatch(/operations_pending_idx/);
+  });
+
+  it('采集领取、轮询恢复按 job_id 检查发布记录不扫描历史操作', async () => {
+    const db = await bootstrap();
+    const detail = planDetail(db, `SELECT id FROM operations
+      WHERE job_id = ? AND status IN ('pending','applied','reverted') ORDER BY rowid DESC LIMIT 1`, 'job');
+    expect(detail).toMatch(/operations_job_idx/);
+    expect(detail).not.toMatch(/SCAN operations\b/);
+  });
+
   it('wiki_links 反向链接查找（target_subject_id, target_slug）走索引', async () => {
     const db = await bootstrap();
     const detail = planDetail(

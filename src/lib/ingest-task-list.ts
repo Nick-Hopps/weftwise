@@ -37,9 +37,22 @@ function isCancelled(result: string | null) {
   }
 }
 
+/** SSE 含任务错误码，旧任务也可能直到点击重试才由 API 返回不可续传的原因。 */
+export function ingestRestartWarning(code: unknown) {
+  if (code === 'ingest-page-changed' || code === 'page-changed') return 'ingest.pageChanged' as const;
+  if (code === 'ingest-invalid-plan' || code === 'restart-required') return 'ingest.restartWarning' as const;
+}
+export type IngestRestartWarning = ReturnType<typeof ingestRestartWarning>;
+
+export function ingestRetryRequest(allowRestart: boolean): RequestInit {
+  if (!allowRestart) return { method: 'POST' };
+  return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ allowRestart }) };
+}
+
 /** 终态标记只有 resultJson，普通事件只有 message。回放不跨重试取旧错误。 */
-export function ingestFailure(events: readonly JobStreamEvent[]) {
+export function ingestFailure(events: readonly JobStreamEvent[]): { cancelled: boolean; message: string; restartWarning?: IngestRestartWarning } {
   let message = '';
+  let restartWarning: IngestRestartWarning;
   for (let i = events.length - 1; i >= 0; i--) {
     const { type, data } = events[i];
     if (type === 'job:retrying' || type === 'job:completed') break;
@@ -47,11 +60,14 @@ export function ingestFailure(events: readonly JobStreamEvent[]) {
     if (type !== 'job:failed') continue;
     const result = typeof data.resultJson === 'string' ? data.resultJson : null;
     if (isCancelled(result)) return { cancelled: true, message: '' };
-    const reason = parseJobError(result)?.message;
+    const error = parseJobError(result);
+    const detail = data.data as { code?: string } | undefined;
+    restartWarning ??= ingestRestartWarning(error?.code ?? detail?.code);
+    const reason = error?.message;
     if (!message && reason && reason !== 'Job failed') message = reason;
     if (!message && typeof data.message === 'string') message = data.message;
   }
-  return { cancelled: false, message };
+  return { cancelled: false, message, ...(restartWarning && { restartWarning }) };
 }
 
 export function ingestTaskFromJob(job: IngestJobWithProgress): IngestTask {

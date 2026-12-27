@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildFanoutInput, runPipeline, WriterConflictError } from '../orchestrator';
 import { findBareCalloutViolations } from '@/server/wiki/bare-callout';
 import { BudgetExceededError, createBudgetTracker } from '../budget';
+import { AgentCancelled } from '../agent-loop';
 import type { AgentContext, SkillTemplate, StoredChunk, IngestCheckpoint } from '../../types';
 import type { ChangesetEntry } from '@/lib/contracts';
 
@@ -1304,5 +1305,363 @@ it('实际命中核查检查点时才声明复用，不重发推理或正文', a
   expect(ctx.emit).toHaveBeenCalledWith('ingest:reused', expect.any(String), {
     slug: 'a',
     stage: 'verifier-page',
+  });
+});
+
+describe('采集多页流水线', () => {
+  const planFor = (slugs: string[]) => ({ plan: { pages: slugs.map(slug => ({
+    slug, title: slug, sourceRefs: [{ sourceId: 's', chunkIds: ['c0'] }],
+  })) } });
+  const page = (slug: string, content: string): ChangesetEntry => ({
+    action: 'create', path: 'wiki/general/' + slug + '.md', content,
+  });
+  const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+  async function prepare(slugs: string[], limit = 2) {
+    const { buildIngestSteps } = await import('../../../services/ingest-service');
+    const checkpoint = fakeCheckpoint({ plan: planFor(slugs) });
+    const ctx = ctxStub([chunk('s', 'c0', '原文')], checkpoint);
+    ctx.job.type = 'ingest';
+    ctx.subject.id = 's1';
+    ctx.budgetSnapshot.maxParallelSubAgents = limit;
+    ctx.estimateFanoutReserve = () => 100;
+    const steps = buildIngestSteps({ inline: true, level: 'standard', carryKeys: ['subjectSlug', 'existingPages'] });
+    const initialInput = { subjectSlug: 'general', existingPages: [{ slug: 'known' }, { slug: 'linked' }] };
+    const onFinalPage = vi.fn();
+    const run = () => runPipeline({ steps, ctx, resolveSkill: stubSkill, initialInput, onFinalPage });
+    return { ctx, checkpoint, run, steps, onFinalPage };
+  }
+
+  it('拒绝新计划时保留已完成的分块摘要，允许手动重试规划', async () => {
+    const { checkpoint, run } = await prepare([]);
+    checkpoint.putPlan(undefined);
+    checkpoint.putChunkSummary('s:c0', '已完成摘要');
+    mockRun.mockReset().mockResolvedValueOnce({ output: planFor(['log']) });
+    await expect(run()).rejects.toMatchObject({
+      name: 'InvalidIngestPlanError', message: expect.stringContaining('已保留分块摘要'),
+    });
+    expect(checkpoint.getPlan()).toBeUndefined();
+    expect(checkpoint.getChunkSummary('s:c0')).toBe('已完成摘要');
+    expect(mockRun).toHaveBeenCalledTimes(1);
+    mockRun.mockResolvedValueOnce({ output: planFor([]) });
+    await run();
+    expect(checkpoint.getPlan()).toEqual(planFor([]));
+    expect(mockRun).toHaveBeenCalledTimes(2);
+  });
+
+  it('并发为 1 时，等待页解锁后在下一次分发时恢复写作优先级', async () => {
+    const { ctx, steps } = await prepare(['held', 'free'], 1);
+    const blocked = new Set([0]);
+    const calls: string[] = [];
+    const turns = {
+      blocked,
+      start: async () => null,
+      refresh() { if (calls.length) blocked.clear(); },
+      wait: async () => { blocked.clear(); },
+    };
+    mockRun.mockReset().mockImplementation(async ({ skill, input }) => {
+      calls.push(skill.id + ':' + input.slug);
+      return { output: skill.id === 'ingest-writer' ? '初稿' : page(input.slug, '增强') };
+    });
+    mockRunPageVerification.mockReset().mockImplementation(async ({ input }) => {
+      calls.push('verify:' + input.slug);
+      return { output: page(input.slug, '定稿') };
+    });
+    await runPipeline({
+      ctx, steps, beginPages: () => turns, resolveSkill: stubSkill,
+      initialInput: { subjectSlug: 'general', existingPages: [] },
+    });
+    expect(calls).toEqual([
+      'ingest-writer:free', 'ingest-writer:held', 'ingest-enricher:held',
+      'ingest-enricher:free', 'verify:held', 'verify:free',
+    ]);
+  });
+
+  it('提前生成的摘要无法保存时，等待已发的写作结束，停止慢页的增强和核查', async () => {
+    const { run, ctx, checkpoint, onFinalPage } = await prepare(['slow', 'fast']);
+    const { createIngestSummaries } = await import('../../../services/reading-path-pending');
+    const service = await import('../../../services/reading-path-service');
+    const failure = new Error('SQLITE_BUSY');
+    const summary = vi.spyOn(service, 'generatePathSummaries').mockRejectedValue(failure);
+    const early = createIngestSummaries(ctx, () => 'zh');
+    onFinalPage.mockImplementation(early.onFinalPage);
+    const calls: string[] = [];
+    mockRun.mockReset().mockImplementation(async ({ skill, input }) => {
+      const { slug } = input;
+      calls.push(skill.id + ':' + slug);
+      if (skill.id === 'ingest-writer') {
+        if (slug === 'slow') await new Promise(resolve => setImmediate(resolve));
+        return { output: '草稿 ' + slug };
+      }
+      return { output: page(slug, '增强 ' + slug) };
+    });
+    mockRunPageVerification.mockReset().mockImplementation(async ({ input }) => ({
+      output: page(input.slug, '终稿 ' + input.slug),
+    }));
+    try {
+      const error = await run().catch(err => err);
+      expect(summary).toHaveBeenCalledOnce();
+      expect(calls).not.toContain('ingest-enricher:slow');
+      expect(mockRunPageVerification).toHaveBeenCalledOnce();
+      expect(checkpoint.getWriterPage('slow')?.content).toContain('草稿 slow');
+      expect(error).toBe(failure);
+    } finally {
+      await early.drain();
+      summary.mockRestore();
+    }
+  });
+
+  it('慢页仍在写作时，快页可以完成增强和核查，最终按计划序汇总', async () => {
+    const { ctx, checkpoint, run, onFinalPage } = await prepare(['slow', 'fast']);
+    const reserve = vi.spyOn(ctx.budget, 'reserve');
+    const settle = vi.spyOn(ctx.budget, 'settle');
+    ctx.retrieveRelevantPages = vi.fn(async () => ['known']);
+    const calls: string[] = [];
+    mockRun.mockReset().mockImplementation(async ({ skill, input }) => {
+      const { slug } = input;
+      calls.push(skill.id + ':' + slug);
+      expect(input.plan.pages).toHaveLength(2);
+      expect(input.relevantChunks[0].text).toBe('原文');
+      if (skill.id === 'ingest-writer') {
+        await wait(slug === 'slow' ? 100 : 10);
+        return { output: '草稿 ' + slug + ' [[linked]]' };
+      }
+      expect(input.draftContent).toContain('草稿 ' + slug);
+      expect(input.existingPages).toEqual([{ slug: 'known' }, { slug: 'linked' }]);
+      await wait(10);
+      return { output: page(slug, '增强 ' + slug) };
+    });
+    mockRunPageVerification.mockReset().mockImplementation(async ({ input }) => {
+      calls.push('verify:' + input.slug);
+      expect(input.content).toContain('增强 ' + input.slug);
+      expect(input.existingPages).toEqual([{ slug: 'known' }]);
+      await wait(10);
+      return { output: page(input.slug, '终稿 ' + input.slug) };
+    });
+    vi.useFakeTimers();
+    try {
+      const result = run();
+      await vi.advanceTimersByTimeAsync(40);
+      expect.soft(checkpoint.getVerifierPage('fast')?.content).toBe('终稿 fast');
+      expect(onFinalPage).toHaveBeenCalledWith(page('fast', '终稿 fast'), 1, expect.any(Function), expect.any(Function));
+      expect(checkpoint.getWriterPage('slow')).toBeUndefined();
+      expect(ctx.overlay.putEntries).not.toHaveBeenCalled();
+      await vi.runAllTimersAsync();
+      const outputs = [page('slow', '终稿 slow'), page('fast', '终稿 fast')];
+      expect(await result).toMatchObject({ writerOutputs: outputs });
+      expect(ctx.pending.entries).toEqual(outputs);
+      expect(onFinalPage).toHaveBeenCalledTimes(1);
+      expect(calls).toHaveLength(6);
+      expect(reserve).toHaveBeenCalledTimes(6);
+      expect(settle).toHaveBeenCalledTimes(6);
+      expect(ctx.retrieveRelevantPages).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('首错停止派发，先等另一篇在途初稿保存并结清预留，再向 Worker 返回原错', async () => {
+    const { run, ctx, checkpoint } = await prepare(['bad', 'slow', 'queued']);
+    const failed = new Error('writer failed');
+    const settle = vi.spyOn(ctx.budget, 'settle');
+    mockRun.mockReset().mockImplementation(async ({ input }) => {
+      await wait(input.slug === 'bad' ? 5 : 30);
+      if (input.slug === 'bad') throw failed;
+      return { output: '在途稿' };
+    });
+    mockRunPageVerification.mockReset();
+    vi.useFakeTimers();
+    try {
+      const finished = vi.fn();
+      const result = run().catch(err => { finished(); return err; });
+      await vi.advanceTimersByTimeAsync(10);
+      expect.soft(finished).not.toHaveBeenCalled();
+      await vi.runAllTimersAsync();
+      expect(await result).toBe(failed);
+      expect(settle).toHaveBeenCalledTimes(2);
+      expect(checkpoint.getWriterPage('slow')?.content).toContain('在途稿');
+      expect(mockRun).toHaveBeenCalledTimes(2);
+      expect(mockRunPageVerification).not.toHaveBeenCalled();
+      expect(ctx.pending.entries).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['大纲', '首节', '首节空稿', '增强护栏'])('另一页冲突后，晚返回的%s不触发后续付费请求', async mode => {
+    const { ctx, checkpoint, steps } = await prepare(['held', 'free']);
+    const plan = planFor(['held', 'free']);
+    if (mode !== '增强护栏') Object.assign(plan.plan.pages[1], { difficulties: [{ concept: 'x', difficulty: 'high' }] });
+    checkpoint.putPlan(plan);
+    const saved = vi.spyOn(checkpoint, 'putWriterSection');
+    const outline = vi.spyOn(checkpoint, 'putWriterOutline');
+    const settled = vi.spyOn(ctx.budget, 'settle');
+    const conflict = Object.assign(new Error('页面已更新'), { code: 'ingest-page-changed' });
+    const blocked = new Set([0]);
+    const turns = {
+      blocked, refresh() {},
+      async wait() { await wait(10); blocked.clear(); },
+      async start(index: number) { if (!index) throw conflict; return null; },
+    };
+    mockRun.mockReset().mockImplementation(async ({ skill }) => {
+      const id = skill.id;
+      if (id === 'ingest-writer') return { output: '初稿' };
+      if (id === 'ingest-writer-outline') {
+        if (mode === '大纲') await wait(30);
+        return { output: {
+          lead: '导语', sections: ['一', '二', '三'].map(heading => ({ heading, brief: '解释' })),
+          runningExample: null, terminology: [],
+        } };
+      }
+      await wait(30);
+      if (id === 'ingest-writer-section') return { output: mode === '首节空稿' ? '' : '正文' };
+      return { output: page('free', '> [!quiz] 检验理解\n> 问：为什么？\n> 答：因为示例。\n') };
+    });
+    vi.useFakeTimers();
+    try {
+      const result = runPipeline({
+        ctx, steps, beginPages: () => turns, resolveSkill: stubSkill,
+        initialInput: { subjectSlug: 'general', existingPages: [] },
+      }).catch(error => error);
+      await vi.runAllTimersAsync();
+      expect(await result).toBe(conflict);
+      const calls = mode === '增强护栏' ? ['ingest-writer', 'ingest-enricher']
+        : mode === '大纲' ? ['ingest-writer-outline'] : ['ingest-writer-outline', 'ingest-writer-section'];
+      expect(mockRun.mock.calls.map(([args]) => args.skill.id)).toEqual(calls);
+      expect(outline).toHaveBeenCalledTimes(mode === '增强护栏' ? 0 : 1);
+      expect(saved).toHaveBeenCalledTimes(mode === '首节' ? 1 : 0);
+      expect(settled).toHaveBeenCalledTimes(mode === '增强护栏' ? 2 : 1);
+      expect(ctx.pending.entries).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('等待预算的页被失败页唤醒时不再调用模型，释放已经获得的额度', async () => {
+    const { run, ctx } = await prepare(['bad', 'waiting']);
+    ctx.estimateFanoutReserve = () => ctx.budgetSnapshot.maxTokensPerJob;
+    const settle = vi.spyOn(ctx.budget, 'settle');
+    mockRun.mockReset().mockRejectedValue(new Error('first failed'));
+    await expect(run()).rejects.toThrow('first failed');
+    expect(mockRun).toHaveBeenCalledTimes(1);
+    expect(settle).toHaveBeenCalledTimes(2);
+    const reservation = await ctx.budget.reserve(ctx.budgetSnapshot.maxTokensPerJob);
+    ctx.budget.settle(reservation, 0);
+  });
+
+  it('串行上限优先保持原阶段次序，同一页检索失败后在下一稿重试', async () => {
+    const { run, ctx, onFinalPage } = await prepare(['one', 'two'], 1);
+    const retrieve = vi.fn().mockRejectedValueOnce(new Error('busy')).mockResolvedValue(['known']);
+    ctx.retrieveRelevantPages = retrieve;
+    const calls: string[] = [];
+    mockRun.mockReset().mockImplementation(async ({ skill, input }) => {
+      calls.push(skill.id + ':' + input.slug);
+      if (skill.id === 'ingest-writer') return { output: '初稿' };
+      expect(input.existingPages).toEqual([{ slug: 'known' }]);
+      return { output: page(input.slug, '增强') };
+    });
+    mockRunPageVerification.mockReset().mockImplementation(async ({ input }) => {
+      calls.push('verify:' + input.slug);
+      return { output: page(input.slug, '核查') };
+    });
+    await run();
+    expect(calls).toEqual([
+      'ingest-writer:one', 'ingest-writer:two', 'ingest-enricher:one', 'ingest-enricher:two',
+      'verify:one', 'verify:two',
+    ]);
+    expect(retrieve).toHaveBeenCalledTimes(3);
+    expect(onFinalPage).toHaveBeenCalledWith(page('one', '核查'), 0, expect.any(Function), expect.any(Function));
+  });
+
+  it('按页续传只运行缺失步骤，恢复资产，拒绝混入其他页的错位断点', async () => {
+    const { run, ctx, checkpoint } = await prepare(['a', 'b', 'c']);
+    const asset = {
+      action: 'create' as const, path: 'assets/general/a.webp', content: 'QUJD', auxiliary: true as const,
+      contentEncoding: 'base64' as const, auxiliaryKind: 'asset' as const, assetFor: 'a',
+    };
+    checkpoint.putWriterPage('a', page('a', 'a1'));
+    checkpoint.putEnricherPage('a', { ...page('a', 'a2'), attachments: [asset] });
+    checkpoint.putVerifierPage('a', { ...page('a', 'a3'), attachments: [asset] });
+    checkpoint.putWriterPage('b', page('b', 'b1'));
+    checkpoint.putWriterPage('c', page('a', '串页'));
+    checkpoint.putEnricherPage('c', page('c', '过期稿'));
+    checkpoint.putVerifierPage('c', page('c', '过期核查'));
+    mockRun.mockReset().mockImplementation(async ({ skill, input }) => {
+      if (skill.id === 'ingest-writer') {
+        expect(input.slug).toBe('c');
+        return { output: 'c1' };
+      }
+      expect(input.draftContent).toContain(input.slug + '1');
+      return { output: page(input.slug, input.slug + '2') };
+    });
+    mockRunPageVerification.mockReset().mockImplementation(async ({ input }) => {
+      // c 的新初稿由 writer 确定性组装，增强保留它的 frontmatter。b 沿用旧断点的纯正文。
+      expect(input.content).toBe(input.slug === 'c' ? "---\ntitle: c\nsummary: ''\ntags: []\n---\nc2" : 'b2');
+      return { output: page(input.slug, input.slug + '3') };
+    });
+    await run();
+    expect(mockRun).toHaveBeenCalledTimes(3);
+    expect(mockRunPageVerification).toHaveBeenCalledTimes(2);
+    expect(ctx.pending.entries.map(e => e.content)).toEqual(['QUJD', 'a3', 'b3', 'c3']);
+    expect(ctx.emit).toHaveBeenCalledWith('ingest:reused', expect.any(String), { slug: 'a', stage: 'verifier-page' });
+  });
+
+  it.each(['错位初稿', '缺失初稿', '错位增强'] as const)('整批技能遇到%s时不复用旧核查稿及其独占引用', async kind => {
+    const { buildIngestSteps } = await import('../../../services/ingest-service');
+    const { ctx, checkpoint } = await prepare(['a', 'b']);
+    const steps = buildIngestSteps({
+      inline: true, level: 'standard', carryKeys: ['subjectSlug', 'existingPages'], needsBatchOverlay: true,
+    });
+    checkpoint.putWriterPage('a', page('a', '初稿 A'));
+    checkpoint.putEnricherPage('a', page('a', '增强 A'));
+    checkpoint.putVerifierPage('a', page('a', '核查 A'));
+    if (kind !== '缺失初稿') checkpoint.putWriterPage('b', page(kind === '错位初稿' ? 'a' : 'b', '初稿 B'));
+    checkpoint.putEnricherPage('b', page(kind === '错位增强' ? 'a' : 'b', '旧增强 B'));
+    checkpoint.putVerifierPage('b', page('b', '旧核查 B'));
+    const source = { url: 'https://example.org/1', citedBy: ['a', 'b'], title: 'shared', fallbackContent: '1' };
+    ctx.citedSources = new Map([
+      [source.url, source],
+      ['https://example.org/2', { ...source, url: 'https://example.org/2', citedBy: ['b'] }],
+    ]);
+    checkpoint.putCitedSources([...ctx.citedSources.values()]);
+    mockRun.mockReset().mockImplementation(async ({ skill, input }) => {
+      expect(input.slug).toBe('b');
+      if (skill.id === 'ingest-writer') return { output: '新初稿 B' };
+      expect(input.draftContent).toContain(kind === '错位增强' ? '初稿 B' : '新初稿 B');
+      return { output: page('b', '新增强 B') };
+    });
+    mockRunPageVerification.mockReset().mockImplementation(async ({ input }) => {
+      expect(input.content).toContain('新增强 B');
+      return { output: page('b', '新核查 B') };
+    });
+    await runPipeline({
+      ctx, steps, resolveSkill: stubSkill, initialInput: { subjectSlug: 'general', existingPages: [] },
+      beginPages: () => ({ blocked: new Set<number>(), start: async () => null, refresh: vi.fn(), wait: vi.fn() }),
+    });
+    expect(ctx.pending.entries.map(e => e.content)).toEqual(['核查 A', '新核查 B']);
+    expect(mockRun).toHaveBeenCalledTimes(kind === '错位增强' ? 1 : 2);
+    expect(mockRunPageVerification).toHaveBeenCalledTimes(1);
+    expect(checkpoint.getCitedSources()).toEqual([{ ...source, citedBy: ['a'] }]);
+    expect([...ctx.citedSources.values()]).toEqual(checkpoint.getCitedSources());
+  });
+
+  it('拒绝计划内重复路径，未启动正文或下游请求', async () => {
+    const { run, ctx } = await prepare(['dup', 'dup']);
+    mockRun.mockReset();
+    await expect(run()).rejects.toThrow(WriterConflictError);
+    expect(mockRun).not.toHaveBeenCalled();
+    expect(ctx.pending.entries).toHaveLength(0);
+  });
+
+  it('模型返回前轮次已取消，不写本页断点、不启动后续阶段', async () => {
+    const { run, ctx, checkpoint } = await prepare(['a', 'b'], 1);
+    mockRun.mockReset().mockImplementation(async () => {
+      ctx.cancelled = () => true;
+      return { output: '取消前的模型结果' };
+    });
+    await expect(run()).rejects.toThrow(AgentCancelled);
+    expect(mockRun).toHaveBeenCalledTimes(1);
+    expect(checkpoint.getWriterPage('a')).toBeUndefined();
+    expect(ctx.pending.entries).toHaveLength(0);
   });
 });

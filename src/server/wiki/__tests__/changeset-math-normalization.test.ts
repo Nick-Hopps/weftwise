@@ -30,7 +30,7 @@ vi.mock('../../db/repos/pages-repo', () => ({
   getPageBySlug: vi.fn(() => null),
 }));
 vi.mock('../../db/repos/subjects-repo', () => ({ getById: vi.fn(), getBySlug: vi.fn() }));
-vi.mock('../vault-mutex', () => ({ acquireVaultLock: vi.fn() }));
+vi.mock('../vault-mutex', () => ({ acquireVaultWriteLock: vi.fn() }));
 
 import { createChangeset } from '../wiki-transaction';
 

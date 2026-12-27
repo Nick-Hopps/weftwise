@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { IngestResult } from '@/lib/contracts';
+import type { ChangesetEntry, IngestResult } from '@/lib/contracts';
 import { UrlAuthenticationRequiredError } from '../../sources/url-fetcher';
 
 const mockStart = vi.hoisted(() => vi.fn<() => string | undefined>());
@@ -135,9 +135,10 @@ vi.mock('../../agents/runtime/commit-pending', () => ({
 }));
 
 // overlay.readPage 会触碰 fs/vault —— finalize 读现有 index/log 时用，stub 成"不存在"。
+const mockOverlayRead = vi.fn<(subject: string, slug: string) => Promise<{ markdown: string } | null>>(async () => null);
 vi.mock('../../agents/runtime/overlay-vault', () => ({
   createOverlayVault: () => ({
-    readPage: async () => null,
+    readPage: mockOverlayRead,
     search: async () => [],
     putEntries: () => {},
     snapshot: () => ({}),
@@ -145,6 +146,15 @@ vi.mock('../../agents/runtime/overlay-vault', () => ({
 }));
 
 let mockCheckpointHasAny = false;
+const mockPageStates = vi.hoisted(() => vi.fn(() => ({
+  states: [] as { slug: string; data: string }[], legacy: [],
+})));
+vi.mock('../../db/repos/checkpoints-repo', () => ({ ingestPageStates: mockPageStates }));
+vi.mock('../../db/repos/operations-repo', () => ({ pageReadVersion: () => '' }));
+const mockReleaseVault = vi.hoisted(() => vi.fn());
+const mockAcquireVault = vi.hoisted(() => vi.fn(async () => mockReleaseVault));
+vi.mock('../../wiki/vault-mutex', () => ({ acquireVaultWriteLock: mockAcquireVault }));
+vi.mock('../../wiki/wiki-store', () => ({ readPageRawInSubject: () => null }));
 const mockCheckpointClear = vi.fn();
 const mockCitedSources = vi.fn<() => import('../../agents/types').CitedSource[]>(() => []);
 vi.mock('../../agents/runtime/checkpoint', () => ({
@@ -164,9 +174,10 @@ vi.mock('../../agents/runtime/checkpoint', () => ({
 }));
 
 let mockSkillVersion = 9; // 流水线要求 ingest-enricher v9+（callout/配图锚定 difficulties 难点）
+let mockBatchSkill = '';
 vi.mock('../../worker-runtime', () => ({
   getRuntimeRegistries: () => ({
-    skillRegistry: { get: (id: string) => ({ id, name: id, description: '', version: mockSkillVersion, tools: [], canDispatch: [], systemPrompt: '' }), list: () => [], degraded: () => [] },
+    skillRegistry: { get: (id: string) => ({ id, name: id, description: '', version: mockSkillVersion, tools: id === mockBatchSkill ? ['wiki.read'] : [], canDispatch: [], systemPrompt: '' }), list: () => [], degraded: () => [] },
     toolRegistry: { register: vi.fn(), resolve: vi.fn(() => []), get: vi.fn() },
   }),
 }));
@@ -190,6 +201,8 @@ vi.mock('../../search/web-search', () => ({
 }));
 
 // 学习路线：LLM 调用与 vault 清单读取全部替换，避免测试触发真实模型或读真实 vault。
+const mockSummaryRequest = vi.hoisted(() => vi.fn());
+vi.mock('../../llm/provider-registry', () => ({ generateStructuredOutput: mockSummaryRequest }));
 const readingPath = vi.hoisted(() => ({
   generatePathSummaries: vi.fn(async () => new Map<string, string>()),
   computeReadingPath: vi.fn(async (input: { previousOrder: readonly string[] }) => ({
@@ -198,6 +211,7 @@ const readingPath = vi.hoisted(() => ({
   readReadingPath: vi.fn(() => ({ order: [] as string[], exists: false })),
 }));
 vi.mock('../reading-path-service', () => ({
+  SUMMARY_CONCURRENCY: 4,
   generatePathSummaries: readingPath.generatePathSummaries,
   computeReadingPath: readingPath.computeReadingPath,
 }));
@@ -232,6 +246,7 @@ describe('ingest-service', () => {
     mockSubjectState.descriptionGenerated = false;
     mockLoadedKind = 'raw';
     mockCheckpointHasAny = false;
+    mockReleaseVault.mockClear();
     mockCheckpointClear.mockClear();
     mockUpdateSourceChunks.mockClear();
     mockUpdateSourcePresentation.mockClear();
@@ -291,9 +306,9 @@ describe('ingest-service', () => {
   describe('学习路线收尾', () => {
     const PAGE_A = ['---', 'title: A', 'summary: sum a', 'tags: []', '---', '', 'A 的正文', ''].join('\n');
 
-    function pipelineWritingPageA() {
+    function pipelineWritingPageA(action: 'create' | 'update' = 'create') {
       mockRunPipeline.mockImplementationOnce((async (args: { ctx: { pending: { entries: unknown[] } } }) => {
-        args.ctx.pending.entries.push({ action: 'create', path: 'wiki/general/a.md', content: PAGE_A });
+        args.ctx.pending.entries.push({ action, path: 'wiki/general/a.md', content: PAGE_A });
         return {
           plan: { pages: [{ slug: 'a', title: 'A', summary: 'sum a' }] },
           subjectSlug: 'general',
@@ -328,6 +343,112 @@ describe('ingest-service', () => {
       pipelineWritingPageA();
       await handlers.get('ingest')!(makeJob(), vi.fn());
       expect(enqueueMocks.tryEnqueueReadingPath).not.toHaveBeenCalled();
+    });
+
+    it.each([true, false])('旧页读取失败后只结算首批 4 个摘要，不再领取后 5 个（提前生成 %s）', async early => {
+      const { generatePathSummaries } = await vi.importActual<typeof import('../reading-path-service')>('../reading-path-service');
+      readingPath.generatePathSummaries.mockImplementation(generatePathSummaries as never);
+      const failed = new Error('EACCES');
+      mockOverlayRead.mockRejectedValueOnce(failed);
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const settled = vi.fn();
+      mockSummaryRequest.mockReset().mockImplementation(async () => {
+        await gate;
+        settled();
+        return { pathSummary: '摘要' };
+      });
+      mockRunPipeline.mockImplementationOnce((async (args: {
+        ctx: { pending: { entries: ChangesetEntry[] } };
+        onFinalPage: (entry: ChangesetEntry, spare: number, check: () => void) => void;
+      }) => {
+        const pages = Array.from({ length: 9 }, (_, i) => ({ slug: 'a' + i, title: 'A' + i, summary: '' }));
+        for (const page of pages) {
+          const entry: ChangesetEntry = { action: 'create', path: 'wiki/general/' + page.slug + '.md', content: PAGE_A };
+          args.ctx.pending.entries.push(entry);
+          if (early) args.onFinalPage(entry, 2, vi.fn());
+        }
+        return { plan: { pages }, sources: [{ sourceId: 'src1', filename: 'doc.txt' }] };
+      }) as never);
+      const result = handlers.get('ingest')!(makeJob(), vi.fn()).catch((err: unknown) => err);
+      await new Promise(resolve => setImmediate(resolve));
+      expect.soft(mockSummaryRequest).toHaveBeenCalledTimes(4);
+      release();
+      expect(await result).toBe(failed);
+      expect(settled).toHaveBeenCalledTimes(4);
+      expect(mockSummaryRequest).toHaveBeenCalledTimes(4);
+      expect(readingPath.computeReadingPath).not.toHaveBeenCalled();
+      expect(mockCommitPending).not.toHaveBeenCalled();
+    });
+
+    it('等待收尾锁时提前摘要的断点保存失败，不再发起 Tavily 取文', async () => {
+      const { extractContent } = await import('../../search/web-search');
+      vi.mocked(extractContent).mockClear();
+      mockCitedSources.mockReturnValueOnce([{
+        title: '引用', citedBy: ['a'], fallbackContent: '摘要', url: 'https://example.org/early',
+      }]);
+      const failure = new Error('SQLITE_BUSY');
+      let rejectSummary!: (reason: Error) => void;
+      readingPath.generatePathSummaries.mockImplementationOnce(() =>
+        new Promise<never>((_, reject) => { rejectSummary = reject; }));
+      mockRunPipeline.mockImplementationOnce((async (args: {
+        ctx: { pending: { entries: ChangesetEntry[] } };
+        onFinalPage: (entry: ChangesetEntry, spare: number, check: () => void) => void;
+      }) => {
+        const entry: ChangesetEntry = { action: 'create', path: 'wiki/general/a.md', content: PAGE_A };
+        args.ctx.pending.entries.push(entry);
+        args.onFinalPage(entry, 1, vi.fn());
+        mockAcquireVault.mockImplementationOnce(async () => {
+          rejectSummary(failure);
+          await new Promise(resolve => setImmediate(resolve));
+          return mockReleaseVault;
+        });
+        return { plan: { pages: [{ slug: 'a', title: 'A' }] } };
+      }) as never);
+      await expect(handlers.get('ingest')!(makeJob(), vi.fn())).rejects.toBe(failure);
+      expect(extractContent).not.toHaveBeenCalled();
+      expect(readingPath.computeReadingPath).not.toHaveBeenCalled();
+      expect(mockCommitPending).not.toHaveBeenCalled();
+    });
+
+    it('排序摘要、旧页读取与引用抓取可以交叠，保存要等到它们全部完成', async () => {
+      const { extractContent } = await import('../../search/web-search');
+      const { saveRawSource } = await import('../../sources/source-store');
+      const url = 'https://example.org/parallel';
+      mockCitedSources.mockReturnValueOnce([{ title: '引用', citedBy: ['a'], fallbackContent: '摘要', url }]);
+      vi.mocked(saveRawSource).mockClear();
+      mockOverlayRead.mockClear();
+      let releaseSummary!: () => void;
+      let releaseFetch!: () => void;
+      const summary = new Promise<void>(resolve => { releaseSummary = resolve; });
+      const fetch = new Promise<void>(resolve => { releaseFetch = resolve; });
+      const started: string[] = [];
+      readingPath.generatePathSummaries.mockImplementationOnce(async () => {
+        started.push('summary');
+        await summary;
+        return new Map([['a', '摘要']]);
+      });
+      vi.mocked(extractContent).mockImplementationOnce(async () => {
+        started.push('fetch');
+        await fetch;
+        return [{ url, content: '引用全文' }];
+      });
+      pipelineWritingPageA();
+      const pending = handlers.get('ingest')!(makeJob(), vi.fn());
+      await new Promise(resolve => setImmediate(resolve));
+      expect.soft(new Set(started)).toEqual(new Set(['summary', 'fetch']));
+      expect.soft(mockOverlayRead).toHaveBeenCalledWith('general', 'existing-a');
+      expect(mockOverlayRead).not.toHaveBeenCalledWith('general', 'a');
+      expect(readingPath.computeReadingPath).not.toHaveBeenCalled();
+      releaseSummary();
+      await new Promise(resolve => setImmediate(resolve));
+      expect(readingPath.computeReadingPath).toHaveBeenCalledTimes(1);
+      expect(saveRawSource).not.toHaveBeenCalled();
+      expect(mockCommitPending).not.toHaveBeenCalled();
+      releaseFetch();
+      await pending;
+      expect(saveRawSource).toHaveBeenCalledTimes(1);
+      expect(mockCommitPending).toHaveBeenCalledTimes(1);
     });
 
     it('M1：本批页摘要生成失败时，用 pending 内容里已有的 pathSummary 参与排序', async () => {
@@ -394,6 +515,33 @@ describe('ingest-service', () => {
       const orderFile = supplied.find((e) => e.path === '.llm-wiki/reading-path/general/order.json')!;
       expect(JSON.parse(orderFile.content).order).toEqual(['existing-a', 'a']);
       expect(emit).toHaveBeenCalledWith('ingest:warn', expect.stringContaining('order boom'), expect.anything());
+    });
+
+    it.each(['none', 'full', 'fallback', 'throw'])('排序期间另一任务已重排，%s 保留新清单中已有页的相对顺序', async mode => {
+      const update = mode === 'none';
+      const previous = ['existing-a', 'existing-b', ...(update ? ['a'] : [])];
+      const latest = ['existing-b', 'concurrent', ...(update ? ['a'] : []), 'existing-a'];
+      pagesState.committed = true;
+      pagesState.extraAfterCommit = previous.slice(1).map(slug => ({ slug, title: slug, summary: '' }));
+      readingPath.readReadingPath.mockReturnValue({ order: previous, exists: true });
+      readingPath.computeReadingPath.mockImplementationOnce(async () => {
+        pagesState.extraAfterCommit.push({ slug: 'concurrent', title: 'Concurrent', summary: '' });
+        readingPath.readReadingPath.mockReturnValue({ order: latest, exists: true });
+        if (mode === 'throw') throw new Error('排序失败');
+        const order = mode === 'full' ? ['existing-b', 'a', 'existing-a'] : update ? previous : [...previous, 'a'];
+        return { mode, order, warnings: [] };
+      });
+      pipelineWritingPageA(update ? 'update' : 'create');
+      await handlers.get('ingest')!(makeJob(), vi.fn());
+      const supplied = (mockCommitPending.mock.calls[0] as unknown as unknown[])[1] as Array<{ path: string; content: string }>;
+      const file = supplied.find(e => e.path.endsWith('/order.json'));
+      const expected = update ? latest : mode === 'full'
+        ? ['existing-b', 'a', 'concurrent', 'existing-a'] : [...latest, 'a'];
+      if (update) expect(file).toBeUndefined();
+      else expect(JSON.parse(file!.content).order).toEqual(expected);
+      const index = supplied.find(e => e.path.endsWith('/index.md'))!.content;
+      expect([...index.matchAll(/\[\[([^|]+)\|/g)].map(match => match[1])).toEqual(expected);
+      expect(readingPath.computeReadingPath).toHaveBeenCalledTimes(1);
     });
 
     it('取消穿透：排序阶段抛 AgentCancelled 时不提交', async () => {
@@ -597,6 +745,21 @@ describe('ingest-service', () => {
       pagesState.empty = false;
     }
   });
+
+  it.each(['ingest-enricher', 'ingest-verifier', 'ingest-verifier-apply', 'ingest-verifier-triage'])(
+    '自定义 %s 需要读取其他页草稿时，仍按整批执行',
+    async id => {
+      mockBatchSkill = id;
+      try {
+        mockRunPipeline.mockClear();
+        await handlers.get('ingest')!(makeJob(), vi.fn());
+        const opts = (mockRunPipeline.mock.calls as unknown as [[{ steps: { afterEachPage?: boolean }[] }]])[0][0];
+        expect(opts.steps.slice(-2).map(step => step.afterEachPage)).toEqual([false, false]);
+      } finally {
+        mockBatchSkill = '';
+      }
+    },
+  );
 
   it('小文件走 inline：无 map 步，chunkRefs.content 已填全文，existingPages 实读', async () => {
     mockCleanText = '这是一段短内容。';
@@ -824,6 +987,21 @@ describe('ingest-service', () => {
     });
     await expect(handlers.get('ingest')!(job, vi.fn())).rejects.toThrow(/m2/);
     expect(mockRunPipeline).not.toHaveBeenCalled();
+  });
+
+  it('URL 自动重抓发现已写的页面消失，保留断点并在再次调用模型之前停止', async () => {
+    mockLoadedKind = 'url';
+    mockCheckpointHasAny = true;
+    mockRunPipeline.mockClear();
+    mockPageStates.mockReturnValueOnce({ states: [{ slug: 'one', data: '{"attempt":1,"base":"old"}' }], legacy: [] });
+    const job = {
+      ...makeJob(), attemptCount: 2,
+      paramsJson: JSON.stringify({ sourceId: 'url-src', filename: 'web-example.html', subjectId: 's1' }),
+    };
+    await expect(handlers.get('ingest')!(job, vi.fn())).rejects.toMatchObject({ code: 'ingest-page-changed' });
+    expect(mockReleaseVault).toHaveBeenCalledTimes(1);
+    expect(mockRunPipeline).not.toHaveBeenCalled();
+    expect(mockCheckpointClear).not.toHaveBeenCalled();
   });
 
   it('URL Source 每次重新抓取后清除旧 checkpoint，避免混用不同网页版本', async () => {

@@ -13,13 +13,26 @@ import { findBareCalloutViolations } from '../../wiki/bare-callout';
 import { degradeAllFigureSlots } from '../../wiki/figure-slot';
 import * as pagesRepo from '../../db/repos/pages-repo';
 import * as sourcesRepo from '../../db/repos/sources-repo';
-import { updateSourcePageLinks } from '../../sources/source-store';
+import { refreshSourcePageLinks, updateSourcePageLinks } from '../../sources/source-store';
 
 const PATH_RE = /^wiki\/[^/]+\/(.+?)\.md$/;
 
 function slugFromPath(path: string): string | null {
   const match = path.match(PATH_RE);
   return match ? match[1] : null;
+}
+
+/** 正常提交和崩溃恢复必须以同一规则从实际变更列出页面。 */
+export function committedPageSlugs(entries: ChangesetEntry[]) {
+  const pagesCreated = entries
+    .filter((entry) => entry.action === 'create')
+    .map((entry) => slugFromPath(entry.path))
+    .filter((slug): slug is string => slug !== null);
+  const pagesUpdated = entries
+    .filter((entry) => entry.action === 'update')
+    .map((entry) => slugFromPath(entry.path))
+    .filter((slug): slug is string => slug !== null);
+  return { pagesCreated, pagesUpdated };
 }
 
 /**
@@ -106,6 +119,8 @@ export async function commitPending(
   ctx: AgentContext,
   supplied: ChangesetEntry[],
   webSources?: { links: Array<{ sourceId: string; pageSlugs: string[] }>; extraStagePaths: string[] },
+  /** Saga 持锁登记前检查正文和元页基准。仅元页可以确定性重算。 */
+  assertPagesCurrent?: () => void,
 ): Promise<IngestResult> {
   if (ctx.committed.value) {
     throw new Error('commitPending already invoked in this run');
@@ -141,14 +156,7 @@ export async function commitPending(
     throw new Error(`Changeset validation failed:\n${validation.errors.join('\n')}`);
   }
 
-  const pagesCreated = mergedEntries
-    .filter((entry) => entry.action === 'create')
-    .map((entry) => slugFromPath(entry.path))
-    .filter((slug): slug is string => slug !== null);
-  const pagesUpdated = mergedEntries
-    .filter((entry) => entry.action === 'update')
-    .map((entry) => slugFromPath(entry.path))
-    .filter((slug): slug is string => slug !== null);
+  const { pagesCreated, pagesUpdated } = committedPageSlugs(mergedEntries);
 
   const links: Array<{ sourceId: string; pageSlugs: string[] }> = [];
   if (ctx.job.type === 'ingest') {
@@ -161,12 +169,15 @@ export async function commitPending(
 
   const extraStagePaths = webSources?.extraStagePaths ?? [];
   let sourceOps: SourceLinkOps | undefined;
-  if (links.length > 0 || extraStagePaths.length > 0) {
+  if (ctx.job.type === 'ingest' || links.length > 0 || extraStagePaths.length > 0) {
     sourceOps = {
       links,
       extraStagePaths,
       linkPageSource: sourcesRepo.linkPageSource,
-      updateSourcePageLinks,
+      ingest: ctx.job.type === 'ingest',
+      updateSourcePageLinks: ctx.job.type === 'ingest'
+        ? (id) => refreshSourcePageLinks(ctx.subject.id, id)
+        : updateSourcePageLinks,
       unlinkPageSource: sourcesRepo.unlinkPageSource,
       onWarning: (message) => ctx.emit('ingest:warn', message),
     };
@@ -177,6 +188,7 @@ export async function commitPending(
     ? await applyChangeset(changeset, sourceOps, {
         assertBaseVersion: () => {
           if (ctx.cancelled()) throw new AgentCancelled();
+          assertPagesCurrent?.();
         },
       })
     : await applyChangeset(changeset, sourceOps);

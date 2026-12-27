@@ -1,7 +1,7 @@
 /**
  * research-import coordinator：候选批准后的**取文阶段**。
  *
- * 逐候选 claim → 落 URL source 行 → 现场抓取并解析 → 成功写 reader text 置 `fetched`；
+ * 按采集并发上限逐候选 claim → 落 URL source 行 → 现场抓取并解析 → 成功写 reader text 置 `fetched`；
  * 需要登录置 `auth-required`（保留 source 行承接授权）；其它失败回滚 source 行置 `failed`。
  * 全部处理完 run 置 `awaiting-ingest`，等用户在候选弹窗确认后由
  * `POST /api/research-runs/:id/ingest` 入队**一个**多源 ingest job。本 job 不再入队 ingest。
@@ -11,6 +11,10 @@
  */
 import type { Job, ResearchCandidateIngestStatus } from '@/lib/contracts';
 import { describeErrorMessage } from '@/lib/error-format';
+import { mapConcurrent } from '@/lib/concurrency';
+import { AgentCancelled } from '../agents/runtime/errors';
+import { getIngestConcurrency } from '../db/repos/settings-repo';
+import * as queue from '../jobs/queue';
 import * as subjectsRepo from '../db/repos/subjects-repo';
 import * as sourcesRepo from '../db/repos/sources-repo';
 import * as researchRepo from '../db/repos/research-provenance-repo';
@@ -125,16 +129,26 @@ export async function runResearchImportJob(
     runId: params.runId,
     candidateCount: targetIds.length,
   });
-  for (const candidateId of targetIds) {
+  // 取文跨越多个 await。领取、回写和收口分别校验协调任务的执行权，网络请求不占写锁。
+  function inCurrentAttempt<T>(write: () => T): T {
+    let value!: T;
+    if (!queue.writeForAttempt(job.id, job.attemptCount, () => { value = write(); })) throw new AgentCancelled();
+    return value;
+  }
+  await mapConcurrent(targetIds, getIngestConcurrency(), async candidateId => {
     const snapshot = snapshotsById.get(candidateId);
     if (!snapshot) throw new Error('Research import candidate snapshot is missing');
-    const claim = researchRepo.claimResearchDelivery({
+    const claim = inCurrentAttempt(() => researchRepo.claimResearchDelivery({
       approvalId: params.approvalId,
       candidateId,
       leaseMs: DELIVERY_LEASE_MS,
-    });
-    if (!claim) continue;
+    }));
+    if (!claim) return;
     const claimToken = claim.claimToken!;
+    const renew = () => researchRepo.renewResearchDeliveryClaim({
+      approvalId: params.approvalId, candidateId, claimToken, leaseMs: DELIVERY_LEASE_MS,
+    });
+    const lost = () => emit('research-import:claim-lost', 'Research 候选租约已失效', { candidateId });
 
     let sourceId: string | null = claim.sourceId;
     let createdSource = false;
@@ -142,22 +156,13 @@ export async function runResearchImportJob(
       emit('research-import:fetching', '正在获取 Research 候选原文', { candidateId });
       if (!sourceId) {
         const lease = acquireSubjectWriteLease(subject.id);
-        const renewed = researchRepo.renewResearchDeliveryClaim({
-          approvalId: params.approvalId,
-          candidateId,
-          claimToken,
-          leaseMs: DELIVERY_LEASE_MS,
-        });
-        if (!renewed) {
-          emit('research-import:claim-lost', 'Research 候选租约已失效', { candidateId });
-          continue;
-        }
         const persisted = persistUrlSourceOnly({
           subject,
           lease,
           url: snapshot.normalizedUrl,
           transactionHooks: {
             beforePersist: (sqlite) => {
+              if (queue.isCancelRequested(job.id, job.attemptCount)) throw new AgentCancelled();
               researchRepo.assertResearchDeliveryClaimInTransaction(sqlite, {
                 approvalId: params.approvalId,
                 candidateId,
@@ -191,25 +196,16 @@ export async function runResearchImportJob(
           ? { credentials: { origin: grant.authOrigin, cookie: grant.cookie, authorization: grant.authorization } }
           : {}),
       });
-      // 抓取耗时后先续租再写回：租约已被别的 claim 接管时不能覆盖它的 source 数据
-      const stillMine = researchRepo.renewResearchDeliveryClaim({
-        approvalId: params.approvalId,
-        candidateId,
-        claimToken,
-        leaseMs: DELIVERY_LEASE_MS,
+      // 与候选续租、正文和状态写回共用短事务，不能让迟到的请求覆盖新一轮结果。
+      const fetched = inCurrentAttempt(() => {
+        if (!renew()) return null;
+        updateSourcePresentation(source.id, { title: loaded.title, description: loaded.description });
+        updateUrlSourceReaderText(source.id, loaded.cleanText);
+        return researchRepo.markResearchDeliveryFetched({
+          approvalId: params.approvalId, candidateId, claimToken, sourceId: source.id,
+        });
       });
-      if (!stillMine) {
-        emit('research-import:claim-lost', 'Research 候选租约已失效（抓取耗时过长）', { candidateId });
-        continue;
-      }
-      updateSourcePresentation(sourceId, { title: loaded.title, description: loaded.description });
-      updateUrlSourceReaderText(sourceId, loaded.cleanText);
-      const fetched = researchRepo.markResearchDeliveryFetched({
-        approvalId: params.approvalId,
-        candidateId,
-        claimToken,
-        sourceId,
-      });
+      if (fetched === null) return lost();
       if (fetched && grant && params.sourceAuthGrantId) {
         try {
           deleteSourceAuthGrant(params.sourceAuthGrantId);
@@ -224,8 +220,10 @@ export async function runResearchImportJob(
         chars: loaded.cleanText.length,
       });
     } catch (error) {
+      if (error instanceof AgentCancelled) throw error;
+      if (!inCurrentAttempt(renew)) return lost();
       if (error instanceof UrlAuthenticationRequiredError && sourceId) {
-        const recorded = researchRepo.markResearchDeliveryAuthRequired({
+        const recorded = inCurrentAttempt(() => researchRepo.markResearchDeliveryAuthRequired({
           approvalId: params.approvalId,
           candidateId,
           claimToken,
@@ -235,7 +233,7 @@ export async function runResearchImportJob(
             status: error.status,
             authOrigin: error.authOrigin,
           },
-        });
+        }));
         emit('research-import:auth-required', 'Research 候选需要登录后才能获取', {
           candidateId,
           sourceId,
@@ -243,7 +241,7 @@ export async function runResearchImportJob(
           authOrigin: error.authOrigin,
           recorded,
         });
-        continue;
+        return;
       }
       // 取文失败 = 这篇根本没采到：本次新建且尚无引用的 source 行不该留下（否则 Health 报孤立来源）。
       let rolledBack = false;
@@ -251,28 +249,30 @@ export async function runResearchImportJob(
         const source = sourcesRepo.getSource(sourceId);
         if (source) {
           try {
-            rolledBack = await rollbackUnfetchedUrlSource({ subject, source, jobId: job.id });
+            rolledBack = await rollbackUnfetchedUrlSource({
+              subject, source, jobId: job.id, attempt: job.attemptCount, researchClaimToken: claimToken,
+            });
           } catch (rollbackError) {
             console.error('[research-import] source rollback failed', rollbackError);
           }
         }
       }
-      const failed = researchRepo.failResearchDeliveryClaim({
+      const failed = inCurrentAttempt(() => researchRepo.failResearchDeliveryClaim({
         approvalId: params.approvalId,
         candidateId,
         claimToken,
         error: safeImportError(error),
         clearSourceId: rolledBack || !sourceId,
-      });
+      }));
       emit('research-import:candidate-failed', 'Research 候选原文获取失败', {
         candidateId,
         recorded: failed,
         sourceRolledBack: rolledBack,
       });
     }
-  }
+  });
 
-  const awaiting = researchRepo.markResearchRunAwaitingIngestAtomic(params.runId);
+  const awaiting = inCurrentAttempt(() => researchRepo.markResearchRunAwaitingIngestAtomic(params.runId));
   const latest = researchRepo.findResearchRunById(params.runId, params.subjectId);
   if (!latest) throw new Error('Research run disappeared after fetch coordination');
   const counts = countDeliveries(latest.deliveries.map((delivery) => delivery.status));

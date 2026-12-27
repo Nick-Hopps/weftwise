@@ -25,7 +25,8 @@ const mocks = vi.hoisted(() => ({
   })),
 }));
 
-vi.mock('ai', () => ({
+vi.mock('ai', async importOriginal => ({
+  wrapLanguageModel: (await importOriginal<typeof import('ai')>()).wrapLanguageModel,
   embedMany: mocks.embedMany,
   streamObject: mocks.streamObject,
   streamText: mocks.streamText,
@@ -217,6 +218,64 @@ describe('provider-registry usage 记账', () => {
       'findings.0.evidence: Required',
     );
     expect(mocks.streamObject.mock.calls[1][0].prompt).toBe('user');
+  });
+
+  it.each(['同批冲突', '收尾退出', '接到取消'])('提前生成的路线摘要在%s后返回无效响应，不得再发结构化重试', async reason => {
+    const { createIngestSummaries } = await import('../../services/reading-path-pending');
+    const conflict = new Error('page changed');
+    let stopped = false;
+    const early = createIngestSummaries({
+      subject: { id: 's1', slug: 'music', name: '乐理', description: '' },
+      emit: vi.fn(), cancelled: () => stopped && reason === '接到取消',
+    } as unknown as import('../../agents/types').AgentContext, () => 'zh');
+    const invalid = new NoObjectGeneratedError({
+      message: 'invalid', response: {} as never, text: '{}',
+      usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 }, finishReason: 'stop',
+    });
+    mocks.streamObject.mockImplementation(() => streamObjectResultStub({ rejectWith: invalid }));
+    early.onFinalPage({
+      action: 'create', path: 'wiki/music/a.md', content: '---\ntitle: A\n---\n\n正文',
+    }, 1, () => { if (stopped && reason === '同批冲突') throw conflict; });
+    expect(mocks.streamObject).toHaveBeenCalledOnce();
+    stopped = true;
+    if (reason !== '收尾退出') await new Promise(resolve => setImmediate(resolve));
+    await early.drain();
+    expect(mocks.streamObject).toHaveBeenCalledOnce();
+    expect(conflict.message).toBe('page changed');
+    expect(mocks.recordUsage).toHaveBeenCalledOnce();
+    expect(mocks.recordUsage).toHaveBeenCalledWith(expect.objectContaining({ inputTokens: 10, outputTokens: 5 }));
+  });
+
+  it.each(['常规摘要', '排序'])('%s 在首次请求返回无效响应前取消，也不追加请求', async phase => {
+    const { createIngestSummaries, refreshPendingPathSummaries } = await import('../../services/reading-path-pending');
+    const { computeReadingPath } = await import('../../services/reading-path-service');
+    const { AgentCancelled } = await import('../../agents/runtime/errors');
+    let cancelled = false;
+    const ctx = {
+      subject: { id: 's1', slug: 'music', name: '乐理', description: '' },
+      emit: vi.fn(), cancelled: () => cancelled,
+      pending: { entries: [{ action: 'create', path: 'wiki/music/a.md', content: '---\ntitle: A\n---\n\n正文' }] },
+    } as unknown as import('../../agents/types').AgentContext;
+    const invalid = new NoObjectGeneratedError({
+      message: 'invalid', response: {} as never, text: '{}',
+      usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 }, finishReason: 'stop',
+    });
+    mocks.streamObject.mockImplementation(() => {
+      cancelled = true;
+      return streamObjectResultStub({ rejectWith: invalid });
+    });
+    const early = createIngestSummaries(ctx, () => 'zh');
+    const result = phase === '常规摘要'
+      ? refreshPendingPathSummaries(ctx, 'zh', 'ingest:warn', early)
+      : computeReadingPath({
+          subject: ctx.subject, language: 'zh', previousOrder: ['a'], newSlugs: ['b'],
+          pages: ['a', 'b'].map(slug => ({ slug, title: slug, summary: '' })),
+          assertCanDispatch: () => { if (cancelled) throw new AgentCancelled(); },
+        });
+    const error = await result.catch(err => err);
+    expect(mocks.streamObject).toHaveBeenCalledOnce();
+    expect(error).toBeInstanceOf(AgentCancelled);
+    expect(mocks.recordUsage).toHaveBeenCalledOnce();
   });
 
   it('非结构化输出错误不重试', async () => {

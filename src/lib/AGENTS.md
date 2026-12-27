@@ -31,6 +31,7 @@
 | `contracts.ts` | 全应用领域类型与 Zod schema 单一真实源，含用量时间窗 `UsageWindow`、任务与模型分组及服务器时间趋势 `UsageReport`、云模型 `MODEL_OAUTH_PROVIDERS` 与脱敏状态 `ModelOAuthConnections`（`stored` 表示有可移除的本地记录，解密失败时不表示可用）、九种 CLI 白名单 `MODEL_CLI_IDS` 与发现响应 `ModelDiscoverySchema`，以 `ModelAccount` 区分可路由的七种客户端（含 Pi、Qwen Code、OpenCode）与 `ModelConnections` 中可主动查询的登录状态 |
 | `api-fetch.ts` | 客户端 `apiFetch` 与自动注入 `subjectId` 的 `useApiFetch()` hook |
 | `cn.ts` | `tailwind-merge` + `clsx` 类名合并器 |
+| `concurrency.ts` | `runConcurrent` 有界领取就绪项，首错停发并等待在途项，`mapConcurrent` 按输入顺序返回结果，并让各项在追加请求前检查同批首错，`joinConcurrent` 等待固定数量的并行步骤退出 |
 | `slug.ts` | 生成值和手填值共用的主题 slug 规范化、长度上限与 `SUBJECT_SLUG_RE`（与 `server/wiki/page-identity.ts` 配合） |
 | `route-params.ts` | `wikiSlugFromPath` 逐段解码阅读/编辑路径 slug |
 | `path-display.ts` | 安全解码路径 slug，并在同批结果中给同主题同名页补路径 |
@@ -88,20 +89,20 @@
 | `ask-ai-floating-panel.ts` | 悬浮问答面板定位、尺寸约束与移动 Sheet 手势阈值，快速下拉至少移动 12 px 才关闭 |
 | `ingest-input.ts` | 自动采集输入识别（纯 URL / Markdown / 文本） |
 | `ingest-draft.ts` | 按工作主题暂存与恢复采集草稿 |
-| `ingest-files.ts` | 多文件选择去重与追加（`fileKey` / `appendSelectedFiles`） |
+| `ingest-files.ts` | 多文件选择去重与追加。`uploadSelectedFiles` 最多并行上传 3 份，按 multipart 解码后的名称判断冲突，同名和版本号相关文件顺序提交。追加版本号可能超过 255 字节时，同扩展名文件顺序提交，结果按选择顺序返回 |
 | `pending-ingest-file.ts` | 首页快捷选文件到 `/ingest` 的一次性内存交接 |
 | `url-list.ts` | 多行 URL 解析、去重与 `http(s)` 前缀校验 |
 | `ingest-auth.ts` | 从持久化事件提取最新 URL 401/403 登录挑战 ID |
-| `ingest-phase.ts` | 按持久化事件流推导采集阶段与重试轮次 |
-| `ingest-studio.ts` | 采集工作台里程碑、预览轮次校验、核查稿恢复与首读存储 |
-| `ingest-task-list.ts` | 采集任务列表合并、复用回执恢复与删除、失败摘要提取。中英文文案区分继续、重跑确认和彻底删除 |
+| `ingest-phase.ts` | 按持久化事件流推导采集阶段与重试轮次，多页并行时以最早在途阶段为准 |
+| `ingest-studio.ts` | 采集工作台里程碑、同页排队提示、预览轮次校验、核查稿恢复与首读存储 |
+| `ingest-task-list.ts` | 采集任务列表合并、复用回执恢复与删除、失败摘要、重跑提示与请求参数。任务中心和采集工作台统一识别终态与重试接口返回的失效原因。中英文文案区分继续、重跑确认和彻底删除 |
 | `ingest-verification.ts` | 采集核查范围与结果的时间线文案格式化 |
 | `health-snapshot.ts` | Health 快照校验与未解决/只读 `handledFindings` 互斥检查 |
 | `research-plan.ts` | Research query/候选去重、截断、降级排序与共享上限常量 |
 | `research-question.ts` | 待研究问题去重归一化（`normalizeResearchQuestion`） |
 | `research-brief-storage.ts` | 研究提示词 sessionStorage 暂存与状态读取（隐私模式安全降级） |
 | `research-run-updated-event.ts` | Research run 更新自定义浏览器事件派发与匹配 |
-| `job-log.ts` | 任务事件过滤、时间与语气格式化。`isLogEvent` 排除合成终态，`lastLogError` 只格式化最后一条真实错误 |
+| `job-log.ts` | 任务事件过滤、错误码和摘要提取、时间与语气格式化。`isLogEvent` 排除合成终态，`lastLogError` 只格式化最后一条真实错误 |
 | `job-started-event.ts` | 客户端后台任务启动事件契约与类型映射 |
 | `workspace-navigation.ts` | 站内导航开始和工作台刷新前的浏览器事件。可能在标签页触发的刷新用 `refreshWorkspace`，使客户端筛选先同步到 App Router |
 | `tool-activity.ts` | 工具活动语义图标键、可读日志行与敏感参数脱敏 |
@@ -116,7 +117,7 @@
 | `i18n/server.ts` | 服务端读取 cookie / header locale 与 `getServerI18n()`（`server-only`） |
 | `i18n/translator.ts` | 翻译器 `createI18n` 与占位符完整性校验 |
 | `i18n/messages/index.ts` | 语言包聚合导出与 `MessageKey` 类型 |
-| `i18n/messages/en.ts` | 英文界面文案目录，含编辑预览失败提示、设置分类与模型页签搜索关键词 |
-| `i18n/messages/zh-CN.ts` | 简体中文界面文案目录，含编辑预览失败提示、设置分类与模型页签搜索关键词 |
+| `i18n/messages/en.ts` | 英文界面文案目录，含编辑预览失败提示、采集并发与子智能体设置说明、设置分类与模型页签搜索关键词 |
+| `i18n/messages/zh-CN.ts` | 简体中文界面文案目录，含编辑预览失败提示、采集并发与子智能体设置说明、设置分类与模型页签搜索关键词 |
 | `theme/graph-groups.ts` | 图谱三组标签色变量定义（独立于掌握度） |
 | `theme/read-theme-vars.ts` | 从 `document.documentElement` 读取运行时 CSS 变量 |

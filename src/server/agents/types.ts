@@ -72,6 +72,11 @@ export interface PendingChangeset {
 export interface IngestCheckpoint {
   getChunkSummary(key: string): string | undefined;
   putChunkSummary(key: string, summary: string): void;
+  /** 定稿摘要只是缓存，单独存在不构成可恢复的采集进度。 */
+  pathSummaries?: {
+    get(slug: string, inputHash: string): string | undefined;
+    put(slug: string, inputHash: string, summary: string): void;
+  };
   getPlan(): unknown | undefined;
   putPlan(output: unknown): void;
   getWriterPage(slug: string): ChangesetEntry | undefined;   // slug = plan page 身份
@@ -151,6 +156,10 @@ export interface AgentContext {
   rootRunId: string;
   parentRunId: string | null;
   cancelled: () => boolean;
+  /** 同批有其他页失败后只阻止新请求，已在途的结果仍可记账和保存断点。 */
+  assertCanDispatch?: () => void;
+  /** 必须成功的页面步骤可在模型断流时先通知同批停派，再等工具收尾。 */
+  stopDispatch?: (error: Error) => void;
   committed: { value: boolean };
   pending: PendingChangeset;
   /** 块全文存放处；key = `${sourceId}:${chunkId}`。 */
@@ -174,7 +183,7 @@ export interface AgentContext {
    * wikilink 目标（最小降级集合）——不会导致 fanout 失败。ingest-service 注入时复用
    * `search/hybrid-retrieval.ts::hybridRankSlugs`（FTS+向量 RRF，未配置嵌入自动回落纯 FTS）。
    */
-  retrieveRelevantPages?: (subjectId: string, query: string, topN: number) => Promise<string[]>;
+  retrieveRelevantPages?: (subjectId: string, query: string, topN: number, assertCanDispatch?: () => void) => Promise<string[]>;
   /**
    * 单次任务的生图尝试额度（缺省 30 次），图位填充与 enricher 的生图工具共用。
    * `runPipeline` 开始时若未注入会补上一个；子上下文经展开共享同一个对象。

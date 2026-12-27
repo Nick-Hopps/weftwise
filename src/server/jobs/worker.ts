@@ -1,5 +1,5 @@
 import * as queue from './queue';
-import { writeForAttempt } from '../db/repos/jobs-repo';
+import { deferIngestPublication, interruptedIngests, writeForAttempt } from '../db/repos/jobs-repo';
 import * as events from './events';
 import { cancelJobWithEvent, completeJobWithEvent, recordTransition } from './transition';
 import type { Job } from '@/lib/contracts';
@@ -97,10 +97,28 @@ export function registerHandler(type: string, handler: JobHandler): void {
 let cleanupFn: (() => void) | null = null;
 // 运行中任务表 jobId:attempt → type（并发调度依据）
 const runningJobs = new Map<string, string>();
+let recoveringIngests = false;
 
 /** 供 worker-entry 优雅关停 drain 用：返回当前在飞任务数 */
 export function runningJobCount(): number {
-  return runningJobs.size;
+  return runningJobs.size + Number(recoveringIngests);
+}
+
+/** 不受并发名额限制。同一进程只启动一次恢复，跨进程由 vault 锁和轮次复查保护。 */
+async function recoverIngests(): Promise<void> {
+  if (recoveringIngests) return;
+  try {
+    const candidates = interruptedIngests();
+    if (!candidates.length) return;
+    recoveringIngests = true;
+    const { recoverInterruptedIngests } = await import('./ingest-recovery');
+    const terminal = await recoverInterruptedIngests(candidates);
+    for (const id of terminal) reconcileTerminalJob(id);
+  } catch (error) {
+    console.error('[worker] ingest recovery failed', error);
+  } finally {
+    recoveringIngests = false;
+  }
 }
 
 /**
@@ -111,6 +129,8 @@ export function runningJobCount(): number {
 const NON_RETRYABLE_ERROR_NAMES = new Set([
   'BudgetExceededError',
   'WriterConflictError',
+  'IngestPageConflictError',
+  'InvalidIngestPlanError',
   'AgentCancelled',
   'SubjectError',
 ]);
@@ -213,7 +233,7 @@ async function runJob(job: Job): Promise<void> {
     return;
   }
 
-  const guardAttempt = job.type === 'ingest' || job.type === 'subject-description';
+  const guardAttempt = job.type === 'ingest' || job.type === 'research-import' || job.type === 'subject-description';
   const emit = (
     type: string,
     message: string,
@@ -240,15 +260,31 @@ async function runJob(job: Job): Promise<void> {
     if (result !== COMPLETED_IN_TRANSACTION && !completeJobWithEvent(job, result)) return;
     reconcileTerminalJob(job.id);
   } catch (error) {
+    const action = decideJobFailureAction(error, attempt, MAX_RETRIES);
     const errorMessage = describeErrorMessage(error);
+    if (job.type === 'ingest') {
+      try {
+        // 同步补偿也可能失败。由持锁恢复先判定发布结果，未提交时才执行原失败处置。
+        if (deferIngestPublication(job.id, attempt, {
+          message: errorMessage, action, retryDelay: action === 'retry' ? RETRY_DELAY_MS * attempt : 0,
+        })) {
+          console.error('[worker] ingest completion deferred', job.id, error instanceof Error ? error.name : 'UnknownError');
+          return;
+        }
+      } catch (lookupError) {
+        // 数据库仍不可用，留给租约自然到期后的发布检查。
+        console.error('[worker] could not check ingest publication', job.id, lookupError);
+        return;
+      }
+    }
     const errorData: Record<string, unknown> = { error: errorMessage };
     if (error && typeof error === 'object') {
       const e = error as Record<string, unknown>;
+      if (e.code === 'ingest-page-changed' || e.code === 'ingest-invalid-plan') errorData.code = e.code;
       if (e.finishReason) errorData.finishReason = e.finishReason;
       if (e.usage) errorData.usage = e.usage;
     }
 
-    const action = decideJobFailureAction(error, attempt, MAX_RETRIES);
     if (action === 'cancelled') {
       // 用户取消：cancel 路由通常已把 job 落终态(failed)并保留采集断点；这里幂等兜底
       // （若仍为 running 则 requestCancel 会落终态），并补发 job:cancelled 区别于失败。
@@ -306,21 +342,34 @@ export function startWorker(pollIntervalMs = 2000): () => void {
     console.error('[maintenance] pending_actions maintenance failed', err);
   }
 
+  let stopped = false;
+  let refill: ReturnType<typeof setTimeout> | undefined;
+  function fillSlots(): void {
+    const limit = getIngestConcurrency();
+    while (!stopped) {
+      // 每次领取都重新判定。空闲时先领队首，领到非采集任务后独占。
+      const decision = decideClaim([...runningJobs.values()], limit);
+      if (decision === 'none') return;
+      const job = decision === 'ingest-only' ? queue.claim('ingest') : queue.claim();
+      if (!job) return;
+
+      // 同一任务可在旧轮次退出前继续，不能让旧 finally 移除新轮次的并发计数。
+      const execution = job.id + ':' + job.attemptCount;
+      runningJobs.set(execution, job.type);
+      void runJob(job).finally(() => {
+        runningJobs.delete(execution);
+        if (stopped || job.type !== 'ingest' || refill !== undefined) return;
+        // 同一轮释放的空位合并补齐，让出事件循环，避免短任务连续完成时阻塞心跳。
+        refill = setTimeout(() => {
+          refill = undefined;
+          fillSlots();
+        }, 0);
+      });
+    }
+  }
   const intervalId = setInterval(() => {
-    // 并发调度：仅 ingest 之间可并发（上限实时读设置）；非 ingest 独占。
-    // 写入安全由 vault-mutex（进程内队列 + 跨进程文件锁）保证，git commit 排队执行。
-    const decision = decideClaim([...runningJobs.values()], getIngestConcurrency());
-    if (decision === 'none') return;
-
-    const job = decision === 'ingest-only' ? queue.claim('ingest') : queue.claim();
-    if (!job) return;
-
-    // 同一任务可在旧轮次退出前继续，不能让旧 finally 移除新轮次的并发计数。
-    const execution = job.id + ':' + job.attemptCount;
-    runningJobs.set(execution, job.type);
-    void runJob(job).finally(() => {
-      runningJobs.delete(execution);
-    });
+    void recoverIngests();
+    fillSlots();
   }, pollIntervalMs);
 
   // 基础卫生低频 tick：清扫过期 job_events/operations/llm_usage + 审批操作维护 + Research 对账。
@@ -349,6 +398,8 @@ export function startWorker(pollIntervalMs = 2000): () => void {
   }, MAINTENANCE_TICK_MS);
 
   const cleanup = () => {
+    stopped = true;
+    if (refill !== undefined) clearTimeout(refill);
     clearInterval(intervalId);
     clearInterval(maintenanceId);
     cleanupFn = null;

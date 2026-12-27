@@ -65,6 +65,16 @@ export function listAppliedForJob(jobId: string, subjectId: string): OperationRo
   return rows.map(mapRow);
 }
 
+/** 用于采集首次读取原文。目标正被写入时返回 null，否则用最新操作标识发现读取期间开始的发布。 */
+export function pageReadVersion(subjectId: string, path: string): string | null {
+  return getRawDb().prepare(`
+    SELECT CASE WHEN EXISTS (
+      SELECT 1 FROM operations o, json_each(o.changeset_json) entry
+      WHERE o.status = 'pending' AND o.subject_id = ? AND json_extract(entry.value, '$.path') = ?
+    ) THEN NULL ELSE COALESCE((SELECT id FROM operations ORDER BY rowid DESC LIMIT 1), '') END
+  `).pluck().get(subjectId, path) as string | null;
+}
+
 /** 单行（回滚 / diff 用）；不限 subject，由调用方做 subject 守卫。 */
 export function getById(id: string): OperationRow | null {
   const r = getRawDb()
@@ -97,6 +107,7 @@ export function markRevertedIfApplied(id: string, subjectId: string): boolean {
  * 注意：`operations` 表没有可靠的时间戳列（无 `created_at`），因此无法实现需求文档
  * 描述的"500 条或 90 天，取更宽者"双条件保留策略——这里退化为单条件（仅按数量，
  * 按 subject 隔离，rowid 倒序=时间倒序）。`pending` 行永不删除（崩溃恢复依赖它）。
+ * 采集尚未落终态或来源文件尚未同步时保留发布记录，用于恢复缺少的任务结果与来源关联。
  * 被删除的 operation 对应的 `/history` 时间线条目会随之消失（vault git 提交仍在，
  * 数据本身不受影响，只是无法再从 UI 上追溯/一键回滚该次操作）。
  */
@@ -105,6 +116,10 @@ export function pruneOldOperations(keepPerSubject = 500): number {
     .prepare(
       `DELETE FROM operations
        WHERE status != 'pending'
+         AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id = operations.job_id
+           AND jobs.type = 'ingest' AND jobs.status IN ('running','pending'))
+         AND NOT EXISTS (SELECT 1 FROM ingest_checkpoints cp WHERE cp.job_id = operations.job_id
+           AND cp.kind = 'publication-links' AND cp.key = operations.id)
          AND id IN (
            SELECT id FROM (
              SELECT id, ROW_NUMBER() OVER (

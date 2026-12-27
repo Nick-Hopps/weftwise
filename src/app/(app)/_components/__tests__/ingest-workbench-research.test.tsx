@@ -32,6 +32,7 @@ vi.mock('@/hooks/use-job-stream', async () => {
 
 import { setPendingIngestFile } from '@/lib/pending-ingest-file';
 import { I18nProvider } from '@/components/i18n-provider';
+import { GlobalJobTracker } from '@/components/shared/global-job-tracker';
 import { IngestWorkbench } from '../ingest-workbench';
 
 const SUBJECT_ID = 'subject-1';
@@ -391,6 +392,53 @@ describe('采集页', () => {
     expect(screen.getByRole('button', { name: label })).toBeTruthy();
   });
 
+  it.each([
+    { data: { code: 'ingest-page-changed' } },
+    { resultJson: JSON.stringify({ error: { code: 'ingest-page-changed', message: '正文冲突' } }) },
+  ])('冲突失败时提示费用，点击从头采集前不发重试请求 %s', async data => {
+    stream.status = 'failed';
+    stream.events = [{ type: 'job:failed', data }];
+    restoredJobs = [{
+      id: 'a', subjectId: SUBJECT_ID, paramsJson: '{"filename":"a.md"}', status: 'failed', createdAt: '2026-12-16',
+    }];
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    const restarts: boolean[] = [];
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url) !== '/api/jobs/a/retry') return original(url, init);
+      restarts.push(JSON.parse(String(init?.body)).allowRestart);
+      return json({ id: 'a' }, 202);
+    });
+    mount();
+    fireEvent.click(await screen.findByText('a.md'));
+    await screen.findByText(/页面已更新.*重新消耗模型额度/);
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
+    expect(restarts).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: '从头采集' }));
+    expect(restarts).toEqual([true]);
+  });
+
+  it('旧任务普通重试被拒绝时，先显示无可用进度和额度提示，显式选择从头采集后重发', async () => {
+    stream.status = 'failed';
+    stream.events = [{ type: 'job:failed', data: { message: '计划不可用' } }];
+    restoredJobs = [{
+      id: 'a', subjectId: SUBJECT_ID, paramsJson: '{"filename":"a.md"}', status: 'failed', createdAt: '2026-12-16',
+    }];
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    const bodies: unknown[] = [];
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url) !== '/api/jobs/a/retry') return original(url, init);
+      bodies.push(init?.body);
+      return init?.body ? json({ id: 'a' }, 202) : json({ code: 'restart-required' }, 409);
+    });
+    mount();
+    fireEvent.click(await screen.findByText('a.md'));
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    await screen.findByText(/没有可复用的进度.*重新消耗模型额度/);
+    expect(bodies).toEqual([undefined]);
+    fireEvent.click(screen.getByRole('button', { name: '从头采集' }));
+    expect(bodies).toEqual([undefined, JSON.stringify({ allowRestart: true })]);
+  });
+
   it('用户取消的任务显示已取消，详情不再提供重试', async () => {
     stream.status = 'failed';
     restoredJobs = [
@@ -455,7 +503,10 @@ describe('采集页', () => {
     expect(location.search).toContain('task=a');
   });
 
-  it('没有可用断点时提示消耗，取消确认不会授权从头采集', async () => {
+  it.each([
+    ['restart-required', /没有可复用的进度/],
+    ['page-changed', /页面已更新/],
+  ] as const)('%s 时提示消耗，取消确认不会授权从头采集', async (error, reason) => {
     const button = await openCancelled();
     const original = vi.mocked(fetch).getMockImplementation()!;
     const restarts: boolean[] = [];
@@ -463,10 +514,10 @@ describe('采集页', () => {
       if (String(url) !== '/api/jobs/a/resume') return original(url, init);
       const { allowRestart } = JSON.parse(String(init?.body));
       restarts.push(allowRestart);
-      return allowRestart ? json({ jobId: 'a' }, 202) : json({ error: 'restart-required' }, 409);
+      return allowRestart ? json({ jobId: 'a' }, 202) : json({ error }, 409);
     });
     fireEvent.click(button);
-    await screen.findByText(/重新消耗模型额度/);
+    expect((await screen.findByText(reason)).textContent).toMatch(/重新消耗模型额度/);
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect(restarts).toEqual([false]);
     fireEvent.click(screen.getByRole('button', { name: '继续' }));
@@ -548,6 +599,98 @@ describe('采集页', () => {
     expect(document.activeElement).toBe(tab);
     expect(screen.getByDisplayValue('正在整理的片段')).toBeTruthy();
     expect(ingestBodies).toEqual([]);
+  });
+
+  it('同批后台采集复用全局摘要与补查，保留当前 SSE 和已结束任务的状态', async () => {
+    const ids = ['a', 'b', 'c', 'd', 'e'];
+    restoredJobs = ids.map(id => ({
+      id, subjectId: SUBJECT_ID, paramsJson: JSON.stringify({ filename: id + '.md' }),
+      status: id === 'e' ? 'completed' : 'pending', createdAt: '2026-12-17',
+    }));
+    const summary = (id: string, status: string) => ({ id, status, type: 'ingest', subjectId: SUBJECT_ID, attemptCount: 1 });
+    let updated = false;
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((url, init) => {
+      if (String(url).startsWith('/api/jobs?view=overview')) return Promise.resolve(json(updated
+        ? { active: [summary('b', 'running'), summary('e', 'pending')], recent: [summary('a', 'failed'), summary('c', 'completed')], attention: [] }
+        : { active: ids.map(id => summary(id, 'pending')), recent: [], attention: [] }));
+      if (String(url).startsWith('/api/jobs?view=tracked')) return Promise.resolve(json([summary('d', 'cancelled')]));
+      return original(url, init);
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    stream.subscribed.mockClear();
+    render(
+      <QueryClientProvider client={client}>
+        <I18nProvider initialLocale="zh-CN"><GlobalJobTracker><IngestWorkbench /></GlobalJobTracker></I18nProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByText('a.md'));
+    await screen.findByRole('tab', { name: /b.md.*排队/ });
+    updated = true;
+    await act(async () => { await client.invalidateQueries({ queryKey: ['job-overview'] }); });
+    expect(await screen.findByRole('tab', { name: /b.md.*运行中/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /a.md.*排队/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /c.md.*已完成/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /d.md.*已取消/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /e.md.*已完成/ })).toBeTruthy();
+    expect(stream.subscribed.mock.calls).toEqual([['a']]);
+  });
+
+  it('全批复用时，后台任务在慢文件回执前完成也能对齐已消费的摘要和补查', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    let release!: () => void;
+    const slow = new Promise<void>(resolve => { release = resolve; });
+    const row = (id: string) => ({ id, type: 'ingest', status: 'completed', subjectId: SUBJECT_ID, attemptCount: 1 });
+    let done = false;
+    let uploads = 0;
+    let recovered = 0;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url) === '/api/ingest') {
+        const file = (init?.body as FormData).get('file') as File;
+        uploads++;
+        if (file.name === 'a.md') await slow;
+        return json({ jobId: file.name[0], reused: 'active', status: 'running' }, 202);
+      }
+      if (String(url).startsWith('/api/jobs?view=overview')) {
+        return json({ active: [], recent: done ? [row('b')] : [], attention: [] });
+      }
+      if (String(url).startsWith('/api/jobs?view=tracked')) {
+        const extra = new URL(String(url), location.href).searchParams.getAll('id').filter(id => id === 'c');
+        recovered += extra.length;
+        return json(extra.map(row));
+      }
+      return original(url, init);
+    });
+    stream.subscribed.mockClear();
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <I18nProvider initialLocale="zh-CN"><GlobalJobTracker><IngestWorkbench /></GlobalJobTracker></I18nProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findByText('读书会');
+    const files = ['a.md', 'b.md', 'c.md'].map(name => new File([name], name));
+    fireEvent.change(container.querySelector('input[type=file]')!, { target: { files } });
+    fireEvent.click(screen.getByRole('button', { name: '开始采集' }));
+    await waitFor(() => expect(uploads).toBe(3));
+    done = true;
+    const poll = () => act(async () => { await client.invalidateQueries({ queryKey: ['job-overview'] }); });
+    await poll();
+    await poll();
+    await act(async () => { release(); });
+    await screen.findByRole('tab', { name: /a.md/ });
+    await poll();
+    await poll();
+    // b 的摘要可能先渲染。等本轮补查也反映到标签上，期间无需再查一次。
+    const replies = recovered;
+    expect(replies).toBeGreaterThan(0);
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /b.md.*已完成/ })).toBeTruthy();
+      expect(screen.getByRole('tab', { name: /c.md.*已完成/ })).toBeTruthy();
+    });
+    expect(recovered).toBe(replies);
+    expect(stream.subscribed.mock.calls).toEqual([['a']]);
+    expect(uploads).toBe(3);
   });
 
   it('归档目标显示和顶栏一致的主题名称', async () => {
@@ -1079,6 +1222,36 @@ describe('采集页', () => {
     expect(screen.getByRole('tab', { name: '自动' }).getAttribute('aria-selected')).toBe('true');
     expect((screen.getByRole('textbox', { name: '添加资料' }) as HTMLTextAreaElement).value).toBe('');
     second.unmount();
+  });
+
+  it('批量上传独立推进，乱序返回仍打开选中的第一项，共用任务只记录一次', async () => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    let release!: () => void;
+    const slow = new Promise<void>(resolve => { release = resolve; });
+    const started: string[] = [];
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url) !== '/api/ingest') return original(url, init);
+      const form = init?.body as FormData;
+      const file = form.get('file') as File;
+      ingestBodies.push(Object.fromEntries(form.entries()));
+      started.push(file.name);
+      if (file.name === 'one.md') await slow;
+      if (file.name === 'two.md') return json({ jobId: 'second', reused: 'active', status: 'running' });
+      return json({ jobId: file.name === 'one.md' ? 'first' : 'second' }, 202);
+    });
+    const view = mount();
+    await screen.findByText('读书会');
+    fireEvent.change(screen.getByRole('combobox', { name: '归档到' }), { target: { value: 'b' } });
+    const files = ['one.md', 'two.md', 'three.md'].map(name => new File([name], name));
+    fireEvent.change(view.container.querySelector('input[type=file]')!, { target: { files } });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: '开始采集' }));
+    expect.soft(started).toEqual(files.map(file => file.name));
+    await act(async () => { release(); });
+    await screen.findByRole('button', { name: /继续添加/ });
+    expect(new URLSearchParams(window.location.search).get('task')).toBe('first');
+    expect(ingestBodies).toEqual(files.map(file => ({ file, subjectId: 'b', force: 'true' })));
+    expect(sessionStorage.getItem('ingest:reused:second')).toBeNull();
   });
 
   it('批量文件部分失败时保留文件模式与失败明细', async () => {

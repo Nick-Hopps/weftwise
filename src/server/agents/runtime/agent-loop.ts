@@ -2,7 +2,8 @@
 // 非流式长响应会被中转网关（taluna 等）在 ~100s 处切断返回 524；流式下持续收到字节不触发该超时。
 // 聚合后对外契约与 generate* 等价，见 llm/stream-aggregate.ts。
 import { streamObject, streamText, InvalidToolInputError, NoObjectGeneratedError, stepCountIs, type ToolSet, type ModelMessage } from 'ai';
-import { collectStreamText, collectStreamObject } from '../../llm/stream-aggregate';
+import { collectStreamText, collectStreamObject, normalizeStreamErrorPayload } from '../../llm/stream-aggregate';
+import { guardLanguageModel, isDispatchFailure, trackStreamUsage } from '../../llm/dispatch-guard';
 import { randomUUID } from 'node:crypto';
 import type { ZodSchema } from 'zod';
 import type { AgentContext, SkillTemplate } from '../types';
@@ -43,7 +44,22 @@ export async function runAgentLoop(opts: {
   ctx: AgentContext;
   input: unknown;
 }): Promise<AgentRunResult> {
-  const { skill, ctx, input } = opts;
+  const { skill, input } = opts;
+  let ownFailure: Error | undefined;
+  const { stopDispatch } = opts.ctx;
+  const ctx: AgentContext = stopDispatch ? {
+    ...opts.ctx,
+    stopDispatch(error) {
+      ownFailure = error;
+      stopDispatch(error);
+    },
+  } : opts.ctx;
+  // 规划和分块没有逐页调度器，也必须在每次 SDK 发送前检查任务本身。
+  const assertCanDispatch = ctx.job.type === 'ingest' ? () => {
+    ctx.assertCanDispatch?.();
+    if (ctx.cancelled()) throw new AgentCancelled();
+  } : ctx.assertCanDispatch;
+  assertCanDispatch?.();
   const runId = randomUUID();
   const label = inputLabel(input); // 哪页/哪块，贯穿本 run 的所有事件，便于排查
 
@@ -62,12 +78,21 @@ export async function runAgentLoop(opts: {
   const cli = createCliRun(route, {
     subjectId: ctx.subject.id,
     shouldCancel: () => ctx.cancelled(),
-    beforeStep: () => ctx.budget.assertWithin(),
+    beforeStep: () => {
+      assertCanDispatch?.();
+      ctx.budget.assertWithin();
+    },
     chargeTokens: n => ctx.budget.chargeTokens(n),
   });
   const writerBody = !!cli && ctx.job.type === 'ingest' && !skill.outputSchema
     && (skill.id === 'ingest-writer' || skill.id === 'ingest-writer-section');
-  const model = resolveModel(route, writerBody ? { ...cli.hooks, writerBody } : cli?.hooks);
+  const model = guardLanguageModel(
+    resolveModel(route, writerBody ? { ...cli.hooks, writerBody } : cli?.hooks),
+    ctx.job.type === 'ingest' ? () => {
+      assertCanDispatch?.();
+      ctx.budget.assertWithin();
+    } : assertCanDispatch,
+  );
   const declaredTools = ctx.toolRegistry.resolve(skill.tools);
   // 同批新页尚未写入，查库工具只读本批开始时的页面。不能用裁剪后的 existingPages 判断。
   const toolDefs = writerBody && ctx.emptySubjectAtIngest && readStringProperty(input, 'existingPageContent') === undefined
@@ -119,6 +144,7 @@ export async function runAgentLoop(opts: {
     if (polling?.cancelledRef.current || (cli && ctx.cancelled())) throw new AgentCancelled();
   } catch (err) {
     if (polling?.cancelledRef.current || (cli && ctx.cancelled())) throw new AgentCancelled();
+    if (!ownFailure || err !== ownFailure) assertCanDispatch?.();
     // CLI 校验错误包含原始输出，恢复与重试结束后再脱敏，避免影响 SDK 错误分类。
     if (cli) err = safeCliError(err);
     // agent 路径自行 streamObject/streamText，不经 provider-registry，故任务/模型在此标注。
@@ -137,23 +163,15 @@ export async function runAgentLoop(opts: {
   const { output } = generation;
   const { inputTokens, outputTokens, cacheHitTokens } = cli?.totals ?? generation;
 
-  runSteps.chargeStep(); // final 输出本身计 1 步
-  // CLI 每步在终态记账，API 在本次调用完成时统一结算。
-  if (!cli) {
+  // CLI 逐步记账，采集的 API 请求由 trackIngestAttempt 按尝试结算。
+  if (!cli && !generation.usageSettled) {
     ctx.budget.chargeTokens(inputTokens + outputTokens);
-    try {
-      recordUsage({
-        task: route.task,
-        model: route.model,
-        inputTokens,
-        outputTokens,
-        subjectId: ctx.subject.id,
-      });
-    } catch (err) {
-      console.warn('[usage] record failed (ignored)', err);
-    }
+    recordApiUsage(ctx, route, inputTokens, outputTokens);
   }
 
+  // SDK 可能因达到步数上限而正常返回。终态检查不可吞掉上面已经报告的用量。
+  if (ctx.job.type === 'ingest' && ctx.cancelled()) throw new AgentCancelled();
+  runSteps.chargeStep(); // final 输出本身计 1 步
   ctx.emit('agent:step', `${skill.name} produced final output${label ? `: ${label}` : ''}`, {
     runId,
     parentRunId: ctx.parentRunId,
@@ -193,6 +211,7 @@ interface GenerationResult {
   inputTokens: number;
   outputTokens: number;
   cacheHitTokens: number;
+  usageSettled?: boolean;
 }
 
 /**
@@ -248,9 +267,10 @@ async function generateStructuredResult(
   let currentMessages = messages;
 
   for (let attempt = 0; ; attempt += 1) {
+    const tracking = trackIngestAttempt(ctx, route, model);
     try {
       const result = await collectStreamObject(streamObject({
-        model,
+        model: tracking?.model ?? model,
         schema,
         messages: currentMessages,
         abortSignal,
@@ -258,13 +278,18 @@ async function generateStructuredResult(
         temperature: skill.model?.temperature ?? route.temperature,
         providerOptions: withProviderDefaults(route, { structured: true }),
       }));
+      const usage = tracking?.settle(result.usage) ?? result.usage;
       return {
         output: result.object,
-        inputTokens: result.usage?.inputTokens ?? 0,
-        outputTokens: result.usage?.outputTokens ?? 0,
+        usageSettled: !!tracking,
+        inputTokens: usage?.inputTokens ?? 0,
+        outputTokens: usage?.outputTokens ?? 0,
         cacheHitTokens: readCacheHitTokens(result.providerMetadata),
       };
     } catch (err) {
+      const stopped = isDispatchFailure(err, ctx.assertCanDispatch);
+      const usage = tracking?.settle(stopped ? undefined : errorUsage(err));
+      if (stopped) throw err;
       const recovered = recoverStructuredOutput(err, schema);
       if (recovered) {
         ctx.emit('agent:step', `${skill.name} recovered structured output`, {
@@ -277,8 +302,9 @@ async function generateStructuredResult(
         });
         return {
           output: recovered.object,
-          inputTokens: recovered.inputTokens,
-          outputTokens: recovered.outputTokens,
+          usageSettled: !!tracking,
+          inputTokens: usage?.inputTokens ?? recovered.inputTokens,
+          outputTokens: usage?.outputTokens ?? recovered.outputTokens,
           cacheHitTokens: 0, // 恢复路径（解析失败）不追踪缓存命中
         };
       }
@@ -288,12 +314,12 @@ async function generateStructuredResult(
         attempt < STRUCTURED_SCHEMA_RETRIES &&
         NoObjectGeneratedError.isInstance(err) &&
         summary.finishReason !== 'length';
-      if (!retryable) throw err;
-
-      if (!isCliRoute(route)) {
-        chargeFailedAttempt(ctx, route, readUsageToken(err, 'inputTokens'), readUsageToken(err, 'outputTokens'));
+      if (!tracking && !isCliRoute(route) && retryable) {
+        settleApiUsage(ctx, route, readUsageToken(err, 'inputTokens'), readUsageToken(err, 'outputTokens'));
       }
+      if (!retryable) throw err;
       if (ctx.cancelled()) throw new AgentCancelled();
+      ctx.assertCanDispatch?.();
       ctx.budget.assertWithin();
 
       ctx.emit('agent:step', `${skill.name} retrying structured output (${attempt + 1}/${STRUCTURED_SCHEMA_RETRIES})`, {
@@ -314,14 +340,85 @@ async function generateStructuredResult(
   }
 }
 
-/** 失败尝试的 token 当场记入预算与 Usage（Usage 记账 best-effort，与 runAgentLoop 尾部同款）。 */
-function chargeFailedAttempt(ctx: AgentContext, route: TaskRoute, inputTokens: number, outputTokens: number): void {
-  if (inputTokens + outputTokens === 0) return;
-  ctx.budget.chargeTokens(inputTokens + outputTokens);
+function recordApiUsage(ctx: AgentContext, route: TaskRoute, inputTokens: number, outputTokens: number): void {
   try {
     recordUsage({ task: route.task, model: route.model, inputTokens, outputTokens, subjectId: ctx.subject.id });
   } catch (err) {
     console.warn('[usage] record failed (ignored)', err);
+  }
+}
+
+function settleApiUsage(ctx: AgentContext, route: TaskRoute, inputTokens: number, outputTokens: number): void {
+  if (inputTokens + outputTokens === 0) return;
+  ctx.budget.chargeTokens(inputTokens + outputTokens);
+  recordApiUsage(ctx, route, inputTokens, outputTokens);
+}
+
+function trackIngestAttempt(ctx: AgentContext, route: TaskRoute, model: ResolvedModel) {
+  if (ctx.job.type !== 'ingest' || isCliRoute(route)) return;
+  return trackStreamUsage(
+    model,
+    total => recordApiUsage(ctx, route, total.inputTokens, total.outputTokens),
+    delta => ctx.budget.chargeTokens(delta.inputTokens + delta.outputTokens),
+  );
+}
+
+function errorUsage(err: unknown) {
+  return { inputTokens: readUsageToken(err, 'inputTokens'), outputTokens: readUsageToken(err, 'outputTokens') };
+}
+
+async function collectToolSteps(ctx: AgentContext, route: TaskRoute, options: Parameters<typeof streamText>[0] & { model: ResolvedModel }) {
+  const attempt = trackIngestAttempt(ctx, route, options.model);
+  if (!attempt) return { ...await collectStreamText(streamText(options)), usageSettled: false };
+  // SDK 独立运行工具，连接断开时 fullStream 可能比正在生图的 execute 更早结束。
+  // 每次尝试单独跟踪，格式重试不能与上一轮工具交叠。
+  const pending = new Set<Promise<unknown>>();
+  let failure: Error | undefined;
+  let stoppedElsewhere = false;
+  function fail(error: unknown) {
+    if (failure) return;
+    failure = error instanceof Error ? error : normalizeStreamErrorPayload(error);
+    stoppedElsewhere = isDispatchFailure(failure, ctx.assertCanDispatch);
+    if (!stoppedElsewhere && !isFinishArgsError(failure)) ctx.stopDispatch?.(failure);
+  }
+  const tools: ToolSet = { ...options.tools };
+  for (const [name, tool] of Object.entries(tools)) {
+    const execute = tool.execute;
+    if (!execute) continue;
+    tools[name] = { ...tool, execute: async (args, call) => {
+      if (failure) throw failure;
+      const task = Promise.resolve(execute(args, call));
+      pending.add(task);
+      try { return await task; } finally { pending.delete(task); }
+    } };
+  }
+  try {
+    const result = await collectStreamText(streamText({
+      ...options,
+      model: attempt.model,
+      tools,
+      // 普通 error 事件后 SDK 仍会尝试续轮。立即停派，继续消费流里的用量。
+      onError: ({ error }) => fail(error),
+      prepareStep(step) {
+        if (failure) throw failure;
+        if (step.stepNumber > 0) {
+          ctx.assertCanDispatch?.();
+          if (ctx.cancelled()) throw new AgentCancelled();
+          ctx.budget.assertWithin();
+        }
+        return options.prepareStep?.(step) ?? {};
+      },
+      onStepFinish: ({ usage }) => attempt.finishStep(usage),
+    }));
+    const totals = result.totalUsage ?? result.usage;
+    const usage = { ...totals, ...attempt.settle(totals) };
+    return { ...result, usage, usageSettled: true };
+  } catch (error) {
+    fail(error);
+    attempt.settle(stoppedElsewhere ? undefined : errorUsage(failure));
+    throw failure;
+  } finally {
+    if (pending.size) await Promise.allSettled(pending);
   }
 }
 
@@ -336,7 +433,7 @@ async function generateTextResult(
   toolSet: ToolSet,
   abortSignal?: AbortSignal,
 ): Promise<GenerationResult> {
-  const result = await collectStreamText(streamText({
+  const result = await collectToolSteps(ctx, route, {
     model,
     tools: toolSet,
     messages,
@@ -350,6 +447,10 @@ async function generateTextResult(
     // generateObject 路径的唯一步数防线，也是全路径的步数遥测来源。
     // 两者同值是有意的，不要为让 runSteps 先触发而改成 N-1。
     stopWhen: stepCountIs(ctx.budgetSnapshot.maxSteps),
+    prepareStep: () => {
+      ctx.assertCanDispatch?.();
+      return {};
+    },
     // 工具调用参数修复：部分供应商（如 DeepSeek）会在合法 JSON 参数后多吐尾随字符
     //（典型多一个 `}`），AI SDK 严格 JSON.parse 拒绝 → InvalidToolInputError。
     // 提取第一个配平 JSON 值剥离尾随垃圾后重试；仅修参数解析错误，schema 不匹配不误修。
@@ -366,10 +467,11 @@ async function generateTextResult(
       });
       return { ...toolCall, input: repaired };
     },
-  }));
+  });
   const usage = result.usage;
   return {
     output: result.text,
+    usageSettled: result.usageSettled,
     inputTokens: usage?.inputTokens ?? 0,
     outputTokens: usage?.outputTokens ?? 0,
     cacheHitTokens: readCacheHitTokens(result.providerMetadata),
@@ -422,12 +524,13 @@ async function generateCombinedResult(
     } catch (err) {
       lastError = err;
       const retryable = isFinishArgsError(err) || err instanceof NoFinishOutputError;
-      // API 失败尝试可能已报告用量。CLI 各步已经独立结算，不能在这里再扣一次。
-      if (retryable && !isCliRoute(route)) {
-        chargeFailedAttempt(ctx, route, readUsageToken(err, 'inputTokens'), readUsageToken(err, 'outputTokens'));
+      // 采集和 CLI 在收到回复时已经完成结算，不能在格式重试时重复计费。
+      if (retryable && ctx.job.type !== 'ingest' && !isCliRoute(route)) {
+        settleApiUsage(ctx, route, readUsageToken(err, 'inputTokens'), readUsageToken(err, 'outputTokens'));
       }
       if (attempt >= MAX_ATTEMPTS || !retryable) throw err;
       if (ctx.cancelled()) throw new AgentCancelled();
+      ctx.assertCanDispatch?.();
       ctx.budget.assertWithin();
       ctx.emit('agent:step', `${skill.name} retrying structured output (attempt ${attempt}/${MAX_ATTEMPTS - 1})`, {
         runId,
@@ -443,7 +546,7 @@ async function generateCombinedResult(
   throw lastError ?? new Error(`${skill.name} combined generation failed`);
 }
 
-/** 组合路径单次尝试：一次 generateText，命中 finish 即捕获结构化结果；否则尝试从文本恢复。 */
+/** 组合路径单次尝试，命中 finish 即捕获结构化结果，否则尝试从文本恢复。 */
 async function runCombinedAttempt(
   skill: SkillTemplate,
   ctx: AgentContext,
@@ -457,7 +560,7 @@ async function runCombinedAttempt(
   let captured: unknown;
   const finishSet = synthesizeFinishTool(schema, (v) => { captured = v; });
   const tools = { ...toolSet, ...finishSet };
-  const result = await collectStreamText(streamText({
+  const result = await collectToolSteps(ctx, route, {
     model,
     tools,
     messages,
@@ -468,23 +571,25 @@ async function runCombinedAttempt(
     // 是纯文本 streamText 调用（无 responseFormat json）。判成 true 会把 anthropic 的
     // structured-outputs beta header 漏到这条路径上。
     providerOptions: withProviderDefaults(route, { structured: false }),
-    // CLI 每步发起独立推理。finish 已经校验并捕获结果，不能继续重复提交。
-    stopWhen: isCliRoute(route)
+    // 采集和 CLI 在 SDK 已校验并执行 finish 后停止，避免再次推理或重复提交。
+    stopWhen: ctx.job.type === 'ingest' || isCliRoute(route)
       ? [stepCountIs(ctx.budgetSnapshot.maxSteps), () => captured !== undefined]
       : stepCountIs(ctx.budgetSnapshot.maxSteps),
     // 末步只留 finish 工具，杜绝"只读不交"：到达倒数第二步且尚未 finish 时用 activeTools
     // 收窄工具集（不用 tool_choice 强制——Claude Code 系中转会整单拒绝强制自定义工具；
     // 模型若仍以纯文本作答，由下方 recoverStructuredOutput 兜底）。
-    prepareStep: async ({ stepNumber }) =>
-      stepNumber >= ctx.budgetSnapshot.maxSteps - 1 && captured === undefined
+    prepareStep: ({ stepNumber }) => {
+      ctx.assertCanDispatch?.();
+      return stepNumber >= ctx.budgetSnapshot.maxSteps - 1 && captured === undefined
         ? { activeTools: [FINISH_TOOL_NAME] }
-        : {},
+        : {};
+    },
     experimental_repairToolCall: async ({ toolCall, error }) => {
       if (!InvalidToolInputError.isInstance(error)) return null;
       const repaired = repairToolCallArgs(toolCall.input);
       return repaired ? { ...toolCall, input: repaired } : null;
     },
-  }));
+  });
   if (captured === undefined) {
     // 兜底：模型把结构化结果写进了文本而非 finish 调用——尝试从 result.text 恢复。
     const recovered = recoverStructuredOutput({ text: result.text }, schema);
@@ -499,6 +604,7 @@ async function runCombinedAttempt(
   const usage = result.usage;
   return {
     output: captured,
+    usageSettled: result.usageSettled,
     inputTokens: usage?.inputTokens ?? 0,
     outputTokens: usage?.outputTokens ?? 0,
     cacheHitTokens: readCacheHitTokens(result.providerMetadata),

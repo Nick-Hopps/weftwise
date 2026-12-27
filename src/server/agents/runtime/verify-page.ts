@@ -1,6 +1,7 @@
 import { parseFrontmatter } from '../../wiki/frontmatter';
 import { runAgentLoop, type AgentRunResult } from './agent-loop';
 import { AgentCancelled } from './errors';
+import { isDispatchFailure } from '../../llm/dispatch-guard';
 import { BudgetExceededError } from './budget';
 import { createWebSearchClient, isWebSearchConfigured, type WebSearchResult } from '../../search/web-search';
 import { isWebUrl } from '../../search/web-search-providers';
@@ -38,22 +39,26 @@ function searchCapForPage(page: PageInput): number {
   return derivePageDepthTier(tiers) === 'deep' ? MAX_SEARCHES_DEEP : MAX_SEARCHES_NORMAL;
 }
 
+interface VerificationOptions {
+  resolveSkill: (id: string) => SkillTemplate;
+  ctx: AgentContext;
+  input: unknown;
+  /** 仅检查批次和取消状态，保留原稿不需要额外的模型额度。 */
+  checkStopped?: () => void;
+}
+
 /**
  * 逐页两段式核查：triage（挑存疑断言）→ 编排层 web 搜索 → apply（证据驱动修正）。
  * 降级：未配置/零证据 → 既有 ingest-verifier 自检 skill；triage 空 → 原样通过。
  * 返回与 runAgentLoop 同形的 AgentRunResult（token 经同一 ctx.budget 计入）。
  */
-export async function runPageVerification(opts: {
-  resolveSkill: (id: string) => SkillTemplate;
-  ctx: AgentContext;
-  input: unknown;
-}): Promise<AgentRunResult> {
+export async function runPageVerification(opts: VerificationOptions): Promise<AgentRunResult> {
   const { resolveSkill, ctx, input } = opts;
   const page = (input ?? {}) as PageInput;
 
   // 全局降级：未配置 web 搜索 → 既有自检 skill。
   if (!isWebSearchConfigured()) {
-    return selfCheckOrPassthrough({ resolveSkill, ctx, input, page });
+    return selfCheckOrPassthrough({ ...opts, page });
   }
 
   // ① triage。核查是可降级步骤：triage 自身抛错（典型是 reasoning 吃光输出预算、
@@ -63,12 +68,12 @@ export async function runPageVerification(opts: {
   try {
     triage = await runAgentLoop({ skill: resolveSkill(TRIAGE_SKILL), ctx, input });
   } catch (err) {
-    if (isControlFlowError(err)) throw err;
+    assertCanRecover(opts, err);
     ctx.emit('ingest:warn', `Verifier triage failed for ${page.slug ?? '?'} — falling back to self-check`, {
       slug: page.slug ?? null,
       error: err instanceof Error ? err.message : String(err),
     });
-    return selfCheckOrPassthrough({ resolveSkill, ctx, input, page });
+    return selfCheckOrPassthrough({ ...opts, page });
   }
   const claims = extractClaims(triage.output);
 
@@ -83,6 +88,7 @@ export async function runPageVerification(opts: {
 
   // ② 编排层搜索：query 去重 + 按档位上限（normal 3 / deep 6）+ 并发。
   const queries = dedupe(claims.map((c) => c.query)).slice(0, searchCapForPage(page));
+  ctx.assertCanDispatch?.();
   const client = createWebSearchClient();
   const settled = await Promise.allSettled(queries.map((q) => client.search(q)));
   const resultsByQuery = new Map<string, WebSearchResult[]>();
@@ -116,10 +122,11 @@ export async function runPageVerification(opts: {
 
   // 有存疑但零证据 → 退回自检（与全局降级统一收口）。
   if (!search.matched) {
-    return selfCheckOrPassthrough({ resolveSkill, ctx, input, page, search });
+    return selfCheckOrPassthrough({ ...opts, page, search });
   }
 
   // ③ apply：把 evidence（仅 snippet）喂给无 tools 结构化输出。
+  ctx.assertCanDispatch?.();
   const applyRun = await runAgentLoop({
     skill: resolveSkill(APPLY_SKILL),
     ctx,
@@ -132,7 +139,7 @@ export async function runPageVerification(opts: {
   } | undefined;
 
   const checked = checkSources(page, applied?.content, ctx, evidence.flatMap(e => e.results), applied?.citedSources);
-  if (!checked) return unverified(ctx, page, applyRun, search);
+  if (!checked) return unverified(opts, page, applyRun, search);
   const { content, cited } = checked;
 
   if (cited.length > 0) {
@@ -159,22 +166,23 @@ export async function runPageVerification(opts: {
   return { ...applyRun, output: entry };
 }
 
-/**
- * 控制流异常（取消 / job 级预算击穿）不是「这一步失败了」，必须穿透所有降级——兜成
- * passthrough 会让被中止或已击穿预算的 job 带着一堆未核查页报 completed。
- * 与 orchestrator 的 chunk-summarizer 降级同一判据（见 orchestrator.ts 的 BudgetExceeded 注释）。
- */
-function isControlFlowError(err: unknown): boolean {
-  return err instanceof AgentCancelled || err instanceof BudgetExceededError;
+// 停派可能在 SDK 实际请求前发生，也可能与在途回复的解析错误同时发生。
+// 两种情况都不能把未完成的核查当作可续传的定稿。
+function assertCanRecover(opts: VerificationOptions, err: unknown) {
+  opts.checkStopped?.();
+  if (err instanceof AgentCancelled || err instanceof BudgetExceededError || isDispatchFailure(err, opts.ctx.assertCanDispatch)) {
+    throw err;
+  }
 }
 
 type ArticleEntry = ChangesetEntry & { content: string };
 
 interface SearchCounts { flagged: number; searched: number; matched: number }
 
-function unverified(ctx: AgentContext, page: PageInput, result: AgentRunResult, search?: SearchCounts): AgentRunResult {
+function unverified(opts: VerificationOptions, page: PageInput, result: AgentRunResult, search?: SearchCounts): AgentRunResult {
+  opts.checkStopped?.();
   const output = passthroughEntry(page);
-  ctx.emit('ingest:verify', `No usable verification result for ${page.slug ?? '?'}`, {
+  opts.ctx.emit('ingest:verify', `No usable verification result for ${page.slug ?? '?'}`, {
     slug: page.slug ?? null, outcome: 'unverified', ...(search && { ...search, cited: 0 }),
   });
   return { ...result, output };
@@ -191,9 +199,9 @@ function unverified(ctx: AgentContext, page: PageInput, result: AgentRunResult, 
 function selfCheckedEntry(page: PageInput, value: unknown): ArticleEntry {
   const output = value as { edits?: unknown; content?: unknown } | null;
   if (output?.edits === undefined) {
-    // 兼容本地保留的旧版整篇自检技能。
+    // 旧版整篇自检可能只返回 content。路径和新建/更新动作始终由当前页决定。
     if (typeof output?.content !== 'string') throw new Error('Self-check returned no article');
-    return output as ArticleEntry;
+    return { ...passthroughEntry(page), content: output.content };
   }
   if (!Array.isArray(output.edits)) throw new Error('Invalid self-check edits');
   const entry = passthroughEntry(page);
@@ -219,26 +227,24 @@ function selfCheckedEntry(page: PageInput, value: unknown): ArticleEntry {
   return { ...entry, content: content + body.slice(offset) };
 }
 
-async function selfCheckOrPassthrough(opts: {
-  resolveSkill: (id: string) => SkillTemplate;
-  ctx: AgentContext;
-  input: unknown;
+async function selfCheckOrPassthrough(opts: VerificationOptions & {
   page: PageInput;
   search?: SearchCounts;
 }): Promise<AgentRunResult> {
   const { resolveSkill, ctx, input, page, search } = opts;
+  ctx.assertCanDispatch?.();
   let result: AgentRunResult | undefined;
   try {
     result = await runAgentLoop({ skill: resolveSkill(SELF_CHECK_SKILL), ctx, input });
     const output = selfCheckedEntry(page, result.output);
     const checked = checkSources(page, output.content, ctx);
-    if (!checked) return unverified(ctx, page, result, search);
+    if (!checked) return unverified(opts, page, result, search);
     ctx.emit('ingest:verify', `Self-check on ${page.slug ?? '?'} without external evidence`, {
       slug: page.slug ?? null, outcome: 'self', ...search,
     });
     return { ...result, output: { ...output, content: checked.content } };
   } catch (err) {
-    if (isControlFlowError(err)) throw err;
+    assertCanRecover(opts, err);
     // 没有上一阶段正文可原样通过时，宁可抛原异常也不要提交空页：pending 按 path
     // last-write-wins，空 content 会静默覆盖 enricher 已产出的整页。
     if (!page.content || !hasArticleBody(page.content)) throw err;
@@ -247,7 +253,7 @@ async function selfCheckOrPassthrough(opts: {
       error: err instanceof Error ? err.message : String(err),
     });
     // 已收到响应时沿用实际用量。只有运行本身失败、拿不到结果时才合成空记录。
-    return unverified(ctx, page, result ?? {
+    return unverified(opts, page, result ?? {
       runId: 'passthrough-unverified', output: null, tokensUsed: 0, stepCount: 0, cacheHitTokens: 0,
     }, search);
   }

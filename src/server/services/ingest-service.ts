@@ -1,4 +1,7 @@
 // src/server/services/ingest-service.ts
+import { isDeepStrictEqual } from 'node:util';
+import { joinConcurrent, mapConcurrent } from '@/lib/concurrency';
+import { readPageRawInSubject } from '../wiki/wiki-store';
 import { decideJobFailureAction, MAX_RETRIES, registerHandler } from '../jobs/worker';
 import { subjectReaderContext } from '../profile/subject-reader-context';
 import * as subjectsRepo from '../db/repos/subjects-repo';
@@ -49,13 +52,16 @@ import { createBudgetTracker } from '../agents/runtime/budget';
 import { createOverlayVault } from '../agents/runtime/overlay-vault';
 import { loadCheckpoint } from '../agents/runtime/checkpoint';
 import { commitPending } from '../agents/runtime/commit-pending';
+import { ingestPlanPageCount, InvalidIngestPlanError } from '../agents/runtime/ingest-plan';
 import { buildWikiPath, META_PAGE_SLUGS, parseWikiPath } from '../wiki/page-identity';
 import { parseFrontmatter } from '../wiki/frontmatter';
 import { AgentCancelled } from '../agents/runtime/errors';
 import { buildReadingPathEntry, readReadingPath } from '../reading-path/store';
 import { repairOrder } from '../reading-path/order';
-import { computeReadingPath, type ReadingPathPage } from './reading-path-service';
-import { refreshPendingPathSummaries, withCancelSignal } from './reading-path-pending';
+import { computeReadingPath, type ReadingPathMode, type ReadingPathPage } from './reading-path-service';
+import { createIngestSummaries, refreshPendingPathSummaries, withCancelSignal } from './reading-path-pending';
+import { assertIngestPageBases, beginIngestPages, loadCommittedPageBases } from './ingest-page-turns';
+import { readCommittedPage, withCommittedPages } from '../wiki/committed-pages';
 import { tryEnqueueReadingPath } from './reading-path-enqueue';
 import {
   renderIndexPage,
@@ -65,6 +71,7 @@ import {
   resolveTemplateLang,
 } from '../wiki/meta-pages';
 import {
+  attributePagesToSources,
   prepareIngest,
   parseMultiSources,
   type IngestSourceRef,
@@ -98,26 +105,6 @@ interface IngestParams {
   researchProvenance?: unknown;
 }
 
-/** 按 planner 的 sourceRefs 把页归属到 source；没标注 refs 的页保守归属全部 source。 */
-export function attributePagesToSources(
-  planPages: Array<{ slug: string; sourceRefs?: Array<{ sourceId: string }> }>,
-  sources: IngestSourceRef[],
-  committedSlugs?: Iterable<string>,
-): Record<string, string[]> {
-  const committed = committedSlugs ? new Set(committedSlugs) : null;
-  const known = new Set(sources.map((source) => source.sourceId));
-  const bySource: Record<string, string[]> = Object.fromEntries(sources.map((source) => [source.sourceId, []]));
-  for (const page of planPages) {
-    if (committed && !committed.has(page.slug)) continue;
-    const refs = (page.sourceRefs ?? []).map((ref) => ref.sourceId).filter((id) => known.has(id));
-    const targets = refs.length > 0 ? new Set(refs) : known;
-    for (const sourceId of targets) {
-      if (!bySource[sourceId].includes(page.slug)) bySource[sourceId].push(page.slug);
-    }
-  }
-  return bySource;
-}
-
 /**
  * 构造 ingest 流水线 steps。`level === 'off'` 时跳过 enricher + verify（退回纯忠实层）。
  * 抽为纯函数以便单测；handler 把 inline/level/carryKeys 传入。
@@ -126,14 +113,16 @@ export function buildIngestSteps(opts: {
   inline: boolean;
   level: AugmentationLevel;
   carryKeys: string[];
+  /** 自定义技能若读取其他草稿，必须等整批就绪。 */
+  needsBatchOverlay?: boolean;
 }): PipelineStep[] {
   const { inline, level, carryKeys } = opts;
   const augmentSteps: PipelineStep[] =
     level === 'off'
       ? []
       : [
-          { kind: 'fanout', skillId: 'ingest-enricher', fromOutput: 'plan.pages', injectPriorPageAs: 'draftContent', checkpointAs: 'enricher-page', calloutGuards: true, resolveFigureSlots: true, protectAssetImages: true },
-          { kind: 'verify', fromOutput: 'plan.pages', injectPriorPageAs: 'content', checkpointAs: 'verifier-page', protectAssetImages: true },
+          { kind: 'fanout', afterEachPage: !opts.needsBatchOverlay, skillId: 'ingest-enricher', fromOutput: 'plan.pages', injectPriorPageAs: 'draftContent', checkpointAs: 'enricher-page', calloutGuards: true, resolveFigureSlots: true, protectAssetImages: true },
+          { kind: 'verify', afterEachPage: !opts.needsBatchOverlay, fromOutput: 'plan.pages', injectPriorPageAs: 'content', checkpointAs: 'verifier-page', protectAssetImages: true },
         ];
   return [
     ...(inline
@@ -290,15 +279,17 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   // 断点续传：载入该 job 已有检查点（重试 = requeue 同一 job.id）
   const checkpoint = loadCheckpoint(job.id, job.attemptCount);
   const hadCheckpoint = checkpoint.hasAny();
-  if (loadedKind === 'url' && hadCheckpoint) {
+  const cachedPlan = checkpoint.getPlan();
+  if (cachedPlan !== undefined && ingestPlanPageCount(cachedPlan) === null) throw new InvalidIngestPlanError();
+  // 即使单 URL 重抓需要丢弃断点，也要先识别冲突，不能因自动重试额外消耗模型额度。
+  const pageBases = hadCheckpoint ? await loadCommittedPageBases(subject, job) : new Map<string, string | null>();
+  const canReuseCheckpoint = loadedKind !== 'url';
+  if (!canReuseCheckpoint && hadCheckpoint) {
     checkpoint.clear();
+    pageBases.clear();
     emit('ingest:url-refreshed', 'URL source was fetched again; cleared old checkpoint');
   }
-  const resumeProgress = loadedKind === 'url'
-    ? null
-    : hadCheckpoint
-      ? checkpoint.progress()
-      : null;
+  const resumeProgress = canReuseCheckpoint && hadCheckpoint ? checkpoint.progress() : null;
   if (resumeProgress) {
     emit(
       'ingest:resuming',
@@ -344,9 +335,12 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     'ingest-enricher': 9, 'ingest-verifier': 2,
     'ingest-verifier-triage': 2, 'ingest-verifier-apply': 3,
   };
+  let needsBatchOverlay = false;
   for (const [skillId, minVersion] of Object.entries(MIN_SKILL_VERSIONS)) {
     const s = skillRegistry.get(skillId);
     if (!s) throw new Error(`Skill not loaded: ${skillId}`);
+    if ((skillId === 'ingest-enricher' || skillId.startsWith('ingest-verifier'))
+      && s.tools?.some(tool => tool.startsWith('wiki.'))) needsBatchOverlay = true;
     if (s.version < minVersion) {
       throw new Error(
         `Skill "${skillId}" is v${s.version} but this pipeline requires v${minVersion}+. ` +
@@ -378,17 +372,12 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     // T1.5：fanout 逐页预扣按同一份预检估算折算，与 estimatedCost/reduceCostForResume 同源。
     estimateFanoutReserve: (itemCount) => estimatePerPageTokens(estimatedCost, itemCount),
     // T2.2：fanout 每页 existingPages 检索式子集裁剪，避免全量注入随库规模 O(N·M) 膨胀。
-    retrieveRelevantPages: (subjectId, query, topN) => hybridRankSlugs(subjectId, query, topN),
+    retrieveRelevantPages: hybridRankSlugs,
   };
 
-  // ⑨ 续传补源：从 checkpoint rehydrate 已核查页累积的网页引用源。新 run 为空 no-op；
-  // 续传时这些页会命中 verifier-page 检查点而跳过 verify-page（不再 record），靠此补回，
-  // 使 finalize 仍把崩溃前已核查页的网页导入为 source（闭合 I-1）。
-  for (const c of checkpoint.getCitedSources()) ctx.citedSources!.set(c.url, c);
-
-  const existingPages = pagesRepo
+  const existingPages = await withCommittedPages(() => pagesRepo
     .getAllPages(subjectId)
-    .map((p) => ({ slug: p.slug, title: p.title, summary: p.summary, tags: p.tags }));
+    .map((p) => ({ slug: p.slug, title: p.title, summary: p.summary, tags: p.tags })));
 
   ctx.emptySubjectAtIngest = existingPages.length === 0;
   const languageDirective = renderLanguageDirective(getWikiLanguage());
@@ -406,7 +395,12 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
 
   // carry 透传 key：让 planner 输出后 fanout/reviewer 仍能读到上下文（planner outputSchema 只有 plan）
   const carryKeys = ['chunkRefs', 'sources', 'subjectSlug', 'existingPages', 'outline', 'languageDirective', 'augmentationDirective', 'expositionDirective', 'sourceDirective', 'readerContext'];
-  const steps = buildIngestSteps({ inline, level: augmentationLevel, carryKeys });
+  const steps = buildIngestSteps({ inline, level: augmentationLevel, carryKeys, needsBatchOverlay });
+  // 快页可能在另一页初稿失败前完成核查。续传时若关闭增强，只采用初稿，
+  // 不能向外部服务发送旧核查稿的链接。启用核查时，重做的页面会按页清除旧引用。
+  if (steps.some(step => step.kind === 'verify')) {
+    for (const c of checkpoint.getCitedSources()) ctx.citedSources!.set(c.url, c);
+  }
 
   emit('ingest:planning', `Planning source: ${filename}`, {
     attempt: job.attemptCount,
@@ -418,63 +412,71 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   // 内容阶段（planner → writer → enricher → verifier）把每页暂存进 ctx.pending；
   // runPipeline 返回末阶段 carry（含 plan/sources/languageDirective），不在 agent 内提交。
   const readerContext = subjectReaderContext(subject.id);
-  const carry = await runPipeline({
-    steps,
-    resolveSkill: (id) => {
-      const s = skillRegistry.get(id);
-      if (!s) throw new Error(`Skill not loaded: ${id}`);
-      return s;
-    },
-    ctx,
-    initialInput: {
-      chunkRefs: inline ? fillInlineContent(prep.chunkRefs, prep.chunkStore) : prep.chunkRefs,
-      sources: sourcesForRun,
-      subjectSlug: subject.slug,
-      existingPages,
-      outline: prep.outline,
-      languageDirective,
-      augmentationDirective,
-      expositionDirective,
-      ...(sourceDirective ? { sourceDirective } : {}),
-      ...(readerContext ? { readerContext } : {}),
-    },
-  }) as {
-    plan?: {
-      pages?: Array<{
-        slug: string;
-        title: string;
-        summary?: string;
-        difficulties?: PlanPageDifficultyEntry[];
-        sourceRefs?: Array<{ sourceId: string; chunkIds?: string[] }>;
-      }>;
+  const early = createIngestSummaries(ctx, getWikiLanguage);
+  const writeArticles = async () => {
+    const carry = await runPipeline({
+      steps,
+      canReuseChunkSummaries: canReuseCheckpoint,
+      beginPages: slugs => beginIngestPages(ctx, slugs, pageBases, existingPages),
+      onFinalPage: early.onFinalPage,
+      resolveSkill: (id) => {
+        const s = skillRegistry.get(id);
+        if (!s) throw new Error(`Skill not loaded: ${id}`);
+        return s;
+      },
+      ctx,
+      initialInput: {
+        chunkRefs: inline ? fillInlineContent(prep.chunkRefs, prep.chunkStore) : prep.chunkRefs,
+        sources: sourcesForRun,
+        subjectSlug: subject.slug,
+        existingPages,
+        outline: prep.outline,
+        languageDirective,
+        augmentationDirective,
+        expositionDirective,
+        ...(sourceDirective ? { sourceDirective } : {}),
+        ...(readerContext ? { readerContext } : {}),
+      },
+    }) as {
+      plan?: {
+        pages?: Array<{
+          slug: string;
+          title: string;
+          summary?: string;
+          difficulties?: PlanPageDifficultyEntry[];
+          sourceRefs?: Array<{ sourceId: string; chunkIds?: string[] }>;
+        }>;
+      };
+      sources?: Array<{ sourceId: string; filename: string }>;
     };
-    sources?: Array<{ sourceId: string; filename: string }>;
+
+    // 多源：page_sources 按 planner 的 sourceRefs 逐源归属（commitPending 只会按单 params.sourceId 全量挂，
+    // 多源 job 没有 params.sourceId，故这里显式给出）；单源保持 commitPending 既有行为。
+    const plannedBySource = multiSources
+      ? attributePagesToSources(carry.plan?.pages ?? [], multiSources)
+      : null;
+    const sourceLinks = plannedBySource
+      ? Object.entries(plannedBySource)
+          .filter(([, slugs]) => slugs.length > 0)
+          .map(([linkedSourceId, pageSlugs]) => ({ sourceId: linkedSourceId, pageSlugs }))
+      : [];
+
+    // finalize：确定性渲染 index.md / log.md（T2.1，不再走 LLM），
+    // 然后 commitPending 把 ctx.pending（全部内容页）∪ index/log 一次性原子提交。
+    // 旧的 tool-using reviewer 阶段（在 packyapi openai-compatible 上工具死循环）已删除。
+    const result = await finalizeIngest(ctx, {
+      // 索引覆盖主题存量页和本批计划，标题、摘要与标签以定稿为准。
+      planPages: carry.plan?.pages ?? [],
+      sources: carry.sources ?? sourcesForRun,
+      subjectName: subject.name,
+      wikiLanguage: early.language(),
+      early,
+      assertArticlesCurrent: () => assertIngestPageBases(subject, pageBases),
+      sourceLinks,
+    });
+    return { carry, result, plannedBySource };
   };
-
-  // 多源：page_sources 按 planner 的 sourceRefs 逐源归属（commitPending 只会按单 params.sourceId 全量挂，
-  // 多源 job 没有 params.sourceId，故这里显式给出）；单源保持 commitPending 既有行为。
-  const plannedBySource = multiSources
-    ? attributePagesToSources(carry.plan?.pages ?? [], multiSources)
-    : null;
-  const sourceLinks = plannedBySource
-    ? Object.entries(plannedBySource)
-        .filter(([, slugs]) => slugs.length > 0)
-        .map(([linkedSourceId, pageSlugs]) => ({ sourceId: linkedSourceId, pageSlugs }))
-    : [];
-
-  // finalize：确定性渲染 index.md / log.md（T2.1，不再走 LLM），
-  // 然后 commitPending 把 ctx.pending（全部内容页）∪ index/log 一次性原子提交。
-  // 旧的 tool-using reviewer 阶段（在 packyapi openai-compatible 上工具死循环）已删除。
-  const result = await finalizeIngest(ctx, {
-    // 索引须覆盖全 subject：现有页 ∪ 本次 plan 页（按 slug 去重，plan 覆盖；排除 index/log meta 页）。
-    // tags 优先取本次实际写入内容的 frontmatter（writer/enricher/verifier 产物），
-    // 未触碰的页沿用 DB 中的既有 tags。
-    pages: mergePagesForIndex(existingPages, carry.plan?.pages ?? [], pendingPageTags(ctx)),
-    sources: carry.sources ?? sourcesForRun,
-    subjectName: subject.name,
-    wikiLanguage: getWikiLanguage(),
-    sourceLinks,
-  });
+  const { carry, result, plannedBySource } = await writeArticles().finally(early.drain);
   // 多源：把实际提交的页按 source 归属回填给 result，供 research 对账逐 delivery 记 touchedPages。
   const pagesBySource = plannedBySource
     ? attributePagesToSources(
@@ -498,9 +500,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     console.error('[ingest] failed to record difficulty priors:', err);
   }
 
-  // 成功（已 commit）→ 清除检查点；失败时不清，留给下次重试
-  checkpoint.clear();
-
+  // 等 Worker 写成功终态时一并清除断点，以便 Git 已提交但进程中断时恢复多源归属。
   // 写后触发向量回填（未配置 embedding 时 no-op）
   enqueueEmbedIndex(subject.id);
 
@@ -539,39 +539,40 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   };
 });
 
-type IndexPage = { slug: string; title: string; summary: string; tags: string[] };
+// 存量页的索引版本覆盖正文和 pathSummary，避免用过期建议重排其他任务刚更新的旧页。
+type IndexPage = { slug: string; title: string; summary: string; tags: string[]; contentHash?: string };
+// 本地文件读取与模型调用分开限流。元页冲突只在写入之前重算，避免持续改写时无限重试。
+const STORED_PAGE_READ_CONCURRENCY = 8;
+const INGEST_METADATA_RETRIES = 4;
 
-/** 合并现有页与本次 plan 页为索引页清单：按 slug 去重（plan 覆盖现有），排除 index/log meta 页。
- *  tags 优先取 `pendingTags`（本次实际写入内容的 frontmatter），未命中则沿用现有页的 tags，
- *  仍未命中（本次新建但未在 pendingTags 中，理论不应发生）则为 []。 */
+/** 计划决定本批的页序。正文更新可能保留先前的标题，元数据以最终稿为准。 */
 function mergePagesForIndex(
-  existing: Array<{ slug: string; title: string; summary: string | null; tags?: string[] }>,
+  existing: Array<{ slug: string; title: string; summary: string | null; tags?: string[]; contentHash?: string }>,
   planPages: Array<{ slug: string; title: string; summary?: string }>,
-  pendingTags: Map<string, string[]>,
+  pending: ReadonlyMap<string, IndexPage>,
 ): IndexPage[] {
   const bySlug = new Map<string, IndexPage>();
   for (const p of existing) {
-    bySlug.set(p.slug, { slug: p.slug, title: p.title, summary: p.summary ?? '', tags: pendingTags.get(p.slug) ?? p.tags ?? [] });
+    bySlug.set(p.slug, { slug: p.slug, title: p.title, summary: p.summary ?? '', tags: p.tags ?? [], contentHash: p.contentHash });
   }
   for (const p of planPages) {
-    bySlug.set(p.slug, { slug: p.slug, title: p.title, summary: p.summary ?? '', tags: pendingTags.get(p.slug) ?? [] });
+    bySlug.set(p.slug, pending.get(p.slug) ?? bySlug.get(p.slug)
+      ?? { slug: p.slug, title: p.title, summary: p.summary ?? '', tags: [] });
   }
   return [...bySlug.values()].filter((p) => p.slug !== 'index' && p.slug !== 'log');
 }
 
-/**
- * 从本次运行暂存的内容页（ctx.pending，writer/enricher/verifier 产物）里解析出
- * 每页最终的 tags（frontmatter），供索引渲染使用——比 planner 输出的 plan.pages 更准确
- * （plan 阶段页面正文尚未写出，不含 LLM 最终选定的 tags）。
- */
-function pendingPageTags(ctx: AgentContext): Map<string, string[]> {
-  const map = new Map<string, string[]>();
+/** 索引和学习路线共用最终稿的标题、摘要和标签，只解析一次。 */
+function pendingIndexPages(ctx: AgentContext): Map<string, IndexPage> {
+  const map = new Map<string, IndexPage>();
   for (const entry of ctx.pending.entries) {
-    if (entry.action === 'delete') continue;
+    if (entry.action === 'delete' || entry.auxiliary) continue;
     const parts = parseWikiPath(entry.path);
     if (!parts) continue;
     const { data } = parseFrontmatter(entry.content ?? '');
-    map.set(parts.slug, Array.isArray(data.tags) ? data.tags : []);
+    map.set(parts.slug, {
+      slug: parts.slug, title: data.title || parts.slug, summary: data.summary ?? '', tags: data.tags ?? [],
+    });
   }
   return map;
 }
@@ -583,62 +584,46 @@ function pendingPageTags(ctx: AgentContext): Map<string, string[]> {
 async function finalizeIngest(
   ctx: AgentContext,
   args: {
-    pages: IndexPage[];
+    planPages: Array<{ slug: string; title: string; summary?: string }>;
     sources: Array<{ sourceId: string; filename: string }>;
     subjectName: string;
     wikiLanguage: string;
+    early: ReturnType<typeof createIngestSummaries>;
+    assertArticlesCurrent: () => void;
     /** 多源 job 的 page_sources 归属（单源为空，由 commitPending 按 params.sourceId 挂）。 */
     sourceLinks?: Array<{ sourceId: string; pageSlugs: string[] }>;
   },
 ): Promise<IngestResult> {
-  // 读现有 index/log 全文（含 overlay 暂存），供 log.md 增量续写；不存在则为 null（首建）。
-  const existingIndex = (await ctx.overlay.readPage(ctx.subject.slug, 'index'))?.markdown ?? null;
-  const existingLog = (await ctx.overlay.readPage(ctx.subject.slug, 'log'))?.markdown ?? null;
-
-  const language = resolveTemplateLang(args.wikiLanguage);
-  // 现读当前名：运行期间若被改名，job 启动时捕获的旧名会把改名同步好的元页面标题盖回去。
-  const subjectName = subjectsRepo.getById(ctx.subject.id)?.name ?? args.subjectName;
-  const renderOpts = { subjectSlug: ctx.subject.slug, subjectName, language };
-
-  const readingPath = await resolveIngestReadingPath(ctx, args.pages, args.wikiLanguage);
-  const indexMd = renderIndexPage(args.pages, { ...renderOpts, order: readingPath.order });
-
-  // 本次实际写入的内容页数（ctx.pending，不含 index/log）——用于 log 行的 "N page(s)"。
-  const touchedPageCount = ctx.pending.entries.filter((e) => e.action !== 'delete').length;
-  const newLogEntry = buildIngestLogEntry(args.sources, touchedPageCount);
-  const logMd = renderLogPage([newLogEntry, ...parseLogEntries(existingLog)], renderOpts);
-
-  const metaEntries: ChangesetEntry[] = [
-    { action: existingIndex ? 'update' : 'create', path: buildWikiPath(ctx.subject.slug, 'index'), content: indexMd },
-    { action: existingLog ? 'update' : 'create', path: buildWikiPath(ctx.subject.slug, 'log'), content: logMd },
-  ];
-  if (readingPath.changed) {
-    metaEntries.push(buildReadingPathEntry(ctx.subject.slug, readingPath.order, readingPath.existed));
-  }
-
-  // ⑨：把核查累积的网页引用源导入为 source（按需抓正文，extract 失败回落 snippet），
-  // 经扩展后的 commitPending 随同一次 ingest commit 落地（raw/sidecar 文件 + page_sources）。
+  if (ctx.cancelled()) throw new AgentCancelled();
+  const pending = pendingIndexPages(ctx);
+  const currentPages = () => mergePagesForIndex(pagesRepo.getAllPages(ctx.subject.id), args.planPages, pending);
   const cites = ctx.citedSources ? [...ctx.citedSources.values()] : [];
+  const { orderingPages, previous } = await withCommittedPages(() => {
+    if (ctx.cancelled()) throw new AgentCancelled();
+    args.assertArticlesCurrent();
+    return { orderingPages: currentPages(), previous: readReadingPath(ctx.subject.slug) };
+  });
+  // 等待写锁时，已在途的摘要可能先保存失败。启动排序和取文之前统一复核。
+  args.early.assertCanDispatch();
+  const [suggestion, extractedByUrl] = await joinConcurrent([
+    resolveIngestReadingPath(ctx, orderingPages, args.wikiLanguage, pending, args.early, previous),
+    extractCitations(ctx, cites),
+  ]);
+  if (ctx.cancelled()) throw new AgentCancelled();
+
   let webSources: { links: Array<{ sourceId: string; pageSlugs: string[] }>; extraStagePaths: string[] } | undefined;
   if (cites.length > 0) {
-    // 旧断点来自 Tavily。任务中途切换服务时也不能把其他服务的引用转发给它。
-    let extractedByUrl = new Map<string, string>();
-    try {
-      const urls = cites.filter(c => (c.provider ?? 'tavily') === 'tavily').map(c => c.url);
-      const extracted = urls.length ? await extractContent(urls) : [];
-      extractedByUrl = new Map(extracted.map((e) => [e.url, e.content]));
-    } catch (err) {
-      ctx.emit('ingest:warn', `Web extract failed; falling back to snippets`, {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
     // 抓取返回时原任务可能已被取消、删除或重新领取。写原件、来源和元数据前一起复核。
-    const plan = persistIngestSnapshots(ctx.job, ctx.subject, save => buildWebSourceImports({
-      cites,
-      subjectSlug: ctx.subject.slug,
-      contentFor: (url) => extractedByUrl.get(url) ?? null,
-      saveSource: (filename, content, _url, presentation) => save(filename, content, presentation),
-    }));
+    const plan = await withCommittedPages(() => {
+      if (ctx.cancelled()) throw new AgentCancelled();
+      args.assertArticlesCurrent();
+      return persistIngestSnapshots(ctx.job, ctx.subject, save => buildWebSourceImports({
+        cites,
+        subjectSlug: ctx.subject.slug,
+        contentFor: (url) => extractedByUrl.get(url) ?? null,
+        saveSource: (filename, content, _url, presentation) => save(filename, content, presentation),
+      }));
+    });
     if (!plan) throw new AgentCancelled();
     if (plan.links.length > 0) {
       webSources = { links: plan.links, extraStagePaths: plan.extraStagePaths };
@@ -650,16 +635,100 @@ async function finalizeIngest(
     ? { links: [...sourceLinks, ...(webSources?.links ?? [])], extraStagePaths: webSources?.extraStagePaths ?? [] }
     : webSources;
   ctx.emit('ingest:saving', 'Saving articles');
-  const result = await commitPending(ctx, metaEntries, linkOps);
+  const language = resolveTemplateLang(args.wikiLanguage);
+  const currentName = () => subjectsRepo.getById(ctx.subject.id)?.name ?? args.subjectName;
+  const touchedPageCount = ctx.pending.entries.filter(e => e.action !== 'delete').length;
+  const newLogEntry = buildIngestLogEntry(args.sources, touchedPageCount);
+  // 另一个采集可能刚刚提交。只重做确定性的元页拼装，不重新请求模型、抓取网页或保存来源。
+  for (let retry = 0; ; retry++) {
+    if (ctx.cancelled()) throw new AgentCancelled();
+    const [index, log] = await joinConcurrent([
+      ctx.overlay.readPage(ctx.subject.slug, 'index'),
+      ctx.overlay.readPage(ctx.subject.slug, 'log'),
+    ]);
+    const pages = currentPages();
+    const latest = readReadingPath(ctx.subject.slug);
+    const stale = !isDeepStrictEqual(suggestion.previous, latest) || !isDeepStrictEqual(orderingPages, pages);
+    const order = mergeIngestOrder(pages, latest.order, suggestion, stale);
+    const subjectName = currentName();
+    const renderOpts = { subjectSlug: ctx.subject.slug, subjectName, language };
+    const metaEntries: ChangesetEntry[] = [
+      {
+        action: index ? 'update' : 'create', path: buildWikiPath(ctx.subject.slug, 'index'),
+        content: renderIndexPage(pages, { ...renderOpts, order }),
+      },
+      {
+        action: log ? 'update' : 'create', path: buildWikiPath(ctx.subject.slug, 'log'),
+        content: renderLogPage([newLogEntry, ...parseLogEntries(log?.markdown ?? null)], renderOpts),
+      },
+    ];
+    if (!latest.exists || order.length !== latest.order.length || order.some((slug, i) => slug !== latest.order[i])) {
+      metaEntries.push(buildReadingPathEntry(ctx.subject.slug, order, latest.exists));
+    }
+    let result: IngestResult;
+    try {
+      result = await commitPending(ctx, metaEntries, linkOps, () => {
+        args.assertArticlesCurrent();
+        // 其他进程先写文件再更新 SQLite，可能读到新元页和旧标题、摘要。持锁复核整组渲染输入。
+        if (readPageRawInSubject(ctx.subject.slug, 'log') !== (log?.markdown ?? null)
+          || readPageRawInSubject(ctx.subject.slug, 'index') !== (index?.markdown ?? null)
+          || currentName() !== subjectName
+          || !isDeepStrictEqual(readReadingPath(ctx.subject.slug), latest)
+          || !isDeepStrictEqual(currentPages(), pages)) {
+          throw new IngestMetadataChanged('Subject metadata changed while waiting for the vault lock');
+        }
+      });
+    } catch (error) {
+      if (error instanceof IngestMetadataChanged && retry < INGEST_METADATA_RETRIES) continue;
+      throw error;
+    }
 
-  // 同 subject 的并发 ingest 可能在本次读清单之后提交了新页：本次提交的清单与 index 会漏掉它们。
-  // 提交后比对页面集合，有漏页就入队 reading-path job 补排（它会把不在清单的页当新页排进去并重渲染 index）。
-  const inOrder = new Set(readingPath.order);
-  const missed = pagesRepo
-    .getAllPages(ctx.subject.id)
-    .some((p) => !META_PAGE_SLUGS.has(p.slug) && !inOrder.has(p.slug));
-  if (missed) tryEnqueueReadingPath(ctx.subject.id);
-  return result;
+    // 写入后如果又出现了清单外的页面，仍交给独立任务补排。
+    const inOrder = new Set(order);
+    const missed = pagesRepo.getAllPages(ctx.subject.id)
+      .some(p => !META_PAGE_SLUGS.has(p.slug) && !inOrder.has(p.slug));
+    if (missed) tryEnqueueReadingPath(ctx.subject.id);
+    return result;
+  }
+}
+
+class IngestMetadataChanged extends Error {}
+
+async function extractCitations(ctx: AgentContext, cites: CitedSource[]): Promise<Map<string, string>> {
+  // 旧断点来自 Tavily。任务中途切换服务时也不能把其他服务的引用转发给它。
+  const urls = cites.filter(c => (c.provider ?? 'tavily') === 'tavily').map(c => c.url);
+  if (!urls.length) return new Map();
+  try {
+    const extracted = await extractContent(urls);
+    return new Map(extracted.map(e => [e.url, e.content]));
+  } catch (error) {
+    if (error instanceof AgentCancelled || ctx.cancelled()) throw new AgentCancelled();
+    ctx.emit('ingest:warn', 'Web extract failed; falling back to snippets', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return new Map();
+  }
+}
+
+interface IngestOrderSuggestion {
+  previous: ReturnType<typeof readReadingPath>;
+  createdSlugs: string[];
+  order: string[];
+  mode: ReadingPathMode;
+}
+
+/** 排序期间已有别的提交时，锁定最新清单的相对顺序，只从旧建议提取本批新页的插入位置。 */
+function mergeIngestOrder(pages: IndexPage[], latest: string[], suggestion: IngestOrderSuggestion, stale: boolean) {
+  const titles = new Map(pages.map(page => [page.slug, page.title]));
+  const slugs = [...titles.keys()];
+  const titleOf = (slug: string) => titles.get(slug) ?? slug;
+  if (!stale) return repairOrder(suggestion.order, slugs, latest, titleOf);
+  if (!suggestion.createdSlugs.length || suggestion.mode === 'none' || suggestion.mode === 'fallback') {
+    return repairOrder(latest, slugs, latest, titleOf);
+  }
+  const created = new Set(suggestion.createdSlugs);
+  const fixed = repairOrder(latest, slugs.filter(slug => !created.has(slug)), latest, titleOf);
+  return repairOrder(fixed, slugs, suggestion.order, titleOf);
 }
 
 /**
@@ -672,22 +741,32 @@ async function resolveIngestReadingPath(
   ctx: AgentContext,
   pages: IndexPage[],
   wikiLanguage: string,
-): Promise<{ order: string[]; changed: boolean; existed: boolean }> {
+  pending: ReadonlyMap<string, IndexPage>,
+  early: ReturnType<typeof createIngestSummaries>,
+  previous: ReturnType<typeof readReadingPath>,
+): Promise<IngestOrderSuggestion> {
   const warn = (message: string) => ctx.emit('ingest:warn', message);
-  const { summaries, batchSlugs, createdSlugs } = await refreshPendingPathSummaries(ctx, wikiLanguage);
+  // 本批页使用刚生成的摘要，存量页的只读文件访问可以与摘要生成重叠。
+  const [{ summaries, createdSlugs }, previousSummaries] = await joinConcurrent([
+    refreshPendingPathSummaries(ctx, wikiLanguage, 'ingest:warn', early),
+    mapConcurrent(pages, STORED_PAGE_READ_CONCURRENCY, async page => {
+      if (pending.has(page.slug)) return;
+      early.assertCanDispatch();
+      try {
+        const existing = await readCommittedPage(ctx.subject, page.slug, () => ctx.overlay.readPage(ctx.subject.slug, page.slug));
+        return existing ? parseFrontmatter(existing.markdown).data.pathSummary : undefined;
+      } catch (error) {
+        // 在等其余读取完成之前通知摘要执行者，避免它们继续领页或重试。
+        early.stop(error);
+        throw error;
+      }
+    }),
+  ]);
+  const pathPages: ReadingPathPage[] = pages.map((page, i) => {
+    const pathSummary = summaries.get(page.slug) ?? previousSummaries[i];
+    return { slug: page.slug, title: page.title, summary: page.summary, ...(pathSummary ? { pathSummary } : {}) };
+  });
 
-  const pathPages: ReadingPathPage[] = [];
-  for (const page of pages) {
-    let pathSummary = summaries.get(page.slug);
-    if (!pathSummary && !batchSlugs.has(page.slug)) {
-      const existing = await ctx.overlay.readPage(ctx.subject.slug, page.slug);
-      pathSummary = existing ? parseFrontmatter(existing.markdown).data.pathSummary : undefined;
-    }
-    pathPages.push({ slug: page.slug, title: page.title, summary: page.summary, ...(pathSummary ? { pathSummary } : {}) });
-  }
-
-  const previous = readReadingPath(ctx.subject.slug);
-  let order: string[];
   try {
     const result = await withCancelSignal(ctx.cancelled, (signal) =>
       computeReadingPath({
@@ -697,21 +776,17 @@ async function resolveIngestReadingPath(
         previousOrder: previous.order,
         newSlugs: createdSlugs,
         abortSignal: signal,
+        assertCanDispatch: early.assertCanDispatch,
       }),
     );
     for (const w of result.warnings) warn(w);
-    order = result.order;
+    return { previous, createdSlugs, order: result.order, mode: result.mode };
   } catch (err) {
     if (err instanceof AgentCancelled) throw err;
     const message = err instanceof Error ? err.message : String(err);
     ctx.emit('ingest:warn', `Reading path ordering failed; kept the previous order: ${message}`, { error: message });
-    const titleOf = new Map(pages.map((p) => [p.slug, p.title]));
-    order = repairOrder(previous.order, pages.map((p) => p.slug), previous.order, (slug) => titleOf.get(slug) ?? slug);
+    return { previous, createdSlugs, order: previous.order, mode: 'fallback' };
   }
-
-  const changed = !previous.exists || order.length !== previous.order.length
-    || order.some((slug, i) => slug !== previous.order[i]);
-  return { order, changed, existed: previous.exists };
 }
 
 /** 从 URL 派生安全的 .md 文件名（host + 末段 + 短 hash）。 */

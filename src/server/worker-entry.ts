@@ -13,13 +13,11 @@ import { ensureVaultRepo, getVaultGit } from './git/git-service';
 import { startWorker, runningJobCount } from './jobs/worker';
 import * as queue from './jobs/queue';
 import { rebuildSearchIndex } from './wiki/indexer';
-import { recoverPendingOperation } from './wiki/recovery';
 import {
   recoverInterruptedVaultMaintenance,
 } from './wiki/maintenance-files';
-import { acquireVaultLock } from './wiki/vault-mutex';
+import { acquireVaultLock, acquireVaultWriteLock } from './wiki/vault-mutex';
 import { reconcileSourceDedupSidecars } from './sources/source-dedup-cleanup';
-import type { Changeset } from '@/lib/contracts';
 
 import { join } from 'node:path';
 import { lstatSync } from 'node:fs';
@@ -128,66 +126,11 @@ async function main() {
     log.info(`Reclaimed ${reclaimed} expired running job(s)`);
   }
 
-  // Recover pending operations left behind by crashed runs. A `pending`
-  // operation does NOT necessarily mean the commit failed — the process may
-  // have crashed between a successful `git commit` and the `status='applied'`
-  // write. Reconstruct the full Changeset (incl. subject metadata) and let
-  // recoverPendingOperation() decide: roll forward / roll back / leave as an
-  // orphan (see src/server/wiki/recovery.ts for the three-branch rationale).
+  // 与普通写者一样，先持锁恢复中断的操作再继续。
   const subjectsRepo = await import('./db/repos/subjects-repo');
-  const releaseRecovery = await acquireVaultLock();
+  const releaseRecovery = await acquireVaultWriteLock();
   let dedupedSources = 0;
   try {
-    const pendingOps = sqlite.prepare(
-      "SELECT * FROM operations WHERE status = 'pending'"
-    ).all() as Array<{
-      id: string;
-      job_id: string;
-      subject_id: string | null;
-      pre_head: string;
-      post_head: string | null;
-      changeset_json: string;
-      status: string;
-    }>;
-    for (const op of pendingOps) {
-      if (!op.pre_head) {
-        // applyChangeset 在写任何 vault 文件前就会回写 pre_head；空值只能是
-        // 更早的崩溃窗口，可直接终结，但不能静默 skip 留下 pending。
-        sqlite.prepare(`
-          UPDATE operations SET status = 'rolled-back' WHERE id = ?
-        `).run(op.id);
-        log.warn(`Marked pre-write operation ${op.id} as rolled-back (missing pre_head)`);
-        continue;
-      }
-      const subject = op.subject_id ? subjectsRepo.getById(op.subject_id) : null;
-      if (!subject) {
-        throw new Error(
-          `Cannot recover operation ${op.id}: subject ${op.subject_id} no longer exists`,
-        );
-      }
-      const changeset: Changeset = {
-        id: op.id,
-        jobId: op.job_id,
-        subjectId: subject.id,
-        subjectSlug: subject.slug,
-        entries: JSON.parse(op.changeset_json),
-        preHead: op.pre_head,
-        postHead: op.post_head,
-        status: 'pending',
-      };
-      const outcome = await recoverPendingOperation(changeset);
-      log.info(`Recovered pending operation ${op.id} (subject: ${subject.slug}): ${outcome}`);
-    }
-
-    const remainingPending = sqlite.prepare(`
-      SELECT COUNT(*) AS count FROM operations WHERE status = 'pending'
-    `).get() as { count: number };
-    if (remainingPending.count > 0) {
-      throw new Error(
-        `Pending operation 恢复未完成，剩余 ${remainingPending.count} 条，拒绝启动 worker`,
-      );
-    }
-
     // DB source 去重的 sidecar 补偿必须晚于 pending operation 恢复；
     // 两者共用同一 vault 锁，防止 Web 写入在 index 检查与专用 commit 之间插入。
     dedupedSources = await reconcileSourceDedupSidecars(

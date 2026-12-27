@@ -239,7 +239,8 @@ describe('runPageVerification', () => {
     isWebSearchConfigured.mockReturnValue(false);
     runAgentLoop.mockResolvedValue({ output: { content: PAGE_MD } });
     const ctx = makeCtx();
-    await runPageVerification({ resolveSkill, ctx, input: baseInput() });
+    const run = await runPageVerification({ resolveSkill, ctx, input: baseInput() });
+    expect(run.output).toMatchObject({ action: 'update', path: 'wiki/general/quicksort.md' });
     expect(ctx.emit).toHaveBeenCalledWith('ingest:verify', expect.stringMatching(/self-check.*without external/i), expect.objectContaining({ outcome: 'self' }));
   });
 
@@ -250,6 +251,20 @@ describe('runPageVerification', () => {
     await runPageVerification({ resolveSkill, ctx, input: baseInput() });
     expect(runAgentLoop).toHaveBeenCalledTimes(1);
     expect(runAgentLoop.mock.calls[0][0].skill.id).toBe('ingest-verifier');
+  });
+
+  it.each(['搜索前', '有证据', '无证据'])('另一页冲突后本页停止派发新请求（%s）', async stage => {
+    isWebSearchConfigured.mockReturnValue(true);
+    const ctx = makeCtx();
+    const conflict = new Error('page changed');
+    ctx.assertCanDispatch = () => {
+      if ((stage === '搜索前' ? runAgentLoop : webSearch).mock.calls.length) throw conflict;
+    };
+    runAgentLoop.mockResolvedValueOnce({ output: { doubtfulClaims: [{ excerpt: 'a', query: 'q', reason: 'why' }] } });
+    webSearch.mockResolvedValue([{ title: 'a', url: 'https://example.org', snippet: stage === '有证据' ? 'b' : '' }]);
+    await expect(runPageVerification({ resolveSkill, ctx, input: baseInput() })).rejects.toBe(conflict);
+    expect(runAgentLoop).toHaveBeenCalledOnce();
+    expect(webSearch).toHaveBeenCalledTimes(stage === '搜索前' ? 0 : 1);
   });
 
   it('triage empty → passthrough, no search/apply', async () => {
@@ -399,17 +414,17 @@ describe('runPageVerification', () => {
     return emit.mock.calls.filter((c) => c[0] === 'ingest:warn').map((c) => String(c[1]));
   }
 
-  it('triage 抛错 → 降级自检 skill（核查失败不该杀掉整个采集）', async () => {
+  it('triage 抛错后降级自检，保留正文但不采用旧技能提供的页面身份', async () => {
     isWebSearchConfigured.mockReturnValue(true);
     runAgentLoop
       .mockRejectedValueOnce(new Error('No object generated: the model did not return a response.'))
-      .mockResolvedValueOnce({ runId: 'r2', output: { action: 'update', path: 'p', content: 'self' }, tokensUsed: 1, stepCount: 1, cacheHitTokens: 0 });
+      .mockResolvedValueOnce({ runId: 'r2', output: { action: 'create', path: 'p', content: 'self' }, tokensUsed: 1, stepCount: 1, cacheHitTokens: 0 });
     const ctx = makeCtx();
     const r = await runPageVerification({ resolveSkill, ctx, input: baseInput() });
     expect(runAgentLoop).toHaveBeenCalledTimes(2); // triage(挂) + 自检
     expect(runAgentLoop.mock.calls[1][0].skill.id).toBe('ingest-verifier');
     expect(webSearch).not.toHaveBeenCalled(); // 没有 claims 可搜
-    expect(r.output).toMatchObject({ action: 'update', path: 'p' });
+    expect(r.output).toMatchObject({ action: 'update', path: 'wiki/general/quicksort.md' });
     const checked = parseFrontmatter((r.output as { content: string }).content);
     expect(checked.data.title).toEqual('Quicksort');
     expect(checked.body.trim()).toEqual('self');
@@ -427,6 +442,19 @@ describe('runPageVerification', () => {
     expect(out.action).toBe('update'); // slug 命中 existingPages
     expect(out.path).toBe('wiki/general/quicksort.md');
     expect(warnMessages(ctx)).toHaveLength(2); // triage 失败 + 自检失败各一条
+  });
+
+  it.each([true, false])('收到同批停派错误时不降级为旧稿或继续自检（联网 %s）', async online => {
+    isWebSearchConfigured.mockReturnValue(online);
+    const ctx = makeCtx();
+    const failure = new Error('checkpoint busy');
+    runAgentLoop.mockImplementationOnce(async () => {
+      ctx.assertCanDispatch = () => { throw failure; };
+      throw failure;
+    });
+    await expect(runPageVerification({ resolveSkill, ctx, input: baseInput() })).rejects.toBe(failure);
+    expect(runAgentLoop).toHaveBeenCalledOnce();
+    expect(warnMessages(ctx)).toHaveLength(0);
   });
 
   it('triage 抛 AgentCancelled → 原样上抛（取消不是失败，不降级）', async () => {

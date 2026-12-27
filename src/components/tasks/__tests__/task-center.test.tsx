@@ -170,6 +170,48 @@ it('只给失败的采集提供重试，确认前无写入，409 可恢复，不
   expect(write).toHaveBeenCalledTimes(1);
 });
 
+it.each(['ingest-page-changed', 'ingest-invalid-plan'])('任务中心 %s 失败须明确确认额度才从头采集', async code => {
+  mount();
+  await screen.findByText('Waiting for a worker.');
+  click(/old.md/);
+  latest().emit('job:failed', { resultJson: JSON.stringify({ error: { code, message: 'Cannot continue' } }) }, 'final');
+  expect(detail().queryByText('Retry task')).toBeNull();
+  click('Start over');
+  expect(detail().getByText(/will use model credits again/)).toBeTruthy();
+  expect(document.activeElement).toBe(button('Cancel'));
+  click('Cancel');
+  expect(write).not.toHaveBeenCalled();
+  click('Start over');
+  expect(write).not.toHaveBeenCalled();
+  write.mockResolvedValueOnce(Response.json({ id: 'old' }, { status: 202 }));
+  click('Start over');
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+  expect(write).toHaveBeenCalledWith('/api/jobs/old/retry', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ allowRestart: true }),
+  }));
+});
+
+it('任务中心先收到普通失败，接口才发现断点失效时要求再次确认，不能自动追加请求', async () => {
+  mount();
+  await screen.findByText('Waiting for a worker.');
+  click(/old.md/);
+  latest().emit('job:failed', { message: 'Previous attempt failed' }, 'final');
+  write.mockResolvedValueOnce(Response.json({ code: 'page-changed' }, { status: 409 }));
+  click('Retry task');
+  click('Confirm retry');
+  expect(await screen.findByText(/The latest version is safe/)).toBeTruthy();
+  expect(document.activeElement).toBe(button('Cancel'));
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(write.mock.calls[0][1]?.body).toBeUndefined();
+  click('Cancel');
+  click('Start over');
+  expect(write).toHaveBeenCalledTimes(1);
+  write.mockResolvedValueOnce(Response.json({ id: 'old' }, { status: 202 }));
+  click('Start over');
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+  expect(write.mock.calls[1][1]?.body).toBe(JSON.stringify({ allowRestart: true }));
+});
+
 it('取消两次确认，Esc 撤销确认，成功后重新获取，切换时停止旧流', async () => {
   mount();
   await screen.findByText('Waiting for a worker.');

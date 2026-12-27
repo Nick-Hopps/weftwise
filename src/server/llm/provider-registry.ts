@@ -9,7 +9,8 @@ import {
   streamText,
 } from 'ai';
 import { collectStreamText, collectStreamObject } from './stream-aggregate';
-import type { ModelMessage, Tool, LanguageModel } from 'ai';
+import type { ModelMessage, Tool } from 'ai';
+import { guardEmbeddingModel, guardLanguageModel, isDispatchFailure, trackStreamUsage } from './dispatch-guard';
 import type { ZodType } from 'zod';
 import { isCliRoute, type LLMRouteOverride, type LLMTask, type ResolvedTaskRoute } from './config-schema';
 import { hasEmbeddingModel } from './route-options';
@@ -70,7 +71,7 @@ export function startCancelPolling(
   return { cleanup: () => clearInterval(timer), cancelledRef };
 }
 
-export function resolveModel(route: ResolvedTaskRoute, hooks?: CliHooks): LanguageModel {
+export function resolveModel(route: ResolvedTaskRoute, hooks?: CliHooks): ReturnType<typeof getLanguageModel> {
   return getLanguageModel(route, hooks);
 }
 
@@ -137,6 +138,8 @@ export interface StructuredOutputOptions {
   useDefaultRoute?: boolean;
   /** 仅在 JSON 解析或 schema 校验失败时重试；上限 2 次。 */
   schemaRetries?: number;
+  /** 每次请求（包括格式重试）前复查。与中止已在途请求的 abortSignal 分开。 */
+  assertCanDispatch?: () => void;
   /** Usage 项目归因；已知 Subject 的调用必须传入。 */
   usageSubjectId?: string;
   /** 调用方生命周期取消；与 task route timeout 共同终止当前 generateObject。 */
@@ -146,7 +149,7 @@ export interface StructuredOutputOptions {
    * 缺省或空数组时请求逐字段不变。调用方须确认所用路由的模型与 provider 真的能看图。
    */
   images?: StructuredOutputImage[];
-  /** 成功后收到本次调用的 token 用量；供调用方计入自己的预算（如 ingest 任务的 token 预算）。 */
+  /** 成功时回传用量。启用停派检查的 API 调用按尝试即时回传已报告的增量，包括格式错误和断连。 */
   onUsage?: (usage: { inputTokens?: number; outputTokens?: number }) => void;
 }
 
@@ -220,13 +223,18 @@ export async function generateStructuredOutput<T>(
 
   try {
     const schemaRetries = Math.min(2, Math.max(0, Math.trunc(options.schemaRetries ?? 0)));
-    const cli = createCliRun(route, { subjectId: options.usageSubjectId });
+    const cli = createCliRun(route, { subjectId: options.usageSubjectId, beforeStep: options.assertCanDispatch });
     let currentSystemPrompt = systemPrompt;
 
     for (let attempt = 0; attempt <= schemaRetries; attempt += 1) {
+      options.assertCanDispatch?.();
+      const model = guardLanguageModel(getLanguageModel(route, cli?.hooks), options.assertCanDispatch);
+      const tracking = !cli && options.assertCanDispatch
+        ? trackStreamUsage(model, total => recordCallUsage(route, total, options.usageSubjectId), options.onUsage)
+        : undefined;
       try {
         const result = await collectStreamObject(streamObject({
-          model: getLanguageModel(route, cli?.hooks),
+          model: tracking?.model ?? model,
           schema,
           system: currentSystemPrompt,
           ...(options.images && options.images.length > 0
@@ -250,15 +258,23 @@ export async function generateStructuredOutput<T>(
           `${prefix} done in ${elapsed}s | tokens: in=${result.usage?.inputTokens ?? 'n/a'} out=${result.usage?.outputTokens ?? 'n/a'}`,
         );
         // CLI 在每个终态结算，预算回调还需包含本次结构化重试的消耗。
-        if (!cli) recordCallUsage(route, result.usage, options.usageSubjectId);
-        const usage = cli?.totals ?? result.usage;
-        options.onUsage?.({ inputTokens: usage?.inputTokens, outputTokens: usage?.outputTokens });
+        if (tracking) tracking.settle(result.usage);
+        else {
+          if (!cli) recordCallUsage(route, result.usage, options.usageSubjectId);
+          const usage = cli?.totals ?? result.usage;
+          options.onUsage?.({ inputTokens: usage?.inputTokens, outputTokens: usage?.outputTokens });
+        }
         return result.object;
       } catch (err) {
+        // 采集即使已停止，也要先结算收到的响应。CLI 已自行记账。
+        const stopped = isDispatchFailure(err, options.assertCanDispatch);
+        tracking?.settle(!stopped && NoObjectGeneratedError.isInstance(err) ? err.usage : undefined);
+        if (stopped) throw err;
         if (attempt >= schemaRetries || !NoObjectGeneratedError.isInstance(err)) {
           throw cli ? safeCliError(err) : err;
         }
 
+        options.assertCanDispatch?.();
         const summary = summarizeGenerationError(cli ? safeCliError(err) : err, { includeRawText: false });
         console.warn(
           `${prefix} structured output invalid; retrying (${attempt + 1}/${schemaRetries})`,
@@ -270,6 +286,8 @@ export async function generateStructuredOutput<T>(
 
     throw new Error('Structured output retry loop exhausted unexpectedly');
   } catch (err) {
+    // 并发任务的停止原因属于调用方，不能给同一个错误补上本次模型的标记。
+    options.assertCanDispatch?.();
     const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
     const details: Record<string, unknown> = { elapsed };
     if (err && typeof err === 'object') {
@@ -501,13 +519,15 @@ export function embeddingModelId(): string {
 }
 
 /** 批量生成文本 embedding，返回 number[][] 向量数组。 */
-export async function generateEmbeddings(texts: string[], usageSubjectId?: string): Promise<number[][]> {
+export async function generateEmbeddings(
+  texts: string[], usageSubjectId?: string, assertCanDispatch?: () => void,
+): Promise<number[][]> {
   if (!isEmbeddingConfigured()) {
     throw new LLMConfigError('Embedding model not configured (set tasks.embedding.model in llm-config.json)');
   }
   const route = resolveTask('embedding');
   const { embeddings, usage } = await embedMany({
-    model: getEmbeddingModel(route),
+    model: guardEmbeddingModel(getEmbeddingModel(route), assertCanDispatch),
     values: texts,
   });
   recordCallUsage(route, { inputTokens: usage?.tokens, outputTokens: 0 }, usageSubjectId);

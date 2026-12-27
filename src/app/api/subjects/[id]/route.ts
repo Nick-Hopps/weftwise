@@ -8,7 +8,7 @@ import { commitVaultChanges } from '@/server/git/git-service';
 import { tryEnqueueSubjectDescription } from '@/server/services/subject-description-enqueue';
 import { syncSubjectMetaTitles } from '@/server/services/subject-meta-sync';
 import { AugmentationLevelSchema, SubjectAppearanceSchema, type Subject } from '@/lib/contracts';
-import { acquireVaultLock } from '@/server/wiki/vault-mutex';
+import { acquireVaultWriteLock } from '@/server/wiki/vault-mutex';
 import {
   stageVaultPaths,
   VaultMaintenanceRestoreError,
@@ -111,7 +111,7 @@ export async function DELETE(request: NextRequest, { params }: SubjectRouteConte
     return NextResponse.json({ error: 'Subject not found' }, { status: 404 });
   }
 
-  const releaseVault = await acquireVaultLock();
+  const releaseVault = await acquireVaultWriteLock();
   let staged: ReturnType<typeof stageVaultPaths> | null = null;
   let claim: subjectsRepo.SubjectMaintenanceClaim | null = null;
   let recoveryPending = false;

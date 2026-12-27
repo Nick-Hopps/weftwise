@@ -1,4 +1,5 @@
 import { getRawDb } from '../db/client';
+import { deleteCheckpoints } from '../db/repos/checkpoints-repo';
 import type { Job } from '@/lib/contracts';
 import type { CancelResult } from '../db/repos/jobs-repo';
 import * as events from './events';
@@ -42,7 +43,11 @@ export function recordTransition<T extends boolean | CancelResult>(
 
 export function completeJobWithEvent(job: Job, result: Record<string, unknown>) {
   return recordTransition(
-    () => queue.complete(job.id, result, job.attemptCount),
+    () => {
+      const done = queue.complete(job.id, result, job.attemptCount);
+      if (done && job.type === 'ingest') deleteCheckpoints(job.id, { keepPublication: true });
+      return done;
+    },
     job.id, 'job:completed', 'Job completed successfully', { result },
   );
 }

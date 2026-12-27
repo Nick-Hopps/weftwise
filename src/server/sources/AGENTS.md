@@ -25,7 +25,7 @@
 | `parser-registry.ts` | 扩展名分发与 `ParsedSource` 契约（`parseSource` / `parseSourceAsync` / `requiresBuffer`） |
 | `source-cleaner.ts` | 按来源类型预清洗原始文本（含 PDF 清洗链） |
 | `source-chunker.ts` | 结构感知递归切分器与 `countTokens` 计长 |
-| `source-store.ts` | `saveRawSource` / `saveUrlSource`、内容去重、sidecar 与展示元数据/`readerText` 读写 |
+| `source-store.ts` | `saveRawSource` / `saveUrlSource`、内容去重、sidecar 与展示元数据/`readerText` 读写。`refreshSourcePageLinks` 在 vault 锁内与采集切块更新互斥，按主题内完整关联原子替换 sidecar 的 `linkedPages`。来源文件不可用时向 Saga 报错，保留补写清单 |
 | `source-ingest-transaction.ts` | `acquireSubjectWriteLease` 与 `persistSourceAndEnqueueIngest` 原子保存并入队。`persistIngestSnapshots` 按执行轮次批量登记核查快照，事务失败清理新建原件和侧车，保留复用文件 |
 | `source-loader.ts` | Worker 侧按 raw / URL / prompt 类型加载正文。继续采集直接校验交给解析器的原始字节，避免排队期间换文件后误用断点 |
 | `source-reader.ts` | 单来源预览与页面 Sources 对照共用的有界读取（Markdown/文本 ≤120K，不服务端联网） |
@@ -33,7 +33,7 @@
 | `source-presentation.ts` | 展示标题/描述归一化、读取与首段提取（侧栏 Sources 唯一展示源） |
 | `prompt-source.ts` | 「主题研究」提示词简报 `kind: 'prompt'` 来源文件名与引用读写 |
 | `source-staleness.ts` | `isSourceStale` 统一判定来源缺失或哈希漂移（lint 与 `wiki.inspect` 共用），`matchesSourceHash` 校验原始字节，含带 URL 的旧网页快照 |
-| `source-rollback.ts` | URL 取原文失败的原子回滚与孤立来源安全清理。采集回滚核验发起轮次，在等待文件清理前保存可重抓的来源 ID，并保留其他已取消采集仍依赖的来源 |
+| `source-rollback.ts` | URL 取原文失败的原子回滚与孤立来源安全清理。获得写锁后先恢复遗留发布，再删除文件。采集回滚核验发起轮次，在等待文件清理前保存可重抓的来源 ID，并保留其他已取消采集仍依赖的来源。Research 取文还须凭当前候选租约才能回滚其独占的新来源。删源时同步解除候选引用，文件清理被中断也能重取 |
 | `source-dedup-cleanup.ts` | 重复 source sidecar 的 vault 清理与启动期对账补偿 |
 
 ### URL 安全抓取与认证

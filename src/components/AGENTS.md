@@ -85,5 +85,5 @@
 | `sources/` | `sources-view.tsx` | 来源目录、格式筛选、有界预览及孤儿来源重采/删除 |
 | `subjects/` | `subject-badge.tsx`, `subject-counts.tsx`, `subject-dialog.tsx`, `import-conflict-dialog.tsx`, `augmentation-field.tsx`, `page-subject-sync.tsx`, `subjects-api.ts`, `use-subject-directory.ts` | 主题外观、创建/编辑弹窗、ZIP 导入冲突处理、目录查询与页面声明主题同步 |
 | `tags/` | `tags-index-view.tsx`, `tag-pages-view.tsx`, `tag-review-queue.tsx`, `tag-governance-dialog.tsx`, `tag-governance-state.ts`, `use-tag-search-params.ts`, `tags-route-fallback.tsx` | 标签索引、多标签 AND/OR 组合浏览、Review 队列与 Rename/Merge/Delete 审批治理 |
-| `tasks/` | `task-center.tsx`, `task-detail.tsx`, `task-actions.tsx` | 跨主题任务中心列表、全量历史 SSE 日志详情及取消/重试/URL 认证动作 |
-| `shared/` | `weftwise-mark.tsx`, `reading-ring.tsx`, `global-job-tracker.tsx`, `jobs-panel.tsx`, `jobs-panel-state.ts`, `task-status.tsx`, `job-detail-dialog.tsx`, `tool-activity-icon.tsx`, `url-auth-recovery-state.ts`, `scrollbar-autohide.tsx` | 双带 w 标志、阅读进度环、全局任务轮询/通知面板、工具活动图标与浮动滚动条 |
+| `tasks/` | `task-center.tsx`, `task-detail.tsx`, `task-actions.tsx` | 跨主题任务中心列表、全量历史 SSE 日志详情及取消/重试/URL 认证动作。正文冲突或无效计划须提示模型额度、另行确认从头采集，普通重试收到 409 后也要再次确认 |
+| `shared/` | `weftwise-mark.tsx`, `reading-ring.tsx`, `global-job-tracker.tsx`, `jobs-panel.tsx`, `jobs-panel-state.ts`, `task-status.tsx`, `job-detail-dialog.tsx`, `tool-activity-icon.tsx`, `url-auth-recovery-state.ts`, `scrollbar-autohide.tsx` | 双带 w 标志、阅读进度环、全局任务轮询/通知面板、工具活动图标与浮动滚动条。采集的后台标签复用 `useTaskActivity` 摘要及 `recovered` 补查结果，复用中的任务由 `observeReused` 交给下一次全局查询，不另开轮询或 SSE，不触发新任务事件 |

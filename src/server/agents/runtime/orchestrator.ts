@@ -1,5 +1,8 @@
+import { joinConcurrent, mapConcurrent, runConcurrent } from '@/lib/concurrency';
+import { buildWikiPath, isCanonicalPageSlug } from '@/server/wiki/page-identity';
 import type { AgentContext, SkillTemplate } from '../types';
 import { runAgentLoop, AgentCancelled, type AgentRunResult } from './agent-loop';
+import { ingestPlanPageCount, InvalidIngestPlanError } from './ingest-plan';
 import { runPageVerification } from './verify-page';
 import { runPageSupplement } from './supplement-page';
 import { reconcileMergeUpdateFidelity } from './merge-update-fidelity';
@@ -23,10 +26,23 @@ export const EXISTING_PAGES_FANOUT_TOP_K = 20;
 
 export type PipelineStep =
   | { kind: 'sequence'; skillId: string; carryThrough?: string[]; omitFromInput?: string[]; checkpointAs?: 'plan' }
-  | { kind: 'fanout'; skillId: string; fromOutput: string; checkpointAs?: 'writer-page' | 'enricher-page' | 'verifier-page'; injectPriorPageAs?: string; injectExistingPageForUpdate?: boolean; calloutGuards?: boolean; assemblePageFromText?: boolean; sectionedDeepDive?: boolean; resolveFigureSlots?: boolean; protectAssetImages?: boolean }
+  | { kind: 'fanout'; afterEachPage?: boolean; skillId: string; fromOutput: string; checkpointAs?: 'writer-page' | 'enricher-page' | 'verifier-page'; injectPriorPageAs?: string; injectExistingPageForUpdate?: boolean; calloutGuards?: boolean; assemblePageFromText?: boolean; sectionedDeepDive?: boolean; resolveFigureSlots?: boolean; protectAssetImages?: boolean }
   | { kind: 'supplement'; skillId: string; fromOutput: string; checkpointAs?: 'supplement-page'; injectPriorPageAs?: string }
-  | { kind: 'verify'; fromOutput: string; checkpointAs?: 'verifier-page'; injectPriorPageAs?: string; protectAssetImages?: boolean }
+  | { kind: 'verify'; afterEachPage?: boolean; fromOutput: string; checkpointAs?: 'verifier-page'; injectPriorPageAs?: string; protectAssetImages?: boolean }
   | { kind: 'map'; skillId: string; fromOutput: string; intoOutput: string; checkpointAs?: 'chunk-summary' };
+
+type PageStep = Extract<PipelineStep, { kind: 'fanout' | 'verify' | 'supplement' }>;
+type FinalPageHandler = (
+  entry: ChangesetEntry, spareSlots: number, checkStopped: () => void, stop: (error: unknown) => void,
+) => void;
+
+/** 采集任务可按计划索引暂缓同页写作。轮到本页时再取得与版本检查一致的原文。 */
+export interface PageTurns {
+  blocked: ReadonlySet<number>;
+  refresh(): void;
+  wait(): Promise<void>;
+  start(index: number): Promise<{ markdown: string } | null>;
+}
 
 export class WriterConflictError extends Error {
   constructor(public readonly slug: string) {
@@ -48,11 +64,19 @@ export async function runPipeline(opts: {
   resolveSkill: (id: string) => SkillTemplate;
   ctx: AgentContext;
   initialInput: unknown;
+  /** 单网页重试会先重抓并清空断点，不能承诺复用本轮已经保存的分块摘要。 */
+  canReuseChunkSummaries?: boolean;
+  beginPages?: (slugs: string[]) => PageTurns;
+  /** 仅最后一组的定稿可供后续只读工作使用。每个剩余页面保留一个名额。 */
+  onFinalPage?: FinalPageHandler;
 }): Promise<unknown> {
   let carry: unknown = opts.initialInput;
   // 单次任务的生图尝试额度：图位填充与 enricher 的生图工具共用同一个对象（子上下文经展开共享）。
   opts.ctx.figureBudget ??= createFigureAttemptBudget();
-  for (const step of opts.steps) {
+  const inputCtx = withSharedRetrieval(opts.ctx);
+  for (let pos = 0; pos < opts.steps.length; pos++) {
+    const step = opts.steps[pos];
+    if (opts.ctx.cancelled()) throw new AgentCancelled();
     if (step.kind === 'sequence') {
       const skill = opts.resolveSkill(step.skillId);
       const input = step.omitFromInput && isPlainObject(carry)
@@ -65,7 +89,14 @@ export async function runPipeline(opts: {
         r = { runId: 'cached-plan', output: cachedPlan, tokensUsed: 0, stepCount: 0, cacheHitTokens: 0 };
       } else {
         r = await runAgentLoop({ skill, ctx: opts.ctx, input });
-        if (step.checkpointAs === 'plan') opts.ctx.checkpoint?.putPlan(r.output);
+        if (step.checkpointAs === 'plan') {
+          // 无效计划不能变成永久命中的断点。只保留来源允许复用的分块进度提示。
+          if (opts.ctx.job.type === 'ingest' && ingestPlanPageCount(r.output) === null) {
+            const reusable = opts.canReuseChunkSummaries !== false && (opts.ctx.checkpoint?.progress().chunkSummaries ?? 0) > 0;
+            throw new InvalidIngestPlanError(reusable);
+          }
+          opts.ctx.checkpoint?.putPlan(r.output);
+        }
       }
       if (opts.ctx.job.type === 'ingest' && step.checkpointAs === 'plan') {
         const pages = readPath(r.output, 'plan.pages');
@@ -87,7 +118,8 @@ export async function runPipeline(opts: {
           opts.ctx.emit('ingest:summarized', 'Source block summarized', { saved: ++saved, total: items.length });
         }
       };
-      const results = await runWithSemaphore(items, limit, async (item) => {
+      const results = await mapConcurrent(items, limit, async (item, _index, checkStopped) => {
+        if (opts.ctx.cancelled()) throw new AgentCancelled();
         if (!isPlainObject(item) || typeof item.key !== 'string') {
           opts.ctx.emit('ingest:warn', 'Map item missing string key — skipping summarizer', { item });
           return item;
@@ -106,7 +138,13 @@ export async function runPipeline(opts: {
           }
         }
         // map 纯收集（summarizer 无 overlay 副作用），无需像 fanout 那样做 overlay snapshot 隔离
-        const childCtx: AgentContext = { ...opts.ctx, parentRunId: opts.ctx.rootRunId };
+        const childCtx: AgentContext = {
+          ...opts.ctx, parentRunId: opts.ctx.rootRunId,
+          assertCanDispatch: () => {
+            checkStopped();
+            opts.ctx.assertCanDispatch?.();
+          },
+        };
         const languageDirective = isPlainObject(carry) ? carry.languageDirective : undefined;
         // 只注入本块全文：整份 outline 一行/块，若按块广播即 O(N²) token（书本级会爆预算）。
         // summarizer 仅就本块定位即可；全局结构由 planner 汇总所有摘要时形成（outline 仍单次给 planner）。
@@ -121,6 +159,7 @@ export async function runPipeline(opts: {
           // map 逐块独立：单块摘要失败（如 provider 返回无法解析的输出）降级为空摘要，
           // 不拖垮整本书的 ingest——writer 取的是 chunkStore 全文，不依赖摘要。
           // BudgetExceeded / Cancelled 是控制流异常，必须照常上抛中断全程。
+          checkStopped();
           if (err instanceof BudgetExceededError || err instanceof AgentCancelled) throw err;
           opts.ctx.emit('ingest:warn', `Summarizer failed for chunk ${item.key}; using empty summary`, {
             key: item.key,
@@ -129,6 +168,7 @@ export async function runPipeline(opts: {
           });
           return item;
         }
+        if (opts.ctx.cancelled()) throw new AgentCancelled();
         const out = r.output as { summary?: string } | undefined;
         if (typeof out?.summary !== 'string') {
           opts.ctx.emit('ingest:warn', `Summarizer returned no summary for chunk: ${item.key}`, { key: item.key, skillId: skill.id });
@@ -145,10 +185,39 @@ export async function runPipeline(opts: {
     } else if (step.kind === 'fanout' || step.kind === 'verify' || step.kind === 'supplement') {
       // fanout / verify / supplement 分支：overlay 快照隔离、WriterConflictError 检测、putEntries 合并。
       // verify / supplement 与 fanout 共用全部骨架，仅「每项的计算」不同（verify 跑两段式核查、supplement 跑护栏化正文补全，而非单 skill）。
-      const skill = step.kind === 'fanout' || step.kind === 'supplement' ? opts.resolveSkill(step.skillId) : undefined;
       const items = readPath(carry, step.fromOutput);
       if (!Array.isArray(items)) {
         throw new Error(`Fanout source at "${step.fromOutput}" is not an array (got ${typeof items})`);
+      }
+      // 只有明确声明仅依赖同页上一稿、共用同一计划的步骤才能衔接。
+      // 需要读取整批草稿的步骤仍等前一批合入 overlay。补讲等其他流水线默认保留分段执行。
+      const stages: PageStep[] = [step];
+      let turns: PageTurns | undefined;
+      const coordinate = step.kind === 'fanout' && step.injectExistingPageForUpdate && opts.beginPages;
+      if (isPlainObject(carry) && typeof carry.subjectSlug === 'string'
+        && items.every(item => isPlainObject(item) && typeof item.slug === 'string' && isCanonicalPageSlug(item.slug))) {
+        for (const next of opts.steps.slice(pos + 1)) {
+          if ((next.kind !== 'fanout' && next.kind !== 'verify') || !next.afterEachPage
+            || !next.injectPriorPageAs || next.fromOutput !== step.fromOutput) break;
+          stages.push(next);
+          pos++;
+        }
+        if (stages.length > 1 || coordinate) {
+          const slugs = new Set<string>();
+          for (const { slug } of items) {
+            if (slugs.has(slug)) throw new WriterConflictError(buildWikiPath(carry.subjectSlug, slug));
+            slugs.add(slug);
+          }
+          if (coordinate) turns = coordinate([...slugs]);
+        }
+      } else if (coordinate) {
+        throw new Error('Ingest requires canonical page slugs');
+      }
+      const deferred = new Set(turns?.blocked);
+      for (const index of deferred) {
+        opts.ctx.emit('ingest:waiting-page', 'Waiting for another ingest to finish this page', {
+          slug: items[index].slug, stage: 'writer-page',
+        });
       }
       const baseOverlay = opts.ctx.overlay.snapshot();
       const limit = opts.ctx.budgetSnapshot.maxParallelSubAgents;
@@ -159,17 +228,32 @@ export async function runPipeline(opts: {
       const perItemReserve = opts.ctx.estimateFanoutReserve
         ? opts.ctx.estimateFanoutReserve(items.length)
         : Math.max(1, Math.ceil(opts.ctx.budgetSnapshot.maxTokensPerJob / Math.max(1, items.length)));
-      // T1.6：冲突检测提前到 checkpoint.put 之前——用同一张 claimedPaths 表在「读缓存」与「写缓存」
-      // 两处都做同 path 认领，检测到冲突时丢弃后到者的检查点条目（不写入/主动删除），
-      // 避免坏页进检查点后 resume 按 slug 命中缓存、原样复现冲突、死循环重试。
-      // 所有认领操作都在 async 函数体内同步完成（无 await 穿插），单线程事件循环下不存在竞态。
-      const claimedPaths = new Map<string, string>();
-      const results = await runWithSemaphore(items, limit, async (item) => {
+      // 同一路径可逐阶段覆盖，但同一阶段只能由一页认领。
+      const states = stages.map(step => ({
+        step,
+        skill: step.kind === 'verify' ? undefined : opts.resolveSkill(step.skillId),
+        claimedPaths: new Map<string, string>(),
+      }));
+      const results = await runPageStages(items.length, states.length, limit, async (index, stage, prior, checkStopped, stop) => {
+        if (opts.ctx.cancelled()) throw new AgentCancelled();
+        const { step, skill, claimedPaths } = states[stage];
+        const item = items[index];
         const slug = isPlainObject(item) && typeof item.slug === 'string' ? item.slug : undefined;
+        let current: { markdown: string } | null | undefined;
+        if (turns && stage === 0) {
+          current = await turns.start(index);
+          checkStopped();
+          if (opts.ctx.cancelled()) throw new AgentCancelled();
+        }
         // 断点续传：命中已写页则跳过 LLM（fanout 是书本级最贵步骤）——不产生调用，不预扣。
         if (step.checkpointAs && slug) {
           const cached = readStageCheckpoint(opts.ctx.checkpoint, step.checkpointAs, slug);
-          if (cached) {
+          const expectedPath = (stages.length > 1 || opts.beginPages) && isPlainObject(carry)
+            ? buildWikiPath(String(carry.subjectSlug), slug) : undefined;
+          if (expectedPath && cached?.path !== expectedPath) {
+            if (cached) opts.ctx.emit('ingest:warn', 'Discarding mismatched page checkpoint', { slug, path: cached.path });
+            discardDependentDrafts(opts.ctx, slug, step.checkpointAs, !!cached);
+          } else if (cached) {
             const cachedPath = cached.path;
             if (cachedPath && claimedPaths.has(cachedPath)) {
               // resume 防御：检查点中残留的同 path 冲突条目（如旧版本未做该检测时写入的）。
@@ -183,6 +267,9 @@ export async function runPipeline(opts: {
             } else {
               if (cachedPath) claimedPaths.set(cachedPath, slug);
               restoreCheckpointAttachments(opts.ctx.pending, cached);
+              if (stage === 0 && deferred.has(index)) {
+                opts.ctx.emit('ingest:reused', 'Reused writing checkpoint', { slug, stage: step.checkpointAs });
+              }
               if (opts.ctx.job.type === 'ingest' && step.checkpointAs === 'verifier-page') {
                 opts.ctx.emit('ingest:reused', 'Reused verification checkpoint', { slug, stage: step.checkpointAs });
               }
@@ -192,8 +279,18 @@ export async function runPipeline(opts: {
             }
           }
         }
+        if (opts.ctx.job.type === 'ingest' && slug && step.checkpointAs) {
+          opts.ctx.emit('ingest:working', 'Processing article', { slug, stage: step.checkpointAs });
+        }
         // P4：深挖档判定要在预留前完成（sectioned 页 = 大纲 + 多节调用，预留同比例放大，C6）。
-        const inputEarly = await buildFanoutInput(carry, item, opts.ctx, step);
+        const pageInput = prior && isPlainObject(carry) ? { ...carry, writerOutputs: [prior.output] } : carry;
+        const checkPageActive = () => {
+          checkStopped();
+          opts.ctx.assertCanDispatch?.();
+          if (opts.ctx.cancelled()) throw new AgentCancelled();
+        };
+        const inputEarly = await buildFanoutInput(pageInput, item, { ...inputCtx, assertCanDispatch: checkPageActive }, step, current);
+        checkPageActive();
         const existingForSectioned =
           isPlainObject(inputEarly) && typeof inputEarly.existingPageContent === 'string'
             ? inputEarly.existingPageContent
@@ -206,14 +303,21 @@ export async function runPipeline(opts: {
           ? perItemReserve * SECTIONED_RESERVE_FACTOR
           : perItemReserve;
         const reservation = await opts.ctx.budget.reserve(amplified);
-        let r: AgentRunResult;
         try {
-          if (opts.ctx.job.type === 'ingest' && slug && step.checkpointAs) {
-            opts.ctx.emit('ingest:working', 'Processing article', { slug, stage: step.checkpointAs });
-          }
+          let r: AgentRunResult;
+          checkStopped();
+          if (opts.ctx.cancelled()) throw new AgentCancelled();
+          const childBudget = withReservation(opts.ctx.budget, reservation);
           const childCtx: AgentContext = {
             ...opts.ctx,
-            budget: withReservation(opts.ctx.budget, reservation),
+            // 核查有自检和保留原稿的降级路径，由核查步骤自己判断是否失败。
+            stopDispatch: step.kind === 'verify' ? undefined : stop,
+            assertCanDispatch() {
+              checkPageActive();
+              // 填图、增强工具与核查也可能独立发请求，复用本页预留，不得挤占其他页。
+              if (opts.ctx.job.type === 'ingest') childBudget.assertWithin();
+            },
+            budget: childBudget,
             overlay: baseOverlay.snapshot(),
             parentRunId: opts.ctx.rootRunId,
           };
@@ -229,7 +333,7 @@ export async function runPipeline(opts: {
             }
           }
           if (step.kind === 'verify') {
-            r = await runPageVerification({ resolveSkill: opts.resolveSkill, ctx: childCtx, input });
+            r = await runPageVerification({ resolveSkill: opts.resolveSkill, ctx: childCtx, input, checkStopped: checkPageActive });
           } else if (step.kind === 'supplement') {
             r = await runPageSupplement({ skill: skill!, ctx: childCtx, input });
           } else {
@@ -241,6 +345,8 @@ export async function runPipeline(opts: {
             // 产物在此确定性组装为 changeset entry（模型不负责文件格式）。rerun（护栏重写）
             // 的产物也必须过同一组装，否则 fidelity 护栏读不到 entry.content。
             const runOnce = async (extra?: Record<string, unknown>): Promise<AgentRunResult> => {
+              // 填图或上一轮生成期间，另一页可能已冲突。护栏重写也必须重新检查。
+              checkStopped();
               const rr = await runAgentLoop({
                 skill: skill!,
                 ctx: childCtx,
@@ -259,11 +365,10 @@ export async function runPipeline(opts: {
               // P4 逐节深挖档（create-only）：大纲→逐节→拼装，产物过同一 assembleWriterPage。
               // fidelity/quiz 护栏不适用（前者是 update 语义专属，后者是 enricher step 专属）。
               const sectionedResult = await runSectionedWriterPage({
-                runSkill: (skillId, sectionInput) => runAgentLoop({
-                  skill: opts.resolveSkill(skillId),
-                  ctx: childCtx,
-                  input: sectionInput,
-                }),
+                runSkill: (skillId, sectionInput) => {
+                  checkStopped();
+                  return runAgentLoop({ skill: opts.resolveSkill(skillId), ctx: childCtx, input: sectionInput });
+                },
                 slug,
                 baseInput: input,
                 checkpoint: opts.ctx.checkpoint,
@@ -336,50 +441,54 @@ export async function runPipeline(opts: {
               r = restoreAssetImages({ result: r, baseline, emit: opts.ctx.emit, slug });
             }
           }
-        } finally {
-          // 成功或失败都必须结算释放预留——否则失败页会永久占着额度饿死排队中的其他页。
-          opts.ctx.budget.settle(reservation, 0);
-        }
-        // 路径强制规范：fanout over plan.pages 时 orchestrator 已知 slug+subjectSlug，
-        // 不信任模型自填的 path——实测 verifier 等会吐裸 slug（如 "quicksort" 而非
-        // "wiki/general/quicksort.md"），导致落到 vault 根、indexer 解析不出 slug 而漏建索引。
-        if (slug && isPlainObject(carry) && typeof carry.subjectSlug === 'string') {
-          const entry = r.output as { path?: string } | undefined;
-          if (entry && typeof entry.path === 'string') {
-            entry.path = `wiki/${carry.subjectSlug}/${slug}.md`;
-          }
-        }
-        // 每页完成瞬间即落盘（barrier 之前）——fail-fast 中止时已完成 + 在飞页都保住。
-        // T1.6：落盘前先按 path 认领；撞见已认领的 path 时，判定为 WriterConflict——
-        // 既不写入本页检查点，也把先前"认领者"已落盘的检查点一并撤销，防止任一方
-        // 单独存活成为死循环续传的种子（真正的失败判定仍由下方 seenSlugs 统一抛出）。
-        if (step.checkpointAs && slug) {
-          const entry = r.output as ChangesetEntry | undefined;
-          if (entry?.path) {
-            if (claimedPaths.has(entry.path)) {
-              const winnerSlug = claimedPaths.get(entry.path);
-              if (winnerSlug) opts.ctx.checkpoint?.deleteStagePage(step.checkpointAs, winnerSlug);
-            } else {
-              claimedPaths.set(entry.path, slug);
-              const attachments = opts.ctx.pending.entries.filter((candidate) => (
-                candidate.auxiliaryKind === 'asset' && candidate.assetFor === slug
-              )) as unknown as ChangesetAssetEntry[];
-              writeStageCheckpoint(
-                opts.ctx.checkpoint,
-                step.checkpointAs,
-                slug,
-                attachments.length > 0 ? { ...entry, attachments } : entry,
-              );
-              if (opts.ctx.job.type === 'ingest' && opts.ctx.checkpoint) {
-                opts.ctx.emit('ingest:saved', 'Article checkpoint saved', { slug, stage: step.checkpointAs });
-              }
-              // P4：页级 writer-page 落盘后清理该页大纲/节级检查点，避免双份存储（R4）。
-              if (step.checkpointAs === 'writer-page') opts.ctx.checkpoint?.deleteWriterStage(slug);
+          if (opts.ctx.cancelled()) throw new AgentCancelled();
+          // 路径强制规范：fanout over plan.pages 时 orchestrator 已知 slug+subjectSlug，
+          // 不信任模型自填的 path——实测 verifier 等会吐裸 slug（如 "quicksort" 而非
+          // "wiki/general/quicksort.md"），导致落到 vault 根、indexer 解析不出 slug 而漏建索引。
+          if (slug && isPlainObject(carry) && typeof carry.subjectSlug === 'string') {
+            const entry = r.output as { path?: string } | undefined;
+            if (entry && typeof entry.path === 'string') {
+              entry.path = `wiki/${carry.subjectSlug}/${slug}.md`;
             }
           }
+          // 每页完成即落断点。另一页失败时，已启动且正常完成的页仍然可复用。
+          // T1.6：落盘前先按 path 认领；撞见已认领的 path 时，判定为 WriterConflict——
+          // 既不写入本页检查点，也把先前"认领者"已落盘的检查点一并撤销，防止任一方
+          // 单独存活成为死循环续传的种子（真正的失败判定仍由下方 seenSlugs 统一抛出）。
+          if (step.checkpointAs && slug) {
+            const entry = r.output as ChangesetEntry | undefined;
+            if (entry?.path) {
+              if (claimedPaths.has(entry.path)) {
+                const winnerSlug = claimedPaths.get(entry.path);
+                if (winnerSlug) opts.ctx.checkpoint?.deleteStagePage(step.checkpointAs, winnerSlug);
+              } else {
+                claimedPaths.set(entry.path, slug);
+                const attachments = opts.ctx.pending.entries.filter((candidate) => (
+                  candidate.auxiliaryKind === 'asset' && candidate.assetFor === slug
+                )) as unknown as ChangesetAssetEntry[];
+                writeStageCheckpoint(
+                  opts.ctx.checkpoint,
+                  step.checkpointAs,
+                  slug,
+                  attachments.length > 0 ? { ...entry, attachments } : entry,
+                );
+                if (opts.ctx.job.type === 'ingest' && opts.ctx.checkpoint) {
+                  opts.ctx.emit('ingest:saved', 'Article checkpoint saved', { slug, stage: step.checkpointAs });
+                }
+                // P4：页级 writer-page 落盘后清理该页大纲/节级检查点，避免双份存储（R4）。
+                if (step.checkpointAs === 'writer-page') opts.ctx.checkpoint?.deleteWriterStage(slug);
+              }
+            }
+          }
+          return r;
+        } catch (error) {
+          // 页断点写入或清理失败也要先停派。释放预留会立即唤醒等额度的下一页。
+          stop(error);
+          throw error;
+        } finally {
+          opts.ctx.budget.settle(reservation, 0);
         }
-        return r;
-      });
+      }, pos === opts.steps.length - 1 ? opts.onFinalPage : undefined, turns);
       // 冲突检测：writer 直接产出单个 changeset entry（ingest-writer v3 起无 `entry` 包装——
       // 单键包装会被 DeepSeek 等拍平致结构化输出失败，故 schema 扁平化）。
       const seenSlugs = new Set<string>();
@@ -394,8 +503,7 @@ export async function runPipeline(opts: {
         }
         merged.push(r.output);
       }
-      // 每个 writer 的 entry 既并入父 overlay（供后续 read 隔离），也暂存进 pending——
-      // service finalize 会直接提交 pending，后续阶段不必逐字重发未改动页（消除巨量参数）。
+      // 整组完成后才按计划顺序发布最终稿，写作中的其他页看不到半成品。
       for (const r of results) {
         const entry = r.output as { action: 'create' | 'update' | 'delete'; path: string; content: string } | undefined;
         if (entry?.path) {
@@ -423,6 +531,36 @@ function restoreCheckpointAttachments(
   entry: ChangesetEntry,
 ): void {
   for (const asset of entry.attachments ?? []) upsertPending(pending, asset);
+}
+
+/** 即使自定义技能分批执行，旧增强稿和核查稿也只能跟随其原始上游稿件复用。 */
+function discardDependentDrafts(
+  ctx: AgentContext, slug: string, kind: NonNullable<PageStep['checkpointAs']>, mismatch: boolean,
+) {
+  const ck = ctx.checkpoint;
+  if (!ck) return;
+  // 从下游往回删。中途被取消时，旧上游仍会触发同一检查。分节中断没有完整初稿，保留可续写的章节。
+  if (kind === 'supplement-page') {
+    if (mismatch) ck.deleteStagePage(kind, slug);
+    return;
+  }
+  if (ck.getVerifierPage(slug)) ck.deleteStagePage('verifier-page', slug);
+  if (kind !== 'verifier-page' && ck.getEnricherPage(slug)) ck.deleteStagePage('enricher-page', slug);
+  if (kind === 'writer-page' && mismatch) {
+    ck.deleteWriterStage(slug);
+    ck.deleteStagePage('writer-page', slug);
+  }
+  // 核查引用先于整页断点落盘，重做该页时只移除它自己的旧关联。
+  if (!ctx.citedSources?.size) return;
+  let changed = false;
+  for (const [url, source] of ctx.citedSources) {
+    if (!source.citedBy.includes(slug)) continue;
+    changed = true;
+    const citedBy = source.citedBy.filter(page => page !== slug);
+    if (citedBy.length) ctx.citedSources.set(url, { ...source, citedBy });
+    else ctx.citedSources.delete(url);
+  }
+  if (changed) ck.putCitedSources([...ctx.citedSources.values()]);
 }
 
 function readStageCheckpoint(ck: AgentContext['checkpoint'], kind: 'writer-page' | 'enricher-page' | 'verifier-page' | 'supplement-page', slug: string): ChangesetEntry | undefined {
@@ -456,6 +594,7 @@ export async function buildFanoutInput(
   item: unknown,
   ctx: AgentContext,
   step: { kind?: PipelineStep['kind']; injectPriorPageAs?: string; injectExistingPageForUpdate?: boolean },
+  current?: { markdown: string } | null,
 ): Promise<unknown> {
   if (!isPlainObject(carry) || !isPlainObject(item)) return item;
 
@@ -484,13 +623,16 @@ export async function buildFanoutInput(
   // T2.2：existingPages 全量注入是 O(N·M) token 的元凶（N=现有页数，M=本次 fanout 页数）。
   // 改为每页只注入相关子集：检索 top-K ∪ wikilink 目标 ∪ 自身条目（update 语义）。
   // plan 内的兄弟页信息仍经上面 `plan: carry.plan` 整体透传，不受影响（不在此处重复）。
-  const existingPagesSubset = await selectRelevantExistingPagesForFanout({
-    ctx,
-    item,
-    existingPages: Array.isArray(carry.existingPages) ? (carry.existingPages as ExistingPageEntry[]) : [],
-    priorContent: priorPageContent,
-    subjectSlug: typeof carry.subjectSlug === 'string' ? carry.subjectSlug : undefined,
-  });
+  const existingPages = Array.isArray(carry.existingPages) ? (carry.existingPages as ExistingPageEntry[]) : [];
+  const updateSlug = step.injectExistingPageForUpdate && typeof item.slug === 'string'
+    && existingPages.some(page => page.slug === item.slug) ? item.slug : undefined;
+  const [existingPagesSubset, existing] = await joinConcurrent([
+    selectRelevantExistingPagesForFanout({
+      ctx, item, existingPages, priorContent: priorPageContent,
+      subjectSlug: typeof carry.subjectSlug === 'string' ? carry.subjectSlug : undefined,
+    }),
+    current !== undefined ? current : updateSlug ? ctx.overlay.readPage(String(carry.subjectSlug), updateSlug) : null,
+  ]);
 
   // 共享字段在前、per-page 字段在后：序列化后各 writer 输入有字节一致的前缀，
   // 供 DeepSeek 自动前缀缓存（命中要求从第 0 token 起完全一致）复用 plan；
@@ -519,16 +661,7 @@ export async function buildFanoutInput(
     base[step.injectPriorPageAs] = priorPageContent;
   }
   // 增量合并：writer 阶段若本页 slug 命中 existingPages（=更新已有页），注入现有正文供 writer 并入。
-  if (step.injectExistingPageForUpdate && typeof item.slug === 'string') {
-    const existing = Array.isArray(carry.existingPages) ? carry.existingPages : [];
-    const isUpdate = existing.some(
-      (p) => isPlainObject(p) && (p as { slug?: unknown }).slug === item.slug,
-    );
-    if (isUpdate) {
-      const page = await ctx.overlay.readPage(String(carry.subjectSlug), item.slug);
-      if (page?.markdown) base.existingPageContent = page.markdown;
-    }
-  }
+  if (existing?.markdown) base.existingPageContent = existing.markdown;
   return base;
 }
 
@@ -552,7 +685,7 @@ export async function selectRelevantExistingPagesForFanout(params: {
   topK?: number;
 }): Promise<ExistingPageEntry[]> {
   const { ctx, item, existingPages, priorContent, subjectSlug, topK = EXISTING_PAGES_FANOUT_TOP_K } = params;
-  if (existingPages.length === 0) return existingPages;
+  if (existingPages.length === 0) return [];
 
   const bySlug = new Map(existingPages.map((p) => [p.slug, p]));
   const selectedSlugs = new Set<string>();
@@ -592,12 +725,13 @@ export async function selectRelevantExistingPagesForFanout(params: {
       try {
         const subjectId = ctx.subject?.id;
         if (subjectId) {
-          const ranked = await ctx.retrieveRelevantPages(subjectId, query, topK);
+          const ranked = await ctx.retrieveRelevantPages(subjectId, query, topK, ctx.assertCanDispatch);
           for (const slug of ranked) {
             if (bySlug.has(slug)) selectedSlugs.add(slug);
           }
         }
       } catch (err) {
+        ctx.assertCanDispatch?.();
         ctx.emit('ingest:warn', `existingPages retrieval failed for "${selfSlug ?? '?'}" — falling back to minimal set`, {
           slug: selfSlug ?? null,
           error: (err as Error).message,
@@ -667,23 +801,72 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-async function runWithSemaphore<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = new Array(items.length);
-  let i = 0;
-  let failed = false; // 任一实例失败后不再派发新实例（已在飞的自然结束）
-  async function worker() {
-    while (true) {
-      if (failed) return;
-      const idx = i++;
-      if (idx >= items.length) return;
-      try {
-        results[idx] = await fn(items[idx]);
-      } catch (err) {
-        failed = true;
-        throw err;
-      }
+/**
+ * 同一时刻每页只有一个就绪或运行中的步骤。先填满较早阶段，再按计划顺序领取
+ * 后续已就绪项，避免慢页占住后面整批的空位，也避免每个阶段单独开一组并发。
+ */
+async function runPageStages(
+  count: number,
+  stages: number,
+  limit: number,
+  run: (index: number, stage: number, prior: AgentRunResult | undefined,
+    checkStopped: () => void, stop: (error: unknown) => void) => Promise<AgentRunResult>,
+  onFinalPage?: FinalPageHandler,
+  turns?: PageTurns,
+): Promise<AgentRunResult[]> {
+  if (!count) return [];
+  const results = new Array<AgentRunResult>(count);
+  const ready = new Array<number>(count).fill(0);
+  let remaining = count;
+  const take = () => {
+    // 仍有可运行页面时也按轮询间隔复查，已解锁的写作无需等到其余页全部核查完。
+    turns?.refresh();
+    for (let stage = 0; stage < stages; stage++) {
+      const index = stage === 0 && turns?.blocked.size
+        ? ready.findIndex((value, i) => value === 0 && !turns.blocked.has(i))
+        : ready.indexOf(stage);
+      if (index === -1) continue;
+      ready[index] = -1;
+      return { index, stage };
     }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+    // 能推进的工作已领完才等，不能占着最后一个名额阻塞其他页的后续阶段。
+    if (turns?.blocked.size) return { wait: turns.wait() };
+  };
+  await runConcurrent(Math.min(limit, count), take, async (item, checkStopped, stop) => {
+    if ('wait' in item) return item.wait;
+    const { index, stage } = item;
+    results[index] = await run(index, stage, results[index], checkStopped, stop);
+    if (stage + 1 < stages) {
+      ready[index] = stage + 1;
+      return;
+    }
+    remaining--;
+    // 最后一页交给常规收尾，此时可以与旧页读取和来源提取并行。
+    if (!onFinalPage || !remaining) return;
+    checkStopped();
+    const entry = results[index].output as ChangesetEntry | undefined;
+    if (entry?.path) onFinalPage(entry, Math.max(0, limit - remaining), checkStopped, stop);
+  });
   return results;
+}
+
+/** 仅共享本次采集中的同参数排名。每稿的链接和自身页仍按该稿重新选取，临时失败允许下一稿重试。 */
+function withSharedRetrieval(ctx: AgentContext): AgentContext {
+  const retrieve = ctx.retrieveRelevantPages;
+  if (!retrieve || ctx.job.type !== 'ingest') return ctx;
+  const rankings = new Map<string, Promise<string[]>>();
+  return {
+    ...ctx,
+    retrieveRelevantPages(subjectId, query, topN, assertCanDispatch) {
+      const key = JSON.stringify([subjectId, query, topN]);
+      const hit = rankings.get(key);
+      if (hit) return hit;
+      const ranking = retrieve(subjectId, query, topN, assertCanDispatch).catch(error => {
+        rankings.delete(key);
+        throw error;
+      });
+      rankings.set(key, ranking);
+      return ranking;
+    },
+  };
 }

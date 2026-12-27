@@ -5,7 +5,8 @@ import { createMistral } from '@ai-sdk/mistral';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createXai } from '@ai-sdk/xai';
-import { wrapLanguageModel, type EmbeddingModel, type ImageModel, type LanguageModel } from 'ai';
+import { wrapLanguageModel, type EmbeddingModel, type ImageModel } from 'ai';
+import type { LanguageModelV2 } from '@ai-sdk/provider';
 import { isOAuthProvider, type ApiProfile, type LLMProviderProfile, type ResolvedTaskRoute } from './config-schema';
 import { oauthErrors, oauthTransport } from './oauth-client';
 import { profileApiKey } from './model-api-key';
@@ -16,7 +17,7 @@ import { LLMConfigError, LLMProviderError } from './errors';
 // Types
 // ---------------------------------------------------------------------------
 
-type LanguageModelFactory = (modelId: string, timeoutMs: number, hooks?: CliHooks) => LanguageModel;
+type LanguageModelFactory = (modelId: string, timeoutMs: number, hooks?: CliHooks) => LanguageModelV2;
 
 // ---------------------------------------------------------------------------
 // Provider instance cache (keyed by profile name)
@@ -33,7 +34,7 @@ export function resetProviderFactoryCache(): void {
 // ---------------------------------------------------------------------------
 
 /** Create (or retrieve cached) LanguageModel for a resolved task route. */
-export function getLanguageModel(route: ResolvedTaskRoute, hooks?: CliHooks): LanguageModel {
+export function getLanguageModel(route: ResolvedTaskRoute, hooks?: CliHooks): LanguageModelV2 {
   if (isOAuthProvider(route.provider.provider) && ['embedding', 'ingest:image', 'ingest:image-check'].includes(route.task)) {
     throw new LLMProviderError('模型 OAuth 连接仅支持文本任务。');
   }
@@ -45,7 +46,7 @@ export function getLanguageModel(route: ResolvedTaskRoute, hooks?: CliHooks): La
  * 取 embedding 模型。仅 OpenAI 家族（openai / openai-compatible / ollama）支持；
  * 其余 provider 抛错（embedding 应配到这些 profile）。
  */
-export function getEmbeddingModel(route: ResolvedTaskRoute): EmbeddingModel<string> {
+export function getEmbeddingModel(route: ResolvedTaskRoute): Exclude<EmbeddingModel<string>, string> {
   const profile = route.provider;
   switch (profile.provider) {
     case 'openai': {

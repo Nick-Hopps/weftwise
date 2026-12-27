@@ -73,11 +73,11 @@
 |------|------|
 | `(app)/_components/dashboard-hero.tsx` | 空主题引导卡片 |
 | `(app)/_components/dashboard-ingest-hero.tsx` | 首页快速选文件与运行中采集进度 |
-| `(app)/_components/ingest-workbench.tsx` | 采集工作台主容器（自动/四手动入口、草稿、目标主题、多文件去重与并行切换） |
+| `(app)/_components/ingest-workbench.tsx` | 采集工作台主容器，含自动/手动入口、草稿、目标主题和多文件上传。上传按服务端 multipart 解析后的文件名排队处理可能重名的请求，按选择顺序汇总，复用任务按 ID 去重，部分失败只保留失败文件。当前任务订阅 SSE，后台未结束标签按任务和主题匹配全局摘要及补查结果。批量回执中复用的活跃任务也登记补查，覆盖等待慢文件时已结束的任务。正文冲突或无效计划会显示重跑额度提示，普通重试收到 409 也不自动重发 |
 | `(app)/_components/ingest-entry.tsx` | 自动输入识别/纠正与近期采集列表 |
 | `(app)/_components/ingest-task-switcher.tsx` | 并行 Ingest 任务切换条 |
-| `(app)/_components/cancelled-ingest-actions.tsx` | 已取消采集的继续、从头运行确认、彻底删除确认，回执按任务 ID 更新近期缓存并通知工作台重连当前详情 |
-| `(app)/_components/ingest-live-view.tsx` | 实时采集视图（计划、阶段、首读选择、续跑与独立错误展示） |
+| `(app)/_components/cancelled-ingest-actions.tsx` | 已取消采集的继续、断点不可用或正文变更时的从头运行确认、彻底删除确认，回执按任务 ID 更新近期缓存并通知工作台重连当前详情 |
+| `(app)/_components/ingest-live-view.tsx` | 实时采集视图（计划、阶段、同页等待、首读选择、续跑与独立错误展示） |
 | `(app)/_components/ingest-paper.tsx` | 只读草稿纸面、实时大纲、带认证配图与原文对照（容器查询自适应双栏） |
 | `(app)/_components/ingest-auth-dialog.tsx` | URL 401/403 登录授权弹窗（按任务/挑战/来源隔离输入） |
 | `(app)/_components/use-research-brief-draft.ts` | 「研究主题」提示词弹窗状态与 sessionStorage 暂存/去重 |
@@ -88,7 +88,7 @@
 | 路径 | 方法 | 职责 |
 |------|------|------|
 | `api/subjects/route.ts` | GET / POST | 列出主题（含外观/页数/来源数）/ 创建时省略 slug 则由默认模型生成并自动避重，失败返回 502；手填重名返回 409 |
-| `api/subjects/[id]/route.ts` | GET / PATCH / DELETE | 主题详情 / 更新信息（改名经 Saga 同步元页面标题，清空描述按正文情况入队补全）/ 级联删除（零主题时补 `general`） |
+| `api/subjects/[id]/route.ts` | GET / PATCH / DELETE | 主题详情 / 更新信息（改名经 Saga 同步元页面标题，清空描述按正文情况入队补全）/ 级联删除（写锁内先恢复未决发布，零主题时补 `general`） |
 | `api/subjects/[id]/export/route.ts` | GET | 持 vault 锁导出主题 ZIP 归档 |
 | `api/subjects/import/route.ts` | POST | 导入主题 ZIP 归档（上限 200MB，冲突 409） |
 | `api/pages/route.ts` | GET | 列出当前主题页面（按学习路线排序，meta 页置后）。原始 JSON ≥ 8 KiB 且明确接受 gzip、未优先 identity 时异步快速压缩。明确接受 gzip 并禁用 identity 时小响应也压缩，`*;q=0` 只排除未单列的 identity。成功响应均带 Vary: Accept-Encoding，字段与顺序不变 |
@@ -96,7 +96,7 @@
 | `api/assets/[...path]/route.ts` | GET | 读取 vault 内 subject-scoped 图片资产 |
 | `api/card-assets/[id]/route.ts` | GET | 读取 DB 中未并入正文的解释卡片例图 |
 | `api/sources/route.ts` | GET | 来源列表（无 `slug`）或页面 Sources 分栏文档 DTO（带 `slug`） |
-| `api/sources/[id]/route.ts` | GET / DELETE | 单来源有界预览 / 删除孤儿来源（零关联且无在途任务守卫） |
+| `api/sources/[id]/route.ts` | GET / DELETE | 单来源有界预览 / 删除孤儿来源（写锁内先恢复未决发布，零关联且无在途任务守卫） |
 | `api/sources/[id]/raw/route.ts` | GET | 读取原始上传文件（HTML 带沙箱限制） |
 | `api/sources/[id]/reingest/route.ts` | POST | 孤儿来源重采集（可续传则 requeue，否则新建 ingest job） |
 | `api/ingest/route.ts` | GET / POST | 近期采集摘要 / 文件、文本、批量 URL（≤20）或提示词简报持久化并入队 |
@@ -127,11 +127,11 @@
 | `api/research-runs/[id]/dismiss/route.ts` | POST | 显式忽略 `awaiting-approval` 的 run |
 | `api/jobs/route.ts` | GET | 任务列表与 `view=overview\|tracked\|center` 摘要/分页查询 |
 | `api/jobs/[id]/route.ts` | GET / DELETE | 读取单个任务详情 / 按所属主题删除已取消的采集、事件、断点及其独占且无引用的来源 |
-| `api/jobs/[id]/resume/route.ts` | POST | 按所属主题继续已取消的采集，原 ID 重新入队返回 202。必须从头运行时先返回 409 `restart-required`，仅显式传 `allowRestart: true` 才可重跑 |
+| `api/jobs/[id]/resume/route.ts` | POST | 按所属主题继续已取消的采集，原 ID 重新入队返回 202。必须从头运行时先返回 409 `restart-required` 或 `page-changed`，仅显式传 `allowRestart: true` 才可重跑 |
 | `api/jobs/[id]/events/route.ts` | GET | SSE 任务事件流（支持 `Last-Event-Id` 续播与 `format=history` 批量回放） |
 | `api/jobs/[id]/preview/route.ts` | GET | 采集任务只读预览（按 slug、来源摘录、临时 WebP 或已完成目录） |
 | `api/jobs/[id]/cancel/route.ts` | POST | 协作式取消任务，采集进入 Wiki 提交后返回 409，取消成功保留采集断点，同事务写终态事件，提交后触发 Research 对账 |
-| `api/jobs/[id]/retry/route.ts` | POST | 失败 Ingest 重试（含回滚源重建与 Research child 原子恢复） |
+| `api/jobs/[id]/retry/route.ts` | POST | 失败 Ingest 重试（含回滚源重建与 Research child 原子恢复）。正文冲突和无效计划分别返回 409 `page-changed` 和 `restart-required`，只有显式传 `allowRestart: true` 才可核对来源后从头采集 |
 | `api/jobs/[id]/url-auth/route.ts` | POST | 401/403 URL 凭据授权（校验最新挑战事件、建加密 grant 并重排） |
 | `api/history/route.ts` | GET | 当前主题 Saga 操作时间线 |
 | `api/history/[id]/diff/route.ts` | GET | 单次操作 `preHead..postHead` unified diff |
@@ -153,4 +153,4 @@
 | `api/settings/models/oauth/[provider]/route.ts` | GET | 仅返回无应用数据的中转页，清除回调参数后同源提交。换码在受保护的模型管理 POST 中执行 |
 | `api/usage/route.ts` | GET | 全局或按 `subjectId` 查询 LLM 用量，返回任务和模型明细及趋势。`today` 从服务器本地零点按小时统计，滚动 7/30 天和全部时间按日统计，默认 30 天 |
 | `api/session/route.ts` | POST | 用 `WIKI_API_KEY` 换取 HttpOnly `wiki_session` cookie |
-| `api/reset/route.ts` | POST | 单主题重置时指定的 slug 不存在则返回 404，禁止回退到其他主题。全局重置仅保留或重建 `general`。清理正文的事务同时移除保留主题的自动简介和来源标记，保留手填描述 |
+| `api/reset/route.ts` | POST | 写锁内先恢复未决发布。单主题重置时指定的 slug 不存在则返回 404，禁止回退到其他主题。全局重置仅保留或重建 `general`。清理正文的事务同时移除保留主题的自动简介和来源标记，保留手填描述 |

@@ -3,6 +3,7 @@ import { getDb, getRawDb } from '../client';
 import { jobs, jobEvents } from '../schema';
 import type { Job, JobEvent, SubjectId } from '@/lib/contracts';
 import { describeErrorMessage } from '@/lib/error-format';
+import { hasInvalidIngestPlan } from './checkpoints-repo';
 
 export function enqueueJob(
   type: Job['type'],
@@ -107,7 +108,8 @@ export function reingestSourceAtomic(
       input.subjectId,
       input.sourceId,
     );
-    if (previous?.status === 'failed' && !isCancelledResult(previous.resultJson)) {
+    if (previous?.status === 'failed' && !isCancelledResult(previous.resultJson)
+      && !ingestRestartReason(previous)) {
       const params = parseRecord(previous.paramsJson);
       if (!params) return { kind: 'conflict' };
 
@@ -139,42 +141,81 @@ export function reingestSourceAtomic(
 
 const LEASE_DURATION_MS = 2 * 60 * 1000; // 2 minutes；到期时刻本身即失效（<= now）
 
+// 采集只有一次 Saga。已登记的发布必须先在 vault 锁内判定提交结果，不能领取为新一轮。
+// 另一写者可能先把未决操作回滚。已知本轮失败时仍须先写入处置结果，不能当作进程中断直接重领。
+const INGEST_OPERATION = `SELECT o.id FROM operations o WHERE o.job_id = jobs.id
+  AND (o.status IN ('pending', 'applied', 'reverted') OR
+    (o.status = 'rolled-back' AND o.id = json_extract(
+      CASE WHEN json_valid(jobs.result_json) THEN jobs.result_json END, '$.deferredPublication.id')))`;
+const CAN_CLAIM = `(type <> 'ingest' OR NOT EXISTS (${INGEST_OPERATION}))`;
+
+export interface InterruptedIngest {
+  id: string;
+  attempt: number;
+  operationId: string;
+}
+
+/** 兼容旧 Worker 已提前把发布中的任务改为 pending 的情况。常规轮询不读取正文。 */
+export function interruptedIngests() {
+  return getRawDb().prepare(`
+    SELECT jobs.id, jobs.attempt_count AS attempt, op.id AS operationId
+    FROM jobs JOIN operations op ON op.id = (${INGEST_OPERATION} ORDER BY o.rowid DESC LIMIT 1)
+    WHERE jobs.type = 'ingest' AND jobs.cancel_requested = 0 AND
+      ((jobs.status = 'running' AND jobs.lease_expires_at <= ?) OR jobs.status = 'pending')
+  `).all(new Date().toISOString()) as InterruptedIngest[];
+}
+
+export interface PublicationFailure {
+  message: string;
+  action: 'cancelled' | 'retry' | 'fail';
+  retryDelay: number;
+}
+
+/** 发布结果未定时暂存本轮失败处置。已提交时只需补成功终态，旧轮次不能缩短新轮次的租约。 */
+export function deferIngestPublication(id: string, attempt: number, failure: PublicationFailure): boolean {
+  const db = getRawDb();
+  return db.transaction(() => {
+    const op = db.prepare(`SELECT id, status FROM operations WHERE job_id = ?
+      AND (status = 'pending' OR (status IN ('applied','reverted') AND post_head IS NOT NULL))
+      ORDER BY rowid DESC LIMIT 1`).get(id) as { id: string; status: string } | undefined;
+    if (!op) return false;
+    const pending = op.status === 'pending';
+    const expires = new Date(Date.now() + (pending ? failure.retryDelay : 0)).toISOString();
+    const data = pending ? JSON.stringify({ deferredPublication: { id: op.id, ...failure } }) : null;
+    return db.prepare(`UPDATE jobs SET lease_expires_at = ?, result_json = ?
+      WHERE id = ? AND type = 'ingest' AND status = 'running' AND cancel_requested = 0 AND attempt_count = ?
+    `).run(expires, data, id, attempt).changes === 1;
+  }).immediate();
+}
+
+export function publicationFailure(job: Job, operationId: string): PublicationFailure | undefined {
+  const saved = parseRecord(job.resultJson ?? '{}')?.deferredPublication as Partial<PublicationFailure> & { id?: string } | undefined;
+  if (saved?.id !== operationId || typeof saved.message !== 'string') return;
+  return {
+    message: saved.message,
+    action: saved.action === 'cancelled' || saved.action === 'retry' ? saved.action : 'fail',
+    retryDelay: saved.retryDelay ?? 0,
+  };
+}
+
 export function claimNextJob(type?: Job['type']): Job | null {
   const sqlite = getRawDb();
   const now = new Date();
   const startedAt = now.toISOString();
   const leaseExpiresAt = new Date(now.getTime() + LEASE_DURATION_MS).toISOString();
 
-  const stmt = type
-    ? sqlite.prepare(`
-        UPDATE jobs SET status = 'running', started_at = ?, heartbeat_at = ?,
-          lease_expires_at = ?, attempt_count = COALESCE(attempt_count, 0) + 1,
-          cancel_requested = 0
-        WHERE id = (
-          SELECT id FROM jobs
-          WHERE (status = 'pending' AND type = ?)
-             OR (status = 'running' AND type = ? AND lease_expires_at <= ?)
-          ORDER BY created_at ASC LIMIT 1
-        )
-        RETURNING *
-      `)
-    : sqlite.prepare(`
-        UPDATE jobs SET status = 'running', started_at = ?, heartbeat_at = ?,
-          lease_expires_at = ?, attempt_count = COALESCE(attempt_count, 0) + 1,
-          cancel_requested = 0
-        WHERE id = (
-          SELECT id FROM jobs
-          WHERE status = 'pending'
-             OR (status = 'running' AND lease_expires_at <= ?)
-          ORDER BY created_at ASC LIMIT 1
-        )
-        RETURNING *
-      `);
-
-  const row = (type
-    ? stmt.get(startedAt, startedAt, leaseExpiresAt, type, type, startedAt)
-    : stmt.get(startedAt, startedAt, leaseExpiresAt, startedAt)
-  ) as JobRow | undefined;
+  const row = sqlite.prepare(`
+    UPDATE jobs SET status = 'running', started_at = @startedAt, heartbeat_at = @startedAt,
+      lease_expires_at = @leaseExpiresAt, attempt_count = COALESCE(attempt_count, 0) + 1,
+      cancel_requested = 0
+    WHERE id = (
+      SELECT id FROM jobs
+      WHERE (status = 'pending' OR (status = 'running' AND lease_expires_at <= @startedAt))
+        AND (@type IS NULL OR type = @type) AND ${CAN_CLAIM}
+      ORDER BY created_at ASC LIMIT 1
+    )
+    RETURNING *
+  `).get({ startedAt, leaseExpiresAt, type: type ?? null }) as JobRow | undefined;
 
   if (!row) return null;
   return rowToJobFromRaw(row);
@@ -279,11 +320,11 @@ export function requestCancel(jobId: string, expectedAttempt?: number): CancelRe
 
     // 与 Saga 写入 pending 的事务互斥。进入提交后不能向用户承诺停止成功。
     if (job.type === 'ingest' && sqlite.prepare(
-      "SELECT 1 FROM operations WHERE job_id = ? AND status IN ('pending', 'applied') LIMIT 1",
+      "SELECT 1 FROM operations WHERE job_id = ? AND status IN ('pending', 'applied', 'reverted') LIMIT 1",
     ).get(jobId)) return 'already-terminal';
 
     const retained = job.type === 'ingest' && !!sqlite.prepare(
-      'SELECT 1 FROM ingest_checkpoints WHERE job_id = ? LIMIT 1',
+      "SELECT 1 FROM ingest_checkpoints WHERE job_id = ? AND kind NOT IN ('path-summary','page-state','publication-links') LIMIT 1",
     ).get(jobId);
     const result = {
       ...(job.status === 'failed' ? parseRecord(job.resultJson ?? '{}') : { error: { message: 'Cancelled by user' } }),
@@ -329,7 +370,7 @@ export function reclaimExpiredJobs(): number {
   const now = new Date().toISOString();
   const result = sqlite.prepare(`
     UPDATE jobs SET status = 'pending', lease_expires_at = NULL, heartbeat_at = NULL
-    WHERE status = 'running' AND lease_expires_at <= ?
+    WHERE status = 'running' AND lease_expires_at <= ? AND ${CAN_CLAIM}
   `).run(now);
   return result.changes;
 }
@@ -421,7 +462,7 @@ export function listIngestOverview(subjectId: SubjectId): Job[] {
       j.id IN (SELECT id FROM recent)
       OR j.status IN ('pending', 'running')
       OR (j.status = 'failed' AND j.cancel_requested = 0 AND (
-        EXISTS (SELECT 1 FROM ingest_checkpoints cp WHERE cp.job_id = j.id)
+        EXISTS (SELECT 1 FROM ingest_checkpoints cp WHERE cp.job_id = j.id AND cp.kind NOT IN ('path-summary','page-state','publication-links'))
         OR CASE WHEN json_valid(j.result_json) THEN
           json_extract(j.result_json, '$.error.code') = 'url-auth-required'
           AND json_type(j.result_json, '$.cancelled') IS NOT 'true'
@@ -503,6 +544,7 @@ export function failJob(id: string, error: unknown, expectedAttempt?: number): b
 
   if (error && typeof error === 'object') {
     const e = error as Record<string, unknown>;
+    if (e.code === 'ingest-page-changed' || e.code === 'ingest-invalid-plan') errorObj.code = e.code;
     if (
       e.code === 'url-auth-required'
       && (e.status === 401 || e.status === 403)
@@ -800,6 +842,13 @@ function parseRecord(json: string): Record<string, unknown> | null {
 export function isCancelledResult(resultJson: string | null): boolean {
   if (!resultJson) return false;
   return parseRecord(resultJson)?.cancelled === true;
+}
+
+export function ingestRestartReason(job: Pick<Job, 'id' | 'resultJson'>) {
+  const error = job.resultJson && parseRecord(job.resultJson)?.error;
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
+  if (code === 'ingest-page-changed') return 'page-changed';
+  if (code === 'ingest-invalid-plan' || hasInvalidIngestPlan(job.id)) return 'restart-required';
 }
 
 interface JobRow {
