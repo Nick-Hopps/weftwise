@@ -3,7 +3,7 @@
 // 聚合后对外契约与 generate* 等价，见 llm/stream-aggregate.ts。
 import { streamObject, streamText, InvalidToolInputError, NoObjectGeneratedError, stepCountIs, type ToolSet, type ModelMessage } from 'ai';
 import { collectStreamText, collectStreamObject } from '../../llm/stream-aggregate';
-import { guardLanguageModel, isDispatchFailure, observeStreamUsage } from '../../llm/dispatch-guard';
+import { guardLanguageModel, isDispatchFailure, trackStreamUsage } from '../../llm/dispatch-guard';
 import { randomUUID } from 'node:crypto';
 import type { ZodSchema } from 'zod';
 import type { AgentContext, SkillTemplate } from '../types';
@@ -154,20 +154,10 @@ export async function runAgentLoop(opts: {
   const { output } = generation;
   const { inputTokens, outputTokens, cacheHitTokens } = cli?.totals ?? generation;
 
-  // CLI 逐步记账，采集的 API 工具循环由 collectToolSteps 按尝试结算。
+  // CLI 逐步记账，采集的 API 请求由 trackIngestAttempt 按尝试结算。
   if (!cli && !generation.usageSettled) {
     ctx.budget.chargeTokens(inputTokens + outputTokens);
-    try {
-      recordUsage({
-        task: route.task,
-        model: route.model,
-        inputTokens,
-        outputTokens,
-        subjectId: ctx.subject.id,
-      });
-    } catch (err) {
-      console.warn('[usage] record failed (ignored)', err);
-    }
+    recordApiUsage(ctx, route, inputTokens, outputTokens);
   }
 
   // SDK 可能因达到步数上限而正常返回。终态检查不可吞掉上面已经报告的用量。
@@ -268,9 +258,10 @@ async function generateStructuredResult(
   let currentMessages = messages;
 
   for (let attempt = 0; ; attempt += 1) {
+    const tracking = trackIngestAttempt(ctx, route, model);
     try {
       const result = await collectStreamObject(streamObject({
-        model,
+        model: tracking?.model ?? model,
         schema,
         messages: currentMessages,
         abortSignal,
@@ -278,14 +269,18 @@ async function generateStructuredResult(
         temperature: skill.model?.temperature ?? route.temperature,
         providerOptions: withProviderDefaults(route, { structured: true }),
       }));
+      const usage = tracking?.settle(result.usage) ?? result.usage;
       return {
         output: result.object,
-        inputTokens: result.usage?.inputTokens ?? 0,
-        outputTokens: result.usage?.outputTokens ?? 0,
+        usageSettled: !!tracking,
+        inputTokens: usage?.inputTokens ?? 0,
+        outputTokens: usage?.outputTokens ?? 0,
         cacheHitTokens: readCacheHitTokens(result.providerMetadata),
       };
     } catch (err) {
-      if (isDispatchFailure(err, ctx.assertCanDispatch)) throw err;
+      const stopped = isDispatchFailure(err, ctx.assertCanDispatch);
+      const usage = tracking?.settle(stopped ? undefined : errorUsage(err));
+      if (stopped) throw err;
       const recovered = recoverStructuredOutput(err, schema);
       if (recovered) {
         ctx.emit('agent:step', `${skill.name} recovered structured output`, {
@@ -298,8 +293,9 @@ async function generateStructuredResult(
         });
         return {
           output: recovered.object,
-          inputTokens: recovered.inputTokens,
-          outputTokens: recovered.outputTokens,
+          usageSettled: !!tracking,
+          inputTokens: usage?.inputTokens ?? recovered.inputTokens,
+          outputTokens: usage?.outputTokens ?? recovered.outputTokens,
           cacheHitTokens: 0, // 恢复路径（解析失败）不追踪缓存命中
         };
       }
@@ -309,7 +305,7 @@ async function generateStructuredResult(
         attempt < STRUCTURED_SCHEMA_RETRIES &&
         NoObjectGeneratedError.isInstance(err) &&
         summary.finishReason !== 'length';
-      if (!isCliRoute(route) && (retryable || (ctx.job.type === 'ingest' && NoObjectGeneratedError.isInstance(err)))) {
+      if (!tracking && !isCliRoute(route) && retryable) {
         settleApiUsage(ctx, route, readUsageToken(err, 'inputTokens'), readUsageToken(err, 'outputTokens'));
       }
       if (!retryable) throw err;
@@ -335,11 +331,7 @@ async function generateStructuredResult(
   }
 }
 
-/** 每次尝试只写一笔用量。共享预算已逐步抵扣的部分不再扣除。 */
-function settleApiUsage(ctx: AgentContext, route: TaskRoute, inputTokens: number, outputTokens: number, charged = 0): void {
-  if (inputTokens + outputTokens === 0) return;
-  const remaining = inputTokens + outputTokens - charged;
-  if (remaining > 0) ctx.budget.chargeTokens(remaining);
+function recordApiUsage(ctx: AgentContext, route: TaskRoute, inputTokens: number, outputTokens: number): void {
   try {
     recordUsage({ task: route.task, model: route.model, inputTokens, outputTokens, subjectId: ctx.subject.id });
   } catch (err) {
@@ -347,29 +339,32 @@ function settleApiUsage(ctx: AgentContext, route: TaskRoute, inputTokens: number
   }
 }
 
-/** 每一步完成就抵扣共享额度，其他并行页在派发下一步之前即可看到真实消耗。 */
+function settleApiUsage(ctx: AgentContext, route: TaskRoute, inputTokens: number, outputTokens: number): void {
+  if (inputTokens + outputTokens === 0) return;
+  ctx.budget.chargeTokens(inputTokens + outputTokens);
+  recordApiUsage(ctx, route, inputTokens, outputTokens);
+}
+
+function trackIngestAttempt(ctx: AgentContext, route: TaskRoute, model: ResolvedModel) {
+  if (ctx.job.type !== 'ingest' || isCliRoute(route)) return;
+  return trackStreamUsage(
+    model,
+    total => recordApiUsage(ctx, route, total.inputTokens, total.outputTokens),
+    delta => ctx.budget.chargeTokens(delta.inputTokens + delta.outputTokens),
+  );
+}
+
+function errorUsage(err: unknown) {
+  return { inputTokens: readUsageToken(err, 'inputTokens'), outputTokens: readUsageToken(err, 'outputTokens') };
+}
+
 async function collectToolSteps(ctx: AgentContext, route: TaskRoute, options: Parameters<typeof streamText>[0] & { model: ResolvedModel }) {
-  if (ctx.job.type !== 'ingest' || isCliRoute(route)) {
-    return { ...await collectStreamText(streamText(options)), usageSettled: false };
-  }
-  let inputTokens = 0;
-  let outputTokens = 0;
-  let stepInput = 0;
-  let stepOutput = 0;
-  // 同一步的供应商 finish 与 SDK 回调只补差，整次尝试的累计值在下方再与 totalUsage 核对。
-  const report = (usage: { inputTokens?: number; outputTokens?: number }) => {
-    const addedInput = Math.max(0, (usage.inputTokens ?? 0) - stepInput);
-    const addedOutput = Math.max(0, (usage.outputTokens ?? 0) - stepOutput);
-    stepInput += addedInput;
-    stepOutput += addedOutput;
-    inputTokens += addedInput;
-    outputTokens += addedOutput;
-    if (addedInput + addedOutput > 0) ctx.budget.chargeTokens(addedInput + addedOutput);
-  };
+  const attempt = trackIngestAttempt(ctx, route, options.model);
+  if (!attempt) return { ...await collectStreamText(streamText(options)), usageSettled: false };
   try {
     const result = await collectStreamText(streamText({
       ...options,
-      model: observeStreamUsage(options.model, report),
+      model: attempt.model,
       prepareStep(step) {
         if (step.stepNumber > 0) {
           ctx.assertCanDispatch?.();
@@ -378,26 +373,13 @@ async function collectToolSteps(ctx: AgentContext, route: TaskRoute, options: Pa
         }
         return options.prepareStep?.(step) ?? {};
       },
-      onStepFinish({ usage }) {
-        report(usage);
-        stepInput = stepOutput = 0;
-      },
+      onStepFinish: ({ usage }) => attempt.finishStep(usage),
     }));
     const totals = result.totalUsage ?? result.usage;
-    const usage = {
-      ...totals,
-      inputTokens: Math.max(inputTokens, totals?.inputTokens ?? 0),
-      outputTokens: Math.max(outputTokens, totals?.outputTokens ?? 0),
-    };
-    settleApiUsage(ctx, route, usage.inputTokens, usage.outputTokens, inputTokens + outputTokens);
+    const usage = { ...totals, ...attempt.settle(totals) };
     return { ...result, usage, usageSettled: true };
   } catch (error) {
-    // 中断时不一定有最终总量，至少保留已经报告的步骤。
-    const ownError = isDispatchFailure(error, ctx.assertCanDispatch) ? undefined : error;
-    settleApiUsage(ctx, route,
-      Math.max(inputTokens, readUsageToken(ownError, 'inputTokens')),
-      Math.max(outputTokens, readUsageToken(ownError, 'outputTokens')),
-      inputTokens + outputTokens);
+    attempt.settle(isDispatchFailure(error, ctx.assertCanDispatch) ? undefined : errorUsage(error));
     throw error;
   }
 }

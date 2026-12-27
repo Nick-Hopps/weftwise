@@ -31,7 +31,7 @@
 | `types.ts` | Agent 内部契约（`AgentStep` / `SkillDef` / `ToolDef` / `ToolContext` / `BudgetSnapshot` / `CitedSource`）。并行页通过 `AgentContext.assertCanDispatch` 在发新请求前检查同批首错，已发请求仍记用量并保留有效断点 |
 | `runtime/ingest-plan.ts` | 新计划落断点前和旧计划恢复前共用页面标识校验。拒绝保留页、非规范或重复 slug，以及任一目录或文件名超过 255 字节的目标。仅当来源允许复用且已有分块摘要时，提示手动重试规划。单网页在重试时会重抓，需明确确认从头采集 |
 | `runtime/orchestrator.ts` | 多阶段流水线驱动（`sequence` / `fanout` / `map` / `verify` / `supplement`、checkpoint 续传、读写两端 `claimedPaths` 同路径冲突防死循环失效、跨阶段注入与预算预扣）。采集写作前通过 `beginPages` 登记计划，按轮询间隔复查等待项，优先分配已放行的写作。相关页检索及向量重试共用内容阶段的派发检查。分块保存失败时阻止其他分块重试。内容和提前启动的路线摘要互相通报首错。跳过等候同主题同页的项，发出 `ingest:waiting-page`。轮到时读取原文并校验基准，再决定复用或写作。任一阶段缺稿或路径错位时，按依赖关系废弃该页后续稿件和旧核查引用，分批执行也一样。只有最后一组的定稿才通知 `onFinalPage`，按剩余页数保留内容处理名额，最后一页交给收尾。逐节、空稿重试、填图后增强和护栏重写前都重新检查停止信号 |
-| `runtime/agent-loop.ts` | 单 Agent 工具循环与结构化/文本调用封装（含 CLI 正文工具裁剪与 `skillTaskKey` 派生）。采集在每次请求和工具轮次前检查取消和批次首错，停止原因不加其他模型的错误标记。API 工具循环在供应商流报告 `finish` 时立即抵扣共享预算，不等慢工具结束。每步回调和最终总量只补差额，每次尝试记一笔，不复用同批首错的用量。填图和核查发送前复核本页可用额度。CLI 保持逐步记账 |
+| `runtime/agent-loop.ts` | 单 Agent 工具循环与结构化/文本调用封装（含 CLI 正文工具裁剪与 `skillTaskKey` 派生）。采集在每次请求和工具轮次前检查取消和批次首错，停止原因不加其他模型的错误标记。采集 API 的文本、工具和结构化调用在供应商流报告 `finish` 时立即抵扣共享预算，不等工具结束或 HTTP 连接关闭。每步回调和最终总量只补差额，每次尝试记一笔，不复用同批首错的用量。填图和核查发送前复核本页可用额度。CLI 保持逐步记账 |
 | `runtime/budget.ts` | Job 级 token 预算、并发 `reserve`/`settle` 预扣与单实例 step 跟踪。工具循环每步从本页预留和共享额度中抵扣，SDK 每次发送前重新核对。到达步数上限也要先结算，再返回错误 |
 | `runtime/errors.ts` | 叶子错误类型 `AgentCancelled`（打破 `provider-registry` ↔ `agent-loop` 循环依赖） |
 | `runtime/overlay-vault.ts` | 读写隔离层，快照复制条目映射，未覆盖的页面异步读盘 |

@@ -10,7 +10,7 @@ import {
 } from 'ai';
 import { collectStreamText, collectStreamObject } from './stream-aggregate';
 import type { ModelMessage, Tool } from 'ai';
-import { guardEmbeddingModel, guardLanguageModel, isDispatchFailure } from './dispatch-guard';
+import { guardEmbeddingModel, guardLanguageModel, isDispatchFailure, trackStreamUsage } from './dispatch-guard';
 import type { ZodType } from 'zod';
 import { isCliRoute, type LLMRouteOverride, type LLMTask, type ResolvedTaskRoute } from './config-schema';
 import { hasEmbeddingModel } from './route-options';
@@ -149,7 +149,7 @@ export interface StructuredOutputOptions {
    * 缺省或空数组时请求逐字段不变。调用方须确认所用路由的模型与 provider 真的能看图。
    */
   images?: StructuredOutputImage[];
-  /** 成功时回传用量。启用停派检查的 API 调用还要逐次结算已返回用量的格式错误响应。 */
+  /** 成功时回传用量。启用停派检查的 API 调用按尝试即时回传已报告的增量，包括格式错误和断连。 */
   onUsage?: (usage: { inputTokens?: number; outputTokens?: number }) => void;
 }
 
@@ -228,9 +228,13 @@ export async function generateStructuredOutput<T>(
 
     for (let attempt = 0; attempt <= schemaRetries; attempt += 1) {
       options.assertCanDispatch?.();
+      const model = guardLanguageModel(getLanguageModel(route, cli?.hooks), options.assertCanDispatch);
+      const tracking = !cli && options.assertCanDispatch
+        ? trackStreamUsage(model, total => recordCallUsage(route, total, options.usageSubjectId), options.onUsage)
+        : undefined;
       try {
         const result = await collectStreamObject(streamObject({
-          model: guardLanguageModel(getLanguageModel(route, cli?.hooks), options.assertCanDispatch),
+          model: tracking?.model ?? model,
           schema,
           system: currentSystemPrompt,
           ...(options.images && options.images.length > 0
@@ -254,17 +258,18 @@ export async function generateStructuredOutput<T>(
           `${prefix} done in ${elapsed}s | tokens: in=${result.usage?.inputTokens ?? 'n/a'} out=${result.usage?.outputTokens ?? 'n/a'}`,
         );
         // CLI 在每个终态结算，预算回调还需包含本次结构化重试的消耗。
-        if (!cli) recordCallUsage(route, result.usage, options.usageSubjectId);
-        const usage = cli?.totals ?? result.usage;
-        options.onUsage?.({ inputTokens: usage?.inputTokens, outputTokens: usage?.outputTokens });
+        if (tracking) tracking.settle(result.usage);
+        else {
+          if (!cli) recordCallUsage(route, result.usage, options.usageSubjectId);
+          const usage = cli?.totals ?? result.usage;
+          options.onUsage?.({ inputTokens: usage?.inputTokens, outputTokens: usage?.outputTokens });
+        }
         return result.object;
       } catch (err) {
         // 采集即使已停止，也要先结算收到的响应。CLI 已自行记账。
-        if (isDispatchFailure(err, options.assertCanDispatch)) throw err;
-        if (!cli && options.assertCanDispatch && NoObjectGeneratedError.isInstance(err) && err.usage) {
-          recordCallUsage(route, err.usage, options.usageSubjectId);
-          options.onUsage?.({ inputTokens: err.usage.inputTokens, outputTokens: err.usage.outputTokens });
-        }
+        const stopped = isDispatchFailure(err, options.assertCanDispatch);
+        tracking?.settle(!stopped && NoObjectGeneratedError.isInstance(err) ? err.usage : undefined);
+        if (stopped) throw err;
         if (attempt >= schemaRetries || !NoObjectGeneratedError.isInstance(err)) {
           throw cli ? safeCliError(err) : err;
         }

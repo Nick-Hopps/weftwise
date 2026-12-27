@@ -1,4 +1,5 @@
 import { APICallError } from 'ai';
+import { createAnthropic } from '@ai-sdk/anthropic';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { runConcurrent } from '@/lib/concurrency';
@@ -201,6 +202,101 @@ it('组合工具首次无有效输出后重试，已抵扣的步骤用量不重�
   for (const [usage] of transport.usage.mock.calls) {
     expect(usage).toEqual(expect.objectContaining({ inputTokens: 11, outputTokens: 2 }));
   }
+});
+
+function delayedAnthropic(hold: (finish: (error?: Error) => void) => void) {
+  // 使用真实协议适配器，仅替换 HTTP 传输。message_stop 后保持连接打开。
+  const events = [
+    { type: 'message_start', message: { id: 'm', model: 'test', usage: { input_tokens: 4998 } } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 't', name: 'json', input: {} } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"summary":"完成"}' } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 2 } },
+    { type: 'message_stop' },
+  ];
+  const model = createAnthropic({
+    apiKey: 'test', baseURL: 'https://test.invalid',
+    fetch: async () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        const encoder = new TextEncoder();
+        for (const event of events) {
+          controller.enqueue(encoder.encode('event: ' + event.type + '\ndata: ' + JSON.stringify(event) + '\n\n'));
+        }
+        hold(error => error ? controller.error(error) : controller.close());
+      },
+    }), { headers: { 'Content-Type': 'text/event-stream' } }),
+  })('claude-3-5-sonnet-latest');
+  return model.doStream.bind(model);
+}
+
+it.each(['结构化核查', '图片核查'].flatMap(stage => ['延迟关闭', '断连'].map(end => [stage, end])))(
+  '%s 报告 finish 后%s，另一页不能超额发出工具后续请求，两笔用量各结算一次',
+  async (stage, end) => {
+    const budgetSnapshot = { maxSteps: 5, maxTokensPerJob: 10000, maxParallelSubAgents: 2 };
+    const budget = createBudgetTracker(budgetSnapshot);
+    const [verification, writing] = await Promise.all([budget.reserve(3000), budget.reserve(3000)]);
+    const tool = {
+      name: 'wiki.read', description: 'read', source: 'builtin', sideEffect: 'none', inputSchema: z.object({}),
+      handler: vi.fn(async () => 'ok'),
+    };
+    const ctx = {
+      job: { type: 'ingest' }, subject: { id: 's', slug: 'general' }, emit: vi.fn(),
+      toolRegistry: { resolve: () => [tool] }, budgetSnapshot, budget: withReservation(budget, verification),
+      cancelled: () => false, assertCanDispatch,
+    } as unknown as AgentContext;
+    let finish!: (error?: Error) => void;
+    transport.request.mockReset().mockImplementationOnce(delayedAnthropic(close => { finish = close; }))
+      .mockImplementationOnce(async () => step(true, 4998)).mockImplementation(async () => step(false));
+    const skill: SkillTemplate = {
+      id: 'ingest-verifier', name: 'verify', version: 1, description: 'test',
+      tools: [], canDispatch: [], systemPrompt: 'test', outputSchema: schema,
+    };
+    const checking = stage === '结构化核查'
+      ? runAgentLoop({ skill, ctx, input: { slug: 'verify' } }).then(result => result.output)
+      : generateStructuredOutput('ingest:figure-check', schema, 'check', 'test', {}, {
+          assertCanDispatch, usageSubjectId: 's',
+          onUsage: usage => ctx.budget.chargeTokens((usage.inputTokens ?? 0) + (usage.outputTokens ?? 0)),
+        });
+    await new Promise(resolve => setImmediate(resolve));
+    const beforeWriting = budget.tokensUsed;
+    const written = await runAgentLoop({
+      ctx: { ...ctx, budget: withReservation(budget, writing) },
+      skill: { ...skill, id: 'ingest-writer', name: 'writer', tools: ['wiki.read'], outputSchema: undefined },
+      input: { slug: 'write' },
+    }).catch(error => error);
+    finish(end === '断连' ? new Error('connection interrupted') : undefined);
+    if (end === '断连') await expect(checking).rejects.toThrow();
+    else await expect(checking).resolves.toEqual({ summary: '完成' });
+    expect.soft(beforeWriting).toBe(5000);
+    expect.soft(transport.request).toHaveBeenCalledTimes(2);
+    expect.soft(budget.tokensUsed).toBe(10000);
+    expect.soft(transport.usage.mock.calls.map(([entry]) => entry.inputTokens + entry.outputTokens)).toEqual([5000, 5000]);
+    expect(written).toBeInstanceOf(BudgetExceededError);
+  },
+);
+
+it.each(['修复', '重试', '重试耗尽'])('结构化回复格式错误后%s，每次响应只记一次用量', async mode => {
+  const budgetSnapshot = { maxSteps: 5, maxTokensPerJob: 10000, maxParallelSubAgents: 2 };
+  const budget = createBudgetTracker(budgetSnapshot);
+  const ctx = {
+    job: { type: 'ingest' }, subject: { id: 's', slug: 'general' }, emit: vi.fn(),
+    toolRegistry: { resolve: () => [] }, budgetSnapshot, budget, cancelled: () => false, assertCanDispatch,
+  } as unknown as AgentContext;
+  const skill: SkillTemplate = {
+    id: 'ingest-verifier', name: 'verify', version: 1, description: 'test',
+    tools: [], canDispatch: [], systemPrompt: 'test', outputSchema: z.object({ result: schema }),
+  };
+  const result = { summary: '完成' };
+  transport.request.mockReset().mockImplementationOnce(async () =>
+    step(false, 11, mode === '修复' ? JSON.stringify({ result: JSON.stringify(result) }) : '{}'))
+    .mockImplementation(async () => step(false, 16, mode === '重试耗尽' ? '{}' : JSON.stringify({ result })));
+  const request = runAgentLoop({ skill, ctx, input: { slug: 'one' } });
+  if (mode === '重试耗尽') await expect(request).rejects.toThrow();
+  else await expect(request).resolves.toMatchObject({ output: { result }, tokensUsed: mode === '修复' ? 13 : 18 });
+  expect(transport.request).toHaveBeenCalledTimes(mode === '修复' ? 1 : 2);
+  expect(budget.tokensUsed).toBe(mode === '修复' ? 13 : 31);
+  expect(transport.usage.mock.calls.map(([entry]) => entry.inputTokens + entry.outputTokens))
+    .toEqual(mode === '修复' ? [13] : [13, 18]);
 });
 
 it('一页缺少 finish 导致同批停派时，另一页只结算自己已经返回的工具用量', async () => {
