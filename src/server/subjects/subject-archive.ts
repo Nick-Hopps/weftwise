@@ -18,7 +18,7 @@ import * as sourcesRepo from '../db/repos/sources-repo';
 import { indexTouchedPages } from '../wiki/indexer';
 import { scanWikiPages } from '../wiki/wiki-store';
 import { commitVaultChanges } from '../git/git-service';
-import { acquireVaultLock } from '../wiki/vault-mutex';
+import { acquireVaultWriteLock } from '../wiki/vault-mutex';
 import { describeMathStats, normalizeMathDelimitersWithStats } from '@/lib/math-delimiters';
 import { createLogger } from '../logging';
 import type { Source, Subject } from '@/lib/contracts';
@@ -168,7 +168,7 @@ export async function importSubjectArchive(
   }
 
   const slug = options.slugOverride?.trim() || manifest.subject.slug;
-  const release = await acquireVaultLock();
+  const release = await acquireVaultWriteLock();
   // create 抛 SubjectError（invalid-slug / slug-conflict）由路由映射
   let subject: Subject;
   try {

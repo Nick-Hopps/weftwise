@@ -180,24 +180,28 @@ export async function findCommitWithMarker(
   }
 }
 
-/**
- * Hard-reset the vault to a specific commit SHA.
- * Used for rollback operations.
- */
-export async function restoreToHead(sha: string): Promise<void> {
+/** 持有 vault 锁。只恢复 Saga 改写的文件，独立保存的原件和来源文件仅撤销暂存。 */
+export async function restoreToHead(sha: string, paths: string[], stagedOnly: string[] = []): Promise<void> {
   const git = getVaultGit();
-  await git.reset(['--hard', sha]);
+  // Git 提交成功后登记状态失败的同步补偿仍须恢复分支指针，但不能覆盖其他工作树内容。
+  if (await getVaultHead() !== sha) await git.reset(['--soft', sha]);
+  const staged = [...new Set([...paths, ...stagedOnly])];
+  if (!staged.length) return;
+  await git.raw(['--literal-pathspecs', 'reset', '-q', sha, '--', ...staged]);
+  // 回到原索引后，只有原先受跟踪的变更文件需要检出。新页交给 cleanUntrackedPaths 清理。
+  const tracked = await listTrackedVaultFiles(paths.map(file => ':(literal)' + file));
+  if (tracked.length) await git.raw(['checkout-index', '--force', '--', ...tracked]);
 }
 
 /**
  * Remove untracked files limited to the given vault-relative paths.
- * Needed by rollback: `reset --hard` does not delete untracked files, and
+ * Needed by rollback: resetting the index does not delete untracked files, and
  * create-entry pages are exactly untracked before their first commit.
  */
 export async function cleanUntrackedPaths(paths: string[]): Promise<void> {
   if (paths.length === 0) return;
   const git = getVaultGit();
-  await git.clean('f', ['--', ...paths]);
+  await git.clean('f', ['--', ...paths.map(file => ':(literal)' + file)]);
 }
 
 /**

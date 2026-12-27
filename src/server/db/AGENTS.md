@@ -14,7 +14,7 @@
 - **建表与自迁移**：实际建表和 legacy schema 迁移由 `client.ts::ensureTables()` 幂等执行；启动期 `ensureSubjectsAndGeneral()` 的判据是「零 project 才建 `general`」，`general` 本身可被删除；读路径统一用只读 `subjectsRepo.getFallbackSubject()`。
 - **FTS5 手动维护**：`pages_fts(title, summary, body, subject_id UNINDEXED, slug UNINDEXED)` 无 SQLite 触发器，一致性完全由 `pages-repo.ts::updateFtsEntry` / `deleteFtsEntry` 及 `wiki/indexer.ts` 显式维护；禁止绕过 repo 直接裸改 `pages` 表。
 - **Subject 隔离**：`pages` 为复合主键 `(subject_id, slug)` 且 `path UNIQUE`；`page_aliases` 约束 `(subject_id, old_slug) UNIQUE`；所有 subject-scoped repo 必须显式传 `subjectId`，跨主题查询走独立显式接口。
-- **热路径索引与事务**：复杂并发变更（如 job claim/requeue、PendingAction 消费、Research 批准、reading-progress 写入）在 `IMMEDIATE` 事务内执行；`jobs` 使用受 `json_valid` 保护的 JSON 表达式索引服务同源查询，`operations_job_idx` 用于按任务查发布状态及恢复提交；`page_evidence` 仅 append-only，不建物化掌握度表。
+- **热路径索引与事务**：复杂并发变更（如 job claim/requeue、PendingAction 消费、Research 批准、reading-progress 写入）在 `IMMEDIATE` 事务内执行；`jobs` 使用受 `json_valid` 保护的 JSON 表达式索引服务同源查询，`operations_job_idx` 用于按任务查发布状态及恢复提交，`operations_pending_idx` 仅收录未决操作，供普通写入和启动恢复查询；`page_evidence` 仅 append-only，不建物化掌握度表。
 - **恢复边界**：`db:rebuild` 仅从 vault 重建 `pages` / `pages_fts` / `wiki_links` / `page_aliases` / `sources` / `page_sources`；阅读进度、会话、设置、证据、高亮、未并入解释卡片、用量与 Research provenance 以 SQLite 为主存。
 
 ## 成员清单

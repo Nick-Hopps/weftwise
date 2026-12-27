@@ -13,11 +13,10 @@ import { ensureVaultRepo, getVaultGit } from './git/git-service';
 import { startWorker, runningJobCount } from './jobs/worker';
 import * as queue from './jobs/queue';
 import { rebuildSearchIndex } from './wiki/indexer';
-import { recoverLockedOperation } from './wiki/recovery';
 import {
   recoverInterruptedVaultMaintenance,
 } from './wiki/maintenance-files';
-import { acquireVaultLock } from './wiki/vault-mutex';
+import { acquireVaultLock, acquireVaultWriteLock } from './wiki/vault-mutex';
 import { reconcileSourceDedupSidecars } from './sources/source-dedup-cleanup';
 
 import { join } from 'node:path';
@@ -127,30 +126,11 @@ async function main() {
     log.info(`Reclaimed ${reclaimed} expired running job(s)`);
   }
 
-  // Recover pending operations left behind by crashed runs. A `pending`
-  // operation does NOT necessarily mean the commit failed — the process may
-  // have crashed between a successful `git commit` and the `status='applied'`
-  // write. Let recoverLockedOperation() decide: roll forward / roll back / leave as an
-  // orphan (see src/server/wiki/recovery.ts for the three-branch rationale).
+  // 与普通写者一样，先持锁恢复中断的操作再继续。
   const subjectsRepo = await import('./db/repos/subjects-repo');
-  const releaseRecovery = await acquireVaultLock();
+  const releaseRecovery = await acquireVaultWriteLock();
   let dedupedSources = 0;
   try {
-    const pendingOps = sqlite.prepare("SELECT id FROM operations WHERE status = 'pending'").all() as Array<{ id: string }>;
-    for (const { id } of pendingOps) {
-      const outcome = await recoverLockedOperation(id);
-      log.info(`Recovered pending operation ${id}: ${outcome}`);
-    }
-
-    const remainingPending = sqlite.prepare(`
-      SELECT COUNT(*) AS count FROM operations WHERE status = 'pending'
-    `).get() as { count: number };
-    if (remainingPending.count > 0) {
-      throw new Error(
-        `Pending operation 恢复未完成，剩余 ${remainingPending.count} 条，拒绝启动 worker`,
-      );
-    }
-
     // DB source 去重的 sidecar 补偿必须晚于 pending operation 恢复；
     // 两者共用同一 vault 锁，防止 Web 写入在 index 检查与专用 commit 之间插入。
     dedupedSources = await reconcileSourceDedupSidecars(

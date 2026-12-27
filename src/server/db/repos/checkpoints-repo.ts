@@ -44,6 +44,7 @@ export function deleteCheckpoints(jobId: string): void {
 interface IngestPublication {
   sourceIds: string[];
   inserted: Array<{ pageSlug: string; sourceId: string }>;
+  extraStagePaths?: string[];
 }
 
 /** 与 page_sources 同事务保存。仅作发布补偿，不能当作可续写的内容。 */

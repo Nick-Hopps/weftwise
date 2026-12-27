@@ -41,6 +41,19 @@ const log = createLogger('wiki-recovery');
 
 export type RecoveryOutcome = 'rolled-forward' | 'rolled-back' | 'orphaned';
 
+/** 调用方已持有 vault 锁。普通写者可能早于 Worker 心跳过期取得锁，不能让它越过未决发布。 */
+export async function recoverPendingOperations() {
+  const db = getRawDb();
+  const pending = db.prepare("SELECT id FROM operations WHERE status = 'pending'").all() as { id: string }[];
+  for (const { id } of pending) {
+    const outcome = await recoverLockedOperation(id);
+    log.info(`Recovered pending operation ${id}: ${outcome}`);
+  }
+  if (pending.length && db.prepare("SELECT 1 FROM operations WHERE status = 'pending' LIMIT 1").get()) {
+    throw new Error('Pending operation 恢复未完成，无法继续写入');
+  }
+}
+
 /** 启动恢复与轮询恢复共用。调用方先拿 vault 锁，再读取仍在 pending 的操作。 */
 export async function recoverLockedOperation(id: string): Promise<RecoveryOutcome> {
   const op = operationsRepo.getById(id);

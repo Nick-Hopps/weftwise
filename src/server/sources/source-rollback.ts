@@ -11,7 +11,7 @@
 import type { Source, Subject } from '@/lib/contracts';
 import * as sourcesRepo from '../db/repos/sources-repo';
 import { commitVaultChanges, listTrackedVaultFiles } from '../git/git-service';
-import { acquireVaultLock } from '../wiki/vault-mutex';
+import { acquireVaultWriteLock } from '../wiki/vault-mutex';
 import { deleteRawSourceFiles } from './source-store';
 import { URL_SOURCE_KIND } from './url-source';
 
@@ -94,7 +94,7 @@ export async function rollbackUnfetchedUrlSource(input: {
   if (!deleted) return false;
 
   // 行已删干净，文件清理与提交失败也不该反过来吞掉真正的采集错误。
-  const release = await acquireVaultLock();
+  const release = await acquireVaultWriteLock();
   try {
     await purgeSourceVaultFiles(
       subject.slug,

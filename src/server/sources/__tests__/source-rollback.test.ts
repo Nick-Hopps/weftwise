@@ -17,7 +17,7 @@ vi.mock('../../git/git-service', () => ({
   commitVaultChanges: (...a: unknown[]) => mockCommit(...a),
 }));
 vi.mock('../../wiki/vault-mutex', () => ({
-  acquireVaultLock: async () => mockRelease,
+  acquireVaultWriteLock: async () => mockRelease,
 }));
 
 import { isUrlKindSource, rollbackUnfetchedUrlSource, sourceVaultPaths } from '../source-rollback';

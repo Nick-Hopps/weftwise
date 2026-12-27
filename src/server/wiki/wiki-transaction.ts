@@ -28,12 +28,11 @@ import { buildTitleResolver, projectedPageDirectory } from './title-resolver';
 import { getRawDb } from '../db/client';
 import { deleteCheckpoint, getIngestPublication, recordIngestPublication } from '../db/repos/checkpoints-repo';
 import { unlinkPageSource } from '../db/repos/sources-repo';
-import { refreshSourcePageLinks } from '../sources/source-store';
 import { deleteProgress } from '../db/repos/reading-progress-repo';
 import * as pagesRepo from '../db/repos/pages-repo';
 import * as subjectsRepo from '../db/repos/subjects-repo';
 import { isCanonicalPageSlug, parseWikiPath } from './page-identity';
-import { acquireVaultLock } from './vault-mutex';
+import { acquireVaultWriteLock } from './vault-mutex';
 import {
   collectPageIdentityMoves,
   migratePageIdentityCaches,
@@ -361,7 +360,7 @@ export async function applyChangeset(
   sourceOps?: SourceLinkOps,
   options: ApplyChangesetOptions = {},
 ): Promise<Changeset> {
-  const release = await acquireVaultLock();
+  const release = await acquireVaultWriteLock();
 
   try {
     options.assertCanApply?.();
@@ -455,6 +454,7 @@ export async function applyChangeset(
             recordIngestPublication(working.jobId, working.id, {
               sourceIds: [...new Set(sourceOps.links.map(link => link.sourceId))],
               inserted: insertedSourceLinks,
+              extraStagePaths: sourceOps.extraStagePaths,
             });
           }
         }
@@ -502,7 +502,7 @@ export async function applyChangeset(
     } catch (err) {
       await rollbackChangeset(
         { ...working, preHead },
-        { insertedSourceLinks, unlinkPageSource: sourceOps?.unlinkPageSource }
+        { insertedSourceLinks, unlinkPageSource: sourceOps?.unlinkPageSource, extraStagePaths: sourceOps?.extraStagePaths }
       );
       throw err;
     }
@@ -512,6 +512,7 @@ export async function applyChangeset(
 }
 
 export interface SourceLinkCompensation {
+  extraStagePaths?: string[];
   /** 本次 apply 期间真正新插入、需要回滚删除的 (page, source) 对。 */
   insertedSourceLinks?: Array<{ pageSlug: string; sourceId: string }>;
   /** 删除单条 (subject, page, source) 链接；缺省时不清理 page_sources（兼容旧调用方/无 sourceOps 场景）。 */
@@ -531,16 +532,18 @@ export async function rollbackChangeset(
   changeset: Changeset,
   compensation?: SourceLinkCompensation
 ): Promise<void> {
+  const publication = getIngestPublication(changeset.jobId, changeset.id);
+  const paths = changeset.entries.map(entry => entry.path);
   if (changeset.preHead) {
-    await restoreToHead(changeset.preHead);
+    await restoreToHead(changeset.preHead, paths, publication?.extraStagePaths ?? compensation?.extraStagePaths ?? []);
   }
 
-  // reset --hard 不删未跟踪文件：本次 create 的新页在首次 commit 前正是
+  // 重置索引不删未跟踪文件：本次 create 的新页在首次 commit 前正是
   // 未跟踪状态，必须显式清理，否则文件残留磁盘，且下方重索引会把它写回 DB
   //（等于回滚失效）。preHead 为空（vault 尚无 commit）时同理，所有写入
   // 均为未跟踪文件，清理后即完成回滚。
   try {
-    await cleanUntrackedPaths(changeset.entries.map((e) => e.path));
+    await cleanUntrackedPaths(paths);
   } catch {
     // best effort — 残留文件会在下次 rebuild/lint 中暴露
   }
@@ -567,15 +570,12 @@ export async function rollbackChangeset(
   }
 
   // 正常失败与重启后的回滚共用同一份新增清单。任一步失败都保留 pending，允许下次恢复。
-  const publication = getIngestPublication(changeset.jobId, changeset.id);
   if (publication) {
     const db = getRawDb();
     db.transaction(() => {
       for (const { pageSlug, sourceId } of publication.inserted) {
         unlinkPageSource(changeset.subjectId, pageSlug, sourceId);
       }
-      // reset 可能将已跟踪的来源文件恢复成未补齐关联的初稿。
-      for (const sourceId of publication.sourceIds) refreshSourcePageLinks(changeset.subjectId, sourceId);
       deleteCheckpoint(changeset.jobId, 'publication-links', changeset.id);
       db.prepare("UPDATE operations SET status = 'rolled-back' WHERE id = ?").run(changeset.id);
     }).immediate();

@@ -15,6 +15,7 @@ import { deleteRawSourceFiles, saveUrlSource } from '../sources/source-store';
 import { readUrlSourceReaderContent } from '../sources/source-reader';
 import { createUrlSourceIdentity, readUrlSourceReference } from '../sources/url-source';
 import { stageVaultPaths, type StagedVaultPaths } from '../wiki/maintenance-files';
+import { recoverPendingOperations } from '../wiki/recovery';
 import { acquireVaultLock } from '../wiki/vault-mutex';
 import { chunkVersion } from '../sources/preview-version';
 import { parseMultiSources, prepareIngest } from './ingest-prep';
@@ -155,6 +156,11 @@ export async function deleteCancelledIngest(subject: Subject, id: string) {
   let staged: StagedVaultPaths | undefined;
   try {
     const db = getRawDb();
+    // 删除请求不能顺便解除本任务自己的发布保护。先拒绝它，其他任务的暂存内容须在写入前恢复。
+    if (db.prepare("SELECT 1 FROM operations WHERE job_id = ? AND subject_id = ? AND status = 'pending'").get(id, subject.id)) {
+      throw new CancelledIngestError('changed');
+    }
+    await recoverPendingOperations();
     const result = db.transaction(() => {
       const { params, refs, lease } = readStopped(subject, id);
       // 已落盘但还未随 Wiki 提交的核查快照也属于本任务。值为 null 的外部原件仅被引用。

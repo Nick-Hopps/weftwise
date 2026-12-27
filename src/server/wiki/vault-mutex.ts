@@ -4,8 +4,8 @@
  * 所有修改 vault 文件 + SQLite + git 的操作都必须先取得该锁。
  * 单靠进程内内存锁不够——写路径分散在 Next.js（PUT/DELETE /api/pages、
  * revert 等）与独立 worker（ingest/curate/fix）两个进程，二者并发写同一
- * git 工作树会互相破坏（restoreToHead 的 reset --hard 会抹掉对方未提交
- * 的写入）。因此在内存锁之外，再以 vault 同级目录的锁文件（O_EXCL 原子
+ * git 工作树会互相破坏（可能把对方的暂存文件一起提交）。
+ * 因此在内存锁之外，再以 vault 同级目录的锁文件（O_EXCL 原子
  * 创建）实现跨进程互斥；锁文件放在 vault 之外，避免被 git 清理波及。
  *
  * 心跳续租：持锁期间定时刷新锁文件 mtime，避免长任务（>10 分钟）被误判为
@@ -335,4 +335,18 @@ export function acquireVaultLock(tuning: VaultLockTuning = {}): Promise<Release>
     };
     tryAcquire();
   });
+}
+
+/** 普通写者先处理锁的上一任持有者遗留的操作，再读 HEAD、校验或修改文件。 */
+export async function acquireVaultWriteLock(): Promise<Release> {
+  const release = await acquireVaultLock();
+  try {
+    // 恢复模块本身依赖 Saga，延迟加载以保持基础文件锁独立。
+    const { recoverPendingOperations } = await import('./recovery');
+    await recoverPendingOperations();
+    return release;
+  } catch (error) {
+    release();
+    throw error;
+  }
 }

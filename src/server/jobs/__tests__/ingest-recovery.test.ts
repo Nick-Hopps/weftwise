@@ -160,6 +160,75 @@ it.each(['提交前', '提交后', '已标记 applied', '旧版已标记 applied
   verify();
 });
 
+it.each([false, true])('另一个页面先拿到写锁也必须先恢复上个任务（已提交 %s）', async committed => {
+  const { db, subject, cs, applyChangeset, getVaultHead, vault } = await setup();
+  const { createChangeset } = await import('../../wiki/wiki-transaction');
+  const { writeVaultFiles } = await import('../../wiki/wiki-store');
+  const { commitVaultChanges, getVaultGit } = await import('../../git/git-service');
+  const git = getVaultGit();
+  const head = await getVaultHead();
+  db.prepare(`INSERT INTO operations(id, job_id, subject_id, pre_head, changeset_json, status)
+    VALUES (?, ?, ?, ?, ?, 'pending')`).run(cs.id, cs.jobId, subject.id, head, JSON.stringify(cs.entries));
+  writeVaultFiles(cs.entries.map(({ path, content }) => ({ path, content: content! })));
+  const paths = cs.entries.map(entry => entry.path);
+  await git.add(paths);
+  const previous = committed ? await commitVaultChanges('[cs:' + cs.id + ']', paths) : head;
+
+  // 首个任务的租约仍有效，但写锁已经释放。此时普通写入不能夹带上个任务的暂存页。
+  const other = { ...cs.entries[0], path: 'wiki/' + subject.slug + '/independent.md' };
+  const result = await applyChangeset(createChangeset('other', subject, [other]));
+  expect(await git.diff(['--name-only', previous, result.postHead!])).toBe(other.path + '\n');
+  expect(existsSync(join(vault, paths[0]))).toBe(committed);
+  expect(db.prepare('SELECT status, post_head FROM operations WHERE id = ?').get(cs.id)).toEqual({
+    status: committed ? 'applied' : 'rolled-back', post_head: committed ? previous : null,
+  });
+});
+
+it('回滚已暂存的采集保留独立来源的关联、原件和其他任务的侧车', async () => {
+  const { subject, cs, applyChangeset, getVaultHead, vault, db } = await setup();
+  const { createChangeset } = await import('../../wiki/wiki-transaction');
+  const { getSourceMetadata, saveRawSource, updateSourcePageLinks } = await import('../../sources/source-store');
+  const { linkPageSource, unlinkPageSource } = await import('../../db/repos/sources-repo');
+  const { rebuildDatabaseFromVault } = await import('../../wiki/rebuild');
+  const git = await import('../../git/git-service');
+  const earlier = saveRawSource(subject, 'earlier.md', '其他任务的已发布快照');
+  const fresh = saveRawSource(subject, 'fresh.md', '暂存后中断的快照');
+  const paths = (source: typeof fresh) => [
+    'raw/' + subject.slug + '/' + source.filename,
+    '.llm-wiki/sources/' + subject.slug + '/' + source.id + '.json',
+  ];
+  // 真实提交跟踪的是初始侧车，linkedPages 在提交之后才会补写。
+  await applyChangeset(createChangeset('earlier', subject, [{
+    ...cs.entries[0], path: 'wiki/' + subject.slug + '/earlier.md',
+  }]), {
+    links: [{ sourceId: earlier.id, pageSlugs: ['earlier'] }], extraStagePaths: paths(earlier),
+    linkPageSource, unlinkPageSource, updateSourcePageLinks,
+  });
+  expect(getSourceMetadata(earlier.id)?.linkedPages).toEqual(['earlier']);
+  const head = await getVaultHead();
+  const commit = vi.spyOn(git, 'commitVaultChanges').mockImplementationOnce(async (_, files) => {
+    await git.getVaultGit().add(files!);
+    throw new Error('after git add');
+  });
+  try {
+    await expect(applyChangeset(cs, {
+      ingest: true, links: [{ sourceId: fresh.id, pageSlugs: ['one'] }], extraStagePaths: paths(fresh),
+      linkPageSource, unlinkPageSource, updateSourcePageLinks,
+    })).rejects.toThrow('after git add');
+  } finally {
+    commit.mockRestore();
+  }
+
+  expect(await getVaultHead()).toBe(head);
+  expect(await git.listStagedVaultFiles()).toEqual([]);
+  expect(existsSync(join(vault, cs.entries[0].path))).toBe(false);
+  expect.soft(getSourceMetadata(earlier.id)?.linkedPages).toEqual(['earlier']);
+  for (const path of paths(fresh)) expect.soft(existsSync(join(vault, path))).toBe(true);
+  rebuildDatabaseFromVault();
+  expect(db.prepare('SELECT source_id, page_slug FROM page_sources').all())
+    .toEqual([{ source_id: earlier.id, page_slug: 'earlier' }]);
+});
+
 it('轮询到过期记录后又收到心跳，不夺取活跃轮次，也不清理仍要用于恢复的提交和断点', async () => {
   const { jobs, first, cs, checkpoints, applyChangeset, expire } = await setup();
   const { pruneOldOperations } = await import('../../db/repos/operations-repo');

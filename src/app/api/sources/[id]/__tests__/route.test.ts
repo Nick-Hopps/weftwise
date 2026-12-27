@@ -26,7 +26,7 @@ vi.mock('@/server/sources/source-rollback', () => ({
   purgeSourceVaultFiles: (...a: unknown[]) => mockPurge(...a),
 }));
 vi.mock('@/server/wiki/vault-mutex', () => ({
-  acquireVaultLock: (...a: unknown[]) => mockAcquire(...a),
+  acquireVaultWriteLock: (...a: unknown[]) => mockAcquire(...a),
 }));
 
 import { DELETE } from '../route';

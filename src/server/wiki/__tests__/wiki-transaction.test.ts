@@ -78,7 +78,7 @@ const mutexMocks = vi.hoisted(() => ({
   release: vi.fn(),
   acquireVaultLock: vi.fn(async () => mutexMocks.release),
 }));
-vi.mock('../vault-mutex', () => ({ acquireVaultLock: mutexMocks.acquireVaultLock }));
+vi.mock('../vault-mutex', () => ({ acquireVaultWriteLock: mutexMocks.acquireVaultLock }));
 
 import {
   createChangeset,
@@ -437,7 +437,7 @@ describe('applyChangeset cancellation guard', () => {
     expect(storeMocks.writeVaultFiles).toHaveBeenCalledOnce();
     expect(indexerMocks.indexTouchedPages).toHaveBeenCalled();
     expect(gitMocks.commitVaultChanges).not.toHaveBeenCalled();
-    expect(gitMocks.restoreToHead).toHaveBeenCalledWith('pre-sha');
+    expect(gitMocks.restoreToHead).toHaveBeenCalledWith('pre-sha', ['wiki/general/a-page.md'], []);
     expect(mutexMocks.release).toHaveBeenCalledOnce();
   });
 });
@@ -452,13 +452,13 @@ describe('rollbackChangeset', () => {
     expect(indexerMocks.indexTouchedPages).toHaveBeenCalledWith('s1', ['a']);
   });
 
-  it('create 条目回滚：reset 后清理未跟踪残留文件（reset --hard 不删未跟踪）', async () => {
+  it('create 条目回滚：仅重置本次路径并清理未跟踪残留文件', async () => {
     const cs = makeChangeset(
       [{ action: 'create', path: 'wiki/general/a.md', content: 'x' }],
       { preHead: 'pre-sha' }
     );
     await rollbackChangeset(cs);
-    expect(gitMocks.restoreToHead).toHaveBeenCalledWith('pre-sha');
+    expect(gitMocks.restoreToHead).toHaveBeenCalledWith('pre-sha', ['wiki/general/a.md'], []);
     expect(gitMocks.cleanUntrackedPaths).toHaveBeenCalledWith(['wiki/general/a.md']);
   });
 
@@ -470,7 +470,7 @@ describe('rollbackChangeset', () => {
     await rollbackChangeset(cs);
     await rollbackChangeset(cs);
     expect(gitMocks.restoreToHead).toHaveBeenCalledTimes(2);
-    expect(gitMocks.restoreToHead).toHaveBeenCalledWith('pre-sha');
+    expect(gitMocks.restoreToHead).toHaveBeenCalledWith('pre-sha', ['wiki/general/a.md'], []);
     expect(indexerMocks.indexTouchedPages).toHaveBeenCalledTimes(2);
     expect(indexerMocks.indexTouchedPages).toHaveBeenCalledWith('s1', ['a']);
   });
@@ -644,7 +644,7 @@ describe('applyChangeset', () => {
     ]);
     await expect(applyChangeset(cs)).rejects.toThrow('git boom');
     expect(enqueueDescription).not.toHaveBeenCalled();
-    expect(gitMocks.restoreToHead).toHaveBeenCalledWith('pre-sha');
+    expect(gitMocks.restoreToHead).toHaveBeenCalledWith('pre-sha', ['wiki/general/a.md'], []);
     // 失败路径同样必须释放锁
     expect(mutexMocks.release).toHaveBeenCalledTimes(1);
   });

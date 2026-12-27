@@ -88,7 +88,7 @@
 | 路径 | 方法 | 职责 |
 |------|------|------|
 | `api/subjects/route.ts` | GET / POST | 列出主题（含外观/页数/来源数）/ 创建时省略 slug 则由默认模型生成并自动避重，失败返回 502；手填重名返回 409 |
-| `api/subjects/[id]/route.ts` | GET / PATCH / DELETE | 主题详情 / 更新信息（改名经 Saga 同步元页面标题，清空描述按正文情况入队补全）/ 级联删除（零主题时补 `general`） |
+| `api/subjects/[id]/route.ts` | GET / PATCH / DELETE | 主题详情 / 更新信息（改名经 Saga 同步元页面标题，清空描述按正文情况入队补全）/ 级联删除（写锁内先恢复未决发布，零主题时补 `general`） |
 | `api/subjects/[id]/export/route.ts` | GET | 持 vault 锁导出主题 ZIP 归档 |
 | `api/subjects/import/route.ts` | POST | 导入主题 ZIP 归档（上限 200MB，冲突 409） |
 | `api/pages/route.ts` | GET | 列出当前主题页面（按学习路线排序，meta 页置后）。原始 JSON ≥ 8 KiB 且明确接受 gzip、未优先 identity 时异步快速压缩。明确接受 gzip 并禁用 identity 时小响应也压缩，`*;q=0` 只排除未单列的 identity。成功响应均带 Vary: Accept-Encoding，字段与顺序不变 |
@@ -96,7 +96,7 @@
 | `api/assets/[...path]/route.ts` | GET | 读取 vault 内 subject-scoped 图片资产 |
 | `api/card-assets/[id]/route.ts` | GET | 读取 DB 中未并入正文的解释卡片例图 |
 | `api/sources/route.ts` | GET | 来源列表（无 `slug`）或页面 Sources 分栏文档 DTO（带 `slug`） |
-| `api/sources/[id]/route.ts` | GET / DELETE | 单来源有界预览 / 删除孤儿来源（零关联且无在途任务守卫） |
+| `api/sources/[id]/route.ts` | GET / DELETE | 单来源有界预览 / 删除孤儿来源（写锁内先恢复未决发布，零关联且无在途任务守卫） |
 | `api/sources/[id]/raw/route.ts` | GET | 读取原始上传文件（HTML 带沙箱限制） |
 | `api/sources/[id]/reingest/route.ts` | POST | 孤儿来源重采集（可续传则 requeue，否则新建 ingest job） |
 | `api/ingest/route.ts` | GET / POST | 近期采集摘要 / 文件、文本、批量 URL（≤20）或提示词简报持久化并入队 |
@@ -153,4 +153,4 @@
 | `api/settings/models/oauth/[provider]/route.ts` | GET | 仅返回无应用数据的中转页，清除回调参数后同源提交。换码在受保护的模型管理 POST 中执行 |
 | `api/usage/route.ts` | GET | 全局或按 `subjectId` 查询 LLM 用量，返回任务和模型明细及趋势。`today` 从服务器本地零点按小时统计，滚动 7/30 天和全部时间按日统计，默认 30 天 |
 | `api/session/route.ts` | POST | 用 `WIKI_API_KEY` 换取 HttpOnly `wiki_session` cookie |
-| `api/reset/route.ts` | POST | 单主题重置时指定的 slug 不存在则返回 404，禁止回退到其他主题。全局重置仅保留或重建 `general`。清理正文的事务同时移除保留主题的自动简介和来源标记，保留手填描述 |
+| `api/reset/route.ts` | POST | 写锁内先恢复未决发布。单主题重置时指定的 slug 不存在则返回 404，禁止回退到其他主题。全局重置仅保留或重建 `general`。清理正文的事务同时移除保留主题的自动简介和来源标记，保留手填描述 |
