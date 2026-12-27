@@ -65,6 +65,16 @@ export function listAppliedForJob(jobId: string, subjectId: string): OperationRo
   return rows.map(mapRow);
 }
 
+/** 用于采集首次读取原文。目标正被写入时返回 null，否则用最新操作标识发现读取期间开始的发布。 */
+export function pageReadVersion(subjectId: string, path: string): string | null {
+  return getRawDb().prepare(`
+    SELECT CASE WHEN EXISTS (
+      SELECT 1 FROM operations o, json_each(o.changeset_json) entry
+      WHERE o.status = 'pending' AND o.subject_id = ? AND json_extract(entry.value, '$.path') = ?
+    ) THEN NULL ELSE COALESCE((SELECT id FROM operations ORDER BY rowid DESC LIMIT 1), '') END
+  `).pluck().get(subjectId, path) as string | null;
+}
+
 /** 单行（回滚 / diff 用）；不限 subject，由调用方做 subject 守卫。 */
 export function getById(id: string): OperationRow | null {
   const r = getRawDb()

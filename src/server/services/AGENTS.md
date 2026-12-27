@@ -26,7 +26,7 @@
 | 文件 | 职责 |
 |------|------|
 | `ingest-service.ts` | `'ingest'` handler 负责来源加载与版本复核、按执行轮次更新来源和切块、快照保存与失败补偿、预检、规划、按页衔接写作/增强/核查、断点续传、学习路线与 `finalizeIngest` 提交。增强或核查技能声明 Wiki 工具时仍逐阶段汇总整批草稿。成功断点由 Worker 随终态清理，便于中断时恢复归属 |
-| `ingest-page-turns.ts` | 按主题、页面和任务轮次一次登记写作顺序。重叠页只等更早登记的轮次，其余页面可随时推进。分发时每 250 ms 至多复查一次，过期时先收回执行权。空闲等待共用同一个计时器。开始写作时记录原文版本。Worker 恢复和再次取用缓存前短时持锁，在已提交的正文上核对基准，等待同页和调用模型均不持锁。发布时复核，保留已提交的新正文。读取目标时遇到完整路径超长按无效计划处理，其他 I/O 错误保留原错误 |
+| `ingest-page-turns.ts` | 按主题、页面和任务轮次一次登记写作顺序。重叠页只等更早登记的轮次，其余页面可随时推进。分发时每 250 ms 至多复查一次，过期时先收回执行权。空闲等待共用同一个计时器。首次读取时检查同页是否有未决操作、读取期间是否有新发布，必要时等写者交还锁后重读。恢复、读取缓存、获取初始页面清单、排序前和保存核查快照前短时持锁，只采用已提交的正文。等待同页和调用模型均不持锁。发布时复核，保留已提交的新正文。读取目标时遇到完整路径超长按无效计划处理，其他 I/O 错误保留原错误 |
 | `cancelled-ingest.ts` | `resumeStoppedIngest` 在 vault 锁和 SQLite 写事务内恢复原任务，正文冲突或存量计划无效时仅允许明确确认后从头采集。仅已取消任务可彻底删除。继续和删除均拒绝本任务仍在发布的请求，先持锁恢复其他未决发布。失败后再取消仍识别原冲突或无效计划的错误码，不能通过继续绕过确认。继续沿用 Research 交付检查，缺断点、单 URL 重抓或多源正文无法与断点匹配时需确认从头运行。单 URL 规划无效时即使有分块摘要也不能普通重试。删除核对原始来源和已保存的核查快照，保留共享来源及改过的文件，Git 失败恢复文件 |
 | `ingest-retry.ts` | 重试与继续共用的 Research 参数解析和失败回滚 URL 重建判定 |
 | `ingest-prep.ts` | 多源参数解析、按计划和实际提交页面计算来源归属、Ingest 预算预检、分块/内联阈值、单页 token 估算与续传折减纯函数 |
@@ -37,7 +37,7 @@
 | `reenrich-service.ts` | `'re-enrich'` handler：难点探针驱动三阶段流水线（`supplement` → `enricher` → `verify`） |
 | `reenrich-enqueue.ts` | `validateReenrichTarget` 与 `enqueueReenrich` 无副作用入队 helper |
 | `reading-path-service.ts` | 学习路线核心。`pathSummary` 生成及并发上限 `SUMMARY_CONCURRENCY` 与 `computeReadingPath`（整体重排 / 标题全景 / 检索兜底）。采集的成功摘要按任务、页、全文和提示输入复用。失去执行权时禁止保存 |
-| `reading-path-pending.ts` | Ingest 和 Re-enrich 在整批收尾时写回 `pathSummary`。采集中 `createIngestSummaries` 用已空出的名额提前生成定稿摘要，首次生成时读取整批路线语言，收尾复用已有请求。取消或失败后停止领取并等待已启动的摘要结束 |
+| `reading-path-pending.ts` | Ingest 和 Re-enrich 在整批收尾时写回 `pathSummary`。采集中 `createIngestSummaries` 用已空出的名额提前生成定稿摘要，首次生成时读取整批路线语言，收尾复用已有请求。取消、冲突或收尾退出后停止领取和结构化重试，等待已启动的摘要结算 |
 | `reading-path-enqueue.ts` | 无 handler 副作用的 `reading-path` 去重入队 helper（`tryEnqueueReadingPath`） |
 | `reading-path-job.ts` | `'reading-path'` handler：补缺摘要 → 重排 → 现读正文一次 Saga 落地 |
 | `subject-metadata.ts` | 通过默认模型生成主题 slug 和描述，创建时不借用当前主题记账 |

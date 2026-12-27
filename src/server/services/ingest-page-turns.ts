@@ -5,10 +5,11 @@ import { InvalidIngestPlanError } from '../agents/runtime/ingest-plan';
 import type { PageTurns } from '../agents/runtime/orchestrator';
 import { activeIngestPages, ingestPageStates, putCheckpoint } from '../db/repos/checkpoints-repo';
 import { writeForAttempt } from '../db/repos/jobs-repo';
+import { pageReadVersion } from '../db/repos/operations-repo';
 import { getPageBySlug } from '../db/repos/pages-repo';
 import { parseFrontmatter } from '../wiki/frontmatter';
 import { contentHash, matchesIndexedPageContent } from '../wiki/indexer';
-import { assertCanonicalPageSlug, META_PAGE_SLUGS } from '../wiki/page-identity';
+import { assertCanonicalPageSlug, buildWikiPath, META_PAGE_SLUGS } from '../wiki/page-identity';
 import { acquireVaultWriteLock } from '../wiki/vault-mutex';
 import { readPageRawInSubject } from '../wiki/wiki-store';
 
@@ -36,7 +37,7 @@ export function assertIngestPageBases(subject: Subject, bases: PageBases) {
 }
 
 /** 等待写者提交或回滚后再核对基准。锁只覆盖文件读取，不等待模型或同页队列。 */
-async function withCommittedPages<T>(read: () => T | Promise<T>): Promise<T> {
+export async function withCommittedPages<T>(read: () => T | Promise<T>): Promise<T> {
   const release = await acquireVaultWriteLock();
   try {
     return await read();
@@ -136,8 +137,13 @@ export function beginIngestPages(
         if (error.code === 'ENAMETOOLONG') throw new InvalidIngestPlanError();
         throw error;
       });
-      // 继续入队后还可能等待同页任务，到真正使用缓存时也要避开正在回滚的写者。
-      const page = bases.has(slug) ? await withCommittedPages(read) : await read();
+      // 首次写作通常可直接并行读取。已有断点、同页写入或读到一半发生发布时，持锁再读。
+      const path = buildWikiPath(subject.slug, slug);
+      const version = bases.has(slug) ? null : pageReadVersion(subject.id, path);
+      let page = version === null ? await withCommittedPages(read) : await read();
+      if (version !== null && version !== pageReadVersion(subject.id, path)) {
+        page = await withCommittedPages(read);
+      }
       const base = page ? contentHash(page.markdown) : null;
       const pos = existingPages.findIndex(p => p.slug === slug);
       if ((bases.has(slug) && bases.get(slug) !== base) || (!page && pos !== -1)) {

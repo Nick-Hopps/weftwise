@@ -372,6 +372,49 @@ it.each([['log'], ['index'], ['Apple_II'], ['duplicate', 'duplicate'], ['a'.repe
   },
 );
 
+it.each(['写作前', '排序前', '保存来源前'])('%s遇到待回滚的临时稿，既不交给模型也不误报冲突', async stage => {
+  const { run, subject, vault, db } = await setup(['alpha']);
+  const { getVaultHead } = await import('../../git/git-service');
+  const target = 'wiki/' + subject.slug + '/alpha.md';
+  const head = await getVaultHead();
+  function interrupt() {
+    const entries = [{ action: 'create', path: target, content: '未提交的临时稿' }];
+    db.prepare(`INSERT INTO operations(id,job_id,subject_id,pre_head,changeset_json,status)
+      VALUES('temporary', 'other', ?, ?, ?, 'pending')`).run(subject.id, head, JSON.stringify(entries));
+    mkdirSync(join(vault, 'wiki', subject.slug), { recursive: true });
+    writeFileSync(join(vault, target), entries[0].content);
+  }
+  if (stage === '保存来源前') sort.mockImplementationOnce(async ({ pages }) => {
+    interrupt();
+    return { order: pages.map(p => p.slug), warnings: [] };
+  });
+  model.mockImplementation(async ({ skill, input, ctx }) => {
+    if (skill.id === 'ingest-planner') {
+      if (stage === '写作前') interrupt();
+      return { output: { plan: { pages: [{ slug: 'alpha', title: 'Alpha', sourceRefs: [] }] } } };
+    }
+    if (skill.id === 'ingest-writer') return { output: '目标正文' };
+    if (skill.id === 'ingest-enricher') return { output: { action: 'create', path: target, content: input.draftContent } };
+    if (skill.id === 'ingest-verifier') {
+      if (stage === '排序前') interrupt();
+      const url = 'https://example.org/reference';
+      if (stage === '保存来源前') ctx.citedSources.set(url, {
+        url, title: 'Example', fallbackContent: 'source text', citedBy: ['alpha'], provider: 'brave',
+      });
+      return { output: { edits: [] } };
+    }
+    throw new Error('Unexpected skill ' + skill.id);
+  });
+  const [job] = await run();
+  const writer = model.mock.calls.find(([args]) => args.skill.id === 'ingest-writer');
+  expect(writer?.[0].input.existingPageContent).toBeUndefined();
+  expect(job, job.resultJson ?? '').toMatchObject({ status: 'completed', attemptCount: 1 });
+  expect(model).toHaveBeenCalledTimes(4);
+  expect(db.prepare("SELECT status FROM operations WHERE id='temporary'").pluck().get()).toBe('rolled-back');
+  expect(readFileSync(join(vault, target), 'utf8')).toContain('目标正文');
+  if (stage === '保存来源前') expect(db.prepare("SELECT 1 FROM page_sources WHERE page_slug = 'alpha'").all()).toHaveLength(2);
+});
+
 it('取得发布锁前出现另一份正文时终止整个任务，重领旧断点也不调用模型', async () => {
   const { run, subject, vault, db, getJobEvents } = await setup(['alpha']);
   const slug = 'timeout-429';

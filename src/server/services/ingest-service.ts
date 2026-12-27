@@ -60,7 +60,7 @@ import { buildReadingPathEntry, readReadingPath } from '../reading-path/store';
 import { repairOrder } from '../reading-path/order';
 import { computeReadingPath, type ReadingPathMode, type ReadingPathPage } from './reading-path-service';
 import { createIngestSummaries, refreshPendingPathSummaries, withCancelSignal } from './reading-path-pending';
-import { assertIngestPageBases, beginIngestPages, loadCommittedPageBases } from './ingest-page-turns';
+import { assertIngestPageBases, beginIngestPages, loadCommittedPageBases, withCommittedPages } from './ingest-page-turns';
 import { tryEnqueueReadingPath } from './reading-path-enqueue';
 import {
   renderIndexPage,
@@ -379,9 +379,9 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   // 使 finalize 仍把崩溃前已核查页的网页导入为 source（闭合 I-1）。
   for (const c of checkpoint.getCitedSources()) ctx.citedSources!.set(c.url, c);
 
-  const existingPages = pagesRepo
+  const existingPages = await withCommittedPages(() => pagesRepo
     .getAllPages(subjectId)
-    .map((p) => ({ slug: p.slug, title: p.title, summary: p.summary, tags: p.tags }));
+    .map((p) => ({ slug: p.slug, title: p.title, summary: p.summary, tags: p.tags })));
 
   ctx.emptySubjectAtIngest = existingPages.length === 0;
   const languageDirective = renderLanguageDirective(getWikiLanguage());
@@ -593,11 +593,14 @@ async function finalizeIngest(
   },
 ): Promise<IngestResult> {
   if (ctx.cancelled()) throw new AgentCancelled();
-  args.assertArticlesCurrent();
   const pending = pendingIndexPages(ctx);
   const currentPages = () => mergePagesForIndex(pagesRepo.getAllPages(ctx.subject.id), args.planPages, pending);
   const cites = ctx.citedSources ? [...ctx.citedSources.values()] : [];
-  const orderingPages = currentPages();
+  const orderingPages = await withCommittedPages(() => {
+    if (ctx.cancelled()) throw new AgentCancelled();
+    args.assertArticlesCurrent();
+    return currentPages();
+  });
   const [suggestion, extractedByUrl] = await joinConcurrent([
     resolveIngestReadingPath(ctx, orderingPages, args.wikiLanguage, pending, args.early),
     extractCitations(ctx, cites),
@@ -607,13 +610,16 @@ async function finalizeIngest(
   let webSources: { links: Array<{ sourceId: string; pageSlugs: string[] }>; extraStagePaths: string[] } | undefined;
   if (cites.length > 0) {
     // 抓取返回时原任务可能已被取消、删除或重新领取。写原件、来源和元数据前一起复核。
-    args.assertArticlesCurrent();
-    const plan = persistIngestSnapshots(ctx.job, ctx.subject, save => buildWebSourceImports({
-      cites,
-      subjectSlug: ctx.subject.slug,
-      contentFor: (url) => extractedByUrl.get(url) ?? null,
-      saveSource: (filename, content, _url, presentation) => save(filename, content, presentation),
-    }));
+    const plan = await withCommittedPages(() => {
+      if (ctx.cancelled()) throw new AgentCancelled();
+      args.assertArticlesCurrent();
+      return persistIngestSnapshots(ctx.job, ctx.subject, save => buildWebSourceImports({
+        cites,
+        subjectSlug: ctx.subject.slug,
+        contentFor: (url) => extractedByUrl.get(url) ?? null,
+        saveSource: (filename, content, _url, presentation) => save(filename, content, presentation),
+      }));
+    });
     if (!plan) throw new AgentCancelled();
     if (plan.links.length > 0) {
       webSources = { links: plan.links, extraStagePaths: plan.extraStagePaths };

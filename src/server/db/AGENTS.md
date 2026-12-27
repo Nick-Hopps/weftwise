@@ -36,7 +36,7 @@
 | `repos/jobs-repo.ts` | 任务入队/领取/心跳 fencing/终态/重排/取消、采集概览、原子去重创建、同源 JSON 表达式查询与 `getJobStreamSnapshot` / `job_events` rowid 续播。采集已登记发布、已提交或提交后被用户撤回时，均阻止取消、普通领取和启动重排。`interruptedIngests` 只选过期或旧版已重排且有发布记录的采集。取消时仅为已有采集断点写入 `checkpointsRetained` 标记。同源手动重采遇到正文冲突或无效计划时新建任务，避免循环复用过期稿 |
 | `repos/task-center-repo.ts` | 顶栏任务摘要（`taskOverview`）、批量补查（`trackedTasks`）与跨主题分页/中英文搜索（`taskPage`） |
 | `repos/checkpoints-repo.ts` | Ingest/re-enrich 断点 CRUD、尝试轮次隔离与只读采集预览断点读取。已取消采集仅展示带保留标记的进度，旧版迟到断点不可复用。无效计划不计入可继续进度，失败重试也检查存量计划。`page-state` 存储每页的执行轮次和写作原文版本。`activeIngestPages` 按同主题和目标页查找当前轮次，遇到过期阻塞者先原子撤销执行权再放行。已登记的 Saga 继续等待，已发布的任务不重排。`publication-links` 按发布 ID 记录受影响来源和实际插入的关联，回滚仅撤销该清单，提交后写回来源文件才消费记录，写回失败可跨任务终态重试。这两类记录和 `path-summary` 一起，排除在取消标记、可继续任务筛选、进度和预览目录之外 |
-| `repos/operations-repo.ts` | Saga 操作记录查询（`listForSubject` / `listAppliedForJob`）、条件回滚标记与 500 条保留 GC。未落终态或来源文件未同步的采集发布记录仍须保留 |
+| `repos/operations-repo.ts` | Saga 操作记录查询（`listForSubject` / `listAppliedForJob`）、`pageReadVersion` 检查同页未决操作及读取期间的新发布、条件回滚标记与 500 条保留 GC。未落终态或来源文件未同步的采集发布记录仍须保留 |
 | `repos/conversations-repo.ts` | Subject-scoped 多轮会话与消息 CRUD（`citations_json` 兼存 user references / assistant citations） |
 | `repos/pending-actions-repo.ts` | 审批预览持久化、TTL 与条件 UPDATE 原子消费（支持 Chat 与 `tag-batch`） |
 | `repos/embeddings-repo.ts` | 按 `(subject_id, slug)` 与 `model` 读写页面向量 BLOB 及孤儿清理 |

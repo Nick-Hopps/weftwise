@@ -43,22 +43,42 @@ async function setup() {
 }
 
 it('排队后再读缓存页也必须等在写的任务交还锁，独立新页不受影响', async () => {
-  const { claim, subject } = await setup();
+  const { claim, subject, db } = await setup();
   const { beginIngestPages } = await import('../ingest-page-turns');
   const { acquireVaultLock } = await import('../../wiki/vault-mutex');
   const readPage = vi.fn(async () => null);
   const ctx = { job: claim(), subject, cancelled: () => false, overlay: { readPage } } as unknown as AgentContext;
   const turns = beginIngestPages(ctx, ['cached', 'fresh'], new Map([['cached', null]]), []);
   const release = await acquireVaultLock();
+  db.prepare(`INSERT INTO operations(id,job_id,subject_id,pre_head,changeset_json,status)
+    VALUES('writing','other',?,'before',?,'pending')`)
+    .run(subject.id, JSON.stringify([{ path: `wiki/${subject.slug}/cached.md` }]));
   const cached = turns.start(0);
   try {
     await expect(turns.start(1)).resolves.toBeNull();
     expect(readPage.mock.calls).toEqual([[subject.slug, 'fresh']]);
   } finally {
+    db.prepare("UPDATE operations SET status='rolled-back' WHERE id='writing'").run();
     release();
   }
   await expect(cached).resolves.toBeNull();
   expect(readPage.mock.calls).toEqual([[subject.slug, 'fresh'], [subject.slug, 'cached']]);
+});
+
+it('读取期间开始又回滚的发布不会留下临时基准', async () => {
+  const { claim, subject, db } = await setup();
+  const { beginIngestPages } = await import('../ingest-page-turns');
+  const readPage = vi.fn().mockImplementationOnce(async () => {
+    db.prepare(`INSERT INTO operations(id,job_id,subject_id,pre_head,changeset_json,status)
+      VALUES('interleaved','other',?,'before','[]','rolled-back')`).run(subject.id);
+    return { markdown: '临时稿' };
+  }).mockResolvedValue(null);
+  const ctx = { job: claim(), subject, cancelled: () => false, overlay: { readPage } } as unknown as AgentContext;
+  const bases = new Map<string, string | null>();
+  const turns = beginIngestPages(ctx, ['one'], bases, []);
+  await expect(turns.start(0)).resolves.toBeNull();
+  expect(readPage).toHaveBeenCalledTimes(2);
+  expect(bases.get('one')).toBeNull();
 });
 
 it.each(['ENAMETOOLONG', 'EACCES'])('读取计划目标时仅路径超长需重新规划（%s）', async code => {
