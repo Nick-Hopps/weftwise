@@ -264,17 +264,17 @@ function Neighborhood({
     });
   }, [neighbors]);
   const field = useMapMotion(current.slug, points);
-  const [size, setSize] = useState({ width: 680, height: 308, clearance: 40 });
+  const [size, setSize] = useState({ width: 680, height: 308, diameter: 32 });
   useLayoutEffect(() => {
     const el = field.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const measure = () => {
       const { clientWidth: width, clientHeight: height } = el;
-      const clearance = Math.max(40, center.current?.offsetWidth ?? 0);
+      const diameter = center.current?.offsetWidth || 32;
       if (!width || !height) return;
-      setSize((old) => old.width === width && old.height === height && old.clearance === clearance
+      setSize((old) => old.width === width && old.height === height && old.diameter === diameter
         ? old
-        : { width, height, clearance });
+        : { width, height, diameter });
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -340,10 +340,9 @@ function Neighborhood({
     const handle = (e.target as Element).closest<HTMLElement>('[data-node]');
     const node = handle?.dataset.node;
     // 只在按下时读取一次热区，移动时用画布坐标。保留桌面原有的边距与间隔。
-    const diameter = handle?.offsetWidth ?? 0;
-    const edge = Math.max(18, diameter / 2);
-    const clearance = Math.max(40, diameter);
-    if (handle && clearance !== size.clearance) setSize({ width, height, clearance });
+    const diameter = handle?.offsetWidth || size.diameter;
+    const { edge, clearance } = mapSpacing(diameter);
+    if (diameter !== size.diameter) setSize({ width, height, diameter });
     const x = e.clientX,
       y = e.clientY;
     pressed.current = true;
@@ -526,30 +525,42 @@ function curve(a: Position, b: Position, bend: number) {
 
 type Position = { x: number; y: number };
 
-// 缩放或旋转导致热区相交时，按比例收回拖动偏移。空间恢复后仍能回到原位置。
+function mapSpacing(diameter: number) {
+  return { edge: Math.max(18, diameter / 2), clearance: Math.max(40, diameter) };
+}
+
+// 缩放或旋转使拖动后的热区相交或越界时，按比例收回偏移。空间恢复后仍能回到原位置。
 function fitMapOffsets(
   points: Array<Position & { page: Page }>,
-  { offsets, zoom }: { offsets: Map<string, Position>; zoom: number },
-  { width, height, clearance }: { width: number; height: number; clearance: number },
+  view: Position & { offsets: Map<string, Position>; zoom: number },
+  { width, height, diameter }: { width: number; height: number; diameter: number },
 ) {
-  // 平移不改变间距。最多九个点，仅出现碰撞时才二分查找安全比例。
-  const overlaps = (scale: number) => {
-    const centers = points.map(({ page, x, y }) => {
-      const offset = offsets.get(page.slug);
-      return {
-        x: (x * zoom + (offset?.x ?? 0) * scale) * width / 100,
-        y: (y * zoom + (offset?.y ?? 0) * scale) * height / 100,
-      };
-    });
+  const { offsets, zoom } = view;
+  const { edge, clearance } = mapSpacing(diameter);
+  const base = points.map(({ page, x, y }) => ({
+    x: (50 + (x - 50) * zoom + view.x) * width / 100,
+    y: (47 + (y - 47) * zoom + view.y) * height / 100,
+    offset: offsets.get(page.slug),
+  }));
+  // 画布本身允许平移、放大到视口外，仅约束手动偏移额外产生的越界。
+  const blockedAt = (scale: number) => {
+    const centers = base.map(({ x, y, offset }) => ({
+      x: x + (offset?.x ?? 0) * scale * width / 100,
+      y: y + (offset?.y ?? 0) * scale * height / 100,
+    }));
+    if (centers.some(({ x, y }, i) =>
+      x < Math.min(edge, base[i].x) || x > Math.max(width - edge, base[i].x) ||
+      y < Math.min(edge, base[i].y) || y > Math.max(height - edge, base[i].y),
+    )) return true;
     return centers.some((a, i) =>
       centers.some((b, j) => i < j && Math.hypot(a.x - b.x, a.y - b.y) < clearance),
     );
   };
-  if (!overlaps(1)) return offsets;
+  if (!blockedAt(1)) return offsets;
   let safe = 0, blocked = 1;
   for (let i = 0; i < 12; i++) {
     const mid = (safe + blocked) / 2;
-    if (overlaps(mid)) blocked = mid;
+    if (blockedAt(mid)) blocked = mid;
     else safe = mid;
   }
   return new Map(Array.from(offsets, ([slug, p]) => [slug, { x: p.x * safe, y: p.y * safe }]));

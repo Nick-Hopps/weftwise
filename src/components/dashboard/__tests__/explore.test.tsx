@@ -254,6 +254,32 @@ it('拖近中心后连续缩小仍留足触控直径，再次拖动和复位以�
   }
 });
 
+it.each([44, 32])('拖动 %i px 节点越过中心后缩小，完整热区仍在画布内', (diameter) => {
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  try {
+    render(<Explorer data={model()} subjectSlug="ml" />);
+    const field = screen.getByRole('group', { name: 'Connected pages' });
+    const node = within(field).getByRole('button', { name: 'Explore GAMMA' });
+    Object.defineProperty(node, 'offsetWidth', { value: diameter });
+    const x = () => (parseFloat(node.style.left) * 680) / 100;
+    const start = x();
+    fireEvent.pointerDown(node, { button: 0, clientX: start, clientY: 145 });
+    fireEvent.pointerMove(window, { clientX: 24, clientY: 205 });
+    fireEvent.pointerUp(window);
+    expect(x()).toBeCloseTo(24);
+    const shrink = screen.getByRole('button', { name: 'Zoom out' });
+    for (let i = 0; i < 2; i++) {
+      fireEvent.click(shrink);
+      expect(x()).toBeGreaterThanOrEqual(Math.max(18, diameter / 2));
+      expect(x()).toBeLessThanOrEqual(24);
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Reset map' }));
+    expect(x()).toBeCloseTo(start);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each(['pointercancel', 'blur', 'resize'])('局部图位移后收到 %s 时还原本次拖动并忽略迟到的指针事件', (end) => {
   vi.stubGlobal('PointerEvent', MouseEvent);
   vi.stubGlobal('innerWidth', 390);
