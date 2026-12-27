@@ -142,8 +142,11 @@ export function reingestSourceAtomic(
 const LEASE_DURATION_MS = 2 * 60 * 1000; // 2 minutes；到期时刻本身即失效（<= now）
 
 // 采集只有一次 Saga。已登记的发布必须先在 vault 锁内判定提交结果，不能领取为新一轮。
+// 另一写者可能先把未决操作回滚。已知本轮失败时仍须先写入处置结果，不能当作进程中断直接重领。
 const INGEST_OPERATION = `SELECT o.id FROM operations o WHERE o.job_id = jobs.id
-  AND o.status IN ('pending', 'applied', 'reverted')`;
+  AND (o.status IN ('pending', 'applied', 'reverted') OR
+    (o.status = 'rolled-back' AND o.id = json_extract(
+      CASE WHEN json_valid(jobs.result_json) THEN jobs.result_json END, '$.deferredPublication.id')))`;
 const CAN_CLAIM = `(type <> 'ingest' OR NOT EXISTS (${INGEST_OPERATION}))`;
 
 export interface InterruptedIngest {
@@ -162,14 +165,37 @@ export function interruptedIngests() {
   `).all(new Date().toISOString()) as InterruptedIngest[];
 }
 
-/** 发布已提交，后续处理失败时立即交给恢复轮询。旧轮次不能缩短新轮次的租约。 */
-export function deferPublishedIngest(id: string, attempt: number): boolean {
-  return getRawDb().prepare(`
-    UPDATE jobs SET lease_expires_at = ?
-    WHERE id = ? AND type = 'ingest' AND status = 'running' AND cancel_requested = 0 AND attempt_count = ?
-      AND EXISTS (SELECT 1 FROM operations o WHERE o.job_id = jobs.id
-        AND o.status IN ('applied', 'reverted') AND o.post_head IS NOT NULL)
-  `).run(new Date().toISOString(), id, attempt).changes === 1;
+export interface PublicationFailure {
+  message: string;
+  action: 'cancelled' | 'retry' | 'fail';
+  retryDelay: number;
+}
+
+/** 发布结果未定时暂存本轮失败处置。已提交时只需补成功终态，旧轮次不能缩短新轮次的租约。 */
+export function deferIngestPublication(id: string, attempt: number, failure: PublicationFailure): boolean {
+  const db = getRawDb();
+  return db.transaction(() => {
+    const op = db.prepare(`SELECT id, status FROM operations WHERE job_id = ?
+      AND (status = 'pending' OR (status IN ('applied','reverted') AND post_head IS NOT NULL))
+      ORDER BY rowid DESC LIMIT 1`).get(id) as { id: string; status: string } | undefined;
+    if (!op) return false;
+    const pending = op.status === 'pending';
+    const expires = new Date(Date.now() + (pending ? failure.retryDelay : 0)).toISOString();
+    const data = pending ? JSON.stringify({ deferredPublication: { id: op.id, ...failure } }) : null;
+    return db.prepare(`UPDATE jobs SET lease_expires_at = ?, result_json = ?
+      WHERE id = ? AND type = 'ingest' AND status = 'running' AND cancel_requested = 0 AND attempt_count = ?
+    `).run(expires, data, id, attempt).changes === 1;
+  }).immediate();
+}
+
+export function publicationFailure(job: Job, operationId: string): PublicationFailure | undefined {
+  const saved = parseRecord(job.resultJson ?? '{}')?.deferredPublication as Partial<PublicationFailure> & { id?: string } | undefined;
+  if (saved?.id !== operationId || typeof saved.message !== 'string') return;
+  return {
+    message: saved.message,
+    action: saved.action === 'cancelled' || saved.action === 'retry' ? saved.action : 'fail',
+    retryDelay: saved.retryDelay ?? 0,
+  };
 }
 
 export function claimNextJob(type?: Job['type']): Job | null {

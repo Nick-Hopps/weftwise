@@ -56,7 +56,7 @@ it.each(['pending', 'applied', '旧版已重排'])('Git 已提交但任务未完
   const { db, jobs, first, cs, worker, checkpoints, applyChangeset, getVaultHead, acquireVaultLock, expire, unlock } = await setup();
   const committed = await applyChangeset(cs);
   expect(committed.postHead).toBeTruthy();
-  expect(jobs.deferPublishedIngest(first.id, 0)).toBe(false);
+  expect(jobs.deferIngestPublication(first.id, 0, { message: 'late', action: 'fail', retryDelay: 0 })).toBe(false);
   expect(jobs.interruptedIngests()).toEqual([]);
   release = await acquireVaultLock();
   if (mode === 'pending') db.prepare("UPDATE operations SET status = 'pending', post_head = NULL WHERE id = ?").run(cs.id);
@@ -84,6 +84,107 @@ it.each(['pending', 'applied', '旧版已重排'])('Git 已提交但任务未完
   expect(jobs.getJobEvents(first.id).filter(event => event.type === 'job:completed')).toHaveLength(1);
   expect(checkpoints.getCheckpoints(first.id)).toEqual([]);
   expect(jobs.updateHeartbeat(first.id, 1)).toBe(false);
+});
+
+it.each(['暂存前', '已提交', '其他写者先回滚'])('Git %s出错且同步补偿失败，先恢复发布再写入唯一终态', async mode => {
+  const { db, vault, jobs, first, cs, worker, checkpoints, applyChangeset, getVaultHead, acquireVaultLock, expire, unlock } = await setup();
+  const { acquireVaultWriteLock } = await import('../../wiki/vault-mutex');
+  const committed = mode === '已提交';
+  const before = await getVaultHead();
+  const gitLock = join(vault, '.git', committed ? 'HEAD.lock' : 'index.lock');
+  const lookup = () => db.prepare('SELECT status FROM operations WHERE id = ?').pluck().get(cs.id);
+  const files = () => existsSync(join(vault, cs.entries[0].path));
+  const pages = () => db.prepare('SELECT count(*) FROM pages').pluck().get();
+  if (committed) {
+    // Git 已写入后才创建引用锁，同时让 applied 登记失败，阻止同步补偿重置 HEAD。
+    db.function('block_reset', () => { writeFileSync(gitLock, 'busy'); return 1; });
+    db.exec(`CREATE TRIGGER block_applied BEFORE UPDATE OF status ON operations
+      WHEN NEW.status = 'applied' BEGIN SELECT block_reset(); SELECT RAISE(ABORT, 'applied blocked'); END`);
+  } else {
+    writeFileSync(gitLock, 'busy');
+  }
+  expire();
+  const handler = vi.fn(async () => {
+    try {
+      await applyChangeset(cs, { ingest: true, links: [], linkPageSource: () => false, updateSourcePageLinks: vi.fn() });
+      return {};
+    } finally {
+      release = await acquireVaultLock();
+    }
+  });
+  worker.registerHandler('ingest', handler);
+  stop = worker.startWorker(20);
+  await vi.waitFor(() => {
+    expect(handler).toHaveBeenCalledOnce();
+    expect(worker.runningJobCount()).toBe(0);
+  }, { timeout: 3000 });
+  const head = await getVaultHead();
+  expect(head !== before).toBe(committed);
+  expect(lookup()).toBe('pending');
+  expect(files()).toBe(true);
+  expect(pages()).toBe(3);
+  expect(jobs.getJob(first.id)?.status).toBe('running');
+  expect(jobs.getJobEvents(first.id)).toEqual([]);
+  expect(jobs.interruptedIngests()).toEqual([{ id: first.id, attempt: 2, operationId: cs.id }]);
+  expect(jobs.claimNextJob('ingest')).toBeNull();
+  if (committed) db.exec('DROP TRIGGER block_applied');
+  rmSync(gitLock);
+  if (mode === '其他写者先回滚') {
+    stop();
+    unlock();
+    const releaseWriter = await acquireVaultWriteLock();
+    releaseWriter();
+    expect(lookup()).toBe('rolled-back');
+    expect(jobs.reclaimExpiredJobs()).toBe(0);
+    expect(jobs.claimNextJob('ingest')).toBeNull();
+    stop = worker.startWorker(20);
+  } else unlock();
+  await vi.waitFor(() => {
+    expect(jobs.getJob(first.id)?.status).toBe(committed ? 'completed' : 'failed');
+    expect(worker.runningJobCount()).toBe(0);
+  }, { timeout: 3000 });
+  expect(lookup()).toBe(committed ? 'applied' : 'rolled-back');
+  expect(files()).toBe(committed);
+  expect(pages()).toBe(committed ? 3 : 0);
+  expect(await getVaultHead()).toBe(head);
+  expect(handler).toHaveBeenCalledOnce();
+  const final = jobs.getJob(first.id)!;
+  expect(final.attemptCount).toBe(2);
+  expect(jobs.getJobEvents(first.id).map(event => event.type)).toEqual([committed ? 'job:completed' : 'job:failed']);
+  expect(jobs.interruptedIngests()).toEqual([]);
+  expect(checkpoints.getCheckpoints(first.id)).toHaveLength(committed ? 0 : 2);
+  if (committed) expect(JSON.parse(final.resultJson!).commitSha).toBe(head);
+  else expect(JSON.parse(final.resultJson!).error.message).toContain('index.lock');
+});
+
+it.each(['cancelled', 'retry'] as const)('未决操作回滚后仅执行一次原定的 %s 处置，清除恢复标记', async action => {
+  const { db, jobs, first, cs, checkpoints } = await setup();
+  const { recoverInterruptedIngests } = await import('../ingest-recovery');
+  db.prepare(`INSERT INTO operations (id, job_id, subject_id, pre_head, changeset_json, status)
+    VALUES (?, ?, ?, '', '[]', 'pending')`).run(cs.id, first.id, first.subjectId);
+  expect(jobs.deferIngestPublication(first.id, 1, {
+    message: 'interrupted', action, retryDelay: action === 'retry' ? 5000 : 0,
+  })).toBe(true);
+  db.prepare("UPDATE operations SET status = 'rolled-back' WHERE id = ?").run(cs.id);
+  if (action === 'retry') {
+    expect(jobs.interruptedIngests()).toEqual([]);
+    expect(jobs.claimNextJob('ingest')).toBeNull();
+    db.prepare("UPDATE jobs SET lease_expires_at = '2000' WHERE id = ?").run(first.id);
+  }
+  const candidates = jobs.interruptedIngests();
+  expect(candidates).toEqual([{ id: first.id, attempt: 1, operationId: cs.id }]);
+  expect(await recoverInterruptedIngests(candidates)).toEqual(action === 'retry' ? [] : [first.id]);
+  expect(await recoverInterruptedIngests(candidates)).toEqual([]);
+  expect(jobs.interruptedIngests()).toEqual([]);
+  expect(jobs.getJobEvents(first.id).map(event => event.type)).toEqual([action === 'retry' ? 'job:retrying' : 'job:cancelled']);
+  expect(checkpoints.getCheckpoints(first.id)).toHaveLength(2);
+  if (action === 'retry') {
+    expect(jobs.getJob(first.id)?.resultJson).toBeNull();
+    expect(jobs.claimNextJob('ingest')).toMatchObject({ id: first.id, attemptCount: 2 });
+  } else {
+    expect(jobs.isCancelledResult(jobs.getJob(first.id)!.resultJson)).toBe(true);
+    expect(jobs.claimNextJob('ingest')).toBeNull();
+  }
 });
 
 it('已提交后清理断点失败，放回发布恢复队列，仅补一次成功终态', async () => {

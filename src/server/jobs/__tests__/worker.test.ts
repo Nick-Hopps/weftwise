@@ -12,7 +12,7 @@ vi.mock('@/server/services/pending-action-maintenance', () => ({
 vi.mock('@/server/db/repos/jobs-repo', async importOriginal => ({
   ...await importOriginal<typeof import('@/server/db/repos/jobs-repo')>(),
   interruptedIngests: () => [],
-  deferPublishedIngest: () => false,
+  deferIngestPublication: () => false,
 }));
 vi.mock('@/server/db/repos/checkpoints-repo', () => ({ deleteCheckpoints: vi.fn() }));
 vi.mock('@/server/db/client', () => ({

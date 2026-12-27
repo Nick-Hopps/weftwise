@@ -1,5 +1,5 @@
 import * as queue from './queue';
-import { deferPublishedIngest, interruptedIngests, writeForAttempt } from '../db/repos/jobs-repo';
+import { deferIngestPublication, interruptedIngests, writeForAttempt } from '../db/repos/jobs-repo';
 import * as events from './events';
 import { cancelJobWithEvent, completeJobWithEvent, recordTransition } from './transition';
 import type { Job } from '@/lib/contracts';
@@ -112,8 +112,8 @@ async function recoverIngests(): Promise<void> {
     if (!candidates.length) return;
     recoveringIngests = true;
     const { recoverInterruptedIngests } = await import('./ingest-recovery');
-    const completed = await recoverInterruptedIngests(candidates);
-    for (const id of completed) reconcileTerminalJob(id);
+    const terminal = await recoverInterruptedIngests(candidates);
+    for (const id of terminal) reconcileTerminalJob(id);
   } catch (error) {
     console.error('[worker] ingest recovery failed', error);
   } finally {
@@ -260,10 +260,14 @@ async function runJob(job: Job): Promise<void> {
     if (result !== COMPLETED_IN_TRANSACTION && !completeJobWithEvent(job, result)) return;
     reconcileTerminalJob(job.id);
   } catch (error) {
+    const action = decideJobFailureAction(error, attempt, MAX_RETRIES);
+    const errorMessage = describeErrorMessage(error);
     if (job.type === 'ingest') {
       try {
-        // 正文已经提交时，清理断点等收尾失败只需补终态，不能发失败事件或重跑模型。
-        if (deferPublishedIngest(job.id, attempt)) {
+        // 同步补偿也可能失败。由持锁恢复先判定发布结果，未提交时才执行原失败处置。
+        if (deferIngestPublication(job.id, attempt, {
+          message: errorMessage, action, retryDelay: action === 'retry' ? RETRY_DELAY_MS * attempt : 0,
+        })) {
           console.error('[worker] ingest completion deferred', job.id, error instanceof Error ? error.name : 'UnknownError');
           return;
         }
@@ -273,7 +277,6 @@ async function runJob(job: Job): Promise<void> {
         return;
       }
     }
-    const errorMessage = describeErrorMessage(error);
     const errorData: Record<string, unknown> = { error: errorMessage };
     if (error && typeof error === 'object') {
       const e = error as Record<string, unknown>;
@@ -282,7 +285,6 @@ async function runJob(job: Job): Promise<void> {
       if (e.usage) errorData.usage = e.usage;
     }
 
-    const action = decideJobFailureAction(error, attempt, MAX_RETRIES);
     if (action === 'cancelled') {
       // 用户取消：cancel 路由通常已把 job 落终态(failed)并保留采集断点；这里幂等兜底
       // （若仍为 running 则 requestCancel 会落终态），并补发 job:cancelled 区别于失败。
