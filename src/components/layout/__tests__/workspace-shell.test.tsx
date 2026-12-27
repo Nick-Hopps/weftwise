@@ -214,6 +214,41 @@ it('手机长目录保持原序、更新提示和续读地址，修饰键不关�
   expect(useUIStore.getState().sidebarOpen).toBe(false);
 });
 
+it('目录缩短使浏览器自动限位后，仍跟随从末尾移到首位的当前文章', async () => {
+  vi.stubGlobal('innerWidth', 390);
+  pathname.mockReturnValue('/wiki/part-24');
+  const client = setup();
+  const pages = Array.from({ length: 25 }, (_, i) => ({
+    slug: 'part-' + i, title: 'Part ' + i, tags: [],
+  }));
+  client.setQueryData(['pages', 'one'], pages);
+  const bounds = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this.matches('.workspace-sidebar-pages')) {
+      Object.defineProperty(this, 'clientHeight', { value: 280, configurable: true });
+      return new DOMRect(0, 100, 300, 280);
+    }
+    if (this.matches('.workspace-sidebar-pages [aria-current="page"]')) {
+      const list = this.closest('.workspace-sidebar-pages')!;
+      const index = [...list.querySelectorAll('a')].indexOf(this as HTMLAnchorElement);
+      return new DOMRect(0, 100 + index * 44 - list.scrollTop, 300, 44);
+    }
+    return new DOMRect();
+  });
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+    const list = document.querySelector<HTMLElement>('.workspace-sidebar-pages')!;
+    expect(list.scrollTop).toBe(25 * 44 - 280);
+    // 浏览器在内容少一行后、布局回调之前，将旧位置限制在新的滚动上限。
+    Object.defineProperty(list, 'scrollHeight', { value: 24 * 44 + 12 });
+    list.scrollTop = list.scrollHeight - list.clientHeight;
+    act(() => { client.setQueryData(['pages', 'one'], [{ ...pages[24], title: 'Moved' }, ...pages.slice(0, 23)]); });
+    await within(list).findByRole('link', { name: 'Moved' });
+    expect(list.scrollTop).toBe(0);
+  } finally {
+    bounds.mockRestore();
+  }
+});
+
 it('目录刷新跨过分批渲染边界时，同一篇文章的手动滚动位置仍保留', async () => {
   vi.stubGlobal('innerWidth', 390);
   pathname.mockReturnValue('/wiki/part-23');

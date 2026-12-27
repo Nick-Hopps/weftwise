@@ -175,7 +175,6 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
     // 只调整本地滚动区。来源晚到时补齐位置，用户已经滚动则不打断。
     const sidebar = list.closest('aside');
     // 旋转后滚动区可能换成整栏，浏览器也会把末尾位置限制到新的上限。
-    // 只有同一滚动区尺寸未变时的位移才代表用户已开始浏览其他条目。
     // 目录刷新可能跨过分批边界，链接节点会重建，文章身份仍然相同。
     const previous = () => {
       const prev = aligned.current;
@@ -184,9 +183,12 @@ export const Sidebar = memo(function Sidebar({ onNavigate, active = true, state 
     const rememberScroll = () => {
       const prev = previous();
       if (!prev || prev.manual) return;
-      if (prev.scroller.scrollTop !== prev.top && prev.scroller.clientHeight === prev.height) {
-        prev.manual = true;
-      }
+      const { scroller, top, height } = prev;
+      if (scroller.scrollTop === top || scroller.clientHeight !== height) return;
+      // 列表变短时视口高度不变，但旧位置可能已超出上限。scrollHeight 取整，scrollTop 可含小数。
+      const limit = Math.max(0, scroller.scrollHeight - height);
+      if (top > limit && Math.abs(scroller.scrollTop - limit) <= 1) return;
+      prev.manual = true;
     };
     const align = () => {
       const scroller = sidebar && getComputedStyle(sidebar).overflowY === 'auto' ? sidebar : list;
