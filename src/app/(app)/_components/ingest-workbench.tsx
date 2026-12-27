@@ -25,6 +25,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/cn';
 import {
   ingestFailure,
+  ingestRestartWarning,
+  ingestRetryRequest,
+  type IngestRestartWarning,
   restoreIngestTask,
   rememberIngestReceipt,
   mergeIngestTasks,
@@ -99,6 +102,7 @@ function IngestTaskDetail({
   const queryClient = useQueryClient();
   const [reconnectKey, setReconnectKey] = useState(0);
   const [retrying, setRetrying] = useState(false);
+  const [serverWarning, setServerWarning] = useState<IngestRestartWarning>();
   const [terminating, setTerminating] = useState(false);
   const [checkpointProgress, setCheckpointProgress] = useState<CheckpointProgress | null>(
     task.checkpointProgress,
@@ -112,16 +116,17 @@ function IngestTaskDetail({
   const waitingRetry = status === 'streaming' && events.at(-1)?.type === 'job:retrying';
   const failure = useMemo(() => (status === 'failed' ? ingestFailure(events) : null), [events, status]);
   const manuallyStopped = !isDone && !!(task.cancelled || failure?.cancelled);
-  const pageChanged = !!failure?.pageChanged;
+  const restartWarning = failure && (serverWarning ?? failure.restartWarning);
   const studio = useIngestPreview(task.id, task.subjectId, status, events, manuallyStopped, reconnectKey);
   const message = manuallyStopped
     ? t('jobs.cancelled')
-    : pageChanged ? t('ingest.pageChanged')
+    : restartWarning ? t(restartWarning)
     : failure
       ? failure.message || t('ingest.failed')
       : latestMessage;
 
   useEffect(() => {
+    if (status !== 'failed') setServerWarning(undefined);
     if (disconnected) return;
     if (status === 'completed' || status === 'failed') {
       onStatusChange(task.id, status, manuallyStopped);
@@ -167,20 +172,19 @@ function IngestTaskDetail({
     setRetrying(true);
     setError(null);
     try {
-      const res = await apiFetch(`/api/jobs/${task.id}/retry`, {
-        method: 'POST',
-        ...(pageChanged && {
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ allowRestart: true }),
-        }),
-      });
+      const res = await apiFetch(`/api/jobs/${task.id}/retry`, ingestRetryRequest(!!restartWarning));
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        if (body.code === 'page-changed') throw new Error(t('ingest.pageChanged'));
+        const warning = ingestRestartWarning(body.code);
+        if (warning) {
+          setServerWarning(warning);
+          return;
+        }
         if (body.error === 'source-unavailable') throw new Error(t('ingest.sourceUnavailable'));
         if (body.error === 'in-flight') throw new Error(t('ingest.sourceBusy'));
         throw new Error(body.error || t('ingest.error.retryStatus', { status: res.status }));
       }
+      setServerWarning(undefined);
       setCheckpointProgress(null);
       onStatusChange(task.id, 'pending');
       setReconnectKey((key) => key + 1);
@@ -195,7 +199,7 @@ function IngestTaskDetail({
     } finally {
       setRetrying(false);
     }
-  }, [onStatusChange, pageChanged, t, task.id, task.sourceName]);
+  }, [onStatusChange, restartWarning, t, task.id, task.sourceName]);
 
   const handleRequeued = useCallback(() => {
     setAuthDialogOpen(false);
@@ -306,7 +310,7 @@ function IngestTaskDetail({
           retrying={authChallenge ? false : retrying}
           retryKind={authChallenge ? 'authenticate' : 'retry'}
           retryLabel={authChallenge ? t('ingest.auth.action')
-            : pageChanged ? t('ingest.confirmRestart') : ingestRetryLabel(events, checkpointProgress, t)}
+            : restartWarning ? t('ingest.confirmRestart') : ingestRetryLabel(events, checkpointProgress, t)}
           onTerminate={manuallyStopped ? undefined : handleTerminate}
           terminating={terminating}
           queued={waitingRetry || (task.queueStatus === 'pending' && !hasEvents)}

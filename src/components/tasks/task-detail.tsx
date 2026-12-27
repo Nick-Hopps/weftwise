@@ -191,7 +191,8 @@ export function TaskDetail({ task }: { task: TaskSummary }) {
     [events],
   );
   const challenge = task.requiresAuth && final ? currentUrlAuthChallenge(recent) : null;
-  const error = task.status === 'failed' && final ? ingestFailure(recent).message : '';
+  const failure = task.status === 'failed' && final ? ingestFailure(recent) : null;
+  const error = failure?.message;
   const title = taskTitle(task, t);
   const status = task.status === 'pending' ? 'idle' : task.status === 'running' ? 'streaming' : task.status;
   const format = (date: string) =>
@@ -242,6 +243,7 @@ export function TaskDetail({ task }: { task: TaskSummary }) {
           key={task.status + String(task.requiresAuth)}
           task={task}
           challenge={challenge}
+          restartWarning={failure?.restartWarning}
           onChallengeChanged={() => {
             reset();
             setAuthChanged(true);

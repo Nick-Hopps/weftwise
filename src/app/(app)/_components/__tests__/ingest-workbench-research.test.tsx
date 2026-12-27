@@ -417,6 +417,28 @@ describe('采集页', () => {
     expect(restarts).toEqual([true]);
   });
 
+  it('旧任务普通重试被拒绝时，先显示无可用进度和额度提示，显式选择从头采集后重发', async () => {
+    stream.status = 'failed';
+    stream.events = [{ type: 'job:failed', data: { message: '计划不可用' } }];
+    restoredJobs = [{
+      id: 'a', subjectId: SUBJECT_ID, paramsJson: '{"filename":"a.md"}', status: 'failed', createdAt: '2026-12-16',
+    }];
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    const bodies: unknown[] = [];
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url) !== '/api/jobs/a/retry') return original(url, init);
+      bodies.push(init?.body);
+      return init?.body ? json({ id: 'a' }, 202) : json({ code: 'restart-required' }, 409);
+    });
+    mount();
+    fireEvent.click(await screen.findByText('a.md'));
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    await screen.findByText(/没有可复用的进度.*重新消耗模型额度/);
+    expect(bodies).toEqual([undefined]);
+    fireEvent.click(screen.getByRole('button', { name: '从头采集' }));
+    expect(bodies).toEqual([undefined, JSON.stringify({ allowRestart: true })]);
+  });
+
   it('用户取消的任务显示已取消，详情不再提供重试', async () => {
     stream.status = 'failed';
     restoredJobs = [
