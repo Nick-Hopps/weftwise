@@ -180,6 +180,59 @@ it.each(['原文分块', '常规路线', '提前路线'].flatMap(phase => ['503'
   },
 );
 
+it('组合工具首次无有效输出后重试，已抵扣的步骤用量不重复入账', async () => {
+  const budgetSnapshot = { maxSteps: 5, maxTokensPerJob: 10000, maxParallelSubAgents: 1 };
+  const budget = createBudgetTracker(budgetSnapshot);
+  transport.request.mockReset().mockImplementationOnce(async () => step(false, 11, 'invalid'))
+    .mockImplementationOnce(async () => step(false));
+  const ctx = {
+    job: { type: 'ingest' }, subject: { id: 's', slug: 'general' }, emit: vi.fn(),
+    toolRegistry: { resolve: () => [] }, budgetSnapshot, budget, cancelled: () => false,
+  } as unknown as AgentContext;
+  const skill: SkillTemplate = {
+    id: 'ingest-writer', name: 'writer', version: 1, description: 'test',
+    tools: ['wiki.read'], canDispatch: [], systemPrompt: 'test', outputSchema: schema,
+  };
+  await expect(runAgentLoop({ skill, ctx, input: {} })).resolves.toMatchObject({ output: { summary: '完成' } });
+  expect(transport.request).toHaveBeenCalledTimes(2);
+  expect(budget.tokensUsed).toBe(26);
+  expect(transport.usage).toHaveBeenCalledTimes(2);
+  for (const [usage] of transport.usage.mock.calls) {
+    expect(usage).toEqual(expect.objectContaining({ inputTokens: 11, outputTokens: 2 }));
+  }
+});
+
+it('两个并行工具循环同时用完共享额度，均不得再发请求，按各自已完成的步骤结算一次', async () => {
+  const budgetSnapshot = { maxSteps: 5, maxTokensPerJob: 10000, maxParallelSubAgents: 2 };
+  const tracker = createBudgetTracker(budgetSnapshot);
+  const reservations = await Promise.all([tracker.reserve(3000), tracker.reserve(3000)]);
+  let calls = 0;
+  transport.request.mockReset().mockImplementation(async () => ++calls <= 2 ? step(true, 4998) : step(false));
+  const tool = {
+    name: 'wiki.read', description: 'read', source: 'builtin', sideEffect: 'none', inputSchema: z.object({}),
+    handler: vi.fn(async () => 'ok'),
+  };
+  const skill: SkillTemplate = {
+    id: 'ingest-writer', name: 'writer', version: 1, description: 'test',
+    tools: ['wiki.read'], canDispatch: [], systemPrompt: 'test',
+  };
+  const results = await Promise.all(reservations.map(async (reservation, i) => {
+    const ctx = {
+      job: { type: 'ingest' }, subject: { id: 's', slug: 'general' }, emit: vi.fn(),
+      toolRegistry: { resolve: () => [tool] }, budgetSnapshot, budget: withReservation(tracker, reservation), cancelled: () => false,
+    } as unknown as AgentContext;
+    return runAgentLoop({ skill, ctx, input: { slug: 'p' + i } }).catch(err => err);
+  }));
+  expect(tool.handler).toHaveBeenCalledTimes(2);
+  expect(transport.request).toHaveBeenCalledTimes(2);
+  for (const result of results) expect(result).toBeInstanceOf(BudgetExceededError);
+  expect(tracker.tokensUsed).toBe(10000);
+  expect(transport.usage).toHaveBeenCalledTimes(2);
+  for (const [usage] of transport.usage.mock.calls) {
+    expect(usage).toEqual(expect.objectContaining({ inputTokens: 4998, outputTokens: 2 }));
+  }
+});
+
 it.each(['步数', '步数且取消', '令牌', '预留', '后续还有额度'])(
   'API 工具步骤达到限制时先结算已用额度，下一步不得挤占其他页（%s）',
   async reason => {
@@ -252,7 +305,8 @@ it.each(['正文', '组合'].flatMap(kind => ['冲突', '取消', '完成'].map(
     if (reason === '完成') expect(result.tokensUsed).toBe(26);
     const count = reason === '完成' ? 2 : 1;
     expect(transport.request).toHaveBeenCalledTimes(count);
-    expect(chargeTokens.mock.calls).toEqual([[13 * count]]);
+    expect(chargeTokens.mock.calls).toEqual(count === 1 ? [[13]] : [[13], [13]]);
+    expect(chargeTokens.mock.calls.flat().reduce((a, b) => a + b, 0)).toBe(13 * count);
     expect(transport.usage).toHaveBeenCalledOnce();
     expect(transport.usage).toHaveBeenCalledWith(expect.objectContaining({
       subjectId: 's', inputTokens: 11 * count, outputTokens: 2 * count,

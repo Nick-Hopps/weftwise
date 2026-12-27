@@ -79,7 +79,10 @@ export async function runAgentLoop(opts: {
     && (skill.id === 'ingest-writer' || skill.id === 'ingest-writer-section');
   const model = guardLanguageModel(
     resolveModel(route, writerBody ? { ...cli.hooks, writerBody } : cli?.hooks),
-    assertCanDispatch,
+    ctx.job.type === 'ingest' ? () => {
+      assertCanDispatch?.();
+      ctx.budget.assertWithin();
+    } : assertCanDispatch,
   );
   const declaredTools = ctx.toolRegistry.resolve(skill.tools);
   // 同批新页尚未写入，查库工具只读本批开始时的页面。不能用裁剪后的 existingPages 判断。
@@ -151,8 +154,8 @@ export async function runAgentLoop(opts: {
   const { output } = generation;
   const { inputTokens, outputTokens, cacheHitTokens } = cli?.totals ?? generation;
 
-  // CLI 每步在终态记账，API 在本次调用完成时统一结算。
-  if (!cli) {
+  // CLI 逐步记账，采集的 API 工具循环由 collectToolSteps 按尝试结算。
+  if (!cli && !generation.usageSettled) {
     ctx.budget.chargeTokens(inputTokens + outputTokens);
     try {
       recordUsage({
@@ -209,6 +212,7 @@ interface GenerationResult {
   inputTokens: number;
   outputTokens: number;
   cacheHitTokens: number;
+  usageSettled?: boolean;
 }
 
 /**
@@ -305,7 +309,7 @@ async function generateStructuredResult(
         NoObjectGeneratedError.isInstance(err) &&
         summary.finishReason !== 'length';
       if (!isCliRoute(route) && (retryable || (ctx.job.type === 'ingest' && NoObjectGeneratedError.isInstance(err)))) {
-        chargeFailedAttempt(ctx, route, readUsageToken(err, 'inputTokens'), readUsageToken(err, 'outputTokens'));
+        settleApiUsage(ctx, route, readUsageToken(err, 'inputTokens'), readUsageToken(err, 'outputTokens'));
       }
       if (!retryable) throw err;
       if (ctx.cancelled()) throw new AgentCancelled();
@@ -330,10 +334,11 @@ async function generateStructuredResult(
   }
 }
 
-/** 失败尝试的 token 当场记入预算与 Usage（Usage 记账 best-effort，与 runAgentLoop 尾部同款）。 */
-function chargeFailedAttempt(ctx: AgentContext, route: TaskRoute, inputTokens: number, outputTokens: number): void {
+/** 每次尝试只写一笔用量。共享预算已逐步抵扣的部分不再扣除。 */
+function settleApiUsage(ctx: AgentContext, route: TaskRoute, inputTokens: number, outputTokens: number, charged = 0): void {
   if (inputTokens + outputTokens === 0) return;
-  ctx.budget.chargeTokens(inputTokens + outputTokens);
+  const remaining = inputTokens + outputTokens - charged;
+  if (remaining > 0) ctx.budget.chargeTokens(remaining);
   try {
     recordUsage({ task: route.task, model: route.model, inputTokens, outputTokens, subjectId: ctx.subject.id });
   } catch (err) {
@@ -341,9 +346,11 @@ function chargeFailedAttempt(ctx: AgentContext, route: TaskRoute, inputTokens: n
   }
 }
 
-/** SDK 中途停派时没有最终总量。按本次尝试暂存已完成的步骤，只有流失败才用它补记。 */
+/** 每一步完成就抵扣共享额度，其他并行页在派发下一步之前即可看到真实消耗。 */
 async function collectToolSteps(ctx: AgentContext, route: TaskRoute, options: Parameters<typeof streamText>[0]) {
-  if (ctx.job.type !== 'ingest' || isCliRoute(route)) return collectStreamText(streamText(options));
+  if (ctx.job.type !== 'ingest' || isCliRoute(route)) {
+    return { ...await collectStreamText(streamText(options)), usageSettled: false };
+  }
   let inputTokens = 0;
   let outputTokens = 0;
   try {
@@ -353,22 +360,31 @@ async function collectToolSteps(ctx: AgentContext, route: TaskRoute, options: Pa
         if (step.stepNumber > 0) {
           ctx.assertCanDispatch?.();
           if (ctx.cancelled()) throw new AgentCancelled();
-          ctx.budget.assertWithin(undefined, inputTokens + outputTokens);
+          ctx.budget.assertWithin();
         }
         return options.prepareStep?.(step) ?? {};
       },
       onStepFinish({ usage }) {
         inputTokens += usage.inputTokens ?? 0;
         outputTokens += usage.outputTokens ?? 0;
+        const tokens = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
+        if (tokens > 0) ctx.budget.chargeTokens(tokens);
       },
     }));
-    // usage 只含最后一步。正常返回时由外层统一结算全部步骤。
-    return { ...result, usage: result.totalUsage ?? result.usage };
+    const totals = result.totalUsage ?? result.usage;
+    const usage = {
+      ...totals,
+      inputTokens: Math.max(inputTokens, totals?.inputTokens ?? 0),
+      outputTokens: Math.max(outputTokens, totals?.outputTokens ?? 0),
+    };
+    settleApiUsage(ctx, route, usage.inputTokens, usage.outputTokens, inputTokens + outputTokens);
+    return { ...result, usage, usageSettled: true };
   } catch (error) {
-    // finish 参数错误若自带用量，由组合路径统一结算，避免重复。
-    if (!isFinishArgsError(error) || (!readUsageToken(error, 'inputTokens') && !readUsageToken(error, 'outputTokens'))) {
-      chargeFailedAttempt(ctx, route, inputTokens, outputTokens);
-    }
+    // 中断时不一定有最终总量，至少保留已经报告的步骤。
+    settleApiUsage(ctx, route,
+      Math.max(inputTokens, readUsageToken(error, 'inputTokens')),
+      Math.max(outputTokens, readUsageToken(error, 'outputTokens')),
+      inputTokens + outputTokens);
     throw error;
   }
 }
@@ -422,6 +438,7 @@ async function generateTextResult(
   const usage = result.usage;
   return {
     output: result.text,
+    usageSettled: result.usageSettled,
     inputTokens: usage?.inputTokens ?? 0,
     outputTokens: usage?.outputTokens ?? 0,
     cacheHitTokens: readCacheHitTokens(result.providerMetadata),
@@ -474,9 +491,9 @@ async function generateCombinedResult(
     } catch (err) {
       lastError = err;
       const retryable = isFinishArgsError(err) || err instanceof NoFinishOutputError;
-      // API 失败尝试可能已报告用量。CLI 各步已经独立结算，不能在这里再扣一次。
-      if (retryable && !isCliRoute(route)) {
-        chargeFailedAttempt(ctx, route, readUsageToken(err, 'inputTokens'), readUsageToken(err, 'outputTokens'));
+      // 采集和 CLI 在收到回复时已经完成结算，不能在格式重试时重复计费。
+      if (retryable && ctx.job.type !== 'ingest' && !isCliRoute(route)) {
+        settleApiUsage(ctx, route, readUsageToken(err, 'inputTokens'), readUsageToken(err, 'outputTokens'));
       }
       if (attempt >= MAX_ATTEMPTS || !retryable) throw err;
       if (ctx.cancelled()) throw new AgentCancelled();
@@ -554,6 +571,7 @@ async function runCombinedAttempt(
   const usage = result.usage;
   return {
     output: captured,
+    usageSettled: result.usageSettled,
     inputTokens: usage?.inputTokens ?? 0,
     outputTokens: usage?.outputTokens ?? 0,
     cacheHitTokens: readCacheHitTokens(result.providerMetadata),
