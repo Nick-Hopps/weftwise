@@ -159,6 +159,10 @@
   /* 初始最上方节点的圆心在 11% 高度。给 22px 半径留足空间，图例换行时让容器增高。 */
   .explorer-map { height: auto; min-height: var(--mobile-map-height); }
   .map-field { min-height: 200px; }
+  @container (min-width: 704px) {
+    /* 双栏时行高由图谱决定，长预览仍在右栏内部滚动。 */
+    .explorer-preview { height: auto; contain: size; }
+  }
   /* 扩大热区时同步修正标签原点，保留节点的绘制尺寸和坐标。 */
   .map-node { width: 44px; height: 44px; margin: -22px; touch-action: pinch-zoom; }
   .map-label { translate: 22px 22px; }
