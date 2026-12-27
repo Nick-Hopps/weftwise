@@ -201,6 +201,35 @@ describe('POST /api/ingest', () => {
 
 });
 
+it.each([['"', '%22'], ['\n', '%0A'], ['\r', '%0d']])(
+  'multipart 解码后同名的文件按选择顺序占用原名和版本名 %#', async (literal, escape) => {
+    const subject = (await import('@/server/db/repos/subjects-repo')).getBySlug('general')!;
+    mocks.resolveSubject.mockReturnValue({ subject, error: null });
+    const { uploadSelectedFiles } = await import('@/lib/ingest-files');
+    const { POST } = await import('../route');
+    const names = ['a' + literal + 'b.md', 'a' + escape + 'b.md', 'other.md'];
+    const files = names.map((name, index) => new File([String(index)], name));
+    let release!: () => void;
+    const slow = new Promise<void>(resolve => { release = resolve; });
+    const started: string[] = [];
+    const uploads = uploadSelectedFiles(files, async file => {
+      started.push(file.name);
+      if (file === files[0]) await slow;
+      const form = new FormData();
+      form.append('file', file);
+      const response = await POST(new NextRequest('http://localhost/api/ingest', { method: 'POST', body: form }));
+      expect(response.status).toBe(202);
+      return (await response.json()).filename;
+    });
+    const firstWave = [...started];
+    release();
+    const results = await uploads;
+    expect(results.map(r => r.status === 'fulfilled' ? r.value : r.reason))
+      .toEqual([names[0], 'a' + literal + 'b-v2.md', 'other.md']);
+    expect(firstWave).toEqual([names[0], 'other.md']);
+  },
+);
+
 it('同名相同内容在途复用，显式重新采集仅跳过已完成结果', async () => {
   const subject = (await import('@/server/db/repos/subjects-repo')).getBySlug('general')!;
   mocks.resolveSubject.mockReturnValue({ subject, error: null });

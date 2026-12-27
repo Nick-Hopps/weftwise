@@ -29,7 +29,11 @@ export async function uploadSelectedFiles<T>(
   const encoder = new TextEncoder();
   const mayTruncate = new Set<string>();
   const names = files.map(file => {
-    const name = file.name.normalize().toLowerCase();
+    // 对齐 Request.formData() 对 multipart 文件名的三种转义，以及来源库的 basename。
+    // 只用来判断哪些请求可能占用同一文件名，不改原文件或回执。
+    const filename = file.name.slice(file.name.lastIndexOf('/') + 1)
+      .replace(/%22/g, '"').replace(/%0a/gi, '\n').replace(/%0d/gi, '\r');
+    const name = filename.normalize().toLowerCase();
     const dot = name.lastIndexOf('.');
     const stem = dot > 0 ? name.slice(0, dot) : name;
     const extension = dot > 0 ? name.slice(dot) : '';
