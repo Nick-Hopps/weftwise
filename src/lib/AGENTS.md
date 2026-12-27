@@ -89,7 +89,7 @@
 | `ask-ai-floating-panel.ts` | 悬浮问答面板定位、尺寸约束与移动 Sheet 手势阈值，快速下拉至少移动 12 px 才关闭 |
 | `ingest-input.ts` | 自动采集输入识别（纯 URL / Markdown / 文本） |
 | `ingest-draft.ts` | 按工作主题暂存与恢复采集草稿 |
-| `ingest-files.ts` | 多文件选择去重与追加。`uploadSelectedFiles` 最多并行上传 3 份，同名和版本号相关文件顺序提交，结果按选择顺序返回 |
+| `ingest-files.ts` | 多文件选择去重与追加。`uploadSelectedFiles` 最多并行上传 3 份，同名和版本号相关文件顺序提交。追加版本号可能超过 255 字节时，同扩展名文件顺序提交，结果按选择顺序返回 |
 | `pending-ingest-file.ts` | 首页快捷选文件到 `/ingest` 的一次性内存交接 |
 | `url-list.ts` | 多行 URL 解析、去重与 `http(s)` 前缀校验 |
 | `ingest-auth.ts` | 从持久化事件提取最新 URL 401/403 登录挑战 ID |

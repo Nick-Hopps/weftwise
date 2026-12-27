@@ -26,6 +26,24 @@ it('追加选中文件按先选顺序去重，同名不同大小或修改时间�
   expect(appendSelectedFiles([a], [])).toEqual([a]);
 });
 
+it.each([['a'.repeat(252), 'a'.repeat(249)], ['文'.repeat(84), '文'.repeat(83)]])(
+  'UTF-8 截断后可能占用同一版本名的文件按选择顺序上传 %#', async (original, prefix) => {
+    const files = [file(original + '.md'), file(prefix + '-v2.md'), file('other.pdf')];
+    const started: string[] = [];
+    let release!: () => void;
+    const slow = new Promise<void>(resolve => { release = resolve; });
+    const pending = uploadSelectedFiles(files, async item => {
+      started.push(item.name);
+      if (item === files[0]) await slow;
+    });
+    const firstWave = [...started];
+    release();
+    await pending;
+    expect(firstWave).toEqual([files[0].name, 'other.pdf']);
+    expect(started).toEqual([files[0].name, 'other.pdf', files[1].name]);
+  },
+);
+
 it('不同文件最多同时上传三个，同名与版本文件依次上传，失败不打乱原顺序或阻断后续', async () => {
   const files = [file('A.md'), file('a.md', 'xx'), file('a-v2.md'), file('b.md'), file('c.md'), file('d.md')];
   let finish!: () => void;

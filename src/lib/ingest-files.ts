@@ -26,11 +26,20 @@ export async function uploadSelectedFiles<T>(
   upload: (file: File) => Promise<T>,
 ): Promise<PromiseSettledResult<T>[]> {
   const groups = new Map<string, number[]>();
-  files.forEach((file, index) => {
+  const encoder = new TextEncoder();
+  const mayTruncate = new Set<string>();
+  const names = files.map(file => {
     const name = file.name.normalize().toLowerCase();
     const dot = name.lastIndexOf('.');
     const stem = dot > 0 ? name.slice(0, dot) : name;
-    const key = stem.replace(/(?:-v\d+)+$/, '') + (dot > 0 ? name.slice(dot) : '');
+    const extension = dot > 0 ? name.slice(dot) : '';
+    // source-store.versionFilename 按原始 UTF-8 字节截断主名。版本号未知，预留最长数字后缀。
+    if (encoder.encode(file.name + '-v' + Number.MAX_SAFE_INTEGER).length > 255) mayTruncate.add(extension);
+    return { stem, extension };
+  });
+  names.forEach(({ stem, extension }, index) => {
+    // 截断可能把不同主名变成同一版本名，此时只串行这一扩展名的文件。
+    const key = mayTruncate.has(extension) ? extension : stem.replace(/(?:-v\d+)+$/, '') + extension;
     const group = groups.get(key);
     if (group) group.push(index);
     else groups.set(key, [index]);
