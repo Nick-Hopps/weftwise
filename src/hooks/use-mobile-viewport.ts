@@ -13,15 +13,16 @@ export function revealDraftEnd(field: Element) {
 }
 
 /** 等滚动区适配键盘之后，只补足仍被遮住的距离。编辑器内部自行跟踪光标。 */
-export function revealField(panel: Element, field: Element) {
+export function revealField(panel: Element, field: Element, direction: 'both' | 'down' = 'both') {
   if (!field.isConnected || field !== document.activeElement) return;
   // 提纲与主题弹窗在空间充足时固定首尾，短屏则改为整窗滚动。
   const body = panel.matches('.form-dialog') ? field.parentElement?.closest('.overflow-y-auto') : null;
   const scroller = body && panel.contains(body) && body.scrollHeight > body.clientHeight ? body : panel;
   const bounds = scroller.getBoundingClientRect();
   const rect = field.getBoundingClientRect();
+  // 迟到的提示只会把字段往下推，不要把已经露出末行的滚动区拉回去。
   const margin = Math.min(8, Math.max(0, (bounds.height - rect.height) / 2));
-  if (rect.top < bounds.top || rect.height > bounds.height) {
+  if (direction === 'both' && (rect.top < bounds.top || rect.height > bounds.height)) {
     scroller.scrollTop += rect.top - bounds.top - margin;
   } else if (rect.bottom > bounds.bottom) {
     scroller.scrollTop += rect.bottom - bounds.bottom + margin;

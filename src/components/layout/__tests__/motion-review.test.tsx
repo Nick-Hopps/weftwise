@@ -126,6 +126,37 @@ it('提纲生成失败晚于键盘布局时，补滚当前编辑区，保留已�
   body.scrollTop = 0;
   tree.rerender(view(false));
   expect(body.scrollTop).toBe(0);
+  // 失败提示到达前末行已可见，即使没收到手势事件也不该反向拉回输入区顶部。
+  tree.rerender(view(true));
+  body.scrollTop = 200;
+  tree.rerender(view(false));
+  expect(body.scrollTop).toBe(200);
+});
+
+it.each(['整窗底部', '正文底部', '整窗开头', '正文开头', '继续输入'])('提纲失败前已手动滚动到%s，保留用户当前操作位置', (mode) => {
+  const view = (generating: boolean) => <ResearchBriefDialog brief="My draft" generating={generating}
+    generationError={generating ? null : 'failed'} confirming={false}
+    onBriefChange={vi.fn()} onConfirm={vi.fn()} onClose={vi.fn()} />;
+  const tree = render(view(true));
+  const area = screen.getByRole('textbox') as HTMLTextAreaElement;
+  const scroll = mode.startsWith('整窗') ? screen.getByRole('dialog') : area.parentElement!;
+  let extra = 0;
+  Object.defineProperties(scroll, { clientHeight: { value: 340 }, scrollHeight: { get: () => 540 + extra } });
+  scroll.getBoundingClientRect = () => new DOMRect(0, 56, 340, 340);
+  area.getBoundingClientRect = () => new DOMRect(8, 150 + extra - scroll.scrollTop, 320, 278);
+  area.focus();
+  area.setSelectionRange(area.value.length, area.value.length);
+  scroll.scrollTop = 40;
+  if (mode.startsWith('整窗')) fireEvent.touchMove(scroll);
+  else fireEvent.wheel(scroll);
+  scroll.scrollTop = mode.endsWith('底部') ? 200 : 0;
+  fireEvent.scroll(scroll);
+  if (mode === '继续输入') fireEvent.keyDown(area, { key: 'a' });
+  extra = 34;
+  tree.rerender(view(false));
+  expect(scroll.scrollTop).toBe(mode.endsWith('底部') ? 234 : mode === '继续输入' ? 74 : 0);
+  expect(document.activeElement).toBe(area);
+  expect(area.value).toBe('My draft');
 });
 
 it('提示词弹窗接管焦点，确认中拦截退出，允许关闭时响应 Esc', () => {

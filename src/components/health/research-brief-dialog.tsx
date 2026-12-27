@@ -59,13 +59,26 @@ export function ResearchBriefDialog({
   const effectiveWebSearch = allowWebSearch && webSearch && !webSearchDisabled;
   const canConfirm = !busy && brief.trim().length > 0;
 
-  // 重新生成失败可能晚于键盘动画。用户仍在末行输入时，只补偿提示条新遮住的部分。
+  // 生成期间用户可以离开输入区查看说明或按钮。只有再次编辑才恢复跟随光标。
+  const browsing = React.useRef<{ scroller?: HTMLElement; atBottom?: boolean } | null>(null);
+  const markBrowsing = () => {
+    if (generating) browsing.current ??= {};
+  };
+  const resumeEditing = () => { browsing.current = null; };
   React.useLayoutEffect(() => {
+    const position = browsing.current;
+    browsing.current = null;
     const field = document.activeElement;
     const panel = focus.current;
     if (!generationError || generating || !panel || !(field instanceof HTMLTextAreaElement) || !panel.contains(field)) return;
+    if (position?.scroller && panel.contains(position.scroller)) {
+      // 失败提示比生成进度高。用户已滚到底时，让下方的按钮继续留在原地。
+      const { scroller, atBottom } = position;
+      if (atBottom) scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight;
+      return;
+    }
     if (field.selectionStart === field.value.length && field.scrollHeight - field.clientHeight - field.scrollTop <= 2) {
-      revealField(panel, field);
+      revealField(panel, field, 'down');
     }
   }, [focus, generationError, generating]);
 
@@ -84,6 +97,15 @@ export function ResearchBriefDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="research-brief-title"
+        onTouchMoveCapture={markBrowsing}
+        onWheelCapture={markBrowsing}
+        onPointerDownCapture={(event) => event.target instanceof HTMLTextAreaElement ? resumeEditing() : markBrowsing()}
+        onScrollCapture={({ target }) => {
+          if (!browsing.current || !(target instanceof HTMLElement) || target instanceof HTMLTextAreaElement) return;
+          const remaining = target.scrollHeight - target.clientHeight - target.scrollTop;
+          browsing.current.scroller = target;
+          browsing.current.atBottom = remaining <= 2;
+        }}
         className="form-dialog w-full max-w-2xl mx-4 flex flex-col bg-surface rounded-lg shadow-lg border border-border overflow-hidden max-h-[80vh]"
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-border">
@@ -117,6 +139,9 @@ export function ResearchBriefDialog({
           )}
           <textarea
             value={brief}
+            onFocus={resumeEditing}
+            onKeyDown={resumeEditing}
+            onInput={resumeEditing}
             onChange={(event) => onBriefChange(event.target.value.slice(0, MAX_RESEARCH_BRIEF_LENGTH))}
             disabled={confirming}
             rows={10}
