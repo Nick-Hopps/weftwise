@@ -308,7 +308,7 @@ function Neighborhood({
       id: page.slug,
       x: (x * width) / 100,
       y: (y * height) / 100,
-      radius: i === 0 ? 23 : 12,
+      radius: i === 0 ? Math.max(23, size.diameter / 2) : size.diameter / 2,
       width: Math.min(
         i === 0 ? 200 : 152,
         18 + Array.from(page.title).reduce((n, c) => n + (c.charCodeAt(0) < 128 ? 8 : 15), 0),

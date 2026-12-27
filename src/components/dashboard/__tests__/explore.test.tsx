@@ -254,6 +254,27 @@ it('拖近中心后连续缩小仍留足触控直径，再次拖动和复位以�
   }
 });
 
+it.each([44, 32])('中心文章的文字标签避开拖到下方的 %i px 邻居热区', (diameter) => {
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  try {
+    render(<Explorer data={model()} subjectSlug="ml" />);
+    const field = screen.getByRole('group', { name: 'Connected pages' });
+    const node = within(field).getByRole('button', { name: 'Explore GAMMA' });
+    Object.defineProperty(node, 'offsetWidth', { value: diameter });
+    // 测试画布为 680 × 308，两个邻居初始分居中心的左右两侧。
+    const start = parseFloat(node.style.left) * 6.8;
+    fireEvent.pointerDown(node, { button: 0, clientX: start, clientY: 145 });
+    fireEvent.pointerMove(window, { clientX: 340, clientY: 213 });
+    fireEvent.pointerUp(window);
+    expect(parseFloat(node.style.left)).toBeCloseTo(50);
+    expect((parseFloat(node.style.top) - 47) * 3.08).toBeCloseTo(68);
+    const label = field.querySelector<HTMLElement>('.map-center .map-label')!;
+    expect(parseFloat(label.style.top) + 24 + 2).toBeLessThanOrEqual(68 - diameter / 2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each([44, 32])('拖动 %i px 节点越过中心后缩小，完整热区仍在画布内', (diameter) => {
   vi.stubGlobal('PointerEvent', MouseEvent);
   try {
