@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Subject } from '@/lib/contracts';
+import type { ChangesetEntry, Subject } from '@/lib/contracts';
+import type { AgentContext } from '../../agents/types';
+import { createIngestSummaries, refreshPendingPathSummaries } from '../reading-path-pending';
 
 const llm = vi.hoisted(() => ({ generateStructuredOutput: vi.fn() }));
 vi.mock('@/server/llm/provider-registry', () => llm);
@@ -207,6 +209,83 @@ describe('computeReadingPath 评审修正（I2 / I3 / M2 / M5）', () => {
     });
     expect(result.order).toEqual(['only']);
     expect(llm.generateStructuredOutput).not.toHaveBeenCalled();
+  });
+});
+
+describe('采集定稿页提前准备学习路线摘要', () => {
+  function setup(count: number) {
+    const entries: ChangesetEntry[] = Array.from({ length: count }, (_, i) => ({
+      action: i === 1 ? 'update' : 'create',
+      path: 'wiki/music/p' + i + '.md',
+      content: '---\ntitle: P' + i + '\npathSummary: 旧摘要\n---\n\n定稿 ' + i,
+    }));
+    const ctx = { subject, pending: { entries }, emit: vi.fn(), cancelled: () => false } as unknown as AgentContext;
+    const language = vi.fn(() => 'zh');
+    const early = createIngestSummaries(ctx, language);
+    const finish = () => refreshPendingPathSummaries(ctx, early.language(), 'ingest:warn', early);
+    return { entries, ctx, early, language, finish };
+  }
+
+  it('空位给已就绪页，收尾补到原上限 4，单页失败沿用旧摘要且每页只请求一次', async () => {
+    const { entries, ctx, early, language, finish } = setup(9);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const seen: number[] = [];
+    let active = 0;
+    let peak = 0;
+    llm.generateStructuredOutput.mockImplementation(async (_task, _schema, _system, user: string) => {
+      const i = Number(user.match(/定稿 (\d+)/)?.[1]);
+      seen.push(i);
+      peak = Math.max(++active, peak);
+      await gate;
+      active--;
+      if (i === 1) throw new Error('单页失败');
+      return { pathSummary: '新摘要 ' + i };
+    });
+    for (const i of [4, 1, 3, 2]) early.onFinalPage(entries[i], 0, vi.fn());
+    expect(seen).toEqual([]);
+    early.onFinalPage(entries[0], 1, vi.fn());
+    expect(seen).toEqual([4]);
+    early.onFinalPage(entries[5], 2, vi.fn());
+    expect(seen).toEqual([4, 1]);
+    early.onFinalPage(entries[6], 3, vi.fn());
+    early.onFinalPage(entries[7], 4, vi.fn());
+    const result = finish();
+    expect(seen).toEqual([4, 1, 3, 2]);
+    expect(entries[4].content).toContain('旧摘要');
+    release();
+    const { summaries, createdSlugs } = await result;
+    expect(peak).toBe(4);
+    expect(seen.sort()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(language).toHaveBeenCalledTimes(1);
+    expect(createdSlugs).toEqual(['p0', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8']);
+    expect(summaries.get('p1')).toBe('旧摘要');
+    expect(entries[4].content).toContain('pathSummary: 新摘要 4');
+    expect(ctx.emit).toHaveBeenCalledWith('ingest:warn', expect.stringContaining('p1'));
+  });
+
+  it.each(['cancel', 'writer-error'])('%s 只等待在途，不再取下一页，不改正文', async cause => {
+    const { entries, ctx, early, finish } = setup(4);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    llm.generateStructuredOutput.mockImplementation(async () => {
+      await gate;
+      return { pathSummary: '迟到' };
+    });
+    let aborted = false;
+    const check = () => { if (aborted) throw new Error('writer-error'); };
+    early.onFinalPage(entries[0], 0, check);
+    early.onFinalPage(entries[1], 1, check);
+    early.onFinalPage(entries[2], 1, check);
+    expect(llm.generateStructuredOutput).toHaveBeenCalledTimes(1);
+    if (cause === 'cancel') ctx.cancelled = () => true;
+    else aborted = true;
+    release();
+    await new Promise(resolve => setImmediate(resolve));
+    await expect(finish()).rejects.toThrow(cause === 'cancel' ? 'Agent cancelled' : 'writer-error');
+    await early.drain();
+    expect(llm.generateStructuredOutput).toHaveBeenCalledTimes(1);
+    expect(entries.every(entry => entry.content?.includes('旧摘要'))).toBe(true);
   });
 });
 

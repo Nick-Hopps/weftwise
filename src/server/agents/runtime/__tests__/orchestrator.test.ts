@@ -1327,12 +1327,13 @@ describe('采集多页流水线', () => {
     ctx.estimateFanoutReserve = () => 100;
     const steps = buildIngestSteps({ inline: true, level: 'standard', carryKeys: ['subjectSlug', 'existingPages'] });
     const initialInput = { subjectSlug: 'general', existingPages: [{ slug: 'known' }, { slug: 'linked' }] };
-    const run = () => runPipeline({ steps, ctx, resolveSkill: stubSkill, initialInput });
-    return { ctx, checkpoint, run, steps };
+    const onFinalPage = vi.fn();
+    const run = () => runPipeline({ steps, ctx, resolveSkill: stubSkill, initialInput, onFinalPage });
+    return { ctx, checkpoint, run, steps, onFinalPage };
   }
 
   it('慢页仍在写作时，快页可以完成增强和核查，最终按计划序汇总', async () => {
-    const { ctx, checkpoint, run } = await prepare(['slow', 'fast']);
+    const { ctx, checkpoint, run, onFinalPage } = await prepare(['slow', 'fast']);
     const reserve = vi.spyOn(ctx.budget, 'reserve');
     const settle = vi.spyOn(ctx.budget, 'settle');
     ctx.retrieveRelevantPages = vi.fn(async () => ['known']);
@@ -1363,12 +1364,14 @@ describe('采集多页流水线', () => {
       const result = run();
       await vi.advanceTimersByTimeAsync(40);
       expect.soft(checkpoint.getVerifierPage('fast')?.content).toBe('终稿 fast');
+      expect(onFinalPage).toHaveBeenCalledWith(page('fast', '终稿 fast'), 1, expect.any(Function));
       expect(checkpoint.getWriterPage('slow')).toBeUndefined();
       expect(ctx.overlay.putEntries).not.toHaveBeenCalled();
       await vi.runAllTimersAsync();
       const outputs = [page('slow', '终稿 slow'), page('fast', '终稿 fast')];
       expect(await result).toMatchObject({ writerOutputs: outputs });
       expect(ctx.pending.entries).toEqual(outputs);
+      expect(onFinalPage).toHaveBeenCalledTimes(1);
       expect(calls).toHaveLength(6);
       expect(reserve).toHaveBeenCalledTimes(6);
       expect(settle).toHaveBeenCalledTimes(6);
@@ -1419,7 +1422,7 @@ describe('采集多页流水线', () => {
   });
 
   it('串行上限优先保持原阶段次序，同一页检索失败后在下一稿重试', async () => {
-    const { run, ctx } = await prepare(['one', 'two'], 1);
+    const { run, ctx, onFinalPage } = await prepare(['one', 'two'], 1);
     const retrieve = vi.fn().mockRejectedValueOnce(new Error('busy')).mockResolvedValue(['known']);
     ctx.retrieveRelevantPages = retrieve;
     const calls: string[] = [];
@@ -1439,6 +1442,7 @@ describe('采集多页流水线', () => {
       'verify:one', 'verify:two',
     ]);
     expect(retrieve).toHaveBeenCalledTimes(3);
+    expect(onFinalPage).toHaveBeenCalledWith(page('one', '核查'), 0, expect.any(Function));
   });
 
   it('按页续传只运行缺失步骤，恢复资产，拒绝混入其他页的错位断点', async () => {

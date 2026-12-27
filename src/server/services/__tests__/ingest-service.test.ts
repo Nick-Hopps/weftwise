@@ -135,7 +135,7 @@ vi.mock('../../agents/runtime/commit-pending', () => ({
 }));
 
 // overlay.readPage 会触碰 fs/vault —— finalize 读现有 index/log 时用，stub 成"不存在"。
-const mockOverlayRead = vi.fn(async (_subject: string, _slug: string): Promise<{ markdown: string } | null> => null);
+const mockOverlayRead = vi.fn<(subject: string, slug: string) => Promise<{ markdown: string } | null>>(async () => null);
 vi.mock('../../agents/runtime/overlay-vault', () => ({
   createOverlayVault: () => ({
     readPage: mockOverlayRead,

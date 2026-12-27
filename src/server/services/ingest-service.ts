@@ -57,7 +57,7 @@ import { AgentCancelled } from '../agents/runtime/errors';
 import { buildReadingPathEntry, readReadingPath } from '../reading-path/store';
 import { repairOrder } from '../reading-path/order';
 import { computeReadingPath, type ReadingPathPage } from './reading-path-service';
-import { refreshPendingPathSummaries, withCancelSignal } from './reading-path-pending';
+import { createIngestSummaries, refreshPendingPathSummaries, withCancelSignal } from './reading-path-pending';
 import { tryEnqueueReadingPath } from './reading-path-enqueue';
 import {
   renderIndexPage,
@@ -425,63 +425,70 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   // 内容阶段（planner → writer → enricher → verifier）把每页暂存进 ctx.pending；
   // runPipeline 返回末阶段 carry（含 plan/sources/languageDirective），不在 agent 内提交。
   const readerContext = subjectReaderContext(subject.id);
-  const carry = await runPipeline({
-    steps,
-    resolveSkill: (id) => {
-      const s = skillRegistry.get(id);
-      if (!s) throw new Error(`Skill not loaded: ${id}`);
-      return s;
-    },
-    ctx,
-    initialInput: {
-      chunkRefs: inline ? fillInlineContent(prep.chunkRefs, prep.chunkStore) : prep.chunkRefs,
-      sources: sourcesForRun,
-      subjectSlug: subject.slug,
-      existingPages,
-      outline: prep.outline,
-      languageDirective,
-      augmentationDirective,
-      expositionDirective,
-      ...(sourceDirective ? { sourceDirective } : {}),
-      ...(readerContext ? { readerContext } : {}),
-    },
-  }) as {
-    plan?: {
-      pages?: Array<{
-        slug: string;
-        title: string;
-        summary?: string;
-        difficulties?: PlanPageDifficultyEntry[];
-        sourceRefs?: Array<{ sourceId: string; chunkIds?: string[] }>;
-      }>;
+  const early = createIngestSummaries(ctx, getWikiLanguage);
+  const writeArticles = async () => {
+    const carry = await runPipeline({
+      steps,
+      onFinalPage: early.onFinalPage,
+      resolveSkill: (id) => {
+        const s = skillRegistry.get(id);
+        if (!s) throw new Error(`Skill not loaded: ${id}`);
+        return s;
+      },
+      ctx,
+      initialInput: {
+        chunkRefs: inline ? fillInlineContent(prep.chunkRefs, prep.chunkStore) : prep.chunkRefs,
+        sources: sourcesForRun,
+        subjectSlug: subject.slug,
+        existingPages,
+        outline: prep.outline,
+        languageDirective,
+        augmentationDirective,
+        expositionDirective,
+        ...(sourceDirective ? { sourceDirective } : {}),
+        ...(readerContext ? { readerContext } : {}),
+      },
+    }) as {
+      plan?: {
+        pages?: Array<{
+          slug: string;
+          title: string;
+          summary?: string;
+          difficulties?: PlanPageDifficultyEntry[];
+          sourceRefs?: Array<{ sourceId: string; chunkIds?: string[] }>;
+        }>;
+      };
+      sources?: Array<{ sourceId: string; filename: string }>;
     };
-    sources?: Array<{ sourceId: string; filename: string }>;
+
+    // 多源：page_sources 按 planner 的 sourceRefs 逐源归属（commitPending 只会按单 params.sourceId 全量挂，
+    // 多源 job 没有 params.sourceId，故这里显式给出）；单源保持 commitPending 既有行为。
+    const plannedBySource = multiSources
+      ? attributePagesToSources(carry.plan?.pages ?? [], multiSources)
+      : null;
+    const sourceLinks = plannedBySource
+      ? Object.entries(plannedBySource)
+          .filter(([, slugs]) => slugs.length > 0)
+          .map(([linkedSourceId, pageSlugs]) => ({ sourceId: linkedSourceId, pageSlugs }))
+      : [];
+
+    // finalize：确定性渲染 index.md / log.md（T2.1，不再走 LLM），
+    // 然后 commitPending 把 ctx.pending（全部内容页）∪ index/log 一次性原子提交。
+    // 旧的 tool-using reviewer 阶段（在 packyapi openai-compatible 上工具死循环）已删除。
+    const result = await finalizeIngest(ctx, {
+      // 索引须覆盖全 subject：现有页 ∪ 本次 plan 页（按 slug 去重，plan 覆盖；排除 index/log meta 页）。
+      // tags 优先取本次实际写入内容的 frontmatter（writer/enricher/verifier 产物），
+      // 未触碰的页沿用 DB 中的既有 tags。
+      planPages: carry.plan?.pages ?? [],
+      sources: carry.sources ?? sourcesForRun,
+      subjectName: subject.name,
+      wikiLanguage: early.language(),
+      early,
+      sourceLinks,
+    });
+    return { carry, result, plannedBySource };
   };
-
-  // 多源：page_sources 按 planner 的 sourceRefs 逐源归属（commitPending 只会按单 params.sourceId 全量挂，
-  // 多源 job 没有 params.sourceId，故这里显式给出）；单源保持 commitPending 既有行为。
-  const plannedBySource = multiSources
-    ? attributePagesToSources(carry.plan?.pages ?? [], multiSources)
-    : null;
-  const sourceLinks = plannedBySource
-    ? Object.entries(plannedBySource)
-        .filter(([, slugs]) => slugs.length > 0)
-        .map(([linkedSourceId, pageSlugs]) => ({ sourceId: linkedSourceId, pageSlugs }))
-    : [];
-
-  // finalize：确定性渲染 index.md / log.md（T2.1，不再走 LLM），
-  // 然后 commitPending 把 ctx.pending（全部内容页）∪ index/log 一次性原子提交。
-  // 旧的 tool-using reviewer 阶段（在 packyapi openai-compatible 上工具死循环）已删除。
-  const result = await finalizeIngest(ctx, {
-    // 索引须覆盖全 subject：现有页 ∪ 本次 plan 页（按 slug 去重，plan 覆盖；排除 index/log meta 页）。
-    // tags 优先取本次实际写入内容的 frontmatter（writer/enricher/verifier 产物），
-    // 未触碰的页沿用 DB 中的既有 tags。
-    planPages: carry.plan?.pages ?? [],
-    sources: carry.sources ?? sourcesForRun,
-    subjectName: subject.name,
-    wikiLanguage: getWikiLanguage(),
-    sourceLinks,
-  });
+  const { carry, result, plannedBySource } = await writeArticles().finally(early.drain);
   // 多源：把实际提交的页按 source 归属回填给 result，供 research 对账逐 delivery 记 touchedPages。
   const pagesBySource = plannedBySource
     ? attributePagesToSources(
@@ -597,6 +604,7 @@ async function finalizeIngest(
     sources: Array<{ sourceId: string; filename: string }>;
     subjectName: string;
     wikiLanguage: string;
+    early: ReturnType<typeof createIngestSummaries>;
     /** 多源 job 的 page_sources 归属（单源为空，由 commitPending 按 params.sourceId 挂）。 */
     sourceLinks?: Array<{ sourceId: string; pageSlugs: string[] }>;
   },
@@ -606,7 +614,7 @@ async function finalizeIngest(
   const currentPages = () => mergePagesForIndex(pagesRepo.getAllPages(ctx.subject.id), args.planPages, tags);
   const cites = ctx.citedSources ? [...ctx.citedSources.values()] : [];
   const [suggestedOrder, extractedByUrl] = await joinConcurrent([
-    resolveIngestReadingPath(ctx, currentPages(), args.wikiLanguage, tags),
+    resolveIngestReadingPath(ctx, currentPages(), args.wikiLanguage, tags, args.early),
     extractCitations(ctx, cites),
   ]);
   if (ctx.cancelled()) throw new AgentCancelled();
@@ -711,11 +719,12 @@ async function resolveIngestReadingPath(
   pages: IndexPage[],
   wikiLanguage: string,
   pendingTags: ReadonlyMap<string, string[]>,
+  early: ReturnType<typeof createIngestSummaries>,
 ): Promise<string[]> {
   const warn = (message: string) => ctx.emit('ingest:warn', message);
   // 本批页使用刚生成的摘要，存量页的只读文件访问可以与摘要生成重叠。
   const [{ summaries, createdSlugs }, previousSummaries] = await joinConcurrent([
-    refreshPendingPathSummaries(ctx, wikiLanguage),
+    refreshPendingPathSummaries(ctx, wikiLanguage, 'ingest:warn', early),
     mapConcurrent(pages, STORED_PAGE_READ_CONCURRENCY, async page => {
       if (pendingTags.has(page.slug)) return;
       if (ctx.cancelled()) throw new AgentCancelled();

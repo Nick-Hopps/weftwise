@@ -31,6 +31,7 @@ export type PipelineStep =
   | { kind: 'map'; skillId: string; fromOutput: string; intoOutput: string; checkpointAs?: 'chunk-summary' };
 
 type PageStep = Extract<PipelineStep, { kind: 'fanout' | 'verify' | 'supplement' }>;
+type FinalPageHandler = (entry: ChangesetEntry, spareSlots: number, checkStopped: () => void) => void;
 
 export class WriterConflictError extends Error {
   constructor(public readonly slug: string) {
@@ -52,6 +53,8 @@ export async function runPipeline(opts: {
   resolveSkill: (id: string) => SkillTemplate;
   ctx: AgentContext;
   initialInput: unknown;
+  /** 仅最后一组的定稿可供后续只读工作使用。每个剩余页面保留一个名额。 */
+  onFinalPage?: FinalPageHandler;
 }): Promise<unknown> {
   let carry: unknown = opts.initialInput;
   // 单次任务的生图尝试额度：图位填充与 enricher 的生图工具共用同一个对象（子上下文经展开共享）。
@@ -426,7 +429,7 @@ export async function runPipeline(opts: {
           }
         }
         return r;
-      });
+      }, pos === opts.steps.length - 1 ? opts.onFinalPage : undefined);
       // 冲突检测：writer 直接产出单个 changeset entry（ingest-writer v3 起无 `entry` 包装——
       // 单键包装会被 DeepSeek 等拍平致结构化输出失败，故 schema 扁平化）。
       const seenSlugs = new Set<string>();
@@ -717,10 +720,12 @@ async function runPageStages(
   limit: number,
   run: (index: number, stage: number, prior: AgentRunResult | undefined,
     checkStopped: () => void, stop: (error: unknown) => void) => Promise<AgentRunResult>,
+  onFinalPage?: FinalPageHandler,
 ): Promise<AgentRunResult[]> {
   if (!count) return [];
   const results = new Array<AgentRunResult>(count);
   const ready = new Array<number>(count).fill(-1);
+  let remaining = count;
   let next = 0;
   const take = () => {
     if (next < count) return { index: next++, stage: 0 };
@@ -733,7 +738,16 @@ async function runPageStages(
   };
   await runConcurrent(Math.min(limit, count), take, async ({ index, stage }, checkStopped, stop) => {
     results[index] = await run(index, stage, results[index], checkStopped, stop);
-    if (stage + 1 < stages) ready[index] = stage + 1;
+    if (stage + 1 < stages) {
+      ready[index] = stage + 1;
+      return;
+    }
+    remaining--;
+    // 最后一页交给常规收尾，此时可以与旧页读取和来源提取并行。
+    if (!onFinalPage || !remaining) return;
+    checkStopped();
+    const entry = results[index].output as ChangesetEntry | undefined;
+    if (entry?.path) onFinalPage(entry, Math.max(0, limit - remaining), checkStopped);
   });
   return results;
 }

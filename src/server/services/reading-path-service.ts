@@ -33,7 +33,7 @@ import { applyPlacements, pruneOrder, repairOrder, type Placement } from '@/serv
 
 const SUMMARY_TASK = 'reading-path:summary';
 const ORDER_TASK = 'reading-path:order';
-const SUMMARY_CONCURRENCY = 4;
+export const SUMMARY_CONCURRENCY = 4;
 /** 缺 pathSummary 时兜底文本里 summary 的截断长度（字符） */
 const FALLBACK_SUMMARY_CHARS = 80;
 /** 每个 prompt 条目行额外的换行 token */
