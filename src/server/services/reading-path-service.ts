@@ -333,9 +333,13 @@ export async function generatePathSummaries(
 ): Promise<Map<string, string>> {
   const ctx = promptContext(subject, options.language);
   const out = new Map<string, string>();
-  await mapConcurrent(pages, SUMMARY_CONCURRENCY, async page => {
+  await mapConcurrent(pages, SUMMARY_CONCURRENCY, async (page, _index, checkStopped) => {
     options.abortSignal?.throwIfAborted();
-    options.assertCanDispatch?.();
+    const assertCanDispatch = () => {
+      checkStopped();
+      options.assertCanDispatch?.();
+    };
+    assertCanDispatch();
     const prompt = buildPathSummaryUserPrompt({ title: page.title, body: page.body }, ctx);
     // 提示会截断长文。校验包含完整正文，避免只改了文末仍命中旧摘要。
     const inputHash = options.checkpoint && createHash('sha256')
@@ -356,14 +360,14 @@ export async function generatePathSummaries(
         {},
         {
           usageSubjectId: subject.id, abortSignal: options.abortSignal, schemaRetries: 2,
-          assertCanDispatch: options.assertCanDispatch,
+          assertCanDispatch: options.assertCanDispatch ? assertCanDispatch : undefined,
         },
       );
       options.abortSignal?.throwIfAborted();
       note = stripWikiLinks(result.pathSummary).trim();
     } catch (err) {
       if (options.abortSignal?.aborted) throw err;
-      options.assertCanDispatch?.();
+      assertCanDispatch();
       const explained = explainReasoningExhaustion(err, SUMMARY_TASK);
       options.onWarning?.(
         `reading-path: failed to generate path summary for "${page.slug}": ${explained instanceof Error ? explained.message : String(explained)}`,

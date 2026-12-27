@@ -33,7 +33,7 @@ export async function runConcurrent<T>(
 export async function mapConcurrent<T, R>(
   items: readonly T[],
   limit: number,
-  fn: (item: T, index: number) => Promise<R>,
+  fn: (item: T, index: number, checkStopped: () => void) => Promise<R>,
 ): Promise<R[]> {
   if (!items.length) return [];
   const results = new Array<R>(items.length);
@@ -41,7 +41,7 @@ export async function mapConcurrent<T, R>(
   await runConcurrent(
     Math.min(limit, items.length),
     () => next < items.length ? next++ : undefined,
-    async index => { results[index] = await fn(items[index], index); },
+    async (index, checkStopped) => { results[index] = await fn(items[index], index, checkStopped); },
   );
   return results;
 }

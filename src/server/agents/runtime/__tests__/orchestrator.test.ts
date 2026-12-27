@@ -1377,6 +1377,40 @@ describe('采集多页流水线', () => {
     ]);
   });
 
+  it('提前生成的摘要无法保存时，等待已发的写作结束，停止慢页的增强和核查', async () => {
+    const { run, ctx, checkpoint, onFinalPage } = await prepare(['slow', 'fast']);
+    const { createIngestSummaries } = await import('../../../services/reading-path-pending');
+    const service = await import('../../../services/reading-path-service');
+    const failure = new Error('SQLITE_BUSY');
+    const summary = vi.spyOn(service, 'generatePathSummaries').mockRejectedValue(failure);
+    const early = createIngestSummaries(ctx, () => 'zh');
+    onFinalPage.mockImplementation(early.onFinalPage);
+    const calls: string[] = [];
+    mockRun.mockReset().mockImplementation(async ({ skill, input }) => {
+      const { slug } = input;
+      calls.push(skill.id + ':' + slug);
+      if (skill.id === 'ingest-writer') {
+        if (slug === 'slow') await new Promise(resolve => setImmediate(resolve));
+        return { output: '草稿 ' + slug };
+      }
+      return { output: page(slug, '增强 ' + slug) };
+    });
+    mockRunPageVerification.mockReset().mockImplementation(async ({ input }) => ({
+      output: page(input.slug, '终稿 ' + input.slug),
+    }));
+    try {
+      const error = await run().catch(err => err);
+      expect(summary).toHaveBeenCalledOnce();
+      expect(calls).not.toContain('ingest-enricher:slow');
+      expect(mockRunPageVerification).toHaveBeenCalledOnce();
+      expect(checkpoint.getWriterPage('slow')?.content).toContain('草稿 slow');
+      expect(error).toBe(failure);
+    } finally {
+      await early.drain();
+      summary.mockRestore();
+    }
+  });
+
   it('慢页仍在写作时，快页可以完成增强和核查，最终按计划序汇总', async () => {
     const { ctx, checkpoint, run, onFinalPage } = await prepare(['slow', 'fast']);
     const reserve = vi.spyOn(ctx.budget, 'reserve');
@@ -1409,7 +1443,7 @@ describe('采集多页流水线', () => {
       const result = run();
       await vi.advanceTimersByTimeAsync(40);
       expect.soft(checkpoint.getVerifierPage('fast')?.content).toBe('终稿 fast');
-      expect(onFinalPage).toHaveBeenCalledWith(page('fast', '终稿 fast'), 1, expect.any(Function));
+      expect(onFinalPage).toHaveBeenCalledWith(page('fast', '终稿 fast'), 1, expect.any(Function), expect.any(Function));
       expect(checkpoint.getWriterPage('slow')).toBeUndefined();
       expect(ctx.overlay.putEntries).not.toHaveBeenCalled();
       await vi.runAllTimersAsync();
@@ -1536,7 +1570,7 @@ describe('采集多页流水线', () => {
       'verify:one', 'verify:two',
     ]);
     expect(retrieve).toHaveBeenCalledTimes(3);
-    expect(onFinalPage).toHaveBeenCalledWith(page('one', '核查'), 0, expect.any(Function));
+    expect(onFinalPage).toHaveBeenCalledWith(page('one', '核查'), 0, expect.any(Function), expect.any(Function));
   });
 
   it('按页续传只运行缺失步骤，恢复资产，拒绝混入其他页的错位断点', async () => {

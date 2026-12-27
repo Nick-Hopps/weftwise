@@ -32,7 +32,9 @@ export type PipelineStep =
   | { kind: 'map'; skillId: string; fromOutput: string; intoOutput: string; checkpointAs?: 'chunk-summary' };
 
 type PageStep = Extract<PipelineStep, { kind: 'fanout' | 'verify' | 'supplement' }>;
-type FinalPageHandler = (entry: ChangesetEntry, spareSlots: number, checkStopped: () => void) => void;
+type FinalPageHandler = (
+  entry: ChangesetEntry, spareSlots: number, checkStopped: () => void, stop: (error: unknown) => void,
+) => void;
 
 /** 采集任务可按计划索引暂缓同页写作。轮到本页时再取得与版本检查一致的原文。 */
 export interface PageTurns {
@@ -116,7 +118,7 @@ export async function runPipeline(opts: {
           opts.ctx.emit('ingest:summarized', 'Source block summarized', { saved: ++saved, total: items.length });
         }
       };
-      const results = await mapConcurrent(items, limit, async (item) => {
+      const results = await mapConcurrent(items, limit, async (item, _index, checkStopped) => {
         if (opts.ctx.cancelled()) throw new AgentCancelled();
         if (!isPlainObject(item) || typeof item.key !== 'string') {
           opts.ctx.emit('ingest:warn', 'Map item missing string key — skipping summarizer', { item });
@@ -136,7 +138,13 @@ export async function runPipeline(opts: {
           }
         }
         // map 纯收集（summarizer 无 overlay 副作用），无需像 fanout 那样做 overlay snapshot 隔离
-        const childCtx: AgentContext = { ...opts.ctx, parentRunId: opts.ctx.rootRunId };
+        const childCtx: AgentContext = {
+          ...opts.ctx, parentRunId: opts.ctx.rootRunId,
+          assertCanDispatch: () => {
+            checkStopped();
+            opts.ctx.assertCanDispatch?.();
+          },
+        };
         const languageDirective = isPlainObject(carry) ? carry.languageDirective : undefined;
         // 只注入本块全文：整份 outline 一行/块，若按块广播即 O(N²) token（书本级会爆预算）。
         // summarizer 仅就本块定位即可；全局结构由 planner 汇总所有摘要时形成（outline 仍单次给 planner）。
@@ -151,6 +159,7 @@ export async function runPipeline(opts: {
           // map 逐块独立：单块摘要失败（如 provider 返回无法解析的输出）降级为空摘要，
           // 不拖垮整本书的 ingest——writer 取的是 chunkStore 全文，不依赖摘要。
           // BudgetExceeded / Cancelled 是控制流异常，必须照常上抛中断全程。
+          checkStopped();
           if (err instanceof BudgetExceededError || err instanceof AgentCancelled) throw err;
           opts.ctx.emit('ingest:warn', `Summarizer failed for chunk ${item.key}; using empty summary`, {
             key: item.key,
@@ -277,6 +286,7 @@ export async function runPipeline(opts: {
         const pageInput = prior && isPlainObject(carry) ? { ...carry, writerOutputs: [prior.output] } : carry;
         const assertCanDispatch = () => {
           checkStopped();
+          opts.ctx.assertCanDispatch?.();
           if (opts.ctx.cancelled()) throw new AgentCancelled();
         };
         const inputEarly = await buildFanoutInput(pageInput, item, { ...inputCtx, assertCanDispatch }, step, current);
@@ -828,7 +838,7 @@ async function runPageStages(
     if (!onFinalPage || !remaining) return;
     checkStopped();
     const entry = results[index].output as ChangesetEntry | undefined;
-    if (entry?.path) onFinalPage(entry, Math.max(0, limit - remaining), checkStopped);
+    if (entry?.path) onFinalPage(entry, Math.max(0, limit - remaining), checkStopped, stop);
   });
   return results;
 }

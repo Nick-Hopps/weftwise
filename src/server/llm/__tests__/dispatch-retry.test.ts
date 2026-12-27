@@ -2,6 +2,8 @@ import { APICallError } from 'ai';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { runAgentLoop } from '../../agents/runtime/agent-loop';
+import { runPipeline } from '../../agents/runtime/orchestrator';
+import { createIngestSummaries, refreshPendingPathSummaries } from '../../services/reading-path-pending';
 import { AgentCancelled } from '../../agents/runtime/errors';
 import { BudgetExceededError, createBudgetTracker, withReservation } from '../../agents/runtime/budget';
 import type { AgentContext, SkillTemplate } from '../../agents/types';
@@ -112,7 +114,7 @@ it('未停止的任务保留模型原有的 SDK 重试次数', async () => {
   expect(transport.request).toHaveBeenCalledTimes(3);
 });
 
-function step(tool: boolean, inputTokens = 11) {
+function step(tool: boolean, inputTokens = 11, text = '{"summary":"完成"}') {
   return { stream: new ReadableStream({
     start(controller) {
       controller.enqueue({ type: 'stream-start', warnings: [] });
@@ -120,7 +122,7 @@ function step(tool: boolean, inputTokens = 11) {
         controller.enqueue({ type: 'tool-call', toolCallId: 't', toolName: 'wiki_read', input: '{}' });
       } else {
         controller.enqueue({ type: 'text-start', id: 'a' });
-        controller.enqueue({ type: 'text-delta', id: 'a', delta: '{"summary":"完成"}' });
+        controller.enqueue({ type: 'text-delta', id: 'a', delta: text });
         controller.enqueue({ type: 'text-end', id: 'a' });
       }
       controller.enqueue({
@@ -131,6 +133,52 @@ function step(tool: boolean, inputTokens = 11) {
     },
   }) };
 }
+
+it.each(['原文分块', '常规路线', '提前路线'].flatMap(phase => ['503', '格式'].map(failure => [phase, failure])))(
+  '%s 首个摘要保存断点失败时，在途摘要的%s错误不得触发新请求',
+  async (phase, failure) => {
+    const busy = new Error('SQLITE_BUSY');
+    const save = vi.fn(() => { throw busy; });
+    const ids = ['a', 'b'];
+    const budgetSnapshot = { maxSteps: 6, maxTokensPerJob: 10000, maxParallelSubAgents: 2 };
+    const entries = ids.map(slug => ({
+      action: 'create' as const, path: 'wiki/general/' + slug + '.md', content: '---\ntitle: ' + slug + '\n---\n\n定稿',
+    }));
+    const ctx = {
+      job: { type: 'ingest' }, subject: { id: 's', slug: 'general', name: 'General', description: '' },
+      toolRegistry: { resolve: () => [] }, budgetSnapshot, budget: createBudgetTracker(budgetSnapshot),
+      cancelled: () => false, emit: vi.fn(), pending: { entries },
+      chunkStore: new Map(ids.map(id => [id, { sourceId: 's', id, text: id }])),
+      checkpoint: {
+        getChunkSummary: () => undefined, putChunkSummary: save,
+        pathSummaries: { get: () => undefined, put: save },
+      },
+    } as unknown as AgentContext;
+    const content = phase === '原文分块' ? '{"summary":"完成"}' : '{"pathSummary":"完成"}';
+    transport.request.mockReset().mockImplementationOnce(async () => step(false, 11, content))
+      .mockImplementationOnce(async () => {
+        await new Promise(resolve => setImmediate(resolve));
+        if (failure === '格式') return step(false, 11, '{}');
+        throw new APICallError({
+          message: 'busy', statusCode: 503, url: 'https://test.invalid', requestBodyValues: {},
+          isRetryable: true, responseHeaders: { 'retry-after-ms': '1' },
+        });
+      }).mockImplementation(async () => step(false, 11, content));
+    const early = createIngestSummaries(ctx, () => 'zh');
+    if (phase === '提前路线') entries.forEach(entry => early.onFinalPage(entry, 2, vi.fn()));
+    const result = phase === '原文分块'
+      ? runPipeline({
+          ctx, initialInput: { chunks: ids.map(key => ({ key })) },
+          steps: [{ kind: 'map', skillId: 'ingest-chunk-summarizer', fromOutput: 'chunks', intoOutput: 'chunks', checkpointAs: 'chunk-summary' }],
+          resolveSkill: id => ({ id, name: id, description: 'test', version: 1, tools: [], canDispatch: [], systemPrompt: 'test', outputSchema: schema }),
+        })
+      : refreshPendingPathSummaries(ctx, 'zh', 'ingest:warn', early);
+    await expect(result).rejects.toBe(busy);
+    await early.drain();
+    expect(transport.request).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenCalledOnce();
+  },
+);
 
 it.each(['步数', '步数且取消', '令牌', '预留', '后续还有额度'])(
   'API 工具步骤达到限制时先结算已用额度，下一步不得挤占其他页（%s）',

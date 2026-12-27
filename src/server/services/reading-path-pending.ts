@@ -71,7 +71,7 @@ export function createIngestSummaries(ctx: AgentContext, readLanguage: () => str
     if (stopped || ctx.cancelled()) throw new AgentCancelled();
   };
 
-  async function work(checkStopped?: () => void) {
+  async function work(checkStopped?: () => void, stopPages?: (error: unknown) => void) {
     const assertCanDispatch = () => {
       checkStopped?.();
       check();
@@ -93,25 +93,27 @@ export function createIngestSummaries(ctx: AgentContext, readLanguage: () => str
       }
     } catch (error) {
       stop(error);
+      // 普通模型错误已由 generatePathSummaries 降级。断点等致命错误须同步通知仍在写作的页。
+      stopPages?.(error);
     } finally {
       active--;
     }
   }
 
-  function fill(limit: number, checkStopped?: () => void) {
-    while (!stopped && !failure && next < ready.length && active < limit) workers.push(work(checkStopped));
+  function fill(limit: number, checkStopped?: () => void, stopPages?: (error: unknown) => void) {
+    while (!stopped && !failure && next < ready.length && active < limit) workers.push(work(checkStopped, stopPages));
   }
 
   return {
     stop,
     assertCanDispatch: check,
-    onFinalPage(entry: ChangesetEntry, spare: number, checkStopped: () => void) {
+    onFinalPage(entry: ChangesetEntry, spare: number, checkStopped: () => void, stopPages?: (error: unknown) => void) {
       if (known.has(entry)) return;
       const page = summaryInput(entry, ctx.subject.slug);
       if (!page) return;
       ready.push(page);
       known.set(entry, page);
-      if (spare) fill(Math.min(spare, SUMMARY_CONCURRENCY), checkStopped);
+      if (spare) fill(Math.min(spare, SUMMARY_CONCURRENCY), checkStopped, stopPages);
     },
     language: batchLanguage,
     input: (entry: ChangesetEntry) => known.get(entry),
