@@ -110,7 +110,7 @@
   [data-viewport-reduced] [data-motion="dialog"].grid {
     grid-template-rows: minmax(0, 1fr);
   }
-  [data-viewport-reduced] .form-dialog-overlay { container: form-window / size; }
+  .form-dialog-overlay { container: form-window / size; }
   .form-dialog :is(.motion-press, .motion-icon) { min-width: 44px; min-height: 44px; }
   .subject-popover [cmdk-list] {
     max-height: min(360px, calc(var(--visible-height, 100dvh) - var(--subject-top, var(--header-height)) - 62px));
@@ -628,8 +628,9 @@
   .workspace-editor .editor-panes { max-height: 30px; }
 }
 @container form-window (height < 460px) {
-  /* 标题和页脚一起滚走，表单不再缩成零高的内层滚动区。 */
-  .form-dialog { display: block; }
+  /* 横屏收起键盘后，标题和错误栏仍可能占满弹窗。让整张表单一起滚动。 */
+  .form-dialog { display: block; overflow-y: auto; overscroll-behavior: contain; }
+  .form-dialog > form > .overflow-y-auto { overflow: visible; }
   .form-dialog textarea { max-height: calc(100cqh - 4px); }
 }
 @container form-window (height < 80px) {
