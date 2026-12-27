@@ -351,9 +351,11 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
 
   const budget = createBudgetTracker(budgetSnapshot);
   const overlay = createOverlayVault({ subjectSlug: subject.slug });
+  const isPromptSource = loadedKind === 'prompt';
 
   const ctx: AgentContext = {
     job,
+    isPromptSource,
     subject,
     emit,
     budget,
@@ -387,7 +389,6 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     augmentationLevel === 'off' ? '' : renderAugmentationDirective(augmentationLevel);
   // 提示词来源：简报即规格，writer 的深度指令整体换成「按简报展开」（faithful 档对简报无意义），
   // planner 通过 sourceDirective 看到同一段说明；raw / url 源两者都不出现，prompt 逐字节不变。
-  const isPromptSource = loadedKind === 'prompt';
   const sourceDirective = isPromptSource ? renderBriefExpansionDirective() : undefined;
   const expositionDirective = isPromptSource
     ? renderBriefExpansionDirective()

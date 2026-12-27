@@ -10,8 +10,8 @@ import { reconcileQuizSeparator } from './quiz-separator-guard';
 import { reconcileBareCallouts, finalizeCalloutShape } from './bare-callout-guard';
 import { assembleWriterPage, type WriterPlanItem } from './assemble-writer-page';
 import { runSectionedWriterPage, isSectionedDeepDiveItem } from './sectioned-writer';
-import { resolveFigureSlotsForPage } from './figure-slot-resolver';
-import { checkSources } from './revision-sources';
+import { repairFigureCheckpoint, resolveFigureSlotsForPage } from './figure-slot-resolver';
+import { checkSources, updatePageCitation } from './revision-sources';
 import { restoreAssetImages } from './asset-image-guard';
 import { createFigureAttemptBudget } from '../tools/builtin/checked-figure';
 
@@ -275,7 +275,11 @@ export async function runPipeline(opts: {
               }
               // P4 M-1：写盘与节级清理非原子，崩溃窗口可能残留大纲/节条目——缓存命中时补清。
               if (step.checkpointAs === 'writer-page') opts.ctx.checkpoint?.deleteWriterStage(slug);
-              return { runId: 'cached-page', output: cached, tokensUsed: 0, stepCount: 0, cacheHitTokens: 0 } as AgentRunResult;
+              return reusePageCheckpoint(opts.ctx, step.checkpointAs, slug, cached, () => {
+                if (step.kind === 'fanout' && step.injectExistingPageForUpdate) return current?.markdown;
+                if (!step.injectPriorPageAs || !cachedPath) return;
+                return (prior?.output as ChangesetEntry | undefined)?.content ?? priorPageBody(carry, cachedPath);
+              });
             }
           }
         }
@@ -556,8 +560,8 @@ function discardDependentDrafts(
   for (const [url, source] of ctx.citedSources) {
     if (!source.citedBy.includes(slug)) continue;
     changed = true;
-    const citedBy = source.citedBy.filter(page => page !== slug);
-    if (citedBy.length) ctx.citedSources.set(url, { ...source, citedBy });
+    const remaining = updatePageCitation(source, slug, null);
+    if (remaining.citedBy.length) ctx.citedSources.set(url, remaining);
     else ctx.citedSources.delete(url);
   }
   if (changed) ck.putCitedSources([...ctx.citedSources.values()]);
@@ -589,6 +593,30 @@ function readPath(obj: unknown, path: string): unknown {
   }, obj);
 }
 
+/** 旧版本可能把坏图一路写到核查断点。逐稿修复同址残行，不重跑模型或丢弃附件。 */
+function reusePageCheckpoint(
+  ctx: AgentContext, stage: NonNullable<PageStep['checkpointAs']>, slug: string,
+  cached: ChangesetEntry, readBaseline: () => string | undefined,
+): AgentRunResult {
+  const reused: AgentRunResult = { runId: 'cached-page', output: cached, tokensUsed: 0, stepCount: 0, cacheHitTokens: 0 };
+  if (ctx.job.type !== 'ingest' || !cached.content?.includes('/api/assets/')) return reused;
+  const baseline = readBaseline();
+  if (!baseline) return reused;
+  const fixed = restoreAssetImages({ result: reused, baseline, mode: 'repair-only', emit: ctx.emit, slug });
+  if (fixed === reused) return reused;
+  if (ctx.cancelled()) throw new AgentCancelled();
+  const entry = fixed.output as ChangesetEntry;
+  if (stage === 'writer-page' && entry.content) repairFigureCheckpoint(ctx, slug, cached.content, entry.content);
+  writeStageCheckpoint(ctx.checkpoint, stage, slug, entry);
+  return fixed;
+}
+
+function priorPageBody(carry: unknown, path: string): string | undefined {
+  if (!isPlainObject(carry) || !Array.isArray(carry.writerOutputs)) return;
+  const entry = carry.writerOutputs.find(e => e?.path === path);
+  return typeof entry?.content === 'string' ? entry.content : undefined;
+}
+
 export async function buildFanoutInput(
   carry: unknown,
   item: unknown,
@@ -610,12 +638,8 @@ export async function buildFanoutInput(
   let priorPageContent: string | undefined;
   if (step.injectPriorPageAs && typeof item.slug === 'string') {
     const path = `wiki/${String(carry.subjectSlug)}/${item.slug}.md`;
-    const prior = Array.isArray(carry.writerOutputs)
-      ? (carry.writerOutputs as Array<{ path?: string; content?: string }>).find((e) => e?.path === path)
-      : undefined;
-    if (prior?.content !== undefined) {
-      priorPageContent = prior.content;
-    } else {
+    priorPageContent = priorPageBody(carry, path);
+    if (priorPageContent === undefined) {
       ctx.emit('ingest:warn', `Enrich/verify for "${item.slug}" found no prior-stage page at ${path}`, { slug: item.slug });
     }
   }

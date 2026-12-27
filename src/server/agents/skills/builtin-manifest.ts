@@ -14,7 +14,14 @@ export const BUILTIN_SKILLS = {
 export type BuiltinSkillId = keyof typeof BUILTIN_SKILLS;
 
 export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly string[]>> = {
+  'ingest-verifier-triage': [
+    '64f316177410e78718d1b0e017f99335b93a5a5b6bc79fd115ef0714ba217817', // v2 原版
+  ],
+  'ingest-verifier-apply': [
+    '4e703bbc2072364a2ae308bb980695f235810727e0c6c06e937ee3f7b4d44b6f', // v3 原版
+  ],
   'ingest-verifier': [
+    '1263822aaf437deba3171f53cee55e1e2a53bd9f06cddfb23f8561fc7eb96033', // v5 原版
     'c04287c11e47a4fd8e74950d2e334300cfe6bd2f14135320eac2c7e80df8afeb', // v4 原版
     'a9cf78eb4c3814053c4beee13b63fab2fdeec6714b318029b105fc7c8d487bb8', // v3 原版
     '95b73af2271832d3db01a65fa291290ed1643ef6ea93ff6936063e8ea90cd362', // v2 原版

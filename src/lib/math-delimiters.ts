@@ -81,6 +81,42 @@ export function describeMathStats(stats: MathDelimiterStats): string {
  * 都会与归一逻辑漂移（尤其是保护区那几条），于是报告和实际改动对不上。
  */
 export function normalizeMathDelimitersWithStats(source: string): MathDelimiterStats {
+  return scanMathDelimiters(source);
+}
+
+/** 核查需要阅读端的公式结构，也需要把可见文字定位回原稿。只在发生替换时生成映射。 */
+export function normalizeMathWithOffsets(source: string) {
+  const offsets: number[] = [];
+  let cursor = 0;
+  const { text } = scanMathDelimiters(source, (start, end, starts, lines, prefix) => {
+    while (cursor < start) offsets.push(cursor++);
+    const fence = source[start + 1] === '(' ? 1 : 2;
+    offsets.push(start);
+    if (fence === 2) offsets.push(start + 1);
+    // 新铺的换行与容器标记就近映回行首。公式内容直接从排版时留下的位置复制，不按字符猜测。
+    const padding = prefix === undefined ? 0 : prefix.length + 1;
+    cursor = start + 2;
+    const padTo = (at: number) => {
+      for (let j = padding; j > 0; j--) offsets.push(Math.max(cursor, at - j));
+      cursor = at;
+    };
+    for (let i = 0; i < lines.length; i++) {
+      padTo(start + 2 + starts[i]);
+      for (let j = 0; j < lines[i].length; j++) offsets.push(cursor++);
+    }
+    padTo(end - 2);
+    if (fence === 2) offsets.push(end - 2);
+    offsets.push(end - 1);
+    cursor = end;
+  });
+  const start = (at: number) => offsets[at] ?? cursor + at - offsets.length;
+  const end = (at: number) => at ? start(at - 1) + 1 : 0;
+  return { text, start, end };
+}
+
+type RecordFormula = (start: number, end: number, starts: number[], lines: string[], prefix?: string) => void;
+
+function scanMathDelimiters(source: string, record?: RecordFormula): MathDelimiterStats {
   const n = source.length;
   let out = '';
   let i = 0;
@@ -97,6 +133,8 @@ export function normalizeMathDelimitersWithStats(source: string): MathDelimiterS
   const isBlankTo = (from: number, to: number) => /^[ \t]*$/.test(source.slice(from, to));
   const lineStart = (pos: number) => source.lastIndexOf('\n', pos - 1) + 1;
   const lineEnd = (pos: number) => { const e = source.indexOf('\n', pos); return e === -1 ? n : e; };
+  const layout = (inner: string, prefix: string, closesLineEnd: boolean, end: number) =>
+    layoutDisplay(inner, prefix, closesLineEnd, record && ((starts, lines, blockPrefix) => record(i, end, starts, lines, blockPrefix)));
 
   while (i < n) {
     const ch = source[i];
@@ -131,14 +169,15 @@ export function normalizeMathDelimitersWithStats(source: string): MathDelimiterS
       const closeLine = inner.slice(inner.lastIndexOf('\n') + 1);
       const closeClean = closeLine.trim() === '' || closeLine.trimEnd() === prefix.trimEnd();
       // 闭合 `$$` 之后同行还有正文（`$$ tail`）同样让块开到文末——闭合围栏必须**整行**只有 `$$`。
-      const closesLineEnd = isBlankTo(close + 2, lineEnd(close + 2));
-      if (openRest.trim() === '' && closeClean && closesLineEnd) {
+      const endOfLine = lineEnd(close + 2);
+      // 已闭合的围栏后可能是 CRLF。误把 CR 当正文会把数值收进开栏的元数据。
+      if (openRest.trim() === '' && closeClean && /^[ \t]*\r?$/.test(source.slice(close + 2, endOfLine))) {
         // 已合规的围栏块：逐字节拷贝。
         out += source.slice(i, close + 2); i = close + 2; continue;
       }
       // 形态 A：重铺为首尾独占行的围栏，容器前缀逐行剥掉再铺回（同 `\[…\]` 的 C8 规则）。
       // 闭合后带正文时 layoutDisplay 只对单行内容给出行内形态，多行返回 null → skipped 交人工。
-      const laid = layoutDisplay(inner, prefix, closesLineEnd);
+      const laid = layout(inner, prefix, isBlankTo(close + 2, endOfLine), close + 2);
       if (laid === null) {
         // 前缀不一致 / 多行且闭合后同行还有正文 → 原样保留、计 skipped，交人工处理。
         out += source.slice(i, close + 2); skipped += 1; i = close + 2; continue;
@@ -162,7 +201,10 @@ export function normalizeMathDelimitersWithStats(source: string): MathDelimiterS
 
       if (!isDisplay) {
         // 行内 \(…\) 永远是单行、永远不含容器前缀，直接换定界符。
-        out += `$${source.slice(i + 2, close).trim()}$`;
+        const raw = source.slice(i + 2, close);
+        const value = raw.trim();
+        record?.(i, after, [raw.length - raw.trimStart().length], [value]);
+        out += `$${value}$`;
         replacements += 1;
         i = after; continue;
       }
@@ -170,7 +212,7 @@ export function normalizeMathDelimitersWithStats(source: string): MathDelimiterS
       // `\[` 所在行、它之前的那一段。容器块（列表缩进 / blockquote）就藏在这里：
       // 后续各行都会重复这个前缀，若不剥掉再重铺，前缀会被当成公式内容。
       const prefix = source.slice(lineStart(i), i);
-      const laid = layoutDisplay(source.slice(i + 2, close), prefix, isBlankTo(after, lineEnd(after)));
+      const laid = layout(source.slice(i + 2, close), prefix, isBlankTo(after, lineEnd(after)), after);
       if (laid === null) {
         // 前缀不一致 → 整对原样保留。混合缩进下怎么铺都是猜，保持字面至少不丢内容；
         // 计入 skipped 让 repair 脚本报出来，静默拒绝与静默改坏是同一类错误。
@@ -208,7 +250,10 @@ function isContainerPrefix(prefix: string): boolean {
  * @param prefix        `\[` 所在行、它之前的那一段
  * @param closesLineEnd `\]` 之后本行是否只剩空白
  */
-function layoutDisplay(raw: string, prefix: string, closesLineEnd: boolean): string | null {
+function layoutDisplay(
+  raw: string, prefix: string, closesLineEnd: boolean,
+  record?: (starts: number[], lines: string[], prefix?: string) => void,
+): string | null {
   const segs = raw.split('\n');
 
   // 与 `\[` 同行的那段没有前缀；后续各行都带前缀。
@@ -227,23 +272,31 @@ function layoutDisplay(raw: string, prefix: string, closesLineEnd: boolean): str
   if (first > last) return null;
 
   const lines: string[] = [];
+  const starts: number[] = [];
+  let offset = first ? segs[0].length + 1 : 0;
   for (let k = first; k <= last; k += 1) {
     const stripped = k === 0 ? segs[k] : stripPrefix(segs[k]);
     if (stripped === null) return null;
+    if (record) {
+      starts.push(offset + segs[k].length - stripped.length);
+      offset += segs[k].length + 1;
+    }
     lines.push(stripped);
   }
+  const initial = lines[0].length;
   lines[0] = lines[0].replace(/^[ \t]+/, '');
+  if (record) starts[0] += initial - lines[0].length;
   lines[lines.length - 1] = lines[lines.length - 1].replace(/[ \t]+$/, '');
   if (lines.join('').trim() === '') return null;
 
   // 前缀是行首正文（`见 \[…\]`）时没有容器可维持：单行照旧走行内 `$$…$$`，
   // 多行没有安全铺法，拒绝。
-  if (!isContainerPrefix(prefix)) {
-    return lines.length === 1 ? `$$${lines[0]}$$` : null;
-  }
   // 容器前缀 + `\]` 后本行还有正文 → 保持行内，否则会把该行切断。
-  if (!closesLineEnd) {
-    return lines.length === 1 ? `$$${lines[0]}$$` : null;
+  if (!isContainerPrefix(prefix) || !closesLineEnd) {
+    if (lines.length !== 1) return null;
+    record?.(starts, lines);
+    return `$$${lines[0]}$$`;
   }
+  record?.(starts, lines, prefix);
   return `$$\n${lines.map((line) => `${prefix}${line}`).join('\n')}\n${prefix}$$`;
 }

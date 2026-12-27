@@ -1417,6 +1417,8 @@ export const en = {
   'ingest.verify.notSelected': '{slug} · No claims selected for external search',
   'ingest.verify.unverified': '{slug} · No usable verification result. Kept the draft.',
   'ingest.verify.discarded': '{slug} · Ran {searched} searches, got results for {matched}, added {cited} citations. Kept the draft.',
+  'ingest.verify.keptLocal': '{slug} · Kept the local edits. No further verification results were available.',
+  'ingest.verify.discardedAfterLocal': '{slug} · Ran {searched} searches, got results for {matched}, added {cited} citations. Kept the local edits without further changes.',
   'ingest.phase.committing': 'Committing vault',
   'studio.summarized': 'Summarized {saved}/{total} source blocks',
   'studio.drafts': '{written}/{total} drafts',

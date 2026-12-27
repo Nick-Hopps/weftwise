@@ -269,15 +269,31 @@ describe('ingest-enricher skill 契约（v9 难点锚定落点）', () => {
 describe('ingest-verifier triage/apply 契约（核查正文 + apply mermaid 兜底）', () => {
   const triage = readSkill('ingest-verifier-triage');
   const apply = readSkill('ingest-verifier-apply');
-  it('triage 抬到 v2 且不再限定"仅 callout"', () => {
-    expect(versionOf(triage)).toBe(2);
+  it('摘录里找不到的信息不能扩大为整篇论文没有报告', () => {
+    for (const skill of [readSkill('ingest-verifier'), triage, apply]) {
+      expect(skill).toMatch(/silence.*excerpt.*whole (?:document|paper)/i);
+    }
+  });
+  it('相同事实的多处表述共用查询，修正后的图注可以独立阅读', () => {
+    expect(triage).toMatch(/same query.*each occurrence/i);
+    expect(apply).toMatch(/caption.*stand on its own/i);
+  });
+  it('triage v3 同时核对来源、图注和正文范围，优先搜索高风险断言', () => {
+    expect(versionOf(triage)).toBe(3);
     expect(triage).not.toContain('Only consider claims inside');
     expect(triage).toMatch(/prose/i);
+    expect(triage).toMatch(/captions/i);
+    expect(triage).toMatch(/highest.risk first/i);
+    expect(triage).toMatch(/denominator/i);
+    expect(triage).toMatch(/experimental conditions/i);
   });
-  it('apply 抬到 v3 且允许修正正文断言', () => {
-    expect(versionOf(apply)).toBe(3);
+  it('apply v4 按所选断言核对摘录，正文允许局部修正', () => {
+    expect(versionOf(apply)).toBe(4);
     expect(apply).not.toContain('Only change content inside');
     expect(apply).toMatch(/prose|anywhere/i);
+    expect(apply).toMatch(/same claim/i);
+    expect(apply).toMatch(/versions/i);
+    expect(apply).toMatch(/verbatim.*snippet/i);
   });
   it('apply 含 mermaid 语法兜底规则', () => {
     expect(apply).toMatch(/[Mm]ermaid 语法兜底/);

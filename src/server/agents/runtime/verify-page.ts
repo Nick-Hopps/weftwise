@@ -1,12 +1,15 @@
+import { applyVerificationEdits, type ClaimEvidence, type EditRange } from './verification-edits';
+import { uniqueExcerptStart, VerificationExcerpts } from './verification-excerpts';
 import { parseFrontmatter } from '../../wiki/frontmatter';
+import { restoreAssetImageLines } from '../../wiki/asset-image-lines';
 import { runAgentLoop, type AgentRunResult } from './agent-loop';
 import { AgentCancelled } from './errors';
 import { isDispatchFailure } from '../../llm/dispatch-guard';
 import { BudgetExceededError } from './budget';
 import { createWebSearchClient, isWebSearchConfigured, type WebSearchResult } from '../../search/web-search';
 import { isWebUrl } from '../../search/web-search-providers';
-import { checkSources, hasArticleBody } from './revision-sources';
-import type { AgentContext, SkillTemplate, CitedSource } from '../types';
+import { checkSources, hasArticleBody, updatePageCitation } from './revision-sources';
+import type { AgentContext, SkillTemplate } from '../types';
 import type { ChangesetEntry, WebSearchProvider } from '@/lib/contracts';
 import { derivePageDepthTier } from '@/server/profile/difficulty';
 import type { DifficultyTier } from '@/server/db/repos/difficulty-repo';
@@ -21,12 +24,12 @@ const MAX_SEARCHES_NORMAL = 3;
 const MAX_SEARCHES_DEEP = 6;
 
 interface DoubtfulClaim { excerpt: string; query: string; reason: string }
-interface EvidenceItem { query: string; reason: string; excerpt: string; results: WebSearchResult[] }
 
 interface PageInput {
   slug?: string;
   subjectSlug?: string;
   content?: string;
+  relevantChunks?: Array<{ text?: string }>;
   existingPages?: Array<{ slug?: string }>;
   /** planner v4 的难点标注（经 fanout item 透传）；缺失时按 normal 档。 */
   difficulties?: Array<{ difficulty?: string }>;
@@ -49,12 +52,14 @@ interface VerificationOptions {
 
 /**
  * 逐页两段式核查：triage（挑存疑断言）→ 编排层 web 搜索 → apply（证据驱动修正）。
- * 降级：未配置/零证据 → 既有 ingest-verifier 自检 skill；triage 空 → 原样通过。
+ * 筛选阶段先用本页材料校正转述。无外查项即可定稿，零命中时按已修订的稿件自检。
  * 返回与 runAgentLoop 同形的 AgentRunResult（token 经同一 ctx.budget 计入）。
  */
 export async function runPageVerification(opts: VerificationOptions): Promise<AgentRunResult> {
-  const { resolveSkill, ctx, input } = opts;
-  const page = (input ?? {}) as PageInput;
+  const { resolveSkill, ctx } = opts;
+  let page = (opts.input ?? {}) as PageInput;
+  // 主题简报中的问题与假设不是材料。只信任服务端加载结果，所有核查路径共用过滤后的输入。
+  if (ctx.isPromptSource) page = { ...page, relevantChunks: [] };
 
   // 全局降级：未配置 web 搜索 → 既有自检 skill。
   if (!isWebSearchConfigured()) {
@@ -66,7 +71,7 @@ export async function runPageVerification(opts: VerificationOptions): Promise<Ag
   // fanout 是刻意的 fail-fast，异常一路冒上去就是 job failed。
   let triage: AgentRunResult;
   try {
-    triage = await runAgentLoop({ skill: resolveSkill(TRIAGE_SKILL), ctx, input });
+    triage = await runAgentLoop({ skill: resolveSkill(TRIAGE_SKILL), ctx, input: page });
   } catch (err) {
     assertCanRecover(opts, err);
     ctx.emit('ingest:warn', `Verifier triage failed for ${page.slug ?? '?'} — falling back to self-check`, {
@@ -75,13 +80,43 @@ export async function runPageVerification(opts: VerificationOptions): Promise<Ag
     });
     return selfCheckOrPassthrough({ ...opts, page });
   }
-  const claims = extractClaims(triage.output);
+  const selected = extractClaims(triage.output);
 
-  // triage 无存疑断言 → passthrough（不搜索、不 apply，比 P2 更省）。
+  // 同一轮筛选可以解决原文已给出依据的错误，不必为了修订而发起搜索。
+  const localEdits = (triage.output as { edits?: unknown } | null)?.edits;
+  let claims = selected;
+  if (localEdits !== undefined) {
+    const draft = page.content ?? '';
+    let covered: EditRange[] = [];
+    if (!Array.isArray(localEdits) || localEdits.length) {
+      const checked = checkEdits(page, localEdits, 'triage', ctx);
+      if (checked) {
+        page = { ...page, content: checked.content };
+        covered = checked.ranges;
+      } else if (!selected.length) return unverified(opts, page, triage);
+    }
+    // 先在原稿坐标中排除本地已处理的区间。即使同一句话恰好被另一次改动移到别处也不能借用证据。
+    if (selected.length) {
+      const original = parseFrontmatter(draft).body;
+      const current = page.content === draft ? original : parseFrontmatter(page.content ?? '').body;
+      const excerpts = new VerificationExcerpts();
+      claims = selected.filter(({ excerpt }) => {
+        const start = uniqueExcerptStart(original, excerpt, excerpts);
+        return start >= 0 && !covered.some(r => r.start < start + excerpt.length && r.end > start)
+          && (current === original || uniqueExcerptStart(current, excerpt, excerpts) >= 0);
+      });
+      if (claims.length !== selected.length) {
+        ctx.emit('ingest:warn', 'Skipped ambiguous or locally edited search claims.', {
+          slug: page.slug ?? null, skipped: selected.length - claims.length,
+        });
+        if (!claims.length) return unverified(opts, page, triage);
+      }
+    }
+  }
   if (claims.length === 0) {
     const output = passthroughEntry(page);
     ctx.emit('ingest:verify', `No claims selected for external search on ${page.slug ?? '?'}`, {
-      slug: page.slug ?? null, outcome: 'not-selected',
+      slug: page.slug ?? null, outcome: localEdits === undefined ? 'not-selected' : 'self',
     });
     return { ...triage, output };
   }
@@ -106,7 +141,7 @@ export async function runPageVerification(opts: VerificationOptions): Promise<Ag
     }
   });
 
-  const evidence: EvidenceItem[] = claims
+  const evidence: ClaimEvidence[] = claims
     .filter((c) => queries.includes(c.query))
     .map((c) => ({
       query: c.query,
@@ -115,7 +150,7 @@ export async function runPageVerification(opts: VerificationOptions): Promise<Ag
       results: resultsByQuery.get(c.query) ?? [],
     }));
   const search = {
-    flagged: claims.length,
+    flagged: selected.length,
     searched: queries.length,
     matched: queries.filter(query => resultsByQuery.get(query)?.length).length,
   };
@@ -130,19 +165,30 @@ export async function runPageVerification(opts: VerificationOptions): Promise<Ag
   const applyRun = await runAgentLoop({
     skill: resolveSkill(APPLY_SKILL),
     ctx,
-    input: { ...(input as object), evidence },
+    input: { ...page, evidence },
   });
   const applied = applyRun.output as {
-    action?: 'create' | 'update';
+    edits?: unknown;
     content?: string;
     citedSources?: Array<{ url?: unknown; title?: unknown }>;
   } | undefined;
 
-  const checked = checkSources(page, applied?.content, ctx, evidence.flatMap(e => e.results), applied?.citedSources);
+  // 兼容自定义旧版的整篇响应。内置模板仅能修改命中的断言。
+  const checked = applied?.edits === undefined
+    ? checkSources(page, applied?.content, ctx, evidence.flatMap(e => e.results), applied?.citedSources)
+    : checkEdits(page, applied.edits, evidence, ctx);
   if (!checked) return unverified(opts, page, applyRun, search);
   const { content, cited } = checked;
 
   if (cited.length > 0) {
+    // 旧整篇模板可能丢失题框或让围栏吞掉图片。退回底稿时不能持久化弃用稿的引用。
+    const draft = page.content ?? '';
+    if (draft.includes('/api/assets/') && restoreAssetImageLines(draft, content).keptDraft) {
+      ctx.emit('ingest:warn', 'Cannot safely restore missing images. Discarded the revision and its citations.', {
+        slug: page.slug ?? null,
+      });
+      return unverified(opts, page, applyRun, search);
+    }
     recordCitedSources(ctx, page.slug ?? '', cited, client.provider);
     // ⑨ 续传补源：record 后同步持久化整张累积列表。JS 单线程——record 与此处快照之间无
     // await，同一 microtask 内并发 fanout 页不会穿插改 Map；citedSources 单调增长，每个有源页
@@ -155,7 +201,7 @@ export async function runPageVerification(opts: VerificationOptions): Promise<Ag
     slug: page.slug ?? null,
     outcome: 'searched',
     ...search,
-    cited: cited.length,
+    cited: new Set(cited.map(hit => hit.url)).size,
   });
 
   const entry: ChangesetEntry = {
@@ -182,62 +228,53 @@ interface SearchCounts { flagged: number; searched: number; matched: number }
 function unverified(opts: VerificationOptions, page: PageInput, result: AgentRunResult, search?: SearchCounts): AgentRunResult {
   opts.checkStopped?.();
   const output = passthroughEntry(page);
-  opts.ctx.emit('ingest:verify', `No usable verification result for ${page.slug ?? '?'}`, {
+  // 进入网页核查或降级自检前，筛选阶段可能已经按本地材料修过稿。仅按实际内容变化标记。
+  const localRevised = output.content !== (opts.input as PageInput | undefined)?.content;
+  const message = localRevised ? 'Kept local edits without further changes' : 'No usable verification result';
+  opts.ctx.emit('ingest:verify', `${message} for ${page.slug ?? '?'}`, {
     slug: page.slug ?? null, outcome: 'unverified', ...(search && { ...search, cited: 0 }),
+    ...(localRevised && { localRevised }),
   });
   return { ...result, output };
 }
 
-/**
- * 「转自检」的唯一收口：跑自检 skill，它自己也挂就原样通过 + warn。
- *
- * 三处降级（未配 web 搜索 / triage 抛错 / 零证据）都走这里——自检 skill 与 triage 同样会撞
- * 输出预算天花板，任一处让它裸奔，一次可降级的核查就会废掉整个采集。warn 让「这页没被核查」
- * 在 job 事件与 UI 时间线里可见（ingest-live-view 收全部 `ingest:` 事件），而不是静默通过。
- */
-/** 同一次自检的所有定位均基于原文。与允许顺序匹配前一步产物的 wiki.patch 语义不同。 */
-function selfCheckedEntry(page: PageInput, value: unknown): ArticleEntry {
-  const output = value as { edits?: unknown; content?: unknown } | null;
-  if (output?.edits === undefined) {
-    // 旧版整篇自检可能只返回 content。路径和新建/更新动作始终由当前页决定。
-    if (typeof output?.content !== 'string') throw new Error('Self-check returned no article');
-    return { ...passthroughEntry(page), content: output.content };
+function checkEdits(page: PageInput, edits: unknown, stage: 'triage' | 'self' | ClaimEvidence[], ctx: AgentContext) {
+  let revision: ReturnType<typeof applyVerificationEdits>;
+  try {
+    revision = applyVerificationEdits(page, edits, stage);
+  } catch (err) {
+    ctx.emit('ingest:warn', 'Discarded unsupported verification edits. Kept the draft.', {
+      slug: page.slug ?? null, stage: Array.isArray(stage) ? 'apply' : stage,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return;
   }
-  if (!Array.isArray(output.edits)) throw new Error('Invalid self-check edits');
-  const entry = passthroughEntry(page);
-  if (!output.edits.length) return entry;
-  const { body } = parseFrontmatter(entry.content);
-  const replacements = output.edits.map(edit => {
-    if (typeof edit?.before !== 'string' || !edit.before.trim() || typeof edit.after !== 'string') {
-      throw new Error('Invalid self-check replacement');
-    }
-    const start = body.indexOf(edit.before);
-    if (start < 0 || body.indexOf(edit.before, start + 1) >= 0) {
-      throw new Error('Self-check excerpt must match exactly once');
-    }
-    return { start, end: start + edit.before.length, text: edit.after };
-  }).sort((a, b) => a.start - b.start);
-  let content = entry.content.slice(0, entry.content.length - body.length);
-  let offset = 0;
-  for (const { start, end, text } of replacements) {
-    if (start < offset) throw new Error('Overlapping self-check edits');
-    content += body.slice(offset, start) + text;
-    offset = end;
-  }
-  return { ...entry, content: content + body.slice(offset) };
+  const checked = checkSources(page, revision.content, ctx, revision.cited, revision.cited);
+  if (!checked) return;
+  // 页头和事件按网址去重，网页快照要保存这些网址下所有实际采用的摘录。
+  const accepted = new Set(checked.cited.map(hit => hit.url));
+  return { ...revision, content: checked.content, cited: revision.cited.filter(hit => accepted.has(hit.url)) };
 }
 
+/** 未配搜索、筛选异常或零命中时共用。自检再失败则保留最新底稿并记录警告。 */
 async function selfCheckOrPassthrough(opts: VerificationOptions & {
   page: PageInput;
   search?: SearchCounts;
 }): Promise<AgentRunResult> {
-  const { resolveSkill, ctx, input, page, search } = opts;
+  const { resolveSkill, ctx, page, search } = opts;
   ctx.assertCanDispatch?.();
   let result: AgentRunResult | undefined;
   try {
-    result = await runAgentLoop({ skill: resolveSkill(SELF_CHECK_SKILL), ctx, input });
-    const output = selfCheckedEntry(page, result.output);
-    const checked = checkSources(page, output.content, ctx);
+    result = await runAgentLoop({ skill: resolveSkill(SELF_CHECK_SKILL), ctx, input: page });
+    const response = result.output as { edits?: unknown; content?: unknown } | null;
+    if (response?.edits === undefined && typeof response?.content !== 'string') {
+      throw new Error('Self-check returned no article');
+    }
+    // 旧版整篇自检只接收正文，页面身份由服务端决定。
+    const output = passthroughEntry(page);
+    const checked = response?.edits === undefined
+      ? checkSources(page, response.content as string, ctx)
+      : checkEdits(page, response.edits, 'self', ctx);
     if (!checked) return unverified(opts, page, result, search);
     ctx.emit('ingest:verify', `Self-check on ${page.slug ?? '?'} without external evidence`, {
       slug: page.slug ?? null, outcome: 'self', ...search,
@@ -294,7 +331,7 @@ function dedupe(xs: string[]): string[] {
   return [...new Set(xs.map((x) => x.trim()).filter((x) => x.length > 0))];
 }
 
-/** 累积 ctx.citedSources（跨页按 url 去重、合并 citedBy）；fallbackContent 取自匹配 snippet。 */
+/** 同一网页可以佐证多页多处，全文提取失败时仍要保留每条已采用的摘录。 */
 function recordCitedSources(
   ctx: AgentContext,
   slug: string,
@@ -303,19 +340,9 @@ function recordCitedSources(
 ): void {
   if (!ctx.citedSources) return;
   for (const c of cited) {
-    const snippet = c.snippet;
-    const existing = ctx.citedSources.get(c.url);
-    if (existing) {
-      if (!existing.citedBy.includes(slug)) existing.citedBy.push(slug);
-      if (!existing.fallbackContent && snippet) existing.fallbackContent = snippet;
-    } else {
-      ctx.citedSources.set(c.url, {
-        provider,
-        url: c.url,
-        title: c.title,
-        citedBy: [slug],
-        fallbackContent: snippet,
-      } satisfies CitedSource);
-    }
+    const source = ctx.citedSources.get(c.url) ?? {
+      provider, url: c.url, title: c.title, citedBy: [], fallbackContent: '',
+    };
+    ctx.citedSources.set(c.url, updatePageCitation(source, slug, c.snippet));
   }
 }

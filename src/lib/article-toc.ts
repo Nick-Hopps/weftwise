@@ -23,6 +23,33 @@ function isParent(node: Node): node is Parent {
   return 'children' in node && Array.isArray((node as Parent).children);
 }
 
+/**
+ * 别名里不能出现的节点类型：它们的源码必然带方括号，提取侧因此一条都不认。
+ * `link` / `linkReference` 还会渲染成非法的嵌套 `<a>`（SSR 出的 HTML 被浏览器
+ * 自动闭合，与 React 虚拟 DOM 不一致 → hydration mismatch）。
+ */
+const ALIAS_FORBIDDEN_TYPES = new Set([
+  'link',
+  'linkReference',
+  'image',
+  'imageReference',
+  'footnoteReference',
+]);
+
+/**
+ * 别名节点是否可以进链接。判据对齐提取侧的正则：裸方括号一律拒绝，**行内代码除外**
+ * —— 提取侧先 mask 掉 `` `…` `` 再匹配，那里的方括号它根本看不见，拒绝反而制造反向漂移。
+ * 拿不准一律判不安全：少成一条链接只是原文照显，多成一条则是凭空捏造链接图外的目标。
+ */
+export function isSafeAliasNode(node: Node): boolean {
+  if (ALIAS_FORBIDDEN_TYPES.has(node.type)) return false;
+  if (node.type === 'inlineCode' || node.type === 'code') return true;
+  const value = 'value' in node ? node.value : undefined;
+  if (typeof value === 'string') return !/[[\]]/.test(value);
+  if (isParent(node)) return node.children.every(isSafeAliasNode);
+  return true;
+}
+
 function visibleWikiLinkText(inner: string): string {
   const pipeIndex = inner.indexOf('|');
   if (pipeIndex >= 0) return inner.slice(pipeIndex + 1).trim();
@@ -36,7 +63,8 @@ function visibleWikiLinkText(inner: string): string {
   return (hashIndex >= 0 ? body.slice(0, hashIndex) : body).trim();
 }
 
-function visibleText(node: Node): string {
+/** 取 Markdown 节点的可见文字，供目录标题和采集时的链接标签比较共用。 */
+export function visibleText(node: Node): string {
   if ('value' in node && typeof node.value === 'string') return node.value;
   if (node.type === 'image' && 'alt' in node) {
     return typeof node.alt === 'string' ? node.alt : '';

@@ -20,7 +20,8 @@
 - **授权与脱敏边界**：所有 runner 必须经 `resolveToolProfile` + `ToolExecutionPolicy` 调用 `compileToolSet`；编译器强制过滤 allowlist、校验 `sideEffect` / `subjectId` / `jobCapability`、包装 `allowedPageSlugs` 范围并对审计参数中的正文/diff/patch/metadata 值递归脱敏。Query 永远不持有真实写工具（仅 read/propose/image-insert）。
 - **预算与并发预扣**：`budget.ts` 维护 job 级 token 预算与 `reserve` / `settle` 预扣不变式（`tokensUsed + reserved <= maxTokensPerJob`），防止并发 fanout 在记账前击穿上限；`AgentCancelled` 与 `BudgetExceededError` 穿透核查降级链。
 - **Skill 播种与升级**：Worker 启动时由 `skills/registry.ts::buildSkillRegistry` 将 `examples/skills/` 播种到 `vault/.llm-wiki/skills/`；仅对 SHA-256 精确命中 `builtin-manifest.ts` 历史原版的文件原子升级，始终保留用户改版，retired ID 永久 tombstone。
-- **核查降级与护栏**：`verify-page.ts` 联网核查只接纳链接有效且摘要非空的网页证据，命中统计、apply 与引用校验使用同一批结果。在未配置/零证据/triage 异常时降级自检，自检再失败才 passthrough + `ingest:warn`（apply 已持证据不静默降级）；enricher/verifier 产物依次受 `bare-callout-guard`、`quiz-separator-guard`、`asset-image-guard` 与 `revision-sources` 约束。
+- **核查范围**。`ingest-verifier` v6 自检和 `ingest-verifier-triage` v3 筛选共用局部修订。转述需有原文摘录，计算要有文内前提，来源自身的矛盾只可追加解释。筛选先应用合规的本地修改，再检索可定位的疑点。普通页最多 3 个不同查询，深挖页最多 6 个。`ingest-verifier-apply` v4 仅返回选定原句和该断言对应的网页摘录。服务端从实际命中结果取标题和地址。核对摘录能否定位，事实含义由模型判断。
+- **降级与护栏**。检索只接纳链接有效且摘要非空的结果，命中统计、apply 与引用校验使用同一批结果。未配置搜索、零命中或筛选异常时降级自检，自检再失败保留最近有效稿并告警。无法定位或缺乏证据的整组修订不采纳。apply 的模型调用失败仍向上抛出。增强和核查保留原有格式、图片与来源检查。
 
 ## 成员清单
 
@@ -38,13 +39,15 @@
 | `runtime/checkpoint.ts` | `loadCheckpoint` 内存索引和 `checkpoints-repo` 双写，支持 chunk/plan/writer/outline/section/figure/enricher/verifier/supplement/cited-sources。`deleteStagePage` 清理同路径冲突。可选 `IngestCheckpoint.pathSummaries` 按 slug 和输入校验值复用排序摘要，不计入 `hasAny` 或进度 |
 | `runtime/assemble-writer-page.ts` | Writer 正文文本 → 确定性 frontmatter/path 组装与 parse 往返校验 |
 | `runtime/sectioned-writer.ts` | Deep create 页大纲 → 逐节顺序生成 → 确定性拼装与节级 checkpoint 续传 |
-| `runtime/merge-update-fidelity.ts` | 增量更新既有页的保真护栏（违规重写一次 → 仍违规则保守文末拼接回落） |
-| `runtime/figure-slot-resolver.ts` | Enrich 阶段前解析正文 `figure` 图位并并发调用 `generateCheckedFigure` 填图或降级，按图位复查是否仍能派发。停派中断的图位不缓存文字降级，已完成的结果仍可续用 |
+| `runtime/merge-update-fidelity.ts` | 增量更新先修复同址损坏的图片引用，再做保真检查。违规重写一次，同样修图。仍违规则保留原稿并追加新内容，仅去掉本次自动恢复且旧稿已有的图片。去重时按 Markdown 的 LF、CRLF 和 CR 行号定位并保留原换行，先处理段落续行再检查列表项，保留引用、列表与自测答案的原有范围 |
+| `runtime/figure-slot-resolver.ts` | Enrich 阶段前解析正文 `figure` 图位并并发调用 `generateCheckedFigure` 填图或降级，按图位复查是否仍能派发。停派中断的图位不缓存文字降级。旧初稿仅修复同址图片时，同步修复校验值匹配的填图断点。按修后正文和图位顺序重新核对每页 10 张额度，复用通过的额度内附件。超额图位退回文字。仅对同一页和相同附件的原样图块先同步核查及增强断点，仍被引用的附件保留 |
 | `runtime/bare-callout-guard.ts` | Enricher 裸 callout 形状护栏（`reconcileBareCallouts` / `finalizeCalloutShape`） |
 | `runtime/quiz-separator-guard.ts` | Enricher `[!quiz]` 答案分隔符护栏（违规重写一次 → 仍违规则确定性修复） |
-| `runtime/asset-image-guard.ts` | Enricher / Verifier 产物中 `/api/assets/` 图片行的确定性还原护栏 |
-| `runtime/revision-sources.ts` | 核对增益、补讲与核查改稿的新增外链依据并保留输入页头 |
-| `runtime/verify-page.ts` | 两段式联网核查（triage → 按页固定所选服务搜索 → apply）、在 `CitedSource.provider` 记录检索服务供续传、`selfCheckedEntry` 定位编辑与降级链。旧版整篇自检只采用正文，页面路径和新建或更新动作由服务端按本页确定。搜索、应用证据与降级自检前复查停止信号。批次已停派时不将无效响应或同批首错降级为可复用的核查断点，在途成功的核查仍可保存 |
+| `runtime/asset-image-guard.ts` | 增量写作与采集旧断点只修复同址的图片残行。增强、核查新产物还会还原被删除的图片块。无法确认原题或插回的图片未解析成图片节点时保留进入该阶段的底稿并告警，核查不记录被弃用版本的引用。编排层在复用下一稿前保存修复结果 |
+| `runtime/revision-sources.ts` | 核对增益、补讲与核查改稿的新增外链依据。仅在追加来源时重建页头，正文保留原换行。多页共享网址或多条摘录时 `CitedSource.excerptsByPage` 按页记录归属。核查页重做时撤销其摘录再汇总，旧断点的共有摘录保留至最后一页不再引用 |
+| `runtime/verification-excerpts.ts` | 检索与修订共用逐字摘录定位，核对原稿和 Markdown 可见数字的起止位置，识别无前导零的小数、千分位、负号、百分号与千分号、字符实体、行内及块级公式和图注中的排版。按节点区分列表标记和块内负号，按原稿的 LF、CRLF 或 CR 定位行首和表格行。整篇按写入侧归一后再解析 Markdown，将显示文字的起止位置映回原稿，避免把公式符号当作列表标记或把注释拆成可引用的数字，常见 TeX 分组、间距、字号和字体命令不隔开符号与数字，颜色与间距参数不能占用数值在原稿中的位置。保留分数与二项式的参数边界。按段落、表格单元格、标题等记录原稿与可见文字的对应区间。Wiki 链接取实际显示的标题或别名，保留文字到原稿的映射。仅命中链接目标、锚点、注释或未显示单元格和脚注的摘录不能作证。比较原话时合并中文排版空白，保留英文词间、数字分组和独立区块的边界，摘录仍须逐字命中。公式跳过未转义百分号后的注释，代码围栏只核对正文，忽略语言和元数据。保留有序的可见表格单元格。逐字匹配后再检查去掉边缘空白的可见范围。仅在同一轮内复用解析结果 |
+| `runtime/verification-edits.ts` | 按原稿坐标校验唯一、不重叠的修订。将原话位置映射至整批修订后的正文，核对数字边界及相邻修订。各类修订均保留带数值、句读或冒号引出的引语，冲突说明放在引号外。在段落内分别按原稿与可见文字判断引导冒号和嵌套引号，结合后续引号配对区分换行、词内撇号、复数所有格和尺寸符号。带引号的称谓可按证据订正。核对 HTML、页头、脚注标记和链接标题，防止原文被移入隐藏内容。按本页材料和每条修订采用的网页摘录保护引文、整句、表格行和等式，图注按可见文字与原稿范围核对。来源行可无句末标点，孤立的同值数字不算原话。表格可按原行或整行有序的可见单元格匹配。按写入时的公式定界符核对新增或改动的公式，拒绝引入 TeX 百分号注释、未闭合的块公式或把原话移进公式。学习辅助修订限于同一 callout 内的显式引用行。引用行、公式闭合和 Mermaid 标签核对兼容 LF、CRLF 与 CR，标签修订保留原换行。按修订长度核对表格列数、单元格、图片、脚注、引用块与首个答案分隔符。整段被选中时也要核对原话仍在同一个区域，不能挤掉未选中的文字和图片。原稿与写入时的公式归一稿分别比对链接、图片、wikilink、代码和首个答案分隔符。核对归一后的题首到分隔符是否仍为同一部分，题干图与折叠答案图不能跨区。一条修订跨越题干与答案时，按首个分隔符的实际位置核对至少一侧逐字保留，允许在完整答案之前另起一行补充说明，同时重写两侧须分别定位。选区跨越题框起止时，修改题内须保留原来的题外文字。题框作为未改动的定位上下文时，允许就地更正选中的题外段落，不增加题外区块。允许改图注，联网核查还可在选中的 Mermaid 片段给含特殊字符的方框标签补双引号、清理行尾空白 |
+| `runtime/verify-page.ts` | 按服务端 `AgentContext.isPromptSource` 在核查前排除主题简报分块，筛选、自检和网页应用使用一致的输入。原稿中与已采纳本地修订重叠的断言不外查。按页固定搜索服务，按网址登记来源，保留同址采用的各段摘录和 `CitedSource.provider` 供续传。兼容旧筛选列表、旧自检修订和整篇回复，路径和新建或更新动作由服务端决定。搜索、应用证据与降级自检前复查停止信号。批次已停派时不将无效响应或同批首错降级为可复用的核查断点，在途成功的核查仍可保存。后续提案未采用时仍报告 `unverified` 及实际检索计数，仅在最终底稿已被本地修订改变时另带 `localRevised: true` |
 | `runtime/supplement-page.ts` | Re-enrich 难点探针驱动正文缺口补全（校验 → 重写一次 → 回落原文） |
 | `runtime/supplement-guard.ts` | Re-enrich 补讲保真护栏（转发 `wiki/rewrite-fidelity.ts`） |
 | `runtime/commit-pending.ts` | 合并暂存页与元页并调用 Saga，采集在持锁登记前检查执行权及正文和元页基准，正常提交与恢复共用 `committedPageSlugs` 从变更提取页面，采集启用来源补偿记录并按完整的页面关联更新来源文件，没有新增关联时也要等回滚清理和索引恢复成功才可标为已回滚 |

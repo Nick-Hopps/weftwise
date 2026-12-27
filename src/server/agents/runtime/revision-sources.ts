@@ -7,10 +7,27 @@ import remarkMath from 'remark-math';
 import { rawFrontmatterData } from './assemble-writer-page';
 import { degradeAllFigureSlots } from '../../wiki/figure-slot';
 import { parseFrontmatter } from '../../wiki/frontmatter';
-import type { AgentContext } from '../types';
+import type { AgentContext, CitedSource } from '../types';
 import type { WebSearchResult } from '../../search/web-search';
 
 const markdown = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
+
+/** 追加一条实际采用的摘录，或在重做该页时撤销其全部摘录。旧断点无法细分的内容归原引用页共享。 */
+export function updatePageCitation(source: CitedSource, slug: string, snippet: string | null): CitedSource {
+  const { excerptsByPage, ...base } = source;
+  const pages = new Map<string, string[]>();
+  for (const page of source.citedBy) {
+    const previous = excerptsByPage?.[page];
+    pages.set(page, Array.isArray(previous) ? previous : [source.fallbackContent]);
+  }
+  if (snippet === null) pages.delete(slug);
+  else pages.set(slug, [...new Set([...(pages.get(slug) ?? []), snippet])]);
+  const excerpts = [...new Set([...pages.values()].flat().filter(Boolean))];
+  return {
+    ...base, citedBy: [...pages.keys()], fallbackContent: excerpts.join('\n\n'),
+    ...(pages.size > 1 || excerpts.length > 1 ? { excerptsByPage: Object.fromEntries(pages) } : {}),
+  };
+}
 
 /** 使用渲染侧的 Markdown 语义，跳过代码、公式以及本地资产路径。 */
 function visibleMarkdown(body: string) {
@@ -65,9 +82,9 @@ export function checkSources(
   const cited = [...added].map(url => hits.get(url)!);
   const sources = [...baseline.data.sources];
   for (const url of added) if (!sources.includes(url)) sources.push(url);
-  // 无新增出处时保留头部字节。需要重排 YAML 时仍保留用户自定义字段。
-  const content = sources.length === baseline.data.sources.length
-    ? previous.slice(0, previous.length - baseline.body.length) + body
-    : matter.stringify(body, { ...rawFrontmatterData(previous), sources });
-  return { content, cited };
+  // 只序列化页头。整篇 stringify 会给原本没有换行的正文追加换行。
+  const header = sources.length === baseline.data.sources.length
+    ? previous.slice(0, previous.length - baseline.body.length)
+    : matter.stringify('', { ...rawFrontmatterData(previous), sources }).trimEnd() + '\n';
+  return { content: header + body, cited };
 }

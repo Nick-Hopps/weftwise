@@ -49,7 +49,7 @@ afterEach(() => {
   vi.resetModules();
 });
 
-async function setup(names: string[], parallel = 2, fromUrl = false) {
+async function setup(names: string[], parallel = 2, kind: 'raw' | 'url' | 'prompt' = 'raw') {
   root = mkdtempSync(join(tmpdir(), 'weftwise-ingest-'));
   const vault = join(root, 'vault');
   vi.stubEnv('VAULT_PATH', vault);
@@ -76,9 +76,11 @@ async function setup(names: string[], parallel = 2, fromUrl = false) {
   setAgentAutoCurate(false);
   const queued = names.map(slug => persistSourceAndEnqueueIngest({
     subject, lease: acquireSubjectWriteLease(subject.id),
-    ...(fromUrl
-      ? { kind: 'url' as const, url: 'https://example.org/' + slug }
-      : { filename: slug + '.txt', content: '原始内容 ' + slug }),
+    ...(kind === 'prompt'
+      ? { kind: 'prompt' as const, prompt: slug, topic: '服饰史' }
+      : kind === 'url'
+        ? { kind: 'url' as const, url: 'https://example.org/' + slug }
+        : { filename: slug + '.txt', content: '原始内容 ' + slug }),
   }));
   const jobs = () => queued.map(q => getJob(q.job.id)!);
   const run = async () => {
@@ -161,6 +163,202 @@ it('Worker 重试前先排除未提交的页面，复用有效断点且不重新
   expect(model.mock.calls.map(([args]) => args.skill.id)).toEqual(['ingest-enricher', 'ingest-verifier']);
   expect(readFileSync(join(vault, target), 'utf8')).toContain('已保存的首稿');
   expect(db.prepare("SELECT status FROM operations WHERE id='temporary'").pluck().get()).toBe('rolled-back');
+});
+
+it.each([false, true])('真实 Worker 写作保留研究简报，核查不能以简报作为出处，启用搜索 %s', async online => {
+  const brief = '请核实“首次记载于14世纪”这一说法。';
+  const { subject, run, vault } = await setup([brief], 2, 'prompt');
+  const { setAugmentationLevel } = await import('../../db/repos/subjects-repo');
+  setAugmentationLevel(subject.id, 'standard');
+  const path = 'wiki/' + subject.slug + '/costume.md';
+  const draft = '该服饰首次记载于17世纪。';
+  web.enabled = online;
+  model.mockImplementation(async ({ skill, input }) => {
+    if (skill.id === 'ingest-planner') return { output: { plan: { pages: [{
+      slug: 'costume', title: '服饰史', sourceRefs: [{ sourceId: input.sources[0].sourceId, chunkIds: [input.chunkRefs[0].id] }],
+    }] } } };
+    if (skill.id === 'ingest-writer') return { output: draft };
+    if (skill.id === 'ingest-enricher') return { output: { action: 'create', path, content: input.draftContent } };
+    if (skill.id === (online ? 'ingest-verifier-triage' : 'ingest-verifier')) return { output: {
+      edits: [{ kind: 'source', before: '17世纪', after: '14世纪', quote: '14世纪' }], doubtfulClaims: [],
+    } };
+    throw new Error('Unexpected skill ' + skill.id);
+  });
+  const [job] = await run();
+  expect(job, job.resultJson ?? '').toMatchObject({ status: 'completed' });
+  const article = readFileSync(join(vault, path), 'utf8');
+  expect(article).toContain(draft);
+  expect(article).not.toContain('14世纪');
+  const inputFor = (id: string) => model.mock.calls.find(([call]) => call.skill.id === id)?.[0].input;
+  expect(inputFor('ingest-writer').relevantChunks[0].text).toContain(brief);
+  expect(inputFor(online ? 'ingest-verifier-triage' : 'ingest-verifier').relevantChunks).toEqual([]);
+  expect(web.search).not.toHaveBeenCalled();
+  expect(execFileSync('git', ['show', 'HEAD:' + path], { cwd: vault, encoding: 'utf8' })).toBe(article);
+});
+
+it.each(['off', 'standard'] as const)('真实 Worker 增量更新恢复已有图片，按 %s 核查后提交正文和来源', async level => {
+  const quote = '在开发集上另选学习率';
+  const { subject, db, run, vault } = await setup([quote]);
+  const { setAugmentationLevel } = await import('../../db/repos/subjects-repo');
+  const { createChangeset, applyChangeset } = await import('../../wiki/wiki-transaction');
+  const { matchesIndexedPageContent } = await import('../../wiki/indexer');
+  const { loadSkillsFromDir } = await import('../../agents/skills/loader');
+  const { skills } = await loadSkillsFromDir(join(process.cwd(), 'examples', 'skills'));
+  const { default: sharp } = await import('sharp');
+  const { parseFrontmatter } = await import('../../wiki/frontmatter');
+  const { countRasterImages } = await import('../../wiki/figure-slot');
+  setAugmentationLevel(subject.id, level);
+  const path = 'wiki/' + subject.slug + '/study.md';
+  const asset = 'assets/' + subject.slug + '/study.webp';
+  const bytes = await sharp({ create: { width: 10, height: 10, channels: 3, background: 'blue' } }).webp().toBuffer();
+  const before = '沿用相同的学习率';
+  const caption = '第一版的插图';
+  const pic = '> ![' + caption + '](/api/' + asset + ')';
+  const base = '已有正文。\n\n> [!diagram] 实验图\n' + pic;
+  const draft = base.replace(pic, '> [/api/' + asset + ']') + '\n\n' + before + '。';
+  await applyChangeset(createChangeset('old-version', subject, [
+    { action: 'create', path, content: '---\ntitle: 既有标题\nsources: []\n---\n\n' + base },
+    { action: 'create', path: asset, auxiliary: true, auxiliaryKind: 'asset', assetFor: 'study',
+      content: bytes.toString('base64'), contentEncoding: 'base64' },
+  ]));
+  const hit = { url: 'https://example.org/study', title: '版本更正', snippet: '该插图首次出现在第二版。' };
+  web.enabled = true;
+  web.search.mockResolvedValue([hit]);
+  const checked = (id: string, value: unknown) => ({
+    output: skills.find(s => s.id === id)!.outputSchema!.parse(value),
+  });
+  model.mockImplementation(async ({ skill, input }) => {
+    if (skill.id === 'ingest-planner') return { output: { plan: { pages: [{
+      slug: 'study', title: '实验', sourceRefs: [{ sourceId: input.sources[0].sourceId, chunkIds: [input.chunkRefs[0].id] }],
+    }] } } };
+    if (skill.id === 'ingest-writer') {
+      expect(input.existingPageContent).toContain(pic);
+      return { output: draft };
+    }
+    if (skill.id === 'ingest-enricher') {
+      expect(input.draftContent).toContain(pic);
+      return { output: { action: 'update', path, content: input.draftContent } };
+    }
+    if (skill.id === 'ingest-verifier-triage') return checked(skill.id, {
+      edits: [{ kind: 'source', before, after: quote, quote }],
+      doubtfulClaims: [{ excerpt: caption, query: '插图最早版本', reason: '图注出现时间' }],
+    });
+    if (skill.id === 'ingest-verifier-apply') {
+      expect(input.content).toContain(quote);
+      return checked(skill.id, { edits: [{
+        before: caption, after: '第二版的插图', citations: [{ url: hit.url, quote: '首次出现在第二版' }],
+      }] });
+    }
+    throw new Error('Unexpected skill ' + skill.id);
+  });
+  const [job] = await run();
+  expect(job, job.resultJson ?? '').toMatchObject({ status: 'completed' });
+  const article = readFileSync(join(vault, path), 'utf8');
+  expect(execFileSync('git', ['show', 'HEAD:' + path], { cwd: vault, encoding: 'utf8' })).toBe(article);
+  expect(readFileSync(join(vault, asset))).toEqual(bytes);
+  expect(execFileSync('git', ['show', 'HEAD:' + asset], { cwd: vault })).toEqual(bytes);
+  const indexed = db.prepare("SELECT content_hash FROM pages WHERE slug = 'study'").pluck().get() as string;
+  expect(matchesIndexedPageContent(article, indexed)).toBe(true);
+  const verified = level !== 'off';
+  const { body, data } = parseFrontmatter(article);
+  expect(data.title).toBe('既有标题');
+  expect(data.sources).toEqual(verified ? [hit.url] : []);
+  expect(countRasterImages(body)).toBe(1);
+  expect(body.trim()).toBe(verified ? base.replace(caption, '第二版的插图') + '\n\n' + quote + '。' : base + '\n\n' + before + '。');
+  expect(db.prepare("SELECT COUNT(*) FROM page_sources WHERE page_slug = 'study'").pluck().get()).toBe(verified ? 2 : 1);
+  expect(web.search).toHaveBeenCalledTimes(verified ? 1 : 0);
+  expect(model).toHaveBeenCalledTimes(verified ? 5 : 2);
+});
+
+it('网页全文为空时，同址的两条已用摘录在断点和提交后的来源文件中都完整保留', async () => {
+  const { subject, db, run, vault } = await setup(['study']);
+  const url = 'https://example.org/study';
+  const quotes = ['样本数\n\n甲组共10人。', '样本数\n\n乙组共20人。'];
+  const excerpts = ['甲组共9人', '乙组共19人'];
+  web.enabled = true;
+  web.search.mockImplementation(async query => [
+    { url, title: '样本报告', snippet: '同址但未采用的段落' },
+    { url, title: '样本报告', snippet: quotes[excerpts.indexOf(query)] },
+  ]);
+  model.mockImplementation(async ({ skill, input }) => {
+    if (skill.id === 'ingest-planner') return { output: { plan: {
+      pages: [{ slug: 'study', title: '样本', sourceRefs: [] }],
+    } } };
+    if (skill.id === 'ingest-writer') return { output: excerpts.join('，') + '。' };
+    if (skill.id === 'ingest-enricher') return { output: { action: 'create', path: input.slug, content: input.draftContent } };
+    if (skill.id === 'ingest-verifier-triage') return { output: { edits: [],
+      doubtfulClaims: excerpts.map(excerpt => ({ excerpt, query: excerpt, reason: '核对人数' })),
+    } };
+    if (skill.id === 'ingest-verifier-apply') return { output: {
+      edits: excerpts.map((before, i) => ({
+        before, after: quotes[i].split('\n\n')[1].slice(0, -1), citations: [{ url, quote: quotes[i] }],
+      })),
+    } };
+    throw new Error('Unexpected skill ' + skill.id);
+  });
+  const expected = quotes.join('\n\n');
+  beforeCommit.mockImplementationOnce(async () => {
+    const data = db.prepare("SELECT data_json FROM ingest_checkpoints WHERE kind = 'cited-sources'").pluck().get();
+    expect(JSON.parse(String(data)).list).toEqual([expect.objectContaining({ url, fallbackContent: expected })]);
+  });
+  const [job] = await run();
+  expect(job, job.resultJson ?? '').toMatchObject({ status: 'completed' });
+  expect(beforeCommit).toHaveBeenCalledOnce();
+  expect(web.extract.mock.calls).toEqual([[[url]]]);
+  const names = db.prepare("SELECT filename FROM sources WHERE filename LIKE 'web-%'").pluck().all();
+  expect(names).toHaveLength(1);
+  const path = 'raw/' + subject.slug + '/' + names[0];
+  const snapshot = readFileSync(join(vault, path), 'utf8');
+  expect(snapshot).toBe('# 样本报告\n\nSource: ' + url + '\n\n' + expected);
+  expect(execFileSync('git', ['show', 'HEAD:' + path], { cwd: vault, encoding: 'utf8' })).toBe(snapshot);
+  expect(readFileSync(join(vault, 'wiki', subject.slug, 'study.md'), 'utf8')).toContain('甲组共10人，乙组共20人。');
+});
+
+it('两页共用网址时，引用先落盘但核查稿中断的页面重做后，不发布其弃用摘录', async () => {
+  const { subject, db, run, vault } = await setup(['shared'], 1);
+  const { requeueJob } = await import('../../db/repos/jobs-repo');
+  const checkpoints = await import('../../db/repos/checkpoints-repo');
+  const put = checkpoints.putCheckpoint;
+  let interrupt = true;
+  vi.spyOn(checkpoints, 'putCheckpoint').mockImplementation((job, kind, key, data) => {
+    if (interrupt && kind === 'verifier-page' && key === 'beta') throw new Error('interrupted beta');
+    return put(job, kind, key, data);
+  });
+  const url = 'https://example.org/shared';
+  const quote = (slug: string) => slug + ' 的专有摘录';
+  web.enabled = true;
+  web.search.mockImplementation(async slug => [{ url, title: '共享网页', snippet: quote(slug) }]);
+  model.mockImplementation(async ({ skill, input }) => {
+    if (skill.id === 'ingest-planner') return { output: { plan: {
+      pages: ['alpha', 'beta'].map(slug => ({ slug, title: slug, sourceRefs: [] })),
+    } } };
+    const text = input.slug + ' 的正文';
+    if (skill.id === 'ingest-writer') return { output: text };
+    if (skill.id === 'ingest-enricher') return { output: { action: 'create', path: input.slug, content: input.draftContent } };
+    if (skill.id === 'ingest-verifier-triage') return { output: { edits: [], doubtfulClaims: interrupt
+      ? [{ excerpt: text, query: input.slug, reason: '核对' }] : [] } };
+    if (skill.id === 'ingest-verifier-apply') return { output: { edits: [{
+      before: text, after: text, citations: [{ url, quote: quote(input.slug) }],
+    }] } };
+    throw new Error('Unexpected skill ' + skill.id);
+  });
+  const [failed] = await run();
+  expect(failed.resultJson).toContain('interrupted beta');
+  const data = db.prepare("SELECT data_json FROM ingest_checkpoints WHERE kind = 'cited-sources'").pluck().get();
+  expect(JSON.parse(String(data)).list).toEqual([expect.objectContaining({
+    url, citedBy: ['alpha', 'beta'], fallbackContent: quote('alpha') + '\n\n' + quote('beta'),
+  })]);
+  interrupt = false;
+  expect(requeueJob(failed.id)).toBe(true);
+  model.mockClear();
+  const [job] = await run();
+  expect(job, job.resultJson ?? '').toMatchObject({ status: 'completed', attemptCount: 2 });
+  expect(model.mock.calls.map(([{ input }]) => input.slug)).toEqual(['beta']);
+  const file = db.prepare("SELECT filename FROM sources WHERE filename LIKE 'web-%'").pluck().get();
+  const path = 'raw/' + subject.slug + '/' + file;
+  const snapshot = readFileSync(join(vault, path), 'utf8');
+  expect(snapshot).toBe('# 共享网页\n\nSource: ' + url + '\n\n' + quote('alpha'));
+  expect(execFileSync('git', ['show', 'HEAD:' + path], { cwd: vault, encoding: 'utf8' })).toBe(snapshot);
 });
 
 it.each(['off', 'standard'] as const)('快页先核查、慢页写作失败，续传增强设为 %s 只导入采用稿的来源', async level => {
@@ -451,7 +649,7 @@ it('按页衔接时旧版自检只返回 content，首稿与同页增补仍实�
 }, 12000);
 
 it.each(['url', 'raw'] as const)('长文 %s 规划失败后，仅可复用分块摘要时允许普通重试', async kind => {
-  const { run, db, getJobEvents } = await setup(['long'], 2, kind === 'url');
+  const { run, db, getJobEvents } = await setup(['long'], 2, kind);
   const loader = await import('../../sources/source-loader');
   const cleanText = Array.from({ length: 600 }, (_, i) => i + ' 分块内容' + '独立段落测试。'.repeat(14)).join('\n\n');
   const load = vi.spyOn(loader, 'loadSourceForIngest').mockResolvedValue({ kind, cleanText });

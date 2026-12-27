@@ -10,10 +10,12 @@ export function verificationMessage(data: Record<string, unknown>, t: Translatio
         ? t('ingest.verify.empty', { slug, searched })
         : t('ingest.verify.self', { slug });
     case 'not-selected': return t('ingest.verify.notSelected', { slug });
-    case 'unverified':
+    case 'unverified': {
+      const kept = data.localRevised === true;
       return typeof searched === 'number' && typeof matched === 'number' && cited === 0
-        ? t('ingest.verify.discarded', { slug, searched, matched, cited })
-        : t('ingest.verify.unverified', { slug });
+        ? t(kept ? 'ingest.verify.discardedAfterLocal' : 'ingest.verify.discarded', { slug, searched, matched, cited })
+        : t(kept ? 'ingest.verify.keptLocal' : 'ingest.verify.unverified', { slug });
+    }
     case 'searched':
       if (typeof flagged === 'number' && typeof searched === 'number'
         && typeof matched === 'number' && typeof cited === 'number') {

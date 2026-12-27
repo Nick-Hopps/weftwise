@@ -9,6 +9,14 @@ const result = (content: unknown): AgentRunResult => ({
 });
 
 describe('restoreAssetImages', () => {
+  it('题框无法对应时退回底稿，保留用量并警告', () => {
+    const baseline = '> [!quiz] 试题\n> 题干\n>\n> ---\n>\n> ![答案](' + URL + ')';
+    const emit = vi.fn();
+    const fixed = restoreAssetImages({ result: result('新正文。'), baseline, emit });
+    expect(fixed).toMatchObject({ output: { content: baseline }, tokensUsed: 7 });
+    expect(emit).toHaveBeenCalledWith('ingest:warn', expect.any(String), expect.objectContaining({ keptDraft: true }));
+  });
+
   it('合规产物：原样返回同一个对象，不发事件', () => {
     const emit = vi.fn();
     const first = result(`${BASE}\n> [!quiz] ❓ 自测\n> 问题\n`);

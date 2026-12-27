@@ -27,7 +27,7 @@
 
 | 文件 | 职责 |
 |------|------|
-| `wiki-transaction.ts` | Saga 主控：`createChangeset`（含数学定界符归一）、`validateChangeset`、`applyChangeset`、`rollbackChangeset`。采集将新增关联和受影响来源按 operation 存入 `publication-links`，提交及恢复都按当前有效的完整关联刷新来源文件。补写失败保留清单，启动或下次普通写入时复用最新索引补写。页面成功提交后按需入队补空描述，入队失败不回滚 |
+| `wiki-transaction.ts` | Saga 主控：`createChangeset`（含数学定界符归一，保留原本闭合的 CRLF 公式围栏）、`validateChangeset`、`applyChangeset`、`rollbackChangeset`。采集将新增关联和受影响来源按 operation 存入 `publication-links`，提交及恢复都按当前有效的完整关联刷新来源文件。补写失败保留清单，启动或下次普通写入时复用最新索引补写。页面成功提交后按需入队补空描述，入队失败不回滚 |
 | `wiki-store.ts` | 纯文件系统读写：`readPageInSubject`、`readPageRawInSubject`、`readVaultAsset`、`writeVaultFiles`、`deleteVaultFile`、`scanWikiPages` |
 | `committed-pages.ts` | `readCommittedPage` 在独立页读取前后比较版本，遇到未决或重叠的发布时改用 `withCommittedPages` 持锁重读。跨页扫描持短锁，锁内不调用模型 |
 | `vault-mutex.ts` | 普通写者用 `acquireVaultWriteLock` 在读 HEAD 之前先恢复遗留操作。底层 `acquireVaultLock` 提供进程内互斥队列 + 跨进程 `.vault.lock`（O_EXCL + 30s mtime 心跳 + 双条件 stale 判定） |
@@ -41,8 +41,9 @@
 | 文件 | 职责 |
 |------|------|
 | `frontmatter.ts` | gray-matter 白名单解析/序列化/校验（失败时复用 `lib/frontmatter-colons.ts`） |
+| `markdown-visibility.ts` | 核查和图片保护共用 `markdownVisibility`。保留 Markdown 原始节点与偏移，标出超过 GFM 表头的单元格和正文无法到达的脚注。按首条定义处理直接、间接与循环引用，供图片解析的链接定义仍覆盖全文 |
 | `markdown.ts` | `parseWikiDocument` / `serializeWikiDocument` 组合 frontmatter 与 wikilinks |
-| `wikilinks.ts` | 全应用 wikilink 解析、规范化与 `hasSameSubjectLinkTo` 单一真实源 |
+| `wikilinks.ts` | 全应用 wikilink 解析、规范化与 `hasSameSubjectLinkTo` 单一真实源。`wikiLinkLabelRange` 按已解析的标题、锚点和别名给出显示文字范围，供采集核查映射回原稿 |
 | `title-resolver.ts` | `buildTitleResolver` / `projectedPageDirectory`：按目标主题隔离并支持同批投影的标题查找 |
 | `page-identity.ts` | path ↔ `(subject, slug)` 互转、`assertCanonicalPageSlug`、`fitsPageFileNames`（逐段检查 UTF-8 字节数，末段计入 `.md`）、`deriveUniqueSlug`、`META_PAGE_SLUGS` |
 | `locate-page.ts` | `/wiki/<slug>` 页面定位组合逻辑（当前主题 → alias → 唯一跨主题回退 → elsewhere → 404） |
@@ -69,6 +70,6 @@
 | `rewrite-fidelity.ts` | 统一保真护栏（长度、wikilink、heading、frontmatter，三档 `FIDELITY_PROFILES`） |
 | `quiz-separator.ts` | `[!quiz]` 答案分隔符确定性判定与行级修复（`findQuizSeparatorViolations` / `repairQuizSeparator`） |
 | `bare-callout.ts` | 裸 callout 缺 `> ` 标记的确定性判定与保守修复（`findBareCalloutViolations` / `repairBareCallouts`） |
-| `asset-image-lines.ts` | 确定性还原被改坏或删除的 `/api/assets/` 图片行（`findAssetImageBlocks` / `restoreAssetImageLines`） |
+| `asset-image-lines.ts` | `findAssetImageBlocks` / `restoreAssetImageLines` 共用阅读页解析器识别图片、引用定义和段落独立残行。按公式归一后的实际结构计数。公式内外有同址残行时只修正文，写入后无法复现修复结果时增量跳过、增强和核查回到底稿。同行的行内 HTML 不遮蔽真实图片。同址图片先按原行、图注与所在段落或表格匹配已保留的图，再按题外、题干和答案区分别为裸路径预留各自可分配的缺口，按明确图注分配剩余图片。引用式原图可还原为行内图片。按段落节点区分列表内的缩进正文与代码，首行按首个子节点定位，保留列表标记和任务勾选框。同址图注更新先按题干和首个分隔符两侧配对，缺右括号的残行优先匹配明确图注。整图插入顶层时清除原列表的缩进并重新解析验证数量。原题无法唯一匹配时增强和核查保留底稿，增量跳过。两种模式原位替换均保留新稿的引用前缀、缩进和行尾。增量写作用 `repair-only`，图注可确定才原位替换独立残行，不改变行数。增强和核查还会补回被删除的图片块，按定位行所属的顶层 Markdown 节点末尾插入，不能拆开题框、表格或列表。内嵌图只补图片本身，避免复制旧正文或表格行。含图标题可定位其后的图片，丢失时不随下一张图再次插入。整块补图后逐一核对所有本地图片地址和准确数量。按地址和显示文字保护原有链接，比较时忽略行内 HTML 节点，代码中的字面标签照常保留。表格仅统计表头列数以内的图片。脚注图片和残行仅扫描从正文直接或间接引用到的首份定义，遇到循环只扫描一次，链接与图片的引用定义仍按全篇解析。页头、表格、代码示例中的地址不作为残行 |
 | `figure-slot.ts` | `figure` 围栏图位的解析、替换与失败降级文字说明（`parseFigureSlots` / `degradeAllFigureSlots`） |
 | `figure-trim.ts` | 白底示意图裁留白并缩至 640px 长边（`fitDiagramForStorage` / `findFigureCrop` / `isWhiteBackgroundFigure`） |

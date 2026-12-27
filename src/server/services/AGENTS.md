@@ -25,7 +25,7 @@
 
 | 文件 | 职责 |
 |------|------|
-| `ingest-service.ts` | `'ingest'` handler 负责来源加载与版本复核、按执行轮次更新来源和切块、快照保存与失败补偿、预检、规划、按页衔接写作/增强/核查、断点续传、学习路线与 `finalizeIngest` 提交。增强或核查技能声明 Wiki 工具时仍逐阶段汇总整批草稿。仅含核查步骤的采集才恢复旧网页引用，关闭增强后续传只发布初稿，不提取旧网页或关联其来源。成功断点由 Worker 随终态清理，便于中断时恢复归属 |
+| `ingest-service.ts` | `'ingest'` handler 负责来源加载与版本复核、按执行轮次更新来源和切块、快照保存与失败补偿、预检、规划、按页衔接写作/增强/核查、断点续传、学习路线与 `finalizeIngest` 提交。按实际加载类型标记主题简报，规划和写作仍可读取，事实核查不作为资料使用。同一网址保存为一份快照，取不到全文时使用核查实际采用的各段摘录。增强或核查技能声明 Wiki 工具时仍逐阶段汇总整批草稿。仅含核查步骤的采集才恢复旧网页引用，关闭增强后续传只发布初稿，不提取旧网页或关联其来源。成功断点由 Worker 随终态清理，便于中断时恢复归属 |
 | `ingest-page-turns.ts` | 按主题、页面和任务轮次一次登记写作顺序。重叠页只等更早登记的轮次，其余页面可随时推进。分发时每 250 ms 至多复查一次，过期时先收回执行权。空闲等待共用同一个计时器。首次读取正文或为排序读取旧页摘要时，与读页工具共用 `wiki/committed-pages.ts` 的 `readCommittedPage` 检查同页是否有未决操作、读取期间是否有新发布，必要时等写者交还锁后重读。恢复、读取缓存、获取初始页面清单、排序前和保存核查快照前短时持锁，只采用已提交的正文。等待同页和调用模型均不持锁。发布时复核，保留已提交的新正文。读取目标时遇到完整路径超长按无效计划处理，其他 I/O 错误保留原错误 |
 | `cancelled-ingest.ts` | `resumeStoppedIngest` 在 vault 锁和 SQLite 写事务内恢复原任务，正文冲突或存量计划无效时仅允许明确确认后从头采集。仅已取消任务可彻底删除。继续和删除均拒绝本任务仍在发布的请求，先持锁恢复其他未决发布。失败后再取消仍识别原冲突或无效计划的错误码，不能通过继续绕过确认。继续沿用 Research 交付检查，缺断点、单 URL 重抓或多源正文无法与断点匹配时需确认从头运行。单 URL 规划无效时即使有分块摘要也不能普通重试。删除核对原始来源和已保存的核查快照，保留共享来源及改过的文件，Git 失败恢复文件 |
 | `ingest-retry.ts` | 重试与继续共用的 Research 参数解析和失败回滚 URL 重建判定 |
@@ -34,7 +34,7 @@
 | `ingest-difficulty.ts` | 从 planner 计划条目提取并规范化概念难点先验（`extractDifficultyPriors`） |
 | `prompt-ingest-service.ts` | 提示词简报落盘为 `prompt` 来源并入队单源 `ingest` job |
 | `source-reingest.ts` | 孤儿来源重采集服务（可续传则原子 requeue，否则新建 `ingest` job） |
-| `reenrich-service.ts` | `'re-enrich'` handler：难点探针驱动三阶段流水线（`supplement` → `enricher` → `verify`） |
+| `reenrich-service.ts` | `'re-enrich'` handler。难点探针驱动三阶段流水线（`supplement` → `enricher` → `verify`），与采集共用[按原句核查的运行时](../agents/AGENTS.md)。缺少原始分块时不可用原文摘录修订转述。手改技能仍按已有最低版本兼容 |
 | `reenrich-enqueue.ts` | `validateReenrichTarget` 与 `enqueueReenrich` 无副作用入队 helper |
 | `reading-path-service.ts` | 学习路线核心。`pathSummary` 生成及并发上限 `SUMMARY_CONCURRENCY` 与 `computeReadingPath`（整体重排 / 标题全景 / 检索兜底）。采集的成功摘要按任务、页、全文和提示输入复用。失去执行权时禁止保存。分批排序、检索候选、向量请求及格式重试前也要核对任务能否继续 |
 | `reading-path-pending.ts` | Ingest 和 Re-enrich 在整批收尾时写回 `pathSummary`。采集中 `createIngestSummaries` 用已空出的名额提前生成定稿摘要，首次生成时读取整批路线语言，收尾复用已有请求。读取旧页失败、取消、冲突或收尾退出时，提前和常规摘要都停止领取和重试，等待已启动的摘要结算。断点保存失败会阻止其他摘要重试，提前生成时也会通知尚在执行的内容步骤 |

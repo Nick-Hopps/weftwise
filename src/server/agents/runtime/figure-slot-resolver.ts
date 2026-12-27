@@ -8,7 +8,9 @@
  */
 import { createHash } from 'node:crypto';
 import { mapConcurrent } from '@/lib/concurrency';
-import type { ChangesetAssetEntry } from '@/lib/contracts';
+import type { ChangesetAssetEntry, ChangesetEntry } from '@/lib/contracts';
+import { findAssetImageBlocks, restoreAssetImageLines } from '@/server/wiki/asset-image-lines';
+import { buildWikiPath } from '@/server/wiki/page-identity';
 import {
   DEFAULT_FIGURE_STYLE,
   countRasterImages,
@@ -35,6 +37,100 @@ export const FIGURE_SLOTS_PER_PAGE = 10;
 export const FIGURE_SLOT_CONCURRENCY = 3;
 
 const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex');
+
+function figureQuota(draft: string, slots: FigureSlot[]) {
+  const prose = replaceFigureSlots(draft, slots.map(slot => ({ slot, text: '' })));
+  return Math.max(0, FIGURE_SLOTS_PER_PAGE - countRasterImages(prose));
+}
+
+interface ExcessFigure { slot: FigureSlot; asset: ChangesetAssetEntry }
+
+/** 已完成的下游断点可能直接进入待提交区。只替换同页、同附件、仍为原填图形态的整块。 */
+function trimCheckpointFigures(entry: ChangesetEntry | undefined, path: string, excess: ExcessFigure[]) {
+  if (!entry?.content || entry.path !== path || !entry.attachments?.length) return;
+  let { content, attachments } = entry;
+  const images = findAssetImageBlocks(content);
+  for (const { slot, asset } of excess) {
+    if (!attachments.some(a => a.path === asset.path && a.assetFor === asset.assetFor && a.content === asset.content)) continue;
+    const url = '/api/' + asset.path;
+    const image = renderFigureImage(slot, url);
+    if (!images.some(b => b.url === url && b.headLine?.trimEnd() + '\n' + b.imageLine.trimEnd() === image)) continue;
+    // 示例代码中若还出现过相同的整块，不能凭文本替换猜哪一份是正文。
+    const normalized = content.replaceAll('\r\n', '\n');
+    if (normalized.indexOf(image) !== normalized.lastIndexOf(image)) continue;
+    const eol = content.includes(image) ? '\n' : '\r\n';
+    const block = image.replace('\n', eol);
+    const start = content.indexOf(block);
+    if (start < 0 || (start && content[start - 1] !== '\n')) continue;
+    const end = start + block.length;
+    if (end !== content.length && !/[\r\n]/.test(content[end])) continue;
+    content = content.slice(0, start) + renderFigureFallback(slot).replace('\n', eol) + content.slice(end);
+    if (!content.includes(url)) attachments = attachments.filter(a => a.path !== asset.path);
+  }
+  if (content !== entry.content) return { ...entry, content, attachments };
+}
+
+/** 旧初稿只修了同址图片时，随之修复对应的填图稿，避免断点恢复时重复生成新图。 */
+export function repairFigureCheckpoint(ctx: AgentContext, slug: string, draft: string, fixed: string) {
+  const cached = ctx.checkpoint?.getFigurePage?.(slug);
+  if (!cached || cached.draftHash !== hashOf(draft)) return;
+  if (restoreAssetImageLines(fixed, draft, 'repair-only').content !== fixed) return;
+  const slots = parseFigureSlots(fixed);
+  const quota = figureQuota(fixed, slots);
+  const replacements = slots.map(slot => ({ slot, text: figureFallbackText(fixed, slot) }));
+  const valid = replacements.filter(({ slot }) => !slot.problems.length);
+  const draftHash = hashOf(fixed);
+  if (!cached.attachments.length || valid.length <= quota) {
+    const { content } = restoreAssetImageLines(fixed, cached.content, 'repair-only');
+    ctx.checkpoint?.putFigurePage?.(slug, { ...cached, draftHash, content });
+    return;
+  }
+
+  // 附件按并发完成顺序存放，图注也可能相同。用原填图器的空行规则定位每个有效图位，
+  // 逐段核对旧缓存，包括未通过核查的图位。后者在首次填图时同样占名额。
+  const parts = replaceFigureSlots(draft, parseFigureSlots(draft).map(slot => ({
+    slot, text: slot.problems.length ? figureFallbackText(draft, slot) : '\0',
+  }))).split('\0');
+  if (parts.length !== valid.length + 1 || !cached.content.startsWith(parts[0])) return;
+  let offset = parts[0].length;
+  const attachments: ChangesetAssetEntry[] = [];
+  const dropped: ExcessFigure[] = [];
+  for (const [i, replacement] of valid.entries()) {
+    const { slot } = replacement;
+    const image = (asset: ChangesetAssetEntry) => renderFigureImage(slot, '/api/' + asset.path);
+    const asset = cached.attachments.find(item => cached.content.startsWith(image(item), offset));
+    const previous = (asset ? image(asset) : replacement.text) + parts[i + 1];
+    if (!cached.content.startsWith(previous, offset)) return;
+    offset += previous.length;
+    if (!asset) continue;
+    if (i >= quota) dropped.push({ slot, asset });
+    else {
+      attachments.push(asset);
+      replacement.text = image(asset);
+    }
+  }
+  if (offset !== cached.content.length || attachments.length + dropped.length !== cached.attachments.length) return;
+  const content = replaceFigureSlots(fixed, replacements);
+  // 先写后续阶段。中途重启时旧初稿和填图稿仍然匹配，可安全地重做这一步。
+  if (dropped.length) {
+    const path = buildWikiPath(ctx.subject.slug, slug);
+    const ck = ctx.checkpoint;
+    const verified = trimCheckpointFigures(ck?.getVerifierPage?.(slug), path, dropped);
+    const enriched = trimCheckpointFigures(ck?.getEnricherPage?.(slug), path, dropped);
+    if (verified) ck?.putVerifierPage(slug, verified);
+    if (enriched) ck?.putEnricherPage(slug, enriched);
+  }
+  ctx.checkpoint?.putFigurePage?.(slug, { draftHash, content, attachments });
+  for (const { slot } of dropped) emitFigure(ctx, slug, slot, { outcome: 'degraded', reason: 'page-limit', problems: [] });
+}
+
+function emitFigure(ctx: AgentContext, slug: string, slot: FigureSlot, data: Record<string, unknown>) {
+  ctx.emit('ingest:figure', `Figure "${slot.caption || '(no caption)'}" on "${slug}": ${String(data.outcome)}`, {
+    slug, caption: slot.caption, style: slot.style ?? DEFAULT_FIGURE_STYLE, why: slot.why,
+    // 规格原文：检查点在任务完成后清掉，事后复盘只能靠事件
+    items: slot.items, ...data,
+  });
+}
 
 type Generate = (input: CheckedFigureInput) => Promise<CheckedFigureResult>;
 
@@ -67,20 +163,9 @@ export async function resolveFigureSlotsForPage(opts: {
     onCheckUsage: (usage) => ctx.budget.chargeTokens((usage.inputTokens ?? 0) + (usage.outputTokens ?? 0)),
   })));
 
-  const emit = (slot: FigureSlot, data: Record<string, unknown>) => {
-    const outcome = String(data.outcome);
-    ctx.emit('ingest:figure', `Figure "${slot.caption || '(no caption)'}" on "${slug}": ${outcome}`, {
-      slug,
-      caption: slot.caption,
-      style: slot.style ?? DEFAULT_FIGURE_STYLE,
-      why: slot.why,
-      // 规格原文：检查点在任务完成后清掉，事后复盘只能靠事件
-      items: slot.items,
-      ...data,
-    });
-  };
+  const emit = (slot: FigureSlot, data: Record<string, unknown>) => emitFigure(ctx, slug, slot, data);
 
-  let quota = Math.max(0, FIGURE_SLOTS_PER_PAGE - countRasterImages(replaceFigureSlots(draft, slots.map((slot) => ({ slot, text: '' })))));
+  let quota = figureQuota(draft, slots);
   const attachments: ChangesetAssetEntry[] = [];
   const replacements: Array<{ slot: FigureSlot; text: string }> = [];
   const toGenerate: FigureSlot[] = [];

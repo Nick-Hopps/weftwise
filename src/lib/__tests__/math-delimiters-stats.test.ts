@@ -8,9 +8,39 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { normalizeMathDelimiters, normalizeMathDelimitersWithStats } from '../math-delimiters';
+import { normalizeMathDelimiters, normalizeMathDelimitersWithStats, normalizeMathWithOffsets } from '../math-delimiters';
 
 describe('normalizeMathDelimitersWithStats', () => {
+  it.each([
+    '\\(  25\\%  \\)', '\\[  25\\%  \\]', '\\[\n  - 25\\%\n\\]', '> \\[\n> - 25\\%\n> \\]',
+    '$$a\n-25\\%$$', '> $$b\n> a>25\\%$$', '~~~tex\n\\(25\\%\\)\n~~~', '说明 \\[25\\%\\]。',
+    '\\(   >25\\% \\)', '> \\[   >25\\% \\]', '25\\[\n2525\\%\n25\\]',
+    '> \\[\n>\n> - 25\\%\n>\n> \\]', '前 \\(    \\) 后 25\\%',
+  ])('核查投影与写入一致，映回原始文字而非重铺后的偏移 %s', raw => {
+    const source = '首句 \\(0\\) ，\\[0\\]。\n\n' + raw + '\n\n结论 \\(1\\) 。';
+    const view = normalizeMathWithOffsets(source);
+    expect(view.text).toBe(normalizeMathDelimiters(source));
+    expect(view.start(view.text.length)).toBe(source.length);
+    expect(view.end(view.text.length)).toBe(source.length);
+    for (let i = 1; i < view.text.length; i++) expect(view.start(i)).toBeGreaterThanOrEqual(view.start(i - 1));
+    for (const part of ['首句', raw.includes('>25') ? '>25\\%' : '25\\%', '结论', '1']) {
+      const offset = view.text.indexOf(part);
+      const start = source.indexOf(part);
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(view.start(offset)).toBe(start);
+      expect(view.end(offset + part.length)).toBe(start + part.length);
+    }
+  });
+
+  it.each(['', '> ', '  '])('原本合规的 CRLF 独立围栏不重铺，保留数值的位置和后文 %j', prefix => {
+    const source = ['说明。', '', prefix + '$$', prefix + '- 25\\%', prefix + '$$ \t', '', '下一段。'].join('\r\n');
+    expect(normalizeMathDelimitersWithStats(source)).toEqual({ text: source, replacements: 0, reflowed: 0, skipped: 0 });
+    const view = normalizeMathWithOffsets(source);
+    expect(view.text).toBe(source);
+    expect(view.start(view.text.indexOf('- 25'))).toBe(source.indexOf('- 25'));
+    expect(view.end(view.text.indexOf('%') + 1)).toBe(source.indexOf('%') + 1);
+  });
+
   it('text 与 normalizeMathDelimiters 逐字节一致', () => {
     const src = '行内 \\(a\\) 与\n\n\\[\nb\n\\]\n';
     expect(normalizeMathDelimitersWithStats(src).text).toBe(normalizeMathDelimiters(src));

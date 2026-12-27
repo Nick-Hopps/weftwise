@@ -4,6 +4,21 @@ import { verificationMessage } from '../ingest-verification';
 
 describe('采集时间线的核查说明', () => {
   const zh = createI18n('zh-CN').t;
+  it('本地修订保留时如实说明，不推断缺失的检索统计', () => {
+    const event = { slug: 'a', outcome: 'unverified', localRevised: true };
+    const en = createI18n('en').t;
+    expect(verificationMessage(event, zh)).toContain('已保留本地修订');
+    expect(verificationMessage(event, zh)).not.toMatch(/检索|原稿|已核实/);
+    expect(verificationMessage(event, en)).toMatch(/kept the local edits/i);
+    for (const matched of [0, 2]) {
+      const data = { ...event, flagged: 5, searched: 3, matched, cited: 0 };
+      const message = verificationMessage(data, zh);
+      expect(message).toMatch(new RegExp('3.*' + matched + '.*0.*已保留本地修订'));
+      expect(message).not.toMatch(/未采纳修改|原稿|已核实/);
+      expect(verificationMessage(data, en)).toMatch(new RegExp('3.*' + matched + '.*0.*kept the local edits', 'i'));
+      expect(verificationMessage({ ...data, localRevised: false }, zh)).not.toContain('本地修订');
+    }
+  });
   it('未采纳检索后的改稿也展示查询、命中及本轮新增引用数', () => {
     const event = { slug: 'a', outcome: 'unverified', flagged: 5, searched: 3, matched: 2, cited: 0 };
     expect(verificationMessage(event, zh)).toMatch(/3.*2.*0.*保留/);

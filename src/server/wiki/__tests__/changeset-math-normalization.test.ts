@@ -74,6 +74,12 @@ describe('createChangeset —— 数学定界符归一', () => {
     expect(entry.content).toBe('1. 第一步\n\n   $$\n   E=mc^2\n   $$\n\n   第一步结束。\n');
   });
 
+  it.each(['create', 'update'] as const)('%s 保留已闭合的 CRLF 公式围栏及随后的正文', action => {
+    const content = '说明。\r\n\r\n$$\r\n- 25\\%\r\n$$\r\n\r\n下一段。';
+    const [entry] = build([{ action, path: 'wiki/linear-algebra/matrix.md', content }]);
+    expect(entry.content).toBe(content);
+  });
+
   it('update 语义同样归一', () => {
     const [entry] = build([
       { action: 'update', path: 'wiki/linear-algebra/matrix.md', content: '秩 \\(r\\) 满足' },

@@ -141,9 +141,13 @@ export interface CitedSource {
   title: string;
   citedBy: string[];        // 引用该网页的页面 slug 列表
   fallbackContent: string;  // extract 失败时兜底的正文（取自搜索 snippet）
+  /** 多页共享网址或单页采用多条摘录时保存归属。旧断点只有 fallbackContent。 */
+  excerptsByPage?: Record<string, string[]>;
 }
 
 export interface AgentContext {
+  /** 由来源加载器确认。主题简报仅提供写作目标，不能作为核查的原文证据。 */
+  isPromptSource?: boolean;
   /** 采集开始时整个主题的页面清单为空。缺省代表未知，不能从单页检索子集推断。 */
   emptySubjectAtIngest?: boolean;
   job: Job;

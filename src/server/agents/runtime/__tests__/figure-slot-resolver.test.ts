@@ -1,9 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
-import { FIGURE_SLOTS_PER_PAGE, resolveFigureSlotsForPage } from '../figure-slot-resolver';
+import { FIGURE_SLOTS_PER_PAGE, repairFigureCheckpoint, resolveFigureSlotsForPage } from '../figure-slot-resolver';
 import { AgentCancelled } from '../errors';
 import { createFigureAttemptBudget, generateCheckedFigure, type CheckedFigureInput, type CheckedFigureResult } from '../../tools/builtin/checked-figure';
 import type { AgentContext, FigurePageCheckpoint, IngestCheckpoint } from '../../types';
-import { parseFigureSlots } from '@/server/wiki/figure-slot';
+import { countRasterImages, parseFigureSlots } from '@/server/wiki/figure-slot';
 
 /**
  * enrich 阶段开头的填图（spec 2026-12-01-figure-slots「调用方一」）。公共能力用假实现注入，
@@ -269,6 +269,116 @@ describe('resolveFigureSlotsForPage', () => {
       expect(second).toBe(first);
       expect(generate).toHaveBeenCalledTimes(1);
       expect(ctx2.pending.entries.map((e) => e.path)).toEqual(['assets/music/A.webp']);
+    });
+
+    it('仅恢复旧图引用的续传仍复用本次已经生成的图片，不接纳别的初稿', async () => {
+      const { store, api } = memoryCheckpoint();
+      const draft = page(slot('A'), '> [/api/assets/music/old.webp]');
+      const fixed = draft.replace('[/api/assets/music/old.webp]', '![旧图](/api/assets/music/old.webp)');
+      const generate = vi.fn(async (input: CheckedFigureInput) => pass(input));
+      const first = await resolveFigureSlotsForPage({ slug: 'p', draft, ctx: ctxStub(api), generate });
+      const saved = store.get('p');
+      repairFigureCheckpoint(ctxStub(api), 'p', draft + '其他改动', fixed);
+      expect(store.get('p')).toBe(saved);
+      repairFigureCheckpoint(ctxStub(api), 'p', draft, fixed);
+      const resumed = ctxStub(api);
+      const content = await resolveFigureSlotsForPage({ slug: 'p', draft: fixed, ctx: resumed, generate });
+      expect(content).toBe(first.replace('[/api/assets/music/old.webp]', '![旧图](/api/assets/music/old.webp)'));
+      expect(resumed.pending.entries.map(e => e.path)).toEqual(['assets/music/A.webp']);
+      expect(generate).toHaveBeenCalledOnce();
+    });
+
+    it.each([9, 10])('修回 %i 张旧图后按图位顺序保留额度内的附件，超出部分只留文字', async n => {
+      const { store, api } = memoryCheckpoint();
+      const existing = Array.from({ length: n }, (_, i) => '![旧图](/api/assets/music/old-' + i + '.png)');
+      const fixed = page(...existing, slot('A'), slot('B'));
+      const draft = fixed.replace(existing[0], '[/api/assets/music/old-0.png]')
+        .replace(existing[1], '[/api/assets/music/old-1.png]');
+      const generate = vi.fn(async (input: CheckedFigureInput) => pass(input));
+      await resolveFigureSlotsForPage({ slug: 'p', draft, ctx: ctxStub(api), generate });
+      const cached = store.get('p')!;
+      expect(cached.attachments).toHaveLength(2);
+      cached.attachments.reverse();
+      const ctx = ctxStub(api);
+      repairFigureCheckpoint(ctx, 'p', draft, fixed);
+      const output = await resolveFigureSlotsForPage({ slug: 'p', draft: fixed, ctx, generate });
+      expect(generate).toHaveBeenCalledTimes(2);
+      expect(countRasterImages(output)).toBe(FIGURE_SLOTS_PER_PAGE);
+      for (const image of existing) expect(output).toContain(image);
+      expect(output).toContain('> B 的读图要点。');
+      expect(output).toBe(await resolveFigureSlotsForPage({
+        slug: 'p', draft: fixed, ctx: ctxStub(), generate: async input => pass(input),
+      }));
+      const paths = n === 9 ? ['assets/music/A.webp'] : [];
+      expect(ctx.pending.entries.map(e => e.path)).toEqual(paths);
+      expect(store.get('p')?.attachments.map(e => e.path)).toEqual(paths);
+      expect(figureEvents(ctx).filter(e => e.reason === 'page-limit').map(e => e.caption)).toEqual(n === 9 ? ['B'] : ['A', 'B']);
+      expect(await resolveFigureSlotsForPage({ slug: 'p', draft: fixed, ctx: ctxStub(api), generate })).toBe(output);
+      expect(generate).toHaveBeenCalledTimes(2);
+    });
+
+    it('上游修复后重新按原顺序计算图位，失败的首图仍占名额，重名的次图不能挤进来', async () => {
+      const { store, api } = memoryCheckpoint();
+      const old = Array.from({ length: 9 }, (_, i) => '![旧图](/api/assets/music/' + i + '.png)');
+      const fixed = page(...old, slot('同名'), slot('同名').replace('的读图要点', '的另一份说明'));
+      const draft = fixed.replace(old[0], '[/api/assets/music/0.png]');
+      const generate = vi.fn(async (input: CheckedFigureInput) => pass(input)).mockRejectedValueOnce(new Error('failed'));
+      await resolveFigureSlotsForPage({ slug: 'p', draft, ctx: ctxStub(api), generate });
+      expect(store.get('p')?.attachments).toHaveLength(1);
+      const ctx = ctxStub(api);
+      repairFigureCheckpoint(ctx, 'p', draft, fixed);
+      const out = await resolveFigureSlotsForPage({ slug: 'p', draft: fixed, ctx, generate });
+      expect(out).toBe(page(...old, '> [!diagram] 📊 同名\n> 同名 的读图要点。', '> [!diagram] 📊 同名\n> 同名 的另一份说明。'));
+      expect(ctx.pending.entries).toHaveLength(0);
+      expect(generate).toHaveBeenCalledTimes(2);
+    });
+
+    it('额度修复在断点写入间中断后可重入，仍被链接引用的附件保留', async () => {
+      const { store, api } = memoryCheckpoint();
+      const old = Array.from({ length: 10 }, (_, i) => '![旧图](/api/assets/music/' + i + '.png)');
+      const fixed = page(...old, slot('A'));
+      const draft = fixed.replace(old[0], '[/api/assets/music/0.png]');
+      const generate = vi.fn(async (input: CheckedFigureInput) => pass(input));
+      const filled = await resolveFigureSlotsForPage({ slug: 'p', draft, ctx: ctxStub(api), generate });
+      const cached = store.get('p')!;
+      const entry = { action: 'update' as const, path: 'wiki/music/p.md', attachments: cached.attachments };
+      const link = '[下载](/api/assets/music/A.webp)';
+      const verified = { ...entry, content: filled + link };
+      const enriched = { ...entry, content: filled.replaceAll('\n', '\r\n') };
+      const putVerifierPage = vi.fn((_, value) => Object.assign(verified, value));
+      const putEnricherPage = vi.fn((_, value) => Object.assign(enriched, value))
+        .mockImplementationOnce(() => { throw new Error('interrupted'); });
+      const ctx = ctxStub({ ...api, getVerifierPage: () => verified, putVerifierPage, getEnricherPage: () => enriched, putEnricherPage });
+      expect(() => repairFigureCheckpoint(ctx, 'p', draft, fixed)).toThrow('interrupted');
+      expect(store.get('p')).toBe(cached);
+      repairFigureCheckpoint(ctx, 'p', draft, fixed);
+      expect(putVerifierPage).toHaveBeenCalledOnce();
+      expect(verified.content).toContain('> A 的读图要点。');
+      expect(verified.content).toContain(link);
+      expect(verified.attachments).toEqual(cached.attachments);
+      expect(enriched.content).toContain('> [!diagram] 📊 A\r\n> A 的读图要点。');
+      expect(enriched.attachments).toEqual([]);
+      expect(store.get('p')?.attachments).toEqual([]);
+      await resolveFigureSlotsForPage({ slug: 'p', draft: fixed, ctx, generate });
+      expect(generate).toHaveBeenCalledOnce();
+    });
+
+    it.each(['更正后的图注', '不同页面', '代码示例', '附件已改'])('修复超额图位不改变下游的%s', async kind => {
+      const { store, api } = memoryCheckpoint();
+      const old = Array.from({ length: 10 }, (_, i) => '![旧图](/api/assets/music/' + i + '.png)');
+      const fixed = page(...old, slot('A'));
+      const draft = fixed.replace(old[0], '[/api/assets/music/0.png]');
+      const filled = await resolveFigureSlotsForPage({ slug: 'p', draft, ctx: ctxStub(api), generate: async input => pass(input) });
+      const { attachments } = store.get('p')!;
+      const stage = {
+        action: 'update' as const, path: 'wiki/music/' + (kind === '不同页面' ? 'other' : 'p') + '.md',
+        content: kind === '更正后的图注' ? filled.replace('![A]', '![A（修订说明）]')
+          : kind === '代码示例' ? '~~~md\n' + filled + '\n~~~' : filled,
+        attachments: kind === '附件已改' ? [{ ...attachments[0], content: 'YWJj' }] : attachments,
+      };
+      const putEnricherPage = vi.fn();
+      repairFigureCheckpoint(ctxStub({ ...api, getEnricherPage: () => stage, putEnricherPage }), 'p', draft, fixed);
+      expect(putEnricherPage).not.toHaveBeenCalled();
     });
 
     it('上游正文变了：检查点作废，重新生图', async () => {

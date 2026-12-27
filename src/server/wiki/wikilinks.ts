@@ -173,6 +173,18 @@ export function extractWikiLinks(
   return links;
 }
 
+/** 已解析链接的显示名范围。标题可能与主题或锚点同名，别名也可能与标题相同。 */
+export function wikiLinkLabelRange(link: ExtractedLink, inlineAlias = false) {
+  // 阅读页保留跨节点别名的行内排版及空格，单节点别名和普通标题各自去掉首尾空白。
+  if (inlineAlias && link.alias) {
+    return { start: link.position.start + link.raw.indexOf('|') + 1, end: link.position.end - 2 };
+  }
+  const label = link.alias ?? link.rawTitle;
+  const limit = link.alias ? link.raw.length : link.raw.search(/[#|\]]/) - 1;
+  const start = link.position.start + link.raw.lastIndexOf(label, limit);
+  return { start, end: start + label.length };
+}
+
 /**
  * Resolve a raw wikilink text (the inner content of `[[…]]`) to a structured
  * subject + slug pair. Subject prefix is stripped, alias and section are

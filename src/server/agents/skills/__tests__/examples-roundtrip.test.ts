@@ -89,27 +89,31 @@ describe('ingest-verifier-triage / -apply (⑨)', () => {
     expect(apply!.outputSchema).toBeDefined();
   });
 
-  it('triage outputSchema accepts doubtfulClaims, rejects missing query', async () => {
+  it('筛选必须返回本地修订和外查列表，拒绝缺少查询或来源摘录的项', async () => {
     const { skills } = await loadSkillsFromDir(EXAMPLES_DIR);
     const triage = skills.find((s) => s.id === 'ingest-verifier-triage')!;
-    expect(triage.outputSchema!.safeParse({ doubtfulClaims: [] }).success).toBe(true);
+    expect(triage.outputSchema!.safeParse({ doubtfulClaims: [], edits: [] }).success).toBe(true);
+    expect(triage.outputSchema!.safeParse({ doubtfulClaims: [] }).success).toBe(false);
+    const edit = { before: 'a', after: 'b', kind: 'source' };
+    expect(triage.outputSchema!.safeParse({ doubtfulClaims: [], edits: [edit] }).success).toBe(false);
     expect(triage.outputSchema!.safeParse({
+      edits: [{ ...edit, quote: 'b' }],
       doubtfulClaims: [{ excerpt: 'e', query: 'q', reason: 'r' }],
     }).success).toBe(true);
     expect(triage.outputSchema!.safeParse({
+      edits: [],
       doubtfulClaims: [{ excerpt: 'e', reason: 'r' }],
     }).success).toBe(false);
   });
 
-  it('apply outputSchema accepts citedSources array', async () => {
+  it('内置网页核查只交回定位修改和实际网址、摘录，不再重写全页', async () => {
     const { skills } = await loadSkillsFromDir(EXAMPLES_DIR);
     const apply = skills.find((s) => s.id === 'ingest-verifier-apply')!;
-    expect(apply.outputSchema!.safeParse({
-      action: 'update',
-      path: 'wiki/general/x.md',
-      content: '...',
-      citedSources: [{ url: 'https://a.com', title: 'T' }],
-    }).success).toBe(true);
+    const edit = { before: 'a', after: 'b', citations: [{ url: 'https://a.com', quote: 'b' }] };
+    expect(apply.outputSchema!.safeParse({ edits: [edit] }).success).toBe(true);
+    expect(apply.outputSchema!.safeParse({ edits: [] }).success).toBe(true);
+    expect(apply.outputSchema!.safeParse({ edits: [{ ...edit, citations: [{ url: 'u' }] }] }).success).toBe(false);
+    expect(apply.outputSchema!.safeParse({ edits: [{ ...edit, citations: [{ quote: 'b' }] }] }).success).toBe(false);
     expect(apply.outputSchema!.safeParse({
       action: 'update', path: 'p', content: 'c', citedSources: [{ url: 'u' }],
     }).success).toBe(false);

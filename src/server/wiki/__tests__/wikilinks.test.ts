@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   extractWikiLinks,
+  wikiLinkLabelRange,
   resolveWikiLinkTarget,
   normalizeWikiLink,
   hasSameSubjectLinkTo,
@@ -15,6 +16,19 @@ import {
 //    （`if (target === '') continue`）。resolver 想表达"未命中"必须返回 undefined。
 // 3. maskCodeBlocks 用等长空格替换 code fence / 行内 code，position 偏移量不受影响；
 //    但未闭合的 ``` fence 不会被屏蔽（regex 要求成对），此处不另行断言。
+
+describe('wikiLinkLabelRange', () => {
+  it.each([
+    ['导语 [[general:general#general]]', 'general', 13],
+    ['导语 [[pilot#标题|  pilot  ]]', 'pilot', 16],
+    ['[[试点| ]]', '试点', 2],
+    ['[[试点|说明 | 别名]]', '说明 | 别名', 5],
+  ] as const)('按显示名在 %s 中的实际位置取字', (text, label, start) => {
+    const range = wikiLinkLabelRange(extractWikiLinks(text)[0]);
+    expect(text.slice(range.start, range.end)).toBe(label);
+    expect(range.start).toBe(start);
+  });
+});
 
 describe('extractWikiLinks — 基础语法', () => {
   it('解析 [[Target]]', () => {

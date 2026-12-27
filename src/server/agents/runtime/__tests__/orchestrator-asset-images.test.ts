@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { runPipeline, type PipelineStep } from '../orchestrator';
 import { createBudgetTracker } from '../budget';
@@ -19,7 +20,8 @@ vi.mock('../verify-page', () => ({
   runPageVerification: (opts: unknown) => mockVerify(opts),
 }));
 const mockResolve = vi.fn();
-vi.mock('../figure-slot-resolver', () => ({
+vi.mock('../figure-slot-resolver', async importOriginal => ({
+  ...await importOriginal<typeof import('../figure-slot-resolver')>(),
   resolveFigureSlotsForPage: (opts: { draft: string }) => mockResolve(opts),
 }));
 
@@ -31,7 +33,7 @@ const PATH = 'wiki/music/fretboard.md';
 
 function ctxStub(): AgentContext {
   return {
-    job: { id: 'j' },
+    job: { id: 'j', type: 'ingest' },
     subject: { id: 's1', slug: 'music' },
     emit: vi.fn(),
     budget: createBudgetTracker({ maxSteps: 25, maxTokensPerJob: 500_000, maxParallelSubAgents: 2 }),
@@ -83,6 +85,121 @@ describe('辅助阶段的来源边界', () => {
       await runPipeline({ steps: [step], resolveSkill: skill, ctx, initialInput: seed });
       expect(pendingContent(ctx)).toBe(link ? original : original + '补充解释。');
     }
+  });
+});
+
+describe('增量写作的本地图', () => {
+  const writer: PipelineStep = {
+    kind: 'fanout', skillId: 'ingest-writer', fromOutput: 'plan.pages',
+    injectExistingPageForUpdate: true, assemblePageFromText: true, checkpointAs: 'writer-page',
+  };
+  const original = '---\ntitle: 既有标题\nsources: [old]\n---\n\n' + DRAFT;
+  const start = async () => ({ markdown: original });
+  const beginPages = () => ({ blocked: new Set<number>(), refresh: vi.fn(), wait: vi.fn(), start });
+  const update = { ...initialInput, existingPages: [{ slug: 'fretboard' }] };
+  const checkpoint = () => ({
+    getWriterPage: vi.fn(), getEnricherPage: vi.fn(), getVerifierPage: vi.fn(),
+    putWriterPage: vi.fn(), putEnricherPage: vi.fn(), putVerifierPage: vi.fn(),
+    deleteStagePage: vi.fn(), deleteWriterStage: vi.fn(),
+  });
+  const enrich: PipelineStep = {
+    kind: 'fanout', skillId: 'ingest-enricher', fromOutput: 'plan.pages', afterEachPage: true,
+    protectAssetImages: true, injectPriorPageAs: 'draftContent', checkpointAs: 'enricher-page',
+  };
+  const verify: PipelineStep = {
+    kind: 'verify', fromOutput: 'plan.pages', afterEachPage: true, protectAssetImages: true,
+    injectPriorPageAs: 'content', checkpointAs: 'verifier-page',
+  };
+
+  it.each([false, true])('按等到写作时的原文修复，初稿落盘前生效，增强开启 %s', async enabled => {
+    const ck = checkpoint();
+    const ctx = Object.assign(ctxStub(), { checkpoint: ck });
+    const next = MANGLED + '\n\n新知识。';
+    mockRun.mockResolvedValueOnce({ ...mangledResult, output: next })
+      .mockImplementationOnce(async ({ input }) => ({ ...mangledResult, output: { path: PATH, content: input.draftContent } }));
+    mockVerify.mockImplementationOnce(async ({ input }) => ({ ...mangledResult, output: { path: PATH, content: input.content } }));
+    // 规划时尚无旧页，排到这篇时已经有前一任务的正文。
+    await runPipeline({ steps: enabled ? [writer, enrich, verify] : [writer], resolveSkill: skill, ctx, initialInput, beginPages });
+    expect(ck.putWriterPage).toHaveBeenCalledWith('fretboard', expect.objectContaining({
+      action: 'update', path: PATH, content: expect.stringContaining(IMG),
+    }));
+    expect(pendingContent(ctx)).toContain('新知识。');
+    expect(pendingContent(ctx)).toContain('既有标题');
+    expect(pendingContent(ctx)).toContain(IMG);
+    expect(warned(ctx)).toBe(true);
+    expect(mockRun).toHaveBeenCalledTimes(enabled ? 2 : 1);
+    if (enabled) {
+      expect(mockRun.mock.calls[1][0].input.draftContent).toContain(IMG);
+      expect(mockVerify.mock.calls[0][0].input.content).toContain(IMG);
+    }
+  });
+
+  it.each([true, false])('续传逐稿修好旧断点，保留附件与调用额度，按页衔接 %s', async afterEachPage => {
+    const ck = checkpoint();
+    const ctx = Object.assign(ctxStub(), { checkpoint: ck });
+    const old = { action: 'update', path: PATH, content: MANGLED, attachments: [] };
+    ck.getWriterPage.mockReturnValue(old);
+    ck.getEnricherPage.mockReturnValue({ ...old, content: MANGLED + '增强。' });
+    ck.getVerifierPage.mockReturnValue({ ...old, content: MANGLED + '核查。' });
+    await runPipeline({
+      steps: [writer, { ...enrich, afterEachPage }, { ...verify, afterEachPage }],
+      resolveSkill: skill, ctx, initialInput: update, beginPages,
+    });
+    expect(pendingContent(ctx)).toBe(DRAFT + '核查。');
+    for (const save of [ck.putWriterPage, ck.putEnricherPage, ck.putVerifierPage]) {
+      expect(save).toHaveBeenCalledWith('fretboard', expect.objectContaining({ attachments: [], content: expect.stringContaining(IMG) }));
+    }
+    expect(mockRun).not.toHaveBeenCalled();
+    expect(mockVerify).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('旧图占满额度，增强与核查断点不能重新带入超限的填图附件，按页衔接 %s', async afterEachPage => {
+    const extra = Array.from({ length: 9 }, (_, i) => '![旧图](/api/assets/music/old-' + i + '.webp)').join('\n\n');
+    const block = ['~~~figure', 'caption: 新图', 'fallback: 读图说明。', '---', '- 图示', '~~~'].join('\n');
+    const draft = MANGLED + '\n' + extra + '\n\n' + block;
+    const head = '> [!diagram] 📊 新图\n> ';
+    const path = 'assets/music/added.webp';
+    const filled = draft.replace(block, head + '![新图](/api/' + path + ')');
+    const asset = { action: 'create', path, content: 'YWJj', contentEncoding: 'base64',
+      auxiliary: true, auxiliaryKind: 'asset', assetFor: 'fretboard' } as const;
+    const another = { ...asset, path: 'assets/music/b.webp' };
+    const entry = { action: 'update', path: PATH, attachments: [asset, another] };
+    const ck = Object.assign(checkpoint(), {
+      getFigurePage: vi.fn().mockReturnValue({
+        draftHash: createHash('sha256').update(draft).digest('hex'), content: filled, attachments: [asset],
+      }), putFigurePage: vi.fn(),
+    });
+    ck.getWriterPage.mockReturnValue({ action: 'update', path: PATH, content: draft });
+    ck.getEnricherPage.mockReturnValue({ ...entry, content: filled + '\n\n增强。' });
+    ck.getVerifierPage.mockReturnValue({ ...entry, content: filled + '\n\n增强。核查。' });
+    ck.putEnricherPage.mockImplementation((_, value) => ck.getEnricherPage.mockReturnValue(value));
+    ck.putVerifierPage.mockImplementation((_, value) => ck.getVerifierPage.mockReturnValue(value));
+    const ctx = Object.assign(ctxStub(), { checkpoint: ck });
+    await runPipeline({
+      steps: [writer, { ...enrich, afterEachPage }, { ...verify, afterEachPage }], resolveSkill: skill, ctx,
+      initialInput: update, beginPages: () => ({ ...beginPages(), start: async () => ({ markdown: original + '\n' + extra }) }),
+    });
+    const fixed = DRAFT + '\n' + extra + '\n\n' + head + '读图说明。';
+    expect(pendingContent(ctx)).toBe(fixed + '\n\n增强。核查。');
+    expect(ctx.pending.entries.filter(e => e.auxiliaryKind === 'asset')).toEqual([another]);
+    expect(ck.getEnricherPage()).toMatchObject({ content: fixed + '\n\n增强。', attachments: [another] });
+    expect(ck.getVerifierPage()).toMatchObject({ content: fixed + '\n\n增强。核查。', attachments: [another] });
+    expect(mockRun).not.toHaveBeenCalled();
+    expect(mockVerify).not.toHaveBeenCalled();
+  });
+
+  it('重写后仍比对原页，新页不凭其他页面的地址修图', async () => {
+    const ctx = ctxStub();
+    mockRun.mockResolvedValueOnce({ ...mangledResult, output: '太短。' })
+      .mockResolvedValueOnce({ ...mangledResult, output: MANGLED + '补充材料。' });
+    await runPipeline({ steps: [writer], resolveSkill: skill, ctx, initialInput: update, beginPages });
+    expect(mockRun).toHaveBeenCalledTimes(2);
+    expect(pendingContent(ctx)).toContain(IMG);
+    const fresh = ctxStub();
+    mockRun.mockResolvedValueOnce({ ...mangledResult, output: MANGLED });
+    await runPipeline({ steps: [writer], resolveSkill: skill, ctx: fresh, initialInput });
+    expect(pendingContent(fresh)).toContain(`> [${URL}]`);
+    expect(warned(fresh)).toBe(false);
   });
 });
 
