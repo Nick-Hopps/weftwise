@@ -213,7 +213,7 @@ async function runJob(job: Job): Promise<void> {
     return;
   }
 
-  const guardAttempt = job.type === 'ingest' || job.type === 'subject-description';
+  const guardAttempt = job.type === 'ingest' || job.type === 'research-import' || job.type === 'subject-description';
   const emit = (
     type: string,
     message: string,

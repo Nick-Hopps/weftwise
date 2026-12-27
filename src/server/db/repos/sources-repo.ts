@@ -360,6 +360,7 @@ export function deleteUnusedSourceAtomic(input: {
   subjectId: SubjectId;
   exceptJobId: string;
   attempt?: number;
+  researchClaimToken?: string;
 }): boolean {
   const db = getRawDb();
   const remove = db.prepare(`
@@ -370,7 +371,16 @@ export function deleteUnusedSourceAtomic(input: {
           AND status = 'running' AND attempt_count = @attempt AND cancel_requested = 0
       ))
       AND NOT EXISTS (SELECT 1 FROM page_sources WHERE source_id = @sourceId)
-      AND (@attempt IS NULL OR NOT EXISTS (SELECT 1 FROM research_candidate_ingests WHERE source_id = @sourceId))
+      AND (@researchClaimToken IS NULL OR (@attempt IS NOT NULL AND EXISTS (
+        SELECT 1 FROM research_candidate_ingests d
+        JOIN research_approvals a ON a.id = d.approval_id
+        WHERE d.source_id = @sourceId AND d.status = 'fetching' AND d.lease_expires_at > @now
+          AND d.claim_token = @researchClaimToken AND a.coordinator_job_id = @exceptJobId
+      )))
+      AND (@attempt IS NULL OR NOT EXISTS (
+        SELECT 1 FROM research_candidate_ingests WHERE source_id = @sourceId
+          AND (@researchClaimToken IS NULL OR claim_token IS NOT @researchClaimToken)
+      ))
       AND NOT EXISTS (
         SELECT 1 FROM jobs
         WHERE type = 'ingest' AND (status IN ('pending', 'running') OR cancel_requested = 1) AND id <> @exceptJobId
@@ -379,10 +389,13 @@ export function deleteUnusedSourceAtomic(input: {
     RETURNING metadata_json
   `);
   return db.transaction(() => {
-    const deleted = remove.get({ ...input, attempt: input.attempt ?? null }) as { metadata_json: string } | undefined;
+    const deleted = remove.get({
+      ...input, attempt: input.attempt ?? null,
+      researchClaimToken: input.researchClaimToken ?? null, now: new Date().toISOString(),
+    }) as { metadata_json: string } | undefined;
     if (!deleted) return false;
     // 清理文件和 Git 时可能被取消。将回滚证据绑定到刚删除的来源，随同删除一起提交。
-    if (input.attempt !== undefined) {
+    if (input.attempt !== undefined && !input.researchClaimToken) {
       // Health 重新采集的旧任务可能未携带 originUrl，优先保留本次删除的 URL 来源地址。
       db.prepare(`UPDATE jobs SET params_json = json_set(params_json, '$.rolledBackSourceId', ?,
           '$.originUrl', COALESCE(json_extract(?, '$.originUrl'), json_extract(params_json, '$.originUrl')))

@@ -103,5 +103,5 @@
 | `research-provenance.ts` | Research 稳定 candidate ID、selection hash 与 finding snapshot 纯规则 |
 | `research-service.ts` | `'research'` handler：查询生成、按所选服务联网检索、triage 评分与 run/candidate 快照持久化 |
 | `research-approval-service.ts` | `ResearchRunView` 脱敏投影、原子批准/忽略/重取/重选/多源采集与失败重试服务 |
-| `research-import-service.ts` | `'research-import'` coordinator：候选租约取文、`awaiting-ingest` 转换与 `remediationContext` 继承 |
+| `research-import-service.ts` | `'research-import'` coordinator：按现有采集并发数提取已批准候选，逐项核对执行轮次、租约与来源授权。全部返回后才尝试转入 `awaiting-ingest`，保留 `remediationContext` |
 | `research-provenance-reconciler.ts` | Delivery lineage、逐 source 页面归属与 finding 验证终态的幂等对账原语 |

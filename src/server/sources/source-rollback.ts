@@ -78,6 +78,8 @@ export async function rollbackUnfetchedUrlSource(input: {
   /** 发起回滚的 job（它自己此刻是 running，不算「别的在途 job」）。 */
   jobId: string;
   attempt?: number;
+  /** 只有本次取文仍独占该来源时才能回滚。 */
+  researchClaimToken?: string;
 }): Promise<boolean> {
   const { subject, source, jobId } = input;
   if (!isUrlKindSource(source)) return false;
@@ -87,6 +89,7 @@ export async function rollbackUnfetchedUrlSource(input: {
     subjectId: subject.id,
     exceptJobId: jobId,
     attempt: input.attempt,
+    researchClaimToken: input.researchClaimToken,
   });
   if (!deleted) return false;
 

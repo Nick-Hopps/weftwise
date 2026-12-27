@@ -282,7 +282,7 @@ it('外层审批整体回滚时不能绕过审批另行取消', async () => {
   expect(queue.get(job.id)).toMatchObject({ status: 'pending', resultJson: null });
 });
 
-it.each(['ingest', 'subject-description'] as const)('%s 租约被重新领取后，旧执行者不能发布迟到事件或取消新执行者', async (type) => {
+it.each(['ingest', 'research-import', 'subject-description'] as const)('%s 租约被重新领取后，旧执行者不能发布迟到事件或取消新执行者', async (type) => {
   const queue = await import('../queue');
   const worker = await import('../worker');
   const jobs = await import('../../db/repos/jobs-repo');
