@@ -46,7 +46,7 @@
 | `config/private-paths.ts` | 规范化凭据目录，确定独立模型解密密钥位置，阻止与 vault 重叠 |
 | `config/codex-home.ts` | Web/Worker 共用的 Codex 与云模型凭据目录及 vault 重叠安全检查。路径与 env.ts 同步，仅未设置时使用默认值，显式空串解析为当前目录 |
 | `eval/comprehensibility-metrics.ts` | 可理解性五维 rubric 聚合与前后对比纯函数 |
-| `git/git-service.ts` | simple-git 封装：vault 初始化、提交、diff、历史日志、标记提交查找与按变更路径回滚。额外暂存的来源只撤销暂存，不还原原件和元数据。初始化及全量暂存前检查 Codex 目录和模型解密密钥不在 vault 中。来源清理用 `commitRemovedSourceFiles` 在写事务内同步提交明确列出的跟踪文件，保留其他暂存内容 |
+| `git/git-service.ts` | simple-git 封装：vault 初始化、提交、diff、历史日志、标记提交查找与按变更路径回滚。`findCommitWithMarker` 只有查询成功且无匹配才返回 `null`，历史查询失败向上抛错。额外暂存的来源只撤销暂存，不还原原件和元数据。初始化及全量暂存前检查 Codex 目录和模型解密密钥不在 vault 中。来源清理用 `commitRemovedSourceFiles` 在写事务内同步提交明确列出的跟踪文件，保留其他暂存内容 |
 | `git/vault-runtime-excludes.ts` | 维护 repo-local `.git/info/exclude`，排除 `.llm-wiki/maintenance/` 临时目录 |
 | `middleware/auth.ts` | `requireAuth`（Bearer / cookie / SSE query）、`requireCsrf` 与回环 Host 校验 |
 | `middleware/subject.ts` | `resolveSubjectFromRequest` 服务端主题解析单一真实源 |

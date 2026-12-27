@@ -86,6 +86,34 @@ it.each(['pending', 'applied', '旧版已重排'])('Git 已提交但任务未完
   expect(jobs.updateHeartbeat(first.id, 1)).toBe(false);
 });
 
+it('提交历史暂时不可查时保留 pending，恢复查询后只补成功，不执行原重试', async () => {
+  const { db, jobs, first, cs, checkpoints, applyChangeset, getVaultHead } = await setup();
+  const { recoverInterruptedIngests } = await import('../ingest-recovery');
+  const before = await getVaultHead();
+  const committed = await applyChangeset(cs);
+  // 模拟前一个对象暂不可读。此时 git log <preHead>..HEAD 失败，读取 HEAD 仍然成功。
+  db.prepare("UPDATE operations SET status = 'pending', post_head = NULL, pre_head = ? WHERE id = ?")
+    .run('0'.repeat(40), cs.id);
+  expect(jobs.deferIngestPublication(first.id, 1, { message: 'retry later', action: 'retry', retryDelay: 0 })).toBe(true);
+  const lookup = () => db.prepare('SELECT status FROM operations WHERE id = ?').pluck().get(cs.id);
+  const poll = () => recoverInterruptedIngests(jobs.interruptedIngests());
+  const error = await poll().catch(reason => reason);
+  expect(lookup()).toBe('pending');
+  expect(error).toBeInstanceOf(Error);
+  expect(await getVaultHead()).toBe(committed.postHead);
+  expect(jobs.getJob(first.id)?.status).toBe('running');
+  expect(jobs.getJobEvents(first.id)).toEqual([]);
+  expect(checkpoints.getCheckpoints(first.id)).toHaveLength(2);
+  expect(jobs.claimNextJob('ingest')).toBeNull();
+  db.prepare('UPDATE operations SET pre_head = ? WHERE id = ?').run(before, cs.id);
+  expect(await poll()).toEqual([first.id]);
+  expect(lookup()).toBe('applied');
+  expect(jobs.getJob(first.id)).toMatchObject({ status: 'completed', attemptCount: 1 });
+  expect(jobs.getJobEvents(first.id).map(event => event.type)).toEqual(['job:completed']);
+  expect(checkpoints.getCheckpoints(first.id)).toEqual([]);
+  expect(await getVaultHead()).toBe(committed.postHead);
+});
+
 it.each(['暂存前', '已提交', '其他写者先回滚'])('Git %s出错且同步补偿失败，先恢复发布再写入唯一终态', async mode => {
   const { db, vault, jobs, first, cs, worker, checkpoints, applyChangeset, getVaultHead, acquireVaultLock, expire, unlock } = await setup();
   const { acquireVaultWriteLock } = await import('../../wiki/vault-mutex');

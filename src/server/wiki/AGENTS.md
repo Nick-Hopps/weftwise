@@ -31,7 +31,7 @@
 | `wiki-store.ts` | 纯文件系统读写：`readPageInSubject`、`readPageRawInSubject`、`readVaultAsset`、`writeVaultFiles`、`deleteVaultFile`、`scanWikiPages` |
 | `committed-pages.ts` | `readCommittedPage` 在独立页读取前后比较版本，遇到未决或重叠的发布时改用 `withCommittedPages` 持锁重读。跨页扫描持短锁，锁内不调用模型 |
 | `vault-mutex.ts` | 普通写者用 `acquireVaultWriteLock` 在读 HEAD 之前先恢复遗留操作。底层 `acquireVaultLock` 提供进程内互斥队列 + 跨进程 `.vault.lock`（O_EXCL + 30s mtime 心跳 + 双条件 stale 判定） |
-| `recovery.ts` | 启动和运行中共用的持锁恢复入口，Pending operation 三分支崩溃恢复（`rolled-forward` / `rolled-back` / `orphaned`）。采集回滚无法清理文件或重建相关索引时，保留 `pending` 和补偿清单供下一写者重试。无清单的旧版采集只撤销本任务与已回滚新页的关联，保留原有页面的关联 |
+| `recovery.ts` | 启动和运行中共用的持锁恢复入口，Git 提交标记查询失败保留待恢复状态并中止本轮写入。Pending operation 三分支崩溃恢复（`rolled-forward` / `rolled-back` / `orphaned`）。采集回滚无法清理文件或重建相关索引时，保留 `pending` 和补偿清单供下一写者重试。无清单的旧版采集只撤销本任务与已回滚新页的关联，保留原有页面的关联 |
 | `maintenance-files.ts` | 删除/重置等维护流程的暂存备份与中断恢复。单次采集清理通过 `deletedJobId` 复查任务行决定是否恢复，不修改主题代次（`stageVaultPaths` / `recoverInterruptedVaultMaintenance`） |
 | `indexer.ts` | `indexTouchedPages` / `rebuildPageIndex` / `rebuildSearchIndex`（写 pages、wiki_links、FTS5 并联动阅读进度版本与删页清理）。`matchesIndexedPageContent` 为旧采集断点兼容全量原文哈希和增量的元数据加正文哈希 |
 | `rebuild.ts` | `rebuildDatabaseFromVault`：从 vault 全量重建 SQLite 内容索引与来源侧车关联。未决操作、已发布但还未收尾的采集和未写回的来源关联均阻止清空索引 |

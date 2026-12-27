@@ -152,7 +152,8 @@ export async function listStagedVaultFiles(): Promise<string[]> {
 
 /**
  * 在 `sinceSha..HEAD` 提交范围内查找 commit message 含给定标记的提交，
- * 返回其 SHA；找不到返回 null。`sinceSha` 为空/未提供时检索全部 log。
+ * 查到返回 SHA，查询成功但未命中返回 null。查询异常必须上抛，保留 pending 等待重查。
+ * `sinceSha` 为空/未提供时检索全部 log。
  *
  * 供崩溃恢复用：并发调度下本 changeset 的提交可能已不是 HEAD（崩溃后
  * 其他任务又正常提交过），标记必须在 preHead 之后的整个范围内查找。
@@ -162,22 +163,16 @@ export async function findCommitWithMarker(
   sinceSha?: string
 ): Promise<string | null> {
   const git = getVaultGit();
-  try {
-    const range = sinceSha ? [`${sinceSha}..HEAD`] : [];
-    const raw = await git.raw(['log', ...range, '--pretty=format:%H%x1f%s']);
-    for (const line of raw.split('\n')) {
-      if (!line.trim()) continue;
-      const idx = line.indexOf('\x1f');
-      if (idx < 0) continue;
-      const sha = line.slice(0, idx);
-      const subject = line.slice(idx + 1);
-      if (subject.includes(marker)) return sha;
-    }
-    return null;
-  } catch {
-    // 空仓库（无 HEAD）或非法 range → 视为未找到
-    return null;
+  const range = sinceSha ? [`${sinceSha}..HEAD`] : [];
+  const raw = await git.raw(['log', ...range, '--pretty=format:%H%x1f%s']);
+  for (const line of raw.split('\n')) {
+    const idx = line.indexOf('\x1f');
+    if (idx < 0) continue;
+    const sha = line.slice(0, idx);
+    const subject = line.slice(idx + 1);
+    if (subject.includes(marker)) return sha;
   }
+  return null;
 }
 
 /** 持有 vault 锁。只恢复 Saga 改写的文件，独立保存的原件和来源文件仅撤销暂存。 */
