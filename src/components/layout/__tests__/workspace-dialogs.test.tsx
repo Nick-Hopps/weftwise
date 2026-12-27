@@ -132,6 +132,8 @@ it('手机从侧栏连续两次转到设置，退出后均回到菜单入口', a
   render(<QueryClientProvider client={new QueryClient()}><Navigation /></QueryClientProvider>);
   const menu = screen.getByText('Menu');
   menu.focus();
+  const returned = vi.fn();
+  menu.addEventListener('focus', returned);
   for (let i = 0; i < 2; i++) {
     fireEvent.click(menu);
     const open = screen.getByText('Open settings');
@@ -139,9 +141,33 @@ it('手机从侧栏连续两次转到设置，退出后均回到菜单入口', a
     fireEvent.click(open);
     await screen.findByRole('searchbox');
     expect(document.activeElement).toBe(screen.getByRole('dialog').querySelector('header button'));
+    expect(returned).toHaveBeenCalledTimes(i);
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     expect(document.activeElement).toBe(menu);
+    expect(returned).toHaveBeenCalledTimes(i + 1);
   }
+});
+
+it('下层弹窗没有关闭时，设置退出后仍把焦点还给下层按钮', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+  function Underlay() {
+    const ref = useDialogFocus(true);
+    return <div ref={ref}><button type="button" data-initial-focus>Trigger</button></div>;
+  }
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Underlay />
+      <SettingsEntry />
+    </QueryClientProvider>,
+  );
+  const trigger = screen.getByText('Trigger');
+  expect(document.activeElement).toBe(trigger);
+  act(() => useUIStore.getState().openSettingsDialog());
+  await screen.findByRole('searchbox');
+  expect(trigger.closest('[inert]')).not.toBeNull();
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  expect(trigger.closest('[inert]')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
 });
 
 it('手机提问可以使用建议填入问题，点遮罩关闭后焦点回到入口', async () => {
