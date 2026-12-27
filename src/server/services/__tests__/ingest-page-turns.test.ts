@@ -42,6 +42,25 @@ async function setup() {
   return { jobs, subject, subjects, checkpoints, db: getRawDb(), begin, claim };
 }
 
+it('排队后再读缓存页也必须等在写的任务交还锁，独立新页不受影响', async () => {
+  const { claim, subject } = await setup();
+  const { beginIngestPages } = await import('../ingest-page-turns');
+  const { acquireVaultLock } = await import('../../wiki/vault-mutex');
+  const readPage = vi.fn(async () => null);
+  const ctx = { job: claim(), subject, cancelled: () => false, overlay: { readPage } } as unknown as AgentContext;
+  const turns = beginIngestPages(ctx, ['cached', 'fresh'], new Map([['cached', null]]), []);
+  const release = await acquireVaultLock();
+  const cached = turns.start(0);
+  try {
+    await expect(turns.start(1)).resolves.toBeNull();
+    expect(readPage.mock.calls).toEqual([[subject.slug, 'fresh']]);
+  } finally {
+    release();
+  }
+  await expect(cached).resolves.toBeNull();
+  expect(readPage.mock.calls).toEqual([[subject.slug, 'fresh'], [subject.slug, 'cached']]);
+});
+
 it.each(['ENAMETOOLONG', 'EACCES'])('读取计划目标时仅路径超长需重新规划（%s）', async code => {
   const { claim, subject } = await setup();
   const { beginIngestPages } = await import('../ingest-page-turns');

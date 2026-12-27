@@ -50,12 +50,22 @@ function readStopped(subject: Subject, id: string, restartAttempt?: number) {
   return { job, params, lease, refs, multi };
 }
 
+/** 已持锁。继续和删除不能替自己解除发布保护，其他写者的临时稿则必须先恢复。 */
+async function recoverOtherPublications(subject: Subject, id: string) {
+  if (jobs.getJob(id)?.subjectId !== subject.id) throw new CancelledIngestError('not-found');
+  if (getRawDb().prepare("SELECT 1 FROM operations WHERE job_id = ? AND status = 'pending'").get(id)) {
+    throw new CancelledIngestError('changed');
+  }
+  await recoverPendingOperations();
+}
+
 export async function resumeStoppedIngest(
   subject: Subject, id: string, { allowRestart, restartAttempt }: { allowRestart: boolean; restartAttempt?: number },
 ) {
   const release = await acquireVaultLock();
   let created: string | undefined;
   try {
+    await recoverOtherPublications(subject, id);
     const db = getRawDb();
     return db.transaction(() => {
       const { job, params, refs, multi } = readStopped(subject, id, restartAttempt);
@@ -64,7 +74,9 @@ export async function resumeStoppedIngest(
       }
       const provenance = parseResearchProvenance(params.researchProvenance);
       if (params.researchProvenance !== undefined && !provenance) throw new CancelledIngestError('changed');
-      let restart = restartAttempt !== undefined || !jobs.isCancelRequested(id) || !getProgress(id);
+      // 失败后再取消仍保留原始错误。有些冲突发生在写入页面基准之前，不能只看断点。
+      const reason = jobs.ingestRestartReason(job);
+      let restart = restartAttempt !== undefined || !!reason || !jobs.isCancelRequested(id) || !getProgress(id);
       // 上一次校验后可能在排队期间再次停止，最新事件只有 job:retrying。
       const previous = params.resumeSourceVersions;
       const original = multi && !restart
@@ -114,7 +126,7 @@ export async function resumeStoppedIngest(
           restart = true;
         }
       }
-      if (restart && !allowRestart) throw new CancelledIngestError('restart-required');
+      if (restart && !allowRestart) throw new CancelledIngestError(reason ?? 'restart-required');
       if (restart) deleteCheckpoints(id);
       if (multi) params.resumeSourceVersions = versions;
       if (refetchUrl) {
@@ -156,11 +168,7 @@ export async function deleteCancelledIngest(subject: Subject, id: string) {
   let staged: StagedVaultPaths | undefined;
   try {
     const db = getRawDb();
-    // 删除请求不能顺便解除本任务自己的发布保护。先拒绝它，其他任务的暂存内容须在写入前恢复。
-    if (db.prepare("SELECT 1 FROM operations WHERE job_id = ? AND subject_id = ? AND status = 'pending'").get(id, subject.id)) {
-      throw new CancelledIngestError('changed');
-    }
-    await recoverPendingOperations();
+    await recoverOtherPublications(subject, id);
     const result = db.transaction(() => {
       const { params, refs, lease } = readStopped(subject, id);
       // 已落盘但还未随 Wiki 提交的核查快照也属于本任务。值为 null 的外部原件仅被引用。

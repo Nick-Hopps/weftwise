@@ -83,6 +83,35 @@ async function setup(names: string[], parallel = 2, fromUrl = false) {
   return { subject, queued, vault, run, getJobEvents, db: getRawDb() };
 }
 
+it('Worker 重试前先排除未提交的页面，复用有效断点且不重新请求规划和写作', async () => {
+  const { subject, db, queued, run, vault } = await setup(['alpha']);
+  const { putCheckpoint } = await import('../../db/repos/checkpoints-repo');
+  const { getVaultHead, getVaultGit } = await import('../../git/git-service');
+  const { id } = queued[0].job;
+  const target = 'wiki/' + subject.slug + '/alpha.md';
+  const content = '---\ntitle: Alpha\n---\n\n已保存的首稿';
+  putCheckpoint(id, 'plan', '', { plan: { pages: [{ slug: 'alpha', title: 'Alpha', sourceRefs: [] }] } });
+  putCheckpoint(id, 'page-state', 'alpha', { attempt: 1, base: null });
+  putCheckpoint(id, 'writer-page', 'alpha', { action: 'create', path: target, content });
+  db.prepare('UPDATE jobs SET attempt_count = 1 WHERE id = ?').run(id);
+  db.prepare(`INSERT INTO operations(id,job_id,subject_id,pre_head,changeset_json,status)
+    VALUES('temporary', 'other', ?, ?, ?, 'pending')`).run(subject.id, await getVaultHead(),
+    JSON.stringify([{ action: 'create', path: target, content: '未完成的稿件' }]));
+  mkdirSync(join(vault, 'wiki', subject.slug), { recursive: true });
+  writeFileSync(join(vault, target), '未完成的稿件');
+  await getVaultGit().add(target);
+  model.mockImplementation(async ({ skill, input }) => {
+    if (skill.id === 'ingest-enricher') return { output: { action: 'create', path: target, content: input.draftContent } };
+    if (skill.id === 'ingest-verifier') return { output: { edits: [] } };
+    throw new Error('Unexpected skill ' + skill.id);
+  });
+  const [job] = await run();
+  expect(job, job.resultJson ?? '').toMatchObject({ status: 'completed', attemptCount: 2 });
+  expect(model.mock.calls.map(([args]) => args.skill.id)).toEqual(['ingest-enricher', 'ingest-verifier']);
+  expect(readFileSync(join(vault, target), 'utf8')).toContain('已保存的首稿');
+  expect(db.prepare("SELECT status FROM operations WHERE id='temporary'").pluck().get()).toBe('rolled-back');
+});
+
 it('两个同主题任务同时提交，Wiki、Git、清单和来源各自完整，重算元页不重复调用模型', async () => {
   const names = ['alpha', 'beta'];
   const { subject, queued, vault, run, getJobEvents, db } = await setup(names);

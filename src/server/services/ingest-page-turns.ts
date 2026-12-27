@@ -9,6 +9,7 @@ import { getPageBySlug } from '../db/repos/pages-repo';
 import { parseFrontmatter } from '../wiki/frontmatter';
 import { contentHash, matchesIndexedPageContent } from '../wiki/indexer';
 import { assertCanonicalPageSlug, META_PAGE_SLUGS } from '../wiki/page-identity';
+import { acquireVaultWriteLock } from '../wiki/vault-mutex';
 import { readPageRawInSubject } from '../wiki/wiki-store';
 
 export class IngestPageConflictError extends Error {
@@ -34,7 +35,21 @@ export function assertIngestPageBases(subject: Subject, bases: PageBases) {
   }
 }
 
-/** 在继续入队与 Worker 恢复两处核对，防止排队期间另一任务刚提交。 */
+/** 等待写者提交或回滚后再核对基准。锁只覆盖文件读取，不等待模型或同页队列。 */
+async function withCommittedPages<T>(read: () => T | Promise<T>): Promise<T> {
+  const release = await acquireVaultWriteLock();
+  try {
+    return await read();
+  } finally {
+    release();
+  }
+}
+
+export function loadCommittedPageBases(subject: Subject, job: Job) {
+  return withCommittedPages(() => resumePageBases(subject, job));
+}
+
+/** 调用方已持锁。在继续入队与 Worker 恢复两处核对，防止排队期间另一任务刚提交。 */
 export function resumePageBases(subject: Subject, job: Job): PageBases {
   const { states, legacy } = ingestPageStates(job.id);
   const bases: PageBases = new Map();
@@ -116,11 +131,13 @@ export function beginIngestPages(
     },
     async start(index) {
       const slug = slugs[index];
-      const page = await ctx.overlay.readPage(subject.slug, slug).catch((error: NodeJS.ErrnoException) => {
+      const read = () => ctx.overlay.readPage(subject.slug, slug).catch((error: NodeJS.ErrnoException) => {
         // 目录分段合法时，完整路径仍有可能超过当前文件系统的限制。
         if (error.code === 'ENAMETOOLONG') throw new InvalidIngestPlanError();
         throw error;
       });
+      // 继续入队后还可能等待同页任务，到真正使用缓存时也要避开正在回滚的写者。
+      const page = bases.has(slug) ? await withCommittedPages(read) : await read();
       const base = page ? contentHash(page.markdown) : null;
       const pos = existingPages.findIndex(p => p.slug === slug);
       if ((bases.has(slug) && bases.get(slug) !== base) || (!page && pos !== -1)) {

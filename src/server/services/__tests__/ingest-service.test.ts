@@ -150,6 +150,8 @@ const mockPageStates = vi.hoisted(() => vi.fn(() => ({
   states: [] as { slug: string; data: string }[], legacy: [],
 })));
 vi.mock('../../db/repos/checkpoints-repo', () => ({ ingestPageStates: mockPageStates }));
+const mockReleaseVault = vi.hoisted(() => vi.fn());
+vi.mock('../../wiki/vault-mutex', () => ({ acquireVaultWriteLock: async () => mockReleaseVault }));
 vi.mock('../../wiki/wiki-store', () => ({ readPageRawInSubject: () => null }));
 const mockCheckpointClear = vi.fn();
 const mockCitedSources = vi.fn<() => import('../../agents/types').CitedSource[]>(() => []);
@@ -239,6 +241,7 @@ describe('ingest-service', () => {
     mockSubjectState.descriptionGenerated = false;
     mockLoadedKind = 'raw';
     mockCheckpointHasAny = false;
+    mockReleaseVault.mockClear();
     mockCheckpointClear.mockClear();
     mockUpdateSourceChunks.mockClear();
     mockUpdateSourcePresentation.mockClear();
@@ -925,6 +928,7 @@ describe('ingest-service', () => {
       paramsJson: JSON.stringify({ sourceId: 'url-src', filename: 'web-example.html', subjectId: 's1' }),
     };
     await expect(handlers.get('ingest')!(job, vi.fn())).rejects.toMatchObject({ code: 'ingest-page-changed' });
+    expect(mockReleaseVault).toHaveBeenCalledTimes(1);
     expect(mockRunPipeline).not.toHaveBeenCalled();
     expect(mockCheckpointClear).not.toHaveBeenCalled();
   });

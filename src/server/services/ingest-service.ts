@@ -60,7 +60,7 @@ import { buildReadingPathEntry, readReadingPath } from '../reading-path/store';
 import { repairOrder } from '../reading-path/order';
 import { computeReadingPath, type ReadingPathMode, type ReadingPathPage } from './reading-path-service';
 import { createIngestSummaries, refreshPendingPathSummaries, withCancelSignal } from './reading-path-pending';
-import { assertIngestPageBases, beginIngestPages, resumePageBases } from './ingest-page-turns';
+import { assertIngestPageBases, beginIngestPages, loadCommittedPageBases } from './ingest-page-turns';
 import { tryEnqueueReadingPath } from './reading-path-enqueue';
 import {
   renderIndexPage,
@@ -281,7 +281,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   const cachedPlan = checkpoint.getPlan();
   if (cachedPlan !== undefined && ingestPlanPageCount(cachedPlan) === null) throw new InvalidIngestPlanError();
   // 即使单 URL 重抓需要丢弃断点，也要先识别冲突，不能因自动重试额外消耗模型额度。
-  const pageBases = hadCheckpoint ? resumePageBases(subject, job) : new Map<string, string | null>();
+  const pageBases = hadCheckpoint ? await loadCommittedPageBases(subject, job) : new Map<string, string | null>();
   const canReuseCheckpoint = loadedKind !== 'url';
   if (!canReuseCheckpoint && hadCheckpoint) {
     checkpoint.clear();
