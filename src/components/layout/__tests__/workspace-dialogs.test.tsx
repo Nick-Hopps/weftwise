@@ -412,6 +412,31 @@ it('桌面问答进入首帧之前已按触发点定位，不先在默认角落�
   expect(screen.getByRole('dialog').style.top).toBe(position!.y + 'px');
 });
 
+it('恢复有研究提纲的问答时，焦点回到普通问题并保留两处编辑', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.includes('/api/conversations/demo')) return Response.json({ messages: [] });
+    if (url.includes('/api/pending-actions?')) return Response.json({ actions: [{
+      actionId: 'proposal', conversationId: 'demo', kind: 'workflow', status: 'pending',
+      operation: 'workflow-research-start', summary: 'Study motion', affectedPages: [], warnings: [],
+      research: { brief: 'Motion', webSearch: false, webSearchConfigured: true },
+    }] });
+    return Response.json([]);
+  }));
+  useUIStore.setState({ currentSubjectId: 'demo', currentSubjectSlug: 'demo', currentConversationId: 'demo' });
+  render(<QueryClientProvider client={new QueryClient()}><AskAiFloatingPanel /></QueryClientProvider>);
+  act(() => useUIStore.getState().openAskAi());
+  const brief = await screen.findByRole('textbox', { name: 'Research brief' });
+  const question = screen.getByRole('textbox', { name: 'Ask a question…' });
+  fireEvent.change(brief, { target: { value: 'Updated brief' } });
+  fireEvent.change(question, { target: { value: 'My question' } });
+  act(() => useUIStore.getState().minimizeAskAi());
+  fireEvent.click(screen.getByRole('button', { name: 'Restore conversation' }));
+  expect(document.activeElement).toBe(question);
+  expect(screen.getByDisplayValue('Updated brief')).toBe(brief);
+  expect(screen.getByDisplayValue('My question')).toBe(question);
+});
+
 it('问答的内层菜单先收起，按一次 Esc 不会关掉外层', async () => {
   vi.stubGlobal('matchMedia', (q: string) => ({ matches: !q.includes('reduced'), addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('TransitionEvent', Event);

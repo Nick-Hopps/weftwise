@@ -76,7 +76,7 @@ export function AskAiFloatingPanel({
   }, [open, subjectId, mountedFor]);
 
   useEffect(() => {
-    if (open) panelRef.current?.querySelector('textarea')?.focus({ preventScroll: true });
+    if (open) panelRef.current?.querySelector<HTMLTextAreaElement>('textarea[data-initial-focus]')?.focus({ preventScroll: true });
   }, [invocationId, open, panelRef]);
 
   useEffect(() => {
