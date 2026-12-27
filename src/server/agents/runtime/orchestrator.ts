@@ -229,13 +229,11 @@ export async function runPipeline(opts: {
         // 断点续传：命中已写页则跳过 LLM（fanout 是书本级最贵步骤）——不产生调用，不预扣。
         if (step.checkpointAs && slug) {
           const cached = readStageCheckpoint(opts.ctx.checkpoint, step.checkpointAs, slug);
-          if (cached && (stages.length > 1 || opts.beginPages) && isPlainObject(carry) &&
-            cached.path !== buildWikiPath(String(carry.subjectSlug), slug)) {
-            // 旧断点可能带错页的路径，后续稿也不能再沿用。
-            opts.ctx.emit('ingest:warn', 'Discarding mismatched page checkpoint', { slug, path: cached.path });
-            for (const { checkpointAs } of stages.slice(stage)) {
-              if (checkpointAs) opts.ctx.checkpoint?.deleteStagePage(checkpointAs, slug);
-            }
+          const expectedPath = (stages.length > 1 || opts.beginPages) && isPlainObject(carry)
+            ? buildWikiPath(String(carry.subjectSlug), slug) : undefined;
+          if (expectedPath && cached?.path !== expectedPath) {
+            if (cached) opts.ctx.emit('ingest:warn', 'Discarding mismatched page checkpoint', { slug, path: cached.path });
+            discardDependentDrafts(opts.ctx, slug, step.checkpointAs, !!cached);
           } else if (cached) {
             const cachedPath = cached.path;
             if (cachedPath && claimedPaths.has(cachedPath)) {
@@ -501,6 +499,36 @@ function restoreCheckpointAttachments(
   entry: ChangesetEntry,
 ): void {
   for (const asset of entry.attachments ?? []) upsertPending(pending, asset);
+}
+
+/** 即使自定义技能分批执行，旧增强稿和核查稿也只能跟随其原始上游稿件复用。 */
+function discardDependentDrafts(
+  ctx: AgentContext, slug: string, kind: NonNullable<PageStep['checkpointAs']>, mismatch: boolean,
+) {
+  const ck = ctx.checkpoint;
+  if (!ck) return;
+  // 从下游往回删。中途被取消时，旧上游仍会触发同一检查。分节中断没有完整初稿，保留可续写的章节。
+  if (kind === 'supplement-page') {
+    if (mismatch) ck.deleteStagePage(kind, slug);
+    return;
+  }
+  if (ck.getVerifierPage(slug)) ck.deleteStagePage('verifier-page', slug);
+  if (kind !== 'verifier-page' && ck.getEnricherPage(slug)) ck.deleteStagePage('enricher-page', slug);
+  if (kind === 'writer-page' && mismatch) {
+    ck.deleteWriterStage(slug);
+    ck.deleteStagePage('writer-page', slug);
+  }
+  // 核查引用先于整页断点落盘，重做该页时只移除它自己的旧关联。
+  if (!ctx.citedSources?.size) return;
+  let changed = false;
+  for (const [url, source] of ctx.citedSources) {
+    if (!source.citedBy.includes(slug)) continue;
+    changed = true;
+    const citedBy = source.citedBy.filter(page => page !== slug);
+    if (citedBy.length) ctx.citedSources.set(url, { ...source, citedBy });
+    else ctx.citedSources.delete(url);
+  }
+  if (changed) ck.putCitedSources([...ctx.citedSources.values()]);
 }
 
 function readStageCheckpoint(ck: AgentContext['checkpoint'], kind: 'writer-page' | 'enricher-page' | 'verifier-page' | 'supplement-page', slug: string): ChangesetEntry | undefined {

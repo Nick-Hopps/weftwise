@@ -1506,6 +1506,45 @@ describe('采集多页流水线', () => {
     expect(ctx.emit).toHaveBeenCalledWith('ingest:reused', expect.any(String), { slug: 'a', stage: 'verifier-page' });
   });
 
+  it.each(['错位初稿', '缺失初稿', '错位增强'] as const)('整批技能遇到%s时不复用旧核查稿及其独占引用', async kind => {
+    const { buildIngestSteps } = await import('../../../services/ingest-service');
+    const { ctx, checkpoint } = await prepare(['a', 'b']);
+    const steps = buildIngestSteps({
+      inline: true, level: 'standard', carryKeys: ['subjectSlug', 'existingPages'], needsBatchOverlay: true,
+    });
+    checkpoint.putWriterPage('a', page('a', '初稿 A'));
+    checkpoint.putEnricherPage('a', page('a', '增强 A'));
+    checkpoint.putVerifierPage('a', page('a', '核查 A'));
+    if (kind !== '缺失初稿') checkpoint.putWriterPage('b', page(kind === '错位初稿' ? 'a' : 'b', '初稿 B'));
+    checkpoint.putEnricherPage('b', page(kind === '错位增强' ? 'a' : 'b', '旧增强 B'));
+    checkpoint.putVerifierPage('b', page('b', '旧核查 B'));
+    const source = { url: 'https://example.org/1', citedBy: ['a', 'b'], title: 'shared', fallbackContent: '1' };
+    ctx.citedSources = new Map([
+      [source.url, source],
+      ['https://example.org/2', { ...source, url: 'https://example.org/2', citedBy: ['b'] }],
+    ]);
+    checkpoint.putCitedSources([...ctx.citedSources.values()]);
+    mockRun.mockReset().mockImplementation(async ({ skill, input }) => {
+      expect(input.slug).toBe('b');
+      if (skill.id === 'ingest-writer') return { output: '新初稿 B' };
+      expect(input.draftContent).toContain(kind === '错位增强' ? '初稿 B' : '新初稿 B');
+      return { output: page('b', '新增强 B') };
+    });
+    mockRunPageVerification.mockReset().mockImplementation(async ({ input }) => {
+      expect(input.content).toContain('新增强 B');
+      return { output: page('b', '新核查 B') };
+    });
+    await runPipeline({
+      ctx, steps, resolveSkill: stubSkill, initialInput: { subjectSlug: 'general', existingPages: [] },
+      beginPages: () => ({ blocked: new Set<number>(), start: async () => null, refresh: vi.fn(), wait: vi.fn() }),
+    });
+    expect(ctx.pending.entries.map(e => e.content)).toEqual(['核查 A', '新核查 B']);
+    expect(mockRun).toHaveBeenCalledTimes(kind === '错位增强' ? 1 : 2);
+    expect(mockRunPageVerification).toHaveBeenCalledTimes(1);
+    expect(checkpoint.getCitedSources()).toEqual([{ ...source, citedBy: ['a'] }]);
+    expect([...ctx.citedSources.values()]).toEqual(checkpoint.getCitedSources());
+  });
+
   it('拒绝计划内重复路径，未启动正文或下游请求', async () => {
     const { run, ctx } = await prepare(['dup', 'dup']);
     mockRun.mockReset();
