@@ -164,6 +164,59 @@ it('两个同主题任务同时提交，Wiki、Git、清单和来源各自完整
   }
 }, 12000);
 
+it.each(['临时路线摘要回滚', '只改正文', '只改路线摘要', '持锁前改路线摘要'])('排序期间%s，只用已提交的旧页并保留最新相对顺序', async change => {
+  const { run, subject, vault, db } = await setup(['alpha']);
+  const { indexTouchedPages } = await import('../../wiki/indexer');
+  const { buildReadingPathEntry } = await import('../../reading-path/store');
+  const { commitVaultChanges } = await import('../../git/git-service');
+  const pages = ['a', 'b'];
+  const file = (slug: string) => 'wiki/' + subject.slug + '/' + slug + '.md';
+  const content = (slug: string, note: string, body: string) =>
+    '---\ntitle: ' + slug + '\nsummary: 摘要\npathSummary: ' + note + '\n---\n\n' + body;
+  mkdirSync(join(vault, 'wiki', subject.slug), { recursive: true });
+  for (const slug of pages) writeFileSync(join(vault, file(slug)), content(slug, '已提交', '正文'));
+  indexTouchedPages(subject.id, pages);
+  const order = buildReadingPathEntry(subject.slug, pages, false);
+  mkdirSync(join(vault, '.llm-wiki/reading-path', subject.slug), { recursive: true });
+  writeFileSync(join(vault, order.path), order.content!);
+  const head = await commitVaultChanges('seed', [...pages.map(file), order.path]);
+  const update = async () => {
+    const raw = change === '只改正文' ? content('a', '已提交', '新正文') : content('a', '新路线摘要', '正文');
+    writeFileSync(join(vault, file('a')), raw);
+    indexTouchedPages(subject.id, ['a']);
+    await commitVaultChanges('update', [file('a')]);
+  };
+  if (change === '临时路线摘要回滚') summaries.mockImplementationOnce(async () => {
+    const entry = { action: 'update', path: file('a'), content: content('a', '临时稿', '正文') };
+    db.prepare(`INSERT INTO operations(id,job_id,subject_id,pre_head,changeset_json,status)
+      VALUES('temporary','other',?,?,?,'pending')`).run(subject.id, head, JSON.stringify([entry]));
+    writeFileSync(join(vault, entry.path), entry.content);
+    return new Map();
+  });
+  if (change === '持锁前改路线摘要') beforeCommit.mockImplementationOnce(update);
+  sort.mockImplementationOnce(async () => {
+    if (change === '只改正文' || change === '只改路线摘要') await update();
+    return { order: ['b', 'alpha', 'a'], mode: 'full', warnings: [] };
+  });
+  model.mockImplementation(async ({ skill, input }) => {
+    if (skill.id === 'ingest-planner') return { output: { plan: { pages: [{ slug: 'alpha', title: 'Alpha', sourceRefs: [] }] } } };
+    if (skill.id === 'ingest-writer') return { output: '新增正文' };
+    if (skill.id === 'ingest-enricher') return { output: { action: 'create', path: file('alpha'), content: input.draftContent } };
+    if (skill.id === 'ingest-verifier') return { output: { edits: [] } };
+    throw new Error('Unexpected skill ' + skill.id);
+  });
+  const [job] = await run();
+  expect(job.status, job.resultJson ?? '').toBe('completed');
+  expect(sort).toHaveBeenCalledOnce();
+  expect(sort.mock.calls[0][0].pages).toContainEqual(expect.objectContaining({ slug: 'a', pathSummary: '已提交' }));
+  expect(model).toHaveBeenCalledTimes(4);
+  const latest: string[] = JSON.parse(readFileSync(join(vault, order.path), 'utf8')).order;
+  expect(latest).toHaveLength(3);
+  expect(latest).toContain('alpha');
+  if (change !== '临时路线摘要回滚') expect(latest.filter(slug => slug !== 'alpha')).toEqual(pages);
+  if (change === '持锁前改路线摘要') expect(beforeCommit).toHaveBeenCalledTimes(2);
+});
+
 it.each(['标题', '摘要', '阅读顺序'])('写入目录前复查%s，混合快照只重算元页', async changed => {
   const { subject, vault, db, run } = await setup(['alpha']);
   const { indexTouchedPages } = await import('../../wiki/indexer');

@@ -150,6 +150,7 @@ const mockPageStates = vi.hoisted(() => vi.fn(() => ({
   states: [] as { slug: string; data: string }[], legacy: [],
 })));
 vi.mock('../../db/repos/checkpoints-repo', () => ({ ingestPageStates: mockPageStates }));
+vi.mock('../../db/repos/operations-repo', () => ({ pageReadVersion: () => '' }));
 const mockReleaseVault = vi.hoisted(() => vi.fn());
 vi.mock('../../wiki/vault-mutex', () => ({ acquireVaultWriteLock: async () => mockReleaseVault }));
 vi.mock('../../wiki/wiki-store', () => ({ readPageRawInSubject: () => null }));

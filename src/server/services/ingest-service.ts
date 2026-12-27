@@ -60,7 +60,7 @@ import { buildReadingPathEntry, readReadingPath } from '../reading-path/store';
 import { repairOrder } from '../reading-path/order';
 import { computeReadingPath, type ReadingPathMode, type ReadingPathPage } from './reading-path-service';
 import { createIngestSummaries, refreshPendingPathSummaries, withCancelSignal } from './reading-path-pending';
-import { assertIngestPageBases, beginIngestPages, loadCommittedPageBases, withCommittedPages } from './ingest-page-turns';
+import { assertIngestPageBases, beginIngestPages, loadCommittedPageBases, readCommittedPage, withCommittedPages } from './ingest-page-turns';
 import { tryEnqueueReadingPath } from './reading-path-enqueue';
 import {
   renderIndexPage,
@@ -538,20 +538,21 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   };
 });
 
-type IndexPage = { slug: string; title: string; summary: string; tags: string[] };
+// 存量页的索引版本覆盖正文和 pathSummary，避免用过期建议重排其他任务刚更新的旧页。
+type IndexPage = { slug: string; title: string; summary: string; tags: string[]; contentHash?: string };
 // 本地文件读取与模型调用分开限流。元页冲突只在写入之前重算，避免持续改写时无限重试。
 const STORED_PAGE_READ_CONCURRENCY = 8;
 const INGEST_METADATA_RETRIES = 4;
 
 /** 计划决定本批的页序。正文更新可能保留先前的标题，元数据以最终稿为准。 */
 function mergePagesForIndex(
-  existing: Array<{ slug: string; title: string; summary: string | null; tags?: string[] }>,
+  existing: Array<{ slug: string; title: string; summary: string | null; tags?: string[]; contentHash?: string }>,
   planPages: Array<{ slug: string; title: string; summary?: string }>,
   pending: ReadonlyMap<string, IndexPage>,
 ): IndexPage[] {
   const bySlug = new Map<string, IndexPage>();
   for (const p of existing) {
-    bySlug.set(p.slug, { slug: p.slug, title: p.title, summary: p.summary ?? '', tags: p.tags ?? [] });
+    bySlug.set(p.slug, { slug: p.slug, title: p.title, summary: p.summary ?? '', tags: p.tags ?? [], contentHash: p.contentHash });
   }
   for (const p of planPages) {
     bySlug.set(p.slug, pending.get(p.slug) ?? bySlug.get(p.slug)
@@ -596,13 +597,13 @@ async function finalizeIngest(
   const pending = pendingIndexPages(ctx);
   const currentPages = () => mergePagesForIndex(pagesRepo.getAllPages(ctx.subject.id), args.planPages, pending);
   const cites = ctx.citedSources ? [...ctx.citedSources.values()] : [];
-  const orderingPages = await withCommittedPages(() => {
+  const { orderingPages, previous } = await withCommittedPages(() => {
     if (ctx.cancelled()) throw new AgentCancelled();
     args.assertArticlesCurrent();
-    return currentPages();
+    return { orderingPages: currentPages(), previous: readReadingPath(ctx.subject.slug) };
   });
   const [suggestion, extractedByUrl] = await joinConcurrent([
-    resolveIngestReadingPath(ctx, orderingPages, args.wikiLanguage, pending, args.early),
+    resolveIngestReadingPath(ctx, orderingPages, args.wikiLanguage, pending, args.early, previous),
     extractCitations(ctx, cites),
   ]);
   if (ctx.cancelled()) throw new AgentCancelled();
@@ -739,8 +740,8 @@ async function resolveIngestReadingPath(
   wikiLanguage: string,
   pending: ReadonlyMap<string, IndexPage>,
   early: ReturnType<typeof createIngestSummaries>,
+  previous: ReturnType<typeof readReadingPath>,
 ): Promise<IngestOrderSuggestion> {
-  const previous = readReadingPath(ctx.subject.slug);
   const warn = (message: string) => ctx.emit('ingest:warn', message);
   // 本批页使用刚生成的摘要，存量页的只读文件访问可以与摘要生成重叠。
   const [{ summaries, createdSlugs }, previousSummaries] = await joinConcurrent([
@@ -749,7 +750,7 @@ async function resolveIngestReadingPath(
       if (pending.has(page.slug)) return;
       early.assertCanDispatch();
       try {
-        const existing = await ctx.overlay.readPage(ctx.subject.slug, page.slug);
+        const existing = await readCommittedPage(ctx.subject, page.slug, () => ctx.overlay.readPage(ctx.subject.slug, page.slug));
         return existing ? parseFrontmatter(existing.markdown).data.pathSummary : undefined;
       } catch (error) {
         // 在等其余读取完成之前通知摘要执行者，避免它们继续领页或重试。

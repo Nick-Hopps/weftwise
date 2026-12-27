@@ -46,6 +46,17 @@ export async function withCommittedPages<T>(read: () => T | Promise<T>): Promise
   }
 }
 
+/** 独立页并行读取，遇到未决操作或读取期间开始的发布，再等写者提交或回滚后重读。 */
+export async function readCommittedPage<T>(subject: Subject, slug: string, read: () => Promise<T>): Promise<T> {
+  const path = buildWikiPath(subject.slug, slug);
+  const version = pageReadVersion(subject.id, path);
+  if (version !== null) {
+    const page = await read();
+    if (version === pageReadVersion(subject.id, path)) return page;
+  }
+  return withCommittedPages(read);
+}
+
 export function loadCommittedPageBases(subject: Subject, job: Job) {
   return withCommittedPages(() => resumePageBases(subject, job));
 }
@@ -137,13 +148,7 @@ export function beginIngestPages(
         if (error.code === 'ENAMETOOLONG') throw new InvalidIngestPlanError();
         throw error;
       });
-      // 首次写作通常可直接并行读取。已有断点、同页写入或读到一半发生发布时，持锁再读。
-      const path = buildWikiPath(subject.slug, slug);
-      const version = bases.has(slug) ? null : pageReadVersion(subject.id, path);
-      let page = version === null ? await withCommittedPages(read) : await read();
-      if (version !== null && version !== pageReadVersion(subject.id, path)) {
-        page = await withCommittedPages(read);
-      }
+      const page = bases.has(slug) ? await withCommittedPages(read) : await readCommittedPage(subject, slug, read);
       const base = page ? contentHash(page.markdown) : null;
       const pos = existingPages.findIndex(p => p.slug === slug);
       if ((bases.has(slug) && bases.get(slug) !== base) || (!page && pos !== -1)) {
