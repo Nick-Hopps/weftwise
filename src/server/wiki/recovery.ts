@@ -24,6 +24,7 @@
 
 import { getVaultHead, findCommitWithMarker } from '../git/git-service';
 import { getRawDb } from '../db/client';
+import { getJob } from '../db/repos/jobs-repo';
 import {
   deleteCheckpoint, getIngestPublication, incompleteSourcePublications, recordIngestPublication,
 } from '../db/repos/checkpoints-repo';
@@ -164,8 +165,22 @@ export async function recoverPendingOperation(
   const headSha = await getVaultHead();
   if (headSha === changeset.preHead) {
     // 分支 2：commit 从未真正发生（或没有留下痕迹），vault 仍在 preHead → 常规回滚。
-    const legacy = !getIngestPublication(changeset.jobId, changeset.id);
-    await rollbackChangeset(changeset, legacy ? { extraStagePaths: legacySnapshotPaths(changeset) } : undefined);
+    const job = getJob(changeset.jobId);
+    if (job?.type === 'ingest' && job.subjectId === changeset.subjectId
+      && !getIngestPublication(changeset.jobId, changeset.id)) {
+      const params = JSON.parse(job.paramsJson);
+      const refs = Array.isArray(params.sources) ? params.sources : [params];
+      await rollbackChangeset(changeset, {
+        ingest: true,
+        extraStagePaths: legacySnapshotPaths(changeset),
+        legacySourceIds: [
+          ...refs.flatMap((ref: { sourceId?: string }) => typeof ref?.sourceId === 'string' ? [ref.sourceId] : []),
+          ...Object.keys(params.webSnapshots ?? {}),
+        ],
+      });
+    } else {
+      await rollbackChangeset(changeset);
+    }
     return 'rolled-back';
   }
 

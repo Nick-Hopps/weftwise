@@ -200,15 +200,56 @@ it.each([false, true])('另一个页面先拿到写锁也必须先恢复上个�
   });
 });
 
+it.each(['文件清理', '重建索引'])('回滚期间%s失败仍保持 pending 和来源清单，故障解除后可再次恢复', async stage => {
+  const { subject, cs, applyChangeset, vault, db, checkpoints } = await setup();
+  const { saveRawSource, updateSourcePageLinks } = await import('../../sources/source-store');
+  const { linkPageSource, unlinkPageSource } = await import('../../db/repos/sources-repo');
+  const { acquireVaultWriteLock } = await import('../../wiki/vault-mutex');
+  const git = await import('../../git/git-service');
+  const index = await import('../../wiki/indexer');
+  const source = saveRawSource(subject, 'new.md', '必须回滚');
+  const failure = new Error(stage === '文件清理' ? 'EACCES' : 'SQLITE_BUSY');
+  const commit = vi.spyOn(git, 'commitVaultChanges').mockImplementationOnce(async (_, files) => {
+    await git.getVaultGit().add(files!);
+    if (stage === '文件清理') vi.spyOn(git, 'cleanUntrackedPaths').mockRejectedValueOnce(failure);
+    else vi.spyOn(index, 'indexTouchedPages').mockImplementationOnce(() => { throw failure; });
+    throw new Error('commit failed');
+  });
+  const status = () => db.prepare('SELECT status FROM operations WHERE id = ?').pluck().get(cs.id);
+  try {
+    await expect(applyChangeset(cs, {
+      ingest: true, links: [{ sourceId: source.id, pageSlugs: ['one'] }],
+      linkPageSource, unlinkPageSource, updateSourcePageLinks,
+    })).rejects.toBe(failure);
+    expect(status()).toBe('pending');
+    expect(checkpoints.getIngestPublication(cs.jobId, cs.id)?.inserted).toHaveLength(1);
+  } finally {
+    commit.mockRestore();
+    vi.restoreAllMocks();
+  }
+  const release = await acquireVaultWriteLock();
+  release();
+  expect(status()).toBe('rolled-back');
+  expect(checkpoints.getIngestPublication(cs.jobId, cs.id)).toBeUndefined();
+  expect(existsSync(join(vault, cs.entries[0].path))).toBe(false);
+  expect(db.prepare("SELECT 1 FROM pages WHERE slug = 'one'").get()).toBeUndefined();
+  expect(db.prepare('SELECT 1 FROM page_sources WHERE source_id = ?').get(source.id)).toBeUndefined();
+  expect(await git.listStagedVaultFiles()).toEqual([]);
+});
+
 it('旧版发布在 git add 后中断，下一笔提交不夹带新增或复用的核查快照，原件均保留', async () => {
   const { db, subject, cs, applyChangeset, getVaultHead, vault } = await setup();
   const { createChangeset } = await import('../../wiki/wiki-transaction');
   const { writeVaultFiles } = await import('../../wiki/wiki-store');
   const { getVaultGit, listStagedVaultFiles } = await import('../../git/git-service');
-  const { recordIngestSnapshots } = await import('../../db/repos/sources-repo');
+  const { linkPageSource, recordIngestSnapshots } = await import('../../db/repos/sources-repo');
   const { saveRawSource } = await import('../../sources/source-store');
   const snapshots = ['新增', '复用'].map(name => saveRawSource(subject, name + '.md', name));
   recordIngestSnapshots(cs.jobId, snapshots.map(({ id, filename }, i) => ({ id, filename, created: !i })));
+  for (const snapshot of snapshots) {
+    linkPageSource(subject.id, 'one', snapshot.id);
+    linkPageSource(subject.id, 'published', snapshot.id);
+  }
   const extras = snapshots.flatMap(source => [
     'raw/' + subject.slug + '/' + source.filename,
     '.llm-wiki/sources/' + subject.slug + '/' + source.id + '.json',
@@ -225,6 +266,7 @@ it('旧版发布在 git add 后中断，下一笔提交不夹带新增或复用�
   expect(await git.diff(['--name-only', head, result.postHead!])).toBe(other.path + '\n');
   expect(await listStagedVaultFiles()).toEqual([]);
   for (const file of extras) expect(existsSync(join(vault, file))).toBe(true);
+  expect(db.prepare('SELECT page_slug FROM page_sources').pluck().all()).toEqual(['published', 'published']);
 });
 
 it('回滚已暂存的采集保留独立来源的关联、原件和其他任务的侧车', async () => {

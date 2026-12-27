@@ -169,7 +169,7 @@ export async function commitPending(
 
   const extraStagePaths = webSources?.extraStagePaths ?? [];
   let sourceOps: SourceLinkOps | undefined;
-  if (links.length > 0 || extraStagePaths.length > 0) {
+  if (ctx.job.type === 'ingest' || links.length > 0 || extraStagePaths.length > 0) {
     sourceOps = {
       links,
       extraStagePaths,

@@ -512,7 +512,10 @@ export async function applyChangeset(
     } catch (err) {
       await rollbackChangeset(
         { ...working, preHead },
-        { insertedSourceLinks, unlinkPageSource: sourceOps?.unlinkPageSource, extraStagePaths: sourceOps?.extraStagePaths }
+        {
+          ingest: sourceOps?.ingest, insertedSourceLinks,
+          unlinkPageSource: sourceOps?.unlinkPageSource, extraStagePaths: sourceOps?.extraStagePaths,
+        }
       );
       throw err;
     }
@@ -522,6 +525,9 @@ export async function applyChangeset(
 }
 
 export interface SourceLinkCompensation {
+  ingest?: boolean;
+  /** 旧版没有逐条新增清单，只能确认已回滚新页的来源。 */
+  legacySourceIds?: string[];
   extraStagePaths?: string[];
   /** 本次 apply 期间真正新插入、需要回滚删除的 (page, source) 对。 */
   insertedSourceLinks?: Array<{ pageSlug: string; sourceId: string }>;
@@ -543,6 +549,7 @@ export async function rollbackChangeset(
   compensation?: SourceLinkCompensation
 ): Promise<void> {
   const publication = getIngestPublication(changeset.jobId, changeset.id);
+  const ingest = !!publication || compensation?.ingest;
   const paths = changeset.entries.map(entry => entry.path);
   if (changeset.preHead) {
     await restoreToHead(changeset.preHead, paths, publication?.extraStagePaths ?? compensation?.extraStagePaths ?? []);
@@ -554,7 +561,8 @@ export async function rollbackChangeset(
   // 均为未跟踪文件，清理后即完成回滚。
   try {
     await cleanUntrackedPaths(paths);
-  } catch {
+  } catch (error) {
+    if (ingest) throw error;
     // best effort — 残留文件会在下次 rebuild/lint 中暴露
   }
 
@@ -575,18 +583,27 @@ export async function rollbackChangeset(
       } else indexTouchedPages(changeset.subjectId, touchedSlugs);
     });
     reindex();
-  } catch {
+  } catch (error) {
+    if (ingest) throw error;
     // best effort
   }
 
   // 正常失败与重启后的回滚共用同一份新增清单。任一步失败都保留 pending，允许下次恢复。
-  if (publication) {
+  if (ingest) {
     const db = getRawDb();
     db.transaction(() => {
-      for (const { pageSlug, sourceId } of publication.inserted) {
+      for (const { pageSlug, sourceId } of publication?.inserted ?? compensation?.insertedSourceLinks ?? []) {
         unlinkPageSource(changeset.subjectId, pageSlug, sourceId);
       }
-      deleteCheckpoint(changeset.jobId, 'publication-links', changeset.id);
+      if (compensation?.legacySourceIds?.length) {
+        // 只移除本任务引用且回滚后确实不存在的新页关联。更新页没有旧清单，不能猜测哪些是新增的。
+        const created = changeset.entries.filter(entry => entry.action === 'create' && !entry.movedFromPath);
+        for (const slug of collectTouchedSlugs(changeset.subjectSlug, created)) {
+          if (pagesRepo.getPageBySlug(changeset.subjectId, slug)) continue;
+          for (const id of compensation.legacySourceIds) unlinkPageSource(changeset.subjectId, slug, id);
+        }
+      }
+      if (publication) deleteCheckpoint(changeset.jobId, 'publication-links', changeset.id);
       db.prepare("UPDATE operations SET status = 'rolled-back' WHERE id = ?").run(changeset.id);
     }).immediate();
     return;
