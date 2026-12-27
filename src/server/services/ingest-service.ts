@@ -58,7 +58,7 @@ import { parseFrontmatter } from '../wiki/frontmatter';
 import { AgentCancelled } from '../agents/runtime/errors';
 import { buildReadingPathEntry, readReadingPath } from '../reading-path/store';
 import { repairOrder } from '../reading-path/order';
-import { computeReadingPath, type ReadingPathPage } from './reading-path-service';
+import { computeReadingPath, type ReadingPathMode, type ReadingPathPage } from './reading-path-service';
 import { createIngestSummaries, refreshPendingPathSummaries, withCancelSignal } from './reading-path-pending';
 import { assertIngestPageBases, beginIngestPages, resumePageBases } from './ingest-page-turns';
 import { tryEnqueueReadingPath } from './reading-path-enqueue';
@@ -602,8 +602,9 @@ async function finalizeIngest(
   const tags = pendingPageTags(ctx);
   const currentPages = () => mergePagesForIndex(pagesRepo.getAllPages(ctx.subject.id), args.planPages, tags);
   const cites = ctx.citedSources ? [...ctx.citedSources.values()] : [];
-  const [suggestedOrder, extractedByUrl] = await joinConcurrent([
-    resolveIngestReadingPath(ctx, currentPages(), args.wikiLanguage, tags, args.early),
+  const orderingPages = currentPages();
+  const [suggestion, extractedByUrl] = await joinConcurrent([
+    resolveIngestReadingPath(ctx, orderingPages, args.wikiLanguage, tags, args.early),
     extractCitations(ctx, cites),
   ]);
   if (ctx.cancelled()) throw new AgentCancelled();
@@ -642,8 +643,8 @@ async function finalizeIngest(
     ]);
     const pages = currentPages();
     const latest = readReadingPath(ctx.subject.slug);
-    const titles = new Map(pages.map(page => [page.slug, page.title]));
-    const order = repairOrder(suggestedOrder, [...titles.keys()], latest.order, slug => titles.get(slug) ?? slug);
+    const stale = !isDeepStrictEqual(suggestion.previous, latest) || !isDeepStrictEqual(orderingPages, pages);
+    const order = mergeIngestOrder(pages, latest.order, suggestion, stale);
     const subjectName = currentName();
     const renderOpts = { subjectSlug: ctx.subject.slug, subjectName, language };
     const metaEntries: ChangesetEntry[] = [
@@ -704,6 +705,27 @@ async function extractCitations(ctx: AgentContext, cites: CitedSource[]): Promis
   }
 }
 
+interface IngestOrderSuggestion {
+  previous: ReturnType<typeof readReadingPath>;
+  createdSlugs: string[];
+  order: string[];
+  mode: ReadingPathMode;
+}
+
+/** 排序期间已有别的提交时，锁定最新清单的相对顺序，只从旧建议提取本批新页的插入位置。 */
+function mergeIngestOrder(pages: IndexPage[], latest: string[], suggestion: IngestOrderSuggestion, stale: boolean) {
+  const titles = new Map(pages.map(page => [page.slug, page.title]));
+  const slugs = [...titles.keys()];
+  const titleOf = (slug: string) => titles.get(slug) ?? slug;
+  if (!stale) return repairOrder(suggestion.order, slugs, latest, titleOf);
+  if (!suggestion.createdSlugs.length || suggestion.mode === 'none' || suggestion.mode === 'fallback') {
+    return repairOrder(latest, slugs, latest, titleOf);
+  }
+  const created = new Set(suggestion.createdSlugs);
+  const fixed = repairOrder(latest, slugs.filter(slug => !created.has(slug)), latest, titleOf);
+  return repairOrder(fixed, slugs, suggestion.order, titleOf);
+}
+
 /**
  * 学习路线收尾（docs/specs/2026-09-28-reading-path.md D4 / D7 / D8）：
  * 1. 从 ctx.pending 的最终正文为本批页生成 pathSummary 并回写 frontmatter；
@@ -716,7 +738,8 @@ async function resolveIngestReadingPath(
   wikiLanguage: string,
   pendingTags: ReadonlyMap<string, string[]>,
   early: ReturnType<typeof createIngestSummaries>,
-): Promise<string[]> {
+): Promise<IngestOrderSuggestion> {
+  const previous = readReadingPath(ctx.subject.slug);
   const warn = (message: string) => ctx.emit('ingest:warn', message);
   // 本批页使用刚生成的摘要，存量页的只读文件访问可以与摘要生成重叠。
   const [{ summaries, createdSlugs }, previousSummaries] = await joinConcurrent([
@@ -733,8 +756,6 @@ async function resolveIngestReadingPath(
     return { slug: page.slug, title: page.title, summary: page.summary, ...(pathSummary ? { pathSummary } : {}) };
   });
 
-  const previous = readReadingPath(ctx.subject.slug);
-  let order: string[];
   try {
     const result = await withCancelSignal(ctx.cancelled, (signal) =>
       computeReadingPath({
@@ -747,16 +768,13 @@ async function resolveIngestReadingPath(
       }),
     );
     for (const w of result.warnings) warn(w);
-    order = result.order;
+    return { previous, createdSlugs, order: result.order, mode: result.mode };
   } catch (err) {
     if (err instanceof AgentCancelled) throw err;
     const message = err instanceof Error ? err.message : String(err);
     ctx.emit('ingest:warn', `Reading path ordering failed; kept the previous order: ${message}`, { error: message });
-    const titleOf = new Map(pages.map((p) => [p.slug, p.title]));
-    order = repairOrder(previous.order, pages.map((p) => p.slug), previous.order, (slug) => titleOf.get(slug) ?? slug);
+    return { previous, createdSlugs, order: previous.order, mode: 'fallback' };
   }
-
-  return order;
 }
 
 /** 从 URL 派生安全的 .md 文件名（host + 末段 + 短 hash）。 */

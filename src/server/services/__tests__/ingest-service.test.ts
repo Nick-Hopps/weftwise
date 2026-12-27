@@ -298,9 +298,9 @@ describe('ingest-service', () => {
   describe('学习路线收尾', () => {
     const PAGE_A = ['---', 'title: A', 'summary: sum a', 'tags: []', '---', '', 'A 的正文', ''].join('\n');
 
-    function pipelineWritingPageA() {
+    function pipelineWritingPageA(action: 'create' | 'update' = 'create') {
       mockRunPipeline.mockImplementationOnce((async (args: { ctx: { pending: { entries: unknown[] } } }) => {
-        args.ctx.pending.entries.push({ action: 'create', path: 'wiki/general/a.md', content: PAGE_A });
+        args.ctx.pending.entries.push({ action, path: 'wiki/general/a.md', content: PAGE_A });
         return {
           plan: { pages: [{ slug: 'a', title: 'A', summary: 'sum a' }] },
           subjectSlug: 'general',
@@ -441,6 +441,33 @@ describe('ingest-service', () => {
       const orderFile = supplied.find((e) => e.path === '.llm-wiki/reading-path/general/order.json')!;
       expect(JSON.parse(orderFile.content).order).toEqual(['existing-a', 'a']);
       expect(emit).toHaveBeenCalledWith('ingest:warn', expect.stringContaining('order boom'), expect.anything());
+    });
+
+    it.each(['none', 'full', 'fallback', 'throw'])('排序期间另一任务已重排，%s 保留新清单中已有页的相对顺序', async mode => {
+      const update = mode === 'none';
+      const previous = ['existing-a', 'existing-b', ...(update ? ['a'] : [])];
+      const latest = ['existing-b', 'concurrent', ...(update ? ['a'] : []), 'existing-a'];
+      pagesState.committed = true;
+      pagesState.extraAfterCommit = previous.slice(1).map(slug => ({ slug, title: slug, summary: '' }));
+      readingPath.readReadingPath.mockReturnValue({ order: previous, exists: true });
+      readingPath.computeReadingPath.mockImplementationOnce(async () => {
+        pagesState.extraAfterCommit.push({ slug: 'concurrent', title: 'Concurrent', summary: '' });
+        readingPath.readReadingPath.mockReturnValue({ order: latest, exists: true });
+        if (mode === 'throw') throw new Error('排序失败');
+        const order = mode === 'full' ? ['existing-b', 'a', 'existing-a'] : update ? previous : [...previous, 'a'];
+        return { mode, order, warnings: [] };
+      });
+      pipelineWritingPageA(update ? 'update' : 'create');
+      await handlers.get('ingest')!(makeJob(), vi.fn());
+      const supplied = (mockCommitPending.mock.calls[0] as unknown as unknown[])[1] as Array<{ path: string; content: string }>;
+      const file = supplied.find(e => e.path.endsWith('/order.json'));
+      const expected = update ? latest : mode === 'full'
+        ? ['existing-b', 'a', 'concurrent', 'existing-a'] : [...latest, 'a'];
+      if (update) expect(file).toBeUndefined();
+      else expect(JSON.parse(file!.content).order).toEqual(expected);
+      const index = supplied.find(e => e.path.endsWith('/index.md'))!.content;
+      expect([...index.matchAll(/\[\[([^|]+)\|/g)].map(match => match[1])).toEqual(expected);
+      expect(readingPath.computeReadingPath).toHaveBeenCalledTimes(1);
     });
 
     it('取消穿透：排序阶段抛 AgentCancelled 时不提交', async () => {

@@ -17,7 +17,7 @@
 - **PendingAction 审批闭环**：`pending-action-service.ts` 规范化并哈希服务端 payload，批准前零写入/零生图；批准时原子 claim、重算 plan 与 `expectedPreHead`，陈旧返回 409 并刷新预览；workflow 启停与 `applied` 在同一 SQLite IMMEDIATE 事务提交。
 - **Health 处置与归因**：`remediation-service.ts` 对 `lintJobId` 做 CAS 与原子去重；`remediation-status.ts` 只移除已确认 `fixed` 的 finding，`skipped` / `failed` 留在未解决列表标注真实状态；Fix 写白名单对 `contradiction` 并入 `evidence[].pageSlug`，`missing-crossref` 复检走确定性 `hasSameSubjectLinkTo`，Curate 孤页归因走入链检查而非 `touchedSlugs`。
 - **Research 两段审批（Phase 2C）**：discovery 持久化稳定 run/candidate 快照 → 用户按 candidate ID 批准取文（`research-import-service` 置 `awaiting-ingest`）→ 用户确认已取文候选入队单个多源 `ingest` job；reconciler 幂等对账 delivery lineage 与逐 finding 终态。
-- **Ingest 收口边界**。`finalizeIngest` 同时准备引用正文、排序摘要（最多 4 个）与旧页读取（最多 8 个）。只有 Tavily 引用（含未记服务的旧断点）在仍选用 Tavily 时才尝试提取全文，其余保留链接和摘要。等待准备完成并校验执行轮次后才保存来源。提交前按最新页面和清单修复排序，确定性渲染 `index.md` 与 `log.md`，经 `commitPending` 一次 Saga 提交。持锁核对目录、日志、主题名、阅读顺序与页面清单，元页输入变化时最多重算 4 次，不重新调用模型、抓取或保存来源。正文基准变动即停止该任务。
+- **Ingest 收口边界**。`finalizeIngest` 同时准备引用正文、排序摘要（最多 4 个）与旧页读取（最多 8 个）。只有 Tavily 引用（含未记服务的旧断点）在仍选用 Tavily 时才尝试提取全文，其余保留链接和摘要。等待准备完成并校验执行轮次后才保存来源。提交前按最新页面和清单修复排序，确定性渲染 `index.md` 与 `log.md`，经 `commitPending` 一次 Saga 提交。持锁核对目录、日志、主题名、阅读顺序与页面清单，元页输入变化时最多重算 4 次，不重新调用模型、抓取或保存来源。排序期间清单或页面改变时保留已提交的相对顺序，只按建议插入本批新页。模型未排序或降级时按标题补齐。正文基准变动即停止该任务。
 
 ## 成员清单
 
