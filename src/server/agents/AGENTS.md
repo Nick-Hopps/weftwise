@@ -10,7 +10,7 @@
 
 ## 核心约束与边界
 
-- **按页并行**。只有显式声明 `afterEachPage` 且按同一份计划注入本页前稿的步骤可以衔接。每页同时最多一个步骤，所有阶段共用 `maxParallelSubAgents`，优先处理较早阶段。阶段断点与路径认领彼此独立，整组结束才按计划顺序发布最终稿到父 overlay 和 pending。出错停发，等在途工作释放预留。取消或失去执行权时拒写。只在同一次采集里复用同参数检索结果，每稿独立补入链接目标。
+- **按页并行**。只有显式声明 `afterEachPage` 且按同一份计划注入本页前稿的步骤可以衔接。每页同时最多一个步骤，所有阶段共用 `maxParallelSubAgents`，优先处理较早阶段。阶段断点与路径认领彼此独立，整组结束才按计划顺序发布最终稿到父 overlay 和 pending。出错停发，等在途工作释放预留。路径处理、写页断点和清理都在释放额度前完成，失败先通知同批再唤醒等待者。取消或失去执行权时拒写。只在同一次采集里复用同参数检索结果，每稿独立补入链接目标。
 
 - **写入边界与同阶段冲突**：流水线内 Agent 无任意写盘工具，**跨阶段**（writer → enricher → verifier）产出经编排层组装校验后按 path（last-write-wins）暂存 `ctx.pending`；真正落盘由 service 层经 `runtime/commit-pending.ts::commitPending` 统一走 Saga，builtin registry 不注册通用 commit 或动态 dispatch 工具。**同阶段并发 fanout 内的同 path 冲突严禁按覆盖处理**：`orchestrator.ts` 在复用已读缓存与写入新 stage checkpoint 前均经 `claimedPaths` 检查并认领路径——续传命中缓存冲突时丢弃后到者缓存（`deleteStagePage`）并重新生成；生成落盘冲突时不写后到者且撤销先到者已落盘的 checkpoint，随后统一抛出 `WriterConflictError`，防止冲突页留存检查点导致重试死循环。
 - **执行路径分支**：
@@ -44,7 +44,7 @@
 | `runtime/quiz-separator-guard.ts` | Enricher `[!quiz]` 答案分隔符护栏（违规重写一次 → 仍违规则确定性修复） |
 | `runtime/asset-image-guard.ts` | Enricher / Verifier 产物中 `/api/assets/` 图片行的确定性还原护栏 |
 | `runtime/revision-sources.ts` | 核对增益、补讲与核查改稿的新增外链依据并保留输入页头 |
-| `runtime/verify-page.ts` | 两段式联网核查（triage → 按页固定所选服务搜索 → apply）、在 `CitedSource.provider` 记录检索服务供续传、`selfCheckedEntry` 定位编辑与降级链。旧版整篇自检只采用正文，页面路径和新建或更新动作由服务端按本页确定。搜索、应用证据与降级自检前复查停止信号 |
+| `runtime/verify-page.ts` | 两段式联网核查（triage → 按页固定所选服务搜索 → apply）、在 `CitedSource.provider` 记录检索服务供续传、`selfCheckedEntry` 定位编辑与降级链。旧版整篇自检只采用正文，页面路径和新建或更新动作由服务端按本页确定。搜索、应用证据与降级自检前复查停止信号。批次已停派时不将无效响应或同批首错降级为可复用的核查断点，在途成功的核查仍可保存 |
 | `runtime/supplement-page.ts` | Re-enrich 难点探针驱动正文缺口补全（校验 → 重写一次 → 回落原文） |
 | `runtime/supplement-guard.ts` | Re-enrich 补讲保真护栏（转发 `wiki/rewrite-fidelity.ts`） |
 | `runtime/commit-pending.ts` | 合并暂存页与元页并调用 Saga，采集在持锁登记前检查执行权及正文和元页基准，正常提交与恢复共用 `committedPageSlugs` 从变更提取页面，采集启用来源补偿记录并按完整的页面关联更新来源文件，没有新增关联时也要等回滚清理和索引恢复成功才可标为已回滚 |

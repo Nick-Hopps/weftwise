@@ -444,6 +444,19 @@ describe('runPageVerification', () => {
     expect(warnMessages(ctx)).toHaveLength(2); // triage 失败 + 自检失败各一条
   });
 
+  it.each([true, false])('收到同批停派错误时不降级为旧稿或继续自检（联网 %s）', async online => {
+    isWebSearchConfigured.mockReturnValue(online);
+    const ctx = makeCtx();
+    const failure = new Error('checkpoint busy');
+    runAgentLoop.mockImplementationOnce(async () => {
+      ctx.assertCanDispatch = () => { throw failure; };
+      throw failure;
+    });
+    await expect(runPageVerification({ resolveSkill, ctx, input: baseInput() })).rejects.toBe(failure);
+    expect(runAgentLoop).toHaveBeenCalledOnce();
+    expect(warnMessages(ctx)).toHaveLength(0);
+  });
+
   it('triage 抛 AgentCancelled → 原样上抛（取消不是失败，不降级）', async () => {
     isWebSearchConfigured.mockReturnValue(true);
     runAgentLoop.mockRejectedValueOnce(new AgentCancelled());

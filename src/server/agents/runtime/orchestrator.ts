@@ -303,8 +303,8 @@ export async function runPipeline(opts: {
           ? perItemReserve * SECTIONED_RESERVE_FACTOR
           : perItemReserve;
         const reservation = await opts.ctx.budget.reserve(amplified);
-        let r: AgentRunResult;
         try {
+          let r: AgentRunResult;
           checkStopped();
           if (opts.ctx.cancelled()) throw new AgentCancelled();
           const childBudget = withReservation(opts.ctx.budget, reservation);
@@ -333,7 +333,7 @@ export async function runPipeline(opts: {
             }
           }
           if (step.kind === 'verify') {
-            r = await runPageVerification({ resolveSkill: opts.resolveSkill, ctx: childCtx, input });
+            r = await runPageVerification({ resolveSkill: opts.resolveSkill, ctx: childCtx, input, checkStopped: checkPageActive });
           } else if (step.kind === 'supplement') {
             r = await runPageSupplement({ skill: skill!, ctx: childCtx, input });
           } else {
@@ -442,52 +442,52 @@ export async function runPipeline(opts: {
             }
           }
           if (opts.ctx.cancelled()) throw new AgentCancelled();
+          // 路径强制规范：fanout over plan.pages 时 orchestrator 已知 slug+subjectSlug，
+          // 不信任模型自填的 path——实测 verifier 等会吐裸 slug（如 "quicksort" 而非
+          // "wiki/general/quicksort.md"），导致落到 vault 根、indexer 解析不出 slug 而漏建索引。
+          if (slug && isPlainObject(carry) && typeof carry.subjectSlug === 'string') {
+            const entry = r.output as { path?: string } | undefined;
+            if (entry && typeof entry.path === 'string') {
+              entry.path = `wiki/${carry.subjectSlug}/${slug}.md`;
+            }
+          }
+          // 每页完成即落断点。另一页失败时，已启动且正常完成的页仍然可复用。
+          // T1.6：落盘前先按 path 认领；撞见已认领的 path 时，判定为 WriterConflict——
+          // 既不写入本页检查点，也把先前"认领者"已落盘的检查点一并撤销，防止任一方
+          // 单独存活成为死循环续传的种子（真正的失败判定仍由下方 seenSlugs 统一抛出）。
+          if (step.checkpointAs && slug) {
+            const entry = r.output as ChangesetEntry | undefined;
+            if (entry?.path) {
+              if (claimedPaths.has(entry.path)) {
+                const winnerSlug = claimedPaths.get(entry.path);
+                if (winnerSlug) opts.ctx.checkpoint?.deleteStagePage(step.checkpointAs, winnerSlug);
+              } else {
+                claimedPaths.set(entry.path, slug);
+                const attachments = opts.ctx.pending.entries.filter((candidate) => (
+                  candidate.auxiliaryKind === 'asset' && candidate.assetFor === slug
+                )) as unknown as ChangesetAssetEntry[];
+                writeStageCheckpoint(
+                  opts.ctx.checkpoint,
+                  step.checkpointAs,
+                  slug,
+                  attachments.length > 0 ? { ...entry, attachments } : entry,
+                );
+                if (opts.ctx.job.type === 'ingest' && opts.ctx.checkpoint) {
+                  opts.ctx.emit('ingest:saved', 'Article checkpoint saved', { slug, stage: step.checkpointAs });
+                }
+                // P4：页级 writer-page 落盘后清理该页大纲/节级检查点，避免双份存储（R4）。
+                if (step.checkpointAs === 'writer-page') opts.ctx.checkpoint?.deleteWriterStage(slug);
+              }
+            }
+          }
+          return r;
         } catch (error) {
+          // 页断点写入或清理失败也要先停派。释放预留会立即唤醒等额度的下一页。
           stop(error);
           throw error;
         } finally {
-          // 成功或失败都必须结算释放预留——否则失败页会永久占着额度饿死排队中的其他页。
           opts.ctx.budget.settle(reservation, 0);
         }
-        // 路径强制规范：fanout over plan.pages 时 orchestrator 已知 slug+subjectSlug，
-        // 不信任模型自填的 path——实测 verifier 等会吐裸 slug（如 "quicksort" 而非
-        // "wiki/general/quicksort.md"），导致落到 vault 根、indexer 解析不出 slug 而漏建索引。
-        if (slug && isPlainObject(carry) && typeof carry.subjectSlug === 'string') {
-          const entry = r.output as { path?: string } | undefined;
-          if (entry && typeof entry.path === 'string') {
-            entry.path = `wiki/${carry.subjectSlug}/${slug}.md`;
-          }
-        }
-        // 每页完成即落断点。另一页失败时，已启动且正常完成的页仍然可复用。
-        // T1.6：落盘前先按 path 认领；撞见已认领的 path 时，判定为 WriterConflict——
-        // 既不写入本页检查点，也把先前"认领者"已落盘的检查点一并撤销，防止任一方
-        // 单独存活成为死循环续传的种子（真正的失败判定仍由下方 seenSlugs 统一抛出）。
-        if (step.checkpointAs && slug) {
-          const entry = r.output as ChangesetEntry | undefined;
-          if (entry?.path) {
-            if (claimedPaths.has(entry.path)) {
-              const winnerSlug = claimedPaths.get(entry.path);
-              if (winnerSlug) opts.ctx.checkpoint?.deleteStagePage(step.checkpointAs, winnerSlug);
-            } else {
-              claimedPaths.set(entry.path, slug);
-              const attachments = opts.ctx.pending.entries.filter((candidate) => (
-                candidate.auxiliaryKind === 'asset' && candidate.assetFor === slug
-              )) as unknown as ChangesetAssetEntry[];
-              writeStageCheckpoint(
-                opts.ctx.checkpoint,
-                step.checkpointAs,
-                slug,
-                attachments.length > 0 ? { ...entry, attachments } : entry,
-              );
-              if (opts.ctx.job.type === 'ingest' && opts.ctx.checkpoint) {
-                opts.ctx.emit('ingest:saved', 'Article checkpoint saved', { slug, stage: step.checkpointAs });
-              }
-              // P4：页级 writer-page 落盘后清理该页大纲/节级检查点，避免双份存储（R4）。
-              if (step.checkpointAs === 'writer-page') opts.ctx.checkpoint?.deleteWriterStage(slug);
-            }
-          }
-        }
-        return r;
       }, pos === opts.steps.length - 1 ? opts.onFinalPage : undefined, turns);
       // 冲突检测：writer 直接产出单个 changeset entry（ingest-writer v3 起无 `entry` 包装——
       // 单键包装会被 DeepSeek 等拍平致结构化输出失败，故 schema 扁平化）。

@@ -29,6 +29,7 @@ vi.mock('../provider-factory', () => {
 });
 vi.mock('../config-loader', () => ({ getLLMConfig: () => ({ tasks: { embedding: { model: 'test' } } }) }));
 vi.mock('../../db/repos/pages-repo', () => ({ searchPages: () => [{ page: { slug: 'text' } }] }));
+vi.mock('../../search/web-search', () => ({ isWebSearchConfigured: () => false }));
 vi.mock('../../search/semantic-search', () => ({ semanticSearch: () => [{ slug: 'vector' }] }));
 vi.mock('../task-router', () => ({
   resolveTask: (task: string) => ({
@@ -351,6 +352,69 @@ it('一页缺少 finish 导致同批停派时，另一页只结算自己已经�
   expect(transport.request).toHaveBeenCalledTimes(4);
   expect(budget.tokensUsed).toBe(3 * 500 + 13);
   expect(transport.usage.mock.calls.map(([entry]) => entry.inputTokens + entry.outputTokens)).toEqual([500, 500, 500, 13]);
+});
+
+it.each(['排队', '在途格式错误', '在途无效修改', '在途无证据链接', '在途成功'])('核查断点保存失败先停派，续传只跳过已完成核查的页面（%s）', async mode => {
+  const budgetSnapshot = { maxSteps: 5, maxTokensPerJob: 10000, maxParallelSubAgents: 2 };
+  const entry = (slug: string) => ({ action: 'create', path: 'wiki/general/' + slug + '.md', content: '原稿 ' + slug });
+  const verified = new Map<string, ReturnType<typeof entry>>();
+  const busy = new Error('SQLITE_BUSY');
+  let release!: () => void;
+  const failed = new Promise<void>(resolve => { release = resolve; });
+  let first = true;
+  const emit = vi.fn();
+  const overlay = { snapshot: () => overlay, putEntries: vi.fn() };
+  const checkpoint = {
+    getWriterPage: entry, getEnricherPage: entry, deleteWriterStage: vi.fn(),
+    getVerifierPage: (slug: string) => verified.get(slug),
+    putVerifierPage(slug: string, page: ReturnType<typeof entry>) {
+      if (first && slug === 'a') {
+        release();
+        throw busy;
+      }
+      verified.set(slug, page);
+    },
+  };
+  const run = () => {
+    const budget = createBudgetTracker(budgetSnapshot);
+    if (mode === '排队') budget.chargeTokens(5000);
+    const ctx = {
+      job: { type: 'ingest' }, subject: { id: 's', slug: 'general' }, emit, overlay, checkpoint,
+      toolRegistry: { resolve: () => [] }, budgetSnapshot, budget, cancelled: () => false,
+      estimateFanoutReserve: () => 3000, pending: { entries: [] }, chunkStore: new Map(),
+    } as unknown as AgentContext;
+    return runPipeline({
+      ctx, initialInput: { subjectSlug: 'general', pages: [{ slug: 'a' }, { slug: 'b' }] },
+      steps: [
+        { kind: 'fanout', skillId: 'ingest-writer', fromOutput: 'pages', checkpointAs: 'writer-page' },
+        { kind: 'fanout', afterEachPage: true, skillId: 'ingest-enricher', fromOutput: 'pages', injectPriorPageAs: 'draftContent', checkpointAs: 'enricher-page' },
+        { kind: 'verify', afterEachPage: true, fromOutput: 'pages', injectPriorPageAs: 'content', checkpointAs: 'verifier-page' },
+      ],
+      resolveSkill: id => ({
+        id, name: id, description: 'test', version: 1, tools: [], canDispatch: [], systemPrompt: 'test',
+        outputSchema: z.object({ edits: z.array(z.object({ before: z.string(), after: z.string() })) }),
+      }),
+    });
+  };
+  const valid = () => step(false, 11, '{"edits":[]}');
+  transport.request.mockReset().mockImplementationOnce(async () => valid()).mockImplementation(async () => {
+    if (first) {
+      await failed;
+      if (mode === '在途格式错误') return step(false, 11, 'invalid');
+      if (mode === '在途无效修改') return step(false, 11, '{"edits":[{"before":"不存在","after":"新稿"}]}');
+      if (mode === '在途无证据链接') return step(false, 11, '{"edits":[{"before":"原稿","after":"[新稿](https://example.org/)"}]}');
+    }
+    return valid();
+  });
+  await expect(run()).rejects.toBe(busy);
+  expect(transport.request).toHaveBeenCalledTimes(mode === '排队' ? 1 : 2);
+  expect([...verified.keys()]).toEqual(mode === '在途成功' ? ['b'] : []);
+  expect(emit.mock.calls.some(([event, , data]) => event === 'ingest:verify' && data.outcome === 'unverified')).toBe(false);
+  first = false;
+  transport.request.mockClear();
+  await run();
+  expect(transport.request).toHaveBeenCalledTimes(mode === '在途成功' ? 1 : 2);
+  expect([...verified.keys()].sort()).toEqual(['a', 'b']);
 });
 
 it.each(['连接断开', '错误事件'])('工具流%s即停派，须等已启动图片工具结算后退出', async mode => {
