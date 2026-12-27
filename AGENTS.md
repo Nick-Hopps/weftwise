@@ -62,7 +62,7 @@
 | Wiki 写入 | Saga 事务模式：内存 changeset → validate → fs → SQLite tx → git commit | fs + SQLite + git 无法组成真正的 ACID；需要可恢复的补偿流 |
 | LLM 产出 | 结构化结果经 Zod 校验；Writer 文本经 `assembleWriterPage` 组装 | 底层统一 `streamObject` / `streamText` + 聚合；模型不负责 frontmatter/path，长文避免 JSON 封套 |
 | Wikilink 解析 | 单一 `resolveWikiLinkTarget()`（`src/server/wiki/wikilinks.ts`）| 避免前端/indexer/lint/LLM 校验多份实现语义漂移 |
-| 并发控制 | `vault-mutex.ts` + worker 的 Ingest 有界并发/非 Ingest 独占 + SQLite WAL | Ingest 可并发处理，所有 vault 写入仍由进程内队列和跨进程文件锁串行保护 |
+| 并发控制 | `vault-mutex.ts` + Worker 的 Ingest 有界并发/非 Ingest 独占 + SQLite WAL | Worker 按设置连续领取和补位。单次采集按页衔接写作、增强与核查，定稿摘要可用空余名额。同主题同页按计划登记顺序写作，恢复和提交时核对正文版本。所有 vault 提交仍由进程内队列和跨进程文件锁串行保护。见[采集并行化](docs/specs/2026-12-27-ingest-parallelism.md) |
 | 源数据 | `vault/.llm-wiki/sources/<subject>/*.json` 同时落地 | 仅页面/来源等索引可重建；会话、设置、阅读记录、证据、高亮和未并入的解释卡片以 DB 为主存 |
 | Subject 隔离 | first-class `subjects` 表 + `pages` 复合 PK `(subject_id, slug)` + `path UNIQUE` | 跨主题同名 slug 合法；fs 路径仍唯一；删除 subject 级联清理全部关联数据（DB 单事务 + vault 目录 + git commit），仅「有 active job」与「被跨主题引用」禁删 |
 | 默认 Subject 的形态 | `general` 是**零 project 时的自动兜底**，非受保护特例 | 任何 project（含 `general` 与当前 active）均可删；不变量「**至少有一个 project**」由 `subjectsRepo.ensureDefaultSubject()` 在删除尾部与启动期（`db/client.ts::ensureSubjectsAndGeneral`，仅零 project 才建）维护；读路径统一走只读 `subjectsRepo.getFallbackSubject()`（general → 首个 → null）；仅全局 `/api/reset` 经 `ensureGeneralSubject()` 确保 `general` 存在 |
@@ -170,7 +170,7 @@ graph TD
 | `src/components/` | React UI 组件（布局 / 设计系统 / wiki 阅读与编辑 / chat / search / graph / dashboard / health / history / sources / subjects / tags / tasks / shared）| [查看](./src/components/AGENTS.md) |
 | `src/lib/` | 共享工具：`contracts.ts`（所有 domain 类型）、`cn.ts`、`slug.ts`、`api-fetch.ts`、`markdown-client.ts`、`i18n/`、`theme/` 等 | [查看](./src/lib/AGENTS.md) |
 | `src/instrumentation-client.ts` | App Router 开始站内跳转时发出本地通知，供标签页取消延迟写入 | `src/lib/workspace-navigation.ts` |
-| `src/hooks/` | 客户端 hooks，含任务流（`use-job-stream`）、搜索、主题切换、阅读进度/列表、高亮/解释卡/证据、目录、弹层焦点、快捷键及高频事件值去重（`use-distinct-state`） | `src/hooks/` |
+| `src/hooks/` | 客户端 hooks，含任务流（`use-job-stream`，含采集同页等待事件）、搜索、主题切换、阅读进度/列表、高亮/解释卡/证据、目录、弹层焦点、快捷键及高频事件值去重（`use-distinct-state`） | `src/hooks/` |
 | `src/stores/` | Zustand 客户端状态：`ui-store`（侧边栏、上下文面板、暗黑模式、`currentSubjectId/Slug`、`conversationBySubject` 等）| `src/stores/ui-store.ts` |
 | `scripts/` | 18 个顶层维护/修复/回填/评估脚本（`rebuild-cache`、`repair-*`、`backfill-*`、`eval-*`、`test-report` 等）、3 个版本脚本（`version/*`）与 Docker 启动脚本（`docker-start.sh`） | `scripts/` |
 
