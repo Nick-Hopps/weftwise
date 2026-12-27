@@ -4,6 +4,7 @@ import { Profiler } from 'react';
 import { cleanup, render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, it, expect, vi } from 'vitest';
+import { useDialogFocus } from '@/hooks/use-dialog-focus';
 import { useUIStore } from '@/stores/ui-store';
 import { SettingsDialog } from '../settings-dialog';
 import { SettingsEntry } from '../settings-entry';
@@ -109,6 +110,38 @@ it.each([390, 1280])('设置分包在 %i px 宽度交接时，首次绘制前就
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
   expect(document.activeElement).toBe(trigger);
   expect(bounced).toHaveBeenCalledTimes(1);
+});
+
+it('手机从侧栏连续两次转到设置，退出后均回到菜单入口', async () => {
+  vi.stubGlobal('innerWidth', 390);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+  function Navigation() {
+    const open = useUIStore((s) => s.sidebarOpen);
+    const drawer = useDialogFocus(open);
+    return (
+      <>
+        <button type="button" onClick={() => useUIStore.getState().toggleSidebar()}>Menu</button>
+        {open && <div ref={drawer}><button type="button" data-initial-focus onClick={() => {
+          useUIStore.getState().openSettingsDialog();
+          useUIStore.getState().toggleSidebar();
+        }}>Open settings</button></div>}
+        <SettingsEntry />
+      </>
+    );
+  }
+  render(<QueryClientProvider client={new QueryClient()}><Navigation /></QueryClientProvider>);
+  const menu = screen.getByText('Menu');
+  menu.focus();
+  for (let i = 0; i < 2; i++) {
+    fireEvent.click(menu);
+    const open = screen.getByText('Open settings');
+    expect(document.activeElement).toBe(open);
+    fireEvent.click(open);
+    await screen.findByRole('searchbox');
+    expect(document.activeElement).toBe(screen.getByRole('dialog').querySelector('header button'));
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(document.activeElement).toBe(menu);
+  }
 });
 
 it('手机提问可以使用建议填入问题，点遮罩关闭后焦点回到入口', async () => {

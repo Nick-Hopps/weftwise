@@ -47,9 +47,10 @@ export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(
 
   useLayoutEffect(() => {
     const root = ref.current;
-    if (!session || !open || !root) return;
-    // 在占位弹窗清理前交接。此时原按钮已经卸载，activeElement 可能已退回 body。
-    session.current = { root, opener: session.current?.opener ?? document.activeElement };
+    const pending = session?.current;
+    if (!open || !root || !pending || pending.root === root) return;
+    // 只在占位弹窗清理前交接。普通打开仍等侧栏先归还焦点，再记录入口。
+    pending.root = root;
     root.querySelector<HTMLElement>(initial)?.focus({ preventScroll: true });
   }, [open, session]);
 
@@ -57,6 +58,7 @@ export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(
     const root = ref.current;
     if (!open || !root) return;
     const previous = session?.current?.opener ?? document.activeElement;
+    if (session) session.current = { root, opener: previous };
     const items = () => Array.from(root.querySelectorAll<HTMLElement>(controls))
       .filter((el) => el.tabIndex >= 0 && !el.closest('[hidden],[inert]') && el.getClientRects().length > 0);
     const first = root.querySelector<HTMLElement>(initial) ?? items()[0];
