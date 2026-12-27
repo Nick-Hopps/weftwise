@@ -24,7 +24,10 @@ import { SubjectDialog } from '@/components/subjects/subject-dialog';
 import { I18nProvider } from '@/components/i18n-provider';
 import type { Locale } from '@/lib/i18n/config';
 
-export const WenkaiFont = dynamic(() => import('./wenkai-font'));
+// 此组件只引入可选的字体样式，位于工作区错误边界外。分包失败时沿用 CSS 字体栈。
+export const WenkaiFont = dynamic(() =>
+  import('./wenkai-font').catch(() => ({ default: () => null })),
+);
 
 // Create QueryClient inside component to avoid cross-request sharing in SSR.
 function makeQueryClient() {

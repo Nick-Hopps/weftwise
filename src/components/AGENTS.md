@@ -60,7 +60,7 @@
 | 文件 | 职责 |
 |------|------|
 | `providers.tsx` | 根客户端容器：`QueryClientProvider`、`DeviceAppearance`、`SubjectsBootstrap`、`GlobalJobTracker` 与全局弹层 |
-| `wenkai-font.tsx` | 根布局仅在已选文楷时引入对应字体样式，设置分包复用样式以供预览 |
+| `wenkai-font.tsx` | 根布局仅在已选文楷时引入对应字体样式。`providers.tsx` 在动态导入处处理可选分包失败，避免异常穿过根布局，保留阅读偏好，正文沿用 CSS 字体栈。设置分包复用样式以供预览 |
 | `i18n-provider.tsx` | 客户端国际化上下文（`I18nProvider` / `useI18n`）与 locale cookie 同步 |
 | `error-boundary.tsx` | React 错误边界，包裹 `(app)/layout.tsx` 主内容区 |
 

@@ -38,7 +38,7 @@
 |------|------|
 | `layout.tsx` | 根布局：服务端注入阅读字体/字号/行距/宽度，内联初始化配色与减少动效，挂载 `Providers` |
 | `icon.svg` / `apple-icon.png` / `opengraph-image.png` / `opengraph-image.alt.txt` | 自适应双带 w 图标、Apple touch icon 与分享图资产 |
-| `globals.css` | Tailwind、明暗配色、纸面、高亮混合与全局样式令牌。正文与设置样张用 `data-reading-font` 切换字体。文楷的样式表由已选文楷的根布局及设置面板引入，浏览器按需加载本地分片，许可见 `public/fonts/lxgw-wenkai-LICENSE.txt`。编辑器第三方样式仅从编辑路由引入。 |
+| `globals.css` | Tailwind、明暗配色、纸面、高亮混合与全局样式令牌。正文与设置样张用 `data-reading-font` 切换字体。文楷的样式表由已选文楷的根布局及设置面板引入，浏览器按需加载本地分片。根布局中的字体入口在工作区错误边界外，字体分包失败时保留正文和偏好，许可见 `public/fonts/lxgw-wenkai-LICENSE.txt`。编辑器第三方样式仅从编辑路由引入。 |
 | `exploration.css` | 探索首页、续读卡片与局部图容器样式 |
 | `workspace-tools.css` | 编辑、采集、书架与知识管理页布局样式，含按容器宽度排布的主题列表和主题弹窗样式 |
 | `workspace-settings.css` | 设置中心双栏布局、预览、AI 与模型页签、任务行与 API 列表的小屏适配样式 |
