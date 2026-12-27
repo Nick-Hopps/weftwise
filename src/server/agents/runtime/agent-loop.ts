@@ -123,6 +123,7 @@ export async function runAgentLoop(opts: {
     if (polling?.cancelledRef.current || (cli && ctx.cancelled())) throw new AgentCancelled();
   } catch (err) {
     if (polling?.cancelledRef.current || (cli && ctx.cancelled())) throw new AgentCancelled();
+    ctx.assertCanDispatch?.();
     // CLI 校验错误包含原始输出，恢复与重试结束后再脱敏，避免影响 SDK 错误分类。
     if (cli) err = safeCliError(err);
     // agent 路径自行 streamObject/streamText，不经 provider-registry，故任务/模型在此标注。

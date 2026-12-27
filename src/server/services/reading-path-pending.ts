@@ -67,15 +67,21 @@ export function createIngestSummaries(ctx: AgentContext, readLanguage: () => str
   let failure: { error: unknown } | undefined;
 
   async function work(checkStopped?: () => void) {
+    const assertCanDispatch = () => {
+      checkStopped?.();
+      if (failure) throw failure.error;
+      if (stopped || ctx.cancelled()) throw new AgentCancelled();
+    };
     active++;
     try {
       while (!stopped && !failure && next < ready.length) {
-        checkStopped?.();
+        assertCanDispatch();
         const { slug, title, body } = ready[next++];
         const result = await withCancelSignal(ctx.cancelled, signal =>
           generatePathSummaries(ctx.subject, [{ slug, title, body }], {
             language: batchLanguage(), abortSignal: signal,
             checkpoint: ctx.checkpoint?.pathSummaries,
+            assertCanDispatch,
             onWarning: message => ctx.emit('ingest:warn', message),
           }));
         const note = result.get(slug);

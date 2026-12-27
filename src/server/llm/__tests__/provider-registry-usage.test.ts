@@ -219,6 +219,30 @@ describe('provider-registry usage 记账', () => {
     expect(mocks.streamObject.mock.calls[1][0].prompt).toBe('user');
   });
 
+  it.each(['同批冲突', '收尾退出', '接到取消'])('提前生成的路线摘要在%s后返回无效响应，不得再发结构化重试', async reason => {
+    const { createIngestSummaries } = await import('../../services/reading-path-pending');
+    const conflict = new Error('page changed');
+    let stopped = false;
+    const early = createIngestSummaries({
+      subject: { id: 's1', slug: 'music', name: '乐理', description: '' },
+      emit: vi.fn(), cancelled: () => stopped && reason === '接到取消',
+    } as unknown as import('../../agents/types').AgentContext, () => 'zh');
+    const invalid = new NoObjectGeneratedError({
+      message: 'invalid', response: {} as never, text: '{}',
+      usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 }, finishReason: 'stop',
+    });
+    mocks.streamObject.mockImplementation(() => streamObjectResultStub({ rejectWith: invalid }));
+    early.onFinalPage({
+      action: 'create', path: 'wiki/music/a.md', content: '---\ntitle: A\n---\n\n正文',
+    }, 1, () => { if (stopped && reason === '同批冲突') throw conflict; });
+    expect(mocks.streamObject).toHaveBeenCalledOnce();
+    stopped = true;
+    if (reason !== '收尾退出') await new Promise(resolve => setImmediate(resolve));
+    await early.drain();
+    expect(mocks.streamObject).toHaveBeenCalledOnce();
+    expect(conflict.message).toBe('page changed');
+  });
+
   it('非结构化输出错误不重试', async () => {
     mocks.streamObject.mockReturnValue(streamObjectResultStub({ error: new Error('network down') }));
 

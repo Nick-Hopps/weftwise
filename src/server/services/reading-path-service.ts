@@ -311,6 +311,7 @@ async function retrievalAnchors(
 export interface GeneratePathSummariesOptions {
   language: string;
   checkpoint?: IngestCheckpoint['pathSummaries'];
+  assertCanDispatch?: () => void;
   abortSignal?: AbortSignal;
   onWarning?: (message: string) => void;
 }
@@ -343,12 +344,16 @@ export async function generatePathSummaries(
         PATH_SUMMARY_SYSTEM_PROMPT,
         prompt,
         {},
-        { usageSubjectId: subject.id, abortSignal: options.abortSignal, schemaRetries: 2 },
+        {
+          usageSubjectId: subject.id, abortSignal: options.abortSignal, schemaRetries: 2,
+          assertCanDispatch: options.assertCanDispatch,
+        },
       );
       options.abortSignal?.throwIfAborted();
       note = stripWikiLinks(result.pathSummary).trim();
     } catch (err) {
       if (options.abortSignal?.aborted) throw err;
+      options.assertCanDispatch?.();
       const explained = explainReasoningExhaustion(err, SUMMARY_TASK);
       options.onWarning?.(
         `reading-path: failed to generate path summary for "${page.slug}": ${explained instanceof Error ? explained.message : String(explained)}`,

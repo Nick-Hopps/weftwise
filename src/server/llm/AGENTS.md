@@ -34,7 +34,7 @@
 | `task-router.ts` | `resolveTask` 三层合并（defaults / task / override）与路由字段拷贝 |
 | `route-options.ts` | 设置页与运行时共用的文本/向量/生图/核查路由规则与启用判定 |
 | `provider-factory.ts` | `getLanguageModel` / `getEmbeddingModel` / `getImageModel` 模型实例工厂 |
-| `provider-registry.ts` | 统一调用入口（`resolveModel`、`generateStructuredOutput`、`streamTextResponse`、`streamTextWithTools`、`generateTextWithTools`、`generateEmbeddings`）与用量记账 |
+| `provider-registry.ts` | 统一调用入口（`resolveModel`、`generateStructuredOutput`、`streamTextResponse`、`streamTextWithTools`、`generateTextWithTools`、`generateEmbeddings`）与用量记账。`generateStructuredOutput` 可在每次调用、结构化重试和 CLI 分步前用 `assertCanDispatch` 检查任务是否仍可执行，保留调用方的停止原因 |
 | `stream-aggregate.ts` | 流式文本/对象聚合、取消/超时完整性校验（`checkedTextStream`）与头信息脱敏（`sanitizeHead`） |
 | `client.ts` | 低层 LLM 客户端封装 |
 | `errors.ts` | `LLMConfigError` 等配置错误类型 |

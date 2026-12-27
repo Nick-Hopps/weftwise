@@ -137,6 +137,8 @@ export interface StructuredOutputOptions {
   useDefaultRoute?: boolean;
   /** 仅在 JSON 解析或 schema 校验失败时重试；上限 2 次。 */
   schemaRetries?: number;
+  /** 每次请求（包括格式重试）前复查。与中止已在途请求的 abortSignal 分开。 */
+  assertCanDispatch?: () => void;
   /** Usage 项目归因；已知 Subject 的调用必须传入。 */
   usageSubjectId?: string;
   /** 调用方生命周期取消；与 task route timeout 共同终止当前 generateObject。 */
@@ -220,10 +222,11 @@ export async function generateStructuredOutput<T>(
 
   try {
     const schemaRetries = Math.min(2, Math.max(0, Math.trunc(options.schemaRetries ?? 0)));
-    const cli = createCliRun(route, { subjectId: options.usageSubjectId });
+    const cli = createCliRun(route, { subjectId: options.usageSubjectId, beforeStep: options.assertCanDispatch });
     let currentSystemPrompt = systemPrompt;
 
     for (let attempt = 0; attempt <= schemaRetries; attempt += 1) {
+      options.assertCanDispatch?.();
       try {
         const result = await collectStreamObject(streamObject({
           model: getLanguageModel(route, cli?.hooks),
@@ -259,6 +262,7 @@ export async function generateStructuredOutput<T>(
           throw cli ? safeCliError(err) : err;
         }
 
+        options.assertCanDispatch?.();
         const summary = summarizeGenerationError(cli ? safeCliError(err) : err, { includeRawText: false });
         console.warn(
           `${prefix} structured output invalid; retrying (${attempt + 1}/${schemaRetries})`,
@@ -270,6 +274,8 @@ export async function generateStructuredOutput<T>(
 
     throw new Error('Structured output retry loop exhausted unexpectedly');
   } catch (err) {
+    // 并发任务的停止原因属于调用方，不能给同一个错误补上本次模型的标记。
+    options.assertCanDispatch?.();
     const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
     const details: Record<string, unknown> = { elapsed };
     if (err && typeof err === 'object') {
