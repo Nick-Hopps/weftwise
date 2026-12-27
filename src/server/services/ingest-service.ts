@@ -545,37 +545,34 @@ type IndexPage = { slug: string; title: string; summary: string; tags: string[] 
 const STORED_PAGE_READ_CONCURRENCY = 8;
 const INGEST_METADATA_RETRIES = 4;
 
-/** 合并现有页与本次 plan 页为索引页清单：按 slug 去重（plan 覆盖现有），排除 index/log meta 页。
- *  tags 优先取 `pendingTags`（本次实际写入内容的 frontmatter），未命中则沿用现有页的 tags，
- *  仍未命中（本次新建但未在 pendingTags 中，理论不应发生）则为 []。 */
+/** 计划决定本批的页序。正文更新可能保留先前的标题，元数据以最终稿为准。 */
 function mergePagesForIndex(
   existing: Array<{ slug: string; title: string; summary: string | null; tags?: string[] }>,
   planPages: Array<{ slug: string; title: string; summary?: string }>,
-  pendingTags: Map<string, string[]>,
+  pending: ReadonlyMap<string, IndexPage>,
 ): IndexPage[] {
   const bySlug = new Map<string, IndexPage>();
   for (const p of existing) {
-    bySlug.set(p.slug, { slug: p.slug, title: p.title, summary: p.summary ?? '', tags: pendingTags.get(p.slug) ?? p.tags ?? [] });
+    bySlug.set(p.slug, { slug: p.slug, title: p.title, summary: p.summary ?? '', tags: p.tags ?? [] });
   }
   for (const p of planPages) {
-    bySlug.set(p.slug, { slug: p.slug, title: p.title, summary: p.summary ?? '', tags: pendingTags.get(p.slug) ?? [] });
+    bySlug.set(p.slug, pending.get(p.slug) ?? bySlug.get(p.slug)
+      ?? { slug: p.slug, title: p.title, summary: p.summary ?? '', tags: [] });
   }
   return [...bySlug.values()].filter((p) => p.slug !== 'index' && p.slug !== 'log');
 }
 
-/**
- * 从本次运行暂存的内容页（ctx.pending，writer/enricher/verifier 产物）里解析出
- * 每页最终的 tags（frontmatter），供索引渲染使用——比 planner 输出的 plan.pages 更准确
- * （plan 阶段页面正文尚未写出，不含 LLM 最终选定的 tags）。
- */
-function pendingPageTags(ctx: AgentContext): Map<string, string[]> {
-  const map = new Map<string, string[]>();
+/** 索引和学习路线共用最终稿的标题、摘要和标签，只解析一次。 */
+function pendingIndexPages(ctx: AgentContext): Map<string, IndexPage> {
+  const map = new Map<string, IndexPage>();
   for (const entry of ctx.pending.entries) {
     if (entry.action === 'delete' || entry.auxiliary) continue;
     const parts = parseWikiPath(entry.path);
     if (!parts) continue;
     const { data } = parseFrontmatter(entry.content ?? '');
-    map.set(parts.slug, Array.isArray(data.tags) ? data.tags : []);
+    map.set(parts.slug, {
+      slug: parts.slug, title: data.title || parts.slug, summary: data.summary ?? '', tags: data.tags ?? [],
+    });
   }
   return map;
 }
@@ -599,12 +596,12 @@ async function finalizeIngest(
 ): Promise<IngestResult> {
   if (ctx.cancelled()) throw new AgentCancelled();
   args.assertArticlesCurrent();
-  const tags = pendingPageTags(ctx);
-  const currentPages = () => mergePagesForIndex(pagesRepo.getAllPages(ctx.subject.id), args.planPages, tags);
+  const pending = pendingIndexPages(ctx);
+  const currentPages = () => mergePagesForIndex(pagesRepo.getAllPages(ctx.subject.id), args.planPages, pending);
   const cites = ctx.citedSources ? [...ctx.citedSources.values()] : [];
   const orderingPages = currentPages();
   const [suggestion, extractedByUrl] = await joinConcurrent([
-    resolveIngestReadingPath(ctx, orderingPages, args.wikiLanguage, tags, args.early),
+    resolveIngestReadingPath(ctx, orderingPages, args.wikiLanguage, pending, args.early),
     extractCitations(ctx, cites),
   ]);
   if (ctx.cancelled()) throw new AgentCancelled();
@@ -736,7 +733,7 @@ async function resolveIngestReadingPath(
   ctx: AgentContext,
   pages: IndexPage[],
   wikiLanguage: string,
-  pendingTags: ReadonlyMap<string, string[]>,
+  pending: ReadonlyMap<string, IndexPage>,
   early: ReturnType<typeof createIngestSummaries>,
 ): Promise<IngestOrderSuggestion> {
   const previous = readReadingPath(ctx.subject.slug);
@@ -745,7 +742,7 @@ async function resolveIngestReadingPath(
   const [{ summaries, createdSlugs }, previousSummaries] = await joinConcurrent([
     refreshPendingPathSummaries(ctx, wikiLanguage, 'ingest:warn', early),
     mapConcurrent(pages, STORED_PAGE_READ_CONCURRENCY, async page => {
-      if (pendingTags.has(page.slug)) return;
+      if (pending.has(page.slug)) return;
       if (ctx.cancelled()) throw new AgentCancelled();
       const existing = await ctx.overlay.readPage(ctx.subject.slug, page.slug);
       return existing ? parseFrontmatter(existing.markdown).data.pathSummary : undefined;

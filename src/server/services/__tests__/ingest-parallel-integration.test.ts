@@ -188,7 +188,7 @@ it('三任务都先计划共享页，每任务只有一个名额时，其余两�
       const { filename, sourceId } = input.sources[0];
       const sourceRefs = [{ sourceId, chunkIds: [input.chunkRefs[0].id] }];
       return { output: { plan: { pages: ['shared', filename.split('.')[0]].map(slug => ({
-        slug, title: slug, summary: slug, sourceRefs,
+        slug, title: slug === 'shared' ? '共享标题 ' + filename : slug, summary: slug + ' 摘要', sourceRefs,
       })) } } };
     }
     if (skill.id === 'ingest-writer') {
@@ -221,6 +221,17 @@ it('三任务都先计划共享页，每任务只有一个名额时，其余两�
   expect(previous[2]).toContain(sources[1]);
   const content = readFileSync(join(vault, 'wiki', subject.slug, 'shared.md'), 'utf8');
   for (const name of names) expect(content.split('原始内容 ' + name)).toHaveLength(2);
+  // 后续两份计划都提出不同标题。实际采用的是第一份，目录和排序输入必须和最终稿一致。
+  const { parseFrontmatter } = await import('../../wiki/frontmatter');
+  const { title, summary } = parseFrontmatter(content).data;
+  expect(title).toBe('共享标题 ' + sources[0].replace('原始内容 ', '') + '.txt');
+  expect(summary).toBe('shared 摘要');
+  const index = readFileSync(join(vault, 'wiki', subject.slug, 'index.md'), 'utf8');
+  expect(index).toContain('[[shared|' + title + ']] — ' + summary);
+  expect(sort).toHaveBeenCalledTimes(3);
+  for (const [input] of sort.mock.calls) {
+    expect(input.pages.find(page => page.slug === 'shared')).toMatchObject({ title, summary });
+  }
   expect(db.prepare("SELECT * FROM page_sources WHERE page_slug='shared'").all()).toHaveLength(3);
   expect(db.prepare('SELECT * FROM ingest_checkpoints').all()).toEqual([]);
 }, 12000);
