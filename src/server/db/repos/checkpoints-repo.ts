@@ -36,8 +36,12 @@ export function putCheckpoint(jobId: string, kind: string, key: string, data: un
     .run(jobId, kind, key, JSON.stringify(data), new Date().toISOString(), jobId);
 }
 
-export function deleteCheckpoints(jobId: string): void {
+export function deleteCheckpoints(jobId: string, options?: { keepPublication?: boolean }): void {
   const sqlite = getRawDb();
+  if (options?.keepPublication) {
+    sqlite.prepare("DELETE FROM ingest_checkpoints WHERE job_id = ? AND kind <> 'publication-links'").run(jobId);
+    return;
+  }
   sqlite.prepare(`DELETE FROM ingest_checkpoints WHERE job_id = ?`).run(jobId);
 }
 
@@ -57,6 +61,15 @@ export function getIngestPublication(jobId: string, operationId: string): Ingest
     SELECT data_json FROM ingest_checkpoints WHERE job_id = ? AND kind = 'publication-links' AND key = ?
   `).get(jobId, operationId) as { data_json: string } | undefined;
   return row?.data_json ? JSON.parse(row.data_json) : undefined;
+}
+
+/** 正文已提交，来源文件尚未同步。即使任务已完成，也要等补写成功才消费这条记录。 */
+export function incompleteSourcePublications() {
+  return getRawDb().prepare(`
+    SELECT cp.job_id AS jobId, cp.key AS id, op.subject_id AS subjectId
+    FROM ingest_checkpoints cp JOIN operations op ON op.id = cp.key AND op.job_id = cp.job_id
+    WHERE cp.kind = 'publication-links' AND op.status IN ('applied','reverted') AND op.subject_id IS NOT NULL
+  `).all() as { jobId: string; id: string; subjectId: string }[];
 }
 
 /** 只有重叠页的当前轮次参与排队。放行过期轮次前先撤销执行权，防止其心跳恢复后两边同时写作。 */

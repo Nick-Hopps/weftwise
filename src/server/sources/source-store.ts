@@ -450,11 +450,11 @@ export function refreshSourcePageLinks(subjectId: SubjectId, sourceId: string): 
 
 /**
  * Update the metadata sidecar with the slugs of pages this source contributed
- * to. Best-effort — failures here do not block the saga.
+ * to. The caller keeps the publication receipt if the write fails.
  */
 export function updateSourcePageLinks(sourceId: string, pageSlugs: string[]): void {
   const meta = getSourceMetadata(sourceId);
-  if (!meta) return;
+  if (!meta) throw new Error(`Source metadata unavailable: ${sourceId}`);
   if (JSON.stringify(meta.linkedPages) === JSON.stringify(pageSlugs)) return;
   const subjectSlug =
     typeof meta.subjectSlug === 'string' ? meta.subjectSlug : null;
@@ -467,8 +467,9 @@ export function updateSourcePageLinks(sourceId: string, pageSlugs: string[]): vo
     const updated = { ...meta, linkedPages: pageSlugs };
     fs.writeFileSync(temporary, JSON.stringify(updated, null, 2), { flag: 'wx', mode: fs.statSync(candidatePath).mode });
     fs.renameSync(temporary, candidatePath);
-  } catch {
+  } catch (error) {
     try { fs.unlinkSync(temporary); } catch { /* best-effort */ }
+    throw error;
   }
 }
 

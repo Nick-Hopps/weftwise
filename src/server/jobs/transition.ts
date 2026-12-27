@@ -45,7 +45,7 @@ export function completeJobWithEvent(job: Job, result: Record<string, unknown>) 
   return recordTransition(
     () => {
       const done = queue.complete(job.id, result, job.attemptCount);
-      if (done && job.type === 'ingest') deleteCheckpoints(job.id);
+      if (done && job.type === 'ingest') deleteCheckpoints(job.id, { keepPublication: true });
       return done;
     },
     job.id, 'job:completed', 'Job completed successfully', { result },

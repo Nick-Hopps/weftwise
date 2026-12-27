@@ -1064,6 +1064,8 @@ function ensureIndexes(): void {
       ON operations(job_id);
     CREATE INDEX IF NOT EXISTS operations_pending_idx
       ON operations(id) WHERE status = 'pending';
+    CREATE INDEX IF NOT EXISTS ingest_publication_idx
+      ON ingest_checkpoints(key, job_id) WHERE kind = 'publication-links';
     CREATE INDEX IF NOT EXISTS jobs_status_type_created_idx
       ON jobs(status, type, created_at);
     CREATE INDEX IF NOT EXISTS jobs_created_id_idx

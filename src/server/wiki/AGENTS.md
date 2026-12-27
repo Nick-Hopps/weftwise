@@ -27,13 +27,13 @@
 
 | 文件 | 职责 |
 |------|------|
-| `wiki-transaction.ts` | Saga 主控：`createChangeset`（含数学定界符归一）、`validateChangeset`、`applyChangeset`、`rollbackChangeset`。采集将新增关联和受影响来源按 operation 存入 `publication-links`，提交及恢复都按当前有效的完整关联刷新来源文件。页面成功提交后按需入队补空描述，入队失败不回滚 |
+| `wiki-transaction.ts` | Saga 主控：`createChangeset`（含数学定界符归一）、`validateChangeset`、`applyChangeset`、`rollbackChangeset`。采集将新增关联和受影响来源按 operation 存入 `publication-links`，提交及恢复都按当前有效的完整关联刷新来源文件。补写失败保留清单，启动或下次普通写入时复用最新索引补写。页面成功提交后按需入队补空描述，入队失败不回滚 |
 | `wiki-store.ts` | 纯文件系统读写：`readPageInSubject`、`readPageRawInSubject`、`readVaultAsset`、`writeVaultFiles`、`deleteVaultFile`、`scanWikiPages` |
 | `vault-mutex.ts` | 普通写者用 `acquireVaultWriteLock` 在读 HEAD 之前先恢复遗留操作。底层 `acquireVaultLock` 提供进程内互斥队列 + 跨进程 `.vault.lock`（O_EXCL + 30s mtime 心跳 + 双条件 stale 判定） |
 | `recovery.ts` | 启动和运行中共用的持锁恢复入口，Pending operation 三分支崩溃恢复（`rolled-forward` / `rolled-back` / `orphaned`） |
 | `maintenance-files.ts` | 删除/重置等维护流程的暂存备份与中断恢复。单次采集清理通过 `deletedJobId` 复查任务行决定是否恢复，不修改主题代次（`stageVaultPaths` / `recoverInterruptedVaultMaintenance`） |
 | `indexer.ts` | `indexTouchedPages` / `rebuildPageIndex` / `rebuildSearchIndex`（写 pages、wiki_links、FTS5 并联动阅读进度版本与删页清理）。`matchesIndexedPageContent` 为旧采集断点兼容全量原文哈希和增量的元数据加正文哈希 |
-| `rebuild.ts` | `rebuildDatabaseFromVault`：从 vault 全量重建 SQLite 内容索引与来源侧车关联 |
+| `rebuild.ts` | `rebuildDatabaseFromVault`：从 vault 全量重建 SQLite 内容索引与来源侧车关联。未决操作、已发布但还未收尾的采集和未写回的来源关联均阻止清空索引 |
 
 ### 文档格式、链接与身份
 

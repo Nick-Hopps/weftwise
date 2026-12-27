@@ -24,7 +24,9 @@
 
 import { getVaultHead, findCommitWithMarker } from '../git/git-service';
 import { getRawDb } from '../db/client';
-import { getIngestPublication } from '../db/repos/checkpoints-repo';
+import {
+  deleteCheckpoint, getIngestPublication, incompleteSourcePublications, recordIngestPublication,
+} from '../db/repos/checkpoints-repo';
 import { refreshSourcePageLinks } from '../sources/source-store';
 import * as operationsRepo from '../db/repos/operations-repo';
 import * as subjectsRepo from '../db/repos/subjects-repo';
@@ -51,6 +53,25 @@ export async function recoverPendingOperations() {
   }
   if (pending.length && db.prepare("SELECT 1 FROM operations WHERE status = 'pending' LIMIT 1").get()) {
     throw new Error('Pending operation 恢复未完成，无法继续写入');
+  }
+  // 先撤销未提交的来源关联，才可用当前索引补写其他任务的来源文件。
+  for (const op of incompleteSourcePublications()) restorePublicationLinks(op);
+}
+
+export function restorePublicationLinks(
+  op: Pick<Changeset, 'jobId' | 'id' | 'subjectId'>,
+  legacyIds: string[] = [],
+) {
+  const publication = getIngestPublication(op.jobId, op.id);
+  const sourceIds = publication?.sourceIds ?? [...new Set(legacyIds)];
+  if (!publication && !sourceIds.length) return;
+  try {
+    for (const sourceId of sourceIds) refreshSourcePageLinks(op.subjectId, sourceId);
+    if (publication) deleteCheckpoint(op.jobId, 'publication-links', op.id);
+  } catch (error) {
+    // 不可写的单个来源不能阻塞其他提交，未消费的清单仍阻止从旧文件重建。
+    if (!publication) recordIngestPublication(op.jobId, op.id, { sourceIds, inserted: [] });
+    log.warn(`Could not restore source links for operation ${op.id}`, error);
   }
 }
 
@@ -114,10 +135,7 @@ export async function recoverPendingOperation(
     }
 
     // 启动恢复时任务租约可能尚未过期。此时已经可以安全补齐用于重建的来源记录。
-    const publication = getIngestPublication(changeset.jobId, changeset.id);
-    for (const sourceId of publication?.sourceIds ?? []) {
-      refreshSourcePageLinks(changeset.subjectId, sourceId);
-    }
+    restorePublicationLinks(changeset);
     db
       .prepare(`UPDATE operations SET post_head = ?, status = 'applied' WHERE id = ?`)
       .run(markedSha, changeset.id);

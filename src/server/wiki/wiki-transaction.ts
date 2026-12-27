@@ -479,20 +479,30 @@ export async function applyChangeset(
           .run(postHead, operationId);
       })();
 
-      // sidecar（.llm-wiki/sources/<subject>/*.json）写入放在 git commit
-      // 成功之后：commit 已落地即代表 page_sources 索引已生效，sidecar 只是
-      // 溯源展示的旁路缓存，failure 不应回滚已提交的 changeset，也天然不
-      // 需要回滚补偿（commit 前从不触碰 sidecar 文件）。
+      // 提交后才刷新来源文件。任何一个写入失败都留下整份清单，按最新索引幂等补写。
       if (sourceOps) {
+        let synced = true;
         for (const link of sourceOps.links) {
           try {
             sourceOps.updateSourcePageLinks(link.sourceId, link.pageSlugs);
           } catch (err) {
-            sourceOps.onWarning?.(
-              `Failed to update source page links for source ${link.sourceId}: ${
-                err instanceof Error ? err.message : String(err)
-              }`
-            );
+            synced = false;
+            try {
+              sourceOps.onWarning?.(
+                `Failed to update source page links for source ${link.sourceId}: ${
+                  err instanceof Error ? err.message : String(err)
+                }`
+              );
+            } catch (warningError) {
+              log.warn('Could not report a source metadata warning', warningError);
+            }
+          }
+        }
+        if (sourceOps.ingest && synced) {
+          try {
+            deleteCheckpoint(working.jobId, 'publication-links', operationId);
+          } catch (error) {
+            log.warn('Could not clear a synced source publication', error);
           }
         }
       }

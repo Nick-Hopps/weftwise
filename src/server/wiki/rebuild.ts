@@ -11,6 +11,7 @@ import { rebuildPageIndex } from './indexer';
 import { vaultPath } from '../config/env';
 import { pruneMissingProgress } from '../db/repos/reading-progress-repo';
 import { getRawDb } from '../db/client';
+import { incompleteSourcePublications } from '../db/repos/checkpoints-repo';
 import * as sourcesRepo from '../db/repos/sources-repo';
 import * as subjectsRepo from '../db/repos/subjects-repo';
 import { assertCanonicalPageSlug, GENERAL_SUBJECT_SLUG } from './page-identity';
@@ -120,7 +121,12 @@ export function rebuildDatabaseFromVault(): RebuildStats {
     .transaction(() => {
       if (
         sqlite.prepare("SELECT 1 FROM subjects WHERE maintenance_state <> 'active' LIMIT 1").get() ||
-        sqlite.prepare("SELECT 1 FROM operations WHERE status = 'pending' LIMIT 1").get()
+        sqlite.prepare("SELECT 1 FROM operations WHERE status = 'pending' LIMIT 1").get() ||
+        incompleteSourcePublications().length ||
+        // 旧版没有补写清单，须等已提交的任务先完成恢复，才能从来源文件重建索引。
+        sqlite.prepare(`SELECT 1 FROM jobs j JOIN operations o ON o.job_id = j.id
+          WHERE j.type = 'ingest' AND j.status IN ('running','pending') AND o.status IN ('applied','reverted')
+          LIMIT 1`).get()
       ) {
         throw new Error('Vault recovery is pending. Complete recovery before rebuilding the database.');
       }

@@ -116,8 +116,13 @@ it.each(['提交前', '提交后', '已标记 applied', '旧版已标记 applied
   resetSidecars();
   const preHead = await getVaultHead();
   // 让实际的索引事务执行。提交前中断时仅跳过 Git，随后把状态还原到写 applied 前的现场。
-  const commit = vi.spyOn(git, 'commitVaultChanges');
-  if (mode === '提交前') commit.mockResolvedValueOnce(preHead);
+  const commitToGit = git.commitVaultChanges;
+  let receipt: { key: string; data_json: string } | undefined;
+  const commit = vi.spyOn(git, 'commitVaultChanges').mockImplementationOnce(async (message, paths) => {
+    receipt = db.prepare("SELECT key, data_json FROM ingest_checkpoints WHERE job_id = ? AND kind = 'publication-links'")
+      .get(first.id) as typeof receipt;
+    return mode === '提交前' ? preHead : commitToGit(message, paths);
+  });
   try {
     await commitPending({
       job: jobs.getJob(first.id)!, subject, emit: vi.fn(), cancelled: () => false,
@@ -130,15 +135,26 @@ it.each(['提交前', '提交后', '已标记 applied', '旧版已标记 applied
   }
   const originalLinks = () => getSourceMetadata(original.id)?.linkedPages;
   expect(originalLinks()).toEqual(['old', 'one', 'two']);
+  expect(receipt).toBeDefined();
+  expect(db.prepare("SELECT 1 FROM ingest_checkpoints WHERE kind = 'publication-links'").get()).toBeUndefined();
+  // 模拟中断到刷新侧车之前，连同文件一起还原刚才从实际索引事务截取的补偿清单。
+  if (!mode.startsWith('旧版')) {
+    db.prepare(`INSERT INTO ingest_checkpoints(job_id, kind, key, data_json, created_at)
+      VALUES (?, 'publication-links', ?, ?, 'now')`).run(first.id, receipt!.key, receipt!.data_json);
+  }
   resetSidecars();
   const applied = mode.endsWith('applied');
   if (!applied) db.prepare("UPDATE operations SET status = 'pending', post_head = NULL WHERE job_id = ?").run(first.id);
-  if (mode.startsWith('旧版')) db.prepare("DELETE FROM ingest_checkpoints WHERE kind = 'publication-links'").run();
   const slugs = (id: string) => db.prepare('SELECT page_slug FROM page_sources WHERE source_id = ? ORDER BY 1')
     .pluck().all(id);
   expect(slugs(original.id)).toEqual(['old', 'one', 'two']);
   expect(slugs(snapshot.id)).toEqual(['two']);
   const rolledBack = mode === '提交前';
+  if (applied) {
+    // 停机先执行 db:rebuild 必须保留数据库里的最新关联，旧版 applied 也要保护。
+    expect(() => rebuildDatabaseFromVault()).toThrow(/recovery is pending/i);
+    expect(slugs(snapshot.id)).toEqual(['two']);
+  }
   if (!applied) {
     const operationId = db.prepare('SELECT id FROM operations WHERE job_id = ?').pluck().get(first.id) as string;
     release = await acquireVaultLock();
@@ -227,6 +243,48 @@ it('回滚已暂存的采集保留独立来源的关联、原件和其他任务�
   rebuildDatabaseFromVault();
   expect(db.prepare('SELECT source_id, page_slug FROM page_sources').all())
     .toEqual([{ source_id: earlier.id, page_slug: 'earlier' }]);
+});
+
+it('写来源文件失败后仍保留补写清单，恢复前禁止从旧文件清空关联', async () => {
+  const { first, subject, cs, checkpoints, applyChangeset, db } = await setup();
+  const fs = (await import('node:fs')).default;
+  const { saveRawSource, refreshSourcePageLinks, getSourceMetadata } = await import('../../sources/source-store');
+  const { linkPageSource, unlinkPageSource } = await import('../../db/repos/sources-repo');
+  const { rebuildDatabaseFromVault } = await import('../../wiki/rebuild');
+  const { acquireVaultWriteLock } = await import('../../wiki/vault-mutex');
+  const { completeJobWithEvent } = await import('../transition');
+  const { pruneOldOperations } = await import('../../db/repos/operations-repo');
+  const source = saveRawSource(subject, 'unwritable.md', '补写侧车');
+  const onWarning = vi.fn(() => { throw new Error('logging unavailable'); });
+  const rename = fs.renameSync;
+  const fail = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    if (String(to).endsWith(source.id + '.json')) throw new Error('sidecar unavailable');
+    rename(from, to);
+  });
+  try {
+    const committed = await applyChangeset(cs, {
+      ingest: true, links: [{ sourceId: source.id, pageSlugs: ['one'] }], linkPageSource, unlinkPageSource,
+      updateSourcePageLinks: id => refreshSourcePageLinks(subject.id, id), onWarning,
+    });
+    expect(completeJobWithEvent(first, { commitSha: committed.postHead })).toBe(true);
+    expect(getSourceMetadata(source.id)?.linkedPages).toBeUndefined();
+    expect(onWarning).toHaveBeenCalledOnce();
+    expect(checkpoints.getCheckpoints(first.id).map(cp => cp.kind)).toEqual(['publication-links']);
+    expect(pruneOldOperations(0)).toBe(0);
+    const release = await acquireVaultWriteLock();
+    release();
+    expect(checkpoints.getCheckpoints(first.id).map(cp => cp.kind)).toEqual(['publication-links']);
+    expect(() => rebuildDatabaseFromVault()).toThrow(/recovery is pending/i);
+    expect(db.prepare("SELECT page_slug FROM page_sources").pluck().all()).toEqual(['one']);
+  } finally {
+    fail.mockRestore();
+  }
+  const unlock = await acquireVaultWriteLock();
+  unlock();
+  expect(getSourceMetadata(source.id)?.linkedPages).toEqual(['one']);
+  expect(checkpoints.getCheckpoints(first.id)).toEqual([]);
+  expect(rebuildDatabaseFromVault().pageSourceLinksRestored).toBe(1);
+  expect(pruneOldOperations(0)).toBe(1);
 });
 
 it('轮询到过期记录后又收到心跳，不夺取活跃轮次，也不清理仍要用于恢复的提交和断点', async () => {
