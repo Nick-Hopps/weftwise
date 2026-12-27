@@ -1081,6 +1081,36 @@ describe('采集页', () => {
     second.unmount();
   });
 
+  it('批量上传独立推进，乱序返回仍打开选中的第一项，共用任务只记录一次', async () => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    let release!: () => void;
+    const slow = new Promise<void>(resolve => { release = resolve; });
+    const started: string[] = [];
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url) !== '/api/ingest') return original(url, init);
+      const form = init?.body as FormData;
+      const file = form.get('file') as File;
+      ingestBodies.push(Object.fromEntries(form.entries()));
+      started.push(file.name);
+      if (file.name === 'one.md') await slow;
+      if (file.name === 'two.md') return json({ jobId: 'second', reused: 'active', status: 'running' });
+      return json({ jobId: file.name === 'one.md' ? 'first' : 'second' }, 202);
+    });
+    const view = mount();
+    await screen.findByText('读书会');
+    fireEvent.change(screen.getByRole('combobox', { name: '归档到' }), { target: { value: 'b' } });
+    const files = ['one.md', 'two.md', 'three.md'].map(name => new File([name], name));
+    fireEvent.change(view.container.querySelector('input[type=file]')!, { target: { files } });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: '开始采集' }));
+    expect.soft(started).toEqual(files.map(file => file.name));
+    await act(async () => { release(); });
+    await screen.findByRole('button', { name: /继续添加/ });
+    expect(new URLSearchParams(window.location.search).get('task')).toBe('first');
+    expect(ingestBodies).toEqual(files.map(file => ({ file, subjectId: 'b', force: 'true' })));
+    expect(sessionStorage.getItem('ingest:reused:second')).toBeNull();
+  });
+
   it('批量文件部分失败时保留文件模式与失败明细', async () => {
     const original = vi.mocked(fetch).getMockImplementation()!;
     let uploads = 0;

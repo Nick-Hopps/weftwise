@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
 import { SubjectBadge } from '@/components/subjects/subject-badge';
 import { classifyInput, validLinkList, type InputKind } from '@/lib/ingest-input';
-import { appendSelectedFiles } from '@/lib/ingest-files';
+import { appendSelectedFiles, uploadSelectedFiles } from '@/lib/ingest-files';
 import { IngestEntry, RecentIngest } from './ingest-entry';
 import { IconButton } from '@/components/ui/icon-button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -62,8 +62,10 @@ function queuedTask(jobId: string, sourceName: string, order = 0): IngestTask {
   };
 }
 
+type IngestReceipt = { jobId: string; filename?: string; reused?: IngestTask['reused']; status?: Job['status'] };
+
 function receivedTask(
-  receipt: { jobId: string; filename?: string; reused?: IngestTask['reused']; status?: Job['status'] },
+  receipt: IngestReceipt,
   name: string,
   order = 0,
 ): IngestTask {
@@ -524,22 +526,31 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
     if (needsTask && task?.id === selectedTaskId) setTasks((current) => mergeIngestTasks([task], current));
   }, [lookup.data, needsTask, selectedTaskId]);
 
+  const postFile = useCallback(
+    async (file: File, quick = false): Promise<IngestReceipt> => {
+      const destination = quick ? workspace : subjectId;
+      const formData = new FormData();
+      formData.append('file', file);
+      if (!quick && force) formData.append('force', 'true');
+      formData.append('subjectId', destination);
+      const res = await apiFetch('/api/ingest', { method: 'POST', body: formData });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || t('ingest.error.uploadStatus', { status: res.status }));
+      }
+      const receipt = await res.json() as IngestReceipt | null;
+      if (!receipt?.jobId || typeof receipt.jobId !== 'string') throw new Error(t('ingest.taskMissing'));
+      return receipt;
+    },
+    [t, force, workspace, subjectId],
+  );
+
   const startUpload = useCallback(
     async (file: File, quick = false) => {
       setError(null);
       setUploading(true);
       try {
-        const destination = quick ? workspace : subjectId;
-        const formData = new FormData();
-        formData.append('file', file);
-        if (!quick && force) formData.append('force', 'true');
-        formData.append('subjectId', destination);
-        const res = await apiFetch('/api/ingest', { method: 'POST', body: formData });
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          throw new Error(body.error || t('ingest.error.uploadStatus', { status: res.status }));
-        }
-        const data = await res.json();
+        const data = await postFile(file, quick);
         const task = receivedTask(data, file.name);
         if (quick) {
           setFailedQuick(null);
@@ -556,7 +567,7 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
         setUploading(false);
       }
     },
-    [t, force, workspace, subjectId, selectTask, showAccepted],
+    [postFile, workspace, subjectId, selectTask, showAccepted],
   );
 
   const handleStart = async () => {
@@ -570,41 +581,31 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
         await startUpload(selectedFiles[0]);
         return;
       }
-      // 批量：逐个上传（每文件独立 job），逐条归集结果，留在本页展示结果面板
+      // 只并行请求。按选择顺序处理回执，让默认打开的任务和失败文件都与响应先后无关。
       setError(null);
       setFileResults(null);
       setUploading(true);
-
-      const results: Array<{ filename: string; jobId?: string; error?: string }> = [];
-      const accepted = new Map<string, IngestTask>();
-      for (const file of selectedFiles) {
-        try {
-          const formData = new FormData();
-          formData.append('file', file);
-          if (force) formData.append('force', 'true');
-          if (subjectId) formData.append('subjectId', subjectId);
-          const res = await apiFetch('/api/ingest', { method: 'POST', body: formData });
-          if (!res.ok) {
-            const body = await res.json().catch(() => ({}));
-            throw new Error(body.error || t('ingest.error.uploadStatus', { status: res.status }));
-          }
-          const data = await res.json();
-          results.push({ filename: data.filename ?? file.name, jobId: data.jobId });
-          if (!accepted.has(data.jobId)) {
-            accepted.set(data.jobId, receivedTask(data, file.name, accepted.size));
-          }
-        } catch (err) {
-          results.push({
-            filename: file.name,
-            error: err instanceof Error ? err.message : String(err),
-          });
+      const uploads = await uploadSelectedFiles(selectedFiles, postFile);
+      const accepted = new Map<string, { receipt: IngestReceipt; name: string }>();
+      const results = uploads.map((upload, index) => {
+        const name = selectedFiles[index].name;
+        if (upload.status === 'rejected') {
+          const err = upload.reason;
+          return { filename: name, error: err instanceof Error ? err.message : String(err) };
         }
-      }
+        const receipt = upload.value;
+        const previous = accepted.get(receipt.jobId);
+        // 同批请求复用同一个任务时，只发布一次，并优先采用创建该任务的回执。
+        if (!previous || (previous.receipt.reused && !receipt.reused)) {
+          accepted.set(receipt.jobId, { receipt, name });
+        }
+        return { filename: receipt.filename ?? name, jobId: receipt.jobId };
+      });
       setFileResults(results);
       setSelectedFiles(selectedFiles.filter((_, index) => !results[index].jobId));
       if (fileRef.current) fileRef.current.value = '';
       setUploading(false);
-      const queued = Array.from(accepted.values());
+      const queued = Array.from(accepted.values(), ({ receipt, name }, index) => receivedTask(receipt, name, index));
       if (queued.length > 0) {
         showAccepted(queued, subjectId, results.some((result) => !result.jobId) ? 'reselect' : undefined);
         const failures = results.filter((result) => result.error);
@@ -1129,8 +1130,8 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
                     })}
                   </span>
                   <ul className="flex flex-col gap-1">
-                    {fileResults.map((r) => (
-                      <li key={r.filename} className="flex items-start gap-2 text-xs">
+                    {fileResults.map((r, index) => (
+                      <li key={index + r.filename} className="flex items-start gap-2 text-xs">
                         <FileUp
                           className={cn('mt-0.5 h-3 w-3 shrink-0', r.jobId ? 'text-accent' : 'text-danger')}
                           aria-hidden
