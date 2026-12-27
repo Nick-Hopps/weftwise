@@ -1,6 +1,6 @@
 {
   "name": "weftwise",
-  "version": "1.28.63",
+  "version": "1.28.64",
   "private": true,
   "engines": {
     "node": ">=22.22.0"

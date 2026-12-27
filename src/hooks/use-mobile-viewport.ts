@@ -13,8 +13,11 @@ export function revealDraftEnd(field: Element) {
 }
 
 /** 等滚动区适配键盘之后，只补足仍被遮住的距离。编辑器内部自行跟踪光标。 */
-function revealField(scroller: Element, field: Element) {
+export function revealField(panel: Element, field: Element) {
   if (!field.isConnected || field !== document.activeElement) return;
+  // 提纲与主题弹窗在空间充足时固定首尾，短屏则改为整窗滚动。
+  const body = panel.matches('.form-dialog') ? field.parentElement?.closest('.overflow-y-auto') : null;
+  const scroller = body && panel.contains(body) && body.scrollHeight > body.clientHeight ? body : panel;
   const bounds = scroller.getBoundingClientRect();
   const rect = field.getBoundingClientRect();
   const margin = Math.min(8, Math.max(0, (bounds.height - rect.height) / 2));
@@ -23,6 +26,7 @@ function revealField(scroller: Element, field: Element) {
   } else if (rect.bottom > bounds.bottom) {
     scroller.scrollTop += rect.bottom - bounds.bottom + margin;
   }
+  return scroller;
 }
 
 /**
@@ -99,15 +103,15 @@ export function useMobileViewport(active: boolean) {
         lastField = field;
         lastHeight = height;
         lastWidth = width;
-        // 转为短横屏时，即便键盘已收起，分类栏下方的表单也可能缩到不足一整行。
-        const scroller = main ?? (diff > 1
+        // 即便键盘已收起，弹窗内的正文或分类栏下方的设置区也可能遮住末行。
+        const panel = main ?? (diff > 1
           ? field?.closest('.settings-panel, .form-dialog, .chat-pending')
-          : field instanceof HTMLTextAreaElement && field.closest('.settings-panel'));
-        if (scroller && field && typing && !field.closest('.workspace-editor')) {
+          : field instanceof HTMLTextAreaElement && field.closest('.settings-panel, .form-dialog'));
+        if (panel && field && typing && !field.closest('.workspace-editor')) {
           revealFrame = requestAnimationFrame(() => {
             revealDraftEnd(field);
-            revealField(scroller, field);
-            if (!(field instanceof HTMLTextAreaElement) || field !== document.activeElement) return;
+            const scroller = revealField(panel, field);
+            if (!scroller || !(field instanceof HTMLTextAreaElement)) return;
             // 浏览器可能在布局稳定后才滚动光标和外层面板。只补查一次，用户操作优先。
             intent = new AbortController();
             for (const type of ['pointerdown', 'touchmove', 'wheel', 'keydown']) {
@@ -129,7 +133,7 @@ export function useMobileViewport(active: boolean) {
               cancelReveal();
               if (field.selectionStart !== field.value.length) return;
               revealDraftEnd(field);
-              revealField(scroller, field);
+              revealField(panel, field);
             };
             settleTimer = window.setTimeout(settle, 80);
           });

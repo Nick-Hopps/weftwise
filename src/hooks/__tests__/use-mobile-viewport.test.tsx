@@ -73,6 +73,52 @@ it('编辑页可缩短工作台，弹层输入保持其背后的阅读视口，�
   }
 });
 
+it('提纲弹窗先滚动内部正文，短屏改为整窗滚动后重新定位，手动回看不拉回', () => {
+  const { viewport } = setup();
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  dialog.className = 'form-dialog';
+  const body = document.createElement('div');
+  body.className = 'overflow-y-auto';
+  const field = document.createElement('textarea');
+  field.value = '多行提纲';
+  dialog.append(body);
+  body.append(field);
+  document.body.append(dialog);
+  let scrollable = true;
+  Object.defineProperties(body, {
+    scrollHeight: { value: 520 }, clientHeight: { get: () => scrollable ? 340 : 520 },
+  });
+  dialog.getBoundingClientRect = () => new DOMRect(0, 6, 340, viewport.height - 12);
+  body.getBoundingClientRect = () => new DOMRect(0, 56 - dialog.scrollTop, 340, body.clientHeight);
+  field.getBoundingClientRect = () => new DOMRect(8, 184 - body.scrollTop - dialog.scrollTop, 320, 278);
+  const resize = (height: number) => {
+    viewport.height = height;
+    viewport.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(350);
+  };
+  try {
+    field.focus();
+    resize(472);
+    expect(body.scrollTop).toBe(74);
+    expect(dialog.scrollTop).toBe(0);
+    body.scrollTop = 0;
+    viewport.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(350);
+    expect(body.scrollTop).toBe(0);
+    scrollable = false;
+    resize(380);
+    expect(body.scrollTop).toBe(0);
+    expect(dialog.scrollTop).toBe(96);
+    dialog.scrollTop = 0;
+    scrollable = true;
+    resize(780);
+    expect(body.scrollTop).toBe(74);
+  } finally {
+    dialog.remove();
+  }
+});
+
 it.each(['settings-panel', 'form-dialog'])('键盘挤压 %s 后露出焦点，不带动正文或打断手动滚动', (name) => {
   const { viewport } = setup();
   const main = document.createElement('main');

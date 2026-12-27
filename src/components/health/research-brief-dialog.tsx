@@ -1,6 +1,7 @@
 'use client';
 
 import { useDialogFocus } from '@/hooks/use-dialog-focus';
+import { revealField } from '@/hooks/use-mobile-viewport';
 import { useOverlayMotion } from '@/components/ui/overlay-portal';
 import React from 'react';
 import { Globe, Loader2, RefreshCw, X } from 'lucide-react';
@@ -57,6 +58,16 @@ export function ResearchBriefDialog({
   const webSearchDisabled = webSearchConfigured === false;
   const effectiveWebSearch = allowWebSearch && webSearch && !webSearchDisabled;
   const canConfirm = !busy && brief.trim().length > 0;
+
+  // 重新生成失败可能晚于键盘动画。用户仍在末行输入时，只补偿提示条新遮住的部分。
+  React.useLayoutEffect(() => {
+    const field = document.activeElement;
+    const panel = focus.current;
+    if (!generationError || generating || !panel || !(field instanceof HTMLTextAreaElement) || !panel.contains(field)) return;
+    if (field.selectionStart === field.value.length && field.scrollHeight - field.clientHeight - field.scrollTop <= 2) {
+      revealField(panel, field);
+    }
+  }, [focus, generationError, generating]);
 
   return (
     <div

@@ -107,6 +107,27 @@ it('持续打开时更换认证目标也会清空输入，不能把上一份内�
   expect(request).not.toHaveBeenCalled();
 });
 
+it('提纲生成失败晚于键盘布局时，补滚当前编辑区，保留已输入的文字', () => {
+  const view = (generating: boolean) => <ResearchBriefDialog brief="My draft" generating={generating}
+    generationError={generating ? null : 'failed'} confirming={false}
+    onBriefChange={vi.fn()} onConfirm={vi.fn()} onClose={vi.fn()} />;
+  const tree = render(view(true));
+  const area = screen.getByRole('textbox') as HTMLTextAreaElement;
+  const body = area.parentElement!;
+  Object.defineProperties(body, { clientHeight: { value: 340 }, scrollHeight: { value: 540 } });
+  body.getBoundingClientRect = () => new DOMRect(0, 56, 340, 340);
+  area.getBoundingClientRect = () => new DOMRect(8, 184 - body.scrollTop, 320, 278);
+  area.focus();
+  area.setSelectionRange(area.value.length, area.value.length);
+  tree.rerender(view(false));
+  expect(body.scrollTop).toBe(74);
+  expect(document.activeElement).toBe(area);
+  expect(area.value).toBe('My draft');
+  body.scrollTop = 0;
+  tree.rerender(view(false));
+  expect(body.scrollTop).toBe(0);
+});
+
 it('提示词弹窗接管焦点，确认中拦截退出，允许关闭时响应 Esc', () => {
   const close = vi.fn();
   const view = (confirming: boolean) => <ResearchBriefDialog brief="Study" generating={false} generationError={null} confirming={confirming}
