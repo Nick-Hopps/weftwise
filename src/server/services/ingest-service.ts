@@ -51,6 +51,7 @@ import { createBudgetTracker } from '../agents/runtime/budget';
 import { createOverlayVault } from '../agents/runtime/overlay-vault';
 import { loadCheckpoint } from '../agents/runtime/checkpoint';
 import { commitPending } from '../agents/runtime/commit-pending';
+import { ingestPlanPageCount, InvalidIngestPlanError } from '../agents/runtime/ingest-plan';
 import { buildWikiPath, META_PAGE_SLUGS, parseWikiPath } from '../wiki/page-identity';
 import { parseFrontmatter } from '../wiki/frontmatter';
 import { AgentCancelled } from '../agents/runtime/errors';
@@ -295,6 +296,8 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   // 断点续传：载入该 job 已有检查点（重试 = requeue 同一 job.id）
   const checkpoint = loadCheckpoint(job.id, job.attemptCount);
   const hadCheckpoint = checkpoint.hasAny();
+  const cachedPlan = checkpoint.getPlan();
+  if (cachedPlan !== undefined && ingestPlanPageCount(cachedPlan) === null) throw new InvalidIngestPlanError();
   // 即使单 URL 重抓需要丢弃断点，也要先识别冲突，不能因自动重试额外消耗模型额度。
   const pageBases = hadCheckpoint ? resumePageBases(subject, job) : new Map<string, string | null>();
   if (loadedKind === 'url' && hadCheckpoint) {

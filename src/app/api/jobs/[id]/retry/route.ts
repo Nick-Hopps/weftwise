@@ -1,5 +1,5 @@
 import { parseResearchProvenance, resolveRefetchTarget } from '@/server/services/ingest-retry';
-import { isIngestPageConflict } from '@/server/db/repos/jobs-repo';
+import { ingestRestartReason } from '@/server/db/repos/jobs-repo';
 import { CancelledIngestError, resumeStoppedIngest } from '@/server/services/cancelled-ingest';
 import { NextRequest, NextResponse } from 'next/server';
 import * as queue from '@/server/jobs/queue';
@@ -52,15 +52,16 @@ export async function POST(
     );
   }
 
-  // 失败重试通常复用断点。同页冲突必须由用户明确选择从头采集，并在锁内复查轮次及来源。
-  if (isIngestPageConflict(job.resultJson)) {
+  // 同页冲突或不可复用的旧计划必须由用户明确选择从头采集，并在锁内复查轮次及来源。
+  const restartReason = ingestRestartReason(job);
+  if (restartReason) {
     const body = await request.json().catch(() => null);
     const subject = job.subjectId && subjectsRepo.getById(job.subjectId);
     if (!subject || body?.allowRestart !== true) {
-      return NextResponse.json({ error: 'A page changed. Confirm a new ingest to start over.', code: 'page-changed' }, { status: 409 });
+      return NextResponse.json({ error: 'Confirm a new ingest to start over.', code: restartReason }, { status: 409 });
     }
     try {
-      const result = await resumeStoppedIngest(subject, id, { allowRestart: true, conflictAttempt: job.attemptCount });
+      const result = await resumeStoppedIngest(subject, id, { allowRestart: true, restartAttempt: job.attemptCount });
       return NextResponse.json({ ...queue.get(id), researchRun: result.researchRun }, { status: 202 });
     } catch (error) {
       if (error instanceof CancelledIngestError) return NextResponse.json({ error: error.code }, { status: 409 });

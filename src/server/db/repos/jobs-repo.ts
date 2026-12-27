@@ -3,6 +3,7 @@ import { getDb, getRawDb } from '../client';
 import { jobs, jobEvents } from '../schema';
 import type { Job, JobEvent, SubjectId } from '@/lib/contracts';
 import { describeErrorMessage } from '@/lib/error-format';
+import { hasInvalidIngestPlan } from './checkpoints-repo';
 
 export function enqueueJob(
   type: Job['type'],
@@ -108,7 +109,7 @@ export function reingestSourceAtomic(
       input.sourceId,
     );
     if (previous?.status === 'failed' && !isCancelledResult(previous.resultJson)
-      && !isIngestPageConflict(previous.resultJson)) {
+      && !ingestRestartReason(previous)) {
       const params = parseRecord(previous.paramsJson);
       if (!params) return { kind: 'conflict' };
 
@@ -504,7 +505,7 @@ export function failJob(id: string, error: unknown, expectedAttempt?: number): b
 
   if (error && typeof error === 'object') {
     const e = error as Record<string, unknown>;
-    if (e.code === 'ingest-page-changed') errorObj.code = e.code;
+    if (e.code === 'ingest-page-changed' || e.code === 'ingest-invalid-plan') errorObj.code = e.code;
     if (
       e.code === 'url-auth-required'
       && (e.status === 401 || e.status === 403)
@@ -804,9 +805,11 @@ export function isCancelledResult(resultJson: string | null): boolean {
   return parseRecord(resultJson)?.cancelled === true;
 }
 
-export function isIngestPageConflict(resultJson: string | null): boolean {
-  const error = resultJson && parseRecord(resultJson)?.error;
-  return !!error && typeof error === 'object' && 'code' in error && error.code === 'ingest-page-changed';
+export function ingestRestartReason(job: Pick<Job, 'id' | 'resultJson'>) {
+  const error = job.resultJson && parseRecord(job.resultJson)?.error;
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
+  if (code === 'ingest-page-changed') return 'page-changed';
+  if (code === 'ingest-invalid-plan' || hasInvalidIngestPlan(job.id)) return 'restart-required';
 }
 
 interface JobRow {

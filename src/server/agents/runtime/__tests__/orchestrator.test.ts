@@ -1332,6 +1332,23 @@ describe('采集多页流水线', () => {
     return { ctx, checkpoint, run, steps, onFinalPage };
   }
 
+  it('拒绝新计划时保留已完成的分块摘要，允许手动重试规划', async () => {
+    const { checkpoint, run } = await prepare([]);
+    checkpoint.putPlan(undefined);
+    checkpoint.putChunkSummary('s:c0', '已完成摘要');
+    mockRun.mockReset().mockResolvedValueOnce({ output: planFor(['log']) });
+    await expect(run()).rejects.toMatchObject({
+      name: 'InvalidIngestPlanError', message: expect.stringContaining('已保留分块摘要'),
+    });
+    expect(checkpoint.getPlan()).toBeUndefined();
+    expect(checkpoint.getChunkSummary('s:c0')).toBe('已完成摘要');
+    expect(mockRun).toHaveBeenCalledTimes(1);
+    mockRun.mockResolvedValueOnce({ output: planFor([]) });
+    await run();
+    expect(checkpoint.getPlan()).toEqual(planFor([]));
+    expect(mockRun).toHaveBeenCalledTimes(2);
+  });
+
   it('并发为 1 时，等待页解锁后在下一次分发时恢复写作优先级', async () => {
     const { ctx, steps } = await prepare(['held', 'free'], 1);
     const blocked = new Set([0]);

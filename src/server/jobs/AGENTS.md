@@ -23,6 +23,6 @@
 | 文件 | 职责 |
 |------|------|
 | `queue.ts` | 对 `db/repos/jobs-repo.ts` 的薄封装：`enqueue` / `claim` / `complete` / `fail` / `requeue` / `reclaimExpired` / `updateHeartbeat` / `writeForAttempt` / 原子去重与最新 lint 查询 |
-| `worker.ts` | Worker 轮询、并发调度（`runningJobs` + `decideClaim`）、30s 心跳续租、瞬时错误重试、事件清扫与 Research provenance 终态/维护对账。`IngestPageConflictError` 直接失败并记录 `ingest-page-changed`，不自动重试 |
+| `worker.ts` | Worker 轮询、并发调度（`runningJobs` + `decideClaim`）、30s 心跳续租、瞬时错误重试、事件清扫与 Research provenance 终态/维护对账。`IngestPageConflictError`、`InvalidIngestPlanError` 直接失败，不自动重试。正文冲突记录 `ingest-page-changed`，计划无效且需从头运行时记录 `ingest-invalid-plan` |
 | `transition.ts` | `recordTransition` 与 `cancelJobWithEvent`：状态迁移与 `job:*` 事件同事务提交（含独立日志回滚兜底与嵌套审批事务透传） |
 | `events.ts` | `emit` 持久化写入 `job_events`；`createEventStream` 按统一读快照推送命名 SSE 事件或 `format=history` 批量历史与 `final` 终态 |

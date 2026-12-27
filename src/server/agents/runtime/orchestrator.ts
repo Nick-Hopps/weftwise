@@ -2,6 +2,7 @@ import { joinConcurrent, mapConcurrent, runConcurrent } from '@/lib/concurrency'
 import { buildWikiPath, isCanonicalPageSlug } from '@/server/wiki/page-identity';
 import type { AgentContext, SkillTemplate } from '../types';
 import { runAgentLoop, AgentCancelled, type AgentRunResult } from './agent-loop';
+import { ingestPlanPageCount, InvalidIngestPlanError } from './ingest-plan';
 import { runPageVerification } from './verify-page';
 import { runPageSupplement } from './supplement-page';
 import { reconcileMergeUpdateFidelity } from './merge-update-fidelity';
@@ -84,7 +85,13 @@ export async function runPipeline(opts: {
         r = { runId: 'cached-plan', output: cachedPlan, tokensUsed: 0, stepCount: 0, cacheHitTokens: 0 };
       } else {
         r = await runAgentLoop({ skill, ctx: opts.ctx, input });
-        if (step.checkpointAs === 'plan') opts.ctx.checkpoint?.putPlan(r.output);
+        if (step.checkpointAs === 'plan') {
+          // 无效计划不能变成永久命中的断点。之前完成的分块摘要仍可用于下一次规划。
+          if (opts.ctx.job.type === 'ingest' && ingestPlanPageCount(r.output) === null) {
+            throw new InvalidIngestPlanError((opts.ctx.checkpoint?.progress().chunkSummaries ?? 0) > 0);
+          }
+          opts.ctx.checkpoint?.putPlan(r.output);
+        }
       }
       if (opts.ctx.job.type === 'ingest' && step.checkpointAs === 'plan') {
         const pages = readPath(r.output, 'plan.pages');

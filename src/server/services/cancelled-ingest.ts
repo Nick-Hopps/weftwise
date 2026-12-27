@@ -29,13 +29,13 @@ export class CancelledIngestError extends Error {
 }
 
 /** 只在持有 vault 锁的 IMMEDIATE 事务中调用。锁内复查，防止提交中的旧轮次被重复采集。 */
-function readStopped(subject: Subject, id: string, conflictAttempt?: number) {
+function readStopped(subject: Subject, id: string, restartAttempt?: number) {
   const db = getRawDb();
   const job = jobs.getJob(id);
   if (!job || job.subjectId !== subject.id) throw new CancelledIngestError('not-found');
-  const canResume = conflictAttempt === undefined
+  const canResume = restartAttempt === undefined
     ? jobs.isCancelledResult(job.resultJson)
-    : !jobs.isCancelledResult(job.resultJson) && job.attemptCount === conflictAttempt && jobs.isIngestPageConflict(job.resultJson);
+    : !jobs.isCancelledResult(job.resultJson) && job.attemptCount === restartAttempt && !!jobs.ingestRestartReason(job);
   if (job.type !== 'ingest' || job.status !== 'failed' || !canResume
     || db.prepare("SELECT 1 FROM operations WHERE job_id = ? AND status = 'pending'").get(id)) {
     throw new CancelledIngestError('changed');
@@ -50,20 +50,20 @@ function readStopped(subject: Subject, id: string, conflictAttempt?: number) {
 }
 
 export async function resumeStoppedIngest(
-  subject: Subject, id: string, { allowRestart, conflictAttempt }: { allowRestart: boolean; conflictAttempt?: number },
+  subject: Subject, id: string, { allowRestart, restartAttempt }: { allowRestart: boolean; restartAttempt?: number },
 ) {
   const release = await acquireVaultLock();
   let created: string | undefined;
   try {
     const db = getRawDb();
     return db.transaction(() => {
-      const { job, params, refs, multi } = readStopped(subject, id, conflictAttempt);
+      const { job, params, refs, multi } = readStopped(subject, id, restartAttempt);
       if (db.prepare("SELECT 1 FROM operations WHERE job_id = ? AND status = 'applied'").get(id)) {
         throw new CancelledIngestError('changed');
       }
       const provenance = parseResearchProvenance(params.researchProvenance);
       if (params.researchProvenance !== undefined && !provenance) throw new CancelledIngestError('changed');
-      let restart = conflictAttempt !== undefined || !jobs.isCancelRequested(id) || !getProgress(id);
+      let restart = restartAttempt !== undefined || !jobs.isCancelRequested(id) || !getProgress(id);
       // 上一次校验后可能在排队期间再次停止，最新事件只有 job:retrying。
       const previous = params.resumeSourceVersions;
       const original = multi && !restart

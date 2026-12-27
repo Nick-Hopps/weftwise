@@ -199,6 +199,29 @@ it.each(['增量索引', '全量重建', '手改原文', '后续提交'])('旧�
   expect(checkpoints.getProgress(job.id)?.writerPages).toBe(1);
 });
 
+it.each(['失败重试', '取消后继续'])('存量计划含重复页时%s需要确认从头采集，确认前不动原断点', async mode => {
+  const { job, jobs, checkpoints, cancel, resume } = await setup();
+  const { POST } = await import('../[id]/retry/route');
+  const retry = (allowRestart: boolean) => POST(new NextRequest('http://localhost/api/jobs/' + job.id + '/retry', {
+    method: 'POST', body: JSON.stringify({ allowRestart }),
+  }), { params: Promise.resolve({ id: job.id }) });
+  jobs.claimNextJob();
+  checkpoints.putCheckpoint(job.id, 'plan', '', { plan: { pages: [{ slug: 'a' }, { slug: 'a' }] } });
+  checkpoints.putCheckpoint(job.id, 'writer-page', 'a', { action: 'create', content: '原稿', path: 'wiki/general/a.md' });
+  if (mode === '失败重试') jobs.failJob(job.id, new Error('Duplicate writer'), 1);
+  else cancel();
+  const request = mode === '失败重试' ? retry : resume;
+  const refusal = await request(false);
+  expect(refusal.status).toBe(409);
+  expect(await refusal.json()).toMatchObject(mode === '失败重试' ? { code: 'restart-required' } : { error: 'restart-required' });
+  expect(jobs.claimNextJob()).toBeNull();
+  expect(checkpoints.getCheckpoints(job.id)).toHaveLength(2);
+  expect(checkpoints.getProgress(job.id)).toBeNull();
+  expect((await request(true)).status).toBe(202);
+  expect(checkpoints.getCheckpoints(job.id)).toEqual([]);
+  expect(jobs.claimNextJob()).toMatchObject({ id: job.id, attemptCount: 2 });
+});
+
 it('冲突失败后普通重试不能复用旧稿，确认从头采集才清除断点，不放开取消任务的删除权限', async () => {
   const { jobs, job, checkpoints, remove, resume } = await setup();
   const { IngestPageConflictError } = await import('@/server/services/ingest-page-turns');

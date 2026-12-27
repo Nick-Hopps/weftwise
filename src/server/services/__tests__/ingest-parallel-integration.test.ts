@@ -182,6 +182,37 @@ it('三任务都先计划共享页，每任务只有一个名额时，其余两�
   expect(db.prepare('SELECT * FROM ingest_checkpoints').all()).toEqual([]);
 }, 12000);
 
+it.each([['log'], ['index'], ['Apple_II'], ['duplicate', 'duplicate']])(
+  '无效计划 %s 不存断点、不自动重试，明确从头采集后可以重新规划', async (...slugs) => {
+    const { run, db, getJobEvents } = await setup(['alpha']);
+    model.mockImplementationOnce(async () => ({ output: { plan: { pages: slugs.map(slug => ({ slug })) } } }));
+    const [job] = await run();
+    expect(job).toMatchObject({ status: 'failed', attemptCount: 1 });
+    expect(db.prepare('SELECT kind FROM ingest_checkpoints').all()).toEqual([]);
+    expect(JSON.parse(job.resultJson!).error.code).toBe('ingest-invalid-plan');
+    expect(getJobEvents(job.id).some(e => e.type === 'job:retrying')).toBe(false);
+    expect(model).toHaveBeenCalledTimes(1);
+    const { NextRequest } = await import('next/server');
+    const { POST } = await import('@/app/api/jobs/[id]/retry/route');
+    const retry = (allowRestart: boolean) => POST(new NextRequest('http://localhost/api/jobs/' + job.id + '/retry', {
+      method: 'POST', body: JSON.stringify({ allowRestart }),
+    }), { params: Promise.resolve({ id: job.id }) });
+    expect((await retry(false)).status).toBe(409);
+    expect((await retry(true)).status).toBe(202);
+    model.mockImplementation(async ({ skill, input }) => {
+      if (skill.id === 'ingest-planner') return { output: { plan: { pages: [{
+        slug: 'valid', title: '有效计划', sourceRefs: [{ sourceId: input.sources[0].sourceId, chunkIds: [input.chunkRefs[0].id] }],
+      }] } } };
+      if (skill.id === 'ingest-writer') return { output: '新稿' };
+      if (skill.id === 'ingest-enricher') return { output: { action: 'create', path: input.slug, content: input.draftContent } };
+      if (skill.id === 'ingest-verifier') return { output: { edits: [] } };
+      throw new Error('Unexpected skill ' + skill.id);
+    });
+    expect((await run())[0]).toMatchObject({ status: 'completed', attemptCount: 2 });
+    expect(model.mock.calls.filter(([call]) => call.skill.id === 'ingest-planner')).toHaveLength(2);
+  },
+);
+
 it('取得发布锁前出现另一份正文时终止整个任务，重领旧断点也不调用模型', async () => {
   const { run, subject, vault, db, getJobEvents } = await setup(['alpha']);
   const slug = 'timeout-429';

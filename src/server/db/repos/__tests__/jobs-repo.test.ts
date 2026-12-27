@@ -685,6 +685,23 @@ describe('jobs-repo.reingestSourceAtomic', () => {
     expect(repo.claimNextJob('ingest')?.id).toBe(result.job.id);
   });
 
+  it('同源明确重采时保留有无效旧计划的失败任务，新任务不继承该计划', async () => {
+    const { repo, params } = await setupAtomicReingest();
+    const checkpoints = await import('../checkpoints-repo');
+    const old = repo.enqueueJob('ingest', params, 's1');
+    expect(repo.claimNextJob('ingest')?.id).toBe(old.id);
+    checkpoints.putCheckpoint(old.id, 'plan', '', { plan: { pages: [{ slug: 'log' }] } });
+    repo.failJob(old.id, new Error('计划包含系统页'), 1);
+    const result = repo.reingestSourceAtomic({
+      subjectId: 's1', sourceId: 'src-1', createParams: params, paramsPatch: {},
+    });
+    if (result.kind !== 'created') throw new Error('无效旧计划不能被复用');
+    expect(result.job.id).not.toBe(old.id);
+    expect(repo.getJob(old.id)?.status).toBe('failed');
+    expect(checkpoints.hasInvalidIngestPlan(old.id)).toBe(true);
+    expect(checkpoints.hasInvalidIngestPlan(result.job.id)).toBe(false);
+  });
+
   it('第二次同 source/context 原子复用 pending ingest，不创建重复 job', async () => {
     const { repo, context, params, isDuplicateInFlight } = await setupAtomicReingest();
 

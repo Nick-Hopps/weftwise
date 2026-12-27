@@ -131,7 +131,7 @@
 | `api/jobs/[id]/events/route.ts` | GET | SSE 任务事件流（支持 `Last-Event-Id` 续播与 `format=history` 批量回放） |
 | `api/jobs/[id]/preview/route.ts` | GET | 采集任务只读预览（按 slug、来源摘录、临时 WebP 或已完成目录） |
 | `api/jobs/[id]/cancel/route.ts` | POST | 协作式取消任务，采集进入 Wiki 提交后返回 409，取消成功保留采集断点，同事务写终态事件，提交后触发 Research 对账 |
-| `api/jobs/[id]/retry/route.ts` | POST | 失败 Ingest 重试（含回滚源重建与 Research child 原子恢复）。正文冲突返回 409，只有显式传 `allowRestart: true` 才可核对来源后从头采集 |
+| `api/jobs/[id]/retry/route.ts` | POST | 失败 Ingest 重试（含回滚源重建与 Research child 原子恢复）。正文冲突和无效计划分别返回 409 `page-changed` 和 `restart-required`，只有显式传 `allowRestart: true` 才可核对来源后从头采集 |
 | `api/jobs/[id]/url-auth/route.ts` | POST | 401/403 URL 凭据授权（校验最新挑战事件、建加密 grant 并重排） |
 | `api/history/route.ts` | GET | 当前主题 Saga 操作时间线 |
 | `api/history/[id]/diff/route.ts` | GET | 单次操作 `preHead..postHead` unified diff |

@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { getDb, getRawDb } from '../client';
 import { ingestCheckpoints } from '../schema';
 import type { CheckpointProgress } from '@/lib/contracts';
+import { ingestPlanPageCount } from '../../agents/runtime/ingest-plan';
 
 export interface CheckpointRow {
   kind: string;
@@ -94,6 +95,21 @@ export function deleteCheckpoint(jobId: string, kind: string, key: string): void
   sqlite.prepare(`DELETE FROM ingest_checkpoints WHERE job_id = ? AND kind = ? AND key = ?`).run(jobId, kind, key);
 }
 
+function savedPlanPageCount(json: string) {
+  try {
+    return ingestPlanPageCount(JSON.parse(json));
+  } catch {
+    return null;
+  }
+}
+
+/** 旧版本可能已在写作拒绝该计划前存了断点，普通重试不能再用它入队。 */
+export function hasInvalidIngestPlan(jobId: string) {
+  const row = getRawDb().prepare("SELECT data_json FROM ingest_checkpoints WHERE job_id = ? AND kind = 'plan' AND key = ''")
+    .get(jobId) as { data_json: string } | undefined;
+  return !!row && savedPlanPageCount(row.data_json) === null;
+}
+
 export function getProgress(jobId: string): CheckpointProgress | null {
   const sqlite = getRawDb();
   const progress = sqlite
@@ -125,17 +141,8 @@ export function getProgress(jobId: string): CheckpointProgress | null {
   const chunkSummaries = progress.chunk_summaries;
   const writerPages = progress.writer_pages;
 
-  let totalPages: number | null = null;
-  if (plan && progress.plan_json) {
-    try {
-      const parsed = JSON.parse(progress.plan_json) as { plan?: { pages?: unknown[] } };
-      if (parsed?.plan?.pages && Array.isArray(parsed.plan.pages)) {
-        totalPages = parsed.plan.pages.length;
-      }
-    } catch {
-      // plan 反序列化失败时 totalPages 留 null（不致命）
-    }
-  }
+  const totalPages = progress.plan_json ? savedPlanPageCount(progress.plan_json) : null;
+  if (plan && totalPages === null) return null;
 
   return { plan, chunkSummaries, writerPages, totalPages };
 }
