@@ -306,22 +306,32 @@ export function startWorker(pollIntervalMs = 2000): () => void {
     console.error('[maintenance] pending_actions maintenance failed', err);
   }
 
-  const intervalId = setInterval(() => {
-    // 并发调度：仅 ingest 之间可并发（上限实时读设置）；非 ingest 独占。
-    // 写入安全由 vault-mutex（进程内队列 + 跨进程文件锁）保证，git commit 排队执行。
-    const decision = decideClaim([...runningJobs.values()], getIngestConcurrency());
-    if (decision === 'none') return;
+  let stopped = false;
+  let refill: ReturnType<typeof setTimeout> | undefined;
+  function fillSlots(): void {
+    const limit = getIngestConcurrency();
+    while (!stopped) {
+      // 每次领取都重新判定。空闲时先领队首，领到非采集任务后独占。
+      const decision = decideClaim([...runningJobs.values()], limit);
+      if (decision === 'none') return;
+      const job = decision === 'ingest-only' ? queue.claim('ingest') : queue.claim();
+      if (!job) return;
 
-    const job = decision === 'ingest-only' ? queue.claim('ingest') : queue.claim();
-    if (!job) return;
-
-    // 同一任务可在旧轮次退出前继续，不能让旧 finally 移除新轮次的并发计数。
-    const execution = job.id + ':' + job.attemptCount;
-    runningJobs.set(execution, job.type);
-    void runJob(job).finally(() => {
-      runningJobs.delete(execution);
-    });
-  }, pollIntervalMs);
+      // 同一任务可在旧轮次退出前继续，不能让旧 finally 移除新轮次的并发计数。
+      const execution = job.id + ':' + job.attemptCount;
+      runningJobs.set(execution, job.type);
+      void runJob(job).finally(() => {
+        runningJobs.delete(execution);
+        if (stopped || job.type !== 'ingest' || refill !== undefined) return;
+        // 同一轮释放的空位合并补齐，让出事件循环，避免短任务连续完成时阻塞心跳。
+        refill = setTimeout(() => {
+          refill = undefined;
+          fillSlots();
+        }, 0);
+      });
+    }
+  }
+  const intervalId = setInterval(fillSlots, pollIntervalMs);
 
   // 基础卫生低频 tick：清扫过期 job_events/operations/llm_usage + 审批操作维护 + Research 对账。
   const maintenanceId = setInterval(() => {
@@ -349,6 +359,8 @@ export function startWorker(pollIntervalMs = 2000): () => void {
   }, MAINTENANCE_TICK_MS);
 
   const cleanup = () => {
+    stopped = true;
+    if (refill !== undefined) clearTimeout(refill);
     clearInterval(intervalId);
     clearInterval(maintenanceId);
     cleanupFn = null;
