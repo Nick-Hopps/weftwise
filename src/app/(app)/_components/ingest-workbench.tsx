@@ -13,6 +13,7 @@ import { ingestRetryLabel } from '@/lib/ingest-studio';
 import { currentUrlAuthChallenge } from '@/lib/ingest-auth';
 import { readIngestDraft, saveIngestDraft, settleIngestDraft } from '@/lib/ingest-draft';
 import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
+import { useTaskActivity } from '@/components/shared/global-job-tracker';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
 import { SubjectBadge } from '@/components/subjects/subject-badge';
@@ -416,6 +417,31 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
   useEffect(() => {
     setSelectedTaskId(taskParam);
   }, [taskParam]);
+
+  // 当前详情由 SSE 驱动。后台标签只消费新到的全局摘要，切换标签时不重放旧结果。
+  const { data: overview } = useTaskActivity();
+  const lastOverview = useRef<typeof overview>(undefined);
+  useEffect(() => {
+    if (!overview || lastOverview.current === overview) return;
+    lastOverview.current = overview;
+    setTasks((current) => {
+      if (current.length < 2) return current;
+      const summaries = new Map(
+        [...overview.recent, ...overview.attention, ...overview.active, ...overview.recovered]
+          .map((row) => [row.id, row]),
+      );
+      let changed = false;
+      const next = current.map((task) => {
+        if (task.id === selectedTaskId || task.queueStatus === 'completed' || task.queueStatus === 'failed') return task;
+        const row = summaries.get(task.id);
+        if (row?.type !== 'ingest' || row.subjectId !== task.subjectId || row.status === task.queueStatus) return task;
+        changed = true;
+        const queueStatus: Job['status'] = row.status === 'cancelled' ? 'failed' : row.status;
+        return { ...task, queueStatus, cancelled: row.status === 'cancelled' };
+      });
+      return changed ? next : current;
+    });
+  }, [overview, selectedTaskId]);
 
   const reset = useCallback(() => {
     selectTask(null);

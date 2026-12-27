@@ -32,6 +32,7 @@ vi.mock('@/hooks/use-job-stream', async () => {
 
 import { setPendingIngestFile } from '@/lib/pending-ingest-file';
 import { I18nProvider } from '@/components/i18n-provider';
+import { GlobalJobTracker } from '@/components/shared/global-job-tracker';
 import { IngestWorkbench } from '../ingest-workbench';
 
 const SUBJECT_ID = 'subject-1';
@@ -548,6 +549,41 @@ describe('采集页', () => {
     expect(document.activeElement).toBe(tab);
     expect(screen.getByDisplayValue('正在整理的片段')).toBeTruthy();
     expect(ingestBodies).toEqual([]);
+  });
+
+  it('同批后台采集复用全局摘要与补查，保留当前 SSE 和已结束任务的状态', async () => {
+    const ids = ['a', 'b', 'c', 'd', 'e'];
+    restoredJobs = ids.map(id => ({
+      id, subjectId: SUBJECT_ID, paramsJson: JSON.stringify({ filename: id + '.md' }),
+      status: id === 'e' ? 'completed' : 'pending', createdAt: '2026-12-17',
+    }));
+    const summary = (id: string, status: string) => ({ id, status, type: 'ingest', subjectId: SUBJECT_ID, attemptCount: 1 });
+    let updated = false;
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((url, init) => {
+      if (String(url).startsWith('/api/jobs?view=overview')) return Promise.resolve(json(updated
+        ? { active: [summary('b', 'running'), summary('e', 'pending')], recent: [summary('a', 'failed'), summary('c', 'completed')], attention: [] }
+        : { active: ids.map(id => summary(id, 'pending')), recent: [], attention: [] }));
+      if (String(url).startsWith('/api/jobs?view=tracked')) return Promise.resolve(json([summary('d', 'cancelled')]));
+      return original(url, init);
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    stream.subscribed.mockClear();
+    render(
+      <QueryClientProvider client={client}>
+        <I18nProvider initialLocale="zh-CN"><GlobalJobTracker><IngestWorkbench /></GlobalJobTracker></I18nProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByText('a.md'));
+    await screen.findByRole('tab', { name: /b.md.*排队/ });
+    updated = true;
+    await act(async () => { await client.invalidateQueries({ queryKey: ['job-overview'] }); });
+    expect(await screen.findByRole('tab', { name: /b.md.*运行中/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /a.md.*排队/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /c.md.*已完成/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /d.md.*已取消/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /e.md.*已完成/ })).toBeTruthy();
+    expect(stream.subscribed.mock.calls).toEqual([['a']]);
   });
 
   it('归档目标显示和顶栏一致的主题名称', async () => {

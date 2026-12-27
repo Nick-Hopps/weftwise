@@ -67,7 +67,7 @@ export async function refreshTasks(client: QueryClient) {
 }
 
 interface Activity {
-  data?: TaskOverview;
+  data?: TaskOverview & Pick<Snapshot, 'recovered'>;
   loading: boolean;
   error: boolean;
   reload: () => void;
