@@ -162,6 +162,16 @@ export function interruptedIngests() {
   `).all(new Date().toISOString()) as InterruptedIngest[];
 }
 
+/** 发布已提交，后续处理失败时立即交给恢复轮询。旧轮次不能缩短新轮次的租约。 */
+export function deferPublishedIngest(id: string, attempt: number): boolean {
+  return getRawDb().prepare(`
+    UPDATE jobs SET lease_expires_at = ?
+    WHERE id = ? AND type = 'ingest' AND status = 'running' AND cancel_requested = 0 AND attempt_count = ?
+      AND EXISTS (SELECT 1 FROM operations o WHERE o.job_id = jobs.id
+        AND o.status IN ('applied', 'reverted') AND o.post_head IS NOT NULL)
+  `).run(new Date().toISOString(), id, attempt).changes === 1;
+}
+
 export function claimNextJob(type?: Job['type']): Job | null {
   const sqlite = getRawDb();
   const now = new Date();

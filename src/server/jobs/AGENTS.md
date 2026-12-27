@@ -24,6 +24,6 @@
 |------|------|
 | `queue.ts` | 对 `db/repos/jobs-repo.ts` 的薄封装：`enqueue` / `claim` / `complete` / `fail` / `requeue` / `reclaimExpired` / `updateHeartbeat` / `writeForAttempt` / 原子去重与最新 lint 查询 |
 | `worker.ts` | Worker 轮询、并发调度（`runningJobs` + `decideClaim`）、30s 心跳续租、瞬时错误重试、事件清扫与 Research provenance 终态/维护对账。`IngestPageConflictError`、`InvalidIngestPlanError` 直接失败，不自动重试。正文冲突记录 `ingest-page-changed`，计划无效且需从头运行时记录 `ingest-invalid-plan` |
-| `ingest-recovery.ts` | 轮询时非阻塞获取 vault 锁处理过期发布，不占采集名额。先恢复全库未决的 Saga，避免共享来源记录混入其他进程尚未提交的页面。再复查候选轮次和租约。已有提交在锁内按当前关联补写来源文件，再由实际变更与计划还原结果和多源归属，未提交且完成回滚的任务可重新领取。恢复工作计入关停等待 |
+| `ingest-recovery.ts` | 轮询时非阻塞获取 vault 锁处理过期发布，不占采集名额。已提交后清理断点或写入终态失败时，Worker 提前结束本轮租约，交给恢复轮询补写成功状态，不发失败或重试事件。先恢复全库未决的 Saga，避免共享来源记录混入其他进程尚未提交的页面。再复查候选轮次和租约。已有提交在锁内按当前关联补写来源文件，再由实际变更与计划还原结果和多源归属，未提交且完成回滚的任务可重新领取。恢复工作计入关停等待 |
 | `transition.ts` | `recordTransition` 与 `cancelJobWithEvent` 同事务提交状态和事件，保留独立日志容错和嵌套审批事务透传。`completeJobWithEvent` 仅在本轮成功后同事务清除内容断点，保留尚未同步来源文件的发布清单 |
 | `events.ts` | `emit` 持久化写入 `job_events`；`createEventStream` 按统一读快照推送命名 SSE 事件或 `format=history` 批量历史与 `final` 终态 |

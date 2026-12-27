@@ -1,5 +1,5 @@
 import * as queue from './queue';
-import { interruptedIngests, writeForAttempt } from '../db/repos/jobs-repo';
+import { deferPublishedIngest, interruptedIngests, writeForAttempt } from '../db/repos/jobs-repo';
 import * as events from './events';
 import { cancelJobWithEvent, completeJobWithEvent, recordTransition } from './transition';
 import type { Job } from '@/lib/contracts';
@@ -260,6 +260,19 @@ async function runJob(job: Job): Promise<void> {
     if (result !== COMPLETED_IN_TRANSACTION && !completeJobWithEvent(job, result)) return;
     reconcileTerminalJob(job.id);
   } catch (error) {
+    if (job.type === 'ingest') {
+      try {
+        // 正文已经提交时，清理断点等收尾失败只需补终态，不能发失败事件或重跑模型。
+        if (deferPublishedIngest(job.id, attempt)) {
+          console.error('[worker] ingest completion deferred', job.id, error instanceof Error ? error.name : 'UnknownError');
+          return;
+        }
+      } catch (lookupError) {
+        // 数据库仍不可用，留给租约自然到期后的发布检查。
+        console.error('[worker] could not check ingest publication', job.id, lookupError);
+        return;
+      }
+    }
     const errorMessage = describeErrorMessage(error);
     const errorData: Record<string, unknown> = { error: errorMessage };
     if (error && typeof error === 'object') {

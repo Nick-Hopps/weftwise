@@ -56,6 +56,8 @@ it.each(['pending', 'applied', '旧版已重排'])('Git 已提交但任务未完
   const { db, jobs, first, cs, worker, checkpoints, applyChangeset, getVaultHead, acquireVaultLock, expire, unlock } = await setup();
   const committed = await applyChangeset(cs);
   expect(committed.postHead).toBeTruthy();
+  expect(jobs.deferPublishedIngest(first.id, 0)).toBe(false);
+  expect(jobs.interruptedIngests()).toEqual([]);
   release = await acquireVaultLock();
   if (mode === 'pending') db.prepare("UPDATE operations SET status = 'pending', post_head = NULL WHERE id = ?").run(cs.id);
   expire();
@@ -82,6 +84,45 @@ it.each(['pending', 'applied', '旧版已重排'])('Git 已提交但任务未完
   expect(jobs.getJobEvents(first.id).filter(event => event.type === 'job:completed')).toHaveLength(1);
   expect(checkpoints.getCheckpoints(first.id)).toEqual([]);
   expect(jobs.updateHeartbeat(first.id, 1)).toBe(false);
+});
+
+it('已提交后清理断点失败，放回发布恢复队列，仅补一次成功终态', async () => {
+  const { db, jobs, first, cs, worker, checkpoints, applyChangeset, getVaultHead, acquireVaultLock, expire, unlock } = await setup();
+  db.exec(`CREATE TRIGGER block_content_cleanup BEFORE DELETE ON ingest_checkpoints
+    WHEN OLD.kind = 'plan' BEGIN SELECT RAISE(ABORT, 'terminal cleanup blocked'); END`);
+  expire();
+  const handler = vi.fn(async () => {
+    const committed = await applyChangeset(cs);
+    // 暂时挡住恢复，验证错误发生后没有窗口让普通领取、失败或取消覆盖发布结果。
+    release = await acquireVaultLock();
+    return { commitSha: committed.postHead };
+  });
+  worker.registerHandler('ingest', handler);
+  stop = worker.startWorker(15);
+  await vi.waitFor(() => {
+    expect(handler).toHaveBeenCalledOnce();
+    expect(worker.runningJobCount()).toBe(0);
+  }, { timeout: 3000 });
+  expect(db.prepare('SELECT status FROM operations WHERE id = ?').get(cs.id)).toEqual({ status: 'applied' });
+  expect(jobs.getJob(first.id)?.status).toBe('running');
+  expect(jobs.interruptedIngests()).toEqual([{ id: first.id, attempt: 2, operationId: cs.id }]);
+  expect(jobs.claimNextJob('ingest')).toBeNull();
+  expect(checkpoints.getCheckpoints(first.id)).toHaveLength(2);
+  expect(jobs.getJobEvents(first.id).filter(event => event.type.startsWith('job:'))).toEqual([]);
+  db.exec('DROP TRIGGER block_content_cleanup');
+  unlock();
+  await vi.waitFor(() => {
+    expect(jobs.getJob(first.id)?.status).toBe('completed');
+    expect(worker.runningJobCount()).toBe(0);
+  }, { timeout: 3000 });
+  const completed = jobs.getJob(first.id)!;
+  expect(completed.attemptCount).toBe(2);
+  expect(handler).toHaveBeenCalledOnce();
+  expect(JSON.parse(completed.resultJson!)).toMatchObject({
+    commitSha: await getVaultHead(), pagesBySource: { a: ['one'], b: ['two'] },
+  });
+  expect(jobs.getJobEvents(first.id).map(event => event.type)).toEqual(['job:completed']);
+  expect(checkpoints.getCheckpoints(first.id)).toEqual([]);
 });
 
 it.each(['提交前', '提交后', '已标记 applied', '旧版已标记 applied'])('Git %s中断只补偿本次新增关联，已有和核查来源能在恢复后重建', async mode => {
