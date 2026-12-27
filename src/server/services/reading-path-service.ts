@@ -9,7 +9,9 @@
  * - 预算为零（maxTokens 挤占整个窗口）：不调 LLM，确定性追加并告警。
  * 所有 LLM 输出都经 order.ts 确定性修复。见 docs/specs/2026-09-28-reading-path.md。
  */
+import { createHash } from 'node:crypto';
 import { NoObjectGeneratedError } from 'ai';
+import type { IngestCheckpoint } from '@/server/agents/types';
 import type { Subject } from '@/lib/contracts';
 import { mapConcurrent } from '@/lib/concurrency';
 import { generateStructuredOutput } from '@/server/llm/provider-registry';
@@ -308,6 +310,7 @@ async function retrievalAnchors(
 
 export interface GeneratePathSummariesOptions {
   language: string;
+  checkpoint?: IngestCheckpoint['pathSummaries'];
   abortSignal?: AbortSignal;
   onWarning?: (message: string) => void;
 }
@@ -322,24 +325,40 @@ export async function generatePathSummaries(
   const out = new Map<string, string>();
   await mapConcurrent(pages, SUMMARY_CONCURRENCY, async page => {
     options.abortSignal?.throwIfAborted();
+    const prompt = buildPathSummaryUserPrompt({ title: page.title, body: page.body }, ctx);
+    // 提示会截断长文。校验包含完整正文，避免只改了文末仍命中旧摘要。
+    const inputHash = options.checkpoint && createHash('sha256')
+      .update(JSON.stringify([PATH_SUMMARY_SYSTEM_PROMPT, prompt, options.language]))
+      .update(page.body).digest('hex');
+    const cached = inputHash && options.checkpoint?.get(page.slug, inputHash);
+    if (cached) {
+      out.set(page.slug, cached);
+      return;
+    }
+    let note: string;
     try {
       const result = await generateStructuredOutput(
         SUMMARY_TASK,
         PathSummarySchema,
         PATH_SUMMARY_SYSTEM_PROMPT,
-        buildPathSummaryUserPrompt({ title: page.title, body: page.body }, ctx),
+        prompt,
         {},
         { usageSubjectId: subject.id, abortSignal: options.abortSignal, schemaRetries: 2 },
       );
       options.abortSignal?.throwIfAborted();
-      const note = stripWikiLinks(result.pathSummary).trim();
-      if (note) out.set(page.slug, note);
+      note = stripWikiLinks(result.pathSummary).trim();
     } catch (err) {
       if (options.abortSignal?.aborted) throw err;
       const explained = explainReasoningExhaustion(err, SUMMARY_TASK);
       options.onWarning?.(
         `reading-path: failed to generate path summary for "${page.slug}": ${explained instanceof Error ? explained.message : String(explained)}`,
       );
+      return;
+    }
+    if (note) {
+      // 轮次失效时断点写入会抛 AgentCancelled，不能按模型失败降级。
+      if (inputHash) options.checkpoint?.put(page.slug, inputHash, note);
+      out.set(page.slug, note);
     }
   });
   return out;

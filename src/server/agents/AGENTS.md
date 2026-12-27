@@ -34,7 +34,7 @@
 | `runtime/budget.ts` | Job 级 token 预算、并发 `reserve`/`settle` 预扣与单实例 step 跟踪 |
 | `runtime/errors.ts` | 叶子错误类型 `AgentCancelled`（打破 `provider-registry` ↔ `agent-loop` 循环依赖） |
 | `runtime/overlay-vault.ts` | 读写隔离层，快照复制条目映射，未覆盖的页面异步读盘 |
-| `runtime/checkpoint.ts` | `loadCheckpoint` 句柄（内存索引 + `checkpoints-repo` 双写，支持 chunk/plan/writer/outline/section/enricher/verifier/supplement/cited-sources，并提供 `deleteStagePage` 供同路径冲突失效清理） |
+| `runtime/checkpoint.ts` | `loadCheckpoint` 内存索引和 `checkpoints-repo` 双写，支持 chunk/plan/writer/outline/section/figure/enricher/verifier/supplement/cited-sources。`deleteStagePage` 清理同路径冲突。可选 `IngestCheckpoint.pathSummaries` 按 slug 和输入校验值复用排序摘要，不计入 `hasAny` 或进度 |
 | `runtime/assemble-writer-page.ts` | Writer 正文文本 → 确定性 frontmatter/path 组装与 parse 往返校验 |
 | `runtime/sectioned-writer.ts` | Deep create 页大纲 → 逐节顺序生成 → 确定性拼装与节级 checkpoint 续传 |
 | `runtime/merge-update-fidelity.ts` | 增量更新既有页的保真护栏（违规重写一次 → 仍违规则保守文末拼接回落） |

@@ -72,6 +72,11 @@ export interface PendingChangeset {
 export interface IngestCheckpoint {
   getChunkSummary(key: string): string | undefined;
   putChunkSummary(key: string, summary: string): void;
+  /** 定稿摘要只是缓存，单独存在不构成可恢复的采集进度。 */
+  pathSummaries?: {
+    get(slug: string, inputHash: string): string | undefined;
+    put(slug: string, inputHash: string, summary: string): void;
+  };
   getPlan(): unknown | undefined;
   putPlan(output: unknown): void;
   getWriterPage(slug: string): ChangesetEntry | undefined;   // slug = plan page 身份

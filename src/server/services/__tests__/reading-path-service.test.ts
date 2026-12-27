@@ -290,6 +290,39 @@ describe('采集定稿页提前准备学习路线摘要', () => {
 });
 
 describe('generatePathSummaries', () => {
+  it('写摘要断点时已失去执行权，向上抛出控制流错误', async () => {
+    const { AgentCancelled } = await import('../../agents/runtime/errors');
+    const expired = new AgentCancelled();
+    const warn = vi.fn();
+    llm.generateStructuredOutput.mockResolvedValue({ pathSummary: '新摘要' });
+    await expect(generatePathSummaries(subject, [{ slug: 'a', title: 'A', body: '正文' }], {
+      language: 'zh', onWarning: warn,
+      checkpoint: { get: () => undefined, put: () => { throw expired; } },
+    })).rejects.toBe(expired);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('续传只复用同一输入的成功摘要，全文、标题、主题说明或语言变动时重做', async () => {
+    const saved = new Map<string, string>();
+    const checkpoint = {
+      get: (slug: string, hash: string) => saved.get(slug + hash),
+      put: (slug: string, hash: string, summary: string) => { saved.set(slug + hash, summary); },
+    };
+    const item = { slug: 'a', title: '主题', body: '文'.repeat(12001) };
+    const run = (page = item, language = 'Chinese', topic = subject) =>
+      generatePathSummaries(topic, [page], { language, checkpoint });
+    llm.generateStructuredOutput.mockRejectedValueOnce(new Error('busy')).mockResolvedValue({ pathSummary: '路线' });
+    expect((await run()).size).toBe(0);
+    expect((await run()).get('a')).toBe('路线');
+    expect((await run()).get('a')).toBe('路线');
+    expect(llm.generateStructuredOutput).toHaveBeenCalledTimes(2);
+    await run({ ...item, body: item.body + '末' });
+    await run({ ...item, title: '新标题' });
+    await run(item, 'English');
+    await run(item, 'Chinese', { ...subject, description: '新的简介' });
+    expect(llm.generateStructuredOutput).toHaveBeenCalledTimes(6);
+  });
+
   it('中途取消后不启动排队的摘要，等待在途调用退出', async () => {
     const controller = new AbortController();
     let release!: () => void;

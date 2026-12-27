@@ -57,7 +57,7 @@ export function getProgress(jobId: string): CheckpointProgress | null {
         COALESCE(SUM(CASE WHEN kind = 'writer-page' THEN 1 ELSE 0 END), 0) AS writer_pages,
         MAX(CASE WHEN kind = 'plan' AND key = '' THEN data_json END) AS plan_json
       FROM ingest_checkpoints
-      WHERE job_id = ?
+      WHERE job_id = ? AND kind <> 'path-summary'
         AND NOT EXISTS (
           SELECT 1 FROM jobs WHERE id = ? AND cancel_requested = 1
             AND CASE WHEN json_valid(result_json)
@@ -97,7 +97,7 @@ export function previewCheckpoints(jobId: string) {
   const db = getRawDb();
   const keys = db
     .prepare(
-      "SELECT kind, key FROM ingest_checkpoints WHERE job_id=? AND kind NOT IN ('chunk-summary','cited-sources')",
+      "SELECT kind, key FROM ingest_checkpoints WHERE job_id=? AND kind NOT IN ('chunk-summary','cited-sources','path-summary')",
     )
     .all(jobId) as { kind: string; key: string }[];
   const byKey = db.prepare('SELECT data_json FROM ingest_checkpoints WHERE job_id=? AND kind=? AND key=?');

@@ -19,6 +19,23 @@ afterEach(() => {
 });
 
 describe('loadCheckpoint', () => {
+  it('路线摘要按任务、页面和输入复用，不影响页数，清空时一起删除', async () => {
+    const { loadCheckpoint } = await import('../checkpoint');
+    const ck = loadCheckpoint('j1');
+    ck.pathSummaries!.put('a', 'hash', '摘要');
+    expect(ck.hasAny()).toBe(false);
+    expect(ck.pathSummaries!.get('a', 'hash')).toBe('摘要');
+    expect(ck.pathSummaries!.get('b', 'hash')).toBeUndefined();
+    expect(loadCheckpoint('j2').pathSummaries!.get('a', 'hash')).toBeUndefined();
+    const next = loadCheckpoint('j1');
+    expect(next.pathSummaries!.get('a', 'hash')).toBe('摘要');
+    expect(next.pathSummaries!.get('a', 'changed')).toBeUndefined();
+    expect(next.progress()).toEqual({ plan: false, chunkSummaries: 0, writerPages: 0, totalPages: null });
+    next.clear();
+    expect(next.pathSummaries!.get('a', 'hash')).toBeUndefined();
+    expect(loadCheckpoint('j1').pathSummaries!.get('a', 'hash')).toBeUndefined();
+  });
+
   it('空 job：hasAny=false，各 getter 返回 undefined', async () => {
     const { loadCheckpoint } = await import('../checkpoint');
     const ckpt = loadCheckpoint('j1');

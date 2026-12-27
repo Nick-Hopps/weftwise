@@ -75,6 +75,7 @@ export function createIngestSummaries(ctx: AgentContext, readLanguage: () => str
         const result = await withCancelSignal(ctx.cancelled, signal =>
           generatePathSummaries(ctx.subject, [{ slug, title, body }], {
             language: batchLanguage(), abortSignal: signal,
+            checkpoint: ctx.checkpoint?.pathSummaries,
             onWarning: message => ctx.emit('ingest:warn', message),
           }));
         const note = result.get(slug);
@@ -136,7 +137,10 @@ export async function refreshPendingPathSummaries(
     generatePathSummaries(
       ctx.subject,
       batch.map(({ slug, title, body }) => ({ slug, title, body })),
-      { language, abortSignal: signal, onWarning: (message) => ctx.emit(warnEvent, message) },
+      {
+        language, abortSignal: signal, onWarning: (message) => ctx.emit(warnEvent, message),
+        checkpoint: early ? ctx.checkpoint?.pathSummaries : undefined,
+      },
     ),
   );
   for (const item of batch) {
