@@ -3,6 +3,7 @@ import { PREVIEW_SOURCE_LIMIT } from './preview-version';
 import path from 'path';
 import { createHash, randomUUID } from 'crypto';
 import { vaultPath } from '../config/env';
+import { getRawDb } from '../db/client';
 import * as sourcesRepo from '../db/repos/sources-repo';
 import type { Subject, SubjectId } from '@/lib/contracts';
 import {
@@ -437,6 +438,16 @@ export function updateSourceChunks(
   }
 }
 
+/** 持 vault 锁从完整索引回写，重复采集或恢复早先的提交时不能丢掉其他页的来源。 */
+export function refreshSourcePageLinks(subjectId: SubjectId, sourceId: string): void {
+  // 与其他 Worker 的 writeForAttempt 互斥，避免同时更新切块时丢掉其中一次写入。
+  getRawDb().transaction(() => {
+    if (sourcesRepo.getSource(sourceId)?.subjectId !== subjectId) return;
+    const { pages } = sourcesRepo.sourceReferences(subjectId, sourceId);
+    updateSourcePageLinks(sourceId, pages.map(({ slug }) => slug));
+  }).immediate();
+}
+
 /**
  * Update the metadata sidecar with the slugs of pages this source contributed
  * to. Best-effort — failures here do not block the saga.
@@ -444,16 +455,20 @@ export function updateSourceChunks(
 export function updateSourcePageLinks(sourceId: string, pageSlugs: string[]): void {
   const meta = getSourceMetadata(sourceId);
   if (!meta) return;
+  if (JSON.stringify(meta.linkedPages) === JSON.stringify(pageSlugs)) return;
   const subjectSlug =
     typeof meta.subjectSlug === 'string' ? meta.subjectSlug : null;
   const candidatePath = subjectSlug
     ? path.join(sourcesMetaDirFor(subjectSlug), `${sourceId}.json`)
     : vaultPath('.llm-wiki', 'sources', `${sourceId}.json`);
+  // 进程在写入过程中退出也保留一份完整的元数据供下轮恢复。
+  const temporary = `${candidatePath}.${randomUUID()}.tmp`;
   try {
     const updated = { ...meta, linkedPages: pageSlugs };
-    fs.writeFileSync(candidatePath, JSON.stringify(updated, null, 2), 'utf-8');
+    fs.writeFileSync(temporary, JSON.stringify(updated, null, 2), { flag: 'wx', mode: fs.statSync(candidatePath).mode });
+    fs.renameSync(temporary, candidatePath);
   } catch {
-    // best-effort
+    try { fs.unlinkSync(temporary); } catch { /* best-effort */ }
   }
 }
 

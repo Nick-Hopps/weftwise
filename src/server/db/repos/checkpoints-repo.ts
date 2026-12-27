@@ -41,6 +41,23 @@ export function deleteCheckpoints(jobId: string): void {
   sqlite.prepare(`DELETE FROM ingest_checkpoints WHERE job_id = ?`).run(jobId);
 }
 
+interface IngestPublication {
+  sourceIds: string[];
+  inserted: Array<{ pageSlug: string; sourceId: string }>;
+}
+
+/** 与 page_sources 同事务保存。仅作发布补偿，不能当作可续写的内容。 */
+export function recordIngestPublication(jobId: string, operationId: string, publication: IngestPublication) {
+  putCheckpoint(jobId, 'publication-links', operationId, publication);
+}
+
+export function getIngestPublication(jobId: string, operationId: string): IngestPublication | undefined {
+  const row = getRawDb().prepare(`
+    SELECT data_json FROM ingest_checkpoints WHERE job_id = ? AND kind = 'publication-links' AND key = ?
+  `).get(jobId, operationId) as { data_json: string } | undefined;
+  return row?.data_json ? JSON.parse(row.data_json) : undefined;
+}
+
 /** 只有重叠页的当前轮次参与排队。放行过期轮次前先撤销执行权，防止其心跳恢复后两边同时写作。 */
 export function activeIngestPages(subjectId: string, except: string, slugs: readonly string[]) {
   const db = getRawDb();
@@ -124,7 +141,7 @@ export function getProgress(jobId: string): CheckpointProgress | null {
         COALESCE(SUM(CASE WHEN kind = 'writer-page' THEN 1 ELSE 0 END), 0) AS writer_pages,
         MAX(CASE WHEN kind = 'plan' AND key = '' THEN data_json END) AS plan_json
       FROM ingest_checkpoints
-      WHERE job_id = ? AND kind NOT IN ('path-summary','page-state')
+      WHERE job_id = ? AND kind NOT IN ('path-summary','page-state','publication-links')
         AND NOT EXISTS (
           SELECT 1 FROM jobs WHERE id = ? AND cancel_requested = 1
             AND CASE WHEN json_valid(result_json)
@@ -155,7 +172,7 @@ export function previewCheckpoints(jobId: string) {
   const db = getRawDb();
   const keys = db
     .prepare(
-      "SELECT kind, key FROM ingest_checkpoints WHERE job_id=? AND kind NOT IN ('chunk-summary','cited-sources','path-summary','page-state')",
+      "SELECT kind, key FROM ingest_checkpoints WHERE job_id=? AND kind NOT IN ('chunk-summary','cited-sources','path-summary','page-state','publication-links')",
     )
     .all(jobId) as { kind: string; key: string }[];
   const byKey = db.prepare('SELECT data_json FROM ingest_checkpoints WHERE job_id=? AND kind=? AND key=?');

@@ -24,6 +24,8 @@
 
 import { getVaultHead, findCommitWithMarker } from '../git/git-service';
 import { getRawDb } from '../db/client';
+import { getIngestPublication } from '../db/repos/checkpoints-repo';
+import { refreshSourcePageLinks } from '../sources/source-store';
 import * as operationsRepo from '../db/repos/operations-repo';
 import * as subjectsRepo from '../db/repos/subjects-repo';
 import { indexTouchedPages, rebuildPageIndex } from './indexer';
@@ -98,6 +100,11 @@ export async function recoverPendingOperation(
       );
     }
 
+    // 启动恢复时任务租约可能尚未过期。此时已经可以安全补齐用于重建的来源记录。
+    const publication = getIngestPublication(changeset.jobId, changeset.id);
+    for (const sourceId of publication?.sourceIds ?? []) {
+      refreshSourcePageLinks(changeset.subjectId, sourceId);
+    }
     db
       .prepare(`UPDATE operations SET post_head = ?, status = 'applied' WHERE id = ?`)
       .run(markedSha, changeset.id);

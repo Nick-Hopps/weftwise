@@ -12,7 +12,7 @@
 
 - **Saga 执行顺序与补偿边界**：`createChangeset(jobId, subject, entries)`（内含数学定界符归一）→ `validateChangeset` → `applyChangeset` 获取 `acquireVaultLock` 后先执行前置检查（`assertCanApply` / `expectedPreHead` / 主题维护态与 `mutationEpoch` / `assertBaseVersion`；前置检查失败直接抛错并在外层 `finally` 释放锁，**不进入回滚补偿**）→ 写 `operations.pending` + `preHead` → 进入写入区：写 fs → SQLite 事务（pages / wiki_links / pages_fts）→ `commitVaultChanges`（带 `[subject:<slug>]` 与 `[cs:<id>]` 标记）→ 标记 `applied` → 释放锁。进入写入区后任一步失败由 `applyChangeset` 内部自动调用 `rollbackChangeset` 补偿（恢复 Git 至 `preHead`、清理未跟踪文件并重索引本主题）并外层释放锁，调用方不得重复回滚。
 - **采集提交与取消** 在同一 SQLite IMMEDIATE 事务中执行 `assertBaseVersion` 并登记带 `preHead` 的 pending 操作。采集提交前复核原文与元页，检查失败时没有写入，无须补偿。取消先提交时采集失去执行权，登记先提交时取消返回冲突，不能在 Git 提交途中标记为已取消。
-- **崩溃恢复（roll-forward）**：Worker 启动时及运行中发现采集发布租约过期时，先取 vault 锁再由 `recovery.ts::recoverLockedOperation` 加载记录。`recoverPendingOperation` 在 `preHead..HEAD` 查找 `[cs:<id>]` 标记：找到则前滚（写 `postHead` + `applied` + 幂等 reindex）；未找到且 `HEAD === preHead` 则回滚；`HEAD !== preHead` 时绝不 `restoreToHead`，仅标 `rolled-back` 并告警。
+- **崩溃恢复（roll-forward）**：Worker 启动时及运行中发现采集发布租约过期时，先取 vault 锁再由 `recovery.ts::recoverLockedOperation` 加载记录。`recoverPendingOperation` 在 `preHead..HEAD` 查找 `[cs:<id>]` 标记：找到则前滚（幂等 reindex、刷新采集来源关联并写 `postHead` 和 `applied`）。未找到且 `HEAD === preHead` 则回滚，采集仅撤销同一索引事务中实际插入的来源关联，并恢复已跟踪来源的 `linkedPages`；`HEAD !== preHead` 时绝不 `restoreToHead`，仅标 `rolled-back` 并告警。
 - **写入边界**：Subject ZIP 导入/删除、孤儿来源清理与 `/api/reset` 走各自受 `vault-mutex` 保护的生命周期流程；阅读进度、高亮与未并入解释卡片只写 DB。
 - **单一真实源**：
   - `wikilinks.ts` 是 `[[Target]]` 与 `[[other-subject:Page|Alias]]` 解析及 `hasSameSubjectLinkTo` 的唯一实现，前端 `lib/markdown-client.ts` 只做子集镜像。
@@ -27,7 +27,7 @@
 
 | 文件 | 职责 |
 |------|------|
-| `wiki-transaction.ts` | Saga 主控：`createChangeset`（含数学定界符归一）、`validateChangeset`、`applyChangeset`、`rollbackChangeset`。页面成功提交后按需入队补空描述，入队失败不回滚 |
+| `wiki-transaction.ts` | Saga 主控：`createChangeset`（含数学定界符归一）、`validateChangeset`、`applyChangeset`、`rollbackChangeset`。采集将新增关联和受影响来源按 operation 存入 `publication-links`，提交及恢复都按当前有效的完整关联刷新来源文件。页面成功提交后按需入队补空描述，入队失败不回滚 |
 | `wiki-store.ts` | 纯文件系统读写：`readPageInSubject`、`readPageRawInSubject`、`readVaultAsset`、`writeVaultFiles`、`deleteVaultFile`、`scanWikiPages` |
 | `vault-mutex.ts` | 进程内互斥队列 + 跨进程 `.vault.lock`（O_EXCL + 30s mtime 心跳 + 双条件 stale 判定） |
 | `recovery.ts` | 启动和运行中共用的持锁恢复入口，Pending operation 三分支崩溃恢复（`rolled-forward` / `rolled-back` / `orphaned`） |

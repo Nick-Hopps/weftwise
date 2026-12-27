@@ -13,7 +13,7 @@ import { findBareCalloutViolations } from '../../wiki/bare-callout';
 import { degradeAllFigureSlots } from '../../wiki/figure-slot';
 import * as pagesRepo from '../../db/repos/pages-repo';
 import * as sourcesRepo from '../../db/repos/sources-repo';
-import { updateSourcePageLinks } from '../../sources/source-store';
+import { refreshSourcePageLinks, updateSourcePageLinks } from '../../sources/source-store';
 
 const PATH_RE = /^wiki\/[^/]+\/(.+?)\.md$/;
 
@@ -174,7 +174,10 @@ export async function commitPending(
       links,
       extraStagePaths,
       linkPageSource: sourcesRepo.linkPageSource,
-      updateSourcePageLinks,
+      ingest: ctx.job.type === 'ingest',
+      updateSourcePageLinks: ctx.job.type === 'ingest'
+        ? (id) => refreshSourcePageLinks(ctx.subject.id, id)
+        : updateSourcePageLinks,
       unlinkPageSource: sourcesRepo.unlinkPageSource,
       onWarning: (message) => ctx.emit('ingest:warn', message),
     };

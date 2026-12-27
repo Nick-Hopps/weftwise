@@ -1,10 +1,12 @@
 import type { Job } from '@/lib/contracts';
 import { committedPageSlugs } from '../agents/runtime/commit-pending';
 import { getRawDb } from '../db/client';
+import { getIngestPublication } from '../db/repos/checkpoints-repo';
 import { getJob, type InterruptedIngest } from '../db/repos/jobs-repo';
 import { getById, type OperationRow } from '../db/repos/operations-repo';
 import { attributePagesToSources, parseMultiSources } from '../services/ingest-prep';
 import { deleteSourceAuthGrant } from '../sources/source-auth-grant';
+import { refreshSourcePageLinks } from '../sources/source-store';
 import { recoverLockedOperation } from '../wiki/recovery';
 import { tryAcquireVaultRecoveryLock } from '../wiki/vault-mutex';
 import { completeJobWithEvent } from './transition';
@@ -17,7 +19,15 @@ function stillInterrupted(job: Job | null, attempt: number): job is Job {
 function publishedResult(job: Job, op: OperationRow) {
   const pages = committedPageSlugs(JSON.parse(op.changesetJson));
   const result = { commitSha: op.postHead, ...pages, linksAdded: 0 };
-  const sources = parseMultiSources(JSON.parse(job.paramsJson).sources);
+  const params = JSON.parse(job.paramsJson);
+  const sources = parseMultiSources(params.sources);
+  // applied 到写 sidecar 之间也可能中断。旧任务没有清单时从原资料及核查快照定位受影响的来源。
+  const ids = getIngestPublication(job.id, op.id)?.sourceIds ?? [
+    ...(typeof params.sourceId === 'string' ? [params.sourceId] : []),
+    ...(sources ?? []).map(source => source.sourceId),
+    ...Object.keys(params.webSnapshots ?? {}),
+  ];
+  for (const sourceId of new Set(ids)) refreshSourcePageLinks(op.subjectId, sourceId);
   if (!sources) return result;
 
   const db = getRawDb();

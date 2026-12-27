@@ -26,6 +26,9 @@ import { parseFrontmatter } from './frontmatter';
 import { extractWikiLinks } from './wikilinks';
 import { buildTitleResolver, projectedPageDirectory } from './title-resolver';
 import { getRawDb } from '../db/client';
+import { deleteCheckpoint, getIngestPublication, recordIngestPublication } from '../db/repos/checkpoints-repo';
+import { unlinkPageSource } from '../db/repos/sources-repo';
+import { refreshSourcePageLinks } from '../sources/source-store';
 import { deleteProgress } from '../db/repos/reading-progress-repo';
 import * as pagesRepo from '../db/repos/pages-repo';
 import * as subjectsRepo from '../db/repos/subjects-repo';
@@ -309,9 +312,11 @@ export function validateChangeset(
 }
 
 export interface SourceLinkOps {
+  /** 采集的来源关联要跨进程恢复，随索引事务记录实际新增项。 */
+  ingest?: boolean;
   /** 每个 source → 其关联的页 slug 列表（多源：ingest 原始源 + 本次核查引用的网页源）。 */
   links: Array<{ sourceId: string; pageSlugs: string[] }>;
-  /** 提交前已写入 vault 工作树、需纳入本 commit 的额外文件路径（raw 源文件 + sidecar 初始内容），相对 vault 根。sidecar 的 linkedPages 富化（updateSourcePageLinks）发生在 commit 之后，不进入本 commit（best-effort 旁路，可由 rebuild 重建）。 */
+  /** 提交前已写入 vault 工作树的额外文件路径（raw 源文件 + sidecar 初始内容）。linkedPages 在提交后补写，供 rebuild 还原来源关联。 */
   extraStagePaths?: string[];
   /** 返回 true 表示本次真正新插入了一行（用于回滚补偿判定，重复 ingest 命中已存在的行时返回 false）。 */
   linkPageSource: (subjectId: string, pageSlug: string, sourceId: string) => boolean;
@@ -446,6 +451,12 @@ export async function applyChangeset(
               }
             }
           }
+          if (sourceOps.ingest) {
+            recordIngestPublication(working.jobId, working.id, {
+              sourceIds: [...new Set(sourceOps.links.map(link => link.sourceId))],
+              inserted: insertedSourceLinks,
+            });
+          }
         }
       });
 
@@ -553,6 +564,22 @@ export async function rollbackChangeset(
     reindex();
   } catch {
     // best effort
+  }
+
+  // 正常失败与重启后的回滚共用同一份新增清单。任一步失败都保留 pending，允许下次恢复。
+  const publication = getIngestPublication(changeset.jobId, changeset.id);
+  if (publication) {
+    const db = getRawDb();
+    db.transaction(() => {
+      for (const { pageSlug, sourceId } of publication.inserted) {
+        unlinkPageSource(changeset.subjectId, pageSlug, sourceId);
+      }
+      // reset 可能将已跟踪的来源文件恢复成未补齐关联的初稿。
+      for (const sourceId of publication.sourceIds) refreshSourcePageLinks(changeset.subjectId, sourceId);
+      deleteCheckpoint(changeset.jobId, 'publication-links', changeset.id);
+      db.prepare("UPDATE operations SET status = 'rolled-back' WHERE id = ?").run(changeset.id);
+    }).immediate();
+    return;
   }
 
   if (compensation?.insertedSourceLinks?.length && compensation.unlinkPageSource) {

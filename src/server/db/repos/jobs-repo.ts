@@ -288,7 +288,7 @@ export function requestCancel(jobId: string, expectedAttempt?: number): CancelRe
     ).get(jobId)) return 'already-terminal';
 
     const retained = job.type === 'ingest' && !!sqlite.prepare(
-      "SELECT 1 FROM ingest_checkpoints WHERE job_id = ? AND kind NOT IN ('path-summary','page-state') LIMIT 1",
+      "SELECT 1 FROM ingest_checkpoints WHERE job_id = ? AND kind NOT IN ('path-summary','page-state','publication-links') LIMIT 1",
     ).get(jobId);
     const result = {
       ...(job.status === 'failed' ? parseRecord(job.resultJson ?? '{}') : { error: { message: 'Cancelled by user' } }),
@@ -426,7 +426,7 @@ export function listIngestOverview(subjectId: SubjectId): Job[] {
       j.id IN (SELECT id FROM recent)
       OR j.status IN ('pending', 'running')
       OR (j.status = 'failed' AND j.cancel_requested = 0 AND (
-        EXISTS (SELECT 1 FROM ingest_checkpoints cp WHERE cp.job_id = j.id AND cp.kind NOT IN ('path-summary','page-state'))
+        EXISTS (SELECT 1 FROM ingest_checkpoints cp WHERE cp.job_id = j.id AND cp.kind NOT IN ('path-summary','page-state','publication-links'))
         OR CASE WHEN json_valid(j.result_json) THEN
           json_extract(j.result_json, '$.error.code') = 'url-auth-required'
           AND json_type(j.result_json, '$.cancelled') IS NOT 'true'
