@@ -1332,6 +1332,34 @@ describe('采集多页流水线', () => {
     return { ctx, checkpoint, run, steps, onFinalPage };
   }
 
+  it('并发为 1 时，等待页解锁后在下一次分发时恢复写作优先级', async () => {
+    const { ctx, steps } = await prepare(['held', 'free'], 1);
+    const blocked = new Set([0]);
+    const calls: string[] = [];
+    const turns = {
+      blocked,
+      start: async () => null,
+      refresh() { if (calls.length) blocked.clear(); },
+      wait: async () => { blocked.clear(); },
+    };
+    mockRun.mockReset().mockImplementation(async ({ skill, input }) => {
+      calls.push(skill.id + ':' + input.slug);
+      return { output: skill.id === 'ingest-writer' ? '初稿' : page(input.slug, '增强') };
+    });
+    mockRunPageVerification.mockReset().mockImplementation(async ({ input }) => {
+      calls.push('verify:' + input.slug);
+      return { output: page(input.slug, '定稿') };
+    });
+    await runPipeline({
+      ctx, steps, beginPages: () => turns, resolveSkill: stubSkill,
+      initialInput: { subjectSlug: 'general', existingPages: [] },
+    });
+    expect(calls).toEqual([
+      'ingest-writer:free', 'ingest-writer:held', 'ingest-enricher:held',
+      'ingest-enricher:free', 'verify:held', 'verify:free',
+    ]);
+  });
+
   it('慢页仍在写作时，快页可以完成增强和核查，最终按计划序汇总', async () => {
     const { ctx, checkpoint, run, onFinalPage } = await prepare(['slow', 'fast']);
     const reserve = vi.spyOn(ctx.budget, 'reserve');

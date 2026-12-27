@@ -29,7 +29,7 @@
 | 文件 | 职责 |
 |------|------|
 | `types.ts` | Agent 内部契约（`AgentStep` / `SkillDef` / `ToolDef` / `ToolContext` / `BudgetSnapshot` / `CitedSource`） |
-| `runtime/orchestrator.ts` | 多阶段流水线驱动（`sequence` / `fanout` / `map` / `verify` / `supplement`、checkpoint 续传、读写两端 `claimedPaths` 同路径冲突防死循环失效、跨阶段注入与预算预扣）。采集写作前通过 `beginPages` 登记计划，跳过等候同主题同页的项，发出 `ingest:waiting-page`。轮到时读取原文并校验基准，再决定复用或写作。只有最后一组的定稿才通知 `onFinalPage`，按剩余页数保留内容处理名额，最后一页交给收尾 |
+| `runtime/orchestrator.ts` | 多阶段流水线驱动（`sequence` / `fanout` / `map` / `verify` / `supplement`、checkpoint 续传、读写两端 `claimedPaths` 同路径冲突防死循环失效、跨阶段注入与预算预扣）。采集写作前通过 `beginPages` 登记计划，按轮询间隔复查等待项，优先分配已放行的写作。跳过等候同主题同页的项，发出 `ingest:waiting-page`。轮到时读取原文并校验基准，再决定复用或写作。只有最后一组的定稿才通知 `onFinalPage`，按剩余页数保留内容处理名额，最后一页交给收尾 |
 | `runtime/agent-loop.ts` | 单 Agent 工具循环与结构化/文本调用封装（含 CLI 正文工具裁剪与 `skillTaskKey` 派生） |
 | `runtime/budget.ts` | Job 级 token 预算、并发 `reserve`/`settle` 预扣与单实例 step 跟踪 |
 | `runtime/errors.ts` | 叶子错误类型 `AgentCancelled`（打破 `provider-registry` ↔ `agent-loop` 循环依赖） |

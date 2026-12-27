@@ -40,15 +40,33 @@ export function deleteCheckpoints(jobId: string): void {
   sqlite.prepare(`DELETE FROM ingest_checkpoints WHERE job_id = ?`).run(jobId);
 }
 
-/** 仅本轮还在执行的采集占有写作次序。接管后留下的旧轮次只用于版本检查。 */
-export function activeIngestPages(subjectId: string, except: string) {
-  return getRawDb().prepare(`
-    SELECT j.id, j.attempt_count AS attempt, cp.key AS slug
+/** 只有重叠页的当前轮次参与排队。放行过期轮次前先撤销执行权，防止其心跳恢复后两边同时写作。 */
+export function activeIngestPages(subjectId: string, except: string, slugs: readonly string[]) {
+  const db = getRawDb();
+  const now = new Date().toISOString();
+  const owners = db.prepare(`
+    SELECT j.id, j.attempt_count AS attempt, cp.key AS slug, j.lease_expires_at <= ? AS expired
     FROM jobs j JOIN ingest_checkpoints cp ON cp.job_id = j.id AND cp.kind = 'page-state'
     WHERE j.subject_id = ? AND j.id <> ? AND j.type = 'ingest' AND j.status = 'running'
-      AND j.cancel_requested = 0 AND j.lease_expires_at > ?
+      AND j.cancel_requested = 0 AND cp.key IN (SELECT value FROM json_each(?))
       AND json_extract(cp.data_json, '$.attempt') = j.attempt_count
-  `).all(subjectId, except, new Date().toISOString()) as { id: string; attempt: number; slug: string }[];
+  `).all(now, subjectId, except, JSON.stringify(slugs)) as { id: string; attempt: number; slug: string; expired: number }[];
+  if (!owners.some(owner => owner.expired)) return owners;
+
+  // 普通轮询只读。发现已过期才抢写锁并复查，续租或接管早于本次更新时保守等待下一轮。
+  return db.transaction(() => {
+    const released = new Set<string>();
+    const reclaim = db.prepare(`UPDATE jobs SET status = 'pending', heartbeat_at = NULL, lease_expires_at = NULL
+      WHERE id = ? AND status = 'running' AND attempt_count = ? AND lease_expires_at <= ?`);
+    const operation = db.prepare("SELECT status FROM operations WHERE job_id = ? AND status IN ('applied','pending') LIMIT 1");
+    for (const { id, attempt, expired } of owners) {
+      if (!expired || released.has(id)) continue;
+      // Saga 已登记时沿用其恢复流程，已发布的任务不能再次入队。
+      const op = operation.get(id) as { status: string } | undefined;
+      if (op?.status === 'applied' || (!op && reclaim.run(id, attempt, now).changes === 1)) released.add(id);
+    }
+    return owners.filter(owner => !released.has(owner.id));
+  }).immediate();
 }
 
 /** Web 继续采集也要核对断点，只读小型版本记录。兼容旧任务时只取稿件的动作。 */

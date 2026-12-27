@@ -36,6 +36,7 @@ type FinalPageHandler = (entry: ChangesetEntry, spareSlots: number, checkStopped
 /** 采集任务可按计划索引暂缓同页写作。轮到本页时再取得与版本检查一致的原文。 */
 export interface PageTurns {
   blocked: ReadonlySet<number>;
+  refresh(): void;
   wait(): Promise<void>;
   start(index: number): Promise<{ markdown: string } | null>;
 }
@@ -757,6 +758,8 @@ async function runPageStages(
   const ready = new Array<number>(count).fill(0);
   let remaining = count;
   const take = () => {
+    // 仍有可运行页面时也按轮询间隔复查，已解锁的写作无需等到其余页全部核查完。
+    turns?.refresh();
     for (let stage = 0; stage < stages; stage++) {
       const index = stage === 0 && turns?.blocked.size
         ? ready.findIndex((value, i) => value === 0 && !turns.blocked.has(i))

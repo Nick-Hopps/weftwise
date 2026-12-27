@@ -74,18 +74,21 @@ export function beginIngestPages(
   const indexes = new Map(slugs.map((slug, index) => [slug, index]));
   const blocked = new Set<number>();
   const earlier = new Map<string, number>();
+  const interval = 250;
+  let nextCheck = 0;
   const persist = (slug: string) => putCheckpoint(job.id, 'page-state', slug, { attempt, base: bases.get(slug) });
   const write = (fn: () => void) => {
     if (!writeForAttempt(job.id, attempt, fn)) throw new AgentCancelled();
   };
   function refresh(register: boolean) {
     blocked.clear();
-    for (const other of activeIngestPages(subject.id, job.id)) {
+    for (const other of activeIngestPages(subject.id, job.id, slugs)) {
       const index = indexes.get(other.slug);
       if (index === undefined) continue;
       if (register) earlier.set(other.id, other.attempt);
       if (earlier.get(other.id) === other.attempt) blocked.add(index);
     }
+    nextCheck = Date.now() + interval;
   }
   slugs.forEach(checkTarget);
   write(() => {
@@ -94,14 +97,19 @@ export function beginIngestPages(
   });
 
   let waiting: Promise<void> | undefined;
+  function poll() {
+    if (!blocked.size || Date.now() < nextCheck) return;
+    if (ctx.cancelled()) throw new AgentCancelled();
+    refresh(false);
+  }
   return {
     blocked,
+    refresh: poll,
     wait() {
       // 同一任务的空闲执行者共用一次查询。等待时不持有写锁或模型额度。
-      waiting ??= new Promise<void>(resolve => setTimeout(resolve, 250)).then(() => {
+      waiting ??= new Promise<void>(resolve => setTimeout(resolve, Math.max(0, nextCheck - Date.now()))).then(() => {
         waiting = undefined;
-        if (ctx.cancelled()) throw new AgentCancelled();
-        refresh(false);
+        poll();
       });
       return waiting;
     },

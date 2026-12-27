@@ -70,6 +70,51 @@ it('交叉计划仅等待同主题内先登记的页，多个空位共用轮询�
   expect(third.blocked.size).toBe(0);
 });
 
+it.each(['新计划登记', '同页等待'] as const)('%s发现前序租约到期，放行前阻断旧轮次续租和写入', async mode => {
+  const { begin, claim, jobs, db } = await setup();
+  const first = claim();
+  const second = claim();
+  begin(first, ['shared']);
+  const prior = mode === '同页等待' ? begin(second, ['shared']) : null;
+  db.prepare('UPDATE jobs SET lease_expires_at = ? WHERE id = ?').run(new Date().toISOString(), first.id);
+  if (prior) {
+    expect([...prior.blocked]).toEqual([0]);
+    const pending = prior.wait();
+    await vi.advanceTimersByTimeAsync(250);
+    await pending;
+  }
+  const next = prior ?? begin(second, ['shared']);
+  expect([...next.blocked]).toEqual([]);
+  expect(jobs.updateHeartbeat(first.id, first.attemptCount)).toBe(false);
+  const write = vi.fn();
+  expect(jobs.writeForAttempt(first.id, first.attemptCount, write)).toBe(false);
+  expect(write).not.toHaveBeenCalled();
+  await expect(next.start(0)).resolves.toBeNull();
+  expect(jobs.claimNextJob('ingest')).toMatchObject({ id: first.id, attemptCount: 2 });
+});
+
+it('释放过期同页不重排无关任务，等待已登记的 Saga，发布后直接放行', async () => {
+  const { begin, claim, jobs, db, subject } = await setup();
+  const pending = claim();
+  const unrelated = claim();
+  const second = claim();
+  begin(pending, ['shared']);
+  begin(unrelated, ['another']);
+  db.prepare(`INSERT INTO operations(id, job_id, subject_id, pre_head, changeset_json, status)
+    VALUES ('operation', ?, ?, 'head', '[]', 'pending')`).run(pending.id, subject.id);
+  db.prepare("UPDATE jobs SET lease_expires_at = '2000' WHERE id IN (?, ?)").run(pending.id, unrelated.id);
+  const next = begin(second, ['shared']);
+  expect([...next.blocked]).toEqual([0]);
+  db.prepare("UPDATE operations SET status = 'applied' WHERE id = 'operation'").run();
+  next.refresh();
+  expect([...next.blocked]).toEqual([0]);
+  await vi.advanceTimersByTimeAsync(250);
+  next.refresh();
+  expect([...next.blocked]).toEqual([]);
+  expect(jobs.getJob(pending.id)?.status).toBe('running');
+  expect(jobs.getJob(unrelated.id)?.status).toBe('running');
+});
+
 it('过期任务被接管，旧轮次不能再写，新轮次排到已登记的任务之后', async () => {
   const { begin, claim, jobs, db, checkpoints, subject } = await setup();
   const first = claim();
@@ -78,10 +123,10 @@ it('过期任务被接管，旧轮次不能再写，新轮次排到已登记的�
   const earlier = begin(second, ['a']);
   expect([...earlier.blocked]).toEqual([0]);
   db.prepare('UPDATE jobs SET lease_expires_at = ? WHERE id = ?').run(new Date().toISOString(), first.id);
-  expect(checkpoints.activeIngestPages(subject.id, second.id)).toEqual([]);
+  expect(checkpoints.activeIngestPages(subject.id, second.id, ['a'])).toEqual([]);
   const reclaimed = jobs.claimNextJob()!;
   expect(reclaimed).toMatchObject({ id: first.id, attemptCount: 2 });
-  expect(checkpoints.activeIngestPages(subject.id, second.id)).toEqual([]);
+  expect(checkpoints.activeIngestPages(subject.id, second.id, ['a'])).toEqual([]);
   const later = begin(reclaimed, ['a']);
   await expect(old.start(0)).rejects.toThrow('Agent cancelled');
   expect([...later.blocked]).toEqual([0]);
