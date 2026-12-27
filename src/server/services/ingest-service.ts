@@ -464,9 +464,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     // 然后 commitPending 把 ctx.pending（全部内容页）∪ index/log 一次性原子提交。
     // 旧的 tool-using reviewer 阶段（在 packyapi openai-compatible 上工具死循环）已删除。
     const result = await finalizeIngest(ctx, {
-      // 索引须覆盖全 subject：现有页 ∪ 本次 plan 页（按 slug 去重，plan 覆盖；排除 index/log meta 页）。
-      // tags 优先取本次实际写入内容的 frontmatter（writer/enricher/verifier 产物），
-      // 未触碰的页沿用 DB 中的既有 tags。
+      // 索引覆盖主题存量页和本批计划，标题、摘要与标签以定稿为准。
       planPages: carry.plan?.pages ?? [],
       sources: carry.sources ?? sourcesForRun,
       subjectName: subject.name,

@@ -239,7 +239,8 @@ describe('runPageVerification', () => {
     isWebSearchConfigured.mockReturnValue(false);
     runAgentLoop.mockResolvedValue({ output: { content: PAGE_MD } });
     const ctx = makeCtx();
-    await runPageVerification({ resolveSkill, ctx, input: baseInput() });
+    const run = await runPageVerification({ resolveSkill, ctx, input: baseInput() });
+    expect(run.output).toMatchObject({ action: 'update', path: 'wiki/general/quicksort.md' });
     expect(ctx.emit).toHaveBeenCalledWith('ingest:verify', expect.stringMatching(/self-check.*without external/i), expect.objectContaining({ outcome: 'self' }));
   });
 
@@ -399,17 +400,17 @@ describe('runPageVerification', () => {
     return emit.mock.calls.filter((c) => c[0] === 'ingest:warn').map((c) => String(c[1]));
   }
 
-  it('triage 抛错 → 降级自检 skill（核查失败不该杀掉整个采集）', async () => {
+  it('triage 抛错后降级自检，保留正文但不采用旧技能提供的页面身份', async () => {
     isWebSearchConfigured.mockReturnValue(true);
     runAgentLoop
       .mockRejectedValueOnce(new Error('No object generated: the model did not return a response.'))
-      .mockResolvedValueOnce({ runId: 'r2', output: { action: 'update', path: 'p', content: 'self' }, tokensUsed: 1, stepCount: 1, cacheHitTokens: 0 });
+      .mockResolvedValueOnce({ runId: 'r2', output: { action: 'create', path: 'p', content: 'self' }, tokensUsed: 1, stepCount: 1, cacheHitTokens: 0 });
     const ctx = makeCtx();
     const r = await runPageVerification({ resolveSkill, ctx, input: baseInput() });
     expect(runAgentLoop).toHaveBeenCalledTimes(2); // triage(挂) + 自检
     expect(runAgentLoop.mock.calls[1][0].skill.id).toBe('ingest-verifier');
     expect(webSearch).not.toHaveBeenCalled(); // 没有 claims 可搜
-    expect(r.output).toMatchObject({ action: 'update', path: 'p' });
+    expect(r.output).toMatchObject({ action: 'update', path: 'wiki/general/quicksort.md' });
     const checked = parseFrontmatter((r.output as { content: string }).content);
     expect(checked.data.title).toEqual('Quicksort');
     expect(checked.body.trim()).toEqual('self');

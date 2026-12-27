@@ -236,6 +236,34 @@ it('三任务都先计划共享页，每任务只有一个名额时，其余两�
   expect(db.prepare('SELECT * FROM ingest_checkpoints').all()).toEqual([]);
 }, 12000);
 
+it('按页衔接时旧版自检只返回 content，首稿与同页增补仍实际提交', async () => {
+  const { run, subject, vault, db } = await setup(['first', 'second'], 2);
+  model.mockImplementation(async ({ skill, input }) => {
+    if (skill.id === 'ingest-planner') return { output: { plan: { pages: [{
+      slug: 'shared', title: '共享页', sourceRefs: [{ sourceId: input.sources[0].sourceId, chunkIds: [input.chunkRefs[0].id] }],
+    }] } } };
+    if (skill.id === 'ingest-writer') return { output: (input.existingPageContent || '') + '\n\n' + input.relevantChunks[0].text };
+    if (skill.id === 'ingest-enricher') return { output: {
+      action: input.existingPages.length ? 'update' : 'create',
+      path: input.slug, content: input.draftContent + '\n\n增强',
+    } };
+    if (skill.id === 'ingest-verifier') return { output: { content: input.content + '\n\n自检完成' } };
+    throw new Error('Unexpected skill ' + skill.id);
+  });
+  const jobs = await run();
+  expect(jobs.map(job => job.status)).toEqual(['completed', 'completed']);
+  const results = jobs.map(job => JSON.parse(job.resultJson!));
+  expect(results.flatMap(result => result.pagesCreated).filter(slug => slug === 'shared')).toHaveLength(1);
+  expect(results.flatMap(result => result.pagesUpdated).filter(slug => slug === 'shared')).toHaveLength(1);
+  const file = 'wiki/' + subject.slug + '/shared.md';
+  const article = readFileSync(join(vault, file), 'utf8');
+  expect(article).toContain('原始内容 first');
+  expect(article).toContain('原始内容 second');
+  expect(article.match(/自检完成/g)).toHaveLength(2);
+  expect(execFileSync('git', ['show', 'HEAD:' + file], { cwd: vault, encoding: 'utf8' })).toBe(article);
+  expect(db.prepare("SELECT source_id FROM page_sources WHERE page_slug='shared'").all()).toHaveLength(2);
+}, 12000);
+
 it.each(['url', 'raw'] as const)('长文 %s 规划失败后，仅可复用分块摘要时允许普通重试', async kind => {
   const { run, db, getJobEvents } = await setup(['long'], 2, kind === 'url');
   const loader = await import('../../sources/source-loader');

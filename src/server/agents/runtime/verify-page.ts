@@ -191,9 +191,9 @@ function unverified(ctx: AgentContext, page: PageInput, result: AgentRunResult, 
 function selfCheckedEntry(page: PageInput, value: unknown): ArticleEntry {
   const output = value as { edits?: unknown; content?: unknown } | null;
   if (output?.edits === undefined) {
-    // 兼容本地保留的旧版整篇自检技能。
+    // 旧版整篇自检可能只返回 content。路径和新建/更新动作始终由当前页决定。
     if (typeof output?.content !== 'string') throw new Error('Self-check returned no article');
-    return output as ArticleEntry;
+    return { ...passthroughEntry(page), content: output.content };
   }
   if (!Array.isArray(output.edits)) throw new Error('Invalid self-check edits');
   const entry = passthroughEntry(page);
