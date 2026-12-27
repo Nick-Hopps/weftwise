@@ -151,7 +151,6 @@ export async function runAgentLoop(opts: {
   const { output } = generation;
   const { inputTokens, outputTokens, cacheHitTokens } = cli?.totals ?? generation;
 
-  runSteps.chargeStep(); // final 输出本身计 1 步
   // CLI 每步在终态记账，API 在本次调用完成时统一结算。
   if (!cli) {
     ctx.budget.chargeTokens(inputTokens + outputTokens);
@@ -168,6 +167,9 @@ export async function runAgentLoop(opts: {
     }
   }
 
+  // SDK 可能因达到步数上限而正常返回。终态检查不可吞掉上面已经报告的用量。
+  if (ctx.job.type === 'ingest' && ctx.cancelled()) throw new AgentCancelled();
+  runSteps.chargeStep(); // final 输出本身计 1 步
   ctx.emit('agent:step', `${skill.name} produced final output${label ? `: ${label}` : ''}`, {
     runId,
     parentRunId: ctx.parentRunId,
@@ -347,6 +349,14 @@ async function collectToolSteps(ctx: AgentContext, route: TaskRoute, options: Pa
   try {
     const result = await collectStreamText(streamText({
       ...options,
+      prepareStep(step) {
+        if (step.stepNumber > 0) {
+          ctx.assertCanDispatch?.();
+          if (ctx.cancelled()) throw new AgentCancelled();
+          ctx.budget.assertWithin(undefined, inputTokens + outputTokens);
+        }
+        return options.prepareStep?.(step) ?? {};
+      },
       onStepFinish({ usage }) {
         inputTokens += usage.inputTokens ?? 0;
         outputTokens += usage.outputTokens ?? 0;

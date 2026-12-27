@@ -74,12 +74,14 @@ export function createBudgetTracker(budget: AgentBudget): BudgetTracker {
       remaining.set(handle, left - covered);
       reserved -= covered;
     },
-    assertWithin(handle) {
+    assertWithin(handle, pending = 0) {
       // 允许用本项预留启动下一步，不得挤占其他页。实际用尽与超限均须停止。
       const free = budget.maxTokensPerJob - tokensUsed - reserved;
       const own = handle ? remaining.get(handle) ?? 0 : 0;
-      if (free < 0 || free + own <= 0) {
-        throw new BudgetExceededError('maxTokensPerJob', tokensUsed + reserved, budget.maxTokensPerJob);
+      if (free < 0 || free + own <= pending) {
+        // 待结算用量先抵扣自己的预留，不能再扣一次，也不能占用其他页。
+        const actual = tokensUsed + reserved + Math.max(0, pending - own);
+        throw new BudgetExceededError('maxTokensPerJob', actual, budget.maxTokensPerJob);
       }
     },
     get tokensUsed() { return tokensUsed; },
@@ -108,7 +110,7 @@ export function createBudgetTracker(budget: AgentBudget): BudgetTracker {
 export function withReservation(budget: BudgetTracker, handle: BudgetReservation): BudgetTracker {
   return {
     chargeTokens: (n, reservation = handle) => budget.chargeTokens(n, reservation),
-    assertWithin: (reservation = handle) => budget.assertWithin(reservation),
+    assertWithin: (reservation = handle, pending) => budget.assertWithin(reservation, pending),
     get tokensUsed() { return budget.tokensUsed; },
     reserve: n => budget.reserve(n),
     settle: (reservation, actual) => budget.settle(reservation, actual),

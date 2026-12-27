@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { runAgentLoop } from '../../agents/runtime/agent-loop';
 import { AgentCancelled } from '../../agents/runtime/errors';
+import { BudgetExceededError, createBudgetTracker, withReservation } from '../../agents/runtime/budget';
 import type { AgentContext, SkillTemplate } from '../../agents/types';
 import { createCheckedFigureDeps } from '../../agents/tools/builtin/checked-figure';
 import { generateStructuredOutput } from '../provider-registry';
@@ -111,7 +112,7 @@ it('未停止的任务保留模型原有的 SDK 重试次数', async () => {
   expect(transport.request).toHaveBeenCalledTimes(3);
 });
 
-function step(tool: boolean) {
+function step(tool: boolean, inputTokens = 11) {
   return { stream: new ReadableStream({
     start(controller) {
       controller.enqueue({ type: 'stream-start', warnings: [] });
@@ -124,12 +125,54 @@ function step(tool: boolean) {
       }
       controller.enqueue({
         type: 'finish', finishReason: tool ? 'tool-calls' : 'stop',
-        usage: { inputTokens: 11, outputTokens: 2, totalTokens: 13 },
+        usage: { inputTokens, outputTokens: 2, totalTokens: inputTokens + 2 },
       });
       controller.close();
     },
   }) };
 }
+
+it.each(['步数', '步数且取消', '令牌', '预留', '后续还有额度'])(
+  'API 工具步骤达到限制时先结算已用额度，下一步不得挤占其他页（%s）',
+  async reason => {
+    const limitSteps = reason.startsWith('步数');
+    const budgetSnapshot = { maxSteps: limitSteps ? 1 : 3, maxTokensPerJob: 10000, maxParallelSubAgents: 2 };
+    const tracker = createBudgetTracker(budgetSnapshot);
+    const reserved = reason === '预留' || reason === '后续还有额度';
+    const other = reserved ? await tracker.reserve(4000) : undefined;
+    const own = reserved ? await tracker.reserve(6000) : undefined;
+    const budget = own ? withReservation(tracker, own) : tracker;
+    const second = reason === '后续还有额度';
+    const spent = limitSteps ? 13 : reserved ? (second ? 5987 : 6000) : 10000;
+    let cancelled = false;
+    const tool = {
+      name: 'wiki.read', description: 'read', source: 'builtin', sideEffect: 'none', inputSchema: z.object({}),
+      handler: vi.fn(async () => { cancelled = reason === '步数且取消'; return 'ok'; }),
+    };
+    transport.request.mockReset().mockImplementationOnce(async () => step(true, spent - 2))
+      .mockImplementation(async () => step(false));
+    const ctx = {
+      job: { type: 'ingest' }, subject: { id: 's', slug: 'general' }, emit: vi.fn(),
+      toolRegistry: { resolve: () => [tool] }, budgetSnapshot, budget, cancelled: () => cancelled,
+    } as unknown as AgentContext;
+    const skill: SkillTemplate = {
+      id: 'ingest-writer', name: 'writer', version: 1, description: 'test',
+      tools: ['wiki.read'], canDispatch: [], systemPrompt: 'test',
+    };
+    const result = await runAgentLoop({ skill, ctx, input: {} }).catch(err => err);
+    expect(tool.handler).toHaveBeenCalledOnce();
+    expect(transport.request).toHaveBeenCalledTimes(second ? 2 : 1);
+    expect(budget.tokensUsed).toBe(spent + (second ? 13 : 0));
+    expect(transport.usage).toHaveBeenCalledOnce();
+    expect(transport.usage).toHaveBeenCalledWith(expect.objectContaining({
+      inputTokens: spent - 2 + (second ? 11 : 0), outputTokens: second ? 4 : 2,
+    }));
+    if (second) expect(result.tokensUsed).toBe(6000);
+    else if (cancelled) expect(result).toBeInstanceOf(AgentCancelled);
+    else expect(result).toBeInstanceOf(BudgetExceededError);
+    if (other) expect(() => tracker.assertWithin(other)).not.toThrow();
+  },
+);
 
 it.each(['正文', '组合'].flatMap(kind => ['冲突', '取消', '完成'].map(reason => [kind, reason])))(
   '%s 读工具后%s，仅结算已发请求并且只记一次总量',
