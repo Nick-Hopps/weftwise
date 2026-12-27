@@ -248,7 +248,7 @@
     padding-top: 4px;
   }
   /* 单行模式下滚动区可能只有 37px。让整条引用横滚，避免后项盖住前项的移除键。 */
-  .chat-references > span { flex-shrink: 0; min-width: 9rem; }
+  .chat-references > span { flex-shrink: 0; min-width: 6rem; }
   .chat-references button {
     flex-shrink: 0;
     justify-content: center;
