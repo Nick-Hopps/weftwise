@@ -443,7 +443,7 @@ async function generateCombinedResult(
   throw lastError ?? new Error(`${skill.name} combined generation failed`);
 }
 
-/** 组合路径单次尝试：一次 generateText，命中 finish 即捕获结构化结果；否则尝试从文本恢复。 */
+/** 组合路径单次尝试，命中 finish 即捕获结构化结果，否则尝试从文本恢复。 */
 async function runCombinedAttempt(
   skill: SkillTemplate,
   ctx: AgentContext,
@@ -468,8 +468,8 @@ async function runCombinedAttempt(
     // 是纯文本 streamText 调用（无 responseFormat json）。判成 true 会把 anthropic 的
     // structured-outputs beta header 漏到这条路径上。
     providerOptions: withProviderDefaults(route, { structured: false }),
-    // CLI 每步发起独立推理。finish 已经校验并捕获结果，不能继续重复提交。
-    stopWhen: isCliRoute(route)
+    // 采集和 CLI 在 SDK 已校验并执行 finish 后停止，避免再次推理或重复提交。
+    stopWhen: ctx.job.type === 'ingest' || isCliRoute(route)
       ? [stepCountIs(ctx.budgetSnapshot.maxSteps), () => captured !== undefined]
       : stepCountIs(ctx.budgetSnapshot.maxSteps),
     // 末步只留 finish 工具，杜绝"只读不交"：到达倒数第二步且尚未 finish 时用 activeTools

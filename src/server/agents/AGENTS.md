@@ -14,7 +14,7 @@
 
 - **写入边界与同阶段冲突**：流水线内 Agent 无任意写盘工具，**跨阶段**（writer → enricher → verifier）产出经编排层组装校验后按 path（last-write-wins）暂存 `ctx.pending`；真正落盘由 service 层经 `runtime/commit-pending.ts::commitPending` 统一走 Saga，builtin registry 不注册通用 commit 或动态 dispatch 工具。**同阶段并发 fanout 内的同 path 冲突严禁按覆盖处理**：`orchestrator.ts` 在复用已读缓存与写入新 stage checkpoint 前均经 `claimedPaths` 检查并认领路径——续传命中缓存冲突时丢弃后到者缓存（`deleteStagePage`）并重新生成；生成落盘冲突时不写后到者且撤销先到者已落盘的 checkpoint，随后统一抛出 `WriterConflictError`，防止冲突页留存检查点导致重试死循环。
 - **执行路径分支**：
-  - 有 tools + 有 outputSchema → 组合路径（`compile.ts::synthesizeFinishTool` 合成 `finish` 工具捕获结构化输出，如 Planner / Enricher）；
+  - 有 tools + 有 outputSchema → 组合路径（`compile.ts::synthesizeFinishTool` 合成 `finish` 工具捕获结构化输出，如 Planner / Enricher）。采集及 CLI 路径在有效 `finish` 执行后即停止，未捕获时保留步数上限和原修复、恢复逻辑。
   - 无 tools + 有 outputSchema → `streamObject` 聚合路径（含恢复与单次 schema 重试，如 Verifier）；
   - 无 outputSchema → 文本路径（Writer 输出正文文本，经 `assembleWriterPage` 确定性组装 frontmatter/path 并做往返校验；deep create 走 `sectioned-writer.ts` 大纲→逐节生成）。
 - **授权与脱敏边界**：所有 runner 必须经 `resolveToolProfile` + `ToolExecutionPolicy` 调用 `compileToolSet`；编译器强制过滤 allowlist、校验 `sideEffect` / `subjectId` / `jobCapability`、包装 `allowedPageSlugs` 范围并对审计参数中的正文/diff/patch/metadata 值递归脱敏。Query 永远不持有真实写工具（仅 read/propose/image-insert）。

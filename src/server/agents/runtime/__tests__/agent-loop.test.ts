@@ -420,14 +420,24 @@ describe('runAgentLoop budget propagation', () => {
 });
 
 describe('runAgentLoop 组合路径（tools + outputSchema）', () => {
-  it('模型调 finish 即返回其入参为结构化输出', async () => {
+  it.each(['ingest', 're-enrich'] as const)('%s API 返回 finish 入参，只有采集在捕获结果后立即停步', async (type) => {
     mocks.streamText.mockReset();
     mocks.streamObject.mockReset();
+    const ctx = ctxStub();
+    ctx.job.type = type;
+    const stops: boolean[] = [];
     // 模拟 AI SDK：流被消费时驱动注入的 finish.execute，随后正常收尾
     mocks.streamText.mockImplementationOnce((opts: Record<string, unknown>) => {
       const tools = opts.tools as Record<string, { execute: (args: unknown) => Promise<unknown> }>;
+      const rules = Array.isArray(opts.stopWhen) ? opts.stopWhen : [opts.stopWhen];
+      expect(rules).toContainEqual({ stepCount: ctx.budgetSnapshot.maxSteps });
+      const shouldStop = () => rules.some((rule) => typeof rule === 'function' && rule());
       return streamTextResultStub({
-        drive: async () => { await tools.finish.execute({ title: 'Page', body: 'B' }); },
+        drive: async () => {
+          stops.push(shouldStop());
+          await tools.finish.execute({ title: 'Page', body: 'B' });
+          stops.push(shouldStop());
+        },
         text: '',
         usage: { inputTokens: 5, outputTokens: 7 },
         providerMetadata: {},
@@ -438,10 +448,10 @@ describe('runAgentLoop 组合路径（tools + outputSchema）', () => {
       tools: ['wiki.read'], canDispatch: [], systemPrompt: 'sys',
       outputSchema: z.object({ title: z.string(), body: z.string() }),
     };
-    const ctx = ctxStub();
     (ctx.toolRegistry.resolve as ReturnType<typeof vi.fn>).mockReturnValue([toolDefStub('wiki.read')]);
     const res = await runAgentLoop({ skill, ctx, input: { slug: 'page' } });
     expect(res.output).toEqual({ title: 'Page', body: 'B' });
+    expect(stops).toEqual([false, type === 'ingest']);
     expect(mocks.streamObject).not.toHaveBeenCalled();
   });
 });
