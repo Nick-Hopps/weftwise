@@ -189,6 +189,7 @@ export interface CheckedFigureInput {
   subjectSlug: string;
   /** 任务级的生图尝试额度，图位与 enricher 工具共用同一个。 */
   budget: FigureAttemptBudget;
+  assertCanDispatch?: () => void;
   abortSignal?: AbortSignal;
   onEvent?: (event: CheckedFigureEvent) => void;
 }
@@ -214,6 +215,7 @@ export async function generateCheckedFigure(
 
   while (generations < FIGURE_MAX_GENERATIONS) {
     input.abortSignal?.throwIfAborted();
+    input.assertCanDispatch?.();
     if (!input.budget.tryConsume()) return { ok: false, reason: 'job-budget-exhausted', problems, generations };
     generations += 1;
 
@@ -270,6 +272,7 @@ async function checkWithRetry(
   const image = await deps.toCheckImage(bytes);
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    input.assertCanDispatch?.();
     try {
       return await deps.check({ items: input.items, image, abortSignal: input.abortSignal });
     } catch (err) {

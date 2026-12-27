@@ -100,6 +100,7 @@ export async function resolveFigureSlotsForPage(opts: {
 
   await mapConcurrent(toGenerate, FIGURE_SLOT_CONCURRENCY, async slot => {
     if (ctx.cancelled()) throw new AgentCancelled();
+    ctx.assertCanDispatch?.();
     let result: CheckedFigureResult;
     try {
       result = await generate({
@@ -109,6 +110,7 @@ export async function resolveFigureSlotsForPage(opts: {
         aspectRatio: slot.aspect,
         subjectSlug,
         budget,
+        assertCanDispatch: ctx.assertCanDispatch,
         onEvent: (event) => {
           if (event.phase === 'passed') return; // 最终结果统一在下面发，避免重复
           emit(slot, { outcome: event.phase, generation: event.generation, problems: event.problems });
@@ -116,6 +118,7 @@ export async function resolveFigureSlotsForPage(opts: {
       });
     } catch (err) {
       if (ctx.cancelled()) throw new AgentCancelled();
+      ctx.assertCanDispatch?.();
       // 单个图位的意外失败只影响它自己，不让整页失败。
       emit(slot, { outcome: 'degraded', reason: 'error', problems: [err instanceof Error ? err.message : String(err)] });
       replacements.push({ slot, text: renderFigureFallback(slot) });

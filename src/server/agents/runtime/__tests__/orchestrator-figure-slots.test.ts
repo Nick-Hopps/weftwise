@@ -60,6 +60,26 @@ beforeEach(() => {
 });
 
 describe('fanout 步骤的 resolveFigureSlots 开关', () => {
+  it('另一页失败后本页填图才完成，不能再启动增强', async () => {
+    const failure = new Error('page failed');
+    const ctx = ctxStub();
+    const other = { slug: 'other', title: 'Other' };
+    mockResolve.mockImplementation(async ({ slug }) => {
+      if (slug === 'other') throw failure;
+      await new Promise(resolve => setTimeout(resolve, 15));
+      return 'DRAFT with figure';
+    });
+    await expect(runPipeline({
+      steps: [enricherStep({ resolveFigureSlots: true })], resolveSkill: skill, ctx,
+      initialInput: {
+        ...initialInput, plan: { pages: [...initialInput.plan.pages, other] },
+        writerOutputs: [...initialInput.writerOutputs, { path: 'wiki/music/other.md', content: 'draft' }],
+      },
+    })).rejects.toBe(failure);
+    expect(mockResolve).toHaveBeenCalledTimes(2);
+    expect(mockRun).not.toHaveBeenCalled();
+  });
+
   it('打开时：skill 收到的是填图后的正文', async () => {
     const ctx = ctxStub();
     await runPipeline({ steps: [enricherStep({ resolveFigureSlots: true })], resolveSkill: skill, ctx, initialInput });

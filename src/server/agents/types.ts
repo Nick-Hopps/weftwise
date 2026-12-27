@@ -156,6 +156,8 @@ export interface AgentContext {
   rootRunId: string;
   parentRunId: string | null;
   cancelled: () => boolean;
+  /** 同批有其他页失败后只阻止新请求，已在途的结果仍可记账和保存断点。 */
+  assertCanDispatch?: () => void;
   committed: { value: boolean };
   pending: PendingChangeset;
   /** 块全文存放处；key = `${sourceId}:${chunkId}`。 */

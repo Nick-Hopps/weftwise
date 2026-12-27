@@ -253,6 +253,20 @@ describe('runPageVerification', () => {
     expect(runAgentLoop.mock.calls[0][0].skill.id).toBe('ingest-verifier');
   });
 
+  it.each(['搜索前', '有证据', '无证据'])('另一页冲突后本页停止派发新请求（%s）', async stage => {
+    isWebSearchConfigured.mockReturnValue(true);
+    const ctx = makeCtx();
+    const conflict = new Error('page changed');
+    ctx.assertCanDispatch = () => {
+      if ((stage === '搜索前' ? runAgentLoop : webSearch).mock.calls.length) throw conflict;
+    };
+    runAgentLoop.mockResolvedValueOnce({ output: { doubtfulClaims: [{ excerpt: 'a', query: 'q', reason: 'why' }] } });
+    webSearch.mockResolvedValue([{ title: 'a', url: 'https://example.org', snippet: stage === '有证据' ? 'b' : '' }]);
+    await expect(runPageVerification({ resolveSkill, ctx, input: baseInput() })).rejects.toBe(conflict);
+    expect(runAgentLoop).toHaveBeenCalledOnce();
+    expect(webSearch).toHaveBeenCalledTimes(stage === '搜索前' ? 0 : 1);
+  });
+
   it('triage empty → passthrough, no search/apply', async () => {
     isWebSearchConfigured.mockReturnValue(true);
     runAgentLoop.mockResolvedValueOnce({ runId: 'r', output: { doubtfulClaims: [] }, tokensUsed: 1, stepCount: 1, cacheHitTokens: 0 });

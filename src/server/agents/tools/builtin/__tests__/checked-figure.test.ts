@@ -59,6 +59,19 @@ const run = (deps: CheckedFigureDeps, extra: Partial<Parameters<typeof generateC
   );
 
 describe('generateCheckedFigure', () => {
+  it.each(['首次核查', '重试核查', '重画'])('另一页冲突后不再发起%s', async stage => {
+    const { deps } = fakeDeps({ verdicts: [stage === '重试核查' ? new Error('offline') : fail('错位')] });
+    const conflict = new Error('page changed');
+    const assertCanDispatch = () => {
+      if (stage === '首次核查' ? vi.mocked(deps.generate).mock.calls.length : vi.mocked(deps.check).mock.calls.length) {
+        throw conflict;
+      }
+    };
+    await expect(run(deps, { assertCanDispatch })).rejects.toBe(conflict);
+    expect(deps.generate).toHaveBeenCalledTimes(1);
+    expect(deps.check).toHaveBeenCalledTimes(stage === '首次核查' ? 0 : 1);
+  });
+
   it('一次通过：返回 WebP 资产与页面可用的地址', async () => {
     const { deps, prompts } = fakeDeps({});
     const result = await run(deps);

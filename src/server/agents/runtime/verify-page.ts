@@ -83,6 +83,7 @@ export async function runPageVerification(opts: {
 
   // ② 编排层搜索：query 去重 + 按档位上限（normal 3 / deep 6）+ 并发。
   const queries = dedupe(claims.map((c) => c.query)).slice(0, searchCapForPage(page));
+  ctx.assertCanDispatch?.();
   const client = createWebSearchClient();
   const settled = await Promise.allSettled(queries.map((q) => client.search(q)));
   const resultsByQuery = new Map<string, WebSearchResult[]>();
@@ -120,6 +121,7 @@ export async function runPageVerification(opts: {
   }
 
   // ③ apply：把 evidence（仅 snippet）喂给无 tools 结构化输出。
+  ctx.assertCanDispatch?.();
   const applyRun = await runAgentLoop({
     skill: resolveSkill(APPLY_SKILL),
     ctx,
@@ -227,6 +229,7 @@ async function selfCheckOrPassthrough(opts: {
   search?: SearchCounts;
 }): Promise<AgentRunResult> {
   const { resolveSkill, ctx, input, page, search } = opts;
+  ctx.assertCanDispatch?.();
   let result: AgentRunResult | undefined;
   try {
     result = await runAgentLoop({ skill: resolveSkill(SELF_CHECK_SKILL), ctx, input });

@@ -1454,6 +1454,55 @@ describe('采集多页流水线', () => {
     }
   });
 
+  it.each(['大纲', '首节', '首节空稿', '增强护栏'])('另一页冲突后，晚返回的%s不触发后续付费请求', async mode => {
+    const { ctx, checkpoint, steps } = await prepare(['held', 'free']);
+    const plan = planFor(['held', 'free']);
+    if (mode !== '增强护栏') Object.assign(plan.plan.pages[1], { difficulties: [{ concept: 'x', difficulty: 'high' }] });
+    checkpoint.putPlan(plan);
+    const saved = vi.spyOn(checkpoint, 'putWriterSection');
+    const outline = vi.spyOn(checkpoint, 'putWriterOutline');
+    const settled = vi.spyOn(ctx.budget, 'settle');
+    const conflict = Object.assign(new Error('页面已更新'), { code: 'ingest-page-changed' });
+    const blocked = new Set([0]);
+    const turns = {
+      blocked, refresh() {},
+      async wait() { await wait(10); blocked.clear(); },
+      async start(index: number) { if (!index) throw conflict; return null; },
+    };
+    mockRun.mockReset().mockImplementation(async ({ skill }) => {
+      const id = skill.id;
+      if (id === 'ingest-writer') return { output: '初稿' };
+      if (id === 'ingest-writer-outline') {
+        if (mode === '大纲') await wait(30);
+        return { output: {
+          lead: '导语', sections: ['一', '二', '三'].map(heading => ({ heading, brief: '解释' })),
+          runningExample: null, terminology: [],
+        } };
+      }
+      await wait(30);
+      if (id === 'ingest-writer-section') return { output: mode === '首节空稿' ? '' : '正文' };
+      return { output: page('free', '> [!quiz] 检验理解\n> 问：为什么？\n> 答：因为示例。\n') };
+    });
+    vi.useFakeTimers();
+    try {
+      const result = runPipeline({
+        ctx, steps, beginPages: () => turns, resolveSkill: stubSkill,
+        initialInput: { subjectSlug: 'general', existingPages: [] },
+      }).catch(error => error);
+      await vi.runAllTimersAsync();
+      expect(await result).toBe(conflict);
+      const calls = mode === '增强护栏' ? ['ingest-writer', 'ingest-enricher']
+        : mode === '大纲' ? ['ingest-writer-outline'] : ['ingest-writer-outline', 'ingest-writer-section'];
+      expect(mockRun.mock.calls.map(([args]) => args.skill.id)).toEqual(calls);
+      expect(outline).toHaveBeenCalledTimes(mode === '增强护栏' ? 0 : 1);
+      expect(saved).toHaveBeenCalledTimes(mode === '首节' ? 1 : 0);
+      expect(settled).toHaveBeenCalledTimes(mode === '增强护栏' ? 2 : 1);
+      expect(ctx.pending.entries).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('等待预算的页被失败页唤醒时不再调用模型，释放已经获得的额度', async () => {
     const { run, ctx } = await prepare(['bad', 'waiting']);
     ctx.estimateFanoutReserve = () => ctx.budgetSnapshot.maxTokensPerJob;

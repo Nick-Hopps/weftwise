@@ -296,6 +296,7 @@ export async function runPipeline(opts: {
           if (opts.ctx.cancelled()) throw new AgentCancelled();
           const childCtx: AgentContext = {
             ...opts.ctx,
+            assertCanDispatch: checkStopped,
             budget: withReservation(opts.ctx.budget, reservation),
             overlay: baseOverlay.snapshot(),
             parentRunId: opts.ctx.rootRunId,
@@ -324,6 +325,8 @@ export async function runPipeline(opts: {
             // 产物在此确定性组装为 changeset entry（模型不负责文件格式）。rerun（护栏重写）
             // 的产物也必须过同一组装，否则 fidelity 护栏读不到 entry.content。
             const runOnce = async (extra?: Record<string, unknown>): Promise<AgentRunResult> => {
+              // 填图或上一轮生成期间，另一页可能已冲突。护栏重写也必须重新检查。
+              checkStopped();
               const rr = await runAgentLoop({
                 skill: skill!,
                 ctx: childCtx,
@@ -342,11 +345,10 @@ export async function runPipeline(opts: {
               // P4 逐节深挖档（create-only）：大纲→逐节→拼装，产物过同一 assembleWriterPage。
               // fidelity/quiz 护栏不适用（前者是 update 语义专属，后者是 enricher step 专属）。
               const sectionedResult = await runSectionedWriterPage({
-                runSkill: (skillId, sectionInput) => runAgentLoop({
-                  skill: opts.resolveSkill(skillId),
-                  ctx: childCtx,
-                  input: sectionInput,
-                }),
+                runSkill: (skillId, sectionInput) => {
+                  checkStopped();
+                  return runAgentLoop({ skill: opts.resolveSkill(skillId), ctx: childCtx, input: sectionInput });
+                },
                 slug,
                 baseInput: input,
                 checkpoint: opts.ctx.checkpoint,

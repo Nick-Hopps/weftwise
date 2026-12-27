@@ -179,6 +179,7 @@ export function agentToolContext(
         aspectRatio: input.aspectRatio,
         subjectSlug,
         budget,
+        assertCanDispatch: agentCtx.assertCanDispatch,
         onEvent: (event) => {
           if (event.phase !== 'passed') emitFigure(input, { outcome: event.phase, generation: event.generation, problems: event.problems });
         },

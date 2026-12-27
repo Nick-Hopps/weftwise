@@ -552,6 +552,16 @@ describe('runAgentLoop structured output schema retry', () => {
   });
   const good = { entry: { action: 'create', path: 'wiki/general/x.md', content: 'ok' } };
 
+  it('另一页冲突后，已返回的错误响应仍记账，结构校验不再重试', async () => {
+    const ctx = ctxStub();
+    const conflict = new Error('page changed');
+    ctx.assertCanDispatch = () => { if (mocks.streamObject.mock.calls.length) throw conflict; };
+    mocks.streamObject.mockReset().mockReturnValueOnce(streamObjectResultStub({ rejectWith: unrecoverable() }));
+    await expect(runAgentLoop({ skill: writerSkill(), ctx, input: {} })).rejects.toBe(conflict);
+    expect(mocks.streamObject).toHaveBeenCalledOnce();
+    expect(ctx.budget.chargeTokens).toHaveBeenCalledWith(150);
+  });
+
   it('结构校验失败耗尽本页与任务预算后不再重试 API', async () => {
     mocks.recordUsage.mockClear();
     const ctx = ctxStub();

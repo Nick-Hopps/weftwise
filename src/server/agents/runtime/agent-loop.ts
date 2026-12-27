@@ -44,6 +44,7 @@ export async function runAgentLoop(opts: {
   input: unknown;
 }): Promise<AgentRunResult> {
   const { skill, ctx, input } = opts;
+  ctx.assertCanDispatch?.();
   const runId = randomUUID();
   const label = inputLabel(input); // 哪页/哪块，贯穿本 run 的所有事件，便于排查
 
@@ -62,7 +63,10 @@ export async function runAgentLoop(opts: {
   const cli = createCliRun(route, {
     subjectId: ctx.subject.id,
     shouldCancel: () => ctx.cancelled(),
-    beforeStep: () => ctx.budget.assertWithin(),
+    beforeStep: () => {
+      ctx.assertCanDispatch?.();
+      ctx.budget.assertWithin();
+    },
     chargeTokens: n => ctx.budget.chargeTokens(n),
   });
   const writerBody = !!cli && ctx.job.type === 'ingest' && !skill.outputSchema
@@ -294,6 +298,7 @@ async function generateStructuredResult(
         chargeFailedAttempt(ctx, route, readUsageToken(err, 'inputTokens'), readUsageToken(err, 'outputTokens'));
       }
       if (ctx.cancelled()) throw new AgentCancelled();
+      ctx.assertCanDispatch?.();
       ctx.budget.assertWithin();
 
       ctx.emit('agent:step', `${skill.name} retrying structured output (${attempt + 1}/${STRUCTURED_SCHEMA_RETRIES})`, {
@@ -350,6 +355,10 @@ async function generateTextResult(
     // generateObject 路径的唯一步数防线，也是全路径的步数遥测来源。
     // 两者同值是有意的，不要为让 runSteps 先触发而改成 N-1。
     stopWhen: stepCountIs(ctx.budgetSnapshot.maxSteps),
+    prepareStep: () => {
+      ctx.assertCanDispatch?.();
+      return {};
+    },
     // 工具调用参数修复：部分供应商（如 DeepSeek）会在合法 JSON 参数后多吐尾随字符
     //（典型多一个 `}`），AI SDK 严格 JSON.parse 拒绝 → InvalidToolInputError。
     // 提取第一个配平 JSON 值剥离尾随垃圾后重试；仅修参数解析错误，schema 不匹配不误修。
@@ -428,6 +437,7 @@ async function generateCombinedResult(
       }
       if (attempt >= MAX_ATTEMPTS || !retryable) throw err;
       if (ctx.cancelled()) throw new AgentCancelled();
+      ctx.assertCanDispatch?.();
       ctx.budget.assertWithin();
       ctx.emit('agent:step', `${skill.name} retrying structured output (attempt ${attempt}/${MAX_ATTEMPTS - 1})`, {
         runId,
@@ -475,10 +485,12 @@ async function runCombinedAttempt(
     // 末步只留 finish 工具，杜绝"只读不交"：到达倒数第二步且尚未 finish 时用 activeTools
     // 收窄工具集（不用 tool_choice 强制——Claude Code 系中转会整单拒绝强制自定义工具；
     // 模型若仍以纯文本作答，由下方 recoverStructuredOutput 兜底）。
-    prepareStep: async ({ stepNumber }) =>
-      stepNumber >= ctx.budgetSnapshot.maxSteps - 1 && captured === undefined
+    prepareStep: ({ stepNumber }) => {
+      ctx.assertCanDispatch?.();
+      return stepNumber >= ctx.budgetSnapshot.maxSteps - 1 && captured === undefined
         ? { activeTools: [FINISH_TOOL_NAME] }
-        : {},
+        : {};
+    },
     experimental_repairToolCall: async ({ toolCall, error }) => {
       if (!InvalidToolInputError.isInstance(error)) return null;
       const repaired = repairToolCallArgs(toolCall.input);
