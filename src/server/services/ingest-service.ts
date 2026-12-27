@@ -602,6 +602,8 @@ async function finalizeIngest(
     args.assertArticlesCurrent();
     return { orderingPages: currentPages(), previous: readReadingPath(ctx.subject.slug) };
   });
+  // 等待写锁时，已在途的摘要可能先保存失败。启动排序和取文之前统一复核。
+  args.early.assertCanDispatch();
   const [suggestion, extractedByUrl] = await joinConcurrent([
     resolveIngestReadingPath(ctx, orderingPages, args.wikiLanguage, pending, args.early, previous),
     extractCitations(ctx, cites),

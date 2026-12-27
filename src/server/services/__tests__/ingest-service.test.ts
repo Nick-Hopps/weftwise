@@ -152,7 +152,8 @@ const mockPageStates = vi.hoisted(() => vi.fn(() => ({
 vi.mock('../../db/repos/checkpoints-repo', () => ({ ingestPageStates: mockPageStates }));
 vi.mock('../../db/repos/operations-repo', () => ({ pageReadVersion: () => '' }));
 const mockReleaseVault = vi.hoisted(() => vi.fn());
-vi.mock('../../wiki/vault-mutex', () => ({ acquireVaultWriteLock: async () => mockReleaseVault }));
+const mockAcquireVault = vi.hoisted(() => vi.fn(async () => mockReleaseVault));
+vi.mock('../../wiki/vault-mutex', () => ({ acquireVaultWriteLock: mockAcquireVault }));
 vi.mock('../../wiki/wiki-store', () => ({ readPageRawInSubject: () => null }));
 const mockCheckpointClear = vi.fn();
 const mockCitedSources = vi.fn<() => import('../../agents/types').CitedSource[]>(() => []);
@@ -376,6 +377,36 @@ describe('ingest-service', () => {
       expect(await result).toBe(failed);
       expect(settled).toHaveBeenCalledTimes(4);
       expect(mockSummaryRequest).toHaveBeenCalledTimes(4);
+      expect(readingPath.computeReadingPath).not.toHaveBeenCalled();
+      expect(mockCommitPending).not.toHaveBeenCalled();
+    });
+
+    it('等待收尾锁时提前摘要的断点保存失败，不再发起 Tavily 取文', async () => {
+      const { extractContent } = await import('../../search/web-search');
+      vi.mocked(extractContent).mockClear();
+      mockCitedSources.mockReturnValueOnce([{
+        title: '引用', citedBy: ['a'], fallbackContent: '摘要', url: 'https://example.org/early',
+      }]);
+      const failure = new Error('SQLITE_BUSY');
+      let rejectSummary!: (reason: Error) => void;
+      readingPath.generatePathSummaries.mockImplementationOnce(() =>
+        new Promise<never>((_, reject) => { rejectSummary = reject; }));
+      mockRunPipeline.mockImplementationOnce((async (args: {
+        ctx: { pending: { entries: ChangesetEntry[] } };
+        onFinalPage: (entry: ChangesetEntry, spare: number, check: () => void) => void;
+      }) => {
+        const entry: ChangesetEntry = { action: 'create', path: 'wiki/general/a.md', content: PAGE_A };
+        args.ctx.pending.entries.push(entry);
+        args.onFinalPage(entry, 1, vi.fn());
+        mockAcquireVault.mockImplementationOnce(async () => {
+          rejectSummary(failure);
+          await new Promise(resolve => setImmediate(resolve));
+          return mockReleaseVault;
+        });
+        return { plan: { pages: [{ slug: 'a', title: 'A' }] } };
+      }) as never);
+      await expect(handlers.get('ingest')!(makeJob(), vi.fn())).rejects.toBe(failure);
+      expect(extractContent).not.toHaveBeenCalled();
       expect(readingPath.computeReadingPath).not.toHaveBeenCalled();
       expect(mockCommitPending).not.toHaveBeenCalled();
     });
