@@ -430,8 +430,18 @@ it('恢复有研究提纲的问答时，焦点回到普通问题并保留两处�
   const question = screen.getByRole('textbox', { name: 'Ask a question…' });
   fireEvent.change(brief, { target: { value: 'Updated brief' } });
   fireEvent.change(question, { target: { value: 'My question' } });
+  const pending = brief.closest('.chat-pending')!;
+  act(() => brief.focus());
+  pending.setAttribute('data-keyboard-editing', '');
   act(() => useUIStore.getState().minimizeAskAi());
   fireEvent.click(screen.getByRole('button', { name: 'Restore conversation' }));
+  expect(pending.hasAttribute('data-keyboard-editing')).toBe(false);
+  expect(document.activeElement).toBe(question);
+  // 面板保持打开时再次调用提问入口，也要退出提纲编辑布局。
+  act(() => brief.focus());
+  pending.setAttribute('data-keyboard-editing', '');
+  act(() => useUIStore.getState().openAskAi());
+  expect(pending.hasAttribute('data-keyboard-editing')).toBe(false);
   expect(document.activeElement).toBe(question);
   expect(screen.getByDisplayValue('Updated brief')).toBe(brief);
   expect(screen.getByDisplayValue('My question')).toBe(question);

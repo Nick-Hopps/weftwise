@@ -168,6 +168,9 @@ it.each(['settings-nav', 'chat-pending'])('%s 在键盘收回前保留按钮布�
     button.focus();
     vi.advanceTimersByTime(50);
     expect(panel.hasAttribute('data-keyboard-editing')).toBe(true);
+    // 面板恢复时会主动退出键盘布局，同一帧又回到原输入区时要重新接管。
+    panel.removeAttribute('data-keyboard-editing');
+    edit();
     other.focus();
     vi.advanceTimersByTime(50);
     expect(panel.hasAttribute('data-keyboard-editing')).toBe(false);

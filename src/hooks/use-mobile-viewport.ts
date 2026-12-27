@@ -51,7 +51,8 @@ export function useMobileViewport(active: boolean) {
     // 键盘还在时保留原区域，避免按钮在这两个事件之间移动或消失。
     let editingPanel: Element | null = null;
     const setEditingPanel = (next: Element | null) => {
-      if (next === editingPanel) return;
+      // 重新唤起问答时面板会主动解除提纲布局。下一帧可能已经再次开始编辑。
+      if (next === editingPanel && (!next || next.hasAttribute('data-keyboard-editing'))) return;
       editingPanel?.removeAttribute('data-keyboard-editing');
       editingPanel = next;
       next?.setAttribute('data-keyboard-editing', '');

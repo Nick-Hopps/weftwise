@@ -76,7 +76,14 @@ export function AskAiFloatingPanel({
   }, [open, subjectId, mountedFor]);
 
   useEffect(() => {
-    if (open) panelRef.current?.querySelector<HTMLTextAreaElement>('textarea[data-initial-focus]')?.focus({ preventScroll: true });
+    const panel = panelRef.current;
+    if (!open || !panel) return;
+    // 从提纲编辑直接恢复时键盘可能还没收起。先解除隐藏问题框的两种状态，再交还焦点。
+    const pending = panel.querySelector('.chat-pending');
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && pending?.contains(active)) active.blur();
+    pending?.removeAttribute('data-keyboard-editing');
+    panel.querySelector<HTMLTextAreaElement>('textarea[data-initial-focus]')?.focus({ preventScroll: true });
   }, [invocationId, open, panelRef]);
 
   useEffect(() => {
