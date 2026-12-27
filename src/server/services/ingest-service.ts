@@ -1,4 +1,5 @@
 // src/server/services/ingest-service.ts
+import { isDeepStrictEqual } from 'node:util';
 import { joinConcurrent, mapConcurrent } from '@/lib/concurrency';
 import { readPageRawInSubject } from '../wiki/wiki-store';
 import { decideJobFailureAction, MAX_RETRIES, registerHandler } from '../jobs/worker';
@@ -650,6 +651,7 @@ async function finalizeIngest(
     : webSources;
   ctx.emit('ingest:saving', 'Saving articles');
   const language = resolveTemplateLang(args.wikiLanguage);
+  const currentName = () => subjectsRepo.getById(ctx.subject.id)?.name ?? args.subjectName;
   const touchedPageCount = ctx.pending.entries.filter(e => e.action !== 'delete').length;
   const newLogEntry = buildIngestLogEntry(args.sources, touchedPageCount);
   // 另一个采集可能刚刚提交。只重做确定性的元页拼装，不重新请求模型、抓取网页或保存来源。
@@ -663,7 +665,7 @@ async function finalizeIngest(
     const latest = readReadingPath(ctx.subject.slug);
     const titles = new Map(pages.map(page => [page.slug, page.title]));
     const order = repairOrder(suggestedOrder, [...titles.keys()], latest.order, slug => titles.get(slug) ?? slug);
-    const subjectName = subjectsRepo.getById(ctx.subject.id)?.name ?? args.subjectName;
+    const subjectName = currentName();
     const renderOpts = { subjectSlug: ctx.subject.slug, subjectName, language };
     const metaEntries: ChangesetEntry[] = [
       {
@@ -682,9 +684,13 @@ async function finalizeIngest(
     try {
       result = await commitPending(ctx, metaEntries, linkOps, () => {
         args.assertArticlesCurrent();
+        // 其他进程先写文件再更新 SQLite，可能读到新元页和旧标题、摘要。持锁复核整组渲染输入。
         if (readPageRawInSubject(ctx.subject.slug, 'log') !== (log?.markdown ?? null)
-          || readPageRawInSubject(ctx.subject.slug, 'index') !== (index?.markdown ?? null)) {
-          throw new IngestMetadataChanged('Subject index or log changed while waiting for the vault lock');
+          || readPageRawInSubject(ctx.subject.slug, 'index') !== (index?.markdown ?? null)
+          || currentName() !== subjectName
+          || !isDeepStrictEqual(readReadingPath(ctx.subject.slug), latest)
+          || !isDeepStrictEqual(currentPages(), pages)) {
+          throw new IngestMetadataChanged('Subject metadata changed while waiting for the vault lock');
         }
       });
     } catch (error) {

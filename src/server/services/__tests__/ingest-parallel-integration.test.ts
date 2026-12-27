@@ -135,6 +135,46 @@ it('两个同主题任务同时提交，Wiki、Git、清单和来源各自完整
   }
 }, 12000);
 
+it.each(['标题', '摘要', '阅读顺序'])('写入目录前复查%s，混合快照只重算元页', async changed => {
+  const { subject, vault, db, run } = await setup(['alpha']);
+  const { indexTouchedPages } = await import('../../wiki/indexer');
+  const { buildReadingPathEntry } = await import('../../reading-path/store');
+  const dir = join(vault, 'wiki', subject.slug);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'prior.md'), '---\ntitle: 新标题\nsummary: 新摘要\n---\n\n已有正文');
+  writeFileSync(join(dir, 'index.md'), '[[prior|新标题]] — 新摘要\n');
+  indexTouchedPages(subject.id, ['prior', 'index']);
+  const orderDir = join(vault, '.llm-wiki/reading-path', subject.slug);
+  mkdirSync(orderDir, { recursive: true });
+  const orderPath = join(orderDir, 'order.json');
+  const writeOrder = (order: string[]) => writeFileSync(orderPath, buildReadingPathEntry(subject.slug, order, true).content!);
+  writeOrder(['prior', 'alpha']);
+  // 并发发布先更新文件、再完成索引。另一采集在两者之间读到新目录和旧数据库。
+  if (changed === '标题') db.prepare("UPDATE pages SET title = '旧标题' WHERE slug = 'prior'").run();
+  if (changed === '摘要') db.prepare("UPDATE pages SET summary = '旧摘要' WHERE slug = 'prior'").run();
+  beforeCommit.mockImplementationOnce(async () => {
+    if (changed === '阅读顺序') writeOrder(['prior']);
+    else indexTouchedPages(subject.id, ['prior']);
+  });
+  model.mockImplementation(async ({ skill, input }) => {
+    if (skill.id === 'ingest-planner') return { output: { plan: { pages: [{
+      slug: 'alpha', title: '新页', sourceRefs: [{ sourceId: input.sources[0].sourceId, chunkIds: [input.chunkRefs[0].id] }],
+    }] } } };
+    if (skill.id === 'ingest-writer') return { output: '初稿' };
+    if (skill.id === 'ingest-enricher') return { output: { action: 'create', path: input.slug, content: input.draftContent } };
+    if (skill.id === 'ingest-verifier') return { output: { edits: [] } };
+    throw new Error('Unexpected skill ' + skill.id);
+  });
+  const [job] = await run();
+  expect(job.status, job.resultJson ?? '').toBe('completed');
+  expect(readFileSync(join(dir, 'index.md'), 'utf8')).toContain('[[prior|新标题]] — 新摘要');
+  expect(JSON.parse(readFileSync(orderPath, 'utf8')).order).toEqual(['prior', 'alpha']);
+  expect(beforeCommit).toHaveBeenCalledTimes(2);
+  expect(model).toHaveBeenCalledTimes(4);
+  expect(sort).toHaveBeenCalledTimes(1);
+  expect(db.prepare('SELECT status FROM operations').all()).toEqual([{ status: 'applied' }]);
+});
+
 it('三任务都先计划共享页，每任务只有一个名额时，其余两篇仍能先核查，后写者读取上次提交', async () => {
   const names = ['alpha', 'beta', 'gamma'];
   const { run, subject, vault, db, getJobEvents } = await setup(names, 1);
