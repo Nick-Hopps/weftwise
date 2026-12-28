@@ -31,6 +31,7 @@ interface SourceViewerProps {
   id: string;
   filename: string;
   format: PageSourceFormat;
+  encodingError?: boolean;
   /** Raw text for markdown/text sources (read server-side). */
   content?: string;
   /** 仅 html：服务端启发式扫描结论。 */
@@ -55,6 +56,7 @@ export function SourceViewer({
   id,
   filename,
   format,
+  encodingError,
   content,
   htmlSafety,
   sourceUrl,
@@ -103,7 +105,9 @@ export function SourceViewer({
       </div>
 
       {/* body */}
-      {format === 'pdf' ? (
+      {encodingError ? (
+        <p role="alert" className="p-6 text-sm text-danger">{t('source.encodingError')}</p>
+      ) : format === 'pdf' ? (
         <iframe src={rawUrl} title={filename} className="min-h-0 flex-1 border-0 bg-canvas" />
       ) : format === 'html' && sourceUrl ? (
         <UrlSourcePreview

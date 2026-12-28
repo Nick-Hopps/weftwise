@@ -172,10 +172,10 @@ function IngestTaskDetail({
     setRetrying(true);
     setError(null);
     try {
-      const res = await apiFetch(`/api/jobs/${task.id}/retry`, ingestRetryRequest(!!restartWarning));
+      const res = await apiFetch(`/api/jobs/${task.id}/retry`, ingestRetryRequest(restartWarning || undefined));
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        const warning = ingestRestartWarning(body.code);
+        const warning = ingestRestartWarning(body.code, body.reason);
         if (warning) {
           setServerWarning(warning);
           return;
@@ -377,7 +377,10 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
   // 继续请求返回前可能已经离开又重新打开同一任务。由工作台让当前详情重新订阅。
   const [resumeKeys, setResumeKeys] = useState<Record<string, number>>({});
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
+  const [posting, setUploading] = useState(false);
+  const [comparing, setComparing] = useState(false);
+  const pendingSelection = useRef<Promise<File[]> | null>(null);
+  const uploading = posting || comparing;
   const [isDragging, setIsDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [force, setForce] = useState(false);
@@ -778,11 +781,24 @@ function SubjectWorkbench({ workspace }: { workspace: string }) {
   };
 
   function chooseFiles(files: File[]) {
-    if (uploading || !files.length) return;
+    if (posting || !files.length) return;
     setMode('file');
     setForce(false);
     setReselect(false);
-    setSelectedFiles((current) => appendSelectedFiles(current, files));
+    const selection = pendingSelection.current
+      ? pendingSelection.current.then(current => appendSelectedFiles(current, files))
+      : appendSelectedFiles(selectedFiles, files);
+    if (Array.isArray(selection)) setSelectedFiles(selection);
+    else {
+      pendingSelection.current = selection;
+      setComparing(true);
+      void selection.then(next => {
+        if (pendingSelection.current !== selection) return;
+        pendingSelection.current = null;
+        setSelectedFiles(next);
+        setComparing(false);
+      });
+    }
     setFileResults(null);
     setError(null);
   }

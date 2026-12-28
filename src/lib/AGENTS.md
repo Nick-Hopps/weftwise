@@ -28,7 +28,7 @@
 
 | 文件 | 职责 |
 |------|------|
-| `contracts.ts` | 全应用领域类型与 Zod schema 单一真实源，含用量时间窗 `UsageWindow`、任务与模型分组及服务器时间趋势 `UsageReport`、云模型 `MODEL_OAUTH_PROVIDERS` 与脱敏状态 `ModelOAuthConnections`（`stored` 表示有可移除的本地记录，解密失败时不表示可用）、九种 CLI 白名单 `MODEL_CLI_IDS` 与发现响应 `ModelDiscoverySchema`，以 `ModelAccount` 区分可路由的七种客户端（含 Pi、Qwen Code、OpenCode）与 `ModelConnections` 中可主动查询的登录状态 |
+| `contracts.ts` | 全应用领域类型与 Zod schema 单一真实源，`PageSourceDoc.encodingError` 区分解码错误与缺失原件。含用量时间窗 `UsageWindow`、任务与模型分组及服务器时间趋势 `UsageReport`、云模型 `MODEL_OAUTH_PROVIDERS` 与脱敏状态 `ModelOAuthConnections`（`stored` 表示有可移除的本地记录，解密失败时不表示可用）、九种 CLI 白名单 `MODEL_CLI_IDS` 与发现响应 `ModelDiscoverySchema`，以 `ModelAccount` 区分可路由的七种客户端（含 Pi、Qwen Code、OpenCode）与 `ModelConnections` 中可主动查询的登录状态 |
 | `api-fetch.ts` | 客户端 `apiFetch` 与自动注入 `subjectId` 的 `useApiFetch()` hook |
 | `cn.ts` | `tailwind-merge` + `clsx` 类名合并器 |
 | `concurrency.ts` | `runConcurrent` 有界领取就绪项，首错停发并等待在途项，`mapConcurrent` 按输入顺序返回结果，并让各项在追加请求前检查同批首错，`joinConcurrent` 等待固定数量的并行步骤退出 |
@@ -46,10 +46,10 @@
 
 | 文件 | 职责 |
 |------|------|
-| `markdown-client.ts` | 客户端 unified/remark/rehype 渲染管线（GFM、KaTeX 静态叶子（仅注入 renderToString 输出，保留 MathML）、wikilink、callout、quiz、2x 资产图）。`DensityImage` 对 SSR 和水合保留 2x 声明，纯客户端创建时在 ref 挂载后才写 `srcset`，避免未提交的树被图片视口监听保留 |
+| `markdown-client.ts` | 客户端 unified/remark/rehype 渲染管线（GFM、KaTeX 静态叶子（仅注入 renderToString 输出，保留 MathML）、wikilink、callout、quiz、2x 资产图）。网页本地阅读通过 `sourceReader` 保留表内换行、实际序号、尖括号术语、MathML 结构文本、含定界符和转义字符的 TeX 原文（原生定界符用位置映射取回）与可点击链接，图片只显示说明。`DensityImage` 对 SSR 和水合保留 2x 声明，纯客户端创建时在 ref 挂载后才写 `srcset`，避免未提交的树被图片视口监听保留 |
 | `math-delimiters.ts` | 零依赖数学定界符归一（`normalizeMathDelimiters` / `normalizeMathDelimitersWithStats`）。`normalizeMathWithOffsets` 用同一次扫描记录公式内容的原始位置，供核查在归一后定位原稿，已独占一行的公式围栏在 CRLF 下也逐字保留 |
 | `frontmatter-colons.ts` | 首个 frontmatter 中 ASCII 键后全角冒号的轻量修复（服务端与编辑预览共用） |
-| `article-toc.ts` | 正文与目录共用 `createArticleParser`，阅读时均解析 GFM 与数学公式。`visibleText` 供标题提取和采集比较链接标签共用。`isSafeAliasNode` 供阅读页与采集核查共用，避免把链接、图片或脚注当成可嵌入的 Wiki 别名。mdast 标题标注与目录提取（`remarkArticleHeadings` / `extractArticleToc`）共用唯一 ID。重复序号与自然数字标题冲突时保留首个目标，仅对后来的冲突项使用双短横线后缀 |
+| `article-toc.ts` | 正文与目录共用 `createArticleParser`，默认解析 GFM 与数学公式。已取文的网页不再次剥离文件头。`visibleText` 供标题提取和采集比较链接标签共用。`isSafeAliasNode` 供阅读页与采集核查共用，避免把链接、图片或脚注当成可嵌入的 Wiki 别名。mdast 标题标注与目录提取（`remarkArticleHeadings` / `extractArticleToc`）共用唯一 ID。重复序号与自然数字标题冲突时保留首个目标，仅对后来的冲突项使用双短横线后缀 |
 | `block-anchor-resolve.ts` | 客户端 Markdown 块锚点定位（解释卡片与高亮共用） |
 | `highlight-range.ts` | 可见文本投影（跳过 KaTeX 隐藏 MathML）与块内 `quote + occurrence` DOM Range 解析 |
 | `highlight-geometry.ts` | `Range.getClientRects()` 行聚类等高色带合成与几何命中判定 |
@@ -87,15 +87,15 @@
 | `chat-reference.ts` | Ask AI 选区与页面/来源有界引用构造（上限 40 条） |
 | `wiki-citation.ts` | Ask AI 内联引用路径、`normalizeCitationUrl` 与 wiki/web 混存拆分 |
 | `ask-ai-floating-panel.ts` | 悬浮问答面板定位、尺寸约束与移动 Sheet 手势阈值，快速下拉至少移动 12 px 才关闭 |
-| `ingest-input.ts` | 自动采集输入识别（纯 URL / Markdown / 文本） |
+| `ingest-input.ts` | 自动采集输入识别（纯 URL / Markdown / 文本）。粘贴与解析共享起始标记，带 YAML 文件头的无标题资料也经 Markdown 解析 |
 | `ingest-draft.ts` | 按工作主题暂存与恢复采集草稿 |
-| `ingest-files.ts` | 多文件选择去重与追加。`uploadSelectedFiles` 最多并行上传 3 份，按 multipart 解码后的名称判断冲突，同名和版本号相关文件顺序提交。追加版本号可能超过 255 字节时，同扩展名文件顺序提交，结果按选择顺序返回 |
+| `ingest-files.ts` | 追加时仅对名称、大小、修改时间相同的文件分片比对，类型声明一致且原始字节相同才去重。无法确认时保留选择。`uploadSelectedFiles` 最多并行上传 3 份，按 multipart 解码后的名称判断冲突，同名和版本号相关文件顺序提交。追加版本号可能超过 255 字节时，同扩展名文件顺序提交，结果按选择顺序返回 |
 | `pending-ingest-file.ts` | 首页快捷选文件到 `/ingest` 的一次性内存交接 |
 | `url-list.ts` | 多行 URL 解析、去重与 `http(s)` 前缀校验 |
 | `ingest-auth.ts` | 从持久化事件提取最新 URL 401/403 登录挑战 ID |
 | `ingest-phase.ts` | 按持久化事件流推导采集阶段与重试轮次，多页并行时以最早在途阶段为准 |
 | `ingest-studio.ts` | 采集工作台里程碑、同页排队提示、预览轮次校验、核查稿恢复与首读存储 |
-| `ingest-task-list.ts` | 采集任务列表合并、复用回执恢复与删除、失败摘要、重跑提示与请求参数。任务中心和采集工作台统一识别终态与重试接口返回的失效原因。中英文文案区分继续、重跑确认和彻底删除 |
+| `ingest-task-list.ts` | 采集任务列表合并、复用回执恢复与删除、失败摘要、重跑提示与请求参数。任务中心和采集工作台统一识别终态与重试接口返回的失效原因。网页在确认前后被覆盖、PDF 及其他资料的分块变化或无法核实时，中英文失败摘要与重跑提示区分展示。事件和 409 响应都显示原因与额度提示。重跑与采用已变更的研究正文分别由 `allowRestart` 和 `acceptSourceChange` 标记。中英文文案区分继续、重跑确认和彻底删除 |
 | `ingest-verification.ts` | 采集核查范围与结果的时间线文案格式化。按 `localRevised` 区分已保留的本地修订和底稿，旧事件不推断修订或检索次数 |
 | `health-snapshot.ts` | Health 快照校验与未解决/只读 `handledFindings` 互斥检查 |
 | `research-plan.ts` | Research query/候选去重、截断、降级排序与共享上限常量 |

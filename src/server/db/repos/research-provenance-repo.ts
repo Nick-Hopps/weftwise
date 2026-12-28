@@ -642,6 +642,37 @@ export function attachResearchDeliverySourceInTransaction(
   }
 }
 
+/** 与取文成功标记共用 writeForAttempt 事务。并发候选逐个合并，不从旧 job 对象回写整张表。 */
+export function recordFetchedTextHash(
+  job: Pick<Job, 'id' | 'subjectId'>, approvalId: string, sourceId: string, digest: string,
+): void {
+  const result = getRawDb().prepare(`
+    UPDATE jobs SET params_json = json_set(params_json, '$.fetchedTextHashes',
+      json_patch(COALESCE(json_extract(params_json, '$.fetchedTextHashes'), '{}'), json_object(?, ?)))
+    WHERE id = ? AND subject_id = ? AND type = 'research-import'
+      AND json_extract(params_json, '$.approvalId') = ?
+  `).run(sourceId, digest, job.id, job.subjectId, approvalId);
+  if (result.changes !== 1) throw new Error('无法记录本次研究获取的正文版本。');
+}
+
+/** 只在同主题、同次审批内交接。重抓保留已取回的其他候选，采集只传用户选中的来源。 */
+function inheritFetchedTextHashes(
+  sqlite: RawDb, subjectId: SubjectId, approval: ResearchApprovalRow, selected?: Set<string>,
+): { fetchedTextHashes?: Record<string, string> } {
+  const row = sqlite.prepare(`
+    SELECT params_json FROM jobs
+    WHERE id = ? AND type = 'research-import' AND subject_id = ? AND json_valid(params_json)
+  `).get(approval.coordinatorJobId, subjectId) as { params_json: string } | undefined;
+  if (!row) return {};
+  const params = JSON.parse(row.params_json);
+  if (params?.approvalId !== approval.id || params.runId !== approval.runId) return {};
+  const hashes = params.fetchedTextHashes;
+  if (!hashes || typeof hashes !== 'object' || Array.isArray(hashes)) return {};
+  const entries = Object.entries(hashes).filter((pair): pair is [string, string] =>
+    (!selected || selected.has(pair[0])) && typeof pair[1] === 'string' && /^[a-f0-9]{64}$/.test(pair[1]));
+  return entries.length ? { fetchedTextHashes: Object.fromEntries(entries) } : {};
+}
+
 /** 取文成功：delivery 置 fetched，等用户确认后再入队 ingest。 */
 export function markResearchDeliveryFetched(input: MarkResearchDeliveryFetchedInput): boolean {
   const nowIso = (input.now ?? new Date()).toISOString();
@@ -795,6 +826,7 @@ export function refetchResearchDeliveriesAtomic(
         subjectId: input.subjectId,
         candidateIds,
         ...(input.sourceAuthGrantId ? { sourceAuthGrantId: input.sourceAuthGrantId } : {}),
+        ...inheritFetchedTextHashes(sqlite, input.subjectId, stored.approval),
         ...spreadRemediationContext(sqlite, stored.run.researchJobId),
       }),
       nowIso,
@@ -1219,6 +1251,7 @@ export function retryResearchRunImportAtomic(
         approvalId: stored.approval.id,
         runId: input.runId,
         subjectId: input.subjectId,
+        ...inheritFetchedTextHashes(sqlite, input.subjectId, stored.approval),
         ...spreadRemediationContext(sqlite, stored.run.researchJobId),
       }),
       nowIso,
@@ -1828,6 +1861,7 @@ export function enqueueResearchIngestAtomic(
       JSON.stringify({
         subjectId: input.subjectId,
         sources,
+        ...inheritFetchedTextHashes(sqlite, input.subjectId, stored.approval, new Set(sources.map(s => s.sourceId))),
         // Jobs 面板按 params.filename 取 label；多源用逗号串起来（与 ingest handler 派生一致）
         filename: sources.map((source) => source.filename).join(', '),
         researchProvenance: {

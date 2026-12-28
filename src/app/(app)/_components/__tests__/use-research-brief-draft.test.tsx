@@ -107,6 +107,20 @@ describe('useResearchBriefDraft', () => {
     expect(result.current.draft).toBeNull();
   });
 
+  it.each(['    pass', '    value = 0.004\n    print(value)\n', '---\n字段 42\n---\n说明  '])(
+    'confirm 保留缩进和多行简报的尾部空白 %#', async brief => {
+      apiFetch
+        .mockResolvedValueOnce(jsonResponse(200, { briefs: ['简报'] }))
+        .mockResolvedValueOnce(jsonResponse(202, { jobId: 'job-2', sourceId: 'src-2' }));
+      const { result } = renderHook(() => useResearchBriefDraft({ onQueued: vi.fn() }));
+      act(() => result.current.open('实验'));
+      await waitFor(() => expect(result.current.draft?.generating).toBe(false));
+      act(() => result.current.setBrief(brief));
+      await act(async () => { await result.current.confirm(); });
+      expect(JSON.parse((apiFetch.mock.calls[1][1] as RequestInit).body as string).prompt).toBe(brief);
+    },
+  );
+
   it('confirm 失败：弹窗保持打开、confirmError 带服务端 error、confirming 复位；不回调 onQueued', async () => {
     apiFetch
       .mockResolvedValueOnce(jsonResponse(200, { briefs: ['生成的简报'] }))

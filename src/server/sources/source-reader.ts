@@ -6,14 +6,13 @@ import {
   SOURCE_READER_TEXT_CAP,
 } from './source-store';
 import { analyzeHtmlSafety } from './html-safety';
+import { checkSourceText, hasSourceBody, SourceEncodingError, sourceTextPrefix } from './source-decoding';
 import { readSourcePresentation } from './source-presentation';
 import { readUrlSourceReference } from './url-source';
 import type { PageSourceDoc, PageSourceFormat, Subject, Source } from '@/lib/contracts';
 
 /** Per-source content caps — sources can be whole books, so we never ship the
  *  full text to the client; we send enough to "trace a claim to its origin". */
-const TEXT_CAP = 120_000;
-
 interface SidecarChunk {
   id?: string;
   heading?: string;
@@ -25,6 +24,7 @@ interface SourceSidecar {
   chunks?: SidecarChunk[];
   readerText?: string;
   readerTextTruncated?: boolean;
+  readerTextTail?: string;
 }
 
 export interface UrlSourceReaderContent {
@@ -63,7 +63,7 @@ function readerContentFromSidecar(sidecar: SourceSidecar): UrlSourceReaderConten
   const full = persisted ?? reconstructLegacyReaderText(
     Array.isArray(sidecar.chunks) ? sidecar.chunks : [],
   );
-  const text = full ? full.slice(0, SOURCE_READER_TEXT_CAP) : undefined;
+  const text = full ? sourceTextPrefix(full, SOURCE_READER_TEXT_CAP) : undefined;
   return {
     ...(text ? { text } : {}),
     truncated:
@@ -74,6 +74,17 @@ function readerContentFromSidecar(sidecar: SourceSidecar): UrlSourceReaderConten
 export function readUrlSourceReaderContent(sourceId: string): UrlSourceReaderContent {
   const sidecar = (getSourceMetadata(sourceId) as SourceSidecar | null) ?? {};
   return readerContentFromSidecar(sidecar);
+}
+
+/** 采集只接受保存的全文。历史阅读片段的重叠长度无法可靠推断。 */
+export function readUrlSourceIngestText(sourceId: string): string | undefined {
+  const meta = getSourceMetadata(sourceId) as SourceSidecar | null;
+  if (typeof meta?.readerText !== 'string') return;
+  const { readerText, readerTextTruncated, readerTextTail } = meta;
+  if (readerTextTruncated && !readerTextTail) return;
+  if (readerTextTail !== undefined && (!readerTextTruncated || typeof readerTextTail !== 'string')) return;
+  const text = checkSourceText(readerText + (readerTextTail ?? ''));
+  return hasSourceBody(text) ? text : undefined;
 }
 
 function formatFor(filename: string): PageSourceFormat {
@@ -101,6 +112,16 @@ export function readPageSources(
   pageSlug: string,
 ): PageSourceDoc[] {
   return readSourceDocuments(subject, sourcesRepo.getSourcesForPage(subject.id, pageSlug));
+}
+
+/** 解码失败时不能把缺失原件的回退内容当作当前原文。 */
+export function readLocalSourceText(subjectSlug: string, source: Source) {
+  try {
+    return { content: getRawSourceContent(subjectSlug, source.filename, source.metadataJson) };
+  } catch (error) {
+    if (!(error instanceof SourceEncodingError)) throw error;
+    return { content: null, encodingError: true as const };
+  }
 }
 
 /** 单来源与阅读对照复用格式、正文上限、URL 本地快照和 HTML 隔离规则。 */
@@ -138,20 +159,23 @@ export function readSourceDocuments(subject: Pick<Subject, 'id' | 'slug'>, sourc
       continue;
     }
 
+    const { content: raw, encodingError } = readLocalSourceText(subject.slug, src);
+    if (encodingError) {
+      docs.push({ ...base, meta: FORMAT_LABEL[format], encodingError });
+      continue;
+    }
     // html：读原文做启发式危险扫描，只下发 verdict（仍不下发 HTML 正文 payload，
     // iframe 通过 /api/sources/<id>/raw 自行加载完整文件）。
     if (format === 'html') {
-      const html = getRawSourceContent(subject.slug, src.filename) ?? '';
-      docs.push({ ...base, meta: FORMAT_LABEL[format], htmlSafety: analyzeHtmlSafety(html) });
+      docs.push({ ...base, meta: FORMAT_LABEL[format], htmlSafety: analyzeHtmlSafety(raw ?? '') });
       continue;
     }
 
     // markdown / text —— 优先用原始文件，回退到解析后的 chunks。
     const chunks = Array.isArray(sidecar.chunks) ? sidecar.chunks : [];
-    const raw = getRawSourceContent(subject.slug, src.filename);
     const full = raw ?? chunks.map((c) => c.text ?? '').join('\n\n');
-    const truncated = full.length > TEXT_CAP;
-    const content = truncated ? full.slice(0, TEXT_CAP) : full;
+    const content = sourceTextPrefix(full, SOURCE_READER_TEXT_CAP);
+    const truncated = full.length > content.length;
     docs.push({ ...base, meta: FORMAT_LABEL[format], text: content, truncated });
   }
 

@@ -38,15 +38,22 @@ function isCancelled(result: string | null) {
 }
 
 /** SSE 含任务错误码，旧任务也可能直到点击重试才由 API 返回不可续传的原因。 */
-export function ingestRestartWarning(code: unknown) {
+export function ingestRestartWarning(code: unknown, reason?: unknown) {
   if (code === 'ingest-page-changed' || code === 'page-changed') return 'ingest.pageChanged' as const;
+  if (code === 'ingest-pdf-changed' || (code === 'restart-required' && reason === 'pdf-changed')) return 'ingest.pdfChanged' as const;
+  if (code === 'ingest-source-changed' || (code === 'restart-required' && reason === 'source-changed')) return 'ingest.sourceChanged' as const;
   if (code === 'ingest-invalid-plan' || code === 'restart-required') return 'ingest.restartWarning' as const;
 }
 export type IngestRestartWarning = ReturnType<typeof ingestRestartWarning>;
 
-export function ingestRetryRequest(allowRestart: boolean): RequestInit {
-  if (!allowRestart) return { method: 'POST' };
-  return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ allowRestart }) };
+/** 仅确认过正文变更的提示才能授权使用新快照。 */
+export function ingestRestartConsent(warning: IngestRestartWarning) {
+  return { allowRestart: !!warning, ...(warning === 'ingest.sourceChanged' && { acceptSourceChange: true }) };
+}
+
+export function ingestRetryRequest(warning: IngestRestartWarning): RequestInit {
+  if (!warning) return { method: 'POST' };
+  return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(ingestRestartConsent(warning)) };
 }
 
 /** 终态标记只有 resultJson，普通事件只有 message。回放不跨重试取旧错误。 */

@@ -170,14 +170,27 @@ it('只给失败的采集提供重试，确认前无写入，409 可恢复，不
   expect(write).toHaveBeenCalledTimes(1);
 });
 
-it.each(['ingest-page-changed', 'ingest-invalid-plan'])('任务中心 %s 失败须明确确认额度才从头采集', async code => {
+it.each(['ingest-page-changed', 'ingest-invalid-plan', 'ingest-pdf-changed', 'ingest-source-changed'])('任务中心 %s 失败须明确确认额度才从头采集', async code => {
   mount();
   await screen.findByText('Waiting for a worker.');
   click(/old.md/);
   latest().emit('job:failed', { resultJson: JSON.stringify({ error: { code, message: 'Cannot continue' } }) }, 'final');
   expect(detail().queryByText('Retry task')).toBeNull();
+  if (code === 'ingest-pdf-changed') {
+    expect(detail().getByText('Saved progress cannot be matched to the current PDF chunks.')).toBeTruthy();
+    expect(detail().queryByText('Cannot continue')).toBeNull();
+  }
+  if (code === 'ingest-source-changed') {
+    expect(detail().getByText('The saved source version cannot be verified against the current text.')).toBeTruthy();
+    expect(detail().queryByText('Cannot continue')).toBeNull();
+  }
   click('Start over');
   expect(detail().getByText(/will use model credits again/)).toBeTruthy();
+  if (code === 'ingest-pdf-changed') expect(detail().getByText(/PDF chunks.*will use model credits again/)).toBeTruthy();
+  if (code === 'ingest-source-changed') {
+    expect(detail().getByText(/source chunks.*current text.*will use model credits again/)).toBeTruthy();
+    expect(detail().getByText(/single URL.*fetched again/)).toBeTruthy();
+  }
   expect(document.activeElement).toBe(button('Cancel'));
   click('Cancel');
   expect(write).not.toHaveBeenCalled();
@@ -187,7 +200,7 @@ it.each(['ingest-page-changed', 'ingest-invalid-plan'])('任务中心 %s 失败�
   click('Start over');
   await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
   expect(write).toHaveBeenCalledWith('/api/jobs/old/retry', expect.objectContaining({
-    method: 'POST', body: JSON.stringify({ allowRestart: true }),
+    method: 'POST', body: JSON.stringify({ allowRestart: true, ...(code === 'ingest-source-changed' && { acceptSourceChange: true }) }),
   }));
 });
 

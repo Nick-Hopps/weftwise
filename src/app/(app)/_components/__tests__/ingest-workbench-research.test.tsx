@@ -417,7 +417,24 @@ describe('采集页', () => {
     expect(restarts).toEqual([true]);
   });
 
-  it('旧任务普通重试被拒绝时，先显示无可用进度和额度提示，显式选择从头采集后重发', async () => {
+  it('Worker 复核 PDF 分块不符时，说明重跑原因和额度，等待用户确认', async () => {
+    stream.status = 'failed';
+    stream.events = [{ type: 'job:failed', data: { data: { code: 'ingest-pdf-changed' } } }];
+    restoredJobs = [{
+      id: 'a', subjectId: SUBJECT_ID, paramsJson: '{"filename":"a.pdf"}', status: 'failed', createdAt: '2026-12-16',
+    }];
+    mount();
+    fireEvent.click(await screen.findByText('a.pdf'));
+    await screen.findByText(/PDF 分块.*重新消耗模型额度/);
+    expect(screen.getByRole('button', { name: '从头采集' })).toBeTruthy();
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url) === '/api/jobs/a/retry')).toBe(false);
+  });
+
+  it.each([
+    [{ code: 'restart-required' }, /没有可复用的进度.*重新消耗模型额度/],
+    [{ code: 'restart-required', reason: 'pdf-changed' }, /PDF 分块.*重新消耗模型额度/],
+    [{ code: 'restart-required', reason: 'source-changed' }, /资料分块.*重新消耗模型额度/],
+  ] as const)('旧任务普通重试被拒绝时，先展示原因和额度提示，显式选择从头采集后重发 %j', async (result, warning) => {
     stream.status = 'failed';
     stream.events = [{ type: 'job:failed', data: { message: '计划不可用' } }];
     restoredJobs = [{
@@ -428,15 +445,16 @@ describe('采集页', () => {
     vi.mocked(fetch).mockImplementation(async (url, init) => {
       if (String(url) !== '/api/jobs/a/retry') return original(url, init);
       bodies.push(init?.body);
-      return init?.body ? json({ id: 'a' }, 202) : json({ code: 'restart-required' }, 409);
+      return init?.body ? json({ id: 'a' }, 202) : json(result, 409);
     });
     mount();
     fireEvent.click(await screen.findByText('a.md'));
     fireEvent.click(screen.getByRole('button', { name: '重试' }));
-    await screen.findByText(/没有可复用的进度.*重新消耗模型额度/);
+    await screen.findByText(warning);
     expect(bodies).toEqual([undefined]);
     fireEvent.click(screen.getByRole('button', { name: '从头采集' }));
-    expect(bodies).toEqual([undefined, JSON.stringify({ allowRestart: true })]);
+    const changed = 'reason' in result && result.reason === 'source-changed';
+    expect(bodies).toEqual([undefined, JSON.stringify({ allowRestart: true, ...(changed && { acceptSourceChange: true }) })]);
   });
 
   it('用户取消的任务显示已取消，详情不再提供重试', async () => {
@@ -504,9 +522,11 @@ describe('采集页', () => {
   });
 
   it.each([
-    ['restart-required', /没有可复用的进度/],
-    ['page-changed', /页面已更新/],
-  ] as const)('%s 时提示消耗，取消确认不会授权从头采集', async (error, reason) => {
+    [{ error: 'restart-required' }, /没有可复用的进度/],
+    [{ error: 'restart-required', reason: 'pdf-changed' }, /PDF 分块/],
+    [{ error: 'restart-required', reason: 'source-changed' }, /资料分块.*重新消耗模型额度/],
+    [{ error: 'page-changed' }, /页面已更新/],
+  ] as const)('%j 时提示消耗，取消确认不会授权从头采集', async (result, reason) => {
     const button = await openCancelled();
     const original = vi.mocked(fetch).getMockImplementation()!;
     const restarts: boolean[] = [];
@@ -514,7 +534,7 @@ describe('采集页', () => {
       if (String(url) !== '/api/jobs/a/resume') return original(url, init);
       const { allowRestart } = JSON.parse(String(init?.body));
       restarts.push(allowRestart);
-      return allowRestart ? json({ jobId: 'a' }, 202) : json({ error }, 409);
+      return allowRestart ? json({ jobId: 'a' }, 202) : json(result, 409);
     });
     fireEvent.click(button);
     expect((await screen.findByText(reason)).textContent).toMatch(/重新消耗模型额度/);
@@ -523,6 +543,27 @@ describe('采集页', () => {
     fireEvent.click(screen.getByRole('button', { name: '继续' }));
     fireEvent.click(await screen.findByRole('button', { name: '从头采集' }));
     expect(restarts).toEqual([false, false, true]);
+  });
+
+  it('继续确认期间研究正文变化，必须提示将改用当前版本并再次确认', async () => {
+    const button = await openCancelled();
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    const bodies: unknown[] = [];
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url) !== '/api/jobs/a/resume') return original(url, init);
+      const body = JSON.parse(String(init?.body));
+      bodies.push(body);
+      if (!body.allowRestart) return json({ error: 'restart-required' }, 409);
+      if (!body.acceptSourceChange) return json({ error: 'restart-required', reason: 'source-changed' }, 409);
+      return json({ jobId: 'a' }, 202);
+    });
+    fireEvent.click(button);
+    await screen.findByText(/没有可复用的进度/);
+    fireEvent.click(screen.getByRole('button', { name: '从头采集' }));
+    await screen.findByText(/资料分块.*单个网址.*重新获取.*研究.*当前保存的正文/);
+    expect(bodies).toEqual([{ subjectId: SUBJECT_ID, allowRestart: false }, { subjectId: SUBJECT_ID, allowRestart: true }]);
+    fireEvent.click(screen.getByRole('button', { name: '从头采集' }));
+    expect(bodies[2]).toEqual({ subjectId: SUBJECT_ID, allowRestart: true, acceptSourceChange: true });
   });
 
   it('彻底删除要确认，失败可重试，成功才移除详情与最近记录', async () => {
@@ -696,6 +737,16 @@ describe('采集页', () => {
   it('归档目标显示和顶栏一致的主题名称', async () => {
     mount();
     expect(await screen.findByText('人工智能基础')).toBeTruthy();
+  });
+
+  it('同名且大小时间相同的文件按字节判重，追加选择不覆盖未完成的比较', async () => {
+    const { container } = mount();
+    const input = container.querySelector<HTMLInputElement>('input[type=file]')!;
+    const sample = (text: string) => new File([text], '测量.txt', { lastModified: 88 });
+    fireEvent.change(input, { target: { files: [sample('11'), sample('12'), sample('12')] } });
+    fireEvent.drop(container.querySelector('.ingest-composer')!, { dataTransfer: { files: [sample('13')] } });
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '移除 测量.txt' })).toHaveLength(3));
+    expect((screen.getByRole('button', { name: /开始采集/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('本地文件可逐个移出，仅切换方式不清空选择，移除最后一个后禁止提交', () => {
@@ -1049,11 +1100,12 @@ describe('采集页', () => {
     expect(ingestBodies).toHaveLength(0);
 
     const textarea = await screen.findByDisplayValue('聚焦 tokio 与 async-std 的调度模型对比');
-    fireEvent.change(textarea, { target: { value: '改过的简报' } });
+    const edited = '    改过的简报\n    例子 3½\n';
+    fireEvent.change(textarea, { target: { value: edited } });
     fireEvent.click(screen.getByRole('button', { name: '按提示词采集' }));
 
     await waitFor(() => expect(ingestBodies).toHaveLength(1));
-    expect(ingestBodies[0]).toEqual({ subjectId: SUBJECT_ID, prompt: '改过的简报', topic: 'Rust 异步运行时' });
+    expect(ingestBodies[0]).toEqual({ subjectId: SUBJECT_ID, prompt: edited, topic: 'Rust 异步运行时' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     // 任务详情视图（切换条 + 详情头）：任务名即主题
     expect((await screen.findAllByText('Rust 异步运行时')).length).toBeGreaterThan(0);
@@ -1166,7 +1218,7 @@ describe('采集页', () => {
     expect((screen.getByRole('textbox', { name: '研究主题' }) as HTMLInputElement).value).toBe('');
   });
 
-  it('分批选入文件追加去重并保留先选顺序，「清空已选」一次重置', () => {
+  it('分批选入文件追加去重并保留先选顺序，「清空已选」一次重置', async () => {
     const view = mount();
     const input = view.container.querySelector('input[type="file"]') as HTMLInputElement;
     const a = new File(['a'], 'a.md', { lastModified: 1 });
@@ -1175,6 +1227,7 @@ describe('采集页', () => {
     fireEvent.change(input, {
       target: { files: [b, new File(['a'], 'a.md', { lastModified: 1 }), a] },
     });
+    await screen.findByText('已选择 2 个文件');
     const titles = Array.from(view.container.querySelectorAll('ul li span[title]')).map((el) =>
       el.getAttribute('title'),
     );

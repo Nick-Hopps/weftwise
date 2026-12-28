@@ -124,8 +124,10 @@ export const remarkArticleHeadings: Plugin<[], Root> = () => (tree: Root) => {
 };
 
 // 标题中的行内公式、删除线等会改变可见文本，两条路径须使用相同的解析规则。
-export function createArticleParser(enableMath: boolean) {
-  const parser = unified().use(remarkParse).use(remarkFrontmatter, ['yaml']).use(remarkGfm);
+export function createArticleParser(enableMath: boolean, { frontmatter = true } = {}) {
+  const parser = unified().use(remarkParse);
+  if (frontmatter) parser.use(remarkFrontmatter, ['yaml']);
+  parser.use(remarkGfm);
   return enableMath ? parser.use(remarkMath) : parser;
 }
 

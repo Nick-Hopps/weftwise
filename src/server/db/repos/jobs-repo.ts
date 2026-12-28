@@ -3,7 +3,8 @@ import { getDb, getRawDb } from '../client';
 import { jobs, jobEvents } from '../schema';
 import type { Job, JobEvent, SubjectId } from '@/lib/contracts';
 import { describeErrorMessage } from '@/lib/error-format';
-import { hasInvalidIngestPlan } from './checkpoints-repo';
+import { getProgress, hasInvalidIngestPlan } from './checkpoints-repo';
+import { cleanerKindFor } from '../../sources/source-cleaner';
 
 export function enqueueJob(
   type: Job['type'],
@@ -544,7 +545,7 @@ export function failJob(id: string, error: unknown, expectedAttempt?: number): b
 
   if (error && typeof error === 'object') {
     const e = error as Record<string, unknown>;
-    if (e.code === 'ingest-page-changed' || e.code === 'ingest-invalid-plan') errorObj.code = e.code;
+    if (isIngestRestartCode(e.code)) errorObj.code = e.code;
     if (
       e.code === 'url-auth-required'
       && (e.status === 401 || e.status === 403)
@@ -844,11 +845,28 @@ export function isCancelledResult(resultJson: string | null): boolean {
   return parseRecord(resultJson)?.cancelled === true;
 }
 
-export function ingestRestartReason(job: Pick<Job, 'id' | 'resultJson'>) {
+/** 事件和持久化结果须携带同一个原因，确保实时查看与重新打开时的确认行为一致。 */
+export function isIngestRestartCode(code: unknown) {
+  return code === 'ingest-page-changed' || code === 'ingest-invalid-plan'
+    || code === 'ingest-pdf-changed' || code === 'ingest-source-changed';
+}
+
+export function ingestRestartReason(job: Pick<Job, 'id' | 'resultJson' | 'paramsJson'>) {
   const error = job.resultJson && parseRecord(job.resultJson)?.error;
   const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
   if (code === 'ingest-page-changed') return 'page-changed';
+  if (code === 'ingest-pdf-changed') return 'pdf-changed';
+  if (code === 'ingest-source-changed') return 'source-changed';
   if (code === 'ingest-invalid-plan' || hasInvalidIngestPlan(job.id)) return 'restart-required';
+  // 原件即使完全相同，升级解析器后同号块也可能指向另一段。多源另有历史事件可核对。
+  const params = parseRecord(job.paramsJson);
+  if (!params?.sources && typeof params?.filename === 'string') {
+    const versions = params.resumeSourceVersions as Record<string, unknown> | undefined;
+    const version = typeof params.sourceId === 'string' && versions?.[params.sourceId];
+    if ((typeof version !== 'string' || !/^[a-f0-9]{64}$/.test(version)) && getProgress(job.id)) {
+      return cleanerKindFor(params.filename) === 'pdf' ? 'pdf-changed' : 'source-changed';
+    }
+  }
 }
 
 interface JobRow {

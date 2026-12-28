@@ -44,7 +44,10 @@ export function UrlSourcePreview({
 }: UrlSourcePreviewProps) {
   const { t } = useI18n();
   const [mode, setMode] = useState<'live' | 'reader'>('live');
-  const rendered = useMemo(() => (readerText ? renderMarkdown(readerText) : null), [readerText]);
+  // 阅读模式只使用本地快照。保留图片说明，不让浏览器自行对外请求图片。
+  const rendered = useMemo(() => (readerText
+    ? renderMarkdown(readerText, undefined, { sourceReader: true })
+    : null), [readerText]);
 
   return (
     <Tabs

@@ -11,7 +11,7 @@ const mockSaveUrlSource = vi.fn();
 const mockRequeueWithParams = vi.fn();
 const mockGetByIdentity = vi.fn();
 
-vi.mock('@/server/db/repos/checkpoints-repo', () => ({ hasInvalidIngestPlan: () => false }));
+vi.mock('@/server/db/repos/checkpoints-repo', () => ({ hasInvalidIngestPlan: () => false, getProgress: () => null }));
 
 vi.mock('@/server/middleware/auth', () => ({
   requireAuth: () => null,

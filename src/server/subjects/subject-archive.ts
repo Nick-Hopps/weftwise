@@ -15,6 +15,7 @@ import { vaultPath } from '../config/env';
 import { tryEnqueueSubjectDescription } from '../services/subject-description-enqueue';
 import * as subjectsRepo from '../db/repos/subjects-repo';
 import * as sourcesRepo from '../db/repos/sources-repo';
+import { sourceMetadataForIndex } from '../sources/source-presentation';
 import { indexTouchedPages } from '../wiki/indexer';
 import { scanWikiPages } from '../wiki/wiki-store';
 import { commitVaultChanges } from '../git/git-service';
@@ -99,7 +100,7 @@ function restoreSourcesForSubject(subject: Subject): number {
         filename: data.filename,
         contentHash: data.contentHash,
         parsedAt: data.parsedAt ?? null,
-        metadataJson: data.metadataJson ?? JSON.stringify(data),
+        metadataJson: data.metadataJson ?? sourceMetadataForIndex(data),
       });
       restored++;
       for (const pageSlug of data.linkedPages ?? []) {

@@ -4,6 +4,7 @@
  */
 import type { Job, RemediationContext, Subject } from '@/lib/contracts';
 import { MAX_PROMPT_TOPIC_LENGTH, MAX_RESEARCH_BRIEF_LENGTH } from '@/lib/research-plan';
+import { checkSourceText, SourceEncodingError } from '../sources/source-decoding';
 import {
   acquireSubjectWriteLease,
   persistSourceAndEnqueueIngest,
@@ -31,7 +32,12 @@ export function validatePromptIngestInput(
   if (raw.topic.trim().length > MAX_PROMPT_TOPIC_LENGTH) {
     return { error: `"topic" must be at most ${MAX_PROMPT_TOPIC_LENGTH} characters` };
   }
-  return { prompt: raw.prompt.trim(), topic: raw.topic.trim() };
+  try {
+    return { prompt: checkSourceText(raw.prompt), topic: checkSourceText(raw.topic).trim() };
+  } catch (error) {
+    if (error instanceof SourceEncodingError) return { error: error.message };
+    throw error;
+  }
 }
 
 export function enqueuePromptIngest(input: {
@@ -46,7 +52,7 @@ export function enqueuePromptIngest(input: {
     kind: 'prompt',
     subject: input.subject,
     lease,
-    prompt: input.prompt,
+    prompt: checkSourceText(input.prompt),
     topic: input.topic,
     ...(input.remediationContext
       ? { jobParams: { remediationContext: input.remediationContext } }

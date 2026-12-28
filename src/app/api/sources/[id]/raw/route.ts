@@ -3,7 +3,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/server/middleware/auth';
 import { getSource } from '@/server/db/repos/sources-repo';
 import { getById as getSubjectById } from '@/server/db/repos/subjects-repo';
-import { getRawSourceBuffer, getRawSourceContent } from '@/server/sources/source-store';
+import { getRawSourceBuffer } from '@/server/sources/source-store';
+import { decodeSourceBytes, SourceEncodingError, storedEncoding } from '@/server/sources/source-decoding';
 import { readUrlSourceReference } from '@/server/sources/url-source';
 
 export const runtime = 'nodejs';
@@ -62,9 +63,9 @@ export async function GET(
   const ext = path.extname(source.filename).toLowerCase();
   const contentType = CONTENT_TYPES[ext] ?? 'text/plain; charset=utf-8';
 
+  const buf = getRawSourceBuffer(subject.slug, source.filename);
+  if (!buf) return NextResponse.json({ error: 'Source file missing' }, { status: 404 });
   if (ext === '.pdf') {
-    const buf = getRawSourceBuffer(subject.slug, source.filename);
-    if (!buf) return NextResponse.json({ error: 'Source file missing' }, { status: 404 });
     return new NextResponse(new Uint8Array(buf), {
       headers: {
         'Content-Type': contentType,
@@ -74,8 +75,13 @@ export async function GET(
     });
   }
 
-  const content = getRawSourceContent(subject.slug, source.filename);
-  if (content == null) return NextResponse.json({ error: 'Source file missing' }, { status: 404 });
+  let content: string;
+  try {
+    content = decodeSourceBytes(buf, source.filename, storedEncoding(source.metadataJson));
+  } catch (error) {
+    if (error instanceof SourceEncodingError) return NextResponse.json({ error: error.message }, { status: 422 });
+    throw error;
+  }
 
   const headers: Record<string, string> = {
     'Content-Type': contentType,

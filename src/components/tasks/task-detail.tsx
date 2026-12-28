@@ -192,7 +192,9 @@ export function TaskDetail({ task }: { task: TaskSummary }) {
   );
   const challenge = task.requiresAuth && final ? currentUrlAuthChallenge(recent) : null;
   const failure = task.status === 'failed' && final ? ingestFailure(recent) : null;
-  const error = failure?.message;
+  const error = failure?.restartWarning === 'ingest.pdfChanged'
+    ? t('ingest.pdfProgressMismatch')
+    : failure?.restartWarning === 'ingest.sourceChanged' ? t('ingest.sourceProgressMismatch') : failure?.message;
   const title = taskTitle(task, t);
   const status = task.status === 'pending' ? 'idle' : task.status === 'running' ? 'streaming' : task.status;
   const format = (date: string) =>

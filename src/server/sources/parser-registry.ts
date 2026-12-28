@@ -13,7 +13,7 @@ export interface ParsedSource {
  * Parse a source file by extension. Synchronous for text-based formats.
  * For PDF, use `parseSourceAsync` instead.
  */
-export function parseSource(filename: string, content: string): ParsedSource {
+export function parseSource(filename: string, content: string, baseUrl?: string): ParsedSource {
   const ext = path.extname(filename).toLowerCase();
 
   switch (ext) {
@@ -22,7 +22,7 @@ export function parseSource(filename: string, content: string): ParsedSource {
       return parseMarkdown(filename, content);
     case '.html':
     case '.htm':
-      return parseHtml(filename, content);
+      return parseHtml(filename, content, baseUrl);
     case '.txt':
     default: {
       const lines = content.split('\n').map((l) => l.trim()).filter(Boolean);

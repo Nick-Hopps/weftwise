@@ -73,15 +73,15 @@
 |------|------|
 | `(app)/_components/dashboard-hero.tsx` | 空主题引导卡片 |
 | `(app)/_components/dashboard-ingest-hero.tsx` | 首页快速选文件与运行中采集进度 |
-| `(app)/_components/ingest-workbench.tsx` | 采集工作台主容器，含自动/手动入口、草稿、目标主题和多文件上传。上传按服务端 multipart 解析后的文件名排队处理可能重名的请求，按选择顺序汇总，复用任务按 ID 去重，部分失败只保留失败文件。当前任务订阅 SSE，后台未结束标签按任务和主题匹配全局摘要及补查结果。批量回执中复用的活跃任务也登记补查，覆盖等待慢文件时已结束的任务。正文冲突或无效计划会显示重跑额度提示，普通重试收到 409 也不自动重发 |
+| `(app)/_components/ingest-workbench.tsx` | 采集工作台主容器，含自动/手动入口、草稿、目标主题和多文件上传。遇到同名、同大小、同修改时间的文件，等字节比较完成后再开放提交，比较期间追加的拖放和粘贴依次处理。上传按服务端 multipart 解析后的文件名排队处理可能重名的请求，按选择顺序汇总，复用任务按 ID 去重，部分失败只保留失败文件。当前任务订阅 SSE，后台未结束标签按任务和主题匹配全局摘要及补查结果。批量回执中复用的活跃任务也登记补查，覆盖等待慢文件时已结束的任务。正文冲突、无效计划或资料分块不匹配会显示重跑原因和额度提示，普通重试收到 409 也不自动重发 |
 | `(app)/_components/ingest-entry.tsx` | 自动输入识别/纠正与近期采集列表 |
 | `(app)/_components/ingest-task-switcher.tsx` | 并行 Ingest 任务切换条 |
-| `(app)/_components/cancelled-ingest-actions.tsx` | 已取消采集的继续、断点不可用或正文变更时的从头运行确认、彻底删除确认，回执按任务 ID 更新近期缓存并通知工作台重连当前详情 |
+| `(app)/_components/cancelled-ingest-actions.tsx` | 已取消采集的继续、断点不可用、资料分块不匹配或正文变更时的从头运行确认、彻底删除确认，回执按任务 ID 更新近期缓存并通知工作台重连当前详情 |
 | `(app)/_components/ingest-live-view.tsx` | 实时采集视图（计划、阶段、同页等待、首读选择、续跑与独立错误展示） |
 | `(app)/_components/ingest-paper.tsx` | 只读草稿纸面、实时大纲、带认证配图与原文对照（容器查询自适应双栏） |
 | `(app)/_components/ingest-auth-dialog.tsx` | URL 401/403 登录授权弹窗（按任务/挑战/来源隔离输入） |
-| `(app)/_components/use-research-brief-draft.ts` | 「研究主题」提示词弹窗状态与 sessionStorage 暂存/去重 |
-| `(app)/_components/source-viewer.tsx` | 按来源格式渲染原文与 Markdown 纸面视图 |
+| `(app)/_components/use-research-brief-draft.ts` | 「研究主题」提示词弹窗状态与 sessionStorage 暂存/去重。确认时清理单行简报尾部空格，保留首行缩进和多行简报的尾部空白 |
+| `(app)/_components/source-viewer.tsx` | 按来源格式渲染原文与 Markdown 纸面视图，原件无法解码时提示检查字符集或转换 UTF-8 |
 
 ### HTTP API 路由（`api/`）
 
@@ -97,9 +97,9 @@
 | `api/card-assets/[id]/route.ts` | GET | 读取 DB 中未并入正文的解释卡片例图 |
 | `api/sources/route.ts` | GET | 来源列表（无 `slug`）或页面 Sources 分栏文档 DTO（带 `slug`） |
 | `api/sources/[id]/route.ts` | GET / DELETE | 单来源有界预览 / 删除孤儿来源（写锁内先恢复未决发布，零关联且无在途任务守卫） |
-| `api/sources/[id]/raw/route.ts` | GET | 读取原始上传文件（HTML 带沙箱限制） |
+| `api/sources/[id]/raw/route.ts` | GET | 按采集时的解码依据读取上传文件，无法解码返回 422，HTML 仍带沙箱限制 |
 | `api/sources/[id]/reingest/route.ts` | POST | 孤儿来源重采集（可续传则 requeue，否则新建 ingest job） |
-| `api/ingest/route.ts` | GET / POST | 近期采集摘要 / 文件、文本、批量 URL（≤20）或提示词简报持久化并入队 |
+| `api/ingest/route.ts` | GET / POST | 近期采集摘要 / 文件、文本、批量 URL（≤20）或提示词简报持久化并入队。上传保留原始字节和明确声明的字符集。JSON 严格解码，无法表示的粘贴字符拒绝入队 |
 | `api/query/route.ts` | POST | 流式 agentic 问答（统一意图分类、选区版本校验、引用落库、重置确认与 `save-to-wiki` 入队） |
 | `api/conversations/route.ts` | GET | 列出当前主题会话 |
 | `api/conversations/[id]/route.ts` | GET / PATCH / DELETE | 读取会话消息 / 重命名 / 删除会话 |
@@ -127,11 +127,11 @@
 | `api/research-runs/[id]/dismiss/route.ts` | POST | 显式忽略 `awaiting-approval` 的 run |
 | `api/jobs/route.ts` | GET | 任务列表与 `view=overview\|tracked\|center` 摘要/分页查询 |
 | `api/jobs/[id]/route.ts` | GET / DELETE | 读取单个任务详情 / 按所属主题删除已取消的采集、事件、断点及其独占且无引用的来源 |
-| `api/jobs/[id]/resume/route.ts` | POST | 按所属主题继续已取消的采集，原 ID 重新入队返回 202。必须从头运行时先返回 409 `restart-required` 或 `page-changed`，仅显式传 `allowRestart: true` 才可重跑 |
+| `api/jobs/[id]/resume/route.ts` | POST | 按所属主题继续已取消的采集，原 ID 重新入队返回 202。不可续传时先返回 409 `restart-required`（分块无法核实时附带 `reason=pdf-changed` 或 `source-changed`）或 `page-changed`，仅显式传 `allowRestart: true` 才可重跑。多源正文更换时还须确认 `acceptSourceChange: true` |
 | `api/jobs/[id]/events/route.ts` | GET | SSE 任务事件流（支持 `Last-Event-Id` 续播与 `format=history` 批量回放） |
 | `api/jobs/[id]/preview/route.ts` | GET | 采集任务只读预览（按 slug、来源摘录、临时 WebP 或已完成目录） |
 | `api/jobs/[id]/cancel/route.ts` | POST | 协作式取消任务，采集进入 Wiki 提交后返回 409，取消成功保留采集断点，同事务写终态事件，提交后触发 Research 对账 |
-| `api/jobs/[id]/retry/route.ts` | POST | 失败 Ingest 重试（含回滚源重建与 Research child 原子恢复）。正文冲突和无效计划分别返回 409 `page-changed` 和 `restart-required`，只有显式传 `allowRestart: true` 才可核对来源后从头采集 |
+| `api/jobs/[id]/retry/route.ts` | POST | 失败 Ingest 重试（含回滚源重建与 Research child 原子恢复）。正文冲突返回 409 `page-changed`，无效计划或不可复用的旧断点返回 409 `restart-required`（分块问题附带 `reason=pdf-changed` 或 `source-changed`），只有显式传 `allowRestart: true` 才可核对来源后从头采集。研究快照变更时需另传 `acceptSourceChange: true`，否则继续返回 409 |
 | `api/jobs/[id]/url-auth/route.ts` | POST | 401/403 URL 凭据授权（校验最新挑战事件、建加密 grant 并重排） |
 | `api/history/route.ts` | GET | 当前主题 Saga 操作时间线 |
 | `api/history/[id]/diff/route.ts` | GET | 单次操作 `preHead..postHead` unified diff |

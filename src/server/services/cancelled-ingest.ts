@@ -12,19 +12,19 @@ import { acquireSubjectWriteLease } from '../sources/source-ingest-transaction';
 import { isUrlKindSource, sourceVaultPaths } from '../sources/source-rollback';
 import { isSourceStale, matchesSourceHash } from '../sources/source-staleness';
 import { deleteRawSourceFiles, saveUrlSource } from '../sources/source-store';
-import { readUrlSourceReaderContent } from '../sources/source-reader';
+import { readUrlSourceIngestText } from '../sources/source-reader';
 import { createUrlSourceIdentity, readUrlSourceReference } from '../sources/url-source';
 import { stageVaultPaths, type StagedVaultPaths } from '../wiki/maintenance-files';
 import { recoverPendingOperations } from '../wiki/recovery';
 import { acquireVaultLock } from '../wiki/vault-mutex';
-import { chunkVersion } from '../sources/preview-version';
+import { chunkVersion, fetchedTextHash } from '../sources/preview-version';
 import { parseMultiSources, prepareIngest } from './ingest-prep';
 import { parseResearchProvenance, resolveRefetchTarget } from './ingest-retry';
 import { IngestPageConflictError, resumePageBases } from './ingest-page-turns';
 import { retryResearchIngestJob, retryResearchMultiIngestJob } from './research-approval-service';
 
 export class CancelledIngestError extends Error {
-  constructor(readonly code: 'not-found' | 'changed' | 'source-unavailable' | 'in-flight' | 'restart-required' | 'page-changed') {
+  constructor(readonly code: 'not-found' | 'changed' | 'source-unavailable' | 'in-flight' | 'restart-required' | 'page-changed' | 'pdf-changed' | 'source-changed') {
     super(code);
   }
 }
@@ -60,7 +60,9 @@ async function recoverOtherPublications(subject: Subject, id: string) {
 }
 
 export async function resumeStoppedIngest(
-  subject: Subject, id: string, { allowRestart, restartAttempt }: { allowRestart: boolean; restartAttempt?: number },
+  subject: Subject, id: string, { allowRestart, acceptSourceChange, restartAttempt }: {
+    allowRestart: boolean; acceptSourceChange?: boolean; restartAttempt?: number;
+  },
 ) {
   const release = await acquireVaultLock();
   let created: string | undefined;
@@ -75,15 +77,17 @@ export async function resumeStoppedIngest(
       const provenance = parseResearchProvenance(params.researchProvenance);
       if (params.researchProvenance !== undefined && !provenance) throw new CancelledIngestError('changed');
       // 失败后再取消仍保留原始错误。有些冲突发生在写入页面基准之前，不能只看断点。
-      const reason = jobs.ingestRestartReason(job);
-      let restart = restartAttempt !== undefined || !!reason || !jobs.isCancelRequested(id) || !getProgress(id);
-      // 上一次校验后可能在排队期间再次停止，最新事件只有 job:retrying。
+      let reason: ReturnType<typeof jobs.ingestRestartReason> = jobs.ingestRestartReason(job);
+      const progress = getProgress(id);
+      let restart = restartAttempt !== undefined || !!reason || !jobs.isCancelRequested(id) || !progress;
+      // 即使已经需要重跑，也须单独核对是否会换用另一轮研究取回的正文。
       const previous = params.resumeSourceVersions;
-      const original = multi && !restart
+      const original = multi
         ? previous && typeof previous === 'object'
           ? new Map(Object.entries(previous))
-          : previewVersions(id, true)
+          : progress ? previewVersions(id, true, 'resume') : undefined
         : undefined;
+      const fetched = params.fetchedTextHashes as Record<string, unknown> | undefined;
       const versions: Record<string, string> = {};
       let refetchUrl: string | undefined;
       for (const ref of refs) {
@@ -110,11 +114,16 @@ export async function resumeStoppedIngest(
         }
         if (multi) {
           // URL ID 不随网页正文变化。用和 Worker 相同的分块方式核对本次实际输入。
-          const { text } = readUrlSourceReaderContent(source.id);
+          const text = readUrlSourceIngestText(source.id);
           if (!text) throw new CancelledIngestError('source-unavailable');
           const chunks = prepareIngest([{ ...ref, cleanText: text }]).chunksBySource[source.id];
           versions[source.id] = chunkVersion(chunks);
-          if (original?.get(source.id) !== versions[source.id]) restart = true;
+          const matches = original ? original.get(source.id) === versions[source.id]
+            : fetched?.[source.id] === fetchedTextHash(text);
+          if (!matches) {
+            restart = true;
+            reason = 'source-changed';
+          }
         }
       }
       if (!restart) {
@@ -126,9 +135,14 @@ export async function resumeStoppedIngest(
           restart = true;
         }
       }
-      if (restart && !allowRestart) throw new CancelledIngestError(reason ?? 'restart-required');
+      if (restart && (!allowRestart || (multi && reason === 'source-changed' && !acceptSourceChange))) {
+        throw new CancelledIngestError(reason ?? 'restart-required');
+      }
       if (restart) deleteCheckpoints(id);
-      if (multi) params.resumeSourceVersions = versions;
+      if (multi) {
+        params.resumeSourceVersions = versions;
+        params.pendingSourceCheck = true;
+      } else if (restart) delete params.resumeSourceVersions;
       if (refetchUrl) {
         const saved = saveUrlSource(subject, refetchUrl);
         if (!saved.created) throw new CancelledIngestError('changed');

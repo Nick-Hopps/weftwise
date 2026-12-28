@@ -17,7 +17,7 @@ import { QuizBlock, type QuizInteractiveContext } from '@/components/wiki/quiz-b
 import { InlineMathButton, InlineMathTools, ReadingCode, ReadingFormula, ReadingImage } from '@/components/wiki/reading-media';
 import { rehypeReadingMedia } from './reading-media';
 import { createArticleParser, isSafeAliasNode, remarkArticleHeadings } from '@/lib/article-toc';
-import { normalizeMathDelimiters } from './math-delimiters';
+import { normalizeMathDelimiters, normalizeMathWithOffsets } from './math-delimiters';
 
 // ---------------------------------------------------------------------------
 // Types for custom wikiLink AST node
@@ -549,6 +549,8 @@ function renderQuizRichText(text: string): React.ReactElement {
 }
 
 export interface RenderOptions {
+  /** 静态网页的本地阅读正文。保留原链接和编号，不请求外站图片。 */
+  sourceReader?: boolean;
   /** 采集草稿只读模式。禁止链接导航，图片仅允许预览接口提供的映射。 */
   previewImage?: (src: string, alt: string) => string | React.ReactElement | null;
   math?: boolean;
@@ -563,6 +565,39 @@ export interface RenderOptions {
    * 是 `<QuizBlock>` 根本拿不到 `pageSlug`。
    */
   interactive?: QuizInteractiveContext;
+}
+
+/** 网页转写的换行、数学结构及序号是原始数据的一部分，不能被安全过滤误拼成新数字。 */
+function createRemarkSourceReader(
+  source: string,
+  positions?: ReturnType<typeof normalizeMathWithOffsets>,
+): Plugin<[], MdastRoot> {
+  function visit(node: MdastNode): void {
+    if (!isParent(node)) return;
+    node.children.forEach((child, index) => {
+      if ((child.type === 'math' || child.type === 'inlineMath') && child.position) {
+        // 直接从转写原文取出包括定界符的公式。既避免 Markdown 解转义，也不执行来源中的标记。
+        const start = child.position.start.offset!;
+        const end = child.position.end.offset!;
+        const literal: MdastText = {
+          type: 'text', value: source.slice(positions?.start(start) ?? start, positions?.end(end) ?? end),
+        };
+        node.children[index] = child.type === 'math' ? { type: 'paragraph', children: [literal] } : literal;
+      } else if (child.type === 'image' || child.type === 'imageReference') {
+        node.children[index] = { type: 'text', value: child.alt ?? '' };
+      } else if (child.type === 'html') {
+        // 只产生受控的换行或文本，原始标签和属性不能成为 DOM 元素。
+        if (/^<br\s*\/?>$/i.test(child.value)) node.children[index] = { type: 'break' };
+        else node.children[index] = { type: 'text', value: child.value };
+      } else if (child.type === 'listItem' && child.position) {
+        const start = child.position.start.offset;
+        const marker = start === undefined ? undefined : /^(\d{1,9})[.)]\s/.exec((positions?.text ?? source).slice(start, start + 12));
+        if (marker) child.data = { ...child.data, hProperties: { ...child.data?.hProperties, value: Number(marker[1]) } };
+      }
+      visit(child);
+    });
+  }
+  return () => visit;
 }
 
 const mathCache = renderCache<string>(2000, 4 * 1024 * 1024, html => html.length);
@@ -717,12 +752,15 @@ export function renderMarkdown(
 
   // mdast 阶段：remark-math（可选）必须先于 wikilink 扫描，
   // 这样 $…$ 先被切成 math 节点，wikilink 扫描器（只处理 [[…]] 文本）碰不到公式内部。
-  let remark = createArticleParser(enableMath);
+  let remark = createArticleParser(enableMath || !!options?.sourceReader, { frontmatter: !options?.sourceReader });
   if (options?.headingAnchors) remark = remark.use(remarkArticleHeadings);
   remark = remark.use(createRemarkCallouts()).use(createRemarkMermaid()).use(createRemarkWikiLinks(resolver));
   if (options?.selectionBlocks) remark = remark.use(createRemarkSelectionBlocks());
   // 必须排在 selectionBlocks 之后：本插件会插入没有 position 的包装节点（决策 6）。
-  remark = remark.use(createRemarkQuiz(content));
+  // 网页原有的 \(...\) 和 \[...\] 仅在解析副本中换成可识别的边界，展示用原字符区间。
+  const positions = options?.sourceReader && /\\[[(]/.test(content) ? normalizeMathWithOffsets(content) : undefined;
+  remark = remark.use(createRemarkQuiz(positions?.text ?? content));
+  if (options?.sourceReader) remark = remark.use(createRemarkSourceReader(content, positions));
 
   // 只识别 Markdown 生成的公式节点，原始 HTML 不进入渲染树。
   let rehype = remark.use(remarkRehype, { allowDangerousHtml: false });
@@ -732,7 +770,8 @@ export function renderMarkdown(
 
   // LLM 产出常带 \[…\] / \(…\)，remark-math 不认；开启 math 时归一。selectionBlocks 依赖
   // 原文 offset，归一会改变字符串长度，两者互斥（见 normalizeMathDelimiters）。
-  const source = enableMath && !options?.selectionBlocks ? normalizeMathDelimiters(content) : content;
+  const source = positions?.text ?? (enableMath && !options?.selectionBlocks && !options?.sourceReader
+    ? normalizeMathDelimiters(content) : content);
 
   const file = rehype
     .use(rehypeReact, {

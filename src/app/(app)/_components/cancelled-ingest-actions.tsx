@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { useI18n } from '@/components/i18n-provider';
 import { refreshTasks } from '@/components/shared/global-job-tracker';
 import { useApiFetch } from '@/lib/api-fetch';
-import { forgetIngestReceipt, type IngestTask } from '@/lib/ingest-task-list';
+import { forgetIngestReceipt, ingestRestartConsent, ingestRestartWarning, type IngestRestartWarning, type IngestTask } from '@/lib/ingest-task-list';
 import { rememberFirstRead } from '@/lib/ingest-studio';
 import { dispatchResearchRunUpdated } from '@/lib/research-run-updated-event';
 
@@ -23,7 +23,7 @@ export function CancelledIngestActions({ task, onResumed, onRemoved, onClose, on
   const { t } = useI18n();
   const api = useApiFetch();
   const client = useQueryClient();
-  const [confirm, setConfirm] = useState<'restart' | 'page-changed' | 'delete'>();
+  const [confirm, setConfirm] = useState<IngestRestartWarning | 'delete'>();
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
 
@@ -41,12 +41,13 @@ export function CancelledIngestActions({ task, onResumed, onRemoved, onClose, on
         : await api(path + '/resume', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ subjectId, allowRestart: action === 'restart' }),
+            body: JSON.stringify({ subjectId, ...ingestRestartConsent(action === 'restart' && confirm !== 'delete' ? confirm : undefined) }),
           });
       const body = await response.json().catch(() => null);
       if (!response.ok) {
-        if (action === 'resume' && (body?.error === 'restart-required' || body?.error === 'page-changed')) {
-          setConfirm(body.error === 'page-changed' ? 'page-changed' : 'restart');
+        const warning = ingestRestartWarning(body?.error, body?.reason);
+        if (!deleting && warning && (action === 'resume' || warning !== confirm)) {
+          setConfirm(warning);
           return;
         }
         setConfirm(undefined);
@@ -92,9 +93,9 @@ export function CancelledIngestActions({ task, onResumed, onRemoved, onClose, on
   if (confirm) {
     const deleting = confirm === 'delete';
     return (
-      <div role="group" className="flex max-w-sm flex-wrap justify-end gap-2 rounded-lg border border-border bg-surface p-3">
+      <div key={confirm} role="group" className="flex max-w-sm flex-wrap justify-end gap-2 rounded-lg border border-border bg-surface p-3">
         <p role="alert" className="w-full text-sm leading-relaxed">
-          {t(deleting ? 'ingest.deleteWarning' : confirm === 'page-changed' ? 'ingest.pageChanged' : 'ingest.restartWarning')}
+          {t(deleting ? 'ingest.deleteWarning' : confirm)}
         </p>
         <Button autoFocus size="sm" intent="outline" disabled={pending} onClick={() => setConfirm(undefined)}>
           {t('common.cancel')}

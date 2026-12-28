@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { decodeSourceBytes, sourceTextPrefix, storedEncoding } from './source-decoding';
 import { PREVIEW_SOURCE_LIMIT } from './preview-version';
 import path from 'path';
 import { createHash, randomUUID } from 'crypto';
@@ -8,6 +9,7 @@ import * as sourcesRepo from '../db/repos/sources-repo';
 import type { Subject, SubjectId } from '@/lib/contracts';
 import {
   normalizeSourcePresentation,
+  sourceMetadataForIndex,
   type SourcePresentation,
 } from './source-presentation';
 import { createUrlSourceIdentity, readUrlSourceReference, URL_SOURCE_KIND } from './url-source';
@@ -29,6 +31,7 @@ export const SOURCE_READER_TEXT_CAP = 120_000;
 
 interface SourceMetadataFile {
   originalFilename?: string;
+  textEncoding?: string;
   id: string;
   subjectId: SubjectId;
   subjectSlug: string;
@@ -43,6 +46,7 @@ interface SourceMetadataFile {
   topic?: string;
   /** URL Source 摄入时生成的有界 Markdown 阅读正文。 */
   readerText?: string;
+  readerTextTail?: string;
   readerTextTruncated?: boolean;
   /** 展示元数据：网页标题与描述（与实体类型无关，见 source-presentation.ts）。 */
   title?: string;
@@ -84,6 +88,7 @@ export function saveRawSource(
   content: Buffer | string,
   extra?: {
     originUrl?: string;
+    textEncoding?: string;
     presentation?: SourcePresentation;
     /** 提示词来源：写入 kind + topic，供 loader / 来源页识别。 */
     prompt?: { topic: string };
@@ -95,6 +100,8 @@ export function saveRawSource(
   }
 
   const buf = typeof content === 'string' ? Buffer.from(content, 'utf-8') : content;
+  // 粘贴的是已解码的字符。若 HTML 内仍有旧站点的声明，读回时以实际写入的 UTF-8 为准。
+  const textEncoding = typeof content === 'string' && /\.html?$/i.test(original) ? 'utf-8' : extra?.textEncoding;
   const contentHash = createHash('sha256').update(buf).digest('hex').slice(0, 16);
   const rawDir = rawDirFor(subject.slug);
   fs.mkdirSync(rawDir, { recursive: true });
@@ -102,6 +109,7 @@ export function saveRawSource(
     let meta;
     try { meta = JSON.parse(source.metadataJson || '{}'); } catch { continue; }
     if ((meta?.originalFilename ?? source.filename) !== original
+        || meta?.textEncoding !== textEncoding
         || meta?.kind !== (extra?.prompt ? PROMPT_SOURCE_KIND : undefined)
         || readUrlSourceReference(source)?.originUrl !== extra?.originUrl
         || path.basename(source.filename) !== source.filename) continue;
@@ -140,6 +148,7 @@ export function saveRawSource(
       subjectSlug: subject.slug,
       filename: safeFilename,
       ...(original !== safeFilename ? { originalFilename: original } : {}),
+      ...(textEncoding ? { textEncoding } : {}),
       contentHash,
       savedAt: new Date().toISOString(),
       ...(extra?.originUrl ? { originUrl: extra.originUrl } : {}),
@@ -283,49 +292,28 @@ export function updateSourcePresentation(
   if (normalized.description) updated.description = normalized.description;
   else delete updated.description;
 
-  const subjectSlug = typeof meta.subjectSlug === 'string' ? meta.subjectSlug : null;
-  const candidatePath = subjectSlug
-    ? path.join(sourcesMetaDirFor(subjectSlug), `${sourceId}.json`)
-    : vaultPath('.llm-wiki', 'sources', `${sourceId}.json`);
   try {
-    fs.writeFileSync(candidatePath, JSON.stringify(updated, null, 2), 'utf-8');
-    sourcesRepo.upsertSource({
-      ...source,
-      metadataJson: JSON.stringify(updated),
-    });
+    replaceSidecar(sourceId, updated);
+    sourcesRepo.upsertSource({ ...source, metadataJson: sourceMetadataForIndex(updated) });
   } catch {
     // best-effort：展示元数据失败不应中断知识摄入。
   }
 }
 
-/**
- * 保存 URL Source 摄入时生成的 Markdown 阅读正文。
- * 只写权威 sidecar，避免把大段正文复制进 SQLite metadata cache。
- */
+/** 同一次写入保存有界预览和余文。研究阶段必须在全文落盘后才能标记为已获取。 */
 export function updateUrlSourceReaderText(sourceId: string, cleanText: string): void {
   const meta = getSourceMetadata(sourceId);
-  if (!meta) return;
-
-  const normalized = cleanText.trim();
-  const updated: Record<string, unknown> = { ...meta };
-  if (normalized) {
-    updated.readerText = normalized.slice(0, SOURCE_READER_TEXT_CAP);
-    if (normalized.length > SOURCE_READER_TEXT_CAP) updated.readerTextTruncated = true;
-    else delete updated.readerTextTruncated;
+  if (!meta) throw new Error('无法保存网页正文，请检查资料文件后重新获取。');
+  const readerText = sourceTextPrefix(cleanText, SOURCE_READER_TEXT_CAP);
+  const updated: Record<string, unknown> = { ...meta, readerText };
+  if (cleanText.length > readerText.length) {
+    updated.readerTextTail = cleanText.slice(readerText.length);
+    updated.readerTextTruncated = true;
   } else {
-    delete updated.readerText;
+    delete updated.readerTextTail;
     delete updated.readerTextTruncated;
   }
-
-  const subjectSlug = typeof meta.subjectSlug === 'string' ? meta.subjectSlug : null;
-  const candidatePath = subjectSlug
-    ? path.join(sourcesMetaDirFor(subjectSlug), `${sourceId}.json`)
-    : vaultPath('.llm-wiki', 'sources', `${sourceId}.json`);
-  try {
-    fs.writeFileSync(candidatePath, JSON.stringify(updated, null, 2), 'utf-8');
-  } catch {
-    // best-effort：chunks 仍可作为旧格式阅读正文的回退。
-  }
+  replaceSidecar(sourceId, updated);
 }
 
 export function getSourceMetadata(id: string): Record<string, unknown> | null {
@@ -360,31 +348,12 @@ export function getSourceMetadata(id: string): Record<string, unknown> | null {
 
 export function getRawSourceContent(
   subjectSlug: string,
-  filename: string
+  filename: string,
+  metadataJson?: string,
 ): string | null {
-  const safeFilename = path.basename(filename);
-  const rawDir = rawDirFor(subjectSlug);
-  const candidate = path.join(rawDir, safeFilename);
-  const resolved = path.resolve(candidate);
-  if (resolved.startsWith(path.resolve(rawDir))) {
-    try {
-      return fs.readFileSync(candidate, 'utf-8');
-    } catch {
-      // fall through to legacy
-    }
-  }
-
-  // Legacy flat layout: vault/raw/<filename>
-  const legacy = vaultPath('raw', safeFilename);
-  const legacyResolved = path.resolve(legacy);
-  if (legacyResolved.startsWith(path.resolve(vaultPath('raw')))) {
-    try {
-      return fs.readFileSync(legacy, 'utf-8');
-    } catch {
-      return null;
-    }
-  }
-  return null;
+  const bytes = getRawSourceBuffer(subjectSlug, filename);
+  if (!bytes) return null;
+  return decodeSourceBytes(bytes, filename, storedEncoding(metadataJson));
 }
 
 export function getRawSourceBuffer(
@@ -425,14 +394,8 @@ export function updateSourceChunks(
 ): void {
   const meta = getSourceMetadata(sourceId);
   if (!meta) return;
-  const subjectSlug =
-    typeof meta.subjectSlug === 'string' ? meta.subjectSlug : null;
-  const candidatePath = subjectSlug
-    ? path.join(sourcesMetaDirFor(subjectSlug), `${sourceId}.json`)
-    : vaultPath('.llm-wiki', 'sources', `${sourceId}.json`);
   try {
-    const updated = { ...meta, chunks };
-    fs.writeFileSync(candidatePath, JSON.stringify(updated, null, 2), 'utf-8');
+    replaceSidecar(sourceId, { ...meta, chunks });
   } catch {
     // best-effort
   }
@@ -456,15 +419,18 @@ export function updateSourcePageLinks(sourceId: string, pageSlugs: string[]): vo
   const meta = getSourceMetadata(sourceId);
   if (!meta) throw new Error(`Source metadata unavailable: ${sourceId}`);
   if (JSON.stringify(meta.linkedPages) === JSON.stringify(pageSlugs)) return;
+  replaceSidecar(sourceId, { ...meta, linkedPages: pageSlugs });
+}
+
+/** 侧车同时承载采集正文与页面关联，写入中断时保留上一份完整记录。 */
+function replaceSidecar(sourceId: string, updated: Record<string, unknown>): void {
   const subjectSlug =
-    typeof meta.subjectSlug === 'string' ? meta.subjectSlug : null;
+    typeof updated.subjectSlug === 'string' ? updated.subjectSlug : null;
   const candidatePath = subjectSlug
     ? path.join(sourcesMetaDirFor(subjectSlug), `${sourceId}.json`)
     : vaultPath('.llm-wiki', 'sources', `${sourceId}.json`);
-  // 进程在写入过程中退出也保留一份完整的元数据供下轮恢复。
   const temporary = `${candidatePath}.${randomUUID()}.tmp`;
   try {
-    const updated = { ...meta, linkedPages: pageSlugs };
     fs.writeFileSync(temporary, JSON.stringify(updated, null, 2), { flag: 'wx', mode: fs.statSync(candidatePath).mode });
     fs.renameSync(temporary, candidatePath);
   } catch (error) {

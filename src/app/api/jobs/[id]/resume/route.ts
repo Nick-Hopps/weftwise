@@ -15,10 +15,15 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (resolution.error) return resolution.error;
   const { id } = await params;
   try {
-    const result = await resumeStoppedIngest(resolution.subject, id, { allowRestart: body?.allowRestart === true });
+    const result = await resumeStoppedIngest(resolution.subject, id, {
+      allowRestart: body?.allowRestart === true, acceptSourceChange: body?.acceptSourceChange === true,
+    });
     return NextResponse.json(result, { status: 202 });
   } catch (error) {
     if (error instanceof CancelledIngestError) {
+      if (error.code === 'pdf-changed' || error.code === 'source-changed') {
+        return NextResponse.json({ error: 'restart-required', reason: error.code }, { status: 409 });
+      }
       return NextResponse.json({ error: error.code }, { status: error.code === 'not-found' ? 404 : 409 });
     }
     if (error instanceof ResearchApprovalServiceError) return researchRunErrorResponse(error);

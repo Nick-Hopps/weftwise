@@ -32,7 +32,11 @@ async function setup() {
   await ensureVaultRepo();
   const git = getVaultGit();
   const raw = saveRawSource(subject, '笔记[1].md', '正文');
-  const job = jobs.enqueueJob('ingest', { subjectId: subject.id, sourceId: raw.id, filename: raw.filename }, subject.id);
+  const { chunkVersion } = await import('@/server/sources/preview-version');
+  const job = jobs.enqueueJob('ingest', {
+    subjectId: subject.id, sourceId: raw.id, filename: raw.filename,
+    resumeSourceVersions: { [raw.id]: chunkVersion([{ id: 'c0', text: '正文' }]) },
+  }, subject.id);
   const file = vaultPath('raw', subject.slug, raw.filename);
   const sidecar = vaultPath('.llm-wiki', 'sources', subject.slug, raw.id + '.json');
   const cancel = () => cancelJobWithEvent(job.id);
@@ -42,10 +46,10 @@ async function setup() {
     return DELETE(new NextRequest('http://localhost/api/jobs/' + job.id + '?subjectId=' + subjectId,
       { method: 'DELETE' }), context);
   }
-  async function resume(allowRestart = false, subjectId = subject.id) {
+  async function resume(allowRestart = false, subjectId = subject.id, acceptSourceChange = false) {
     const { POST } = await import('../[id]/resume/route');
     return POST(new NextRequest('http://localhost/api/jobs/' + job.id + '/resume', {
-      method: 'POST', body: JSON.stringify({ subjectId, allowRestart }),
+      method: 'POST', body: JSON.stringify({ subjectId, allowRestart, acceptSourceChange }),
     }), context);
   }
   return { db, jobs, checkpoints, sources, subject, raw, file, sidecar, git, job, cancel, remove, resume, saveUrlSource };
@@ -438,9 +442,12 @@ it.each(['缺少版本', '正文变化'])('多来源断点在%s时须确认从�
   }
   checkpoints.putCheckpoint(job.id, 'plan', '', { plan: { pages: [] } });
   cancel();
-  expect(await (await resume()).json()).toEqual({ error: 'restart-required' });
+  expect(await (await resume()).json()).toEqual({ error: 'restart-required', reason: 'source-changed' });
   expect(checkpoints.getCheckpoints(job.id)).toHaveLength(1);
-  expect((await resume(true)).status).toBe(202);
+  expect((await resume(true)).status).toBe(409);
+  expect(checkpoints.getCheckpoints(job.id)).toHaveLength(1);
+  expect((await resume(true, subject.id, true)).status).toBe(202);
+  expect(JSON.parse(jobs.getJob(job.id)!.paramsJson).pendingSourceCheck).toBe(true);
   expect(checkpoints.getCheckpoints(job.id)).toEqual([]);
 });
 

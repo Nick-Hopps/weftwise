@@ -58,12 +58,19 @@ export async function POST(
     const body = await request.json().catch(() => null);
     const subject = job.subjectId && subjectsRepo.getById(job.subjectId);
     if (!subject || body?.allowRestart !== true) {
-      return NextResponse.json({ error: 'Confirm a new ingest to start over.', code: restartReason }, { status: 409 });
+      const reason = restartReason === 'pdf-changed' || restartReason === 'source-changed'
+        ? { code: 'restart-required', reason: restartReason } : { code: restartReason };
+      return NextResponse.json({ error: 'Confirm a new ingest to start over.', ...reason }, { status: 409 });
     }
     try {
-      const result = await resumeStoppedIngest(subject, id, { allowRestart: true, restartAttempt: job.attemptCount });
+      const result = await resumeStoppedIngest(subject, id, {
+        allowRestart: true, acceptSourceChange: body.acceptSourceChange === true, restartAttempt: job.attemptCount,
+      });
       return NextResponse.json({ ...queue.get(id), researchRun: result.researchRun }, { status: 202 });
     } catch (error) {
+      if (error instanceof CancelledIngestError && error.code === 'source-changed') {
+        return NextResponse.json({ code: 'restart-required', reason: error.code }, { status: 409 });
+      }
       if (error instanceof CancelledIngestError) return NextResponse.json({ error: error.code }, { status: 409 });
       if (error instanceof ResearchApprovalServiceError) return researchRunErrorResponse(error);
       return NextResponse.json({ error: 'Could not restart the ingest.' }, { status: 500 });

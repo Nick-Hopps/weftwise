@@ -1,5 +1,17 @@
 import type { Source } from '@/lib/contracts';
 
+/** 生成可重建的 SQLite 展示缓存。网页正文和分块只保存在来源侧车。 */
+export function sourceMetadataForIndex(sidecar: object): string {
+  const meta: Record<string, unknown> = { ...sidecar };
+  if (meta.kind === 'url' || (meta.kind === undefined && typeof meta.originUrl === 'string')) {
+    delete meta.readerText;
+    delete meta.readerTextTail;
+    delete meta.readerTextTruncated;
+    delete meta.chunks;
+  }
+  return JSON.stringify(meta);
+}
+
 /**
  * Source 展示元数据（标题 / 描述）的唯一真实源。
  *

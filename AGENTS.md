@@ -28,7 +28,7 @@
 | 数据库 | better-sqlite3 12 + Drizzle ORM 0.38 + FTS5 全文检索 + 向量语义检索（page_embeddings BLOB + JS cosine） |
 | LLM | Vercel AI SDK 5 + 18 种供应商（Anthropic / OpenAI / Google / DeepSeek / Mistral / xAI / Ollama / OpenAI-compatible / Codex CLI / Claude Code / Antigravity CLI / GitHub Copilot CLI / Pi / Qwen Code / OpenCode / Google Cloud OAuth / OpenRouter OAuth / Hugging Face OAuth）|
 | Markdown | unified / remark / rehype + gray-matter（frontmatter）+ rehype-pretty-code（Shiki 高亮）+ @uiw/react-md-editor |
-| 其它 | simple-git（Vault git 提交）、pdf-parse、turndown（HTML → MD）、cytoscape（图可视化）、zod（Schema）|
+| 其它 | simple-git（Vault git 提交）、PDF.js 6（`pdfjs-dist`）、turndown（HTML → MD）、cytoscape（图可视化）、zod（Schema）|
 
 ---
 
@@ -212,7 +212,7 @@ LLM 配置存放于 `llm-config.json`（参考 `llm-config.example.json`；纯�
 | `npm run db:migrate` | drizzle-kit 应用迁移 |
 | `npm run db:migrate-subjects` | 一次性脚本：legacy DB/vault → subject-aware（备份 → backfill → git mv）|
 | `npm run db:rebuild` | 灾难恢复：从 vault 全量重建 SQLite 缓存（`scripts/rebuild-cache.ts`，运行前自动抢 vault 写锁，抢不到会报错提示先停 worker）|
-| `npm run db:backfill-source-presentation` | 存量回填：为 Ingest 联网核查导入的 `web-*.md` 网页快照补写标题/描述（`scripts/backfill-source-presentation.ts`，支持 `--dry-run` / `--force`，只写展示字段、可重复执行）|
+| `npm run db:backfill-source-presentation` | 存量回填：为 Ingest 联网核查导入的 `web-*.md` 网页快照补写标题/描述（`scripts/backfill-source-presentation.ts`，支持 `--dry-run` / `--force`，只写展示字段、可重复执行。按来源声明解码，损坏文件逐份告警并跳过）|
 | `npm run eval:retrieval` | 检索评估基线：临时 DB/vault 上跑 FTS / 向量 / 混合 RRF 三路 recall@5/10 + MRR（`scripts/eval-retrieval.ts` + `scripts/fixtures/retrieval-golden.json`，未配置 embedding 时向量路跳过、混合路退化为纯 FTS）|
 | `npm run eval:comprehensibility` | 可理解性评估：对指定页面 md 文件按五维 rubric（难点展开/案例走通/推理连贯/术语先定义/结构）LLM 逐页打分，支持 `--out`/`--label`/`--compare`（`scripts/eval-comprehensibility.ts`，指标纯函数在 `src/server/eval/comprehensibility-metrics.ts`，基线留底 `docs/eval-baselines/`）|
 

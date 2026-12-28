@@ -59,11 +59,11 @@ export function TaskActions({ task, challenge, restartWarning, onChallengeChange
         return;
       }
       // 只接受用户实际确认的动作，迟到的失败原因不能让普通重试自动变成付费重跑。
-      const res = await api('/api/jobs/' + encodeURIComponent(task.id) + '/retry', ingestRetryRequest(op === 'restart'));
+      const res = await api('/api/jobs/' + encodeURIComponent(task.id) + '/retry', ingestRetryRequest(op === 'restart' ? warning : undefined));
       const body = await res.json().catch(() => null);
       if (!res.ok) {
-        const reason = ingestRestartWarning(body?.code);
-        if (reason && op === 'retry') return reason;
+        const reason = ingestRestartWarning(body?.code, body?.reason);
+        if (reason && (op === 'retry' || reason !== warning)) return reason;
         if (body?.error === 'source-unavailable') throw Error(t('ingest.sourceUnavailable'));
         if (body?.error === 'in-flight') throw Error(t('ingest.sourceBusy'));
         throw Error(typeof body?.error === 'string' ? body.error : t('tasks.actionFailed'));
@@ -86,7 +86,7 @@ export function TaskActions({ task, challenge, restartWarning, onChallengeChange
     if (confirm) back.current?.focus();
     else if (last.current) trigger.current?.focus();
     last.current = confirm;
-  }, [confirm]);
+  }, [confirm, warning]);
   function choose(next: Action | undefined) {
     if (action.isPending) return;
     action.reset();

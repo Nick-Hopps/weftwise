@@ -1,4 +1,6 @@
 import http from 'node:http';
+import { createDocument, impl } from '@mixmark-io/domino';
+import { charsetParameter, decodeSourceBytes } from './source-decoding';
 import https from 'node:https';
 import type { IncomingHttpHeaders } from 'node:http';
 import { createHash } from 'node:crypto';
@@ -10,6 +12,16 @@ import {
 } from './url-safety';
 
 export { validateHttpUrl } from './url-safety';
+
+/** 缺失 MIME 时复用解析器的标准元素集合，避免遗漏没有闭合标签的空元素。 */
+function looksLikeHtml(content: string): boolean {
+  if (/<!--|<!doctype\s+html\b|<\/[a-z][\w:-]*\s*>/i.test(content)) return true;
+  const doc = createDocument('');
+  for (const [, name] of content.matchAll(/<([a-z][a-z0-9-]*)(?=[\s/>])/gi)) {
+    if (/^(?:math|svg)$/i.test(name) || !(doc.createElement(name) instanceof impl.HTMLUnknownElement)) return true;
+  }
+  return false;
+}
 
 /** URL 抓取守卫常量：总超时 10s、响应体上限 5MB、重定向最多 5 跳。 */
 export const URL_FETCH_TIMEOUT_MS = 10_000;
@@ -61,7 +73,7 @@ export class UrlAuthenticationRequiredError extends Error {
 
 /**
  * content-type → 保存扩展名分派。存 .html 让现有 turndown html-parser 接管；
- * null 表示非文本类型，调用方应拒绝。未声明 content-type 的按 html 处理（多数网页）。
+ * null 表示非文本类型，调用方应拒绝。未声明 content-type 时由调用方核对正文标记。
  */
 export function extensionForContentType(contentType: string): '.html' | '.md' | '.txt' | null {
   const ct = contentType.split(';')[0]!.trim().toLowerCase();
@@ -98,7 +110,7 @@ export function deriveUrlFilename(url: string, ext: string): string {
 export async function fetchUrlSource(
   rawUrl: string,
   options: FetchUrlSourceOptions = {},
-): Promise<{ filename: string; content: string }> {
+): Promise<{ filename: string; content: string; baseUrl?: string }> {
   const timeoutMs = options.timeoutMs ?? URL_FETCH_TIMEOUT_MS;
   const maxRedirects = options.maxRedirects ?? MAX_URL_REDIRECTS;
   const transport = options.transport ?? nodeRequestTransport;
@@ -153,6 +165,10 @@ export async function fetchUrlSource(
         throw new Error(`Fetch failed: HTTP ${response.status}`);
       }
 
+      if (response.status === 206 || response.headers['content-range']) {
+        close();
+        throw new Error('网页仅返回了部分正文，无法完整采集。');
+      }
       const contentType = response.headers['content-type'] ?? '';
       const contentEncoding = response.headers['content-encoding']?.trim().toLowerCase();
       if (contentEncoding && contentEncoding !== 'identity') {
@@ -188,9 +204,17 @@ export async function fetchUrlSource(
         throw error;
       }
 
+      if (declared !== null && total !== declared) {
+        throw new Error('网页响应不完整，实际字节数与 Content-Length 不一致。');
+      }
+      const content = decodeSourceBytes(Buffer.concat(chunks, total), 'page' + ext, charsetParameter(contentType));
+      // 无声明时也要处理片段页的隐藏内容、脚本和相对引用。保留纯文本中的单个 <value> 等术语。
+      const plain = !contentType.trim() && !looksLikeHtml(content);
       return {
-        filename: deriveUrlFilename(originalUrl, ext),
-        content: Buffer.concat(chunks, total).toString('utf-8'),
+        filename: deriveUrlFilename(originalUrl, plain ? '.txt' : ext),
+        content,
+        // 只供相对链接解析，去掉重定向可能携带的签名和片段。
+        baseUrl: target.url.origin + target.url.pathname,
       };
     }
   } catch (error) {

@@ -679,7 +679,7 @@ export async function approvePendingAction(input: {
   ) {
     const overridden = {
       ...(payload as Record<string, unknown>),
-      brief: input.payloadOverride.brief.trim(),
+      brief: input.payloadOverride.webSearch ? input.payloadOverride.brief.trim() : input.payloadOverride.brief,
       webSearch: input.payloadOverride.webSearch,
     };
     const overriddenHash = hashPendingActionPayload({
@@ -829,22 +829,23 @@ export async function approvePendingAction(input: {
           const research = replanned.workflowInput.payload;
           // 旧卡片（payload 无 brief/webSearch 字段）仍按当年语义联网研究
           const legacy = research.brief === undefined && research.webSearch === undefined;
-          const brief = research.brief?.trim() ?? '';
+          const brief = research.brief ?? '';
           if (legacy || research.webSearch) {
+            const searchBrief = brief.trim();
             finalizeWorkflowStartAction({
               actionId: input.id,
               subjectId: input.subject.id,
               type: 'research',
               params: {
                 topic: research.topic,
-                ...(brief ? { brief } : {}),
+                ...(searchBrief ? { brief: searchBrief } : {}),
                 subjectId: input.subject.id,
               },
               nowIso,
             });
             break;
           }
-          if (!brief) {
+          if (!brief.trim()) {
             throw new Error('Research brief is empty; write one or enable web search.');
           }
           const enqueued = enqueuePromptIngest({

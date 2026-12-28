@@ -56,6 +56,67 @@ function jsonRequest(body: unknown) {
 }
 
 describe('POST /api/ingest', () => {
+  it('粘贴 HTML 采用实际存储的 UTF-8，不能再次按原网页编码读取', async () => {
+    const subjects = await import('@/server/db/repos/subjects-repo');
+    const sources = await import('@/server/db/repos/sources-repo');
+    const { loadSourceForIngest } = await import('@/server/sources/source-loader');
+    const { getRawSourceBuffer, getRawSourceContent } = await import('@/server/sources/source-store');
+    const { POST } = await import('../route');
+    const subject = subjects.getBySlug('general')!;
+    mocks.resolveSubject.mockReturnValue({ subject, error: null });
+    const text = '<meta charset="gbk"><p>中文数据对照</p>';
+    const result = await POST(jsonRequest({ filename: 'page.html', text }));
+    const source = sources.getSource((await result.json()).sourceId)!;
+    expect((await loadSourceForIngest(source, subject.slug)).cleanText).toBe('中文数据对照');
+    expect(getRawSourceBuffer(subject.slug, source.filename)).toEqual(Buffer.from(text));
+    expect(getRawSourceContent(subject.slug, source.filename, source.metadataJson)).toBe(text);
+  });
+
+  it('multipart 显式字符集随原件保存，完全相同的字节但不同的编码声明不能误用同一任务', async () => {
+    const subjects = await import('@/server/db/repos/subjects-repo');
+    const sources = await import('@/server/db/repos/sources-repo');
+    const { loadSourceForIngest } = await import('@/server/sources/source-loader');
+    const { readSourceDocuments } = await import('@/server/sources/source-reader');
+    const { POST } = await import('../route');
+    const subject = subjects.getBySlug('general')!;
+    mocks.resolveSubject.mockReturnValue({ subject, error: null });
+    async function upload(type: string) {
+      const form = new FormData();
+      form.set('file', new File([Buffer.from('d6d0cec4', 'hex')], 'same.txt', { type }));
+      const result = await POST(new NextRequest('http://localhost/api/ingest', { method: 'POST', body: form }));
+      return sources.getSource((await result.json()).sourceId)!;
+    }
+    const declared = await upload('text/plain; charset=gbk');
+    const again = await upload('text/plain; charset=gb2312');
+    expect(again.id).toBe(declared.id);
+    expect(readSourceDocuments(subject, [declared])[0].text).toBe('中文');
+    expect((await loadSourceForIngest(declared, subject.slug, { expectedContentHash: declared.contentHash })).cleanText).toBe('中文');
+    const unknown = await upload('text/plain');
+    expect(unknown.id).not.toBe(declared.id);
+    await expect(loadSourceForIngest(unknown, subject.slug)).rejects.toThrow(/UTF-8/);
+  });
+
+  it('拒绝非法 JSON 字节、截断的粘贴字符和含 NUL 的简报，不创建任务', async () => {
+    const subjectsRepo = await import('@/server/db/repos/subjects-repo');
+    const { getRawDb } = await import('@/server/db/client');
+    const { POST } = await import('../route');
+    mocks.resolveSubject.mockReturnValue({ subject: subjectsRepo.getBySlug('general')!, error: null });
+    const damaged = new NextRequest('http://localhost/api/ingest', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: Buffer.concat([Buffer.from('{"filename":"x.txt","text":"a'), Buffer.from([0x80]), Buffer.from('"}')]),
+    });
+    for (const req of [
+      damaged, jsonRequest({ filename: 'x.txt', text: '数值 2\ud800' }),
+      jsonRequest({ prompt: '用户\0简报', topic: '研究' }),
+    ]) {
+      const response = await POST(req);
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toContain('UTF-8');
+    }
+    expect(getRawDb().prepare('SELECT id FROM jobs').all()).toHaveLength(0);
+    expect(getRawDb().prepare('SELECT id FROM sources').all()).toHaveLength(0);
+  });
+
   it('text source 与 ingest job 原子落地，且忽略客户端伪造 provenance', async () => {
     const subjectsRepo = await import('@/server/db/repos/subjects-repo');
     const { getRawDb } = await import('@/server/db/client');
@@ -80,6 +141,22 @@ describe('POST /api/ingest', () => {
       filename: 'hello.md',
       subjectId: subject.id,
     });
+  });
+
+  it('按用户确认的简报原文落盘和读回，保留首行缩进、末尾换行和类似文件头的指令', async () => {
+    const subjects = await import('@/server/db/repos/subjects-repo');
+    const { getSource } = await import('@/server/db/repos/sources-repo');
+    const { getRawSourceBuffer } = await import('@/server/sources/source-store');
+    const { loadSourceForIngest } = await import('@/server/sources/source-loader');
+    const { POST } = await import('../route');
+    const subject = subjects.getBySlug('general')!;
+    mocks.resolveSubject.mockReturnValue({ subject, error: null });
+    for (const prompt of ['    x = 10**-3\n    print(x)\n', '---\ntitle: 只研究 2021 年\n---\n目标 28.3 分\n']) {
+      const response = await POST(jsonRequest({ prompt, topic: '实验' }));
+      const source = getSource((await response.json()).sourceId)!;
+      expect(getRawSourceBuffer(subject.slug, source.filename)).toEqual(Buffer.from(prompt));
+      expect((await loadSourceForIngest(source, subject.slug)).cleanText).toBe(prompt);
+    }
   });
 
   it('prompt 分支：缺 topic → 400；正常 → prompt source + 单源 ingest job，忽略客户端 provenance', async () => {

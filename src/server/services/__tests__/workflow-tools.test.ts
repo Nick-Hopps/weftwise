@@ -138,6 +138,9 @@ describe('workflow plan', () => {
   });
 
   it('Research 已带 brief 时不再生成；brief 生成失败时留空不阻断预览', async () => {
+    const brief = '    示例代码\n    a = 7\n';
+    await expect(planWorkflowResearch(subject, { topic: 'SQLite', brief, webSearch: false }))
+      .resolves.toMatchObject({ research: { brief, webSearch: false } });
     await expect(planWorkflowResearch(subject, { topic: 'SQLite', brief: '用户改过的简报', webSearch: true }))
       .resolves.toMatchObject({ research: { brief: '用户改过的简报', webSearch: true } });
     expect(mocks.generateBriefs).not.toHaveBeenCalled();

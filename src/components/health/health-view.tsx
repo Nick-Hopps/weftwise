@@ -974,11 +974,11 @@ export function HealthView() {
     const origin = captureOrigin();
     if (!isCurrentOrigin(origin) || origin.scope !== 'subject') return;
     setBriefDialog({ ...dialog, confirming: true });
-    const brief = dialog.brief.trim();
+    const brief = dialog.brief;
     let jobId: string | null = null;
     try {
       jobId = dialog.webSearch && webSearchConfigured !== false
-        ? await startResearch(dialog.topic, dialog.source, { brief, findingId: dialog.findingId })
+        ? await startResearch(dialog.topic, dialog.source, { brief: brief.trim(), findingId: dialog.findingId })
         : await startPromptIngest(dialog.topic, brief, dialog.findingId, origin);
     } finally {
       if (jobId) {

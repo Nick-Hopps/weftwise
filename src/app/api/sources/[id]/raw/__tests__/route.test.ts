@@ -26,6 +26,17 @@ afterEach(() => {
 });
 
 describe('GET /api/sources/[id]/raw', () => {
+  it('原件存在但不能严格解码时返回明确错误，不能报告缺失或返回乱码', async () => {
+    const subjects = await import('@/server/db/repos/subjects-repo');
+    const { saveRawSource } = await import('@/server/sources/source-store');
+    const source = saveRawSource(subjects.getBySlug('general')!, 'broken.txt', Buffer.from([0xe4, 0xb8]));
+    const { GET } = await import('../route');
+    const result = await GET(new NextRequest('http://localhost/api/sources/' + source.id + '/raw'),
+      { params: Promise.resolve({ id: source.id }) });
+    expect(result.status).toBe(422);
+    expect((await result.json()).error).toContain('UTF-8');
+  });
+
   it('URL Source 临时重定向到持久化的 originUrl', async () => {
     const subjectsRepo = await import('@/server/db/repos/subjects-repo');
     const { saveUrlSource } = await import('@/server/sources/source-store');

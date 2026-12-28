@@ -1,5 +1,5 @@
 import * as queue from './queue';
-import { deferIngestPublication, interruptedIngests, writeForAttempt } from '../db/repos/jobs-repo';
+import { deferIngestPublication, interruptedIngests, isIngestRestartCode, writeForAttempt } from '../db/repos/jobs-repo';
 import * as events from './events';
 import { cancelJobWithEvent, completeJobWithEvent, recordTransition } from './transition';
 import type { Job } from '@/lib/contracts';
@@ -131,6 +131,7 @@ const NON_RETRYABLE_ERROR_NAMES = new Set([
   'WriterConflictError',
   'IngestPageConflictError',
   'InvalidIngestPlanError',
+  'SourceInputError',
   'AgentCancelled',
   'SubjectError',
 ]);
@@ -280,7 +281,7 @@ async function runJob(job: Job): Promise<void> {
     const errorData: Record<string, unknown> = { error: errorMessage };
     if (error && typeof error === 'object') {
       const e = error as Record<string, unknown>;
-      if (e.code === 'ingest-page-changed' || e.code === 'ingest-invalid-plan') errorData.code = e.code;
+      if (isIngestRestartCode(e.code)) errorData.code = e.code;
       if (e.finishReason) errorData.finishReason = e.finishReason;
       if (e.usage) errorData.usage = e.usage;
     }

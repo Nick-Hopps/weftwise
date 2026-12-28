@@ -1,11 +1,13 @@
 import path from 'path';
+import type { RootContent } from 'mdast';
+import { createArticleParser } from '@/lib/article-toc';
+import { isPdfTableValue } from './parsers/pdf-layout';
 
 /**
  * 切分前的按来源预清洗。
  * - markdown（md/html→turndown 产物）：已结构化，仅做最小归一化，避免破坏标题/代码块。
- * - text（txt 等）：NFKC（保留全角标点）+ 空白归一化。
- * - pdf（pdf-parse 产物）：完整清洗链——假换行/连字符断词/页眉页脚会破坏
- *   「按 \n\n 切段落」的前提，必须先修复。
+ * - text（txt 等）：保留单位、分数和结构化空白。
+ * - pdf（PDF.js 位置还原后的文字）：保留分页、表格行和上下标，合并段落内断行与断词。
  */
 export type CleanerKind = 'markdown' | 'text' | 'pdf';
 
@@ -17,33 +19,45 @@ export function cleanerKindFor(filename: string): CleanerKind {
 }
 
 export function cleanSourceText(raw: string, kind: CleanerKind): string {
-  if (kind === 'markdown') {
-    // 最小清洗：不折叠行内空格（保护代码块/表格），只归一化行尾与过量空行
-    // 空行收缩与其它分支统一为 \n\n：三连换行在 markdown 渲染无语义，留着会让 chunker 产生空段
-    return raw.replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-  }
+  if (kind === 'markdown') return cleanMarkdown(raw.replace(/\r\n?/g, '\n'));
   if (kind === 'text') {
-    // 与 pdf 一致：CRLF 归一化 + 保留全角标点（中文排版），仅归一化全角字母数字等
-    return normalizeWhitespace(nfkcPreservingFullwidthPunct(raw.replace(/\r\n?/g, '\n')));
+    const text = raw.replace(/\r\n?/g, '\n');
+    // 只对简单行文保留旧的折叠规则。代码、引号、表格及单位等不能做整段 NFKC。
+    if (!/^[\p{Letter}\p{Number}（），。！？、 ]+$/u.test(text) || /^ | $/.test(text)) return text;
+    const normalized = text.replace(/[Ａ-Ｚａ-ｚ０-９]+/g, s => s.normalize('NFKC'));
+    return /\p{Number}/u.test(text) ? normalized : normalized.replace(/ {2,}/g, ' ');
   }
   // pdf 完整清洗链（顺序敏感）
-  let text = nfkcPreservingFullwidthPunct(raw.replace(/\r\n?/g, '\n'));
+  // 只折叠全角字母数字、半角假名及连字。对整段做 NFKC 会把 10² 变成 102。
+  let text = raw.replace(/\r\n?/g, '\n').normalize('NFC')
+    .replace(/[\uFF10-\uFF19\uFF21-\uFF3A\uFF41-\uFF5A\uFF61-\uFF9F\uFB00-\uFB06]+/g, s => s.normalize('NFKC'));
   text = text.replace(/\u00AD/g, ''); // 软连字符（不可见，必须用转义写法）
-  text = text.replace(/([A-Za-z])-\n([a-z])/g, '$1$2'); // 行尾连字符断词
-  text = stripRepeatedShortLines(text); // 页眉页脚 / 页码
+  text = text.includes('\f') ? text.replace(/\f/g, '\n\n') : stripNumberedHeaders(text);
   text = mergeSoftNewlines(text); // 软换行合并
   return normalizeWhitespace(text);
 }
 
-/**
- * NFKC 归一化，但保留全角标点段（！（）：；？｛｝等）。
- * 直接 NFKC 会把全角标点折叠成半角，破坏中文排版，
- * 也使行尾全角括号失去 CJK 身份、行合并时被误插空格。
- * 全角字母数字（Ａ→A）与半角片假名（ｱ→ア）仍正常归一化。
- * 保留段：U+FF01-FF0F / U+FF1A-FF20 / U+FF3B-FF40 / U+FF5B-FF60。
- */
-function nfkcPreservingFullwidthPunct(text: string): string {
-  return text.replace(/[^\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF60]+/g, (seg) => seg.normalize('NFKC'));
+const markdown = createArticleParser(true, { frontmatter: false });
+
+/** 只收拢普通段落间的空行。代码、公式和原生 HTML 的边界由文章语法确定，包含列表内的块。 */
+function cleanMarkdown(text: string): string {
+  if (!text.includes('\n\n\n')) return text;
+  let offset = 0;
+  const pieces: string[] = [];
+  function keep(block: RootContent) {
+    if (block.type === 'list' || block.type === 'listItem' || block.type === 'blockquote' || block.type === 'footnoteDefinition') {
+      block.children.forEach(keep);
+    } else if (block.type === 'code' || block.type === 'math' || block.type === 'html') {
+      const start = block.position?.start.offset;
+      const end = block.position?.end.offset;
+      if (start === undefined || end === undefined) return;
+      pieces.push(text.slice(offset, start).replace(/\n{3,}/g, '\n\n'), text.slice(start, end));
+      offset = end;
+    }
+  }
+  markdown.parse(text).children.forEach(keep);
+  pieces.push(text.slice(offset).replace(/\n{3,}/g, '\n\n'));
+  return pieces.join('');
 }
 
 /** 行尾出现这些字符视为「句子/段落收尾」，换行保留 */
@@ -66,11 +80,54 @@ function joinSoftLines(a: string, b: string): string {
   return CJK_CHAR.test(last) && CJK_CHAR.test(first) ? a + b : `${a} ${b}`;
 }
 
+/** 只保护能辨出多列的连续数表。单列短行仍可能是公式的上下标或正文里的年份。 */
+function numericTableRows(lines: string[]): Uint8Array {
+  const rows = new Uint8Array(lines.length);
+  let start = 0;
+  let end = 0;
+  let width = 0;
+  let labeled = 0;
+  let firstLabel: string | undefined;
+  let confirmed = false;
+  for (let i = 0; i <= lines.length; i++) {
+    const value = lines[i]?.trim();
+    const cells = value ? value.split(/\s+/) : [];
+    // 按单元格辨认数字，保留科学计数法、单位、比较符和缺值标记。已有明确列距时也容许行名。
+    const numeric = cells.filter(isPdfTableValue).length;
+    // 没有可分列的表头时，由多个不同行名后面的等宽数据确认列数。
+    if ((width < 2 || (!confirmed && cells.length > width))
+      && cells.length > 1 && numeric === cells.length - 1 && !/\p{N}/u.test(cells[0])) {
+      width = cells.length;
+      firstLabel = cells[0];
+      labeled = 0;
+    }
+    const aligned = width >= 2 && cells.length <= width && numeric >= cells.length - 1;
+    if (cells.length && (numeric === cells.length || aligned)) {
+      // 孤立文字也可能是下一段开头，只有后续多列行能确认它是缺值的行名。
+      if (cells.length > 1) {
+        if (cells.length === width) labeled++;
+        if (numeric === cells.length || (labeled >= 2 && firstLabel !== cells[0])) confirmed = true;
+        end = i + 1;
+      } else if (numeric > 0 && end === i && end > start) end = i + 1;
+      continue;
+    }
+    if (confirmed && end > start) rows.fill(1, start, value ? end : i);
+    start = i + 1;
+    end = start;
+    width = cells.length;
+    labeled = 0;
+    firstLabel = undefined;
+    confirmed = !!value?.includes('\t');
+  }
+  return rows;
+}
+
 function mergeSoftNewlines(text: string): string {
   const lines = text.split('\n');
+  const numericRows = numericTableRows(lines);
   const paragraphs: string[] = [];
   let buf = '';
-  for (const line of lines) {
+  for (const [i, line] of lines.entries()) {
     const trimmed = line.trim();
     if (!trimmed) {
       if (buf) {
@@ -79,8 +136,17 @@ function mergeSoftNewlines(text: string): string {
       }
       continue;
     }
-    if (!buf) {
+    // PDF.js 有时把整行紧凑数表合成一个片段，列间只剩普通空格。保留行界，避免空值错列。
+    const sparse = /^\t|\t\t/.test(line);
+    if (sparse || trimmed.includes('\t') || numericRows[i]) {
+      if (buf) paragraphs.push(buf);
+      // 连续或开头的制表符代表缺失的列，压成空格就无法区分数值属于哪一列。
+      paragraphs.push(sparse ? line : trimmed.replace(/\t/g, ' '));
+      buf = '';
+    } else if (!buf) {
       buf = trimmed;
+    } else if (/[A-Za-z]-$/.test(buf) && /^[a-z]/.test(trimmed)) {
+      buf = buf.slice(0, -1) + trimmed;
     } else if (SENTENCE_END.test(buf)) {
       paragraphs.push(buf);
       buf = trimmed;
@@ -92,31 +158,30 @@ function mergeSoftNewlines(text: string): string {
   return paragraphs.join('\n\n');
 }
 
-function stripRepeatedShortLines(text: string): string {
+/** 兼容没有显式分页的纯文本输入，只接受贯穿全文的同一页眉和连续尾页码。 */
+function stripNumberedHeaders(text: string): string {
+  if (text.includes('\n\n')) return text;
   const lines = text.split('\n');
-  const counts = new Map<string, number>();
-  for (const line of lines) {
-    const t = line.trim();
-    if (t && t.length <= 40) counts.set(t, (counts.get(t) ?? 0) + 1);
+  const header = lines[0].trim();
+  if (header.length > 40 || !/\p{L}{2}/u.test(header)) return text;
+  let start = 0;
+  let page = 1;
+  const bodies: string[] = [];
+  for (let i = 1; i <= lines.length; i++) {
+    if (i !== lines.length && lines[i].trim() !== header) continue;
+    if (i - start < 3 || lines[i - 1].trim() !== String(page)) return text;
+    bodies.push(lines.slice(start + 1, i - 1).join('\n'));
+    start = i;
+    page++;
   }
-  return lines
-    .filter((line) => {
-      const t = line.trim();
-      if (!t) return true;
-      if (/^\d{1,4}$/.test(t)) return false; // 纯页码
-      // 跨页高频重复短行（页眉页脚）。≥3 次才剥除：宁可放过 1-2 页短文档的页眉，
-      // 也不误删恰好重复两次的正文短行（内容丢失比噪声更糟）
-      return (counts.get(t) ?? 0) < 3;
-    })
-    .join('\n');
+  return bodies.length >= 3 ? bodies.join('\n\n') : text;
 }
 
 function normalizeWhitespace(text: string): string {
   return text
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '') // 控制字符（不含 \t \n \r）
-    .replace(/\t/g, ' ')
     .replace(/ {2,}/g, ' ')
     .replace(/ +\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
-    .trim();
+    .replace(/^[ \n]+|[ \n]+$/g, '');
 }

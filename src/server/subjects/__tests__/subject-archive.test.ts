@@ -82,6 +82,26 @@ function seedVault(slug: string) {
 }
 
 describe('export → import round-trip', () => {
+  it('长网页的完整正文随侧车往返，恢复 SQLite 展示字段时不复制正文', async () => {
+    const { subjectsRepo, sourcesRepo, exportSubjectArchive, importSubjectArchive } = await setup();
+    const origin = subjectsRepo.create({ slug: 'long-web', name: 'Web' });
+    seedVault(origin.slug);
+    const sidecar = {
+      id: 'page-long', kind: 'url', filename: 'article.html', contentHash: 'abc',
+      originUrl: 'https://example.org/a', title: '试验', readerText: 'a'.repeat(119_999),
+      readerTextTruncated: true, readerTextTail: '🧮 结论 0.0047',
+      chunks: [{ id: 'c0', text: '正文片段' }], linkedPages: ['alpha'],
+    };
+    const metadataPath = (slug: string) => join(vaultDir, '.llm-wiki', 'sources', slug, sidecar.id + '.json');
+    writeFileSync(metadataPath(origin.slug), JSON.stringify(sidecar));
+    const { subject } = await importSubjectArchive(exportSubjectArchive(origin), { slugOverride: 'copy-web' });
+    const cached = sourcesRepo.getSource(sidecar.id)!;
+    expect(cached.subjectId).toBe(subject.id);
+    expect(JSON.parse(cached.metadataJson)).toMatchObject({ kind: 'url', title: '试验', originUrl: sidecar.originUrl });
+    expect(cached.metadataJson).not.toMatch(/readerText|chunks|结论/);
+    expect(JSON.parse(readFileSync(metadataPath(subject.slug), 'utf8'))).toMatchObject(sidecar);
+  });
+
   it('导入为新 slug 后页面/来源/资产与原 subject 一致', async () => {
     const { subjectsRepo, pagesRepo, sourcesRepo, indexTouchedPages, exportSubjectArchive, importSubjectArchive } =
       await setup();

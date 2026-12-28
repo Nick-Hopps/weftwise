@@ -1,91 +1,33 @@
-import TurndownService from 'turndown';
+import { createDocument } from '@mixmark-io/domino';
+import { htmlContent, visibleHeading } from './html-content';
 import type { ParsedSource } from '../parser-registry';
 
-const turndown = new TurndownService({
-  headingStyle: 'atx',
-  codeBlockStyle: 'fenced',
-  bulletListMarker: '-',
-});
-turndown.remove(['script', 'style', 'noscript', 'template']);
-
-const HTML_ENTITY_RE = /&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi;
-
-function decodeHtmlEntities(value: string): string {
-  return value.replace(HTML_ENTITY_RE, (entity, body: string) => {
-    const normalized = body.toLowerCase();
-    if (normalized === 'amp') return '&';
-    if (normalized === 'lt') return '<';
-    if (normalized === 'gt') return '>';
-    if (normalized === 'quot') return '"';
-    if (normalized === 'apos') return "'";
-    if (normalized === 'nbsp') return ' ';
-    const radix = normalized.startsWith('#x') ? 16 : 10;
-    const digits = normalized.replace(/^#x?/, '');
-    const codePoint = Number.parseInt(digits, radix);
-    return Number.isFinite(codePoint)
-      && codePoint > 0
-      && codePoint <= 0x10ffff
-      && !(codePoint >= 0xd800 && codePoint <= 0xdfff)
-      ? String.fromCodePoint(codePoint)
-      : entity;
+/** 越界的字符引用按原文显示，避免 HTML 解析器把它们转换成不明字符。 */
+function preserveInvalidEntities(html: string) {
+  return html.replace(/&#(x[\da-f]+|\d+);/gi, (entity, digits: string) => {
+    const code = /^x/i.test(digits) ? Number.parseInt(digits.slice(1), 16) : Number.parseInt(digits, 10);
+    return code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? '&amp;' + entity.slice(1) : entity;
   });
 }
 
-function normalizeHtmlText(value: string): string {
-  return decodeHtmlEntities(value.replace(/<[^>]*>/g, ' '))
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function parseTagAttributes(tag: string): Record<string, string> {
-  const attributes: Record<string, string> = {};
-  const attributeRe = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-  for (const match of tag.matchAll(attributeRe)) {
-    const name = match[1]!.toLowerCase();
-    if (name === '<meta') continue;
-    attributes[name] = match[2] ?? match[3] ?? match[4] ?? '';
-  }
-  return attributes;
-}
-
-function readMetaContent(content: string, keys: string[]): string | undefined {
-  const wanted = new Set(keys.map((key) => key.toLowerCase()));
-  const tags = content.match(/<meta\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi) ?? [];
-  for (const tag of tags) {
-    const attributes = parseTagAttributes(tag);
-    const key = (attributes.name ?? attributes.property ?? '').toLowerCase();
-    if (!wanted.has(key) || !attributes.content) continue;
-    const value = normalizeHtmlText(attributes.content);
+function readMetaContent(doc: Document, keys: string[]): string | undefined {
+  for (const tag of Array.from(doc.head?.querySelectorAll('meta[content]') ?? [])) {
+    const key = tag.getAttribute('name') ?? tag.getAttribute('property') ?? '';
+    if (!keys.includes(key.toLowerCase())) continue;
+    const value = tag.getAttribute('content')?.replace(/\s+/g, ' ').trim();
     if (value) return value;
   }
   return undefined;
 }
 
-export function parseHtml(filename: string, content: string): ParsedSource {
-  const titleMatch = content.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  let webTitle = titleMatch ? normalizeHtmlText(titleMatch[1]) : '';
-
-  if (!webTitle) {
-    webTitle = readMetaContent(content, ['og:title', 'twitter:title']) ?? '';
-  }
-
-  // Fall back to first <h1>
-  if (!webTitle) {
-    const h1Match = content.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
-    if (h1Match) {
-      webTitle = normalizeHtmlText(h1Match[1]);
-    }
-  }
-
-  // Fall back to filename
+export function parseHtml(filename: string, content: string, baseUrl?: string): ParsedSource {
+  // 标题、展示说明和正文共用 DOM，注释、脚本和局部图形的标签均不能冒充文档元数据。
+  const doc = createDocument(preserveInvalidEntities(content));
+  const cleanText = htmlContent(doc, baseUrl);
+  const webTitle = doc.head?.querySelector('title')?.textContent?.replace(/\s+/g, ' ').trim()
+    || readMetaContent(doc, ['og:title', 'twitter:title']) || visibleHeading(doc);
   const title = webTitle || filename.replace(/\.[^.]+$/, '').replace(/[-_]/g, ' ');
-  const description = readMetaContent(content, [
-    'description',
-    'og:description',
-    'twitter:description',
-  ]);
-
-  const cleanText = turndown.turndown(content);
+  const description = readMetaContent(doc, ['description', 'og:description', 'twitter:description']);
 
   return {
     title,

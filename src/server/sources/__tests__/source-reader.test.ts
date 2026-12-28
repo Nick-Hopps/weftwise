@@ -34,6 +34,18 @@ describe('readPageSources URL Source', () => {
     }]);
   });
 
+  it('旧截断记录和拼接的历史片段仅可预览，不能冒充完整原文', async () => {
+    const { readUrlSourceIngestText, readUrlSourceReaderContent } = await import('../source-reader');
+    expect(readUrlSourceIngestText('src-url')).toBeUndefined();
+    mocks.getSourceMetadata.mockReturnValue({ chunks: [{ id: 'c0', text: '片段' }] });
+    expect(readUrlSourceIngestText('src-url')).toBeUndefined();
+    expect(readUrlSourceReaderContent('src-url').text).toBe('片段');
+    mocks.getSourceMetadata.mockReturnValue({ readerText: '旧的完整正文' });
+    expect(readUrlSourceIngestText('src-url')).toBe('旧的完整正文');
+    mocks.getSourceMetadata.mockReturnValue({ readerText: '缺了一半\ud83e', readerTextTruncated: true });
+    expect(readUrlSourceReaderContent('src-url')).toEqual({ text: '缺了一半', truncated: true });
+  });
+
   it('下发远程 sourceUrl，不读取或扫描本地 HTML', async () => {
     const { readPageSources } = await import('../source-reader');
 

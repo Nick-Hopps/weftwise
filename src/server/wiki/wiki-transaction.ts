@@ -460,7 +460,8 @@ export async function applyChangeset(
         }
       });
 
-      updateIndex();
+      // indexTouchedPages 先读主题再写页面。先取得写锁，避免 Web 入队使 WAL 读快照在升级时失效。
+      updateIndex.immediate();
 
       const affectedPaths = working.entries.map((e) => e.path);
       const stagePaths =

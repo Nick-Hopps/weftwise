@@ -17,7 +17,7 @@
 - **PendingAction 审批闭环**：`pending-action-service.ts` 规范化并哈希服务端 payload，批准前零写入/零生图；批准时原子 claim、重算 plan 与 `expectedPreHead`，陈旧返回 409 并刷新预览；workflow 启停与 `applied` 在同一 SQLite IMMEDIATE 事务提交。
 - **Health 处置与归因**：`remediation-service.ts` 对 `lintJobId` 做 CAS 与原子去重；`remediation-status.ts` 只移除已确认 `fixed` 的 finding，`skipped` / `failed` 留在未解决列表标注真实状态；Fix 写白名单对 `contradiction` 并入 `evidence[].pageSlug`，`missing-crossref` 复检走确定性 `hasSameSubjectLinkTo`，Curate 孤页归因走入链检查而非 `touchedSlugs`。
 - **Research 两段审批（Phase 2C）**：discovery 持久化稳定 run/candidate 快照 → 用户按 candidate ID 批准取文（`research-import-service` 置 `awaiting-ingest`）→ 用户确认已取文候选入队单个多源 `ingest` job；reconciler 幂等对账 delivery lineage 与逐 finding 终态。
-- **Ingest 收口边界**。`finalizeIngest` 取锁读取已提交清单后，先复核提前摘要是否已失败，再同时准备引用正文、排序摘要（最多 4 个）与旧页读取（最多 8 个）。只有 Tavily 引用（含未记服务的旧断点）在仍选用 Tavily 时才尝试提取全文，其余保留链接和摘要。等待准备完成并校验执行轮次后才保存来源。目录和学习路线共用定稿的标题、摘要和标签，同页更新保留的标题优先于计划。提交前按最新页面和清单修复排序，确定性渲染 `index.md` 与 `log.md`，经 `commitPending` 一次 Saga 提交。持锁核对目录、日志、主题名、阅读顺序与页面清单，元页输入变化时最多重算 4 次，不重新调用模型、抓取或保存来源。排序前在同一锁内读取清单与页面版本。提交时同时核对清单与存量页 `contentHash`，即使只改正文或 `pathSummary` 也保留已提交的相对顺序，只按建议插入本批新页。模型未排序或降级时按标题补齐。正文基准变动即停止该任务。
+- **Ingest 收口边界**。采集索引由 Saga 在同一写事务里读主题和写页面。并发入队的任务事件与索引写入顺序由 SQLite 串行，不能重跑模型来处理写锁冲突。`finalizeIngest` 取锁读取已提交清单后，先复核提前摘要是否已失败，再同时准备引用正文、排序摘要（最多 4 个）与旧页读取（最多 8 个）。只有 Tavily 引用（含未记服务的旧断点）在仍选用 Tavily 时才尝试提取全文，其余保留链接和摘要。等待准备完成并校验执行轮次后才保存来源。目录和学习路线共用定稿的标题、摘要和标签，同页更新保留的标题优先于计划。提交前按最新页面和清单修复排序，确定性渲染 `index.md` 与 `log.md`，经 `commitPending` 一次 Saga 提交。持锁核对目录、日志、主题名、阅读顺序与页面清单，元页输入变化时最多重算 4 次，不重新调用模型、抓取或保存来源。排序前在同一锁内读取清单与页面版本。提交时同时核对清单与存量页 `contentHash`，即使只改正文或 `pathSummary` 也保留已提交的相对顺序，只按建议插入本批新页。模型未排序或降级时按标题补齐。正文基准变动即停止该任务。
 
 ## 成员清单
 
@@ -25,14 +25,14 @@
 
 | 文件 | 职责 |
 |------|------|
-| `ingest-service.ts` | `'ingest'` handler 负责来源加载与版本复核、按执行轮次更新来源和切块、快照保存与失败补偿、预检、规划、按页衔接写作/增强/核查、断点续传、学习路线与 `finalizeIngest` 提交。按实际加载类型标记主题简报，规划和写作仍可读取，事实核查不作为资料使用。同一网址保存为一份快照，取不到全文时使用核查实际采用的各段摘录。增强或核查技能声明 Wiki 工具时仍逐阶段汇总整批草稿。仅含核查步骤的采集才恢复旧网页引用，关闭增强后续传只发布初稿，不提取旧网页或关联其来源。成功断点由 Worker 随终态清理，便于中断时恢复归属 |
+| `ingest-service.ts` | `'ingest'` handler 负责来源加载与版本复核、按执行轮次更新来源和切块、快照保存与失败补偿、预检、规划、按页衔接写作/增强/核查、断点续传、学习路线与 `finalizeIngest` 提交。确定的源或正文缺失、输入变更与预算不足直接停止，编号、文件名和估算数字不触发网络退避。所有资料在更新分块和调用模型前逐一检查清洗结果非空，并核对本任务保存的有序分块版本。研究候选首次分块前核对本轮取文的 `fetchedTextHashes`，防止同一网址在用户确认前后被另一轮取文覆盖。无从核实则先确认使用当前正文。从头采集、续传和预算预检均使用全文，旧多源断点可沿连续事件链核对。版本改变或无据可核时以 `ingest-pdf-changed` 或 `ingest-source-changed` 停止，保留断点。单网址有进度时抓取失败也保留来源。按实际加载类型标记主题简报，规划和写作仍可读取，事实核查不作为资料使用。同一网址保存为一份快照，取不到全文时使用核查实际采用的各段摘录。增强或核查技能声明 Wiki 工具时仍逐阶段汇总整批草稿。仅含核查步骤的采集才恢复旧网页引用，关闭增强后续传只发布初稿，不提取旧网页或关联其来源。成功断点由 Worker 随终态清理，便于中断时恢复归属 |
 | `ingest-page-turns.ts` | 按主题、页面和任务轮次一次登记写作顺序。重叠页只等更早登记的轮次，其余页面可随时推进。分发时每 250 ms 至多复查一次，过期时先收回执行权。空闲等待共用同一个计时器。首次读取正文或为排序读取旧页摘要时，与读页工具共用 `wiki/committed-pages.ts` 的 `readCommittedPage` 检查同页是否有未决操作、读取期间是否有新发布，必要时等写者交还锁后重读。恢复、读取缓存、获取初始页面清单、排序前和保存核查快照前短时持锁，只采用已提交的正文。等待同页和调用模型均不持锁。发布时复核，保留已提交的新正文。读取目标时遇到完整路径超长按无效计划处理，其他 I/O 错误保留原错误 |
-| `cancelled-ingest.ts` | `resumeStoppedIngest` 在 vault 锁和 SQLite 写事务内恢复原任务，正文冲突或存量计划无效时仅允许明确确认后从头采集。仅已取消任务可彻底删除。继续和删除均拒绝本任务仍在发布的请求，先持锁恢复其他未决发布。失败后再取消仍识别原冲突或无效计划的错误码，不能通过继续绕过确认。继续沿用 Research 交付检查，缺断点、单 URL 重抓或多源正文无法与断点匹配时需确认从头运行。单 URL 规划无效时即使有分块摘要也不能普通重试。删除核对原始来源和已保存的核查快照，保留共享来源及改过的文件，Git 失败恢复文件 |
+| `cancelled-ingest.ts` | `resumeStoppedIngest` 在 vault 锁和 SQLite 写事务内恢复原任务，正文冲突、存量计划无效或旧断点无法验证时仅允许明确确认后从头采集。仅已取消任务可彻底删除。继续和删除均拒绝本任务仍在发布的请求，先持锁恢复其他未决发布。失败后再取消仍识别原冲突、无效计划或资料分块不符的错误码，不能通过继续绕过确认。继续沿用 Research 交付检查，缺断点、单 URL 重抓或多源正文无法与断点匹配时需确认从头运行。无论是否有断点，都要在锁内按原始取文或分块版本核对研究快照，普通重跑确认不授权改用另一轮正文。人工继续多源任务时设置 `pendingSourceCheck`，若尚未验文就被另一任务改写，退回取消态保留断点。验文成功后清除此标记。单 URL 规划无效时即使有分块摘要也不能普通重试。删除核对原始来源和已保存的核查快照，保留共享来源及改过的文件，Git 失败恢复文件 |
 | `ingest-retry.ts` | 重试与继续共用的 Research 参数解析和失败回滚 URL 重建判定 |
-| `ingest-prep.ts` | 多源参数解析、按计划和实际提交页面计算来源归属、Ingest 预算预检、分块/内联阈值、单页 token 估算与续传折减纯函数 |
+| `ingest-prep.ts` | 多源参数解析，重复来源 ID 作为确定性输入错误。按计划和实际提交页面计算来源归属、Ingest 预算预检、分块/内联阈值、单页 token 估算与续传折减纯函数。已确认的研究简报与已取文的 HTML 直接切块。单 URL 和研究快照的稳定文件名都可能指向纯文本，禁止再次合并正文空行。重试核对与实际采集共用该入口 |
 | `ingest-preview.ts` | 只读采集快照服务：按优先级读取核查/增强/配图/初稿、来源对照摘录与已完成目录 |
 | `ingest-difficulty.ts` | 从 planner 计划条目提取并规范化概念难点先验（`extractDifficultyPriors`） |
-| `prompt-ingest-service.ts` | 提示词简报落盘为 `prompt` 来源并入队单源 `ingest` job |
+| `prompt-ingest-service.ts` | 校验简报编码并原样落盘为 `prompt` 来源并入队单源 `ingest` job |
 | `source-reingest.ts` | 孤儿来源重采集服务（可续传则原子 requeue，否则新建 `ingest` job） |
 | `reenrich-service.ts` | `'re-enrich'` handler。难点探针驱动三阶段流水线（`supplement` → `enricher` → `verify`），与采集共用[按原句核查的运行时](../agents/AGENTS.md)。缺少原始分块时不可用原文摘录修订转述。手改技能仍按已有最低版本兼容 |
 | `reenrich-enqueue.ts` | `validateReenrichTarget` 与 `enqueueReenrich` 无副作用入队 helper |
@@ -58,9 +58,9 @@
 | `conversation-title.ts` | 确定性会话标题派生纯函数 |
 | `page-write.ts` | 页面写入共享包装：系统页保护、create/update/patch/delete/metadata/link 与 embed 回填 |
 | `history-tools.ts` | History 时间线、diff 与前向 Saga 回滚规划/执行（API 与 Query 共用） |
-| `workflow-tools.ts` | Active Subject 脱敏任务状态与工作流启停/取消规划服务 |
+| `workflow-tools.ts` | Active Subject 脱敏任务状态与工作流启停/取消规划服务，非联网简报保留用户提供的缩进 |
 | `pending-action-payload.ts` | 审批 payload strict 规范化与 canonical SHA-256 hash |
-| `pending-action-service.ts` | PendingAction 创建预览、原子批准/拒绝与陈旧重算状态机 |
+| `pending-action-service.ts` | PendingAction 创建预览、原子批准/拒绝与陈旧重算状态机。未勾联网的研究卡片按用户确认的原文重算哈希并入队 |
 | `pending-action-finalizer.ts` | Embedding/工作流启停与 `action applied` 的 SQLite 原子最终化 |
 | `pending-action-maintenance.ts` | PendingAction TTL 过期、崩溃恢复、finalizer 重试与 GC |
 | `image-insert-service.ts` | `'image-insert'` handler：已批准 canonical 选区配图生成与页面/资产原子 Saga |
@@ -104,5 +104,5 @@
 | `research-provenance.ts` | Research 稳定 candidate ID、selection hash 与 finding snapshot 纯规则 |
 | `research-service.ts` | `'research'` handler：查询生成、按所选服务联网检索、triage 评分与 run/candidate 快照持久化 |
 | `research-approval-service.ts` | `ResearchRunView` 脱敏投影、原子批准/忽略/重取/重选/多源采集与失败重试服务 |
-| `research-import-service.ts` | `'research-import'` coordinator：按现有采集并发数提取已批准候选，逐项核对执行轮次、租约与来源授权。全部返回后才尝试转入 `awaiting-ingest`，保留 `remediationContext` |
+| `research-import-service.ts` | `'research-import'` coordinator：按现有采集并发数提取已批准候选，逐项核对执行轮次、租约与来源授权。保存完整解析正文，候选成功状态和本轮正文摘要同事务写入。全部返回后才尝试转入 `awaiting-ingest`，保留 `remediationContext` |
 | `research-provenance-reconciler.ts` | Delivery lineage、逐 source 页面归属与 finding 验证终态的幂等对账原语 |

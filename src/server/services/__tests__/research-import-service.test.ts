@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Job } from '@/lib/contracts';
+import { fetchedTextHash } from '../../sources/preview-version';
 
 vi.mock('../../git/git-service', () => ({
   listTrackedVaultFiles: vi.fn(async () => []),
@@ -117,6 +118,25 @@ function countIngestJobs(sqlite: { prepare: (sql: string) => { get: () => unknow
 }
 
 describe('runResearchImportJob（取文阶段）', () => {
+  it('长网页完整入库后才允许采集，阅读有界且保留末尾事实的来源', async () => {
+    const { subject, coordinator } = await setup(['https://example.com/long']);
+    const { runResearchImportJob } = await import('../research-import-service');
+    const { readUrlSourceReaderContent, readUrlSourceIngestText, readSourceDocuments } = await import('../../sources/source-reader');
+    const { getSource } = await import('../../db/repos/sources-repo');
+    const prefix = 'evidence '.repeat(13_333) + '09';
+    const text = prefix + '🧮 末行数值 0.00471';
+    const result = await runResearchImportJob(coordinator, vi.fn(), {
+      fetchUrlSource: async () => ({ filename: 'long.html', content: '<p>' + text + '</p>' }),
+    });
+    expect(result.deliveries[0].status).toBe('fetched');
+    const id = result.deliveries[0].sourceId!;
+    expect(readUrlSourceReaderContent(id)).toEqual({ text: prefix, truncated: true });
+    expect(readUrlSourceIngestText(id)).toBe(text);
+    const source = getSource(id)!;
+    expect(source.metadataJson).not.toContain('末行数值');
+    expect(readSourceDocuments(subject, [source])[0]).toMatchObject({ text: prefix, readerTextTruncated: true });
+  });
+
   it('按采集并发限制抓取，慢网页不阻塞其余候选，全部完成后才开放确认', async () => {
     const urls = ['a', 'b', 'c', 'd'].map(slug => 'https://example.com/' + slug);
     const { subject, repo, stored, coordinator } = await setup(urls);
@@ -386,6 +406,7 @@ describe('runResearchImportJob（取文阶段）', () => {
       { ...base, unexpected: true },
       { ...base, subjectId: 'other-subject' },
       { ...base, candidateIds: 'not-an-array' },
+      { ...base, fetchedTextHashes: { invalid: 'not-a-version' } },
     ]) {
       const malformed: Job = { ...coordinator, paramsJson: JSON.stringify(params) };
       await expect(service.runResearchImportJob(malformed, vi.fn(), { fetchUrlSource: fetch }))
@@ -459,6 +480,10 @@ describe('runResearchImportJob（取文阶段）', () => {
     expect(run.deliveries.map((delivery) => delivery.status)).toEqual(['fetched', 'fetched']);
     // 复用同一 source 行，不重复建 source
     expect(run.deliveries[1]!.sourceId).toBe(authDelivery.sourceId);
+    expect(JSON.parse(queue.get(newCoordinator.id)!.paramsJson).fetchedTextHashes).toEqual({
+      [run.deliveries[0].sourceId!]: fetchedTextHash('正文 a'),
+      [authDelivery.sourceId!]: fetchedTextHash('private 正文'),
+    });
   });
 
   it('source 落库失败时不留 source/sidecar，delivery 终结为 failed；一篇都没取到则不停 awaiting-ingest，由 reconciler 终结为 failed', async () => {
@@ -565,6 +590,7 @@ describe('startResearchIngest：确认后入队一个多源 ingest job', () => {
     expect(JSON.parse(job.paramsJson)).toEqual({
       subjectId: subject.id,
       sources: [{ sourceId: a!.sourceId, filename: expect.stringMatching(/\.html$/) }],
+      fetchedTextHashes: { [a!.sourceId!]: fetchedTextHash('正文 ' + a!.normalizedUrl) },
       filename: expect.any(String),
       researchProvenance: {
         runId: run.run.id,

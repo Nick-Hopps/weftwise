@@ -2,11 +2,10 @@ import path from 'path';
 import Link from 'next/link';
 import { getSource } from '@/server/db/repos/sources-repo';
 import { getById as getSubjectById } from '@/server/db/repos/subjects-repo';
-import { getRawSourceContent } from '@/server/sources/source-store';
 import { analyzeHtmlSafety } from '@/server/sources/html-safety';
 import { readUrlSourceReference } from '@/server/sources/url-source';
 import { readPromptSourceReference } from '@/server/sources/prompt-source';
-import { readUrlSourceReaderContent } from '@/server/sources/source-reader';
+import { readLocalSourceText, readUrlSourceReaderContent } from '@/server/sources/source-reader';
 import { SourceViewer } from '../../_components/source-viewer';
 import { PageSubjectSync } from '@/components/subjects/page-subject-sync';
 import { decodeRouteSegment } from '@/lib/route-params';
@@ -46,13 +45,11 @@ export default async function SourcePage({ params }: { params: Promise<{ id: str
 
   const urlReference = readUrlSourceReference(source);
   const format = urlReference ? 'html' : formatFor(source.filename);
-  const content =
-    !urlReference && (format === 'markdown' || format === 'text')
-      ? getRawSourceContent(subject.slug, source.filename) ?? undefined
-      : undefined;
+  const local = !urlReference && format !== 'pdf' ? readLocalSourceText(subject.slug, source) : undefined;
+  const content = format === 'markdown' || format === 'text' ? local?.content ?? undefined : undefined;
   const htmlSafety =
-    format === 'html' && !urlReference
-      ? analyzeHtmlSafety(getRawSourceContent(subject.slug, source.filename) ?? '')
+    format === 'html' && local && !local.encodingError
+      ? analyzeHtmlSafety(local.content ?? '')
       : undefined;
   const readerContent = urlReference
     ? readUrlSourceReaderContent(source.id)
@@ -66,6 +63,7 @@ export default async function SourcePage({ params }: { params: Promise<{ id: str
         id={source.id}
         filename={source.filename}
         format={format}
+        encodingError={local?.encodingError}
         content={content}
         htmlSafety={htmlSafety}
         sourceUrl={urlReference?.originUrl}

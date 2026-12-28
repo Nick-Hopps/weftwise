@@ -22,6 +22,26 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+it('重建索引后网页仍可全文采集，预览、余文和分块不复制到 SQLite 元数据', async () => {
+  const { getBySlug } = await import('../../db/repos/subjects-repo');
+  const { getSource } = await import('../../db/repos/sources-repo');
+  const { rebuildDatabaseFromVault } = await import('../../wiki/rebuild');
+  const store = await import('../source-store');
+  const { readUrlSourceIngestText } = await import('../source-reader');
+  const subject = getBySlug('general')!;
+  const { id } = store.saveUrlSource(subject, 'https://example.com/full');
+  const text = 'z'.repeat(119_999) + '🧮 tail 18.1';
+  store.updateUrlSourceReaderText(id, text);
+  store.updateSourceChunks(id, [{ id: 'c0', text: '片段备份', heading: '', tokenCount: 4 }]);
+  store.updateSourcePresentation(id, { title: '长网页' });
+  expect(rebuildDatabaseFromVault().sourcesFound).toBe(1);
+  const cached = getSource(id)!.metadataJson;
+  expect(cached.length).toBeLessThan(1024);
+  expect(JSON.parse(cached)).toMatchObject({ kind: 'url', originUrl: 'https://example.com/full', title: '长网页' });
+  expect(cached).not.toMatch(/readerText|chunks|tail 18.1/);
+  expect(readUrlSourceIngestText(id) === text).toBe(true);
+});
+
 describe('persistSourceAndEnqueueIngest', () => {
   it('在同一写事务中落地 source 与 pending ingest job', async () => {
     const subjectsRepo = await import('../../db/repos/subjects-repo');

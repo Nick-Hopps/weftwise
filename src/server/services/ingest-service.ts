@@ -17,10 +17,13 @@ import {
   normalizeSourcePresentation,
   type SourcePresentation,
 } from '../sources/source-presentation';
-import { chunkVersion } from '../sources/preview-version';
+import { previewVersions } from '../db/repos/checkpoints-repo';
+import { chunkVersion, fetchedTextHash, PdfChunkVersionError, SourceChunkVersionError } from '../sources/preview-version';
+import { cleanerKindFor } from '../sources/source-cleaner';
 import { persistIngestSnapshots } from '../sources/source-ingest-transaction';
 import { SourceChangedError } from '../sources/source-staleness';
-import { loadSourceForIngest } from '../sources/source-loader';
+import { loadSourceForIngest, type LoadedSourceForIngest } from '../sources/source-loader';
+import { SourceInputError } from '../sources/source-input-error';
 import { rollbackUnfetchedUrlSource } from '../sources/source-rollback';
 import { deriveUrlFilename, UrlAuthenticationRequiredError } from '../sources/url-fetcher';
 import {
@@ -44,7 +47,7 @@ import {
   renderBriefExpansionDirective,
 } from '../llm/prompts/prompt-context';
 import { readPromptSourceReference } from '../sources/prompt-source';
-import { readUrlSourceReaderContent } from '../sources/source-reader';
+import { readUrlSourceIngestText } from '../sources/source-reader';
 import { readUrlSourceReference } from '../sources/url-source';
 import { runPipeline, type PipelineStep } from '../agents/runtime/orchestrator';
 import { hybridRankSlugs } from '../search/hybrid-retrieval';
@@ -98,6 +101,9 @@ interface IngestParams {
   filename: string;
   sources?: IngestSourceRef[];
   resumeSourceVersions?: Record<string, string>;
+  fetchedTextHashes?: Record<string, string>;
+  /** 仅标识从手动继续入队到 Worker 第一次验文之间的窗口。 */
+  pendingSourceCheck?: boolean;
   resumeContentHash?: string;
   subjectId: string;
   sourceAuthGrantId?: string;
@@ -148,14 +154,21 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   if (!sourceId || !filename) throw new Error('Ingest job missing sourceId or filename');
 
   const subject = subjectsRepo.getById(subjectId);
-  if (!subject) throw new Error(`Subject ${subjectId} not found`);
+  if (!subject) throw new SourceInputError(`Subject ${subjectId} not found`);
 
   const sourcesForRun: IngestSourceRef[] = multiSources ?? [{ sourceId, filename }];
+  // 重试与租约接管都沿用 job.id。在覆盖来源分块前确认旧断点是否仍可用。
+  const checkpoint = loadCheckpoint(job.id, job.attemptCount);
+  const hadCheckpoint = checkpoint.hasAny();
+  // 旧多来源任务可由连续的分块事件核对，须先于本轮 ingest:start 读取。
+  const expected = params.resumeSourceVersions ?? (multiSources && hadCheckpoint
+    ? Object.fromEntries(previewVersions(job.id, true, 'resume')) : undefined);
+  let loadedSource: LoadedSourceForIngest | undefined;
   let loadedKind: 'raw' | 'url' | 'prompt' | 'multi';
   let prep: ReturnType<typeof prepareIngest>;
 
   if (multiSources) {
-    // 多源：正文已由 research-import 取文阶段写进 reader text；缺失即坏数据，不静默跳过。
+    // 多源必须读取完整快照。旧预览和推断重叠的历史片段只供阅读。
     emit('ingest:start', `Ingest started for subject ${subject.slug}`, {
       subject: subject.slug,
       attempt: job.attemptCount,
@@ -166,31 +179,26 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     const inputs = multiSources.map((ref) => {
       const source = sourcesRepo.getSource(ref.sourceId);
       if (!source || source.subjectId !== subject.id) {
-        throw new Error(`Source ${ref.sourceId} not found in subject ${subject.slug}`);
+        throw new SourceInputError(`Source ${ref.sourceId} not found in subject ${subject.slug}`);
       }
-      const reader = readUrlSourceReaderContent(ref.sourceId);
-      if (!reader.text) {
-        throw new Error(`Source ${ref.sourceId} (${ref.filename}) has no fetched text; refetch it before ingesting`);
+      const cleanText = readUrlSourceIngestText(ref.sourceId);
+      if (!cleanText) {
+        throw new SourceInputError(`网页 ${ref.filename} (${ref.sourceId}) 缺少完整正文，请重新获取后再采集。`);
       }
-      return { sourceId: ref.sourceId, filename: ref.filename, cleanText: reader.text };
+      // 首次分块前 URL 身份不足以证明正文未变。后续以任务保存或用户重新确认的分块为准。
+      if (!expected && params.researchProvenance
+          && params.fetchedTextHashes?.[ref.sourceId] !== fetchedTextHash(cleanText)) {
+        throw new SourceChunkVersionError();
+      }
+      return { sourceId: ref.sourceId, filename: ref.filename, cleanText };
     });
     emit('ingest:parsing', `Parsing ${inputs.length} fetched source(s)`);
     loadedKind = 'multi';
     prep = prepareIngest(inputs);
-    // 继续入队与取文之间，其他任务可能又更新了同一 URL。保留断点，回到取消态等待再次确认。
-    const expected = params.resumeSourceVersions;
-    if (expected && inputs.some(({ sourceId }) => expected[sourceId] !== chunkVersion(prep.chunksBySource[sourceId]))) {
-      throw new AgentCancelled();
-    }
-    if (!queue.writeForAttempt(job.id, job.attemptCount, () => {
-      for (const input of inputs) {
-        updateSourceChunks(input.sourceId, prep.chunksBySource[input.sourceId] ?? []);
-      }
-    })) throw new AgentCancelled();
   } else {
   const source = sourcesRepo.getSource(sourceId);
   if (!source || source.subjectId !== subject.id) {
-    throw new Error(`Source ${sourceId} not found in subject ${subject.slug}`);
+    throw new SourceInputError(`Source ${sourceId} not found in subject ${subject.slug}`);
   }
 
   emit('ingest:start', `Ingest started for subject ${subject.slug}`, {
@@ -204,7 +212,6 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   const sourceAuthGrant = sourceAuthGrantId
     ? readSourceAuthGrant(sourceAuthGrantId, { jobId: job.id, sourceId })
     : null;
-  let loadedSource;
   try {
     loadedSource = await loadSourceForIngest(source, subject.slug, {
       expectedContentHash: params.resumeContentHash,
@@ -240,6 +247,7 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     const willFailTerminally = decideJobFailureAction(error, job.attemptCount, MAX_RETRIES) === 'fail';
     if (
       !isResearchChild
+      && !hadCheckpoint
       && willFailTerminally
       && await rollbackUnfetchedUrlSource({ subject, source, jobId: job.id, attempt: job.attemptCount })
     ) {
@@ -257,18 +265,42 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   if (queue.isCancelRequested(job.id, job.attemptCount)) throw new AgentCancelled();
   // 先切块，再于同一写事务核验轮次并更新侧车，防止已取消的旧解析覆盖新采集或重建已删来源。
   loadedKind = loadedSource.kind;
-  prep = prepareIngest([{ sourceId, filename, cleanText: loadedSource.cleanText }]);
+  prep = prepareIngest([{ sourceId, filename, cleanText: loadedSource.cleanText, isPrompt: loadedKind === 'prompt' }]);
+  }
+
+  // 取文成功仍可能在去除页边和控制符后变空，不能让其余来源掩盖缺失正文。
+  if (sourcesForRun.some(ref => !prep.chunksBySource[ref.sourceId]?.length)) {
+    throw new SourceInputError('资料清洗后没有可采集的正文，请检查原件。');
+  }
+  const cachedPlan = checkpoint.getPlan();
+  if (cachedPlan !== undefined && ingestPlanPageCount(cachedPlan) === null) throw new InvalidIngestPlanError();
+  // 即使单 URL 重抓需要丢弃断点，也要先识别冲突，不能因自动重试额外消耗模型额度。
+  const pageBases = hadCheckpoint ? await loadCommittedPageBases(subject, job) : new Map<string, string | null>();
+  const sourceVersions = Object.fromEntries(
+    Object.entries(prep.chunksBySource).map(([id, chunks]) => [id, chunkVersion(chunks)]),
+  );
   if (!queue.writeForAttempt(job.id, job.attemptCount, () => {
-    if (loadedSource.kind === 'url') {
+    const changed = sourcesForRun.some(ref => expected?.[ref.sourceId] !== sourceVersions[ref.sourceId]);
+    // 多源点击继续后，另一项采集可能在排队期间改写共享快照，仍按原流程退回取消态。
+    if (multiSources && params.pendingSourceCheck && changed) throw new AgentCancelled();
+    if ((hadCheckpoint || (multiSources && expected)) && changed) {
+      if (loadedKind === 'raw' && cleanerKindFor(filename) === 'pdf') throw new PdfChunkVersionError();
+      throw new SourceChunkVersionError();
+    }
+    if (!hadCheckpoint || !params.resumeSourceVersions || params.pendingSourceCheck) {
+      sourcesRepo.recordIngestChunkVersions(job.id, sourceVersions);
+    }
+    if (loadedSource?.kind === 'url') {
       updateSourcePresentation(sourceId, {
         title: loadedSource.title,
         description: loadedSource.description,
       });
       updateUrlSourceReaderText(sourceId, loadedSource.cleanText);
     }
-    updateSourceChunks(sourceId, prep.chunksBySource[sourceId] ?? []);
+    for (const ref of sourcesForRun) {
+      updateSourceChunks(ref.sourceId, prep.chunksBySource[ref.sourceId]);
+    }
   })) throw new AgentCancelled();
-  }
 
   const budgetSnapshot = {
     maxSteps: getAgentMaxSteps(),
@@ -276,13 +308,6 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     maxParallelSubAgents: getAgentMaxParallelSubAgents(),
   };
 
-  // 断点续传：载入该 job 已有检查点（重试 = requeue 同一 job.id）
-  const checkpoint = loadCheckpoint(job.id, job.attemptCount);
-  const hadCheckpoint = checkpoint.hasAny();
-  const cachedPlan = checkpoint.getPlan();
-  if (cachedPlan !== undefined && ingestPlanPageCount(cachedPlan) === null) throw new InvalidIngestPlanError();
-  // 即使单 URL 重抓需要丢弃断点，也要先识别冲突，不能因自动重试额外消耗模型额度。
-  const pageBases = hadCheckpoint ? await loadCommittedPageBases(subject, job) : new Map<string, string | null>();
   const canReuseCheckpoint = loadedKind !== 'url';
   if (!canReuseCheckpoint && hadCheckpoint) {
     checkpoint.clear();
@@ -309,13 +334,11 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
     estimatedCost,
     ...((loadedKind === 'url' || loadedKind === 'multi') && {
       reuseSources: loadedKind === 'multi' && hadCheckpoint,
-      sourceVersions: Object.fromEntries(
-        Object.entries(prep.chunksBySource).map(([id, chunks]) => [id, chunkVersion(chunks)]),
-      ),
+      sourceVersions,
     }),
   });
   if (estimatedCost > budgetSnapshot.maxTokensPerJob) {
-    throw new Error(
+    throw new SourceInputError(
       `Estimated cost ~${estimatedCost} tokens exceeds budget agentMaxTokensPerJob=${budgetSnapshot.maxTokensPerJob}; ` +
       `raise it to >= ${Math.ceil(estimatedCost * 1.1)} in Settings and retry`,
     );

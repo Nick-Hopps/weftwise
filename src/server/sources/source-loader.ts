@@ -1,6 +1,8 @@
+import { SourceInputError } from './source-input-error';
 import type { Source } from '@/lib/contracts';
-import { parseSourceAsync, requiresBuffer } from './parser-registry';
-import { getRawSourceBuffer, getRawSourceContent } from './source-store';
+import { parseSource, parseSourceAsync, requiresBuffer } from './parser-registry';
+import { decodeSourceBytes, hasSourceBody, storedEncoding } from './source-decoding';
+import { getRawSourceBuffer, type getRawSourceContent } from './source-store';
 import { fetchUrlSource, type UrlFetchCredentials } from './url-fetcher';
 import { readUrlSourceReference } from './url-source';
 import { matchesSourceHash, SourceChangedError } from './source-staleness';
@@ -21,6 +23,11 @@ export interface LoadedSourceForIngest {
   description?: string;
 }
 
+function requireBody(text: string): string {
+  if (!hasSourceBody(text)) throw new SourceInputError('资料中没有可采集的正文，请检查文件或网页是否完整。');
+  return text;
+}
+
 /** worker 的唯一 Source 正文入口：URL 现场抓取，普通文件继续从 vault/raw 读取。 */
 export async function loadSourceForIngest(
   source: Source,
@@ -34,10 +41,10 @@ export async function loadSourceForIngest(
     const fetched = dependencies.credentials
       ? await fetchSource(urlReference.originUrl, { credentials: dependencies.credentials })
       : await fetchSource(urlReference.originUrl);
-    const parsed = await parseSourceAsync(fetched.filename, fetched.content);
+    const parsed = parseSource(fetched.filename, fetched.content, fetched.baseUrl);
     return {
       kind: 'url',
-      cleanText: parsed.cleanText,
+      cleanText: requireBody(parsed.cleanText),
       title: typeof parsed.metadata.webTitle === 'string' ? parsed.metadata.webTitle : undefined,
       description: typeof parsed.metadata.description === 'string'
         ? parsed.metadata.description
@@ -45,32 +52,34 @@ export async function loadSourceForIngest(
     };
   }
 
-  const readContent = dependencies.getRawSourceContent ?? getRawSourceContent;
-  const readBuffer = dependencies.getRawSourceBuffer ?? getRawSourceBuffer;
+  const binary = requiresBuffer(source.filename);
   let textContent = '';
   let bufferContent: Buffer | null = null;
-  // 继续任务只读取一次，以实际交给解析器的字节复核，避免检查后文件被替换。
-  if (dependencies.expectedContentHash) {
-    const bytes = readBuffer(subjectSlug, source.filename);
-    if (!bytes || !matchesSourceHash(bytes, dependencies.expectedContentHash)) throw new SourceChangedError();
-    if (requiresBuffer(source.filename)) bufferContent = bytes;
-    else textContent = bytes.toString('utf8');
-  } else if (requiresBuffer(source.filename)) {
-    bufferContent = readBuffer(subjectSlug, source.filename);
-    if (!bufferContent) throw new Error(`Source file not found: ${source.filename}`);
-  } else {
-    const raw = readContent(subjectSlug, source.filename);
-    if (!raw) throw new Error(`Source file not found: ${source.filename}`);
+  if (!binary && !dependencies.expectedContentHash && dependencies.getRawSourceContent) {
+    const raw = dependencies.getRawSourceContent(subjectSlug, source.filename);
+    if (raw === null) throw new SourceInputError(`Source file not found: ${source.filename}`);
     textContent = raw;
+  } else {
+    // 摘要复核与解析共用同一份字节，避免检查后文件被替换。
+    const readBuffer = dependencies.getRawSourceBuffer ?? getRawSourceBuffer;
+    const bytes = readBuffer(subjectSlug, source.filename);
+    const expected = dependencies.expectedContentHash;
+    if (expected && (!bytes || !matchesSourceHash(bytes, expected))) throw new SourceChangedError();
+    if (!bytes) throw new SourceInputError(`Source file not found: ${source.filename}`);
+    if (!expected && !matchesSourceHash(bytes, source.contentHash)) {
+      throw new SourceInputError('原件内容与上传时不一致，请核对文件并重新上传。');
+    }
+    if (binary) bufferContent = bytes;
+    else textContent = decodeSourceBytes(bytes, source.filename, storedEncoding(source.metadataJson));
   }
-  const parsed = await parseSourceAsync(source.filename, textContent, bufferContent);
   const promptReference = readPromptSourceReference(source);
   if (promptReference) {
     return {
       kind: 'prompt',
-      cleanText: parsed.cleanText,
+      cleanText: requireBody(textContent),
       ...(promptReference.topic ? { title: promptReference.topic } : {}),
     };
   }
-  return { kind: 'raw', cleanText: parsed.cleanText };
+  const parsed = await parseSourceAsync(source.filename, textContent, bufferContent);
+  return { kind: 'raw', cleanText: requireBody(parsed.cleanText) };
 }

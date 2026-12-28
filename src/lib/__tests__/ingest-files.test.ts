@@ -6,24 +6,43 @@ function file(name: string, content = 'x', lastModified = 1000) {
   return new File([content], name, { lastModified });
 }
 
-it('文件身份由名称、大小和修改时间组成', () => {
+it('候选键由名称、大小和修改时间组成', () => {
   expect(fileKey(file('a.md', 'abc', 123))).toBe('a.md::3::123');
 });
 
-it('追加选中文件按先选顺序去重，同名不同大小或修改时间视为不同文件', () => {
+it('追加选中文件按先选顺序去重，同名不同大小或修改时间视为不同文件', async () => {
   const a = file('a.md', 'x', 1);
   const b = file('b.md', 'yy', 2);
   const aAgain = file('a.md', 'x', 1);
   const aChangedSize = file('a.md', 'xxx', 1);
   const aChangedTime = file('a.md', 'x', 9);
 
-  expect(appendSelectedFiles([a, b], [aAgain, aChangedSize, b]).map((f) => f.name)).toEqual([
+  expect((await appendSelectedFiles([a, b], [aAgain, aChangedSize, b])).map((f) => f.name)).toEqual([
     'a.md',
     'b.md',
     'a.md',
   ]);
-  expect(appendSelectedFiles([], [a, aAgain, aChangedTime])).toHaveLength(2);
-  expect(appendSelectedFiles([a], [])).toEqual([a]);
+  expect(await appendSelectedFiles([], [a, aAgain, aChangedTime])).toHaveLength(2);
+  expect(await appendSelectedFiles([a], [])).toEqual([a]);
+});
+
+it('同名、同大小、同修改时间仍需比对原始字节，包括最后一片', async () => {
+  const start = 'x'.repeat(1024 * 1024);
+  const a = file('结果.txt', start + '11');
+  const b = file('结果.txt', start + '12');
+  const copy = file('结果.txt', start + '12');
+  const selected = await appendSelectedFiles([a], [b, a, copy]);
+  expect(selected).toHaveLength(2);
+  expect(selected[0]).toBe(a);
+  expect(selected[1]).toBe(b);
+});
+
+it('字节相同而声明的字符集不同，仍保留两份供服务端按声明解码', async () => {
+  const file = (charset: string) => new File(['abc'], 'note.txt', {
+    lastModified: 10, type: 'text/plain; charset=' + charset,
+  });
+  const selected = await appendSelectedFiles([file('gbk')], [file('utf-8')]);
+  expect(selected.map(f => f.type)).toEqual(['text/plain; charset=gbk', 'text/plain; charset=utf-8']);
 });
 
 it.each([['a'.repeat(252), 'a'.repeat(249)], ['文'.repeat(84), '文'.repeat(83)]])(

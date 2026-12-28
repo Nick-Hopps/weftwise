@@ -35,6 +35,19 @@ describe('parseHtml 网页展示元数据', () => {
     )).not.toThrow();
     expect(parseHtml('fallback.html', '<title>Bad &#99999999; entity</title>').title)
       .toBe('Bad &#99999999; entity');
+    expect(parseHtml('fallback.html', '<title>&#x110000; &#XD802; &#x41;</title>').title)
+      .toBe('&#x110000; &#XD802; A');
+  });
+
+  it('页面展示信息忽略脚本、注释、图内标题和隐藏标题，不能把过时数字接到实际读数前面', () => {
+    const page = parseHtml('study.html',
+      '<!-- <title>99</title> --><script>const s = \'<meta property="og:title" content="99">\';</script>' +
+      '<meta name="description" content="实验 &amp; 记录">' +
+      '<svg><title>99</title></svg><div hidden><h1>99</h1></div><h1 hidden>99</h1>' +
+      '<h1><span style="display:none">99</span>34</h1>');
+    expect(page.title).toBe('34');
+    expect(page.metadata).toEqual({ webTitle: '34', description: '实验 & 记录' });
+    expect(parseHtml('study.html', '<!-- <title>99</title> --><title>34 &#99999999;</title>').title).toBe('34 &#99999999;');
   });
 
   it('清洗正文时去除脚本、样式和非正文模板内容', () => {

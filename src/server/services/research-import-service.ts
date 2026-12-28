@@ -27,6 +27,7 @@ import { loadSourceForIngest } from '../sources/source-loader';
 import { deleteSourceAuthGrant, readSourceAuthGrant } from '../sources/source-auth-grant';
 import { rollbackUnfetchedUrlSource } from '../sources/source-rollback';
 import { updateSourcePresentation, updateUrlSourceReaderText } from '../sources/source-store';
+import { fetchedTextHash } from '../sources/preview-version';
 import { UrlAuthenticationRequiredError } from '../sources/url-fetcher';
 import {
   canonicalizeResearchSelection,
@@ -38,7 +39,7 @@ const DELIVERY_LEASE_MS = 180_000;
 const REQUIRED_PARAM_KEYS = ['runId', 'approvalId', 'subjectId'] as const;
 // `remediationContext` 由 repo 从发起 research job 继承而来，本 handler 不消费，只需放行：
 // 参数是严格白名单，漏掉它会让 findings 发起的取文阶段当场抛「unknown field」。
-const OPTIONAL_PARAM_KEYS = ['candidateIds', 'sourceAuthGrantId', 'remediationContext'] as const;
+const OPTIONAL_PARAM_KEYS = ['candidateIds', 'sourceAuthGrantId', 'remediationContext', 'fetchedTextHashes'] as const;
 const PARAM_KEYS = new Set<string>([...REQUIRED_PARAM_KEYS, ...OPTIONAL_PARAM_KEYS]);
 const SENSITIVE_ERROR_PATTERN = /(?:https?:\/\/|file:\/\/|\/(?:Users|home|private|var|etc)\/|[a-z]:\\|bearer\s+|sk-[a-z0-9_-]+|(?:api[-_ ]?key|token|authorization|password|credential)\s*[:=])/i;
 
@@ -196,14 +197,17 @@ export async function runResearchImportJob(
           ? { credentials: { origin: grant.authOrigin, cookie: grant.cookie, authorization: grant.authorization } }
           : {}),
       });
+      const digest = fetchedTextHash(loaded.cleanText);
       // 与候选续租、正文和状态写回共用短事务，不能让迟到的请求覆盖新一轮结果。
       const fetched = inCurrentAttempt(() => {
         if (!renew()) return null;
         updateSourcePresentation(source.id, { title: loaded.title, description: loaded.description });
         updateUrlSourceReaderText(source.id, loaded.cleanText);
-        return researchRepo.markResearchDeliveryFetched({
+        const recorded = researchRepo.markResearchDeliveryFetched({
           approvalId: params.approvalId, candidateId, claimToken, sourceId: source.id,
         });
+        if (recorded) researchRepo.recordFetchedTextHash(job, params.approvalId, source.id, digest);
+        return recorded;
       });
       if (fetched === null) return lost();
       if (fetched && grant && params.sourceAuthGrantId) {
@@ -332,6 +336,10 @@ function parseResearchImportParams(job: Job): ResearchImportParams {
   }
   if (value.sourceAuthGrantId !== undefined && !isNonEmptyString(value.sourceAuthGrantId)) {
     throw new Error('Research import params sourceAuthGrantId must be a non-empty string');
+  }
+  if (value.fetchedTextHashes !== undefined && (!isRecord(value.fetchedTextHashes)
+    || !Object.values(value.fetchedTextHashes).every(v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)))) {
+    throw new Error('Research import params contain invalid text hashes');
   }
   return {
     runId: value.runId as string,

@@ -561,6 +561,8 @@ export interface HtmlSafety {
  * payload and are rendered via `/api/sources/{id}/raw`; URL Source 直接使用 sourceUrl。
  */
 export interface PageSourceDoc {
+  /** 原件存在但无法可靠解码。此时不显示旧分块，也不加载 HTML 预览。 */
+  encodingError?: boolean;
   title?: string;
   id: string;
   name: string;

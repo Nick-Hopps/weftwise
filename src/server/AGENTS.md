@@ -35,7 +35,7 @@
 | `jobs/` | SQLite 任务队列、Worker 并发调度、租约心跳与 SSE 事件流 | [AGENTS.md](./jobs/AGENTS.md) |
 | `llm/` | 18 种供应商抽象（含本机 CLI 与云 OAuth）、任务路由与全部 Prompt/Schema | [AGENTS.md](./llm/AGENTS.md) |
 | `services/` | Worker job handlers、审批状态机、Health/Research 编排与同步写入服务 | [AGENTS.md](./services/AGENTS.md) |
-| `sources/` | 上传文件解析、URL 引用持久化、SSRF-safe 抓取与加密认证 grant | [AGENTS.md](./sources/AGENTS.md) |
+| `sources/` | 文件严格解码、结构化取文、URL 有界阅读与全文采集、SSRF-safe 抓取与加密认证 grant | [AGENTS.md](./sources/AGENTS.md) |
 | `wiki/` | Saga 事务核心、wikilink 单一真实源、编辑版本、窄写内核与重建恢复 | [AGENTS.md](./wiki/AGENTS.md) |
 
 ### 轻量功能子模块
@@ -74,4 +74,4 @@
 | `search/web-search-accounts.ts` | 按官方地址匹配 DeepSeek、智谱本地模型连接，调用 `profileApiKey` 获取页面加密保存或环境变量提供的密钥并去重。搜索执行与工作台共用同一解析规则，单账号自动复用，多账号手选，手选账号失效后暂停。只传 API key 给对应搜索服务 |
 | `search/web-search-providers.ts` | Tavily、DeepSeek 官方 Search、Brave、Exa、Serper、博查、智谱的固定接口、鉴权和网页结果映射，遵守全局条数上限 |
 | `subjects/subject-archive-core.ts` | Subject ZIP 归档的 manifest 校验（含可选的自动描述来源标记）、路径安全检查与打包/解包纯逻辑 |
-| `subjects/subject-archive.ts` | 持 vault 锁执行 Subject ZIP 导出与先恢复未决发布的事务性导入（含数学定界符归一、失败补偿及成功后按需补空描述） |
+| `subjects/subject-archive.ts` | 持 vault 锁执行 Subject ZIP 导出与先恢复未决发布的事务性导入（含数学定界符归一、失败补偿及成功后按需补空描述）。侧车完整往返，网页的 SQLite 元数据恢复与索引重建共用过滤规则 |

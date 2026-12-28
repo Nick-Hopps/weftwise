@@ -24,7 +24,8 @@ import {
   readSourcePresentation,
   type SourcePresentation,
 } from '../src/server/sources/source-presentation';
-import { getRawSourceContent, updateSourcePresentation } from '../src/server/sources/source-store';
+import { updateSourcePresentation } from '../src/server/sources/source-store';
+import { readLocalSourceText } from '../src/server/sources/source-reader';
 
 const WEB_SNAPSHOT_FILENAME = /^web-.+\.md$/;
 
@@ -69,7 +70,11 @@ function main(): void {
       scanned += 1;
       if (!force && readSourcePresentation(source).title) continue;
 
-      const raw = getRawSourceContent(subject.slug, source.filename);
+      const { content: raw, encodingError } = readLocalSourceText(subject.slug, source);
+      if (encodingError) {
+        console.warn(`跳过 ${source.filename}，请检查文件编码或转换为 UTF-8（${subject.slug}）`);
+        continue;
+      }
       if (!raw) {
         console.warn(`跳过 ${source.filename}：raw 文件缺失（${subject.slug}）`);
         continue;

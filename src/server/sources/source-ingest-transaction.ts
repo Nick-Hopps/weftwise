@@ -44,6 +44,7 @@ export type PersistSourceAndEnqueueInput = PersistSourceAndEnqueueCommon & (
       force?: boolean;
       filename: string;
       content: Buffer | string;
+      textEncoding?: string;
       originUrl?: string;
     }
   | {
@@ -131,7 +132,7 @@ export function persistSourceAndEnqueueIngest(
             input.subject,
             input.filename,
             input.content,
-            input.originUrl ? { originUrl: input.originUrl } : undefined,
+            { originUrl: input.originUrl, textEncoding: input.textEncoding },
           );
     if (saved.created) compensation.created = saved;
     if (!saved.created && input.kind !== 'url' && input.kind !== 'prompt'

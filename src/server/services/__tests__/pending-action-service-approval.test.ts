@@ -353,8 +353,8 @@ describe('approvePendingAction', () => {
     expect(result.jobId).toBe('job-1');
   });
 
-  it('research 不勾联网 → 提示词采集：enqueuePromptIngest 后用已存在的 job 最终化，不入队 research', async () => {
-    const { pending, workflowPreview } = researchPending({ brief: '按简报采集', webSearch: false });
+  it.each(['按简报采集', '    示例 10²\n    说明 m³\n'])('research 不勾联网 → 提示词原文采集后用已有 job 最终化，不入队 research %#', async brief => {
+    const { pending, workflowPreview } = researchPending({ brief, webSearch: false });
     repoMocks.getScoped.mockReturnValueOnce(pending).mockReturnValueOnce({
       ...pending, status: 'applied', jobId: 'ingest-7', appliedAt: now.toISOString(),
     });
@@ -366,7 +366,7 @@ describe('approvePendingAction', () => {
     const result = await approvePendingAction({ id: 'a1', subject, now });
 
     expect(promptIngestMocks.enqueuePromptIngest).toHaveBeenCalledWith({
-      subject, prompt: '按简报采集', topic: 'SQLite',
+      subject, prompt: brief, topic: 'SQLite',
     });
     expect(finalizerMocks.finalizeWorkflowStartActionWithJob).toHaveBeenCalledWith({
       actionId: 'a1', subjectId: 's1', jobId: 'ingest-7', nowIso: now.toISOString(),

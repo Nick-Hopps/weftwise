@@ -1,3 +1,4 @@
+import { SourceInputError } from '../sources/source-input-error';
 import { chunkText, sourceKindFor, type SourceChunk } from '../sources/source-chunker';
 import { cleanSourceText, cleanerKindFor } from '../sources/source-cleaner';
 import type { ChunkRef, StoredChunk } from '../agents/types';
@@ -37,6 +38,8 @@ export interface PreparedSourceInput {
   sourceId: string;
   filename: string;
   cleanText: string;
+  /** 已确认的研究简报是原始指令，文件扩展名不能决定其清洗方式。 */
+  isPrompt?: boolean;
 }
 
 export interface PreparedIngest {
@@ -54,7 +57,7 @@ export function prepareIngest(sources: PreparedSourceInput[]): PreparedIngest {
   // 重复 sourceId 会让 chunkStore key 互相覆盖、chunksBySource 静默丢数据，直接 fail-fast
   const seen = new Set<string>();
   for (const src of sources) {
-    if (seen.has(src.sourceId)) throw new Error(`Duplicate sourceId: ${src.sourceId}`);
+    if (seen.has(src.sourceId)) throw new SourceInputError(`Duplicate sourceId: ${src.sourceId}`);
     seen.add(src.sourceId);
   }
 
@@ -65,7 +68,9 @@ export function prepareIngest(sources: PreparedSourceInput[]): PreparedIngest {
   let totalTokens = 0;
 
   for (const src of sources) {
-    const cleaned = cleanSourceText(src.cleanText, cleanerKindFor(src.filename));
+    // URL 身份和快照统一用 .html 名字，实际可能为纯文本。网页已经取文，不能再按 Markdown 压缩代码空行。
+    const cleaned = src.isPrompt || /\.html?$/i.test(src.filename)
+      ? src.cleanText : cleanSourceText(src.cleanText, cleanerKindFor(src.filename));
     const chunks = chunkText(cleaned, sourceKindFor(src.filename));
     chunksBySource[src.sourceId] = chunks;
     for (const c of chunks) {

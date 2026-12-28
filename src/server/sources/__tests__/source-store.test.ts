@@ -146,7 +146,7 @@ describe('updateSourceChunks', () => {
     expect(getSourceMetadata(first.id)).toMatchObject({ title: '原标题', description: '原描述' });
   });
 
-  it('把 URL 清洗正文有界写入 sidecar，不扩大 SQLite metadata cache', async () => {
+  it('把 URL 清洗正文的有界预览与余文分别写入 sidecar，不扩大 SQLite metadata cache', async () => {
     const {
       saveUrlSource,
       updateUrlSourceReaderText,
@@ -164,7 +164,33 @@ describe('updateSourceChunks', () => {
     };
     expect(meta.readerText).toBe(cleanText.slice(0, 120_000));
     expect(meta.readerTextTruncated).toBe(true);
+    expect(meta).toHaveProperty('readerTextTail', cleanText.slice(120_000));
     expect(sourceRepoMocks.upsertSource).not.toHaveBeenCalled();
+  });
+
+  it('重新抓取先原子保存完整正文，预览避开代理对，短文覆盖清除旧尾部', async () => {
+    const store = await import('../source-store');
+    const reader = await import('../source-reader');
+    const subject = { id: 'sub1', slug: 'general' };
+    const saved = store.saveUrlSource(subject, 'https://example.com/reference');
+    const prefix = '    ' + 'a'.repeat(119_995);
+    const full = prefix + '🧮 末尾 0.004 英寸';
+    store.updateUrlSourceReaderText(saved.id, full);
+    expect(reader.readUrlSourceReaderContent(saved.id)).toEqual({ text: prefix, truncated: true });
+    expect(reader.readUrlSourceIngestText(saved.id)).toBe(full);
+    const meta = store.getSourceMetadata(saved.id)!;
+    sourceRepoMocks.getSource.mockReturnValue({ ...saved, metadataJson: '{}' });
+    store.updateSourcePresentation(saved.id, { title: '标题' });
+    const cached = JSON.parse(sourceRepoMocks.upsertSource.mock.calls[0][0].metadataJson);
+    expect(cached).not.toHaveProperty('readerTextTail');
+    expect(cached).not.toHaveProperty('readerText');
+    expect(reader.readUrlSourceIngestText(saved.id)).toBe(full);
+    expect(meta.readerTextTail).toBe('🧮 末尾 0.004 英寸');
+    store.updateUrlSourceReaderText(saved.id, '    短文');
+    expect(reader.readUrlSourceIngestText(saved.id)).toBe('    短文');
+    expect(store.getSourceMetadata(saved.id)).not.toHaveProperty('readerTextTail');
+    expect(reader.readUrlSourceReaderContent(saved.id)).toEqual({ text: '    短文', truncated: false });
+    expect(() => store.updateUrlSourceReaderText('missing', '新正文')).toThrow(/资料|正文/);
   });
 
   it('sidecar 不存在时静默跳过（best-effort）', async () => {

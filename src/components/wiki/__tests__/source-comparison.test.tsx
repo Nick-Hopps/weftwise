@@ -1,12 +1,113 @@
 // @vitest-environment jsdom
 import '@/test/local-storage-shim';
+import { Profiler } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { SourcePanel, ComparisonColumns } from '../source-comparison';
+import { SourceBody, SourcePanel, ComparisonColumns } from '../source-comparison';
 import { findSourceRange } from '../source-position';
 import type { PageSourceDoc } from '@/lib/contracts';
 
 const text = 'When the wind changes, adjust the sails.';
+
+it('本地阅读不请求外站插图，保留说明，跨度表格以安全的文本显示', () => {
+  const doc: PageSourceDoc = {
+    id: 'fees', name: 'web.html', format: 'html', added: '2026-12-28',
+    sourceUrl: 'https://example.org/a',
+    text: '```html\n<table>\n<tr><th colspan="2">费用</th></tr>\n<tr><td>2026</td><td>168</td></tr>\n</table>\n```\n\n![图中 18%](https://example.org/img.png)',
+  };
+  const { container } = render(<SourceBody source={doc} reader onReader={vi.fn()} />);
+  expect(container.textContent).toContain('费用');
+  expect(container.textContent).toContain('168');
+  expect(container.textContent).toContain('图中 18%');
+  expect(container.querySelector('table, img, iframe')).toBeNull();
+});
+
+it('网页经过取文与本地阅读仍分开数字、保留结构化公式和可用链接', async () => {
+  const { parseHtml } = await import('@/server/sources/parsers/html-parser');
+  const html = '<table><tr><td>12<br>34</td></tr></table>' +
+    '<math><mfrac linethickness="0"><mn>3</mn><mn>2</mn></mfrac></math>' +
+    '<a href="/verify">核对原始记录</a><img alt="图片说明" src="x.png">';
+  const sourceUrl = 'https://example.org/';
+  const { cleanText } = parseHtml('doc.html', html, sourceUrl);
+  const source: PageSourceDoc = { id: 'numbers', name: 'doc.html', format: 'html', added: '2026-12-28', sourceUrl, text: cleanText };
+  const { container } = render(<SourceBody source={source} reader onReader={vi.fn()} />);
+  expect(container.textContent).toMatch(/12\s+34/);
+  expect(container.textContent).toContain('<mn>3</mn><mn>2</mn>');
+  expect(container.textContent).toContain('图片说明');
+  expect(screen.getByRole('link', { name: '核对原始记录' }).getAttribute('href')).toBe('https://example.org/verify');
+  expect(container.querySelector('img,iframe,mfrac')).toBeNull();
+});
+
+it.each(['12\\,34', 'x=1\\!2', '\\begin{matrix}1&2\\\\3&4\\end{matrix}'])(
+  '本地阅读原样保留公式定界内的转义字符 %s', async formula => {
+    const { default: katex } = await import('katex');
+    const { parseHtml } = await import('@/server/sources/parsers/html-parser');
+    const html = formula === '12\\,34' ? '<math><mn>12</mn><mtext>&nbsp;</mtext><mn>34</mn></math>'
+      : katex.renderToString(formula);
+    const sourceUrl = 'https://example.org/';
+    const { cleanText } = parseHtml('x.html', html, sourceUrl);
+    expect(cleanText).toBe('$' + formula + '$');
+    const source: PageSourceDoc = { id: 'math', name: 'x.html', format: 'html', added: '2026-12-28', sourceUrl, text: cleanText };
+    const { container } = render(<SourceBody source={source} reader onReader={vi.fn()} />);
+    const article = container.querySelector('[data-source-text]')!;
+    expect(article.textContent).toBe(cleanText);
+    expect(article.querySelector('img,iframe,math,svg,.katex')).toBeNull();
+  },
+);
+
+it.each(['\\(x_i=5\\)', '\\[x=1\\!2\\]', '甲 \\(x * y\\) 与 $x\\,y$，乙', '甲 \\[x_i=1\\] 乙'])(
+  '网页来源阅读按原始位置保留原生公式定界符 %s', value => {
+    const source: PageSourceDoc = {
+      id: 'native', name: 'x.html', format: 'html', added: '2026-12-28', sourceUrl: 'https://example.org/', text: value,
+    };
+    const { container } = render(<SourceBody source={source} reader onReader={vi.fn()} />);
+    const article = container.querySelector('[data-source-text]')!;
+    expect(article.textContent).toBe(value);
+    expect(article.querySelector('img,iframe,math,svg,.katex')).toBeNull();
+  },
+);
+
+it('网页中的公式只保留字面文本，不加载图片或启用原生 HTML', () => {
+  const formula = '$$\nA\\\\B\\,C <img src="bad"> [[x]]\n$$';
+  const source: PageSourceDoc = {
+    id: 'math', name: 'x.html', format: 'html', added: '2026-12-28',
+    sourceUrl: 'https://example.org/', text: formula,
+  };
+  const { container } = render(<SourceBody source={source} reader onReader={vi.fn()} />);
+  expect(container.textContent).toContain(formula);
+  expect(container.querySelector('img,iframe,math,a,.katex')).toBeNull();
+});
+
+it('对照栏明确报告原件编码异常，不能用旧快照代替', () => {
+  const source: PageSourceDoc = { ...files[0], format: 'markdown', encodingError: true };
+  const { container } = render(<SourceBody source={source} reader onReader={vi.fn()} />);
+  expect(screen.getByRole('alert').textContent).toContain('UTF-8');
+  expect(container.textContent).not.toContain(text);
+});
+
+it('本地阅读保留 HTML 转写的跳号和倒序列表', async () => {
+  const { parseHtml } = await import('@/server/sources/parsers/html-parser');
+  const html = '<ol start="5"><li>甲</li><li value="14">乙</li><li>丙</li></ol><p>下一组</p>' +
+    '<ol reversed><li>一</li><li>二</li><li>三</li></ol>';
+  const sourceUrl = 'https://example.org/';
+  const { cleanText } = parseHtml('doc.html', html, sourceUrl);
+  const source: PageSourceDoc = { id: 'lists', name: 'doc.html', format: 'html', added: '2026-12-28', sourceUrl, text: cleanText };
+  const { container } = render(<SourceBody source={source} reader onReader={vi.fn()} />);
+  expect(Array.from(container.querySelectorAll('li'), item => item.value)).toEqual([5, 14, 15, 3, 2, 1]);
+});
+
+it.each([
+  ['---\n数值 72.1\n---\n正文', '72.1'],
+  ['10<x>20', '10<x>20'],
+  ['示例 <value> 保留', '<value>'],
+])('网页本地阅读保留已经取文的分隔线与尖括号术语 %s', (sourceText, expected) => {
+  const source: PageSourceDoc = {
+    id: 'fetched', name: 'doc.html', format: 'html', added: '2026-12-28', sourceUrl: 'https://example.org/', text: sourceText,
+  };
+  const { container } = render(<SourceBody source={source} reader onReader={vi.fn()} />);
+  expect(container.textContent).toContain(expected);
+  expect(container.querySelector('value, x')).toBeNull();
+});
 const files: PageSourceDoc[] = [
   { id: 'one', name: 'first.txt', format: 'text', added: '2026-01-01', text: 'Intro. ' + text },
   {
@@ -146,6 +247,30 @@ it('长文件换成短文件时，即使浏览器在卸载前将滚动条夹到�
   fireEvent.change(picker, { target: { value: 'two' } });
   fireEvent.change(picker, { target: { value: 'one' } });
   expect(set).toHaveBeenLastCalledWith(458);
+});
+
+it.each([false, true])('指定非首份资料时首个可见视图就使用所选来源，异步加载 %s', loading => {
+  const props = panel();
+  const docs: PageSourceDoc[] = [
+    { id: 'first', name: 'first.pdf', format: 'pdf', added: '2026-12-01' },
+    { id: 'other', name: 'other.txt', format: 'text', added: '2026-12-02', text: 'Requested' },
+  ];
+  const committed: string[] = [];
+  const frames: string[] = [];
+  const ui = (pending: boolean) => (
+    <Profiler id="source" onRender={() => {
+      const picker = document.querySelector('select');
+      if (picker) committed.push(picker.value);
+      for (const el of document.querySelectorAll('iframe')) frames.push(el.src);
+    }}>
+      <SourcePanel {...props} docs={pending ? null : docs} loading={pending} requestedSourceId="other" requestNonce={1} />
+    </Profiler>
+  );
+  const view = render(ui(loading));
+  if (loading) view.rerender(ui(false));
+  expect({ first: committed[0], frames }).toEqual({ first: 'other', frames: [] });
+  expect(new Set(committed)).toEqual(new Set(['other']));
+  expect(screen.getByText('Requested')).toBeTruthy();
 });
 
 it('受控目标按 nonce 切换文档，加载完成后生效且不覆盖用户之后的手动切换', () => {

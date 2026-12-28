@@ -1,6 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChangesetEntry, IngestResult } from '@/lib/contracts';
 import { UrlAuthenticationRequiredError } from '../../sources/url-fetcher';
+import { chunkVersion, fetchedTextHash } from '../../sources/preview-version';
 
 const mockStart = vi.hoisted(() => vi.fn<() => string | undefined>());
 vi.mock('../../db/repos/profiles-repo', () => ({ getTeachingStart: mockStart }));
@@ -24,6 +25,7 @@ vi.mock('../../db/repos/pages-repo', () => ({
 
 const mockSnapshots = vi.hoisted(() => vi.fn());
 vi.mock('../../db/repos/sources-repo', () => ({
+  recordIngestChunkVersions: vi.fn(),
   recordIngestSnapshots: mockSnapshots,
   getSource: (id: string) => ({
     id,
@@ -67,7 +69,7 @@ vi.mock('../../sources/source-rollback', () => ({
 
 const mockReaderText = vi.hoisted(() => vi.fn((_sourceId: string): { text?: string; truncated: boolean } => ({ truncated: false })));
 vi.mock('../../sources/source-reader', () => ({
-  readUrlSourceReaderContent: (sourceId: string) => mockReaderText(sourceId),
+  readUrlSourceIngestText: (sourceId: string) => mockReaderText(sourceId).text,
 }));
 
 const mockUpdateSourceChunks = vi.hoisted(() => vi.fn());
@@ -705,7 +707,8 @@ describe('ingest-service', () => {
     mockReaderText.mockReturnValueOnce({ text: '排队后新写入的正文', truncated: false });
     const job = makeJob();
     job.paramsJson = JSON.stringify({
-      subjectId: 's1', sources: [{ sourceId: 'm1', filename: 'a.html' }], resumeSourceVersions: { m1: 'old' },
+      subjectId: 's1', sources: [{ sourceId: 'm1', filename: 'a.html' }],
+      resumeSourceVersions: { m1: 'old' }, pendingSourceCheck: true,
     });
     await expect(handlers.get('ingest')!(job, vi.fn())).rejects.toThrow('Agent cancelled');
     expect(mockUpdateSourceChunks).not.toHaveBeenCalled();
@@ -938,6 +941,10 @@ describe('ingest-service', () => {
     job.paramsJson = JSON.stringify({
       subjectId: 's1',
       sources: [{ sourceId: 'm1', filename: 'a.html' }, { sourceId: 'm2', filename: 'b.html' }],
+      ...(resume ? { resumeSourceVersions: {
+        m1: chunkVersion([{ id: 'c0', text: '正文 m1' }]),
+        m2: chunkVersion([{ id: 'c0', text: '正文 m2' }]),
+      } } : { fetchedTextHashes: { m1: fetchedTextHash('正文 m1'), m2: fetchedTextHash('正文 m2') } }),
       researchProvenance: { runId: 'run-1', approvalId: 'approval-1', candidateIds: ['c1', 'c2'] },
     });
     const emit = vi.fn();
@@ -1012,7 +1019,10 @@ describe('ingest-service', () => {
     const handler = handlers.get('ingest')!;
     const job = {
       ...makeJob(),
-      paramsJson: JSON.stringify({ sourceId: 'url-src', filename: 'web-example.html', subjectId: 's1' }),
+      paramsJson: JSON.stringify({
+        sourceId: 'url-src', filename: 'web-example.html', subjectId: 's1',
+        resumeSourceVersions: { 'url-src': chunkVersion([{ id: 'c0', text: mockCleanText }]) },
+      }),
     };
     const emit = vi.fn();
 

@@ -457,6 +457,16 @@ export function previewSources(
   return rows as { id: string; filename: string; metadataJson: string | null }[];
 }
 
+/** 与来源分块共用 writeForAttempt 事务。按任务保存摘要，共享的来源文件可能被再次采集。 */
+export function recordIngestChunkVersions(jobId: string, versions: Record<string, string>): void {
+  getRawDb().prepare(`
+    UPDATE jobs SET params_json = json_remove(
+      json_set(params_json, '$.resumeSourceVersions', json(?)), '$.pendingSourceCheck', '$.fetchedTextHashes'
+    ) WHERE id = ?
+  `)
+    .run(JSON.stringify(versions), jobId);
+}
+
 /**
  * 与保存核查快照共用 writeForAttempt 事务。在等待 Wiki 提交时仍可取消，
  * 任务必须记住所有引用。采集新建的快照记文件名，复用外部原件只记引用（null）。

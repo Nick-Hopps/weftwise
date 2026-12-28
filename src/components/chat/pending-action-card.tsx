@@ -247,7 +247,7 @@ export function PendingActionCard({
             disabled={researchApproveDisabled}
             onClick={() => onApprove(
               action.actionId,
-              research ? { brief: briefDraft.trim(), webSearch: effectiveWebSearch } : undefined,
+              research ? { brief: effectiveWebSearch ? briefDraft.trim() : briefDraft, webSearch: effectiveWebSearch } : undefined,
             )}
           >
             {research

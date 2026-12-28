@@ -46,8 +46,11 @@ export function sourceKindFor(filename: string): SourceKind {
     : 'plain';
 }
 
+// 资料可能在介绍分词器本身。特殊标记在这里始终是原文，不解释为控制 token。
+const ordinaryText = { disallowedSpecial: new Set<string>() };
+
 export function countTokens(text: string): number {
-  return text ? encode(text).length : 0;
+  return text ? encode(text, ordinaryText).length : 0;
 }
 
 export function chunkText(
@@ -57,8 +60,8 @@ export function chunkText(
 ): SourceChunk[] {
   const target = opts?.target ?? CHUNK_TARGET;
   const overlap = opts?.overlap ?? CHUNK_OVERLAP;
-  const text = cleanText.trim();
-  if (!text) return [];
+  if (!cleanText.trim()) return [];
+  const text = cleanText;
 
   const separators = kind === 'markdown' ? MARKDOWN_SEPARATORS : PLAIN_SEPARATORS;
   const pieces = recursiveSplit(text, separators, target);
@@ -71,8 +74,12 @@ export function chunkText(
     // heading 基于未加 overlap 的 raw 判定；overlap 极少跨 H2 边界
     // （H2 是最高优先切点），已知取舍
     const heading = findLeadingHeading(raw) ?? currentHeading;
-    const withOverlap =
-      i > 0 && overlap > 0 ? takeLastTokens(merged[i - 1], overlap) + raw : raw;
+    let extra = i > 0 && overlap > 0 ? takeLastTokens(merged[i - 1], overlap) : '';
+    // BPE 在拼接点可能重新分词，超限时只缩短重叠，不动当前块正文。
+    while (extra && countTokens(extra + raw) > target + overlap) {
+      extra = extra.slice(extra.codePointAt(0)! > 0xffff ? 2 : 1);
+    }
+    const withOverlap = extra + raw;
     chunks.push({
       id: `c${i}`,
       heading: kind === 'plain' ? '' : heading,
@@ -89,8 +96,10 @@ export function chunkText(
 function recursiveSplit(text: string, separators: string[], target: number): string[] {
   if (countTokens(text) <= target) return [text];
 
-  const [sep, ...rest] = separators;
-  if (sep === undefined || sep === '') return hardSplit(text, target);
+  const index = separators.findIndex(sep => text.includes(sep));
+  const sep = separators[index];
+  if (!sep) return hardSplit(text, target);
+  const rest = separators.slice(index + 1);
 
   const parts = splitKeepingSeparator(text, sep);
   if (parts.length === 1) return recursiveSplit(text, rest, target);
@@ -98,7 +107,10 @@ function recursiveSplit(text: string, separators: string[], target: number): str
   const out: string[] = [];
   for (const part of parts) {
     if (countTokens(part) <= target) out.push(part);
-    else out.push(...recursiveSplit(part, rest, target));
+    else {
+      // 数十万处分隔符仍在单页抓取上限之内，不能把所有片段展开成函数参数。
+      for (const piece of recursiveSplit(part, rest, target)) out.push(piece);
+    }
   }
   return out;
 }
@@ -117,24 +129,33 @@ function splitKeepingSeparator(text: string, sep: string): string[] {
     let piece = parts[i];
     if (isPrefix && i > 0) piece = sep + piece;
     if (!isPrefix && i < parts.length - 1) piece = piece + sep;
-    // 纯空白片附着前片保全内容（如 '\n---\n' 等消费换行后残留的 '\n'，
-    // 丢弃会让 rejoin 丢失换行、甚至诱发 setext 标题语义变异）；
-    // 仅前导空白片（out 为空时）被丢弃，无内容损失
-    if (piece.trim().length > 0) out.push(piece);
-    else if (piece && out.length > 0) out[out.length - 1] += piece;
+    // 递归切分的前导空白也可能是缩进或上一层分隔符的一部分。
+    if (!piece) continue;
+    if (!piece.trim() && out.length) out[out.length - 1] += piece;
+    else out.push(piece);
   }
   return out.length > 0 ? out : [text];
 }
 
-/** 最后手段：按 code point 硬切（Array.from 迭代代理对安全）。 */
+/** 硬切只在完整码点之间落刀。按实际 token 校验，单个码点已超过小预算时仅保留它本身。 */
 function hardSplit(text: string, target: number): string[] {
-  const points = Array.from(text);
-  const totalTokens = countTokens(text) || 1;
-  const charsPerToken = Math.max(1, points.length / totalTokens);
-  const stride = Math.max(1, Math.floor(target * charsPerToken));
   const out: string[] = [];
-  for (let i = 0; i < points.length; i += stride) {
-    out.push(points.slice(i, i + stride).join(''));
+  let width = Math.max(1, target);
+  for (let start = 0; start < text.length;) {
+    const min = text.codePointAt(start)! > 0xffff ? 2 : 1;
+    let end = Math.min(text.length, start + Math.max(min, width));
+    while (true) {
+      if (/[\uDC00-\uDFFF]/.test(text[end] ?? '')) end--;
+      const piece = text.slice(start, end);
+      const size = countTokens(piece);
+      width = Math.max(1, Math.floor(piece.length * target / Math.max(1, size)));
+      if (size <= target || end === start + min) {
+        out.push(piece);
+        start = end;
+        break;
+      }
+      end = start + Math.max(min, Math.min(width, piece.length - 1));
+    }
   }
   return out;
 }
@@ -152,18 +173,22 @@ function mergePieces(pieces: string[], target: number): string[] {
       bufTokens = 0;
     }
     buf += piece;
-    // 各片 token 之和 ≥ 拼接串实际 token（BPE 边界合并），估算偏保守、不会超限
     bufTokens += t;
   }
-  if (buf.trim()) out.push(buf);
-  return out;
+  if (buf) out.push(buf);
+  // 拼接后实际分词可能与各片之和不同。
+  return out.flatMap(part => countTokens(part) > target ? hardSplit(part, target) : [part]);
 }
 
 /** 取文本末尾约 n 个 token（用于 overlap）；剔除解码边界可能产生的残缺替换符。 */
 function takeLastTokens(text: string, n: number): string {
-  const tokens = encode(text);
+  const tokens = encode(text, ordinaryText);
   if (tokens.length <= n) return text;
-  return decode(tokens.slice(-n)).replace(/^\u{FFFD}+/u, '').replace(/\u{FFFD}+$/u, '');
+  for (let start = tokens.length - n; start < tokens.length; start++) {
+    const suffix = decode(tokens.slice(start));
+    if (text.endsWith(suffix) && countTokens(suffix) <= n) return suffix;
+  }
+  return '';
 }
 
 function findLeadingHeading(text: string): string | null {

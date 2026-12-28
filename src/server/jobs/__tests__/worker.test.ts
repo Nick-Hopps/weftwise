@@ -47,6 +47,7 @@ vi.mock('@/server/db/repos/settings-repo', () => ({
 }));
 
 import { decideJobFailureAction, registerHandler, startWorker, stopWorker } from '../worker';
+import { SourceInputError } from '../../sources/source-input-error';
 import * as queue from '../queue';
 import * as events from '../events';
 
@@ -107,6 +108,16 @@ class AIAPICallError extends Error {
 }
 
 describe('decideJobFailureAction', () => {
+  it.each(['1d7503ba-ec16-4a53-953c-b70dd97d4049', '524.html', 'timeout.txt', '429', '502123'])(
+    '已确认的输入错误不按来源标识或预算中的网络关键字重试 %s', value => {
+      expect(decideJobFailureAction(new SourceInputError(value), 1, 2)).toBe('fail');
+    },
+  );
+
+  it('正常的临时服务不可用仍会重试', () => {
+    expect(decideJobFailureAction(new Error('HTTP 503'), 1, 2)).toBe('retry');
+  });
+
   it('AgentCancelled → cancelled（即便仍有重试额度也不重试）', () => {
     expect(decideJobFailureAction(new AgentCancelled(), 1, 2)).toBe('cancelled');
   });

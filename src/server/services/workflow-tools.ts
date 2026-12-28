@@ -180,7 +180,8 @@ export async function planWorkflowResearch(
   if (webSearch && !webSearchConfigured) {
     throw new Error('Web search is not configured. Set it up before starting research.');
   }
-  let brief = payload.brief?.trim() ?? '';
+  let brief = payload.brief ?? '';
+  if (webSearch) brief = brief.trim();
   if (payload.brief === undefined) {
     try {
       const [generated] = await generateResearchBriefs({ subject, topics: [normalized] });

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useMemo, useLayoutEffect, useRef, memo, type ReactNode } from 'react';
+import { useState, useMemo, useLayoutEffect, useRef, memo, type ReactNode } from 'react';
 import {
   FileCode2,
   FileText,
@@ -136,7 +136,16 @@ export function SourcePanel({
   const [reader, setReader] = useState<boolean>();
   const scroll = useRef<HTMLDivElement>(null);
   const positions = useRef(new Map<string, number>());
-  const appliedRequest = useRef<number | null>(null);
+  const [appliedRequest, setAppliedRequest] = useState<number>();
+  // 在提交子树前同步本次选择。等 effect 再切换会先挂载第一份资料的 iframe。
+  // 只有文档就绪才消费本次请求，相同编号不覆盖随后的手动选择。
+  if (requestNonce !== undefined && requestNonce !== appliedRequest && !loading && !error && docs?.length) {
+    setAppliedRequest(requestNonce);
+    if (requestedSourceId && docs.some(doc => doc.id === requestedSourceId)) {
+      setReader(undefined);
+      setChoice({ id: requestedSourceId, quote });
+    }
+  }
   const suggestion = useMemo(() => (docs && quote ? suggestedSource(docs, quote) : undefined), [docs, quote]);
   const src =
     !loading && !error && docs?.length
@@ -155,17 +164,6 @@ export function SourcePanel({
         : '',
     );
   };
-
-  // 受控目标只在每次点击（nonce 变化）且文档就绪时生效一次，不覆盖之后的手动切换。
-  useEffect(() => {
-    if (requestNonce === undefined) return;
-    if (appliedRequest.current === requestNonce) return;
-    if (loading || error || !docs?.length) return;
-    appliedRequest.current = requestNonce;
-    if (!requestedSourceId || !docs.some((doc) => doc.id === requestedSourceId)) return;
-    setReader(undefined);
-    setChoice({ id: requestedSourceId, quote });
-  }, [requestNonce, requestedSourceId, docs, loading, error, quote]);
 
   useLayoutEffect(() => {
     setSelected('');
@@ -349,7 +347,12 @@ export const SourceBody = memo(function SourceBody({
   onReader: (value: boolean) => void;
 }) {
   // PDF/HTML 与首页一致：直接由浏览器加载完整原始文件（PDF 原生阅读器 / 沙箱 iframe）。
+  const { t } = useI18n();
   const rawUrl = `/api/sources/${source.id}/raw`;
+
+  if (source.encodingError) {
+    return <p role="alert" className="p-6 text-sm text-danger">{t('source.encodingError')}</p>;
+  }
 
   if (source.format === 'pdf') {
     return <iframe src={rawUrl} title={source.name} className="h-full w-full border-0" />;

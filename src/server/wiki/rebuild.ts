@@ -13,6 +13,7 @@ import { pruneMissingProgress } from '../db/repos/reading-progress-repo';
 import { getRawDb } from '../db/client';
 import { incompleteSourcePublications } from '../db/repos/checkpoints-repo';
 import * as sourcesRepo from '../db/repos/sources-repo';
+import { sourceMetadataForIndex } from '../sources/source-presentation';
 import * as subjectsRepo from '../db/repos/subjects-repo';
 import { assertCanonicalPageSlug, GENERAL_SUBJECT_SLUG } from './page-identity';
 import type { Source, SubjectId } from '@/lib/contracts';
@@ -53,7 +54,7 @@ function restoreSourcesFromSidecars(): {
         filename: data.filename,
         contentHash: data.contentHash,
         parsedAt: data.parsedAt ?? null,
-        metadataJson: data.metadataJson ?? JSON.stringify(data),
+        metadataJson: data.metadataJson ?? sourceMetadataForIndex(data),
       });
       sourcesFound++;
 

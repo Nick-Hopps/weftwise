@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 import { resolveSubjectFromRequest } from '@/server/middleware/subject';
 import { validateUrlList, ingestUrlBatch } from '@/server/sources/url-ingest';
+import { checkSourceText, decodeSourceBytes, SourceEncodingError, uploadEncoding } from '@/server/sources/source-decoding';
 import {
   acquireSubjectWriteLease,
   persistSourceAndEnqueueIngest,
@@ -47,6 +48,7 @@ export async function POST(request: NextRequest) {
 
     let filename: string;
     let content: Buffer | string;
+    let textEncoding: string | undefined;
     let force = false;
     let bodyForSubject: unknown = null;
 
@@ -79,6 +81,7 @@ export async function POST(request: NextRequest) {
 
       const arrayBuffer = await file.arrayBuffer();
       content = Buffer.from(arrayBuffer);
+      if (!/\.pdf$/i.test(filename)) textEncoding = uploadEncoding(content, file.type);
 
       // Subject can be supplied via form fields too
       const formSubjectId = formData.get('subjectId');
@@ -90,7 +93,8 @@ export async function POST(request: NextRequest) {
         };
       }
     } else {
-      const body = await request.json() as {
+      // request.json() 会静默替换损坏的 UTF-8，无法再区分原文和替代字符。
+      const body = JSON.parse(decodeSourceBytes(Buffer.from(await request.arrayBuffer()), 'input.json')) as {
         text?: string;
         force?: boolean;
         filename?: string;
@@ -212,7 +216,7 @@ export async function POST(request: NextRequest) {
 
       force = body.force === true;
       filename = jsonFilename;
-      content = text;
+      content = checkSourceText(text);
       bodyForSubject = body;
     }
 
@@ -226,6 +230,7 @@ export async function POST(request: NextRequest) {
       lease,
       filename,
       content,
+      textEncoding,
       force,
     });
 
@@ -239,6 +244,7 @@ export async function POST(request: NextRequest) {
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof SourceEncodingError) return NextResponse.json({ error: message }, { status: 400 });
     if (error instanceof SubjectWriteLeaseError) {
       return NextResponse.json(
         { error: `Ingest conflict: ${message}`, code: error.code },

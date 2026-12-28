@@ -236,7 +236,7 @@ export function previewPolicies(jobIds: string[]) {
 }
 
 /** 多源续跑可复用更早的文章，只有从原始输入到本轮都相同的分块才能对照。 */
-export function previewVersions(jobId: string, multi: boolean): Map<string, string> {
+export function previewVersions(jobId: string, multi: boolean, purpose: 'preview' | 'resume' = 'preview'): Map<string, string> {
   const rows = getRawDb()
     .prepare(
       `
@@ -249,6 +249,9 @@ export function previewVersions(jobId: string, multi: boolean): Map<string, stri
   const versions = new Map<string, string>();
   let continuing = false;
   for (const row of rows) {
+    // 手动和自动重试可在 Worker 取文前写入排队事件。只在核对旧多源断点时越过它，
+    // 仍不能跨过不完整的取文、重抓或缺失的分块证据。页面预览始终使用本轮边界。
+    if (multi && purpose === 'resume' && row.type === 'job:retrying') continue;
     if (row.type !== 'ingest:chunking') {
       if (!continuing || row.type === 'ingest:url-refreshed') break;
       continue;

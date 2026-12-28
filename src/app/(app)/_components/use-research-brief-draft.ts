@@ -171,8 +171,9 @@ export function useResearchBriefDraft({ onQueued, onDetachedSuccess }: UseResear
   const confirm = useCallback(async (): Promise<void> => {
     const current = draftRef.current;
     if (!current || current.generating || current.confirming) return;
-    const brief = current.brief.trim();
-    if (!brief) return;
+    // 单行简报沿用末尾空格清理，不能用 trim() 删除首行缩进或多行简报末尾的换行。
+    const brief = current.brief.includes('\n') ? current.brief : current.brief.replace(/ +$/, '');
+    if (!brief.trim()) return;
     const generation = generationRef.current;
     const origin = originRef.current;
     setDraft({ ...current, confirming: true, confirmError: null });
