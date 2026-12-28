@@ -83,3 +83,9 @@ it('即使是合法块边界也不能用旧选区指纹把高亮固定到新正�
   expect(() => createHighlight(subject, 'tangent-space', input({ sourceVersion: 'a'.repeat(64) }))).toThrow(/changed/i);
   expect(mockCreate).not.toHaveBeenCalled();
 });
+
+it('链接文字位置随当前高亮一起保存，原来的引文仍可复制', () => {
+  const linkPoint = { offset: 8, inset: 1 };
+  const row = createHighlight(subject, 'tangent-space', input({ linkPoint }));
+  expect(row.anchor).toMatchObject({ quote: 'TBN 基', occurrence: 0, linkPoint });
+});

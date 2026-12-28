@@ -1559,3 +1559,147 @@ describe('只返回修改内容的自检', () => {
     expect(runAgentLoop).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('回退核查修订时保留独立且通过校验的建议', () => {
+  const local = { before: '甲组是 9。', after: '甲组是 11。', kind: 'source', quote: '甲组共 11 人。' };
+  const illegal = { before: '乙组是 8。', after: '乙组是 `10`。', kind: 'source', quote: '乙组共 10 人。' };
+  const last = { before: '丙组是 6。', after: '丙组是 7。' };
+  const source = { text: '甲组共 11 人。乙组共 10 人。' };
+  const content = [PAGE_MD, local.before, illegal.before, last.before].join('\n\n');
+  const input = baseInput({ content, relevantChunks: [source] });
+  const localDone = content.replace(local.before, local.after);
+  const ctxFor = () => Object.assign(makeCtx(), { checkpoint: { putCitedSources: vi.fn() } });
+  const triage = (edits: unknown[], claims: Array<{ before: string }>) => ({
+    output: { edits, doubtfulClaims: claims.map(({ before }) => ({ excerpt: before, query: before, reason: '分组' })) },
+    runId: 'triage', tokensUsed: 98, stepCount: 1, cacheHitTokens: 12,
+  });
+  const counts = { acceptedEdits: 1, rejectedEdits: 1 };
+  it.each([false, true])('本地核查只用一次调用，保留实际用量和拒绝条数，开启外查 %s', async on => {
+    const ctx = ctxFor();
+    isWebSearchConfigured.mockReturnValue(on);
+    runAgentLoop.mockResolvedValueOnce(triage([local, illegal], []));
+    const result = await runPageVerification({ ctx, resolveSkill, input });
+    expect(result).toMatchObject({ output: { content: localDone }, tokensUsed: 98, cacheHitTokens: 12 });
+    expect(ctx.emit).toHaveBeenCalledWith('ingest:verify', expect.any(String), expect.objectContaining({ ...counts, outcome: 'self' }));
+    expect(ctx.checkpoint.putCitedSources).not.toHaveBeenCalled();
+    expect(runAgentLoop).toHaveBeenCalledTimes(1);
+    expect(webSearch).not.toHaveBeenCalled();
+  });
+
+  it('筛选排除已采用片段，未采用片段仍可外查。仅为有依据且真正保留的建议补源', async () => {
+    isWebSearchConfigured.mockReturnValue(true);
+    const ctx = ctxFor();
+    const accepted = { url: 'https://example.org/c', title: '丙', snippet: '丙组共 7 人。' };
+    const rejected = { url: 'https://example.org/b', title: '乙', snippet: '乙组共 10 人。' };
+    webSearch.mockResolvedValueOnce([rejected]).mockResolvedValueOnce([accepted]);
+    const edits = [illegal, last].map((e, i) => ({
+      before: e.before, after: e.after,
+      citations: [{ url: i ? accepted.url : rejected.url, quote: i ? accepted.snippet : rejected.snippet }],
+    }));
+    runAgentLoop.mockResolvedValueOnce(triage([local, illegal], [local, illegal, last]))
+      .mockResolvedValueOnce({ output: { edits }, tokensUsed: 42 });
+    const result = await runPageVerification({ ctx, resolveSkill, input });
+    expect(runAgentLoop).toHaveBeenCalledTimes(2);
+    expect(webSearch.mock.calls.map(args => args[0])).toEqual([illegal.before, last.before]);
+    expect(runAgentLoop.mock.calls[1][0].input.content).toBe(localDone);
+    const parsed = parseFrontmatter((result.output as { content: string }).content);
+    expect(parsed.body).toBe(parseFrontmatter(localDone.replace(last.before, last.after)).body);
+    expect(parsed.data.sources).toEqual([accepted.url]);
+    expect([...ctx.citedSources!.keys()]).toEqual([accepted.url]);
+    expect(ctx.checkpoint.putCitedSources).toHaveBeenCalledWith([
+      expect.objectContaining({ url: accepted.url, fallbackContent: accepted.snippet }),
+    ]);
+    expect(ctx.emit).toHaveBeenCalledWith('ingest:verify', expect.any(String), expect.objectContaining({
+      acceptedEdits: 2, rejectedEdits: 2, outcome: 'searched', flagged: 3, searched: 2, matched: 2, cited: 1,
+    }));
+  });
+
+  it('外查全拒绝时继续保留已采纳的本地部分及准确计数', async () => {
+    isWebSearchConfigured.mockReturnValue(true);
+    const ctx = ctxFor();
+    webSearch.mockResolvedValueOnce([{ url: 'https://example.org/b', title: '乙', snippet: '乙组共 10 人。' }]);
+    runAgentLoop.mockResolvedValueOnce(triage([local, illegal], [illegal]))
+      .mockResolvedValueOnce({ output: { edits: [{ ...illegal, citations: [] }] } });
+    const result = await runPageVerification({ ctx, resolveSkill, input });
+    expect(result.output).toMatchObject({ content: localDone });
+    expect(ctx.checkpoint.putCitedSources).not.toHaveBeenCalled();
+    expect(ctx.emit).toHaveBeenCalledWith('ingest:verify', expect.any(String), expect.objectContaining({
+      outcome: 'unverified', localRevised: true, acceptedEdits: 1, rejectedEdits: 2, cited: 0,
+    }));
+  });
+
+  it('零命中后的自检继承筛选计数，只有一次后续调用', async () => {
+    isWebSearchConfigured.mockReturnValue(true);
+    const ctx = ctxFor();
+    webSearch.mockResolvedValueOnce([]);
+    runAgentLoop.mockResolvedValueOnce(triage([local, illegal], [illegal]))
+      .mockResolvedValueOnce({ output: { edits: [{ ...illegal, after: '乙组是 10。' }] } });
+    const result = await runPageVerification({ ctx, resolveSkill, input });
+    expect(runAgentLoop).toHaveBeenCalledTimes(2);
+    expect(result.output).toMatchObject({ content: localDone.replace(illegal.before, '乙组是 10。') });
+    expect(ctx.emit).toHaveBeenCalledWith('ingest:verify', expect.any(String), expect.objectContaining({
+      outcome: 'self', matched: 0, acceptedEdits: 2, rejectedEdits: 1,
+    }));
+  });
+
+  it('局部恢复只剩原样建议时保留未核查状态，不能报出采纳条数', async () => {
+    isWebSearchConfigured.mockReturnValue(false);
+    const ctx = ctxFor();
+    runAgentLoop.mockResolvedValueOnce(triage([{ ...local, after: local.before }, illegal], []));
+    const result = await runPageVerification({ ctx, resolveSkill, input });
+    expect(result.output).toMatchObject({ content });
+    expect(ctx.emit).toHaveBeenCalledWith('ingest:verify', expect.any(String), { outcome: 'unverified', slug: input.slug });
+  });
+
+  it('局部恢复中的原样建议不阻止外查，保留原句并补网页依据仍计一次', async () => {
+    isWebSearchConfigured.mockReturnValue(true);
+    const ctx = ctxFor();
+    const hit = { url: 'https://example.org/c', title: '丙', snippet: last.before };
+    const noChange = { ...local, before: last.before, after: last.before };
+    webSearch.mockResolvedValueOnce([hit]);
+    runAgentLoop.mockResolvedValueOnce(triage([local, noChange, illegal], [last]))
+      .mockResolvedValueOnce({ output: { edits: [{
+        before: last.before, after: last.before, citations: [{ url: hit.url, quote: last.before }],
+      }] } });
+    const result = await runPageVerification({ ctx, resolveSkill, input });
+    expect(webSearch).toHaveBeenCalledTimes(1);
+    expect(webSearch).toHaveBeenCalledWith(last.before);
+    expect((result.output as { content: string }).content).toContain(local.after);
+    expect(ctx.citedSources?.has(hit.url)).toBe(true);
+    expect(ctx.emit).toHaveBeenCalledWith('ingest:verify', expect.any(String), expect.objectContaining({
+      outcome: 'searched', acceptedEdits: 2, rejectedEdits: 2, cited: 1,
+    }));
+  });
+
+
+  it('筛选整批通过的原样建议保留防重区间，网页建议被拒时不报告虚假采纳', async () => {
+    isWebSearchConfigured.mockReturnValue(true);
+    const ctx = ctxFor();
+    const noop = { ...local, after: local.before };
+    const hit = { url: 'https://example.org/c', title: '丙', snippet: last.before };
+    webSearch.mockResolvedValueOnce([hit]);
+    runAgentLoop.mockResolvedValueOnce(triage([noop], [noop, last]))
+      .mockResolvedValueOnce({ output: { edits: [{ ...last, citations: [{ url: hit.url, quote: '错配' }] }] } });
+    const result = await runPageVerification({ ctx, resolveSkill, input });
+    expect(webSearch).toHaveBeenCalledTimes(1);
+    expect(webSearch).toHaveBeenCalledWith(last.before);
+    expect(result.output).toMatchObject({ content });
+    expect(ctx.checkpoint.putCitedSources).not.toHaveBeenCalled();
+    expect(ctx.emit).toHaveBeenCalledWith('ingest:verify', expect.any(String), {
+      slug: input.slug, outcome: 'unverified', flagged: 2, searched: 1, matched: 1, cited: 0,
+    });
+  });
+
+  it.each([true, false])('整批通过时只统计实际改动，保留防重范围，已配置外查 %s', async on => {
+    isWebSearchConfigured.mockReturnValue(on);
+    const ctx = ctxFor();
+    const noop = { ...illegal, after: illegal.before };
+    runAgentLoop.mockResolvedValueOnce(triage([local, noop], []));
+    const result = await runPageVerification({ ctx, resolveSkill, input });
+    expect(result.output).toMatchObject({ content: localDone });
+    expect(webSearch).not.toHaveBeenCalled();
+    expect(ctx.emit).toHaveBeenCalledWith('ingest:verify', expect.any(String), expect.objectContaining({
+      outcome: 'self', acceptedEdits: 1, rejectedEdits: 1,
+    }));
+  });
+});

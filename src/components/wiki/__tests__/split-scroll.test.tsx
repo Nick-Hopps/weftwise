@@ -527,7 +527,23 @@ it('收到服务端目录（含空数组）跳过二次解析，缺省按正文�
     view.rerender(<WikiReadingView {...props} content="text" />);
     expect(parse).toHaveBeenCalledOnce();
     view.rerender(<WikiReadingView {...props} content="## New" />);
-    expect(parse).toHaveBeenLastCalledWith('## New');
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(parse).toHaveBeenLastCalledWith('## New', undefined);
+
+    const content = '## 见 [[cold-start]]';
+    const slugTitles = { 'cold-start': '冷启动' };
+    view.rerender(<WikiReadingView {...props} content={content} slugTitles={slugTitles} />);
+    expect(parse).toHaveBeenLastCalledWith(content, slugTitles);
+    const original = parse.mock.results.at(-1)!.value;
+    expect(original[0].text).toBe('见 冷启动');
+    view.rerender(<WikiReadingView {...props} content={content} slugTitles={slugTitles} />);
+    expect(parse).toHaveBeenCalledTimes(3);
+
+    const renamed = { 'cold-start': '启动条件' };
+    view.rerender(<WikiReadingView {...props} content={content} slugTitles={renamed} />);
+    expect(parse).toHaveBeenCalledTimes(4);
+    expect(parse).toHaveBeenLastCalledWith(content, renamed);
+    expect(parse).toHaveLastReturnedWith([{ ...original[0], text: '见 启动条件' }]);
   } finally {
     parse.mockRestore();
   }

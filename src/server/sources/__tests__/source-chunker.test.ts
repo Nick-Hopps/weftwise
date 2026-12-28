@@ -129,3 +129,53 @@ describe('countTokens', () => {
     expect(countTokens('中文内容测试')).toBeGreaterThan(2);
   });
 });
+
+describe('分块与引证中的读数边界', () => {
+  it.each(['plain', 'markdown'] as const)('%s 重叠不能从一行的中间几列开始', kind => {
+    const scores = '84.4 95.2 94.7';
+    const row = '80% 20% 0% ' + scores;
+    const tail = '\n\nThe next experiment.';
+    const prefix = 'Notes.\n' + row + tail;
+    const input = prefix + '\n\n' + 'other '.repeat(24);
+    const chunks = chunkText(input, kind, { target: countTokens(prefix) + 2, overlap: countTokens(scores + tail) });
+    expect(chunks[0].text).toBe(prefix);
+    expect(chunks[1].text).not.toContain('94.7');
+    expect(chunks[1].text).toContain('The next experiment.');
+  });
+
+  it.each([
+    [997, '−25%'], [996, '0.25%'], [995, '-0.25%'], [995, '11,025%'], [995, '10.25e-3'],
+    [962, '− 25%'], [962, '1 025%'], [964, '15 %'], [962, '−\n25%'],
+  ] as const)('正文第 %i 个字附近完整保留 %s', (n, reading) => {
+    const text = '中'.repeat(n) + '值为' + reading + '很强' + '中'.repeat(31);
+    const blocks = chunkText(text, 'plain', { overlap: 0 });
+    expect(blocks.map(b => b.text).join('')).toBe(text);
+    expect(blocks.every(b => b.tokenCount === countTokens(b.text) && b.tokenCount <= 1000)).toBe(true);
+    expect(blocks.some(b => b.text.includes(reading))).toBe(true);
+  });
+});
+
+it.each(['\n', '\n\n'])('换行 %j 后的三位数是下一行首列，不能附加到上行', gap => {
+  const first = '8 4.88 25.5 80';
+  const next = '256 3 45.2 86 67';
+  const chunks = chunkText(first + gap + next, 'plain', { target: 14, overlap: 0 });
+  expect(chunks.map(c => c.text)).toEqual([first, gap + next]);
+});
+
+it('将前导字移到负号所在块时保留完整的非 BMP 汉字', () => {
+  const text = '中'.repeat(993) + '𠮷- 25%后续' + '文'.repeat(60);
+  const blocks = chunkText(text, 'plain', { overlap: 0 });
+  expect(blocks.some(c => c.text.includes('𠮷- 25%'))).toBe(true);
+  expect(blocks.every(c => !/[\uD800-\uDFFF]/u.test(c.text))).toBe(true);
+  expect(blocks.map(c => c.text).join('')).toBe(text);
+});
+
+it.each([
+  ['\x60\x60\x60js\n', '\n\x60\x60\x60'], ['$10 ', '$20'], ['[', ']'], ['\x60', '\x60'], ['<!--', '-->'],
+])('超出预算的 %j 范围内仍须保护能放进一块的短读数', (open, close) => {
+  const text = open + '中'.repeat(42) + '值为− 25%很强' + '中'.repeat(65) + close;
+  const chunks = chunkText(text, 'plain', { target: 56, overlap: 0 });
+  expect(chunks.some(c => c.text.includes('− 25%'))).toBe(true);
+  expect(chunks.every(c => c.tokenCount <= 56)).toBe(true);
+  expect(chunks.map(c => c.text).join('')).toBe(text);
+});

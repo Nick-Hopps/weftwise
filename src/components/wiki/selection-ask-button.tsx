@@ -136,7 +136,10 @@ function SelectionToolbar({
     } catch {
       /* 存储不可用时仍能正常划线 */
     }
-    onHighlight({ ...structured, quote: rangeText, occurrence, color: picked });
+    onHighlight({
+      ...structured, quote: rangeText, occurrence, color: picked,
+      ...(selection.linkPoint && { linkPoint: selection.linkPoint }),
+    });
     finish();
   };
   const action =

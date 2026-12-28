@@ -1,12 +1,137 @@
-/**
- * 数学定界符归一 —— 唯一真实源。
- *
- * **本模块必须保持零依赖**（连类型依赖都不要）。它同时被客户端渲染管线
- * （`markdown-client.ts`，`'use client'`）与服务端落库链路（Saga `createChangeset`、
- * Subject ZIP 导入、repair 脚本）import；后者跑在 worker / Route Handler 这类
- * Node 进程里，从 `markdown-client.ts` 取这个函数会顺带拉进整棵 React 组件树
- * （WikiLink / QuizBlock / MermaidDiagram …）。抽离的唯一目的就是切断那条依赖边。
- */
+import katex from 'katex';
+import type { Root, RootContent } from 'mdast';
+import { createArticleParser } from './article-toc';
+import { MARKDOWN_FRONTMATTER_START } from './ingest-input';
+import { scanMathDelimiters, scanMathWithOffsets, type MathDelimiterStats, type CodeRange, type DisplayFence } from './math-delimiter-scan';
+
+export { describeMathStats, type MathDelimiterStats } from './math-delimiter-scan';
+
+const markdown = createArticleParser(true, { frontmatter: false });
+
+/** KaTeX 用 LF 结束注释。只转换交给它的副本，原稿和位置仍以原行界为准。 */
+export function texForRendering(tex: string) {
+  return tex.replace(/\r\n?/g, '\n');
+}
+
+/** 只有阅读器确认闭合、内部又出现双美元的公式才需消歧。
+ * 保留能直接渲染的原式，不能因后面还有孤立的标记而拆开正文或注释。 */
+function rendersAsWritten(value: string) {
+  try {
+    katex.renderToString(texForRendering(value), { displayMode: true, output: 'mathml', throwOnError: true, strict: 'ignore', trust: false });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 用阅读器确认代码范围和单独的美元公式标记。正文内容保留源码形式，不能用语法树中已反转义的字符串写回。 */
+function markdownRegions(source: string, from: number) {
+  const hasMath = source.includes('$');
+  const possibleList = source.includes('\\[') && source.includes('\\]') && /(?:[-+*]|\d[.)])[ \t]/.test(source);
+  if (!hasMath && !possibleList && !/[\x60\t]|~{3}| {4}|<(?:[a-z]|!--)/i.test(source)) return { from, code: [] };
+  const display = new Map<number, DisplayFence>();
+  const listMarkers = new Set<number>();
+  let confirmed: Map<number, number> | undefined;
+  function parse(text: string, originalOffset?: (at: number) => number) {
+    const body = text.slice(from);
+    const blocks: CodeRange[] = [];
+    let previous: DisplayFence | undefined;
+    function visit(node: Root | RootContent) {
+      if (node.type === 'listItem' && node.position?.start.offset !== undefined) {
+        const start = from + node.position.start.offset;
+        listMarkers.add(originalOffset ? originalOffset(start) : start);
+      }
+      // 原文中的百分号后可能紧接闭栏。只在后面还剩一个孤立的公式标记时，
+      // 才允许前一个公式优先使用注释中的候选。空行在合法公式内也能出现。
+      if (node.type === 'math') {
+        const start = node.position?.start.offset;
+        const end = node.position?.end.offset;
+        if (start === undefined || end === undefined) return;
+        const raw = body.slice(start, end);
+        // 未闭合时，过度缩进的标记仍在 value 内。核对行数，防止把它当成闭栏。
+        const rows = node.value ? node.value.split(/\r\n?|\n/).length : 0;
+        const marker = /[\r\n][ \t>]*(\${2,})[ \t]*$/.exec(raw)?.[1];
+        const closed = marker && node.position!.end.line - node.position!.start.line > rows;
+        if (raw.trim() === '$$' && previous) previous.beforeLone = true;
+        // 阅读器允许闭栏宽于开栏。没有同行内容、无需判断内部紧贴的双美元时，
+        // 整块按阅读器的实际范围保留，不让多出的 $ 变成行内公式或后文。
+        const close = closed ? from + start + raw.lastIndexOf(marker) : -1;
+        if (originalOffset) {
+          if (close >= 0 && !node.meta) confirmed!.set(originalOffset(from + start), originalOffset(close));
+          return;
+        }
+        const preserve = !!closed && !node.meta
+          && (raw.startsWith('$$$') || marker.length > 2 || !node.value.includes('$$') || rendersAsWritten(node.value));
+        const width = raw.match(/^\$+/)![0].length;
+        const fence = { to: from + end, close, width, preserve };
+        display.set(from + start, fence);
+        previous = closed ? fence : undefined;
+      } else if (node.type === 'inlineCode' || node.type === 'code' || node.type === 'html'
+        || (node.type === 'inlineMath' && text === source)) {
+        // 原稿已能排版的行内公式直接保留。初稿新出现的行内公式仍须从原稿转换。
+        const start = node.position?.start.offset;
+        const end = node.position?.end.offset;
+        if (start === undefined || end === undefined) return;
+        const kind = node.type !== 'code' ? 'inline'
+          : /^(?:\x60{3}|~{3})/.test(body.slice(start, start + 3)) ? 'fenced' : 'indented';
+        blocks.push({ start: from + start, end: from + end, kind });
+      } else if ('children' in node) node.children.forEach(visit);
+    }
+    visit(markdown.parse(body));
+    return blocks;
+  }
+  const blocks = parse(source);
+  // 闭栏紧跟公式内容时，remark-math 会把后续示例也包进公式。
+  // 只在可能有块公式且初稿有改动时复查一次。两次都在原稿上保护代码，最终写回仍只执行一次。
+  if (source.includes('$$') || source.includes('\\[')) {
+    const draft = scanMathWithOffsets(source, { from, code: blocks, display, listMarkers });
+    if (draft.text !== source) {
+      confirmed = new Map();
+      for (const block of parse(draft.text, draft.start)) {
+        blocks.push({ start: draft.start(block.start), end: draft.end(block.end), kind: block.kind });
+      }
+      blocks.sort((a, b) => a.start - b.start);
+    }
+  }
+  return { from, code: blocks, display, listMarkers, confirmed };
+}
+
+/** 同一对独立围栏使用相同容器时，无需构建语法树。不同缩进仍可能合法，由阅读器判断。 */
+function alignedFences(source: string) {
+  let prefix: string | undefined;
+  let aligned = true;
+  let bodyStart = 0;
+  // JS 的多行锚点还接受 U+2028、U+2029，Markdown 只认 CR 和 LF。
+  const rest = source.replace(/(?<![^\r\n])([ \t>]*)\$\$[ \t]*(?=[\r\n]|$)/g, (line, current: string, at: number) => {
+    if (prefix === undefined) {
+      prefix = current;
+      bodyStart = at + line.length;
+    } else {
+      // 引用中无前缀的空行也能终止容器，首尾的行尾符本身不计。
+      if (prefix !== current) aligned = false;
+      else if (current && source.slice(bodyStart, at).split(/\r\n?|\n/).slice(1, -1).some(s => !s.startsWith(current))) aligned = false;
+      prefix = undefined;
+    }
+    return '';
+  });
+  return aligned && !rest.includes('$$');
+}
+
+function regions(source: string, frontmatter: boolean) {
+  // 没有未转义的原生开栏，且所有 $$ 都在独立行并对齐时无需改动。避免定稿反复经过语法树。
+  if (!/(?:^|[^\\])(?:\\\\)*\\[[(]/.test(source)
+      && (!source.includes('$$') || alignedFences(source))) {
+    return { from: source.length, code: [] };
+  }
+  let from = source[0] === '\uFEFF' ? 1 : 0;
+  const header = frontmatter && MARKDOWN_FRONTMATTER_START.exec(source);
+  if (header) {
+    const close = /[\r\n]---[ \t]*(?=[\r\n#]|$)/g;
+    close.lastIndex = header[0].length - 1;
+    if (close.test(source)) from = close.lastIndex;
+  }
+  return markdownRegions(source, from);
+}
 
 /**
  * 把 LaTeX 原生定界符 `\[…\]` / `\(…\)` 归一成 remark-math 唯一认得的 `$$…$$` / `$…$`。
@@ -38,42 +163,6 @@ export function normalizeMathDelimiters(source: string): string {
   return normalizeMathDelimitersWithStats(source).text;
 }
 
-export interface MathDelimiterStats {
-  /** 归一后的源码。 */
-  text: string;
-  /** 被改写的定界符对数（`\(…\)` 与 `\[…\]` 各算一处）。 */
-  replacements: number;
-  /**
-   * 因容器前缀不一致而**拒绝归一、原样保留**的 `\[…\]` 对数。
-   *
-   * 这些位置仍会以字面文本渲染（即仍是坏的），但拒绝比猜着铺前缀安全——猜错会把公式
-   * 内容整段吞掉。调用方应当把它报出来交人工处理：静默拒绝与静默改坏是同一类错误。
-   */
-  skipped: number;
-  /**
-   * 被**重铺**的跨行 `$$` 块数（形态 A：开头 `$$` 同行带内容，或闭合 `$$` 不独占行）。
-   *
-   * remark-math 的块级公式把开栏 `$$` 同行的文字当 **meta 丢弃**，闭合 `$$` 不独占行则块
-   * 一直开到文末——`$$\begin{aligned}…\end{aligned}$$` 会让 `\begin{aligned}` 消失、后半篇
-   * 正文整段被吞进一个 katex-error（2026-09-16 实测）。与 `replacements` 分开计，落库日志与
-   * repair 报告才能区分「模型又吐 `\(`」和「模型又把 `$$` 贴在内容上」两种抖动。
-   * 单行 `$$…$$` 是行内公式，不属于此类，不计不改。
-   */
-  reflowed: number;
-}
-
-/**
- * 计数的日志 / 报告片段：只列非零项，形如 `replaced 2, reflowed 1`。
- * 落库 warn 日志、ZIP 导入日志与 repair 报告共用，三处措辞不漂移。
- */
-export function describeMathStats(stats: MathDelimiterStats): string {
-  const parts: string[] = [];
-  if (stats.replacements > 0) parts.push(`replaced ${stats.replacements}`);
-  if (stats.reflowed > 0) parts.push(`reflowed ${stats.reflowed}`);
-  if (stats.skipped > 0) parts.push(`skipped ${stats.skipped}`);
-  return parts.join(', ');
-}
-
 /**
  * `normalizeMathDelimiters` 的带计数版本 —— 同一趟扫描，报告改了多少处。
  *
@@ -81,222 +170,10 @@ export function describeMathStats(stats: MathDelimiterStats): string {
  * 都会与归一逻辑漂移（尤其是保护区那几条），于是报告和实际改动对不上。
  */
 export function normalizeMathDelimitersWithStats(source: string): MathDelimiterStats {
-  return scanMathDelimiters(source);
+  return scanMathDelimiters(source, regions(source, true));
 }
 
 /** 核查需要阅读端的公式结构，也需要把可见文字定位回原稿。只在发生替换时生成映射。 */
-export function normalizeMathWithOffsets(source: string) {
-  const offsets: number[] = [];
-  let cursor = 0;
-  const { text } = scanMathDelimiters(source, (start, end, starts, lines, prefix) => {
-    while (cursor < start) offsets.push(cursor++);
-    const fence = source[start + 1] === '(' ? 1 : 2;
-    offsets.push(start);
-    if (fence === 2) offsets.push(start + 1);
-    // 新铺的换行与容器标记就近映回行首。公式内容直接从排版时留下的位置复制，不按字符猜测。
-    const padding = prefix === undefined ? 0 : prefix.length + 1;
-    cursor = start + 2;
-    const padTo = (at: number) => {
-      for (let j = padding; j > 0; j--) offsets.push(Math.max(cursor, at - j));
-      cursor = at;
-    };
-    for (let i = 0; i < lines.length; i++) {
-      padTo(start + 2 + starts[i]);
-      for (let j = 0; j < lines[i].length; j++) offsets.push(cursor++);
-    }
-    padTo(end - 2);
-    if (fence === 2) offsets.push(end - 2);
-    offsets.push(end - 1);
-    cursor = end;
-  });
-  const start = (at: number) => offsets[at] ?? cursor + at - offsets.length;
-  const end = (at: number) => at ? start(at - 1) + 1 : 0;
-  return { text, start, end };
-}
-
-type RecordFormula = (start: number, end: number, starts: number[], lines: string[], prefix?: string) => void;
-
-function scanMathDelimiters(source: string, record?: RecordFormula): MathDelimiterStats {
-  const n = source.length;
-  let out = '';
-  let i = 0;
-  let replacements = 0;
-  let skipped = 0;
-  let reflowed = 0;
-
-  /** 从 from 起找 needle，且要求其前一字符不是 `\`；找不到返回 -1。 */
-  const findUnescaped = (needle: string, from: number): number => {
-    let k = source.indexOf(needle, from);
-    while (k !== -1 && k > 0 && source[k - 1] === '\\') k = source.indexOf(needle, k + 1);
-    return k;
-  };
-  const isBlankTo = (from: number, to: number) => /^[ \t]*$/.test(source.slice(from, to));
-  const lineStart = (pos: number) => source.lastIndexOf('\n', pos - 1) + 1;
-  const lineEnd = (pos: number) => { const e = source.indexOf('\n', pos); return e === -1 ? n : e; };
-  const layout = (inner: string, prefix: string, closesLineEnd: boolean, end: number) =>
-    layoutDisplay(inner, prefix, closesLineEnd, record && ((starts, lines, blockPrefix) => record(i, end, starts, lines, blockPrefix)));
-
-  while (i < n) {
-    const ch = source[i];
-    const two = source.slice(i, i + 2);
-
-    // 围栏代码块：拷到闭合围栏行末，未闭合则拷到结尾。
-    if ((two === '``' || two === '~~') && source[i + 2] === ch && i === lineStart(i)) {
-      const fence = ch.repeat(3);
-      const close = source.indexOf('\n' + fence, i + 3);
-      const stop = close === -1 ? n : lineEnd(close + 1);
-      out += source.slice(i, stop); i = stop; continue;
-    }
-    // 行内代码：同一行内闭合才算；否则反引号是字面。
-    if (ch === '`') {
-      const close = source.indexOf('`', i + 1);
-      const stop = close !== -1 && close < lineEnd(i) ? close + 1 : i + 1;
-      out += source.slice(i, stop); i = stop; continue;
-    }
-    // 已有公式：$$…$$ 跨行；$…$ 同行闭合。
-    if (two === '$$') {
-      const close = source.indexOf('$$', i + 2);
-      // 未闭合：其后全部原样保留（流式半截内容不能被撕坏）。
-      if (close === -1) { out += source.slice(i); break; }
-      const inner = source.slice(i + 2, close);
-      const prefix = source.slice(lineStart(i), i);
-      // 单行 `$$…$$` 是行内公式（形态 B，不治）；行首有正文的跨行 `$$` 也是合法的行内公式。
-      // 只有「容器前缀 + 跨行」才是 remark-math 眼里的块级公式，才有围栏独占行的要求。
-      if (!inner.includes('\n') || !isContainerPrefix(prefix)) {
-        out += source.slice(i, close + 2); i = close + 2; continue;
-      }
-      const openRest = inner.slice(0, inner.indexOf('\n'));
-      const closeLine = inner.slice(inner.lastIndexOf('\n') + 1);
-      const closeClean = closeLine.trim() === '' || closeLine.trimEnd() === prefix.trimEnd();
-      // 闭合 `$$` 之后同行还有正文（`$$ tail`）同样让块开到文末——闭合围栏必须**整行**只有 `$$`。
-      const endOfLine = lineEnd(close + 2);
-      // 已闭合的围栏后可能是 CRLF。误把 CR 当正文会把数值收进开栏的元数据。
-      if (openRest.trim() === '' && closeClean && /^[ \t]*\r?$/.test(source.slice(close + 2, endOfLine))) {
-        // 已合规的围栏块：逐字节拷贝。
-        out += source.slice(i, close + 2); i = close + 2; continue;
-      }
-      // 形态 A：重铺为首尾独占行的围栏，容器前缀逐行剥掉再铺回（同 `\[…\]` 的 C8 规则）。
-      // 闭合后带正文时 layoutDisplay 只对单行内容给出行内形态，多行返回 null → skipped 交人工。
-      const laid = layout(inner, prefix, isBlankTo(close + 2, endOfLine), close + 2);
-      if (laid === null) {
-        // 前缀不一致 / 多行且闭合后同行还有正文 → 原样保留、计 skipped，交人工处理。
-        out += source.slice(i, close + 2); skipped += 1; i = close + 2; continue;
-      }
-      out += laid; reflowed += 1; i = close + 2; continue;
-    }
-    if (ch === '$') {
-      const close = source.indexOf('$', i + 1);
-      const stop = close !== -1 && close < lineEnd(i) ? close + 1 : i + 1;
-      out += source.slice(i, stop); i = stop; continue;
-    }
-    // `\\` 转义对（含 LaTeX 换行 `\\[1em]`）：整对拷贝，不让下一个字符参与定界符判断。
-    if (two === '\\\\') { out += two; i += 2; continue; }
-
-    if (two === '\\[' || two === '\\(') {
-      const isDisplay = two === '\\[';
-      const closeNeedle = isDisplay ? '\\]' : '\\)';
-      const close = findUnescaped(closeNeedle, i + 2);
-      if (close === -1) { out += source.slice(i); break; }
-      const after = close + 2;
-
-      if (!isDisplay) {
-        // 行内 \(…\) 永远是单行、永远不含容器前缀，直接换定界符。
-        const raw = source.slice(i + 2, close);
-        const value = raw.trim();
-        record?.(i, after, [raw.length - raw.trimStart().length], [value]);
-        out += `$${value}$`;
-        replacements += 1;
-        i = after; continue;
-      }
-
-      // `\[` 所在行、它之前的那一段。容器块（列表缩进 / blockquote）就藏在这里：
-      // 后续各行都会重复这个前缀，若不剥掉再重铺，前缀会被当成公式内容。
-      const prefix = source.slice(lineStart(i), i);
-      const laid = layout(source.slice(i + 2, close), prefix, isBlankTo(after, lineEnd(after)), after);
-      if (laid === null) {
-        // 前缀不一致 → 整对原样保留。混合缩进下怎么铺都是猜，保持字面至少不丢内容；
-        // 计入 skipped 让 repair 脚本报出来，静默拒绝与静默改坏是同一类错误。
-        out += source.slice(i, after);
-        skipped += 1;
-        i = after; continue;
-      }
-      out += laid;
-      replacements += 1;
-      i = after; continue;
-    }
-
-    out += ch; i += 1;
-  }
-  return { text: out, replacements, skipped, reflowed };
-}
-
-/** 纯空白，或「blockquote 标记 + 空白」——即真正的容器前缀，而非行首正文。 */
-function isContainerPrefix(prefix: string): boolean {
-  return /^[ \t]*(?:>[ \t]*)*$/.test(prefix);
-}
-
-/**
- * 把 `\[…\]` 之间的原始文本铺成块级 `$$` 段，**逐行重铺容器前缀**；铺不了返回 null。
- *
- * 为什么必须重铺而不是照搬：`\[` 所在行的前缀（列表缩进、`> `、`> ` + 缩进）会在后续
- * 每一行重复出现。原实现直接 `slice().trim()` 当公式体，于是：
- * - 列表里：首行缩进被 trim 吃掉、闭合 `$$` 顶格 → 容器撕开，后续正文被未闭合 math 吞掉；
- * - blockquote 里：`isBlankTo` 判 false 落到行内分支，内部行的 `> ` 被拼进 `$$…$$`。
- *   remark-math 的 flow math 把开栏 `$$` 同行的余文当 **meta 丢弃**，`>$$` 随即闭合 →
- *   **空 math 节点，公式内容整段消失**（2026-09-15 实测：`[!diagram]` 与 `[!quiz]` 里各中一处，
- *   渲染结果里公式一个字符都不剩，而 `.katex` 节点数、`katex-error` 数、字面残留三项检查全部「通过」）。
- *
- * @param raw           两个定界符之间的**原始**文本（未 trim，前缀还在）
- * @param prefix        `\[` 所在行、它之前的那一段
- * @param closesLineEnd `\]` 之后本行是否只剩空白
- */
-function layoutDisplay(
-  raw: string, prefix: string, closesLineEnd: boolean,
-  record?: (starts: number[], lines: string[], prefix?: string) => void,
-): string | null {
-  const segs = raw.split('\n');
-
-  // 与 `\[` 同行的那段没有前缀；后续各行都带前缀。
-  const stripPrefix = (line: string): string | null => {
-    if (line.startsWith(prefix)) return line.slice(prefix.length);
-    // `> ` 前缀下的空行在源里写作 `>`，短一个字符；纯空白行同理。
-    if (line.trimEnd() === prefix.trimEnd() || line.trim() === '') return '';
-    return null;
-  };
-
-  let first = 0;
-  let last = segs.length - 1;
-  // `\[` 独占行尾 / `\]` 独占行首时，那两段只是前缀残渣，不是公式内容。
-  if (segs.length > 1 && segs[0].trim() === '') first = 1;
-  if (last > first && stripPrefix(segs[last]) === '') last -= 1;
-  if (first > last) return null;
-
-  const lines: string[] = [];
-  const starts: number[] = [];
-  let offset = first ? segs[0].length + 1 : 0;
-  for (let k = first; k <= last; k += 1) {
-    const stripped = k === 0 ? segs[k] : stripPrefix(segs[k]);
-    if (stripped === null) return null;
-    if (record) {
-      starts.push(offset + segs[k].length - stripped.length);
-      offset += segs[k].length + 1;
-    }
-    lines.push(stripped);
-  }
-  const initial = lines[0].length;
-  lines[0] = lines[0].replace(/^[ \t]+/, '');
-  if (record) starts[0] += initial - lines[0].length;
-  lines[lines.length - 1] = lines[lines.length - 1].replace(/[ \t]+$/, '');
-  if (lines.join('').trim() === '') return null;
-
-  // 前缀是行首正文（`见 \[…\]`）时没有容器可维持：单行照旧走行内 `$$…$$`，
-  // 多行没有安全铺法，拒绝。
-  // 容器前缀 + `\]` 后本行还有正文 → 保持行内，否则会把该行切断。
-  if (!isContainerPrefix(prefix) || !closesLineEnd) {
-    if (lines.length !== 1) return null;
-    record?.(starts, lines);
-    return `$$${lines[0]}$$`;
-  }
-  record?.(starts, lines, prefix);
-  return `$$\n${lines.map((line) => `${prefix}${line}`).join('\n')}\n${prefix}$$`;
+export function normalizeMathWithOffsets(source: string, { frontmatter = true } = {}) {
+  return scanMathWithOffsets(source, regions(source, frontmatter));
 }

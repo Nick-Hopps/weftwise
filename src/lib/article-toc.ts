@@ -50,9 +50,13 @@ export function isSafeAliasNode(node: Node): boolean {
   return true;
 }
 
-function visibleWikiLinkText(inner: string): string {
+function visibleWikiLinkText(inner: string, slugTitles?: Record<string, string>): string {
   const pipeIndex = inner.indexOf('|');
-  if (pipeIndex >= 0) return inner.slice(pipeIndex + 1).trim();
+  if (pipeIndex >= 0) {
+    const alias = inner.slice(pipeIndex + 1).trim();
+    if (alias || !slugTitles) return alias;
+    inner = inner.slice(0, pipeIndex);
+  }
 
   let body = inner;
   const colonIndex = inner.indexOf(':');
@@ -60,7 +64,8 @@ function visibleWikiLinkText(inner: string): string {
     body = inner.slice(colonIndex + 1);
   }
   const hashIndex = body.indexOf('#');
-  return (hashIndex >= 0 ? body.slice(0, hashIndex) : body).trim();
+  const label = (hashIndex >= 0 ? body.slice(0, hashIndex) : body).trim();
+  return body === inner && slugTitles && Object.hasOwn(slugTitles, label) ? slugTitles[label] : label;
 }
 
 /** 取 Markdown 节点的可见文字，供目录标题和采集时的链接标签比较共用。 */
@@ -74,9 +79,24 @@ export function visibleText(node: Node): string {
   return node.children.map(visibleText).join('');
 }
 
-function headingText(heading: Heading): string {
-  return visibleText(heading)
-    .replace(WIKILINK_RE, (_match, inner: string) => visibleWikiLinkText(inner))
+function headingText(heading: Heading, slugTitles?: Record<string, string>): string {
+  // 锚点沿用历史算法。阅读目录里目标须和正文一样完整落在普通文本节点中，
+  // 别名可以跨节点。先记录起点，避免把代码或公式中的同形文字当成链接。
+  const starts = new Set<number>();
+  let value = '';
+  function collect(node: Node) {
+    if (isParent(node)) return node.children.forEach(collect);
+    const part = visibleText(node);
+    if (node.type === 'text') {
+      for (const match of part.matchAll(/\[\[[^[\]|]+(?:\||\]\])/g)) starts.add(value.length + match.index);
+    }
+    value += part;
+  }
+  if (slugTitles) collect(heading);
+  else value = visibleText(heading);
+  return value
+    .replace(WIKILINK_RE, (match, inner: string, at: number) =>
+      slugTitles && !starts.has(at) ? match : visibleWikiLinkText(inner, slugTitles))
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -89,7 +109,7 @@ function headingId(text: string): string {
     .replace(/^-+|-+$/g, '') || 'section';
 }
 
-export function annotateArticleHeadings(tree: Root): ArticleTocHeading[] {
+export function annotateArticleHeadings(tree: Root, slugTitles?: Record<string, string>): ArticleTocHeading[] {
   const counts = new Map<string, number>();
   const used = new Set<string>();
   const headings: ArticleTocHeading[] = [];
@@ -113,7 +133,8 @@ export function annotateArticleHeadings(tree: Root): ArticleTocHeading[] {
       ...node.data,
       hProperties: { ...data.hProperties, id },
     };
-    headings.push({ id, text, depth });
+    // 目录跟随正文显示标题，锚点仍由原始标题确定，保留历史链接。
+    headings.push({ id, text: slugTitles ? headingText(node, slugTitles) || text : text, depth });
   }
 
   return headings;
@@ -131,6 +152,6 @@ export function createArticleParser(enableMath: boolean, { frontmatter = true } 
   return enableMath ? parser.use(remarkMath) : parser;
 }
 
-export function extractArticleToc(markdown: string): ArticleTocHeading[] {
-  return annotateArticleHeadings(createArticleParser(true).parse(markdown));
+export function extractArticleToc(markdown: string, slugTitles?: Record<string, string>): ArticleTocHeading[] {
+  return annotateArticleHeadings(createArticleParser(true).parse(markdown), slugTitles);
 }

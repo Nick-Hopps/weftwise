@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireAuth, requireCsrf } from '@/server/middleware/auth';
 import { resolveSubjectFromRequest } from '@/server/middleware/subject';
-import { HighlightColorSchema, HIGHLIGHT_QUOTE_MAX, SelectionVersionSchema } from '@/lib/contracts';
+import { HighlightColorSchema, HIGHLIGHT_QUOTE_MAX, LinkTextPointSchema, SelectionVersionSchema } from '@/lib/contracts';
 import { createHighlight, listHighlights, HighlightInputError } from '@/server/services/highlight-service';
 
 export const runtime = 'nodejs';
@@ -18,6 +18,7 @@ const BodySchema = z.object({
     blockStart: z.number().int().nonnegative(),
     blockEnd: z.number().int().positive(),
     occurrence: z.number().int().nonnegative(),
+    linkPoint: LinkTextPointSchema.optional(),
     color: HighlightColorSchema,
   }).strict().refine((s) => s.blockEnd > s.blockStart, {
     message: 'selection blockEnd must be greater than blockStart',

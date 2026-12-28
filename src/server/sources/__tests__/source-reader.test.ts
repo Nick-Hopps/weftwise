@@ -99,3 +99,184 @@ it('失配的跨主题来源关系不读取旁路文件', async () => {
   expect(readPageSources({ id: 'sub-1', slug: 'general' }, 'page-a')).toEqual([]);
   expect(mocks.getSourceMetadata).not.toHaveBeenCalled();
 });
+
+describe('信息栏的实际资料和手写出处', () => {
+  const file = (id: string, filename: string, meta: object, subjectId = 's1') => ({
+    id, subjectId, filename, parsedAt: null, contentHash: 'private', metadataJson: JSON.stringify(meta),
+  });
+  beforeEach(() => {
+    mocks.getSourcesForPage.mockReset();
+    mocks.getSourceMetadata.mockClear();
+    mocks.getRawSourceContent.mockClear();
+  });
+
+  it.each(['https://', '//', 'http://', '参考 https://', 'https://example.org/doc https://'])('截断标题不能显示网址中的身份 %s', async prefix => {
+    const { readPageSourceInfo } = await import('../source-reader');
+    const { normalizeSourcePresentation, SOURCE_TITLE_MAX_LENGTH: limit } = await import('../source-presentation');
+    for (const secret of ['alice:private', 'alice:1234', 'alice']) {
+      const topic = '中'.repeat(limit - prefix.length - secret.length - 1) + ' ' + prefix + secret + '@example.org/doc';
+      const { title } = normalizeSourcePresentation({ title: topic });
+      expect(title).toHaveLength(limit);
+      mocks.getSourcesForPage.mockReturnValue([
+        file('brief', 'prompt-example.md', { kind: 'prompt', title, topic }),
+        file('old', 'old.md', { kind: 'prompt', title }),
+        file('pdf', 'guide.pdf', { title }),
+        file('web', 'remote.html', { title, kind: 'url', originUrl: 'https://example.org' }),
+        file('snap', 'copy.md', { title, snapshotUrl: 'https://example.org/' }),
+      ]);
+      const rows = readPageSourceInfo({ id: 's1', slug: 's1' }, 'entry', []);
+      expect(rows).toHaveLength(5);
+      for (const row of rows) {
+        if (row.kind === 'manual') throw new Error('应按索引返回真实资料');
+        expect(row.title).toMatch(/^中{200}/);
+        expect(row.title!.length).toBeLessThanOrEqual(limit);
+        expect(row.title).not.toMatch(/alice|private/);
+      }
+    }
+  });
+
+  it('保留与主题不同的标题和长度恰好到上限的普通标题', async () => {
+    const { readPageSourceInfo } = await import('../source-reader');
+    const title = '中'.repeat(300);
+    mocks.getSourcesForPage.mockReturnValue([
+      file('a', 'prompt-a.md', { kind: 'prompt', title, topic: '另有主题' }),
+      file('b', 'prompt-b.md', { kind: 'prompt', title: '阅读材料', topic: 'https://alice:private@example.org' }),
+    ]);
+    expect(readPageSourceInfo({ id: 's1', slug: 's1' }, 'entry', []).map(s => s.kind === 'manual' ? undefined : s.title)).toEqual([title, '阅读材料']);
+  });
+
+  it('只读索引。按明确地址、文件名或唯一标题合并，保留手写出处及未列入页头的原件', async () => {
+    const { readPageSourceInfo } = await import('../source-reader');
+    const full = 'https://example.org/report?secret=private#private';
+    mocks.getSourcesForPage.mockReturnValue([
+      file('pdf', 'table.pdf', { title: '实验报告', description: 'private' }),
+      file('snap', 'web-snapshot.md', { title: '勘误', snapshotUrl: full }),
+      file('web', 'web-article.html', { kind: 'url', originUrl: 'https://web.example.org/guide', readerText: 'private' }),
+      file('other', 'private.txt', {}, 's2'),
+      file('brief', 'prompt-study.md', { kind: 'prompt', title: '研究范围', topic: 'private' }),
+    ]);
+    const rows = readPageSourceInfo({ id: 's1', slug: 's1' }, 'entry', [full, 'raw/s1/table.pdf', '实验报告', '手写书目', '手写书目']);
+    expect(rows).toHaveLength(5);
+    expect(rows[0]).toMatchObject({ kind: 'snapshot', id: 'snap', title: '勘误', urlLabel: 'https://example.org/report…' });
+    expect(rows[1]).toMatchObject({ kind: 'file', id: 'pdf', title: '实验报告', name: 'table.pdf' });
+    expect(rows[2]).toEqual({ kind: 'manual', name: '手写书目' });
+    expect(rows).toContainEqual(expect.objectContaining({ kind: 'prompt', id: 'brief', title: '研究范围' }));
+    expect(rows).toContainEqual(expect.objectContaining({ kind: 'url', id: 'web', urlLabel: 'https://web.example.org/guide' }));
+    expect(JSON.stringify(rows)).not.toMatch(/private|secret|metadataJson|readerText|contentHash/);
+    expect(mocks.getSourcesForPage).toHaveBeenCalledWith('s1', 'entry');
+    expect(mocks.getSourceMetadata).not.toHaveBeenCalled();
+    expect(mocks.getRawSourceContent).not.toHaveBeenCalled();
+  });
+
+  it('手写地址不按文件尾名或删参数后的路径冒认，同标题和缺来源标记的快照不猜归属', async () => {
+    const { readPageSourceInfo } = await import('../source-reader');
+    mocks.getSourcesForPage.mockReturnValue([
+      file('one', 'a.pdf', { title: '同名' }), file('two', 'b.pdf', { title: '同名' }),
+      file('web', 'web-snapshot.md', { title: '历史页面' }),
+      file('unsafe', 'legacy.md', { snapshotUrl: 'http://127.0.0.1/private' }),
+      file('token', 'paper.html', { kind: 'url', originUrl: 'https://example.org/a.pdf?paper=one' }),
+    ]);
+    const manual = ['同名', 'https://example.org/a.pdf?paper=two', 'https://other.org/a.pdf'];
+    const rows = readPageSourceInfo({ id: 's1', slug: 's1' }, 'entry', manual);
+    expect(rows.slice(0, 3)).toEqual([
+      { kind: 'manual', name: '同名' },
+      { kind: 'manual', name: 'https://example.org/a.pdf…' },
+      { kind: 'manual', name: 'https://other.org/a.pdf' },
+    ]);
+    expect(rows).toHaveLength(8);
+    expect(rows).toContainEqual({ kind: 'file', id: 'web', name: 'web-snapshot.md', title: '历史页面' });
+    expect(JSON.stringify(rows)).not.toMatch(/127\.0|private|paper=/);
+  });
+
+  it.each(['raw/other/a.pdf', 'raw\\other\\a.pdf', 'raw/s1/missing.pdf', '//example.org/a.pdf'])(
+    '明确路径 %s 即使与本主题资料标题相同也不能按标题合并', async entry => {
+      const { readPageSourceInfo } = await import('../source-reader');
+      mocks.getSourcesForPage.mockReturnValue([file('one', 'local.pdf', { title: entry })]);
+      expect(readPageSourceInfo({ id: 's1', slug: 's1' }, 'entry', [entry])).toEqual([
+        { kind: 'manual', name: entry },
+        { kind: 'file', id: 'one', name: 'local.pdf', title: entry },
+      ]);
+    },
+  );
+
+  it('按原始文件名匹配和去重，展示时才省略查询与片段', async () => {
+    const { readPageSourceInfo } = await import('../source-reader');
+    const a = 'download?token=private&file=a.pdf';
+    const b = 'download?token=secret&file=b.pdf';
+    mocks.getSourcesForPage.mockReturnValue([
+      file('one', a, { title: 'guide? print now&token=private' }), file('two', b, {}),
+    ]);
+    expect(readPageSourceInfo({ id: 's1', slug: 's1' }, 'entry', [b, 'raw/s1/' + a, a])).toEqual([
+      { kind: 'file', id: 'two', name: 'download…' },
+      { kind: 'file', id: 'one', name: 'download…', title: 'guide…' },
+    ]);
+  });
+
+  it('不同主题路径下的同名手写出处不指向本地原件', async () => {
+    const { readPageSourceInfo } = await import('../source-reader');
+    mocks.getSourcesForPage.mockReturnValue([file('one', 'a.pdf', { title: '原件' })]);
+    expect(readPageSourceInfo({ id: 's1', slug: 's1' }, 'entry', ['raw/other/a.pdf'])).toEqual([
+      { kind: 'manual', name: 'raw/other/a.pdf' },
+      { kind: 'file', id: 'one', name: 'a.pdf', title: '原件' },
+    ]);
+  });
+});
+
+it.each([
+  ['https://example.org/docs/my file.pdf?token=private#secret', 'https://example.org/docs/my%20file.pdf…'],
+  ['https://example.org/a?title=two words&token=private', 'https://example.org/a…'],
+  ['笔记 https://example.org/docs/my file?token=private#secret', '笔记 https://example.org/docs/my%20file…'],
+  ['勘误 https://example.org/a?next=https://private.example/doc', '勘误 https://example.org/a…'],
+  ['https://user:two words@example.org/report#private more', 'https://example.org/report…'],
+  ['https://example.org/path#two words private', 'https://example.org/path…'],
+  ['https:\t//example.org/a?token=private', 'https://example.org/a…'],
+  ['https://user:privatehttps:more@example.org/path', 'https://example.org/path'],
+  ['标题 https://example.org/a https://user:private@another.org/b?q=secret', '标题 https://example.org…'],
+  ['//example.org/docs/my file.pdf?token=private#secret', '//example.org/docs/my%20file.pdf…'],
+  ['笔记 //bob:private@example.org/report#secret', '笔记 //example.org/report…'],
+  ['https://example.org/a //bob:private@foo.example.com/a?id=secret', 'https://example.org…'],
+  ['//example.org/a https://bob:private@foo.example.com/b', '//example.org…'],
+  ['//example.org/a //bob:private@foo.example.com/b', '//example.org…'],
+  ['//example.org/a?next=//user:private@foo.example/a', '//example.org/a…'],
+  ['//[::1]:8443/doc?token=private', '//[::1]:8443/doc…'],
+  ['//bob:private@invalid host/path', '…'],
+  ['//host.example/docs/name.pdf', '//host.example/docs/name.pdf'],
+  ['//example.org:443/doc?auth=private', '//example.org:443/doc…'],
+  ['//example.org:80/doc?auth=private', '//example.org:80/doc…'],
+  ['手写 /doc?token=private', '手写 /doc…'],
+  ['../docs/my file.pdf#private', '../docs/my file.pdf…'],
+  ['paper.example.com/?token=private', 'paper.example.com/…'],
+  ['guide?auth=private&next=//other.example/paper', 'guide…'],
+  ['guide?auth=private', 'guide…'],
+  ['C# 参考书', 'C# 参考书'],
+  ['Q1? x = y', 'Q1? x = y'],
+  ['C# 教程 /doc?token=private', 'C# 教程 /doc…'],
+  ['Q1? x = y ../docs/a?token=private', 'Q1? x = y ../docs/a…'],
+  ['guide?download&token=private', 'guide…'],
+  ['? access_token = private', '…'], ['#   signature   =   private', '…'],
+  ['guide? token = private', 'guide…'], ['download? signature = private.pdf', 'download…'],
+  ['guide? token = private#fragment', 'guide…'], ['guide? print now = private', 'guide…'],
+  ['Q1? x = y guide? token = private', 'Q1? x = y guide…'],
+  ['C# 教程 guide# ticket = private', 'C# 教程 guide…'],
+  ['Q1? x = y & key = private', 'Q1…'], ['Q1? x = y # access_token = private', 'Q1? x = y …'],
+  ['Q1? α = 1', 'Q1? α = 1'], ['Q1? x = y 的几何解释', 'Q1? x = y 的几何解释'],
+  ['C# 教程 ?signature =private', 'C# 教程 …'], ['Q1? x = y #signature =private', 'Q1? x = y …'],
+  ['guide? signature =private', 'guide…'], ['读书笔记 #private', '读书笔记 …'],
+  ['?&token=private', '…'], ['#&access_token=private', '…'], ['?download now&token=private', '…'],
+  ['guide? print now&token=private', 'guide…'], ['guide# print now&access_token=private', 'guide…'],
+  ['?download now#private', '…'], ['?=private', '…'], ['#private', '…'], ['?private', '…'],
+  ['C# 教程 guide? print now&token=private', 'C# 教程 guide…'],
+  ['Q1? x = y guide?&access_token=private', 'Q1? x = y guide…'],
+  ['guide? flag & token = private', 'guide…'], ['guide?  next step=private', 'guide…'],
+  ['C# 教程 & 实例', 'C# 教程 & 实例'],
+  ['guide?download#token=private', 'guide…'],
+  ['C# 参考 guide?download&token=private&next=//another.org', 'C# 参考 guide…'],
+  ['C# 教程 https://a.example/doc?key=private', 'C# 教程 https://a.example/doc…'],
+  ['论文 C# 和 C++ 第 3 章', '论文 C# 和 C++ 第 3 章'],
+  ['guide?download', 'guide…'], ['guide#part-2', 'guide…'],
+  ['C# 说明 //host.test/r…', 'C# 说明 //host.test/r…'],
+  ['手写书目 页 10—12', '手写书目 页 10—12'],
+])('来源展示从完整手写地址移除身份、查询和片段 %s', async (raw, expected) => {
+  const { sourceLabel } = await import('../source-reader');
+  expect(sourceLabel(raw)).toBe(expected);
+});

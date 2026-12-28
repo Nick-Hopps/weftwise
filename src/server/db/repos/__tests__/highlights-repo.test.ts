@@ -111,3 +111,22 @@ describe('highlights-repo', () => {
     expect(repo.listForPage(subjectId, 'p1')).toHaveLength(0);
   });
 });
+
+it('同一页面的新旧高亮可同时读回，重上色不丢链接位置', async () => {
+  const { repo, subjectId } = await setup();
+  const old = repo.create({ subjectId, pageSlug: 'p1', anchor, color: 'orange' });
+  const current = { ...anchor, linkPoint: { offset: 3, inset: 1 } };
+  const next = repo.create({ subjectId, pageSlug: 'p1', anchor: current, color: 'green' });
+  repo.setColor(next.id, 'yellow');
+  expect(repo.listForPage(subjectId, 'p1')).toHaveLength(2);
+  expect(repo.get(old.id)?.anchor).toEqual(anchor);
+  expect(repo.get(next.id)?.anchor).toEqual(current);
+});
+
+
+it('保存并重新读取自动标题高亮的选区末尾', async () => {
+  const { repo, subjectId } = await setup();
+  const value = { ...anchor, linkPoint: { offset: 3, inset: 1, last: { offset: 3, inset: 3 } } };
+  const item = repo.create({ subjectId, pageSlug: 'p1', anchor: value, color: 'orange' });
+  expect(repo.get(item.id)?.anchor).toEqual(value);
+});

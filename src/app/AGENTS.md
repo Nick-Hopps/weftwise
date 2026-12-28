@@ -55,7 +55,7 @@
 | `(app)/layout.tsx` | 主应用骨架（`Shell` + `ErrorBoundary`） |
 | `(app)/loading.tsx` | 导航过渡骨架屏（复用 `PageSkeleton`） |
 | `(app)/page.tsx` | 探索首页（Server Component）：统计、未读完续读、局部图、到期复习、最近更新与空主题引导 |
-| `(app)/wiki/[...slug]/page.tsx` | Wiki 阅读页（SSR）：metadata 与正文按请求复用主题和页面定位，传单份正文与目录、正文版本、学习路线导航与 `resume=1` 续读 |
+| `(app)/wiki/[...slug]/page.tsx` | Wiki 阅读页（SSR）：metadata 与正文按请求复用主题和页面定位，按同主题目录给无别名的已知 slug 提供 `slugTitles`，首屏只交付来源数量，省略页头原始来源列表。传单份正文与目录、正文版本、学习路线导航与 `resume=1` 续读 |
 | `(app)/wiki/edit/[...slug]/page.tsx` | 整文件编辑页：校验目标主题与规范 slug，源码/分屏/预览共用草稿与版本 |
 | `(app)/ingest/page.tsx` | 资料采集工作台（自动识别、文件、文本、URL、研究主题与 `?task=` 详情恢复） |
 | `(app)/sources/page.tsx` | 来源目录（按格式/关键词筛选、预览、关联与孤儿来源重采/删除） |
@@ -92,7 +92,7 @@
 | `api/subjects/[id]/export/route.ts` | GET | 持 vault 锁导出主题 ZIP 归档 |
 | `api/subjects/import/route.ts` | POST | 导入主题 ZIP 归档（上限 200MB，冲突 409） |
 | `api/pages/route.ts` | GET | 列出当前主题页面（按学习路线排序，meta 页置后）。原始 JSON ≥ 8 KiB 且明确接受 gzip、未优先 identity 时异步快速压缩。明确接受 gzip 并禁用 identity 时小响应也压缩，`*;q=0` 只排除未单列的 identity。成功响应均带 Vary: Accept-Encoding，字段与顺序不变 |
-| `api/pages/[...slug]/route.ts` | GET / PUT / DELETE | 读取（默认 / `view=preview\|edit\|search-preview\|meta`，meta 仅返回身份、标题、frontmatter、字数与出入链）/ 带版本整文件保存（标题联动 relink）/ 删除页面 |
+| `api/pages/[...slug]/route.ts` | GET / PUT / DELETE | 读取（默认 / `view=preview\|edit\|search-preview\|meta`，默认与 meta 有资料时附轻量 `sourceInfo`，meta 其余字段为身份、标题、frontmatter、字数与出入链，展示名称和网址隐藏地址中的账号、查询和片段，meta 中手写的截断标题也按相同规则处理，编辑和全文仍保留原始页头）/ 带版本整文件保存（标题联动 relink）/ 删除页面 |
 | `api/assets/[...path]/route.ts` | GET | 读取 vault 内 subject-scoped 图片资产 |
 | `api/card-assets/[id]/route.ts` | GET | 读取 DB 中未并入正文的解释卡片例图 |
 | `api/sources/route.ts` | GET | 来源列表（无 `slug`）或页面 Sources 分栏文档 DTO（带 `slug`） |
@@ -145,7 +145,7 @@
 | `api/explain-cards/route.ts` | GET / POST / PATCH | 读者背景仅取本主题的讲解起点。列出、流式生成/重试或整页折叠深入解释卡片 |
 | `api/explain-cards/[id]/route.ts` | PATCH / DELETE | 带基准编辑、折叠、释放超时生成或删除解释卡片 |
 | `api/explain-cards/[id]/merge/route.ts` | POST | 带基准将解释卡片与引用例图经同一 Saga 并入正文 |
-| `api/highlights/route.ts` | GET / POST | 列出或创建单块选区高亮（DB 主存） |
+| `api/highlights/route.ts` | GET / POST | 列出或创建单块选区高亮（DB 主存）。创建时可带 `selection.linkPoint`，首字符和可选末字符（`last`）的原链接偏移与标题内偏移均须为非负安全整数 |
 | `api/highlights/[id]/route.ts` | PATCH / DELETE | 修改高亮颜色或删除高亮 |
 | `api/profile/route.ts` | GET / PUT | 全局读者设置，返回个人背景、引导状态和各主题讲解起点。PUT 将纯空白个人背景清空，其他文本保留原格式。按显式主题 ID 差量提交，重复 ID 返回 400，失效 ID 返回 404，整批原子保存 |
 | `api/settings/route.ts` | GET / PUT | 全局设置。工作台视图 `?view=workspace` 返回生效的联网状态、已配置服务及脱敏账号状态。旧视图只返回当前服务的独立密钥。联网搜索与模型设置共用 `api/settings/local-model-request.ts` 约束，本机同源方可查看或选择连接名。指定服务、选择账号及更新独立密钥在同一事务处理，过期或跨服务选择返回 409。工作台在本机和非本机切换或编辑 DeepSeek、智谱时都须核对计费来源与密钥版本，缺失或过期整批返回 409。单账号自动复用不产生手选绑定。旧设置接口兼容无版本的写入。暂停且无可用账号时两端均可清除旧独立密钥，保留失效绑定。缺服务名的旧式密钥写入只允许当前为 Tavily |

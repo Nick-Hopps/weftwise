@@ -204,3 +204,54 @@ it('正文末尾增加段落时，未变的公式保留 MathML 节点和原有�
   expect(range.toString()).toBe(selected);
   expect(view.container.querySelector('.katex-mathml annotation')).toBe(annotation);
 });
+
+it('KaTeX 无法处理的文字标签和纯列距可阅读，复制与块锚点仍指向原文', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  const formulas = [
+    'E(\\text{##ing})', '\\text{BERT_BASE}', 'a_{\\text{BERT_LARGE}}=82.1',
+    '\\begin{array}{c@{\\qquad}c}n=2&n=4\\\\ 4&16\\end{array}',
+  ];
+  const body = formulas.map((tex, i) => i < 2 ? '$' + tex + '$' : '$$\n' + tex + '\n$$').join('\n\n');
+  const view = render(renderMarkdown(body, undefined, options));
+  expect(view.container.querySelector('.katex-error')).toBeNull();
+  expect(view.container.querySelectorAll('.katex')).toHaveLength(4);
+  const labels = [...view.container.querySelectorAll('.katex-html')].map(el => el.textContent);
+  expect(labels[0]).toContain('##ing');
+  expect(labels[1]).toContain('BERT_BASE');
+  expect(labels[2]).toContain('BERT_LARGE');
+  expect(labels[2]).toContain('82.1');
+  expect([...view.container.querySelectorAll('mtd')].map(n => n.textContent)).toEqual(['n=2', 'n=4', '4', '16']);
+  for (const button of screen.getAllByRole('button', { name: 'Copy LaTeX' })) fireEvent.click(button);
+  await waitFor(() => expect(writeText.mock.calls).toEqual(formulas.map(tex => [tex])));
+  const blocks = [...view.container.querySelectorAll<HTMLElement>('[data-md-block-start]')];
+  expect(blocks.map(el => body.slice(Number(el.dataset.mdBlockStart), Number(el.dataset.mdBlockEnd)))).toEqual(body.split('\n\n'));
+  const repeated = renderToString(renderMarkdown(body, undefined, options));
+  expect(repeated).not.toContain('katex-error');
+});
+
+it('不擅改正常下标、已转义内容、有字义的列间内容和其他不支持的公式', () => {
+  const raw = ['x_1', '\\text{ok\\_1}', '\\text{\\#unit}'];
+  const invalid = [
+    '\\begin{array}{c@{+}c}1&2\\end{array}', '\\text{un_safe}+\\unknown',
+    '\\text{a_<img src=x>}', '\\frac{', '\\text{BERT_BASE}+\\verb|\\text{x_y}|',
+  ];
+  const body = [...raw, ...invalid].map(tex => '$' + tex + '$').join('\n\n');
+  const view = render(renderMarkdown(body, undefined, options));
+  expect([...view.container.querySelectorAll('annotation')].map(el => el.textContent)).toEqual(raw);
+  expect([...view.container.querySelectorAll('.katex-error')].map(el => el.textContent)).toEqual(invalid);
+  expect(view.container.querySelector('img')).toBeNull();
+});
+
+
+it.each(['\r', '\n', '\r\n'])('公式按原始行界结束注释，复制不改动行尾 %j', async nl => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  const tex = ['z=42 % 示例($$)', '% 1999', '-15'].join(nl);
+  const view = render(renderMarkdown(['$$', tex, '$$', '', '后文。'].join(nl), undefined, options));
+  const display = view.container.querySelector('.katex-html')!.textContent!;
+  expect(display).toContain('−15');
+  expect(display).not.toContain('1999');
+  fireEvent.click(screen.getByRole('button', { name: 'Copy LaTeX' }));
+  await waitFor(() => expect(writeText.mock.calls).toEqual([[tex]]));
+});

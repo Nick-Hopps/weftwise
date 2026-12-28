@@ -1,11 +1,14 @@
 import type { Root, RootContent } from 'mdast';
 import { createArticleParser, isSafeAliasNode, visibleText } from '@/lib/article-toc';
+import { texTokens } from '@/lib/math-delimiter-scan';
 import { normalizeMathWithOffsets } from '@/lib/math-delimiters';
 import { extractWikiLinks, wikiLinkLabelRange } from '../../wiki/wikilinks';
-import { markdownVisibility } from '../../wiki/markdown-visibility';
+import { clippedLiterals, digit, digitGroup, endsInComparison, hanDigit } from '../../sources/numeric-boundary';
+import { parseSourceMarkdown } from '../../sources/source-markdown';
+import { markdownLabelEnd, markdownVisibility } from '../../wiki/markdown-visibility';
 
 const parser = createArticleParser(true);
-const formatting = /[*_~$\[|&\\<\x60\p{Cf}]|[^\S ]| {2}|^ *(?:>|#{1,6}\s|[-+]\s|\d+[.)]\s)/mu;
+const formatting = /[*_~$\[|&\\<>\x60\p{Cf}]|[^\S ]| {2}|^ *(?:>|#{1,6}\s|[-+]\s|\d+[.)]\s)/mu;
 
 interface Prose {
   text: string;
@@ -18,9 +21,10 @@ function comparableProse(prose: Prose, blocks: Array<{ to: number }>): Prose {
   const boundaries = new Set(blocks.map(block => block.to));
   const text = prose.text.replace(/[^\S ]/gu, (_, at) => boundaries.has(at) ? '\n' : ' ');
   const cjk = /[\p{Ideographic}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}，。！？、；：（）「」『』《》]/u;
+  const joins = (char: string) => cjk.test(char) || hanDigit.test(char);
   const omitted = new Set<number>();
   const folded = text.replace(/ +/g, (spaces, at) => {
-    if (!cjk.test(text[at - 1] ?? '') && !cjk.test(text[at + spaces.length] ?? '')) return ' ';
+    if (!joins(preceding(text, at)) && !joins(character(text, at + spaces.length))) return ' ';
     for (let i = at; i < at + spaces.length; i++) omitted.add(i);
     return '';
   });
@@ -30,20 +34,6 @@ function comparableProse(prose: Prose, blocks: Array<{ to: number }>): Prose {
     starts: prose.starts.filter((_, i) => text[i] !== ' ' || (!omitted.has(i) && text[i - 1] !== ' ')),
     ends: prose.ends.filter((_, i) => text[i] !== ' ' || (!omitted.has(i) && text[i + 1] !== ' ')),
   };
-}
-
-/** 图片节点的 alt 已经反转义。使用原稿中的括号层级确定图注末尾，不能用 alt 的长度当偏移。 */
-function imageLabelEnd(body: string, from: number, end: number): number {
-  let nested = 0;
-  for (let i = from; i < end; i++) {
-    if (body[i] === '\\') i++;
-    else if (body[i] === '[') nested++;
-    else if (body[i] === ']') {
-      if (nested === 0 && (i + 1 === end || body[i + 1] === '(' || body[i + 1] === '[')) return i;
-      if (nested > 0) nested--;
-    }
-  }
-  return end;
 }
 
 /** 解析器会把字符实体和转义合并为可见文字。先恢复每个字符的原稿范围，再跳过图注中的排版标记。 */
@@ -96,13 +86,20 @@ function appendText(prose: Prose, from: number, raw: string, value: string, enti
   }
 }
 
-/** 先跳过成对反斜杠与转义的百分号。TeX 注释持续到当前行末。 */
+/** 跳过转义和字面命令。只剔除实际参与公式解析的百分号及其后的同行内容。 */
 export function withoutMathComments(value: string, skip?: (comment: string, index: number) => void) {
-  return value.replace(/\\\\|\\%|%[^\r\n]*/g, (part, index) => {
-    if (part[0] !== '%') return part;
-    skip?.(part, index);
-    return '';
-  });
+  if (!value.includes('%')) return value;
+  const tokens = texTokens();
+  let start = 0, result = '';
+  let token: RegExpExecArray | null;
+  while ((token = tokens.exec(value))) {
+    if (token[0] !== '%') continue;
+    result += value.slice(start, token.index);
+    while (tokens.lastIndex < value.length && !/[\r\n]/.test(value[tokens.lastIndex])) tokens.lastIndex++;
+    skip?.(value.slice(token.index, tokens.lastIndex), token.index);
+    start = tokens.lastIndex;
+  }
+  return result + value.slice(start);
 }
 
 // KaTeX 间距、字号与字体命令只影响排版。命令名止于字母，后接数字时也能辨认。
@@ -173,7 +170,7 @@ function articleProse(source: string, original?: Root) {
   // 必须先按整篇写入稿识别公式，再解析 Markdown。否则公式中的减号、强调等会被拆成多个节点。
   const offsets = normalizeMathWithOffsets(source);
   const body = offsets.text;
-  const tree = body === source && original ? original : parser.parse(body);
+  const tree = body === source && original ? original : parseSourceMarkdown(body);
   const prose: Prose = { text: '', starts: [], ends: [] };
   const { hidden } = markdownVisibility(tree, body);
   let masked: string[] | undefined;
@@ -202,7 +199,7 @@ function articleProse(source: string, original?: Root) {
       // 围栏首行的语言和元数据不在代码正文中。缩进代码内的字面围栏照常显示。
       const fence = node.type === 'code' && body.slice(start, end).match(/^(?:~{3,}|\x60{3,})[^\r\n]*(?:\r\n?|\n|$)/);
       const from = image ? start + 2 : fence ? start + fence[0].length : start;
-      const to = image ? imageLabelEnd(body, from, end) : end;
+      const to = image ? markdownLabelEnd(body, from, end) : end;
       const raw = body.slice(from, to);
       // 图注中的行内标签会被解析器原样放进 alt。与普通段落一样不让它隔断数字和符号。
       const value = image ? (node.alt ?? '').replace(/<\/?[a-z][\w:-]*(?:\s[^<>]*)?\/?>/gi, '')
@@ -266,36 +263,67 @@ export function lineStart(text: string, at: number) {
   return at;
 }
 
+/** 内部坐标用 UTF-16 码元，判断词和读数边界时须看完整码点（如数学字体的 𝟚）。 */
+function character(text: string, offset: number) {
+  const code = text.codePointAt(offset);
+  return code === undefined ? '' : String.fromCodePoint(code);
+}
+
+export function preceding(text: string, offset: number) {
+  return character(text, offset - (/[\uDC00-\uDFFF]/.test(text[offset - 1] ?? '') ? 2 : 1));
+}
+
+const emphasizedSuffix = new RegExp('^(?:[.,．][*_~]+' + digit.source + '|\\p{Zs}[*_~]+' + digitGroup + ')', 'u');
+const startsGroup = new RegExp('^' + digitGroup, 'u');
+const markedGroup = new RegExp('^[*_~]*' + digitGroup, 'u');
+const markedNumber = new RegExp('^[*_~]+[.．]?' + digit.source, 'u');
+const emphasizedNumber = new RegExp('(\\*{1,3}|_{1,3}|~~)' + digit.source + '+[.．,]?\\1$', 'u');
+const isWord = (char: string) => /[\p{Script=Latin}_]/u.test(char) || digit.test(char);
+
 function splitsToken(text: string, at: number, markdown = true) {
   if (at <= 0 || at >= text.length) return false;
-  const word = /[\p{Script=Latin}\p{N}_]/u;
-  if (word.test(text[at - 1]) && word.test(text[at])) return true;
-  const decimal = /\p{N}[.,．]\p{N}/u;
-  if (decimal.test(text.slice(at - 1, at + 2)) || (at > 1 && decimal.test(text.slice(at - 2, at + 1)))) return true;
-  const digit = /\p{N}/u;
+  if (/[\uDC00-\uDFFF]/.test(text[at])) return true;
+  const left = preceding(text, at), right = character(text, at);
+  if (isWord(left) && isWord(right)) return true;
+  if (digit.test(left) && /[.,．]/.test(right) && digit.test(character(text, at + 1))) return true;
+  if (digit.test(right) && /[.,．]/.test(left) && digit.test(preceding(text, at - 1))) return true;
   // 0.25 与 0.25% 表示不同的数。单位也可能用 TeX 转义或与数字间隔一个窄空格。
-  if (digit.test(text[at - 1]) && /^[\p{Zs}\t]*\\?[%％﹪٪‰‱]/u.test(text.slice(at))) return true;
+  if (digit.test(left) && /^[\p{Zs}\t]*[*_~]*\\?[%％﹪٪‰‱]/u.test(text.slice(at))) return true;
+  // 字面强调记号可能仍留在数字、千分位和单位之间，边界两侧都不能只摘一半。
+  if (digit.test(left) && emphasizedSuffix.test(text.slice(at))) return true;
   // 普通空格和窄空格可作千分位。中文逗号仍能分隔两项表述。
-  const separator = digit.test(text[at]) ? at - 1 : at;
-  if (/\p{Zs}/u.test(text[separator]) && digit.test(text[separator - 1] ?? '')
-    && /^\p{N}{3}(?!\p{N})/u.test(text.slice(separator + 1, separator + 5))) return true;
+  const separator = digit.test(right) ? at - 1 : at;
+  if (/\p{Zs}/u.test(text[separator]) && digit.test(preceding(text, separator))
+    && startsGroup.test(text.slice(separator + 1, separator + 9))) return true;
   // 省略零的 .25 也是小数。负号和数值之间可能有空格，但不能跨行或把列表标记当成负号。
   const point = /[.．]/;
-  if (digit.test(text[at]) && point.test(text[at - 1])) return true;
-  if (!digit.test(text[at]) && !(point.test(text[at]) && digit.test(text[at + 1] ?? ''))) return false;
+  if (digit.test(right) && point.test(left)) return true;
+  if (!digit.test(right) && !(point.test(right) && digit.test(character(text, at + 1)))
+    && !markedNumber.test(text.slice(at))) return false;
+  let prefix = at;
+  while (prefix > 0 && /[*_~]/.test(text[prefix - 1])) prefix--;
+  if (prefix < at || /[*_~]/.test(right)) {
+    if (/[.．]/.test(text[prefix - 1] ?? '')) return true;
+    if (/[,\p{Zs}]/u.test(text[prefix - 1] ?? '') && digit.test(preceding(text, prefix - 1))
+      && (text[prefix - 1] === ',' || markedGroup.test(text.slice(prefix)))) return true;
+  }
   let sign = at - 1;
   while (sign >= 0 && /[\p{Zs}\t]/u.test(text[sign])) sign--;
-  // 紧贴汉字和数字的 **−** 可能被 CommonMark 当作字面标点，仍不能据此去掉符号。
-  if (/[*_~]/.test(text[sign] ?? '') && /(\*{1,3}|_{1,3}|~~)(?:[+＋−－-]|\p{N}+[.．,]?)\1$/u
-    .test(text.slice(lineStart(text, sign), sign + 1))) return true;
-  if (sign < 0 || !/[+＋−－-]/.test(text[sign]) || digit.test(text[sign - 1] ?? '')) return false;
+  // 中文紧贴强调时，部分成对标记仍是字面文字。符号和数字可以分别带标记。
+  if (/[*_~]/.test(text[sign] ?? '')) {
+    if (emphasizedNumber.test(text.slice(lineStart(text, sign), sign + 1))) return true;
+    while (sign >= 0 && /[\p{Zs}\t*_~]/u.test(text[sign])) sign--;
+  }
+  if (sign < 0) return false;
+  if (endsInComparison(text.slice(0, sign + 1), !markdown)) return true;
+  if (!/[+＋−－-]/.test(text[sign]) || digit.test(preceding(text, sign))) return false;
   // 原稿行首的 - 暂留给解析结果判断。真正的列表会去掉标记，表格、公式和代码则会保留符号。
-  const bullet = markdown && sign < at - 1 && /[+-]/.test(text[sign])
+  const bullet = markdown && /[ \t]/.test(text[sign + 1]) && /[+-]/.test(text[sign])
     && /^[ \t>]*$/.test(text.slice(lineStart(text, sign), sign));
   return !bullet;
 }
 
-/** 逐字范围不变，但选中数字前后的空白不能让负号、千分位或单位脱离数字。 */
+/** 逐字范围不变。选中数字前后的空白不能让符号、千分位或单位脱离数字。 */
 function wholeTokens(text: string, start: number, end: number, markdown = true) {
   if (splitsToken(text, start, markdown) || splitsToken(text, end, markdown)) return false;
   let left = start, right = end;
@@ -330,16 +358,16 @@ export class VerificationExcerpts {
   statements(sources: string[]) {
     const evidence = new Set(sources);
     for (const source of sources) {
-      if (formatting.test(source) || source.includes(' ')) evidence.add(this.prose(source).comparable.text.trim());
+      if (formatting.test(source) || hanDigit.test(source) || source.includes(' ')) evidence.add(this.prose(source).comparable.text.trim());
     }
     return [...evidence];
   }
 
-  find(text: string, quote: string, from = 0): number {
+  private matchAt(text: string, quote: string) {
     // 先逐字定位。含数字时再核对可见范围，不能把 −**25%** 中的 25% 当成正数。
-    const numeric = /\p{N}/u.test(quote);
-    if (!formatting.test(text)) return findStatement(text, quote, from);
-    return findStatement(text, quote, from, (start, end) => {
+    const numeric = digit.test(quote);
+    if (!formatting.test(text) && !hanDigit.test(text)) return (start: number, end: number) => wholeTokens(text, start, end);
+    return (start: number, end: number) => {
       const { comparable: view, boundaries } = this.prose(text);
       if (!wholeTokens(boundaries, start, end)) return false;
       let first = view.ends.findIndex(offset => offset > start);
@@ -352,7 +380,30 @@ export class VerificationExcerpts {
       if (!numeric) return true;
       return view.starts[first] >= start && view.ends[last] <= end
         && wholeTokens(view.text, first, last + 1, false);
-    });
+    };
+  }
+
+  find(text: string, quote: string, from = 0): number {
+    return findStatement(text, quote, from, this.matchAt(text, quote));
+  }
+
+  /** 原选块必须先命中。跨块时只用原位置排除假命中，不在其他材料中另找证据。 */
+  hasSource(chunk: { text: string }, quote: string): boolean {
+    const clipped = clippedLiterals(chunk);
+    if (!clipped) return this.has(chunk.text, quote);
+    const { source, offset, ranges } = clipped;
+    const selected = this.matchAt(chunk.text, quote);
+    let original: ((start: number, end: number) => boolean) | undefined;
+    return findStatement(chunk.text, quote, 0, (a, b) => {
+      if (!selected(a, b)) return false;
+      const start = offset + a, end = offset + b;
+      if (!ranges.every(range => range.start >= end || range.end <= start
+        || (range.codeFrom !== undefined && start >= range.codeFrom && end <= range.end
+          && wholeTokens(source, start, end, false)))) return false;
+      // 原文只可否决当前命中，不能用其他块的同一句替代。未命中时不解析全文。
+      original ??= this.matchAt(source, quote);
+      return source.startsWith(quote, start) && original(start, end);
+    }) >= 0;
   }
 
   has(text: string, quote: string): boolean {

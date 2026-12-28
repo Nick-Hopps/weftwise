@@ -219,3 +219,88 @@ it('阅读主题恢复前不取错来源，切换主题立即中断旧请求，�
   expect(screen.queryByText('Old')).toBeNull();
   expect(calls()).toEqual(['/api/sources?slug=target&subjectId=one', '/api/sources?slug=target&subjectId=two']);
 });
+
+it.each([{ manual: [] as string[] }, { manual: ['附录说明'] }])('信息栏可直接打开索引来源，查看前不读正文，识别研究简报 %j', async ({ manual }) => {
+  useUIStore.setState({ currentSubjectId: 'one', currentSubjectSlug: 'ml' });
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+  client.setQueryData(['subjects'], [{ id: 'one', name: 'Machine learning', slug: 'ml' }]);
+  const data = {
+    subjectId: 'one', slug: 'target', title: 'Target', backlinks: [],
+    frontmatter: { tags: [], sources: manual },
+    sourceInfo: [
+      { id: 'p', name: 'prompt.md', title: 'Research goals', kind: 'prompt' },
+      { id: 's', name: 'report.md', title: 'Evidence', kind: 'snapshot', urlLabel: 'https://example.org/main' },
+      ...manual.map(name => ({ kind: 'manual', name })),
+    ],
+  };
+  const request = vi.fn(async (url: string) => {
+    if (url.startsWith('/api/pages/')) return Response.json(data);
+    if (url.startsWith('/api/sources?')) return Response.json({ sources: [
+      { id: 'p', name: 'prompt.md', format: 'text', added: '2026-12-01', text: 'Prompt body' },
+      { id: 's', name: 'report.md', format: 'text', added: '2026-12-02', text: 'Evidence body' },
+    ] });
+    if (url.startsWith('/api/reading-progress')) return Response.json({ bodyVersion: 'a'.repeat(64), record: null });
+    return Response.json({ highlights: [], cards: [] });
+  });
+  vi.stubGlobal('fetch', request);
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  render(
+    <QueryClientProvider client={client}>
+      <ReadingDockProvider>
+        <WikiReadingView
+          reading={{ subjectId: 'one', bodyVersion: 'a'.repeat(64), resume: false }}
+          title="Target" slug="target" subjectSlug="ml" content="text" tags={[]} sourceCount={2}
+          sources={manual} created="" updated="" titleSlugMap={{}} editHref="/wiki/edit/target" backlinks={[]}
+        />
+        <ContextPanel />
+      </ReadingDockProvider>
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByRole('tab', { name: 'Info' }));
+  const action = await screen.findByRole('button', { name: /Evidence/ });
+  expect(screen.getByText('https://example.org/main')).toBeTruthy();
+  expect(screen.getByText(/Research brief/)).toBeTruthy();
+  expect(screen.getByText('Research goals')).toBeTruthy();
+  expect(screen.queryByText('No sources listed.')).toBeNull();
+  if (manual.length) expect(screen.getByText(manual[0])).toBeTruthy();
+  const previews = () => request.mock.calls.filter(([url]) => url.startsWith('/api/sources?'));
+  expect(previews()).toHaveLength(0);
+  fireEvent.click(action);
+  const select = (await screen.findByRole('combobox', { name: 'Switch source' })) as HTMLSelectElement;
+  expect(select.value).toBe('s');
+  expect(previews()).toHaveLength(1);
+});
+
+it('旧详情缓存中网络路径脱敏，其他主题路径与本地标题同名时仍为手写出处', async () => {
+  useUIStore.setState({ currentSubjectId: 'one', currentSubjectSlug: 'ml' });
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+  client.setQueryData(['subjects'], [{ id: 'one', name: 'Machine learning', slug: 'ml' }]);
+  const clipped = '中'.repeat(278) + ' https://alice:private';
+  const sources = ['raw/other/a.pdf', '//bob:private@example.org/a?token=secret', 'raw/ml/local.pdf', clipped];
+  client.setQueryData(['page-detail', 'one', 'target'], {
+    subjectId: 'one', slug: 'target', content: 'text', frontmatter: { tags: [], sources }, backlinks: [],
+  });
+  client.setQueryData(['page-sources', 'one', 'target'], [
+    { id: 'src', name: 'local.pdf', title: sources[0], format: 'pdf' },
+  ]);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'unknown', recent: [] })));
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  render(
+    <QueryClientProvider client={client}>
+      <ReadingDockProvider>
+        <WikiReadingView
+          reading={{ subjectId: 'one', bodyVersion: 'a'.repeat(64), resume: false }}
+          title="Target" slug="target" subjectSlug="ml" content="text" tags={[]} sourceCount={1}
+          sources={sources} created="" updated="" titleSlugMap={{}} editHref="/wiki/edit/target" backlinks={[]}
+        />
+        <ContextPanel />
+      </ReadingDockProvider>
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByRole('tab', { name: 'Info' }));
+  expect(await screen.findByRole('button', { name: /local\.pdf/ })).toBeTruthy();
+  expect(screen.getByText(sources[0]).closest('button')).toBeNull();
+  expect(screen.getByText('//example.org/a…')).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/bob:|token|private|secret/);
+  expect(screen.getByText('中'.repeat(278) + ' …')).toBeTruthy();
+});

@@ -213,3 +213,13 @@ describe('sources-repo source identity', () => {
     });
   });
 });
+
+it('即使 page_sources 的来源端错误跨主题，目录与阅读计数也不能显示它，诊断仍能定位', async () => {
+  const repo = await setup();
+  const { getRawDb } = await import('../../client');
+  getRawDb().prepare("INSERT INTO page_sources VALUES ('s1', 'page-a', 'src3')").run();
+  expect(repo.getSourcesForPage('s1', 'page-a').map(s => s.id).sort()).toEqual(['src1', 'src2']);
+  expect(repo.listPageSourceIntegrityRows('s1', ['page-a'])).toContainEqual(
+    expect.objectContaining({ sourceId: 'src3', sourceSubjectId: 's2' }),
+  );
+});

@@ -17,7 +17,7 @@ import { QuizBlock, type QuizInteractiveContext } from '@/components/wiki/quiz-b
 import { InlineMathButton, InlineMathTools, ReadingCode, ReadingFormula, ReadingImage } from '@/components/wiki/reading-media';
 import { rehypeReadingMedia } from './reading-media';
 import { createArticleParser, isSafeAliasNode, remarkArticleHeadings } from '@/lib/article-toc';
-import { normalizeMathDelimiters, normalizeMathWithOffsets } from './math-delimiters';
+import { normalizeMathDelimiters, normalizeMathWithOffsets, texForRendering } from './math-delimiters';
 
 // ---------------------------------------------------------------------------
 // Types for custom wikiLink AST node
@@ -296,6 +296,10 @@ function createWikiLinkNode(
     hProperties['data-wiki-subject'] = targetSubjectSlug;
   }
 
+  if (!targetSubjectSlug && !alias && !aliasNodes && rawTitle === target) {
+    hProperties['data-wiki-implicit'] = rawTitle;
+  }
+
   const fallbackText = alias ?? (pagePart.trim() || target);
   const wikiLinkNode: WikiLinkNode = {
     type: 'wikiLink',
@@ -533,7 +537,7 @@ const prodRuntime = prod as unknown as {
 // ---------------------------------------------------------------------------
 
 /**
- * 归一实现搬去了零依赖的 `math-delimiters.ts`：落库侧（Saga / ZIP 导入 / repair 脚本）
+ * 归一入口搬到了 `math-delimiters.ts`：落库侧（Saga / ZIP 导入 / repair 脚本）
  * 也要用同一个函数，而本模块是 `'use client'` 且 import 了整棵 wiki 组件树，Node 进程
  * 不能 import 它。这里 re-export 以保留既有 import 路径。
  */
@@ -549,6 +553,8 @@ function renderQuizRichText(text: string): React.ReactElement {
 }
 
 export interface RenderOptions {
+  /** 阅读页已确认的隐式内链标题，只替换显示文字。 */
+  slugTitles?: Record<string, string>;
   /** 静态网页的本地阅读正文。保留原链接和编号，不请求外站图片。 */
   sourceReader?: boolean;
   /** 采集草稿只读模式。禁止链接导航，图片仅允许预览接口提供的映射。 */
@@ -600,7 +606,26 @@ function createRemarkSourceReader(
   return () => visit;
 }
 
-const mathCache = renderCache<string>(2000, 4 * 1024 * 1024, html => html.length);
+const mathCache = renderCache<{ html: string; adjusted: boolean }>(2000, 4 * 1024 * 1024, value => value.html.length);
+
+/** 仅对排版失败的公式试一次兼容写法。原稿、复制内容和块坐标仍用传入的 TeX。 */
+function renderFormula(tex: string, displayMode: boolean) {
+  const html = katex.renderToString(tex, { displayMode, throwOnError: false });
+  const original = { html, adjusted: false };
+  if (!html.startsWith('<span class="katex-error"') || /\\(?:verb|[egx]?def|let|(?:re)?newcommand|providecommand)\b/.test(tex)) {
+    return original;
+  }
+  // 只转义纯标识符中的文本字符。array 中只接受纯空白列距，不能丢掉列间的运算符或数字。
+  const adjusted = tex
+    .replace(/(?<!\\)\\text\{[A-Za-z0-9_#-]+\}/g, label => label.replace(/[_#]/g, '\\$&'))
+    .replace(/(?<!\\)\\begin\{array\}\{([lcr]+)@\{\\q?quad\}([lcr]+)\}/g, '\\begin{array}{$1$2}');
+  if (adjusted === tex) return original;
+  try {
+    return { html: katex.renderToString(adjusted, { displayMode, throwOnError: true }), adjusted: true };
+  } catch {
+    return original;
+  }
+}
 
 // HAST 只传 TeX。注入点只接收 KaTeX 的输出，不接受 Markdown 提供的 HTML。
 const KatexLeaf = React.memo(function KatexLeaf({
@@ -609,11 +634,11 @@ const KatexLeaf = React.memo(function KatexLeaf({
   const button = React.useContext(InlineMathButton);
   const displayMode = mode === 'display';
   const key = `${displayMode ? 'D' : 'I'}:${tex}`;
-  let html = mathCache.get(key);
-  if (html === undefined) {
+  let result = mathCache.get(key);
+  if (result === undefined) {
     try {
-      html = katex.renderToString(tex, { displayMode, throwOnError: false });
-      mathCache.set(key, html);
+      result = renderFormula(texForRendering(tex), displayMode);
+      mathCache.set(key, result);
     } catch {
       // 非 ParseError 也不能阻断整篇正文；交给 React 转义。
       return createElement('span', { ...block, className: 'katex-error' }, tex);
@@ -622,7 +647,10 @@ const KatexLeaf = React.memo(function KatexLeaf({
   const formula = createElement('span', {
     ...block,
     className: displayMode ? 'contents' : undefined,
-    dangerouslySetInnerHTML: { __html: html },
+    // HTML 解析会把属性和 MathML 中的 CR、CRLF 转为 LF。仅此时另存转义后的原稿。
+    'data-tex-with-cr': tex.includes('\r') ? JSON.stringify(tex) : undefined,
+    'data-original-tex': result.adjusted && !tex.includes('\r') ? tex : undefined,
+    dangerouslySetInnerHTML: { __html: result.html },
   });
   return mode === 'copy'
     ? createElement('span', { className: 'reader-inline-math', key: tex }, formula, button)
@@ -630,14 +658,14 @@ const KatexLeaf = React.memo(function KatexLeaf({
 });
 
 const MarkdownRenderContext = React.createContext<
-  Readonly<Pick<RenderOptions, 'interactive' | 'previewImage'> & { source: string }>
+  Readonly<Pick<RenderOptions, 'interactive' | 'previewImage' | 'slugTitles'> & { source: string }>
 >({ source: '' });
 
 // Map anchor tags that carry data-wiki-link to the WikiLink component
 function WikiLinkAnchorRenderer(
   props: React.ComponentPropsWithoutRef<'a'>
 ) {
-  const { previewImage, interactive } = React.useContext(MarkdownRenderContext);
+  const { previewImage, interactive, slugTitles } = React.useContext(MarkdownRenderContext);
   if (previewImage) return createElement('span', { className: 'text-accent-strong' }, props.children);
   const wikiSlug = props['data-wiki-link' as keyof typeof props] as
     | string
@@ -647,6 +675,9 @@ function WikiLinkAnchorRenderer(
       (props['data-wiki-subject' as keyof typeof props] as
         | string
         | undefined) ?? null;
+    const implicit = props['data-wiki-implicit' as keyof typeof props];
+    const title = implicit === wikiSlug && slugTitles && Object.hasOwn(slugTitles, wikiSlug)
+      ? slugTitles[wikiSlug] : undefined;
     return createElement(
       WikiLinkComponent,
       {
@@ -654,7 +685,8 @@ function WikiLinkAnchorRenderer(
         slug: wikiSlug,
         subjectSlug: wikiSubject ?? interactive?.subjectSlug,
       },
-      props.children,
+      title?.trim() && title !== wikiSlug
+        ? createElement('span', { 'data-wiki-literal': wikiSlug }, title) : props.children,
     );
   }
   // Regular external / internal link
@@ -747,7 +779,10 @@ export function renderMarkdown(
   const interactive = options?.interactive;
   const enableMath = options?.math ?? false;
   const resolver: SlugResolver | undefined = titleSlugMap
-    ? (title: string) => titleSlugMap[title] ?? titleSlugMap[title.toLowerCase()]
+    ? (title: string) => {
+      const key = Object.hasOwn(titleSlugMap, title) ? title : title.toLowerCase();
+      return Object.hasOwn(titleSlugMap, key) ? titleSlugMap[key] : undefined;
+    }
     : undefined;
 
   // mdast 阶段：remark-math（可选）必须先于 wikilink 扫描，
@@ -758,7 +793,7 @@ export function renderMarkdown(
   if (options?.selectionBlocks) remark = remark.use(createRemarkSelectionBlocks());
   // 必须排在 selectionBlocks 之后：本插件会插入没有 position 的包装节点（决策 6）。
   // 网页原有的 \(...\) 和 \[...\] 仅在解析副本中换成可识别的边界，展示用原字符区间。
-  const positions = options?.sourceReader && /\\[[(]/.test(content) ? normalizeMathWithOffsets(content) : undefined;
+  const positions = options?.sourceReader && /\\[[(]/.test(content) ? normalizeMathWithOffsets(content, { frontmatter: false }) : undefined;
   remark = remark.use(createRemarkQuiz(positions?.text ?? content));
   if (options?.sourceReader) remark = remark.use(createRemarkSourceReader(content, positions));
 
@@ -794,7 +829,7 @@ export function renderMarkdown(
     .processSync(source);
 
   return createElement(MarkdownRenderContext.Provider, {
-    value: { interactive, previewImage: options?.previewImage, source },
+    value: { interactive, previewImage: options?.previewImage, slugTitles: options?.slugTitles, source },
   }, interactive && enableMath
     ? createElement(InlineMathTools, null, file.result as React.ReactElement)
     : file.result as React.ReactElement);

@@ -545,6 +545,11 @@ export interface Source {
   subjectId: SubjectId;
 }
 
+/** 信息栏只需要可读出处和对照入口。手写出处没有可验证的文档身份。 */
+export type PageSourceInfo =
+  | { kind: 'manual'; name: string }
+  | { kind: 'file' | 'url' | 'snapshot' | 'prompt'; id: string; name: string; title?: string; urlLabel?: string };
+
 export type PageSourceFormat = 'pdf' | 'markdown' | 'html' | 'text';
 
 export type HtmlRisk = 'safe' | 'suspicious';
@@ -1519,6 +1524,15 @@ export const HIGHLIGHT_QUOTE_MAX = 4_000;
 export const HighlightColorSchema = z.enum(['orange', 'yellow', 'blue', 'green']);
 export type HighlightColor = z.infer<typeof HighlightColorSchema>;
 
+/** 自动标题可能与正文重名。offset 按原始链接字面计，inset 是进入显示标题后的字符数。 */
+const LinkPositionSchema = z.object({
+  offset: z.number().int().nonnegative().safe(),
+  inset: z.number().int().nonnegative().safe(),
+}).strict();
+// 最后一个已选字符同样需要定位，避免标题变短时从紧邻的正文补出同一引文。
+export const LinkTextPointSchema = LinkPositionSchema.extend({ last: LinkPositionSchema.optional() });
+export type LinkTextPoint = z.infer<typeof LinkTextPointSchema>;
+
 /**
  * 高亮锚点：块级沿用 `PersistedMarkdownBlockAnchor`（原文/prefix/suffix 三级重定位），
  * 块内定位改用**渲染后纯文本**坐标——`quote` + 它在块渲染文本中的第 `occurrence`
@@ -1526,7 +1540,7 @@ export type HighlightColor = z.infer<typeof HighlightColorSchema>;
  * 渲染文本长度不一致，反算既复杂又在页面重写后极易错位。
  */
 export const PersistedTextRangeAnchorSchema = z
-  .object({ ...markdownBlockAnchorFields, occurrence: z.number().int().nonnegative() })
+  .object({ ...markdownBlockAnchorFields, occurrence: z.number().int().nonnegative(), linkPoint: LinkTextPointSchema.optional() })
   .strict()
   .refine((anchor) => anchor.end > anchor.start, endAfterStart);
 
@@ -1546,6 +1560,7 @@ export interface PageHighlight {
 /** 前端创建输入：选区块锚点 + 块内出现序号 + 颜色。 */
 export interface HighlightCreateInput extends SelectionAnchorInput {
   occurrence: number;
+  linkPoint?: LinkTextPoint;
   color: HighlightColor;
 }
 

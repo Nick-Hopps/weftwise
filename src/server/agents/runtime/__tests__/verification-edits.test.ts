@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { chunkText, countTokens } from '@/server/sources/source-chunker';
 import { normalizeMathDelimiters } from '@/lib/math-delimiters';
-import { applyVerificationEdits } from '../verification-edits';
+import { applyIndependentVerificationEdits, applyVerificationEdits } from '../verification-edits';
 import { uniqueExcerptStart, VerificationExcerpts } from '../verification-excerpts';
 
 const url = 'https://example.org/report';
@@ -1039,4 +1040,596 @@ describe('原话保护同时检查原始位置和修订后的数值边界', () =
     expect(() => applyVerificationEdits({ content },
       [{ before, after, citations: [{ url, quote: content }] }], evidence(before, content))).toThrow(/verbatim/);
   });
+});
+
+describe('结构化核查的独立修订', () => {
+  const source = '复测结论是 25%。';
+  const edit = (before: string, after: string) => ({ before, after, kind: 'source', quote: source });
+  const first = edit('首轮为 20%。', '首轮为 25%。');
+  const bad = edit('示例 `old`', '示例 `new`');
+  const page = (content: string) => ({ content, relevantChunks: [{ text: source }] });
+  const base = [first.before, bad.before].join('\n\n');
+
+  it.each(['self', 'triage'] as const)('保留 %s 中的独立修订，原本的严格入口仍拒绝整组', stage => {
+    const input = page(base);
+    expect(() => applyVerificationEdits(input, [first, bad], stage)).toThrow(/code/);
+    for (const edits of [[bad, first], [first, bad]]) {
+      const result = applyIndependentVerificationEdits(input, edits, stage);
+      expect(result).toMatchObject({
+        content: first.after + '\n\n' + bad.before, rejected: 1,
+        ranges: [{ start: 0, end: first.before.length }], cited: [],
+      });
+      expect(input.content).toBe(base);
+    }
+  });
+
+  it.each([
+    '第二次。示例 `old`',
+    '第二次。\n示例 `old`',
+    '> [!quiz] 自测\n> 第二次。\n>\n> ---\n>\n> 示例 `old`',
+    '- 第二次。\n- 示例 `old`',
+    '| 事件 | 值 |\n| --- | --- |\n| 第二次。 | 示例 `old` |',
+    '| 事件 |\n| --- |\n| 第二次。 |\n| 示例 `old` |',
+    '> [!diagram] 流程\n> 第二次。\n>\n> - 示例 `old`',
+  ])('同一段落、题目、列表、表格或嵌套容器一起保留原稿 %s', other => {
+    for (const newline of ['\n', '\r', '\r\n']) {
+      const content = [first.before, '', other.replaceAll('\n', newline)].join(newline);
+      const edits = [bad, first, edit('第二次。', '第三次。')];
+      const result = applyIndependentVerificationEdits(page(content), edits, 'self');
+      expect(result.rejected).toBe(2);
+      expect(result.content).toBe(content.replace(first.before, first.after));
+    }
+  });
+
+  it('不能保留依赖被拒绝前提的计算，间接依赖与候选顺序无关', () => {
+    const a = '产出为 200。', b = '合计为 600。';
+    const content = [base + '，单价为 10。', a, b].join('\n\n');
+    const edits = [
+      { kind: 'calculation', before: b, after: '合计为 750。', quote: a },
+      first, bad, { kind: 'calculation', before: a, after: '产出为 250。', quote: '单价为 10。' },
+    ];
+    for (const order of [edits, [...edits].reverse()]) {
+      const result = applyIndependentVerificationEdits(page(content), order, 'self');
+      expect(result.rejected).toBe(3);
+      expect(result.content).toBe(content.replace(first.before, first.after));
+    }
+  });
+
+  it('仅回退相互重叠的提议及其同段修订', () => {
+    const collision = edit('示例', '例子');
+    const result = applyIndependentVerificationEdits(page(base), [first, collision, edit(bad.before, '变体 `old`')], 'self');
+    expect(result.rejected).toBe(2);
+    expect(result.content).toBe(base.replace(first.before, first.after));
+  });
+
+  it('跨过多个块、混入无证据旧格式或定位不唯一时不拆分', () => {
+    for (const extra of [
+      { before: bad.before, after: bad.after }, edit('不存在', '存在'), edit('', '补充'),
+      edit('重复', '唯一'), edit(bad.before + '\n\n重复', '改写 `new`'),
+      { ...bad, kind: 'custom' }, { ...bad, after: undefined }, null,
+    ]) {
+      expect(() => applyIndependentVerificationEdits(page(base + '\n\n重复\n\n重复'), [first, extra], 'self')).toThrow();
+    }
+    expect(() => applyIndependentVerificationEdits(page(base), [bad], 'self')).toThrow(/code/);
+  });
+
+  it('不能借独立恢复吞入未选的段落或引入地址', () => {
+    const sneak = edit('第三段', '第三段\n\n## 偷插标题');
+    const link = edit('第四段', '[第四段](https://other.example.org/)');
+    const input = page([base, '第三段', '第四段'].join('\n\n'));
+    expect(applyIndependentVerificationEdits(input, [sneak, link, bad, first], 'self')).toMatchObject({
+      rejected: 3, content: input.content.replace(first.before, first.after),
+    });
+  });
+
+  it('归一后属于同一个公式的修订不能分离', () => {
+    const content = first.before + '\n\n\\[\na=1\n\nb=2\n\\]';
+    const edits = [first, edit('a=1', 'a=3'), edit('b=2', '`b=7`')];
+    const result = applyIndependentVerificationEdits(page(content), edits, 'self');
+    expect(result.rejected).toBe(2);
+    expect(result.content).toBe(content.replace(first.before, first.after));
+  });
+
+  it('同一外查问题的不同位置同时回退，其他问题只用自己的证据', () => {
+    const second = edit('另处为 12%。', '另处为 25%。');
+    const content = [base, second.before].join('\n\n');
+    const proposal = (item: typeof first) => ({ before: item.before, after: item.after, citations: [{ url, quote: source }] });
+    const stage = [first, bad, second].map(e => ({
+      ...evidence(e.before, source)[0], query: e === first ? '第一项' : '第二项',
+    }));
+    const result = applyIndependentVerificationEdits(page(content), [first, bad, second].map(proposal), stage);
+    expect(result).toMatchObject({
+      content: content.replace(first.before, first.after), rejected: 2, cited: [stage[0].results[0]],
+    });
+  });
+
+  it('全部可用时保持原有严格入口的输出，不因附加恢复而限制正常核查', () => {
+    const changes = Array.from({ length: 40 }, (_, i) => edit('读数' + i + '。', '改正读数' + i + '。'));
+    const full = page(changes.map(e => e.before).join('\n\n'));
+    expect(applyIndependentVerificationEdits(full, changes, 'self')).toMatchObject({
+      ...applyVerificationEdits(full, changes, 'self'), rejected: 0,
+    });
+  });
+
+  it('不把后一段包进新列表项来冒充同类同数量的块', () => {
+    const item = '- 列表原句', next = '- 受保护段落';
+    const group = edit(item, '- 首项\n- 新项');
+    const draft = [base, item, next].join('\n\n');
+    const result = applyIndependentVerificationEdits(page(draft), [bad, first, group], 'self');
+    expect(result.content).toBe(draft.replace(first.before, first.after));
+  });
+
+  it('数量超过局部恢复界限时仍保留失败整批的原稿', () => {
+    const others = Array.from({ length: 32 }, (_, i) => edit('独立读数' + i + '。', '已改正' + i + '。'));
+    const draft = [bad.before, ...others.map(item => item.before)].join('\n\n');
+    expect(() => applyIndependentVerificationEdits(page(draft), [bad, ...others], 'self')).toThrow(/code/);
+  });
+});
+
+it.each([
+  ['−25%', 118], ['-25%', 118], ['−**25%**', 117], ['0.25%', 118], ['− 25%', 118],
+] as const)('不能在重叠部分把 %s 的后半段当作 25%% 的依据（填充 %i）', (reading, padding) => {
+  const text = 'Data. '.repeat(210) + '\n\nPrevious rate: ' + reading + '\n\n'
+    + ' text'.repeat(padding) + '\n\n' + ' next'.repeat(580);
+  const revise = (relevantChunks: { text: string }[]) => applyVerificationEdits(
+    { content: '本次变化率为 20%。', relevantChunks },
+    [{ kind: 'source', before: '20%', after: '25%', quote: '25%' }], 'self');
+  expect(() => revise([{ text }])).toThrow(/evidence/);
+  const chunks = chunkText(text, 'plain');
+  expect(chunks).toHaveLength(2);
+  expect(chunks[0].text).toContain(reading);
+  expect(() => revise(chunks)).toThrow(/evidence/);
+  expect(revise([...chunks, { text: '本次记录为 25%。' }]).content).toContain('25%');
+});
+
+it.each([
+  [0, '**−**25%', '25%'], [0, '**−** 25%', '25%'], [0, '−&nbsp;25%', '25%'],
+  [4, '−$25\\%$', '25\\%'], [2, '−$25$', '25'], [5, '− $ 25\\% $', '25\\%'],
+  [0, '−\\(25\\%\\)', '25\\%'], [3, '-$25\\%$', '25\\%'], [0, '**−**25', '25'],
+  [0, '−<em>25%</em>', '25%'], [0, '−[25%](https://example.org)', '25%'],
+] as const)('切点偏移 %i 时，保留 %s 的排版与符号', (shift, value, fragment) => {
+  const text = '中'.repeat(53 - shift) + '值为' + value + '这里。' + '中'.repeat(57);
+  const excerpts = new VerificationExcerpts();
+  expect(excerpts.has(text, fragment)).toBe(false);
+  const blocks = chunkText(text, 'markdown', { target: 56, overlap: 0 });
+  expect(blocks.map(b => b.text).join('')).toBe(text);
+  expect(blocks.some(b => excerpts.has(b.text, fragment))).toBe(false);
+  expect(blocks.some(b => b.text.includes(value))).toBe(true);
+});
+
+describe('逐字摘录保留数值的前提', () => {
+  it.each([
+    ['−**25%**', '25%'], ['−**25%**', '**25%**'], ['−  **25%**', '25%'],
+    ['**−** **25%**', '25%'], ['−*25%*', '25%'],
+    ['−𝟚𝟝%', '𝟚𝟝%'], ['−𝟚𝟝%', '𝟝%'], ['𝟘.𝟚𝟝%', '𝟚𝟝%'], ['𝟘.𝟚𝟝%', '𝟘'],
+    ['𝟙 𝟚𝟝𝟘%', '𝟚𝟝𝟘%'], ['𝟚𝟝 %', '𝟚𝟝'], ['𝟚𝟝%', '𝟚'],
+    ['≤25%', '25%'], ['≥ 25%', '25%'], ['±25%', '25%'], ['≈25%', '25%'],
+    ['−_25%_', '_25%_'], ['<25%', '25%'], ['>25%', '25%'], ['<=25%', '25%'], ['>= 25%', '25%'],
+  ])('连续的 %s 不能截取 %s 来支持无条件正值', (value, quote) => {
+    const snippet = '值为' + value + '这里。';
+    const before = '20%', after = '25%', content = '本期收益率为20%。';
+    expect(uniqueExcerptStart(snippet, value)).toBe(2);
+    expect(uniqueExcerptStart(snippet, quote)).toBe(-1);
+    expect(() => applyVerificationEdits({ content, relevantChunks: [{ text: snippet }] },
+      [{ before, after, quote, kind: 'source' }], 'self')).toThrow(/evidence/);
+    expect(() => applyVerificationEdits({ content }, [{ before, after, citations: [{ url, quote }] }],
+      evidence(before, snippet))).toThrow(/Citation/);
+  });
+
+  it.each([
+    ['- **25%**', '25%'], ['> 25%', '25%'], ['<em>25%</em>', '25%'],
+    ['值为 25%，另见 a > b', '25%'], ['> 未达标的值为 25%', '25%'], ['𝟚𝟝% 与 𝟘.𝟚𝟝 等价', '𝟘.𝟚𝟝'],
+    ['取值 __25%__ 如上', '__25%__'], ['标题 _abc_ 如上', '_abc_'],
+    ['😀𝟚𝟝% 已完成', '𝟚𝟝%'], ['25% 之后是另一个数字 𝟙', '25%'],
+  ])('列表、引用和普通数字中仍可摘出完整内容 %s', (text, token) => {
+    expect(uniqueExcerptStart(text, token)).toBe(text.indexOf(token));
+  });
+});
+
+describe('比较符与读数跨块', () => {
+  it.each([
+    '≤', '≥', '≈', '±', '<', '>', '<=', '>=', '!=', '≠', '∓', '≦', '≧', '**≤**',
+    '&le;', '&gt;', '&minus;', '&#8804;', '&#x2265;', '−&nbsp;', '−<em>', '≤\n', '±\r\n', '－', '**−**',
+  ])('%s 和读数之间有空白时仍须一起保留', sign => {
+    const original = sign + ' 25%' + (sign.endsWith('<em>') ? '</em>' : '');
+    const text = '中'.repeat(960) + '值为' + original + '很强' + '中'.repeat(60);
+    const excerpts = new VerificationExcerpts();
+    expect(excerpts.has(text, '25%')).toBe(false);
+    for (const kind of ['plain', 'markdown'] as const) {
+      const chunks = chunkText(text, kind);
+      expect(chunks.some(c => c.text.includes(original))).toBe(true);
+      expect(chunks.some(c => excerpts.has(c.text, '25%'))).toBe(false);
+      expect(chunks.some(c => excerpts.has(c.text, original))).toBe(true);
+      expect(() => applyVerificationEdits(
+        { content: '本期收益率为20%。', relevantChunks: chunks },
+        [{ before: '20%', after: '25%', kind: 'source', quote: '25%' }], 'self',
+      )).toThrow(/evidence/);
+    }
+  });
+
+  it.each(['le', 'leq', 'ge', 'geq', 'lt', 'gt', 'ne', 'neq', 'approx', 'pm', 'mp'])(
+    '公式中的比较命令 %s 不能与数字分离', command => {
+      const quote = '25\\%';
+      const reading = '\\' + command + ' ' + quote;
+      const text = '中'.repeat(960) + '值为 $x ' + reading + '$。' + '中'.repeat(60);
+      const excerpts = new VerificationExcerpts();
+      expect(excerpts.has(text, quote)).toBe(false);
+      expect(excerpts.has(text, reading)).toBe(true);
+      const chunks = chunkText(text, 'markdown');
+      expect(chunks.some(c => c.text.includes(reading))).toBe(true);
+      expect(chunks.some(c => excerpts.has(c.text, quote))).toBe(false);
+    });
+});
+
+it.each(['-', '+', '>'])('保留 %s 之前的行内语境，不能把有符号读数变成列表或引用', symbol => {
+  for (const text of [
+    '中'.repeat(997) + '值为' + symbol + ' 25%很强' + '中'.repeat(60),
+    'Data. '.repeat(210) + '\n\nPrevious rate: First. ' + symbol + ' 25%\n\n' + ' text'.repeat(113) + '\n\n' + ' next'.repeat(580),
+  ]) {
+    const excerpts = new VerificationExcerpts();
+    expect(excerpts.has(text, '25%')).toBe(false);
+    for (const kind of ['plain', 'markdown'] as const) {
+      const chunks = chunkText(text, kind);
+      expect(chunks.some(c => excerpts.has(c.text, '25%'))).toBe(false);
+      expect(chunks.some(c => c.text.includes(symbol + ' 25%'))).toBe(true);
+    }
+  }
+});
+
+describe('含排版的读数跨块', () => {
+  it.each([
+    '−<span class="num">25%</span>',
+    '≥ <span title="读数 > 0">25%</span>',
+    '≤<span style="color: red"> 25%</span>',
+    '−[ 25% ](docs/v2)', '−[[中文标题|25%]]',
+    '$x = -{25\\%}$', '$x \\leq\\,25\\%$', '$x \\leq\\,\\text{25\\%}$',
+    '\\(x = -{25\\%}\\)', '≤\u200b 25%', '− \u200b 25%',
+  ])('不能截掉 %s 的限定条件', value => {
+    const quote = value.includes('25\\%') ? '25\\%' : '25%';
+    const text = '中'.repeat(997) + '值为' + value + '很强' + '中'.repeat(65);
+    const excerpts = new VerificationExcerpts();
+    expect(excerpts.has(text, quote)).toBe(false);
+    for (const kind of ['markdown', 'plain'] as const) {
+      const chunks = chunkText(text, kind);
+      expect(() => applyVerificationEdits(
+        { content: '本次变化率为 20%。', relevantChunks: chunks },
+        [{ kind: 'source', before: '20%', after: '25%', quote }], 'self',
+      )).toThrow(/evidence/);
+      expect(chunks.some(c => c.text.includes(value))).toBe(true);
+      expect(chunks.some(c => excerpts.has(c.text, value))).toBe(true);
+      expect(chunks.every(c => c.tokenCount <= 1120)).toBe(true);
+      const raw = chunkText(text, kind, { overlap: 0 });
+      expect(raw.map(c => c.text).join('')).toBe(text);
+      expect(raw.every(c => c.tokenCount <= 1000)).toBe(true);
+    }
+  });
+});
+
+it.each([
+  ['**−**<!--m test-->25%', '25%'], ['&le;<!--m test-->25%', '25%'], ['!=<!--m test-->25%', '25%'],
+  ['1 <span title="x">025%</span>', '025%'], ['1 <b>025%</b>', '025%'], ['1 \u200b025%', '025%'],
+  ['0.**25%**', '25%'], ['1 **025%**', '025%'], ['1 **025%**', '1'], ['25**%**', '25'],
+  ['25 **%**', '25'], ['0.**25%**', '0'],
+])('分组、单位和符号中的排版不能使 %s 独立摘出 %s', (value, quote) => {
+  const text = '值为' + value + '这里。';
+  const excerpts = new VerificationExcerpts();
+  expect(excerpts.has(text, quote)).toBe(false);
+  expect(excerpts.has(text, value)).toBe(true);
+  for (const offset of [0, 1, 2, 3, 4, 5]) {
+    const raw = '中'.repeat(53 - offset) + text + '中'.repeat(57);
+    const chunks = chunkText(raw, 'markdown', { target: 56, overlap: 0 });
+    expect(chunks.map(c => c.text).join('')).toBe(raw);
+    expect(chunks.some(c => excerpts.has(c.text, quote))).toBe(false);
+    expect(chunks.some(c => c.text.includes(value))).toBe(true);
+  }
+});
+
+it.each([
+  ['[−](docs/v1) 25%', '25%'], ['[[abc|≤]] 25%', '25%'], ['\\(\\leq\\) 25%', '25%'],
+  ['$\\text{−}$ 25%', '25%'], ['25 &percnt;', '25'], ['25 &#x25;', '25'], ['25 &#37;', '25'],
+  ['[−](<docs/v1> "text in English") 25%', '25%'], ['\\(25\\) \\(\\%\\)', '25'],
+  ['25 [％](url)', '25'], ['25 \\(\\%\\)', '25'], ['25 [[percent|%]]', '25'], ['25 **&percnt;**', '25'],
+  ['25 ![%](doc/foo)', '25'], ['25\n![‰](doc/foo)', '25'], ['25\u202f![&#37;](doc/foo)', '25'],
+  ['Rate[−](scale(v2)) 25%.', '25%'], ['25 [％](url).', '25'], ['25 &percnt;.', '25'],
+])('分开排版的比较符或单位仍与读数同块 %s', (value, quote) => {
+  const text = '中'.repeat(960) + '值为' + value + '很强' + '中'.repeat(65);
+  const excerpts = new VerificationExcerpts();
+  expect(excerpts.has(text, quote)).toBe(false);
+  for (const kind of ['plain', 'markdown'] as const) {
+    const chunks = chunkText(text, kind);
+    expect(() => applyVerificationEdits(
+      { content: '本次变化率为 20%。', relevantChunks: chunks },
+      [{ kind: 'source', before: '20%', after: '25%', quote }], 'self',
+    )).toThrow(/evidence/);
+    expect(chunks.some(c => c.text.includes(value))).toBe(true);
+    expect(chunks.some(c => excerpts.has(c.text, value))).toBe(true);
+  }
+});
+
+it.each([
+  [960, '1  225%', '225%'], [997, '1\t025%', '025%'], [960, '1  025%', '025%'],
+  [960, '≤\\\n25%', '25%'], [960, '≤\\\r\n25%', '25%'], [960, '−\\\r25%', '25%'],
+  [960, '− ½', '½'], [997, '−⅓', '⅓'], [960, '≤ Ⅻ', 'Ⅻ'], [960, '≤ 𝟚𝟝%', '𝟚𝟝%'],
+  [960, '1\n025%', '025%'], [960, '1\\\n025%', '025%'], [960, '1  \n 225.5%', '225.5%'],
+  [960, '1  **225**%', '225'], [997, '≤\t½', '½'], [960, '−   ¼', '¼'],
+] as const)('第 %i 字后的读数 %j 不因分块产生新的逐字依据', (n, value, quote) => {
+  const text = '中'.repeat(n) + '值为' + value + '很强' + '中'.repeat(60);
+  const apply = (relevantChunks: Array<{ text: string }>) => applyVerificationEdits(
+    { content: '本次变化率为 20%。', relevantChunks },
+    [{ kind: 'source', before: '20%', after: quote, quote }], 'self',
+  );
+  expect(() => apply([{ text }])).toThrow(/evidence/);
+  for (const kind of ['plain', 'markdown'] as const) {
+    const chunks = chunkText(text, kind);
+    expect(() => apply(chunks)).toThrow(/evidence/);
+    expect(chunks.some(c => c.text.includes(value))).toBe(true);
+    const raw = chunkText(text, kind, { overlap: 0 });
+    expect(raw.map(c => c.text).join('')).toBe(text);
+    expect(raw.every(c => c.tokenCount <= 1000 && c.tokenCount === countTokens(c.text))).toBe(true);
+  }
+});
+
+it.each([
+  [960, '− 〇.25%', '〇.25%'], [960, '≤ 〇%', '〇%'], [960, '≤ 〡〥%', '〡〥%'],
+  [995, '1〇25%', '25%'], [997, '−〇', '〇'], [960, '− 𖿴', '𖿴'],
+  [960, '1 〇%', '〇%'], [960, '〇 25%', '25%'], [960, '1\t〇25%', '〇25%'],
+] as const)('数字属于汉字时也不让分块产生截短依据 %i %j', (n, value, quote) => {
+  const text = '中'.repeat(n) + '值为' + value + '很强' + '中'.repeat(65);
+  const excerpts = new VerificationExcerpts();
+  expect(excerpts.has(text, quote)).toBe(false);
+  for (const kind of ['plain', 'markdown'] as const) {
+    const chunks = chunkText(text, kind);
+    expect(() => applyVerificationEdits(
+      { content: '本次变化率为 20%。', relevantChunks: chunks },
+      [{ kind: 'source', before: '20%', after: quote, quote }], 'self',
+    )).toThrow(/evidence/);
+    expect(chunks.some(chunk => chunk.text.includes(value))).toBe(true);
+  }
+});
+
+it.each(['\x601999\x60', '<i>1999</i>', '\x60\\] 1999\x60', '<b>x</b> \x601999\x60'])(
+  '注释中出现闭栏后，后续注释里的 %s 仍不能作为修订依据', mark => {
+    for (const nl of ['\r', '\n', '\r\n']) {
+      const text = ['\\[', 'z=42 % \\]', '% ' + mark, '-15', '\\]', '', '后文 \\(x\\)'].join(nl);
+      const view = new VerificationExcerpts();
+      expect(view.has(text, '1999')).toBe(false);
+      expect(view.find(text, '-15')).toBe(text.indexOf('-15'));
+      const visible = text + ' 上一版发表于1999年。';
+      expect(view.find(visible, '1999')).toBe(visible.lastIndexOf('1999'));
+      expect(() => applyVerificationEdits(
+        { content: '该论文发表于2000年。', relevantChunks: [{ text }] },
+        [{ kind: 'source', before: '2000', after: '1999', quote: '1999' }], 'self',
+      )).toThrow(/evidence/);
+    }
+  },
+);
+
+it.each(['𑷠𑷡𑷢𑷣𑷤𑷥𑷦𑷧𑷨𑷩', '𖿴𖿵𖿶'])('两套 Node 22 都按 Unicode 17 的数字保护 %s', symbols => {
+  const view = new VerificationExcerpts();
+  for (const digit of symbols) {
+    const number = digit + digit + digit;
+    const text = '中'.repeat(960) + '值为− ' + digit + '很强' + '中'.repeat(65);
+    const chunks = chunkText(text, 'markdown');
+    expect(view.has(text, digit)).toBe(false);
+    expect(view.has(text, '− ' + digit)).toBe(true);
+    expect(chunks.some(c => c.text.includes('− ' + digit))).toBe(true);
+    expect(chunks.some(c => view.has(c.text, digit))).toBe(false);
+    expect(view.has('值为1 ' + number + '%', number + '%')).toBe(false);
+    expect(view.has('值为' + digit + '.25%', '25%')).toBe(false);
+    expect(view.has('值为**−** **' + digit + '**', digit)).toBe(false);
+    expect(view.has('值为' + digit + '%', digit)).toBe(false);
+    expect(view.has('值为' + digit + '2', '2')).toBe(false);
+  }
+});
+
+it.each(['𑷧', '𖿴', '𝟟'])('引文中的补充平面数字 %s 也受保护', value => {
+  const edit = { kind: 'source', before: value, after: '25', quote: '更正为25' };
+  const relevantChunks = [{ text: '更正为25' }];
+  expect(() => applyVerificationEdits({ content: '原注写作“' + value + '”。', relevantChunks }, [edit], 'self'))
+    .toThrow(/verbatim/);
+  const content = value + ' = 24';
+  expect(() => applyVerificationEdits({ content, relevantChunks: [...relevantChunks, { text: content }] }, [edit], 'self'))
+    .toThrow(/verbatim/);
+});
+
+it.each([
+  ['~~~txt', '~~~'], ['~~~', '~~~~~'], ['~~~txt', ''], ['\x60\x60\x60txt', '\x60\x60\x60\x60'],
+  ['\x60\x60\x60\x60txt', '\x60\x60\x60\x60'], ['<pre>', '</pre>'], ['<div>', '</div>'],
+  ['$$', '$$$'], ['> ~~~txt', '> ~~~'],
+])('重叠不能脱离代码或公式的容器 %j，把符号改成列表或引用', (open, close) => {
+  for (const sign of ['-', '+', '>']) {
+    const prefix = open.startsWith('>') ? '> ' : '';
+    const block = [open, prefix + '甲'.repeat(180), prefix + sign + ' 25%', close].join('\n');
+    const text = '中'.repeat(780) + '\n\n' + block + '\n\n' + '中'.repeat(65);
+    const excerpts = new VerificationExcerpts();
+    expect(excerpts.has(text, '25%')).toBe(false);
+    for (const kind of ['plain', 'markdown'] as const) {
+      const raw = chunkText(text, kind, { overlap: 0 });
+      expect(raw.map(c => c.text).join('')).toBe(text);
+      expect(raw.every(c => c.tokenCount <= 1000)).toBe(true);
+      for (const chunks of [raw, chunkText(text, kind)]) {
+        expect(chunks.every(c => c.tokenCount === countTokens(c.text) && c.tokenCount <= 1120)).toBe(true);
+        expect(() => applyVerificationEdits(
+          { content: '本次变化率为 20%。', relevantChunks: chunks },
+          [{ kind: 'source', before: '20%', after: '25%', quote: '25%' }], 'self',
+        )).toThrow(/evidence/);
+      }
+    }
+  }
+});
+
+it.each([
+  ['~~~txt', '~~~'], ['\x60\x60\x60js', '\x60\x60\x60\x60'], ['<pre>', '</pre>'], ['$$', '$$'],
+])('跨多块的 %j 片段须回到原来的范围核实，仍可采用旁边的有效依据', (open, close) => {
+  for (const kind of ['plain', 'markdown'] as const) {
+    const text = [open, '甲'.repeat(1050), '- 25%', '余量 135%', close, '', '公开说明，另一组结果为35%。'].join('\n');
+    const chunks = chunkText(text, kind);
+    const late = chunks.find(c => c.text.includes('- 25%'))!;
+    expect(late.text).not.toContain(open === '$$' ? '甲'.repeat(1050) : open + '\n甲');
+    const check = (quote: string) => applyVerificationEdits(
+      { content: '本次变化率为 20%。', relevantChunks: [late] },
+      [{ kind: 'source', before: '20%', after: quote, quote }], 'self',
+    );
+    expect(() => check('25%')).toThrow(/evidence/);
+    if (/^[~\x60]/.test(open)) {
+      expect(check('- 25%').content).toContain('- 25%');
+      expect(check('135%').content).toContain('135%');
+    } else {
+      expect(() => check('135%')).toThrow(/evidence/);
+    }
+    expect(check('35%').content).toContain('35%');
+  }
+});
+
+it('一块内的同一句摘录先命中隐藏区时，继续核对其他位置', () => {
+  const source = ['<pre>', '甲'.repeat(1050), '例 25%', '</pre>', '', '另一组为25%。'].join('\n');
+  const late = chunkText(source, 'markdown').at(-1)!;
+  expect(late.text.split('25%')).toHaveLength(3);
+  expect(applyVerificationEdits(
+    { content: '另一组为20%。', relevantChunks: [late] },
+    [{ kind: 'source', before: '20%', after: '25%', quote: '25%' }], 'self',
+  ).content).toBe('另一组为25%。');
+});
+
+it.each([
+  ['\\[', '\\]'], ['\\(', '\\)'], ['$', '$'], ['$$', '$$'],
+])('跨块的 %s 公式不能把注释年份当作原文', (open, close) => {
+  for (const nl of ['\n', '\r', '\r\n']) {
+    const text = ['前文 \\(z\\)', '', open, 'x+'.repeat(1050) + 'x', open === '\\[' ? '- 25' : '-25', '% 1999', '+y', close, '', '尾句。'].join(nl);
+    const view = new VerificationExcerpts();
+    expect(view.has(text, '1999')).toBe(false);
+    for (const kind of ['plain', 'markdown'] as const) {
+      const chunks = chunkText(text, kind);
+      expect(chunks.map(c => c.tokenCount).every(n => n <= 1120)).toBe(true);
+      expect(() => applyVerificationEdits(
+        { content: '发表于2000年。', relevantChunks: chunks },
+        [{ kind: 'source', before: '2000', after: '1999', quote: '1999' }], 'self',
+      )).toThrow(/evidence/);
+    }
+  }
+});
+
+it.each(['\\[', '\\('])('超长原生 %s 的同排注释不能单独拿来作证', open => {
+  const close = open === '\\[' ? '\\]' : '\\)';
+  const text = open + 'x+'.repeat(1050) + 'x % 1999' + close;
+  const view = new VerificationExcerpts();
+  expect(view.has(text, '1999')).toBe(false);
+  const chunks = chunkText(text, 'markdown');
+  expect(chunks.some(c => view.hasSource(c, '1999'))).toBe(false);
+});
+
+it.each([
+  ['<!--', ' -->'], ['<span title="', '">test</span>'], ['[正文](https://example.test/', ')'],
+  ['[正文][doc]\n\n[doc]: https://example.org/', ''], ['[^hidden]: ', ''],
+  ['$', '\n+y$'], ['\\(', '\n+y\\)'],
+])('切开超长标记 %j 后不得引用原本隐藏的 1999', (open, close) => {
+  const before = open.startsWith('[') && open.includes('https:') ? '/1999' : ' 1999';
+  const text = open + 'x+'.repeat(1050) + (close.includes('+y') ? 'x %' : 'x') + before + close;
+  const view = new VerificationExcerpts();
+  expect(view.has(text, '1999')).toBe(false);
+  for (const kind of ['markdown', 'plain'] as const) {
+    const chunks = chunkText(text, kind);
+    expect(chunks.some(c => view.hasSource(c, '1999'))).toBe(false);
+    expect(chunkText(text, kind, { overlap: 0 }).map(c => c.text).join('')).toBe(text);
+  }
+});
+
+it.each(['标题', '**不同标题**', '别名 $x$'])('切开 Wiki 链接时隐藏目标不能替代 %s', alias => {
+  const text = '[[' + 'x+'.repeat(1050) + 'x/1999|' + alias + ']]\n\n末句。';
+  const view = new VerificationExcerpts();
+  expect(view.has(text, '1999')).toBe(false);
+  const chunks = chunkText(text, 'markdown');
+  expect(chunks.some(c => view.hasSource(c, '1999'))).toBe(false);
+  expect(chunks.some(c => view.hasSource(c, '末句'))).toBe(true);
+});
+
+it.each([
+  ['[资料][1999]', '1999', '[1999]: https://example.org/doc', false],
+  ['![图][1999]', '1999', '[1999]: https://example.org/doc', false],
+  ['正文[^1999]', '1999', '[^1999]: 尾注。', false],
+  ['[资料][1999]', '资料', '[1999]: https://example.org/doc', true],
+  ['![1999][foot]', '1999', '[foot]: https://example.org/doc', true],
+  ['[1999]', '1999', '[1999]: https://example.org/doc', true],
+  ['−<span>25%</span>', '−<span>25%</span>', '', true],
+  ['−<span>25%</span>', '25%', '', false],
+  ['<b>25%</b>', '<b>25%</b>', '', true],
+] as const)('隔块定义与行内标签 %s 的摘录 %s 服从全文可见范围', (raw, quote, definition, found) => {
+  const text = definition + '\n\n' + '甲'.repeat(1080) + '\n\n' + raw + '\n\n终句';
+  const view = new VerificationExcerpts();
+  expect(view.has(text, quote)).toBe(found);
+  const chosen = chunkText(text, 'markdown').at(-1)!;
+  expect(view.hasSource(chosen, quote)).toBe(found);
+});
+
+
+it.each([
+  '<!--' + '汉'.repeat(1190) + ' London -->',
+  '\\[' + 'x+'.repeat(1200) + 'x % London\n\\]',
+  '|a|b|\n|---|---|\n|a|b|' + '汉'.repeat(1200) + ' London |',
+  '[标签](https://example.org/' + 'x+'.repeat(1100) + '/London)',
+])('不含数字时仍按原文判断跨块隐藏的地名 %#', source => {
+  const view = new VerificationExcerpts();
+  expect(view.has(source, 'London')).toBe(false);
+  for (const kind of ['markdown', 'plain'] as const) {
+    const chunks = chunkText(source + '\n\n正文提到 Paris。', kind);
+    expect(chunks.some(c => view.hasSource(c, 'London'))).toBe(false);
+    expect(chunks.some(c => view.hasSource(c, 'Paris'))).toBe(true);
+  }
+});
+
+
+it.each([
+  ['[−][id] 25%', 'id', '25%'], ['![≤][id] 25%', 'id', '25%'],
+  ['[≤][] 25%', '≤', '25%'], ['[−] 25%', '−', '25%'],
+  ['−[25%][id]', 'id', '25%'], ['−![25%][id]', 'id', '25%'],
+  ['25[％][id]', 'id', '25'], ['[0.][id]25%', 'id', '25%'],
+  ['1 [225%][id]', 'id', '225%'], ['−[^a]25%', '^a', '25%'],
+])('不能忽略在另一块定义的读数条件 %s', (reading, id, quote) => {
+  const line = '前文值为' + reading + '很强。';
+  const definition = '[' + id + ']: https://example.org/';
+  const view = new VerificationExcerpts();
+  for (const order of [[line, definition], [definition, line]]) {
+    const text = order.join('\n\n' + '中'.repeat(1300) + '\n\n') + '\n';
+    expect(view.has(text, quote)).toBe(false);
+    for (const kind of ['markdown', 'plain'] as const) {
+      const chunks = chunkText(text, kind);
+      expect(chunks.filter(c => c.text.includes(quote)).length).toBeGreaterThan(0);
+      expect(chunks.some(c => view.hasSource(c, quote))).toBe(false);
+      expect(() => applyVerificationEdits(
+        { content: '实际读数是20%。', relevantChunks: chunks },
+        [{ kind: 'source', before: '20%', after: quote, quote }], 'self',
+      )).toThrow(/evidence/);
+    }
+  }
+});
+
+it('原文相同的有效读数只在所选块的命中位置作证', () => {
+  const text = ['值为[−][id] 25%。', '中'.repeat(1300), '另有一组为25%。', '[id]: https://example.org/'].join('\n\n');
+  const view = new VerificationExcerpts();
+  const chunks = chunkText(text, 'markdown');
+  expect(view.has(text, '25%')).toBe(true);
+  for (const c of chunks) expect(view.hasSource(c, '25%')).toBe(c.text.includes('另有一组'));
+  expect(view.hasSource(chunks[0], '[−][id] 25%')).toBe(true);
+  expect(view.hasSource(chunks[0], 'https://example.org/')).toBe(false);
+  expect(JSON.parse(JSON.stringify(chunks[0]))).toEqual({
+    id: chunks[0].id, text: chunks[0].text, heading: chunks[0].heading, tokenCount: chunks[0].tokenCount,
+  });
+});
+
+
+it.each(['\\verb|%|', '\\verb*#%#', '\\verb*B% $$B', '\\verb!% \\]!'])('公式字面文字 %s 中的百分号不遮住同排证据', verb => {
+  const math = '$$\n' + verb + ' = 2024 % 1999\n$$';
+  const e = new VerificationExcerpts();
+  expect(e.has(math, '2024')).toBe(true);
+  expect(e.has(math, '1999')).toBe(false);
+});
+
+
+it.each(['示例($$)', 'TODO:$$', '($$)', '旧值$$', '$$'])('后面有孤立标记时仍隐藏公式注释 %s', note => {
+  for (const nl of ['\n', '\r\n', '\r']) {
+    const raw = ['$$', 'z=42 % ' + note, '% 1999', '-15', '$$', '', '后文。', '', '$$'].join(nl);
+    const e = new VerificationExcerpts();
+    expect(e.has(raw, '1999')).toBe(false);
+    expect(e.has(raw, '-15')).toBe(true);
+  }
 });

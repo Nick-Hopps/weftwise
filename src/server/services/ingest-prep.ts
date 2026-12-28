@@ -1,3 +1,4 @@
+import { copyLiteralContext } from '../sources/numeric-boundary';
 import { SourceInputError } from '../sources/source-input-error';
 import { chunkText, sourceKindFor, type SourceChunk } from '../sources/source-chunker';
 import { cleanSourceText, cleanerKindFor } from '../sources/source-cleaner';
@@ -75,7 +76,7 @@ export function prepareIngest(sources: PreparedSourceInput[]): PreparedIngest {
     chunksBySource[src.sourceId] = chunks;
     for (const c of chunks) {
       const key = `${src.sourceId}:${c.id}`;
-      chunkStore.set(key, { sourceId: src.sourceId, id: c.id, heading: c.heading, text: c.text });
+      chunkStore.set(key, copyLiteralContext(c, { sourceId: src.sourceId, id: c.id, heading: c.heading, text: c.text }));
       chunkRefs.push({ key, sourceId: src.sourceId, id: c.id, heading: c.heading, content: '' });
       // heading 为空（plain 源）回退块首行截断作 pseudo-outline 条目
       outlineLines.push(`- [${key}] ${c.heading || firstLineOf(c.text)}`);

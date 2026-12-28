@@ -1,4 +1,5 @@
 import path from 'path';
+import { localSourceMatches, sourceLabel } from '@/lib/source-label';
 import * as sourcesRepo from '../db/repos/sources-repo';
 import {
   getSourceMetadata,
@@ -7,9 +8,11 @@ import {
 } from './source-store';
 import { analyzeHtmlSafety } from './html-safety';
 import { checkSourceText, hasSourceBody, SourceEncodingError, sourceTextPrefix } from './source-decoding';
-import { readSourcePresentation } from './source-presentation';
-import { readUrlSourceReference } from './url-source';
-import type { PageSourceDoc, PageSourceFormat, Subject, Source } from '@/lib/contracts';
+import { readSourcePresentation, SOURCE_TITLE_MAX_LENGTH } from './source-presentation';
+import { readUrlSourceReference, urlSourceDisplayTitle } from './url-source';
+import { readPromptSourceReference } from './prompt-source';
+import { validateHttpUrl } from './url-safety';
+import type { PageSourceDoc, PageSourceFormat, PageSourceInfo, Subject, Source } from '@/lib/contracts';
 
 /** Per-source content caps — sources can be whole books, so we never ship the
  *  full text to the client; we send enough to "trace a claim to its origin". */
@@ -181,4 +184,69 @@ export function readSourceDocuments(subject: Pick<Subject, 'id' | 'slug'>, sourc
 
   return docs.sort((a, b) => times.get(a.id)!.localeCompare(times.get(b.id)!)
     || a.name.localeCompare(b.name, 'zh-CN', { numeric: true }) || a.id.localeCompare(b.id));
+}
+
+export { sourceLabel };
+
+function snapshotAddress(source: Source): string | undefined {
+  try {
+    const meta = JSON.parse(source.metadataJson);
+    if (meta?.kind === undefined && typeof meta?.snapshotUrl === 'string') {
+      return validateHttpUrl(meta.snapshotUrl).href;
+    }
+  } catch { /* 旧快照仍可按文件名打开，不猜网址。 */ }
+}
+
+/** 标题在入库时可能恰好截掉网址的 @ 和主机。原主题与展示标题一致时先脱敏再限长。
+ * 缺原题的显示与手写出处共用 sourceLabel 的长度边界保护。 */
+function sourceInfoTitle(title: string, topic?: string): string {
+  const limit = SOURCE_TITLE_MAX_LENGTH;
+  if (title.length < limit - 1) return sourceLabel(title);
+  const full = topic?.replace(/\s+/g, ' ').trim();
+  const safe = full && full.length > limit && full.slice(0, limit).trimEnd() === title
+    ? sourceLabel(full)
+    : sourceLabel(title);
+  return sourceTextPrefix(safe, limit);
+}
+
+/** 只读同主题索引，既不读原件和分块，也不触发抓取。页头先列，未写进页头的来源随后补齐。 */
+export function readPageSourceInfo(subject: Pick<Subject, 'id' | 'slug'>, slug: string, declared: string[]): PageSourceInfo[] {
+  const linked = sourcesRepo.getSourcesForPage(subject.id, slug)
+    .filter(s => s.subjectId === subject.id)
+    .map(source => {
+      const url = readUrlSourceReference(source);
+      const address = url?.originUrl ?? snapshotAddress(source);
+      const title = url ? urlSourceDisplayTitle(url) : readSourcePresentation(source).title;
+      const prompt = url || address ? null : readPromptSourceReference(source);
+      const kind = url ? 'url' : address ? 'snapshot' : prompt ? 'prompt' : 'file';
+      const item = {
+        id: source.id, kind, name: sourceLabel(source.filename),
+        ...(title && { title: sourceInfoTitle(title, prompt?.topic) }), ...(address && { urlLabel: sourceLabel(address) }),
+      } satisfies PageSourceInfo;
+      return { item, name: source.filename, title, address };
+    });
+  const result = new Map<string, PageSourceInfo>();
+  const add = ({ item }: typeof linked[number]) => result.set('id:' + item.id, item);
+  for (const raw of declared) {
+    const entry = raw.trim();
+    if (!entry) continue;
+    if (/^https?:\/\//i.test(entry)) {
+      let address: string | undefined;
+      try { address = validateHttpUrl(entry).href; } catch { /* 仅作手写说明 */ }
+      const urls = address ? linked.filter(s => s.address === address) : [];
+      if (urls.length) {
+        urls.forEach(add);
+        continue;
+      }
+    } else {
+      const matches = localSourceMatches(linked, entry, subject.slug);
+      if (matches.length === 1) {
+        add(matches[0]);
+        continue;
+      }
+    }
+    result.set('manual:' + entry, { kind: 'manual', name: sourceLabel(entry) });
+  }
+  linked.forEach(add);
+  return [...result.values()];
 }

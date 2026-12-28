@@ -57,7 +57,7 @@ export function renderAugmentationDirective(level: 'light' | 'standard' | 'deep'
     standard:
       'Add study-aid callouts where they genuinely help: a [!quiz], a [!pitfall], a [!background] prerequisite, or a [!diagram] at points of difficulty. Balanced, non-repetitive coverage.',
     deep:
-      'Be generous with study aids: [!quiz] self-tests, [!pitfall] warnings, [!background] prerequisites, and [!diagram]s throughout. Maximise scaffolding while staying correct and on-topic.',
+      'Be generous where readers need practice with distinct hard steps. Existing study aids count toward coverage. Prefer a [!quiz] that applies a principle, a [!pitfall] that diagnoses an error, or a [!background] or [!diagram] that resolves a genuine obstacle. Skip repetitions.',
   };
   return [
     '=== AUGMENTATION LEVEL ===',
@@ -89,7 +89,7 @@ export function renderExpositionDirective(level: AugmentationLevel): string {
     standard:
       'Write a self-contained teaching article. Allocate depth by the `difficulties` input: flagged concepts get the full treatment their explainForms ask for (step-by-step derivations, walked-through concrete examples, load-bearing analogies); unflagged material gets competent, economical coverage. Draw on your own knowledge to fill gaps the source leaves, staying correct and on-topic. Depth goes to the hard parts — do not pad easy material to look thorough.',
     deep:
-      'Write a deeply explanatory article a motivated learner could internalise the topic from alone. Every concept flagged in `difficulties` gets an exhaustive treatment (multiple worked examples of increasing difficulty, full derivations, misconceptions addressed in prose); unflagged material is still covered well but never at the expense of the hard parts. Generously draw on your own knowledge while staying correct.',
+      'Write a self-contained article. Fully explain the flagged difficulties through derivations, misconceptions and multiple worked examples of increasing difficulty where each adds a distinct insight. Build on what is already explained. Reuse intermediate results and connect each step to its consequence. Use your own knowledge to fill genuine gaps.',
   };
   return [
     '=== EXPOSITION DEPTH ===',
@@ -110,6 +110,7 @@ export function renderBriefExpansionDirective(): string {
     'The source chunks are NOT a document to summarise. They are a short brief the user wrote and confirmed: the scope, key concepts, intended reader and questions the pages must answer.',
     'Treat the brief as the specification. Plan pages that cover the scope it describes, then write each page from your own knowledge at the depth the brief asks for: full explanations, mechanisms, worked examples and trade-offs — the brief itself is never the content.',
     'Do NOT restate, paraphrase or quote the brief as if it were source material, and do not mention that you were given a brief.',
+    'Use the brief to choose what to explain. Base factual claims on available evidence and qualify any uncertainty. For an update, integrate just the missing explanation into the existing article.',
     'Stay inside the scope the brief defines. Where the brief names a reader or depth, follow it; otherwise write for a motivated practitioner.',
     'Verification is selective. Check your reasoning and state uncertainties explicitly. Never translate slugs, [[wikilink]] targets, frontmatter keys, or code.',
     '=== END SOURCE IS A BRIEF ===',

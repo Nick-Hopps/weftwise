@@ -299,3 +299,42 @@ describe('别名内含行内结构的 wikilink', () => {
     });
   });
 });
+
+describe('阅读页的隐式内链标题', () => {
+  const slugTitles = { 'masking-rule': '掩码策略', 'nested/name': '嵌套条目', 'a-b': '目录标题', other: '不相关' };
+  it('仅替换本主题未起别名的真实 slug，链接、题目身份和源码锚点不变', () => {
+    const body = [
+      '## 读 [[masking-rule]]',
+      '参见 [[masking-rule#section]]、[[nested/name]]、[[missing]]。',
+      '[[masking-rule|masking-rule]] 和 [[masking-rule|**原称**]]。',
+      '[[elsewhere:masking-rule]] 与 [[A B]]，以及 `[[masking-rule]]`。',
+      QUIZ_WITH_LINK.replace('linear-equation-systems|线性方程组', 'masking-rule'),
+    ].join('\n\n');
+    const options = { headingAnchors: true, math: true, selectionBlocks: true };
+    const render = (titles?: Record<string, string>) => toHtml(renderMarkdown(body, undefined, { ...options, slugTitles: titles }));
+    const before = render(), after = render(slugTitles);
+    expect(after.match(/>掩码策略</g)).toHaveLength(3);
+    expect(after).toContain('>嵌套条目<');
+    expect(after).toContain('>masking-rule</a>');
+    expect(after).toContain('<strong>原称</strong>');
+    expect(after).toContain('>A B</a>');
+    expect(after).toContain('>missing</a>');
+    expect(after).toContain('[[masking-rule]]');
+    expect(after).not.toContain('目录标题');
+    expect(after).toMatch(/href="[^"]*elsewhere[^"]*">masking-rule<\/a>/);
+    expect(quizId(before)).toBeTruthy();
+    const stable = (html: string) => html.match(/(?:href|id|data-quiz-id|data-question-fingerprint|data-md-block-(?:start|end))="[^"]+"/g);
+    expect(stable(after)).toEqual(stable(before));
+    expect(before).not.toContain('掩码策略');
+  });
+
+  it('标题只作文本，不执行 HTML、公式与链接。对象原型键不能充当标题或地址', () => {
+    const html = toHtml(renderMarkdown('[[word]] [[constructor]]', {}, {
+      slugTitles: { word: '<img src="x"> $x$ [[other]]' }, math: true,
+    }));
+    expect(html).toContain('&lt;img');
+    expect(html).not.toMatch(/<img|class="katex"|function Object/);
+    expect(html).toContain('href="/wiki/constructor"');
+    expect(html.match(/<a /g)).toHaveLength(2);
+  });
+});

@@ -3,7 +3,7 @@ import { parseUrlLines } from './url-list';
 export type InputKind = 'auto' | 'text' | 'markdown' | 'url';
 
 // 自动粘贴和服务端必须认同一套起始标记，避免无标题文档按 TXT 发送文件头。
-export const MARKDOWN_FRONTMATTER_START = /^\uFEFF?---(?:[ \t]*(yaml|yml))?(?:[ \t]+#[^\r\n]*)?[ \t]*(?:\r\n?|\n)/i;
+export const MARKDOWN_FRONTMATTER_START = /^\uFEFF?---(?:[^\S\r\n]*(yaml|yml|json))?(?:[^\S\r\n]+#[^\r\n]*)?[^\S\r\n]*(?:\r\n?|\n)/i;
 
 /** 只将整行网址送入链接处理流程。正文中夹着链接时不自动发起网页采集。 */
 export function validLinkList(value: string) {

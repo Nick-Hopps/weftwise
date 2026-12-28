@@ -257,3 +257,74 @@ describe('renderMarkdown — LaTeX 定界符归一化', () => {
     expect(html).not.toContain('katex');
   });
 });
+
+it.each(['\n', '\r\n', '\r'])('写入后阅读能看到准确的负数、百分号与后文 %j', eol => {
+  for (const [intro, prefix] of [['说明', ''], ['- 一项', '  '], ['> 引用', '> ']]) {
+    const raw = [intro, '', prefix + '\\[', prefix + '-1.5\\%', prefix + '\\]', '', '结论相同。'].join(eol);
+    const stored = normalizeMathDelimiters(raw);
+    const html = toHtml(renderMarkdown(stored, undefined, { math: true, selectionBlocks: true }));
+    expect(html).toContain('katex-display');
+    expect(html).toMatch(/<annotation encoding="application\/x-tex">-1\.5\\%\s*<\/annotation>/);
+    expect(html).toContain('结论相同。');
+    expect(html).not.toContain('katex-error');
+  }
+});
+
+it('来源预览不按 Wiki 页头处理，开篇分隔线之间的原生公式保留反斜线', () => {
+  const raw = '---\r\n见 \\(x\\)\r\n---\r\n下文';
+  const html = toHtml(renderMarkdown(raw, undefined, { sourceReader: true }));
+  expect(html).toContain('\\(x\\)');
+  expect(html).toContain('下文');
+});
+
+it.each(['\r', '\n', '\r\n'])('按落库正文渲染含闭栏的注释和列表公式 %j', nl => {
+  for (const [open, close] of [['$$', '$$'], ['\\[', '\\]']]) {
+    const raw = [open, 'z=42 % ' + close, '-15', close, '', '- $$-1.5\\%', '  $$', '', '后文'].join(nl);
+    const html = toHtml(renderMarkdown(normalizeMathDelimiters(raw), undefined, { math: true, selectionBlocks: true }));
+    const tex = [...html.matchAll(/encoding="application\/x-tex">([^<]*)</g)].map(m => m[1].replace(/\r\n?/g, '\n'));
+    expect(tex).toEqual(['z=42 % ' + close + '\n-15', '-1.5\\%']);
+    expect(html).not.toContain('katex-error');
+    expect(html).toContain('后文');
+  }
+});
+
+
+it.each(['\r', '\n', '\r\n'])('公式注释在实际行末结束，渲染数学节点而非只保留 TeX 注解 %j', nl => {
+  const src = ['$$', 'z=42 % 示例($$)', '% 1999', '-15', '$$', '', '后文。'].join(nl);
+  const html = toHtml(renderMarkdown(src, undefined, { math: true, selectionBlocks: true }));
+  expect(html).toContain('<mo>−</mo><mn>15</mn>');
+  expect(html).not.toContain('<mn>1999</mn>');
+  expect(html).toContain('data-md-block-start="' + src.indexOf('后文。') + '"');
+  expect(html).not.toContain('katex-error');
+});
+
+
+it.each(['\r', '\n', '\r\n'])('段落里的序号保留数学节点与独立后文 %j', nl => {
+  for (const mark of ['2. ', '0) ', '12) ']) {
+    const text = ['前文', mark + '$$x=42', ' '.repeat(mark.length) + '-15$$', '', '后文。'].join(nl);
+    const html = toHtml(renderMarkdown(normalizeMathDelimiters(text), undefined, { math: true, selectionBlocks: true }));
+    expect(html).toContain('<mo>−</mo><mn>15</mn>');
+    expect(html).not.toContain('katex-display');
+    expect(html).toContain('data-md-block-start="' + text.indexOf('后文。') + '"');
+    expect(html).not.toContain('katex-error');
+  }
+});
+
+it.each(['\n', '\r\n', '\r'])('Unicode 分隔符紧贴美元围栏时计算项和后文都可读 %j', nl => {
+  for (const sep of ['\u2028', '\u2029']) {
+    for (const rows of [
+      ['$$' + sep + 'x=42', '-15', '$$'],
+      ['$$', 'x=42', '-15' + sep + '$$'],
+      ['$$', 'x=42', '-15 % 注释' + sep + '$$'],
+      ['$$', 'x=42', '-15 % 注释' + sep + '$$', '-16', '$$'],
+    ]) {
+      const text = normalizeMathDelimiters([...rows, '', '后文。'].join(nl));
+      const html = toHtml(renderMarkdown(text, undefined, { math: true, selectionBlocks: true }));
+      expect(html).toContain('<mn>42</mn>');
+      expect(html).toContain('<mo>−</mo><mn>15</mn>');
+      if (rows.includes('-16')) expect(html).toContain('<mo>−</mo><mn>16</mn>');
+      expect(html).not.toContain('katex-error');
+      expect(html).toContain('data-md-block-start="' + text.indexOf('后文。') + '"');
+    }
+  }
+});

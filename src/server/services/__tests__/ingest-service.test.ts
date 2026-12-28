@@ -729,6 +729,10 @@ describe('ingest-service', () => {
     await handlers.get('ingest')!(makeJob(), vi.fn());
     expect(extractContent).toHaveBeenCalledWith(['https://example.org/old', 'https://example.org/tv']);
     expect(mockSnapshots).toHaveBeenCalledWith('j1', expect.arrayContaining([expect.objectContaining({ id: 'web-src-1' })]));
+    for (const path of ['old', 'ds', 'tv']) {
+      expect(saveRawSource).toHaveBeenCalledWith(expect.anything(), expect.any(String), expect.any(String),
+        expect.objectContaining({ snapshotUrl: 'https://example.org/' + path }));
+    }
     const snapshots = vi.mocked(saveRawSource).mock.calls.map(([, , body]) => body);
     expect(snapshots).toContain('# 引用\n\nSource: https://example.org/ds\n\n网页摘要');
     expect(snapshots).toContain('# 引用\n\nSource: https://example.org/old\n\n旧引用正文');

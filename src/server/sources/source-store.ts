@@ -13,6 +13,7 @@ import {
   type SourcePresentation,
 } from './source-presentation';
 import { createUrlSourceIdentity, readUrlSourceReference, URL_SOURCE_KIND } from './url-source';
+import { validateHttpUrl } from './url-safety';
 import { PROMPT_SOURCE_KIND } from './prompt-source';
 
 export interface SavedSourceResult {
@@ -40,6 +41,8 @@ interface SourceMetadataFile {
   savedAt: string;
   /** 网页来源的原始 URL（URL ingest 溯源用）。 */
   originUrl?: string;
+  /** 联网核查保存的本地 Markdown 快照。不得使用 originUrl，否则读回会误认成远程网页。 */
+  snapshotUrl?: string;
   /** 链接型网页 Source 不存在 raw 文件；预览与 worker 由 originUrl 驱动。`prompt` 为提示词来源（raw 文件即简报）。 */
   kind?: typeof URL_SOURCE_KIND | typeof PROMPT_SOURCE_KIND;
   /** 提示词来源对应的主题（用户输入原文）。 */
@@ -88,12 +91,14 @@ export function saveRawSource(
   content: Buffer | string,
   extra?: {
     originUrl?: string;
+    snapshotUrl?: string;
     textEncoding?: string;
     presentation?: SourcePresentation;
     /** 提示词来源：写入 kind + topic，供 loader / 来源页识别。 */
     prompt?: { topic: string };
   },
 ): SavedSourceResult {
+  const snapshotUrl = extra?.snapshotUrl ? validateHttpUrl(extra.snapshotUrl).href : undefined;
   const original = path.basename(filename);
   if (!original || original === '.' || original === '..') {
     throw new Error(`Invalid filename: ${filename}`);
@@ -110,6 +115,7 @@ export function saveRawSource(
     try { meta = JSON.parse(source.metadataJson || '{}'); } catch { continue; }
     if ((meta?.originalFilename ?? source.filename) !== original
         || meta?.textEncoding !== textEncoding
+        || meta?.snapshotUrl !== snapshotUrl
         || meta?.kind !== (extra?.prompt ? PROMPT_SOURCE_KIND : undefined)
         || readUrlSourceReference(source)?.originUrl !== extra?.originUrl
         || path.basename(source.filename) !== source.filename) continue;
@@ -152,6 +158,7 @@ export function saveRawSource(
       contentHash,
       savedAt: new Date().toISOString(),
       ...(extra?.originUrl ? { originUrl: extra.originUrl } : {}),
+      ...(snapshotUrl ? { snapshotUrl } : {}),
       ...(extra?.prompt ? { kind: PROMPT_SOURCE_KIND, topic: extra.prompt.topic } : {}),
       ...(presentation.title ? { title: presentation.title } : {}),
       ...(presentation.description ? { description: presentation.description } : {}),

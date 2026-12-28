@@ -326,3 +326,53 @@ it('URL 两条事务失败均不删除别的来源持有的同名文件', async 
   })).toThrow('stop');
   expect(getRawSourceContent(subject.slug, filename)).toBe('existing');
 });
+
+it('核查快照可重建网址和标题，保留本地 Markdown 身份，不会当成要重抓的 URL 来源', async () => {
+  const { getBySlug } = await import('../../db/repos/subjects-repo');
+  const { getSource } = await import('../../db/repos/sources-repo');
+  const { rebuildDatabaseFromVault } = await import('../../wiki/rebuild');
+  const { saveRawSource } = await import('../source-store');
+  const { readUrlSourceReference } = await import('../url-source');
+  const { readSourceDocuments } = await import('../source-reader');
+  const subject = getBySlug('general')!;
+  const url = 'https://example.org/claim';
+  const body = '# 勘误\n\nSource: ' + url + '\n\n实际数据。';
+  const save = () => saveRawSource(subject, 'web-errata.md', body, { presentation: { title: '勘误' }, snapshotUrl: url });
+  const first = save();
+  expect(save().id).toBe(first.id);
+  expect(rebuildDatabaseFromVault().sourcesFound).toBe(1);
+  const source = getSource(first.id)!;
+  expect(JSON.parse(source.metadataJson)).toMatchObject({ snapshotUrl: url, title: '勘误' });
+  expect(readUrlSourceReference(source)).toBeNull();
+  expect(readSourceDocuments(subject, [source])[0]).toMatchObject({ format: 'markdown', text: body });
+});
+
+it('简报主题含网址时，页面来源只显示安全标题和时间，仍可找到原件', async () => {
+  const { getBySlug } = await import('../../db/repos/subjects-repo');
+  const { getSource, linkPageSource } = await import('../../db/repos/sources-repo');
+  const { writeVaultFiles } = await import('../../wiki/wiki-store');
+  const { indexTouchedPages } = await import('../../wiki/indexer');
+  const { readPageSourceInfo } = await import('../source-reader');
+  const { persistSourceAndEnqueueIngest, acquireSubjectWriteLease } = await import('../source-ingest-transaction');
+  const { readFileSync } = await import('node:fs');
+  const subject = getBySlug('general')!;
+  const topic = '解析 https://a.example/guide?token=private';
+  const prompt = '说明这一节的范围。';
+  const { sourceId } = persistSourceAndEnqueueIngest({
+    kind: 'prompt', subject, lease: acquireSubjectWriteLease(subject.id), topic, prompt,
+  });
+  const { filename } = getSource(sourceId)!;
+  expect(filename).toContain('guidetokenprivate');
+  writeVaultFiles([{ path: 'wiki/general/entry.md', content: '说明。' }]);
+  indexTouchedPages(subject.id, ['entry']);
+  expect(linkPageSource(subject.id, 'entry', sourceId)).toBe(true);
+  for (const declared of [[], [filename], ['raw/general/' + filename, topic]]) {
+    const rows = readPageSourceInfo(subject, 'entry', declared);
+    expect(rows).toEqual([{
+      kind: 'prompt', id: sourceId, name: expect.stringMatching(/^prompt-\d{8}-\d{4}\.md$/),
+      title: '解析 https://a.example/guide…',
+    }]);
+    expect(JSON.stringify(rows)).not.toMatch(/token|private/);
+  }
+  expect(readFileSync(join(dir, 'vault', 'raw', 'general', filename), 'utf8')).toBe(prompt);
+});

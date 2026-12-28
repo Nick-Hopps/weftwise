@@ -89,6 +89,7 @@ export function usePageHighlights(pageSlug: string | null) {
           quote: input.quote,
           section: input.section,
           occurrence: input.occurrence,
+          ...(input.linkPoint && { linkPoint: input.linkPoint }),
         },
         createdAt: now,
         updatedAt: now,

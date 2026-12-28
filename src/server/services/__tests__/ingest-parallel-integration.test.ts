@@ -1491,3 +1491,25 @@ it('取得发布锁前出现另一份正文时终止整个任务，重领旧断�
   expect(sort).not.toHaveBeenCalled();
   expect(readFileSync(page, 'utf8')).toBe('另一任务的正文');
 }, 12000);
+
+it('旧计划的重叠区少了负号，先提示重采，不消耗模型额度', async () => {
+  const first = 'Data. '.repeat(210) + '\n\nPrevious rate: −25%\n\n' + ' text'.repeat(118);
+  const more = '\n\n' + ' next'.repeat(580);
+  const { subject, run, queued, db } = await setup(['doc'], 1, { filename: 'notes.txt', content: first + more });
+  const { job, sourceId } = queued[0];
+  const { putCheckpoint, getCheckpoints } = await import('../../db/repos/checkpoints-repo');
+  const { chunkVersion } = await import('../../sources/preview-version');
+  const old = [{ id: 'c0', text: first }, { id: 'c1', text: first.slice(first.indexOf('25%')) + more }];
+  const params = { ...JSON.parse(job.paramsJson), resumeSourceVersions: { [sourceId]: chunkVersion(old) } };
+  db.prepare('UPDATE jobs SET params_json = ? WHERE id = ?').run(JSON.stringify(params), job.id);
+  putCheckpoint(job.id, 'plan', '', { plan: { pages: [] } });
+  const saved = getCheckpoints(job.id);
+  const [blocked] = await run();
+  expect(model).not.toHaveBeenCalled();
+  expect(blocked.status).toBe('failed');
+  expect(JSON.parse(blocked.resultJson!).error.code).toBe('ingest-source-changed');
+  const result = await restartRequest(job.id, subject.id, 'retry');
+  expect(result.status).toBe(409);
+  expect(await result.json()).toMatchObject({ code: 'restart-required', reason: 'source-changed' });
+  expect(getCheckpoints(job.id)).toEqual(saved);
+});

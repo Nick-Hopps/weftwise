@@ -96,3 +96,21 @@ it('不把非连续选中的临时题和正文一起引用到第一段的锚点'
   expect(result.current).toBeNull();
   expect(clear).not.toHaveBeenCalled();
 });
+
+it('高亮保留看见的标题和稳定位置，复制与提问仍得到可读文字', async () => {
+  const article = document.createElement('article');
+  document.body.append(article);
+  article.innerHTML = '<p data-md-block-start="0" data-md-block-end="30">见<span data-wiki-literal="test-model">模型名称</span>。</p>';
+  const { result } = renderHook(() => useTextSelection({ current: article }));
+  const range = document.createRange();
+  const label = article.querySelector('span')!.firstChild!;
+  range.setStart(label, 2);
+  range.setEnd(label, 4);
+  range.getBoundingClientRect = () => new DOMRect(8, 120, 500, 250);
+  range.getClientRects = () => [] as unknown as DOMRectList;
+  window.getSelection()?.addRange(range);
+  await finishSelection(article);
+  await waitFor(() => expect(result.current).toMatchObject({
+    text: '名称', rangeText: '名称', copyText: '名称', linkPoint: { offset: 1, inset: 2, last: { offset: 1, inset: 3 } },
+  }));
+});

@@ -1,5 +1,6 @@
 import path from 'path';
 import { encode, decode } from 'gpt-tokenizer';
+import { digit, digitGroup, endsDigit, endsInComparison, hanDigit, readingSurface, rememberClippedLiterals, startsDigit, type LiteralRange } from './numeric-boundary';
 
 /**
  * 结构感知递归切分器。
@@ -65,7 +66,12 @@ export function chunkText(
 
   const separators = kind === 'markdown' ? MARKDOWN_SEPARATORS : PLAIN_SEPARATORS;
   const pieces = recursiveSplit(text, separators, target);
-  const merged = mergePieces(pieces, target);
+  const parts = mergePieces(pieces, target);
+  const blocks: LiteralRange[] = [];
+  const surface = parts.length > 1 ? readingSurface(text, blocks) : text;
+  const remember = rememberClippedLiterals(text, blocks);
+  const merged = protectReadings(text, surface, parts, target);
+  let offset = 0;
 
   const chunks: SourceChunk[] = [];
   let currentHeading = '';
@@ -74,11 +80,10 @@ export function chunkText(
     // heading 基于未加 overlap 的 raw 判定；overlap 极少跨 H2 边界
     // （H2 是最高优先切点），已知取舍
     const heading = findLeadingHeading(raw) ?? currentHeading;
-    let extra = i > 0 && overlap > 0 ? takeLastTokens(merged[i - 1], overlap) : '';
-    // BPE 在拼接点可能重新分词，超限时只缩短重叠，不动当前块正文。
-    while (extra && countTokens(extra + raw) > target + overlap) {
-      extra = extra.slice(extra.codePointAt(0)! > 0xffff ? 2 : 1);
-    }
+    const previous = merged[i - 1];
+    const extra = i > 0 && overlap > 0
+      ? contextTail(previous, surface.slice(offset - previous.length, offset), raw, target, overlap) : '';
+    offset += raw.length;
     const withOverlap = extra + raw;
     chunks.push({
       id: `c${i}`,
@@ -86,6 +91,7 @@ export function chunkText(
       text: withOverlap,
       tokenCount: countTokens(withOverlap),
     });
+    remember(chunks[i], offset);
     const lastHeading = findLastHeading(raw);
     if (lastHeading) currentHeading = lastHeading;
   }
@@ -180,13 +186,125 @@ function mergePieces(pieces: string[], target: number): string[] {
   return out.flatMap(part => countTokens(part) > target ? hardSplit(part, target) : [part]);
 }
 
-/** 取文本末尾约 n 个 token（用于 overlap）；剔除解码边界可能产生的残缺替换符。 */
-function takeLastTokens(text: string, n: number): string {
+const startsGroup = new RegExp('^[*_~$\x60]*' + digitGroup, 'u');
+const nextColumn = new RegExp('^[^\\S\\r\\n]+' + digit.source, 'u');
+const startsHanDigit = new RegExp('^(?:' + hanDigit.source + ')', 'u');
+const endsHanDigit = new RegExp('(?:' + hanDigit.source + ')$', 'u');
+
+/** 连在数字上的链接、公式和强调符号一起保留，避免切掉标记后负号失去作用。
+ * 符号、千分位和单位之间可有连续空白或一次段内换行，沿用核查的 Unicode 数字范围。 */
+function* readingSpans(text: string, surface: string) {
+  let span: { start: number; end: number } | undefined;
+  let last = '';
+  let inRow = false;
+  // 〇、〡等汉字也是数字，不能和普通汉字一起用作分隔符。
+  for (const { 0: word, index } of surface.matchAll(/(?:[^\s\p{Script=Han}，。！？、；：]|\p{N})+/gu)) {
+    const gap = span && text.slice(span.end, index);
+    let end = last.length;
+    while (end && /[*_~$\x60]/.test(last[end - 1])) end--;
+    const before = last.slice(0, end);
+    const together = gap && /^[^\S\r\n]*(?:(?:\r\n?|\n)[^\S\r\n]*)?$/u.test(gap);
+    // 连续数表中，上行末列和下行首列不组成千分位。两侧都需能看到相邻数列。
+    // 逐字核查会收拢紧邻汉字的排版空白，包括汉字数字两侧。
+    const grouping = together && endsDigit.test(before) && (
+      startsGroup.test(word)
+      || (startsDigit.test(word) && (endsHanDigit.test(before) || startsHanDigit.test(word)))
+    )
+      && !(inRow && /[\r\n]/.test(gap) && nextColumn.test(surface.slice(index + word.length)));
+    const marker = together && (
+      endsInComparison(before, true)
+      || /[-+＋−－]$/.test(before)
+      || (before !== last && (startsDigit.test(word) || /^[.,．%％﹪٪‰‱*_~$\x60]/u.test(word)))
+      || /^[$*_~\x60]+$/.test(last)
+      || ((digit.test(last) || /[%％‰‱]/.test(last)) && /^(?:\\?[%％﹪٪‰‱]|[*_~$\x60])/u.test(word))
+    );
+    // 行中的减号、加号和大于号换到块首会变成列表或引用。连同它之前的
+    // 同行字词一起保留。真正的行首保留缩进，不从前一行借用文字。
+    let start = index;
+    if (/^(?:[-+]$|>)/.test(word)) {
+      while (start > 0 && /[\p{Zs}\t]/u.test(text[start - 1])) start--;
+      if (start && start !== span?.end && !/[\r\n]/.test(text[start - 1])) {
+        start -= /[\uDC00-\uDFFF]/.test(text[start - 1]) ? 2 : 1;
+      }
+    }
+    if (span && (grouping || marker || start === span.end)) {
+      span.end = index + word.length;
+    } else {
+      if (span && digit.test(text.slice(span.start, span.end))) yield span;
+      span = { start, end: index + word.length };
+    }
+    inRow = !!gap && /^[^\S\r\n]+$/u.test(gap) && endsDigit.test(before) && startsDigit.test(word);
+    last = word;
+  }
+  if (span && digit.test(text.slice(span.start, span.end))) yield span;
+}
+
+/** 只调整落在读数内部的切点。整项放得下就移到相邻块，放不下时单独成块。
+ * 读数本身超过预算仍需硬切。正常片段不重新分词。 */
+function protectReadings(text: string, surface: string, parts: string[], target: number): string[] {
+  if (parts.length < 2 || !digit.test(text)) return parts;
+  // 整段公式或代码超长时再检查里面的短读数。两个游标均只向前，长范围只比较一次预算。
+  function guard(surface: string) {
+    const spans = readingSpans(text, surface);
+    let next = spans.next().value;
+    return (at: number) => {
+      while (next && next.end <= at) next = spans.next().value;
+      if (!next || next.start >= at) return;
+      const span = next;
+      next = spans.next().value;
+      if (countTokens(text.slice(span.start, span.end)) <= target) return span;
+    };
+  }
+  const formatted = guard(surface);
+  const literal = surface !== text ? guard(text) : undefined;
+  let offset = 0, emitted = 0;
+  const out: string[] = [];
+  function append(end: number, join: boolean) {
+    if (end <= emitted) return;
+    const piece = text.slice(emitted, end);
+    const last = out.at(-1);
+    if (join && last && countTokens(last + piece) <= target) out[out.length - 1] += piece;
+    else if (countTokens(piece) > target) {
+      for (const sub of hardSplit(piece, target)) out.push(sub);
+    } else out.push(piece);
+    emitted = end;
+  }
+  for (const part of parts) {
+    const start = offset;
+    offset += part.length;
+    if (offset <= emitted) continue;
+    const span = formatted(offset) ?? literal?.(offset);
+    if (span) {
+      append(span.start, emitted > start);
+      append(span.end, true);
+      continue;
+    }
+    if (emitted === start) {
+      out.push(part);
+      emitted = offset;
+    } else append(offset, true);
+  }
+  return out;
+}
+
+/** 重叠只复制上一块的原文后缀。若预算不够，从下一个完整行或句子开始，
+ * 不把截掉负号、行名或词头的残片作为新的原文证据。 */
+function contextTail(text: string, surface: string, raw: string, target: number, overlap: number): string {
   const tokens = encode(text, ordinaryText);
-  if (tokens.length <= n) return text;
-  for (let start = tokens.length - n; start < tokens.length; start++) {
-    const suffix = decode(tokens.slice(start));
-    if (text.endsWith(suffix) && countTokens(suffix) <= n) return suffix;
+  const fits = (tail: string) => countTokens(tail) <= overlap && countTokens(tail + raw) <= target + overlap;
+  if (tokens.length <= overlap && fits(text)) return text;
+  // 解码仅用于估计窗口。实际文本始终从原稿按边界截取。
+  const min = text.length - decode(tokens.slice(-overlap)).length;
+  const ranges = readingSpans(text, surface);
+  let next = ranges.next().value;
+  for (const match of text.matchAll(/\r\n?|\n|[。！？]|[.!?](?=\s)/g)) {
+    const start = match.index + match[0].length;
+    if (start < min || start === text.length) continue;
+    while (next && next.end <= start) next = ranges.next().value;
+    if (next && next.start < start) continue;
+    const tail = text.slice(start);
+    if (!tail.trim()) break;
+    if (fits(tail)) return tail;
   }
   return '';
 }

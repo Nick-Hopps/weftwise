@@ -72,7 +72,7 @@
 | 正文交互能力 | 由最外层调用方**显式授予**（`renderMarkdown(..., { interactive })`），中间层与展示层不得推断 | `renderMarkdown` 有 7 个外部消费方，其中 6 个无页面身份；若由 `PageRenderer` 自行构造，编辑器预览会错长判分按钮 |
 | Health 处置写范围与归因 | 按**该 finding 的处置落点**（`fixWritableSlugs` / `pageHasInboundLinks` 等），**不按 `finding.pageSlug`** | `pageSlug` 只是挂载点：orphan 补链写在源页，contradiction 常改对侧页；按 `pageSlug` 控写白名单或归因会拒写或误标 `skipped` |
 | 处置未解决时的可见性 | 仅 `fixed` 从 Health 列表移除；`skipped`/`failed` 保留标注并可重试（`isUnresolvedOutcome`） | 隐藏未解决项等于谎报已处理；零写入需区分门控阻断（`failed`）与模型主动留置（`skipped`） |
-| 选中文本高亮的落点 | 独立表 `page_highlights`（DB 主存），**不改写 vault 正文**；块级复用 `PersistedMarkdownBlockAnchor`，块内用可见文本 `quote` + `occurrence` | 避免每次高亮走 Saga/git 或被重写吞掉，也避免 Markdown 源码 offset 错位（代价：无 git、`db:rebuild` 不可重建）。高亮不写 `page_evidence`、不入队 job；上色走几何覆盖层（`Range.getClientRects()` 合成等高色带，规避 `::highlight()` 与 KaTeX 混排碎块及包 span 冲突），可见文本投影跳过 KaTeX 隐藏 MathML。见 `docs/specs/2026-09-04-highlight-overlay.md` |
+| 选中文本高亮的落点 | 独立表 `page_highlights`（DB 主存），**不改写 vault 正文**；块级复用 `PersistedMarkdownBlockAnchor`，块内用可见文本 `quote` + `occurrence`，有自动标题时另存链接字面坐标 `linkPoint` | 避免每次高亮走 Saga/git 或被重写吞掉，也避免 Markdown 源码 offset 错位（代价：无 git、`db:rebuild` 不可重建）。高亮不写 `page_evidence`、不入队 job；上色走几何覆盖层（`Range.getClientRects()` 合成等高色带，规避 `::highlight()` 与 KaTeX 混排碎块及包 span 冲突），可见文本投影跳过 KaTeX 隐藏 MathML。见 `docs/specs/2026-09-04-highlight-overlay.md` |
 | 主题学习路线（推荐阅读顺序） | **单一有序清单** `vault/.llm-wiki/reading-path/<subject>/order.json`（Saga auxiliary，与 `index.md` 同提交）+ 逐页 frontmatter `pathSummary`（不渲染） | 避免双套数据在阈值处断层；≤ n 篇整体重排，> n 篇标题全景选锚点，放不下才退检索候选（`n = min(输出预算, 输入预算 contextWindow 缺省 32k, 质量上限 fullRerankLimit=80)`；FTS `unicode61` 中文长查询召回差不能当主路径）。LLM 输出经 `reading-path/order.ts` 确定性修成完整排列（软顺序无编号）；ingest 在 `finalizeIngest` 内联，其他建页路径入队去重 `reading-path` job。见 `docs/specs/2026-09-28-reading-path.md` |
 
 ### 当前阅读与数据边界
@@ -170,7 +170,7 @@ graph TD
 | `src/components/` | React UI 组件（布局 / 设计系统 / wiki 阅读与编辑 / chat / search / graph / dashboard / health / history / sources / subjects / tags / tasks / shared）| [查看](./src/components/AGENTS.md) |
 | `src/lib/` | 共享工具：`contracts.ts`（所有 domain 类型）、`cn.ts`、`slug.ts`、`api-fetch.ts`、`markdown-client.ts`、`i18n/`、`theme/` 等 | [查看](./src/lib/AGENTS.md) |
 | `src/instrumentation-client.ts` | App Router 开始站内跳转时发出本地通知，供标签页取消延迟写入 | `src/lib/workspace-navigation.ts` |
-| `src/hooks/` | 客户端 hooks，含任务流（`use-job-stream`，含采集同页等待事件）、搜索、主题切换、阅读进度/列表、高亮/解释卡/证据、目录、弹层焦点、快捷键及高频事件值去重（`use-distinct-state`） | `src/hooks/` |
+| `src/hooks/` | 客户端 hooks，含任务流（`use-job-stream`，含采集同页等待事件）、搜索、主题切换、阅读进度/列表、高亮（`use-text-selection` 与 `use-highlights` 同步链接坐标）/解释卡/证据、目录、弹层焦点、快捷键及高频事件值去重（`use-distinct-state`） | `src/hooks/` |
 | `src/stores/` | Zustand 客户端状态：`ui-store`（侧边栏、上下文面板、暗黑模式、`currentSubjectId/Slug`、`conversationBySubject` 等）| `src/stores/ui-store.ts` |
 | `scripts/` | 18 个顶层维护/修复/回填/评估脚本（`rebuild-cache`、`repair-*`、`backfill-*`、`eval-*`、`test-report` 等）、3 个版本脚本（`version/*`）与 Docker 启动脚本（`docker-start.sh`） | `scripts/` |
 

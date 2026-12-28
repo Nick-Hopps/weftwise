@@ -192,4 +192,32 @@ describe('createChangeset —— 数学定界符归一', () => {
     expect(entry.movedFromPath).toBe('wiki/linear-algebra/old-matrix.md');
     expect(entry.content).toBe('秩 $r$');
   });
+
+  it('原生 CRLF 块独立落盘，数值不会成为公式属性', () => {
+    const [entry] = build([{
+      action: 'update', path: 'wiki/linear-algebra/delta.md',
+      content: '开头\r\n\r\n\\[\r\n-1.5\\%\r\n\\]\r\n\r\n结论',
+    }]);
+    expect(entry.content).toBe('开头\r\n\r\n$$\r\n-1.5\\%\r\n$$\r\n\r\n结论');
+  });
+});
+
+it.each(['--- yaml', '--- yml', '---yaml', '---YML'])('写入保留合法 %s 页头中的公式原文', async heading => {
+  const { parseFrontmatter, validateFrontmatter } = await import('../frontmatter');
+  const header = [
+    heading, "title: '示例 \\(old\\)'", "summary: '标记 \\[abc\\]'", 'created: 2026-12-28', 'updated: 2026-12-28',
+    'tags: []', 'sources: []', '---', '',
+  ].join('\n');
+  const content = header + '正文 \\(new\\)';
+  const { data } = parseFrontmatter(content);
+  expect(validateFrontmatter({ ...data })).toEqual({ valid: true, errors: [] });
+  const [entry] = build([{ action: 'create', path: 'wiki/linear-algebra/matrix.md', content }]);
+  expect(entry.content).toBe(header + '正文 $new$');
+});
+
+it('写入只重铺列表起始公式，保留注释内的美元符和后文', () => {
+  const clean = '$$\rz=42 % $$\r-15\r$$\r\r';
+  const content = clean + '- $$-1.5\\%\r  $$\r\r后文';
+  const [entry] = build([{ action: 'create', path: 'wiki/linear-algebra/matrix.md', content }]);
+  expect(entry.content).toBe(clean + '- $$\r  -1.5\\%\r  $$\r\r后文');
 });

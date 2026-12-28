@@ -12,6 +12,7 @@ import { Tag } from '@/components/ui/tag';
 import { cn } from '@/lib/cn';
 import { useSubjectDirectory } from '@/components/subjects/use-subject-directory';
 import { useReadingDock } from './reading-dock';
+import { localSourceMatches, sourceLabel } from '@/lib/source-label';
 import { readingMetrics } from '@/lib/reading-metrics';
 import { withSubjectParam } from '@/lib/subject-nav';
 import { Button } from '@/components/ui/button';
@@ -19,7 +20,7 @@ import { WorkspaceState } from '@/components/ui/workspace-page';
 import { SectionLabel } from '@/components/ui/panel';
 import { TagLink } from '@/components/wiki/tag-link';
 import { useI18n } from '@/components/i18n-provider';
-import type { MasteryState, PageSourceDoc } from '@/lib/contracts';
+import type { MasteryState, PageSourceDoc, PageSourceInfo } from '@/lib/contracts';
 
 function GraphLoading() {
   const { t } = useI18n();
@@ -43,6 +44,7 @@ interface PageDetail {
   title: string;
   content?: string;
   wordCount?: number;
+  sourceInfo?: PageSourceInfo[];
   frontmatter: {
     title: string;
     created: string;
@@ -67,9 +69,17 @@ const MASTERY_TONE: Record<MasteryState, 'neutral' | 'accent' | 'success' | 'dan
   struggling: 'danger',
 };
 
-function matchSource(docs: PageSourceDoc[], entry: string): PageSourceDoc | undefined {
-  const base = entry.split(/[\\/]/).pop();
-  return docs.find((doc) => doc.name === entry || doc.name === base || doc.title === entry);
+/** 旧页面详情缓存可能只有页头，沿用原对照入口。地址不可按尾文件名推断。 */
+function legacySourceInfo(docs: PageSourceDoc[], entries: string[], subjectSlug?: string | null): PageSourceInfo[] {
+  return entries.map(raw => {
+    const entry = raw.trim();
+    const matches = /^https?:\/\//i.test(entry) ? docs.filter(doc => doc.sourceUrl === entry)
+      : localSourceMatches(docs, entry, subjectSlug);
+    const name = sourceLabel(entry);
+    return matches.length === 1
+      ? { kind: 'file', name, id: matches[0].id }
+      : { kind: 'manual', name };
+  });
 }
 
 export function ContextPanelContextTab({ slug, view, onNavigate }: ContextTabProps) {
@@ -125,7 +135,7 @@ export function ContextPanelContextTab({ slug, view, onNavigate }: ContextTabPro
       const data = (await res.json()) as { sources: PageSourceDoc[] };
       return data.sources ?? [];
     },
-    enabled: infoVisible && Boolean(slug && subjectId && pageDetail?.frontmatter?.sources?.length),
+    enabled: infoVisible && !pageDetail?.sourceInfo && Boolean(slug && subjectId && pageDetail?.frontmatter?.sources?.length),
     staleTime: 30_000,
   });
 
@@ -167,7 +177,7 @@ export function ContextPanelContextTab({ slug, view, onNavigate }: ContextTabPro
         ? t('context.mastery.overdue', { count: due.days })
         : t('context.mastery.dueOn', { date: due.date })
     : null;
-  const sourceDocs = sourcesQuery.data;
+  const sourceInfo = pageDetail?.sourceInfo ?? legacySourceInfo(sourcesQuery.data ?? [], fm?.sources ?? [], subjectSlug);
 
   return (
     <div className="flex flex-col h-full overflow-y-auto">
@@ -292,30 +302,41 @@ export function ContextPanelContextTab({ slug, view, onNavigate }: ContextTabPro
               <SectionLabel className="mb-2">{t('wiki.frontmatter.sources')}</SectionLabel>
               {isLoading ? (
                 <div className="h-6 animate-pulse rounded bg-subtle" />
-              ) : fm?.sources?.length ? (
+              ) : sourceInfo.length ? (
                 <ul className="space-y-2">
-                  {fm.sources.map((source, i) => {
-                    const doc = sourceDocs ? matchSource(sourceDocs, source) : undefined;
-                    if (!doc) {
+                  {sourceInfo.map((doc, i) => {
+                    if (doc.kind === 'manual') {
                       return (
                         <li
-                          key={i}
+                          key={'manual-' + i}
                           className="flex gap-2 rounded-md bg-canvas p-3 text-sm text-foreground-secondary"
                         >
                           <FileText className="h-4 w-4 shrink-0 text-accent" aria-hidden />
-                          <span className="min-w-0 [overflow-wrap:anywhere]">{source}</span>
+                          <span className="min-w-0 [overflow-wrap:anywhere]">{doc.name}</span>
                         </li>
                       );
                     }
+                    const title = doc.title || doc.name;
+                    const detail = doc.urlLabel || (doc.name !== title ? doc.name : undefined);
                     const label = (
                       <>
                         <FileText className="h-4 w-4 shrink-0 text-accent" aria-hidden />
-                        <span className="min-w-0 [overflow-wrap:anywhere]">{source}</span>
+                        <span className="min-w-0 [overflow-wrap:anywhere]">
+                          <span className="block">{title}</span>
+                          {detail && detail !== title && (
+                            <span className="block text-xs text-foreground-tertiary">{detail}</span>
+                          )}
+                          {(doc.kind === 'prompt' || doc.kind === 'snapshot') && (
+                            <span className="block text-xs text-foreground-tertiary">
+                              {t(doc.kind === 'prompt' ? 'context.researchBrief' : 'context.webSnapshot')}
+                            </span>
+                          )}
+                        </span>
                       </>
                     );
                     return (
                       <li
-                        key={i}
+                        key={doc.id}
                         className="flex items-stretch gap-1 rounded-md bg-canvas text-sm text-foreground-secondary"
                       >
                         {dock?.openSource ? (
@@ -333,7 +354,7 @@ export function ContextPanelContextTab({ slug, view, onNavigate }: ContextTabPro
                           <div className="flex min-w-0 flex-1 items-center gap-2 p-3">{label}</div>
                         )}
                         <Link
-                          href={withSubjectParam('/sources/' + doc.id, subjectSlug)}
+                          href={withSubjectParam('/sources/' + encodeURIComponent(doc.id), subjectSlug)}
                           aria-label={t('context.openSource')}
                           title={t('context.openSource')}
                           onClick={(event) => {

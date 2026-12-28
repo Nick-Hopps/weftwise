@@ -1,3 +1,4 @@
+import { copyLiteralContext } from '@/server/sources/numeric-boundary';
 import { joinConcurrent, mapConcurrent, runConcurrent } from '@/lib/concurrency';
 import { buildWikiPath, isCanonicalPageSlug } from '@/server/wiki/page-identity';
 import type { AgentContext, SkillTemplate } from '../types';
@@ -798,10 +799,10 @@ function resolveRelevantChunks(
         });
         continue;
       }
-      out.push({
+      out.push(copyLiteralContext(stored, {
         id: stored.id, heading: stored.heading, text: stored.text,
         ...(names.size ? { sourceId: stored.sourceId, filename: names.get(stored.sourceId) } : {}),
-      });
+      }));
     }
   }
   return out;

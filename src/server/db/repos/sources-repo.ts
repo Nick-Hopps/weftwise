@@ -212,7 +212,7 @@ export function getSourcesForPage(
       metadataJson: sources.metadataJson,
     })
     .from(pageSources)
-    .innerJoin(sources, eq(sources.id, pageSources.sourceId))
+    .innerJoin(sources, and(eq(sources.id, pageSources.sourceId), eq(sources.subjectId, pageSources.subjectId)))
     .where(
       and(eq(pageSources.subjectId, subjectId), eq(pageSources.pageSlug, pageSlug))
     )

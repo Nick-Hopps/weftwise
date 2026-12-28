@@ -46,7 +46,7 @@ export function createHighlight(
   return highlightsRepo.create({
     subjectId: subject.id,
     pageSlug: normalizedSlug,
-    anchor: { ...blockAnchor, occurrence: input.occurrence },
+    anchor: { ...blockAnchor, occurrence: input.occurrence, ...(input.linkPoint && { linkPoint: input.linkPoint }) },
     color: input.color,
   });
 }

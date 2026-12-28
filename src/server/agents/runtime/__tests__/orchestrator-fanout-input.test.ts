@@ -121,3 +121,27 @@ describe('buildFanoutInput', () => {
     expect(subset.some((p) => p.slug === 'page-5')).toBe(true); // 本 subject 无前缀链接照常纳入
   });
 });
+
+it.each(['paper.md', 'paper.txt'])('核查 %s 的跨块代码使用原来的数字范围，不把未选资料发给模型', async filename => {
+  const { prepareIngest } = await import('@/server/services/ingest-prep');
+  const { applyVerificationEdits } = await import('../verification-edits');
+  const text = ['~~~txt', '只在第一块，额外证据 91%', '甲'.repeat(1050), '- 25%', '余量 135%', '~~~', '', '后文。'].join('\n');
+  for (let pass = 0; pass < 2; pass++) {
+    const { chunkStore, chunksBySource } = prepareIngest([{ filename, sourceId: 'one', cleanText: text }]);
+    const late = chunksBySource.one.find(chunk => chunk.text.includes('- 25%'))!;
+    const item = { slug: 'a', sourceRefs: [{ sourceId: 'one', chunkIds: [late.id] }] };
+    const page = await buildFanoutInput({}, item, stubCtx({ chunkStore }), { kind: 'verify' }) as {
+      relevantChunks: Array<{ id: string; text: string }>;
+    };
+    expect(JSON.stringify(page)).not.toMatch(/只在第一块|91%/);
+    expect(Object.keys(late).sort()).toEqual(['heading', 'id', 'text', 'tokenCount']);
+    expect(page.relevantChunks).toEqual([{ id: late.id, text: late.text, heading: late.heading }]);
+    const apply = (quote: string) => applyVerificationEdits(
+      { ...page, content: '变化率为 20%。' },
+      [{ kind: 'source', before: '20%', after: quote, quote }], 'triage',
+    );
+    expect(() => apply('25%')).toThrow(/evidence/);
+    expect(() => apply('91%')).toThrow(/evidence/);
+    expect(apply('- 25%').content).toBe('变化率为 - 25%。');
+  }
+});

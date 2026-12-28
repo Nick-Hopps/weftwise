@@ -25,11 +25,11 @@
 
 | 文件 | 职责 |
 |------|------|
-| `ingest-service.ts` | `'ingest'` handler 负责来源加载与版本复核、按执行轮次更新来源和切块、快照保存与失败补偿、预检、规划、按页衔接写作/增强/核查、断点续传、学习路线与 `finalizeIngest` 提交。确定的源或正文缺失、输入变更与预算不足直接停止，编号、文件名和估算数字不触发网络退避。所有资料在更新分块和调用模型前逐一检查清洗结果非空，并核对本任务保存的有序分块版本。研究候选首次分块前核对本轮取文的 `fetchedTextHashes`，防止同一网址在用户确认前后被另一轮取文覆盖。无从核实则先确认使用当前正文。从头采集、续传和预算预检均使用全文，旧多源断点可沿连续事件链核对。版本改变或无据可核时以 `ingest-pdf-changed` 或 `ingest-source-changed` 停止，保留断点。单网址有进度时抓取失败也保留来源。按实际加载类型标记主题简报，规划和写作仍可读取，事实核查不作为资料使用。同一网址保存为一份快照，取不到全文时使用核查实际采用的各段摘录。增强或核查技能声明 Wiki 工具时仍逐阶段汇总整批草稿。仅含核查步骤的采集才恢复旧网页引用，关闭增强后续传只发布初稿，不提取旧网页或关联其来源。成功断点由 Worker 随终态清理，便于中断时恢复归属 |
+| `ingest-service.ts` | `'ingest'` handler 负责来源加载与版本复核、按执行轮次更新来源和切块、核查快照与出处网址保存及失败补偿、预检、规划、按页衔接写作/增强/核查、断点续传、学习路线与 `finalizeIngest` 提交。确定的源或正文缺失、输入变更与预算不足直接停止，编号、文件名和估算数字不触发网络退避。所有资料在更新分块和调用模型前逐一检查清洗结果非空，并核对本任务保存的有序分块版本。研究候选首次分块前核对本轮取文的 `fetchedTextHashes`，防止同一网址在用户确认前后被另一轮取文覆盖。无从核实则先确认使用当前正文。从头采集、续传和预算预检均使用全文，旧多源断点可沿连续事件链核对。版本改变或无据可核时以 `ingest-pdf-changed` 或 `ingest-source-changed` 停止，保留断点。单网址有进度时抓取失败也保留来源。按实际加载类型标记主题简报，规划和写作仍可读取，事实核查不作为资料使用。同一网址保存为一份快照，取不到全文时使用核查实际采用的各段摘录。增强或核查技能声明 Wiki 工具时仍逐阶段汇总整批草稿。仅含核查步骤的采集才恢复旧网页引用，关闭增强后续传只发布初稿，不提取旧网页或关联其来源。成功断点由 Worker 随终态清理，便于中断时恢复归属 |
 | `ingest-page-turns.ts` | 按主题、页面和任务轮次一次登记写作顺序。重叠页只等更早登记的轮次，其余页面可随时推进。分发时每 250 ms 至多复查一次，过期时先收回执行权。空闲等待共用同一个计时器。首次读取正文或为排序读取旧页摘要时，与读页工具共用 `wiki/committed-pages.ts` 的 `readCommittedPage` 检查同页是否有未决操作、读取期间是否有新发布，必要时等写者交还锁后重读。恢复、读取缓存、获取初始页面清单、排序前和保存核查快照前短时持锁，只采用已提交的正文。等待同页和调用模型均不持锁。发布时复核，保留已提交的新正文。读取目标时遇到完整路径超长按无效计划处理，其他 I/O 错误保留原错误 |
 | `cancelled-ingest.ts` | `resumeStoppedIngest` 在 vault 锁和 SQLite 写事务内恢复原任务，正文冲突、存量计划无效或旧断点无法验证时仅允许明确确认后从头采集。仅已取消任务可彻底删除。继续和删除均拒绝本任务仍在发布的请求，先持锁恢复其他未决发布。失败后再取消仍识别原冲突、无效计划或资料分块不符的错误码，不能通过继续绕过确认。继续沿用 Research 交付检查，缺断点、单 URL 重抓或多源正文无法与断点匹配时需确认从头运行。无论是否有断点，都要在锁内按原始取文或分块版本核对研究快照，普通重跑确认不授权改用另一轮正文。人工继续多源任务时设置 `pendingSourceCheck`，若尚未验文就被另一任务改写，退回取消态保留断点。验文成功后清除此标记。单 URL 规划无效时即使有分块摘要也不能普通重试。删除核对原始来源和已保存的核查快照，保留共享来源及改过的文件，Git 失败恢复文件 |
 | `ingest-retry.ts` | 重试与继续共用的 Research 参数解析和失败回滚 URL 重建判定 |
-| `ingest-prep.ts` | 多源参数解析，重复来源 ID 作为确定性输入错误。按计划和实际提交页面计算来源归属、Ingest 预算预检、分块/内联阈值、单页 token 估算与续传折减纯函数。已确认的研究简报与已取文的 HTML 直接切块。单 URL 和研究快照的稳定文件名都可能指向纯文本，禁止再次合并正文空行。重试核对与实际采集共用该入口 |
+| `ingest-prep.ts` | 多源参数解析，重复来源 ID 作为确定性输入错误。按计划和实际提交页面计算来源归属、Ingest 预算预检、分块/内联阈值、单页 token 估算与续传折减纯函数。保留本地核查需要的跨块范围，重启后随原料重新计算，不增加模型预算。已确认的研究简报与已取文的 HTML 直接切块。单 URL 和研究快照的稳定文件名都可能指向纯文本，禁止再次合并正文空行。重试核对与实际采集共用该入口 |
 | `ingest-preview.ts` | 只读采集快照服务：按优先级读取核查/增强/配图/初稿、来源对照摘录与已完成目录 |
 | `ingest-difficulty.ts` | 从 planner 计划条目提取并规范化概念难点先验（`extractDifficultyPriors`） |
 | `prompt-ingest-service.ts` | 校验简报编码并原样落盘为 `prompt` 来源并入队单源 `ingest` job |
@@ -66,7 +66,7 @@
 | `image-insert-service.ts` | `'image-insert'` handler：已批准 canonical 选区配图生成与页面/资产原子 Saga |
 | `explain-card-service.ts` | 深入解释卡片准备/重试/定稿与 `mergeExplainCardIntoPage` 同 Saga 并入 |
 | `card-image-service.ts` | `'card-image'` handler：生成解释卡片例图并暂存 DB 资产表 |
-| `highlight-service.ts` | 选区四色高亮校验与 CRUD（纯 DB，不写正文与掌握度证据） |
+| `highlight-service.ts` | 选区四色高亮校验与 CRUD。校验原文版本与块后按选区保留可选 `linkPoint` 及其末字符位置 `last`（纯 DB，不写正文与掌握度证据） |
 | `record-evidence.ts` | best-effort 追加 `page_evidence` 包装（失败只记日志，不中断主流程） |
 
 ### Lint、Health 处置、Fix 与 Curate
@@ -74,9 +74,9 @@
 | 文件 | 职责 |
 |------|------|
 | `lint-service.ts` | `'lint'` handler：单主题或全量确定性 + 语义体检发现与事件统计汇总 |
-| `lint-deterministic.ts` | 确定性检查（broken-link / orphan / missing-frontmatter / stale-source / orphan-source / thin-page / malformed-math） |
-| `lint-semantic.ts` | 分批 LLM 语义发现（contradiction / missing-crossref / coverage-gap） |
-| `lint-semantic-validation.ts` | 语义 finding 服务端二次事实核验（逐条引文、链接存在性与证据页计数） |
+| `lint-deterministic.ts` | 确定性检查（broken-link / orphan / missing-frontmatter / stale-source / orphan-source / thin-page / malformed-math）。公式检查复用写入归一，能报告 CR 隔开的开栏同行内容，闭栏脱离原容器或过度缩进时提示人工处理 |
+| `lint-semantic.ts` | 正文分批语义检查。按实际摘录和上下文余量尝试合批，原 12 万码元分批数为上限。按 `wikiPage` 复用 Markdown 输入的 YAML 或显式 JSON 文件头判定。只按真实换行查找页头边界。YAML 文档结束标记与 Wiki 页头结束线之间仅有注释时仍归入页头，保留原行尾和实际正文供复核。不外送头部边界不明或指定未知格式的页面，不调用可执行的解析引擎 |
+| `lint-semantic-validation.ts` | 检查挂载页归属、不同证据页与当前批次。`VerificationExcerpts` 按原页对应坐标核对连续引文和数值边界，未展示的同值引文不能代替当前证据，已有链接与目标页仍查同主题全文和别名 |
 | `lint-latest.ts` | 从已完成 lint 任务提取最新规范化 findings 快照的纯函数 |
 | `finding-identity.ts` | Health finding 64 位 SHA-256 稳定身份（v1 确定性 / v2 语义结构化元组）与去重 |
 | `remediation-router.ts` | 十类 finding 到处置工作流、安全边界与 `reasonCode` 的纯路由 |

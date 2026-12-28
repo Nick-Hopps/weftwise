@@ -61,7 +61,7 @@ const MATH_PAGE = [
 /** 原始 raw 文档：不是 wiki 正文，导入必须逐字节保留。 */
 const RAW_DOC = '# 原稿\n\n作者写的 \\(x\\) 原样保留。\n';
 
-function buildArchive(): Buffer {
+function buildArchive(page = MATH_PAGE): Buffer {
   const zip = new AdmZip();
   zip.addFile(
     'manifest.json',
@@ -73,7 +73,7 @@ function buildArchive(): Buffer {
       }),
     ),
   );
-  zip.addFile('wiki/matrix.md', Buffer.from(MATH_PAGE));
+  zip.addFile('wiki/matrix.md', Buffer.from(page));
   zip.addFile('raw/doc.md', Buffer.from(RAW_DOC));
   return zip.toBuffer();
 }
@@ -113,4 +113,21 @@ describe('importSubjectArchive —— 数学定界符归一', () => {
 
     expect(readFileSync(join(vaultDir, 'raw', subject.slug, 'doc.md'), 'utf8')).toBe(RAW_DOC);
   });
+
+  it('导入时保留 CRLF 块中的完整数值、行尾和后文', async () => {
+    const { importSubjectArchive } = await setup();
+    const page = MATH_PAGE + '\n\n\\[\r\n-1.5\\%\r\n\\]\r\n\r\n结论';
+    const { subject } = await importSubjectArchive(buildArchive(page));
+    const written = readFileSync(join(vaultDir, 'wiki', subject.slug, 'matrix.md'), 'utf8');
+    expect(written).toContain('$$\r\n-1.5\\%\r\n$$\r\n\r\n结论');
+  });
+});
+
+it('导入带语言标记的页头和标题下的缩进代码，只转换后文', async () => {
+  const { importSubjectArchive } = await setup();
+  const start = MATH_PAGE.split('---\n\n')[0].replace(/^---\n/, '--- yaml\n').replace('title: Matrix', "title: 'Matrix \\(old\\)'");
+  const page = start + '---\n\n标题\n===\n    示例 \\(code\\)\n\n正文 \\(new\\)';
+  const { subject } = await importSubjectArchive(buildArchive(page));
+  const written = readFileSync(join(vaultDir, 'wiki', subject.slug, 'matrix.md'), 'utf8');
+  expect(written).toBe(page.replace('\\(new\\)', '$new$'));
 });

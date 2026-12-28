@@ -110,6 +110,13 @@ export default async function WikiPage({ params, searchParams }: WikiPageProps) 
 
   const directory = pagesRepo.getPageDirectory(subject.id);
   const titleSlugMap = Object.fromEntries(directory.titleToSlug);
+  // 仅为本文实际出现、能直接确认目标的本主题 slug 补标题。沿用已读取的目录。
+  const linkedSlugs = new Set(doc.links.filter(link => link.targetSubjectSlug === subject.slug
+    && !link.alias && link.target === link.rawTitle
+    && (directory.titleToSlug.get(link.rawTitle) ?? link.target) === link.target).map(link => link.target));
+  const slugTitles = Object.fromEntries(directory.pages
+    .filter(target => linkedSlugs.has(target.slug) && target.title.trim() && target.title !== target.slug)
+    .map(target => [target.slug, target.title]));
   const connections = readingConnections({
     ...directory, subjectSlug: subject.slug, slug, body: doc.body, order: readReadingPath(subject.slug).order,
   });
@@ -147,14 +154,14 @@ export default async function WikiPage({ params, searchParams }: WikiPageProps) 
         sourceVersion={selectionVersion(doc.body)}
         footer={footer}
         content={doc.body}
-        headings={extractArticleToc(doc.body)}
+        headings={extractArticleToc(doc.body, slugTitles)}
         slug={slug}
         title={doc.frontmatter.title ?? page.title}
         tags={doc.frontmatter.tags ?? page.tags}
-        sources={doc.frontmatter.sources ?? []}
         created={doc.frontmatter.created ?? page.createdAt}
         updated={doc.frontmatter.updated ?? page.updatedAt}
         titleSlugMap={titleSlugMap}
+        slugTitles={slugTitles}
         editHref={`/wiki/edit/${slug}?s=${encodeURIComponent(subject.slug)}`}
         subjectSlug={subject.slug}
         connections={connections}

@@ -74,4 +74,4 @@
 | `search/web-search-accounts.ts` | 按官方地址匹配 DeepSeek、智谱本地模型连接，调用 `profileApiKey` 获取页面加密保存或环境变量提供的密钥并去重。搜索执行与工作台共用同一解析规则，单账号自动复用，多账号手选，手选账号失效后暂停。只传 API key 给对应搜索服务 |
 | `search/web-search-providers.ts` | Tavily、DeepSeek 官方 Search、Brave、Exa、Serper、博查、智谱的固定接口、鉴权和网页结果映射，遵守全局条数上限 |
 | `subjects/subject-archive-core.ts` | Subject ZIP 归档的 manifest 校验（含可选的自动描述来源标记）、路径安全检查与打包/解包纯逻辑 |
-| `subjects/subject-archive.ts` | 持 vault 锁执行 Subject ZIP 导出与先恢复未决发布的事务性导入（含数学定界符归一、失败补偿及成功后按需补空描述）。侧车完整往返，网页的 SQLite 元数据恢复与索引重建共用过滤规则 |
+| `subjects/subject-archive.ts` | 持 vault 锁执行 Subject ZIP 导出与先恢复未决发布的事务性导入（含按原始行界归一 Wiki 正文的数学定界符，保留 YAML / YML 页头与代码、失败补偿及成功后按需补空描述）。侧车完整往返，网页的 SQLite 元数据恢复与索引重建共用过滤规则 |

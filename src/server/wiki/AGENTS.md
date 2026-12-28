@@ -27,7 +27,7 @@
 
 | 文件 | 职责 |
 |------|------|
-| `wiki-transaction.ts` | Saga 主控：`createChangeset`（含数学定界符归一，保留原本闭合的 CRLF 公式围栏）、`validateChangeset`、`applyChangeset`、`rollbackChangeset`。建立索引的 SQLite 事务在读主题前用 `IMMEDIATE` 取得写锁，防止并发入队造成快照失效。文件写入和 Git 提交仍在该事务外。采集将新增关联和受影响来源按 operation 存入 `publication-links`，提交及恢复都按当前有效的完整关联刷新来源文件。补写失败保留清单，启动或下次普通写入时复用最新索引补写。页面成功提交后按需入队补空描述，入队失败不回滚 |
+| `wiki-transaction.ts` | Saga 主控：`createChangeset`（含数学定界符归一，保留 YAML / YML 页头、语法树确认的代码范围、合规围栏及原有行尾，跨行公式重铺后开闭栏独占一行）、`validateChangeset`、`applyChangeset`、`rollbackChangeset`。建立索引的 SQLite 事务在读主题前用 `IMMEDIATE` 取得写锁，防止并发入队造成快照失效。文件写入和 Git 提交仍在该事务外。采集将新增关联和受影响来源按 operation 存入 `publication-links`，提交及恢复都按当前有效的完整关联刷新来源文件。补写失败保留清单，启动或下次普通写入时复用最新索引补写。页面成功提交后按需入队补空描述，入队失败不回滚 |
 | `wiki-store.ts` | 纯文件系统读写：`readPageInSubject`、`readPageRawInSubject`、`readVaultAsset`、`writeVaultFiles`、`deleteVaultFile`、`scanWikiPages` |
 | `committed-pages.ts` | `readCommittedPage` 在独立页读取前后比较版本，遇到未决或重叠的发布时改用 `withCommittedPages` 持锁重读。跨页扫描持短锁，锁内不调用模型 |
 | `vault-mutex.ts` | 普通写者用 `acquireVaultWriteLock` 在读 HEAD 之前先恢复遗留操作。底层 `acquireVaultLock` 提供进程内互斥队列 + 跨进程 `.vault.lock`（O_EXCL + 30s mtime 心跳 + 双条件 stale 判定） |
@@ -41,7 +41,7 @@
 | 文件 | 职责 |
 |------|------|
 | `frontmatter.ts` | gray-matter 白名单解析/序列化/校验（失败时复用 `lib/frontmatter-colons.ts`） |
-| `markdown-visibility.ts` | 核查和图片保护共用 `markdownVisibility`。保留 Markdown 原始节点与偏移，标出超过 GFM 表头的单元格和正文无法到达的脚注。按首条定义处理直接、间接与循环引用，供图片解析的链接定义仍覆盖全文 |
+| `markdown-visibility.ts` | 核查、分块和图片保护共用 `markdownVisibility`。`markdownLabelEnd` 按原稿确定链接和图片的可见文字范围。保留 Markdown 原始节点与偏移，标出超过 GFM 表头的单元格和正文无法到达的脚注。按首条定义处理直接、间接与循环引用，供图片解析的链接定义仍覆盖全文 |
 | `markdown.ts` | `parseWikiDocument` / `serializeWikiDocument` 组合 frontmatter 与 wikilinks |
 | `wikilinks.ts` | 全应用 wikilink 解析、规范化与 `hasSameSubjectLinkTo` 单一真实源。`wikiLinkLabelRange` 按已解析的标题、锚点和别名给出显示文字范围，供采集核查映射回原稿 |
 | `title-resolver.ts` | `buildTitleResolver` / `projectedPageDirectory`：按目标主题隔离并支持同批投影的标题查找 |

@@ -116,7 +116,7 @@ export function HighlightsLayer({
         const blockStart = resolveBlockStart(body, blocks, item.anchor);
         const blockEl = blockStart !== null ? elByStart.get(blockStart) : undefined;
         if (!blockEl) continue;
-        const range = findQuoteRange(blockEl, item.anchor.quote, item.anchor.occurrence);
+        const range = findQuoteRange(blockEl, item.anchor.quote, item.anchor.occurrence, item.anchor.linkPoint);
         if (!range) continue;
 
         const rects = Array.from(range.getClientRects()) as unknown as FlatRect[];

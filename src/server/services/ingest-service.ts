@@ -645,7 +645,7 @@ async function finalizeIngest(
         cites,
         subjectSlug: ctx.subject.slug,
         contentFor: (url) => extractedByUrl.get(url) ?? null,
-        saveSource: (filename, content, _url, presentation) => save(filename, content, presentation),
+        saveSource: (filename, content, url, presentation) => save(filename, content, presentation, url),
       }));
     });
     if (!plan) throw new AgentCancelled();

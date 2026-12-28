@@ -37,3 +37,17 @@ export function markdownVisibility(tree: Root, markdown: string) {
   }
   return { hidden, definitions };
 }
+
+/** 图片说明和链接文字可能已被反转义。按原稿的括号层级确定标签末尾，避免把引用编号当成可见文字。 */
+export function markdownLabelEnd(body: string, from: number, end: number): number {
+  let nested = 0;
+  for (let i = from; i < end; i++) {
+    if (body[i] === '\\') i++;
+    else if (body[i] === '[') nested++;
+    else if (body[i] === ']') {
+      if (nested === 0 && (i + 1 === end || body[i + 1] === '(' || body[i + 1] === '[')) return i;
+      if (nested > 0) nested--;
+    }
+  }
+  return end;
+}

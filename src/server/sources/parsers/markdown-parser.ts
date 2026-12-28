@@ -2,6 +2,7 @@ import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
 import type { RootContent } from 'mdast';
 import { MARKDOWN_FRONTMATTER_START } from '@/lib/ingest-input';
 import { createArticleParser } from '@/lib/article-toc';
+import { validateFrontmatter } from '../../wiki/frontmatter';
 import { extractWikiLinks } from '../../wiki/wikilinks';
 import type { ParsedSource } from '../parser-registry';
 
@@ -141,7 +142,9 @@ function headerHints(header: string, invalidYaml: boolean) {
 
 /** 有些代码示例本身包含 YAML 文档分隔线。只有已确认闭合的完整代码块才能跨过候选结束线。 */
 function headerEnd(rest: string, explicit: boolean): RegExpExecArray | null {
-  const delimiter = /^(?:---|\.\.\.)(?:[ \t]+#[^\n]*)?[ \t]*(?:\n|$)/gm;
+  // 入参已把 CRLF 和 CR 统一为 LF。多行正则还承认 U+2028/U+2029，
+  // 会在备注中间提前闭合文件头，导致其后的字段被当作正文。
+  const delimiter = /(?:^|(?<=\n))(?:---|\.\.\.)(?:[ \t]+#[^\n]*)?[ \t]*(?:\n|$)/g;
   let end = delimiter.exec(rest);
   if (explicit || !end || !/(?:\x60{3,}|~{3,}|<pre[\s>])/i.test(rest.slice(0, end.index))) return end;
   function inspect(block: RootContent) {
@@ -171,17 +174,40 @@ function headerEnd(rest: string, explicit: boolean): RegExpExecArray | null {
   return end;
 }
 
+/** YAML 的 ... 结束数据，Wiki 的 --- 才结束文件头，两者之间仍可写本地注释。
+ * 只在核查 Wiki 或重新采集具备完整 Wiki 字段的原件时使用。普通 Markdown 可在 ... 后直接写标题。 */
+function afterHeader(rest: string, end: RegExpExecArray, data: Record<string, unknown>, wikiPage: boolean): string {
+  const body = rest.slice(end.index + end[0].length);
+  if (!end[0].startsWith('...') || (!wikiPage && !validateFrontmatter(data).valid)) return body;
+  const close = /(?:^|\n)---(?:[ \t]+#[^\n]*)?[ \t]*\n?/.exec(body);
+  const tail = body.slice(0, close?.index);
+  if (tail.split('\n').some(line => line.trim() && !line.trimStart().startsWith('#'))) return body;
+  return close ? body.slice(close.index + close[0].length) : '';
+}
+
 /** 只排除成对定界的结构化文件头。正文的分隔线和普通列表不应被 YAML 解析器吞掉。 */
-function splitFrontmatter(content: string): { body: string; data: Record<string, unknown> } {
+function splitFrontmatter(content: string, wikiPage: boolean): { body: string; data: Record<string, unknown> } {
   const start = MARKDOWN_FRONTMATTER_START.exec(content);
   const plain = { body: content, data: {} };
   if (!start) return plain;
   const rest = content.slice(start[0].length);
   const end = headerEnd(rest, !!start[1]);
   const header = rest.slice(0, end?.index);
+  if (start[1]?.toLowerCase() === 'json') {
+    // Wiki 的显式 JSON 文件头必须完整。不能按宽松的 YAML 读取损坏的 JSON 后继续采集。
+    if (end) {
+      try {
+        const value: unknown = JSON.parse(header);
+        const data = value && typeof value === 'object' && !Array.isArray(value)
+          ? value as Record<string, unknown> : { frontmatter: value };
+        return { body: afterHeader(rest, end, data, wikiPage), data };
+      } catch { /* 统一给出文件头错误，不把私有字段写到报错中。 */ }
+    }
+    throw new Error('Markdown 文件头不完整或格式有误，请检查 JSON 字段和结束分隔线。');
+  }
   const invalid = () => new Error('Markdown 文件头不完整或格式有误，请检查 YAML 字段和结束分隔线。');
   // 首个字段也可能损坏。只有整段都没有可能的字段、序列或集合才直接视为分隔线后的正文。
-  const looksStructured = /^[ \t]*(?:[-?](?:\s|$)|\[|\{|&|!)/m.test(header) || /:(?:[ \t]|$)/m.test(header);
+  const looksStructured = /(?:^|\n)[ \t]*(?:[-?](?:\s|$)|\[|\{|&|!)/.test(header) || /:(?:[ \t\n]|$)/.test(header);
   if (!end && !start[1] && !looksStructured) return plain;
   if (!header.trim() && !start[1]) return plain;
   const doc = parseDocument(header, { logLevel: 'silent' });
@@ -196,24 +222,22 @@ function splitFrontmatter(content: string): { body: string; data: Record<string,
   }
   try {
     const fields = doc.toJS({ maxAliasCount: 100 });
-    return {
-      body: rest.slice(end.index + end[0].length),
-      data: isMap(doc.contents) ? fields : { frontmatter: fields },
-    };
+    const data = isMap(doc.contents) ? fields : { frontmatter: fields };
+    return { body: afterHeader(rest, end, data, wikiPage), data };
   } catch {
     throw invalid();
   }
 }
 
-export function parseMarkdown(filename: string, content: string): ParsedSource {
-  const { body, data: frontmatterData } = splitFrontmatter(content.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'));
+export function parseMarkdown(filename: string, content: string, { wikiPage = false } = {}): ParsedSource {
+  const { body, data: frontmatterData } = splitFrontmatter(content.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'), wikiPage);
 
   // Extract title from frontmatter or first heading
   let title = '';
   if (typeof frontmatterData.title === 'string') {
     title = frontmatterData.title;
   } else {
-    const headingMatch = body.match(/^#\s+(.+)$/m);
+    const headingMatch = body.match(/(?:^|\n)#[ \t]+([^\n]+)/);
     if (headingMatch) {
       title = headingMatch[1].trim();
     } else {

@@ -59,3 +59,10 @@ describe('renderExpositionDirective', () => {
     expect(renderExpositionDirective('deep')).toBe(renderExpositionDirective('deep'));
   });
 });
+
+it('深度讲解复用已有推导，密度包含已有练习，简报只决定范围', () => {
+  expect(renderExpositionDirective('deep')).toMatch(/already.*explained/i);
+  expect(renderAugmentationDirective('deep')).toMatch(/existing.*(coverage|count)/i);
+  expect(renderBriefExpansionDirective()).toMatch(/evidence/i);
+  expect(renderExpositionDirective('off')).not.toMatch(/transfer|quiz/i);
+});

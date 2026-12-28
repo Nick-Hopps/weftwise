@@ -117,3 +117,10 @@ it('从原有内置教学模板升级时只认已知文件摘要', () => {
 it('增益 v16 旧原版可自动接收学习关系模板', () => {
   expect(BUILTIN_UPGRADE_HASHES['ingest-enricher']).toContain('d13244452c3a705784b980e9b96b8525b42b0187935a9d00c67bc3e48de3db10');
 });
+
+it('采集保真更新只登记前一版未修改的四个模板', () => {
+  expect(BUILTIN_UPGRADE_HASHES['ingest-writer']).toContain('2741646035d7a30d08ef5b2e0d715efa66477a0b8698e5b0d583b5896e6dee16');
+  expect(BUILTIN_UPGRADE_HASHES['ingest-writer-outline']).toContain('470024e0c2af17ef283b649a78c107b7566341fda9507ca9acdcce08bd47ec52');
+  expect(BUILTIN_UPGRADE_HASHES['ingest-writer-section']).toContain('4cddc6d0bc6a41e728772cb14a2636dbaf3b85a1de7c7b44d80d14bc5afe9b98');
+  expect(BUILTIN_UPGRADE_HASHES['ingest-enricher']).toContain('4dafca91b89fda7fa3681ee24343f4d2acd8e35955b921b5bfbd1d9fb92387e8');
+});

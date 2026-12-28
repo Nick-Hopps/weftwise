@@ -381,6 +381,11 @@ describe('checkMalformedMath', () => {
     const write = (slug: string, body: string) =>
       writeFileSync(join(wikiDir, `${slug}.md`), `${FM}${body}\n`);
 
+    write('bad-close', '- $$\n  a=42\n$$\n后文');
+    write('excess-indent', '$$\na=42\n    $$\n后文');
+    write('valid-close', '- $$\n  a=42\n     $$\n后文');
+    write('lost-value', '$$-1.5\\%\r$$\r\n\r\n后文');
+    write('crlf-clean', '$$\r\n-1.5\\%\r\n$$\r\n\r\n后文');
     write('reflow', '验算\n\n$$\\begin{aligned}\na&=1\n\\end{aligned}$$\n\n后文');
     write('reflow-two', '$$x\ny$$\n\n$$\\begin{aligned}\na&=1\n\\end{aligned}$$');
     write('latex-native', '一个 \\(m\\times n\\) 矩阵');
@@ -438,5 +443,23 @@ describe('checkMalformedMath', () => {
     const { s, runDeterministicChecksForSubject } = await setupMath();
     const all = runDeterministicChecksForSubject(s);
     expect(all.some((f) => f.type === 'malformed-math' && f.pageSlug === 'reflow')).toBe(true);
+  });
+
+  it('识别历史 CR 围栏同排数值，跳过合规 CRLF', async () => {
+    const { s, checkMalformedMath } = await setupMath();
+    const findings = checkMalformedMath(s);
+    expect(findings.find(f => f.pageSlug === 'lost-value')?.evidence?.[0]?.quote).toContain('reflowed 1');
+    expect(findings.some(f => f.pageSlug === 'crlf-clean')).toBe(false);
+  });
+
+  it('闭栏脱离原容器或缩进成公式内容时保留原文并提示人工处理', async () => {
+    const { s, checkMalformedMath } = await setupMath();
+    const all = checkMalformedMath(s);
+    for (const id of ['bad-close', 'excess-indent']) {
+      const problem = all.find(f => f.pageSlug === id);
+      expect(problem?.evidence?.[0].quote).toContain('skipped 1');
+      expect(problem?.suggestedFix).toMatch(/人工|manual/i);
+    }
+    expect(all.some(f => f.pageSlug === 'valid-close')).toBe(false);
   });
 });

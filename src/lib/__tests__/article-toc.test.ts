@@ -52,3 +52,17 @@ describe('extractArticleToc', () => {
     ]);
   });
 });
+
+it('目录沿用原始章节 ID，显示本主题的隐式链接标题，别名和跨主题原样保留', () => {
+  const source = '## 见 [[cold-start]]\n\n## [[cold-start|摘要]] 与 [[other:cold-start]]';
+  const now = extractArticleToc(source, { 'cold-start': '冷启动' });
+  expect(now.map(h => h.id)).toEqual(extractArticleToc(source).map(h => h.id));
+  expect(now.map(h => h.text)).toEqual(['见 冷启动', '摘要 与 cold-start']);
+});
+
+it('代码、数学和跨节点断开的目标不会被目录自动替换，真实内链保持原章节 ID', () => {
+  const md = '## `[[abc]]` 和 $[[abc]]$ 与 [[**abc**]]、[[abc]]、[[abc|**示例**]]';
+  const toc = extractArticleToc(md, { abc: '目标标题' });
+  expect(toc[0].id).toBe(extractArticleToc(md)[0].id);
+  expect(toc[0].text).toBe('[[abc]] 和 [[abc]] 与 [[abc]]、目标标题、示例');
+});

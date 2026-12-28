@@ -1,31 +1,110 @@
-import { visibleTextOf, isHiddenTextSubtree, type TextScanNode } from './selection-text';
+import { isHiddenTextSubtree, type TextScanNode } from './selection-text';
+import type { LinkTextPoint } from './contracts';
+
+interface LinkSpan {
+  offset: number;
+  visible: number;
+  literal: string;
+  title: string;
+}
+
+/** 同一次遍历生成两种可见文本。自动标题始终是独立的纯文本节点，不展开显式别名。 */
+function linkProjection(nodes: Text[]) {
+  const spans: LinkSpan[] = [];
+  let original = '', displayed = '';
+  for (const node of nodes) {
+    const literal = node.parentElement?.getAttribute('data-wiki-literal');
+    if (literal) spans.push({ offset: original.length, visible: displayed.length, literal, title: node.data });
+    original += literal || node.data;
+    displayed += node.data;
+  }
+  return { original, displayed, spans };
+}
+
+function pointAt(spans: LinkSpan[], start: number) {
+  let offset = start;
+  for (const span of spans) {
+    if (start < span.visible) break;
+    if (start < span.visible + span.title.length) return { offset: span.offset, inset: start - span.visible };
+    offset += span.literal.length - span.title.length;
+  }
+  return { offset, inset: 0 };
+}
+
+export function linkTextPoint(block: Element, start: number, length?: number): LinkTextPoint | undefined {
+  if (!block.querySelector('[data-wiki-literal]')) return;
+  const { spans } = linkProjection(visibleTextNodes(block));
+  if (!spans.length) return;
+  const first = pointAt(spans, start);
+  return length ? { ...first, last: pointAt(spans, start + length - 1) } : first;
+}
+
+/** 旧高亮先按原始链接文本定位，再把范围投到标题上。旧标签内的部分选区必须仍可唯一定位。 */
+function originalRange(spans: LinkSpan[], offset: number, limit: number) {
+  let start = offset, end = limit;
+  for (const { literal, title, offset: left, visible } of spans) {
+    const right = left + literal.length;
+    if (limit <= left) break;
+    const delta = title.length - literal.length;
+    if (offset >= right) {
+      start += delta;
+      end += delta;
+    } else if (offset <= left && limit >= right) {
+      end += delta;
+    } else {
+      const part = literal.slice(Math.max(0, offset - left), limit - left);
+      const index = title.indexOf(part);
+      if (index < 0 || index !== title.lastIndexOf(part)) return null;
+      if (offset >= left) start = visible + index;
+      else if (index !== 0) return null;
+      if (limit <= right) end = visible + index + part.length;
+      else if (index + part.length !== title.length) return null;
+      else end += delta;
+    }
+  }
+  return { start, end };
+}
 
 /**
  * 把高亮锚点的块内坐标（quote + occurrence）还原成一个 DOM `Range`。
  *
- * 坐标系是块的**可见**文本（跳过 KaTeX 隐藏的 MathML 子树，见 selection-text
- * 的 `visibleTextOf`）：先在拼接后的可见文本里定位第 occurrence 次出现，再按可见
- * 文本节点的长度把全局偏移换算回 (节点, 节点内偏移)。找不到就返回 null——正文被
- * 改写后宁可不渲染，也不猜一个近似位置去错位上色（spec D9）。
+ * 跳过 KaTeX 的隐藏 MathML 和临时题。旧记录按原始链接投影恢复，新记录含链接位置时
+ * 再逐字核对所选内容。找不到就不渲染，不能因目录改名而高亮另一个同名词。
  */
 export function findQuoteRange(
   blockEl: Element,
   quote: string,
   occurrence: number,
+  linkPoint?: LinkTextPoint,
 ): Range | null {
   if (!quote || occurrence < 0) return null;
-
-  const text = visibleTextOf(blockEl as unknown as TextScanNode);
-  let start = -1;
-  let from = 0;
-  for (let i = 0; i <= occurrence; i++) {
-    start = text.indexOf(quote, from);
-    if (start < 0) return null;
-    from = start + 1;
-  }
-  const end = start + quote.length;
-
   const nodes = visibleTextNodes(blockEl);
+  const { original, displayed, spans } = linkProjection(nodes);
+  let start: number, end: number;
+  if (linkPoint) {
+    const { offset, inset } = linkPoint;
+    const label = spans.find(span => span.offset === offset);
+    if (inset && (!label || inset >= label.title.length)) return null;
+    const position = originalRange(spans, offset, offset);
+    if (!position) return null;
+    start = position.start + inset;
+    if (!displayed.startsWith(quote, start)) return null;
+    end = start + quote.length;
+    if (linkPoint.last) {
+      const last = pointAt(spans, end - 1);
+      if (last.offset !== linkPoint.last.offset || last.inset !== linkPoint.last.inset) return null;
+    }
+  } else {
+    let at = -1;
+    for (let i = 0; i <= occurrence; i++) {
+      at = original.indexOf(quote, at + 1);
+      if (at < 0) return null;
+    }
+    const range = originalRange(spans, at, at + quote.length);
+    if (!range) return null;
+    ({ start, end } = range);
+  }
+
   const startPoint = locate(nodes, start);
   const endPoint = locate(nodes, end);
   if (!startPoint || !endPoint) return null;

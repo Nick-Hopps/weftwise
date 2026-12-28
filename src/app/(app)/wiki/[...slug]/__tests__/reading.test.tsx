@@ -108,3 +108,43 @@ it('服务端交付目录和单份正文，metadata 与页面在同一请求按 
     vi.restoreAllMocks();
   }
 });
+
+it('仅传递正文里已确认的本主题隐式目标，标题来自真实目录，不改变正文版本', async () => {
+  const { getBySlug } = await import('@/server/db/repos/subjects-repo');
+  const subject = getBySlug('general')!;
+  const { writeVaultFiles } = await import('@/server/wiki/wiki-store');
+  const { indexTouchedPages } = await import('@/server/wiki/indexer');
+  const { default: Page } = await import('../page');
+  const body = '## 参见 [[cold-start]]\n\n[[missing]] [[other:topic]] [[alias-item|自选]]';
+  writeVaultFiles([
+    { path: 'wiki/general/a.md', content: body },
+    { path: 'wiki/general/cold-start.md', content: '---\ntitle: 冷启动\n---\n正文' },
+    { path: 'wiki/general/topic.md', content: '---\ntitle: 其他话题\n---\n正文' },
+    { path: 'wiki/general/alias-item.md', content: '---\ntitle: 本地条目\n---\n正文' },
+  ]);
+  indexTouchedPages(subject.id, ['a', 'cold-start', 'topic', 'alias-item']);
+  const result = await Page({ params: Promise.resolve({ slug: ['a'] }), searchParams: Promise.resolve({ s: 'general' }) });
+  const view = Children.toArray(result.props.children).at(-1);
+  if (!isValidElement<{ slugTitles?: unknown; headings?: unknown; content: string }>(view)) throw new Error('missing reader');
+  expect(view.props.slugTitles).toEqual({ 'cold-start': '冷启动' });
+  expect(view.props.headings).toEqual([{ depth: 2, id: '参见-cold-start', text: '参见 冷启动' }]);
+  expect(view.props.content).toBe(body);
+});
+
+it('阅读首屏不给客户端传递未使用的原始来源字段，保留可编辑原稿', async () => {
+  const { getBySlug } = await import('@/server/db/repos/subjects-repo');
+  const subject = getBySlug('general')!;
+  const { writeVaultFiles, readPageInSubject } = await import('@/server/wiki/wiki-store');
+  const { indexTouchedPages } = await import('@/server/wiki/indexer');
+  const { default: Page } = await import('../page');
+  const raw = 'https://example.org/guide?token=private';
+  writeVaultFiles([{ path: 'wiki/general/report.md', content: '---\ntitle: 报告\nsources:\n  - ' + raw + '\n---\n正文' }]);
+  indexTouchedPages(subject.id, ['report']);
+  const result = await Page({ params: Promise.resolve({ slug: ['report'] }), searchParams: Promise.resolve({ s: 'general' }) });
+  const view = Children.toArray(result.props.children).at(-1);
+  if (!isValidElement<{ content: string; sourceCount: number }>(view)) throw new Error('missing reader');
+  expect(view.props.content).toBe('正文');
+  expect(view.props.sourceCount).toBe(0);
+  expect(view.props).not.toHaveProperty('sources');
+  expect(readPageInSubject(subject.slug, 'report')?.frontmatter.sources).toEqual([raw]);
+});

@@ -68,6 +68,13 @@ export function ReadingCode({ children, language, ...block }: { children: ReactN
   );
 }
 
+function originalFormula(container: Element | null) {
+  const encoded = container?.querySelector('[data-tex-with-cr]')?.getAttribute('data-tex-with-cr');
+  if (encoded) return JSON.parse(encoded) as string;
+  return container?.querySelector('[data-original-tex]')?.getAttribute('data-original-tex')
+    ?? container?.querySelector('annotation[encoding="application/x-tex"]')?.textContent ?? '';
+}
+
 export const InlineMathButton = createContext<ReactNode>(null);
 
 /** 全篇共用一个按钮模板和 React 委托事件。仅点击后才为目标按钮分配反馈计时器。 */
@@ -94,7 +101,7 @@ export function InlineMathTools({ children }: { children?: ReactNode }) {
       title={label}
       onMouseDown={(event) => event.preventDefault()}
       onClick={async ({ currentTarget: target }) => {
-        const tex = target.parentElement?.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
+        const tex = originalFormula(target.parentElement);
         let success = false;
         try {
           if (tex) {
@@ -128,7 +135,7 @@ export function ReadingFormula({ children, ...block }: { children: ReactNode }) 
       {children}
       <CopyTool
         label={t('reader.copyMath')}
-        read={() => box.current?.querySelector('annotation[encoding="application/x-tex"]')?.textContent ?? ''}
+        read={() => originalFormula(box.current)}
       />
     </span>
   );

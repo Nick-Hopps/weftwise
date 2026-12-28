@@ -369,3 +369,52 @@ it.each(['markdown', 'plain'] as const)('%s 递归切分与硬切不丢字符，
     }
   }
 });
+
+it.each(['---json', '--- json', '---\tJSON', '\uFEFF--- json'])('显式 JSON 文件头 %s 与粘贴共用元数据边界', marker => {
+  for (const nl of ['\n', '\r\n', '\r']) {
+    const fields = { title: '一组数据', private: 'local-only', nested: { value: 2026 } };
+    const doc = [marker, JSON.stringify(fields, null, 2), '---', '    价格 7.20'].join(nl);
+    expect(classifyInput(doc)).toBe('markdown');
+    expect(parseSource('x.md', doc).metadata).toEqual(fields);
+    expect(inline('x.mdx', doc)).toBe('    价格 7.20');
+    expect(() => inline('x.md', [marker, '{"token": }', '---', '正文'].join(nl))).toThrow(/文件头/);
+    expect(() => inline('x.md', [marker, JSON.stringify(fields)].join(nl))).toThrow(/文件头/);
+  }
+});
+
+
+it.each(['\u2028', '\u2029'])('文件头只按 Markdown 行界结束，保留备注中的 %j', sep => {
+  for (const nl of ['\n', '\r\n', '\r']) {
+    for (const end of ['---', '...']) {
+      for (const open of ['---', '--- yaml', '---yaml']) {
+        for (const comment of ['# 附记' + sep + end, '# 附记' + sep + end + sep + '内部文字', '# 附记' + sep + end + ' # 说明']) {
+          const text = [open, 'title: Doc', comment, 'local: private-note',
+            'sources: ["https://example.org/?token=private"]', '---', '# 正文', '公开数字 42。'].join(nl);
+          expect(classifyInput(text)).toBe('markdown');
+          expect(parseSource('x.md', text).metadata).toMatchObject({ local: 'private-note', sources: ['https://example.org/?token=private'] });
+          expect(inline('x.mdx', text)).toBe('# 正文\n公开数字 42。');
+        }
+      }
+    }
+  }
+});
+
+it.each(['\u2028', '\u2029'])('行内的 %j 不会创建标题或截短原文标题', sep => {
+  const raw = '句中' + sep + '# 假标题\n# 真标题' + sep + '仍在标题里\n正文';
+  const parsed = parseSource('note.md', raw);
+  expect(parsed.cleanText).toBe(raw);
+  expect(parsed.title).toBe('真标题' + sep + '仍在标题里');
+});
+
+
+it.each(['---', '--- yaml', '---yaml'])('重新采集合法 Wiki 文件时 %s 保留两道结束线间的备注边界', open => {
+  for (const nl of ['\n', '\r', '\r\n']) {
+    const common = ['title: Doc', 'created: 2026-12-28', 'updated: 2026-12-28', 'tags: []', 'sources: []'];
+    const text = [open, ...common, '... # end', '# 编辑备注 https://example.org/?token=private', '---', '可见正文。'].join(nl);
+    expect(classifyInput(text)).toBe('markdown');
+    expect(inline('x.md', text)).toBe('可见正文。');
+    expect(inline('x.mdx', text)).toBe('可见正文。');
+    const ordinary = [open, 'type: note', '...', '# 普通正文', '---', '保留后文。'].join(nl);
+    expect(inline('x.md', ordinary)).toBe('# 普通正文\n---\n保留后文。');
+  }
+});

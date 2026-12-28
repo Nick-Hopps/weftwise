@@ -51,3 +51,14 @@ it('自检不暗示全页核实，也不再限定于辅助块', () => {
   }
   expect(verificationMessage(event, createI18n('zh-CN').t)).toContain('未发起外部检索');
 });
+
+it('部分采用单列实际数量，保留原核查范围和缺少计数的旧事件', () => {
+  const event = { slug: 'a', outcome: 'searched', flagged: 4, searched: 3, matched: 2, cited: 1 };
+  const partial = { ...event, acceptedEdits: 13, rejectedEdits: 2 };
+  const zh = createI18n('zh-CN').t;
+  expect(verificationMessage(partial, zh)).toMatch(/引用 1 个来源.*采纳 13 .*未采纳 2 /);
+  expect(verificationMessage(partial, createI18n('en').t)).toMatch(/cited 1.*accepted 13.*rejected 2/i);
+  for (const extra of [{ rejectedEdits: 2 }, { acceptedEdits: -1, rejectedEdits: 2 }, { acceptedEdits: 1, rejectedEdits: 0 }]) {
+    expect(verificationMessage({ ...event, ...extra }, zh)).toBe(verificationMessage(event, zh));
+  }
+});

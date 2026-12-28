@@ -1,4 +1,4 @@
-import { applyVerificationEdits, type ClaimEvidence, type EditRange } from './verification-edits';
+import { applyIndependentVerificationEdits, type ClaimEvidence, type EditRange } from './verification-edits';
 import { uniqueExcerptStart, VerificationExcerpts } from './verification-excerpts';
 import { parseFrontmatter } from '../../wiki/frontmatter';
 import { restoreAssetImageLines } from '../../wiki/asset-image-lines';
@@ -55,7 +55,8 @@ interface VerificationOptions {
  * 筛选阶段先用本页材料校正转述。无外查项即可定稿，零命中时按已修订的稿件自检。
  * 返回与 runAgentLoop 同形的 AgentRunResult（token 经同一 ctx.budget 计入）。
  */
-export async function runPageVerification(opts: VerificationOptions): Promise<AgentRunResult> {
+export async function runPageVerification(options: VerificationOptions): Promise<AgentRunResult> {
+  const opts = { ...options, revisions: { proposed: 0, local: 0 } };
   const { resolveSkill, ctx } = opts;
   let page = (opts.input ?? {}) as PageInput;
   // 主题简报中的问题与假设不是材料。只信任服务端加载结果，所有核查路径共用过滤后的输入。
@@ -89,10 +90,11 @@ export async function runPageVerification(opts: VerificationOptions): Promise<Ag
     const draft = page.content ?? '';
     let covered: EditRange[] = [];
     if (!Array.isArray(localEdits) || localEdits.length) {
-      const checked = checkEdits(page, localEdits, 'triage', ctx);
+      const checked = checkEdits(page, localEdits, 'triage', opts);
       if (checked) {
         page = { ...page, content: checked.content };
         covered = checked.ranges;
+        opts.revisions.local = checked.accepted;
       } else if (!selected.length) return unverified(opts, page, triage);
     }
     // 先在原稿坐标中排除本地已处理的区间。即使同一句话恰好被另一次改动移到别处也不能借用证据。
@@ -116,7 +118,7 @@ export async function runPageVerification(opts: VerificationOptions): Promise<Ag
   if (claims.length === 0) {
     const output = passthroughEntry(page);
     ctx.emit('ingest:verify', `No claims selected for external search on ${page.slug ?? '?'}`, {
-      slug: page.slug ?? null, outcome: localEdits === undefined ? 'not-selected' : 'self',
+      slug: page.slug ?? null, outcome: localEdits === undefined ? 'not-selected' : 'self', ...editCounts(opts),
     });
     return { ...triage, output };
   }
@@ -176,7 +178,7 @@ export async function runPageVerification(opts: VerificationOptions): Promise<Ag
   // 兼容自定义旧版的整篇响应。内置模板仅能修改命中的断言。
   const checked = applied?.edits === undefined
     ? checkSources(page, applied?.content, ctx, evidence.flatMap(e => e.results), applied?.citedSources)
-    : checkEdits(page, applied.edits, evidence, ctx);
+    : checkEdits(page, applied.edits, evidence, opts);
   if (!checked) return unverified(opts, page, applyRun, search);
   const { content, cited } = checked;
 
@@ -201,6 +203,7 @@ export async function runPageVerification(opts: VerificationOptions): Promise<Ag
     slug: page.slug ?? null,
     outcome: 'searched',
     ...search,
+    ...editCounts(opts, checked),
     cited: new Set(cited.map(hit => hit.url)).size,
   });
 
@@ -225,7 +228,16 @@ type ArticleEntry = ChangesetEntry & { content: string };
 
 interface SearchCounts { flagged: number; searched: number; matched: number }
 
-function unverified(opts: VerificationOptions, page: PageInput, result: AgentRunResult, search?: SearchCounts): AgentRunResult {
+type VerificationRun = VerificationOptions & { revisions: { proposed: number; local: number } };
+
+/** 两个阶段都可能部分采纳。最终稿确定后才计入第二阶段，确认原句的有效引用也算一项建议。 */
+function editCounts({ revisions }: VerificationRun, final?: { content: string; accepted?: number }) {
+  const acceptedEdits = revisions.local + (final?.accepted ?? 0);
+  const rejectedEdits = revisions.proposed - acceptedEdits;
+  return acceptedEdits > 0 && rejectedEdits > 0 ? { acceptedEdits, rejectedEdits } : {};
+}
+
+function unverified(opts: VerificationRun, page: PageInput, result: AgentRunResult, search?: SearchCounts): AgentRunResult {
   opts.checkStopped?.();
   const output = passthroughEntry(page);
   // 进入网页核查或降级自检前，筛选阶段可能已经按本地材料修过稿。仅按实际内容变化标记。
@@ -233,15 +245,17 @@ function unverified(opts: VerificationOptions, page: PageInput, result: AgentRun
   const message = localRevised ? 'Kept local edits without further changes' : 'No usable verification result';
   opts.ctx.emit('ingest:verify', `${message} for ${page.slug ?? '?'}`, {
     slug: page.slug ?? null, outcome: 'unverified', ...(search && { ...search, cited: 0 }),
-    ...(localRevised && { localRevised }),
+    ...(localRevised && { localRevised }), ...editCounts(opts),
   });
   return { ...result, output };
 }
 
-function checkEdits(page: PageInput, edits: unknown, stage: 'triage' | 'self' | ClaimEvidence[], ctx: AgentContext) {
-  let revision: ReturnType<typeof applyVerificationEdits>;
+function checkEdits(page: PageInput, edits: unknown, stage: 'triage' | 'self' | ClaimEvidence[], opts: VerificationRun) {
+  const { ctx, revisions } = opts;
+  if (Array.isArray(edits)) revisions.proposed += edits.length;
+  let revision: ReturnType<typeof applyIndependentVerificationEdits>;
   try {
-    revision = applyVerificationEdits(page, edits, stage);
+    revision = applyIndependentVerificationEdits(page, edits, stage);
   } catch (err) {
     ctx.emit('ingest:warn', 'Discarded unsupported verification edits. Kept the draft.', {
       slug: page.slug ?? null, stage: Array.isArray(stage) ? 'apply' : stage,
@@ -257,7 +271,7 @@ function checkEdits(page: PageInput, edits: unknown, stage: 'triage' | 'self' | 
 }
 
 /** 未配搜索、筛选异常或零命中时共用。自检再失败则保留最新底稿并记录警告。 */
-async function selfCheckOrPassthrough(opts: VerificationOptions & {
+async function selfCheckOrPassthrough(opts: VerificationRun & {
   page: PageInput;
   search?: SearchCounts;
 }): Promise<AgentRunResult> {
@@ -274,10 +288,10 @@ async function selfCheckOrPassthrough(opts: VerificationOptions & {
     const output = passthroughEntry(page);
     const checked = response?.edits === undefined
       ? checkSources(page, response.content as string, ctx)
-      : checkEdits(page, response.edits, 'self', ctx);
+      : checkEdits(page, response.edits, 'self', opts);
     if (!checked) return unverified(opts, page, result, search);
     ctx.emit('ingest:verify', `Self-check on ${page.slug ?? '?'} without external evidence`, {
-      slug: page.slug ?? null, outcome: 'self', ...search,
+      slug: page.slug ?? null, outcome: 'self', ...search, ...editCounts(opts, checked),
     });
     return { ...result, output: { ...output, content: checked.content } };
   } catch (err) {

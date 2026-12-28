@@ -113,3 +113,26 @@ it('高亮把原始正文指纹交给锚点校验', async () => {
   expect((await post({ pageSlug: 'topic', selection: current })).status).toBe(201);
   expect(mockCreate).toHaveBeenCalledWith(expect.any(Object), 'topic', current);
 });
+
+it('允许链接标签的可选位置，拒绝无效偏移', async () => {
+  const current = { ...selection, linkPoint: { offset: 5, inset: 1 } };
+  expect((await post({ pageSlug: 'topic', selection: current })).status).toBe(201);
+  expect(mockCreate).toHaveBeenCalledWith(expect.anything(), 'topic', current);
+  for (const linkPoint of [{ offset: -1, inset: 1 }, { offset: 2 }, { offset: 0, inset: 1.2 }]) {
+    expect((await post({ pageSlug: 'topic', selection: { ...selection, linkPoint } })).status).toBe(400);
+  }
+  expect(mockCreate).toHaveBeenCalledTimes(1);
+});
+
+
+it('选区末尾的链接位置也按相同规则校验并透传', async () => {
+  const linkPoint = { offset: 5, inset: 1, last: { offset: 9, inset: 0 } };
+  const current = { ...selection, linkPoint };
+  expect((await post({ pageSlug: 'topic', selection: current })).status).toBe(201);
+  expect(mockCreate).toHaveBeenCalledWith(expect.anything(), 'topic', current);
+  for (const last of [{ offset: -1, inset: 0 }, { offset: 9 }, { ...linkPoint }]) {
+    const input = { ...selection, linkPoint: { ...linkPoint, last } };
+    expect((await post({ pageSlug: 'topic', selection: input })).status).toBe(400);
+  }
+  expect(mockCreate).toHaveBeenCalledTimes(1);
+});

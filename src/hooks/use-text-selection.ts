@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, type RefObject } from 'react';
+import { linkTextPoint } from '@/lib/highlight-range';
+import type { LinkTextPoint } from '@/lib/contracts';
 import { useDistinctState } from './use-distinct-state';
 import {
   normalizeSelectionText,
@@ -41,6 +43,7 @@ export interface SelectionInfo {
    */
   rangeText: string | null;
   occurrence: number | null;
+  linkPoint?: LinkTextPoint;
 }
 
 /**
@@ -123,6 +126,7 @@ export function useTextSelection(
       // 高亮的块内坐标只在单块选区上计算。
       let rangeText: string | null = null;
       let occurrence: number | null = null;
+      let linkPoint: LinkTextPoint | undefined;
       if (singleBlock && blockEl) {
         // 一律用**可见**文本投影：`range.toString()` 不感知 CSS，跨 KaTeX 公式时
         // 会把隐藏的 MathML 与 LaTeX 源码一起吐出来（spec O6）。
@@ -148,6 +152,7 @@ export function useTextSelection(
             if (computed !== null) {
               rangeText = trimmed;
               occurrence = computed;
+              linkPoint = linkTextPoint(blockEl, startOffset + leading, trimmed.length);
             }
           }
         }
@@ -160,6 +165,7 @@ export function useTextSelection(
         singleBlock,
         rangeText,
         occurrence,
+        ...(linkPoint && { linkPoint }),
         rect: {
           top: domRect.top,
           left: domRect.left,

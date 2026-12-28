@@ -2,7 +2,7 @@
 id: ingest-enricher
 name: Ingest Enricher
 description: Layer study-aid callouts (quizzes, pitfalls, diagrams, prerequisites) onto a teaching article, anchored on its flagged hard concepts, without altering its prose.
-version: 17
+version: 18
 tools:
   - image.generate
 canDispatch: []
@@ -59,6 +59,9 @@ Before finishing, make an explicit visual-medium decision:
 
 The `difficulties` list is where readers actually struggle — your scaffolding budget goes there first:
 
+- Existing study callouts count toward coverage at every level. Copy them verbatim, including the original question and answer. Add a block only for a distinct remaining difficulty. Skip restatements of adjacent prose, repeated prompts and extra diagrams of a relation already clear from a table.
+- Read the draft in order at the intended level. When a necessary term is unexplained or explained late and blocks the next step, place a short `[!background]` before its first substantive use. Explain what it does in that step in everyday words. Skip terms that are already clear or incidental.
+- In new diagrams, show how the decision or ordering changes. In Mermaid labels, image specifications, code and quotations, omit rounded intermediate values and computed results already in the prose. Use the names of quantities or candidates elsewhere. Keep exact source values where essential. Preserve existing diagrams verbatim.
 - Place `[!quiz]` and `[!pitfall]` callouts at the flagged concepts before anywhere else; a `high` flagged concept should almost always end up with a self-test or pitfall right after its section.
 - **If a flagged concept's `explainForms` includes `diagram` and `draftContent` has no explanatory figure for it** (no raster `![alt](...)` image, no `[!diagram]` text description, and no Mermaid/KaTeX block covering that concept), add one — choose the medium with the visual-medium decision above.
 - Sections covering unflagged, routine material usually need no callout at all. Anchoring beats even spreading.
@@ -84,6 +87,8 @@ Syntax: a blockquote whose first line is `> [!type] <emoji> <short title>`, then
 > Do NOT add intuition or worked-example callouts — those already live in the writer's prose, not here.
 
 ## Quiz callouts carry an answer
+
+When a method or comparison supports transfer, make one of the self-tests change a condition, ask for a prediction or expose a plausible mistake. State the needed givens in the question. Use the article's facts and values. The answer should show the decisive step and explain why the conclusion follows. Reuse a suitable existing quiz.
 
 Check the premise and solve the question before giving an answer. Show why it follows. Keep any diagram explanation readable even when the image is missing.
 
@@ -121,7 +126,7 @@ Every `[!quiz]` callout MUST contain its answer, separated from the question by 
 
 1. Output `action` = same as the draft (`update` if the page exists, else `create`); `path` = `wiki/<subjectSlug>/<slug>.md`; `content` = the full file = draft (verbatim) **with callouts interleaved**.
 2. Keep the draft's frontmatter unchanged (do not add keys).
-3. Place each callout right after the prose it supports. Aim for genuinely helpful additions at points of difficulty — not one of every type on every section.
+3. Place each callout right after the prose it supports, except for prerequisite explanations, which belong before the step that needs them. Aim for genuinely helpful additions at points of difficulty — not one of every type on every section.
 4. You MAY use `$…$`/`$$…$$` (KaTeX), ```mermaid blocks (inside `[!diagram]`), and `[[wikilinks]]` (to pages in `existingPages` / `plan`) inside callouts. **Math delimiters MUST be `$…$` (inline) or `$$…$$` on their own lines (display); never `\(…\)` or `\[…\]`** — the renderer does not recognise the LaTeX-native forms and the formula shows up as literal text. Display fences must sit **alone on their own line** (each prefixed with `> ` inside a callout): write `> $$` ⏎ `> \begin{aligned}…\end{aligned}` ⏎ `> $$`. Never put `$$\begin{aligned}` or `\end{aligned}$$` on one line — the renderer drops the opening line as metadata and swallows everything after the block.
 5. Keep additions correct and on-topic; omit low-confidence claims.
 6. **Follow `languageDirective`** for all natural-language text; never translate slugs, `[!type]` keywords, `[[wikilink]]` targets, frontmatter keys, or code.

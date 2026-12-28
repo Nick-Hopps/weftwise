@@ -58,10 +58,11 @@ interface WikiReadingViewProps {
   slug: string;
   title: string;
   tags: string[];
-  sources: string[];
+  sources?: string[];
   created: string;
   updated: string;
   titleSlugMap: Record<string, string>;
+  slugTitles?: Record<string, string>;
   editHref: string;
   subjectSlug: string;
   backlinks: BacklinkItem[];
@@ -352,7 +353,10 @@ export default function WikiReadingView(props: WikiReadingViewProps) {
       clearTimeout(timer);
     };
   }, [props.content, explainCards.cards]);
-  const tocHeadings = useMemo(() => headings ?? extractArticleToc(props.content), [headings, props.content]);
+  const tocHeadings = useMemo(
+    () => headings ?? extractArticleToc(props.content, props.slugTitles),
+    [headings, props.content, props.slugTitles],
+  );
   // memo 化：renderMarkdown 的 useMemo 依赖它，每次渲染新建对象会让整篇正文重渲。
   const interactive = useMemo(
     () => ({

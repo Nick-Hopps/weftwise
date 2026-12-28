@@ -278,8 +278,8 @@ describe('ingest-verifier triage/apply 契约（核查正文 + apply mermaid 兜
     expect(triage).toMatch(/same query.*each occurrence/i);
     expect(apply).toMatch(/caption.*stand on its own/i);
   });
-  it('triage v3 同时核对来源、图注和正文范围，优先搜索高风险断言', () => {
-    expect(versionOf(triage)).toBe(3);
+  it('triage v5 同时核对来源、图注和正文范围，优先搜索高风险断言', () => {
+    expect(versionOf(triage)).toBe(5);
     expect(triage).not.toContain('Only consider claims inside');
     expect(triage).toMatch(/prose/i);
     expect(triage).toMatch(/captions/i);
@@ -369,4 +369,53 @@ it('增益只为有依据的链接标明先修或应用，普通背景保持中�
   expect(text).toMatch(/\[!background\] 应用.*Applications/);
   expect(text).toMatch(/first body line.*wikilink/i);
   expect(text).toMatch(/never infer.*order/i);
+});
+
+describe('采集文章的来源定位、增量保留与迁移练习', () => {
+  it.each([['ingest-writer', 14], ['ingest-writer-section', 8]] as const)(
+    '%s 让读者在数字附近核对出处，区分说明性示例和实测结果', (id, version) => {
+      const text = readSkill(id);
+      expectAtLeastVersion(text, version);
+      expect(text).toMatch(/locat(or|ion).*table.*(value|claim|result)/i);
+      expect(text).toMatch(/never invent.*(locator|reference)/i);
+      expect(text).toMatch(/teaching example.*(measured|reported)/i);
+      expect(text).toMatch(/prerequisite.*first use/i);
+      expect(text).toMatch(/secondary terms.*(headings|captions)/i);
+      expect(text).toMatch(/full precision.*round/i);
+      expect(text).toMatch(/intermediate.*(decision|choice)/i);
+    },
+  );
+  it('大纲指定首次解释位置和各节的证据分工', () => {
+    const text = readSkill('ingest-writer-outline');
+    expectAtLeastVersion(text, 6);
+    expect(text).toMatch(/first use.*(meaning|role)/i);
+    expect(text).toMatch(/section.*owns.*comparison/i);
+    expect(text).toMatch(/brief.*prerequisite.*first/i);
+  });
+  it('增量合并区分保留与新增，保留有效题干和资产', () => {
+    const text = readSkill('ingest-writer');
+    expect(text).toMatch(/existing.*quiz.*verbatim/i);
+    expect(text).toMatch(/image.*(path|URL).*caption/i);
+    expect(text).toMatch(/smallest.*change/i);
+    expect(text).toMatch(/brief.*(evidence|source)/i);
+  });
+  it('已有练习计入覆盖，新题需要可解的变化和推理', () => {
+    const text = readSkill('ingest-enricher');
+    expectAtLeastVersion(text, 18);
+    expect(text).toMatch(/existing.*callouts.*count/i);
+    expect(text).toMatch(/transfer.*(condition|assumption)/i);
+    expect(text).toMatch(/answer.*decisive step/i);
+    expect(text).toMatch(/verbatim.*question/i);
+    expect(text).toMatch(/\[!background\].*before.*first/i);
+    expect(text).toMatch(/Mermaid.*rounded.*(values|results).*prose/i);
+    expect(text).toMatch(/except.*prerequisite.*before/i);
+  });
+
+  it('分节推导给出能走完的迭代例子，不能假定关键中间结果', () => {
+    const outline = readSkill('ingest-writer-outline');
+    const section = readSkill('ingest-writer-section');
+    expect(outline).toMatch(/iterative.*inputs.*stopping rule/i);
+    expect(section).toMatch(/iterative.*completion.*successive decisions/i);
+    expect(section).toMatch(/derive the final result.*starting inputs/i);
+  });
 });

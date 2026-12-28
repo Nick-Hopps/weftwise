@@ -1,10 +1,11 @@
 import type { Root, RootContent } from 'mdast';
 import { createArticleParser } from '@/lib/article-toc';
-import { normalizeMathDelimiters } from '@/lib/math-delimiters';
+import { normalizeMathDelimiters, normalizeMathWithOffsets } from '@/lib/math-delimiters';
 import type { WebSearchResult } from '../../search/web-search';
+import { digit } from '../../sources/numeric-boundary';
 import { parseFrontmatter } from '../../wiki/frontmatter';
 import { extractWikiLinks } from '../../wiki/wikilinks';
-import { findStatement, formulaText, lineStart, uniqueExcerptStart, VerificationExcerpts, withoutMathComments } from './verification-excerpts';
+import { findStatement, formulaText, lineStart, preceding, uniqueExcerptStart, VerificationExcerpts, withoutMathComments } from './verification-excerpts';
 
 export interface ClaimEvidence {
   query: string;
@@ -17,6 +18,8 @@ interface VerificationDraft {
   content?: string;
   relevantChunks?: Array<{ text?: string }>;
 }
+
+type VerificationStage = 'self' | 'triage' | ClaimEvidence[];
 
 interface Edit {
   before: string;
@@ -32,6 +35,8 @@ interface Replacement extends EditRange { text: string; sourced: boolean; snippe
 interface Expression { raw: string; obscuresText: boolean }
 
 const parser = createArticleParser(true);
+const numericLiteral = new RegExp(digit.source + '+(?:[.,]' + digit.source + '+)*', 'gu');
+const inWord = new RegExp("(?<=\\p{Script=Latin}|" + digit.source + ")['’](?=\\p{Script=Latin})", 'gu');
 const sentences = new Intl.Segmenter('zh', { granularity: 'sentence' });
 
 function mathExpression(body: string, node: Extract<RootContent, { type: 'math' | 'inlineMath' }>): Expression {
@@ -60,7 +65,7 @@ function checkMath(before: Expression[], after: Expression[]) {
 
 /** 纯数字等式也可能是完整原文。单个数字或百分比在无关材料中出现不算依据。 */
 function isStatement(value: string): boolean {
-  return /\p{L}/u.test(value) || (value.match(/\p{N}+(?:[.,]\p{N}+)*/gu)?.length ?? 0) > 1;
+  return /\p{L}/u.test(value) || (value.match(numericLiteral)?.length ?? 0) > 1;
 }
 
 /** 图注和标签可改。用整篇正文识别跨越替换边界的地址与代码。 */
@@ -248,7 +253,7 @@ const closingQuote = new Map([['“', '”'], ['‘', '’'], ['「', '」'], ['
 
 /** 同一段内按引号类型配对。保留原始偏移，不让嵌套的引号、英文撇号或尺寸符号截短引文。 */
 function* quotedRanges(block: string) {
-  const masked = block.replace(/(?<=[\p{Script=Latin}\p{N}])['’](?=\p{Script=Latin})/gu, 'ʼ');
+  const masked = block.replace(inWord, 'ʼ');
   const marks = masked.matchAll(/[“”‘’「」『』«»"']/gu);
   for (const [close, group] of Map.groupBy(marks, ([ch]) => closingQuote.get(ch) ?? ch)) {
     const opened: number[] = [];
@@ -263,8 +268,8 @@ function* quotedRanges(block: string) {
       remaining[i] = Math.max(0, remaining[i + 1] + (opening ? -1 : 1));
     }
     for (const [i, { 0: mark, index }] of group.entries()) {
-      const prev = block[index - 1] ?? '';
-      const unit = straight && /\p{N}/u.test(prev);
+      const prev = preceding(block, index);
+      const unit = straight && digit.test(prev);
       const single = mark === "'" || mark === '’';
       if (opened.length && single && /^\d{2}s\b/i.test(block.slice(index + 1, index + 5))) continue;
       if (mark !== close || (straight && (!opened.length || startsWord(index)))) {
@@ -326,7 +331,7 @@ function checkVerbatim(
       // 引号和引导冒号按同一种文字判断。排版标记不能把直接引语变成可订正的称谓。
       let prefix = start - 1;
       while (prefix >= 0 && /[\s*_~]/u.test(text[prefix])) prefix--;
-      const claim = /[\p{N}。！？.!?；;，,]/u.test(statement) || /[:：]/.test(text[prefix] ?? '');
+      const claim = digit.test(statement) || /[。！？.!?；;，,]/u.test(statement) || /[:：]/.test(text[prefix] ?? '');
       protectRange(visible ? offsets.starts[start] : start, visible ? offsets.ends[end - 1] : end,
         statement, claim ? 'claim' : 'label');
     }
@@ -383,7 +388,7 @@ function webCitations(edit: Edit, evidence: ClaimEvidence[], excerpts: Verificat
 }
 
 function checkLocal(
-  edit: Edit, body: string, sources: string[], stage: 'triage' | 'self', start: number, callouts: EditRange[],
+  edit: Edit, body: string, sources: Array<{ text: string }>, stage: 'triage' | 'self', start: number, callouts: EditRange[],
   excerpts: VerificationExcerpts,
 ): string {
   const { kind, quote, before, after } = edit;
@@ -391,7 +396,7 @@ function checkLocal(
   if (stage === 'self' && kind === undefined && quote === undefined) return after;
   if (typeof quote !== 'string' || !quote.trim()) throw new Error('Missing local evidence');
   const includesQuote = (text: string) => excerpts.has(text, quote);
-  const inSource = sources.some(includesQuote);
+  const inSource = sources.some(chunk => excerpts.hasSource(chunk, quote));
   switch (kind) {
     case 'source':
       if (inSource && (!includesQuote(before) || includesQuote(after))) return after;
@@ -428,18 +433,25 @@ function checkLocal(
 export function applyVerificationEdits(
   page: VerificationDraft,
   edits: unknown,
-  stage: 'self' | 'triage' | ClaimEvidence[],
-): { content: string; cited: WebSearchResult[]; ranges: EditRange[] } {
+  stage: VerificationStage,
+) {
+  return verifyBatch(page, edits, stage);
+}
+
+function verifyBatch(
+  page: VerificationDraft, edits: unknown, stage: VerificationStage,
+  recovery?: { body: string; original: ReturnType<typeof verificationStructure>; excerpts: VerificationExcerpts },
+): { content: string; cited: WebSearchResult[]; ranges: EditRange[]; accepted: number } {
   if (!Array.isArray(edits)) throw new Error('Invalid verification edits');
   const content = page.content ?? '';
   const cited: WebSearchResult[] = [];
-  if (!edits.length) return { content, cited, ranges: [] };
-  const { body } = parseFrontmatter(content);
-  const original = verificationStructure(body);
-  const excerpts = new VerificationExcerpts();
+  if (!edits.length) return { content, cited, ranges: [], accepted: 0 };
+  const body = recovery?.body ?? parseFrontmatter(content).body;
+  const original = recovery?.original ?? verificationStructure(body);
+  const excerpts = recovery?.excerpts ?? new VerificationExcerpts();
   excerpts.prose(body, original.tree);
   const { callouts } = original;
-  const sources = (page.relevantChunks ?? []).flatMap(chunk => typeof chunk?.text === 'string' ? [chunk.text] : []);
+  const sources = (page.relevantChunks ?? []).filter((chunk): chunk is { text: string } => typeof chunk?.text === 'string');
   const replacements = edits.map((edit: Edit) => {
     if (typeof edit?.before !== 'string' || typeof edit.after !== 'string') {
       throw new Error('Invalid verification replacement');
@@ -475,8 +487,16 @@ export function applyVerificationEdits(
   }
   result += body.slice(offset);
   const revised = verificationStructure(result);
+  // 局部恢复只处理块内订正。不得借改换行或容器将相邻未采用的文字带入修订。
+  if (recovery) {
+    if (!sameBlocks(original.tree, revised.tree, replacements)
+      || (original.written.tree !== original.tree || revised.written.tree !== revised.tree)
+        && !sameBlocks(original.written.tree, revised.written.tree)) {
+      throw new Error('Partial verification cannot restructure the article');
+    }
+  }
   excerpts.prose(result, revised.tree);
-  checkVerbatim(body, result, original, revised, replacements, sources, excerpts);
+  checkVerbatim(body, result, original, revised, replacements, sources.map(chunk => chunk.text), excerpts);
   checkProtectedParts(original, revised, Array.isArray(stage));
   if (original.tree !== original.written.tree || revised.tree !== revised.written.tree) {
     checkProtectedParts(original.written, revised.written, Array.isArray(stage));
@@ -498,8 +518,12 @@ export function applyVerificationEdits(
         !== revised.normalized.slice(next.start, next.divider);
     })) throw new Error('Verification cannot change the first written answer boundary');
   }
-  const ranges = replacements.map(({ start, end }) => ({ start, end }));
-  return { content: content.slice(0, content.length - body.length) + result, cited, ranges };
+  // 局部恢复不能凭原样返回的本地建议宣称已有订正或排除后续外查。
+  // 网页核查保留原句时仍会补充证据。整批通过时沿用原来的防重复外查规则。
+  const effective = Array.isArray(stage) ? replacements
+    : replacements.filter(({ start, end, text }) => body.slice(start, end) !== text);
+  const ranges = (recovery ? effective : replacements).map(({ start, end }) => ({ start, end }));
+  return { content: content.slice(0, content.length - body.length) + result, cited, ranges, accepted: effective.length };
 }
 
 function checkProtectedParts(
@@ -511,5 +535,115 @@ function checkProtectedParts(
     || mermaid.some((part, i) => part !== revised.mermaid[i]
       && !(web && allowedMermaidEdit(part, revised.mermaid[i])))) {
     throw new Error('Verification cannot alter links, code, HTML or metadata');
+  }
+}
+
+/** 按编辑长度平移顶层块边界。容器内部只允许改内容，不能搬动列表项、题目分隔线或表格行。 */
+function sameBlocks(before: Root | RootContent, after: Root | RootContent, edits?: Replacement[]): boolean {
+  if (before.type !== after.type) return false;
+  if (before.type === 'heading' && after.type === 'heading') return before.depth === after.depth;
+  if (before.type === 'list' && after.type === 'list'
+    && (before.ordered !== after.ordered || before.start !== after.start)) return false;
+  if (before.type !== 'root' && before.type !== 'blockquote' && before.type !== 'list' && before.type !== 'listItem'
+    && before.type !== 'footnoteDefinition' && before.type !== 'table' && before.type !== 'tableRow') return true;
+  if (!('children' in after) || before.children.length !== after.children.length) return false;
+  let delta = 0, cursor = 0;
+  return before.children.every((node, index) => {
+    const other = after.children[index];
+    if (edits) {
+      if (node.position!.start.offset! + delta !== other.position!.start.offset) return false;
+      const end = node.position!.end.offset!;
+      while (cursor < edits.length && edits[cursor].start < end) {
+        const edit = edits[cursor++];
+        delta += edit.text.length - (edit.end - edit.start);
+      }
+      if (end + delta !== other.position!.end.offset) return false;
+    }
+    return sameBlocks(node, other);
+  });
+}
+
+/** 最坏情况下每组都要重验全文。仅对失败后的同步恢复设限，不限制整批通过的正常修订。 */
+const MAX_RECOVERY_EDITS = 32;
+
+function independentGroups(
+  body: string, original: ReturnType<typeof verificationStructure>, edits: Edit[], stage: VerificationStage,
+) {
+  // 同一段落、列表、引用（含整道题）、围栏或表格不能拆开。原稿和写入稿都要能定位。
+  const positions = original.tree === original.written.tree ? undefined : normalizeMathWithOffsets(body);
+  const blocks = (tree: Root, offsets?: typeof positions) => tree.children.map(node => {
+    const start = node.position!.start.offset!, end = node.position!.end.offset!;
+    return { start: offsets ? offsets.start(start) : start, end: offsets ? offsets.end(end) : end };
+  });
+  const raw = blocks(original.tree);
+  const written = positions ? blocks(original.written.tree, positions) : raw;
+  const excerpts = new VerificationExcerpts();
+  excerpts.prose(body, original.tree);
+
+  const located = [];
+  for (const edit of edits) {
+    if (typeof edit?.before !== 'string' || typeof edit.after !== 'string') return [];
+    if (Array.isArray(stage)) {
+      if (!Array.isArray(edit.citations)) return [];
+    } else if (typeof edit.quote !== 'string' || typeof edit.kind !== 'string'
+      || !['source', 'calculation', 'conflict', 'aid'].includes(edit.kind)) return [];
+    const start = uniqueExcerptStart(body, edit.before, excerpts);
+    if (start < 0) return [];
+    const contains = (block: EditRange) => block.start <= start && start + edit.before.length <= block.end;
+    const block = raw.find(contains), finalBlock = written.find(contains);
+    if (!block || !finalBlock) return [];
+    const queries = Array.isArray(stage)
+      ? stage.filter(item => item.excerpt === edit.before).map(item => item.query.trim()) : [];
+    // 只把读取了被改块的建议与它相连。多条修订均引用同一张未动的表时，仍各自校验。
+    const quote = !Array.isArray(stage) && edit.kind !== 'source' && typeof edit.quote === 'string' ? edit.quote : '';
+    const reads = (range: EditRange) => {
+      if (!quote) return false;
+      const found = body.indexOf(quote, Math.max(0, range.start - quote.length + 1));
+      return found !== -1 && found < range.end;
+    };
+    located.push({ edit, block, finalBlock, queries, reads });
+  }
+
+  // 后出现的计算前提可能同时关联两组，合并所有直接或间接依赖，不依赖候选顺序。
+  let groups: (typeof located)[] = [];
+  for (const item of located) {
+    const connected = groups.filter(group => group.some(other =>
+      item.block === other.block || item.finalBlock === other.finalBlock
+      || item.queries.some(query => other.queries.includes(query))
+      || item.reads(other.block) || other.reads(item.block)
+      || item.reads(other.finalBlock) || other.reads(item.finalBlock)));
+    groups = groups.filter(group => !connected.includes(group));
+    groups.push([...connected.flat(), item]);
+  }
+  return groups.map(group => group.map(item => item.edit));
+}
+
+/** 优先整批严格校验。失败时只恢复有独立位置和证据的结构化建议，最后按原顺序重验合稿。 */
+export function applyIndependentVerificationEdits(page: VerificationDraft, edits: unknown, stage: VerificationStage) {
+  try {
+    const result = applyVerificationEdits(page, edits, stage);
+    return { ...result, rejected: result.ranges.length - result.accepted };
+  } catch (error) {
+    if (!Array.isArray(edits) || edits.length < 2 || edits.length > MAX_RECOVERY_EDITS) throw error;
+    const { body } = parseFrontmatter(page.content ?? '');
+    const original = verificationStructure(body);
+    const groups = independentGroups(body, original, edits, stage);
+    if (groups.length < 2) throw error;
+    // 各组复核同一份原料，正文和长来源的可见位置在本次恢复内复用。
+    const recovery = { body, original, excerpts: new VerificationExcerpts() };
+    const accepted = new Set<Edit>();
+    for (const group of groups) {
+      try {
+        verifyBatch(page, group, stage, recovery);
+        for (const edit of group) accepted.add(edit);
+      } catch {
+        // 此组及其所有依赖保留原稿，不登记范围和网页。
+      }
+    }
+    if (!accepted.size || accepted.size === edits.length) throw error;
+    const kept = edits.filter(edit => accepted.has(edit));
+    const result = verifyBatch(page, kept, stage, recovery);
+    if (!result.accepted) throw error;
+    return { ...result, rejected: edits.length - result.accepted };
   }
 }

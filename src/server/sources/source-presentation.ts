@@ -1,4 +1,5 @@
 import type { Source } from '@/lib/contracts';
+import { SOURCE_TITLE_MAX_LENGTH } from '@/lib/source-label';
 
 /** 生成可重建的 SQLite 展示缓存。网页正文和分块只保存在来源侧车。 */
 export function sourceMetadataForIndex(sidecar: object): string {
@@ -19,7 +20,7 @@ export function sourceMetadataForIndex(sidecar: object): string {
  * 网页快照 Source 由 finalize 阶段写入，普通上传文件则没有。读取方按
  * 「展示字段 → 各自的回退（hostname / filename）」解析，绝不因渲染列表联网或读盘。
  */
-export const SOURCE_TITLE_MAX_LENGTH = 300;
+export { SOURCE_TITLE_MAX_LENGTH };
 export const SOURCE_DESCRIPTION_MAX_LENGTH = 1000;
 
 export interface SourcePresentation {

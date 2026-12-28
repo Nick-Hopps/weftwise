@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import * as pagesRepo from '@/server/db/repos/pages-repo';
+import { readPageSourceInfo, sourceLabel } from '@/server/sources/source-reader';
 import { readingMetrics } from '@/lib/reading-metrics';
 import { searchExcerpt } from '@/server/wiki/search-preview';
 import { readPageInSubject, readPageRawInSubject } from '@/server/wiki/wiki-store';
@@ -109,12 +110,16 @@ export async function GET(
   }
   const doc = readPageInSubject(subject.slug, slug);
 
+  const meta = request.nextUrl.searchParams.get('view') === 'meta';
+  const fields = doc?.frontmatter;
+  const sourceInfo = readPageSourceInfo(subject, slug, fields?.sources ?? []);
   const detail = {
-    frontmatter: doc?.frontmatter ?? null,
+    frontmatter: meta && fields ? { ...fields, sources: fields.sources.map(sourceLabel) } : fields ?? null,
+    ...(sourceInfo.length && { sourceInfo }),
     outgoing: outgoing.map(({ subjectId, slug, title }) => ({ subjectId, slug, title })),
     backlinks: backlinks.map(({ subjectId, slug, title }) => ({ subjectId, slug, title })),
   };
-  if (request.nextUrl.searchParams.get('view') === 'meta') {
+  if (meta) {
     return NextResponse.json({
       slug,
       subjectId: subject.id,

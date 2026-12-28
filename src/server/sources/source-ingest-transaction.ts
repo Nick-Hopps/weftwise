@@ -277,14 +277,14 @@ export function persistUrlSourceOnly(input: PersistUrlSourceOnlyInput): PersistU
 export function persistIngestSnapshots<T>(
   job: Pick<Job, 'id' | 'attemptCount'>,
   subject: Pick<Subject, 'id' | 'slug'>,
-  build: (save: (filename: string, content: string, presentation?: SourcePresentation) => SavedSourceResult) => T,
+  build: (save: (filename: string, content: string, presentation?: SourcePresentation, snapshotUrl?: string) => SavedSourceResult) => T,
 ): T | undefined {
   const snapshots: SavedSourceResult[] = [];
   let plan: T | undefined;
   try {
     writeForAttempt(job.id, job.attemptCount, () => {
-      plan = build((filename, content, presentation) => {
-        const saved = saveRawSource(subject, filename, content, { presentation });
+      plan = build((filename, content, presentation, snapshotUrl) => {
+        const saved = saveRawSource(subject, filename, content, { presentation, snapshotUrl });
         snapshots.push(saved);
         return saved;
       });

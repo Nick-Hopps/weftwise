@@ -1,0 +1,1424 @@
+{
+  "sample": "2026-12-28",
+  "base": "6239f3cf35909a57e1c2e565a8d7efcc1d429d84",
+  "route": "codex-cli / gpt-6.3-astra",
+  "dimensions": [
+    "difficultyExposition",
+    "workedExamples",
+    "stepContinuity",
+    "termDefinition",
+    "structure"
+  ],
+  "task": "npm run eval:comprehensibility",
+  "candidate": "writer5",
+  "method": [
+    "四个对齐的公开资料任务。两篇 Transformer 笔记、BERT 掩码笔记及同页的追问。另有合成增量样本，仅参与完整性核对。",
+    "每个任务共用逐字一致的规划、资料分块和更新前文章。评估脚本、模型、语言、增强深度不变，依次用正序、反序、后两份在前的顺序评分。每次独立评分，满分 5 分。",
+    "同一成稿重复打分，不能当作独立的多篇样本。模型既参与写作也参与评分。没有真实搜索、外部工具、生图或付费 API。",
+    "初次调整先生成写作与增强稿，随后复用这两份断点测试最终自检。第三组到第四组复用同一初稿，仅重跑增强和自检。",
+    "比较正文长度时按去掉页头后的 UTF-16 码元计数。题目身份根据阅读器的 ID 和指纹确认，问答逐字保留另行计数。",
+    "最后的候选只改分节大纲与分节写作。重新生成两个分节任务，另三个不使用分节技能的任务保留相同输出并核对文件摘要。四份公开稿均重新评分。"
+  ],
+  "fixtures": {
+    "masking": {
+      "slug": "bert-mlm-masking-strategy",
+      "action": "create",
+      "plan": "03d9ca1cf1ef6f32c330f3beb007542e36412935cfb07b8e8bb64aa44c6f7eed",
+      "chunks": "8d2e4013808e4809e92f59859729ec64e8abc63d86c21392fe9fe17711a8aa55",
+      "previous": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "translation": {
+      "slug": "transformer-training-and-decoding",
+      "action": "create",
+      "plan": "e17dffbc3ff412ca13cb28f1b6555c51dfdb0d0dbde75863ffa694e1fa0628fa",
+      "chunks": "e979efdd4a250275a2808a23e462324cf132757054eda26b59b37dbe9b5ad893",
+      "previous": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "brief": {
+      "slug": "bert-mlm-masking-strategy",
+      "action": "update",
+      "plan": "c2441b5459e0e07ae9c6a03c47eb8fc487cdc9e292afced230915cfd698762b7",
+      "chunks": "ef32d85a0b1de5fadef975b3c9d4a266e0488db95982d72f080855decc733860",
+      "previous": "3d60385fd6372e6c4233df329f9cf262d4483edf696ef7bf29e5504c4e617bb8"
+    },
+    "parsing": {
+      "slug": "transformer-constituency-parsing",
+      "action": "create",
+      "plan": "4211a4a0f9dc6a88e7db0d6bf56c888a238db62a3f3d7a42324968507b7f59b1",
+      "chunks": "3c93cb0870178bdb92f7ec237606724a51ac92f5a4959bb848e6a1f4616ce684",
+      "previous": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "update": {
+      "slug": "arrival-and-response",
+      "action": "update",
+      "plan": "61969c57253609ce7ed10b6c5d9d53ee92cc1e99e154620d6fe5eb63ddb2fb45",
+      "chunks": "687fcba60a19a82745fb21ce4967cd3977701a4df1b634e9c09b07041d833aab",
+      "previous": "4031a455877c5851c41e102c0f1d739380df6a0359ddd81390666d231aafea6b"
+    }
+  },
+  "results": {
+    "baseline": {
+      "name": "修前",
+      "mean": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4,
+        "structure": 5,
+        "overall": 4.8
+      },
+      "perPage": {
+        "masking": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5,
+          "overall": 4.8
+        },
+        "translation": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5,
+          "overall": 4.8
+        },
+        "brief": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5,
+          "overall": 4.8
+        },
+        "parsing": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5,
+          "overall": 4.8
+        }
+      },
+      "runs": [
+        {
+          "label": "baseline-1",
+          "pages": [
+            {
+              "slug": "masking",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "translation",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "brief",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "parsing",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            }
+          ],
+          "summary": {
+            "pageCount": 4,
+            "byDimension": {
+              "difficultyExposition": 5,
+              "workedExamples": 5,
+              "stepContinuity": 5,
+              "termDefinition": 4,
+              "structure": 5
+            },
+            "overall": 4.8
+          }
+        },
+        {
+          "label": "baseline-2",
+          "pages": [
+            {
+              "slug": "parsing",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "brief",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "translation",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "masking",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            }
+          ],
+          "summary": {
+            "pageCount": 4,
+            "byDimension": {
+              "difficultyExposition": 5,
+              "workedExamples": 5,
+              "stepContinuity": 5,
+              "termDefinition": 4,
+              "structure": 5
+            },
+            "overall": 4.8
+          }
+        },
+        {
+          "label": "baseline-3",
+          "pages": [
+            {
+              "slug": "brief",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "parsing",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "masking",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "translation",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            }
+          ],
+          "summary": {
+            "pageCount": 4,
+            "byDimension": {
+              "difficultyExposition": 5,
+              "workedExamples": 5,
+              "stepContinuity": 5,
+              "termDefinition": 4,
+              "structure": 5
+            },
+            "overall": 4.8
+          }
+        }
+      ]
+    },
+    "writer2": {
+      "name": "首次调整",
+      "mean": {
+        "difficultyExposition": 4.8333,
+        "workedExamples": 5,
+        "stepContinuity": 4.9167,
+        "termDefinition": 4.0833,
+        "structure": 5,
+        "overall": 4.7667
+      },
+      "perPage": {
+        "masking": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5,
+          "overall": 4.8
+        },
+        "translation": {
+          "difficultyExposition": 4.3333,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5,
+          "overall": 4.6667
+        },
+        "brief": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5,
+          "overall": 4.8
+        },
+        "parsing": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 4.6667,
+          "termDefinition": 4.3333,
+          "structure": 5,
+          "overall": 4.8
+        }
+      },
+      "runs": [
+        {
+          "label": "writer2-1",
+          "pages": [
+            {
+              "slug": "masking",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "translation",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "brief",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "parsing",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 4,
+                "termDefinition": 5,
+                "structure": 5
+              }
+            }
+          ],
+          "summary": {
+            "pageCount": 4,
+            "byDimension": {
+              "difficultyExposition": 5,
+              "workedExamples": 5,
+              "stepContinuity": 4.75,
+              "termDefinition": 4.25,
+              "structure": 5
+            },
+            "overall": 4.8
+          }
+        },
+        {
+          "label": "writer2-2",
+          "pages": [
+            {
+              "slug": "parsing",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "brief",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "translation",
+              "scores": {
+                "difficultyExposition": 4,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "masking",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            }
+          ],
+          "summary": {
+            "pageCount": 4,
+            "byDimension": {
+              "difficultyExposition": 4.75,
+              "workedExamples": 5,
+              "stepContinuity": 5,
+              "termDefinition": 4,
+              "structure": 5
+            },
+            "overall": 4.75
+          }
+        },
+        {
+          "label": "writer2-3",
+          "pages": [
+            {
+              "slug": "brief",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "parsing",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "masking",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "translation",
+              "scores": {
+                "difficultyExposition": 4,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            }
+          ],
+          "summary": {
+            "pageCount": 4,
+            "byDimension": {
+              "difficultyExposition": 4.75,
+              "workedExamples": 5,
+              "stepContinuity": 5,
+              "termDefinition": 4,
+              "structure": 5
+            },
+            "overall": 4.75
+          }
+        }
+      ]
+    },
+    "writer3": {
+      "name": "补先修术语和中间步骤",
+      "mean": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 4.5833,
+        "termDefinition": 4.3333,
+        "structure": 5,
+        "overall": 4.7833
+      },
+      "perPage": {
+        "masking": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5,
+          "overall": 4.8
+        },
+        "translation": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 4.3333,
+          "termDefinition": 4.3333,
+          "structure": 5,
+          "overall": 4.7333
+        },
+        "brief": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5,
+          "overall": 4.8
+        },
+        "parsing": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 4,
+          "termDefinition": 5,
+          "structure": 5,
+          "overall": 4.8
+        }
+      },
+      "runs": [
+        {
+          "label": "writer3-1",
+          "pages": [
+            {
+              "slug": "masking",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "translation",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 4,
+                "termDefinition": 5,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "brief",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "parsing",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 4,
+                "termDefinition": 5,
+                "structure": 5
+              }
+            }
+          ],
+          "summary": {
+            "pageCount": 4,
+            "byDimension": {
+              "difficultyExposition": 5,
+              "workedExamples": 5,
+              "stepContinuity": 4.5,
+              "termDefinition": 4.5,
+              "structure": 5
+            },
+            "overall": 4.8
+          }
+        },
+        {
+          "label": "writer3-2",
+          "pages": [
+            {
+              "slug": "parsing",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 4,
+                "termDefinition": 5,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "brief",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "translation",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 4,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "masking",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            }
+          ],
+          "summary": {
+            "pageCount": 4,
+            "byDimension": {
+              "difficultyExposition": 5,
+              "workedExamples": 5,
+              "stepContinuity": 4.5,
+              "termDefinition": 4.25,
+              "structure": 5
+            },
+            "overall": 4.75
+          }
+        },
+        {
+          "label": "writer3-3",
+          "pages": [
+            {
+              "slug": "brief",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "parsing",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 4,
+                "termDefinition": 5,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "masking",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "translation",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            }
+          ],
+          "summary": {
+            "pageCount": 4,
+            "byDimension": {
+              "difficultyExposition": 5,
+              "workedExamples": 5,
+              "stepContinuity": 4.75,
+              "termDefinition": 4.25,
+              "structure": 5
+            },
+            "overall": 4.8
+          }
+        }
+      ]
+    },
+    "writer4": {
+      "name": "流程图不重复写近似值",
+      "mean": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 4.5833,
+        "termDefinition": 4.25,
+        "structure": 5,
+        "overall": 4.7667
+      },
+      "perPage": {
+        "masking": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5,
+          "overall": 4.8
+        },
+        "translation": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 4.3333,
+          "termDefinition": 4,
+          "structure": 5,
+          "overall": 4.6667
+        },
+        "brief": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5,
+          "overall": 4.8
+        },
+        "parsing": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 4,
+          "termDefinition": 5,
+          "structure": 5,
+          "overall": 4.8
+        }
+      },
+      "runs": [
+        {
+          "label": "writer4-1",
+          "pages": [
+            {
+              "slug": "masking",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "translation",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 4,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "brief",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "parsing",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 4,
+                "termDefinition": 5,
+                "structure": 5
+              }
+            }
+          ],
+          "summary": {
+            "pageCount": 4,
+            "byDimension": {
+              "difficultyExposition": 5,
+              "workedExamples": 5,
+              "stepContinuity": 4.5,
+              "termDefinition": 4.25,
+              "structure": 5
+            },
+            "overall": 4.75
+          }
+        },
+        {
+          "label": "writer4-2",
+          "pages": [
+            {
+              "slug": "parsing",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 4,
+                "termDefinition": 5,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "brief",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "translation",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 4,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "masking",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            }
+          ],
+          "summary": {
+            "pageCount": 4,
+            "byDimension": {
+              "difficultyExposition": 5,
+              "workedExamples": 5,
+              "stepContinuity": 4.5,
+              "termDefinition": 4.25,
+              "structure": 5
+            },
+            "overall": 4.75
+          }
+        },
+        {
+          "label": "writer4-3",
+          "pages": [
+            {
+              "slug": "brief",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "parsing",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 4,
+                "termDefinition": 5,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "masking",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "translation",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            }
+          ],
+          "summary": {
+            "pageCount": 4,
+            "byDimension": {
+              "difficultyExposition": 5,
+              "workedExamples": 5,
+              "stepContinuity": 4.75,
+              "termDefinition": 4.25,
+              "structure": 5
+            },
+            "overall": 4.8
+          }
+        }
+      ]
+    },
+    "writer5": {
+      "name": "分节迭代示例走到结束",
+      "mean": {
+        "difficultyExposition": 4.75,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4.25,
+        "structure": 5,
+        "overall": 4.8
+      },
+      "perPage": {
+        "masking": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5,
+          "overall": 4.8
+        },
+        "translation": {
+          "difficultyExposition": 4,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 5,
+          "structure": 5,
+          "overall": 4.8
+        },
+        "brief": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5,
+          "overall": 4.8
+        },
+        "parsing": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5,
+          "overall": 4.8
+        }
+      },
+      "runs": [
+        {
+          "label": "writer5-1",
+          "pages": [
+            {
+              "slug": "masking",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "translation",
+              "scores": {
+                "difficultyExposition": 4,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 5,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "brief",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "parsing",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            }
+          ],
+          "summary": {
+            "pageCount": 4,
+            "byDimension": {
+              "difficultyExposition": 4.75,
+              "workedExamples": 5,
+              "stepContinuity": 5,
+              "termDefinition": 4.25,
+              "structure": 5
+            },
+            "overall": 4.8
+          }
+        },
+        {
+          "label": "writer5-2",
+          "pages": [
+            {
+              "slug": "parsing",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "brief",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "translation",
+              "scores": {
+                "difficultyExposition": 4,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 5,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "masking",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            }
+          ],
+          "summary": {
+            "pageCount": 4,
+            "byDimension": {
+              "difficultyExposition": 4.75,
+              "workedExamples": 5,
+              "stepContinuity": 5,
+              "termDefinition": 4.25,
+              "structure": 5
+            },
+            "overall": 4.8
+          }
+        },
+        {
+          "label": "writer5-3",
+          "pages": [
+            {
+              "slug": "brief",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "parsing",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "masking",
+              "scores": {
+                "difficultyExposition": 5,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 4,
+                "structure": 5
+              }
+            },
+            {
+              "slug": "translation",
+              "scores": {
+                "difficultyExposition": 4,
+                "workedExamples": 5,
+                "stepContinuity": 5,
+                "termDefinition": 5,
+                "structure": 5
+              }
+            }
+          ],
+          "summary": {
+            "pageCount": 4,
+            "byDimension": {
+              "difficultyExposition": 4.75,
+              "workedExamples": 5,
+              "stepContinuity": 5,
+              "termDefinition": 4.25,
+              "structure": 5
+            },
+            "overall": 4.8
+          }
+        }
+      ]
+    }
+  },
+  "metrics": {
+    "baseline": {
+      "aggregate": {
+        "body": 103788,
+        "tokens": 66297,
+        "quizCount": 67,
+        "answers": 67,
+        "diagrams": 26,
+        "aids": 124,
+        "aidLength": 21510,
+        "formula": 840,
+        "table": 50,
+        "headings": 110,
+        "duplicateParagraphs": 1
+      },
+      "items": {
+        "masking": {
+          "body": 18495,
+          "tokens": 11755,
+          "quizCount": 17,
+          "answers": 17,
+          "diagrams": 8,
+          "aids": 34,
+          "aidLength": 5971,
+          "formula": 92,
+          "table": 9,
+          "headings": 31,
+          "duplicateParagraphs": 0,
+          "sha256": "a927ac50624fce4a070955d4b144591cd54a0876c8427551646d1f3c77848917",
+          "urls": [
+            "https://aclanthology.org/N19-1423.pdf"
+          ],
+          "links": [],
+          "mermaid": 7,
+          "stage": [
+            "unverified"
+          ]
+        },
+        "translation": {
+          "body": 37372,
+          "tokens": 23685,
+          "quizCount": 15,
+          "answers": 15,
+          "diagrams": 5,
+          "aids": 27,
+          "aidLength": 4664,
+          "formula": 490,
+          "table": 17,
+          "headings": 30,
+          "duplicateParagraphs": 0,
+          "sha256": "bd153344af41767e8b09867132de99453ca805d71cdac5cb7d03288ad50d73d5",
+          "urls": [
+            "https://arxiv.org/html/1706.03762v7"
+          ],
+          "links": [],
+          "mermaid": 3,
+          "stage": [
+            "unverified"
+          ]
+        },
+        "brief": {
+          "body": 25557,
+          "tokens": 16115,
+          "quizCount": 18,
+          "answers": 18,
+          "diagrams": 5,
+          "aids": 32,
+          "aidLength": 5446,
+          "formula": 90,
+          "table": 17,
+          "headings": 28,
+          "duplicateParagraphs": 1,
+          "previousLength": 16492,
+          "delta": 9065,
+          "previousQuizzes": 10,
+          "identitiesRetained": 0,
+          "verbatimQuizzes": 0,
+          "imagesRetained": true,
+          "oldImages": 0,
+          "dateRetained": true,
+          "sha256": "3c9246fa5674bcf1d33552b8825ca6b49667892601a4f0f13626b64109571447",
+          "urls": [
+            "https://aclanthology.org/N19-1423.pdf"
+          ],
+          "links": [],
+          "mermaid": 3,
+          "stage": [
+            "self"
+          ]
+        },
+        "parsing": {
+          "body": 22364,
+          "tokens": 14742,
+          "quizCount": 17,
+          "answers": 17,
+          "diagrams": 8,
+          "aids": 31,
+          "aidLength": 5429,
+          "formula": 168,
+          "table": 7,
+          "headings": 21,
+          "duplicateParagraphs": 0,
+          "sha256": "af1831ef9eef6ee80e052b941522a707d6ab22889ecfaf9f737562d4521214db",
+          "urls": [
+            "https://arxiv.org/html/1706.03762v7#S6.SS3"
+          ],
+          "links": [
+            "transformer-training-and-decoding"
+          ],
+          "mermaid": 3,
+          "stage": [
+            "self"
+          ]
+        },
+        "update": {
+          "body": 5041,
+          "tokens": 3384,
+          "quizCount": 6,
+          "answers": 6,
+          "diagrams": 1,
+          "aids": 10,
+          "aidLength": 1410,
+          "formula": 44,
+          "table": 2,
+          "headings": 6,
+          "duplicateParagraphs": 0,
+          "previousLength": 400,
+          "delta": 4641,
+          "previousQuizzes": 1,
+          "identitiesRetained": 1,
+          "verbatimQuizzes": 1,
+          "imagesRetained": true,
+          "oldImages": 1,
+          "dateRetained": true,
+          "sha256": "1f98388bca1e0d7acf314b8cb221f5999b4782906f9e03e14e388f73bc852ba9",
+          "urls": [],
+          "links": [],
+          "mermaid": 1,
+          "stage": [
+            "self"
+          ]
+        }
+      }
+    },
+    "writer5": {
+      "aggregate": {
+        "body": 70770,
+        "tokens": 45008,
+        "quizCount": 35,
+        "answers": 35,
+        "diagrams": 17,
+        "aids": 64,
+        "aidLength": 12653,
+        "formula": 534,
+        "table": 38,
+        "headings": 83,
+        "duplicateParagraphs": 4
+      },
+      "items": {
+        "masking": {
+          "body": 13517,
+          "tokens": 8190,
+          "quizCount": 7,
+          "answers": 7,
+          "diagrams": 4,
+          "aids": 12,
+          "aidLength": 2694,
+          "formula": 34,
+          "table": 11,
+          "headings": 22,
+          "duplicateParagraphs": 3,
+          "sha256": "361e199899bfb0ed052b02d43f61cb9434f5f54a81169ffc4b2392f5fefd2d33",
+          "urls": [
+            "https://aclanthology.org/N19-1423.pdf"
+          ],
+          "links": [],
+          "mermaid": 4,
+          "stage": [
+            "self"
+          ]
+        },
+        "translation": {
+          "body": 21002,
+          "tokens": 13667,
+          "quizCount": 7,
+          "answers": 7,
+          "diagrams": 4,
+          "aids": 14,
+          "aidLength": 2542,
+          "formula": 309,
+          "table": 10,
+          "headings": 19,
+          "duplicateParagraphs": 0,
+          "sha256": "97fae5c00aee3ab842097b0a925b09e4e27407482255594910d478c2bb8fc077",
+          "urls": [
+            "https://arxiv.org/html/1706.03762v7"
+          ],
+          "links": [],
+          "mermaid": 2,
+          "stage": [
+            "self"
+          ]
+        },
+        "brief": {
+          "body": 22123,
+          "tokens": 13881,
+          "quizCount": 13,
+          "answers": 13,
+          "diagrams": 5,
+          "aids": 25,
+          "aidLength": 4832,
+          "formula": 74,
+          "table": 12,
+          "headings": 28,
+          "duplicateParagraphs": 1,
+          "previousLength": 16492,
+          "delta": 5631,
+          "previousQuizzes": 10,
+          "identitiesRetained": 10,
+          "verbatimQuizzes": 10,
+          "imagesRetained": true,
+          "oldImages": 0,
+          "dateRetained": true,
+          "sha256": "3c6c74a445b7775a2290767d50265d6b4a270f03fadd295e520916083ada64aa",
+          "urls": [
+            "https://aclanthology.org/N19-1423.pdf"
+          ],
+          "links": [],
+          "mermaid": 5,
+          "stage": [
+            "self"
+          ]
+        },
+        "parsing": {
+          "body": 14128,
+          "tokens": 9270,
+          "quizCount": 8,
+          "answers": 8,
+          "diagrams": 4,
+          "aids": 13,
+          "aidLength": 2585,
+          "formula": 117,
+          "table": 5,
+          "headings": 14,
+          "duplicateParagraphs": 0,
+          "sha256": "5d7b791bd6978dbe5334a5ca1e1a09e81a32b6bc8a66654e1aafdee82f507dcd",
+          "urls": [
+            "https://arxiv.org/html/1706.03762v7#S6.SS3"
+          ],
+          "links": [
+            "transformer-training-and-decoding"
+          ],
+          "mermaid": 2,
+          "stage": [
+            "self"
+          ]
+        },
+        "update": {
+          "body": 2869,
+          "tokens": 1975,
+          "quizCount": 3,
+          "answers": 3,
+          "diagrams": 0,
+          "aids": 4,
+          "aidLength": 606,
+          "formula": 33,
+          "table": 2,
+          "headings": 4,
+          "duplicateParagraphs": 0,
+          "previousLength": 400,
+          "delta": 2469,
+          "previousQuizzes": 1,
+          "identitiesRetained": 1,
+          "verbatimQuizzes": 1,
+          "imagesRetained": true,
+          "oldImages": 1,
+          "dateRetained": true,
+          "sha256": "70f80d4686e7cdde733a99b5d1e22925ee9e82e049c383dad9131ffe51bef65e",
+          "urls": [],
+          "links": [],
+          "mermaid": 0,
+          "stage": [
+            "self"
+          ]
+        }
+      }
+    }
+  }
+}

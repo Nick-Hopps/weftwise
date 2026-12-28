@@ -18,6 +18,7 @@ interface PageRendererProps {
   created?: string;
   updated?: string;
   titleSlugMap?: Record<string, string>;
+  slugTitles?: Record<string, string>;
   /** 标题行右侧动作条节点（透传给 FrontmatterDisplay）。 */
   actions?: ReactNode;
   /** 渲染在 FrontmatterDisplay 之后、正文之前（复用 article 的 reading 宽度）。 */
@@ -79,6 +80,7 @@ export default function PageRenderer({
   created = '',
   updated = '',
   titleSlugMap,
+  slugTitles,
   actions,
   headerExtra,
   subjectSlug,
@@ -90,9 +92,10 @@ export default function PageRenderer({
       math: true,
       headingAnchors: true,
       selectionBlocks: true,
+      slugTitles,
       interactive,
     }),
-    [content, titleSlugMap, interactive],
+    [content, titleSlugMap, slugTitles, interactive],
   );
 
   return (
