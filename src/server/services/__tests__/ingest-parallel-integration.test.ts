@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { makePartiallyBrokenPdf, makePdf } from '../../sources/__tests__/pdf-fixture';
+import { makePartiallyBrokenPdf, makePdf, makePdfWithDrawing } from '../../sources/__tests__/pdf-fixture';
 
 const model = vi.hoisted(() => vi.fn());
 vi.mock('../../worker-runtime', () => ({
@@ -707,6 +707,57 @@ it.each(['相同', '同号正文改变'])('PDF %s 时，核对本任务保存的
   expect(model).toHaveBeenCalledTimes(1);
   const updated = JSON.parse(readFileSync(sidecar, 'utf8')).chunks;
   expect(updated).toEqual([expect.objectContaining({ id: chunks[0].id, text: '实验结果 94.3' })]);
+  expect(JSON.parse(done.paramsJson).resumeSourceVersions).toEqual({ [sourceId]: chunkVersion(updated) });
+});
+
+it.each([true, false])('PDF 原件有分数线 %s，按实际分块判断是否提示重采', async bar => {
+  const content = makePdfWithDrawing(bar ? '0.4 w 80 602.5 m 97 602.5 l S' : '', [
+    [60, 600, 'R ='], [80, 606.5, 'a+b'], [81.5, 593.5, 'c-d'], [100, 600, '+ e'],
+  ]);
+  const { queued, subject, run, vault } = await setup(['formula'], 1, { filename: 'formula.pdf', content });
+  const { job, sourceId } = queued[0];
+  const { getCheckpoints, putCheckpoint } = await import('../../db/repos/checkpoints-repo');
+  const { claimNextJob, writeForAttempt } = await import('../../db/repos/jobs-repo');
+  const { recordIngestChunkVersions } = await import('../../db/repos/sources-repo');
+  const { cancelJobWithEvent } = await import('../../jobs/transition');
+  const { updateSourceChunks } = await import('../../sources/source-store');
+  const { chunkVersion } = await import('../../sources/preview-version');
+  const { prepareIngest } = await import('../ingest-prep');
+  const old = prepareIngest([{ sourceId, filename: 'formula.pdf', cleanText: 'R = a+b c-d + e' }]).chunksBySource[sourceId];
+  const first = claimNextJob('ingest')!;
+  expect(writeForAttempt(job.id, first.attemptCount, () => {
+    recordIngestChunkVersions(job.id, { [sourceId]: chunkVersion(old) });
+    updateSourceChunks(sourceId, old);
+    putCheckpoint(job.id, 'plan', '', { plan: { pages: [] } });
+  })).toBe(true);
+  const sidecar = join(vault, '.llm-wiki', 'sources', subject.slug, sourceId + '.json');
+  const saved = readFileSync(sidecar);
+  const prior = getCheckpoints(job.id);
+  expect(cancelJobWithEvent(job.id)).toBe('cancelled');
+  expect((await restartRequest(job.id, subject.id, 'resume')).status).toBe(202);
+  const [resumed] = await run();
+  expect(model).not.toHaveBeenCalled();
+  if (!bar) {
+    expect(resumed.status).toBe('completed');
+    return;
+  }
+  expect(resumed.status).toBe('failed');
+  expect(JSON.parse(resumed.resultJson!).error.code).toBe('ingest-pdf-changed');
+  const refused = await restartRequest(job.id, subject.id, 'retry');
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toMatchObject({ code: 'restart-required', reason: 'pdf-changed' });
+  expect(readFileSync(sidecar)).toEqual(saved);
+  expect(getCheckpoints(job.id)).toEqual(prior);
+  expect(model).not.toHaveBeenCalled();
+  expect((await restartRequest(job.id, subject.id, 'retry', true)).status).toBe(202);
+  expect(getCheckpoints(job.id)).toEqual([]);
+  model.mockResolvedValue({ output: { plan: { pages: [] } } });
+  const [done] = await run();
+  expect(done.status).toBe('completed');
+  expect(model).toHaveBeenCalledTimes(1);
+  expect(model.mock.calls[0][0].input.chunkRefs[0].content).toBe('R = (a+b)/(c-d) + e');
+  const updated = JSON.parse(readFileSync(sidecar, 'utf8')).chunks;
+  expect(updated).toEqual([expect.objectContaining({ id: old[0].id, text: 'R = (a+b)/(c-d) + e' })]);
   expect(JSON.parse(done.paramsJson).resumeSourceVersions).toEqual({ [sourceId]: chunkVersion(updated) });
 });
 

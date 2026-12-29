@@ -3,6 +3,8 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import type { ParsedSource } from '../parser-registry';
 import { joinPdfPages, readPdfPage, type PdfTableContinuation } from './pdf-layout';
+import { needsFractionBars } from './pdf-fractions';
+import { readFractionGraphics } from './pdf-graphics';
 import { needsTablePositions, readTablePositions } from './pdf-table-positions';
 
 export interface PdfMetadata extends Record<string, unknown> {
@@ -12,7 +14,7 @@ export interface PdfMetadata extends Record<string, unknown> {
 
 export async function parsePdfBuffer(buffer: Buffer): Promise<ParsedSource> {
   // 在 Node Worker 中按需加载。只读取包内 CMap 和标准字体，避免依赖宿主机字库。
-  const { getDocument, OPS, AnnotationMode } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const { getDocument, OPS, AnnotationMode, Util } = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const assets = path.dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
   function openDocument(positionsOnly: boolean) {
     return getDocument({
@@ -32,12 +34,20 @@ export async function parsePdfBuffer(buffer: Buffer): Promise<ParsedSource> {
   }
   const task = openDocument(false);
   let positioning: ReturnType<typeof getDocument> | undefined;
-  async function positionsFor(pageNumber: number) {
+  async function positionsFor(pageNumber: number, tables: boolean, fractions: boolean) {
     // 严格取文和可选坐标分离。按需创建的副本可跳过位图和批注，不从中读取任何正文。
     positioning ??= openDocument(true);
     const page = await (await positioning.promise).getPage(pageNumber);
     try {
-      return readTablePositions(await page.getOperatorList({ annotationMode: AnnotationMode.DISABLE }), OPS);
+      const operators = await page.getOperatorList({ annotationMode: AnnotationMode.DISABLE });
+      const graphics = fractions ? readFractionGraphics(operators, OPS, Util, page.view) : undefined;
+      if (!tables && !graphics?.bars.length) return;
+      const words = readTablePositions(operators, OPS, graphics?.bars.length
+        ? { textMarks: graphics.textMarks, fonts: page.commonObjs, geometry: Util } : undefined);
+      return {
+        words: tables ? words : undefined,
+        fractions: graphics?.bars.length ? { ...graphics, words } : undefined,
+      };
     } finally {
       page.cleanup();
     }
@@ -51,8 +61,11 @@ export async function parsePdfBuffer(buffer: Buffer): Promise<ParsedSource> {
       try {
         const content = await page.getTextContent({ disableNormalization: true });
         const items = content.items.filter(item => 'str' in item);
-        const positions = needsTablePositions(items) ? await positionsFor(i) : undefined;
-        pages.push(readPdfPage(page, items, positions, continuation));
+        const tables = needsTablePositions(items);
+        const fractions = !page.rotate && needsFractionBars(items);
+        const positions = tables || fractions ? await positionsFor(i, tables, fractions) : undefined;
+        const layout = positions?.fractions && { ...positions.fractions, styles: content.styles };
+        pages.push(readPdfPage(page, items, positions?.words, continuation, layout));
       } catch (cause) {
         throw new SourceInputError('PDF 第 ' + i + ' 页文字解析失败，请检查原件后重新采集。', { cause });
       } finally {

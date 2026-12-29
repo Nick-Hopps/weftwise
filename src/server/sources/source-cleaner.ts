@@ -1,7 +1,8 @@
 import path from 'path';
 import type { RootContent } from 'mdast';
 import { createArticleParser } from '@/lib/article-toc';
-import { isPdfTableValue } from './parsers/pdf-layout';
+import { foldPdfCharacters } from './parsers/pdf-characters';
+import { isPdfTableValue, pdfControls, pdfSoftHyphens } from './parsers/pdf-layout';
 
 /**
  * 切分前的按来源预清洗。
@@ -28,10 +29,8 @@ export function cleanSourceText(raw: string, kind: CleanerKind): string {
     return /\p{Number}/u.test(text) ? normalized : normalized.replace(/ {2,}/g, ' ');
   }
   // pdf 完整清洗链（顺序敏感）
-  // 只折叠全角字母数字、半角假名及连字。对整段做 NFKC 会把 10² 变成 102。
-  let text = raw.replace(/\r\n?/g, '\n').normalize('NFC')
-    .replace(/[\uFF10-\uFF19\uFF21-\uFF3A\uFF41-\uFF5A\uFF61-\uFF9F\uFB00-\uFB06]+/g, s => s.normalize('NFKC'));
-  text = text.replace(/\u00AD/g, ''); // 软连字符（不可见，必须用转义写法）
+  let text = foldPdfCharacters(raw.replace(/\r\n?/g, '\n'));
+  text = text.replace(pdfSoftHyphens, ''); // 软连字符（不可见，必须用转义写法）
   text = text.includes('\f') ? text.replace(/\f/g, '\n\n') : stripNumberedHeaders(text);
   text = mergeSoftNewlines(text); // 软换行合并
   return normalizeWhitespace(text);
@@ -179,7 +178,7 @@ function stripNumberedHeaders(text: string): string {
 
 function normalizeWhitespace(text: string): string {
   return text
-    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '') // 控制字符（不含 \t \n \r）
+    .replace(pdfControls, '') // 控制字符（不含 \t \n \r）
     .replace(/ {2,}/g, ' ')
     .replace(/ +\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')

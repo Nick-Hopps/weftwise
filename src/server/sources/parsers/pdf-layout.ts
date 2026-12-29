@@ -1,5 +1,12 @@
 import type { PDFPageProxy } from 'pdfjs-dist';
+import { foldPdfCharacters } from './pdf-characters';
+import { restoreFractions, type FractionPositions } from './pdf-fractions';
+import { indexBaselines } from './pdf-graphics';
 import type { PdfWord } from './pdf-table-positions';
+
+/** 分式边界按交给采集的可见字符核对。清洗仍在原有的两个阶段执行。 */
+export const pdfSoftHyphens = /\u00AD/g;
+export const pdfControls = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
 
 /** 仅依赖文字层的位置和方向，不读取位图或图形指令。 */
 export interface PdfTextItem {
@@ -8,15 +15,21 @@ export interface PdfTextItem {
   width: number;
   height: number;
   dir: string;
+  fontName?: string;
 }
 
-interface Run {
+export interface Run {
   text: string;
   x: number;
   right: number;
   y: number;
   size: number;
   spaceBefore?: boolean;
+  fraction?: boolean;
+  fractionSource?: { source: Run[]; groupStart: number; scripted: boolean };
+  bounds?: { x: number; right: number; top: number; bottom: number };
+  /** 拼行后仍用于核对页边的分子、分母原片段。 */
+  fractionParts?: Run[];
   tableRow?: boolean;
   columns?: { x: number; start: number; previousRight?: number }[];
 }
@@ -53,11 +66,30 @@ function adjacent(a: Run, b: Run): boolean {
   return space >= -0.15 && space <= 0.14;
 }
 
+/** 只用于否决叠印。沿字串方向算末端，再用正交方向的字体升降部估计范围。
+ * 旋转、竖排的文字依旧不能提供基线、列或分式的正面证据。 */
+function textBounds(item: PdfTextItem, styles: FractionPositions['styles']) {
+  const { transform: [a, b, c, d, x, y], dir, fontName, height, width } = item;
+  const font = fontName ? styles[fontName] : undefined;
+  const high = font && font.ascent > 0 ? font.ascent : 1;
+  const low = font && font.descent < 0 ? font.descent : -0.25;
+  const [u, v, crossX, crossY, advance] = dir === 'ttb' ? [-c, -d, a, b, height] : [a, b, c, d, width];
+  const scale = advance / Math.hypot(u, v);
+  if (![x, y, crossX, crossY, scale].every(Number.isFinite)) return;
+  return {
+    x: x + Math.min(0, u * scale) + Math.min(crossX * low, crossX * high),
+    right: x + Math.max(0, u * scale) + Math.max(crossX * low, crossX * high),
+    bottom: y + Math.min(0, v * scale) + Math.min(crossY * low, crossY * high),
+    top: y + Math.max(0, v * scale) + Math.max(crossY * low, crossY * high),
+  };
+}
+
 /** 先拼同一字串的片段（如 1、.、5 或上标中的负号和数字），保留字号变化。 */
-function compact(items: PdfTextItem[]): Run[] {
+function compact(items: PdfTextItem[], styles?: FractionPositions['styles']): Run[] {
   const runs: Run[] = [];
   let spaced = false;
-  for (const { str, transform, width, height, dir } of items) {
+  for (const item of items) {
+    const { str, transform, width, height, dir } = item;
     if (!str) continue;
     if (!height && !str.trim()) {
       if (width > 0) spaced = true;
@@ -68,13 +100,14 @@ function compact(items: PdfTextItem[]): Run[] {
     const separated = spaced;
     spaced = false;
     const [a, b, , , x, y] = transform;
+    const bounds = styles && textBounds(item, styles);
     // 无可靠水平坐标的片段单独保留，避免竖排、旋转文字参与页边和数学排版推断。
     if (dir === 'ttb' || !(a > 0 && Math.abs(b) < 0.01 * a && height > 0 && width >= 0)
       || ![x, y, width, height].every(Number.isFinite)) {
-      runs.push({ text: str, x: NaN, right: NaN, y: NaN, size: 0 });
+      runs.push({ text: str, x: NaN, right: NaN, y: NaN, size: 0, bounds });
       continue;
     }
-    const run: Run = { text: str, x, right: x + width, y, size: height };
+    const run: Run = { text: str, x, right: x + width, y, size: height, bounds };
     run.spaceBefore = separated && !!last && sameBaseline(last, run);
     if (last && !run.spaceBefore && adjacent(last, run)) {
       // 根号的原点可能在横线上，后面的被开方项才是实际基线。
@@ -82,6 +115,12 @@ function compact(items: PdfTextItem[]): Run[] {
       if (raisedRoot || (sameBaseline(last, run) && Math.abs(last.size - height) < 0.1 * height)) {
         last.text += str;
         last.right = run.right;
+        if (last.bounds && run.bounds) {
+          last.bounds.x = Math.min(last.bounds.x, run.bounds.x);
+          last.bounds.right = Math.max(last.bounds.right, run.bounds.right);
+          last.bounds.top = Math.max(last.bounds.top, run.bounds.top);
+          last.bounds.bottom = Math.min(last.bounds.bottom, run.bounds.bottom);
+        }
         if (raisedRoot) last.y = y;
         continue;
       }
@@ -91,29 +130,48 @@ function compact(items: PdfTextItem[]): Run[] {
   return runs;
 }
 
+function scriptRise(base: Run, next: Run, edge = base.right) {
+  const rise = (next.y - base.y) / base.size;
+  const ratio = next.size / base.size;
+  const offset = (next.x - edge) / base.size;
+  return ratio >= 0.45 && ratio <= 0.88 && Math.abs(rise) >= 0.1 && Math.abs(rise) <= 0.65
+    && offset >= -0.15 && offset <= 0.23 && !/\s/.test(next.text) ? rise : 0;
+}
+
 /** 从右到左先组合内层，既保留 10 的多位指数，也允许一个底符同时带上下标。 */
-function attachScripts(runs: Run[]): Run[] {
-  const result: Run[] = [];
+function attachScripts<T extends Run>(
+  runs: T[], reserve?: (base: Run) => boolean, raised?: (script: T) => void,
+): T[] {
+  const result: T[] = [];
   for (let i = runs.length - 1; i >= 0; i--) {
     const base = runs[i];
+    if (reserve?.(base)) {
+      result.push(base);
+      continue;
+    }
     const edge = base.right;
     let previous = 0;
     for (let slot = 0; slot < 2 && result.length; slot++) {
       const next = result[result.length - 1];
-      const rise = (next.y - base.y) / base.size;
-      const ratio = next.size / base.size;
-      const offset = (next.x - edge) / base.size;
-      if (!(ratio >= 0.45 && ratio <= 0.88 && Math.abs(rise) >= 0.1 && Math.abs(rise) <= 0.65
-        && offset >= -0.15 && offset <= 0.23) || previous * rise > 0 || /\s/.test(next.text)) break;
+      const rise = scriptRise(base, next, edge);
+      if (!rise || previous * rise > 0) break;
+      if (rise > 0) raised?.(next);
+      // 外层脚标属于整个已确认的分式，不能因线性化而改成只修饰分母。
+      if (base.fraction && slot === 0) base.text = '(' + base.text + ')';
       const script = next.text.length === 1 ? next.text : '{' + next.text + '}';
       base.text += (rise > 0 ? '^' : '_') + script;
       base.right = Math.max(base.right, next.right);
       result.pop();
       previous = rise;
     }
+    // 分式内外的脚标都已挂接。仅在成式的副本上保护清洗后会展开的单个字形。
+    if (base.fraction) {
+      base.text = base.text.replace(/([_^])(\p{L})/gu, (script, mark: string, letter: string) =>
+        foldPdfCharacters(letter).length > letter.length ? mark + '{' + letter + '}' : script);
+    }
     // 下标可能隔开外层上标中的相邻项，例如 R 的上标 d_in × d_out。
     const after = result[result.length - 1];
-    if (previous && after && !after.spaceBefore && sameBaseline(base, after) && adjacent(base, after)
+    if (previous && after && !base.fraction && !after.spaceBefore && sameBaseline(base, after) && adjacent(base, after)
       && Math.abs(base.size - after.size) < 0.1 * base.size && !/\s/.test(after.text)) {
       base.text += after.text;
       base.right = after.right;
@@ -124,7 +182,7 @@ function attachScripts(runs: Run[]): Run[] {
   return result.reverse();
 }
 
-/** 文字层看不到分数线。只还原有根式且上下居中的紧凑分式，避免把二项式系数读成除法。 */
+/** 没有可核实的图形时，沿用既有的紧凑根式识别。 */
 function stackedFraction(left: Run, top: Run, bottom: Run, right: Run): Run | undefined {
   const size = left.size;
   if (!(top.text.startsWith('√') || bottom.text.startsWith('√')) || !sameBaseline(left, right)
@@ -137,7 +195,55 @@ function stackedFraction(left: Run, top: Run, bottom: Run, right: Run): Run | un
   return { x, right: end, size, y: left.y, text: top.text + '/' + bottom.text };
 }
 
-function joinLines(runs: Run[]): Run[] {
+/** 紧凑的下一列可能省略前导零，小数点和数字还可能使用不同字号。 */
+function startsDecimal(run: Run, next?: Run) {
+  return /^[.,]\d/.test(run.text) || (!!next && /^[.,]$/.test(run.text)
+    && sameBaseline(run, next) && adjacent(run, next) && /^\d/.test(next.text));
+}
+
+function continuesLine(line: Run | undefined, run: Run): line is Run {
+  return !!line && sameBaseline(line, run) && run.x >= line.right - line.size * 0.5;
+}
+
+/** 计算下一步拼接后的真实字号和基线，不把点号的基线当作整行基线。 */
+function lineEnd(line: Run | undefined, run: Run) {
+  return continuesLine(line, run) ? { ...run, y: line.y, size: Math.max(line.size, run.size) } : run;
+}
+
+function lineSeparator(line: Run, run: Run, next?: Run) {
+  const space = gap(line, run);
+  // 紧凑数表下一列可能省略前导零。紧贴数字的小数点已在 compact 中合并。
+  // 右列的符号、小数点和数字可能各有字号，不能等它们先组成一个字符串才承认间隔。
+  const decimal = startsDecimal(run, next);
+  const numberColumn = (run.spaceBefore || space > 0.14)
+    && (decimal || (/\d$/.test(line.text) && /^[+\u2212-]?(?:[.,]?\d|$)/.test(run.text)));
+  return space >= 0.7 || numberColumn ? '\t'
+    : (run.spaceBefore || space > 0.14) && !/^[,.;:!?)\]]/.test(run.text) ? ' ' : '';
+}
+
+/** 按实际拼行规则越过清洗后消失的片段。点号和数字可以分开绘制，或已被排成“._5”。 */
+function fractionSuffix(end: Run, runs: Run[], index: number) {
+  let suffix = '';
+  for (; index < runs.length; index++) {
+    const run = runs[index], next = runs[index + 1];
+    if (!continuesLine(end, run) || lineSeparator(end, run, next)) break;
+    suffix = (suffix + run.text.replace(pdfSoftHyphens, '').replace(pdfControls, '')).trimStart();
+    if (suffix && !/^[.,](?:[_^]\{?)?$/u.test(suffix)) break;
+    end = lineEnd(end, run);
+  }
+  return suffix;
+}
+
+/** 只有明确分隔算式的标点、右括号和中缀运算符可以直接拼接。其余紧邻的字符
+ * 可能是整式后缀或隐式相乘的下一项，不能因同一字形映射成另一种撇号就归入分母。 */
+function needsFractionGroup(run: Run, suffix: string) {
+  if (!suffix || /^(?:!=|[\p{Pe}.,;:?，。；：、？…=<>＜＞≤≥≠≈≡±∓+−＋－*＊×·⋅÷/／∕-])/u.test(suffix)) return false;
+  // 数字脚标已把分式括起，紧接的单位与数字仍能分开。保留原有的 (1/2)^2kg 等写法。
+  if (run.fractionSource?.scripted && /\d$/u.test(run.text) && /^[\p{Lu}\p{Ll}\p{Lo}%％‰‱°]/u.test(suffix)) return false;
+  return true;
+}
+
+function joinLines(runs: Run[], rejected?: Set<number>): Run[] {
   const lines: Run[] = [];
   for (let i = 0; i < runs.length; i++) {
     const line = lines[lines.length - 1];
@@ -150,29 +256,49 @@ function joinLines(runs: Run[]): Run[] {
       }
     }
     // 遵循内容流顺序，避免按整页的 y 坐标排序后把双栏正文交叉拼接。
-    if (!line || !sameBaseline(line, run) || run.x < line.right - line.size * 0.5) {
-      lines.push({ ...run });
+    const next = runs[i + 1];
+    if (run.fractionSource && next) {
+      const suffix = fractionSuffix(lineEnd(line, run), runs, i + 1);
+      if (/^(?:[.,](?:[_^]\{?)?)?\p{N}/u.test(suffix)) rejected?.add(run.fractionSource.groupStart);
+      // 清洗先折叠字母再合并英文断词。分母与脚标按同一字形检查，避免“1/ａ-”和下一行的 b 合为“1/ab”。
+      else if (suffix.trimEnd() === '-' && /[A-Za-z]$/u.test(foldPdfCharacters(run.text))) {
+        run = { ...run, text: run.text + ' ' };
+      } else if (needsFractionGroup(run, suffix)) {
+        run = { ...run, text: '(' + run.text + ')' };
+      }
+    }
+    if (!continuesLine(line, run)) {
+      lines.push({ ...run, fractionParts: run.fractionSource?.source.slice() });
       continue;
     }
-    const space = gap(line, run);
-    // 紧凑数表下一列可能省略前导零。紧贴数字的小数点已在 compact 中合并。
-    // 右列的符号、小数点和数字可能各有字号，不能等它们先组成一个字符串才承认间隔。
-    const next = runs[i + 1];
-    const decimal = /^[.,]\d/.test(run.text) || (/^[.,]$/.test(run.text)
-      && next && sameBaseline(run, next) && adjacent(run, next) && /^\d/.test(next.text));
-    const numberColumn = (run.spaceBefore || space > 0.14)
-      && (decimal || (/\d$/.test(line.text) && /^[+\u2212-]?(?:[.,]?\d|$)/.test(run.text)));
-    const separator = space >= 0.7 || numberColumn ? '\t'
-      : (run.spaceBefore || space > 0.14) && !/^[,.;:!?)\]]/.test(run.text) ? ' ' : '';
+    const separator = lineSeparator(line, run, next);
     // 列位置独立于输出分隔符。紧凑表有时只得到一个普通空格。
     if (separator) (line.columns ??= [{ x: line.x, start: 0 }]).push({
       x: run.x, start: line.text.length + separator.length, previousRight: line.right,
     });
+    if (run.fractionSource) (line.fractionParts ??= []).push(...run.fractionSource.source);
     line.text += separator + run.text;
     line.right = run.right;
     line.size = Math.max(run.size, line.size);
   }
   return lines;
+}
+
+/** 挂接上下标会修改片段。按相互作证的分式组撤回，再从两侧原片段重新挂接，保留同页其他组。
+ * 复算后若又出现新的粘连，整页沿用原排版，避免对同一页逐项反复重排。 */
+function layoutLines(raw: Run[], fractions?: FractionPositions) {
+  const candidates = fractions && restoreFractions(raw, fractions, attachScripts, scriptRise, isPdfTableValue);
+  if (candidates && candidates !== raw) {
+    const rejected = new Set<number>();
+    const lines = joinLines(attachScripts(candidates.map(run => ({ ...run }))), rejected);
+    if (!rejected.size) return lines;
+    const restored = candidates.flatMap(run =>
+      run.fractionSource && rejected.has(run.fractionSource.groupStart) ? run.fractionSource.source : [run]);
+    rejected.clear();
+    const retry = joinLines(attachScripts(restored.map(run => ({ ...run }))), rejected);
+    if (!rejected.size) return retry;
+  }
+  return joinLines(attachScripts(raw));
 }
 
 /** 同高换栏须在统计列数之前分开，否则右栏首词会补上左表空格，甚至改变推断的表宽。
@@ -417,8 +543,10 @@ function restoreTrackedText(line: Run, words?: PdfWord[]) {
 
 /** 页边内容可以先于或晚于正文绘制。寻找续表只看几何位置，不按页码的写法猜测。
  * 是否从正文删除由 joinPdfPages 根据跨页位置和内容规律单独决定。 */
-function inPageMargin(y: number, view: number[]) {
-  const h = (y - view[1]) / (view[3] - view[1]);
+function inPageMargin(line: Run, view: number[]) {
+  // 合成后的主基线不能代表分式上下两项。已核实的分式按正文处理，双栏拆行后只看本栏。
+  if (line.fractionParts?.some(part => line.x < part.right && line.right > part.x)) return false;
+  const h = (line.y - view[1]) / (view[3] - view[1]);
   return h >= 0 && h <= 1 && (h < 0.08 || h > 0.92);
 }
 
@@ -427,20 +555,9 @@ function collectTableColumns(
   lines: Run[], found: Map<Run, AlignedRow>, drawn?: Map<number, PdfWord[]>,
   previous?: PdfTableContinuation['last'],
 ) {
-  // Tm 指令的 Float32 坐标再经缩放，不能直接对最终基线做一次 fround。与列起点使用相同的
-  // 0.01 点容差，只接纳范围内唯一的原始基线，仍需逐行核实字符和所有已知的横向起点。
   const measurements = new Map<Run, MeasuredRow>();
-  const baselines = drawn ? [...drawn.keys()].sort((a, b) => a - b) : [];
-  function wordsAt(y: number) {
-    if (!drawn || drawn.has(y)) return drawn?.get(y);
-    let lo = 0, hi = baselines.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (baselines[mid] < y - 0.01) lo = mid + 1;
-      else hi = mid;
-    }
-    if (baselines[lo] <= y + 0.01 && !(baselines[lo + 1] <= y + 0.01)) return drawn.get(baselines[lo]);
-  }
+  const baselines = indexBaselines(drawn);
+  const wordsAt = (y: number) => drawn?.get(y) ?? baselines.at(y);
   function wordsForLine(line: Run) {
     // 双栏可在同一基线上先后绘制两行。按本行范围取候选，左侧字形跨入本行时
     // 保留该字形让整行核对失败，不能把覆盖区内的文本当成独立列。
@@ -714,7 +831,7 @@ function collectTableColumns(
     let started = false;
     for (const [i, line] of lines.entries()) {
       const row = measurements.get(line);
-      const margin = !started && inPageMargin(line.y, view);
+      const margin = !started && inPageMargin(line, view);
       if (!row?.reading || line.size !== size || row.cells.length > edges.length) {
         if (margin) continue;
         break;
@@ -812,8 +929,10 @@ export function readPdfPage(
   items: PdfTextItem[],
   drawn?: Map<number, PdfWord[]>,
   continuation?: PdfTableContinuation,
+  fractions?: FractionPositions,
 ): Line[] {
-  const lines = separateColumnFlows(joinLines(attachScripts(compact(items))));
+  const raw = compact(items, fractions?.styles);
+  const lines = separateColumnFlows(layoutLines(raw, fractions));
   const aligned = new Map<Run, AlignedRow>();
   const view = page.view;
   const prior = !page.rotate && continuation?.last?.view.every((v, i) => v === view[i]) ? continuation.last : undefined;
@@ -832,7 +951,7 @@ export function readPdfPage(
         continuation.last = { size: line.size, view, edges: row.cells.map(cell => ({ x: cell.x, right: cell.right! })) };
         break;
       }
-      if (!columns && !line.tableRow && !inPageMargin(line.y, view)) break;
+      if (!columns && !line.tableRow && !inPageMargin(line, view)) break;
     }
   }
   return lines.map(({ text, x, right, y, size }, index) => {
@@ -845,12 +964,12 @@ export function readPdfPage(
       || (aligned.has(lines[index]) && !text.includes('\t')) || (aligned.has(prev) && !prev.text.includes('\t')));
     const line = { text, paragraph };
     const h = (y - y0) / height;
-    if (page.rotate || !inPageMargin(y, view) || width <= 0
+    if (page.rotate || !inPageMargin(lines[index], view) || width <= 0
       // 稀疏行只有首列时没有制表符，已由上下行核实的格子仍属于表格。
       || lines[index].tableRow || aligned.has(lines[index]) || text.includes('\t') || text.length > 40) return line;
     // 正常行距的正文即便进入页边范围，也不能仅凭重复或编号删除。
-    if ([prev, lines[index + 1]].some(other => other && Math.abs(y - other.y) <= 1.5 * size
-      && x < other.right && right > other.x)) return line;
+    const nearby = (other: Run) => Math.abs(y - other.y) <= 1.5 * size && x < other.right && right > other.x;
+    if ([prev, lines[index + 1]].some(other => other && (nearby(other) || other.fractionParts?.some(nearby)))) return line;
     // 仅比对页边同一位置的候选。页码允许期刊起始页不是 1，但必须随页同步递增。
     const position = Math.round(h * 100) + ':' + Math.round((x + right - 2 * x0) / width * 25);
     if (/^\d{1,5}$/.test(text)) {
