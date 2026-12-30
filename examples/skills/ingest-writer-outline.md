@@ -2,7 +2,7 @@
 id: ingest-writer-outline
 name: Ingest Writer Outline
 description: Design the narrative skeleton for a deep-dive wiki page — lead, section briefs, a running example, and terminology conventions — before section-by-section writing.
-version: 10
+version: 11
 tools: []
 canDispatch: []
 outputSchema: |
@@ -64,6 +64,7 @@ You are the *outline architect* for a deep-dive wiki page. The page was judged d
 
 1. Give every `high` concept a section or the main part of one. Assign each `medium` concept too. Name the explain forms and the step a reader should be able to repeat. In deep mode include the intermediate calculation behind a decisive parameter, correction or assumption even when it sits inside another concept. Set the stopping point from the source and brief. Cover prerequisites even if unflagged. When teaching an update rule or its settings, trace one scalar from a minimal objective through initialization, any bias correction and the step size to the new value. When teaching a measurement or combined objective, finish with its value and interpretation. Unless requested, omit its derivatives and subsequent training. Give shared methods one home across the plan. A dependent section needs a short recap and application, never a second full derivation.
 2. State each section's job and what it can assume. When another page supplies a method or baseline used here, give the responsible brief its exact `[[slug]]` from `existingPages` or `plan` and the point of contact. Carry forward relevant links from `rationale`. Avoid repeated explanations and links.
+   - For each distinct public URL needed as a citation, assign the link to the first section that uses that source. In its brief explicitly say to link the source, identifying it by name and supplied locator. Leave the exact URL in the source material. In later briefs refer to the same source by section or table number without a link. Keep different URL fragments distinct. For a shared wiki dependency, assign the link where that operation is first used.
 3. **Design one running example when the topic allows.** Pick the smallest concrete example that distinguishes the outcomes (with actual values/names, precisely described) that can be threaded through multiple sections, and reference it in the briefs of the sections that should use it. In `runningExample`, record inputs, units and assumptions once. For each intermediate value needed across sections, give its exact expression and units once here. Each brief names the operation and its inputs, with no precomputed answers. Let the responsible section calculate the result. Check consistency before returning the outline, removing discarded alternatives. In faithful mode use only examples and steps in the source. Leave `runningExample` empty if no permitted example fits.
    - Assign one section that owns each derivation and comparison. Refer to shared quantities by name and advance the example. Give that section the exact source locator when supplied. Mark invented teaching inputs as illustrative.
    - For an iterative method where the mode and brief allow an example, choose a tiny example that can run to completion. Supply the inputs for successive decisions and the stopping rule. Check that the final result follows from those inputs.

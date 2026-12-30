@@ -183,3 +183,8 @@ it('推导范围与原始链接调整兼容首轮原装模板', () => {
     expect(BUILTIN_UPGRADE_HASHES[id as keyof typeof before], id).toContain(hash);
   }
 });
+
+it('首引分工支持从追加轮的原装大纲和分节模板升级', () => {
+  expect(BUILTIN_UPGRADE_HASHES['ingest-writer-outline']).toContain('0b2caf174194bb03e93157ea20fd46d229b2e854b6a40d7ad59f1eaa2214f1e7');
+  expect(BUILTIN_UPGRADE_HASHES['ingest-writer-section']).toContain('a2a7ec8c11f74e581dc081de20ee3ab2afcbff5c53646f9e64e9a80aac42cd2d');
+});

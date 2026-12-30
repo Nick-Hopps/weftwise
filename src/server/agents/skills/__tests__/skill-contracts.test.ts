@@ -514,6 +514,19 @@ describe('采集的教学步骤与证据范围', () => {
 });
 
 describe('复采的推导终点和原始链接', () => {
+  it('大纲分配网址首引章节，其他节保留定位，旧大纲按全篇提要判断', () => {
+    const outline = readSkill('ingest-writer-outline');
+    const section = readSkill('ingest-writer-section');
+    expectAtLeastVersion(outline, 11);
+    expectAtLeastVersion(section, 13);
+    expect(outline).toMatch(/each distinct public URL.*first section.*brief/i);
+    expect(outline).toMatch(/later briefs.*section or table/i);
+    expect(section).toMatch(/all section briefs.*assigned section/i);
+    expect(section).toMatch(/no assignment.*earliest/i);
+    expect(section).toMatch(/previousSectionTail.*incomplete/i);
+    expect(section).toMatch(/different fragments.*distinct/i);
+  });
+
   it('规划和大纲限定每页讲到哪一步，避免每篇都要推演下一阶段', () => {
     for (const id of ['ingest-planner', 'ingest-writer-outline']) {
       expect(readSkill(id)).toMatch(/stopping point.*source.*brief/i);

@@ -69,6 +69,7 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '3d119b914a0ad1bff2101769e6f21c467eb9d22c25d2e3d02f8d73acba901742',
   ],
   'ingest-writer-outline': [
+    '0b2caf174194bb03e93157ea20fd46d229b2e854b6a40d7ad59f1eaa2214f1e7', // v10 原版
     'a3d98935812a48bc5d664f509701335e33bcc204327243d88e6cd76fab0bad5d', // v9 原版
     '363c34c4fb633364f69da048df3ba1162aca374053035fd46b1ab8947a82ac3e', // v8 原版
     'b4419f04cd6308c048204ab49f9d1d22a6b24ea35d3011f04e8f2c68b7799c32', // v7 原版
@@ -83,6 +84,7 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '83fafb587004e9bb681be06fd7d52860374df5ece412c17c2fe03344e871059b',
   ],
   'ingest-writer-section': [
+    'a2a7ec8c11f74e581dc081de20ee3ab2afcbff5c53646f9e64e9a80aac42cd2d', // v12 原版
     '73bb0777aa887ad798dbf494e9af685f778070634b3b8775195c8892b4d36b32', // v11 原版
     '63d811b1dc8b1932773ab3712df8d175755f864544fdfd097f6d76d145c87e74', // v10 原版
     'b9c70cc3576b540d8295ad217197a9b012dc401211e8245bf92ec97665877232', // v9 原版

@@ -87,6 +87,34 @@ describe('runSectionedWriterPage', () => {
     expect(r.tokensUsed).toBe(40);
   });
 
+  it('首引在前节尾部之外，断点续写仍能按完整大纲区分同一来源的两个片段', async () => {
+    const outline = {
+      ...OUTLINE,
+      sections: [
+        { heading: '基础', brief: '首次链接手册第 1 节。' },
+        { heading: '机制', brief: '按手册第 1 节解释，只标明节号。' },
+        { heading: '应用', brief: '首次链接手册第 2 节。' },
+      ],
+    };
+    const source = 'https://example.org/manual';
+    const first = `[手册](${source}#s1)\n\n` + '甲'.repeat(SECTION_TAIL_CHARS + 1);
+    const checkpoint = {
+      getWriterOutline: () => outline,
+      putWriterOutline: vi.fn(),
+      getWriterSection: (_: string, i: number) => i === 0 ? first : undefined,
+      putWriterSection: vi.fn(),
+    };
+    const { runSkill, calls } = makeRunSkill(outline, ['机制正文', '应用正文']);
+    await runSectionedWriterPage({
+      runSkill, slug: 'eigen', checkpoint, emit: vi.fn(),
+      baseInput: { ...BASE, relevantChunks: [{ id: 'c0', text: `手册第 1 节 ${source}#s1，第 2 节 ${source}#s2` }] },
+    });
+    expect(calls).toHaveLength(2);
+    expect(calls[0].input.previousSectionTail).not.toContain(source);
+    expect(calls[0].input).toMatchObject({ outline, sectionBrief: outline.sections[1].brief });
+    expect(calls[1].input).toMatchObject({ outline, sectionBrief: outline.sections[2].brief });
+  });
+
   it('节正文若自带本节标题行，拼装时剥除不重复', async () => {
     const { runSkill } = makeRunSkill(OUTLINE, ['## 基础\n\n正文甲', '# 机制\n正文乙', '正文丙']);
     const r = await runSectionedWriterPage({
