@@ -1,0 +1,220 @@
+{
+  "sample": "2026-12-30",
+  "task": "npm run eval:comprehensibility",
+  "route": "deepseek / deepseek-flash",
+  "method": [
+    "同源中文深度档，每份新旧稿单独评分一次，每页等权。旧稿取 9ea7703f 同树的 05a731d4 隔离实验。",
+    "沿用 Codex、Antigravity CLI 与 DeepSeek 混合路由，关闭联网搜索、生图。句法页从整篇写作改走分节，由当次难点规划决定。合成班均数不参与评分。",
+    "评分不验证事实、引文、计算正确性与成本，不将小幅变化解释为显著提升。"
+  ],
+  "inputs": [
+    {
+      "filename": "translation.md",
+      "input": "c5af026f05865421e80a4503855b56f842804736f53688430c78b9cc4cfd32d6",
+      "slug": "transformer-training-and-decoding",
+      "sha": "bbc52e2a26650383d6d1b6f46529ef08a01126ac95f8dd90bc385b15b39efdf0",
+      "chars": 24365,
+      "quiz": 11,
+      "before": {
+        "sha": "b734f4cdc3b567a57700c7fa0f126e72acae75b1f58ab610cbffd772b4147d65",
+        "chars": 16454,
+        "quiz": 7,
+        "links": 0
+      },
+      "change_pct": 48.08
+    },
+    {
+      "filename": "distil.pdf",
+      "input": "359f173f784710f167cd75cbdb64493de7890f7f252d0e5b00baa8ecdce81c61",
+      "slug": "knowledge-distillation",
+      "sha": "c87b0ff86bbbc938ca513fbc50bfde1f40643205003cbd8bd5cd4d0f63339068",
+      "chars": 21942,
+      "quiz": 10,
+      "before": {
+        "sha": "51a982f2c0b66f8939a6d4112961f1e9e08c291ac48caf22776d0b2657e5dd9d",
+        "chars": 11723,
+        "quiz": 6,
+        "links": 1
+      },
+      "change_pct": 87.17
+    },
+    {
+      "filename": "distil.pdf",
+      "input": "359f173f784710f167cd75cbdb64493de7890f7f252d0e5b00baa8ecdce81c61",
+      "slug": "distilbert",
+      "sha": "4c2419b007ad234ae9d7a9548739a167893b6d2e58d240382dc0a807a6bbb4d5",
+      "chars": 24356,
+      "quiz": 10,
+      "before": {
+        "sha": "31068da5c4ffb2750b2a360966f83338876d0ac8f6e02e65ed30bf12887823ef",
+        "chars": 12723,
+        "quiz": 6,
+        "links": 1
+      },
+      "change_pct": 91.43
+    },
+    {
+      "filename": "parsing.md",
+      "input": "00ed55e092b2b515061b34d1b490bb431e3502cd2bf852e82d821ab781bd507b",
+      "slug": "transformer-constituency-parsing",
+      "sha": "87dc113c3544353bc11242d96c13817969ada590b1bca4acf635d8240800a81e",
+      "chars": 15910,
+      "quiz": 7,
+      "before": {
+        "sha": "e9d0424873c58659ce5bc667b683fbd860c5b52d8686a76b4865f6924089aac4",
+        "chars": 21696,
+        "quiz": 6,
+        "links": 4
+      },
+      "change_pct": -26.67
+    }
+  ],
+  "usage": [
+    {
+      "group": "before",
+      "completed": 4,
+      "input": 37606,
+      "output": 6729
+    },
+    {
+      "group": "after",
+      "completed": 4,
+      "input": 49184,
+      "output": 6849
+    }
+  ],
+  "before": {
+    "label": "before",
+    "generatedAt": "2026-12-30T15:00:44.711Z",
+    "files": [
+      "before/distilbert.md",
+      "before/knowledge-distillation.md",
+      "before/transformer-constituency-parsing.md",
+      "before/transformer-training-and-decoding.md"
+    ],
+    "pages": [
+      {
+        "slug": "distilbert",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 5,
+          "structure": 5
+        },
+        "comments": "All five dimensions are excellent: hard ideas such as parameter-budget tradeoffs, weight copying, cosine loss, temperature-scaled softmax, and ablation are unpacked with derivations and concrete numerical walkthroughs. The weakest dimension is structure only in the relative sense that the article is very long, but its headings, signposting, and progression remain coherent."
+      },
+      {
+        "slug": "knowledge-distillation",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        },
+        "comments": "The article explains genuinely hard ideas—temperature-scaled probability ratios, cross-entropy, and KL non-negativity—with clear derivations and concrete numerical examples. The weakest dimension is termDefinition, because a few peripheral terms/units such as “纳特” and “余弦嵌入损失” are used with only brief contextual explanation rather than explicit definition or linking."
+      },
+      {
+        "slug": "transformer-constituency-parsing",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        },
+        "comments": "The article excels at unpacking the hard parts—serialization, length-penalty derivation, beam-search limits, and F1 micro-averaging—with reproducible worked examples, step-by-step tables, and numerical checks. Its weakest dimension is term definition: a few evaluation terms such as PARSEVAL/EVALB and TOP are named before being fully unpacked, though most core concepts are clearly defined."
+      },
+      {
+        "slug": "transformer-training-and-decoding",
+        "scores": {
+          "difficultyExposition": 4,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 5,
+          "structure": 5
+        },
+        "comments": "Excellent overall. The weakest dimension is difficultyExposition: Adam's update is described only conceptually, without its bias-corrected formula, though the learning-rate schedule and beam-search derivations are otherwise very clear."
+      }
+    ],
+    "summary": {
+      "pageCount": 4,
+      "byDimension": {
+        "difficultyExposition": 4.75,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4.5,
+        "structure": 5
+      },
+      "overall": 4.85
+    }
+  },
+  "after": {
+    "label": "after",
+    "generatedAt": "2026-12-30T15:24:26.021Z",
+    "files": [
+      "after/distilbert.md",
+      "after/knowledge-distillation.md",
+      "after/transformer-constituency-parsing.md",
+      "after/transformer-training-and-decoding.md"
+    ],
+    "pages": [
+      {
+        "slug": "distilbert",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        },
+        "comments": "文章对混合了温度 softmax、交叉熵梯度、余弦损失和参数更新的难点都做了逐步展开，并配有可复算的同一案例，推理衔接与结构都很扎实。相对最弱的是术语定义：BERT、Transformer 等少量背景术语默认读者已有了解，但核心教学术语均已在首次实质使用前定义或解释。"
+      },
+      {
+        "slug": "knowledge-distillation",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 5,
+          "structure": 5
+        },
+        "comments": "A remarkably complete and carefully scaffolded teaching article: it derives temperature scaling, cross-entropy, gradient, high-temperature behavior, and a full numerical update while continually checking assumptions and signs. The weakest dimension is termDefinition only relatively—few terms are left unglossed, and even late asides like cosine embedding loss and hidden state are explained."
+      },
+      {
+        "slug": "transformer-constituency-parsing",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        },
+        "comments": "This is an unusually effective teaching article: it derives tree serialization and target length, stack-based recovery, beam scoring with length normalization, and labeled-span F1 through one running example with clear numerical steps. The weakest dimension is termDefinition—most terms are defined just in time, but “Transformer” (and briefly “nat”) is used without definition or link on first appearance."
+      },
+      {
+        "slug": "transformer-training-and-decoding",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 5,
+          "structure": 5
+        },
+        "comments": "五个维度均达到优秀：softmax 梯度、Adam 偏差修正、学习率交接和束搜索长度惩罚等难点都逐步展开，数值示例可复算，术语首次使用前基本都有定义或情境说明。相对最弱项是结构，因为文章篇幅很长且横跨训练与解码多个子主题，但标题、表格与自测仍能维持清晰导航。"
+      }
+    ],
+    "summary": {
+      "pageCount": 4,
+      "byDimension": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4.5,
+        "structure": 5
+      },
+      "overall": 4.9
+    }
+  }
+}

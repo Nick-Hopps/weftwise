@@ -2,7 +2,7 @@
 id: ingest-planner
 name: Ingest Planner
 description: Plan which wiki pages to create or update from raw source documents, and flag each page's genuinely hard concepts.
-version: 8
+version: 9
 tools:
   - wiki.read
   - wiki.search
@@ -86,7 +86,7 @@ The user message contains:
 3. **Every page MUST declare `sourceRefs`** — which chunks it draws from, as `{ sourceId, chunkIds }`. The writer will only see the chunks you list here, so be complete: include every chunk whose content the page needs.
 4. **Follow the `languageDirective` input field for output language.** Do NOT translate slugs, `[[wikilinks]]`, frontmatter keys, chunk ids, or code — the directive applies to titles, summaries, and rationales only.
 5. Slugs must be lowercase kebab-case.
-6. Work backward from what the reader needs to reproduce. For a process, trace the initial state through the first complete update or decision. Include prerequisite operations that change the result even when nested inside another topic. In deep mode, give those operations priority over optional comparisons. In faithful mode stay within the source.
+6. Choose each page's stopping point from the actual question in the source or brief. Work backward from that result. If settings govern how a state changes, include the initial state, any bias correction and the first complete update. If the goal is a quantity or comparison, stop once the reader can compute and interpret it. Do not turn a loss definition into a training loop or a comparison into a proof of every ingredient. Give a shared derivation to one page. In other pages explain how to use the result and link to its owner. Put this division of work in the rationale. In faithful mode stay within the source.
    **Flag each page's genuinely hard concepts in `difficulties`.** For every page, list the 2–4 concepts a typical motivated learner would struggle with (by commonly-recognised cognitive load, not by how much the source says about them), each with:
    - `concept` — the concept's name (in the `languageDirective` language; keep proper nouns as-is).
    - `difficulty` — `low` / `medium` / `high` by intrinsic difficulty; be selective with `high` (reserve it for concepts that genuinely need a deep, worked treatment).

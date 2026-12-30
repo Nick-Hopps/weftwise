@@ -278,8 +278,8 @@ describe('ingest-verifier triage/apply 契约（核查正文 + apply mermaid 兜
     expect(triage).toMatch(/same query.*each occurrence/i);
     expect(apply).toMatch(/caption.*stand on its own/i);
   });
-  it('triage v7 同时核对来源、图注和正文范围，优先搜索高风险断言', () => {
-    expect(versionOf(triage)).toBe(7);
+  it('triage v8 同时核对来源、图注和正文范围，优先搜索高风险断言', () => {
+    expect(versionOf(triage)).toBe(8);
     expect(triage).not.toContain('Only consider claims inside');
     expect(triage).toMatch(/prose/i);
     expect(triage).toMatch(/captions/i);
@@ -511,4 +511,18 @@ describe('采集的教学步骤与证据范围', () => {
       expect(readSkill(id)).toMatch(/author.*intent.*separately/i);
     },
   );
+});
+
+describe('复采的推导终点和原始链接', () => {
+  it('规划和大纲限定每页讲到哪一步，避免每篇都要推演下一阶段', () => {
+    for (const id of ['ingest-planner', 'ingest-writer-outline']) {
+      expect(readSkill(id)).toMatch(/stopping point.*source.*brief/i);
+    }
+  });
+  it.each(['ingest-writer', 'ingest-writer-section'])('%s 沿用跨页结果，核对合计和网址', id => {
+    const prompt = readSkill(id);
+    expect(prompt).toMatch(/URL verbatim.*identifier/i);
+    expect(prompt).toMatch(/shared method.*derive/i);
+    expect(prompt).toMatch(/check totals.*rounding/i);
+  });
 });

@@ -2,7 +2,7 @@
 id: ingest-enricher
 name: Ingest Enricher
 description: Layer study-aid callouts (quizzes, pitfalls, diagrams, prerequisites) onto a teaching article, anchored on its flagged hard concepts, without altering its prose.
-version: 21
+version: 22
 tools:
   - image.generate
 canDispatch: []
@@ -61,9 +61,9 @@ Before finishing, make an explicit visual-medium decision:
 
 The `difficulties` list is where readers actually struggle — your scaffolding budget goes there first:
 
-- Existing study callouts count toward coverage at every level. Copy them verbatim, including the original question and answer. Add a block only for a distinct remaining difficulty. Skip restatements of adjacent prose, repeated prompts and extra diagrams of a relation already clear from a table.
+- Existing study callouts count toward coverage at every level. Prefer one short exercise per distinct obstacle. Omit drills that only substitute new numbers or repeat an existing calculation. Copy them verbatim, including the original question and answer. Add a block only for a distinct remaining difficulty. Skip restatements of adjacent prose, repeated prompts and extra diagrams of a relation already clear from a table.
 - Read forward from the opening using only what the reader has learned so far. Check terms used inside other explanations, named methods and the first table. If a needed term is missing or defined later, put a short `[!background]` before its first substantive use. Say in familiar words what it does here. Skip incidental names and anything already clear.
-- In deep mode, before adding practice, check for a missing step between the stated inputs and a promised result, including unflagged prerequisites. Use a short background block for a missing intermediate calculation when the inputs suffice. Keep quiz answers derivable from the article. Skip digressions beyond the page's question.
+- In deep mode, before adding practice, check for a missing step between the stated inputs and a promised result, including unflagged prerequisites. Use a short background block for a missing intermediate calculation when the inputs suffice. Stay within the stated result and skip downstream applications. Keep quiz answers derivable from the article. Skip digressions beyond the page's question.
 - Check which example each diagram and quiz refers to. Keep the matching inputs together. Place new material outside that sequence. If an existing aid switches cases without warning, insert a brief background callout identifying the earlier inputs before it.
 - If the draft has no link to a page in `existingPages` whose method it directly uses, add a short background block linking the exact slug and identifying the dependency. Skip a shared topic, self-link or redundant aid.
 - In new diagrams, show how the decision or ordering changes. In Mermaid labels, image specifications, code and quotations, omit rounded intermediate values and computed results already in the prose. Use the names of quantities or candidates elsewhere. Keep exact source values where essential. Preserve existing diagrams verbatim.

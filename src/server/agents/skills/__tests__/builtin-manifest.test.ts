@@ -168,3 +168,18 @@ it('教学步骤与归因改动可从上一版原装模板升级', () => {
     expect(BUILTIN_UPGRADE_HASHES[id as keyof typeof before], id).toContain(hash);
   }
 });
+
+it('推导范围与原始链接调整兼容首轮原装模板', () => {
+  const before = {
+    'ingest-planner': 'b89cd31fd861f34bc7876d33eb8a81a62621c0fe3825acc19fe2f6865692cad8',
+    'ingest-writer-outline': 'a3d98935812a48bc5d664f509701335e33bcc204327243d88e6cd76fab0bad5d',
+    'ingest-writer': 'b8d66706161af7c1d886627e010a5a1197c5eed8242fa4964c54df43585c11c1',
+    'ingest-writer-section': '73bb0777aa887ad798dbf494e9af685f778070634b3b8775195c8892b4d36b32',
+    'ingest-enricher': 'b04f6faffde4c30adacbbfade4e6c2083747ab7e7d191c992bc9e1ec883adba3',
+    'ingest-verifier': '7161f3c45c31dc53c25b21990884baada69848bd6cbcd442c738feee248ee4ba',
+    'ingest-verifier-triage': 'e047ce121b393eab1f93b79424528e90b291beb4efd4b68de89dfb13de7e8353',
+  } as const;
+  for (const [id, hash] of Object.entries(before)) {
+    expect(BUILTIN_UPGRADE_HASHES[id as keyof typeof before], id).toContain(hash);
+  }
+});
