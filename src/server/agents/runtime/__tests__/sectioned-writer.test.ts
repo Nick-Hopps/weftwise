@@ -97,6 +97,7 @@ describe('runSectionedWriterPage', () => {
       ],
     };
     const source = 'https://example.org/manual';
+    const relevantChunks = [{ id: 'c0', text: `手册第 1 节 ${source}#s1，第 2 节 ${source}#s2` }];
     const first = `[手册](${source}#s1)\n\n` + '甲'.repeat(SECTION_TAIL_CHARS + 1);
     const checkpoint = {
       getWriterOutline: () => outline,
@@ -107,10 +108,11 @@ describe('runSectionedWriterPage', () => {
     const { runSkill, calls } = makeRunSkill(outline, ['机制正文', '应用正文']);
     await runSectionedWriterPage({
       runSkill, slug: 'eigen', checkpoint, emit: vi.fn(),
-      baseInput: { ...BASE, relevantChunks: [{ id: 'c0', text: `手册第 1 节 ${source}#s1，第 2 节 ${source}#s2` }] },
+      baseInput: { ...BASE, relevantChunks },
     });
     expect(calls).toHaveLength(2);
     expect(calls[0].input.previousSectionTail).not.toContain(source);
+    for (const { input } of calls) expect(input.relevantChunks).toEqual(relevantChunks);
     expect(calls[0].input).toMatchObject({ outline, sectionBrief: outline.sections[1].brief });
     expect(calls[1].input).toMatchObject({ outline, sectionBrief: outline.sections[2].brief });
   });
