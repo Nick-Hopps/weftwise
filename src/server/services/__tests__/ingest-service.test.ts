@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChangesetEntry, IngestResult } from '@/lib/contracts';
+import { LLMConfigError } from '../../llm/errors';
 import { UrlAuthenticationRequiredError } from '../../sources/url-fetcher';
 import { chunkVersion, fetchedTextHash } from '../../sources/preview-version';
 
@@ -204,7 +205,11 @@ vi.mock('../../search/web-search', () => ({
 
 // 学习路线：LLM 调用与 vault 清单读取全部替换，避免测试触发真实模型或读真实 vault。
 const mockSummaryRequest = vi.hoisted(() => vi.fn());
-vi.mock('../../llm/provider-registry', () => ({ generateStructuredOutput: mockSummaryRequest }));
+const mockImageCheck = vi.hoisted(() => vi.fn(() => true));
+vi.mock('../../llm/provider-registry', () => ({
+  generateStructuredOutput: mockSummaryRequest,
+  isImageCheckConfigured: mockImageCheck,
+}));
 const readingPath = vi.hoisted(() => ({
   generatePathSummaries: vi.fn(async () => new Map<string, string>()),
   computeReadingPath: vi.fn(async (input: { previousOrder: readonly string[] }) => ({
@@ -881,6 +886,19 @@ describe('ingest-service', () => {
     };
     expect(typeof opts.initialInput.languageDirective).toBe('string');
     expect(opts.initialInput.languageDirective!.length).toBeGreaterThan(0);
+  });
+
+  it.each([false, true, null])('采集前说明无图限制，视觉核查配置为 %s', async configured => {
+    mockImageCheck.mockImplementationOnce(() => {
+      if (configured === null) throw new LLMConfigError('配置暂缺');
+      return configured;
+    });
+    mockRunPipeline.mockClear();
+    await handlers.get('ingest')!(makeJob(), vi.fn());
+    const [opts] = mockRunPipeline.mock.calls[0] as unknown as [{
+      initialInput: { expositionDirective: string };
+    }];
+    expect(opts.initialInput.expositionDirective.includes('Raster images are unavailable')).toBe(!configured);
   });
 
   it('prompt Source：planner 收到 sourceDirective、writer 的 expositionDirective 换成简报展开指令；raw 源两者都没有', async () => {

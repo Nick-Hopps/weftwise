@@ -179,7 +179,7 @@ describe('增量写作的本地图', () => {
       steps: [writer, { ...enrich, afterEachPage }, { ...verify, afterEachPage }], resolveSkill: skill, ctx,
       initialInput: update, beginPages: () => ({ ...beginPages(), start: async () => ({ markdown: original + '\n' + extra }) }),
     });
-    const fixed = DRAFT + '\n' + extra + '\n\n' + head + '读图说明。';
+    const fixed = DRAFT + '\n' + extra + '\n\n' + '> [!diagram] 📊\n> 读图说明。';
     expect(pendingContent(ctx)).toBe(fixed + '\n\n增强。核查。');
     expect(ctx.pending.entries.filter(e => e.auxiliaryKind === 'asset')).toEqual([another]);
     expect(ck.getEnricherPage()).toMatchObject({ content: fixed + '\n\n增强。', attachments: [another] });

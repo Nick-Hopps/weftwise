@@ -250,7 +250,7 @@ describe('commitPending — 没被填上的图位兜底（spec 2026-12-01-figure
 
     const content = committedContent('wiki/general/page-a.md');
     expect(content).not.toContain('```figure');
-    expect(content).toContain('> [!diagram] 📊 八度形状\n> 比较八度音的位置。');
+    expect(content).toContain('> [!diagram] 📊\n> 比较八度音的位置。');
     expect(content).not.toContain('三个圆点');
     expect(content).toContain('开头。');
     expect(content).toContain('结尾。');

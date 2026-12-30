@@ -74,7 +74,7 @@ describe('resolveFigureSlotsForPage', () => {
     const ctx = ctxStub();
     const generate = vi.fn(async (): Promise<CheckedFigureResult> => ({ ok: false, reason: 'check-failed', problems: ['1. x — 画错了'], generations: 3 }));
     const out = await resolveFigureSlotsForPage({ slug: 'p', draft: page(slot('时间轴')), ctx, generate });
-    expect(out).toContain('> [!diagram] 📊 时间轴\n> 时间轴 的读图要点。');
+    expect(out).toContain('> [!diagram] 📊\n> 时间轴 的读图要点。');
     expect(ctx.pending.entries).toEqual([]);
     expect(figureEvents(ctx)).toEqual([
       { slug: 'p', caption: '时间轴', style: 'diagram', why: '需要同时看到 时间轴', items: ['时间轴 的第一条。'], outcome: 'degraded', reason: 'check-failed', problems: ['1. x — 画错了'], generations: 3 },
@@ -108,7 +108,7 @@ describe('resolveFigureSlotsForPage', () => {
     const out = await resolveFigureSlotsForPage({ slug: 'p', draft, ctx, generate });
     expect(generate).toHaveBeenCalledTimes(10);
     expect(generate.mock.calls.map(([input]) => input.caption).sort()).toEqual(Array.from({ length: 10 }, (_, i) => `图${i + 1}`).sort());
-    expect(out).toContain('> [!diagram] 📊 图11\n> 图11 的读图要点。');
+    expect(out).toContain('> [!diagram] 📊\n> 图11 的读图要点。');
     expect(figureEvents(ctx).filter((e) => e.reason === 'page-limit').map((e) => e.caption)).toEqual(['图11', '图12']);
   });
 
@@ -119,7 +119,7 @@ describe('resolveFigureSlotsForPage', () => {
     const out = await resolveFigureSlotsForPage({ slug: 'p', draft: page(...existing, slot('新图1'), slot('新图2')), ctx, generate });
     expect(generate).toHaveBeenCalledTimes(1);
     expect(out).toContain('![新图1](/api/assets/music/新图1.webp)');
-    expect(out).toContain('> [!diagram] 📊 新图2\n> 新图2 的读图要点。');
+    expect(out).toContain('> [!diagram] 📊\n> 新图2 的读图要点。');
   });
 
   it('同一页并行不超过 3', async () => {
@@ -143,7 +143,7 @@ describe('resolveFigureSlotsForPage', () => {
     });
     const out = await resolveFigureSlotsForPage({ slug: 'p', draft: page(slot('好'), slot('坏')), ctx, generate });
     expect(out).toContain('![好](/api/assets/music/好.webp)');
-    expect(out).toContain('> [!diagram] 📊 坏\n> 坏 的读图要点。');
+    expect(out).toContain('> [!diagram] 📊\n> 坏 的读图要点。');
     expect(figureEvents(ctx).find((e) => e.caption === '坏')).toMatchObject({ outcome: 'degraded', reason: 'error', problems: ['sharp exploded'] });
   });
 
@@ -317,7 +317,7 @@ describe('resolveFigureSlotsForPage', () => {
       expect(generate).toHaveBeenCalledTimes(2);
     });
 
-    it('上游修复后重新按原顺序计算图位，失败的首图仍占名额，重名的次图不能挤进来', async () => {
+    it.each([true, false])('上游修复后失败的首图仍占名额，重名的次图不能挤进来（旧格式 %s）', async legacy => {
       const { store, api } = memoryCheckpoint();
       const old = Array.from({ length: 9 }, (_, i) => '![旧图](/api/assets/music/' + i + '.png)');
       const fixed = page(...old, slot('同名'), slot('同名').replace('的读图要点', '的另一份说明'));
@@ -325,10 +325,15 @@ describe('resolveFigureSlotsForPage', () => {
       const generate = vi.fn(async (input: CheckedFigureInput) => pass(input)).mockRejectedValueOnce(new Error('failed'));
       await resolveFigureSlotsForPage({ slug: 'p', draft, ctx: ctxStub(api), generate });
       expect(store.get('p')?.attachments).toHaveLength(1);
+      const cached = store.get('p')!;
+      if (legacy) {
+        cached.content = cached.content.replace('📊\n> 同名 的读图要点。', '📊 同名\n> 同名 的读图要点。');
+        expect(cached.content).toContain('📊 同名\n> 同名 的读图要点。');
+      }
       const ctx = ctxStub(api);
       repairFigureCheckpoint(ctx, 'p', draft, fixed);
       const out = await resolveFigureSlotsForPage({ slug: 'p', draft: fixed, ctx, generate });
-      expect(out).toBe(page(...old, '> [!diagram] 📊 同名\n> 同名 的读图要点。', '> [!diagram] 📊 同名\n> 同名 的另一份说明。'));
+      expect(out).toBe(page(...old, '> [!diagram] 📊\n> 同名 的读图要点。', '> [!diagram] 📊\n> 同名 的另一份说明。'));
       expect(ctx.pending.entries).toHaveLength(0);
       expect(generate).toHaveBeenCalledTimes(2);
     });
@@ -356,7 +361,7 @@ describe('resolveFigureSlotsForPage', () => {
       expect(verified.content).toContain('> A 的读图要点。');
       expect(verified.content).toContain(link);
       expect(verified.attachments).toEqual(cached.attachments);
-      expect(enriched.content).toContain('> [!diagram] 📊 A\r\n> A 的读图要点。');
+      expect(enriched.content).toContain('> [!diagram] 📊\r\n> A 的读图要点。');
       expect(enriched.attachments).toEqual([]);
       expect(store.get('p')?.attachments).toEqual([]);
       await resolveFigureSlotsForPage({ slug: 'p', draft: fixed, ctx, generate });

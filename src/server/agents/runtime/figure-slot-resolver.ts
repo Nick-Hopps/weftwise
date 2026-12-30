@@ -70,6 +70,29 @@ function trimCheckpointFigures(entry: ChangesetEntry | undefined, path: string, 
   if (content !== entry.content) return { ...entry, content, attachments };
 }
 
+function matchCheckpointFigures(
+  draft: string, content: string, attachments: ChangesetAssetEntry[], format: 'current' | 'legacy',
+) {
+  const slots = parseFigureSlots(draft);
+  const valid = slots.filter(slot => !slot.problems.length);
+  const parts = replaceFigureSlots(draft, slots.map(slot => ({
+    slot, text: slot.problems.length ? figureFallbackText(draft, slot, format) : '\0',
+  }))).split('\0');
+  if (parts.length !== valid.length + 1 || !content.startsWith(parts[0])) return;
+  let offset = parts[0].length;
+  const matched: Array<ChangesetAssetEntry | undefined> = [];
+  // 附件按并发完成顺序保存。同名图位要用整块内容和前后文确定位置。
+  for (const [i, slot] of valid.entries()) {
+    const image = (asset: ChangesetAssetEntry) => renderFigureImage(slot, '/api/' + asset.path);
+    const asset = attachments.find(item => content.startsWith(image(item), offset));
+    const previous = (asset ? image(asset) : renderFigureFallback(slot, format)) + parts[i + 1];
+    if (!content.startsWith(previous, offset)) return;
+    offset += previous.length;
+    matched.push(asset);
+  }
+  if (offset === content.length && matched.filter(Boolean).length === attachments.length) return matched;
+}
+
 /** 旧初稿只修了同址图片时，随之修复对应的填图稿，避免断点恢复时重复生成新图。 */
 export function repairFigureCheckpoint(ctx: AgentContext, slug: string, draft: string, fixed: string) {
   const cached = ctx.checkpoint?.getFigurePage?.(slug);
@@ -86,30 +109,22 @@ export function repairFigureCheckpoint(ctx: AgentContext, slug: string, draft: s
     return;
   }
 
-  // 附件按并发完成顺序存放，图注也可能相同。用原填图器的空行规则定位每个有效图位，
-  // 逐段核对旧缓存，包括未通过核查的图位。后者在首次填图时同样占名额。
-  const parts = replaceFigureSlots(draft, parseFigureSlots(draft).map(slot => ({
-    slot, text: slot.problems.length ? figureFallbackText(draft, slot) : '\0',
-  }))).split('\0');
-  if (parts.length !== valid.length + 1 || !cached.content.startsWith(parts[0])) return;
-  let offset = parts[0].length;
+  // 旧断点同时保存图注和说明。仅在整份缓存逐段匹配时复用对应附件，不凭图注猜位置。
+  const matched = matchCheckpointFigures(draft, cached.content, cached.attachments, 'current')
+    ?? matchCheckpointFigures(draft, cached.content, cached.attachments, 'legacy');
+  if (!matched || matched.length !== valid.length) return;
   const attachments: ChangesetAssetEntry[] = [];
   const dropped: ExcessFigure[] = [];
   for (const [i, replacement] of valid.entries()) {
-    const { slot } = replacement;
-    const image = (asset: ChangesetAssetEntry) => renderFigureImage(slot, '/api/' + asset.path);
-    const asset = cached.attachments.find(item => cached.content.startsWith(image(item), offset));
-    const previous = (asset ? image(asset) : replacement.text) + parts[i + 1];
-    if (!cached.content.startsWith(previous, offset)) return;
-    offset += previous.length;
+    const asset = matched[i];
     if (!asset) continue;
-    if (i >= quota) dropped.push({ slot, asset });
+    // 失败的图位在首次填图时同样占名额。
+    if (i >= quota) dropped.push({ slot: replacement.slot, asset });
     else {
       attachments.push(asset);
-      replacement.text = image(asset);
+      replacement.text = renderFigureImage(replacement.slot, '/api/' + asset.path);
     }
   }
-  if (offset !== cached.content.length || attachments.length + dropped.length !== cached.attachments.length) return;
   const content = replaceFigureSlots(fixed, replacements);
   // 先写后续阶段。中途重启时旧初稿和填图稿仍然匹配，可安全地重做这一步。
   if (dropped.length) {
