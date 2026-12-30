@@ -278,8 +278,8 @@ describe('ingest-verifier triage/apply 契约（核查正文 + apply mermaid 兜
     expect(triage).toMatch(/same query.*each occurrence/i);
     expect(apply).toMatch(/caption.*stand on its own/i);
   });
-  it('triage v6 同时核对来源、图注和正文范围，优先搜索高风险断言', () => {
-    expect(versionOf(triage)).toBe(6);
+  it('triage v8 同时核对来源、图注和正文范围，优先搜索高风险断言', () => {
+    expect(versionOf(triage)).toBe(8);
     expect(triage).not.toContain('Only consider claims inside');
     expect(triage).toMatch(/prose/i);
     expect(triage).toMatch(/captions/i);
@@ -287,8 +287,8 @@ describe('ingest-verifier triage/apply 契约（核查正文 + apply mermaid 兜
     expect(triage).toMatch(/denominator/i);
     expect(triage).toMatch(/experimental conditions/i);
   });
-  it('apply v5 按所选断言核对摘录，正文允许局部修正', () => {
-    expect(versionOf(apply)).toBe(5);
+  it('apply v6 按所选断言核对摘录，正文允许局部修正', () => {
+    expect(versionOf(apply)).toBe(6);
     expect(apply).not.toContain('Only change content inside');
     expect(apply).toMatch(/prose|anywhere/i);
     expect(apply).toMatch(/same claim/i);
@@ -481,4 +481,61 @@ describe('采集关联、推导和案例衔接', () => {
       expect(readSkill(id)).toMatch(/equality.*(boundary|endpoint).*quot/i);
     },
   );
+});
+
+describe('采集的教学步骤与证据范围', () => {
+  it('规划识别隐藏操作，大纲只给跨节结果一份精确表达式', () => {
+    expect(readSkill('ingest-planner')).toMatch(/work backward.*initial.*update/i);
+    const outline = readSkill('ingest-writer-outline');
+    expect(outline).toMatch(/exact expression.*once/i);
+    expect(outline).toMatch(/brief.*no precomputed/i);
+    expect(outline).toMatch(/faithful.*source/i);
+  });
+
+  it.each(['ingest-writer', 'ingest-writer-section'])('%s 区分解释与动机，核对链接和无图可读性', id => {
+    const text = readSkill(id);
+    expect(text).toMatch(/author.*motive.*explicit/i);
+    expect(text).toMatch(/same target.*paragraph/i);
+    expect(text).toMatch(/wiki\.read.*specific/i);
+    expect(text).toMatch(/surrounding prose.*without the image/i);
+    expect(text).toMatch(/first update.*initial/i);
+  });
+
+  it('整篇限制重复推导，增强优先补上决定结果的缺步', () => {
+    expect(readSkill('ingest-writer')).toMatch(/one worked example.*second/i);
+    expect(readSkill('ingest-enricher')).toMatch(/before adding practice.*missing step/i);
+  });
+
+  it.each(['ingest-verifier', 'ingest-verifier-triage', 'ingest-verifier-apply'])(
+    '%s 分别核对结果与作者意图', id => {
+      expect(readSkill(id)).toMatch(/author.*intent.*separately/i);
+    },
+  );
+});
+
+describe('复采的推导终点和原始链接', () => {
+  it('大纲分配网址首引章节，其他节保留定位，旧大纲按全篇提要判断', () => {
+    const outline = readSkill('ingest-writer-outline');
+    const section = readSkill('ingest-writer-section');
+    expectAtLeastVersion(outline, 11);
+    expectAtLeastVersion(section, 13);
+    expect(outline).toMatch(/each distinct public URL.*first section.*brief/i);
+    expect(outline).toMatch(/later briefs.*section or table/i);
+    expect(section).toMatch(/all section briefs.*assigned section/i);
+    expect(section).toMatch(/no assignment.*earliest/i);
+    expect(section).toMatch(/previousSectionTail.*incomplete/i);
+    expect(section).toMatch(/different fragments.*distinct/i);
+  });
+
+  it('规划和大纲限定每页讲到哪一步，避免每篇都要推演下一阶段', () => {
+    for (const id of ['ingest-planner', 'ingest-writer-outline']) {
+      expect(readSkill(id)).toMatch(/stopping point.*source.*brief/i);
+    }
+  });
+  it.each(['ingest-writer', 'ingest-writer-section'])('%s 沿用跨页结果，核对合计和网址', id => {
+    const prompt = readSkill(id);
+    expect(prompt).toMatch(/URL verbatim.*identifier/i);
+    expect(prompt).toMatch(/shared method.*derive/i);
+    expect(prompt).toMatch(/check totals.*rounding/i);
+  });
 });

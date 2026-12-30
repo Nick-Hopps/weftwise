@@ -140,11 +140,11 @@ function isClosedFence(block: string): boolean {
  * 某个图位退化时的替换文本。未闭合的图位保留原文、只把语言标记换成 `text`——
  * 那段内容到底哪里是规格哪里是正文已无法判断，压平成 bullet 会把后面的标题与正文毁掉。
  */
-export function figureFallbackText(markdown: string, slot: FigureSlot): string {
+export function figureFallbackText(markdown: string, slot: FigureSlot, format: 'current' | 'legacy' = 'current'): string {
   if (slot.problems.includes('unclosed')) {
     return markdown.slice(slot.start, slot.end).replace(/^(\s*(?:`{3,}|~{3,})\s*)figure\b/, '$1text');
   }
-  return renderFigureFallback(slot);
+  return renderFigureFallback(slot, format);
 }
 
 /** 镜像 `image-insert-service.ts::escapeMarkdownAlt`：alt 里的 `]` 会提前结束图片语法。 */
@@ -162,11 +162,15 @@ export function renderFigureImage(slot: Pick<FigureSlot, 'caption'>, url: string
   return [calloutHead(slot.caption), `> ![${escapeAlt(slot.caption)}](${url})`].join('\n');
 }
 
-/** 失败时只保留面向读者的说明。旧版仅有图注时不展示内部绘图规格。 */
-export function renderFigureFallback(slot: Pick<FigureSlot, 'caption' | 'fallback'>): string {
+/** 无图时优先展示独立说明。旧图位缺说明才用图注，保留旧格式仅用于核对历史断点。 */
+export function renderFigureFallback(
+  slot: Pick<FigureSlot, 'caption' | 'fallback'>,
+  format: 'current' | 'legacy' = 'current',
+): string {
   const caption = oneLine(slot.caption);
   const fallback = oneLine(slot.fallback ?? '');
   if (!caption && !fallback) return '';
+  if (fallback && format === 'current') return `${calloutHead('')}\n> ${fallback}`;
   const head = calloutHead(caption);
   return fallback && fallback !== caption ? `${head}\n> ${fallback}` : head;
 }

@@ -46,6 +46,8 @@ import {
   renderExpositionDirective,
   renderBriefExpansionDirective,
 } from '../llm/prompts/prompt-context';
+import { LLMConfigError } from '../llm/errors';
+import { isImageCheckConfigured } from '../llm/provider-registry';
 import { readPromptSourceReference } from '../sources/prompt-source';
 import { readUrlSourceIngestText } from '../sources/source-reader';
 import { readUrlSourceReference } from '../sources/url-source';
@@ -109,6 +111,17 @@ interface IngestParams {
   sourceAuthGrantId?: string;
   /** 由服务端注入的 Research lineage；这里只判有无（见取原文失败的回滚分支）。 */
   researchProvenance?: unknown;
+}
+
+// 这只是写作提示，不能因模型配置暂缺而阻断已有断点的提交。
+// 真正发起请求时仍由路由层校验配置，填图时再次核对视觉核查能力。
+function canPlanRasterImages(): boolean {
+  try {
+    return isImageCheckConfigured();
+  } catch (error) {
+    if (error instanceof LLMConfigError) return false;
+    throw error;
+  }
 }
 
 /**
@@ -410,12 +423,15 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   const augmentationLevel = subject.augmentationLevel;
   const augmentationDirective =
     augmentationLevel === 'off' ? '' : renderAugmentationDirective(augmentationLevel);
-  // 提示词来源：简报即规格，writer 的深度指令整体换成「按简报展开」（faithful 档对简报无意义），
-  // planner 通过 sourceDirective 看到同一段说明；raw / url 源两者都不出现，prompt 逐字节不变。
+  // 简报自行指定深度和范围，规划与写作共用简报展开指令。
   const sourceDirective = isPromptSource ? renderBriefExpansionDirective() : undefined;
-  const expositionDirective = isPromptSource
-    ? renderBriefExpansionDirective()
-    : renderExpositionDirective(augmentationLevel);
+  let expositionDirective = sourceDirective ?? renderExpositionDirective(augmentationLevel);
+  // 关闭增强时不填图。原文的忠实档已禁用图位，简报另用展开指令，需要单独说明。
+  const skipRasterImages = augmentationLevel === 'off' ? isPromptSource : !canPlanRasterImages();
+  if (skipRasterImages) {
+    expositionDirective += '\nRaster images are unavailable. Skip figure slots and image.generate. '
+      + 'Explain relationships directly in prose, tables or equations. Preserve existing images.';
+  }
 
   // carry 透传 key：让 planner 输出后 fanout/reviewer 仍能读到上下文（planner outputSchema 只有 plan）
   const carryKeys = ['chunkRefs', 'sources', 'subjectSlug', 'existingPages', 'outline', 'languageDirective', 'augmentationDirective', 'expositionDirective', 'sourceDirective', 'readerContext'];

@@ -152,3 +152,39 @@ it('同一分支中先前安装的写作模板可以升级到补充先修说明�
     expect(BUILTIN_UPGRADE_HASHES[id as keyof typeof previous], id).toContain(hash);
   }
 });
+
+it('教学步骤与归因改动可从上一版原装模板升级', () => {
+  const before = {
+    'ingest-planner': '4d9d1d210f7a44b778eeee85567fe0e1b7c83cefda7c22f59a679ba37a0ab5be',
+    'ingest-writer-outline': '363c34c4fb633364f69da048df3ba1162aca374053035fd46b1ab8947a82ac3e',
+    'ingest-writer': 'f2a4eef6c8f67d997179df8cc05365b7fcd5b771b9b9f2b5675759742dccec90',
+    'ingest-writer-section': '63d811b1dc8b1932773ab3712df8d175755f864544fdfd097f6d76d145c87e74',
+    'ingest-enricher': '499e4c97b96cb5fbb7d20bd2ef7e6950fbf7adef8c8b9a679405f7f28105e233',
+    'ingest-verifier': '658556a9250dba0267400295a13d6bcf83a796f5e4c3dd8569137c4c00806220',
+    'ingest-verifier-triage': 'e96f0a24c33032ef5a207751c70d2894aa383d59c2e6d6c527ee7adbc084e6a6',
+    'ingest-verifier-apply': '6094f38e03afe25e8d86139dd90f5f3aab6a3c46b91045158f459c46bfd32fc9',
+  } as const;
+  for (const [id, hash] of Object.entries(before)) {
+    expect(BUILTIN_UPGRADE_HASHES[id as keyof typeof before], id).toContain(hash);
+  }
+});
+
+it('推导范围与原始链接调整兼容首轮原装模板', () => {
+  const before = {
+    'ingest-planner': 'b89cd31fd861f34bc7876d33eb8a81a62621c0fe3825acc19fe2f6865692cad8',
+    'ingest-writer-outline': 'a3d98935812a48bc5d664f509701335e33bcc204327243d88e6cd76fab0bad5d',
+    'ingest-writer': 'b8d66706161af7c1d886627e010a5a1197c5eed8242fa4964c54df43585c11c1',
+    'ingest-writer-section': '73bb0777aa887ad798dbf494e9af685f778070634b3b8775195c8892b4d36b32',
+    'ingest-enricher': 'b04f6faffde4c30adacbbfade4e6c2083747ab7e7d191c992bc9e1ec883adba3',
+    'ingest-verifier': '7161f3c45c31dc53c25b21990884baada69848bd6cbcd442c738feee248ee4ba',
+    'ingest-verifier-triage': 'e047ce121b393eab1f93b79424528e90b291beb4efd4b68de89dfb13de7e8353',
+  } as const;
+  for (const [id, hash] of Object.entries(before)) {
+    expect(BUILTIN_UPGRADE_HASHES[id as keyof typeof before], id).toContain(hash);
+  }
+});
+
+it('首引分工支持从追加轮的原装大纲和分节模板升级', () => {
+  expect(BUILTIN_UPGRADE_HASHES['ingest-writer-outline']).toContain('0b2caf174194bb03e93157ea20fd46d229b2e854b6a40d7ad59f1eaa2214f1e7');
+  expect(BUILTIN_UPGRADE_HASHES['ingest-writer-section']).toContain('a2a7ec8c11f74e581dc081de20ee3ab2afcbff5c53646f9e64e9a80aac42cd2d');
+});

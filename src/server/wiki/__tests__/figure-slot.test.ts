@@ -116,10 +116,20 @@ describe('两种替换形态', () => {
     expect(out.split('\n')[0]).toBe('> [!diagram] 📊 区间 [0, 8] 的 指板');
   });
 
+  it('无图时移除专供图片的标题，独立说明只出现一次，原文不动', () => {
+    const body = SLOT.replace(/^caption:.*$/m, 'caption: 六个箭头标出对应层。')
+      .replace(/^fallback:.*$/m, 'fallback: 每组取第二层。');
+    expect(degradeAllFigureSlots('段首。\n\n' + body + '\n\n段尾。')).toEqual({
+      content: '段首。\n\n> [!diagram] 📊\n> 每组取第二层。\n\n段尾。',
+      degraded: 1,
+    });
+    expect(renderFigureFallback({ caption: '保留旧图注', fallback: '  ' })).toBe('> [!diagram] 📊 保留旧图注');
+  });
+
   it('文字说明形态：只展示独立解释，不外泄画图指令或理由', () => {
     const out = renderFigureFallback(slot);
     expect(out).toBe(
-      ['> [!diagram] 📊 八度形状：跨两弦加两品', '> 从第六弦到第四弦，品位增加两品。'].join('\n'),
+      ['> [!diagram] 📊', '> 从第六弦到第四弦，品位增加两品。'].join('\n'),
     );
     expect(out).not.toContain('三个位置的相对关系');
   });
@@ -204,7 +214,8 @@ describe('replaceFigureSlots / degradeAllFigureSlots', () => {
     const { content, degraded } = degradeAllFigureSlots(PAGE);
     expect(degraded).toBe(1);
     expect(content).not.toContain('```figure');
-    expect(content).toContain('> [!diagram] 📊 八度形状：跨两弦加两品');
+    expect(content).toContain('> [!diagram] 📊\n> 从第六弦到第四弦，品位增加两品。');
+    expect(content).not.toContain('八度形状：跨两弦加两品');
     expect(parseFigureSlots(content)).toEqual([]);
   });
 

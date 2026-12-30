@@ -1,0 +1,260 @@
+{
+  "date": "2026-12-31",
+  "before": "6beb29a0",
+  "after": "a6033933",
+  "task": "npm run eval:comprehensibility",
+  "route": "deepseek / deepseek-flash",
+  "method": [
+    "短简报在两个独立库关闭增强，使用相同的预置单页规划，Antigravity 整篇写作。训练页复用追加轮的输入、规划及原评分，Codex 从大纲重新分节写作。三次新采集只替换各自的来源 ID，恢复规划后由 Worker 执行。",
+    "沿用混合路由，关闭联网搜索、生图与自动整理。未重复规划或重试既有任务。只给三份新成稿各评一次。训练页旧版自检失败，仍使用当时提交的增强稿。单样本受模型波动和后续工序影响。",
+    "bodyChars 按去掉 frontmatter 后的 UTF-16 长度计，han 只计汉字。按二级标题切分写作稿和成稿，逐节统计网址，另验引言。用量只含本次记录，不代表实际计费。"
+  ],
+  "samples": {
+    "brief": {
+      "source": "brief.txt",
+      "sourceSha": "bd1cd22906fe244ff6de6945f9939cbbdcea743edc1f9785389b98001f9c5146",
+      "augmentationLevel": "off",
+      "before": {
+        "sha256": "e902b4ce541e7e0b888f71c48a8009d4ed12b098b5b4a581fb4f4ee838d69d25",
+        "bodyChars": 821,
+        "math": 3,
+        "quiz": 0,
+        "han": 395,
+        "writerFigures": 1,
+        "commitFigureWarnings": 1,
+        "finalFigures": 0,
+        "rubric": {
+          "difficultyExposition": 4,
+          "workedExamples": 5,
+          "stepContinuity": 4,
+          "termDefinition": 4,
+          "structure": 4,
+          "overall": 4.2
+        }
+      },
+      "after": {
+        "sha256": "1ac2cb548798b4373da49dd60aaf23c2176b25f4a8b3ef8c9847b545a42b4799",
+        "bodyChars": 1044,
+        "math": 16,
+        "quiz": 0,
+        "han": 562,
+        "writerFigures": 0,
+        "commitFigureWarnings": 0,
+        "finalFigures": 0,
+        "rubric": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 5,
+          "structure": 5,
+          "overall": 5
+        }
+      }
+    },
+    "training": {
+      "source": "translation.md",
+      "sourceSha": "c5af026f05865421e80a4503855b56f842804736f53688430c78b9cc4cfd32d6",
+      "augmentationLevel": "deep",
+      "url": "https://arxiv.org/html/1706.03762v7",
+      "before": {
+        "sha256": "b58897be15184123a7780d6152e23898a87c59bbf1c76f0426f623721556e619",
+        "bodyChars": 20950,
+        "math": 347,
+        "quiz": 10,
+        "writerLinks": {
+          "lead": 0,
+          "sections": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "verbatim": true
+        },
+        "finalLinks": {
+          "lead": 0,
+          "sections": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "verbatim": true
+        },
+        "tailLinks": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "rubric": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5,
+          "overall": 4.8
+        }
+      },
+      "after": {
+        "sha256": "c1123938679858a125a687e50ed7e12e1e79b2379ba1cc275c94c3155cd1309d",
+        "bodyChars": 20887,
+        "math": 311,
+        "quiz": 8,
+        "writerLinks": {
+          "lead": 0,
+          "sections": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "verbatim": true
+        },
+        "finalLinks": {
+          "lead": 0,
+          "sections": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "verbatim": true
+        },
+        "tailLinks": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "rubric": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 5,
+          "structure": 5,
+          "overall": 5
+        }
+      }
+    }
+  },
+  "usage": [
+    {
+      "sample": "before-brief",
+      "attempts": 1,
+      "seconds": 194.332,
+      "rows": [
+        {
+          "model": "antigravity-cli:default",
+          "task": "ingest:writer",
+          "n": 1,
+          "input": 5130,
+          "output": 21667
+        },
+        {
+          "model": "deepseek-flash",
+          "task": "reading-path:summary",
+          "n": 1,
+          "input": 1418,
+          "output": 92
+        },
+        {
+          "model": "deepseek-flash",
+          "task": "eval:rubric",
+          "n": 1,
+          "input": 1136,
+          "output": 695
+        }
+      ]
+    },
+    {
+      "sample": "after-brief",
+      "attempts": 1,
+      "seconds": 135.195,
+      "rows": [
+        {
+          "model": "antigravity-cli:default",
+          "task": "ingest:writer",
+          "n": 1,
+          "input": 5159,
+          "output": 14945
+        },
+        {
+          "model": "deepseek-flash",
+          "task": "reading-path:summary",
+          "n": 1,
+          "input": 1244,
+          "output": 166
+        },
+        {
+          "model": "deepseek-flash",
+          "task": "eval:rubric",
+          "n": 1,
+          "input": 1243,
+          "output": 2617
+        }
+      ]
+    },
+    {
+      "sample": "after-training",
+      "attempts": 1,
+      "seconds": 691.22,
+      "rows": [
+        {
+          "model": "codex-cli:default",
+          "task": "ingest:enricher",
+          "n": 1,
+          "input": 32635,
+          "output": 14403
+        },
+        {
+          "model": "codex-cli:default",
+          "task": "ingest:verifier",
+          "n": 1,
+          "input": 32155,
+          "output": 648
+        },
+        {
+          "model": "codex-cli:default",
+          "task": "ingest:writer-outline",
+          "n": 1,
+          "input": 17464,
+          "output": 4558
+        },
+        {
+          "model": "codex-cli:default",
+          "task": "ingest:writer-section",
+          "n": 6,
+          "input": 146365,
+          "output": 11269
+        },
+        {
+          "model": "deepseek-flash",
+          "task": "reading-path:summary",
+          "n": 1,
+          "input": 6969,
+          "output": 502
+        },
+        {
+          "model": "deepseek-flash",
+          "task": "eval:rubric",
+          "n": 1,
+          "input": 11874,
+          "output": 4561
+        }
+      ]
+    }
+  ]
+}

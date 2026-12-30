@@ -1,0 +1,357 @@
+{
+  "sample": "2026-12-30",
+  "task": "npm run eval:comprehensibility",
+  "route": "deepseek / deepseek-flash",
+  "method": [
+    "同一组 3 份输入，4 页等权。基线和首轮复用 2026-12-30-ingest-teaching.json，追加轮另用新隔离库。句法稿按同一输入文件的 SHA-256 匹配，保留不同的 slug。只补评新句法稿，其他三篇复用已得分数。班均数不计入。",
+    "沿用混合路由，关闭生图和联网搜索。main_usage 采用主样本采集和阅读路线的用量记录，自动整理和评分另计。追加轮训练页自检失败，句法页前两次尝试分别失败、中断，缺失这些调用用量，CLI 实际总消耗未知。",
+    "句法基线和追加轮走 Antigravity 整篇，首轮走 Codex 分节。job_outcomes 的 warnings 覆盖同一任务的所有尝试，seconds 为最后一次执行的时长。第三次句法执行无错误或警告事件。每篇每版各评分一次。无法排除规划分支和模型波动影响。仅评分不能验证事实、计算或链接正确性。"
+  ],
+  "parsing_attempts": [
+    "failed",
+    "interrupted",
+    "completed"
+  ],
+  "job_outcomes": [
+    {
+      "type": "ingest",
+      "status": "completed",
+      "attempt_count": 1,
+      "filename": "translation.md",
+      "seconds": 938.946,
+      "verify": [
+        {
+          "slug": "transformer-training-and-decoding",
+          "outcome": "unverified"
+        }
+      ],
+      "warnings": [
+        "agent:error",
+        "ingest:warn"
+      ]
+    },
+    {
+      "type": "ingest",
+      "status": "completed",
+      "attempt_count": 1,
+      "filename": "distil.pdf",
+      "seconds": 487.146,
+      "verify": [
+        {
+          "slug": "knowledge-distillation",
+          "outcome": "self"
+        },
+        {
+          "slug": "distilbert",
+          "outcome": "self"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "type": "curate",
+      "status": "failed",
+      "attempt_count": 1,
+      "seconds": 207.495,
+      "verify": [],
+      "warnings": [
+        "job:failed"
+      ]
+    },
+    {
+      "type": "curate",
+      "status": "failed",
+      "attempt_count": 1,
+      "seconds": 217.693,
+      "verify": [],
+      "warnings": [
+        "job:failed"
+      ]
+    },
+    {
+      "type": "ingest",
+      "status": "completed",
+      "attempt_count": 3,
+      "filename": "parsing.md",
+      "seconds": 476.862,
+      "verify": [
+        {
+          "slug": "transformer-english-constituency-parsing",
+          "outcome": "self"
+        }
+      ],
+      "warnings": [
+        "agent:error",
+        "job:failed",
+        "job:retrying"
+      ]
+    }
+  ],
+  "inputs": [
+    {
+      "filename": "translation.md",
+      "input": "c5af026f05865421e80a4503855b56f842804736f53688430c78b9cc4cfd32d6",
+      "slug": "transformer-training-and-decoding",
+      "versions": [
+        {
+          "version": "before",
+          "slug": "transformer-training-and-decoding",
+          "sha": "b734f4cdc3b567a57700c7fa0f126e72acae75b1f58ab610cbffd772b4147d65",
+          "chars": 16454,
+          "quiz": 7,
+          "score": 4.8
+        },
+        {
+          "version": "first",
+          "slug": "transformer-training-and-decoding",
+          "sha": "bbc52e2a26650383d6d1b6f46529ef08a01126ac95f8dd90bc385b15b39efdf0",
+          "chars": 24365,
+          "quiz": 11,
+          "score": 5.0
+        },
+        {
+          "version": "second",
+          "slug": "transformer-training-and-decoding",
+          "sha": "b58897be15184123a7780d6152e23898a87c59bbf1c76f0426f623721556e619",
+          "chars": 20950,
+          "quiz": 10,
+          "score": 4.8
+        }
+      ]
+    },
+    {
+      "filename": "distil.pdf",
+      "input": "359f173f784710f167cd75cbdb64493de7890f7f252d0e5b00baa8ecdce81c61",
+      "slug": "knowledge-distillation",
+      "versions": [
+        {
+          "version": "before",
+          "slug": "knowledge-distillation",
+          "sha": "51a982f2c0b66f8939a6d4112961f1e9e08c291ac48caf22776d0b2657e5dd9d",
+          "chars": 11723,
+          "quiz": 6,
+          "score": 4.8
+        },
+        {
+          "version": "first",
+          "slug": "knowledge-distillation",
+          "sha": "c87b0ff86bbbc938ca513fbc50bfde1f40643205003cbd8bd5cd4d0f63339068",
+          "chars": 21942,
+          "quiz": 10,
+          "score": 5.0
+        },
+        {
+          "version": "second",
+          "slug": "knowledge-distillation",
+          "sha": "ec411c6d5e1dce12e2275d43e06038a8fda0557cc93b41c1e6d792e440fe1182",
+          "chars": 12056,
+          "quiz": 7,
+          "score": 5.0
+        }
+      ]
+    },
+    {
+      "filename": "distil.pdf",
+      "input": "359f173f784710f167cd75cbdb64493de7890f7f252d0e5b00baa8ecdce81c61",
+      "slug": "distilbert",
+      "versions": [
+        {
+          "version": "before",
+          "slug": "distilbert",
+          "sha": "31068da5c4ffb2750b2a360966f83338876d0ac8f6e02e65ed30bf12887823ef",
+          "chars": 12723,
+          "quiz": 6,
+          "score": 5.0
+        },
+        {
+          "version": "first",
+          "slug": "distilbert",
+          "sha": "4c2419b007ad234ae9d7a9548739a167893b6d2e58d240382dc0a807a6bbb4d5",
+          "chars": 24356,
+          "quiz": 10,
+          "score": 4.8
+        },
+        {
+          "version": "second",
+          "slug": "distilbert",
+          "sha": "3b301d259a47ccd4572f541fb88e9b6e378290a31c457df3922b0ced4430312e",
+          "chars": 12334,
+          "quiz": 7,
+          "score": 5.0
+        }
+      ]
+    },
+    {
+      "filename": "parsing.md",
+      "input": "00ed55e092b2b515061b34d1b490bb431e3502cd2bf852e82d821ab781bd507b",
+      "slug": "transformer-english-constituency-parsing",
+      "versions": [
+        {
+          "version": "before",
+          "slug": "transformer-constituency-parsing",
+          "sha": "e9d0424873c58659ce5bc667b683fbd860c5b52d8686a76b4865f6924089aac4",
+          "chars": 21696,
+          "quiz": 6,
+          "score": 4.8
+        },
+        {
+          "version": "first",
+          "slug": "transformer-constituency-parsing",
+          "sha": "87dc113c3544353bc11242d96c13817969ada590b1bca4acf635d8240800a81e",
+          "chars": 15910,
+          "quiz": 7,
+          "score": 4.8
+        },
+        {
+          "version": "second",
+          "slug": "transformer-english-constituency-parsing",
+          "sha": "542a1aef22dfd45a2b685b5afe295bed4ab24b574ad77fc28fd16e2f86ee88ee",
+          "chars": 13497,
+          "quiz": 7,
+          "score": 4.8
+        }
+      ]
+    }
+  ],
+  "versions": [
+    {
+      "version": "before",
+      "commit": "9ea7703f",
+      "chars": 62596,
+      "quiz": 25,
+      "main_usage": {
+        "n": 36,
+        "input": 728607,
+        "output": 121407
+      },
+      "summary": {
+        "pageCount": 4,
+        "byDimension": {
+          "difficultyExposition": 4.75,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4.5,
+          "structure": 5
+        },
+        "overall": 4.85
+      }
+    },
+    {
+      "version": "first",
+      "commit": "b4e136e0",
+      "chars": 86573,
+      "quiz": 38,
+      "main_usage": {
+        "n": 45,
+        "input": 1040656,
+        "output": 130731
+      },
+      "summary": {
+        "pageCount": 4,
+        "byDimension": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4.5,
+          "structure": 5
+        },
+        "overall": 4.9
+      }
+    },
+    {
+      "version": "second",
+      "commit": "648c8bce",
+      "chars": 58837,
+      "quiz": 31,
+      "main_usage": {
+        "n": 34,
+        "input": 692014,
+        "output": 107813
+      },
+      "summary": {
+        "pageCount": 4,
+        "byDimension": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 4.75,
+          "termDefinition": 4.75,
+          "structure": 5
+        },
+        "overall": 4.9
+      }
+    }
+  ],
+  "grading_usage": {
+    "group": "second",
+    "completed": 4,
+    "input": 35079,
+    "output": 4095
+  },
+  "second": {
+    "label": "second-with-parsing",
+    "generatedAt": "2026-12-30T16:32:52.882Z",
+    "files": [
+      "second/distilbert.md",
+      "second/knowledge-distillation.md",
+      "second/transformer-training-and-decoding.md",
+      "supplement/transformer-english-constituency-parsing.md"
+    ],
+    "pages": [
+      {
+        "slug": "distilbert",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 5,
+          "structure": 5
+        },
+        "comments": "The article consistently unpacks hard ideas with concrete equations, numeric walkthroughs, and careful distinctions such as parameter reduction versus speedup and fixed-budget versus fixed-per-layer comparisons. All five dimensions are excellent; the relatively weakest is structure only in the sense that the density of quiz and pitfall callouts makes the page demanding, but the organization remains clear and coherent."
+      },
+      {
+        "slug": "knowledge-distillation",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 5,
+          "structure": 5
+        },
+        "comments": "五项均达到优秀；若必须指出相对最弱项，是结构项，提示框和测验较多使节奏略密，但标题层级与推进仍清晰。该文把温度、概率比、交叉熵与 KL 散度的难点都逐步展开，并用贯穿全文的三词数值示例支撑理解。"
+      },
+      {
+        "slug": "transformer-training-and-decoding",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        },
+        "comments": "文章把学习率调度、Adam 偏差修正、标签平滑、Dropout 缩放、检查点平均和束搜索都拆解到可手算的程度，算例连续且可复现，推理衔接清楚。相对最弱的是术语定义：个别术语（如 Adam）先以名称出现，随后才给出机制说明，但整体仍属很强。"
+      },
+      {
+        "slug": "transformer-english-constituency-parsing",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 4,
+          "termDefinition": 5,
+          "structure": 5
+        },
+        "comments": "The article thoroughly unpacks serialization, structural constraints, decoding controls, and F1 with concrete calculations and clear term definitions. The weakest dimension is step continuity: the detailed beam-search scoring derivation is partly delegated to a linked article, though the page still explains the parameter roles and works through numerical examples."
+      }
+    ],
+    "summary": {
+      "pageCount": 4,
+      "byDimension": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 4.75,
+        "termDefinition": 4.75,
+        "structure": 5
+      },
+      "overall": 4.9
+    }
+  }
+}

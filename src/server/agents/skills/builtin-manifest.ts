@@ -15,16 +15,21 @@ export type BuiltinSkillId = keyof typeof BUILTIN_SKILLS;
 
 export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly string[]>> = {
   'ingest-verifier-triage': [
+    'e047ce121b393eab1f93b79424528e90b291beb4efd4b68de89dfb13de7e8353', // v7 原版
+    'e96f0a24c33032ef5a207751c70d2894aa383d59c2e6d6c527ee7adbc084e6a6', // v6 原版
     'a7e9aa9a1510b1ea70a5de87262f0b3209a49072f79c11b8a27a87d016dd3768', // v5 原版
     'e35655d5dec79c0568e8091d0095af7f641d8576622f08867123eee6f23527ef', // v4 原版
     'da85463520eaf7b89a3f9847d42d29c2a929ceb5b7e3685678a5234c9af243fa', // v3 原版
     '64f316177410e78718d1b0e017f99335b93a5a5b6bc79fd115ef0714ba217817', // v2 原版
   ],
   'ingest-verifier-apply': [
+    '6094f38e03afe25e8d86139dd90f5f3aab6a3c46b91045158f459c46bfd32fc9', // v5 原版
     '1df938180a4202996f25bb769436c674552d6e66eb28ca70d0ea39d844c26dec', // v4 原版
     '4e703bbc2072364a2ae308bb980695f235810727e0c6c06e937ee3f7b4d44b6f', // v3 原版
   ],
   'ingest-verifier': [
+    '7161f3c45c31dc53c25b21990884baada69848bd6cbcd442c738feee248ee4ba', // v10 原版
+    '658556a9250dba0267400295a13d6bcf83a796f5e4c3dd8569137c4c00806220', // v9 原版
     '10aafc57934a3aebcb26e6d4463cf92a1fe1ebfc153e0971069976970168d0e9', // v8 原版
     'ef4461705855d4f57f54778b0ca9e6544fcca444a65d59bcea32fa3706d2f350', // v7 原版
     'b344473d4ab0b813a21174a219688cbc7fd96620c3a9d83edce8c02b7737606e', // v6 原版
@@ -34,6 +39,8 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '95b73af2271832d3db01a65fa291290ed1643ef6ea93ff6936063e8ea90cd362', // v2 原版
   ],
   'ingest-planner': [
+    'b89cd31fd861f34bc7876d33eb8a81a62621c0fe3825acc19fe2f6865692cad8', // v8 原版
+    '4d9d1d210f7a44b778eeee85567fe0e1b7c83cefda7c22f59a679ba37a0ab5be', // v7 原版
     'd3cca91551d014b0802f1bd0129e666a93595004cb6dd5c49c70eb11b4d320b7', // v6 原版
     'c13ea02499fe0da14b2748eb20bf9f5b70ff4304160cbec77ee8e28519dbab36', // v5 原版
     // v3 原版（v4 起每页标注概念难点 difficulties，难点锚定重构 P1）
@@ -42,6 +49,8 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     'dfc224b74361866e15a39b12621979e4403b72553d8e3376f117ec95d539aa77',
   ],
   'ingest-writer': [
+    'b8d66706161af7c1d886627e010a5a1197c5eed8242fa4964c54df43585c11c1', // v17 原版
+    'f2a4eef6c8f67d997179df8cc05365b7fcd5b771b9b9f2b5675759742dccec90', // v16 原版
     '88ac9dd8e45932484538ea1433c1a41d4d5d3e9fcabbe4f01198cdced59f9a9c', // v15 原版
     '2413aca85bdf339107ee0aa291af78e206e0b8ea1749d53055d63e0349ba408b', // v14 原版
     '2741646035d7a30d08ef5b2e0d715efa66477a0b8698e5b0d583b5896e6dee16', // v13 原版
@@ -60,6 +69,9 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '3d119b914a0ad1bff2101769e6f21c467eb9d22c25d2e3d02f8d73acba901742',
   ],
   'ingest-writer-outline': [
+    '0b2caf174194bb03e93157ea20fd46d229b2e854b6a40d7ad59f1eaa2214f1e7', // v10 原版
+    'a3d98935812a48bc5d664f509701335e33bcc204327243d88e6cd76fab0bad5d', // v9 原版
+    '363c34c4fb633364f69da048df3ba1162aca374053035fd46b1ab8947a82ac3e', // v8 原版
     'b4419f04cd6308c048204ab49f9d1d22a6b24ea35d3011f04e8f2c68b7799c32', // v7 原版
     '74cc6a48ed9664651238fa0c4341129b1d036245984e7afb74b1732629b82782', // v6 原版
     '470024e0c2af17ef283b649a78c107b7566341fda9507ca9acdcce08bd47ec52', // v5 原版
@@ -72,6 +84,9 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '83fafb587004e9bb681be06fd7d52860374df5ece412c17c2fe03344e871059b',
   ],
   'ingest-writer-section': [
+    'a2a7ec8c11f74e581dc081de20ee3ab2afcbff5c53646f9e64e9a80aac42cd2d', // v12 原版
+    '73bb0777aa887ad798dbf494e9af685f778070634b3b8775195c8892b4d36b32', // v11 原版
+    '63d811b1dc8b1932773ab3712df8d175755f864544fdfd097f6d76d145c87e74', // v10 原版
     'b9c70cc3576b540d8295ad217197a9b012dc401211e8245bf92ec97665877232', // v9 原版
     'daa7307494bd85150c483d4bc205a3a1969e465b492ca2ed1db84361971ce225', // v8 原版
     '4cddc6d0bc6a41e728772cb14a2636dbaf3b85a1de7c7b44d80d14bc5afe9b98', // v7 原版
@@ -88,6 +103,8 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     'd84f8881395a1898e7aca724dbafb8a50e47cd9e501e60915c86b3ad79e9fc3e',
   ],
   'ingest-enricher': [
+    'b04f6faffde4c30adacbbfade4e6c2083747ab7e7d191c992bc9e1ec883adba3', // v21 原版
+    '499e4c97b96cb5fbb7d20bd2ef7e6950fbf7adef8c8b9a679405f7f28105e233', // v20 原版
     '96187b49461ca172b2655a55e67c13bf1f7edbeac2cf8eff61db1c70d22710ca', // v19 原版
     'f91f2b30eb071990855bbc9495ab78aa87301359ff8badd3d501696645fa8765', // v18 原版
     '4dafca91b89fda7fa3681ee24343f4d2acd8e35955b921b5bfbd1d9fb92387e8', // v17 原版
