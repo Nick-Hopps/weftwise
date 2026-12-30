@@ -1,0 +1,217 @@
+{
+  "sample": "2026-12-30",
+  "task": "npm run eval:comprehensibility",
+  "route": "deepseek / deepseek-flash",
+  "method": [
+    "比较三版均提交的 3 页，基线、首轮从 2026-12-30-ingest-teaching.json 按相同页面重算。两次输入的文件哈希均匹配基线。",
+    "句法分析首试在规划时失败，不能算作 0 分。混合路由与原来一致，不启用生图和搜索。五维逐页单次评分仅供参考，不能代替事实核对。",
+    "main_usage 为按主题和任务时间窗划分的采集及阅读路线用量记录。追加轮训练稿未完成自检，缺失该次调用用量。自动整理和评分另外统计。"
+  ],
+  "inputs": [
+    [
+      "translation.md",
+      "c5af026f05865421e80a4503855b56f842804736f53688430c78b9cc4cfd32d6"
+    ],
+    [
+      "distil.pdf",
+      "359f173f784710f167cd75cbdb64493de7890f7f252d0e5b00baa8ecdce81c61"
+    ]
+  ],
+  "versions": [
+    {
+      "version": "before",
+      "commit": "9ea7703f",
+      "chars": 40900,
+      "quiz": 19,
+      "main_usage": {
+        "n": 28,
+        "input": 578683,
+        "output": 68275
+      },
+      "summary": {
+        "pageCount": 3,
+        "byDimension": {
+          "difficultyExposition": 4.666666666666667,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4.666666666666667,
+          "structure": 5
+        },
+        "overall": 4.866666666666667
+      },
+      "pages": [
+        {
+          "slug": "transformer-training-and-decoding",
+          "sha": "b734f4cdc3b567a57700c7fa0f126e72acae75b1f58ab610cbffd772b4147d65",
+          "chars": 16454,
+          "quiz": 7,
+          "score": 4.8
+        },
+        {
+          "slug": "knowledge-distillation",
+          "sha": "51a982f2c0b66f8939a6d4112961f1e9e08c291ac48caf22776d0b2657e5dd9d",
+          "chars": 11723,
+          "quiz": 6,
+          "score": 4.8
+        },
+        {
+          "slug": "distilbert",
+          "sha": "31068da5c4ffb2750b2a360966f83338876d0ac8f6e02e65ed30bf12887823ef",
+          "chars": 12723,
+          "quiz": 6,
+          "score": 5.0
+        }
+      ]
+    },
+    {
+      "version": "first",
+      "commit": "b4e136e0",
+      "chars": 70663,
+      "quiz": 31,
+      "main_usage": {
+        "n": 30,
+        "input": 678687,
+        "output": 105947
+      },
+      "summary": {
+        "pageCount": 3,
+        "byDimension": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4.666666666666667,
+          "structure": 5
+        },
+        "overall": 4.933333333333334
+      },
+      "pages": [
+        {
+          "slug": "transformer-training-and-decoding",
+          "sha": "bbc52e2a26650383d6d1b6f46529ef08a01126ac95f8dd90bc385b15b39efdf0",
+          "chars": 24365,
+          "quiz": 11,
+          "score": 5.0
+        },
+        {
+          "slug": "knowledge-distillation",
+          "sha": "c87b0ff86bbbc938ca513fbc50bfde1f40643205003cbd8bd5cd4d0f63339068",
+          "chars": 21942,
+          "quiz": 10,
+          "score": 5.0
+        },
+        {
+          "slug": "distilbert",
+          "sha": "4c2419b007ad234ae9d7a9548739a167893b6d2e58d240382dc0a807a6bbb4d5",
+          "chars": 24356,
+          "quiz": 10,
+          "score": 4.8
+        }
+      ]
+    },
+    {
+      "version": "second",
+      "commit": "648c8bce",
+      "chars": 45340,
+      "quiz": 24,
+      "main_usage": {
+        "n": 27,
+        "input": 565518,
+        "output": 71660
+      },
+      "summary": {
+        "pageCount": 3,
+        "byDimension": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4.666666666666667,
+          "structure": 5
+        },
+        "overall": 4.933333333333334
+      },
+      "pages": [
+        {
+          "slug": "transformer-training-and-decoding",
+          "sha": "b58897be15184123a7780d6152e23898a87c59bbf1c76f0426f623721556e619",
+          "chars": 20950,
+          "quiz": 10,
+          "score": 4.8
+        },
+        {
+          "slug": "knowledge-distillation",
+          "sha": "ec411c6d5e1dce12e2275d43e06038a8fda0557cc93b41c1e6d792e440fe1182",
+          "chars": 12056,
+          "quiz": 7,
+          "score": 5.0
+        },
+        {
+          "slug": "distilbert",
+          "sha": "3b301d259a47ccd4572f541fb88e9b6e378290a31c457df3922b0ced4430312e",
+          "chars": 12334,
+          "quiz": 7,
+          "score": 5.0
+        }
+      ]
+    }
+  ],
+  "grading_usage": {
+    "completed": 3,
+    "input": 26780,
+    "output": 3220
+  },
+  "second": {
+    "label": "second",
+    "generatedAt": "2026-12-30T15:54:41.748Z",
+    "files": [
+      "second/distilbert.md",
+      "second/knowledge-distillation.md",
+      "second/transformer-training-and-decoding.md"
+    ],
+    "pages": [
+      {
+        "slug": "distilbert",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 5,
+          "structure": 5
+        },
+        "comments": "The article consistently unpacks hard ideas with concrete equations, numeric walkthroughs, and careful distinctions such as parameter reduction versus speedup and fixed-budget versus fixed-per-layer comparisons. All five dimensions are excellent; the relatively weakest is structure only in the sense that the density of quiz and pitfall callouts makes the page demanding, but the organization remains clear and coherent."
+      },
+      {
+        "slug": "knowledge-distillation",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 5,
+          "structure": 5
+        },
+        "comments": "五项均达到优秀；若必须指出相对最弱项，是结构项，提示框和测验较多使节奏略密，但标题层级与推进仍清晰。该文把温度、概率比、交叉熵与 KL 散度的难点都逐步展开，并用贯穿全文的三词数值示例支撑理解。"
+      },
+      {
+        "slug": "transformer-training-and-decoding",
+        "scores": {
+          "difficultyExposition": 5,
+          "workedExamples": 5,
+          "stepContinuity": 5,
+          "termDefinition": 4,
+          "structure": 5
+        },
+        "comments": "文章把学习率调度、Adam 偏差修正、标签平滑、Dropout 缩放、检查点平均和束搜索都拆解到可手算的程度，算例连续且可复现，推理衔接清楚。相对最弱的是术语定义：个别术语（如 Adam）先以名称出现，随后才给出机制说明，但整体仍属很强。"
+      }
+    ],
+    "summary": {
+      "pageCount": 3,
+      "byDimension": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4.666666666666667,
+        "structure": 5
+      },
+      "overall": 4.933333333333334
+    }
+  }
+}
