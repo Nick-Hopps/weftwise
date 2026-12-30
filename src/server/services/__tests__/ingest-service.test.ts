@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ChangesetEntry, IngestResult } from '@/lib/contracts';
+import type { AugmentationLevel, ChangesetEntry, IngestResult } from '@/lib/contracts';
 import { LLMConfigError } from '../../llm/errors';
 import { UrlAuthenticationRequiredError } from '../../sources/url-fetcher';
 import { chunkVersion, fetchedTextHash } from '../../sources/preview-version';
@@ -7,7 +7,9 @@ import { chunkVersion, fetchedTextHash } from '../../sources/preview-version';
 const mockStart = vi.hoisted(() => vi.fn<() => string | undefined>());
 vi.mock('../../db/repos/profiles-repo', () => ({ getTeachingStart: mockStart }));
 
-const mockSubjectState = vi.hoisted(() => ({ name: 'General', description: '', descriptionGenerated: false }));
+const mockSubjectState = vi.hoisted(() => ({
+  name: 'General', description: '', descriptionGenerated: false, augmentationLevel: 'standard' as AugmentationLevel,
+}));
 vi.mock('../../db/repos/subjects-repo', () => ({
   getById: () => ({ id: 's1', slug: 'general', ...mockSubjectState, createdAt: '', updatedAt: '' }),
 }));
@@ -251,6 +253,8 @@ describe('ingest-service', () => {
     mockStart.mockReset();
     mockSubjectState.description = '';
     mockSubjectState.descriptionGenerated = false;
+    mockSubjectState.augmentationLevel = 'standard';
+    mockImageCheck.mockReset().mockReturnValue(true);
     mockLoadedKind = 'raw';
     mockCheckpointHasAny = false;
     mockReleaseVault.mockClear();
@@ -888,17 +892,40 @@ describe('ingest-service', () => {
     expect(opts.initialInput.languageDirective!.length).toBeGreaterThan(0);
   });
 
-  it.each([false, true, null])('采集前说明无图限制，视觉核查配置为 %s', async configured => {
+  it.each([
+    ['prompt', 'off', false, true],
+    ['prompt', 'off', true, true],
+    ['raw', 'off', false, false],
+    ['raw', 'off', true, false],
+    ['prompt', 'light', false, true],
+    ['prompt', 'deep', true, false],
+    ['raw', 'standard', false, true],
+    ['raw', 'standard', true, false],
+    ['raw', 'standard', null, true],
+  ] as const)('采集无图说明：%s / %s，视觉核查配置为 %s', async (kind, level, configured, warn) => {
+    mockLoadedKind = kind;
+    mockSubjectState.augmentationLevel = level;
+    const job = makeJob();
+    if (kind === 'prompt') {
+      job.paramsJson = JSON.stringify({ ...JSON.parse(job.paramsJson), sourceId: 'prompt-src' });
+    }
     mockImageCheck.mockImplementationOnce(() => {
       if (configured === null) throw new LLMConfigError('配置暂缺');
       return configured;
     });
     mockRunPipeline.mockClear();
-    await handlers.get('ingest')!(makeJob(), vi.fn());
+    await handlers.get('ingest')!(job, vi.fn());
     const [opts] = mockRunPipeline.mock.calls[0] as unknown as [{
-      initialInput: { expositionDirective: string };
+      initialInput: { expositionDirective: string; sourceDirective?: string };
+      steps: { resolveFigureSlots?: boolean }[];
     }];
-    expect(opts.initialInput.expositionDirective.includes('Raster images are unavailable')).toBe(!configured);
+    const { expositionDirective, sourceDirective } = opts.initialInput;
+    expect(opts.steps.some(step => step.resolveFigureSlots)).toBe(level !== 'off');
+    expect(mockImageCheck).toHaveBeenCalledTimes(level === 'off' ? 0 : 1);
+    expect(expositionDirective.includes('FAITHFUL MODE')).toBe(level === 'off' && kind === 'raw');
+    expect(expositionDirective.includes('SOURCE IS A BRIEF')).toBe(kind === 'prompt');
+    if (kind === 'prompt') expect(sourceDirective).toContain('SOURCE IS A BRIEF');
+    expect(expositionDirective.includes('Raster images are unavailable')).toBe(warn);
   });
 
   it('prompt Source：planner 收到 sourceDirective、writer 的 expositionDirective 换成简报展开指令；raw 源两者都没有', async () => {

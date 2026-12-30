@@ -426,8 +426,9 @@ registerHandler('ingest', async (job: Job, emit): Promise<Record<string, unknown
   // 简报自行指定深度和范围，规划与写作共用简报展开指令。
   const sourceDirective = isPromptSource ? renderBriefExpansionDirective() : undefined;
   let expositionDirective = sourceDirective ?? renderExpositionDirective(augmentationLevel);
-  // 没有视觉核查就不会生成位图。提前告诉规划、写作和增强，避免在图位外留下看图指令。
-  if (augmentationLevel !== 'off' && !canPlanRasterImages()) {
+  // 关闭增强时不填图。原文的忠实档已禁用图位，简报另用展开指令，需要单独说明。
+  const skipRasterImages = augmentationLevel === 'off' ? isPromptSource : !canPlanRasterImages();
+  if (skipRasterImages) {
     expositionDirective += '\nRaster images are unavailable. Skip figure slots and image.generate. '
       + 'Explain relationships directly in prose, tables or equations. Preserve existing images.';
   }
