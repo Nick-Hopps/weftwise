@@ -18,11 +18,11 @@
   - 有 tools + 有 outputSchema → 组合路径（`compile.ts::synthesizeFinishTool` 合成 `finish` 工具捕获结构化输出，如 Planner / Enricher）。采集及 CLI 路径在有效 `finish` 执行后即停止，未捕获时保留步数上限和原修复、恢复逻辑。
   - 无 tools + 有 outputSchema → `streamObject` 聚合路径（含恢复与单次 schema 重试，如 Verifier）；
   - 无 outputSchema → 文本路径（Writer 输出正文文本，经 `assembleWriterPage` 确定性组装 frontmatter/path 并做往返校验；deep create 走 `sectioned-writer.ts` 大纲→逐节生成）。
-- **同源写作与增量更新**。内置规划 v7 在理由中写明实际依赖的同主题链接。`ingest-writer` v16 先核对已有稿件，保留独有解释、出处、图注及仍有效的题答。大纲 v8 用现有 `terminology.usage` 标明术语首次出现的章节和白话解释，按节分配依赖与证据。分节 v10 和单篇写作就近标注原始出处，区分教学输入与报告值，在末步取近似。读表前解释新术语，深度档演示关键校正和参数影响，切换案例时说明输入。汇总值尽量保留复算所需的数据。增强 v20 按阅读次序检查定义，必要时在首次用到术语之前插入背景块。原有练习计入覆盖，题答仍须能从正文推出。新流程图展示关系，已写在正文中的近似结果不重复写进受保护的代码。手改模板仍按原机制保留。
+- **同源写作与增量更新**。内置规划 v8 从可复算的目标回推必要步骤，在理由中写明实际依赖的同主题链接。`ingest-writer` v17 先核对已有稿件，保留独有解释、出处、图注及仍有效的题答。大纲 v9 在贯穿案例中只写一次跨节所需的精确表达式，提要按名称引用，交给负责章节演算。用现有 `terminology.usage` 标明术语首次出现的章节和白话解释，按节分配依赖与证据。分节 v11 和单篇写作优先演示首次完整更新，避免重复推导，同段新链接去重，具体归引先核对已读页面，就近标注原始出处，区分教学输入与报告值，在末步取近似。读表前解释新术语，深度档演示关键校正和参数影响，切换案例时说明输入。汇总值尽量保留复算所需的数据。增强 v21 先检查可补的关键缺步，按阅读次序检查定义，必要时在首次用到术语之前插入背景块。原有练习计入覆盖，题答仍须能从正文推出。新流程图展示关系，已写在正文中的近似结果不重复写进受保护的代码。手改模板仍按原机制保留。
 - **授权与脱敏边界**：所有 runner 必须经 `resolveToolProfile` + `ToolExecutionPolicy` 调用 `compileToolSet`；编译器强制过滤 allowlist、校验 `sideEffect` / `subjectId` / `jobCapability`、包装 `allowedPageSlugs` 范围并对审计参数中的正文/diff/patch/metadata 值递归脱敏。Query 永远不持有真实写工具（仅 read/propose/image-insert）。
 - **预算与并发预扣**：`budget.ts` 维护 job 级 token 预算与 `reserve` / `settle` 预扣不变式（`tokensUsed + reserved <= maxTokensPerJob`），防止并发 fanout 在记账前击穿上限；`AgentCancelled` 与 `BudgetExceededError` 穿透核查降级链。
 - **Skill 播种与升级**：Worker 启动时由 `skills/registry.ts::buildSkillRegistry` 将 `examples/skills/` 播种到 `vault/.llm-wiki/skills/`；仅对 SHA-256 精确命中 `builtin-manifest.ts` 历史原版的文件原子升级，始终保留用户改版，retired ID 永久 tombstone。
-- **核查范围**。`ingest-verifier` v9 自检和 `ingest-verifier-triage` v6 筛选共用局部修订。核查各阶段按相同条件核对端点取值与重复断言，受保护原话不改写。只有材料明确反驳转述或给出漏失的条件时才按来源改写。摘录未涉及的兼容细节保留，不能据此视作核实。先核对同一对象、指标、统计方式和条件，再分别核实具体数字与出处。没有对应依据时不把其他项目的结论移到本项。局部恢复时，未改变正文的本地建议不算已采纳，也不占用待查片段。网页核查保留原句并补有效引文仍算采纳。转述需有原文摘录，计算要有文内前提，来源自身的矛盾只可追加解释。筛选先应用合规的本地修改，再检索可定位的疑点。普通页最多 3 个不同查询，深挖页最多 6 个。`ingest-verifier-apply` v5 仅返回选定原句和该断言对应的网页摘录。服务端从实际命中结果取标题和地址。核对摘录能否定位，事实含义由模型判断。
+- **核查范围**。`ingest-verifier` v10 自检和 `ingest-verifier-triage` v7 筛选共用局部修订。核查各阶段按相同条件核对端点取值与重复断言，受保护原话不改写。只有材料明确反驳转述或给出漏失的条件时才按来源改写。摘录未涉及的兼容细节保留，不能据此视作核实。先核对同一对象、指标、统计方式和条件，再分别核实具体数字与出处。没有对应依据时不把其他项目的结论移到本项。局部恢复时，未改变正文的本地建议不算已采纳，也不占用待查片段。网页核查保留原句并补有效引文仍算采纳。转述需有原文摘录，计算要有文内前提，来源自身的矛盾只可追加解释。筛选先应用合规的本地修改，再检索可定位的疑点。普通页最多 3 个不同查询，深挖页最多 6 个。三种核查模板分别核对已报告的选择与作者动机，示例不能证明动机。`ingest-verifier-apply` v6 仅返回选定原句和该断言对应的网页摘录。服务端从实际命中结果取标题和地址。核对摘录能否定位，事实含义由模型判断。
 - **降级与护栏**。检索只接纳链接有效且摘要非空的结果，命中统计、apply 与引用校验使用同一批结果。未配置搜索、零命中或筛选异常时降级自检，自检再失败保留最近有效稿并告警。无法定位或缺乏证据的整组修订不采纳。apply 的模型调用失败仍向上抛出。增强和核查保留原有格式、图片与来源检查。
 
 ## 成员清单
@@ -42,7 +42,7 @@
 | `runtime/assemble-writer-page.ts` | Writer 正文文本 → 确定性 frontmatter/path 组装与 parse 往返校验 |
 | `runtime/sectioned-writer.ts` | Deep create 页大纲 → 逐节顺序生成 → 确定性拼装与节级 checkpoint 续传 |
 | `runtime/merge-update-fidelity.ts` | 增量更新先修复同址损坏的图片引用，再做保真检查。违规重写一次，同样修图。仍违规则保留原稿并追加新内容，仅去掉本次自动恢复且旧稿已有的图片。去重时按 Markdown 的 LF、CRLF 和 CR 行号定位并保留原换行，先处理段落续行再检查列表项，保留引用、列表与自测答案的原有范围 |
-| `runtime/figure-slot-resolver.ts` | Enrich 阶段前解析正文 `figure` 图位并并发调用 `generateCheckedFigure` 填图或降级，按图位复查是否仍能派发。停派中断的图位不缓存文字降级。旧初稿仅修复同址图片时，同步修复校验值匹配的填图断点。按修后正文和图位顺序重新核对每页 10 张额度，复用通过的额度内附件。超额图位退回文字。仅对同一页和相同附件的原样图块先同步核查及增强断点，仍被引用的附件保留 |
+| `runtime/figure-slot-resolver.ts` | Enrich 阶段前解析正文 `figure` 图位并并发调用 `generateCheckedFigure` 填图或降级。旧图引用修复后按整份缓存匹配新旧两种文字降级格式，按图位复查是否仍能派发。停派中断的图位不缓存文字降级。旧初稿仅修复同址图片时，同步修复校验值匹配的填图断点。按修后正文和图位顺序重新核对每页 10 张额度，复用通过的额度内附件。超额图位退回文字。仅对同一页和相同附件的原样图块先同步核查及增强断点，仍被引用的附件保留 |
 | `runtime/bare-callout-guard.ts` | Enricher 裸 callout 形状护栏（`reconcileBareCallouts` / `finalizeCalloutShape`） |
 | `runtime/quiz-separator-guard.ts` | Enricher `[!quiz]` 答案分隔符护栏（违规重写一次 → 仍违规则确定性修复） |
 | `runtime/asset-image-guard.ts` | 增量写作与采集旧断点只修复同址的图片残行。增强、核查新产物还会还原被删除的图片块。无法确认原题或插回的图片未解析成图片节点时保留进入该阶段的底稿并告警，核查不记录被弃用版本的引用。编排层在复用下一稿前保存修复结果 |

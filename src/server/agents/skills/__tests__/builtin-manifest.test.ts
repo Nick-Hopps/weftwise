@@ -152,3 +152,19 @@ it('同一分支中先前安装的写作模板可以升级到补充先修说明�
     expect(BUILTIN_UPGRADE_HASHES[id as keyof typeof previous], id).toContain(hash);
   }
 });
+
+it('教学步骤与归因改动可从上一版原装模板升级', () => {
+  const before = {
+    'ingest-planner': '4d9d1d210f7a44b778eeee85567fe0e1b7c83cefda7c22f59a679ba37a0ab5be',
+    'ingest-writer-outline': '363c34c4fb633364f69da048df3ba1162aca374053035fd46b1ab8947a82ac3e',
+    'ingest-writer': 'f2a4eef6c8f67d997179df8cc05365b7fcd5b771b9b9f2b5675759742dccec90',
+    'ingest-writer-section': '63d811b1dc8b1932773ab3712df8d175755f864544fdfd097f6d76d145c87e74',
+    'ingest-enricher': '499e4c97b96cb5fbb7d20bd2ef7e6950fbf7adef8c8b9a679405f7f28105e233',
+    'ingest-verifier': '658556a9250dba0267400295a13d6bcf83a796f5e4c3dd8569137c4c00806220',
+    'ingest-verifier-triage': 'e96f0a24c33032ef5a207751c70d2894aa383d59c2e6d6c527ee7adbc084e6a6',
+    'ingest-verifier-apply': '6094f38e03afe25e8d86139dd90f5f3aab6a3c46b91045158f459c46bfd32fc9',
+  } as const;
+  for (const [id, hash] of Object.entries(before)) {
+    expect(BUILTIN_UPGRADE_HASHES[id as keyof typeof before], id).toContain(hash);
+  }
+});
