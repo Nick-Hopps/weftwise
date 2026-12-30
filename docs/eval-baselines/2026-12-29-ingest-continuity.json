@@ -1,0 +1,994 @@
+{
+  "sample": "2026-12-29",
+  "task": "npm run eval:comprehensibility",
+  "route": "codex-cli / gpt-6.3-astra",
+  "method": [
+    "中文深度档，按三个代码版本在干净副本中分别从正常采集接口入队，由 Worker 独立规划、写作、增强、自检、排序和提交。每组有四个互相隔离的库。两份 BERT 输入为掩码笔记及基于本组新文章的追问，Transformer 先翻译再句法，DistilBERT 为原文 PDF 第 3、4 页，两个读书统计问题用虚构数据。",
+    "每份输入只生成一次。对这一步新建或更新的全部文章各打三次分。相同评估脚本忽略文件头，使用中性页名，第二轮反转多页顺序。评分与生成使用同一模型。重复评的是同一稿，不代表三次独立采集。没有启用外部搜索、付费 API 或生图。",
+    "每步先对页面和轮次取平均，再对七步等权。perPage 另按所有稿件等权。正文按 UTF-16 码元计，包含 Markdown。计入首稿和追问完成时的各次写入，不把未修改的页面重复计入。",
+    "control 在第五个隔离库中沿用逐字相同的 BERT 五题底稿及追问，单列结果。grade 统计含这项控制的全部打分。fact 统计固定的 33 组资料要点，逐篇对照原文，完整性与讲解评分分开。",
+    "pilot 记录第一版模板。评分反复指出解释中的术语出现过早，随后调整大纲、单篇、分节与增强并从空库复采。before 使用当日新生成的基线，不使用个人旧库。轮次数组的五项顺序见 dimensions。"
+  ],
+  "dimensions": [
+    "difficultyExposition",
+    "workedExamples",
+    "stepContinuity",
+    "termDefinition",
+    "structure"
+  ],
+  "inputs": [
+    "masking",
+    "brief",
+    "translation",
+    "parsing",
+    "distil",
+    "weights",
+    "mix"
+  ],
+  "fixtures": {
+    "masking": {
+      "kind": "file",
+      "source": "2d72c491e690ae97fafae226f98d0e81e16bd798e4bf3743db663f637fca282a",
+      "version": "6f6e95d7e819fa4ebcb732573cdcc600f7725a84961ecfd2d32a2ea80ca99a05",
+      "blocks": 1
+    },
+    "brief": {
+      "kind": "prompt",
+      "source": "a62f586a303b97694b0f5b252b40799fe85f467345eeac18d9bc581606dbec7c",
+      "version": "b8ea456b59a57566b328c8b3a4d9f4d8528939acfa5e1fb3c6c3b9e85d97fca7",
+      "blocks": 1
+    },
+    "translation": {
+      "kind": "file",
+      "source": "c5af026f05865421e80a4503855b56f842804736f53688430c78b9cc4cfd32d6",
+      "version": "f2458d35a8c557b3aedc18336dd4d9bceda55e75e9fa4abf51c60bd0c5bf127c",
+      "blocks": 1
+    },
+    "parsing": {
+      "kind": "file",
+      "source": "00ed55e092b2b515061b34d1b490bb431e3502cd2bf852e82d821ab781bd507b",
+      "version": "86820cc38dd2e5ed0b5e67dffc8e37d3ee614c858eda7511b7cafcb2a533c045",
+      "blocks": 1
+    },
+    "distil": {
+      "kind": "file",
+      "source": "8aafa16e9d5942c6cb90a73f221f2eded5e3185cd16ceaf901f1ae2010b2ad60",
+      "version": "2b363c4afd742d19d6c20bb183bc97c743b555f56e49230182d9651c679267b9",
+      "blocks": 2
+    },
+    "weights": {
+      "kind": "file",
+      "source": "0f20700574e36864df64ee9e9d985993786d774c3e2797b6c08a9387eee28062",
+      "version": "1d104a73296501be55763ba36180c76b51c7f790871623a4bb7224299eafee09",
+      "blocks": 1
+    },
+    "mix": {
+      "kind": "file",
+      "source": "faf2980132370203011e69a0c5b520ae5a2a5822c98cfdda1d5359eb041e8478",
+      "version": "f5935a2590dd09de47774b14d59107a4eb8c4c76fe6034f9a219f297766cf2ce",
+      "blocks": 1
+    },
+    "control": {
+      "kind": "prompt",
+      "source": "a62f586a303b97694b0f5b252b40799fe85f467345eeac18d9bc581606dbec7c",
+      "version": "b8ea456b59a57566b328c8b3a4d9f4d8528939acfa5e1fb3c6c3b9e85d97fca7",
+      "blocks": 1,
+      "previous": "36ad50acebec5a50a18c6c88ba8fb577944552a8cee62c1e1d3cc4d000b1b5d4"
+    }
+  },
+  "groups": {
+    "before": {
+      "revision": "e91fae5557b039facb7e24b6d48d6705628ca19e",
+      "equalInput": {
+        "difficultyExposition": 4.761905,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4.285714,
+        "structure": 4.857143,
+        "overall": 4.780952
+      },
+      "perRound": [
+        4.8,
+        4.771429,
+        4.771429
+      ],
+      "perPage": {
+        "difficultyExposition": 4.761905,
+        "workedExamples": 5,
+        "stepContinuity": 5,
+        "termDefinition": 4.285714,
+        "structure": 4.857143,
+        "overall": 4.780952
+      },
+      "cases": {
+        "masking": {
+          "pageCount": 1,
+          "bodyChars": 9400,
+          "calls": 5,
+          "mean": {
+            "difficultyExposition": 5,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 4,
+            "structure": 5,
+            "overall": 4.8
+          },
+          "pages": [
+            {
+              "slug": "bert-masked-language-model",
+              "sha256": "97f244faf5be344b5f14a45491775427f251b5841b664dd58d485ff5c05b1e88",
+              "characters": 9400,
+              "rounds": [
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5]
+              ]
+            }
+          ]
+        },
+        "brief": {
+          "pageCount": 1,
+          "bodyChars": 11942,
+          "calls": 7,
+          "mean": {
+            "difficultyExposition": 5,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 4,
+            "structure": 5,
+            "overall": 4.8
+          },
+          "pages": [
+            {
+              "slug": "bert-masked-language-model",
+              "sha256": "2522b9337ae10530578c5083c7eeb9d0d8cc9aa753b19a2f601356b6cefc9037",
+              "characters": 11942,
+              "rounds": [
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5]
+              ]
+            }
+          ]
+        },
+        "translation": {
+          "pageCount": 1,
+          "bodyChars": 20964,
+          "calls": 10,
+          "mean": {
+            "difficultyExposition": 4.333333,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 4.666667,
+            "structure": 5,
+            "overall": 4.8
+          },
+          "pages": [
+            {
+              "slug": "transformer-training-and-decoding",
+              "sha256": "322c83eff5aa3d328a79d5ffb4a98fb7c0d380b4dc36ca57347e92bb17f186b3",
+              "characters": 20964,
+              "rounds": [
+                [4, 5, 5, 5, 5],
+                [4, 5, 5, 5, 5],
+                [5, 5, 5, 4, 5]
+              ]
+            }
+          ]
+        },
+        "parsing": {
+          "pageCount": 1,
+          "bodyChars": 13849,
+          "calls": 11,
+          "mean": {
+            "difficultyExposition": 5,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 4,
+            "structure": 5,
+            "overall": 4.8
+          },
+          "pages": [
+            {
+              "slug": "transformer-constituency-parsing",
+              "sha256": "f0376553ce7b632e55aee0c7455aee126def21070cb20911d41a21ae1938cbfc",
+              "characters": 13849,
+              "rounds": [
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5]
+              ]
+            }
+          ]
+        },
+        "distil": {
+          "pageCount": 1,
+          "bodyChars": 19199,
+          "calls": 10,
+          "mean": {
+            "difficultyExposition": 4,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 4.333333,
+            "structure": 5,
+            "overall": 4.666667
+          },
+          "pages": [
+            {
+              "slug": "distilbert",
+              "sha256": "b56f0c04f357922b5ba8b9d7c1a60d082491209448cf453e1d6290190b4bbe30",
+              "characters": 19199,
+              "rounds": [
+                [4, 5, 5, 5, 5],
+                [4, 5, 5, 4, 5],
+                [4, 5, 5, 4, 5]
+              ]
+            }
+          ]
+        },
+        "weights": {
+          "pageCount": 1,
+          "bodyChars": 6009,
+          "calls": 5,
+          "mean": {
+            "difficultyExposition": 5,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 4,
+            "structure": 5,
+            "overall": 4.8
+          },
+          "pages": [
+            {
+              "slug": "weighted-averages",
+              "sha256": "2befaa03bd738612cc46194769a51ee1be7d7953fbc27f43dcf119507c0dd5f7",
+              "characters": 6009,
+              "rounds": [
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5]
+              ]
+            }
+          ]
+        },
+        "mix": {
+          "pageCount": 1,
+          "bodyChars": 7215,
+          "calls": 12,
+          "mean": {
+            "difficultyExposition": 5,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 5,
+            "structure": 4,
+            "overall": 4.8
+          },
+          "pages": [
+            {
+              "slug": "simpsons-paradox",
+              "sha256": "4322fb18687db0086d0632d6254b51700bd0dc7cee06b0ba7172c8882948dde3",
+              "characters": 7215,
+              "rounds": [
+                [5, 5, 5, 5, 4],
+                [5, 5, 5, 5, 4],
+                [5, 5, 5, 5, 4]
+              ]
+            }
+          ]
+        },
+        "control": {
+          "pageCount": 1,
+          "bodyChars": 12299,
+          "calls": 6,
+          "mean": {
+            "difficultyExposition": 5,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 4,
+            "structure": 5,
+            "overall": 4.8
+          },
+          "pages": [
+            {
+              "slug": "bert-masked-language-model",
+              "sha256": "353ab6031ba7a39790501ddbf2661935cc652380b7e531252878ec18d1f10d68",
+              "characters": 12299,
+              "rounds": [
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5]
+              ]
+            }
+          ]
+        }
+      },
+      "costs": {
+        "ingest": {
+          "accepted": 5,
+          "aidLength": 14380,
+          "answers": 40,
+          "attempts": 60,
+          "body": 88578,
+          "cached_input_tokens": 408064,
+          "completed": 60,
+          "declined": 0,
+          "diagrams": 18,
+          "duplicateParagraphs": 0,
+          "errors": 0,
+          "formula": 708,
+          "input_tokens": 1271252,
+          "jobs": 7,
+          "output_tokens": 132865,
+          "pages": 7,
+          "proposed": 5,
+          "quizCount": 40,
+          "reconnect": 0,
+          "seconds": 3184.93,
+          "table": 43,
+          "timeouts": 0,
+          "tokens": 57587,
+          "tools": 0,
+          "unverified": 0,
+          "workerRetries": 0
+        },
+        "sameDraft": {
+          "attempts": 6,
+          "completed": 6,
+          "reconnect": 0,
+          "tools": 0,
+          "errors": 0,
+          "timeouts": 0,
+          "input_tokens": 133675,
+          "cached_input_tokens": 49408,
+          "output_tokens": 16037,
+          "workerRetries": 0,
+          "seconds": 373.33,
+          "jobs": 1,
+          "pages": 1,
+          "proposed": 0,
+          "accepted": 0,
+          "declined": 0,
+          "unverified": 0,
+          "aidLength": 2504,
+          "answers": 8,
+          "body": 12299,
+          "diagrams": 2,
+          "duplicateParagraphs": 0,
+          "formula": 35,
+          "quizCount": 8,
+          "table": 12,
+          "tokens": 7668
+        },
+        "grade": {
+          "attempts": 24,
+          "cached_input_tokens": 187136,
+          "completed": 24,
+          "errors": 0,
+          "input_tokens": 526203,
+          "modelRetries": 0,
+          "output_tokens": 2899,
+          "reconnect": 0,
+          "seconds": 272.1,
+          "tools": 0
+        }
+      },
+      "facts": {
+        "complete": 32,
+        "partial": 1,
+        "conflict": 0
+      }
+    },
+    "pilot": {
+      "revision": "0a39697ac29bd29fa87b8a968be4149507d81b87",
+      "equalInput": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 4.857143,
+        "termDefinition": 4.095238,
+        "structure": 5,
+        "overall": 4.790476
+      },
+      "perRound": [
+        4.8,
+        4.785714,
+        4.785714
+      ],
+      "perPage": {
+        "difficultyExposition": 5,
+        "workedExamples": 5,
+        "stepContinuity": 4.833333,
+        "termDefinition": 4.083333,
+        "structure": 5,
+        "overall": 4.783333
+      },
+      "cases": {
+        "masking": {
+          "pageCount": 1,
+          "bodyChars": 12601,
+          "calls": 5,
+          "mean": {
+            "difficultyExposition": 5,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 4,
+            "structure": 5,
+            "overall": 4.8
+          },
+          "pages": [
+            {
+              "slug": "bert-masked-language-model",
+              "sha256": "531b66e084167de45da270e2158970adb5a3aa3d04612c3a33f0e1d18bd57fdb",
+              "characters": 12601,
+              "rounds": [
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5]
+              ]
+            }
+          ]
+        },
+        "brief": {
+          "pageCount": 1,
+          "bodyChars": 15420,
+          "calls": 7,
+          "mean": {
+            "difficultyExposition": 5,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 4,
+            "structure": 5,
+            "overall": 4.8
+          },
+          "pages": [
+            {
+              "slug": "bert-masked-language-model",
+              "sha256": "e13eac1a08300ec1dcd7fae97fd098ce350abe02c006f46c442e3d8826e52912",
+              "characters": 15420,
+              "rounds": [
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5]
+              ]
+            }
+          ]
+        },
+        "translation": {
+          "pageCount": 1,
+          "bodyChars": 19902,
+          "calls": 11,
+          "mean": {
+            "difficultyExposition": 5,
+            "workedExamples": 5,
+            "stepContinuity": 4.333333,
+            "termDefinition": 4.666667,
+            "structure": 5,
+            "overall": 4.8
+          },
+          "pages": [
+            {
+              "slug": "transformer-training-and-decoding",
+              "sha256": "a2d8084aa80f12c898d246b32e2320fa366f6b8f2cb000341718ee86a8502e7a",
+              "characters": 19902,
+              "rounds": [
+                [5, 5, 4, 5, 5],
+                [5, 5, 4, 5, 5],
+                [5, 5, 5, 4, 5]
+              ]
+            }
+          ]
+        },
+        "parsing": {
+          "pageCount": 1,
+          "bodyChars": 15679,
+          "calls": 7,
+          "mean": {
+            "difficultyExposition": 5,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 4,
+            "structure": 5,
+            "overall": 4.8
+          },
+          "pages": [
+            {
+              "slug": "transformer-constituency-parsing",
+              "sha256": "0befb873a51acc89597feaf083e83af95f59336b584c0159cc79d2d1b335e130",
+              "characters": 15679,
+              "rounds": [
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5]
+              ]
+            }
+          ]
+        },
+        "distil": {
+          "pageCount": 2,
+          "bodyChars": 39030,
+          "calls": 16,
+          "mean": {
+            "difficultyExposition": 5,
+            "workedExamples": 5,
+            "stepContinuity": 4.666667,
+            "termDefinition": 4,
+            "structure": 5,
+            "overall": 4.733333
+          },
+          "pages": [
+            {
+              "slug": "distilbert",
+              "sha256": "0cb15b4103664025a51dd92ba715a0a0d33e4b8d27b23e9fe08d3086b897fd70",
+              "characters": 19255,
+              "rounds": [
+                [5, 5, 5, 4, 5],
+                [5, 5, 4, 4, 5],
+                [5, 5, 4, 4, 5]
+              ]
+            },
+            {
+              "slug": "distilbert-benchmarks",
+              "sha256": "2168d1b959e3b918aceafcc1472dc217fcb1588f03489a06b4d9ae8f1ec0adfa",
+              "characters": 19775,
+              "rounds": [
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5]
+              ]
+            }
+          ]
+        },
+        "weights": {
+          "pageCount": 1,
+          "bodyChars": 11005,
+          "calls": 5,
+          "mean": {
+            "difficultyExposition": 5,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 4,
+            "structure": 5,
+            "overall": 4.8
+          },
+          "pages": [
+            {
+              "slug": "weighted-average",
+              "sha256": "844ae37fa618acde12d2dafe78b653e0b1dd74d6df59b749a53a58b6d9c0af8c",
+              "characters": 11005,
+              "rounds": [
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5]
+              ]
+            }
+          ]
+        },
+        "mix": {
+          "pageCount": 1,
+          "bodyChars": 6596,
+          "calls": 13,
+          "mean": {
+            "difficultyExposition": 5,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 4,
+            "structure": 5,
+            "overall": 4.8
+          },
+          "pages": [
+            {
+              "slug": "simpsons-paradox",
+              "sha256": "0e92018aad6697c2b98275fe5105ce350c9a9f7b026d8d4317b17f98bbc323bb",
+              "characters": 6596,
+              "rounds": [
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5]
+              ]
+            }
+          ]
+        },
+        "control": {
+          "pageCount": 1,
+          "bodyChars": 13106,
+          "calls": 7,
+          "mean": {
+            "difficultyExposition": 5,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 4,
+            "structure": 5,
+            "overall": 4.8
+          },
+          "pages": [
+            {
+              "slug": "bert-masked-language-model",
+              "sha256": "cf4b8c95bf052f40fb8e15538df915338ce2d68732a826d8b864a8785a655aea",
+              "characters": 13106,
+              "rounds": [
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5]
+              ]
+            }
+          ]
+        }
+      },
+      "costs": {
+        "ingest": {
+          "accepted": 3,
+          "aidLength": 21906,
+          "answers": 68,
+          "attempts": 64,
+          "body": 120233,
+          "cached_input_tokens": 438144,
+          "completed": 64,
+          "declined": 0,
+          "diagrams": 20,
+          "duplicateParagraphs": 0,
+          "errors": 0,
+          "formula": 1135,
+          "input_tokens": 1446053,
+          "jobs": 7,
+          "output_tokens": 173789,
+          "pages": 8,
+          "proposed": 3,
+          "quizCount": 68,
+          "reconnect": 0,
+          "seconds": 3490.78,
+          "table": 51,
+          "timeouts": 0,
+          "tokens": 77741,
+          "tools": 0,
+          "unverified": 0,
+          "workerRetries": 1
+        },
+        "sameDraft": {
+          "attempts": 7,
+          "completed": 7,
+          "reconnect": 0,
+          "tools": 0,
+          "errors": 0,
+          "timeouts": 0,
+          "input_tokens": 152477,
+          "cached_input_tokens": 52352,
+          "output_tokens": 17092,
+          "workerRetries": 0,
+          "seconds": 406.41,
+          "jobs": 1,
+          "pages": 1,
+          "proposed": 0,
+          "accepted": 0,
+          "declined": 0,
+          "unverified": 0,
+          "aidLength": 3180,
+          "answers": 9,
+          "body": 13106,
+          "diagrams": 3,
+          "duplicateParagraphs": 0,
+          "formula": 43,
+          "quizCount": 9,
+          "table": 11,
+          "tokens": 8187
+        },
+        "grade": {
+          "attempts": 27,
+          "cached_input_tokens": 206720,
+          "completed": 27,
+          "errors": 0,
+          "input_tokens": 634547,
+          "modelRetries": 0,
+          "output_tokens": 3620,
+          "reconnect": 0,
+          "seconds": 295.98,
+          "tools": 0
+        }
+      },
+      "facts": {
+        "complete": 33,
+        "partial": 0,
+        "conflict": 0
+      }
+    },
+    "after": {
+      "revision": "dfc5673f016a94f08dca18dcad0f332a9dc5520e",
+      "equalInput": {
+        "difficultyExposition": 4.857143,
+        "workedExamples": 5,
+        "stepContinuity": 4.761905,
+        "termDefinition": 4.380952,
+        "structure": 4.952381,
+        "overall": 4.790476
+      },
+      "perRound": [
+        4.771429,
+        4.8,
+        4.8
+      ],
+      "perPage": {
+        "difficultyExposition": 4.857143,
+        "workedExamples": 5,
+        "stepContinuity": 4.761905,
+        "termDefinition": 4.380952,
+        "structure": 4.952381,
+        "overall": 4.790476
+      },
+      "cases": {
+        "masking": {
+          "pageCount": 1,
+          "bodyChars": 11503,
+          "calls": 5,
+          "mean": {
+            "difficultyExposition": 5,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 4,
+            "structure": 5,
+            "overall": 4.8
+          },
+          "pages": [
+            {
+              "slug": "bert-masked-language-model",
+              "sha256": "83c99bf6c8d3ef336f8e53a8a2e329224587ed2c8703c93c7a2f99084eb9d6d8",
+              "characters": 11503,
+              "rounds": [
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5]
+              ]
+            }
+          ]
+        },
+        "brief": {
+          "pageCount": 1,
+          "bodyChars": 15061,
+          "calls": 6,
+          "mean": {
+            "difficultyExposition": 5,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 4,
+            "structure": 5,
+            "overall": 4.8
+          },
+          "pages": [
+            {
+              "slug": "bert-masked-language-model",
+              "sha256": "7632213de2b544d78a41987250abf04ebcbf07d1e9d06946dabbfa2fcc458d35",
+              "characters": 15061,
+              "rounds": [
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5]
+              ]
+            }
+          ]
+        },
+        "translation": {
+          "pageCount": 1,
+          "bodyChars": 20773,
+          "calls": 10,
+          "mean": {
+            "difficultyExposition": 5,
+            "workedExamples": 5,
+            "stepContinuity": 4,
+            "termDefinition": 5,
+            "structure": 5,
+            "overall": 4.8
+          },
+          "pages": [
+            {
+              "slug": "transformer-training-and-decoding",
+              "sha256": "656657075b215695bf4c2ed8cab241f5b6529c81e500ce74e14e675b7b19e534",
+              "characters": 20773,
+              "rounds": [
+                [5, 5, 4, 5, 5],
+                [5, 5, 4, 5, 5],
+                [5, 5, 4, 5, 5]
+              ]
+            }
+          ]
+        },
+        "parsing": {
+          "pageCount": 1,
+          "bodyChars": 11564,
+          "calls": 13,
+          "mean": {
+            "difficultyExposition": 4.666667,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 4.333333,
+            "structure": 5,
+            "overall": 4.8
+          },
+          "pages": [
+            {
+              "slug": "transformer-constituency-parsing",
+              "sha256": "cb0b9859651a5ad014c9ee0cfb51be43cb87dec009c22d7810368001758919e3",
+              "characters": 11564,
+              "rounds": [
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5],
+                [4, 5, 5, 5, 5]
+              ]
+            }
+          ]
+        },
+        "distil": {
+          "pageCount": 1,
+          "bodyChars": 16306,
+          "calls": 10,
+          "mean": {
+            "difficultyExposition": 4.333333,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 4,
+            "structure": 5,
+            "overall": 4.666667
+          },
+          "pages": [
+            {
+              "slug": "distilbert",
+              "sha256": "519b8642908909a387aee66e584067f51d47c0b5655c25beb465e73c47d2b96d",
+              "characters": 16306,
+              "rounds": [
+                [4, 5, 5, 4, 5],
+                [4, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5]
+              ]
+            }
+          ]
+        },
+        "weights": {
+          "pageCount": 1,
+          "bodyChars": 7547,
+          "calls": 5,
+          "mean": {
+            "difficultyExposition": 5,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 4.333333,
+            "structure": 5,
+            "overall": 4.866667
+          },
+          "pages": [
+            {
+              "slug": "weighted-mean",
+              "sha256": "b44f384b4e77b6dbebebc424eedc8b72c771abbf1d2d780ef5177ce005edc8d7",
+              "characters": 7547,
+              "rounds": [
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 5, 5],
+                [5, 5, 5, 4, 5]
+              ]
+            }
+          ]
+        },
+        "mix": {
+          "pageCount": 1,
+          "bodyChars": 6494,
+          "calls": 9,
+          "mean": {
+            "difficultyExposition": 5,
+            "workedExamples": 5,
+            "stepContinuity": 4.333333,
+            "termDefinition": 5,
+            "structure": 4.666667,
+            "overall": 4.8
+          },
+          "pages": [
+            {
+              "slug": "simpsons-paradox",
+              "sha256": "64834b3f92afea82c67b622d140cfb4b56933cdb8fc33098436373fe9eff9401",
+              "characters": 6494,
+              "rounds": [
+                [5, 5, 5, 5, 4],
+                [5, 5, 4, 5, 5],
+                [5, 5, 4, 5, 5]
+              ]
+            }
+          ]
+        },
+        "control": {
+          "pageCount": 1,
+          "bodyChars": 11753,
+          "calls": 7,
+          "mean": {
+            "difficultyExposition": 5,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 4,
+            "structure": 5,
+            "overall": 4.8
+          },
+          "pages": [
+            {
+              "slug": "bert-masked-language-model",
+              "sha256": "f1abac467f130fbbab46d604e6f2ebd4b1fcbdc4f44337436355a8717eb419a0",
+              "characters": 11753,
+              "rounds": [
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5],
+                [5, 5, 5, 4, 5]
+              ]
+            }
+          ]
+        }
+      },
+      "costs": {
+        "ingest": {
+          "accepted": 5,
+          "aidLength": 16517,
+          "answers": 49,
+          "attempts": 58,
+          "body": 89248,
+          "cached_input_tokens": 462464,
+          "completed": 58,
+          "declined": 0,
+          "diagrams": 16,
+          "duplicateParagraphs": 0,
+          "errors": 0,
+          "formula": 697,
+          "input_tokens": 1286503,
+          "jobs": 7,
+          "output_tokens": 135427,
+          "pages": 7,
+          "proposed": 5,
+          "quizCount": 49,
+          "reconnect": 0,
+          "seconds": 3160.79,
+          "table": 31,
+          "timeouts": 0,
+          "tokens": 58770,
+          "tools": 0,
+          "unverified": 0,
+          "workerRetries": 0
+        },
+        "sameDraft": {
+          "attempts": 7,
+          "completed": 7,
+          "reconnect": 0,
+          "tools": 0,
+          "errors": 0,
+          "timeouts": 0,
+          "input_tokens": 150847,
+          "cached_input_tokens": 48768,
+          "output_tokens": 15817,
+          "workerRetries": 0,
+          "seconds": 372.11,
+          "jobs": 1,
+          "pages": 1,
+          "proposed": 0,
+          "accepted": 0,
+          "declined": 0,
+          "unverified": 0,
+          "aidLength": 2516,
+          "answers": 7,
+          "body": 11753,
+          "diagrams": 2,
+          "duplicateParagraphs": 0,
+          "formula": 38,
+          "quizCount": 7,
+          "table": 9,
+          "tokens": 7483
+        },
+        "grade": {
+          "attempts": 24,
+          "cached_input_tokens": 194432,
+          "completed": 24,
+          "errors": 0,
+          "input_tokens": 529443,
+          "modelRetries": 0,
+          "output_tokens": 2923,
+          "reconnect": 0,
+          "seconds": 252.64,
+          "tools": 0
+        }
+      },
+      "facts": {
+        "complete": 33,
+        "partial": 0,
+        "conflict": 0
+      }
+    }
+  }
+}

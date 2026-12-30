@@ -17,14 +17,16 @@ interface Prose {
 }
 
 /** 同段中文的折行可省略空格。保留词间和数字分组空格、块尾换行与原始坐标。 */
-function comparableProse(prose: Prose, blocks: Array<{ to: number }>): Prose {
+function comparableProse(prose: Prose, blocks: Array<{ to: number }>, keepReferenceGap = false): Prose {
   const boundaries = new Set(blocks.map(block => block.to));
   const text = prose.text.replace(/[^\S ]/gu, (_, at) => boundaries.has(at) ? '\n' : ' ');
   const cjk = /[\p{Ideographic}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}，。！？、；：（）「」『』《》]/u;
   const joins = (char: string) => cjk.test(char) || hanDigit.test(char);
   const omitted = new Set<number>();
   const folded = text.replace(/ +/g, (spaces, at) => {
-    if (!joins(preceding(text, at)) && !joins(character(text, at + spaces.length))) return ' ';
+    const next = at + spaces.length;
+    if (keepReferenceGap && /^[\[［] *\p{N}/u.test(text.slice(next, next + 96))) return ' ';
+    if (!joins(preceding(text, at)) && !joins(character(text, next))) return ' ';
     for (let i = at; i < at + spaces.length; i++) omitted.add(i);
     return '';
   });
@@ -34,6 +36,11 @@ function comparableProse(prose: Prose, blocks: Array<{ to: number }>): Prose {
     starts: prose.starts.filter((_, i) => text[i] !== ' ' || (!omitted.has(i) && text[i - 1] !== ' ')),
     ends: prose.ends.filter((_, i) => text[i] !== ' ' || (!omitted.has(i) && text[i + 1] !== ' ')),
   };
+}
+
+/** 只有局部修订要区分“甲组 [1]”的出处与“甲组[1]”的下标。严格摘录沿用原来的折行规则。 */
+export function claimWords(source: ReturnType<typeof articleProse>) {
+  return /\s[\[［]/u.test(source.text) ? comparableProse(source, source.blocks, true) : source.comparable;
 }
 
 /** 解析器会把字符实体和转义合并为可见文字。先恢复每个字符的原稿范围，再跳过图注中的排版标记。 */
@@ -166,6 +173,8 @@ function projectWikiLinks(prose: Prose, base: number, scan: string) {
   prose.text = text.slice(0, base) + parts.join('');
 }
 
+const mathSpaceTokens = new RegExp(texTokens().source + '|\\\\(?:text(?:rm|bf|it|sf|tt|normal|md|up)?|hbox|mbox)\\s*\\{|\\s+', 'g');
+
 function articleProse(source: string, original?: Root) {
   // 必须先按整篇写入稿识别公式，再解析 Markdown。否则公式中的减号、强调等会被拆成多个节点。
   const offsets = normalizeMathWithOffsets(source);
@@ -175,6 +184,8 @@ function articleProse(source: string, original?: Root) {
   const { hidden } = markdownVisibility(tree, body);
   let masked: string[] | undefined;
   const rows = new Map<number, string>();
+  const mathSpaces = new Map<number, 'argument' | 'ordinary'>();
+  const mathRanges: Array<{ start: number; end: number; value: string }> = [];
   const blocks: Array<{ start: number; end: number; from: number; to: number }> = [];
   const entities = new Map<string, string>();
   const visit = (node: Root | RootContent) => {
@@ -204,6 +215,23 @@ function articleProse(source: string, original?: Root) {
       // 图注中的行内标签会被解析器原样放进 alt。与普通段落一样不让它隔断数字和符号。
       const value = image ? (node.alt ?? '').replace(/<\/?[a-z][\w:-]*(?:\s[^<>]*)?\/?>/gi, '')
         : node.value;
+      if (formula) mathRanges.push({ start: offsets.start(start), end: offsets.end(end), value });
+      if (formula && /\s/u.test(raw)) {
+        // 只标记可省的公式空白，保留文本参数和字面命令。严格摘录仍用原坐标与原文。
+        let literal = 0;
+        for (const { index, 0: token } of raw.matchAll(mathSpaceTokens)) {
+          if (token.startsWith('\\verb') || token === '\\{') continue;
+          if (token.endsWith('{') && (literal || token !== '{')) literal++;
+          else if (token === '}' && literal) literal--;
+          else if (!literal && /^\s/u.test(token)) {
+            // 这里还看得到参数括号。可见投影会去掉部分括号，不能把“}{”两侧的数字误当成分组数字。
+            const around = raw[index - 1] + raw[index + token.length];
+            const argument = /[{}()[\]]/u.test(around)
+              || /\\(?:[cdt]?frac|[dt]?binom|sqrt)(?:\s*\p{N})?$/u.test(raw.slice(Math.max(0, index - 24), index));
+            mathSpaces.set(offsets.start(from + index), argument ? 'argument' : 'ordinary');
+          }
+        }
+      }
       const visible = formula
         ? projectMath(raw, value, (at, length) => {
           masked ??= body.split('');
@@ -254,7 +282,7 @@ function articleProse(source: string, original?: Root) {
       masked = original;
     }
   }
-  return { ...prose, comparable: comparableProse(prose, blocks), blocks, rows, rowKeys, boundaries: masked?.join('') ?? source };
+  return { ...prose, comparable: comparableProse(prose, blocks), blocks, rows, rowKeys, mathSpaces, mathRanges, boundaries: masked?.join('') ?? source };
 }
 
 /** Markdown 三种换行均可结束一行。只在当前行内回溯，保留原稿偏移。 */

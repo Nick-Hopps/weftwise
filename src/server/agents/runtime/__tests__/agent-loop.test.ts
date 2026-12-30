@@ -421,6 +421,38 @@ describe('runAgentLoop budget propagation', () => {
 });
 
 describe('runAgentLoop 组合路径（tools + outputSchema）', () => {
+  it('规划时只带回同主题实际读到的页面标识，检索命中、正文和其他轮次不透传', async () => {
+    mocks.streamText.mockReset();
+    const ctx = ctxStub();
+    ctx.job.type = 'ingest';
+    const read = toolDefStub('wiki.read');
+    read.handler = async (_, toolCtx) => {
+      toolCtx.onAccess?.({ slug: 'search-only', title: '搜索命中' });
+      toolCtx.onAccess?.({ subjectSlug: 'other', slug: 'elsewhere', title: '外部', body: '别的主题' });
+      for (let i = 0; i < 2; i++) toolCtx.onAccess?.({ slug: 'training', title: '训练', body: '正文不复制' });
+      return {};
+    };
+    vi.mocked(ctx.toolRegistry.resolve).mockReturnValue([read]);
+    const skill = { ...reviewerSkill(), id: 'ingest-planner', outputSchema: z.object({ ok: z.boolean() }) };
+    for (const call of [true, false]) {
+      mocks.streamText.mockImplementationOnce((opts: Record<string, unknown>) => {
+        const tools = opts.tools as Record<string, { execute: (args: unknown) => Promise<unknown> }>;
+        return streamTextResultStub({
+          drive: async () => {
+            if (call) await tools.wiki_read.execute({ slug: 'training' });
+            await tools.finish.execute({ ok: true });
+          },
+          text: '', usage: { inputTokens: 1, outputTokens: 1 }, providerMetadata: {},
+        });
+      });
+      const result = await runAgentLoop({ skill, ctx, input: {} });
+      expect(result.output).toEqual({ ok: true });
+      if (call) expect(result).toMatchObject({ plannerReadSlugs: ['training'] });
+      else expect(result).not.toHaveProperty('plannerReadSlugs');
+      expect(JSON.stringify(result)).not.toContain('正文不复制');
+    }
+  });
+
   it.each(['ingest', 're-enrich'] as const)('%s API 返回 finish 入参，只有采集在捕获结果后立即停步', async (type) => {
     mocks.streamText.mockReset();
     mocks.streamObject.mockReset();

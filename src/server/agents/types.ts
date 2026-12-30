@@ -183,8 +183,8 @@ export interface AgentContext {
   estimateFanoutReserve?: (itemCount: number) => number;
   /**
    * T2.2：fanout 每页 existingPages 检索式子集裁剪的检索函数（入参=subjectId/查询文本/topN，
-   * 出参=按相关度排序的 slug 列表）。未注入时 buildFanoutInput 跳过检索，仅保留自身条目 +
-   * wikilink 目标（最小降级集合）——不会导致 fanout 失败。ingest-service 注入时复用
+   * 出参=按相关度排序的 slug 列表）。未注入或检索失败时仍保留自身条目和显式内链目标，
+   * 单篇采集还按同一限额保留规划时读过的候选页。ingest-service 注入时复用
    * `search/hybrid-retrieval.ts::hybridRankSlugs`（FTS+向量 RRF，未配置嵌入自动回落纯 FTS）。
    */
   retrieveRelevantPages?: (subjectId: string, query: string, topN: number, assertCanDispatch?: () => void) => Promise<string[]>;

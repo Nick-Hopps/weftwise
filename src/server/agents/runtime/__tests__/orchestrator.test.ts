@@ -1244,6 +1244,34 @@ describe('sectionedDeepDive（P4 逐节深挖档 wiring）', () => {
   });
 });
 
+it('零召回的单页规划把已读页交给写作和增强，断点恢复时重新与当前目录求交', async () => {
+  const checkpoint = fakeCheckpoint();
+  const ctx = ctxStub([], checkpoint);
+  ctx.job.type = 'ingest';
+  ctx.subject.id = 'subject';
+  ctx.retrieveRelevantPages = vi.fn().mockResolvedValue([]);
+  const plan = { pages: [{ slug: 'parsing', rationale: '关联原有训练与解码设置。' }] };
+  const entry = { action: 'create', path: 'wiki/general/parsing.md', content: '新稿' };
+  mockRun.mockReset().mockResolvedValueOnce({
+    output: { plan, plannerReadSlugs: ['forged'] }, plannerReadSlugs: ['training', 'deleted', 'index', 'log'],
+  }).mockResolvedValue({ output: entry });
+  const run = (slugs: string[]) => runPipeline({
+    ctx, resolveSkill: stubSkill, initialInput: { subjectSlug: 'general', existingPages: slugs.map(slug => ({ slug })) },
+    steps: [
+      { kind: 'sequence', skillId: 'ingest-planner', checkpointAs: 'plan', carryThrough: ['subjectSlug', 'existingPages'] },
+      { kind: 'fanout', skillId: 'ingest-writer', fromOutput: 'plan.pages' },
+      { kind: 'fanout', skillId: 'ingest-enricher', fromOutput: 'plan.pages', injectPriorPageAs: 'draftContent' },
+    ],
+  });
+  await run(['training', 'deleted', 'unread', 'forged', 'index', 'log']);
+  expect(checkpoint.getPlan()).toEqual({ plan, plannerReadSlugs: ['training', 'deleted'] });
+  await run(['training', 'unread', 'forged']);
+  expect(mockRun.mock.calls.map(([{ input }]) => input.existingPages.map((p: { slug: string }) => p.slug)).slice(1))
+    .toEqual([['training', 'deleted'], ['training', 'deleted'], ['training'], ['training']]);
+  expect(checkpoint._spies.putPlan).toHaveBeenCalledOnce();
+  for (const [{ input }] of mockRun.mock.calls.slice(1)) expect(input).not.toHaveProperty('plannerReadSlugs');
+});
+
 it('采集的规划与页保存后通知前端刷新，不广播正文', async () => {
   const checkpoint = fakeCheckpoint();
   const ctx = ctxStub([], checkpoint);

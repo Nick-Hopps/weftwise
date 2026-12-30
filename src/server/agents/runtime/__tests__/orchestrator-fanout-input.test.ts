@@ -83,6 +83,56 @@ describe('buildFanoutInput', () => {
     expect(subset.some((p) => p.slug === 'page-7')).toBe(true);
   });
 
+  it('把本页计划理由里的明确链接带给写作，跳过别的主题、示例代码和保留页', async () => {
+    const existingPages = ['training', 'other', 'code', 'index', 'log'].map(slug => ({ slug }));
+    const item = {
+      slug: 'parsing',
+      rationale: '参数沿用 [[general:training#训练|已有配置]]。[[external:other]]、`[[code]]` 和 [[index]] 不是参考页。',
+    };
+    const retrieveRelevantPages = vi.fn().mockResolvedValue([]);
+    const result = await buildFanoutInput({ subjectSlug: 'general', existingPages }, item, stubCtx({ retrieveRelevantPages }), { kind: 'fanout' });
+    expect(result).toMatchObject({ existingPages: [{ slug: 'training' }] });
+    expect(retrieveRelevantPages).toHaveBeenCalledOnce();
+  });
+
+  it('单页已读候选和检索共用 top-K，失效或跨主题标识不挤占名额', async () => {
+    const existingPages = manyExistingPages(50);
+    const item = { slug: 'new' };
+    const ctx = stubCtx({
+      job: { type: 'ingest' },
+      retrieveRelevantPages: async () => existingPages.slice(0, EXISTING_PAGES_FANOUT_TOP_K).map(p => p.slug),
+    });
+    const carry = {
+      plan: { pages: [item] }, subjectSlug: 'general', existingPages,
+      plannerReadSlugs: ['missing', 'outside:page-23', 'page-42', 'page-42', 'page-3'],
+    };
+    const result = await buildFanoutInput(carry, item, ctx, { kind: 'fanout' }) as typeof carry;
+    expect(result.existingPages).toHaveLength(EXISTING_PAGES_FANOUT_TOP_K);
+    expect(result.existingPages.map(p => p.slug)).toEqual([
+      ...existingPages.slice(0, EXISTING_PAGES_FANOUT_TOP_K - 1).map(p => p.slug), 'page-42',
+    ]);
+    expect(result).not.toHaveProperty('plannerReadSlugs');
+    const many = { ...carry, plan: { pages: [item, { slug: 'another' }] } };
+    const ranked = existingPages.slice(0, EXISTING_PAGES_FANOUT_TOP_K);
+    expect(await buildFanoutInput(many, item, ctx, { kind: 'fanout' })).toMatchObject({ existingPages: ranked });
+    expect(await buildFanoutInput(carry, item, ctx, { kind: 'verify' })).toMatchObject({ existingPages: ranked });
+  });
+
+  it('分开读取各字段，只认本页理由中明确指向同主题的页面。已有稿的导航链接保持可见', async () => {
+    const item = { slug: 'a', title: '[[bad', summary: 'target]]', rationale: '比较 [[local#例子]]' };
+    const existingPages = ['a', 'b', 'local', 'bad-target', 'log', 'index'].map(slug => ({ slug }));
+    const carry = {
+      plan: { pages: [item, { slug: 'b', rationale: '另见 [[other]]' }] },
+      plannerReadSlugs: ['b'],
+      subjectSlug: 'general',
+      existingPages: [...existingPages, { slug: 'other' }],
+      writerOutputs: [{ path: 'wiki/general/a.md', content: '回到 [[index]]，沿用 [[log]]。' }],
+    };
+    const result = await buildFanoutInput(carry, item, stubCtx({ job: { type: 'ingest' } }),
+      { kind: 'fanout', injectPriorPageAs: 'draftContent' });
+    expect(result).toMatchObject({ existingPages: ['a', 'local', 'log', 'index'].map(slug => ({ slug })) });
+  });
+
   it('T2.2: 检索函数抛错时回落最小集合（自身+wikilink目标），不使 fanout 失败', async () => {
     const existingPages = manyExistingPages(50);
     const retrieveRelevantPages = vi.fn().mockRejectedValue(new Error('fts 挂了'));

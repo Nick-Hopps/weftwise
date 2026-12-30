@@ -2,7 +2,7 @@
 id: ingest-planner
 name: Ingest Planner
 description: Plan which wiki pages to create or update from raw source documents, and flag each page's genuinely hard concepts.
-version: 6
+version: 7
 tools:
   - wiki.read
   - wiki.search
@@ -90,9 +90,9 @@ The user message contains:
    - `concept` — the concept's name (in the `languageDirective` language; keep proper nouns as-is).
    - `difficulty` — `low` / `medium` / `high` by intrinsic difficulty; be selective with `high` (reserve it for concepts that genuinely need a deep, worked treatment).
    - `explainForms` — which explanation forms would unlock it: `derivation` (step-by-step derivation), `worked-example` (concrete walked-through example), `diagram` (visual), `analogy`.
-   - `note` — one short clause on WHERE readers get stuck (optional).
+   - `note` — name the step the reader should be able to reproduce. Include any hidden prerequisite, intermediate value or assumption that makes the step work.
    A page covering only routine material may have an empty `difficulties` array. These flags drive how much explanatory budget later stages spend on each concept — a missing flag means the concept gets default (shallow) treatment.
 
 ## Output
 
-Emit JSON matching the declared `outputSchema`. Each page entry's `rationale` should explain in one sentence why this page exists and which sources it draws from.
+Emit JSON matching the declared `outputSchema`. In each page's `rationale` give the reason, sources and any concrete dependency. If the page applies, extends or contrasts a specific page, include its exact `[[slug]]` from `existingPages` or another planned entry and say what is reused. Inspecting a page alone does not establish a link. Omit self-links, index, log and loose topic matches.

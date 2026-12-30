@@ -79,7 +79,7 @@ export interface ToolContext {
   readHistoryDiff?(input: HistoryDiffInput): Promise<HistoryDiffResult>;
   /** Query 专用：读取 active Subject job 的脱敏状态。 */
   readWorkflowStatus?(jobId: string): Promise<WorkflowStatusResult>;
-  /** query 累积访问页用于引用核查；ingest 不传。 */
+  /** Query 累积访问页用于引用核查。采集规划器仅记录同主题成功读取的页面标识。 */
   onAccess?(page: { subjectSlug?: string; slug: string; title: string; body?: string }): void;
   /** 只记录来源标识，禁止把来源正文写入访问收集器。 */
   onSourceAccess?(access: { sourceId: string; chunkId?: string }): void;

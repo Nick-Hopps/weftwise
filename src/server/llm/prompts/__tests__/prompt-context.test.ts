@@ -33,6 +33,21 @@ describe('renderExpositionDirective', () => {
     expect(out).toMatch(/[Nn]o callouts/);
   });
 
+  it('忠实档中难点和大纲不能授权补算或将个例推广到一般情形', () => {
+    const faithful = renderExpositionDirective('off');
+    expect(faithful).toMatch(/overrides teaching requests.*difficulty notes.*outline/i);
+    expect(faithful).toMatch(/Do not compute additional results, generalize from one case or ask a later stage/i);
+    expect(faithful).toMatch(/leave runningExample empty unless the source/i);
+    for (const directive of [
+      renderExpositionDirective('light'),
+      renderExpositionDirective('standard'),
+      renderExpositionDirective('deep'),
+      renderBriefExpansionDirective(),
+    ]) {
+      expect(directive).not.toMatch(/Do not compute additional results|leave runningExample empty/i);
+    }
+  });
+
   it('standard 档要求自洽教学文章并允许引入自有知识', () => {
     const out = renderExpositionDirective('standard');
     expect(out).toMatch(/teaching article/i);
@@ -42,6 +57,17 @@ describe('renderExpositionDirective', () => {
   it('deep 比 light 讲解更充分（含 multiple/several 例子指令）', () => {
     expect(renderExpositionDirective('deep')).toMatch(/several worked examples|multiple/i);
     expect(renderExpositionDirective('light')).toMatch(/concise/i);
+  });
+
+  it('深度规则只在对应档位显式生效，忠实档和简报不冒充深度写作', () => {
+    expect(renderExpositionDirective('deep')).toContain('DEEP MODE');
+    expect(renderAugmentationDirective('deep')).toContain('DEEP MODE');
+    for (const level of ['light', 'standard'] as const) {
+      expect(renderExpositionDirective(level)).not.toContain('DEEP MODE');
+      expect(renderAugmentationDirective(level)).not.toContain('DEEP MODE');
+    }
+    expect(renderExpositionDirective('off')).not.toContain('DEEP MODE');
+    expect(renderBriefExpansionDirective()).not.toContain('DEEP MODE');
   });
 
   it('展开内容不假设下一步会核实所有内容', () => {

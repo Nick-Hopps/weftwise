@@ -32,6 +32,8 @@ import { AgentCancelled } from './errors';
 
 export interface AgentRunResult {
   runId: string;
+  /** 只记录本轮规划实际读到的同主题页面，搜索命中不算阅读。 */
+  plannerReadSlugs?: string[];
   output: unknown;
   tokensUsed: number;
   stepCount: number;
@@ -103,6 +105,12 @@ export async function runAgentLoop(opts: {
   const toolCtx = agentToolContext(ctx, currentPageSlug, {
     existingRasterCount: draftContent ? countRasterImages(draftContent) : 0,
   });
+  const plannerReads = new Set<string>();
+  if (ctx.job.type === 'ingest' && skill.id === 'ingest-planner') {
+    toolCtx.onAccess = ({ slug, body, subjectSlug }) => {
+      if (body !== undefined && (subjectSlug === undefined || subjectSlug === ctx.subject.slug)) plannerReads.add(slug);
+    };
+  }
   const profile = resolveToolProfile(profileForIngestSkill(skill.id));
   const toolSet = compileToolSet(toolDefs, toolCtx, {
     policy: createToolExecutionPolicy(profile, ctx.subject.id, {
@@ -195,6 +203,7 @@ export async function runAgentLoop(opts: {
 
   return {
     runId,
+    ...(plannerReads.size ? { plannerReadSlugs: [...plannerReads] } : {}),
     output,
     tokensUsed: inputTokens + outputTokens,
     stepCount: runSteps.stepCount,

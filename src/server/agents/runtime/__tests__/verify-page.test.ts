@@ -1586,6 +1586,27 @@ describe('回退核查修订时保留独立且通过校验的建议', () => {
     expect(webSearch).not.toHaveBeenCalled();
   });
 
+  it('正文与受保护的题内断言共同回退，只报告独立采纳的修改', async () => {
+    const ctx = ctxFor();
+    isWebSearchConfigured.mockReturnValue(false);
+    const prose = '该班达标线低于 30 分。';
+    const aid = '> 如何理解“达标线低于 30 分”？';
+    const draft = [PAGE_MD, local.before, prose, '> [!quiz] 思考\n' + aid + '\n>\n> ---\n>\n> 需要查看原表。'].join('\n\n');
+    const edits = [
+      { ...local, before: prose, after: prose.replace('低于', '不高于') },
+      { before: aid, after: aid.replace('低于', '不高于'), kind: 'aid', quote: 'Body prose.' },
+      local,
+    ];
+    runAgentLoop.mockResolvedValueOnce(triage(edits, []));
+    const result = await runPageVerification({ ctx, resolveSkill, input: { ...input, content: draft } });
+    expect(result.output).toMatchObject({ content: draft.replace(local.before, local.after) });
+    expect(ctx.emit).toHaveBeenCalledWith('ingest:verify', expect.any(String), expect.objectContaining({
+      acceptedEdits: 1, rejectedEdits: 2, outcome: 'self',
+    }));
+    expect(runAgentLoop).toHaveBeenCalledOnce();
+    expect(webSearch).not.toHaveBeenCalled();
+  });
+
   it('筛选排除已采用片段，未采用片段仍可外查。仅为有依据且真正保留的建议补源', async () => {
     isWebSearchConfigured.mockReturnValue(true);
     const ctx = ctxFor();

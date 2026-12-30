@@ -15,14 +15,17 @@ export type BuiltinSkillId = keyof typeof BUILTIN_SKILLS;
 
 export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly string[]>> = {
   'ingest-verifier-triage': [
+    'a7e9aa9a1510b1ea70a5de87262f0b3209a49072f79c11b8a27a87d016dd3768', // v5 原版
     'e35655d5dec79c0568e8091d0095af7f641d8576622f08867123eee6f23527ef', // v4 原版
     'da85463520eaf7b89a3f9847d42d29c2a929ceb5b7e3685678a5234c9af243fa', // v3 原版
     '64f316177410e78718d1b0e017f99335b93a5a5b6bc79fd115ef0714ba217817', // v2 原版
   ],
   'ingest-verifier-apply': [
+    '1df938180a4202996f25bb769436c674552d6e66eb28ca70d0ea39d844c26dec', // v4 原版
     '4e703bbc2072364a2ae308bb980695f235810727e0c6c06e937ee3f7b4d44b6f', // v3 原版
   ],
   'ingest-verifier': [
+    '10aafc57934a3aebcb26e6d4463cf92a1fe1ebfc153e0971069976970168d0e9', // v8 原版
     'ef4461705855d4f57f54778b0ca9e6544fcca444a65d59bcea32fa3706d2f350', // v7 原版
     'b344473d4ab0b813a21174a219688cbc7fd96620c3a9d83edce8c02b7737606e', // v6 原版
     '1263822aaf437deba3171f53cee55e1e2a53bd9f06cddfb23f8561fc7eb96033', // v5 原版
@@ -31,6 +34,7 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '95b73af2271832d3db01a65fa291290ed1643ef6ea93ff6936063e8ea90cd362', // v2 原版
   ],
   'ingest-planner': [
+    'd3cca91551d014b0802f1bd0129e666a93595004cb6dd5c49c70eb11b4d320b7', // v6 原版
     'c13ea02499fe0da14b2748eb20bf9f5b70ff4304160cbec77ee8e28519dbab36', // v5 原版
     // v3 原版（v4 起每页标注概念难点 difficulties，难点锚定重构 P1）
     '6496990fb016a53113e1305a1a611176547dc2b6b84e9c00a968a803df4c3234',
@@ -38,6 +42,8 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     'dfc224b74361866e15a39b12621979e4403b72553d8e3376f117ec95d539aa77',
   ],
   'ingest-writer': [
+    '88ac9dd8e45932484538ea1433c1a41d4d5d3e9fcabbe4f01198cdced59f9a9c', // v15 原版
+    '2413aca85bdf339107ee0aa291af78e206e0b8ea1749d53055d63e0349ba408b', // v14 原版
     '2741646035d7a30d08ef5b2e0d715efa66477a0b8698e5b0d583b5896e6dee16', // v13 原版
     '0df177d1655a1c5a5885a92f9f4a2a4f1a6a506daee40bd422aa411a7cd3e5a0', // v12 原版
     // v6 原版（v7 起文本产出 + 难点定向讲解，entry 由 orchestrator 组装，P1）
@@ -54,6 +60,8 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '3d119b914a0ad1bff2101769e6f21c467eb9d22c25d2e3d02f8d73acba901742',
   ],
   'ingest-writer-outline': [
+    'b4419f04cd6308c048204ab49f9d1d22a6b24ea35d3011f04e8f2c68b7799c32', // v7 原版
+    '74cc6a48ed9664651238fa0c4341129b1d036245984e7afb74b1732629b82782', // v6 原版
     '470024e0c2af17ef283b649a78c107b7566341fda9507ca9acdcce08bd47ec52', // v5 原版
     'a488bf0ec82d438c78258bff951fb5efd65e0bdb184c88c44b4ec0f402d5b066', // v4 原版
     // v1 原版（v2 起 runningExample 由 type union 改为 string+空串语义——anthropic strict schema 拒绝数组式 type，P4 S1 补跑发现）
@@ -64,6 +72,8 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     '83fafb587004e9bb681be06fd7d52860374df5ece412c17c2fe03344e871059b',
   ],
   'ingest-writer-section': [
+    'b9c70cc3576b540d8295ad217197a9b012dc401211e8245bf92ec97665877232', // v9 原版
+    'daa7307494bd85150c483d4bc205a3a1969e465b492ca2ed1db84361971ce225', // v8 原版
     '4cddc6d0bc6a41e728772cb14a2636dbaf3b85a1de7c7b44d80d14bc5afe9b98', // v7 原版
     '9ddd0114fbcbacb79ba9677ab30bf3ae545496e77792fb596dc7de982b318e0e', // v6 原版
     // v1 原版（v2 起明令数学定界符只用 `$…$` / `$$…$$`，2026-09-15）
@@ -78,6 +88,8 @@ export const BUILTIN_UPGRADE_HASHES: Partial<Record<BuiltinSkillId, readonly str
     'd84f8881395a1898e7aca724dbafb8a50e47cd9e501e60915c86b3ad79e9fc3e',
   ],
   'ingest-enricher': [
+    '96187b49461ca172b2655a55e67c13bf1f7edbeac2cf8eff61db1c70d22710ca', // v19 原版
+    'f91f2b30eb071990855bbc9495ab78aa87301359ff8badd3d501696645fa8765', // v18 原版
     '4dafca91b89fda7fa3681ee24343f4d2acd8e35955b921b5bfbd1d9fb92387e8', // v17 原版
     'd13244452c3a705784b980e9b96b8525b42b0187935a9d00c67bc3e48de3db10', // v16 原版
     '79d4bfc00ff1e7c3fb2017951ff1f4f1fe3c90d48b00bc25fbb2e78fa0464560', // v15 原版

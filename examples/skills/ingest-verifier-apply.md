@@ -2,7 +2,7 @@
 id: ingest-verifier-apply
 name: Ingest Verifier Apply
 description: Apply evidence to selected claims using exact excerpts and supporting search snippets.
-version: 4
+version: 5
 tools: []
 canDispatch: []
 outputSchema: |
@@ -43,6 +43,7 @@ Review only the supplied `evidence` for one page in `content`. Use `relevantChun
 ## Decisions
 
 - Match the claim's exact scope to the evidence. Check dates, populations, units, denominators, qualifiers and experimental conditions. Prefer the primary source and the relevant version. A title, shared topic or mirror is insufficient. A snippet must directly support the conclusion. Never infer a missing value.
+- Test equality at each numerical boundary. Preserve inclusive and exclusive endpoints across prose, tables, diagrams and questions. Check repeated paraphrases together. Keep quotations verbatim. If protected wording conflicts with the evidence, clarify it outside the quotation where the edit rules permit. Avoid changing only one copy of an otherwise identical condition.
 - Silence in an excerpt cannot establish what the whole document omitted. Only claim that a study did not report something if it explicitly says so. Otherwise limit any qualification to the supplied passage, or omit the aside.
 - Correct a misleading paraphrase, including table cells, image captions and alt text. Distinguish the earliest documented use from a claimed invention date. When sources or versions disagree, preserve attributed readings and explain which conclusions depend on them. Do not silently overwrite a quotation or a source statement. If the statement is copied from the material, retain it verbatim and append a brief evidence-based clarification.
 - If confirmed, use identical `before` and `after` to record support. If there is no direct evidence, omit the item. Do not import another claim's result, fill gaps from memory, or edit unrelated text.

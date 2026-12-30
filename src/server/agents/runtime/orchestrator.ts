@@ -1,6 +1,6 @@
 import { copyLiteralContext } from '@/server/sources/numeric-boundary';
 import { joinConcurrent, mapConcurrent, runConcurrent } from '@/lib/concurrency';
-import { buildWikiPath, isCanonicalPageSlug } from '@/server/wiki/page-identity';
+import { buildWikiPath, isCanonicalPageSlug, META_PAGE_SLUGS } from '@/server/wiki/page-identity';
 import type { AgentContext, SkillTemplate } from '../types';
 import { runAgentLoop, AgentCancelled, type AgentRunResult } from './agent-loop';
 import { ingestPlanPageCount, InvalidIngestPlanError } from './ingest-plan';
@@ -95,6 +95,17 @@ export async function runPipeline(opts: {
           if (opts.ctx.job.type === 'ingest' && ingestPlanPageCount(r.output) === null) {
             const reusable = opts.canReuseChunkSummaries !== false && (opts.ctx.checkpoint?.progress().chunkSummaries ?? 0) > 0;
             throw new InvalidIngestPlanError(reusable);
+          }
+          if (opts.ctx.job.type === 'ingest' && isPlainObject(r.output)) {
+            // 只信任本轮工具的成功读取。多页计划无法判定每次阅读归哪一页，由各自的 rationale 明示。
+            const output = omitKeys(r.output, ['plannerReadSlugs']);
+            const pages = readPath(output, 'plan.pages');
+            if (Array.isArray(pages) && pages.length === 1 && r.plannerReadSlugs?.length) {
+              const reads = r.plannerReadSlugs.filter(slug => slug !== pages[0].slug
+                && isCanonicalPageSlug(slug) && !META_PAGE_SLUGS.has(slug));
+              if (reads.length) output.plannerReadSlugs = reads.slice(0, EXISTING_PAGES_FANOUT_TOP_K);
+            }
+            r.output = output;
           }
           opts.ctx.checkpoint?.putPlan(r.output);
         }
@@ -646,14 +657,18 @@ export async function buildFanoutInput(
   }
 
   // T2.2：existingPages 全量注入是 O(N·M) token 的元凶（N=现有页数，M=本次 fanout 页数）。
-  // 改为每页只注入相关子集：检索 top-K ∪ wikilink 目标 ∪ 自身条目（update 语义）。
+  // 单页规划已读目标与检索共用 top-K，另保留显式引用和自身条目（update 语义）。
   // plan 内的兄弟页信息仍经上面 `plan: carry.plan` 整体透传，不受影响（不在此处重复）。
   const existingPages = Array.isArray(carry.existingPages) ? (carry.existingPages as ExistingPageEntry[]) : [];
   const updateSlug = step.injectExistingPageForUpdate && typeof item.slug === 'string'
     && existingPages.some(page => page.slug === item.slug) ? item.slug : undefined;
+  const pages = readPath(carry, 'plan.pages');
+  const plannerReads = step.kind === 'fanout' && ctx.job?.type === 'ingest'
+    && Array.isArray(pages) && pages.length === 1 && pages[0]?.slug === item.slug
+    && Array.isArray(carry.plannerReadSlugs) ? carry.plannerReadSlugs : [];
   const [existingPagesSubset, existing] = await joinConcurrent([
     selectRelevantExistingPagesForFanout({
-      ctx, item, existingPages, priorContent: priorPageContent,
+      ctx, item, existingPages, priorContent: priorPageContent, plannerReads,
       subjectSlug: typeof carry.subjectSlug === 'string' ? carry.subjectSlug : undefined,
     }),
     current !== undefined ? current : updateSlug ? ctx.overlay.readPage(String(carry.subjectSlug), updateSlug) : null,
@@ -697,14 +712,15 @@ interface ExistingPageEntry {
 
 /**
  * T2.2：从全量 existingPages 中为单个 fanout 项裁出相关子集。
- * 子集 = 检索 top-K ∩ existingPages  ∪  wikilink 目标 ∩ existingPages  ∪  自身条目（update 语义）。
- * 检索失败/未注入/零结果时优雅降级为「wikilink 目标 + 自身条目」的最小集合，绝不抛错致 fanout 失败。
+ * 显式引用和自身必留。单页规划已读目标与检索候选共用 top-K，均按当前主题目录过滤。
+ * 检索失败/未注入/零结果时继续使用已确认的目标。
  */
 export async function selectRelevantExistingPagesForFanout(params: {
   ctx: AgentContext;
   item: Record<string, unknown>;
   existingPages: ExistingPageEntry[];
   priorContent?: string;
+  plannerReads?: readonly unknown[];
   /** 本 subject 的 slug；wikilink 目标须属于本 subject 才纳入（existingPages 全是本 subject 的页）。 */
   subjectSlug?: string;
   topK?: number;
@@ -721,26 +737,26 @@ export async function selectRelevantExistingPagesForFanout(params: {
   // 及 verify-page/supplement-page 的 exists 判定）。
   if (selfSlug && bySlug.has(selfSlug)) selectedSlugs.add(selfSlug);
 
-  // wikilink 目标：本页 plan 条目可用文本（title/summary）+ 上一阶段草稿（enricher/verify 场景）
-  // 中出现的 [[...]] 目标，只要命中 existingPages 就必须在子集里，供模型核对链接。
-  const textForLinks = [
-    typeof item.title === 'string' ? item.title : '',
-    typeof item.summary === 'string' ? item.summary : '',
-    priorContent ?? '',
-  ].join('\n');
-  if (textForLinks.trim()) {
-    // currentSubjectSlug 让无前缀链接解析为本 subject；显式 [[other-subject:foo]] 的
-    // targetSubjectSlug 会是别的 subject——即使本 subject 恰有同名 slug 也不得纳入
-    // （existingPages 全是本 subject 的页，跨主题引用不在其核对范围内）。
-    const currentSubjectSlug = subjectSlug ?? '';
-    for (const link of extractWikiLinks(textForLinks, { currentSubjectSlug })) {
-      if (link.targetSubjectSlug !== currentSubjectSlug) continue;
-      if (bySlug.has(link.target)) selectedSlugs.add(link.target);
+  // 不拼接字段，避免一处未闭合的代码或链接吞掉另一字段中的有效引用。
+  const currentSubjectSlug = subjectSlug ?? '';
+  const includeLinks = (text: unknown, fromRationale = false) => {
+    if (typeof text !== 'string' || !text.includes('[[')) return;
+    for (const link of extractWikiLinks(text, { currentSubjectSlug })) {
+      if (link.targetSubjectSlug === currentSubjectSlug && bySlug.has(link.target)
+        && !(fromRationale && META_PAGE_SLUGS.has(link.target))) selectedSlugs.add(link.target);
     }
-  }
+  };
+  includeLinks(item.title);
+  includeLinks(item.summary);
+  includeLinks(item.rationale, true);
+  includeLinks(priorContent);
 
-  // 检索 top-K：优先复用 ctx.retrieveRelevantPages（ingest-service 注入 hybridRankSlugs）。
-  // 未注入 / 抛错 / 零结果时静默跳过——上面已收集的自身条目 + wikilink 目标即为最小降级集合。
+  // 已读目标只是候选，不取正文、不触发新的检索。旧断点没有此字段时沿用原检索。
+  const candidates = new Set<string>();
+  for (const slug of params.plannerReads ?? []) {
+    if (typeof slug === 'string' && bySlug.has(slug) && isCanonicalPageSlug(slug) && !META_PAGE_SLUGS.has(slug)
+      && !selectedSlugs.has(slug)) candidates.add(slug);
+  }
   if (ctx.retrieveRelevantPages) {
     const query = [
       typeof item.title === 'string' ? item.title : '',
@@ -752,7 +768,7 @@ export async function selectRelevantExistingPagesForFanout(params: {
         if (subjectId) {
           const ranked = await ctx.retrieveRelevantPages(subjectId, query, topK, ctx.assertCanDispatch);
           for (const slug of ranked) {
-            if (bySlug.has(slug)) selectedSlugs.add(slug);
+            if (bySlug.has(slug) && !selectedSlugs.has(slug)) candidates.add(slug);
           }
         }
       } catch (err) {
@@ -761,11 +777,12 @@ export async function selectRelevantExistingPagesForFanout(params: {
           slug: selfSlug ?? null,
           error: (err as Error).message,
         });
-        // 不上抛：selectedSlugs 已有的自身条目 + wikilink 目标原样返回，fanout 继续。
+        // 继续使用自身条目、显式内链目标和已有的规划候选。
       }
     }
   }
 
+  for (const slug of [...candidates].slice(0, topK)) selectedSlugs.add(slug);
   return existingPages.filter((p) => selectedSlugs.has(p.slug));
 }
 

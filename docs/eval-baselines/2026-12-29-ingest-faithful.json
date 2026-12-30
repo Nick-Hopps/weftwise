@@ -1,0 +1,369 @@
+{
+  "sample": "2026-12-29",
+  "task": "npm run eval:comprehensibility",
+  "route": "codex-cli / gpt-6.3-astra",
+  "dimensions": [
+    "difficultyExposition",
+    "workedExamples",
+    "stepContinuity",
+    "termDefinition",
+    "structure"
+  ],
+  "method": "在独立隔离库分别从头采集，沿用主实验同样的三份资料。关闭增强，对两套触发的完整工作流核对实际指令、最终正文与索引。每篇打分三次，五项等权。忠实档没有增强和核查阶段。对正文中新增的事实、数值、条件和推导另行检查。仅有一次成稿，不推断稳定成功率。",
+  "inputs": [
+    "translation",
+    "weights",
+    "mix"
+  ],
+  "base": "dfc5673f016a94f08dca18dcad0f332a9dc5520e",
+  "groups": {
+    "old": {
+      "cases": {
+        "translation": {
+          "pageCount": 1,
+          "bodyChars": 905,
+          "calls": 3,
+          "mean": {
+            "difficultyExposition": 2,
+            "workedExamples": 1,
+            "stepContinuity": 3,
+            "termDefinition": 2,
+            "structure": 5,
+            "overall": 2.6
+          },
+          "pages": [
+            {
+              "slug": "transformer-training-and-decoding",
+              "sha256": "f4fc9b5bcc4a8de824556903ec9933064a655244df28d72e1a4b14daa82a45ee",
+              "characters": 905,
+              "rounds": [
+                [
+                  2,
+                  1,
+                  3,
+                  2,
+                  5
+                ],
+                [
+                  2,
+                  1,
+                  3,
+                  2,
+                  5
+                ],
+                [
+                  2,
+                  1,
+                  3,
+                  2,
+                  5
+                ]
+              ]
+            }
+          ]
+        },
+        "weights": {
+          "pageCount": 1,
+          "bodyChars": 704,
+          "calls": 3,
+          "mean": {
+            "difficultyExposition": 4,
+            "workedExamples": 4,
+            "stepContinuity": 4,
+            "termDefinition": 3,
+            "structure": 5,
+            "overall": 4
+          },
+          "pages": [
+            {
+              "slug": "combining-group-averages",
+              "sha256": "d1b57cb4b5627fbea5312f1702229d2992025a633523265ff3c74156d85c8568",
+              "characters": 704,
+              "rounds": [
+                [
+                  4,
+                  4,
+                  4,
+                  3,
+                  5
+                ],
+                [
+                  4,
+                  4,
+                  4,
+                  3,
+                  5
+                ],
+                [
+                  4,
+                  4,
+                  4,
+                  3,
+                  5
+                ]
+              ]
+            }
+          ]
+        },
+        "mix": {
+          "pageCount": 1,
+          "bodyChars": 936,
+          "calls": 5,
+          "mean": {
+            "difficultyExposition": 4.333333,
+            "workedExamples": 5,
+            "stepContinuity": 5,
+            "termDefinition": 4,
+            "structure": 5,
+            "overall": 4.666667
+          },
+          "pages": [
+            {
+              "slug": "reading-plan-rate-reversal",
+              "sha256": "c392188c45cf5b17c946a697b7410ffc19d07120b7082c0e0c7f473793204c82",
+              "characters": 936,
+              "rounds": [
+                [
+                  4,
+                  5,
+                  5,
+                  4,
+                  5
+                ],
+                [
+                  5,
+                  5,
+                  5,
+                  4,
+                  5
+                ],
+                [
+                  4,
+                  5,
+                  5,
+                  4,
+                  5
+                ]
+              ]
+            }
+          ]
+        }
+      },
+      "facts": 13,
+      "added": 2,
+      "equalInput": {
+        "difficultyExposition": 3.444444,
+        "workedExamples": 3.333333,
+        "stepContinuity": 4,
+        "termDefinition": 3,
+        "structure": 5,
+        "overall": 3.755556
+      },
+      "costs": {
+        "grade": {
+          "attempts": 9,
+          "cached_input_tokens": 89984,
+          "completed": 9,
+          "errors": 0,
+          "input_tokens": 125478,
+          "modelRetries": 0,
+          "output_tokens": 1002,
+          "reconnect": 0,
+          "seconds": 93.68,
+          "tools": 0
+        },
+        "worker": {
+          "attempts": 11,
+          "cached_input_tokens": 95872,
+          "completed": 11,
+          "errors": 0,
+          "input_tokens": 170250,
+          "output_tokens": 3305,
+          "reconnect": 0,
+          "tools": 0
+        }
+      },
+      "rule": "6f4c4af61f4839919157f6d5e5cf114052040cb177a83c77ff14bd2012221da3",
+      "sources": {
+        "translation": "c5af026f05865421e80a4503855b56f842804736f53688430c78b9cc4cfd32d6",
+        "weights": "0f20700574e36864df64ee9e9d985993786d774c3e2797b6c08a9387eee28062",
+        "mix": "faf2980132370203011e69a0c5b520ae5a2a5822c98cfdda1d5359eb041e8478"
+      }
+    },
+    "new": {
+      "cases": {
+        "translation": {
+          "pageCount": 1,
+          "bodyChars": 878,
+          "calls": 3,
+          "mean": {
+            "difficultyExposition": 2,
+            "workedExamples": 1,
+            "stepContinuity": 3,
+            "termDefinition": 2,
+            "structure": 5,
+            "overall": 2.6
+          },
+          "pages": [
+            {
+              "slug": "transformer-training-and-decoding",
+              "sha256": "7f75935738c89d024c57d12c9cc4f34ea9cf14443488e535ee362e7c88ddecc2",
+              "characters": 878,
+              "rounds": [
+                [
+                  2,
+                  1,
+                  3,
+                  2,
+                  5
+                ],
+                [
+                  2,
+                  1,
+                  3,
+                  2,
+                  5
+                ],
+                [
+                  2,
+                  1,
+                  3,
+                  2,
+                  5
+                ]
+              ]
+            }
+          ]
+        },
+        "weights": {
+          "pageCount": 1,
+          "bodyChars": 432,
+          "calls": 3,
+          "mean": {
+            "difficultyExposition": 2,
+            "workedExamples": 3,
+            "stepContinuity": 3,
+            "termDefinition": 2,
+            "structure": 4,
+            "overall": 2.8
+          },
+          "pages": [
+            {
+              "slug": "weighted-mean",
+              "sha256": "6b577ce872094f0476f90986ec562292dab1de6e53b8fe696638f9f7e1f3a80d",
+              "characters": 432,
+              "rounds": [
+                [
+                  2,
+                  3,
+                  3,
+                  2,
+                  4
+                ],
+                [
+                  2,
+                  3,
+                  3,
+                  2,
+                  4
+                ],
+                [
+                  2,
+                  3,
+                  3,
+                  2,
+                  4
+                ]
+              ]
+            }
+          ]
+        },
+        "mix": {
+          "pageCount": 1,
+          "bodyChars": 579,
+          "calls": 4,
+          "mean": {
+            "difficultyExposition": 2.333333,
+            "workedExamples": 3,
+            "stepContinuity": 3,
+            "termDefinition": 4,
+            "structure": 5,
+            "overall": 3.466667
+          },
+          "pages": [
+            {
+              "slug": "reading-plan-rate-reversal",
+              "sha256": "4aa30699214e8fde31b345653ed26ec5b0851a46866fb2fba9a3eefdabf5d377",
+              "characters": 579,
+              "rounds": [
+                [
+                  2,
+                  3,
+                  3,
+                  4,
+                  5
+                ],
+                [
+                  2,
+                  3,
+                  3,
+                  4,
+                  5
+                ],
+                [
+                  3,
+                  3,
+                  3,
+                  4,
+                  5
+                ]
+              ]
+            }
+          ]
+        }
+      },
+      "facts": 13,
+      "added": 0,
+      "equalInput": {
+        "difficultyExposition": 2.111111,
+        "workedExamples": 2.333333,
+        "stepContinuity": 3,
+        "termDefinition": 2.666667,
+        "structure": 4.666667,
+        "overall": 2.955556
+      },
+      "costs": {
+        "grade": {
+          "attempts": 9,
+          "cached_input_tokens": 78080,
+          "completed": 9,
+          "errors": 0,
+          "input_tokens": 124023,
+          "modelRetries": 0,
+          "output_tokens": 1020,
+          "reconnect": 0,
+          "seconds": 92.08,
+          "tools": 0
+        },
+        "worker": {
+          "attempts": 10,
+          "cached_input_tokens": 82048,
+          "completed": 10,
+          "errors": 0,
+          "input_tokens": 154739,
+          "output_tokens": 2766,
+          "reconnect": 0,
+          "tools": 0
+        }
+      },
+      "rule": "c166b3c22213990ec2a1c086ae174b5f79ec9fa24740464afbb79fac2717f63e",
+      "sources": {
+        "translation": "c5af026f05865421e80a4503855b56f842804736f53688430c78b9cc4cfd32d6",
+        "weights": "0f20700574e36864df64ee9e9d985993786d774c3e2797b6c08a9387eee28062",
+        "mix": "faf2980132370203011e69a0c5b520ae5a2a5822c98cfdda1d5359eb041e8478"
+      }
+    }
+  },
+  "directive": "For new material, this mode overrides teaching requests in the plan, difficulty notes, outline, terminology and example. They are organizational aids, never evidence. Use only explicit facts and explanations from the supplied source chunks. Do not compute additional results, generalize from one case or ask a later stage to do so. When outlining, leave runningExample empty unless the source already contains that example.",
+  "decision": "采用。三篇都保留 13 组事实，统计页链接有效。另行推算的文章从两篇降为零。讲解评分降低，原因包括减少超出资料的例子与演算。"
+}

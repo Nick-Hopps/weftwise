@@ -278,8 +278,8 @@ describe('ingest-verifier triage/apply 契约（核查正文 + apply mermaid 兜
     expect(triage).toMatch(/same query.*each occurrence/i);
     expect(apply).toMatch(/caption.*stand on its own/i);
   });
-  it('triage v5 同时核对来源、图注和正文范围，优先搜索高风险断言', () => {
-    expect(versionOf(triage)).toBe(5);
+  it('triage v6 同时核对来源、图注和正文范围，优先搜索高风险断言', () => {
+    expect(versionOf(triage)).toBe(6);
     expect(triage).not.toContain('Only consider claims inside');
     expect(triage).toMatch(/prose/i);
     expect(triage).toMatch(/captions/i);
@@ -287,8 +287,8 @@ describe('ingest-verifier triage/apply 契约（核查正文 + apply mermaid 兜
     expect(triage).toMatch(/denominator/i);
     expect(triage).toMatch(/experimental conditions/i);
   });
-  it('apply v4 按所选断言核对摘录，正文允许局部修正', () => {
-    expect(versionOf(apply)).toBe(4);
+  it('apply v5 按所选断言核对摘录，正文允许局部修正', () => {
+    expect(versionOf(apply)).toBe(5);
     expect(apply).not.toContain('Only change content inside');
     expect(apply).toMatch(/prose|anywhere/i);
     expect(apply).toMatch(/same claim/i);
@@ -418,4 +418,67 @@ describe('采集文章的来源定位、增量保留与迁移练习', () => {
     expect(section).toMatch(/iterative.*completion.*successive decisions/i);
     expect(section).toMatch(/derive the final result.*starting inputs/i);
   });
+});
+
+describe('采集关联、推导和案例衔接', () => {
+  it('规划理由明示引用目标，分节大纲分配链接和关键推导', () => {
+    const plan = readSkill('ingest-planner');
+    expectAtLeastVersion(plan, 7);
+    expect(plan).toMatch(/rationale.*\[\[.*slug.*\]\].*existingPages/i);
+    const outline = readSkill('ingest-writer-outline');
+    expectAtLeastVersion(outline, 7);
+    expect(outline).toMatch(/brief.*\[\[.*slug.*\]\]/i);
+    expect(outline).toMatch(/intermediate.*(parameter|correction)/i);
+  });
+
+  it.each([['ingest-writer', 15], ['ingest-writer-section', 9]] as const)(
+    '%s 在使用参数前解释并保留可复算步骤，内链必须有明确用途', (id, version) => {
+      const text = readSkill(id);
+      expectAtLeastVersion(text, version);
+      expect(text).toMatch(/before.*(table|column).*first/i);
+      expect(text).toMatch(/correction.*(initial|unadjusted)/i);
+      expect(text).toMatch(/parameter.*(vary|change).*fixed/i);
+      expect(text).toMatch(/\[\[slug.*\]\].*existingPages.*plan/i);
+      expect(text).toMatch(/(return|resume).*(example|case).*(input|assumption)/i);
+    },
+  );
+
+  it('大纲的术语约定给出首次出现的章节与白话解释', () => {
+    const outline = readSkill('ingest-writer-outline');
+    expectAtLeastVersion(outline, 8);
+    expect(outline).toMatch(/terminology.*usage.*(section|lead).*plain/i);
+  });
+
+  it.each([['ingest-writer', 16], ['ingest-writer-section', 10]] as const)(
+    '%s 在当前段落解释引入的次级术语并保留复算所需数据', (id, version) => {
+      const text = readSkill(id);
+      expectAtLeastVersion(text, version);
+      expect(text).toMatch(/definition.*(unfamiliar|new).*clause/i);
+      expect(text).toMatch(/(later|future).*(section|paragraph).*first/i);
+      expect(text).toMatch(/aggregate.*(rows|values).*recomput/i);
+    },
+  );
+
+  it('增强检查迟到的定义，缺失推导在背景中补充，不靠答案引入新事实', () => {
+    const text = readSkill('ingest-enricher');
+    expectAtLeastVersion(text, 20);
+    expect(text).toMatch(/defined later.*\[!background\].*before/i);
+    expect(text).toMatch(/background.*intermediate calculation/i);
+    expect(text).toMatch(/answer must be derivable from the article/i);
+  });
+
+  it('追问时保留题图所属例子，增强只补真的缺口', () => {
+    const writer = readSkill('ingest-writer');
+    const enricher = readSkill('ingest-enricher');
+    expect(writer).toMatch(/(insert|split).*(example|case).*(diagram|quiz)/i);
+    expectAtLeastVersion(enricher, 19);
+    expect(enricher).toMatch(/(example|case).*(diagram|quiz).*(input|assumption)/i);
+    expect(enricher).toMatch(/existingPages.*(uses|relies|depends)/i);
+  });
+
+  it.each(['ingest-verifier', 'ingest-verifier-triage', 'ingest-verifier-apply'])(
+    '%s 保留数值端点和原话，核对复述中的条件', id => {
+      expect(readSkill(id)).toMatch(/equality.*(boundary|endpoint).*quot/i);
+    },
+  );
 });

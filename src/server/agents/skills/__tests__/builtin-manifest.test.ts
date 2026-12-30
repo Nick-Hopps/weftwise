@@ -124,3 +124,31 @@ it('采集保真更新只登记前一版未修改的四个模板', () => {
   expect(BUILTIN_UPGRADE_HASHES['ingest-writer-section']).toContain('4cddc6d0bc6a41e728772cb14a2636dbaf3b85a1de7c7b44d80d14bc5afe9b98');
   expect(BUILTIN_UPGRADE_HASHES['ingest-enricher']).toContain('4dafca91b89fda7fa3681ee24343f4d2acd8e35955b921b5bfbd1d9fb92387e8');
 });
+
+it('复采优化允许从上一版原装模板升级', () => {
+  const before = {
+    'ingest-planner': 'd3cca91551d014b0802f1bd0129e666a93595004cb6dd5c49c70eb11b4d320b7',
+    'ingest-writer': '2413aca85bdf339107ee0aa291af78e206e0b8ea1749d53055d63e0349ba408b',
+    'ingest-writer-outline': '74cc6a48ed9664651238fa0c4341129b1d036245984e7afb74b1732629b82782',
+    'ingest-writer-section': 'daa7307494bd85150c483d4bc205a3a1969e465b492ca2ed1db84361971ce225',
+    'ingest-enricher': 'f91f2b30eb071990855bbc9495ab78aa87301359ff8badd3d501696645fa8765',
+    'ingest-verifier': '10aafc57934a3aebcb26e6d4463cf92a1fe1ebfc153e0971069976970168d0e9',
+    'ingest-verifier-triage': 'a7e9aa9a1510b1ea70a5de87262f0b3209a49072f79c11b8a27a87d016dd3768',
+    'ingest-verifier-apply': '1df938180a4202996f25bb769436c674552d6e66eb28ca70d0ea39d844c26dec',
+  } as const;
+  for (const [id, hash] of Object.entries(before)) {
+    expect(BUILTIN_UPGRADE_HASHES[id as keyof typeof before], id).toContain(hash);
+  }
+});
+
+it('同一分支中先前安装的写作模板可以升级到补充先修说明的版本', () => {
+  const previous = {
+    'ingest-writer': '88ac9dd8e45932484538ea1433c1a41d4d5d3e9fcabbe4f01198cdced59f9a9c',
+    'ingest-writer-outline': 'b4419f04cd6308c048204ab49f9d1d22a6b24ea35d3011f04e8f2c68b7799c32',
+    'ingest-writer-section': 'b9c70cc3576b540d8295ad217197a9b012dc401211e8245bf92ec97665877232',
+    'ingest-enricher': '96187b49461ca172b2655a55e67c13bf1f7edbeac2cf8eff61db1c70d22710ca',
+  } as const;
+  for (const [id, hash] of Object.entries(previous)) {
+    expect(BUILTIN_UPGRADE_HASHES[id as keyof typeof previous], id).toContain(hash);
+  }
+});

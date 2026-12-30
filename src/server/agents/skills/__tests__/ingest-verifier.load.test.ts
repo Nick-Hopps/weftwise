@@ -32,11 +32,11 @@ it('无外部资料时核对原文与可复算的数值，保留来源原话并�
   expect(BUILTIN_UPGRADE_HASHES['ingest-verifier']).toContain('a9cf78eb4c3814053c4beee13b63fab2fdeec6714b318029b105fc7c8d487bb8');
 });
 
-it('内置自检只返回带依据的修改，并允许升级未自定义的 v4 至 v7', async () => {
+it('内置自检只返回带依据的修改，并允许升级未自定义的 v4 至 v8', async () => {
   const { skills } = await loadSkillsFromDir(EXAMPLES_DIR);
   const self = skills.find(s => s.id === 'ingest-verifier')!;
   expect(self.outputSchema?.safeParse({ edits: [] }).success).toBe(true);
-  expect(self.version).toBe(8);
+  expect(self.version).toBe(9);
   const local = { before: 'x', kind: 'source', quote: 'y' };
   expect(self.outputSchema?.safeParse({ edits: [{ ...local, after: 'y' }] }).success).toBe(true);
   expect(self.outputSchema?.safeParse({ edits: [local] }).success).toBe(false);
@@ -63,8 +63,8 @@ it('材料只有别的条件或统计量时保留待核问题，不用另一项�
 it('摘录沉默时不凭缺少细节删改，明确反证和限定条件仍需核查', async () => {
   const { skills } = await loadSkillsFromDir(EXAMPLES_DIR);
   const previous = [
-    ['ingest-verifier', 8, 'ef4461705855d4f57f54778b0ca9e6544fcca444a65d59bcea32fa3706d2f350'],
-    ['ingest-verifier-triage', 5, 'e35655d5dec79c0568e8091d0095af7f641d8576622f08867123eee6f23527ef'],
+    ['ingest-verifier', 9, 'ef4461705855d4f57f54778b0ca9e6544fcca444a65d59bcea32fa3706d2f350'],
+    ['ingest-verifier-triage', 6, 'e35655d5dec79c0568e8091d0095af7f641d8576622f08867123eee6f23527ef'],
   ] as const;
   for (const [id, version, hash] of previous) {
     const skill = skills.find(s => s.id === id)!;

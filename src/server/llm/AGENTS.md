@@ -60,7 +60,7 @@
 | 文件 | 职责 |
 |------|------|
 | `prompts/subject-metadata.ts` | 主题 slug 与短描述的结构化提示和校验 |
-| `prompts/prompt-context.ts` | `PromptContext`、语言指令、讲解深度、简报展开与增益指令构建。深度写作复用已有推导，已有题答计入练习覆盖。简报只指定范围，更新时补齐缺失解释 |
+| `prompts/prompt-context.ts` | `PromptContext`、语言指令、讲解深度、简报展开与增益指令构建。深度写作和深度增强各自在相应指令中显式标明 `DEEP MODE`。复用已有推导，已有题答计入练习覆盖。文件和网页的 `off` 指令优先于难点、大纲和示例中的教学要求，只按原文整理，不补算或推广结论。简报使用独立指令，更新时补齐缺失解释 |
 | `prompts/ingest-prompt.ts` | Ingest 规划、正文与元页相关 prompt/schema |
 | `prompts/query-prompt.ts` | Ask AI 工具循环 system/user prompt、统一意图分类（`QueryIntentSchema`）与 coverage 判定 |
 | `prompts/lint-prompt.ts` | 语义体检比较相同版本、条件、分母和表格行列。提示词与校验共用可见原文片段，输出含 `targetSlug + evidence` |
